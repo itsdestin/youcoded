@@ -27,3 +27,23 @@ describe('discarding a recording from the message box', () => {
     expect(deleteRecording).not.toHaveBeenCalled();
   });
 });
+
+// Review 2026-12-19: recordings now live in ~/.youcoded/recordings, a folder the assistant's own file guards treat as protected. That is fine ONLY because the model never
+// has to open the file: today every chat (native and Claude Code) is sent the written copy inside the message itself.
+describe('what the assistant receives now that the file is in the app\'s own folder', () => {
+  const OWN = '/home/me/.youcoded/recordings/chat-1/Recording 2026-12-13 14.05.09.wav';
+  for (const provider of ['native', 'claude-code'] as const) {
+    it(`a ${provider} chat is sent the words in the message, and nothing needs the file to be opened`, async () => {
+      (window as any).claude.media.saveRecording = vi.fn(async () => ({ ok: true, path: OWN, name: 'Recording 2026-12-13 14.05.09.wav', durationSec: 2 }));
+      const readBinary = vi.fn(); (window as any).claude.artifacts = { readBinary };
+      const addAttachment = vi.fn();
+      const { result } = renderHook(() => useComposerRecording({ sessionId: 's1', provider, addAttachment, deps: { openMic: (async (c: any) => { emit = c; return { close() {}, finish: async () => {} }; }) as any, transcribe: (async () => ({ ok: true, text: 'Please tidy the sheet.' })) as any, now: () => 0 } }));
+      await act(async () => { await result.current.rec.start(); });
+      for (let i = 0; i < 20; i++) act(() => emit(new Int16Array(1600).fill(3000).buffer as ArrayBuffer, 0.2));
+      await act(async () => { await result.current.rec.stop(); });
+      const sent = result.current.withWrittenCopies('Here you go', [{ path: OWN, name: 'x', isImage: false }]);
+      expect(sent).toContain('[Written copy of the attached recording: Please tidy the sheet.]');
+      expect(readBinary).not.toHaveBeenCalled();
+    });
+  }
+});

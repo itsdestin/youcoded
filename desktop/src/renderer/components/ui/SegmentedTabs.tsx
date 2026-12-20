@@ -89,6 +89,9 @@ export function SegmentedTabs({
   };
 
   const pill = variant === 'pill';
+  // WHY (review 2026-12-19): the row is ONE tab stop. If the active tab is itself disabled (a saved choice that can no longer be used) nothing would be focusable,
+  // so the first enabled tab takes the stop instead.
+  const stopId = tabs.find((t) => t.id === value && !t.disabled)?.id ?? tabs.find((t) => !t.disabled)?.id;
 
   return (
     <div
@@ -120,7 +123,7 @@ export function SegmentedTabs({
               role="tab"
               aria-selected={active}
               // Roving tabindex: the row is one tab stop, arrows move within it.
-              tabIndex={active ? 0 : -1}
+              tabIndex={tab.id === stopId ? 0 : -1}
               disabled={tab.disabled}
               onClick={() => { if (!tab.disabled) onChange(tab.id); }}
               className={[

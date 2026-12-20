@@ -18,14 +18,19 @@ export interface SaveRecordingArgs { chatKey: string | undefined; homeDir: strin
 
 export const recordingsRoot = (homeDir: string): string => path.join(path.resolve(homeDir), '.youcoded', 'recordings');
 /** WHY a strict name: the key becomes a folder name, so nothing that could climb out (`..`, a separator) or hide (`.`) is ever used. */
-const SAFE_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+// No trailing dot: Windows drops it, so `abc.` and `abc` would be one folder.
+const SAFE_KEY = /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9_-])?$/;
 const chatDir = (homeDir: string, chatKey: string | undefined): string | null =>
   typeof chatKey === 'string' && SAFE_KEY.test(chatKey) && chatKey !== '..' ? path.join(recordingsRoot(homeDir), chatKey) : null;
-/** True when `real` (already resolved through links) is one of the recorder's own files directly inside a chat folder of the app's recordings area. Used by the file reader. */
-export function isOwnRecordingFile(real: string, homeRealDir: string): boolean {
-  const rel = path.relative(recordingsRoot(homeRealDir), real).split(path.sep);
-  return rel.length === 2 && SAFE_KEY.test(rel[0]) && NAME.test(rel[1]);
+/** The chat key of one of the recorder's own files, or null: `real` (already resolved through links) must sit directly inside a chat folder of `rootReal`, the REAL path of the
+ *  recordings area (WHY real: ~/.youcoded may itself be a link, e.g. a home on another disk), and carry the recorder's own name. Used by the file reader and the phone gate. */
+export function ownRecordingKey(real: string, rootReal: string): string | null {
+  const rel = path.relative(rootReal, real).split(path.sep);
+  return rel.length === 2 && SAFE_KEY.test(rel[0]) && NAME.test(rel[1]) ? rel[0] : null;
 }
+export const isOwnRecordingFile = (real: string, rootReal: string): boolean => ownRecordingKey(real, rootReal) !== null;
+/** The real path of the recordings area, or null when it does not exist yet. */
+export async function recordingsRootReal(homeDir: string): Promise<string | null> { return fs.realpath(recordingsRoot(homeDir)).catch(() => null); }
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -66,16 +71,22 @@ async function isPlainFolder(dir: string): Promise<boolean> {
 }
 
 const NAME = /^Recording \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}( \(\d+\))?\.wav$/;
-export interface DeleteRecordingArgs { chatKey: string | undefined; homeDir: string; filePath: unknown }
-/** Removes a recording the composer made and then took out of the message box. WHY so narrow: it is only ever a file with the recorder's own name, directly in this
- *  chat's recordings folder, and a real file (never a link), so this channel cannot delete anything else. */
+// WHY a list of keys: a Claude Code chat recorded before its conversation id is known is filed under its session id, later ones under the conversation id; the same chat can
+// therefore own more than one folder.
+export interface DeleteRecordingArgs { chatKeys: ReadonlyArray<string | undefined>; homeDir: string; filePath: unknown }
+/** Removes a recording the composer made and then took out of the message box. WHY so narrow: it is only ever a file with the recorder's own name, directly inside a folder named
+ *  for one of THIS chat's keys (taken from the file's own folder, not from the chat's current key), and a real file (never a link), so this channel cannot delete anything else. */
 export async function deleteRecording(a: DeleteRecordingArgs): Promise<{ ok: boolean }> {
-  const dir = chatDir(a.homeDir, a.chatKey);
-  if (!dir || typeof a.filePath !== 'string' || !NAME.test(path.basename(a.filePath))) return { ok: false };
+  if (typeof a.filePath !== 'string' || !NAME.test(path.basename(a.filePath))) return { ok: false };
+  const key = path.basename(path.dirname(path.resolve(a.filePath)));
+  if (!SAFE_KEY.test(key) || !a.chatKeys.includes(key)) return { ok: false };
   try {
+    const dir = path.join(recordingsRoot(a.homeDir), key);
     if (!(await isPlainFolder(dir))) return { ok: false };
-    const file = path.join(await fs.realpath(dir), path.basename(a.filePath));
-    if (path.resolve(a.filePath) !== file) return { ok: false };
+    const realDir = await fs.realpath(dir);
+    if (realDir !== path.join(await fs.realpath(recordingsRoot(a.homeDir)), key)) return { ok: false };
+    const file = path.join(realDir, path.basename(a.filePath));
+    if (path.resolve(a.filePath) !== file && path.join(dir, path.basename(a.filePath)) !== path.resolve(a.filePath)) return { ok: false };
     const st = await fs.lstat(file);
     if (!st.isFile() || st.isSymbolicLink()) return { ok: false };
     await fs.unlink(file);
@@ -83,16 +94,19 @@ export async function deleteRecording(a: DeleteRecordingArgs): Promise<{ ok: boo
   } catch { return { ok: false }; }
 }
 
-/** "Deleted with the chat": removes that chat's whole recordings folder. WHY it checks like the rest: only a plain folder directly under the app's recordings area
- *  is removed, never a link and never a name that could point elsewhere. A chat that never recorded has no folder, which is fine. */
-export async function deleteChatRecordings(a: { chatKey: string | undefined; homeDir: string }): Promise<{ ok: boolean }> {
-  const dir = chatDir(a.homeDir, a.chatKey);
-  if (!dir) return { ok: false };
-  try {
-    if (!(await isPlainFolder(dir))) return { ok: false };
-    await fs.rm(dir, { recursive: true, force: true });
-    return { ok: true };
-  } catch (e) { return { ok: (e as NodeJS.ErrnoException).code === 'ENOENT' }; }
+/** "Deleted with the chat": removes every recordings folder that chat used (pass its chat key and its session id). WHY it checks like the rest: only a plain folder directly under the
+ *  app's recordings area is removed, never a link and never a name that could point elsewhere. A chat that never recorded has no folder, which is fine. */
+export async function deleteChatRecordings(a: { chatKeys: ReadonlyArray<string | undefined>; homeDir: string }): Promise<{ ok: boolean }> {
+  let ok = true;
+  for (const k of new Set(a.chatKeys.filter((x): x is string => typeof x === 'string'))) {
+    const dir = chatDir(a.homeDir, k);
+    if (!dir) { ok = false; continue; }
+    try {
+      if (!(await isPlainFolder(dir))) { ok = false; continue; }
+      await fs.rm(dir, { recursive: true, force: true });
+    } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') ok = false; }
+  }
+  return { ok };
 }
 
 /** The data length of a 44-byte-header WAV in exactly the format the page writes, or null. */

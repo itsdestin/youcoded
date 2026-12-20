@@ -513,6 +513,12 @@ describe('Select', () => {
 });
 
 describe('SegmentedTabs', () => {
+  // Review 2026-12-19: a disabled ACTIVE tab left every tab out of the keyboard's reach (read-aloud voice card).
+  it('keeps the row reachable by keyboard when the active tab is disabled: the first enabled tab is the tab stop', () => {
+    render(<SegmentedTabs tabs={[{ id: 'a', label: 'A', disabled: true }, { id: 'b', label: 'B' }, { id: 'c', label: 'C' }]} value="a" onChange={() => {}} aria-label="Sections" />);
+    expect(screen.getByRole('tab', { name: 'B' }).tabIndex).toBe(0);
+    expect(screen.getByRole('tab', { name: 'C' }).tabIndex).toBe(-1);
+  });
   const TABS = [
     { id: 'x', label: 'X' },
     { id: 'y', label: 'Y' },

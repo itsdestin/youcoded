@@ -117,6 +117,28 @@ describe('the Read-aloud voice card: three tiers', () => {
     fireEvent.click(tab);
     expect(set).not.toHaveBeenCalledWith({ mode: 'builtin' });
   });
+  it('when the saved choice is the unusable This device, the tab row can still be reached by keyboard (the active tab is not disabled)', async () => {
+    engine.status = { available: false, reason: 'This device has no voices installed.', voices: [] };
+    install({ mode: 'device' });
+    render(<ReadAloudVoice />);
+    await screen.findByText('This device has no voices installed.');
+    const tab = screen.getByRole('tab', { name: 'This device' }) as HTMLButtonElement;
+    expect(tab.disabled).toBe(false);
+    expect(tab.tabIndex).toBe(0);
+  });
+  it('says "Checking this device…" instead of nothing while the device voices are still loading on the This device tab', async () => {
+    engine.status = new Promise(() => {}) as any;
+    install({ mode: 'device' });
+    render(<ReadAloudVoice />);
+    await screen.findByText('Checking this device…');
+    expect((screen.getByRole('tab', { name: 'This device' }) as HTMLButtonElement).disabled).toBe(false); // the loading frame is reachable too
+  });
+  it('a saved Built-in on the Android app or a phone browser shows its reason, not an empty card or the computer-only description', async () => {
+    install({ mode: 'builtin', builtin: null });
+    render(<ReadAloudVoice />);
+    await screen.findByText("The built-in voice needs a computer, so it isn't offered on this phone. Choose another voice above.");
+    expect(screen.queryByText(/natural-sounding voice that runs on this computer/)).toBeNull();
+  });
   it('Play a sample on the device tier reads a sample through the same path as a real reading', async () => {
     install({ mode: 'device' });
     render(<ReadAloudVoice />);

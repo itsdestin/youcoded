@@ -84,11 +84,14 @@ export default function ReadAloudVoice() {
   const deviceReason = device && !device.available ? (device.reason ?? 'This device has no voice the app can use.') : null;
   // WHY greyed, not hidden: the tab tells people the voice exists; the app's own disabled-tab style (SegmentedTabs) marks one that cannot be chosen, and its reason is on the card.
   const tabs: Array<{ id: string; label: string; disabled?: boolean; title?: string }> = [
-    { id: 'device', label: 'This device', disabled: !deviceUsable, title: deviceReason ?? undefined },
-    ...(builtinPossible ? [{ id: 'builtin', label: 'Built-in', disabled: !!builtinReason, title: builtinReason ?? undefined }] : []),
+    // WHY the active tab is never disabled: a greyed active tab leaves the whole row out of the keyboard's reach (and a saved choice that no longer works must still be shown as the
+    // one in use, with its reason below). Choosing it again changes nothing: `save` refuses it.
+    { id: 'device', label: 'This device', disabled: !deviceUsable && tier !== 'device', title: deviceReason ?? (device ? undefined : 'Checking this device…') },
+    ...(builtinPossible ? [{ id: 'builtin', label: 'Built-in', disabled: !!builtinReason && tier !== 'builtin', title: builtinReason ?? undefined }] : []),
     { id: 'cloud', label: 'Cloud' },
   ];
-  const modeText = tier === 'cloud' ? (owner ? MODE_TEXT.cloud : MODE_TEXT.cloudBorrowed) : MODE_TEXT[tier];
+  const noBuiltinHere = tier === 'builtin' && !!status && !builtinPossible; // a saved Built-in on a device that cannot run it
+  const modeText = noBuiltinHere ? null : tier === 'cloud' ? (owner ? MODE_TEXT.cloud : MODE_TEXT.cloudBorrowed) : MODE_TEXT[tier];
   const sampleActive = reading.key === SAMPLE_KEY && reading.phase === 'reading';
   const sampleFailed = reading.key === SAMPLE_KEY && reading.phase === 'failed' ? reading.error : null;
 
@@ -130,14 +133,14 @@ export default function ReadAloudVoice() {
       <h3 className="text-xs font-medium text-fg">Read-aloud voice</h3>
       <div className="space-y-3">
         <SegmentedTabs aria-label="Read-aloud voice" variant="nested" value={tier} tabs={tabs} onChange={(m) => save({ mode: m as ReadAloudTier })} />
-        <p className="text-xs text-fg-2 leading-relaxed">{modeText}</p>
-        {status && !builtinPossible && <p className="text-2xs text-fg-muted">{owner ? NO_BUILTIN.phoneApp : NO_BUILTIN.browser}</p>}
+        {modeText && <p className="text-xs text-fg-2 leading-relaxed">{modeText}</p>}
+        {status && !builtinPossible && <p className="text-2xs text-fg-muted">{owner ? NO_BUILTIN.phoneApp : NO_BUILTIN.browser}{noBuiltinHere ? ' Choose another voice above.' : ''}</p>}
         {/* WHY shown when the greyed tab is not the active one: the active tier's own block below already says it. */}
         {tier !== 'device' && deviceReason && <p className="text-2xs text-fg-muted">{deviceReason}</p>}
         {tier !== 'builtin' && builtinReason && <p className="text-2xs text-fg-muted">{builtinReason}</p>}
         {error && <ErrorState message={error} onRetry={load} />}
 
-        {tier === 'device' && (!device ? null : device.available ? (
+        {tier === 'device' && (!device ? <p className="text-2xs text-fg-muted">Checking this device…</p> : device.available ? (
           <div className="space-y-2">
             {device.voices.length > 0 && (
               <div className="space-y-1">

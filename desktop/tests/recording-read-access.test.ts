@@ -40,4 +40,27 @@ describe('reading a recording back from the app\'s own folder', () => {
     await fs.symlink(secret, link);
     expect(((await readArtifactBytes(link)) as any).ok).toBe(false);
   });
+  // Review 2026-12-19: ~/.youcoded may itself be a link (a home on another disk).
+  it('still reads when ~/.youcoded is a link to another place', async () => {
+    const { readArtifactBytes } = await import('../src/main/artifacts/read-service');
+    const real = path.join(root, 'elsewhere', 'ycd');
+    await put(`elsewhere/ycd/recordings/chat-1/${NAME}`);
+    await fs.symlink(real, path.join(root, '.youcoded'));
+    expect(((await readArtifactBytes(path.join(root, '.youcoded/recordings/chat-1', NAME))) as any).ok).toBe(true);
+  });
+});
+
+// A phone may only read a recording whose chat it can see (an open session of that chat).
+describe('a phone reading a recording', () => {
+  it('is allowed only when the recording\'s chat has an open session the phone can see', async () => {
+    const { refuseUnseenRecording } = await import('../src/main/ipc/file-gates');
+    const f = await put(`.youcoded/recordings/chat-1/${NAME}`);
+    const ctx = (live: string[]) => ({ remote: { sessionCwd: (id: string) => (live.includes(id) ? '/p' : undefined) } }) as any;
+    const sessionsOf = (k: string) => (k === 'chat-1' ? ['s1'] : []);
+    expect(await refuseUnseenRecording(f, ctx(['s1']), sessionsOf)).toBeNull();
+    expect(await refuseUnseenRecording(f, ctx(['s2']), sessionsOf)).toMatchObject({ ok: false });
+    expect(await refuseUnseenRecording(f, ctx(['chat-1']), () => [])).toBeNull(); // a key that is itself a session id
+    // anything that is not a recording is none of this gate's business
+    expect(await refuseUnseenRecording(await put('x/notes.txt', 'x'), ctx([]), sessionsOf)).toBeNull();
+  });
 });

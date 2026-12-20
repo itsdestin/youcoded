@@ -20,6 +20,11 @@ function recordingChatKey(sessionId: unknown, ctx: { desktop?: any; remote?: any
   if (!exists) return undefined;
   return getMediaSupport()?.chatKeys.keyOf(sessionId) ?? sessionId;
 }
+/** Every folder this chat's recordings can be in: its chat key, and its session id (a Claude Code chat recorded before its conversation id was known). */
+function recordingChatKeys(sessionId: unknown, ctx: { desktop?: any; remote?: any }): string[] {
+  const k = recordingChatKey(sessionId, ctx);
+  return k === undefined ? [] : [...new Set([k, sessionId as string])];
+}
 
 export const mediaChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MEDIA_ANSWER, kind: 'handle', handler: (p) => support().answer(p) }),
@@ -42,7 +47,7 @@ export const mediaChannels: MainChannelDef[] = [
   // A recording taken out of the message box before sending is removed again (review 2026-12-13). Same policy as save; main only deletes a file the recorder named in this chat's folder.
   defineChannel({
     name: IPC.RECORDING_DELETE, kind: 'handle', remoteAllowed: false,
-    handler: (p, ctx) => deleteRecording({ chatKey: recordingChatKey(p?.sessionId, ctx), homeDir: os.homedir(), filePath: p?.path }),
+    handler: (p, ctx) => deleteRecording({ chatKeys: recordingChatKeys(p?.sessionId, ctx), homeDir: os.homedir(), filePath: p?.path }),
   }),
   // Read aloud's voice setting (design §11): computer and the Android app only. A paired phone is refused: it cannot change the computer's settings.
   defineChannel({ name: IPC.MEDIA_PREFS_GET, kind: 'handle', remoteAllowed: false, handler: async () => ({ readAloud: (await support().prefs.get()).readAloud }) }),

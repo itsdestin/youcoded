@@ -42,7 +42,8 @@ import {
   searchArtifactContent, checkArtifactExistence, resolveArtifactPath, judgeRecordLocation, isKnownRoot,
 } from '../artifacts/read-service';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
-import { refuseUnknownRoot, refuseUnknownProject, refuseUnlessRecorded } from './file-gates';
+import { refuseUnknownRoot, refuseUnknownProject, refuseUnlessRecorded, refuseUnseenRecording } from './file-gates';
+import { getMediaSupport } from '../media/service';
 
 // Root of ~/.claude — where the central index lives.
 const CLAUDE_DIR = path.join(os.homedir(), '.claude');
@@ -193,6 +194,8 @@ export const artifactsChannels: MainChannelDef[] = [
     name: IPC.ARTIFACTS_READ_BINARY, kind: 'handle',
     remoteOnError: readFailure,
     remotePayload: (p) => ({ ...p, maxBytes: REMOTE_BINARY_PREVIEW_MAX_BYTES }),
+    // WHY (card 267 task 10): a recording sits in the app's own folder, so a phone may read it only for a chat it can see.
+    remoteGuard: async (p, ctx) => (await refuseUnseenRecording(p?.absolutePath, ctx, (k) => getMediaSupport()?.chatKeys.sessionsOf(k) ?? [])) ?? undefined,
     // WHY maxBytes only for a phone (2026-10-01 one-core R3-8, R3-7 review): the old desktop handler took no ceiling.
     handler: ({ absolutePath, maxBytes }, ctx) => readArtifactBytes(absolutePath, { maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote' }),
   }),
