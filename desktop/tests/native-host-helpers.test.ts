@@ -681,6 +681,24 @@ describe('reopening a chat that has helpers', () => {
     expect(rowOf(h2, t.root, 'root-1', 'alive').status).toBe('running');
   });
 
+  it('a chat whose saved transcript cannot be read at that moment still marks the dead app\'s helpers interrupted, and queues no report', async () => {
+    const store = new SessionStore(home()); const h = boot(store); await open(h, t.root, 'root-1');
+    await seedRecord(h, t.root, 'root-1', { childId: 'dead', status: 'running', endedAt: undefined, owner: { pid: deadPid(), instanceId: 'dead-instance' } });
+    await seedRecord(h, t.root, 'root-1', { childId: 'ready', status: 'completed', delivered: false });
+    await h.destroy('root-1');
+    const h2 = boot(store);
+    // WHY a stand-in failure: at machine load 76-140 the real transcript read threw a busy-file error after its retries, and the
+    // whole restart cleanup was skipped. The cleanup needs no transcript, so it must still happen.
+    // Only the restart cleanup's own read fails (opening the chat reads the same file first and succeeded in the real failure).
+    const realRead = store.readEventsAsync.bind(store);
+    vi.spyOn(store, 'readEventsAsync').mockImplementation((...a) =>
+      new Error().stack!.includes('reconcileDelegations') ? Promise.reject(Object.assign(new Error('busy'), { code: 'EBUSY' })) : realRead(...a));
+    const queued = vi.spyOn(h2 as any, 'queueDelivery');
+    expect(await h2.resume('root-1', t.root)).toBe(true);
+    expect(rowOf(h2, t.root, 'root-1', 'dead').status).toBe('interrupted');
+    expect(queued).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['a finished report', { rawReport: 'REPORT: found it in src/config.ts' }, 'REPORT: found it in src/config.ts'],
     ['a failure notice', { status: 'failed', rawReport: undefined, failureText: 'ENOENT: no such file or directory' }, 'ENOENT: no such file or directory'],
