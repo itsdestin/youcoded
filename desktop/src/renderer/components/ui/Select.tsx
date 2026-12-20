@@ -133,7 +133,7 @@ export function Select({
   // the flag was spent on nothing, and the list opened at the top.
   const menuMounted = open && rect !== null;
   useLayoutEffect(() => {
-    if (menuMounted && scrollToActive.current && activeRef.current) { scrollToActive.current = false; activeRef.current.scrollIntoView({ block: 'nearest' }); }
+    if (menuMounted && scrollToActive.current && activeRef.current) { scrollToActive.current = false; activeRef.current.scrollIntoView?.({ block: 'nearest' }); }
   }, [menuMounted, activeIndex]);
 
   // All six call sites live inside scrollable settings panels, so a menu

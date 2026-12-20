@@ -17,7 +17,7 @@ const PHONE_ALLOWED: Record<string, boolean> = {
   'media:answer': true, 'media:info': true, 'media:read': true, 'media:clear-unconfirmed': true, 'media:stop-video': true,
   'tts:status': true, 'tts:speak': true, 'tts:stop': true,
   'media:open-file': false, 'media:reveal-file': false, 'media:save-as': false, 'media:prefs-get': false, 'media:prefs-set': false,
-  'tts:download': false, 'tts:ack': false, 'tts:remove': false, 'recording:save': false, 'recording:delete': false,
+  'tts:download': false, 'tts:ack': false, 'recording:save': false, 'recording:delete': false,
 };
 
 describe('the media channels on a paired phone or remote browser', () => {
