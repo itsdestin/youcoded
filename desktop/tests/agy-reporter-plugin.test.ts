@@ -320,11 +320,15 @@ describe('AgyReporterPlugin', () => {
     expect(r.state()).toEqual({ accepted: true });
   });
 
-  it('on Windows, an earlier acceptance of the notice without the plugin asks again, now naming it', async () => {
+  it('on Windows, an earlier acceptance of the notice without the plugin asks again, now naming it, and only once', async () => {
     const r = rig([], { platform: 'win32' });
     fs.mkdirSync(r.yc, { recursive: true });
     fs.writeFileSync(path.join(r.yc, REPORTER_STATE_FILE), JSON.stringify({ acceptedWithoutPlugin: true }));
-    expect(await r.app().notice()).toEqual({ needed: true, plugin: true });
+    const plugin = r.app();
+    expect(await plugin.notice()).toEqual({ needed: true, plugin: true });
+    await plugin.accept();
+    expect(await plugin.notice()).toEqual({ needed: false, plugin: true });
+    expect(await r.app().notice()).toEqual({ needed: false, plugin: true }); // a fresh app run does not ask again either
   });
 
   it('installing from the app also switches a disabled copy on', async () => {
