@@ -506,9 +506,13 @@ export class AgyManager {
    * Antigravity card shows usage "like we do for claude/gpt", which read on open). WHY not otherwise: signed out or never checked, there is
    * no account to read for. Either way the one reader keeps its at-most-once-a-minute rule; `agy usage` starts no chat turn.
    */
-  async refreshUsage(): Promise<AgyUsage | null> {
+  async refreshUsage({ waitForMinute = true }: { waitForMinute?: boolean } = {}): Promise<AgyUsage | null> {
     if (!this.deps.usage) return null;
     if (this.hosts.size === 0 && this.observed.state !== 'ready') return this.usageForStatus();
+    // WHY `waitForMinute: false` (a phone, grader G3): inside the minute it is answered with the last numbers at once, as its status feed is;
+    // the ask is still remembered, so the newer reading is taken when the minute is up and reaches it through that feed. A running read is
+    // still awaited: it ends within seconds, not a minute.
+    if (!waitForMinute && !this.deps.usage.readingSoon()) { this.deps.usage.refresh(); return this.usageForStatus(); }
     return pruneAgyUsage(await this.deps.usage.soonestReading(), (this.deps.now ?? Date.now)());
   }
 

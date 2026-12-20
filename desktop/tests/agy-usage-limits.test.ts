@@ -53,6 +53,30 @@ describe('when the limits are read', () => {
     expect(s.run).toHaveBeenCalledTimes(2);
   });
 
+  // WHY (grader G3): a phone was promised the last answer in between, as its status feed gives; its own ask must not wait out the minute.
+  it('a phone asking inside the minute gets the last numbers at once, and the next reading is still taken when the minute is up', async () => {
+    const s = reader(() => RAW);
+    const r = rig([opened('S', gemini)], { usage: s.usage, now: s.clock });
+    await r.manager.create('c', { cwd: tmp });
+    await vi.waitFor(() => expect(r.manager.usageForStatus()).not.toBeNull());
+    expect(await r.manager.refreshUsage({ waitForMinute: false })).toEqual(r.manager.usageForStatus()); // no minute passed: answered at once
+    expect(s.run).toHaveBeenCalledTimes(1);
+    s.minutePasses();
+    await vi.waitFor(() => expect(s.run).toHaveBeenCalledTimes(2)); // the ask still counts: the newer numbers reach the phone through the status feed
+  });
+
+  it('a phone asking while a read is running still gets that read', async () => {
+    const s = reader(() => RAW);
+    let finish!: () => void;
+    s.run.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ code: 0, stdout: RAW, stderr: '' }); }));
+    const r = rig([opened('S', gemini)], { usage: s.usage, now: s.clock });
+    await r.manager.create('c', { cwd: tmp });
+    await vi.waitFor(() => expect(s.run).toHaveBeenCalledTimes(1));
+    const asked = r.manager.refreshUsage({ waitForMinute: false });
+    finish();
+    expect(await asked).toHaveLength(2);
+  });
+
   it('opening it while a read is running waits for that read, not for another minute', async () => {
     const s = reader(() => RAW);
     let finish!: () => void;

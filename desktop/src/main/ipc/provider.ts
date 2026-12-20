@@ -100,10 +100,11 @@ export const providerChannels: MainChannelDef[] = [
   }),
   // The usage card opened in an Antigravity chat. Answers when the reading is in (null: none came); the card is already on screen by then.
   // Open to a phone (Destin, Antigravity after-walkthrough Q-phone-status 2026-12-18, "both"): it reads, and the reader asks Antigravity at most
-  // once a minute whoever asks (usage.ts), so a phone's card shows the same limits as the computer's.
+  // once a minute whoever asks (usage.ts), so a phone's card shows the same limits as the computer's. WHY a phone does not wait out the minute:
+  // it is answered with the last numbers at once, like its status feed, and the newer ones follow through that feed (manager.ts refreshUsage).
   defineChannel({
     name: IPC.PROVIDER_AGY_REFRESH_USAGE, kind: 'handle',
-    handler: (_p, ctx) => ctx.runtime ? ctx.runtime.agy.refreshUsage() : null,
+    handler: (_p, ctx) => ctx.runtime ? ctx.runtime.agy.refreshUsage({ waitForMinute: ctx.door !== 'remote' }) : null,
   }),
   // The providers Add provider can search (models.dev, cached). Empty before the runtime exists.
   defineChannel({ name: IPC.PROVIDER_SERVICES, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.modelCatalog.services() : [] }),

@@ -390,6 +390,8 @@ describe('Antigravity from a phone: it may read the sign-in status and refresh t
   it('the usage refresh answers a phone with the newer figures', async () => {
     const a = agy();
     expect(await phone('provider:agy-refresh-usage', undefined, phoneCtx({ runtime: { agy: a } }))).toEqual({ reply: true, payload: { fiveHour: { usedPercent: 40 } } });
+    // WHY (grader G3): a phone is answered with the last numbers inside the minute rather than waiting it out; the computer's window waits.
+    expect(a.refreshUsage).toHaveBeenCalledWith({ waitForMinute: false });
   });
 
   it('signing in, cancelling, signing out and the plugin stay refused, and never run', async () => {

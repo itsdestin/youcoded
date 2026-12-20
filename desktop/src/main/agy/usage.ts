@@ -107,6 +107,9 @@ export class AgyUsageReader {
     return answer;
   }
 
+  /** True when a reading is running or may start now (the minute since the last one is up): asking would not wait out the minute. */
+  readingSoon(): boolean { return !!this.reading || this.lastStart + USAGE_MIN_GAP_MS - this.now() <= 0; }
+
   /** The reading that is running now, else the next one. For a person who just asked to see the numbers. */
   soonestReading(): Promise<AgyUsage | null> { return this.reading ?? this.nextReading(); }
 
