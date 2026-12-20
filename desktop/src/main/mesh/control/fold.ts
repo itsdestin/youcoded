@@ -5,6 +5,7 @@
 // This is the Phase 2 subset of `decide` (design 5.4). The rules it keeps are 1 (order: an entry that had seen another is later, otherwise
 // they are concurrent) and 14 (name, flags, segment: the latest entry of that kind, concurrent ones the lower id). Phase 5 extends this file
 // with the host-change rules (takeover, relation, void and the roster); the shape `ChatControl` is what the chat list reads, and stays.
+import { foldAt } from './clock';
 import type { SignedEntry } from '../crypto/roster';
 import { MAX_SEEN } from '../crypto/roster';
 import { createHash } from 'node:crypto';
@@ -81,12 +82,15 @@ export const inPast = (c: Closed, older: number, newer: number): boolean => (c.a
  * WHY byTime for names (two renames made without seeing each other used to resolve by entry id, which is random, so "my rename vanished" depended on luck): `at` is a tie-break for CONCURRENT edits only.
  * Correctness never rests on clocks: what an edit had seen is checked first, and the writer's hybrid clock (control-log.ts make: at is at least 1 more than every entry it saw) means a device with a wrong clock can win only races, never beat an edit made after seeing it.
  */
+// WHY no format gate for the by-time rename tie-break (review: an older build breaks the same tie by entry id, so two builds could show different titles for two concurrent renames): the rule arrived with chat-name sync, in the same
+// unreleased line as the whole control log, so no released build exists that lacks it; every build that can read a chat's names also applies it, and they all pick the same winner. Gating it on a `format` entry would also make
+// older dev builds say "update needed" for a chat they could otherwise read. If a build WITHOUT this rule is ever released, the gate to add is a `format` entry (decide.ts already folds `minAppVersion`) written with the first rename.
 function latest(c: Closed, candidates: number[], byTime = false): number | null {
   let best: number | null = null;
   for (const i of candidates) {
     if (candidates.some((j) => j !== i && inPast(c, i, j))) continue;
     if (best === null) { best = i; continue; }
-    const a = c.list[i].entry.at; const b = c.list[best].entry.at;
+    const a = foldAt(c.list[i].entry.at); const b = foldAt(c.list[best].entry.at);   // (a time past the fixed ceiling counts as none: a hostile value never wins a race by its time)
     if ((byTime && a !== b ? a > b : c.list[i].idHex < c.list[best].idHex)) best = i;
   }
   return best;
@@ -135,8 +139,8 @@ export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: Rea
     const idx = byField.get(f) as number[];
     if (SETTING_FIELDS[f].merge === 'sticky') {
       const yes = idx.filter((i) => (c.list[i].body as SettingBody).value === true);
-      settings[f] = yes.length > 0; settingsAt[f] = Math.min(...(yes.length > 0 ? yes : idx).map((i) => c.list[i].entry.at));
-    } else { const w = latest(c, idx, true)!; settings[f] = body<SettingBody>(w)!.value as SettingValue; settingsAt[f] = c.list[w].entry.at; }
+      settings[f] = yes.length > 0; settingsAt[f] = Math.min(...(yes.length > 0 ? yes : idx).map((i) => foldAt(c.list[i].entry.at)));
+    } else { const w = latest(c, idx, true)!; settings[f] = body<SettingBody>(w)!.value as SettingValue; settingsAt[f] = foldAt(c.list[w].entry.at); }
   }
 
   const title = renamed ? renamed.title : summary?.title ?? null;

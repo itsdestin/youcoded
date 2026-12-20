@@ -17,6 +17,7 @@
 // WHAT THE SERVICE MUST DO (service.ts, owned by another builder): construct this with the store, identity, `roster.signKeyFor`, the link and the set id;
 // call `start()` once after the link is up; route every frame whose kind starts with `ctl.` to `onFrame`; call `announce()` when a peer connects and on
 // the heads timer. See the report for the exact lines.
+import { clampAt, plausibleAt } from './clock';
 import { createHash } from 'node:crypto';
 import type { CborValue } from '../crypto/cbor';
 import { asArray, asBytes, asMap, asText, asUint, onlyKeys } from '../crypto/cbor';
@@ -152,8 +153,11 @@ export class ControlLog {
       // WHY `keepAt` (the one-time import only): an imported value carries the time it was really set, and the hybrid lift would raise it above entries this device has seen, so an old local value could out-rank a newer value from a device whose entry has not arrived yet. The import compares times itself before it writes (mesh-records-bridge.ts), so the time is kept exactly.
       // WHY a hybrid clock: `at` breaks ties between concurrent edits (fold.ts latest byTime). Taking at least 1 more than every entry this one saw means a device whose clock is wrong can only win a race against edits it did not see;
       // it can never out-rank an edit made after seeing it (that wins by what it saw, and its own time is later still).
-      const seenAt = (await this.load(chat)).parsed.reduce((m, p) => Math.max(m, p.entry.at), 0);
-      const e = makeEntry(this.#o.identity, chat, n, heads, keepAt && atHint !== undefined ? atHint : Math.max(atHint ?? (this.#o.now ?? Date.now)(), seenAt + 1));
+      // WHY a bound on both sides (review: a hostile `at` of 2^53-1 poisoned the chat): entries more than a day past THIS device's clock are not counted when lifting (they are still held, ordered and shown), and the value written is held
+      // to the same limit, so no entry can drag later writes up to the largest number the wire format allows. A normal chain (every writer within a day of the others) is lifted exactly as before.
+      const nowMs = (this.#o.now ?? Date.now)();
+      const seenAt = (await this.load(chat)).parsed.reduce((m, p) => (plausibleAt(p.entry.at, nowMs) ? Math.max(m, p.entry.at) : m), 0);
+      const e = makeEntry(this.#o.identity, chat, n, heads, clampAt(keepAt && atHint !== undefined ? atHint : Math.max(atHint ?? nowMs, seenAt + 1), nowMs));
       await this.take(e);                                   // durable first
       this.send(KIND_CTL_ENTRIES, { entries: [encodeEntry(e)] });   // then the others (a lost send is healed by the next sum exchange)
       return e;

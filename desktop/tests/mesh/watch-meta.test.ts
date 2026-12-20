@@ -154,6 +154,8 @@ describe('on the device running the chat, for a change another device made', () 
     const log: Array<[string, ...unknown[]]> = [];
     setActiveMeshUi({ renameChat: async (c: string, t: string) => { log.push(['rename', c, t]); }, flagChat: async (c: string, n: string, on: boolean) => { log.push(['flag', c, n, on]); },
       setSetting: async (c: string, f: string, v: unknown) => { log.push(['setting', c, f, v]); return true; },
+      // WHY chatKeyFor: the saved-chat lookup now maps an id through the Mesh's alias first (session.ts meshChatFor); no alias here, so the id maps to itself
+      chatKeyFor: (k: string, id: string) => `${k}:${id}`,
       knowsChat: async (c: string) => c === 'claude-code:old-claude-id' } as never);   // the Mesh knows one saved chat (not live here)
     bindMeshHost({ chatIdForSession: (id: string) => (id === 'desk-1' ? 'claude-code:claude-1' : null) } as never);
     bindSessionOps({ sessionIdMap: new Map([['desk-1', 'claude-1']]), nativeHost: { isNativeSessionId: () => false }, canWriteStoreRecord: () => true, publish: () => undefined,
@@ -204,7 +206,7 @@ describe('on the device running the chat, for a change another device made', () 
   });
   it('when the control log cannot be written for a change made at the host\'s own screen, the screen is told the other devices were not', async () => {
     const x = await host();
-    setActiveMeshUi({ renameChat: async () => { throw new Error('the control log is not running'); }, flagChat: async () => { throw new Error('the control log is not running'); } } as never);
+    setActiveMeshUi({ chatKeyFor: (k: string, id: string) => `${k}:${id}`, renameChat: async () => { throw new Error('the control log is not running'); }, flagChat: async () => { throw new Error('the control log is not running'); } } as never);
     expect(await x.h(IPC.SESSION_SET_FLAG)({ sessionId: 'desk-1', flag: 'priority', value: true }, { door: 'desktop', windowId: 1 })).toMatchObject({ ok: false, error: expect.stringContaining('saved here') });
     x.done();
   });
@@ -221,7 +223,7 @@ describe('on the device running the chat, for a change another device made', () 
   });
   it('when the control log cannot be written the change says so loudly (the host store already has it)', async () => {
     const x = await host();
-    setActiveMeshUi({ renameChat: async () => { throw new Error('the control log is not running'); }, flagChat: async () => { throw new Error('the control log is not running'); } } as never);
+    setActiveMeshUi({ chatKeyFor: (k: string, id: string) => `${k}:${id}`, renameChat: async () => { throw new Error('the control log is not running'); }, flagChat: async () => { throw new Error('the control log is not running'); } } as never);
     const out = await x.h(IPC.SESSION_SET_FLAG)({ sessionId: 'desk-1', flag: 'priority', value: true }, { door: 'remote', peer: true, deviceId: 'phone' });
     expect(out).toMatchObject({ ok: false, error: expect.stringContaining('other devices were not told') });
     x.done();
