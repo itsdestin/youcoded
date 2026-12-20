@@ -37,7 +37,7 @@ describe('the Background chip', () => {
     expect(screen.queryByTestId('background-chip')).toBeNull();
   });
 
-  it('counts running, failed and finished — a stop counts as finished, not failed', () => {
+  it('counts running and failed — a stop is not a failure, and finished ones are not counted (Destin, 2026-12-19)', () => {
     const dispatch = setup();
     dispatch(
       ...ccLaunch('a', 'b1', { command: 'sleep 99', run_in_background: true }),
@@ -47,12 +47,12 @@ describe('the Background chip', () => {
       ccEnd('c', 'b3', 'stopped'),
     );
     const chip = screen.getByTestId('background-chip');
-    expect(chip.getAttribute('aria-label')).toBe('Background commands: 1 running, 1 failed, 1 finished — click to see them');
+    expect(chip.getAttribute('aria-label')).toBe('Background commands: 1 running, 1 failed — click to see them');
     // The Subagents chip's shape (background-status-review#B-1): while anything runs, one count in words.
     expect(within(chip).getByText('1 Command')).toBeTruthy();
   });
 
-  it('once everything has ended, says failures first, each number with its word', () => {
+  it('once everything has ended, says only the failures', () => {
     const dispatch = setup();
     dispatch(
       ...ccLaunch('a', 'b1', { command: 'npm test', run_in_background: true }),
@@ -60,7 +60,7 @@ describe('the Background chip', () => {
       ccEnd('a', 'b1', 'failed', 1),
       ccEnd('b', 'b2', 'completed', 0),
     );
-    expect(screen.getByTestId('background-chip').textContent).toBe('1 failed · 1 finished');
+    expect(screen.getByTestId('background-chip').textContent).toBe('1 failed');
   });
 
   it('the popup groups running and finished and says how each ended', () => {

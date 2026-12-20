@@ -50,8 +50,10 @@ export default function SpecialistsChip({ sessionId, compact = false }: { sessio
       ? `${working} ${working === 1 ? Noun.slice(0, -1) : Noun}`
       // B4: failures and stops are said as such, never folded into "finished" with
       // a check. Failures first — they are what a person scans for.
-      : [failed > 0 && `${failed} failed`, stopped > 0 && `${stopped} stopped`, finished > 0 && `${finished} finished`]
-        .filter(Boolean).join(' · ');
+      // WHY no finished count (Destin, 2026-12-19: "fine to drop the finished count"): it counted only the loaded part
+      // of the chat and only ever grew. All done = a check and the name.
+      : [failed > 0 && `${failed} failed`, stopped > 0 && finished === 0 && `${stopped} stopped`]
+        .filter(Boolean).join(' · ') || Noun;
   const tooltip = needsYou > 0
     ? `${needsYou} ${noun} ask${needsYou === 1 ? '' : 's'} waiting on you — click to answer`
     : working > 0
@@ -95,7 +97,6 @@ export default function SpecialistsChip({ sessionId, compact = false }: { sessio
             working > 0 ? `${working} working` : null,
             failed > 0 ? `${failed} failed` : null,
             stopped > 0 ? `${stopped} stopped` : null,
-            finished > 0 ? `${finished} finished` : null,
           ].filter(Boolean).join(' · ')}
           size="document"
         >
@@ -214,6 +215,8 @@ function HelperCard({ h, sessionId, onJump }: { h: HelperView; sessionId?: strin
           <div className="min-w-0 flex-1 text-2xs text-fg-muted leading-snug">
             {/* The name is the link to the card — dotted underline says "out-link"
                 (Destin, round 7); no separate Show-in-chat button. */}
+            {/* A helper whose card is not loaded has nowhere to jump to, so its name is plain text, not a dead link. */}
+            {h.parked ? <span className="text-sm font-semibold text-fg">{run.title}</span> : (
             <Tooltip text="Show this helper's card in the conversation">
             <button
               type="button"
@@ -223,6 +226,7 @@ function HelperCard({ h, sessionId, onJump }: { h: HelperView; sessionId?: strin
               {run.title}
             </button>
             </Tooltip>
+            )}
             {/* No role tag: "Wren the Whistling Worker" already says worker (Destin, round 8). */}
             {/* A CC subagent has no model line (Claude Code does not report which
                 model ran it), so its TYPE — Explore / Plan / general-purpose —
@@ -241,7 +245,7 @@ function HelperCard({ h, sessionId, onJump }: { h: HelperView; sessionId?: strin
             : <StatusPill h={h} />}
         </div>
         {run.description && <div className="text-xs text-fg-2">{run.description}</div>}
-        <RunStatusLine run={run} report={liveReport(tool)} elapsedUnknown={h.elapsedUnknown} />
+        <RunStatusLine run={run} report={liveReport(tool)} elapsedUnknown={h.elapsedUnknown} waiting={h.waiting} />
         {/* The chat card's own Briefing / Activity / Report sections, verbatim
             (Destin, round 9: one representation of a helper's work). Ask
             buttons inside Activity are suppressed — the band below has them. */}

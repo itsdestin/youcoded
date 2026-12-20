@@ -24,6 +24,7 @@ export default function WorkflowChip({ sessionId }: { sessionId: string | null |
   const running = runs.filter((r) => r.state === 'running');
   const last = runs[runs.length - 1];
   const label = running.length > 1 ? `${running.length} workflows`
+    : running.length === 1 && running[0].cardNotLoaded ? '1 workflow' // its total number of steps is not known here
     : running.length === 1 ? `Workflow · step ${running[0].stepNumber} of ${Math.max(1, running[0].steps.length)}`
     : last.state === 'failed' ? 'Workflow failed'
     : last.state === 'stopped' ? 'Workflow stopped'
@@ -82,7 +83,8 @@ function WorkflowPopup({ runs, sessionId, onClose }: { runs: WorkflowRunView[]; 
             )}
             <div className={single ? '' : `${CARD_LEVEL_1} px-4 py-3`}>
               <WorkflowStepsList steps={r.steps} />
-              {r.state === 'running' && <div className="pt-2"><WorkflowStop sessionId={sessionId} name={r.name} /></div>}
+              {/* Stop finds a workflow by its name; without one it could stop another, so it is not offered. */}
+              {r.state === 'running' && !r.cardNotLoaded && <div className="pt-2"><WorkflowStop sessionId={sessionId} name={r.name} /></div>}
             </div>
           </section>
         ))}

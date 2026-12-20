@@ -390,6 +390,11 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#background-native-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-background-native' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat/specialists#cc', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-background-cc' } },
   { ...chat('chat/background#cc', 'dialog'), newIn: 'after', session: 'wb-1', params: { seed: 'bubbles-background-cc' } },
+  // Helpers and a command started further back than the loaded part of the chat (2026-12-19), and everything finished.
+  { ...chat('chat#background-far-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-background-far-cc' } },
+  { ...chat('chat/specialists#far-cc', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-background-far-cc' } },
+  { ...chat('chat/background#far-cc', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-background-far-cc' } },
+  { ...chat('chat#background-done-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-background-done-cc' } },
   { ...chat('chat/background#native', 'dialog'), newIn: 'after', session: 'wb-2', params: { seed: 'bubbles-background-native' } },
   // One card per management call (a note, a status check, a stop…), so each card's own words show.
   { ...chat('chat#manage-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-manage-cc' } },
