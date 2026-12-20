@@ -19,6 +19,7 @@ import { computeInstallFacts, macBundleOf, type InstallFacts } from './update-in
 import { isValidStagedName, stagedPathFor, stageAppImage, stageMacApp, removeStagedByName, removeStaleGoFiles, sweepStaging, runCommand, runWithTimeout, parseDesignatedRequirement, type StagedPathContext } from './update-staging';
 import { runExitPlan, readAttempt, macGoPaths, macHelperArgv, macRootStartArgs, type ExitPlan } from './update-exit';
 import { internalAppQuit } from './internal-quit';
+import { relaunchApp } from './linux-relaunch';
 import { readReleaseStatus, selectRelease, type UpdateStatus } from './update-release-status';
 import { linuxInstallKind, primeLinuxInstallKind } from './linux-install-kind';
 import { UpdateSettings } from './update-settings';
@@ -215,7 +216,7 @@ function createUpdateService() {
     },
     // WHY safeOpenExternal (audit F7): the fallback address comes from update metadata, so only a web address may be opened.
     shellOpenExternal: async (url: string) => { await safeOpenExternal(url); },
-    appRelaunch: () => app.relaunch(),
+    appRelaunch: () => relaunchApp(), // not app.relaunch(): on Linux that blocks password prompts (linux-relaunch.ts)
     fallbackDownloadUrl: () => cachedUpdateStatus?.download_url ?? '',
     // production reads process.env.APPIMAGE (Linux only); tests pass an override.
   });

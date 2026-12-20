@@ -25,6 +25,7 @@
 // shows that again, never nothing. Once the file is saved (or discarded) the next quit finishes.
 import { app, BrowserWindow } from 'electron';
 import { log } from './logger';
+import { relaunchApp } from './linux-relaunch';
 import { internalAppQuit, takeInternalQuit } from './internal-quit';
 import { refuseQuitForUnsaved } from './unsaved-quit';
 
@@ -113,7 +114,7 @@ type Deps = Required<Omit<GatedQuitDeps, 'gate' | 'shutdown'>>;
 
 function electronDefaults(): Deps {
   return {
-    relaunch: () => app.relaunch(),
+    relaunch: () => relaunchApp(),
     quit: () => app.quit(),
     openWindows: () => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).length,
     exit: () => app.exit(0),
