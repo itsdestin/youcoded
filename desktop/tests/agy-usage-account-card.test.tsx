@@ -131,6 +131,17 @@ describe('the Antigravity account card', () => {
     expect(container.textContent).toContain('Gemini Models');
   });
 
+  it('a reading still on its way when the account goes is dropped, so another account never sees the old numbers', async () => {
+    let answer!: (u: AgyUsage | null) => void;
+    refreshAgyUsage.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    render(<AntigravityBlock />);
+    await tick();
+    act(() => noteAgyUsage(null)); // main's push after a sign-out: no numbers
+    await act(async () => { answer(recorded); });
+    expect(getAgyUsageHeld()).toBeNull();
+    expect(bars()).toHaveLength(0);
+  });
+
   it('leaves no status listener behind: opening and closing the card adds none, or removes every one it added', async () => {
     noteAgyUsage(recorded);
     const { unmount } = render(<AntigravityBlock />);

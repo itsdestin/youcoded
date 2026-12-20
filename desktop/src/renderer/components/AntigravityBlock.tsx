@@ -14,7 +14,7 @@ import { getAgyNotice, subscribeAgyNotice } from '../state/agy-notice';
 import { AGY_INSTALL_FAILED, AGY_INSTALL_PAGE, useAgyInstall } from '../hooks/useAgyInstall';
 import { PlanWindows } from './plan-windows';
 import type { AgyUsage } from '../../shared/agy-usage';
-import { getAgyUsageHeld, noteAgyUsage, subscribeAgyUsageHeld } from '../state/agy-usage-held';
+import { agyUsageEpoch, getAgyUsageHeld, noteAgyReading, subscribeAgyUsageHeld } from '../state/agy-usage-held';
 
 // The Antigravity card on Settings → Cloud providers: the same row, words and shared sign-in flow as the Claude Code and ChatGPT cards.
 // WHY its own file: ModelProvidersPopup.tsx is long already; the row and the notice are imported from it, so the cards cannot drift.
@@ -41,7 +41,9 @@ function useAgyPlanUsage(read: boolean): AgyUsage | null {
   const usage = useSyncExternalStore(subscribeAgyUsageHeld, getAgyUsageHeld);
   useEffect(() => {
     if (!read) return;
-    void Promise.resolve(window.claude.providers?.refreshAgyUsage?.()).then((newer) => { if (Array.isArray(newer) && newer.length) noteAgyUsage(newer); }) // WHY: no reading is not "no numbers"
+    const askedAt = agyUsageEpoch();
+    // WHY noteAgyReading: no reading is not "no numbers", and a reading that lands after a sign-out belongs to the account that left.
+    void Promise.resolve(window.claude.providers?.refreshAgyUsage?.()).then((newer) => { noteAgyReading(askedAt, newer); })
       .catch(() => { /* benign: the card keeps the numbers it has; they also refresh after every Antigravity turn */ });
   }, [read]);
   return usage;
