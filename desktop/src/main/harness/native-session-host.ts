@@ -476,6 +476,7 @@ export class NativeSessionHost extends EventEmitter {
   // popup's 250k/500k/1M), in memory for live chats and saved per chat on disk.
   private contextModeFor = new Map<string, ContextMode>();
   private contextSizes?: ContextSizeStore;
+  private contextSizeWrites = new Set<Promise<void>>(); // size saves still in flight; resume waits for them
 
   // Per-session in-memory copy of "Always allow" rules remembered THIS session.
   // WHY memory is the source of session-truth: the disk persist (PermissionStore)
@@ -4240,6 +4241,11 @@ export class NativeSessionHost extends EventEmitter {
     // Card #342: a reopened chat runs at its OWN saved size, whatever the default is now.
     // A chat from before sizes were saved has none: it takes today's default once and
     // keeps it (walkthrough choice "Chats started before this update…").
+    // WHY wait: the size is saved in the background, so a chat closed and reopened at once could read
+    // the file before its save landed and silently move to the default. Waited for here, not in
+    // destroy(): a save stuck behind another process's lock must never use up the app's quit time.
+    if (this.contextSizeWrites.size) await Promise.all([...this.contextSizeWrites]);
+    this.assertStartup(start);
     const savedMode = this.contextSizes?.get(sessionId) ?? null;
     const { contextLength, profile, pricing, free, slotsUnknown, contextMode } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(binding, savedMode ?? undefined));
     this.rememberContextMode(sessionId, contextMode ?? savedMode ?? undefined, savedMode);
@@ -5227,7 +5233,8 @@ export class NativeSessionHost extends EventEmitter {
     if (!mode) return;
     this.contextModeFor.set(sessionId, mode);
     if (mode === saved) return;
-    this.contextSizes?.set(sessionId, () => this.contextModeFor.get(sessionId) ?? mode).catch((err) => {
+    if (!this.contextSizes) return;
+    trackWrite(this.contextSizeWrites, this.contextSizes.set(sessionId, () => this.contextModeFor.get(sessionId) ?? mode)).catch((err) => {
       log('WARN', 'NativeSessionHost', 'could not save the chat\u2019s context size; a reopen will start from the default', { sessionId, error: String(err) });
     });
   }
