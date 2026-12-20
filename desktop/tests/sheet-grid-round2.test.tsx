@@ -13,6 +13,16 @@ import { getSheetFind, notifySheetDrawn } from '../src/renderer/components/artif
 import { buildContextMenu } from '../src/renderer/components/context-menu/build-menu';
 import { rangeToTsv } from '../src/renderer/components/artifact-views/sheet-copy';
 import type { ArtifactViewProps } from '../src/renderer/components/artifact-views/types';
+import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
+
+// WHY a CPU budget, not the suite's 30 s wall limit (2026-12-19): every test here renders a sheet in jsdom and the two Find
+// tests walk its DOM and re-mark it after a scroll, all pure CPU: measured alone 3.2-4.8 s of CPU for the two Find tests and
+// 0.6-1.4 s for the rest. In verify.sh --full at load 76-140 on this machine the first Find test took 59 s of WALL time and
+// timed out, and the 7 tests after it failed with a half-torn-down render (cascade). Shrinking the sheet again (98826a4b3 did)
+// cannot help a machine that is 10x oversubscribed, so each test is charged its own CPU (helpers/cpu-budget.ts), which still
+// catches a render or search turning quadratic; the wall limit only catches a hang, and `until` below gets the same limit.
+vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
+budgetCpuPerTest();
 
 const csvProps = (content: string): ArtifactViewProps => ({ path: 'big.csv', content, absolutePath: '/tmp/big.csv', isEditable: false });
 const bigCsv = (rows: number, cols: number) =>
@@ -24,7 +34,7 @@ function scrollTo(el: HTMLElement, top: number, left = 0) {
   act(() => { fireEvent.scroll(el); });
 }
 // WHY a signal, not a sleep: Find marks land after its own debounce, which a fixed wait outruns on a busy machine.
-const until = (check: () => void) => act(async () => { await vi.waitFor(check); });
+const until = (check: () => void) => act(async () => { await vi.waitFor(check, { timeout: CPU_BOUND_WALL_LIMIT_MS }); });
 function copyText(el: HTMLElement): string | null {
   let got: string | null = null;
   fireEvent.copy(el, { clipboardData: { setData: (_t: string, v: string) => { got = v; } } });

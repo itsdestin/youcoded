@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 import { scanSource, scanDir, compare, BASELINE_PATH } from '../scripts/silent-catch-check.mjs';
 
 // R-1 (Destin H-2/H-6): a NEW place that catches a failure and says nothing fails here unless a
@@ -29,7 +30,12 @@ describe('silent-catch detector', () => {
   });
 });
 
-describe('frozen list', () => {
+// WHY a CPU budget (2026-12-19): the real-source test parses every file under src/ with the TypeScript compiler, which is pure CPU
+// (about 5-9 s alone; no timers, no I/O worth naming). At load 76-140 it took over 30 s of WALL time and timed out with nothing
+// wrong in the code. It is charged its own CPU instead (helpers/cpu-budget.ts); a scan turning quadratic still fails, and the
+// wall limit only catches a hang. The same scan runs again as its own step in verify.sh (silentcatch).
+describe('frozen list', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () => {
+  budgetCpuPerTest();
   it('a new swallow fails, and a fixed one forces the list to shrink', () => {
     const base = { 'a.ts': { save: 1 } };
     expect(compare({ 'a.ts': { save: 2 } }, base)[0]).toMatch(/NEW silent catch in a\.ts \(save\)/);
