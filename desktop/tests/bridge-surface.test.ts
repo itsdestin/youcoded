@@ -102,6 +102,7 @@ const PHONE_SILENT: Record<string, string> = Object.fromEntries([
 PHONE_SILENT['performance.drawing'] = 'the phone answers a fixed "drawing with the chip" instead of asking the host';
 const DIFFERENT_CHANNEL: Record<string, string> = {
   'remote.broadcastAction': 'a window asks the app to relay (ui:action:broadcast); a phone sends the relayed message itself (ui:action)',
+  'shell.openChangelog': 'a window asks the app to open the changelog (shell:open-changelog); the phone opens the same page itself through shell:open-external, because the iPhone shell drops window.open',
 };
 // Events the computer listens for that did not reach the phone's listener when pushed in this test. Most belong to
 // things a phone has no part in (extra windows, the buddy, the built-in browser, app updates); some may be real gaps

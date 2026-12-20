@@ -98,6 +98,13 @@ export const WHATS_NEW: Readonly<Record<string, string>> = {
   'chat/games/connect-four#ended-unknown': 'Connect Four ended for a reason the app does not know.',
   // The chat
   'chat#background-expired-cc': 'A background "watcher" that reached its time limit now reads as finished, instead of "Watching" forever (in the activity line under the last reply).',
+  'chat/background#cc': "The Background commands list in a Claude Code chat now follows Claude Code's own list of running work.",
+  'chat/background#native': "The Background commands list in a chat run by the app itself, under the same list.",
+  'first-run#claude-downloading-phone': "On a phone, first-time setup while Claude Code downloads after Log in with Claude: the download step.",
+  'first-run#claude-getting-ready-phone': "On a phone, first-time setup right after Log in with Claude: the getting-ready step before the download starts.",
+  'first-run#claude-installing-phone': "On a phone, first-time setup while Claude Code installs after Log in with Claude, which can take about 40 seconds.",
+  'first-run#claude-tools-phone': "On a phone, first-time setup while the tools Claude Code needs are being set up.",
+  'marketplace/skills#phone-raised': "The Skills marketplace on a phone with the tab bar raised, showing Games and the pinned pages.",
   'chat/background#cc-expired': 'In the Background commands list, a watcher that reached its time limit now shows as Finished.',
   'chat#browser-form': 'The assistant\'s browser filling in a form on a website.',
   'chat#web-visit': 'The question the built-in assistant asks the first time it wants to visit a website (top left of the chat).',
