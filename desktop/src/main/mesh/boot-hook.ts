@@ -126,8 +126,9 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
   let stopAwake: (() => void) | null = null;
   let stopRecords: (() => void) | null = null;
   let stopPlugged: (() => void) | null = null;
+  let stopNight: (() => void) | null = null;
   const teardown = async (): Promise<void> => {
-    stopAwake?.(); stopAwake = null; stopRecords?.(); stopRecords = null; stopPlugged?.(); stopPlugged = null; setSuperHostRole(false); setMoveProbe(null);
+    stopAwake?.(); stopAwake = null; stopRecords?.(); stopRecords = null; stopPlugged?.(); stopPlugged = null; stopNight?.(); stopNight = null; setSuperHostRole(false); setMoveProbe(null);
     chatsThrottle?.cancel(); chatsThrottle = null; tell = null; tellChats = null; tellPresence = null; if (presenceTimer) clearTimeout(presenceTimer);
     (await import('./active')).setActiveMeshUi(null);
     // WHY each step on its own (review): a socket that throws on close must not skip stopping the service
@@ -270,6 +271,11 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     if (sockPath && ((sw.testMode && process.env[KEEPER_ENV] === '1') || process.env[LAUNCHER_ENV] === '1')) superControl = await (await import('../headless/superhost-control')).startControlSocket(svc, sockPath, () => { process.kill(process.pid, 'SIGTERM'); /* WHY: headless-main.ts turns SIGTERM into a clean stop; this is only this process's own pid */ });
     // The role as one shared answer (super-host-role.ts) for the window-close rule, the tray, the login entry, the plugged-in keep-awake and the quiet update.
     setSuperHostRole(superHostSaved); setMoveProbe(() => svc.moveInProgress());
+    // WHY (owner, 2026-12-19): the windowless super-host updates itself at night (headless/superhost-night-update.ts). Only the launcher's own AppImage copy sets both flags.
+    if (process.env[LAUNCHER_ENV] === '1' && process.env.YOUCODED_SUPERHOST_UPDATES === '1') {
+      try { stopNight = await (await import('../headless/superhost-night-update')).startNightUpdate(i.userData, (w, f) => event(w, f)); }
+      catch (cause) { event('night-update-unavailable', { why: cause instanceof Error ? cause.message : 'unknown' }); }
+    }
     // WHY (owner, 2026-12-19): a super-host keeps the computer awake while it is PLUGGED IN, and only then. The windowless Linux box has no Electron, so it asks the kernel and systemd; the app uses its own power monitor and blocker.
     if ((i.platform ?? process.platform) !== 'android') {
       try {

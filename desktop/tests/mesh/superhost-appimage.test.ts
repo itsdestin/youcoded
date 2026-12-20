@@ -1,0 +1,191 @@
+// The super-host's own AppImage: the download, signature and hash chain against a fake release, the copy, the re-extract script, the unit, and the replacement by an update.
+import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { describe, expect, it } from 'vitest';
+import { AppImageDownloadError, appImageLayout, downloadOfficialAppImage, installAppImageFile, PRE_START_SCRIPT, writePreStart, type AppImageSourceDeps } from '../../src/main/headless/superhost-appimage';
+import { createUpdateInstaller } from '../../src/main/update-installer';
+import { stageAppImage } from '../../src/main/update-staging';
+import { runExitPlan } from '../../src/main/update-exit';
+import { hashFileSha256 } from '../../src/main/update-manifest-verify';
+import { unitText } from '../../src/main/headless/superhost-unit';
+import { prepareAppImage, runCli, selfUpdateLines, type CliEnv } from '../../src/main/headless/superhost-cli';
+import { tmp } from './helpers';
+
+const BASE = 'https://github.com/itsdestin/youcoded/releases/download';
+/** A tiny stand-in AppImage: a shell script that, like the real one, unpacks itself into ./squashfs-root when asked. The word inside says which version it is. */
+const fakeAppImage = (version: string): Buffer => Buffer.from(`#!/bin/sh
+if [ "$1" = "--appimage-extract" ]; then mkdir -p squashfs-root/resources && printf '#!/bin/sh\\necho ${version}\\n' > squashfs-root/youcoded && chmod 755 squashfs-root/youcoded && : > squashfs-root/resources/app.asar; exit 0; fi
+echo ${version}
+`);
+
+/** A fake release listing + signed files. `tamper` changes one thing so a check must fail. */
+function fakeRelease(o: { version: string; tamper?: 'signature' | 'file' | 'wrong-tag' | 'none-signed' } ) {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const publicKeyPem = publicKey.export({ type: 'spki', format: 'pem' }) as string;
+  const name = `YouCoded-${o.version}.AppImage`;
+  const file = fakeAppImage(o.version);
+  const manifest = Buffer.from(JSON.stringify({ version: o.tamper === 'wrong-tag' ? '9.9.9' : o.version, assets: [{ name, size: file.length, sha256: crypto.createHash('sha256').update(file).digest('hex') }] }));
+  const sig = crypto.sign(null, manifest, privateKey);
+  if (o.tamper === 'signature') sig[0] ^= 0xff;
+  const served = o.tamper === 'file' ? Buffer.concat([file, Buffer.from('x')]) : file;
+  const assets = [{ name, browser_download_url: `${BASE}/v${o.version}/${name}` }, { name: 'youcoded-release.json', browser_download_url: `${BASE}/v${o.version}/youcoded-release.json` }, { name: 'youcoded-release.json.sig', browser_download_url: `${BASE}/v${o.version}/youcoded-release.json.sig` }];
+  const listing = [{ tag_name: `v${o.version}`, draft: false, prerelease: /-/.test(o.version), html_url: 'x', assets: o.tamper === 'none-signed' ? assets.slice(0, 1) : assets }];
+  const bodies = new Map<string, Buffer>([[assets[0].browser_download_url, served], [assets[1].browser_download_url, manifest], [assets[2].browser_download_url, sig]]);
+  return { listing, bodies, publicKeyPem };
+}
+
+/** The same scripted-response trick the download engine's own tests use: a fake `https.get` that answers from a table. */
+function fakeGet(bodies: Map<string, Buffer>) {
+  return (url: string, cb: (res: any) => void) => {
+    const req = new EventEmitter() as any; req.destroy = () => undefined;
+    setImmediate(() => {
+      const b = bodies.get(url);
+      if (!b) { req.emit('error', new Error('no script')); return; }
+      const res = new EventEmitter() as any; res.statusCode = 200; res.headers = { 'content-length': String(b.length) }; res.resume = () => undefined;
+      cb(res); setImmediate(() => { res.emit('data', b); res.emit('end'); });
+    });
+    return req;
+  };
+}
+
+const depsFor = (rel: ReturnType<typeof fakeRelease>, over: Partial<AppImageSourceDeps> = {}): AppImageSourceDeps => ({
+  arch: 'x64', currentVersion: '0.0.0', say: () => undefined, publicKeyPem: rel.publicKeyPem,
+  getJson: async () => rel.listing,
+  fetchBuffer: async (url) => { const b = rel.bodies.get(url); if (!b) throw new Error('404'); return b; },
+  download: async (url, dir) => (await createUpdateInstaller({ cacheDir: dir, platform: 'linux', httpsGet: fakeGet(rel.bodies) as never, onProgress: () => undefined }).startDownload(url)).filePath,
+  ...over,
+});
+
+describe('downloading the official AppImage for a package install', () => {
+  it('downloads the newest release and checks signature, size and hash with the app\'s own check', async () => {
+    const rel = fakeRelease({ version: '1.4.0' });
+    const dir = tmp('dl-');
+    const r = await downloadOfficialAppImage(depsFor(rel), dir);
+    expect(r.version).toBe('1.4.0');
+    expect(fs.readFileSync(r.file).equals(fakeAppImage('1.4.0'))).toBe(true);
+  });
+  it('refuses a forged signature, a changed file, a wrong version and an unsigned release, and keeps nothing', async () => {
+    for (const [tamper, why] of [['signature', 'bad-signature'], ['file', 'bad-file'], ['wrong-tag', 'bad-file'], ['none-signed', 'no-release']] as const) {
+      const dir = tmp('dl-bad-');
+      await expect(downloadOfficialAppImage(depsFor(fakeRelease({ version: '1.4.0', tamper })), dir)).rejects.toMatchObject({ why });
+      expect(fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.AppImage')) : []).toEqual([]);
+    }
+  });
+  it('names a download that cannot be reached, and refuses an ARM computer before any download', async () => {
+    const rel = fakeRelease({ version: '1.4.0' });
+    await expect(downloadOfficialAppImage(depsFor(rel, { getJson: async () => { throw new Error('offline'); } }), tmp('dl-'))).rejects.toMatchObject({ why: 'network' });
+    let asked = 0;
+    await expect(downloadOfficialAppImage(depsFor(rel, { arch: 'arm64', getJson: async () => { asked++; return rel.listing; } }), tmp('dl-'))).rejects.toBeInstanceOf(AppImageDownloadError);
+    expect(asked).toBe(0);
+  });
+});
+
+describe('the super-host copy: stable path, extract before every start, replaced by an update', () => {
+  const sh = (file: string, ...args: string[]) => execFileSync('/bin/sh', [file, ...args], { encoding: 'utf8' });
+  it('copies an AppImage to the stable path once and never onto itself', async () => {
+    const home = tmp('home-'); const l = appImageLayout(home, path.join(home, 'ud'));
+    expect(l.target).toBe(path.join(home, '.local', 'bin', 'YouCoded.AppImage'));
+    const src = path.join(tmp('src-'), 'Downloaded.AppImage'); fs.writeFileSync(src, fakeAppImage('1.0.0'), { mode: 0o644 });
+    await installAppImageFile(src, l.target);
+    expect(fs.statSync(l.target).mode & 0o777).toBe(0o755);
+    await installAppImageFile(l.target, l.target);
+    expect(fs.readdirSync(path.dirname(l.target))).toEqual(['YouCoded.AppImage']);
+  });
+  it('the start script unpacks when there is no copy or the AppImage is newer, and does nothing otherwise', async () => {
+    const home = tmp('home-'); const l = appImageLayout(home, path.join(home, 'ud'));
+    fs.mkdirSync(path.dirname(l.target), { recursive: true }); fs.writeFileSync(l.target, fakeAppImage('1.0.0'), { mode: 0o755 });
+    await writePreStart(l.preStart);
+    expect(fs.readFileSync(l.preStart, 'utf8')).toBe(PRE_START_SCRIPT);
+    sh(l.preStart, l.target, l.appDir);
+    expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('1.0.0');
+    const marker = path.join(l.appDir, '.from-appimage'); const first = fs.statSync(marker).mtimeMs;
+    sh(l.preStart, l.target, l.appDir);                              // same file: nothing happens
+    expect(fs.statSync(marker).mtimeMs).toBe(first);
+    expect(fs.existsSync(`${l.appDir}.new`)).toBe(false);
+  });
+  it('an update that renames a new file over the AppImage is picked up by the next start, in the same place', async () => {
+    const home = tmp('home-'); const l = appImageLayout(home, path.join(home, 'ud'));
+    fs.mkdirSync(path.dirname(l.target), { recursive: true }); fs.writeFileSync(l.target, fakeAppImage('1.0.0'), { mode: 0o755 });
+    await writePreStart(l.preStart); sh(l.preStart, l.target, l.appDir);
+    // the update code's own steps: stage beside the running file, then the exit step renames it over
+    const dl = path.join(tmp('upd-'), 'YouCoded-2.0.0.AppImage'); fs.writeFileSync(dl, fakeAppImage('2.0.0'));
+    const staged = await stageAppImage({ filePath: dl, version: '2.0.0', runningAppImage: l.target, expectedSha256: await hashFileSha256(dl), hashFile: hashFileSha256 });
+    expect(fs.readdirSync(path.dirname(l.target)).sort()).toEqual([staged, 'YouCoded.AppImage'].sort());
+    const warnings: string[] = [];
+    expect(runExitPlan({ kind: 'appimage', version: '2.0.0', staged: path.join(path.dirname(l.target), staged), target: l.target }, true, { attemptPath: path.join(tmp('att-'), 'attempt.json'), failures: 0, relaunch: () => undefined, warn: (m) => warnings.push(m) })).toBe(true);
+    expect(fs.readdirSync(path.dirname(l.target))).toEqual(['YouCoded.AppImage']);
+    fs.utimesSync(l.target, new Date(Date.now() + 5_000), new Date(Date.now() + 5_000));   // the rename gave it a fresh time; make the order certain on a coarse clock
+    sh(l.preStart, l.target, l.appDir);
+    expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('2.0.0');
+  });
+  it('the unit runs the extracted copy, unpacks first, names the AppImage for the update code and restarts after any exit', () => {
+    const l = appImageLayout('/home/u', '/home/u/.local/share/youcoded-superhost');
+    const t = unitText({ nodePath: '/x', launcherPath: '/x.js', userDataDir: '/home/u/.local/share/youcoded-superhost', appImage: { file: l.target, exec: l.exec, launcher: l.launcher, preStart: l.preStart, appDir: l.appDir } });
+    expect(t).toContain(`ExecStart="${l.exec}" "${l.launcher}" start`);
+    expect(t).toContain(`ExecStartPre=/bin/sh "${l.preStart}" "${l.target}" "${l.appDir}"`);
+    expect(t).toContain(`Environment="APPIMAGE=${l.target}"`);
+    expect(t).toContain('Environment=YOUCODED_SUPERHOST_UPDATES=1');
+    expect(t).toContain('Environment=ELECTRON_RUN_AS_NODE=1');
+    expect(t).toContain('Restart=always');
+    expect(t).toContain('RestartPreventExitStatus=3');
+    expect(t).toContain('TimeoutStartSec=15min');
+  });
+});
+
+describe('setup puts the super-host copy in place', () => {
+  const env = (root: string, extra: Record<string, string> = {}): CliEnv => {
+    const run = async (cmd: string, args: string[]) => { try { return { code: 0, out: execFileSync(cmd, args, { encoding: 'utf8' }) }; } catch { return { code: 1, out: '' }; } };
+    return { env: { HOME: path.join(root, 'home'), XDG_DATA_HOME: path.join(root, 'data'), XDG_CONFIG_HOME: path.join(root, 'cfg'), ...extra }, home: path.join(root, 'home'), nodePath: '/x', launcherPath: '/x.js', platform: 'linux', arch: 'x64', run };
+  };
+  it('from a package: says the installed app stays, downloads and verifies the official copy, installs and unpacks it', async () => {
+    const root = tmp('setup-pkg-'); const rel = fakeRelease({ version: '1.4.0' }); const out: string[] = [];
+    const c: CliEnv = { ...env(root), appImageSource: depsFor(rel) };
+    const l = appImageLayout(c.home, superHostPathsOf(c));
+    expect(await prepareAppImage(c, l, { readLine: async () => null, print: (x) => out.push(x), sleep: async () => undefined })).toBe(true);
+    expect(out).toEqual(['Your installed YouCoded stays as it is. The super-host uses its own copy, which updates itself.']);
+    expect(fs.readFileSync(l.target).equals(fakeAppImage('1.4.0'))).toBe(true);
+    expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('1.4.0');
+    expect(fs.existsSync(path.join(superHostPathsOf(c), 'download'))).toBe(false);          // the download folder is cleaned up
+  });
+  it('from an AppImage: copies that file, downloads nothing and does not say the package line', async () => {
+    const root = tmp('setup-ai-'); const src = path.join(tmp('src-'), 'YouCoded-3.0.0.AppImage'); fs.writeFileSync(src, fakeAppImage('3.0.0'), { mode: 0o755 });
+    const c: CliEnv = { ...env(root, { APPIMAGE: src }), appImageSource: { getJson: async () => { throw new Error('must not download'); } } };
+    const l = appImageLayout(c.home, superHostPathsOf(c)); const out: string[] = [];
+    expect(await prepareAppImage(c, l, { readLine: async () => null, print: (x) => out.push(x), sleep: async () => undefined })).toBe(true);
+    expect(out).toEqual([]);
+    expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('3.0.0');
+  });
+  it('a failed or refused download stops setup with what to do and leaves nothing installed', async () => {
+    for (const [tamper, line] of [['signature', 'The download did not pass its safety check, so it was not used.']] as const) {
+      const root = tmp('setup-bad-'); const c: CliEnv = { ...env(root), appImageSource: depsFor(fakeRelease({ version: '1.4.0', tamper })) }; const out: string[] = [];
+      const l = appImageLayout(c.home, superHostPathsOf(c));
+      expect(await prepareAppImage(c, l, { readLine: async () => null, print: (x) => out.push(x), sleep: async () => undefined })).toBe(false);
+      expect(out).toContain(line); expect(out).toContain('Nothing was changed. Run setup again later.');
+      expect(fs.existsSync(l.target)).toBe(false);
+    }
+    const root = tmp('setup-off-'); const out: string[] = [];
+    const c: CliEnv = { ...env(root), appImageSource: depsFor(fakeRelease({ version: '1.4.0' }), { getJson: async () => { throw new Error('offline'); } }) };
+    expect(await prepareAppImage(c, appImageLayout(c.home, superHostPathsOf(c)), { readLine: async () => null, print: (x) => out.push(x), sleep: async () => undefined })).toBe(false);
+    expect(out).toContain('Check the internet connection, then run setup again.');
+  });
+  it('on an ARM computer setup says plainly that it is not supported yet and starts nothing', async () => {
+    const root = tmp('setup-arm-'); const out: string[] = []; let started = 0;
+    const code = await runCli(['setup'], { ...env(root), arch: 'arm64', startBackend: async () => { started++; } }, { readLine: async () => null, print: (x) => out.push(x), sleep: async () => undefined });
+    expect(code).toBe(1); expect(started).toBe(0);
+    expect(out).toEqual(['This computer is not supported yet.', 'The super-host needs an Intel or AMD computer for now.']);
+    expect(fs.existsSync(path.join(root, 'data'))).toBe(false);
+  });
+  it('status only says it cannot update itself when its own copy is missing, and says how to fix it', async () => {
+    const root = tmp('status-'); const c = env(root);
+    expect(await selfUpdateLines(c)).toEqual(['It cannot update itself: its own copy of YouCoded is missing.', 'To fix it, run: youcoded-superhost setup']);
+    const l = appImageLayout(c.home, superHostPathsOf(c));
+    fs.mkdirSync(path.dirname(l.target), { recursive: true }); fs.writeFileSync(l.target, 'x', { mode: 0o755 });
+    fs.mkdirSync(l.appDir, { recursive: true }); fs.writeFileSync(l.exec, 'x', { mode: 0o755 });
+    expect(await selfUpdateLines(c)).toEqual([]);
+  });
+});
+
+function superHostPathsOf(c: CliEnv): string { return path.join(c.env.XDG_DATA_HOME as string, 'youcoded-superhost'); }

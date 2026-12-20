@@ -16,6 +16,9 @@ export interface UnitInput {
   launcherPath: string;
   /** The app's data folder this super-host uses (kept separate from the desktop app's own). */
   userDataDir: string;
+  /** The super-host's own AppImage copy (superhost-appimage.ts). When given, the unit runs the EXTRACTED copy, re-extracts before every start, tells the update code where the
+   *  AppImage lives (APPIMAGE) and restarts after ANY exit, because an update replaces the file and then exits so the new one starts. */
+  appImage?: { file: string; exec: string; launcher: string; preStart: string; appDir: string };
 }
 
 /** systemd splits ExecStart on spaces and expands % (and $ in ExecStart): quote the word, double the %, escape the quote characters. Control characters and relative paths are refused (a newline could add a line to the file). */
@@ -39,14 +42,23 @@ export function unitText(i: UnitInput): string {
     '',
     '[Service]',
     'Type=simple',
+    // WHY: unpacking the app before a start can take a few minutes on a small computer; systemd's default would give up after 90 seconds
+    'TimeoutStartSec=15min',
     // WHY these three variables: the launcher names this a Linux keeper and gives it its own data folder; none of them is a secret.
     // WHY ELECTRON_RUN_AS_NODE: the installed app is one Electron binary and no `node` exists on the box; this makes the binary run the launcher as a plain program (the app's fuse for it stays on, see electron-builder.yml). Harmless under a real node.
     'Environment=ELECTRON_RUN_AS_NODE=1',
     'Environment=YOUCODED_HEADLESS_PLATFORM=linux',
     `Environment=${quote(`YOUCODED_USER_DATA=${i.userDataDir}`, false)}`,
-    `ExecStart=${absWord(i.nodePath)} ${absWord(i.launcherPath)} start`,
-    // WHY on-failure with a pause: a crash comes back by itself; a refusal (no secret store) exits with a named code and is NOT retried in a tight loop.
-    'Restart=on-failure',
+    ...(i.appImage ? [
+      `Environment=${quote(`APPIMAGE=${i.appImage.file}`, false)}`,
+      // WHY: switches on the super-host's own update service (update-service.ts updatesPackaged); nothing else reads it
+      'Environment=YOUCODED_SUPERHOST_UPDATES=1',
+      `ExecStartPre=/bin/sh ${absWord(i.appImage.preStart)} ${absWord(i.appImage.file)} ${absWord(i.appImage.appDir)}`,
+      `ExecStart=${absWord(i.appImage.exec)} ${absWord(i.appImage.launcher)} start`,
+    ] : [`ExecStart=${absWord(i.nodePath)} ${absWord(i.launcherPath)} start`]),
+    // WHY always (with an AppImage) and on-failure otherwise: the night update replaces the AppImage and then exits cleanly so the new version starts; a crash comes back by itself too.
+    // A refusal (a lost key, a damaged key file) exits with a named code and is NOT retried in a tight loop (RestartPreventExitStatus), and `systemctl stop` is a stop, not an exit.
+    i.appImage ? 'Restart=always' : 'Restart=on-failure',
     'RestartSec=15',
     'RestartPreventExitStatus=3',
     '',

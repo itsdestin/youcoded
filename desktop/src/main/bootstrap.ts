@@ -24,6 +24,9 @@ if (process.env.YOUCODED_COMPILE_CACHE !== '0') {
 // hooks, servers, windows and state writes) entirely out of the helper process.
 if (process.env.YOUCODED_KEYCHAIN_HELPER === '1') {
   require('./providers/keychain-helper');
+} else if (process.argv.includes('--super-host')) {
+  // WHY: `YouCoded --super-host setup|status|stop|...` is the super-host's command line (headless/superhost-entry.ts); it must never open a window or start the app
+  require('./headless/superhost-entry');
 } else {
   require('./main');
   // Every module main.ts loads at startup has compiled by now (its requires are synchronous): save them for the next

@@ -195,7 +195,7 @@ describe('pairing a box with no screen', () => {
       const screen = await mk('Desktop'); const box = await mkBox();
       await screen.createSet(); await screen.openRelay(); await until(() => screen.status().relay === 'ready', 'screen on relay');
       const root = tmp('setup-'); const home = path.join(root, 'home');
-      const cli: CliEnv = { env: { USER: 'u', XDG_DATA_HOME: path.join(root, 'data'), XDG_CONFIG_HOME: path.join(root, 'config') }, home, nodePath: '/opt/YouCoded/youcoded', launcherPath: '/opt/YouCoded/resources/app.asar/dist/main/headless/superhost-main.js', platform: 'linux' };
+      const cli: CliEnv = { env: { USER: 'u', XDG_DATA_HOME: path.join(root, 'data'), XDG_CONFIG_HOME: path.join(root, 'config') }, home, nodePath: '/opt/YouCoded/youcoded', launcherPath: '/opt/YouCoded/resources/app.asar/dist/main/headless/superhost-main.js', platform: 'linux', arch: 'x64', prepareAppImage: async () => true /* WHY faked: the download and unpacking have their own tests (superhost-appimage.test.ts) */ };
       const p = superHostPaths(cli);
       let quits = 0; let starts = 0; let sock: { close(): Promise<void> } | null = null;
       const open = async () => { sock = await startControlSocket(box, p.socket, () => { quits++; void sock?.close(); }); socks.push({ close: async () => { await sock?.close().catch(() => undefined /* benign: already closed by quit */); } }); };
@@ -215,7 +215,7 @@ describe('pairing a box with no screen', () => {
       expect(w.box.status().keeper).toBe(true);
       expect(JSON.parse(fs.readFileSync(path.join(w.p.userData, 'mesh-switch.json'), 'utf8'))).toEqual({ enabled: true });
       const unit = path.join(w.p.configDir, 'systemd', 'user', UNIT_NAME);
-      expect(fs.readFileSync(unit, 'utf8')).toContain('ExecStart="/opt/YouCoded/youcoded" "/opt/YouCoded/resources/app.asar/dist/main/headless/superhost-main.js" start');
+      expect(fs.readFileSync(unit, 'utf8')).toContain(`ExecStart="${path.join(w.p.userData, 'app', 'youcoded')}" "${path.join(w.p.userData, 'app', 'resources', 'app.asar', 'dist', 'main', 'headless', 'superhost-main.js')}" start`);
       expect(m.calls).toEqual(['systemctl --user daemon-reload', `systemctl --user enable --now ${UNIT_NAME}`, 'loginctl show-user u --property=Linger --value', 'loginctl enable-linger u']);
       expect(out.join('\n')).toContain('Turned on running with nobody logged in.');
       expect(out.join('\n')).toContain('Tip: Claude can run commands on this computer.');
@@ -263,12 +263,10 @@ describe('pairing a box with no screen', () => {
       expect(w.counts().starts).toBe(2);                                          // it was brought back up so the box is not left dead
     });
 
-    it('refuses the AppImage and other systems by name before starting anything', async () => {
+    it('refuses other systems by name before starting anything', async () => {
       const w = await world(); const out: string[] = [];
-      expect(await runCli(['setup'], { ...w.cli, env: { ...w.cli.env, APPIMAGE: '/x/YouCoded.AppImage' }, startBackend: w.start }, typist([], out))).toBe(1);
       expect(await runCli(['setup'], { ...w.cli, platform: 'darwin', startBackend: w.start }, typist([], out))).toBe(1);
       expect(w.counts().starts).toBe(0);
-      expect(out.join('\n')).toContain('not the AppImage');
       expect(fs.existsSync(path.join(w.p.userData, 'mesh-switch.json'))).toBe(false);
     });
 
@@ -280,8 +278,7 @@ describe('pairing a box with no screen', () => {
       out.length = 0;
       expect(await runCli(['status'], { ...w.cli, run: m.run }, typist([], out))).toBe(0);
       expect(out).toContain('This computer is not in a set yet. Run: youcoded-superhost setup');
-      expect(out).toContain('It cannot update itself: installing an update needs an administrator password.');
-      expect(out).toContain('When a new version comes out, install it yourself.');
+      expect(out).toContain('It cannot update itself: its own copy of YouCoded is missing.');   // the fake setup never made one
       expect(await runCli(['stop'], { ...w.cli, run: m.run }, typist([], out))).toBe(0);
       expect(m.calls).toContain(`systemctl --user stop ${UNIT_NAME}`);
       await until(() => w.counts().quits === 1, 'the quit is carried out');

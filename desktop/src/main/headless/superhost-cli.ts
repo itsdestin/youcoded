@@ -13,31 +13,38 @@ import path from 'path';
 import { installUnit, uninstallUnit, UNIT_NAME } from './superhost-unit';
 import { pairWithoutScreen, type PairIo } from './superhost-pair';
 import { socketTarget, type PairTarget } from './superhost-control';
+import { AppImageDownloadError, appImageLayout, defaultDownloadDir, downloadOfficialAppImage, installAppImageFile, realSourceDeps, writePreStart, type AppImageLayout } from './superhost-appimage';
 
 export interface RunResult { code: number; out: string }
 export interface CliEnv {
   env: NodeJS.ProcessEnv; home: string; nodePath: string; launcherPath: string;
   platform?: NodeJS.Platform;
   /** Run a program and wait (systemctl, loginctl). Never a shell. */
-  run?: (cmd: string, args: string[]) => Promise<RunResult>;
-  /** Start the windowless backend detached from this terminal; its words go to `logFile`. */
-  startBackend?: (logFile: string) => Promise<void>;
+  run?: (cmd: string, args: string[], timeoutMs?: number) => Promise<RunResult>;
+  /** Start the windowless backend detached from this terminal; its words go to `logFile`. `cmd` is exactly what the start-at-login unit runs. */
+  startBackend?: (logFile: string, cmd: StartCommand) => Promise<void>;
+  /** The processor type (process.arch). */
+  arch?: string;
+  /** Get the super-host's own AppImage in place and extracted (see prepareAppImage). Replaceable so tests do not download or extract. */
+  prepareAppImage?: (c: CliEnv, layout: AppImageLayout, io: PairIo) => Promise<boolean>;
   /** Replaceable so tests can talk to a fake instead of a socket. */
   target?: (socket: string) => PairTarget;
+  /** Test seam for the download (network, folder). */
+  appImageSource?: Partial<import('./superhost-appimage').AppImageSourceDeps>;
 }
+export interface StartCommand { exec: string; args: string[]; env: Record<string, string> }
 export const realCliEnv = (launcherPath: string): CliEnv => ({
   env: process.env, home: os.homedir(), nodePath: process.execPath, launcherPath, platform: process.platform,
-  run: (cmd, args) => new Promise((res) => execFile(cmd, args, { timeout: 30_000 }, (err, out, errOut) => res({ code: err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as unknown as { code: number }).code : 1) : 0, out: `${out}${errOut}` }))),
-  startBackend: async (logFile) => {
+  run: (cmd, args, timeoutMs) => new Promise((res) => execFile(cmd, args, { timeout: timeoutMs ?? 30_000 }, (err, out, errOut) => res({ code: err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as unknown as { code: number }).code : 1) : 0, out: `${out}${errOut}` }))),
+  startBackend: async (logFile, cmd) => {
     await fs.promises.mkdir(path.dirname(logFile), { recursive: true, mode: 0o700 });
     const fd = await fs.promises.open(logFile, 'a', 0o600);
-    // WHY the same program and launcher file with `start`: a copy that behaves exactly like the one the start-at-login unit runs
-    const child = spawn(process.execPath, [ownLauncher(), 'start'], { detached: true, stdio: ['ignore', fd.fd, fd.fd], env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+    // WHY the same program, launcher and settings as the start-at-login unit: a copy that behaves exactly like the one the unit runs
+    const child = spawn(cmd.exec, cmd.args, { detached: true, stdio: ['ignore', fd.fd, fd.fd], env: { ...process.env, ...cmd.env } });
     child.unref();
     await fd.close();
   },
 });
-function ownLauncher(): string { return process.argv[1] ?? __filename; }
 
 /** The folders a super-host uses: its own data (never the desktop app's), the control socket inside it, and the owner's user-unit config folder. Pure: creates nothing. */
 export function superHostPaths(c: CliEnv): { userData: string; socket: string; configDir: string; log: string } {
@@ -55,9 +62,6 @@ const REASONS: Record<string, string> = {
 };
 const MAX_START_WAIT = 120; // x 500 ms
 
-/** The AppImage is a loose file that mounts itself somewhere temporary on each run: a start-at-login unit cannot point at it. */
-const isAppImage = (c: CliEnv): boolean => !!c.env.APPIMAGE || /\/\.mount_[^/]+\//.test(c.nodePath);
-
 /** The Mesh is off by default in every data folder; running setup is the deliberate act that turns it on in THIS super-host folder (never the desktop app's). Same file the app reads (mesh/config.ts). */
 async function switchMeshOnHere(userData: string): Promise<void> {
   const file = path.join(userData, 'mesh-switch.json');
@@ -67,14 +71,42 @@ async function switchMeshOnHere(userData: string): Promise<void> {
   await fs.promises.rename(tmp, file);
 }
 
-/** Can the windowless super-host install its own updates? NOT YET, on any install: it has no update service of its own, and a package install would also need an administrator password.
- *  WHY said out loud: an always-on box that never updates is a security risk, so `status` must not let it look fine. When the box gains its own updater this returns true for the installs that can use it and the lines below go quiet. */
-export function superHostCanUpdateItself(): boolean { return false; }
-export function selfUpdateLines(c: CliEnv): string[] {
-  if (superHostCanUpdateItself()) return [];
-  return isAppImage(c)
-    ? ['It cannot update itself. Replace the AppImage with the new version yourself.']
-    : ['It cannot update itself: installing an update needs an administrator password.', 'When a new version comes out, install it yourself.'];
+/** What `status` says when the super-host's own updating cannot work: its own copy of YouCoded is missing or its folder cannot be written. (Setup refuses to finish without a working copy, so this is a safety net for a copy that was deleted or a disk that changed.) Empty when all is well. */
+export async function selfUpdateLines(c: CliEnv): Promise<string[]> {
+  const l = appImageLayout(c.env.HOME || c.home, superHostPaths(c).userData);
+  const ok = await fs.promises.access(l.target, fs.constants.X_OK).then(() => fs.promises.access(path.dirname(l.target), fs.constants.W_OK)).then(() => fs.promises.access(l.exec, fs.constants.X_OK)).then(() => true, () => false);
+  return ok ? [] : ['It cannot update itself: its own copy of YouCoded is missing.', 'To fix it, run: youcoded-superhost setup'];
+}
+
+/** Say why the AppImage step failed, in plain words, and what to do. */
+function downloadFailureLines(e: unknown): string[] {
+  const why = e instanceof AppImageDownloadError ? e.why : 'network';
+  if (why === 'unsupported-arch') return ['This computer is not supported yet.', 'The super-host needs an Intel or AMD computer for now.'];
+  if (why === 'bad-signature' || why === 'bad-file') return ['The download did not pass its safety check, so it was not used.', 'Nothing was changed. Run setup again later.'];
+  return ["Could not download the super-host's copy of YouCoded.", 'Check the internet connection, then run setup again.'];
+}
+
+/** Put the super-host's own AppImage in place and extract it. From an AppImage: that file is copied. From a package: the official AppImage is downloaded and checked. Prints and returns false on failure. */
+export async function prepareAppImage(c: CliEnv, l: AppImageLayout, io: PairIo): Promise<boolean> {
+  const p = superHostPaths(c);
+  try {
+    const mine = c.env.APPIMAGE;
+    if (mine) await installAppImageFile(mine, l.target);
+    else {
+      io.print('Your installed YouCoded stays as it is. The super-host uses its own copy, which updates itself.');
+      const dir = defaultDownloadDir(p.userData);
+      const d = await downloadOfficialAppImage({ ...realSourceDeps({ say: (x) => io.print(x) }), currentVersion: c.env.YOUCODED_APP_VERSION ?? '0.0.0', arch: c.arch ?? process.arch, ...(c.appImageSource ?? {}) }, dir);
+      await installAppImageFile(d.file, l.target);
+      await fs.promises.rm(dir, { recursive: true, force: true });
+    }
+    await writePreStart(l.preStart);
+    const r = await c.run!('/bin/sh', [l.preStart, l.target, l.appDir], 15 * 60_000);
+    if (r.code !== 0) { io.print('Could not unpack the super-host\'s copy of YouCoded.'); io.print(`To try again, run: youcoded-superhost setup`); return false; }
+    return true;
+  } catch (e) {
+    for (const x of downloadFailureLines(e)) io.print(x);
+    return false;
+  }
 }
 
 async function isUp(c: CliEnv, sock: string): Promise<PairTarget | null> {
@@ -85,12 +117,17 @@ async function isUp(c: CliEnv, sock: string): Promise<PairTarget | null> {
 async function setup(c: CliEnv, io: PairIo): Promise<number> {
   const p = superHostPaths(c); const run = c.run!; const platform = c.platform ?? process.platform;
   if (platform !== 'linux') { io.print('Setup only works on Linux for now.'); return 1; }
-  if (isAppImage(c)) { io.print('Setup needs the installed app (the .deb, .rpm or Arch package), not the AppImage. The AppImage cannot start itself at login.'); return 1; }
+  // WHY refused up front: there is no ARM AppImage yet (the Raspberry Pi build comes later), and the Intel one would download and then not run
+  if ((c.arch ?? process.arch) !== 'x64') { for (const l of downloadFailureLines(new AppImageDownloadError('unsupported-arch'))) io.print(l); return 1; }
+  const layout = appImageLayout(c.env.HOME || c.home, p.userData);
+  const startCmd: StartCommand = { exec: layout.exec, args: [layout.launcher, 'start'], env: { ELECTRON_RUN_AS_NODE: '1', APPIMAGE: layout.target, YOUCODED_SUPERHOST_UPDATES: '1', YOUCODED_USER_DATA: p.userData } };
   let target = await isUp(c, p.socket); let weStarted = false;
   if (!target) {
+    // WHY only when nothing is running: a super-host that is already up has its own copy and updates it itself; running setup again must not download or unpack anything
+    if (!(await (c.prepareAppImage ?? prepareAppImage)(c, layout, io))) return 1;
     io.print('Starting the super-host on this computer...');
     await switchMeshOnHere(p.userData);
-    try { await c.startBackend!(p.log); } catch { io.print(`Could not start it. Look at ${p.log}.`); return 1; }
+    try { await c.startBackend!(p.log, startCmd); } catch { io.print(`Could not start it. Look at ${p.log}.`); return 1; }
     weStarted = true;
     for (let i = 0; i < MAX_START_WAIT && !target; i++) { await io.sleep(500); target = await isUp(c, p.socket); }
     if (!target) { io.print(`It did not start. Look at ${p.log}.`); return 1; }
@@ -105,7 +142,7 @@ async function setup(c: CliEnv, io: PairIo): Promise<number> {
     if (!r.ok) { io.print(`Could not make this computer the super-host. ${REASONS[r.reason ?? ''] ?? 'Try again.'}`); return 1; }
   }
   // start at login: the unit owns the process from here on, so a copy we started ourselves steps aside first (two copies on one folder would clash)
-  const unit = await installUnit(p.configDir, { nodePath: c.nodePath, launcherPath: c.launcherPath, userDataDir: p.userData });
+  const unit = await installUnit(p.configDir, { nodePath: c.nodePath, launcherPath: c.launcherPath, userDataDir: p.userData, appImage: { file: layout.target, exec: layout.exec, launcher: layout.launcher, preStart: layout.preStart, appDir: layout.appDir } });
   if (weStarted) {
     await t.quit().catch(() => ({ ok: false }));
     for (let i = 0; i < 40 && (await isUp(c, p.socket)); i++) await io.sleep(250);
@@ -113,7 +150,7 @@ async function setup(c: CliEnv, io: PairIo): Promise<number> {
   const reload = await run('systemctl', ['--user', 'daemon-reload']);
   const enable = reload.code === 0 ? await run('systemctl', ['--user', 'enable', '--now', UNIT_NAME]) : reload;
   if (enable.code !== 0) {
-    if (weStarted) await c.startBackend!(p.log).catch(() => undefined /* benign: the message below already tells the person it is not set up */);
+    if (weStarted) await c.startBackend!(p.log, startCmd).catch(() => undefined /* benign: the message below already tells the person it is not set up */);
     io.print('This computer is the super-host, but it could not be set to start at login.');
     io.print(`To do it yourself, run: systemctl --user enable --now ${UNIT_NAME}`);
     return 1;
@@ -147,7 +184,7 @@ export async function runCli(argv: string[], c: CliEnv, io: PairIo): Promise<num
     io.print(s.inSet && !s.alone ? (s.keeper ? 'This computer is your super-host.' : 'This computer is in your set, but is not the super-host.') : 'This computer is not in a set yet. Run: youcoded-superhost setup');
     const en = await full.run!('systemctl', ['--user', 'is-enabled', UNIT_NAME]);
     io.print(en.code === 0 ? 'It starts at login.' : 'It does not start at login.');
-    for (const l of selfUpdateLines(full)) io.print(l);
+    for (const l of await selfUpdateLines(full)) io.print(l);
     return 0;
   }
   if (cmd === 'stop') {
