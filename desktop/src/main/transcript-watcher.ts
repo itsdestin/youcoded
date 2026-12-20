@@ -4,6 +4,7 @@ import path from 'path';
 import os from 'os';
 import { EventEmitter } from 'events';
 import { TranscriptEvent, StampableEvent } from '../shared/types';
+import type { CompactBoundary } from '../shared/transcript-event-types';
 import { SubagentIndex } from './subagent-index';
 import { SubagentWatcher } from './subagent-watcher';
 import { WorkflowWatcher, workflowRunDirOf } from './workflow-watcher';
@@ -42,6 +43,8 @@ export interface TurnUsageTally {
   promptsByParent?: Map<string, string>;
   /** When the latest compaction boundary line was written, until the summary after it is read: see the compact-summary branch. */
   compactBoundaryAt?: number;
+  /** What that boundary line says about the compaction: who started it and how many tokens it held before and after. */
+  compactBoundary?: CompactBoundary;
 }
 
 export function emptyTurnUsageTally(): TurnUsageTally {
@@ -126,6 +129,13 @@ export function parseTranscriptLine(
   // Not matched by parentUuid: attachment lines usually sit between the two (owner's transcripts, 2026-12).
   if (parsed?.type === 'system' && parsed.subtype === 'compact_boundary') {
     if (recordedAt) tally.compactBoundaryAt = recordedAt;
+    // WHY the trigger: it is Claude Code's own word that a compaction really happened here. The app used to infer that from a typed
+    // /compact beside the summary, so automatic ones drew nothing, and typed ones lost their divider on reopening once Claude Code
+    // began writing the command AFTER its summary (2026-12).
+    const meta = parsed.compactMetadata;
+    const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+    tally.compactBoundary = meta?.trigger === 'auto' || meta?.trigger === 'manual'
+      ? { trigger: meta.trigger, tokensBefore: count(meta.preTokens), tokensAfter: count(meta.postTokens) } : undefined;
     return [];
   }
 
@@ -159,14 +169,16 @@ export function parseTranscriptLine(
       // The compaction's real time: its boundary's when that is later (a precomputed summary), else the summary's own.
       // An old summary read again pairs with its own old boundary, so it still never passes for a new compaction.
       const compactedAt = Math.max(recordedAt, tally.compactBoundaryAt ?? 0);
+      const boundary = tally.compactBoundary;
       delete tally.compactBoundaryAt;
+      delete tally.compactBoundary;
       events.push({
         type: 'compact-summary',
         sessionId,
         uuid,
         // WHY: delayed delivery/replay must not relabel when compaction occurred.
         timestamp: compactedAt || timestamp,
-        data: { ...(summary ? { summary } : {}), sourceTimestamp: compactedAt },
+        data: { ...(summary ? { summary } : {}), sourceTimestamp: compactedAt, ...(boundary ? { boundary } : {}) },
       });
       return events;
     }
@@ -230,6 +242,8 @@ export function parseTranscriptLine(
     // an ordinary-looking plugin row before its real command/summary. Neither is a new chat turn.
     const bridgeCommand = parsed.origin?.kind === 'plugin' && parsed.origin.name === 'youcoded-control-bridge' && parsed.origin.asUser !== true;
     if (bridgeCommand && /^\/compact(?:[ \t]|$)/.test(rawUserText)) return [];
+    // A size picked in the Context popup is not something the user said. Typed in the terminal, it still shows as a command.
+    if (bridgeCommand && (slashCommandText(rawUserText) ?? rawUserText).startsWith('/autocompact')) return [];
     const switchedTo = modelSwitchFromStdout(rawUserText);
     if (switchedTo) return [{ type: 'model-switch', sessionId, uuid, timestamp, data: { model: switchedTo } }];
     if (/^\s*<command-name>/.test(rawUserText)) {

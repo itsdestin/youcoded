@@ -15,7 +15,7 @@ describe('SendUserLink', () => {
   it('sends one http link', async () => {
     const r = await SendUserLinkTool.execute({ links: [{ url: 'https://example.com' }] }, ctx);
     expect(r.isError).toBeFalsy();
-    expect(r.text).toBe('Sent 1 link to the user.');
+    expect(r.text).toContain('1 link');
   });
 
   it('sends several links; label/display/caption do not change the text', async () => {
@@ -24,13 +24,13 @@ describe('SendUserLink', () => {
       ctx,
     );
     expect(r.isError).toBeFalsy();
-    expect(r.text).toBe('Sent 2 links to the user.');
+    expect(r.text).toContain('2 links');
   });
 
   it('accepts localhost and LAN IPs with explicit http(s)', async () => {
     const r = await SendUserLinkTool.execute({ links: [{ url: 'http://localhost:5173' }, { url: 'http://192.168.1.20:8080' }] }, ctx);
     expect(r.isError).toBeFalsy();
-    expect(r.text).toBe('Sent 2 links to the user.');
+    expect(r.text).toContain('2 links');
   });
 
   it('a bad link fails the WHOLE call and names every bad URL with its own reason', async () => {

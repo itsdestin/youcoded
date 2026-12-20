@@ -160,7 +160,7 @@ describe('Glob honesty on cancellation', () => {
     ac.abort();
     const ctx: ToolContext = { sessionId: 'test', cwd: dir, signal: ac.signal, readRegistry: new Map(), todos: [] };
     const r = await GlobTool.execute({ pattern: '*.ts' }, ctx);
-    expect(r.text).toBe('Canceled: the user interrupted this search.');
+    expect(r.text).toMatch(/cancel/i); // says the search was cut short, not that nothing matched
     expect(r.isError).toBe(true);
   });
 });

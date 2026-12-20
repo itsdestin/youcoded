@@ -299,6 +299,50 @@ describe('choosing and starring a model', () => {
   });
 });
 
+// WHY (master, 2026-12-14): clicking a filter chip with no search typed showed "No favorites yet" — the chips only
+// narrowed the favourites+bands pool, so a provider whose models were never starred looked empty. A chip is a filter
+// intent: it reaches the whole catalogue, favourites still sorting first.
+describe('a filter chip reaches every model, not just favourites', () => {
+  // WHY not inlineRows(): the inline layout draws no portal marker, so the rows are ordinary descendants of the body.
+  const inlineRows = () => [...document.querySelectorAll('button')]
+    .filter((b) => b.textContent?.includes(' · '))
+    .map((b) => (b.textContent ?? '').split(' · ')[0].replace(/\s+/g, ' ').trim());
+  const emptyFavoritesNotice = () => screen.queryByText(/no favorites yet/i);
+  const twoModels = () => { world.providers = [OR]; world.catalog = [
+    { id: '~openai/gpt-5', providerId: 'or', label: 'GPT-5' },
+    { id: '~qwen/qwen-3', providerId: 'or', label: 'Qwen 3' },
+  ]; installBridge(); };
+  const openFilters = async () => {
+    render(<ModelPicker value={null} onSelect={noop} includeClaude={false} defaultOpen layout="inline" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Filter and sort' }));
+  };
+
+  it('a source chip lists that provider\'s unstarred models instead of the empty-favourites message', async () => {
+    twoModels();
+    await openFilters();
+    fireEvent.click(await screen.findByRole('button', { name: 'OpenRouter' }));
+    await waitFor(() => expect(inlineRows().sort()).toEqual(['GPT-5', 'Qwen 3']));
+    expect(emptyFavoritesNotice()).toBeNull();
+  });
+
+  it('keeps favourites sorting first inside a chip\'s full-provider result', async () => {
+    twoModels();
+    localStorage.setItem('youcoded-model-favorites', JSON.stringify(['or:~qwen/qwen-3']));
+    await openFilters();
+    fireEvent.click(await screen.findByRole('button', { name: 'OpenRouter' }));
+    await waitFor(() => expect(inlineRows()).toEqual(['Qwen 3', 'GPT-5']));
+  });
+
+  it('a chip whose filter matches nothing shows no rows and not the empty-favourites message', async () => {
+    // A recommended row exists but is not local, so "Runs on this device" matches nothing.
+    world.providers = [OR]; world.catalog = [{ id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek Pro' }]; installBridge();
+    await openFilters();
+    fireEvent.click(await screen.findByRole('button', { name: 'Runs on this device' }));
+    await waitFor(() => expect(inlineRows()).toEqual([]));
+    expect(emptyFavoritesNotice()).toBeNull();
+  });
+});
+
 describe('the recommended models in the default list', () => {
   const LUNA = { id: 'gpt-5.6-luna', providerId: 'chatgpt', label: 'GPT-5.6 Luna' };
   const DEEPSEEK = { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' };

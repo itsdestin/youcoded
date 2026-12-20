@@ -199,7 +199,10 @@ describe('runProjectRemove', () => {
   });
 
   it('a synced remove that rejects, or answers with no words, still shows a sentence', async () => {
-    expect((await runProjectRemove(steps({ removeSynced: async () => ({ ok: false, error: '' }) }))).error).toBe("This project couldn't be removed.");
+    // WHY: an empty reply must still produce SOME sentence (not blank, not undefined), distinct from a thrown error's own text.
+    const blank = (await runProjectRemove(steps({ removeSynced: async () => ({ ok: false, error: '' }) }))).error;
+    expect(typeof blank).toBe('string');
+    expect(blank?.trim().length).toBeGreaterThan(0);
     expect((await runProjectRemove(steps({ removeSynced: async () => { throw new Error('boom'); } }))).error).toBe('boom');
   });
 

@@ -82,6 +82,12 @@ const slash = (cmd, anchor, { close = ESC, holdMs = 1200 } = {}) => [
   { wait: 800 },
 ];
 
+/** Plan mode the way Claude does it: write the plan to its file, then ask for approval (which shows that file). */
+const planTurns = (plan, exitTurn = {}) => [
+  { tools: [{ name: 'Write', input: { file_path: '$PLAN_FILE', content: plan } }] },
+  { ...exitTurn, tools: [{ name: 'ExitPlanMode', input: {} }] },
+];
+
 const idleUntilBox = (note) => ({ waitFor: BOX, state: 'none', note, timeout: 20000 });
 
 const PERM = 'Do you want to proceed\\?';
@@ -371,7 +377,7 @@ const BASE = [
     description: 'plan mode: the plan-approval pop-up',
     args: ['--permission-mode', 'plan'],
     script: [
-      { tools: [{ name: 'ExitPlanMode', input: { plan: '# Plan\n\n1. Do the first thing\n2. Do the second thing\n\nEsc to cancel' } }] },
+      ...planTurns('# Plan\n\n1. Do the first thing\n2. Do the second thing\n\nEsc to cancel'),
       { text: 'Staying in plan mode.' },
     ],
     steps: [
@@ -629,7 +635,7 @@ const BASE = [
     name: 'plan-over-draft',
     description: 'plan approval opens while the person has a draft (fullscreen hides the plan until the draft is sent)',
     args: ['--permission-mode', 'plan'],
-    script: [{ text: 'Planning', wordMs: 60, tools: [{ name: 'ExitPlanMode', input: { plan: '# Plan\n\n1. Do the first thing\n2. Do the second thing' } }] }, { text: 'ok' }, { text: 'ok' }],
+    script: [...planTurns('# Plan\n\n1. Do the first thing\n2. Do the second thing', { text: 'Planning', wordMs: 60 }), { text: 'ok' }, { text: 'ok' }],
     steps: [
       ...sendMessage('plan it'),
       { keys: 'a draft typed while busy', type: true, typeMs: 10, state: 'none', note: 'draft while busy' },
@@ -644,7 +650,7 @@ const BASE = [
     description: 'plan approval with a long plan containing menus, footers and rules',
     args: ['--permission-mode', 'plan'],
     script: [
-      { tools: [{ name: 'ExitPlanMode', input: { plan: QUOTED_MENU + '\n\n---\n\n' + LONG_REPLY } }] },
+      ...planTurns(QUOTED_MENU + '\n\n---\n\n' + LONG_REPLY),
       { text: 'ok' },
     ],
     steps: [

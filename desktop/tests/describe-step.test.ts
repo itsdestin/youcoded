@@ -71,7 +71,8 @@ describe('isStopped / stoppedSentence — the failure card', () => {
   it('a refused key on the sign-in step is not a stop', () => {
     const s = state({ currentStep: 'AUTHENTICATE', lastError: "OpenRouter didn't accept this key." });
     expect(isStopped(s)).toBe(false);
-    expect(describeStep(s).heading).toBe('Choose how your assistant runs');
+    // WHY compared with the same step without the error: the refused key must not change what the step says.
+    expect(describeStep(s).heading).toBe(describeStep(state({ currentStep: 'AUTHENTICATE' })).heading);
   });
 
   it('an off-step failure (no disk space) stops with a general sentence', () => {

@@ -65,6 +65,8 @@ jobs:
           esac
           [ "$code" = 0 ] && { echo "verdict=ok" >> "$GITHUB_OUTPUT"; exit 0; }
           [ "$code" = 1 ] && { echo "verdict=broken" >> "$GITHUB_OUTPUT"; exit 1; }
+          # 3 = some situations went untested but the app read every screen it saw: red, so the scenarios get updated,
+          # but the phone must not say sends are lost. Anything else is a crash. Both are "the check could not finish".
           echo "verdict=check-failed" >> "$GITHUB_OUTPUT"; exit 1
 
   # Ping Destin's phone through the shared alert (.github/actions/drift-alert): when users are affected (new, or a

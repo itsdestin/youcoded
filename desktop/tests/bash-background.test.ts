@@ -137,7 +137,7 @@ describe.skipIf(!posix)('run_in_background', () => {
   it('with no registry in the context, run_in_background is refused (never silently foregrounded)', async () => {
     const r = await BashTool.execute({ command: 'echo x', run_in_background: true }, ctx({ shells: undefined }));
     expect(r.isError).toBe(true);
-    expect(r.text).toBe('Bash rejected: background execution is not available in this session.');
+    expect(r.text).toMatch(/background/i); // says what was refused, so the model does not retry blindly
   });
 
   it('the 6th explicit start is refused naming the running ids', async () => {

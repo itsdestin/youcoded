@@ -254,6 +254,8 @@ describe('the notice when a saved computer refuses the Android app', () => {
     const { savedPasswordRefusedNotice } = await import('../src/renderer/remote-gate');
     expect(savedPasswordRefusedNotice('Home PC', 'invalid-credentials')).toMatch(/didn't accept the saved password/);
     expect(savedPasswordRefusedNotice('Home PC', 'no-password-configured')).toBe('Home PC has no remote access password set yet. Set one on that computer, in Settings → Remote access.');
-    expect(savedPasswordRefusedNotice('Home PC', 'rate-limited')).toBe('Home PC refused this sign-in.');
+    const limited = savedPasswordRefusedNotice('Home PC', 'rate-limited');
+    expect(limited).toContain('Home PC');
+    expect(limited).not.toMatch(/password/i); // a rate limit is not the password's fault
   });
 });

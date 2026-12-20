@@ -171,7 +171,7 @@ describe('a session that is already running when watching begins', () => {
     r.step('old', 'Grep');
     await until(() => expect(r.tools()).toEqual(['Grep']), WATCH_MS);
 
-    await settle(20); // settle: a helper created in the very instant of start() would count as already there
+    await settle(150); // settle: well past NEW_FILE_MARGIN_MS — a helper created in the very instant of start() would count as already there
     r.helper('fresh', 'Fresh task', ['Edit']);
     await until(() => expect(r.tools()).toContain('Edit'), WATCH_MS);
 
@@ -182,6 +182,18 @@ describe('a session that is already running when watching begins', () => {
     fs.appendFileSync(r.file('big'), bigBacklog()); // ~3 MiB: several capped reads, lines split across the cap
     await until(() => expect(r.got).toHaveLength(before + 3000), WATCH_MS);
     expect(new Set(r.got.map((e) => looseData(e).toolUseId)).size).toBe(before + 3000);
+  });
+
+  it('does not replay an existing file when the clock runs a tick behind the disk', async () => {
+    const r = rig({ replay: false });
+    r.helper('old', 'Find bug', ['Read']);
+    // WHY pinned to the file's own time: start() sees a clock 20 ms earlier, as a Windows clock tick can make it.
+    const born = fs.statSync(r.file('old'));
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Math.floor(born.birthtimeMs || born.mtimeMs) - 20);
+    try { r.watcher.start(); } finally { clock.mockRestore(); }
+    await until(() => expect((r.watcher as any).perFile.has('old')).toBe(true));
+    await settle(200); // settle: negative — nothing may replay
+    expect(r.got).toHaveLength(0);
   });
 
   it('sees a helper that appears while a scan is already running, without waiting for the next poll', async () => {

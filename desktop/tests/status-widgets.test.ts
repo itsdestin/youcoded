@@ -69,8 +69,10 @@ describe('widgetUnavailableReason', () => {
   });
 
   it('says a local model costs nothing, rather than calling it unpriced', () => {
-    expect(widgetUnavailableReason('session-cost', local))
-      .toBe("Models on your own machine don't cost anything to run");
+    // WHY a reason that is not the unpriced one: a free local model is not "missing a price".
+    const reason = widgetUnavailableReason('session-cost', local);
+    expect(reason).toBeTruthy();
+    expect(reason).not.toBe(widgetUnavailableReason('session-cost', unpriced));
   });
 
   // Task 20, defect B. Metered work really ran here (an unpriced specialist

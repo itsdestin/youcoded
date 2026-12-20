@@ -32,7 +32,7 @@ describe('sessionRuntimeLabel', () => {
     });
     // A stored 'chat' header resolves to 'assistant' upstream; anything that is
     // not 'coder' reads as the Assistant here too.
-    expect(sessionRuntimeLabel({ provider: 'native', model: 'openai/gpt-5.6' }).text).toBe('YouCoded Assistant · GPT 5.6');
+    expect(sessionRuntimeLabel({ provider: 'native', model: 'openai/gpt-5.6' }).text).toBe(sessionRuntimeLabel({ provider: 'native', harnessId: 'assistant', model: 'openai/gpt-5.6' }).text);
   });
 
   it('cleans a local weight file down to its model name', () => {

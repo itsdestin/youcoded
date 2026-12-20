@@ -264,3 +264,76 @@ describe('ContextPopup — actions', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('ContextPopup — Claude Code\'s auto-compact size', () => {
+  const AUTO = { size: 400_000, modelWindow: 1_000_000, enabled: true };
+  const cc = (over: Partial<React.ComponentProps<typeof ContextPopup>> = {}) =>
+    renderPopup({ provider: 'claude', contextSize: null, usedTokens: 192_736, windowTokens: 400_000, contextPercent: 52, autoCompact: AUTO, ...over });
+  const tabs = () => screen.queryByRole('tablist', { name: 'Auto-compact at' })?.querySelectorAll('[role="tab"]');
+  const names = () => Array.from(tabs() ?? []).map((t) => t.textContent);
+  const sendInput = vi.fn();
+  function stubControl(answer: object) {
+    const control = vi.fn(async () => answer);
+    (window as any).claude = { ...(window as any).claude, session: { control, sendInput } };
+    return control;
+  }
+
+  it('offers 200k, 400k and 1M with the real setting picked', () => {
+    cc();
+    expect(names()).toEqual(['200k', '400k', '1M']);
+    expect(screen.getByRole('tab', { name: '400k' })).toHaveAttribute('aria-selected', 'true');
+  });
+  it('a size set elsewhere is shown too', () => {
+    cc({ autoCompact: { ...AUTO, size: 600_000 } });
+    expect(names()).toEqual(['200k', '400k', '600k', '1M']);
+    expect(screen.getByRole('tab', { name: '600k' })).toHaveAttribute('aria-selected', 'true');
+  });
+  it('sizes the model cannot hold are not offered', () => {
+    cc({ autoCompact: { size: 200_000, modelWindow: 500_000, enabled: true }, usedTokens: 10_000 });
+    expect(names()).toEqual(['200k', '400k']);
+  });
+  it.each([
+    [{ ...AUTO, size: 1_000_000, enabled: false }, 'Auto-compact is off in Claude Code'],
+    [{ ...AUTO, fixed: true as const }, 'Set on this computer, outside the app'],
+  ])('no switch when it cannot be changed here', (autoCompact, note) => {
+    cc({ autoCompact });
+    expect(tabs()).toBeUndefined();
+    expect(screen.getByText(note)).toBeInTheDocument();
+  });
+  it('asks Claude Code for the size at once when the chat fits it', async () => {
+    const control = stubControl({ status: 'accepted', requestId: 'r' });
+    cc();
+    fireEvent.click(screen.getByRole('tab', { name: '1M' }));
+    await waitFor(() => expect(control).toHaveBeenCalledWith('sess-1', { kind: 'command', command: 'autocompact', args: '1000000' }));
+    expect(screen.getByRole('tab', { name: '1M' })).toHaveAttribute('aria-selected', 'true');
+  });
+  it('asks first when the chat is already past the size, and Cancel changes nothing', async () => {
+    const control = stubControl({ status: 'accepted', requestId: 'r' });
+    cc();
+    fireEvent.click(screen.getByRole('tab', { name: '200k' }));
+    expect(screen.getByText(/This chat holds 193k/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(control).not.toHaveBeenCalled();
+    expect(screen.getByRole('tab', { name: '400k' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(screen.getByRole('tab', { name: '200k' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Use 200k' }));
+    await waitFor(() => expect(control).toHaveBeenCalledTimes(1));
+  });
+  it.each([
+    [{ status: 'rejected', message: 'turn-in-flight' }, /Try again when it finishes/],
+    [{ status: 'rejected', message: 'x' }, /did not change/],
+    [{ status: 'unknown', message: 'x' }, /Couldn’t tell/],
+  ])('a refusal goes back to the real size and says so', async (answer, words) => {
+    stubControl(answer);
+    cc();
+    fireEvent.click(screen.getByRole('tab', { name: '1M' }));
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '400k' })).toHaveAttribute('aria-selected', 'true');
+  });
+  it('types the command when this chat has no direct channel', async () => {
+    stubControl({ status: 'unavailable' });
+    cc();
+    fireEvent.click(screen.getByRole('tab', { name: '1M' }));
+    await waitFor(() => expect(sendInput).toHaveBeenCalledWith('sess-1', '/autocompact 1000000\r'));
+  });
+});

@@ -19,6 +19,8 @@ import { describe, it, expect } from 'vitest';
 //   4. `toHaveStyle`, or a `.style.<prop>` / `getComputedStyle(…).<prop>` check, of a visual property (colour,
 //      background, font, padding, margin, border, shadow, filter). Measured position/size/transform/visibility/
 //      opacity (a show/hide toggle) are layout behaviour and stay allowed.
+//   5. A message a function or field hands back (`.text`, `.message`, `…Notice(…)`, `describe…(…)`) compared whole with
+//      `toBe`/`toEqual` to a literal sentence of 5+ words. Check which case was chosen and the key value in it instead.
 // Narrow exception for class/style checks only: a class that is a MECHANISM, not a look — a stylesheet selector
 // that needs it (`.in-view .bg-inset`) or the only handle jsdom gives on layout. Mark the assertion line (or the
 // line above) with `// styling-hook: <why this class is not a look>`; the reason is required. Every use is
@@ -38,6 +40,14 @@ const LOOKUP_RE = new RegExp(`${TEXT_LOOKUP}\\(\\s*${REGEX_LIT}`, 'g');
 const SHOWN = `(?:textContent|innerText|innerHTML|\\.text\\(\\))[^\\n]*?\\)\\s*\\.(?:not\\.)?(?:toContain|toMatch|toBe|toEqual)\\(\\s*`;
 const SHOWN_STR = new RegExp(`${SHOWN}${STR}`, 'g');
 const SHOWN_RE = new RegExp(`${SHOWN}${REGEX_LIT}`, 'g');
+// A message a function or field hands back, compared whole: `expect(describeAsk(x)).toBe('Wants to run: rm x')`.
+// Shape 5. Only where the thing compared is plainly MESSAGE-shaped (a field or function named for copy), and only
+// prose of 5+ words: a title derived from the user's own text, a parsed description or a file's contents is data a
+// test may compare whole. Names that do not say "message" are a known gap, not a licence.
+const COPY_NAME = '(?:text|message|msg|note|notice|error|failed|unavailable|reason|label|heading|toolResult|\\w*(?:Label|Notice|Message|Problem|Copy|Text|Note|Error|Reason|Ask|Describe\\w*)\\w*|describe\\w*)';
+const SENTENCE_EQ = new RegExp(`expect\\([^\\n]*?\\b${COPY_NAME}\\b[^\\n]*?\\)\\s*\\.(?:toBe|toEqual|toStrictEqual)\\(\\s*${STR}\\s*\\)`, 'g');
+// Prose, not data: starts like a sentence, no code/path/markup characters.
+const PROSE = /^[A-Z][A-Za-z0-9'’,.:;!?…—·\- ]*[A-Za-z0-9.!?…)]$/;
 const CLASS_CALL = /(?:toHaveClass\(([^)\n]*)\)|className[^\n]*?\)\s*\.(?:not\.)?(?:toContain|toMatch|toBe|toEqual)\(([^)\n]*)\)|classList\.contains\(([^)\n]*)\))/g;
 // A class list checked as an array or merged string (`expect(tokens(…)).toContain('bg-accent')`).
 const CLASS_TOKEN = /expect\((?:t|tokens\([^\n]*?\)|\w*[cC]lass(?:es|List|Name)?\w*)\)\s*\.(?:not\.)?toContain\(\s*(['"`])([\w:\[\]>\/.-]+-[\w:\[\]>\/.-]+)\1\s*\)/g;
@@ -63,7 +73,7 @@ const regexWords = (branch: string) => wordsOf(branch.replace(/\\[sSdDwWbB]\+?/g
 /** Top-level alternatives of a regex source (`a|b|c`), each judged alone. */
 const branches = (source: string) => (source.includes('|') && !/[()]/.test(source) ? source.split('|') : [source]);
 
-const MATCHERS = [LOOKUP_STR, LOOKUP_RE, SHOWN_STR, SHOWN_RE, CLASS_CALL, CLASS_TOKEN, STYLE_CALL];
+const MATCHERS = [SENTENCE_EQ, LOOKUP_STR, LOOKUP_RE, SHOWN_STR, SHOWN_RE, CLASS_CALL, CLASS_TOKEN, STYLE_CALL];
 
 /** What a file's pins are, excluding anything the file also writes outside its assertions. */
 function pins(source: string): string[] {
@@ -84,6 +94,7 @@ function pins(source: string): string[] {
 
   for (const m of src.matchAll(LOOKUP_STR)) if (STRING_SENTENCE.test(m[2]) && !suppliedText(m[2])) found.push(m[2]);
   for (const m of src.matchAll(SHOWN_STR)) if (wordsOf(m[2]).length >= 5 && !suppliedText(m[2])) found.push(m[2]);
+  for (const m of src.matchAll(SENTENCE_EQ)) if (PROSE.test(m[2]) && wordsOf(m[2]).length >= 5 && !suppliedText(m[2])) found.push(m[2]);
   for (const re of [LOOKUP_RE, SHOWN_RE]) {
     for (const m of src.matchAll(re)) {
       for (const b of branches(m[1])) if (regexWords(b).length >= 5 && !suppliedRe(b)) found.push(`/${b}/`);
@@ -121,6 +132,12 @@ describe('no test pins the wording or looks of what the app shows', () => {
     expect(pins("expect(row.className).not.toMatch(/cursor-pointer/);")).toEqual(['class cursor-pointer']);
     expect(pins("expect(el).toHaveStyle({ color: 'red' });")).toHaveLength(1);
     expect(pins("expect(el.style.backgroundColor).toBe('red');")).toHaveLength(1);
+    // Shape 5: a message a function or field hands back, compared whole. Data a test compares whole stays allowed.
+    expect(pins("expect(describeAsk(x)).toBe('Wants to run: rm x now');")).toEqual(['Wants to run: rm x now']);
+    expect(pins("expect(notice.text).toEqual(\"Can't tell if Stop went through. Press it again.\");")).toEqual(["Can't tell if Stop went through. Press it again."]);
+    expect(pins("expect(basicNameFrom(input)).toBe('What is the secret word in the…');")).toEqual([]); // not named for copy: a derived name is data
+    expect(pins("expect(r.text).toBe('Sent 1 file.');")).toEqual([]); // under five words
+    expect(pins("const said = 'Sent two files to the user today.';\nexpect(r.text).toBe('Sent two files to the user today.');")).toEqual([]); // the test supplied it
     // A marked mechanism is allowed (with a real reason); an unmarked or reason-less one is not.
     expect(pins("// styling-hook: a stylesheet selector (.in-view .bg-inset) needs this class\nexpect(el).toHaveClass('bg-inset');")).toEqual([]);
     expect(pins("// styling-hook: ok\nexpect(el).toHaveClass('bg-inset');")).toEqual(['class bg-inset']);

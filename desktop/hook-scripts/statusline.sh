@@ -105,6 +105,10 @@ let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{
     //   context_window.current_usage.cache_read_input_tokens,
     //   context_window.current_usage.cache_creation_input_tokens,
     //   context_window.context_window_size
+    //   context_window.used_percentage, model.id  (both for main/claude-auto-compact.ts)
+    //
+    // used_percentage / remaining_percentage (CC >= 2.1.336) are measured against the AUTO-COMPACT size, not context_window_size,
+    // and the payload never says what that size is. Never multiply one by the other.
     //
     // WHAT THESE ACTUALLY MEAN (read out of the shipped CLI binary, v2.1.259,
     // 2026-09-03 — the `context_window` object is built by one function):
@@ -131,6 +135,8 @@ let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{
         cacheReadTokens:cu.cache_read_input_tokens??null,
         cacheCreationTokens:cu.cache_creation_input_tokens??null,
         contextTokens:cw.context_window_size??null,
+        contextUsedPercent:cw.used_percentage??null,
+        modelId:j.model?.id??null,
         duration:c.total_duration_ms!=null?c.total_duration_ms/1000:null,
         apiDuration:c.total_api_duration_ms!=null?c.total_api_duration_ms/1000:null,
         linesAdded:c.total_lines_added??null,

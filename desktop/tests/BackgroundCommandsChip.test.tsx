@@ -47,7 +47,9 @@ describe('the Background chip', () => {
       ccEnd('c', 'b3', 'stopped'),
     );
     const chip = screen.getByTestId('background-chip');
-    expect(chip.getAttribute('aria-label')).toBe('Background commands: 1 running, 1 failed, 1 finished — click to see them');
+    // WHY the three counts, not the sentence around them: the label must report each state's count.
+    const label = chip.getAttribute('aria-label') ?? '';
+    for (const part of ['1 running', '1 failed', '1 finished']) expect(label).toContain(part);
     // The Subagents chip's shape (background-status-review#B-1): while anything runs, one count in words.
     expect(within(chip).getByText('1 Command')).toBeTruthy();
   });

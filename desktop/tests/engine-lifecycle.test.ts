@@ -227,6 +227,35 @@ describe('MTP drafting is turned on per model, from the model file', () => {
   });
 });
 
+// WHY (master, 2026-12-13, card #358): a model downloaded in parts, or one inside a folder named differently from its
+// file, silently lost MTP — the heads live only in part 1, and the id is the FOLDER name for a folder's model.
+describe('MTP drafting finds a model that is split into parts or sits in a differently named folder', () => {
+  const heads = () => buildGguf([
+    { key: 'general.architecture', type: T.string, value: 'qwen35moe' },
+    { key: 'qwen35moe.block_count', type: T.u32, value: 41 },
+    { key: 'qwen35moe.nextn_predict_layers', type: T.u32, value: 1 },
+  ]);
+  const follower = () => buildGguf([{ key: 'split.no', type: T.u32, value: 1 }, { key: 'split.count', type: T.u32, value: 2 }]);
+
+  it('reads the heads from the FIRST part of a model downloaded in parts (the followers hold weights only)', async () => {
+    write(cache('qwen-split-UD-Q4_K_XL-00001-of-00002.gguf'), heads());
+    write(cache('qwen-split-UD-Q4_K_XL-00002-of-00002.gguf'), follower());
+    await setCache();
+    const m = mgr(); await priv(m).refreshMtpModels(); priv(m).writeModelPresets();
+    expect([...priv(m).spawnConfig().mtpModelIds]).toEqual(['qwen-split-UD-Q4_K_XL-00001-of-00002']);
+    expect(preset()).toMatch(/\[qwen-split-UD-Q4_K_XL-00001-of-00002\]\nspec-type = draft-mtp\nspec-draft-n-max = 3/);
+  });
+
+  it('finds the heads of a model in a folder whose name is not its file name, split or single', async () => {
+    write(cache('my-qwen4', 'Qwen4-UD-Q4_K_XL-00001-of-00002.gguf'), heads());
+    write(cache('my-qwen4', 'Qwen4-UD-Q4_K_XL-00002-of-00002.gguf'), follower());
+    write(cache('my-dense', 'Dense-Q8_0.gguf'), heads());
+    await setCache();
+    const m = mgr(); await priv(m).refreshMtpModels();
+    expect([...priv(m).spawnConfig().mtpModelIds].sort()).toEqual(['my-dense', 'my-qwen4']);
+  });
+});
+
 describe('models on disk: catalog, rows, delete', () => {
   it('lists cache models for the catalog with the CONFIGURED context, and sums multi-part sets with their quant', async () => {
     plant();

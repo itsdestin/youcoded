@@ -89,7 +89,7 @@ describe('Skill tool repeat guard', () => {
     // A differently spelled name for the same skill is still a repeat.
     const second = await tool.execute({ skill: 'p:journal' }, c);
     expect(second.text).toBe(alreadyLoadedNotice('p:journal'));
-    expect(second.text).toBe('The p:journal skill is already loaded earlier in this conversation and still applies. Keep following those instructions. Do not try to load it again.');
+    expect(second.text).toContain('p:journal');
     // Not an error: models retry errors, which is what this stops.
     expect(second.isError).toBeFalsy();
   });

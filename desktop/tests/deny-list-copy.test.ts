@@ -33,6 +33,19 @@ describe('fullAutoStopCopy', () => {
   });
 });
 
+describe('the protected-config cards say only what the check knows', () => {
+  it('a proven change says it edits a file; an unconfirmed one says it might, and why it stopped', () => {
+    expect(fullAutoStopCopy('echo x > ~/.youcoded/permissions.json', 'protected-config')).toEqual({
+      header: 'Stopped before changing safety settings',
+      subline: 'Full auto still stops here — this changes a file that controls what the assistant is allowed to do.',
+    });
+    expect(fullAutoStopCopy('some-tool ~/.youcoded/permissions.json', 'protected-config-check')).toEqual({
+      header: 'Stopped to check a command',
+      subline: "Full auto still stops here — this might change a file that controls what the assistant is allowed to do, and it can't be confirmed as read-only.",
+    });
+  });
+});
+
 describe('fullAutoStopCopy for a floor below the rules', () => {
   it('uses the floor when the deny-list has no family for the command', () => {
     expect(fullAutoStopCopy('cat .env', 'secret-path').header).toMatch(/secret/i);

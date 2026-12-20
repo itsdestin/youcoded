@@ -1229,7 +1229,10 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // Your titles for Claude Code's session codes (main/peer-sessions.ts), for the sample messages between sessions.
     peerTitles: async () => ({ 'youcoded-dev-eb': 'Mesh build', 'youcoded-dev-6d': 'Store pages', 'youcoded-dev-41': 'Release notes' }),
     // Workbench has no Claude process: exercise the existing scripted fallback, never pretend a real mod is ready.
-    control: async () => ({ status: 'unavailable' as const }),
+    // `?autoFit=busy`: the Claude Code size change is refused because a reply is being written.
+    control: async (_sessionId, request) => (request.kind === 'command' && request.command === 'autocompact'
+      ? (new URLSearchParams(location.search).get('autoFit') === 'busy' ? { status: 'rejected' as const, message: 'turn-in-flight' } : { status: 'accepted' as const, requestId: 'wb' })
+      : { status: 'unavailable' as const }),
     queue: { action: async () => ({ status: 'unavailable' as const }) },
     // No main process here: the screen verdict has no automated writer to gate.
     reportInputBlocked: () => {},
@@ -3735,6 +3738,14 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // simply never invoked, matching this channel's unwired-before-Task-9
     // behavior exactly.
     statusData: (cb) => {
+      // `?autoCompact=standard|other|small|off|fixed` gives the practice Claude Code chat real context numbers (main/claude-auto-compact.ts).
+      const ccSize = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('autoCompact');
+      const ccUsed = ccSize === 'small' ? 92_000 : 192_736;
+      const autoCompact = ccSize === 'other' ? { size: 600_000, modelWindow: 1_000_000, enabled: true }
+        : ccSize === 'small' ? { size: 200_000, modelWindow: 200_000, enabled: true }
+          : ccSize === 'off' ? { size: 1_000_000, modelWindow: 1_000_000, enabled: false }
+            : { size: 400_000, modelWindow: 1_000_000, enabled: true, ...(ccSize === 'fixed' ? { fixed: true } : {}) };
+      const ccStats = { contextTokens: autoCompact.size, contextUsedTokens: ccUsed, autoCompact };
       const fixture = statusBarFixtureFor(activeScenario);
       if (fixture) {
         cb({
@@ -3743,9 +3754,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
           announcement: announcementSwitch(),
           updateStatus: updateStatusSwitch(),
           syncWarnings: [],
-          contextMap: {},
+          contextMap: ccSize ? { 'wb-1': Math.round(100 - (ccUsed / autoCompact.size) * 100) } : {},
           gitBranchMap: {},
-          sessionStatsMap: fixture.sessionStatsMap,
+          sessionStatsMap: ccSize ? { 'wb-1': ccStats } : fixture.sessionStatsMap,
         });
       }
       return () => {};

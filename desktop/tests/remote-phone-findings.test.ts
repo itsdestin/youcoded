@@ -3,7 +3,7 @@ import fs, { readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hasFeatureName, remoteUnsupportedMessage } from '../src/renderer/remote-unsupported';
+import { hasFeatureName, remoteFeatureName, remoteUnsupportedMessage } from '../src/renderer/remote-unsupported';
 import { REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 
 import { readStripped, assertPatternMatches } from './helpers/guard-scope';
@@ -47,8 +47,9 @@ describe('a phone is never shown a channel id', () => {
 
   it('names the terminal, for anything that still reaches this path', () => {
     expect(hasFeatureName('terminal:get-screen-text')).toBe(true);
-    expect(remoteUnsupportedMessage('terminal:get-screen-text'))
-      .toBe("The terminal isn't available via remote access yet.");
+    const message = remoteUnsupportedMessage('terminal:get-screen-text');
+    expect(message).toContain(remoteFeatureName('terminal:get-screen-text')); // the feature's name, not the raw channel
+    expect(message).not.toContain('terminal:get-screen-text');
   });
 
   it('does not poll the host for terminal text from a browser at all', () => {

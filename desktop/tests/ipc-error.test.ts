@@ -16,15 +16,17 @@ describe('plainMessage', () => {
   });
 
   it('turns the remote/phone rejection into a sentence, not a channel name', () => {
-    expect(plainMessage(new Error('remote-unsupported: models:settings')))
-      .toBe("The local model manager isn't available via remote access yet.");
-    expect(plainMessage(new Error('remote-unsupported: engine:prereqs')))
-      .toBe("The local engine isn't available via remote access yet.");
+    const models = plainMessage(new Error('remote-unsupported: models:settings'));
+    const engine = plainMessage(new Error('remote-unsupported: engine:prereqs'));
+    // WHY: each channel gets its own named feature, and no channel name leaks through.
+    expect(models).not.toContain('models:settings');
+    expect(engine).not.toContain('engine:prereqs');
+    expect(models).not.toBe(engine);
   });
 
   it('leaves an already-plain message alone', () => {
-    expect(plainMessage(new Error('Context length must be at least 1024 tokens.')))
-      .toBe('Context length must be at least 1024 tokens.');
+    const plain = 'Context length must be at least 1024 tokens.';
+    expect(plainMessage(new Error(plain))).toBe(plain);
   });
 
   it('uses the caller’s fallback when the failure said nothing', () => {

@@ -94,6 +94,17 @@ function runParser(json: string): string[] {
   return r.stdout.replace(/\r?\n$/, '').split('\x1f');
 }
 
+describe('statusline.sh parser — what the auto-compact size is worked out from', () => {
+  it('writes the token count, the window, the used percentage and the model id', () => {
+    const home = freshHome();
+    const input = JSON.stringify({ session_id: 's', model: { id: 'claude-opus-5-5', display_name: 'Opus' },
+      context_window: { total_input_tokens: 192_736, context_window_size: 1_000_000, used_percentage: 48, remaining_percentage: 52 } });
+    expect(spawnSync(process.execPath, ['-e', extractParser()], { input, env: envWithHome(home), encoding: 'utf8' }).status).toBe(0);
+    expect(JSON.parse(fs.readFileSync(path.join(home, '.claude', '.session-stats-s.json'), 'utf8')))
+      .toMatchObject({ inputTokens: 192_736, contextTokens: 1_000_000, contextUsedPercent: 48, modelId: 'claude-opus-5-5' });
+  });
+});
+
 describe('statusline.sh parser — the context figure is what is LEFT', () => {
   it('passes remaining_percentage straight through, rounded', () => {
     const fields = runParser(payload({ remaining_percentage: 73.4 }));

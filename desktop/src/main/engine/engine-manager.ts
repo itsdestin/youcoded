@@ -28,7 +28,7 @@ import type { BinaryCheckOptions, BinaryCheckResult } from './model-presets';
 import { LoadTimes } from './load-times';
 import { SlotPins, slotField } from './slot-pins';
 import { contextLengthFor } from '../models/fit-estimator';
-import { readManifest, removeManifest, markManifestComplete, isManifestComplete, installedDirFor } from '../models/download-manifest';
+import { readManifest, removeManifest, markManifestComplete, isManifestComplete } from '../models/download-manifest';
 import { GgufHeaderCache, readLocalGgufHeader, localHeaderStamp } from '../models/gguf-header';
 import { MtpFallback } from './mtp-fallback';
 import {
@@ -1667,9 +1667,17 @@ export class EngineManager extends EventEmitter {
         // MTP against roughly 28-33 without, at a 24k-token chat (its own build, n=3
         // drafts). A model MTP stops loading still falls back without it (mtp-fallback.ts).
         if ((header.nextnPredictLayers ?? 0) > 0) next.add(id);
-      } catch { /* unreadable or split-named file: no MTP for it */ } // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
+      } catch { /* unreadable file: no MTP for it */ } // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
     };
-    for (const { id } of scanGgufCache(cacheDir)) await consider(id, path.join(installedDirFor(cacheDir, id), `${id}.gguf`));
+    // WHY the path comes from the scan and is never rebuilt as `<dir>/<id>.gguf` (card #358): the id is the
+    // router's name, which is NOT always the file's name. A folder's model is named by the FOLDER, and a split
+    // set's file is `<id>` with the part marker. A rebuilt path missed those files, and the catch below turned
+    // "file not found" into "no MTP" with nothing on screen. The scan's row holds the real first-part file, which
+    // is the one with the description and heads (parts 2..N hold weights only).
+    for (const d of await scanLocalDownloadsAsync(cacheDir)) {
+      if (!isComplete(d)) continue;
+      await consider(d.modelId, path.join(d.subdir ? path.join(cacheDir, d.subdir) : cacheDir, d.firstFileName));
+    }
     // Models in added folders: headers are cached by modification time, so only the FIRST look at a file
     // reads the drive; the whole external part is capped so a slow drive cannot hold up a spawn or reload.
     // (A cap that fires keeps what was learned so far; the rest is learned on the next refresh.)

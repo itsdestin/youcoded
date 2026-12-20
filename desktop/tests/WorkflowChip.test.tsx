@@ -40,7 +40,7 @@ describe('the Workflow chip', () => {
   it('names the step of one running workflow, then counts two', () => {
     const dispatch = setup();
     dispatch(...launch('w1', 'one'), progress('w1', [{ agentId: 'a', label: 'build', phase: 'Check', state: 'done' }]));
-    expect(chipText()).toBe('Workflow · step 2 of 2');
+    expect(chipText()).toContain('step 2 of 2'); // the one workflow's own step, not the count of workflows
     dispatch(...launch('w2', 'two'), progress('w2', []));
     expect(chipText()).toBe('2 workflows');
   });

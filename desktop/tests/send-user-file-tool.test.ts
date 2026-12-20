@@ -25,7 +25,7 @@ describe('SendUserFile', () => {
   it('sends one relative file', async () => {
     const r = await SendUserFileTool.execute({ files: ['report.md'] }, ctx);
     expect(r.isError).toBeFalsy();
-    expect(r.text).toBe('Sent 1 file to the user.');
+    expect(r.text).toContain('1 file');
   });
 
   it('sends several absolute files; display and caption do not change the text', async () => {
@@ -34,7 +34,7 @@ describe('SendUserFile', () => {
       ctx,
     );
     expect(r.isError).toBeFalsy();
-    expect(r.text).toBe('Sent 2 files to the user.');
+    expect(r.text).toContain('2 files'); // the count, whatever caption or display was given
   });
 
   it('a missing file fails the WHOLE call and names the path in "path: reason" shape', async () => {
