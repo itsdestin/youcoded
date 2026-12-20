@@ -10,9 +10,9 @@ type Out = { ok: true; notes: string[] } | { ok: false; reason: string; notes: s
 function ui(o: { online?: string[]; out?: Out; shared?: boolean; project?: string | null; host?: string; preflight?: string | null } = {}) {
   const moveChatTo = vi.fn(async (_to: string, _chat: string, _check?: boolean, _model?: string): Promise<Out> => o.out ?? { ok: true, notes: [] });
   const svc = {
-    inSet: () => true, removedHere: () => false, status: () => ({ deviceId: SELF }),
+    inSet: () => true, removedHere: () => false, status: () => ({ deviceId: SELF, directPeers: [] }), o: { platform: 'linux' },
     roster: { activeDevices: () => [[SELF, 'Laptop'], [DESK, 'Desktop'], [PHONE, 'Phone']].map(([d, n]) => ({ deviceId: id(d), name: n, platform: 'linux' })), confirmedIds: () => new Set([SELF, DESK, PHONE]), entries: () => [] },
-    keepers: () => [], seen: { firstSeen: () => 0, get: () => null },
+    keepers: () => [], superHostId: () => null /* WHY: rows() asks who holds the super-host role (super-host work); nobody does here */, seen: { firstSeen: () => 0, get: () => null },
     devicesOnline: async () => o.online ?? [DESK], chatOfVersion: (v: string) => (v === 'ab12' ? 'claude-code:abc' : null),
     chats: async () => [{ chatId: 'claude-code:abc', project: o.project === undefined ? '/home/x/p' : o.project, hostDevice: o.host ?? DESK }],
     projectIsHereFor: async () => true,
