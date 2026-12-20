@@ -68,4 +68,7 @@ export const marketplaceChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MARKETPLACE_THEME_LIKE, kind: 'handle', handler: ({ themeId }) => wrap(() => getAccountDeps().client.toggleThemeLike(themeId)) }),
   // WHY open to a phone (2026-10-01 one-core R6-3; Destin, 2026-10-01: the Report button): the same owner-signed write as rate and comment.
   defineChannel({ name: IPC.MARKETPLACE_REPORT, kind: 'handle', handler: (input) => wrap(() => getAccountDeps().client.postReport(input)) }),
+  // WHY open to a phone like the review Report above: the same owner-signed write, for the item itself (deck
+  // iphone-app-store Q-5 "with-report").
+  defineChannel({ name: IPC.MARKETPLACE_REPORT_ITEM, kind: 'handle', handler: (input) => wrap(() => getAccountDeps().client.postItemReport(input)) }),
 ];

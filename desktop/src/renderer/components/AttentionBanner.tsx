@@ -12,6 +12,7 @@ import { BugReportPopup } from './development/BugReportPopup';
 import { ChatNoticeBubble } from './ChatNoticeBubble';
 import { NoInternetNotice, ProviderSignInCard } from './SignInNotices';
 import { AGY_SIGN_IN_REQUIRED } from '../../shared/agy-errors';
+import { requestOpenRouterKeyBox } from '../openrouter-key-request';
 
 // Banner shown in place of ThinkingIndicator when the classifier (or a
 // process-exit event) concludes chat view is out of sync with what the user
@@ -148,7 +149,7 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
   if (state === 'error' && (errorCode === 'openrouter-key-rejected' || errorCode === 'openrouter-key-expired')) {
     // Older connections never recorded how they were made, so both ways back are offered
     // (round 2 Q-openrouter-how). Paste a new key opens the existing key window via Settings.
-    return <ProviderSignInCard provider="openrouter" keyExpired={errorCode === 'openrouter-key-expired'} onPasteKey={onOpenProviderSettings} />;
+    return <ProviderSignInCard provider="openrouter" keyExpired={errorCode === 'openrouter-key-expired'} onPasteKey={() => { requestOpenRouterKeyBox(); onOpenProviderSettings?.(); }} />;
   }
   // The app's own connection check failed twice (main sets this code; round 2 S-offline-chat).
   if (state === 'error' && errorCode === 'no-internet') return <NoInternetNotice onRetry={onRetry} />;

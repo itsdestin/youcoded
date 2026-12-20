@@ -476,7 +476,15 @@ export default function ModelPicker({
     // No-op in the main window and on Android, where innerWidth far exceeds 336.
     const width = Math.min(Math.max(r.width, 320), window.innerWidth - edge * 2);
     const centred = r.left + r.width / 2 - width / 2;
-    const spaceBelow = window.innerHeight - r.bottom - edge;
+    // WHY the visible height, not innerHeight (Destin, 2026-12-14, on his iPhone: "clicking model then search is impossible. the
+    // keyboard appears, which immediately closes the search box"): it never closed. The phone's page does not resize for the
+    // keyboard (interactive-widget=resizes-visual), so innerHeight kept its full value, the panel opened BELOW the Model
+    // button into space the keyboard then covered, and nothing re-measured. Measured on the phone: panel at y 577-757, the
+    // keyboard from y 478, no removal of the panel recorded. visualViewport shrinks with the keyboard; it equals
+    // innerHeight everywhere else, so desktop is unchanged.
+    const vv = window.visualViewport;
+    const visibleBottom = vv ? Math.min(window.innerHeight, vv.offsetTop + vv.height) : window.innerHeight;
+    const spaceBelow = visibleBottom - r.bottom - edge;
     const spaceAbove = r.top - edge;
     const opensUpward = spaceBelow < 180 && spaceAbove > spaceBelow;
     setPanelPos({
@@ -649,9 +657,17 @@ export default function ModelPicker({
     if (!open) return;
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
+    // The keyboard comes and goes as the visible area resizing, not as a window resize; the menu around the Model button
+    // is lifted a moment later (the keyboard's height reaches the page after), so measure again once it has settled.
+    const vv = window.visualViewport;
+    let later: ReturnType<typeof setTimeout>[] = [];
+    const onVv = () => { measure(); later.forEach(clearTimeout); later = [setTimeout(measure, 150), setTimeout(measure, 450)]; };
+    vv?.addEventListener('resize', onVv);
     return () => {
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure, true);
+      vv?.removeEventListener('resize', onVv);
+      later.forEach(clearTimeout);
     };
   }, [open, measure]);
 
@@ -740,6 +756,11 @@ export default function ModelPicker({
   /** Nothing on this install can actually start a conversation. Drives the
    *  "You have not set up any model providers." block (P-3). */
   const anyPickable = useMemo(() => entries.some((e) => !e.unavailable), [entries]);
+  /** A provider is set up and ready but no model rows came back for it (offline setup). See F-5 above the empty-state block. */
+  const keySavedNoModels = useMemo(
+    () => includeNative && providers.some((p) => p.ready && p.type !== 'local-engine' && !catalog.some((c) => c.providerId === p.id)),
+    [providers, catalog, includeNative],
+  );
 
   /** Every provider with rows in the list, ready or not — the filter chips must
    *  be able to reach a greyed source too. */
@@ -1115,7 +1136,9 @@ export default function ModelPicker({
 
             <div
               ref={listRef}
-              className={flat ? 'scroll-mask overflow-y-auto scrollbar-none min-h-0 overscroll-contain' : 'scroll-mask flex-1 min-h-0 overflow-y-auto py-1.5'}
+              // overflow-x-hidden + touch-pan-y (Destin on his iPhone, 2026-12-11: the list "has left/right scroll give to it,
+              // which is weird. it should just be up/down"): overflow-y alone leaves sideways scrolling switched on.
+              className={flat ? 'scroll-mask overflow-y-auto overflow-x-hidden touch-pan-y scrollbar-none min-h-0 overscroll-contain' : 'scroll-mask flex-1 min-h-0 overflow-y-auto overflow-x-hidden touch-pan-y py-1.5'}
               // WHY 238px: six rows (36px) and a half, so a cut-off row says
               // "more below" — the sessions menu's rule (ui-quick-fixes#QF-1).
               style={flat ? { maxHeight: 238 } : undefined}
@@ -1143,7 +1166,16 @@ export default function ModelPicker({
                       <p className="text-xs text-fg-muted leading-relaxed">These models can only be chosen on your computer.</p>
                     </div>
                   )}
-                  {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && (
+                  {/* WHY (iPhone sweep F-5, 2026-12-17): setup finished offline saves the key but cannot fetch the model catalogue,
+                      so the list is empty even though a provider IS set up. "You have not set up any model providers" then blamed the
+                      person. A ready provider with no models says what is true: the key is saved and the list needs the internet. */}
+                  {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && keySavedNoModels && (
+                    <div className="px-4 py-4 text-center space-y-2.5">
+                      <p className="text-xs text-fg-muted leading-relaxed">Your provider is saved, but its list of models could not be loaded. Models load when you are back online.</p>
+                      <Button variant="secondary" size="sm" onClick={() => setReload((n) => n + 1)}>Try again</Button>
+                    </div>
+                  )}
+                  {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && !keySavedNoModels && (
                     <div className="px-4 py-4 text-center space-y-2.5">
                       <p className="text-xs text-fg-muted leading-relaxed">You have not set up any model providers.</p>
                       <Button

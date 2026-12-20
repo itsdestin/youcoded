@@ -45,6 +45,14 @@ describe('listSessionFiles', () => {
     const r = await listSessionFiles('desk-2', projectRoot);
     expect(r.artifacts.map((a) => a.path)).toEqual(['after.md']);
   });
+
+  // Destin's iPhone, 2026-12-11: Session files was empty on a chat that was shown but not continued.
+  it('lists a conversation\'s files for a chat that is not open, asked by its tab name', async () => {
+    await write('colors.txt', 'desk-1', 'claude-X');
+    await write('unrelated.md', 'desk-3', 'claude-Y');
+    const r = await listSessionFiles('past:claude-X', projectRoot);
+    expect(r.artifacts.map((a) => a.path)).toEqual(['colors.txt']);
+  });
 });
 
 // A record the agent wrote through `../` that was not repaired. It used to read

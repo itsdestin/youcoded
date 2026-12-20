@@ -8,8 +8,8 @@
 // the top card and the labelled sections come from DetailPage.tsx; its header
 // comment says which guide rule each piece follows.
 
+import ReportItemButton from './ReportItemButton';
 import { announceFailed } from '../../utils/announce';
-import { openTab } from '../../utils/open-tab';
 import React, { useEffect, useState } from "react";
 import { useMarketplace, installTrackingKey } from "../../state/marketplace-context";
 import { useMarketplaceStats } from "../../state/marketplace-stats-context";
@@ -34,6 +34,7 @@ import { DetailActions, DetailIdentity, DetailPage, InstallFailed, type DetailSe
 import { CountChip, ThumbsChip } from "./FactChips";
 import { workbenchThemeLiked } from "../../workbench-mode";
 import { Tooltip } from '../ui';
+import { openUrl } from '../../open-url';
 
 export type DetailTarget =
   | { kind: "skill"; id: string }
@@ -296,7 +297,7 @@ function SkillDetail({
         <Button
           variant="secondary"
           size="lg"
-          onClick={() => entry.repoUrl && openTab(entry.repoUrl)}
+          onClick={() => entry.repoUrl && openUrl(entry.repoUrl)}
           disabled={!entry.repoUrl}
           title={entry.repoUrl ? undefined : 'This listing does not say where its source lives.'}
         >
@@ -315,7 +316,11 @@ function SkillDetail({
       quickActions={
         // Favourite drives the command drawer's starred list, and the share sheet needs
         // local files — so both stay gated on installed, as before.
-        <QuickActions installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall />
+        <>
+          <QuickActions installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall />
+          {/* Report the item or hide its maker (deck iphone-app-store Q-5): only for what the marketplace lists. */}
+          {catalog && <ReportItemButton kind="plugin" itemId={entry.id} name={entry.displayName} author={entry.author} onHidden={onClose} />}
+        </>
       }
       chips={
         <>
@@ -509,7 +514,7 @@ function SourceRows({ entry }: { entry: SkillEntry }) {
           // A long address has no spaces to wrap at, so let it break anywhere rather than
           // run under the Open button (seen in the side column, round 2).
           descriptionClassName="text-fg-muted break-all"
-          control={<Button variant="secondary" size="sm" onClick={() => entry.repoUrl && openTab(entry.repoUrl)}>Open</Button>}
+          control={<Button variant="secondary" size="sm" onClick={() => entry.repoUrl && openUrl(entry.repoUrl)}>Open</Button>}
         />
       )}
       {catalog && <SettingRow variant="item" title="Licence" value={catalog.license ?? "Not stated"} />}
@@ -613,6 +618,7 @@ function ThemeDetail({
           {!builtin && <LikeButton themeId={entry.slug} initialCount={likes} initialLiked={workbenchThemeLiked()} onCountChange={setLikeCount} />}
           {/* Local favourite (drives the Appearance panel), distinct from the public like. */}
           <QuickActions installed={installed} favorited={favorited} onToggleFavorite={onToggleFavorite} onShare={onShare} shareNeedsInstall={false} noShare={builtin} />
+          {!builtin && <ReportItemButton kind="theme" itemId={entry.slug} name={entry.name} author={entry.author} onHidden={onClose} />}
         </>
       }
       quickActionsOnTitle

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, ErrorState } from '../ui';
 import { ProviderIcon } from '../ProviderIcon';
-import { deviceNoun } from '../../platform';
+import { deviceNoun, getCapabilities } from '../../platform';
 import type { AgyAccountStatus } from '../../../shared/agy-account-types';
 
 /**
@@ -26,6 +26,8 @@ interface Group {
   facts: { kind: FactKind; text: string }[];
   /** `note`: a line under the buttons about this one. */
   ways: { id: WayIn; label: string; note?: string }[];
+  /** A plain sentence under the buttons, for something this device cannot offer. */
+  note?: string;
   /** Shown but not pressable: the row's line under the title says why. */
   unavailable?: boolean;
 }
@@ -41,22 +43,37 @@ function antigravityWay(state: AgyAccountStatus['state'], installHere: boolean):
   return { id: 'antigravity', label: 'Log in with Google Antigravity' };
 }
 
+/** "A", "A or B", "A, B or C". */
+function orList(items: string[]): string {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`;
+}
+
 // WHY these words: every fact is something the user can check for themselves, and none
 // claims what a company does with their messages beyond "it goes to them" — the
 // error-message rule's "never invent a cause" applied to promises.
-function groups(chatGpt: boolean, antigravity: AgyAccountStatus['state'] | null, installHere: boolean): Group[] {
+// WHY `claude` (2026-11-25, iPhone app, card #89): a Claude plan is used through Claude Code, a program, and an iPhone
+// cannot start programs. Since 2026-12-10 an iPhone on iOS 27 runs Claude Code in "the box" (capabilities.claudeCode);
+// on an older iPhone, offering "Log in with Claude" would end in an install that can never succeed, so the button is
+// left out there and one sentence says where a Claude plan does work.
+function groups(chatGpt: boolean, claude: boolean, antigravity: AgyAccountStatus['state'] | null, installHere: boolean): Group[] {
+  // WHY built from a list (merge: master's no-Claude iPhone wording + this branch's Antigravity wording): each
+  // combination gives exactly the sentence either side wrote for it ("Claude or ChatGPT", "Claude, ChatGPT or
+  // Google", "ChatGPT"; "as in its own app" when only one company is left).
+  const plans = [...(claude ? ['Claude'] : []), 'ChatGPT', ...(antigravity ? ['Google'] : [])];
+  const companies = [...(claude ? ['Anthropic'] : []), 'OpenAI', ...(antigravity ? ['Google'] : [])];
   return [
     {
       id: 'plan',
       title: 'A plan you already pay for',
       badge: 'No extra cost',
-      summary: antigravity ? 'Use your Claude, ChatGPT or Google subscription.' : 'Use your Claude or ChatGPT subscription.',
+      summary: `Use your ${orList(plans)} subscription.`,
       facts: [
         { kind: 'cost', text: 'Included in your plan. Its usage limits apply.' },
-        { kind: 'privacy', text: antigravity ? 'Messages go to Anthropic, OpenAI or Google, as in their own apps.' : 'Messages go to Anthropic or OpenAI, as in their own apps.' },
+        { kind: 'privacy', text: companies.length === 1 ? `Messages go to ${companies[0]}, as in its own app.` : `Messages go to ${orList(companies)}, as in their own apps.` },
         { kind: 'good', text: 'The strongest models.' },
       ],
-      ways: [{ id: 'claude', label: 'Log in with Claude' }, ...(chatGpt ? [{ id: 'chatgpt' as const, label: 'Log in with ChatGPT' }] : []), ...(antigravity ? [antigravityWay(antigravity, installHere)] : [])],
+      ways: [...(claude ? [{ id: 'claude' as const, label: 'Log in with Claude' }] : []), ...(chatGpt ? [{ id: 'chatgpt' as const, label: 'Log in with ChatGPT' }] : []), ...(antigravity ? [antigravityWay(antigravity, installHere)] : [])],
+      ...(claude ? {} : { note: 'A Claude plan works through Claude Code, which runs on a computer. To use yours here, connect this iPhone to YouCoded on your computer after setup.' }),
     },
     {
       id: 'payg',
@@ -178,6 +195,7 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
         <Head g={g} big />
         <Facts facts={g.facts} />
         <Ways ways={g.ways} onPick={onPick} offline={offline} lastWay={lastWay} />
+        {g.note && <p className="text-sm text-fg-dim leading-snug">{g.note}</p>}
       </section>
     );
   }
@@ -224,8 +242,13 @@ export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = f
   // app's address never carries it, so it always opens on the three rows.
   const pick = new URLSearchParams(location.search).get('signInPick') as Group['id'] | null;
   const phone = deviceNoun() === 'phone';
-  const list = groups(chatGpt, antigravity, antigravityInstallHere).map((g) => (g.id === 'local' && phone
-    ? { ...g, title: 'Free on this phone', badge: 'Coming soon', summary: 'Local models not yet available on mobile', unavailable: true }
-    : g));
+  // Merged 2026-12-07 (main line + iPhone branch): the main line shows local models on a phone as a "Coming soon"
+  // row that cannot be pressed; the iPhone branch drops a group left with no way in at all (the plan row on an
+  // iPhone with ChatGPT sign-in switched off). Both hold: the "Coming soon" row stays, an empty pressable row goes.
+  const list = groups(chatGpt, getCapabilities().claudeCode, antigravity, antigravityInstallHere)
+    .map((g): Group => (g.id === 'local' && phone
+      ? { ...g, title: 'Free on this phone', badge: 'Coming soon', summary: 'Local models not yet available on mobile', unavailable: true }
+      : g))
+    .filter((g) => g.unavailable || g.ways.length > 0);
   return <Guided list={list} onPick={onPick} initial={pick} offline={offline} lastWay={lastWay} />;
 }

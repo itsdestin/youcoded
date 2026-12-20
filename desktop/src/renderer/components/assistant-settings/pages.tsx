@@ -12,7 +12,6 @@ import {
   LOCAL_MODELS_INFO,
 } from '../ModelProvidersPopup';
 import { AntigravityBlock } from '../AntigravityBlock';
-import { defaultRuntime } from '../RuntimeBinding';
 import { useAgySetUp } from '../../hooks/useAgySetUp';
 import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissionsSection';
 import SessionMessagesSection from './SessionMessagesSection';
@@ -22,6 +21,7 @@ import SavedContextSettings from './SavedContextSettings';
 import { ErrorState, FieldError, FieldRow, SettingRow, Toggle, TypeableSelect } from '../ui';
 import BrowserSettings, { BROWSER_INFO } from '../browser/BrowserSettings';
 import { GlobeIcon } from '../Icons';
+import { defaultRuntime, loadLastBinding } from '../RuntimeBinding';
 
 // The pages of Assistant settings. Five, in one flat list (review round 1,
 // 2026-09-05 — P-5 note: one "Cloud providers" page for the three sign-in /
@@ -97,13 +97,21 @@ const Icon = ({ children }: { children: React.ReactNode }) => (
 
 const CLAUDE_LABELS: Record<string, string> = { haiku: 'Haiku', sonnet: 'Sonnet', 'opus[1m]': 'Opus', fable: 'Fable' };
 
-/** The default model. `startModel` when set (any provider); else the Claude
- *  alias every install has carried since 1.0. */
+/** The default model. `startModel` when set (any provider); else what the new-session forms will really open on:
+ *  the install's remembered engine and model when it is the app's own engine, otherwise the Claude alias every install
+ *  has carried since 1.0. */
 export function startChoice(defaults: AssistantDefaults): ModelChoice {
   if (defaults.startModel) return defaults.startModel;
   // WHY: with no saved default model a new chat opens on the assistant setup chose (defaultRuntime). Someone who set up with
   // Antigravity got "Sonnet · Claude Code — sign in to use" here, which was untrue for them: their chats start on Antigravity's own default.
   if (defaultRuntime() === 'antigravity') return { runtime: 'antigravity' };
+  // WHY (2026-12-12 iPhone sweep): an install set up through an API key or ChatGPT remembers "the app's own engine"
+  // (RuntimeBinding.defaultRuntime) and its last model, and the new-session form opens on those — but this row said
+  // "Claude Code · Sonnet", so the form seemed to pick DeepSeek on its own. Same two reads the form makes.
+  if (defaultRuntime() === 'native') {
+    const last = loadLastBinding();
+    if (last) return { runtime: 'native', providerId: last.providerId, modelId: last.modelId };
+  }
   // `model` is an alias ('sonnet') on every real install; a full id
   // ('claude-sonnet-4-6', the workbench fixture) is folded to its alias so the
   // picker can show the row it means instead of the raw id.

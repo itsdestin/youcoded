@@ -5,6 +5,7 @@
 //   discovery — no chips/search active → hero + rails + bottom grid
 //   search    — any chip or search active → filtered grid only
 
+import { usePhoneLayout } from '../../hooks/use-phone-layout';
 import { useCallback, useMemo, useRef, useState, useEffect } from "react";
 import { useChunkedReveal } from "../../hooks/use-chunked-reveal";
 import { useMarketplace } from "../../state/marketplace-context";
@@ -19,8 +20,9 @@ import MarketplaceGrid from "./MarketplaceGrid";
 import MarketplaceDetailOverlay, { type DetailTarget } from "./MarketplaceDetailOverlay";
 import WallpaperBackdrop from "../WallpaperBackdrop";
 import InstallingFooterStrip from "./InstallingFooterStrip";
+import { showMaker, useHiddenMakers } from "../../state/hidden-makers";
 import MarketplaceAuthChip from "./MarketplaceAuthChip";
-import { Button, EmptyState, ErrorState, LoadingState, ScreenError } from "../ui";
+import { Button, Dialog, EmptyState, ErrorState, LoadingState, ScreenError, SettingRow } from "../ui";
 import { useMarketplaceStats } from "../../state/marketplace-stats-context";
 import { plainMessage } from "../../utils/ipc-error";
 import { ScreenBand } from "../ScreenBand";
@@ -83,6 +85,8 @@ interface Props {
 export default function MarketplaceScreen({
   onExit, settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onOpenLibrary, onOpenShareSheet, onOpenThemeShare, initialTypeChip, initialDetailId, onDetailConsumed,
 }: Props) {
+  // The phone's one page surface (globals.css → "The phone page surface"), as every other tab.
+  const phonePage = usePhoneLayout();
   const mp = useMarketplace();
   // Card #134: the install / like / vote chips vanish when the community totals fail to load, which
   // read as "nobody has installed anything". `stats.error` is only reported when nothing is on screen to
@@ -303,13 +307,14 @@ export default function MarketplaceScreen({
     return m;
   }, [mp.themeEntries]);
 
-  // Set of slugs that count as "Featured picks" — prefer the rail explicitly
-  // titled "Destin's picks" in the registry for tight scoping; fall back to
-  // the union of all rails so the chip still does something if the rail gets
-  // renamed in the marketplace registry.
+  // Set of slugs that count as "Featured picks" — prefer the curated rail in
+  // the registry for tight scoping; fall back to the union of all rails so the
+  // chip still does something if the rail gets renamed again.
+  // WHY both names (Destin, 2026-12-13: rename "Destin's picks" to "Editor's Choice"): the registry is fetched live, so
+  // this build may read either title while the rename rolls out.
   const pickSlugs = useMemo(() => {
     const rails = mp.featured.rails || [];
-    const named = rails.find((r) => r.title.toLowerCase() === "destin's picks");
+    const named = rails.find((r) => ["editor's choice", "destin's picks"].includes(r.title.toLowerCase()));
     const source = named ? [named] : rails;
     return new Set(source.flatMap((r) => r.slugs));
   }, [mp.featured.rails]);
@@ -475,7 +480,9 @@ export default function MarketplaceScreen({
   return (
     // WHY flex column with the band on top (H-1/H-5): the band (ScreenBand) stays put
     // while only the body below it scrolls, like Projects and Pages.
-    <div className="fixed inset-0 z-40 flex flex-col">
+    // data-tab-scope + data-tab-push (the scroller below): the phone's pull-up tab bar hides the part of the page it
+    // rises over (PhoneTabBar pushParts). Unmarked, the page showed through the bar's glass (Destin's iPhone, 2026-12-13).
+    <div data-tab-scope data-swipe-away={phonePage ? '' : undefined} className={`fixed inset-0 z-40 flex flex-col${phonePage ? ' phone-page' : ''}`}>
       {/* Marked once the catalog has loaded, so a picture never shows the spinner. */}
       {!mp.loading && <ScreenMark name="marketplace" />}
       {!mp.loading && !filter.query && filter.type === 'plugin' && <ScreenMark name="marketplace/skills" />}
@@ -490,7 +497,8 @@ export default function MarketplaceScreen({
         onToggleSettings={onToggleSettings}
         settingsBadge={settingsBadge}
         settingsDangerBadge={settingsDangerBadge}
-        active={null}
+        // Lights the phone bar's Marketplace tab where it has one (Pages hidden); nothing else reads 'marketplace'.
+        active="marketplace"
         icon={<MarketplaceIcon />}
         title={<span className="truncate">Marketplace</span>}
         onBack={onExit}
@@ -505,7 +513,7 @@ export default function MarketplaceScreen({
           hero and filter bar showed the wallpaper sharp through them on Meadow Mist). The fade
           here needs a masked wallpaper copy laid over the page (the chat's ChatEdgeFade) — an
           open question for Destin, not decided here. */}
-      <div ref={scrollRef} className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div ref={scrollRef} data-tab-push className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {/* WHY no title or exit here any more (decisions "Full-screen titles", H-1, and
           "Way back to chat", H-5): the screen names itself in the band above, centred
           with its icon, and leaves by the band's light "Esc · Back to chat" (FV-6) — the same
@@ -752,6 +760,10 @@ export default function MarketplaceScreen({
             ))}
           </section>
         )}
+        {/* WHY only once the list has nothing left to reveal (Destin, iPhone walkthrough: "a separate button all the way
+            at the very bottom of the marketplace page"): the lists grow 50 at a time as you scroll, so a button drawn
+            earlier would sit mid-page and jump down with every chunk. */}
+        {(mode === "discovery" ? !explore.hasMore : !searchReveal.hasMore) && <HiddenMakersButton />}
       </div>
 
       {detail && (
@@ -811,3 +823,32 @@ export default function MarketplaceScreen({
   );
 }
 
+
+/** The undo for "Hide everything from <maker>" (ReportItemButton.tsx): a button at the very bottom of the marketplace,
+ *  "Hidden makers (N)", opening the list with Show again beside each name. Draws nothing until someone hides a maker.
+ *  WHY a button at the bottom (Destin picked it on the report-designs deck, 2026-12-13), not the line under the search
+ *  bar build 17 tried ("no. bottom of page"). */
+function HiddenMakersButton() {
+  const hidden = useHiddenMakers();
+  const [open, setOpen] = useState(false);
+  if (hidden.length === 0 && !open) return null;
+  return (
+    <div className="flex justify-center pt-4">
+      <Button variant="secondary" size="sm" onClick={() => setOpen(true)} disabled={hidden.length === 0}>
+        Hidden makers ({hidden.length})
+      </Button>
+      <Dialog open={open} onClose={() => setOpen(false)} title="Hidden makers" size="prompt"
+        noScreen="Appears only after a maker is hidden; MarketplaceScreen.test.tsx covers it">
+        <p className="text-xs text-fg-dim mb-3">Their items don't show in the marketplace on this device.</p>
+        <div className="flex flex-col gap-2">
+          {hidden.map((maker) => (
+            <SettingRow key={maker} variant="item" title={maker}
+              control={<Button variant="secondary" size="sm" onClick={() => showMaker(maker)} aria-label={`Show items from ${maker} again`}>Show again</Button>} />
+          ))}
+          {/* The last name shown again leaves the list open on this line rather than vanishing under the finger. */}
+          {hidden.length === 0 && <p className="text-sm text-fg-muted text-center py-2">Nothing hidden.</p>}
+        </div>
+      </Dialog>
+    </div>
+  );
+}

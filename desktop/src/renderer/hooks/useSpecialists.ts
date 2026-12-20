@@ -3,6 +3,7 @@ import { useChatStore } from '../state/chat-context';
 import type { SpecialistRunView, ToolCallState, SpecialistDefinitionView, DelegatedModelsView, SubagentSegment, SpecialistsListResult } from '../../shared/types';
 import { useOnRemoteReconnect } from './useOnRemoteReconnect';
 import { needsUserAnswer } from '../utils/specialist-cards';
+import type { RunningWorkItem } from '../../shared/running-work';
 import { liveReport, specialistFacts } from '../state/native-run-facts';
 
 // Specialists 1c — narrow selectors over the chat store. A Task card carries
@@ -64,6 +65,8 @@ export interface HelperView {
    *  'claude-code' ones are SYNTHESIZED below from the Agent card alone, so
    *  the popup must not offer controls the CC session cannot honor. */
   kind: HelperKind;
+  /** Claude Code only: it ended its turn while something it started still runs, and picks up again when that ends. */
+  waiting?: boolean;
   /** CC only: the subagent type Claude Code launched ('Explore', 'Plan',
    *  'general-purpose'). Absent for native hires, whose `run.title` already
    *  names them. */
@@ -121,6 +124,7 @@ function asText(v: unknown): string {
 export function ccRunFromCard(
   parentToolCallId: string,
   tool: ToolCallState,
+  item?: RunningWorkItem,
 ): { run: SpecialistRunView; agentTypeLabel?: string; elapsedUnknown: boolean } | undefined {
   // 'Agent' is Claude Code's subagent tool; 'Task' is the native harness's
   // (ToolBody.tsx AgentView reads the same split). A card with neither name is
@@ -148,6 +152,9 @@ export function ccRunFromCard(
     if (seg.timestamp < startedAt) startedAt = seg.timestamp;
     if (seg.timestamp > lastAt) lastAt = seg.timestamp;
   }
+  // WHY the computer's own start time while it runs (2026-12-19): a helper given new work days after its launch read
+  // "Working · 170h", because its first step on the card is from the first run.
+  if (item) startedAt = item.startedAt ?? Infinity;
   const elapsedUnknown = startedAt === Infinity;
 
   // WHY ccBackground (audit A1): a CC Agent call's own result is only the LAUNCH
@@ -217,12 +224,18 @@ export function useSpecialistSummary(sessionId: string | undefined): SpecialistS
     const session = store.getSession(sessionId);
     const helpers: HelperView[] = [];
     const keyParts: string[] = [];
+    // Claude Code helpers running now, by task id; each one a loaded card accounts for is taken off below.
+    const unseen = new Map<string, RunningWorkItem>();
+    for (const i of session.runningWork?.items ?? []) if (i.kind === 'agent') unseen.set(i.id, i);
     for (const [id, tool] of session.toolCalls) {
       // A native hire brings its own ledger record; a Claude Code subagent has
       // none, so one is derived from its Agent card (see ccRunFromCard). Both
       // then flow through the SAME grouping and key below — the popup renders
       // one shape, not two.
-      const cc = tool.specialistRun ? undefined : ccRunFromCard(id, tool);
+      const taskId = tool.ccBackground?.taskId ?? tool.agentId;
+      const item = tool.toolName === 'Agent' && taskId ? unseen.get(taskId) : undefined;
+      if (item) unseen.delete(item.id);
+      const cc = tool.specialistRun ? undefined : ccRunFromCard(id, tool, item);
       const run = tool.specialistRun ?? cc?.run;
       if (!run) continue;
       // A resumed child's run sits on its original hire card AND on the resume call's card (the one
@@ -247,6 +260,7 @@ export function useSpecialistSummary(sessionId: string | undefined): SpecialistS
         kind: cc ? 'claude-code' : 'native',
         agentTypeLabel: cc?.agentTypeLabel,
         elapsedUnknown: cc?.elapsedUnknown,
+        ...(cc && run.status === 'running' && tool.ccBackground?.waiting ? { waiting: true } : {}),
       });
       // The card object is replaced immutably on EVERY change (reducer
       // `toolCalls.set(id, {...})`), so a version counter keyed on identity
@@ -267,7 +281,8 @@ export function useSpecialistSummary(sessionId: string | undefined): SpecialistS
         asks.map(a => a.requestId ?? a.passwordAsk?.requestId).join('+'),
         tool.status, tool.response?.length ?? '', tool.specialistReport ? tool.specialistReport.status + tool.specialistReport.text.length : '',
         // A1: a CC helper's state changes with ONLY this record (receipt → notice), nothing else on the card.
-        `${tool.ccBackground?.status ?? ''}${tool.ccBackground?.ending ?? ''}`,
+        // Both sides' parts (merge): this branch's `ending` (Antigravity's "ended") and master's waiting flag and start time.
+        `${tool.ccBackground?.status ?? ''}${tool.ccBackground?.ending ?? ''}`, tool.ccBackground?.waiting ? 'w' : '', item?.startedAt ?? '',
       ].join(':'));
     }
     // B6 (audit): a run whose card is not loaded (an older history page, or a
@@ -284,6 +299,29 @@ export function useSpecialistSummary(sessionId: string | undefined): SpecialistS
         });
         keyParts.push(`parked:${childId}:${run.status}:${run.seq ?? ''}:${run.steps ?? ''}:${run.stale ? 's' : ''}`);
       }
+    }
+    // Running helpers whose card is on an older page that is not loaded: real work, so counted and listed (2026-12-19 —
+    // this was the chip saying "8 finished" while two helpers started days earlier were working). The stand-in card
+    // carries only what Claude Code's list says.
+    // WHY the label check: the launch hook can beat the card's receipt, and until that lands the card has no id to match, so
+    // one new helper would briefly count as two.
+    for (const tool of session.toolCalls.values()) {
+      if (unseen.size === 0) break;
+      if (tool.toolName !== 'Agent' || tool.status !== 'running' || tool.agentId || tool.ccBackground) continue;
+      for (const i of unseen.values()) if (i.label && i.label === tool.input.description) { unseen.delete(i.id); break; }
+    }
+    for (const i of unseen.values()) {
+      const tool = {
+        toolUseId: i.id, toolName: 'Agent', status: 'running', agentId: i.id,
+        input: { ...(i.label ? { description: i.label } : {}), ...(i.agentType ? { subagent_type: i.agentType } : {}) },
+      } as ToolCallState;
+      const cc = ccRunFromCard(i.id, tool, i)!;
+      helpers.push({
+        run: cc.run, parentToolCallId: i.id, tool, asks: [], toolCalls: 0, group: 'working', outcome: 'completed',
+        kind: 'claude-code', parked: true, agentTypeLabel: cc.agentTypeLabel, elapsedUnknown: cc.elapsedUnknown,
+        ...(i.waiting ? { waiting: true } : {}),
+      });
+      keyParts.push(`cc:${i.id}:${i.label ?? ''}:${i.agentType ?? ''}:${i.waiting ? 'w' : ''}:${i.startedAt ?? ''}`);
     }
     const key = keyParts.join('|');
     if (key === cache.current.key) return cache.current.value;

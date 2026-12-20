@@ -42,6 +42,16 @@ async function mount(f: ReturnType<typeof fakeShim>) {
 const passwordBox = () => screen.queryByLabelText('Password');
 
 describe('RemoteGate', () => {
+  it('a page that fails to start says so, with Try again, instead of "Loading YouCoded" forever', async () => {
+    (globalThis as any).fetch = vi.fn(async () => { throw new Error('no endpoint'); });
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(<RemoteGate isAndroid={false} loadShim={async () => { throw new Error('chunk failed'); }} renderApp={() => <div>THE APP</div>} />);
+    await act(async () => {});
+    expect(screen.getByText('YouCoded didn’t finish loading')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    err.mockRestore();
+  });
+
   beforeEach(() => {
     // LoginScreen asks /remote-state first; an older host has none.
     (globalThis as any).fetch = vi.fn(async () => { throw new Error('no endpoint'); });

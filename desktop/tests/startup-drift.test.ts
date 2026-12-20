@@ -86,7 +86,17 @@ describe('daily Claude Code checks alert through the shared drift-alert action',
   });
   it('the alert words repeats with the day count and start date, and names a broken check', () => {
     expect(action).toContain('Repeat — still not fixed, day $day (since $since)');
-    expect(action).toContain('the $CHECK check itself failed');
+    expect(action).toContain('the $CHECK check needs attention');
     expect(action).toMatch(/ok\|changed\)[\s\S]*?Nothing to send: users are not affected/);
+  });
+
+  it('the pop-up check only says users are affected when the app misread a screen or the message box vanished', async () => {
+    const { exitCodeFor } = await import('../test-conpty/check-popup-drift.mjs');
+    const missed = { error: 'step 2 (plan approval): never saw /x/' };
+    expect(exitCodeFor({ failed: [], total: 6, appWrong: false })).toBe(0);
+    expect(exitCodeFor({ failed: [missed], total: 6, appWrong: false })).toBe(3);
+    expect(exitCodeFor({ failed: [missed], total: 6, appWrong: true })).toBe(1);
+    expect(exitCodeFor({ failed: [missed], total: 1, appWrong: false })).toBe(1);
+    expect(exitCodeFor({ failed: [{ error: 'message box never appeared' }], total: 6, appWrong: false })).toBe(1);
   });
 });

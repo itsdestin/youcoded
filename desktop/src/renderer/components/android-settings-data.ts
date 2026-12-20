@@ -5,7 +5,7 @@ import type { AssistantDefaults } from './assistant-settings/pages';
 const SLIDE_MS = 350;
 
 /**
- * The Android Settings page's three readings: plan tier, version, and the new-session defaults.
+ * The Android Settings page's two readings: version, and the new-session defaults.
  *
  * WHY read once while still closed, then refresh quietly (Destin, 2026-11-04: Settings "briefly flash[es] 'loading'
  * … doesnt happen on my installed desktop app"): every open used to blank the whole page to "Loading..." and wait
@@ -16,18 +16,15 @@ const SLIDE_MS = 350;
  */
 export function useAndroidSettingsData(open: boolean) {
   const [loading, setLoading] = useState(true);
-  const [tier, setTier] = useState('CORE');
   const [aboutInfo, setAboutInfo] = useState<{ version: string; build: string } | null>(null);
   const [defaults, setDefaults] = useState<AssistantDefaults>({ skipPermissions: false, model: 'sonnet', projectFolder: '' });
 
   const load = useCallback(() => {
     const claude = (window as any).claude;
     return Promise.all([
-      claude?.android?.getTier?.() ?? 'CORE',
       claude?.android?.getAbout?.() ?? { version: 'unknown', build: '' },
       claude?.defaults?.get?.() ?? { skipPermissions: false, model: 'sonnet', projectFolder: '' },
-    ]).then(([t, about, defs]) => {
-      setTier(t?.tier || t || 'CORE');
+    ]).then(([about, defs]) => {
       setAboutInfo(about);
       setDefaults(defs);
     }).catch(() => { /* keep what is shown; the next open tries again */ })
@@ -44,5 +41,5 @@ export function useAndroidSettingsData(open: boolean) {
     return () => clearTimeout(timer);
   }, [open, load]);
 
-  return { loading, tier, setTier, aboutInfo, defaults, setDefaults };
+  return { loading, aboutInfo, defaults, setDefaults };
 }

@@ -533,6 +533,23 @@ html {
   }
 }
 
+/* iPhone app only: nothing is selectable except real content.
+   WHY (2026-12-07, Destin on a real iPhone: "i can cover the whole app window in blue highlight"): a computer
+   selects by dragging over words, so the app marks its chrome unselectable piece by piece (above) and leaves the
+   rest alone. An iPhone selects by press-and-hold, and a hold on anything not marked (a panel, a gap, the
+   background) selects the nearest block, which can be the whole window: one blue sheet over the app. There the
+   rule is turned round: nothing selects unless it is a message, an open file, code, or a text box. A button
+   inside a message stays unselectable by the rule above, and `select-none` areas keep their own setting.
+   Unlayered on purpose: it must hold whatever utility a container carries. */
+html[data-phone-os="ios"] body {
+  -webkit-user-select: none;
+  user-select: none;
+}
+html[data-phone-os="ios"] :is(.assistant-bubble, .user-bubble, [data-artifact-viewer], .yc-code-block, .cm-content, .select-text, input, textarea, [contenteditable]:not([contenteditable="false"])) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 /* Prevent iOS Safari auto-zoom on input focus (triggers at font-size < 16px) */
 @media screen and (max-width: 768px) {
   textarea, input[type="text"], input {
@@ -1982,6 +1999,14 @@ pre.yc-code code {
    long-settle one phone systems use for page pushes. `backwards` on the way in leaves no transform behind once it
    ends (the panel's glass needs none), `forwards` on the way out holds it off-screen until it unmounts. */
 /* The speed and curve are the motion tokens --phone-page-ms / --phone-page-ease (:root, beside --dur-switch). */
+/* WHY every part of the phone menu is pan-y, not just the panel (Destin, 2026-12-10, iPhone: the swipe that closes the
+   menu "bounces back open" half the time): the iPhone's web engine does not pass the panel's pan-y down into the
+   menu's own scrolling list, so a sideways finger there was the browser's to take, and the swipe was cut off.
+   Sideways scrollers keep their own sideways pan: .scroll-mask-x, and any row with Tailwind's overflow-x-auto/-scroll
+   (the Marketplace type chips, the Office toolbar; pre-merge review 2026-12-16: they could not be dragged sideways). */
+.session-menu[data-phone-menu] *:not(:is(.scroll-mask-x, .overflow-x-auto, .overflow-x-scroll)):not(:is(.scroll-mask-x, .overflow-x-auto, .overflow-x-scroll) *) { touch-action: pan-y; }
+/* The same for the screens a leftward swipe sends back to the chat (usePhonePlaceSwipe). Games keep every touch. */
+html[data-phone-swipe] :is(.screen-view, .phone-page-shell, [data-swipe-away]) *:not(:is(.scroll-mask-x, .overflow-x-auto, .overflow-x-scroll)):not(:is(.scroll-mask-x, .overflow-x-auto, .overflow-x-scroll) *):not(.game-panel *):not(canvas):not(iframe) { touch-action: pan-y; }
 @keyframes phone-menu-in { from { transform: translateX(-100%); } to { transform: none; } }
 /* --menu-drag-x: where a swipe let go (usePhoneMenuSwipe), so the slide out continues from the finger. */
 @keyframes phone-menu-out { from { transform: translateX(var(--menu-drag-x, 0px)); } to { transform: translateX(-100%); } }
@@ -1992,6 +2017,29 @@ pre.yc-code code {
   transition-duration: var(--phone-page-ms) !important;
   transition-timing-function: var(--phone-page-ease) !important;
 }
+/* ── The phone page surface (Destin, 2026-12-14, round 2 of deck phone-page-surface: "marketplace has a real background
+   below the blur, while everything else has the chat behind. on mobile this should be consistent ... pre-blurred
+   backgrounds that exactly match the current marketplace background ... so chats are never visible in the background").
+   Every phone page (Sessions, Projects, Pages, Marketplace, Library, Settings, the first-session screen) has:
+     1. a SOLID base, the panel colour, so the chat is never seen through a page (nor through the drawer rising over it);
+     2. on a wallpaper theme, Marketplace's own pre-blurred wallpaper copy laid over it (WallpaperBackdrop, z-index -1,
+        painted once, never a live blur: no backdrop-filter anywhere on a phone page).
+   The page must be a stacking context (fixed + z-index) so the backdrop sits between its fill and its content.
+   !important: the layouts make .screen-view transparent and the Sessions menu see-through, and the theme engine blurs
+   every .glass-overlay / .settings-drawer; none of that may differ between tabs. */
+.phone-page, [data-chrome-style] .screen-view.phone-page { background-color: var(--panel) !important; }
+.phone-page, .phone-page::before { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+/* The veil under the page's content, over its pre-blurred wallpaper (WallpaperBackdrop): only on a phone page, so the wide
+   Marketplace and Library keep the wallpaper as it was. 58% of the panel colour keeps the picture and the text legible. */
+.phone-page-veil { display: none; }
+.phone-page .phone-page-veil { display: block; position: absolute; inset: 0; z-index: -1; pointer-events: none; background-color: color-mix(in srgb, var(--panel) 58%, transparent); }
+.phone-page::before { display: none !important; }
+/* The tab bar has no fill of its own, so a page must END above it (Destin, 2026-12-14, build 28: "i can still see the
+   marketplace behind the drawer when its closed"). .screen-view pages (Projects, Pages, Games) already do this through the
+   rule above; Marketplace and Library are plain fixed boxes, so the same room is reserved for them here. */
+.phone-page:has(> .phone-place-foot--floating) { padding-bottom: var(--place-foot-h, 0px); }
+/* Settings: the shell is the page; the drawer inside it paints nothing, so the backdrop shows through. */
+.phone-page .settings-drawer { background-color: transparent !important; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
 /* A tab switch (the phone's tab bar, components/header/phone-tabs.ts) swaps screens in place, with no slide (Destin,
    2026-12-10: the bottom buttons made "the whole screen like flicker/reset breifly before the new page slides in").
    The attribute is set only for the moment of the switch, so ☰ from the chat and ✕ back to it still slide. */

@@ -1,4 +1,5 @@
 import type { NativePermissionMode } from '../../../shared/permission-types';
+import { APP_VERSION } from '../../app-version';
 import { nativeStartupBlocked, type NativeStartupState } from '../../../shared/native-startup';
 import type { SessionLive } from '../../../shared/session-live-types';
 import { MARKETPLACE_API_HOST } from '../../state/marketplace-api-client';
@@ -102,7 +103,7 @@ const WORKBENCH_MARKDOWN_HEAD = [
 ].join('\n');
 const WORKBENCH_TEXT_HEADS: Record<string, string> = {
   txt: 'Call Sam about the venue\nOrder 40 chairs\nConfirm catering by Fri\nPrint name tags',
-  json: '{\n  "name": "youcoded",\n  "version": "1.3.0",\n  "private": true\n}',
+  json: `{\n  "name": "youcoded",\n  "version": "${APP_VERSION || '0.0.0'}",\n  "private": true\n}`,
   csv: 'item,qty,cost\nchairs,40,320\ntables,8,560\ncatering,1,1400',
   ts: 'interface Attachment {\n  path: string;\n  name: string;\n}',
 };
@@ -627,10 +628,10 @@ function updateStatusSwitch(): {
   };
   // ?update=none: up to date, so the chip opens the full release notes (no Update button).
   if (mode === 'none') return {
-    current: '1.3.4',
-    latest: '1.3.4',
+    current: APP_VERSION,
+    latest: APP_VERSION,
     update_available: false,
-    download_url: 'https://github.com/itsdestin/youcoded/releases/tag/v1.3.4',
+    download_url: `https://github.com/itsdestin/youcoded/releases/tag/v${APP_VERSION}`,
   };
   if (mode !== 'available') return null;
   return {
@@ -659,7 +660,10 @@ export function createMockShim(store: MockStore): Window['claude'] {
     // WHY explicit host answers: the conservative defaults describe an old host,
     // not the current backend whose account/settings this fixture displays.
     capabilities: isRemoteMode() ? { ...REMOTE_SCREEN_CAPABILITIES, sessionRecord: true, nativeSessions: true, chatgptAccount: true }
-      : getPlatform() === 'android' ? { ...ANDROID_LOCAL_CAPABILITIES } : { ...DESKTOP_WINDOW_CAPABILITIES },
+      : getPlatform() === 'android'
+        // `?pages=0`: the iPhone's first App Store version, where Pages are hidden and Marketplace takes their tab.
+        ? { ...ANDROID_LOCAL_CAPABILITIES, ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('pages') === '0' ? { pages: false } : {}) }
+        : { ...DESKTOP_WINDOW_CAPABILITIES },
     protocolVersion: PROTOCOL_VERSION,
     devLabel: 'Session Naming · Workbench',
     sessionNaming: createNamingPreview((id, title) => {
@@ -3551,6 +3555,16 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // the same browser profile, and a review shot taken after one came back with
   // the tour over the surface it meant to photograph (2026-09-10).
   const guideFlag = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('guide') : null;
+  // `?layout=default|floating|float` seeds the user's own Layout choice (Settings → Appearance: Framed, Floating bars,
+  // Minimalist) before the app boots, so one theme can be photographed in each layout (phone-page-surface review, 2026-12-14).
+  // With no flag the choice is cleared, as the guide flag above is, so a shot never inherits the last one.
+  const layoutFlag = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('layout') : null;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      if (layoutFlag === 'default' || layoutFlag === 'floating' || layoutFlag === 'float') localStorage.setItem('youcoded-look-overrides', JSON.stringify({ chromeStyle: layoutFlag }));
+      else localStorage.removeItem('youcoded-look-overrides');
+    } catch { /* benign: a blocked storage just leaves the theme's own layout */ }
+  }
   if (typeof localStorage !== 'undefined') {
     try {
       if (guideFlag === 'tour') localStorage.setItem('youcoded-guide-pending', '1');
@@ -3621,6 +3635,10 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       // `?authMode=chatgpt|oauth|apikey` pins the sign-in screen's in-flight
       // state (design 2026-09-04: the ChatGPT round-trip has its own waiting copy).
       authMode: (typeof location !== 'undefined' && new URLSearchParams(location.search).get('authMode')) || 'none',
+      // `?claudeStage=ready|download`: the iPhone box's first-start progress on the installing card (42% downloaded).
+      ...(firstRunParams.get('claudeStage') === 'ready' ? { claudeInstall: { stage: 'ready' } }
+        : firstRunParams.get('claudeStage') === 'download' ? { claudeInstall: { stage: 'download', ratio: 0.42, mb: 119 } }
+        : firstRunParams.get('claudeStage') === 'tools' ? { claudeInstall: { stage: 'tools', toolsDone: 14, toolsTotal: 38 } } : {}),
       authComplete: true,
     }),
   };
@@ -4710,6 +4728,7 @@ function createPagesMock(scenario: string): PagesBridge {
           w.__shootInflight += 1;
           // WHY 30 s, not 8 (2026-10-22): this hold ends the moment the page has the keyboard, so the long cap only matters on a very busy machine.
           w.__shootHoldUntil = performance.now() + 30000;
+          // (Merge: this replaces master's 2026-12-16 focus-on-load hand-off, which the paragraph below explains loses the focus.)
           // WHY the app gives the focus when the PAGE asks, and the hold ends when the page says it has the keyboard
           // (2026-12-18, the flake's cause, reproduced 3/3 by focusing the frame the moment it was inserted): a focus given
           // before the sandboxed page's own document has replaced the frame's first blank one is lost — this side still sees

@@ -10,6 +10,7 @@ import { useAgySetUp } from '../hooks/useAgySetUp';
 import { getAgyNotice, subscribeAgyNotice } from '../state/agy-notice';
 import { agyNoticeWords } from '../../shared/agy-notice';
 import { AgyTermsLink } from './AgyTermsLink';
+import { phoneOs } from '../android-page';
 
 // Shared About popup for Desktop and Android settings. Previously this was an
 // inline collapsible inside SettingsPanel on both platforms, which didn't match
@@ -42,6 +43,25 @@ const DESKTOP_LIBS: { lib: string; license: string; source: string }[] = [
   { lib: 'highlight.js', license: 'BSD 3-Clause', source: 'github.com/highlightjs/highlight.js' },
   { lib: 'partysocket', license: 'MIT / ISC', source: 'github.com/partykit/partykit' },
   { lib: 'Cascadia Code', license: 'SIL OFL', source: 'github.com/microsoft/cascadia-code' },
+];
+
+// The iPhone app's own pieces (2026-11-25): the page and backend are the desktop's; the shell adds Node for iOS, and the built-in command line below.
+const IOS_LIBS: { lib: string; license: string; source: string }[] = [
+  { lib: 'Node.js for Mobile Apps (nodejs-mobile)', license: 'MIT', source: 'github.com/nodejs-mobile/nodejs-mobile' },
+  { lib: 'Node.js, V8, OpenSSL and their bundled libraries', license: 'MIT / BSD / Apache 2.0', source: 'nodejs.org' },
+  { lib: 'React', license: 'MIT', source: 'github.com/facebook/react' },
+  { lib: 'Tailwind CSS', license: 'MIT', source: 'github.com/tailwindlabs/tailwindcss' },
+  { lib: 'highlight.js', license: 'BSD 3-Clause', source: 'github.com/highlightjs/highlight.js' },
+  // The built-in command line (2026-11-26): a shell and a git, both written in JavaScript, so the assistant can run commands
+  // where an iPhone cannot start programs. Their licence texts ship inside the app (legal/ in the backend bundle).
+  { lib: 'just-bash', license: 'Apache 2.0', source: 'github.com/vercel-labs/just-bash' },
+  { lib: 'just-git', license: 'MIT', source: 'github.com/blindmansion/just-git' },
+  { lib: 'Pyodide (Python)', license: 'MPL-2.0 / PSF', source: 'github.com/pyodide/pyodide' },
+  // The small Linux computer Claude Code runs in on iPhone ("the box", card #89). WHY listed (Destin, 2026-12-12 deck
+  // iphone-app-store Q-2 "comply-ship"): the Linux kernel inside unkernel and much of Alpine are GPL-2.0, which
+  // requires naming them and saying where their source is. Versions: ios/runtime/package-lock.json, ios/runtime/pins.env.
+  { lib: 'unkernel, with the Linux kernel', license: 'MIT / GPL-2.0', source: 'github.com/pithings/unkernel' },
+  { lib: 'Alpine Linux (BusyBox, musl and other packages)', license: 'GPL-2.0 / MIT / others', source: 'alpinelinux.org' },
 ];
 
 const ANDROID_LIBS: { lib: string; license: string; source: string }[] = [
@@ -141,7 +161,10 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
 
   if (!open) return null;
 
-  const libs = platform === 'desktop' ? DESKTOP_LIBS : ANDROID_LIBS;
+  // WHY `ios`: the iPhone app shows the phone layout of this screen, but its bundled programs, downloads and usage
+  // messages are not Android's, and saying they are would be untrue.
+  const ios = phoneOs() === 'ios';
+  const libs = platform === 'desktop' ? DESKTOP_LIBS : ios ? IOS_LIBS : ANDROID_LIBS;
   const versionLine = formatVersionLine({ version, build, channel });
 
   return createPortal(
@@ -187,7 +210,7 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
                     <ul className="text-2xs text-fg-dim leading-relaxed list-disc pl-5 space-y-0.5">
                   <li>An irreversible hash of your device's hardware ID (the raw ID never leaves your device — it's hashed locally before transmission)</li>
                   <li>Installed app version (e.g. <code>1.3.0</code>)</li>
-                  <li>Platform (<code>android</code>)</li>
+                  <li>Platform (<code>android</code>){ios ? ' — the iPhone app does not send these messages yet' : ''}</li>
                   <li>Country and approximate region (e.g. US state), derived from your IP address by Cloudflare. IP addresses are never stored.</li>
                 </ul>
                   )}
@@ -205,7 +228,7 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
                     <p className="text-2xs text-fg-dim leading-relaxed">Multiplayer game moves are relayed through the YouCoded server (hosted by Cloudflare) only while a game is open; challenges and the friends lobby go through the YouCoded server. No game traffic is retained server-side beyond the active room.</p>
                   </div>
                 </FoldRow>
-              ) : (
+              ) : ios ? null : (
                 <FoldRow title="Setup downloads">
                   <p className="text-2xs text-fg-dim leading-relaxed">During initial setup, Termux runtime packages are downloaded from packages.termux.dev over HTTPS with SHA256 verification.</p>
                 </FoldRow>
@@ -220,6 +243,11 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
                 <>
                   <p className="text-2xs text-fg-dim leading-relaxed">The YouCoded desktop application is licensed under the MIT License.</p>
                   <p className="text-2xs text-fg-dim leading-relaxed">The YouCoded Android application is MIT-licensed as well; it includes Termux&apos;s terminal-emulator library under the Apache License 2.0.</p>
+                </>
+              ) : ios ? (
+                <>
+                  <p className="text-2xs text-fg-dim leading-relaxed">The YouCoded iPhone application is licensed under the MIT License, the same as the desktop app and the shared interface that powers both.</p>
+                  <p className="text-2xs text-fg-dim leading-relaxed">It includes Node.js for Mobile Apps, which is licensed under the MIT License.</p>
                 </>
               ) : (
                 <>

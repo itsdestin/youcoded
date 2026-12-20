@@ -8,14 +8,16 @@ import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { applyCloseChoices } from './state/close-prompt-writes';
-import { claimFirstMessage, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, takeSavedMessages, useTabsWithWaitingMessage, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, type PastChat, type HeldMessage } from './state/past-chat-reader';
+import { claimFirstMessage, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, takeSavedMessages, useTabsWithWaitingMessage, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, pastResumeModel, type PastChat, type HeldMessage } from './state/past-chat-reader';
 import { holdHistoryUntilPage } from './state/session-fill';
 import { countTyping, movedOn, placeNow, wasStartedHere, type ScreenPlace } from './state/screen-place';
 import { sendWaitingOffScreen } from './state/waiting-send';
 import { reopenPhoneMenu, openPhoneMenuSoon, closePhoneMenuNow } from './components/header/phone-screen-menu';
 import { registerPhoneNav } from './components/header/phone-tabs';
 import { usePhoneLayout } from './hooks/use-phone-layout';
-import { PhonePlaceFoot } from './components/header/phone-place-nav';
+import { PhonePlaceFoot, usePhonePlaceSwipe } from './components/header/phone-place-nav';
+import WallpaperBackdrop from './components/WallpaperBackdrop';
+import { PhoneFirstSessionFrame, phoneNoChatYet, setPhoneNoChatYet } from './components/header/phone-first-session';
 import { announceSwitch, announceNoSession, noteSwitchIntent, switchKindOf } from './state/switch-marks';
 import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
 import { raiseNotice, raiseCommandNotHere, OPEN_MARKETPLACE_EVENT } from './state/raise-notice';
@@ -46,7 +48,7 @@ import StartupNotices from './components/StartupNotices';
 import { DevWindowLabel } from './components/DevWindowLabel';
 
 import ErrorBoundary from './components/ErrorBoundary';
-import { AnchorTip, Button, CARD_LEVEL_1, Dialog, ErrorState, OneJobCard, OneJobText, StatusStrip, Toast, Toggle } from './components/ui';
+import { AnchorTip, Button, CARD_LEVEL_1, Dialog, ErrorState, LoadingState, OneJobCard, OneJobText, StatusStrip, Toast, Toggle } from './components/ui';
 import ViewToggleHint from './components/ViewToggleHint';
 import { takeoverDialogCopy, HANDOFF_EXPLANATION } from './components/takeover-dialog-copy';
 import { runLeaseTakeoverGate } from './state/resume-lease-gate';
@@ -73,7 +75,7 @@ import { useSendReconcile } from './hooks/useSendReconcile';
 import { useStaleSends } from './hooks/useStaleSends';
 import { REMOTE_REFRESH_EVENT } from './remote-events';
 import { useSessionDefaults } from './hooks/useSessionDefaults';
-import { showFirstRunWelcome } from './first-run-screen';
+import { showFirstRunWelcome, phoneShowsNewChatScreen } from './first-run-screen';
 // Central slash-command router — also used by the drawer so drawer-initiated
 // slash commands behave the same as typed ones (otherwise drawer bypasses InputBar's intercept).
 import { isAgyUsageCard } from './state/agy-slash-commands';
@@ -143,7 +145,8 @@ import { createRefillRetry } from './state/refill-retry';
 
 import FirstRunView from './components/FirstRunView';
 import { getCapabilities, getPlatform, isRemoteMode, onConnectionModeChange } from './platform';
-import { phoneTerminalLayout } from './device';
+import { inPhoneApp, phoneTerminalLayout } from './device';
+import { NO_FOLDER_CWD } from '../shared/no-folder';
 import { deferredScreen } from './components/deferred-screen';
 import { markScreensReady, useScreensReady } from './state/screens-ready';
 import { announce } from './utils/announce';
@@ -349,6 +352,16 @@ function AppInner() {
   // first Send until the restarted session takes its timeline over (adoptPastTab).
   const [pastTab, setPastTab] = useState<{ tabId: string; chat: PastChat; returnTo: string | null; resuming: boolean; filling: boolean } | null>(null);
   const pastTabRef = useRef(pastTab);
+  // The model picked on an inactive (past) chat's chip, to continue it with. WHY (Destin, 2026-12-11: "i dont like
+  // that it asks me for a model when i try to send a message/resume a session. the model should already be selected,
+  // as i can see the right model in the chip" and "i should be able to change which model i resume with before
+  // actually sending a message"): the chip names a model, so the chat continues on that one, and the chip can change
+  // it first. null = the chat's own last model. This replaces the earlier rule that a built-in chat always asks.
+  const [pastPick, setPastPick] = useState<{ tabId: string; choice: ModelChoice } | null>(null);
+  /** True while the inactive chat is the one on screen and has not been continued yet. */
+  const pastOnScreen = !!pastTab && sessionId === pastTab.tabId && !pastTab.resuming;
+  const pastPickRef = useRef(pastPick);
+  pastPickRef.current = pastPick;
   // The phone's open-on-last-chat (see phoneLayout below): the chat closed last, skipped when picking the one to show
   // next, and past chats whose read failed, never retried in a loop.
   const lastClosedRef = useRef<{ id: string; name?: string } | null>(null);
@@ -1932,9 +1945,11 @@ function AppInner() {
   // The phone's connection band above the message box (ConnectionStrip.tsx), for the conversation on screen. Undefined on the
   // computer's own window, which has no copy to describe. Memoised so the input bar sees a new value only when one changes.
   const activeFilling = sessionId ? remoteWatch.isFilling(sessionId) : false;
+  // WHY the second branch (iPhone lifecycle fix): the phone's OWN backend can drop too (the phone slept). The shim now tells us so with
+  // 'reconnecting' only, and the strip shows its "Reconnecting…" band (wording without "your computer"). Every other phase stays off here.
   const phoneConnection = useMemo(() => (isRemoteMode() ? {
     conversationStatus, waitingForComputer: computerSlow, filling: activeFilling, onRefresh: handleRefreshConversation, onUsePhoneOnly: handleUsePhoneOnly,
-  } : undefined), [conversationStatus, computerSlow, activeFilling, handleRefreshConversation, handleUsePhoneOnly]);
+  } : conversationStatus === 'reconnecting' ? { conversationStatus, ownBackend: true } : undefined), [conversationStatus, computerSlow, activeFilling, handleRefreshConversation, handleUsePhoneOnly]);
 
   // Fill every conversation this screen holds AGAIN (one-core R5-2). After a reconnect it sends where it got to, and the computer answers with
   // exactly the events it missed — or a fresh page when the record changed or the gap is older than it keeps; Refresh always takes a fresh
@@ -2827,7 +2842,8 @@ function AppInner() {
     dispatch({ type: 'SESSION_STATE_MOVE', from: t.tabId, to: info.id });
     // The restarted chat keeps the model the past tab showed until Claude Code reports its own, so the chip never
     // flashes a red "Model unknown" in between (Destin, 2026-12-07).
-    const carried = matchModelAlias(t.chat.lastUsedModel?.modelId);
+    const pick = pastPickRef.current?.tabId === t.tabId ? pastPickRef.current.choice : null;
+    const carried = matchModelAlias(pick?.runtime === 'claude' ? pick.alias : t.chat.lastUsedModel?.modelId);
     setSessionModels((m) => {
       const n = new Map(m); n.delete(t.tabId);
       if (carried !== 'unknown' && (n.get(info.id) ?? 'unknown') === 'unknown') n.set(info.id, carried);
@@ -2841,8 +2857,11 @@ function AppInner() {
 
   // The menu asked for a past chat: open it as a tab, reading its newest page the way Resume's preview does.
   const pastAsk = usePastChatRequest();
+  // WHY `?? 'claude'` (seen on Destin's iPhone, 2026-12-11: "Couldn't open this conversation: Bad request" at launch,
+  // with a Claude Code chat as his newest): the chat list leaves a Claude Code chat's engine blank, and the reader
+  // refuses a request that names none.
   const readPastPage = useCallback(async (chat: PastChat, before?: number) => {
-    const res = await (window.claude as any).chatsearch.read({ provider: chat.provider, id: chat.sessionId, ...(before === undefined ? {} : { before }), ...(chat.projectSlug ? { projectSlug: chat.projectSlug } : {}) });
+    const res = await (window.claude as any).chatsearch.read({ provider: chat.provider ?? 'claude', id: chat.sessionId, ...(before === undefined ? {} : { before }), ...(chat.projectSlug ? { projectSlug: chat.projectSlug } : {}) });
     if (!res?.ok || !Array.isArray(res.events)) throw new Error(res?.error);
     // WHY re-stamped: the reader stamps every event with the preview's own key (previewSessionKey), and a page
     // replays each event into the session its event names, so unstamped they would land outside this tab.
@@ -2867,6 +2886,13 @@ function AppInner() {
     setPastTab(next);
     setSessionId(tabId);
     setViewModes((vm) => new Map(vm).set(tabId, 'chat'));
+    // The chat's files, for the Session files button: read by the conversation's own id (there is no open session),
+    // shown under this tab. Nothing listed is not an error: the panel says so itself.
+    if (chat.projectPath) {
+      void Promise.resolve((window.claude as any).artifacts?.listSession?.(chat.sessionId, chat.projectPath))
+        .then((r: any) => { if (pastTabRef.current?.tabId === tabId && Array.isArray(r?.artifacts)) dispatchArtifact({ type: 'SESSION_ARTIFACTS_LOADED', sessionId: tabId, artifacts: r.artifacts }); })
+        .catch(() => { /* benign: the panel stays empty and says "Nothing here yet" */ });
+    }
     readPastPage(chat).then((page) => {
       if (pastTabRef.current?.tabId !== tabId) return;
       dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: tabId, events: page.events, cursor: page.cursor, hasMore: page.hasMore });
@@ -2927,8 +2953,22 @@ function AppInner() {
     const next = { ...t, resuming: true };
     pastTabRef.current = next;
     setPastTab(next);
-    // Whatever happens next is handled where every reopening ends (handleResumeSession); a built-in chat first asks for its model.
-    void handleResumeRef.current?.(c.sessionId, c.projectSlug, c.projectPath, undefined, undefined, undefined, c.provider, undefined, c.name);
+    // WHY both sides' logic (merge with master): this branch moved the give-back to the one end of every reopening
+    // (handleResumeSession), so this returns at once; master added continuing on the model picked on the chip, else
+    // the chat's own last model (pastResumeModel). A built-in chat with no usable model still gets its picker there.
+    const picked = pastPickRef.current?.tabId === t.tabId ? pastPickRef.current.choice : null;
+    void (async () => {
+      // The model to continue on: the one picked on the chip, else the chat's own last model. A built-in chat needs
+      // that model set up on THIS device (resolveNativeBinding); only when it is not does the app still ask.
+      let resolved: ModelBinding | null = null;
+      if (c.provider === 'native' && picked?.runtime !== 'native') {
+        const [providers, catalog] = await Promise.all([window.claude.providers.list(), window.claude.providers.catalog()]).catch(() => [[], []] as [any[], any[]]);
+        resolved = resolveNativeBinding(c.lastUsedModel, providers as any[], catalog as any[]);
+      }
+      const { resumeModel, binding } = pastResumeModel(c.provider, picked, resolved);
+      // Whatever happens next is handled where every reopening ends (handleResumeSession).
+      await handleResumeRef.current?.(c.sessionId, c.projectSlug, c.projectPath, resumeModel, undefined, undefined, c.provider, binding, c.name);
+    })();
     return true;
   }, []);
   // The continue did not happen: the bubble comes down and the words go back in the past chat's box, on screen or not.
@@ -3500,7 +3540,7 @@ function AppInner() {
 
   // A past chat's tab stands in as the current chat for the screen around it (its folder, provider, name).
   const currentSession: any = sessions.find((s) => s.id === sessionId)
-    ?? (pastTab && sessionId === pastTab.tabId ? { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider, model: pastTab.chat.lastUsedModel?.modelId } : undefined);
+    ?? (pastTab && sessionId === pastTab.tabId ? { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider, model: (pastPick?.tabId === pastTab.tabId && pastPick.choice.runtime === 'native' ? pastPick.choice.modelId : undefined) ?? pastTab.chat.lastUsedModel?.modelId } : undefined);
   modelPickerProviderRef.current = currentSession?.provider;
   // A request made for one chat never carries over to another (a switch to a Claude tab must not open what an Antigravity chat could not).
   useEffect(() => { setModelPickerOpenRaw(false); }, [sessionId]);
@@ -3727,15 +3767,25 @@ function AppInner() {
     if (d !== 'sessions') closePhoneMenuNow();
     if (d !== 'settings') { setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setSpecialistsAutoOpen(false); }
     if (d !== 'games' && gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' });
-    if (d === 'sessions' || d === 'settings' || d === 'games') { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }
-    if (d === 'sessions') openPhoneMenuSoon();
+    // WHY (Destin's iPhone, 2026-12-13: Marketplace "gets stuck on top ... i cant easily switch back to sessions or other
+    // tabs"): the tab bar opened the Marketplace but no other tab ever closed it, so it stayed over every other screen.
+    if (d !== 'marketplace') setActiveView((v) => (v === 'marketplace' || v === 'library' ? 'chat' : v));
+    if (d === 'chat' || d === 'sessions' || d === 'settings' || d === 'games' || d === 'marketplace') { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }
+    if (d === 'chat') return; // everything is closed: the chat is what is left
+    // No chat yet: the first-session screen IS the Sessions tab (phone-first-session.tsx); the menu needs a chat.
+    if (d === 'sessions') { if (!phoneNoChatYet()) openPhoneMenuSoon(); }
     else if (d === 'settings') setSettingsOpen(true);
     else if (d === 'games') { if (!gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' }); }
     else if (d === 'projects') dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' });
     else if (d === 'pages') dispatchArtifact({ type: 'PAGE_VIEW_OPENED' });
+    // The Marketplace tab, where it stands in for Pages (OverflowMenu ScreenMenuFooter): the discovery page, no type
+    // chip, the same as the command drawer's way in.
+    else if (d === 'marketplace') { setMarketplaceInitialType(undefined); setActiveView('marketplace'); }
     else dispatchArtifact({ type: 'PAGE_OPENED', pageId: d.page, focus: true });
   }), [dispatchArtifact, gameDispatch]);
   phoneLayoutRef.current = phoneLayout;
+  // Swipe a phone screen (Settings, Projects, Pages, a page, Games) away to the left, back to the chat.
+  usePhonePlaceSwipe(phoneLayout);
   // 'none': nothing to open (no past chats, only the one just closed, or the question failed), so the page shows.
   const [phoneLastChat, setPhoneLastChat] = useState<'idle' | 'asking' | 'opened' | 'none'>('idle');
   useEffect(() => {
@@ -3773,11 +3823,29 @@ function AppInner() {
   // While the phone is about to open the last chat, the start page stays blank rather than flashing No active session.
   const phoneOpeningLastChat = phoneLayout && sessions.length === 0 && !pastTab && phoneLastChat !== 'none';
   const firstTimeWelcome = showFirstRunWelcome({ sessionCount: sessions.length, hasResumable, sessionListLoaded });
+  // The phone apps' first session opens in the Sessions tab's look (components/header/phone-first-session.tsx).
+  // WHY also when past chats exist or the question failed (phone sweep 2026-12-17, sessions fixer): the desktop's "No active
+  // session" screen and its Starting / Couldn't-start strips must never show on a phone. Whenever a phone has no chat and
+  // is not about to open one, this screen is the page — after Create, after a failed start, after closing the last chat,
+  // and when the past-chats lookup failed — instead of only when the lookup said "none".
+  const phoneNoChat = phoneShowsNewChatScreen({ inPhoneApp: inPhoneApp(), sessionCount: sessions.length, sessionListLoaded, pastChatOpen: !!pastTab, catchingUp: remoteCatchingUp, openingLastChat: phoneOpeningLastChat });
+  const phoneFirstSession = inPhoneApp() && (firstTimeWelcome || phoneNoChat);
+  // A phone waiting on the past-chats lookup shows blank; past 1.5 s that reads as frozen (the lookup can take 30 s), so say what it is doing.
+  const [phoneWaitSlow, setPhoneWaitSlow] = useState(false);
+  const phoneWaiting = inPhoneApp() && sessions.length === 0 && !pastTab && !remoteCatchingUp && !phoneNoChat;
+  useEffect(() => {
+    if (!phoneWaiting) { setPhoneWaitSlow(false); return; }
+    const t = setTimeout(() => setPhoneWaitSlow(true), 1500);
+    return () => clearTimeout(t);
+  }, [phoneWaiting]);
+  useEffect(() => { setPhoneNoChatYet(phoneFirstSession); }, [phoneFirstSession]);
 
   // One opener for the welcome form, shared by the New session button, the
   // first-time auto-open and the tour, so the defaults it loads cannot drift.
   const openWelcomeForm = useCallback(() => {
-    setWelcomeCwd(sessionDefaults.projectFolder || '');
+    // WHY "No folder" on a phone's first session (Destin, 2026-12-13: "project folder should be pre-filled with 'no
+    // folder' on first launch"): a new phone has no project yet, and "Select folder…" was a step before anything else.
+    setWelcomeCwd(sessionDefaults.projectFolder || (phoneFirstSession ? NO_FOLDER_CWD : ''));
     setWelcomeDangerous(sessionDefaults.skipPermissions || false);
     setWelcomeModel(sessionDefaults.model || 'sonnet');
     // The saved default, whatever provider it names. Routed through the
@@ -3787,7 +3855,7 @@ function AppInner() {
     // usePreset re-arms the heuristic itself on the welcomeFormOpen false→true
     // edge — no manual touched reset needed here.
     setWelcomeFormOpen(true);
-  }, [sessionDefaults]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sessionDefaults, phoneFirstSession]); // eslint-disable-line react-hooks/exhaustive-deps
   // ── Welcome back (design 2026-09-24) ─────────────────────────────────────
   // Asked ONCE per launch, strip empty, not while a phone catches up, and only
   // in the LEADER window (remote/Android never — S-phone; a non-leader WAITS).
@@ -3889,12 +3957,15 @@ function AppInner() {
   }, []);
 
   const autoOpenedWelcome = useRef(false);
+  // WHY reopened at once on a phone: its first-chat screen IS the form, so closing it after Create (above) must not leave the
+  // phone on the desktop's New session / Resume buttons if the start then fails. The form's own hooks key off welcomeFormOpen.
+  useEffect(() => { if (phoneFirstSession && !welcomeFormOpen) setWelcomeFormOpen(true); }, [phoneFirstSession, welcomeFormOpen]);
   useEffect(() => {
     // Not while a phone is still catching up: the screen it would open over is about to fill
     // with real conversations, and this effect only ever fires once.
     if (remoteCatchingUp) return;
-    if (firstTimeWelcome && !autoOpenedWelcome.current) { autoOpenedWelcome.current = true; openWelcomeForm(); }
-  }, [firstTimeWelcome, openWelcomeForm, remoteCatchingUp]);
+    if ((firstTimeWelcome || phoneFirstSession) && !autoOpenedWelcome.current) { autoOpenedWelcome.current = true; openWelcomeForm(); }
+  }, [firstTimeWelcome, phoneFirstSession, openWelcomeForm, remoteCatchingUp]);
 
   // What each tour stop's screen means in THIS app. The tour names screens
   // (guide-stops.ts); only App knows the state that opens them, so the mapping
@@ -4051,7 +4122,8 @@ function AppInner() {
   if (isFirstRun === null) {
     // Change 24: bg-canvas, not a stock near-black. This paints before the app
     // chrome mounts, so on Light/Crème the old bg-gray-950 was a black flash.
-    return <div className="flex-1 flex items-center justify-center bg-canvas" />;
+    // WHY a loading line (webkit-code W2): this was an empty box, so a slow phone showed a blank screen for several seconds.
+    return <div className="flex-1 flex items-center justify-center bg-canvas"><LoadingState what="YouCoded" /></div>;
   }
 
   // First-run mode — show setup UI instead of normal app
@@ -4104,7 +4176,8 @@ function AppInner() {
           surfaces it owns; leaves the terminal and other chrome untouched. */}
       <ContextMenuHost />
       {gamesFull && gameElement && (
-        <div className="screen-view fixed inset-0 bg-panel z-40 flex flex-col">
+        <div className="screen-view phone-page fixed inset-0 bg-panel z-40 flex flex-col">
+          <WallpaperBackdrop />
           <div className="flex-1 min-h-0">{gameElement}</div>
           <PhonePlaceFoot current={null} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge} />
         </div>
@@ -4116,7 +4189,10 @@ function AppInner() {
           sibling z-index values. */}
       <div
         className="flex-1 flex flex-col overflow-hidden relative"
-        hidden={activeView === 'marketplace' || activeView === 'library'}
+        // WHY not on a phone (Destin, 2026-12-14: "from projects, it slides to a blank screen and the chat pops in after"): every
+        // phone page now has a solid base of its own, so the chat can stay drawn behind it and a swipe-away reveals it, as it does
+        // from the Sessions menu.
+        hidden={!phoneLayout && (activeView === 'marketplace' || activeView === 'library')}
         // A screen (Project View, the page view) sits over this column at
         // z-40. In floating chrome the screen's sheet is transparent so the
         // wallpaper shows around its glass panes — and what is under a
@@ -4125,7 +4201,7 @@ function AppInner() {
         // their state) while a screen is open, in floating chrome only.
         // WHY the phone's full-screen Games too (2026-12-10, found in the wrap-up pictures): it is a screen like the two
         // above, and without it a floating-chrome theme showed the chat through the games list.
-        data-screen-open={artifactState.projectViewOpen || artifactState.pageViewOpen || (gamesFull && gameElement) ? 'true' : undefined}
+        data-screen-open={!phoneLayout && (artifactState.projectViewOpen || artifactState.pageViewOpen || (gamesFull && gameElement)) ? 'true' : undefined}
         // --right-pane-width drives BOTH the framed-shell drawer-pane width and
         // the chrome-glass cutout offset (both descend from here). BOTH right
         // panes are user-resizable and each remembers its OWN width — the games
@@ -4375,7 +4451,7 @@ function AppInner() {
                   // choice (it presses Esc into Claude Code first — which on a
                   // live permission or plan menu DECLINES it).
                   if (sessionId) showBlockedSend(sessionId, block, retry);
-                }} getSessionState={(sid) => chatStateMapRef.current.get(sid)} onOpenModelPicker={() => setModelPickerOpen(true)} onModelSwitchCommand={handleModelSwitchCommand} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as SessionProvider | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
+                }} getSessionState={(sid) => chatStateMapRef.current.get(sid)} onOpenModelPicker={openModelPicker} onModelSwitchCommand={handleModelSwitchCommand} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as SessionProvider | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
                 <StatusBar
                   statusData={statusBarData}
                   onOpenSync={handleOpenSync}
@@ -4398,7 +4474,7 @@ function AppInner() {
                   fast={fastMode}
                   effort={effortLevel}
                   modesUnread={!modesRead}
-                  onOpenModelPicker={isPastTabId(sessionId) ? undefined : openModelPicker}
+                  onOpenModelPicker={openModelPicker}
                   sessionId={sessionId}
                   sessionName={currentSession?.name}
                   onDispatch={handleStatusDispatch}
@@ -4462,6 +4538,8 @@ function AppInner() {
                 has not received its first copy yet must not invite a new session. */}
             {remoteCatchingUp ? (
               <StatusStrip tone="busy" detail="Loading the newest messages…">Catching up with your computer…</StatusStrip>
+            ) : phoneFirstSession ? null /* the phone draws its own screen (PhoneFirstSessionFrame), including the starting and failed states */ : phoneWaitSlow ? (
+              <StatusStrip tone="busy" detail="This can take a moment on a slow connection.">Looking for your chats…</StatusStrip>
             ) : startingSession ? (
               /* The wait between the tap and the session existing. The Initializing screen
                  takes over the moment it does; on a phone this covers the round trip. */
@@ -4518,11 +4596,28 @@ function AppInner() {
               </div>
             )}
             {/* Welcome screen: New session (expandable) + Resume session */}
-            <div className={`flex flex-col items-center gap-2 mt-1 ${firstTimeWelcome ? 'w-96 max-w-full max-sm:px-4' : 'w-64'}${remoteCatchingUp || startingSession || (phoneOpeningLastChat && !firstTimeWelcome) ? ' hidden' : ''}`}>
-              {welcomeFormOpen ? (
+            <div className={`flex flex-col items-center gap-2 mt-1 ${firstTimeWelcome ? 'w-96 max-w-full max-sm:px-4' : 'w-64'}${remoteCatchingUp || (startingSession && !phoneFirstSession) || (phoneOpeningLastChat && !firstTimeWelcome) ? ' hidden' : ''}`}>
+              {welcomeFormOpen || phoneFirstSession ? (
                 /* Expanded new-session form with toggles.
-                   data-guide-anchor: the tour's "sessions" stop rings the form. */
-                <div className="layer-surface w-full p-3 flex flex-col gap-2" data-guide-anchor="new-session-form">
+                   data-guide-anchor: the tour's "sessions" stop rings the form.
+                   phoneFirstSession: the same fields inside the Sessions tab's look (PhoneFirstSession). */
+                <PhoneFirstSessionFrame on={phoneFirstSession} firstEver={hasResumable === false} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge}>
+                {/* The phone's own starting / failed states, inside its card (the desktop strips above are skipped on a phone). */}
+                {phoneFirstSession && startingSession && (
+                  <StatusStrip tone="busy" detail="Opening the folder and starting the assistant.">Starting your session…</StatusStrip>
+                )}
+                {phoneFirstSession && !startingSession && startFailed !== null && (
+                  <ErrorState
+                    variant="inline"
+                    message={startFailed ? `Couldn't start the session: ${startFailed}` : "Couldn't start the session."}
+                    onRetry={() => {
+                      const args = startArgsRef.current;
+                      setStartFailed(null);
+                      if (args) void (createSession as any)(...args);
+                    }}
+                  />
+                )}
+                <div className={phoneFirstSession ? (startingSession ? 'hidden' : 'contents') : 'layer-surface w-full p-3 flex flex-col gap-2'} data-guide-anchor={phoneFirstSession ? undefined : 'new-session-form'}>
                   <ScreenMark name="welcome/new-session" />
                   <div>
                     {/* WHY: field caption drops the spaced-caps eyebrow + sentence
@@ -4599,8 +4694,10 @@ function AppInner() {
                         (bg-inset text-fg-dim hover:bg-edge) that decision 60 collapses
                         into the outline, and it sits beside Create as a peer choice —
                         the exact case decision 60 gives for rejecting ghost. */}
-                    {/* No Cancel on the first-time screen: there is nothing to go back to (D1). */}
-                    {!firstTimeWelcome && <Button
+                    {/* No Cancel on the first-time screen: there is nothing to go back to (D1).
+                        WHY not on the phone's new-chat screen either (2026-12-19 review): there the form IS the page and the
+                        effect above reopens it at once, so Cancel would do nothing. */}
+                    {!firstTimeWelcome && !phoneFirstSession && <Button
                       variant="secondary"
                       size="lg"
                       onClick={() => setWelcomeFormOpen(false)}
@@ -4664,10 +4761,11 @@ function AppInner() {
                       size="lg"
                       className="flex-1 py-1.5"
                     >
-                      {welcomeDangerous && welcomeRuntime === 'claude' ? 'Create (dangerous)' : firstTimeWelcome ? 'Start session' : 'Create session'}
+                      {welcomeDangerous && welcomeRuntime === 'claude' ? 'Create (dangerous)' : firstTimeWelcome ? (phoneFirstSession ? 'Create session' : 'Start session') : 'Create session'}
                     </Button>
                   </div>
                 </div>
+                </PhoneFirstSessionFrame>
               ) : (
                 /* Collapsed state: two side-by-side buttons */
                 <>
@@ -4724,7 +4822,10 @@ function AppInner() {
           z-40, the SCREEN layer: BELOW every L1–L4 overlay, so a dialog opened
           from inside it (rename, a first-time warning) shows on top. This said
           z-[8000] long after ProjectView.tsx moved it down (see its header). */}
+      {/* crashName/wanted/crashClose on each screen below: a crash or failed load inside it shows a contained notice with Try again and Close
+          (components/deferred-screen.tsx) instead of taking the whole app down. */}
       <ProjectView
+        crashName="Projects" wanted={artifactState.projectViewOpen} crashClose={() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' })}
         load={screensReady || artifactState.projectViewOpen}
         // Project view homes to the focused conversation's folder on every open.
         activeSessionCwd={currentSession?.cwd}
@@ -4745,6 +4846,7 @@ function AppInner() {
           creator skill that turns that conversation into a page is Phase 1's
           next task, not part of this shell. */}
       <PagesView
+        crashName="Pages" wanted={artifactState.pagesViewOpen} crashClose={() => dispatchArtifact({ type: 'PAGES_VIEW_CLOSED' })}
         load={screensReady || artifactState.pagesViewOpen}
         // Make a page / Edit open the new-session dialog (folder, model, the
         // rest) with the creator skill waiting in the composer — not sent, so
@@ -4759,6 +4861,7 @@ function AppInner() {
         })}
       />
       <PageHost
+        crashName="This page" wanted={artifactState.pageViewOpen} crashClose={() => dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' })}
         load={screensReady || artifactState.pageViewOpen}
         settingsOpen={settingsOpen}
         onToggleSettings={() => setSettingsOpen(prev => !prev)}
@@ -4782,6 +4885,7 @@ function AppInner() {
           right slot (passed as ChatView's gamePane prop above), so it shares the
           artifact drawer's framed chrome instead of being a separate slide-out. */}
       <SettingsPanel
+        crashName="Settings" wanted={settingsOpen} crashClose={() => { setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setSpecialistsAutoOpen(false); }}
         load={screensReady || settingsOpen}
         open={settingsOpen}
         onClose={() => { setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setSpecialistsAutoOpen(false); }}
@@ -4869,6 +4973,7 @@ function AppInner() {
           its search/filter state and open/close behaviour untouched. */}
       {welcomeBackMode && (
         <ResumeBrowser
+          crashName="Past conversations" wanted crashClose={welcomeBackDone}
           load
           open
           onClose={welcomeBackDone}
@@ -4881,6 +4986,7 @@ function AppInner() {
         />
       )}
       <ResumeBrowser
+        crashName="Past conversations" wanted={resumeRequested} crashClose={() => setResumeRequested(false)}
         load={screensReady || resumeRequested}
         open={resumeRequested}
         onClose={() => setResumeRequested(false)}
@@ -4975,7 +5081,19 @@ function AppInner() {
         // through the same pending-prompt gate so they can't answer a live Ink
         // menu (stray-Enter fix, youcoded#110). Returns false when refused so
         // the popup skips its optimistic state writes.
-        sendPtyCommand={(text) => (sessionId ? guardedPtySend(sessionId, text) : false)}
+        // An inactive chat has nothing running to tell: effort and fast are saved as the preference, as with no chat open.
+        sendPtyCommand={(text) => (pastOnScreen ? true : sessionId ? guardedPtySend(sessionId, text) : false)}
+        // WHY (Destin, 2026-12-11: "i dont want a separate selector popup. it should me the same normal model status
+        // bar chip popup used for active sessions"): on an inactive chat this same popup keeps the choice for when
+        // the chat is continued (pastPick) instead of switching a running assistant, and the chip shows it at once.
+        onPickForLater={pastOnScreen ? (c) => {
+          const t = pastTabRef.current; if (!t) return;
+          // WHY three-way (merge): master compared native vs not; with Antigravity a Claude pick must not land on an Antigravity chat either.
+          const own = t.chat.provider === 'native' ? 'native' : t.chat.provider === 'antigravity' ? 'antigravity' : 'claude';
+          if (c.runtime !== own) return;
+          setPastPick({ tabId: t.tabId, choice: c });
+          if (c.runtime === 'claude') { const alias = matchModelAlias(c.alias); if (alias !== 'unknown') setSessionModels((m) => new Map(m).set(t.tabId, alias)); }
+        } : undefined}
         provider={currentSession?.provider}
         // Native model picker — the live bound modelId + a refresh callback so
         // the header reflects a mid-session swap (SessionInfo.model is the pill's
@@ -5009,6 +5127,7 @@ function AppInner() {
       {(activeView === 'marketplace' || activeView === 'library') && (
         activeView === 'marketplace' ? (
           <MarketplaceScreen
+            crashName="Marketplace" wanted crashClose={() => { setActiveView('chat'); setMarketplaceInitialType(undefined); setMarketplaceInitialDetailId(undefined); }}
             load
             onExit={() => { setActiveView('chat'); setMarketplaceInitialType(undefined); setMarketplaceInitialDetailId(undefined); }}
             settingsOpen={settingsOpen}
@@ -5024,6 +5143,7 @@ function AppInner() {
           />
         ) : (
           <LibraryScreen
+            crashName="Library" wanted crashClose={() => setActiveView('chat')}
             load
             onExit={() => setActiveView('chat')}
             settingsOpen={settingsOpen}

@@ -96,6 +96,7 @@
   "marketplace:rate",
   "marketplace:rate:delete",
   "marketplace:report",
+  "marketplace:report-item",
   "marketplace:theme:like",
   "marketplace:thumb",
   "marketplace:thumb:get",

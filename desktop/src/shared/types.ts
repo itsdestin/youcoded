@@ -299,6 +299,8 @@ export interface CcBackgroundRun {
   exitCode?: number;
   /** When the end was read (epoch ms) — the background-command list shows it. */
   endedAt?: number;
+  /** A helper that ended its turn while something it started still runs; it picks up again by itself (shared/running-work.ts). */
+  waiting?: boolean;
   /** Only on the `reopen:<taskId>` marker in `ccBackgroundOutcomes`: the SendMessage
    *  call that resumed this finished helper. See cc-background.ts `markHelperReopened`. */
   viaToolUseId?: string;

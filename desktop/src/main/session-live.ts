@@ -450,6 +450,11 @@ export class SessionLiveFacts {
     this.live(sessionId, { kind: 'workflow', toolUseId, progress });
   }
 
+  /** What runs in the background changed (main/running-work-tracker.ts is the only caller). */
+  runningWork(sessionId: string, work: import('../shared/running-work').RunningWork): void {
+    this.live(sessionId, { kind: 'running-work', work });
+  }
+
   /** The menu a card was drawn for has left the terminal. A card that is not open says nothing new. */
   dismissPrompt(sessionId: string, promptId: string): void {
     if (!this.deps.records.hasPrompt(sessionId, promptId)) return;

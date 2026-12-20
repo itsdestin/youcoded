@@ -16,6 +16,7 @@ import { gateAgyNotice } from '../state/agy-notice';
 import { AGY_INSTALL_FAILED, AGY_INSTALL_PAGE, useAgyInstall } from '../hooks/useAgyInstall';
 import { AgyNoticeDialog } from './AgyNoticeDialog';
 import type { AgyAccountStatus } from '../../shared/agy-account-types';
+import { useEasedProgress } from '../hooks/use-eased-progress';
 
 // The ChatGPT kill switch (design §6): main sets `chatgpt.supported` false
 // under YOUCODED_CHATGPT=0, and the button must vanish with it — a button whose
@@ -53,7 +54,7 @@ function useAntigravityOffer(): { state: AgyAccountStatus['state'] | null; insta
 /*  ProgressBar                                                       */
 /* ------------------------------------------------------------------ */
 
-function ProgressBar({ percent }: { percent: number }) {
+function ProgressBar({ percent, eased = false }: { percent: number; eased?: boolean }) {
   const clamped = Math.min(100, Math.max(0, percent));
   // WHY no percentage (first-run deck L-1, "one line and a bar"): the step line says
   // where setup is; a number beside it only invited reading 23% as "stuck".
@@ -61,7 +62,30 @@ function ProgressBar({ percent }: { percent: number }) {
     <div className="brand-track w-full" role="progressbar" aria-valuenow={Math.round(clamped)} aria-valuemin={0} aria-valuemax={100}>
       {/* WHY a 4% floor: setup reports 0 while its first download starts, and an empty
           track read as "nothing is happening". */}
-      <div className="brand-bar-fill transition-all duration-500" style={{ width: `${Math.max(4, clamped)}%` }} />
+      <div className={`brand-bar-fill ${eased ? '' : 'transition-all duration-500'}`} style={{ width: `${Math.max(4, clamped)}%` }} />
+    </div>
+  );
+}
+
+/** The first start's progress card: a bar that moves steadily between the box's reports (use-eased-progress.ts). Its own
+ *  component because the bar's easing is a hook, and the card is only drawn while Claude Code installs. */
+function ClaudeInstallCard({ install }: { install: NonNullable<FirstRunState['claudeInstall']> }) {
+  const { stage, ratio, mb, toolsDone, toolsTotal } = install;
+  const toolsRatio = toolsTotal ? Math.min(1, (toolsDone ?? 0) / toolsTotal) : 0;
+  const reported = stage === 'download' ? 30 + 70 * Math.min(1, Math.max(0, ratio ?? 0)) : stage === 'tools' ? 3 + 27 * toolsRatio : 3;
+  // How far the bar may creep while the box has nothing new to say: a tool's worth (at least 1.5%) in the tools step, a
+  // little in the download (it is measured, so the report is close), and never past the end of the stage.
+  const stageEnd = stage === 'download' ? 100 : stage === 'tools' ? 30 : 8;
+  const creepRoom = stage === 'tools' ? Math.max(1.5, 27 / Math.max(1, toolsTotal ?? 1)) : stage === 'download' ? 1 : 3;
+  const pct = useEasedProgress(reported, Math.min(stageEnd - 0.3, reported + creepRoom));
+  const title = stage === 'download' ? 'Downloading Claude Code…' : stage === 'tools' ? 'Installing tools…' : 'Getting ready…';
+  const detail = stage === 'download' && mb ? `${Math.round(mb * Math.min(1, ratio ?? 0))} of ${mb} MB · `
+    : stage === 'tools' && toolsTotal ? `${toolsDone ?? 0} of ${toolsTotal} · ` : '';
+  return (
+    <div className="brand-card w-full p-6 flex flex-col gap-3" role="status">
+      <p className="text-sm text-fg flex items-center gap-2"><BrailleSpinner size="sm" />{title}</p>
+      <ProgressBar percent={pct} eased />
+      <p className="text-xs text-fg-muted">{detail}You will be asked to sign in shortly.</p>
     </div>
   );
 }
@@ -73,6 +97,7 @@ function ProgressBar({ percent }: { percent: number }) {
 function AuthScreen({
   authMode,
   claudeInstalling,
+  claudeInstall,
   onOAuth,
   onChatGpt,
   onOpenRouter,
@@ -98,6 +123,8 @@ function AuthScreen({
   onApiKey: (key: string, service: KeyService) => void;
   // S-1: Claude Code installs after "Log in with Claude", not before the screen.
   claudeInstalling: boolean;
+  /** iPhone: the box's first-start stage and download share (FirstRunState.claudeInstall); absent elsewhere. */
+  claudeInstall?: FirstRunState['claudeInstall'];
   // The wait screen's way back (Destin, 2026-10-03): without it, changing your mind after
   // pressing a sign-in button meant restarting the app.
   onCancel: () => void;
@@ -110,13 +137,21 @@ function AuthScreen({
   const [keyOpen, setKeyOpen] = useState(authMode === 'apikey');
   // The way last pressed, so the offline notice's Try again repeats exactly that sign-in.
   const [lastWay, setLastWay] = useState<WayIn | null>(null);
-
+  // The first start's stages (2026-12-14, "getting ready takes a very long time and isn't transparent"): a short check, the
+  // box's tools installing (counted: "14 of 38"), then Claude Code downloading (measured). The bar is one run: the tools
+  // fill its first 30%, the download the rest. Nothing here ticks on a timer, so a frozen box looks frozen, not busy.
   // The waiting line keeps the card around it (P-6): the screen does not
   // change shape between pressing a button and coming back from the browser.
   // Brand rebuild (2026-10-04): the app's first-level card, so setup's boxes are the same
   // boxes the app opens onto.
   const card = 'brand-card w-full p-6 flex flex-col items-center gap-4';
 
+  if (authMode === 'oauth' && claudeInstalling && claudeInstall) {
+    // iPhone (Destin, deck claude-install-progress, 2026-12-13): "Setup's bar", plus "keep our braille spinner directly to
+    // the left of getting ready/downloading" and "you will be asked to sign in shortly". 2026-12-14: the tools step is
+    // counted too, so the longest wait names what it is doing.
+    return <ClaudeInstallCard install={claudeInstall} />;
+  }
   if (authMode === 'oauth' && claudeInstalling) {
     return (
       <div className={card}>
@@ -154,12 +189,13 @@ function AuthScreen({
   }
 
   if (authMode === 'oauth' || authMode === 'chatgpt' || authMode === 'openrouter' || authMode === 'antigravity') {
-    const where = authMode === 'chatgpt' ? 'ChatGPT' : authMode === 'openrouter' ? 'OpenRouter' : authMode === 'antigravity' ? 'Antigravity' : 'Claude';
+    // Wording: Destin, 2026-12-13 ("Opening your browser, please sign in to Claude Code.").
+    const where = authMode === 'chatgpt' ? 'ChatGPT' : authMode === 'openrouter' ? 'OpenRouter' : authMode === 'antigravity' ? 'Antigravity' : 'Claude Code';
     return (
       <div className={card}>
         <div className="flex items-center justify-center gap-2 text-sm text-fg-dim">
           <BrailleSpinner size="sm" />
-          <span>A browser window should have opened. Finish signing in to {where} there…</span>
+          <span>Opening your browser, please sign in to {where}.</span>
         </div>
         <Button variant="ghost" onClick={onCancel}>Cancel</Button>
       </div>
@@ -419,6 +455,7 @@ export default function FirstRunView({ onComplete }: FirstRunViewProps) {
                 onCancel={handleCancelAuth}
                 offline={!!state.lastErrorOffline}
                 claudeInstalling={state.prerequisites.some((p) => p.name === 'claude' && p.status === 'installing')}
+                claudeInstall={state.claudeInstall}
               />
             )}
 

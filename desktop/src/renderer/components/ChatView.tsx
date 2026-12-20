@@ -27,6 +27,7 @@ import { messageTimeMarks } from '../state/message-time-marks';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { prefersTouchInput } from '../utils/touch-input';
 import { KEYBOARD_OFFSET_EVENT } from '../hooks/keyboard-live-lift';   // its own home: the scroll-listener check reads the name there
+import { useTapOutsideClosesKeyboard } from '../hooks/use-tap-outside-closes-keyboard';
 import { keyboardContentLift } from '../state/keyboard-lift';
 import { SessionContextBanner } from './SessionContextBanner';
 import SessionContextPopup from './SessionContextPopup';
@@ -55,6 +56,7 @@ import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { useBrowserExpanded } from '../state/browser-store';
 import { summariseAndContinue } from '../state/native-slash-actions';
 import { HistoryTopMarker, useHeldFlag } from './HistoryTopMarker';
+import ErrorBoundary from './ErrorBoundary';
 
 /** How long the prepend anchor keeps correcting for late-laying-out content
  *  (code blocks, images) before it lets go. Long enough for markdown to settle,
@@ -236,6 +238,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   }, [cwd, sessionId, artifactDispatch]);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  // iPhone only: a tap on the conversation puts the keyboard away (there is no Done bar; see the hook).
+  useTapOutsideClosesKeyboard(scrollContainerRef);
   // Keeps the Jump-to-bottom button mounted for its fade-out after atBottom flips
   // true (it unmounts instantly otherwise, which reads as a pop). WHY "mounted"
   // rather than an "exiting" flag set on the flip: that flag only lands in the
@@ -1472,13 +1476,16 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           <>
             <div className="frame-divider" />
             <div className="drawer-pane">
-              <SessionDrawer
-                sessionId={sessionId}
-                cwd={cwd ?? ''}
-                projectRoot={activeProject?.path ?? ''}
-                projectId={activeProject?.id ?? ''}
-                projectName={activeProject?.name ?? 'project'}
-              />
+              {/* WHY its own boundary (iPhone lifecycle fix, webkit-code W2): a crash in the files drawer used to take the whole chat (or app) down with it. */}
+              <ErrorBoundary name="Files">
+                <SessionDrawer
+                  sessionId={sessionId}
+                  cwd={cwd ?? ''}
+                  projectRoot={activeProject?.path ?? ''}
+                  projectId={activeProject?.id ?? ''}
+                  projectName={activeProject?.name ?? 'project'}
+                />
+              </ErrorBoundary>
             </div>
           </>
         ))}

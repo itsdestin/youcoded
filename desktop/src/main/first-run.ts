@@ -7,6 +7,8 @@ import { returnToApp } from './headless/host-bridge';
 // WHY: first launch and "Sign in again" open Claude's login through the same function (1.3.4 bug:
 // two copies of these steps drifted and the newer one broke in the installed app).
 import { openClaudeLogin, NO_LOGIN_LINK_MESSAGE } from './claude-sign-in';
+import { canRunPrograms } from './headless/host-bridge';
+import { claudeBox, claudeBoxSetUp, onClaudeBoxProgress } from './claude-box';
 import {
   FirstRunState,
   FirstRunStep,
@@ -350,18 +352,47 @@ export class FirstRunManager extends EventEmitter {
     });
 
     // Claude Code
-    this.updatePrereq('claude', { status: 'checking' });
-    const claudeResult = await detectClaude();
-    this.updatePrereq('claude', {
-      status: claudeResult.installed ? 'installed' : 'waiting',
-      version: claudeResult.version,
-    });
+    const box = claudeBox();
+    if (box) {
+      // WHY nothing starts here on a phone that never set Claude Code up (Destin, 2026-12-13: "download when
+      // clicking log in with claude", replacing the 2026-12-12 "start it early"): the box's first start downloads
+      // Claude Code (about 110-200 MB), and a person choosing ChatGPT or a key should never pay for it. "Log in with
+      // Claude" starts it (installClaude), behind the card's "Installing Claude Code…".
+      // WHY the sign-in check, once set up (fresh review F3): a setup that resumes at sign-in after a restart re-runs
+      // this detection, and the box may already be signed in. Once the box is up, ask it; if it is signed in, mark
+      // sign-in done (setup then skips the step) or, if setup is already waiting on the sign-in screen with no login
+      // under way, finish it the way a completed login does.
+      void claudeBoxSetUp()
+        .then((before) => { if (!before) throw new Error('not set up'); return box.ensure(); })
+        .then(() => detectAuth())
+        .then((auth) => {
+          if (!auth.installed || this.state.authComplete) return;
+          this.updatePrereq('auth', { status: 'installed' });
+          this.updateState({ authComplete: true });
+          if (this.state.currentStep === 'AUTHENTICATE' && this.state.authMode === 'none') {
+            log('INFO', 'first-run', 'Box already signed in: finishing setup');
+            this.advanceTo('LAUNCH_WIZARD');
+            this.updateState({ statusMessage: 'Launching setup wizard...' });
+            this.emit('launch-wizard');
+            this.advanceTo('COMPLETE');
+          }
+        })
+        .catch(() => { /* benign: not set up yet (nothing to ask), or register.ts logged a failed start and the next ask tries again */ });
+      this.updatePrereq('claude', { status: 'waiting' });
+    } else {
+      this.updatePrereq('claude', { status: 'checking' });
+      const claudeResult = await detectClaude();
+      this.updatePrereq('claude', {
+        status: claudeResult.installed ? 'installed' : 'waiting',
+        version: claudeResult.version,
+      });
 
-    // Auth
-    const authResult = await detectAuth();
-    if (authResult.installed) {
-      this.updatePrereq('auth', { status: 'installed' });
-      this.updateState({ authComplete: true });
+      // Auth
+      const authResult = await detectAuth();
+      if (authResult.installed) {
+        this.updatePrereq('auth', { status: 'installed' });
+        this.updateState({ authComplete: true });
+      }
     }
 
     log('INFO', 'first-run', 'Detection complete');
@@ -398,6 +429,10 @@ export class FirstRunManager extends EventEmitter {
       // API-key user never waits for it. Git stays for everyone (Destin,
       // 2026-10-02): built-in skills, syncing and the Git panel need it.
     ];
+
+    // WHY (2026-11-25, iPhone app): an iPhone cannot install or run Git, Node or Claude Code at all, so there is
+    // nothing to install and nothing to wait for; setup goes straight on to choosing an assistant.
+    if (!canRunPrograms()) installable.length = 0;
 
     for (const { name, install, detect, label } of installable) {
       const prereq = this.state.prerequisites.find((p) => p.name === name);
@@ -450,7 +485,7 @@ export class FirstRunManager extends EventEmitter {
     // Claude Code (and, for most people, Node) was not installed above; mark
     // them so progress can reach the end and the checklist does not wait on
     // them (FirstRunView hides skipped rows).
-    for (const name of ['claude', 'node']) {
+    for (const name of canRunPrograms() ? ['claude', 'node'] : ['claude', 'node', 'git']) {
       const p = this.state.prerequisites.find((q) => q.name === name);
       if (p && p.status !== 'installed') this.updatePrereq(name, { status: 'skipped' });
     }
@@ -484,7 +519,10 @@ export class FirstRunManager extends EventEmitter {
     // Node first (2026-10-02): Claude Code sessions run through it, and this
     // click is the moment a person has chosen Claude Code. The card's
     // "Installing Claude Code…" covers both — the 'claude' row is what it reads.
-    const node = await detectNode();
+    // WHY skipped with a box (iPhone, Destin 2026-12-13: the card "flickers around a bit"): the phone itself has no
+    // Node to find, so this always read "not installed" and flashed "Installing Claude Code…" for a moment on every
+    // press, although Node lives in the box and ensureNode() has nothing to do there.
+    const node = claudeBox() ? { installed: true } : await detectNode();
     if (!node.installed) {
       this.updatePrereq('claude', { status: 'installing' });
       this.updatePrereq('node', { status: 'installing' });
@@ -511,7 +549,14 @@ export class FirstRunManager extends EventEmitter {
     if (!present.installed) {
       this.updatePrereq('claude', { status: 'installing' });
       this.updateState({ statusMessage: 'Installing Claude Code...' });
-      const installed = await installClaude();
+      // iPhone: the box's first start reports its stage and download share, shown on the card (Destin picked the
+      // design on deck claude-install-progress, 2026-12-13). Nothing reports it elsewhere, so the card's spinner line
+      // stays as it was there. Throttled to the page's own once-a-second pace.
+      // WHY straight to the screen, not updateState: a passing progress figure is not worth saving, and updateState
+      // writes the setup file synchronously (performance rule 1) once a second for the whole download.
+      const stopProgress = onClaudeBoxProgress((p) => { this.state.claudeInstall = p; this.emitState(); });
+      let installed: Awaited<ReturnType<typeof installClaude>>;
+      try { installed = await installClaude(); } finally { stopProgress(); this.state.claudeInstall = undefined; }
       if (!installed.success) {
         this.updatePrereq('claude', { status: 'failed', error: installed.error });
         this.updatePrereq('auth', { status: 'waiting' });
@@ -562,6 +607,9 @@ export class FirstRunManager extends EventEmitter {
         this.emit('launch-wizard');
         this.advanceTo('COMPLETE');
       } else {
+        // WHY closed (iPhone, 2026-12-13): the sign-in page stayed open after the wait ran out; finishing it there
+        // sent the browser back to a phone address nothing listened on any more ("Safari can't open the page").
+        returnToApp();
         this.updateState({ authMode: 'none', lastError: 'Login timed out. Try again?' });
         this.updatePrereq('auth', { status: 'failed', error: 'Timed out' });
       }
@@ -728,7 +776,9 @@ export class FirstRunManager extends EventEmitter {
    *  this only learns the outcome word. */
   async handleChatGptLogin(auth: ChatGptSignInAuth): Promise<void> {
     const round = ++this.authRound;
-    this.updateState({ authMode: 'chatgpt', statusMessage: 'Waiting for you to sign in…' });
+    // WHY lastError cleared (iPhone sweep F-6): a rejected OpenRouter key's red line stayed on screen after going back and
+    // choosing ChatGPT — the other sign-ins already clear it when they start (lines above/below).
+    this.updateState({ authMode: 'chatgpt', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
     this.updatePrereq('auth', { status: 'installing' });
     if (await this.stoppedForNoInternet(round)) return;
 
@@ -858,6 +908,7 @@ export class FirstRunManager extends EventEmitter {
     this.activeSignIn = null;
     this.stopOAuth?.();
     this.stopOAuth = null;
+    returnToApp(); // the same reason as the timeout: a cancelled sign-in's page must not stay open to be finished
     this.updateState({ authMode: 'none', lastError: undefined, statusMessage: 'Sign in to continue' });
     this.updatePrereq('auth', { status: 'waiting' });
     log('INFO', 'first-run', 'Sign-in cancelled by the user', { mode });

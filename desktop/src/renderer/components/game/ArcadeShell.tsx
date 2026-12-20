@@ -280,7 +280,7 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
   return (
     // Fills GamePanel's root, which owns the pane surface and (since §4.3) the
     // resize handle. This layer is routing + chrome only.
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden" data-game-open={openGame ? '' : undefined}>
       <ArcadeHeader
         title={openGame?.name ?? 'Games'}
         // Back only exists once you are inside a game. On the picker the only

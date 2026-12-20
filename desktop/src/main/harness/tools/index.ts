@@ -28,3 +28,12 @@ import {
  *  preset/mode — see permission-types.rulesForMode); AskUserQuestion
  *  (interactive, driver-routed) comes last. */
 export const CORE_TOOLS: NativeTool[] = [ReadTool, WriteTool, EditTool, BashTool, BashOutputTool, KillShellTool, GlobTool, GrepTool, TodoWriteTool, WebFetchTool, WebSearchTool, SendUserFileTool, SendUserLinkTool, ReadFileCommentsTool, ReplyToCommentTool, ResolveCommentTool, ReopenCommentTool, AddCommentTool, MoveCommentTool, AskUserQuestionTool];
+
+/** The tools a session on THIS device can actually be given. Today that is all of them.
+ *  WHY it stays a function (2026-11-26, iPhone app, card #89): an iPhone cannot start a program, so until now the shell
+ *  tools (Bash, BashOutput, KillShell) were withheld there. The iPhone app now carries its own built-in shell
+ *  (ios/runtime/shell/, handed to shell-registry.ts through setInAppSpawner), so they work and are offered. One place
+ *  to withhold a tool again, should a device ever need it. */
+export function deviceTools(): NativeTool[] {
+  return CORE_TOOLS;
+}

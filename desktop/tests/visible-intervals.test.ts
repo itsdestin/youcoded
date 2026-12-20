@@ -38,6 +38,7 @@ const ALLOWLIST: Record<string, string> = {
   'state/account-context.tsx': 'account refresh every 15 minutes — negligible',
   'dev/workbench/compare/registry.tsx': 'workbench-only, never in the shipped app',
   'dev/workbench/mock-shim.ts': 'workbench-only fake backend, never in the shipped app',
+  'dev/workbench/fixtures/kit-pieces-page.ts': 'workbench-only, never in the shipped app: says its demo menu is open, only while it is',
 };
 
 function walk(dir: string): string[] {

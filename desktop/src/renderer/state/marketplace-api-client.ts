@@ -171,6 +171,8 @@ export interface MarketplaceApiClient {
   deleteRating(pluginId: string): Promise<void>;
   toggleThemeLike(themeId: string): Promise<{ liked: boolean }>;
   postReport(input: { rating_user_id: string; rating_plugin_id: string; reason?: string }): Promise<void>;
+  /** Report a marketplace item itself (skill, plugin or theme). */
+  postItemReport(input: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }): Promise<void>;
   /** Fetch all visible ratings for a plugin. Unauthenticated; newest-first, LIMIT 50.
    *  Pass an AbortSignal to cancel in-flight requests on unmount or refresh. */
   listRatings(pluginId: string, signal?: AbortSignal): Promise<ListRatingsResponse>;
@@ -352,6 +354,9 @@ export function createMarketplaceApiClient(opts: {
       }),
     postReport: async (input) => {
       await request("/reports", { method: "POST", body: JSON.stringify(input), auth: true });
+    },
+    postItemReport: async (input) => {
+      await request("/reports/item", { method: "POST", body: JSON.stringify(input), auth: true });
     },
     // Unauthenticated — public read endpoint, no Authorization header needed.
     // signal allows callers to cancel mid-flight on unmount or refreshKey change.

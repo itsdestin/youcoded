@@ -9,6 +9,7 @@
 // only answers "the browser is open" (true) and then finishes in the background.
 import { log } from './logger';
 import { returnToApp } from './headless/host-bridge';
+import { claudeBox } from './claude-box';
 import { startOAuthLogin as realStart, type OAuthLogin } from './prerequisite-installer';
 import type { ClaudeAccount } from './providers/claude-account';
 
@@ -20,6 +21,8 @@ const POLL_MS = 2000;
  *  moment the link is printed (usually well under a second), so the cap only matters on a slow start
  *  — a cold boot or a just-updated CLI — where 1.5 s failed a login that would have worked. */
 export const LOGIN_LINK_WAIT_MS = 15_000;
+/** The same on an iPhone, where the wait may also have to start the box again and then Claude Code inside it. */
+const BOX_LOGIN_LINK_WAIT_MS = 60_000;
 
 /** The ONE way the app opens Claude Code's login: start `claude auth login`, wait for its link,
  *  and end the process when no link came. WHY shared (1.3.4 bug): first launch (first-run.ts) and
@@ -31,7 +34,7 @@ export const LOGIN_LINK_WAIT_MS = 15_000;
  *  Claude's browser-callback port and an immediate retry collides with it. */
 export async function openClaudeLogin(start: () => OAuthLogin = realStart): Promise<OAuthLogin | null> {
   const login = start();
-  const url = await login.waitForUrl(LOGIN_LINK_WAIT_MS);
+  const url = await login.waitForUrl(claudeBox() ? BOX_LOGIN_LINK_WAIT_MS : LOGIN_LINK_WAIT_MS);
   if (!url) { login.kill(); return null; }
   return login;
 }

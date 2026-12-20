@@ -526,6 +526,7 @@ const IPC = {
   MARKETPLACE_COMMENT: 'marketplace:comment',
   MARKETPLACE_THEME_LIKE: 'marketplace:theme:like',
   MARKETPLACE_REPORT: 'marketplace:report',
+  MARKETPLACE_REPORT_ITEM: 'marketplace:report-item',
   REMOTE_ATTENTION_CHANGED: 'remote:attention-changed',
   ANALYTICS_GET_OPT_IN: 'analytics:get-opt-in',
   ANALYTICS_SET_OPT_IN: 'analytics:set-opt-in',
@@ -626,6 +627,10 @@ const DESKTOP_WINDOW_CAPABILITIES = {
   liveHandoff: true,
   sessionRecord: true,
   assistantBrowser: true,
+  programs: true,
+  claudeCode: true,
+  cloudSync: true,
+  pages: true,
 } as const;
 // <<< GENERATED-CAPABILITIES
 
@@ -1531,6 +1536,8 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.MARKETPLACE_COMMENT, input),
     report: (input: { rating_user_id: string; rating_plugin_id: string; reason?: string }): Promise<ApiResult<void>> =>
       ipcRenderer.invoke(IPC.MARKETPLACE_REPORT, input),
+    reportItem: (input: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }): Promise<ApiResult<void>> =>
+      ipcRenderer.invoke(IPC.MARKETPLACE_REPORT_ITEM, input),
   },
   dialog: {
     openFile: (): Promise<string[]> =>

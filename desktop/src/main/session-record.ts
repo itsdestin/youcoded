@@ -210,6 +210,8 @@ interface Rec {
   browserAsk: BrowserPrompt | null;
   /** The latest progress of each workflow this session ran (session-live `workflow`), newest last, at most WORKFLOWS_KEPT. */
   workflows?: Map<string, unknown>;
+  /** What runs in the background now (session-live `running-work`): a chat opened later must not start out saying "finished". */
+  runningWork?: unknown;
   queueSnapshot?: import('../shared/session-live-types').SessionLiveBody & {kind:'queue'};
   /** The "Started with …" record as last published (native:session-context). WHY: a Claude Code session has no host to ask, so a fill
    *  (whose SESSION_FILL_RESET clears the screen's copy) could only get it back from here — without this the banner vanished on open. */
@@ -743,6 +745,7 @@ export class SessionRecords {
     if (rec.browserAsk) out.push({ type: 'session:live', payload: { sessionId, kind: 'browser-ask', prompt: rec.browserAsk } });
     // Each workflow's latest progress: a screen opened mid-run draws its steps at once (deck cc-workflows-messaging A-4).
     for (const [toolUseId, progress] of rec.workflows ?? []) out.push({ type: 'session:live', payload: { sessionId, kind: 'workflow', toolUseId, progress } });
+    if (rec.runningWork) out.push({ type: 'session:live', payload: { sessionId, kind: 'running-work', work: rec.runningWork } });
     if (rec.inputBlockSeen) out.push({ type: 'session:live', payload: { sessionId, kind: 'input-block', block: rec.inputBlock } });
     return out;
   }
@@ -993,6 +996,9 @@ export class SessionRecords {
         return;
       case 'browser-ask':
         rec.browserAsk = live.prompt && typeof live.prompt === 'object' && typeof live.prompt.id === 'string' ? (live.prompt as BrowserPrompt) : null;
+        return;
+      case 'running-work':
+        if (live.work && Array.isArray(live.work.items)) rec.runningWork = live.work;
         return;
       case 'workflow': {
         if (typeof live.toolUseId !== 'string' || !live.progress || typeof live.progress !== 'object') return;

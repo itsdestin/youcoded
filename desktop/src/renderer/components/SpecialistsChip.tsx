@@ -8,7 +8,7 @@ import { AgentSections } from './tool-views/ToolBody';
 import { friendlyToolDisplay } from './ToolCard';
 import { Callout, CARD_LEVEL_1, Dialog, Pill, SectionLabel, Tooltip } from './ui';
 import BrailleSpinner from './BrailleSpinner';
-import { CheckIcon, FailIcon, QuestionIcon, StoppedIcon, EndedIcon } from './Icons';
+import { CheckIcon, FailIcon, QuestionIcon, StoppedIcon, EndedIcon, SubagentsIcon } from './Icons';
 import { useScreenOpen } from '../shoot-mode';
 import { liveReport } from '../state/native-run-facts';
 import type { SessionRuntime } from '../state/status-widgets';
@@ -54,8 +54,12 @@ export default function SpecialistsChip({ sessionId, compact = false, runtime }:
       ? `${working} ${working === 1 ? Noun.slice(0, -1) : Noun}`
       // B4: failures and stops are said as such, never folded into "finished" with
       // a check. Failures first — they are what a person scans for.
-      : [failed > 0 && `${failed} failed`, stopped > 0 && `${stopped} stopped`, ended > 0 && `${ended} ended`, finished > 0 && `${finished} finished`]
-        .filter(Boolean).join(' · ');
+      // WHY no finished count (Destin, 2026-12-19: "fine to drop the finished count"): it counted only the loaded part
+      // of the chat and only ever grew. All done = the chip's own icon and its name.
+      // WHY `ended` like `stopped` (merge): Antigravity's "ended" (an ending nobody reported) is shown the way master
+      // shows a stop — only while nothing has finished — so the chip still settles on its own name once work is done.
+      : [failed > 0 && `${failed} failed`, stopped > 0 && finished === 0 && `${stopped} stopped`, ended > 0 && finished === 0 && `${ended} ended`]
+        .filter(Boolean).join(' · ') || Noun;
   const tooltip = needsYou > 0
     ? `${needsYou} ${noun} ask${needsYou === 1 ? '' : 's'} waiting on you — click to answer`
     : working > 0
@@ -64,7 +68,7 @@ export default function SpecialistsChip({ sessionId, compact = false, runtime }:
         ? `${failed} ${failed === 1 ? noun : plural} failed — click to see`
         : stopped > 0 && finished === 0
           ? `${stopped} ${stopped === 1 ? noun : plural} stopped — click to see`
-          : ended > 0
+          : ended > 0 && finished === 0
             ? `${ended} ${ended === 1 ? noun : plural} ended — click to see`
           : `${Noun} finished in the background — click to see`;
 
@@ -86,8 +90,8 @@ export default function SpecialistsChip({ sessionId, compact = false, runtime }:
           : working > 0 ? <BrailleSpinner size="xs" />
           : failed > 0 ? <FailIcon className="w-3 h-3" />
           : stopped > 0 && finished === 0 ? <StoppedIcon className="w-3 h-3" />
-          : ended > 0 ? <EndedIcon className="w-3 h-3" />
-          : <CheckIcon className="w-3 h-3" />}
+          : ended > 0 && finished === 0 ? <EndedIcon className="w-3 h-3" />
+          : <SubagentsIcon className="w-3 h-3" />}
         <span>{compact && needsYou === 0 && working > 0 ? working : label}</span>
       </button>
       </Tooltip>
@@ -103,7 +107,6 @@ export default function SpecialistsChip({ sessionId, compact = false, runtime }:
             failed > 0 ? `${failed} failed` : null,
             stopped > 0 ? `${stopped} stopped` : null,
             ended > 0 ? `${ended} ended` : null,
-            finished > 0 ? `${finished} finished` : null,
           ].filter(Boolean).join(' · ')}
           size="document"
         >
@@ -225,6 +228,8 @@ function HelperCard({ h, sessionId, canResume, onJump }: { h: HelperView; sessio
           <div className="min-w-0 flex-1 text-2xs text-fg-muted leading-snug">
             {/* The name is the link to the card — dotted underline says "out-link"
                 (Destin, round 7); no separate Show-in-chat button. */}
+            {/* A helper whose card is not loaded has nowhere to jump to, so its name is plain text, not a dead link. */}
+            {h.parked ? <span className="text-sm font-semibold text-fg">{run.title}</span> : (
             <Tooltip text="Show this helper's card in the conversation">
             <button
               type="button"
@@ -234,6 +239,7 @@ function HelperCard({ h, sessionId, canResume, onJump }: { h: HelperView; sessio
               {run.title}
             </button>
             </Tooltip>
+            )}
             {/* No role tag: "Wren the Whistling Worker" already says worker (Destin, round 8). */}
             {/* A CC subagent has no model line (Claude Code does not report which
                 model ran it), so its TYPE — Explore / Plan / general-purpose —
@@ -252,7 +258,7 @@ function HelperCard({ h, sessionId, canResume, onJump }: { h: HelperView; sessio
             : <StatusPill h={h} />}
         </div>
         {run.description && <div className="text-xs text-fg-2">{run.description}</div>}
-        <RunStatusLine run={run} report={liveReport(tool)} elapsedUnknown={h.elapsedUnknown} canResume={canResume} />
+        <RunStatusLine run={run} report={liveReport(tool)} elapsedUnknown={h.elapsedUnknown} canResume={canResume} waiting={h.waiting} />
         {/* The chat card's own Briefing / Activity / Report sections, verbatim
             (Destin, round 9: one representation of a helper's work). Ask
             buttons inside Activity are suppressed — the band below has them. */}

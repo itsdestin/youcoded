@@ -8,6 +8,7 @@
 //
 // Keep it in step with main.ts: a service main.ts starts that a phone should also have belongs here
 // too. Loaded only through headless-main.ts, after `electron` points at electron-headless.ts.
+import { setHookInlet } from '../claude-box';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -56,8 +57,11 @@ import { startDailyHeartbeat, setAndroidId } from '../analytics-service';
 import { markBackendAsPhone } from '../device-noun';
 import { safeStorage } from 'electron';
 import type { Platform } from '../platform';
-import { hasHost, hostNotify, onHostEvent, returnToApp } from './host-bridge';
+import { hasHost, hostNotify, hostOs, onHostEvent, refreshHostLine, returnToApp } from './host-bridge';
+import { watchForPause } from './pause-watch';
 import { startBackgroundStatus } from '../background-status';
+import { startKeepAwakeWhileWorking } from '../keep-awake-while-working';
+import { reviveSignInListeners } from '../providers/loopback-listener';
 
 export interface HeadlessOptions {
   /** Loopback port the app's page connects to. */
@@ -98,6 +102,8 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   const pipeName = hookPipeName();
   sessionManager.setPipeName(pipeName);
   const hookRelay = new HookRelay(pipeName);
+  // An iPhone's Claude Code runs in "the box"; its hook connections come in through the box's bridge (claude-box.ts).
+  setHookInlet((connection) => hookRelay.accept(connection));
   // Same repair as main.ts: re-create a deleted hook socket as each session starts.
   sessionManager.on('session-created', () => { void hookRelay.ensureListening(); });
   sessionManager.setReloadPluginsGate((sessionId) => hookRelay.hasPendingPermission(sessionId));
@@ -118,6 +124,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   skillProvider.addCacheInvalidationListener(() => commandProvider.invalidateCache());
 
   let nativeRuntime: NativeRuntime | null = null;
+  let keepAwakeStop: (() => void) | null = null;
   const platform = headlessPlatform();
   const remoteServer = new RemoteServer(sessionManager, hookRelay, remoteConfig, skillProvider, {
     getNativeRuntime: () => nativeRuntime,
@@ -138,7 +145,10 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   markBackendAsPhone(); // WHY: so backend messages say "phone", not "this computer" (device-noun.ts)
   setAndroidId(process.env.YOUCODED_ANDROID_ID);
   delete process.env.YOUCODED_ANDROID_ID;
-  startDailyHeartbeat({ platform: 'android' });
+  // WHY no heartbeat from an iPhone yet (2026-11-25, card #89): the counting service accepts only "desktop" and
+  // "android" (wecoded-marketplace worker/src/app/routes.ts PLATFORMS). Checking in as "android" would count iPhones
+  // as Android phones; until the service learns "ios", an iPhone is simply not counted.
+  if (hostOs() === 'android') startDailyHeartbeat({ platform: 'android' });
   let firstRunManager: FirstRunManager | undefined;
   try {
     if (FirstRunManager.isFirstRun()) firstRunManager = new FirstRunManager();
@@ -240,7 +250,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   nativeRuntime = createRuntime({ userDataDir: userData, appVersion: app.getVersion(), platform, chatgptAuth, sessionManager });
   // Slice 4: a skills change keeps Antigravity's copy current (no-op until an Antigravity chat has ever started).
   { const runtimeForSkills = nativeRuntime; skillProvider.addCacheInvalidationListener(() => runtimeForSkills.agy.noteSkillsChanged()); }
-  const { ipcMain } = await import('electron');
+  const { ipcMain, powerSaveBlocker } = await import('electron');
   const ipcWiring = registerIpcHandlers(ipcMain as any, sessionManager, NO_WINDOW as any, skillProvider, commandProvider, hookRelay, remoteConfig, remoteServer, windowRegistry,
     { client: leaseClient, setHolderTakeover: (fn) => { holderTakeoverRef.fn = fn; }, requester, deviceId: deviceIdentity.id, machineId: machineIdentity?.id ?? '' },
     nativeRuntime, welcomeBackStore);
@@ -255,7 +265,37 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
       watched: (id) => windowRegistry.getSocketWatchers(id).length > 0,
       send: (status) => hostNotify('status', status as unknown as Record<string, unknown>),
     });
-    onHostEvent((event, params) => { if (event === 'foreground') bg.setForeground(!!(params as { on?: boolean } | null)?.on); });
+    // WHY iPhone only (2026-12-19): Android's foreground service keeps a reply running with the screen off, and the phone's
+    // screen must not be held on there or on a computer. Released on reply end, error, interrupt, chat close, and quit (stop below).
+    if (hostOs() === 'ios') keepAwakeStop = startKeepAwakeWhileWorking({ records: nativeRuntime.records, blocker: { start: () => powerSaveBlocker.start('prevent-display-sleep'), stop: (id) => powerSaveBlocker.stop(id) } }).stop;
+    const reopenFailed = (e: unknown) => log('ERROR', 'Headless', 'Could not reopen the local door', { error: String(e) });
+    onHostEvent((event, params) => {
+      if (event !== 'foreground') return;
+      const said = params as { on?: boolean; cannotReach?: boolean } | null;
+      const on = !!said?.on;
+      bg.setForeground(on);
+      // Back on screen: iOS may have taken the page's door away while the app was suspended (reviveLocalListener).
+      // `cannotReach` is the app saying its own knock went unanswered: reopen without asking (see `force` there).
+      // WHY iPhone only (pre-merge review, 2026-12-16): Android's foreground service is never suspended, and a slow answer
+      // to the check would close a door that was fine and cut the page off.
+      if (on && hostOs() === 'ios') void remoteServer.reviveLocalListener({ force: said?.cannotReach === true, why: said?.cannotReach ? 'the app could not reach it' : 'the app is back on screen' }).catch(reopenFailed);
+      // The same for a sign-in that is waiting on the browser (the person left the app to fetch a code).
+      if (on && hostOs() === 'ios') void reviveSignInListeners();
+    });
+    // WHY the backend also notices a pause by itself, on the iPhone only (2026-12-04, see pause-watch.ts): the
+    // "back on screen" message above travels over a line iOS may have cut in the same pause. Android is never
+    // paused this way (a foreground service keeps it running), so it does not pay for the timer.
+    if (hostOs() === 'ios') {
+      watchForPause((pausedMs) => {
+        console.log(`[Headless] running again after a pause of about ${Math.round(pausedMs / 1000)} s; checking the app's line and the local door`);
+        void refreshHostLine().then((line) => console.log(`[Headless] the line to the app: ${line}`));
+        void remoteServer.reviveLocalListener({ why: 'a pause just ended' }).catch(reopenFailed);
+        void reviveSignInListeners();
+        // The page reconnects by itself within a few seconds of the door working. If none has, the door is the suspect.
+        const t = setTimeout(() => { void remoteServer.reviveLocalListener({ force: true, why: 'no page came back after the pause' }).catch(reopenFailed); }, 6_000);
+        t.unref?.();
+      });
+    }
   }
 
   // First run: the same two paths as main.ts — a fresh install runs the wizard; an existing one checks sign-in lazily.
@@ -324,7 +364,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
     .catch((e) => log('ERROR', 'Headless', 'SyncSpaces start failed', { error: String(e) }));
   try {
     const pr = getManagedRoots()?.personalRoot;
-    if (pr && machineIdentity) void upsertSelf(pr, { id: machineIdentity.id, platform: 'android' /* WHY: process.platform is the bundled Linux's "linux"; this backend only runs on phones */ }).catch(() => {});
+    if (pr && machineIdentity) void upsertSelf(pr, { id: machineIdentity.id, platform: hostOs() ?? 'android' /* WHY: process.platform is the bundled Linux's "linux" on Android; this backend only runs on phones */ }).catch(() => {});
     if (pr) sweepLegacyLeaseDir(pr);
   } catch { /* sync not configured */ }
   void startConversationStore({ pauseSweeps: true })
@@ -342,6 +382,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
 
   return {
     stop: async () => {
+      keepAwakeStop?.(); // WHY: a hold open at shutdown must not outlive the backend
       remoteServer.stop();
       void ipcWiring.cleanup?.();
       await nativeRuntime?.cleanup();

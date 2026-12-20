@@ -263,7 +263,19 @@ function setConversationPhase(phase: ConversationPhase): void {
   // conversations running on the phone): the strip describes a copy of a COMPUTER's conversation. On the phone's own
   // backend there is no copy — the app loads conversations the way a desktop window does and never reports a fill
   // round, so the 10 s no-report timer turned every connect into "may be out of date".
-  if (isAndroidLocal()) return;
+  if (isAndroidLocal()) {
+    // WHY one narrow exception (iPhone lifecycle fix): when the phone's OWN backend drops (the phone slept, the backend restarted)
+    // the page now keeps retrying, and the person must be able to see that instead of a chat that looks fine and swallows Send.
+    // Only "reconnecting" and the all-clear that ends it pass: none of the computer-copy phases (restoring/incomplete) apply here.
+    if (phase === 'reconnecting') {
+      conversationPhase = 'reconnecting';
+      dispatchEvent('remote:conversation-status', { phase, slow: false });
+    } else if (conversationPhase === 'reconnecting') {
+      conversationPhase = null;
+      dispatchEvent('remote:conversation-status', { phase: 'complete', slow: false });
+    }
+    return;
+  }
   conversationPhase = phase;
   dispatchEvent('remote:conversation-status', { phase, slow: computerSlow });
 }
@@ -482,6 +494,10 @@ const MAX_QUEUE = 256;
 /** How long a request waits for an answer, and therefore how long a queued message can
  *  still have somebody waiting on it. The two must be the same number. */
 const REQUEST_TIMEOUT_MS = 30_000;
+/** WHY (iPhone sweep): a skill or theme install downloads and unpacks files and can take over 30 s on a phone, so the
+ *  page gave up with a raw "Request skills:install timed out" while the install kept running. Installs wait this long. */
+export const INSTALL_TIMEOUT_MS = 5 * 60_000;
+const INSTALL = { timeoutMs: INSTALL_TIMEOUT_MS };
 /**
  * Queued while the socket is down, with the time each was queued.
  *
@@ -1838,8 +1854,14 @@ let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
  * and a connection that cannot answer it is replaced at once rather than waited on.
  */
 export function checkConnectionAfterWake(awayMs = 0): void {
-  // The Android app's own bridge is on the same device; the first sign-in has its own screen.
-  if (isAndroidLocal() || takenOver) return;
+  // The phone's own backend has no saved key or computer to ask: when its connection is down, start over now instead of waiting
+  // out the backoff (the phone slept; iOS freezes timers). A live connection is left alone.
+  // WHY (iPhone lifecycle fix, backend F-2): this used to return for the phone's own backend, so wake/online never recovered it.
+  if (isAndroidLocal()) {
+    if (connectionState === 'disconnected' && hasConnectedBefore) retryLocalBridgeNow();
+    return;
+  }
+  if (takenOver) return;
   markWake();
   if (!hasConnectedBefore) {
     // Still on the sign-in screen, trying the saved key: the network coming back is the moment to
@@ -1973,23 +1995,27 @@ function reconnectNow(token: string): void {
  * time. Needed because the bridge server may not be listening yet when the
  * WebView first loads (race between onCreate and WebView render).
  */
-const MAX_LOCAL_RETRIES = 5;
+// WHY no retry limit any more (iPhone lifecycle fix, backend F-2): after 5 tries (~16 s) the page gave up for good, so a phone
+// that slept longer than that stayed silently dead until force-quit. It now keeps trying, slowly, and wake/online retry at once.
+const MAX_LOCAL_RETRY_DELAY_MS = 15_000;
 let localRetryCount = 0;
 let localRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** Try the phone's own backend again right now, dropping any backoff (wake, back online). */
+export function retryLocalBridgeNow(): void {
+  if (localRetryTimer) { clearTimeout(localRetryTimer); localRetryTimer = null; }
+  localRetryCount = 0;
+  connect('android-local', false).catch(() => retryLocalBridge());
+}
+
 export function retryLocalBridge(): void {
   if (localRetryTimer) return;
-  if (localRetryCount >= MAX_LOCAL_RETRIES) {
-    console.error('[remote-shim] local bridge retry limit reached');
-    localRetryCount = 0;
-    return;
-  }
 
-  // Backoff: 500ms, 1s, 2s, 4s, 8s
-  const delay = 500 * Math.pow(2, localRetryCount);
+  // Backoff: 500ms, 1s, 2s, 4s, 8s, then every 15 s
+  const delay = Math.min(500 * Math.pow(2, localRetryCount), MAX_LOCAL_RETRY_DELAY_MS);
   localRetryTimer = setTimeout(async () => {
     localRetryTimer = null;
-    localRetryCount++;
+    localRetryCount = Math.min(localRetryCount + 1, 10);
     try {
       await connect('android-local', false);
       localRetryCount = 0; // Reset on success
@@ -2482,7 +2508,7 @@ export function installShim(): void {
       listMarketplace: (filters?: any) => invoke('skills:list-marketplace', filters),
       getDetail: (id: string) => invoke('skills:get-detail', { id }),
       search: (query: string) => invoke('skills:search', { query }),
-      install: (id: string) => invoke('skills:install', { id }),
+      install: (id: string) => invoke('skills:install', { id }, INSTALL),
       uninstall: (id: string) => invoke('skills:uninstall', { id }),
       getFavorites: () => invoke('skills:get-favorites'),
       setFavorite: (id: string, favorited: boolean) => invoke('skills:set-favorite', { id, favorited }),
@@ -2500,9 +2526,9 @@ export function installShim(): void {
       // Decomposition v3 §9.9: shim parity for integration badges
       getIntegrationInfo: (id: string) => invoke('skills:get-integration-info', { id }),
       // Decomposition v3 §9.10: shim parity for onboarding helpers
-      installMany: (ids: string[]) => invoke('skills:install-many', { ids }),
+      installMany: (ids: string[]) => invoke('skills:install-many', { ids }, INSTALL),
       // Phase 3b: update a plugin (re-installs at the same path)
-      update: (id: string) => invoke('skills:update', { id }),
+      update: (id: string) => invoke('skills:update', { id }, INSTALL),
     },
     commands: {
       list: () => invoke('commands:list'),
@@ -2594,7 +2620,7 @@ export function installShim(): void {
     // Marketplace write endpoints — same shape as preload.ts.
     marketplaceApi: {
       install: (pluginId: string): Promise<ApiResult<unknown>> =>
-        invoke('marketplace:install', { pluginId }),
+        invoke('marketplace:install', { pluginId }, INSTALL),
       // WHY: pass input flat so Android handler reaches payload.plugin_id directly,
       // not payload.input.plugin_id — consistent with all other shim call sites.
       rate: (input: { plugin_id: string; stars: 1 | 2 | 3 | 4 | 5; review_text?: string }): Promise<ApiResult<unknown>> =>
@@ -2617,6 +2643,8 @@ export function installShim(): void {
       // WHY: pass input flat — same rationale as rate above.
       report: (input: { rating_user_id: string; rating_plugin_id: string; reason?: string }): Promise<ApiResult<unknown>> =>
         invoke('marketplace:report', input),
+      reportItem: (input: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }): Promise<ApiResult<unknown>> =>
+        invoke('marketplace:report-item', input),
     },
     // Phase 3: theme namespace (stub + marketplace endpoints) so the unified
     // Marketplace modal can reach theme install/uninstall/update on Android.
@@ -2636,9 +2664,9 @@ export function installShim(): void {
       marketplace: {
         list: (filters?: any) => invoke('theme-marketplace:list', filters),
         detail: (slug: string) => invoke('theme-marketplace:detail', { slug }),
-        install: (slug: string) => invoke('theme-marketplace:install', { slug }),
+        install: (slug: string) => invoke('theme-marketplace:install', { slug }, INSTALL),
         uninstall: (slug: string) => invoke('theme-marketplace:uninstall', { slug }),
-        update: (slug: string) => invoke('theme-marketplace:update', { slug }),
+        update: (slug: string) => invoke('theme-marketplace:update', { slug }, INSTALL),
         publish: (slug: string) => invoke('theme-marketplace:publish', { slug }),
         generatePreview: (slug: string) => invoke('theme-marketplace:generate-preview', { slug }),
         // Publish-lifecycle: read-side APIs work on Android (registry fetch + gh PR lookup)
@@ -2673,8 +2701,9 @@ export function installShim(): void {
       // handler. On Android, WebViewHost.shouldOverrideUrlLoading intercepts
       // the non-file:// URL and launches an Intent.ACTION_VIEW — same net
       // effect as Electron's shell.openExternal.
+      // WHY the bridge: window.open is dropped by the iPhone shell (only <a> links open there), so this was a dead button.
       openChangelog: async () => {
-        openTab('https://github.com/itsdestin/youcoded/blob/master/CHANGELOG.md');
+        await (window as any).claude.shell.openExternal('https://github.com/itsdestin/youcoded/blob/master/CHANGELOG.md');
       },
       // On the ANDROID host, go through the bridge: React runs under file://
       // there, and window.open from a promise callback is a no-op (a trap the
@@ -2726,7 +2755,7 @@ export function installShim(): void {
       // instead of stubbing. Android has no in-app updater and no branch for
       // them, so it answers `{ok:false, unsupported:true}`; the About toggle is
       // desktop-gated and never calls them there.
-      getBetaChannel: (): Promise<{ betaChannel: boolean | null; effective: boolean }> =>
+      getBetaChannel: (): Promise<{ betaChannel: boolean | null; effective: boolean; unsupported?: true }> =>
         invoke('update:get-beta-channel'),
       setBetaChannel: (enabled: boolean): Promise<{ betaChannel: boolean | null; effective: boolean }> =>
         invoke('update:set-beta-channel', { enabled }),
@@ -3257,8 +3286,6 @@ export function installShim(): void {
     // the socket, and they work the same whether the socket points at the phone's backend or a paired computer.
     // A plain browser tab has no app: it keeps the answers it always had.
     android: {
-      getTier: () => hasAndroidHost() ? invokeAndroidHost('android:get-tier') : Promise.resolve('CORE'),
-      setTier: (tier: string) => hasAndroidHost() ? invokeAndroidHost('android:set-tier', { tier }) : Promise.resolve(),
       getAbout: () => hasAndroidHost() ? invokeAndroidHost('android:get-about') : Promise.resolve({ version: '', build: '' }),
       getPairedDevices: () => hasAndroidHost() ? invokeAndroidHost('android:get-paired-devices') : Promise.resolve([]),
       savePairedDevice: (device: { name: string; host: string; port: number; password: string }) =>

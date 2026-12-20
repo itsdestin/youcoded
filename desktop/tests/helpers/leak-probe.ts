@@ -32,3 +32,20 @@ export function activeResources(): Record<string, number> {
   for (const name of process.getActiveResourcesInfo()) out[name] = (out[name] ?? 0) + 1;
   return out;
 }
+
+/**
+ * Waits until no kind of timer or handle is above `before`, and returns what is still above it (empty = nothing left).
+ * WHY not vi.waitFor: it runs a timer of its own while it waits, and this counts timers. Unless the very first look was
+ * clean, it then saw one timer too many for ever (Windows CI, 2026-12-19: "leftover Timeout: expected 2 … 1", nothing
+ * leaked). setImmediate lets the file work still in flight finish without adding a timer; it is left out of the count
+ * because it runs once and is gone, so it cannot leak.
+ */
+export async function settledResources(before: Record<string, number>, budgetMs = 15_000): Promise<Record<string, number>> {
+  const giveUpAt = Date.now() + budgetMs;
+  for (;;) {
+    const { Immediate: _ours, ...now } = activeResources();
+    const left = growth(before, now);
+    if (Object.keys(left).length === 0 || Date.now() > giveUpAt) return left;
+    await new Promise<void>((r) => { setImmediate(r); });
+  }
+}

@@ -27,6 +27,7 @@ export default function WallpaperBackdrop() {
   const needsRuntimeBlur = !!terminalBgFallback;
 
   return (
+    <>
     <div
       aria-hidden
       style={{
@@ -47,9 +48,16 @@ export default function WallpaperBackdrop() {
         // Sit behind the screen content. The content is flow content (not
         // positioned), so even z:0 keeps the backdrop underneath as long as
         // it's the first child of the positioned ancestor.
-        zIndex: 0,
+        // -1, not 0 (2026-12-14, every phone page now has one): a positioned z-index 0 box paints OVER non-positioned
+        // content that comes after it. The page that holds it is a stacking context (fixed + z-index), so -1 puts the
+        // backdrop above the page's own fill and below everything drawn on it.
+        zIndex: -1,
         pointerEvents: 'none',
       }}
     />
+    {/* Phone pages only (globals.css → .phone-page-veil): a panel-coloured veil over the wallpaper so text and half-clear
+        cards stay readable on a bright one. Drawn after the wallpaper at the same depth, so it lies on top of it. */}
+    <div aria-hidden className="phone-page-veil" />
+    </>
   );
 }

@@ -126,3 +126,26 @@ export function useFirstMessagePending(tabId: string): boolean {
 
 /** Tests only: what a reload of the window does to the messages held in memory. */
 export function resetHeldMessages(): void { byConversation.clear(); byTab.clear(); }
+
+/** A model picked on an inactive chat's chip (the shape ModelPicker hands back). */
+// WHY the antigravity member (merge): ModelPicker's choice has three engines on this branch; an Antigravity chat is
+// resumed with no model at all (the agent is Antigravity's own), so its pick is accepted here and ignored below.
+export type PastModelPick = { runtime: 'claude'; alias: string } | { runtime: 'native'; providerId: string; modelId: string } | { runtime: 'antigravity'; modelId?: string };
+
+/**
+ * The model an inactive chat is continued on. WHY (Destin, 2026-12-11: "i dont like that it asks me for a model when
+ * i try to send a message/resume a session. the model should already be selected, as i can see the right model in
+ * the chip"): the pick made on the chip wins; with none, the chat's own last model. `ask` is true only for a chat on
+ * YouCoded's own engine whose model is not set up on this device (`resolved` null): then, and only then, the app
+ * still asks. A pick for the other engine is ignored: a chat cannot move between Claude Code and the built-in engine.
+ */
+export function pastResumeModel(
+  provider: string | undefined, pick: PastModelPick | null, resolved: { providerId: string; modelId: string } | null,
+): { resumeModel?: string; binding?: { providerId: string; modelId: string }; ask: boolean } {
+  if (provider === 'native') {
+    const binding = pick?.runtime === 'native' ? { providerId: pick.providerId, modelId: pick.modelId } : resolved ?? undefined;
+    return { binding, ask: !binding };
+  }
+  if (provider === 'antigravity') return { ask: false };
+  return { resumeModel: pick?.runtime === 'claude' ? pick.alias : undefined, ask: false };
+}

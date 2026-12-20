@@ -120,6 +120,8 @@ export function closePhoneMenuNow(): void { closeMenu?.(); }
 /** Height of the floating search + New session block (8px + two 36px controls + a 6px gap). The
  *  list ends in a spacer of this height (ScreenMenuPrevious) so its last row can scroll clear. */
 const ACTIONS_H = 86;
+/** The same block while the search box is typed in: the box alone (8 above, 36 tall, 8 below). */
+const SEARCH_ONLY_H = 52;
 
 /** The menu's head is the shared popup header itself (Dialog.tsx's `dialog-header` classes at phone
  *  size, so Dialog.css draws the same tapered line under it): the Title heading at left, the ✕ at
@@ -129,6 +131,22 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
   const q = useScreenMenuQuery();
   const activeFilters = activeFilterCount(useMenuFilters());
   const [filterOpen, setFilterOpen] = useState(false);
+  const [typing, setTyping] = useState(false);
+  // WHY the button and the tab bar come back only once the keyboard is down (Destin, 2026-12-11: "when closing the
+  // keyboard, new session and such flicker back near the top of the page breifly before returning to the correct
+  // position"): they came back the moment the box lost focus, while the menu was still held up above the closing
+  // keyboard, and then rode down with it. The wait ends when the keyboard's height reads 0, or after 0.7s.
+  const typingEnd = useRef(0);
+  const endTyping = () => {
+    const turn = ++typingEnd.current; const t0 = performance.now();
+    const kb = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--kb-offset')) || 0;
+    const wait = () => {
+      if (turn !== typingEnd.current) return; // focused again meanwhile
+      if (kb() <= 0 || performance.now() - t0 > 700) setTyping(false); else requestAnimationFrame(wait);
+    };
+    // One frame first: the keyboard's height is still at its full value in the frame the focus leaves.
+    requestAnimationFrame(wait);
+  };
   useEffect(() => { if (formOpen) setFilterOpen(false); }, [formOpen]);
   useEffect(() => {
     closeMenu = onClose;
@@ -163,14 +181,27 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
       {/* 2026-12-09 (Destin: buttons "still feel a bit too small for mobile"): both are 36px, up from 30px, the
           height the app's other phone fields use; still one size, as he asked on round 6. The box is the shared search
           pill with its filters docked inside (MenuFilterPanel). */}
-      {/* data-tab-push: the tab bar pushes this up with the list when it rises (PhoneTabBar). */}
-      {!formOpen && <div data-tab-push className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5" style={{ order: 1, marginTop: -ACTIONS_H, height: ACTIONS_H }}>
+      {/* data-tab-push="stay": this block is left exactly as it is while the tab bar rises (PhoneTabBar): no fade, no
+          move; the bar (drawn above it) slides over it. WHY not faded like the rest of the page (Destin, 2026-12-10:
+          "the second i start to swipe up, the "search chats" box becomes fully transparent and loses its glass
+          effect"): the fade is a mask, and a mask on a glass surface switches its blur off. WHY not moved up with
+          the bar, as build 28 did (Destin, 2026-12-11: "i didnt ask you to make it move up. it should stay where it
+          is & get covered while retaining transparency"). */}
+      {/* WHY the box stands alone while it is typed in (Destin, 2026-12-11: "when i click into the search box to begin
+          typing, i want the drawer and new session button to be hidden so the search box sits directly above the
+          keyboard by itself"): the button is not drawn, the block is only as tall as the box, and the tab bar is
+          hidden by the stylesheet (phone-density.css, [data-menu-searching]). Only the text field counts, not the
+          filter button beside it. */}
+      {!formOpen && <div data-tab-push="stay" data-menu-searching={typing ? '' : undefined} className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5"
+        onFocus={(e) => { if (e.target instanceof HTMLInputElement) { typingEnd.current += 1; setTyping(true); } }}
+        onBlur={(e) => { if (e.target instanceof HTMLInputElement) endTyping(); }}
+        style={{ order: 1, marginTop: -(typing ? SEARCH_ONLY_H : ACTIONS_H), height: typing ? SEARCH_ONLY_H : ACTIONS_H }}>
         <SearchFilterPill value={q} onChange={setQuery} placeholder="Search chats" inputAriaLabel="Search chats"
           className="phone-menu-frost w-full" activeFilters={activeFilters} filterOpen={filterOpen}
           onToggleFilter={() => setFilterOpen((o) => !o)} filterLabel="Filters">
           {filterOpen && <MenuFilterPanel onClose={() => setFilterOpen(false)} />}
         </SearchFilterPill>
-        <Button variant="primary" size="md" className="w-full h-9 text-sm" onClick={onNew}>+ New session</Button>
+        {!typing && <Button variant="primary" size="md" className="w-full h-9 text-sm" onClick={onNew}>+ New session</Button>}
       </div>}
     </>
   );
@@ -195,16 +226,20 @@ function Tile({ t, onTap }: { t: PlaceTile; onTap: () => void }) {
         {t.icon}
         {t.dot && <span className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ${t.dot}`} />}
       </span>
+      {/* WHY a two-line name takes no more room than a one-line one (Destin, 2026-12-10: "why do the bottom chips look
+          bigger than the top chips? they should all be the same size (top chips)"): one long name made its whole row
+          taller. Two 12px lines are 24px; the 4px pulled back above and below (-my-1) make that the one-line name's
+          16px, so every tile is the top row's size and the icon does not move. */}
       {/* D-2 round 5 ("shrinking text and wrapping to two lines when name is too long. cant move icon"); 12px, two-line
           names 11px (2026-12-09, Destin: text "still feel[s] a bit too small for mobile"). */}
-      <span className={`max-w-full text-center break-words ${t.label.length > 9 ? 'text-2xs leading-tight line-clamp-2' : 'text-xs truncate'}`}>{t.label}</span>
+      <span className={`max-w-full text-center break-words ${t.label.length > 9 ? 'text-2xs leading-[12px] line-clamp-2 -my-1' : 'text-xs truncate'}`}>{t.label}</span>
     </button>
   );
 }
 
 /** How far (px) a finger must travel up or down before the bar takes it as a swipe, not a tap. */
 const SWIPE_SLOP = 10;
-/** The app's scroll fade size (scroll-mask.css): the pushed page fades out over this much as it meets the header line. */
+/** The app's scroll fade size (scroll-mask.css): the page fades out over this much just above the raised bar. */
 const PUSH_FADE = 40;
 /** The phone pages' curve (globals.css --phone-page-ease, cubic-bezier(0.32, 0.72, 0, 1)), solved for the script-driven
  *  rise: x(t) is inverted by bisection, 12 steps (sub-pixel at these distances). */
@@ -215,16 +250,26 @@ function pageEase(p: number): number {
   return bz(t, 0.72, 1);
 }
 
-/** The page the bar pushes up: the marked parts ([data-tab-push]) of the screen it sits on (the ☰ menu, a place, Games,
- *  Settings). Each part's top is read once per move (with its current push taken back out), so a part's fade line can
- *  sit exactly at the header: the top of the highest part. */
-interface PushPart { el: HTMLElement; top: number }
-function pushParts(from: HTMLElement | null, current: number): PushPart[] {
+/** The page the bar rises over: the marked parts ([data-tab-push]) of the screen it sits on (the ☰ menu, a place, Games,
+ *  Settings). Each part's bottom edge is read once per move, so its fade can sit exactly on the bar's top edge. */
+interface PushPart { el: HTMLElement; bottom: number; /** A "stay" block's full height (0 for other parts). */ full: number }
+function pushParts(from: HTMLElement | null): PushPart[] {
   const scope = from?.closest('.session-menu, .screen-view, [data-tab-scope]');
   if (!scope) return [];
   return Array.from(scope.querySelectorAll<HTMLElement>('[data-tab-push]'))
     .filter((el) => !el.contains(from))
-    .map((el) => ({ el, top: el.getBoundingClientRect().top + current }));
+    // WHY every page fades above the bar, the Sessions list included (Destin, 2026-12-14, deck phone-page-surface round 2:
+    // "all pages should have scroll fade above the drawer if the page slides under"). It was once left sharp where a glass
+    // block floats over the page's foot (the ☰ menu's search box, 2026-12-11), because the box took its look from the chat
+    // list behind it and the fade removed that list. Every phone page now has its own solid base and pre-blurred wallpaper
+    // behind it (globals.css → "The phone page surface"), so the box keeps a backdrop and the fade can be the same everywhere.
+    // `full`: the block's own height before the bar moved (a "stay" block is shortened while the bar covers it).
+    .map((el) => {
+      const r = el.getBoundingClientRect();
+      const full = el.dataset.tabPush === 'stay' ? (Number(el.dataset.fullH) || el.offsetHeight) : 0;
+      // A "stay" block may already be shortened (a second move while the bar is up): its resting bottom is its top plus its full height.
+      return { el, bottom: full ? r.top + full : r.bottom, full };
+    });
 }
 
 /** The phone's tab bar (ScreenMenuFooter builds the tiles): four tabs with a handle above them, and under them a second
@@ -232,31 +277,50 @@ function pushParts(from: HTMLElement | null, current: number): PushPart[] {
  *  the whole bar up so the tabs rise and that row comes into view beneath them (Destin, 2026-12-10: "the 4 visible cards
  *  would slide up and reveal the additional buttons/cards below them"). It follows the finger and settles up or down on
  *  release (past half, or a flick); a swipe down, a tap outside, Back or Escape lowers it.
- *  WHY the page moves too (Destin, 2026-12-10: "when i swipe up, it should push the whole page above it upwards, and the
- *  page should slide under the relevant page's header ... with our normal fade effect under the header line"): the page
- *  is moved up by exactly as far as the bar rises (a transform, so its layout never changes), and fades out over the
- *  app's usual 40px where it meets the header line. One script moves both, frame by frame, so they never drift apart. */
+ *  WHY the bar rises OVER the page, which stays still (Destin, later on 2026-12-10, after using the first version that
+ *  pushed the page up under its header: "the whole page moves up with fade at the top. i think the drawer should just
+ *  slide up over the page with scroll fade at the bottom (above drawer, over page)"): the page is not moved; the part
+ *  the bar now covers is hidden and the page fades out over the app's usual 40px just above the bar. One script moves
+ *  the bar and that fade, frame by frame, so they never drift apart. */
 export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: PlaceTile[]; moreDot?: string | null }) {
   const [open, setOpen] = useState(false);
   useEscClose(open, () => setOpen(false));
   const lift = useRef<HTMLDivElement>(null);
   const moreRow = useRef<HTMLDivElement>(null);
-  // y: where the bar is now (0 = down, -h = up). parts: the page being pushed, read at the start of each move.
-  const pos = useRef({ y: 0, parts: [] as PushPart[], raf: 0, target: 0 as number | null });
-  // Writes one frame: the bar's offset, and the page pushed up by the same amount with its fade line at the header.
+  // y: where the bar is now (0 = down, -h = up). parts: the page it rises over, read at the start of each move.
+  const pos = useRef({ y: 0, parts: [] as PushPart[], barTop: 0, h: 0, raf: 0, target: 0 as number | null, guard: 0 });
+  // Writes one frame: the bar's offset, and the page's fade just above the bar's new top edge.
   // performance rule 6: transform and mask only (no layout), straight to the elements, no React render per frame.
   const paint = useCallback((y: number) => {
     const p = pos.current; p.y = y;
     const el = lift.current;
     if (el) el.style.transform = y ? `translateY(${y}px)` : '';
     const L = -y;
-    const head = p.parts.length ? Math.min(...p.parts.map((x) => x.top)) : 0;
-    for (const { el: part, top } of p.parts) {
-      part.style.transform = L ? `translateY(${-L}px)` : '';
-      // In the part's own (moved) frame the header line is at head - top + L; above it nothing shows, and the page
-      // fades in over the next PUSH_FADE px (less while the push is still shorter than that, so it starts from none).
-      const line = head - top + L;
-      const mask = L && line > 0 ? `linear-gradient(to bottom, transparent ${line}px, #000 ${line + Math.min(PUSH_FADE, L)}px)` : '';
+    for (const { el: part, bottom, full } of p.parts) {
+      if (part.dataset.tabPush === 'stay') {
+        // WHY the block is made SHORTER from the bottom, not masked or clipped (seen on Destin's iPhone over the
+        // cable, 2026-12-11, after he said of yet another fix "the search box is still going full invisible when i
+        // pull the drawer up"): on an iPhone a mask or a clip-path on a glass surface, OR on anything around it,
+        // switches its blur off (tried there: the block, the pill, and the glass layer itself). A plain
+        // overflow edge does not. The bottom margin gives back the height taken, so nothing else moves.
+        // WHY also shrunk with the rise (Destin, 2026-12-14, build 28: "you still havent fixed the fade above the drawer in the
+        // sessions tab"): the bar rises 70px but the block is 86px tall, so its top 16px stayed above the bar as a hard-edged
+        // dark sliver at the list's foot, which read as a cut next to every other page's soft fade. It now also closes
+        // from the bottom in step with the bar, to nothing when the bar is all the way up. Still no mask (blur stays on).
+        const hidden = Math.max(0, Math.min(full, Math.max(bottom - (p.barTop - L), p.h ? full * Math.min(1, L / p.h) : 0)));
+        if (L && hidden > 0) {
+          part.dataset.fullH = String(full);
+          part.style.overflow = 'hidden'; part.style.height = `${full - hidden}px`; part.style.marginBottom = `${hidden}px`;
+        } else if (part.dataset.fullH) {
+          part.style.overflow = ''; part.style.height = `${full}px`; part.style.marginBottom = ''; delete part.dataset.fullH;
+        }
+        continue;
+      }
+      // The page stays where it is. What the raised bar now covers is hidden (from the part's own bottom edge up to
+      // the bar's new top), and the page fades out over the PUSH_FADE px above that (less while the bar has risen
+      // less than that, so the fade grows from nothing).
+      const cut = bottom - (p.barTop - L);
+      const mask = L && cut > 0 ? `linear-gradient(to top, transparent ${cut}px, #000 ${cut + Math.min(PUSH_FADE, L)}px)` : '';
       part.style.maskImage = mask;
       part.style.webkitMaskImage = mask;
     }
@@ -264,7 +328,10 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
   const startMove = useCallback(() => {
     const p = pos.current;
     if (p.raf) { cancelAnimationFrame(p.raf); p.raf = 0; }
-    p.parts = pushParts(lift.current, -p.y);
+    p.parts = pushParts(lift.current);
+    p.h = moreRow.current?.offsetHeight ?? 0;
+    // Where the bar's top edge is when it is down (its current rise taken back out).
+    p.barTop = (lift.current?.getBoundingClientRect().top ?? 0) - p.y;
   }, []);
   // Settles the bar (and the page) at up or down on the phone pages' curve and speed; reduced motion jumps.
   const settle = useCallback((up: boolean) => {
@@ -275,13 +342,24 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     startMove();
     p.target = to;
     const from = p.y;
+    // WHY: the screen's room above the bar. The raised bar covers the page's foot, so a scrolling page (the New session
+    // form: its Create button sat under the bar) reads this to pad its end by the same amount and stay reachable.
+    // Set straight to the END state so it never waits on animation frames.
+    lift.current?.closest<HTMLElement>('.session-menu, .screen-view, [data-tab-scope]')?.style.setProperty('--tab-raise', `${-to}px`);
     const ms = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 300;
     if (!ms || from === to) { paint(to); p.target = null; return; }
+    // WHY a timer beside the frames (iPhone sweep, Minimalist layout): WebKit under heavy blur can starve
+    // requestAnimationFrame, so the handle flipped but the bar never rose. If the animation has not finished shortly
+    // after it should have, jump to the end state; when frames do run this never fires.
+    window.clearTimeout(p.guard);
+    p.guard = window.setTimeout(() => {
+      if (p.target === to) { if (p.raf) cancelAnimationFrame(p.raf); p.raf = 0; paint(to); p.target = null; }
+    }, ms + 150);
     const t0 = performance.now();
     const step = (now: number) => {
       const k = Math.min(1, (now - t0) / ms);
       paint(from + (to - from) * pageEase(k));
-      if (k < 1) p.raf = requestAnimationFrame(step); else { p.raf = 0; p.target = null; }
+      if (k < 1) p.raf = requestAnimationFrame(step); else { p.raf = 0; p.target = null; window.clearTimeout(p.guard); }
     };
     p.raf = requestAnimationFrame(step);
   }, [paint, startMove]);
@@ -295,7 +373,7 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     return () => ro.disconnect();
   }, [settle]);
   // Leaving (a tab switch, the screen closing) puts the page back where it was.
-  useEffect(() => () => { const p = pos.current; if (p.raf) cancelAnimationFrame(p.raf); p.raf = 0; paint(0); }, [paint]);
+  useEffect(() => () => { const p = pos.current; if (p.raf) cancelAnimationFrame(p.raf); p.raf = 0; window.clearTimeout(p.guard); paint(0); }, [paint]);
   const g = useRef<{ id: number; x0: number; y0: number; on: boolean; base: number; h: number; y: number; vy: number; t: number; raf: number } | null>(null);
   const swallow = useRef(false);
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {

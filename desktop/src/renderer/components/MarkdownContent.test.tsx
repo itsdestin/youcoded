@@ -115,6 +115,12 @@ describe('MarkdownContent fenced code blocks', () => {
       expect(screen.getByRole('button', { name: /copy/i })).toBeInTheDocument();
     });
 
+    it(`shows the Copy button on touch screens for ${f.name}`, () => {
+      // hover never resolves on a phone; .touch-reveal is the app's way of keeping hover-only controls visible there.
+      render(<MarkdownContent content={f.md} />);
+      expect(screen.getByRole('button', { name: /copy/i }).closest('[data-copy-reveal]')!.className).toContain('touch-reveal');
+    });
+
     it(`copies the full source text for ${f.name}`, async () => {
       const writes: string[] = [];
       Object.assign(navigator, {

@@ -29,7 +29,8 @@ import { updatePendingSendEntry } from './pending-send-entry';
 import { interruptedAssistantTurns } from './interrupted-turn';
 import { applyBrowserAsk } from './browser-ask-fact';
 import { applyPeerDelivery } from './peer-delivery-fact';
-import { applyWorkflowProgress } from './workflow-progress-fact';
+import { applyWorkflowProgress, endUnloadedWorkflows } from './workflow-progress-fact';
+import { applyRunningWork, keepCardsWithRunningWork } from './running-work-fact';
 import { touchTurnTime } from './turn-time';
 
 // Fix: message ids are used as React keys. A hydrated remote client restarts
@@ -959,12 +960,15 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   if (delivery) return delivery;
   const workflow = applyWorkflowProgress(state, action); // workflow-progress-fact.ts (deck cc-workflows-messaging A-4)
   if (workflow) return workflow;
+  const work = applyRunningWork(state, action); // running-work-fact.ts (2026-12-19)
+  if (work) return work;
   let next = chatReducerCases(state, action);
   const id = (action as { sessionId?: string }).sessionId;
   if (next === state || !id) return next;
   next = touchTurnTime(state, next, id, action);
   next = applyParkedSpecialistRuns(state, next, id);
   next = applyParkedShellRuns(state, next, id);
+  next = keepCardsWithRunningWork(next, id, action);
   const s = next.get(id);
   if (!s || !s.stallWarning || s.attentionState === 'stuck') return next;
   const fixed = new Map(next);
@@ -1283,8 +1287,11 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
     // exits during idle are no-ops (we don't want a banner when the user
     // intentionally closes a quiet session).
     case 'SESSION_PROCESS_EXITED': {
-      const session = next.get(action.sessionId);
-      if (!session) return state;
+      const exited = next.get(action.sessionId);
+      if (!exited) return state;
+      // Nothing is running any more, whatever the computer's last list said.
+      const workflowRuns = endUnloadedWorkflows(exited);
+      const session = exited.runningWork || workflowRuns !== exited.workflowRuns ? { ...exited, runningWork: undefined, workflowRuns } : exited;
       const hadInFlight = session.isThinking || session.activeTurnToolIds.size > 0;
       // Claude Code's background helpers and commands die with its process,
       // and no notice will ever say so — without this their cards spin forever.
@@ -1292,7 +1299,7 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       // The background-command list ends with the process too (a persistent Monitor included).
       const backgroundCommands = stopRunningCommands(session.backgroundCommands, () => true);
       if (action.exitCode === 0 && !hadInFlight) {
-        if (toolCalls === session.toolCalls && backgroundCommands === session.backgroundCommands) return state;
+        if (session === exited && toolCalls === session.toolCalls && backgroundCommands === session.backgroundCommands) return state;
         next.set(action.sessionId, { ...session, toolCalls, backgroundCommands });
         return next;
       }
