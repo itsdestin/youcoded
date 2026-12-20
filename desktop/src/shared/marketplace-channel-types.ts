@@ -55,6 +55,7 @@ export interface MarketplaceChannelTypes {
   'marketplace:comment': { request: { plugin_id: string; text: string }; response: ApiResult<{ id: string; hidden: boolean }> };
   'marketplace:theme:like': { request: { themeId: string }; response: ApiResult<{ liked: boolean }> };
   'marketplace:report': { request: { rating_user_id: string; rating_plugin_id: string; reason?: string }; response: ApiResult<void> };
+  'marketplace:report-item': { request: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }; response: ApiResult<void> };
   // theme-marketplace:* — the theme registry (one-core R3-3). A phone is refused all of these.
   'theme-marketplace:list': { request: ThemeMarketplaceFilters | undefined; response: ThemeRegistryEntryWithStatus[] };
   'theme-marketplace:detail': { request: { slug: string }; response: ThemeRegistryEntryWithStatus | null };

@@ -118,10 +118,13 @@ function copiedBy(md: string, index = 0): string[] {
 }
 
 describe('MarkdownContent fenced code blocks', () => {
-  it.each(FENCES)('$name: has a Copy button that copies the raw source, and is styled as a block with the yc-code hook', (f) => {
+  it.each(FENCES)('$name: has a Copy button that copies the raw source, is touch-visible, and is styled as a block with the yc-code hook', (f) => {
     // Raw source, not the highlighted markup — the point of reading the hast node instead of the rendered children.
     expect(copiedBy(f.md)).toEqual([f.code]);
     const { container } = render(<MarkdownContent content={f.md} />);
+    // hover never resolves on a phone; .touch-reveal keeps hover-only controls visible there.
+    // styling-hook: .touch-reveal is the app's mechanism that keeps hover-only controls shown on touch screens; jsdom has no hover to measure.
+    expect(screen.getAllByRole('button', { name: /copy/i })[0].closest('[data-copy-reveal]')!.className).toContain('touch-reveal');
     const code = container.querySelector('pre code');
     expect(code).not.toBeNull();
     // globals.css out-specifies highlight.js's `pre code.hljs` via `pre.yc-code code.hljs`; without it the double rectangle returns.

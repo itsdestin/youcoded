@@ -54,6 +54,17 @@ describe('the float look respects effect settings', () => {
     applyThemeToDom({ ...theme({ 'chrome-style': 'float' }), background: { ...wallpaper, 'panels-blur': 0 } } as any, false);
     expect(frost()).toBe(false);
   });
+
+  // iPhone: WebKit draws no blur inside a blurred ancestor, so the session menu's frost moves to a ::before there
+  // (measured on the phone, 2026-12-12). Same gate as the rest of the glass: dropped under Reduced effects.
+  it('on iPhone puts the session menu frost behind its contents, and drops it under Reduced effects', () => {
+    const glass = () => [...document.head.querySelectorAll('style')].map(el => el.textContent ?? '').join('\n');
+    const marker = 'html[data-phone-os="ios"][data-wallpaper] .session-menu';
+    applyThemeToDom(theme({ 'chrome-style': 'float' }) as any, false);
+    expect(glass()).toContain(marker);
+    applyThemeToDom(theme({ 'chrome-style': 'float' }) as any, true);
+    expect(glass()).not.toContain(marker);
+  });
 });
 
 // WHY here: this file already applies real themes to the page. The floor itself is decided in computeTerminalSurface

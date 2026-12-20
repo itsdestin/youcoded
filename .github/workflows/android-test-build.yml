@@ -46,8 +46,9 @@ jobs:
         env:
           NAME: ${{ steps.beta.outputs.version }}
         run: |
-          sed -i -E "s/versionName = \"[^\"]+\"/versionName = \"${NAME}\"/" app/build.gradle.kts
-          grep -nE 'versionCode|versionName' app/build.gradle.kts | head -2
+          # WHY package.json: Gradle reads the version from desktop/package.json (app/build.gradle.kts → appVersionName).
+          node -e "var p='desktop/package.json',fs=require('fs'),j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.argv[1];fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')" "${NAME}"
+          grep -n '"version"' desktop/package.json | head -1
 
       - name: Set up JDK 17
         uses: actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78  # v6.2.0

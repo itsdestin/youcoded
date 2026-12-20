@@ -15,6 +15,8 @@
 // tabs are filled by later tasks. The project-deletion modal + project list stay
 // here (project-scoped). The "+ Add external file" affordance moved into
 // FilesTab (artifact-scoped) since it operates on the active project's artifacts.
+import WallpaperBackdrop from '../WallpaperBackdrop';
+import { usePhoneLayout } from '../../hooks/use-phone-layout';
 import { canonicalize } from '../../../shared/artifacts/canonicalize';
 import { plainMessage, isUnsupportedHere } from '../../utils/ipc-error';
 import { announceFailed } from '../../utils/announce';
@@ -214,6 +216,8 @@ export function matchProjectByPath<T extends { path: string }>(
 }
 
 export function ProjectView(props: ProjectViewProps) {
+  // The phone's one page surface (globals.css → "The phone page surface"): the same fill and frost as every other tab.
+  const phonePage = usePhoneLayout();
   // WHY narrow selectors (perf, 2026-09-23): Project View stays mounted all
   // run; reading the whole artifact state redrew it (and its tab bar) whenever
   // any session wrote a file. It now redraws only for its own two values.
@@ -888,8 +892,9 @@ export function ProjectView(props: ProjectViewProps) {
     // bg-panel behind a framed bg-canvas pane, under the same band the page
     // view has (Destin, 2026-09-17: "add the same styled frame/header in
     // projects view. we will unify these separate page/menu styles").
-    <div className="screen-view fixed inset-0 bg-panel z-40 flex flex-col" data-screen-frame={workbenchScreenFrame()}>
+    <div className={`screen-view fixed inset-0 bg-panel z-40 flex flex-col${phonePage ? ' phone-page' : ''}`} data-screen-frame={workbenchScreenFrame()}>
       <ScreenMark name="projects" />
+      {phonePage && <WallpaperBackdrop />}
       <ScreenBand
         settingsOpen={props.settingsOpen}
         onToggleSettings={props.onToggleSettings}

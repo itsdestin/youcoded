@@ -649,3 +649,50 @@ describe('telling an out-of-date computer from an unreachable one', () => {
     } finally { g.fetch = saved; }
   });
 });
+
+// iPhone lifecycle fix (backend F-2): the phone's OWN backend. After ~16 s of it being unreachable the page used to give up for
+// good, with no banner; wake and online were skipped for it. Now it keeps trying, retries at once on wake, and says "reconnecting".
+describe('the phone\'s own backend dropping', () => {
+  const ownBackend = async () => {
+    const page = await openPage({ protocol: 'file:', host: '', search: '?bridgeToken=tok', fake: TIMERS, events: 'visible' });
+    const phases: string[] = [];
+    claude().on.remoteConversationStatus((s: any) => phases.push(s.phase));
+    const ws = await page.signIn({ platform: 'ios', deviceId: undefined, secret: undefined }, false, 'android-local');
+    return { page, ws, phases };
+  };
+
+  it('keeps retrying well past the old 16 s limit and recovers when the backend returns', async () => {
+    const { page, ws } = await ownBackend();
+    ws.close(1006);
+    // Every attempt fails to connect for two minutes.
+    for (let i = 0; i < 12; i++) { await vi.advanceTimersByTimeAsync(15_000); page.latest().close(1006); }
+    const before = page.Sock.instances.length;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(page.Sock.instances.length).toBeGreaterThan(before);   // still trying
+    page.latest().open();
+    page.latest().receive({ type: 'auth:ok', platform: 'ios' });
+    await Promise.resolve();
+    expect(page.Sock.instances.length).toBeGreaterThan(5);
+  });
+
+  it('waking or coming online retries at once instead of waiting out the backoff', async () => {
+    const { page, ws } = await ownBackend();
+    ws.close(1006);
+    await vi.advanceTimersByTimeAsync(0);
+    const before = page.Sock.instances.length;
+    page.shim.checkConnectionAfterWake();
+    expect(page.Sock.instances.length).toBe(before + 1);
+  });
+
+  it('says "reconnecting" while it is down and clears it when it is back, never showing the computer-copy phases', async () => {
+    const { page, ws, phases } = await ownBackend();
+    ws.close(1006);
+    expect(phases).toContain('reconnecting');
+    await vi.advanceTimersByTimeAsync(600);
+    page.latest().open();
+    page.latest().receive({ type: 'auth:ok', platform: 'ios' });
+    await Promise.resolve();
+    expect(phases[phases.length - 1]).toBe('complete');
+    expect(phases).not.toContain('restoring');
+  });
+});

@@ -37,7 +37,7 @@ describe('the Background chip', () => {
     expect(screen.queryByTestId('background-chip')).toBeNull();
   });
 
-  it('counts running, failed and finished — a stop counts as finished, not failed', () => {
+  it('counts running and failed — a stop is not a failure, and finished ones are not counted', () => {
     const dispatch = setup();
     dispatch(
       ...ccLaunch('a', 'b1', { command: 'sleep 99', run_in_background: true }),
@@ -49,12 +49,12 @@ describe('the Background chip', () => {
     const chip = screen.getByTestId('background-chip');
     // WHY the three counts, not the sentence around them: the label must report each state's count.
     const label = chip.getAttribute('aria-label') ?? '';
-    for (const part of ['1 running', '1 failed', '1 finished']) expect(label).toContain(part);
+    for (const part of ['1 running', '1 failed']) expect(label).toContain(part);
     // The Subagents chip's shape (background-status-review#B-1): while anything runs, one count in words.
     expect(within(chip).getByText('1 Command')).toBeTruthy();
   });
 
-  it('once everything has ended, says failures first, each number with its word', () => {
+  it('once everything has ended, says only the failures', () => {
     const dispatch = setup();
     dispatch(
       ...ccLaunch('a', 'b1', { command: 'npm test', run_in_background: true }),
@@ -62,7 +62,7 @@ describe('the Background chip', () => {
       ccEnd('a', 'b1', 'failed', 1),
       ccEnd('b', 'b2', 'completed', 0),
     );
-    expect(screen.getByTestId('background-chip').textContent).toBe('1 failed · 1 finished');
+    expect(screen.getByTestId('background-chip').textContent).toBe('1 failed');
   });
 
   it('the popup groups running and finished and says how each ended', () => {

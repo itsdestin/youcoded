@@ -571,6 +571,23 @@ describe('the memory-window size of a cloud chat', () => {
     expect(await windowAfterTurn('original')).toBe(272000);
   });
 
+  it('a chat closed while its size is still being saved reopens at its own size, not the default', async () => {
+    // Slow only the size save, so the close always arrives first (seen by chance on CI, 2026-12-19).
+    const { h, state, windowAfterTurn } = cloudHost();
+    const mutate = NativeHome.prototype.mutateJson;
+    const slow = vi.spyOn(NativeHome.prototype, 'mutateJson').mockImplementation(async function (this: NativeHome, ...args: any[]) {
+      if (args[0] === 'context-sizes.json') await new Promise((resolve) => setTimeout(resolve, 200));
+      return (mutate as any).apply(this, args);
+    });
+    try {
+      await h.create({ sessionId: 'quick', cwd: t.root, binding });
+      await h.destroy('quick');
+      state.prefs = { ...state.prefs, chatgpt: 'long' };
+      expect(await h.resume('quick', t.root)).toBe(true);
+      expect(await windowAfterTurn('quick')).toBe(272000);
+    } finally { slow.mockRestore(); }
+  });
+
   it('a chat from before sizes were saved takes the default on its first reopen, then keeps it', async () => {
     const { h, state, windowAfterTurn, sizeOf } = cloudHost();
     await h.create({ sessionId: 'old', cwd: t.root, binding });

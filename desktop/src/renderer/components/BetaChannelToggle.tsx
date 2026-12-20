@@ -30,11 +30,13 @@ function useBetaChannel(): [boolean | null, () => void] {
     // and the catch below are load-bearing — one covers "no method", the other
     // "method refuses".
     const api = window.claude?.update as
-      | { getBetaChannel?: () => Promise<{ effective: boolean }> }
+      | { getBetaChannel?: () => Promise<{ effective: boolean; unsupported?: true }> }
       | undefined;
     if (typeof api?.getBetaChannel !== 'function') return;
     api.getBetaChannel()
-      .then((s) => { if (!cancelled) setEnabled(s.effective); })
+      // WHY only a real true/false shows the row: a device with no channel (the iPhone) answers `unsupported`, and a
+      // refusal from an older host can arrive as an object with no `effective` at all.
+      .then((s) => { if (!cancelled && !s?.unsupported && typeof s?.effective === 'boolean') setEnabled(s.effective); })
       // A host that refuses it; leaving the row unrendered is right — an "off"
       // switch would claim a setting that isn't there.
       .catch(() => {});

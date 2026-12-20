@@ -657,6 +657,34 @@ describe('Welcome back tracking hooks', () => {
     expect(store.untrack).not.toHaveBeenCalled();
   });
 
+  // The chips' running list (main/running-work-tracker.ts): the hook, the end notice and the exit all have to reach it.
+  it('a Claude Code hook reaches the running-work list, an end notice takes a command off, and an exit forgets it', async () => {
+    const { TranscriptWatcher } = await import('../src/main/transcript-watcher');
+    const { SessionLiveFacts } = await import('../src/main/session-live');
+    const listeners: Record<string, Array<(...args: any[]) => void>> = {};
+    const onSpy = vi.spyOn(TranscriptWatcher.prototype, 'on').mockImplementation(function (this: any, event: string | symbol, cb: any) {
+      (listeners[event as string] ??= []).push(cb);
+      return this;
+    } as any);
+    const said = vi.spyOn(SessionLiveFacts.prototype, 'runningWork').mockImplementation(() => {});
+    const ids = () => said.mock.calls.at(-1)?.[1].items.map((i) => i.id);
+    try {
+      const hookRelay = { on: vi.fn(), start: vi.fn() };
+      const info = { id: 'w1', provider: 'claude', cwd: '/tmp', status: 'active' };
+      const { handler, manager } = wire({ manager: { createSession: vi.fn(() => info), getSession: vi.fn(() => info), listSessions: vi.fn(() => [info]), on: vi.fn() }, hookRelay });
+      await handler('session:create')(E1, { name: 'New', cwd: '/tmp', skipPermissions: false });
+      const hook = lastHookEvent(hookRelay);
+      const launched = (id: string) => hook({ sessionId: 'w1', payload: { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: {}, tool_response: { backgroundTaskId: id } } });
+      launched('c1'); launched('c2');
+      expect(ids()).toEqual(['c1', 'c2']);
+      listeners['transcript-event'][0]({ type: 'background-task', sessionId: 'w1', uuid: 'n', timestamp: 1, data: { backgroundTask: { taskIds: ['c1'], status: 'completed' } } });
+      expect(ids()).toEqual(['c2']);
+      for (const c of (manager as any).on.mock.calls) if (c[0] === 'session-exit') c[1]('w1', 0);
+      launched('c3');
+      expect(ids()).toEqual(['c3']);
+    } finally { onSpy.mockRestore(); said.mockRestore(); }
+  });
+
   it('the first user message tracks a brand-new session once; a /clear rotation updates the remembered conversation id', async () => {
     const { TranscriptWatcher } = await import('../src/main/transcript-watcher');
     const listeners: Record<string, Array<(...args: any[]) => void>> = {};

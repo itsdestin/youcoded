@@ -537,7 +537,9 @@ export async function listPastSessions(
     // (store synced, but no local CC transcripts written here yet). Degrade to
     // an empty legacy scan and fall through to the store union below — remote
     // conversations must still appear so they're visible "everywhere". (Phase 2a)
-    console.warn('[session-browser] Failed to read projects directory:', err);
+    // WHY not logged when the folder simply is not there (2026-12-04, iPhone log): an iPhone never has one (no
+    // Claude Code there), so every launch wrote a seven-line error for a normal state and buried real lines.
+    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') console.warn('[session-browser] Failed to read projects directory:', err);
     slugs = [];
   }
 

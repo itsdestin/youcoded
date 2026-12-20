@@ -43,7 +43,7 @@ import { rulesForMode, sameRule, isCrossProjectRule, CROSS_PROJECT_SLUG, DESTRUC
 import { assembleSystemPrompt, assembleSystemPromptParts, gitSnapshotAsync } from './prompt-assembly';
 import { prepareProjectInstructions, type ProjectInstructionFile } from './injection/project-instructions';
 import { resolveProfile, effectiveContextForModel, IMAGE_LIMITS_DEFAULT, type CapabilityProfile, type ProfileProviderType, type ImageLimits } from './capability-profile';
-import { CORE_TOOLS } from './tools';
+import { deviceTools } from './tools';
 import type { ToolServices, SpecialistReservation, SpecialistSpawnOpts, SpecialistManageOutcome, SpecialistResumeOutcome } from './tools/types';
 import { timeSessionSetup } from '../session-setup-timing';
 import { createSkillCatalog, SkillNotFound, type SkillCatalog } from './skills/skill-catalog';
@@ -476,6 +476,7 @@ export class NativeSessionHost extends EventEmitter {
   // popup's 250k/500k/1M), in memory for live chats and saved per chat on disk.
   private contextModeFor = new Map<string, ContextMode>();
   private contextSizes?: ContextSizeStore;
+  private contextSizeWrites = new Set<Promise<void>>(); // size saves still in flight; resume waits for them
 
   // Per-session in-memory copy of "Always allow" rules remembered THIS session.
   // WHY memory is the source of session-truth: the disk persist (PermissionStore)
@@ -2951,7 +2952,7 @@ export class NativeSessionHost extends EventEmitter {
       // same convention as `shells` above.
       ...(this.adminPasswordEnvValue ? { adminPasswordEnv: this.adminPasswordEnvValue } : {}),
       ...(this.adminPasswordService ? { adminPasswordService: this.adminPasswordService } : {}),
-      tools: CORE_TOOLS,
+      tools: deviceTools(),
       // Task 4 — this project folder's roster, read live off the
       // catalog's in-memory state at every roster()/list()/resolve() call
       // (catalog.ts's own contract), never a snapshot frozen here. Callers
@@ -3894,7 +3895,7 @@ export class NativeSessionHost extends EventEmitter {
         // TOOLS: the spawn-time effective list, filtered from CORE_TOOLS.
         // Task stays absent by definition (depth 1); Bash companions are usable
         // only when Bash is in that definition, never through an unrelated grant.
-        tools: CORE_TOOLS.filter((t) => allowed.has(t.name)),
+        tools: deviceTools().filter((t) => allowed.has(t.name)),
         // G-1: children get their OWN registry; their runs die with the child
         // under 'conversation-closed' when destroyChildrenOf tears them down.
         shells: this.shellsFor(childId),
@@ -4244,6 +4245,11 @@ export class NativeSessionHost extends EventEmitter {
     // Card #342: a reopened chat runs at its OWN saved size, whatever the default is now.
     // A chat from before sizes were saved has none: it takes today's default once and
     // keeps it (walkthrough choice "Chats started before this update…").
+    // WHY wait: the size is saved in the background, so a chat closed and reopened at once could read
+    // the file before its save landed and silently move to the default. Waited for here, not in
+    // destroy(): a save stuck behind another process's lock must never use up the app's quit time.
+    if (this.contextSizeWrites.size) await Promise.all([...this.contextSizeWrites]);
+    this.assertStartup(start);
     const savedMode = this.contextSizes?.get(sessionId) ?? null;
     const { contextLength, profile, pricing, free, slotsUnknown, contextMode } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(binding, savedMode ?? undefined));
     this.rememberContextMode(sessionId, contextMode ?? savedMode ?? undefined, savedMode);
@@ -5231,7 +5237,8 @@ export class NativeSessionHost extends EventEmitter {
     if (!mode) return;
     this.contextModeFor.set(sessionId, mode);
     if (mode === saved) return;
-    this.contextSizes?.set(sessionId, () => this.contextModeFor.get(sessionId) ?? mode).catch((err) => {
+    if (!this.contextSizes) return;
+    trackWrite(this.contextSizeWrites, this.contextSizes.set(sessionId, () => this.contextModeFor.get(sessionId) ?? mode)).catch((err) => {
       log('WARN', 'NativeSessionHost', 'could not save the chat\u2019s context size; a reopen will start from the default', { sessionId, error: String(err) });
     });
   }

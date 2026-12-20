@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
+import WallpaperBackdrop from './WallpaperBackdrop';
 import { createPortal } from 'react-dom';
 import { markPointerSwitch } from '../hooks/use-focus-composer-after-switch';
 import { noteSwitchIntent, type SwitchCause } from '../state/switch-marks';
@@ -12,6 +13,8 @@ import { openPastChat, usePastChatContinued, isPastTabId } from '../state/past-c
 import { getCapabilities, isAndroid } from '../platform';
 import FolderSwitcher from './FolderSwitcher';
 import { SkipPermissionsInfoTooltip } from './SkipPermissionsInfoTooltip';
+import { NO_FOLDER_CWD } from '../../shared/no-folder';
+import { inPhoneApp } from '../device';
 import { useNativeBinding, usePreset, NativeExtras, loadLastBinding, persistLastBinding, defaultRuntime, type Runtime, type Binding } from './RuntimeBinding';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
 import { packSessions, PILL_GAP, type SessionMeasurement, type PackResult } from './header/pack-sessions';
@@ -514,7 +517,9 @@ export default function SessionStrip({
   }, []);
   // The New session button's body, shared with the phone header's + button.
   const openNewForm = useCallback(() => {
-    setNewCwd(defaultProjectFolder || '');
+    // WHY "No folder" on a phone (iPhone sweep F-7): the phone's first session opens on "No folder" (App.tsx openWelcomeForm); this form
+    // opened on "Select folder…", an unexplained empty choice with Create still enabled.
+    setNewCwd(defaultProjectFolder || (inPhoneApp() ? NO_FOLDER_CWD : ''));
     setDangerous(defaultSkipPermissions || false);
     setNewModel(defaultModel || 'sonnet');
     // The saved default, whatever provider it names — through the
@@ -2395,10 +2400,12 @@ export default function SessionStrip({
         <div
           ref={dropdownRef}
           {...menuSwipe}
+          // The phone layout's full-screen menu: globals.css keeps sideways touches inside it for the closing swipe.
+          data-phone-menu={phone ? '' : undefined}
           // P-8 (2026-08-28): w-72 was too narrow for a name and its project side by
           // side; 24rem fits both, 88vw keeps it inside a phone. session-menu: class
           // hook only, for the 'float' chrome style's matching surface (float-chrome.css).
-          className="session-menu glass-overlay overlay-no-drag fixed flex flex-col w-[min(24rem,88vw)] bg-panel border border-edge rounded-lg shadow-lg z-[9000] overflow-hidden"
+          className={`session-menu glass-overlay overlay-no-drag fixed flex flex-col w-[min(24rem,88vw)] bg-panel border border-edge rounded-lg shadow-lg z-[9000] overflow-hidden${phone ? ' phone-page' : ''}`}
           style={phone ? phoneMenuStyle(menuLeaving, menuCovered, menuEntry) : (() => {
             const triggerRect = triggerBtnRef.current?.getBoundingClientRect();
             const pillRect = pillBarRef.current?.getBoundingClientRect();
@@ -2432,6 +2439,7 @@ export default function SessionStrip({
           })()}
         >
           <ScreenMark name="chat/sessions" />
+          {phone && <WallpaperBackdrop />}
           {shiftNavActive.current && <ScreenMark name="chat/switcher" />}
           {phone && <ScreenMenuTop onClose={closeMenuList} onReopen={reopenMenuList} onNew={openNewForm} formOpen={showNewForm} />}
           {/* WHY a wrapper (phone only; `contents` elsewhere, so a computer's menu lays out exactly as before): everything
@@ -2895,7 +2903,9 @@ export default function SessionStrip({
             // back to the list (as Back does).
             <div
               className={`scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none p-3 ${phone ? `flex-none ${CARD_LEVEL_1} mx-3 mb-2` : 'flex-1 rounded-b-lg'} flex flex-col gap-2`}
-              style={{ maxHeight: 'var(--session-menu-available-height)' }}
+              // WHY paddingBottom: while the phone's tab bar is raised it covers the form's foot; --tab-raise (set by PhoneTabBar)
+              // pads the scroll end by that much so Create session can still be scrolled clear of the bar.
+              style={{ maxHeight: 'var(--session-menu-available-height)', ...(phone ? { paddingBottom: 'calc(0.75rem + var(--tab-raise, 0px))' } : {}) }}
             >
               {phone && (
                 <div className="flex items-center justify-between gap-2 -mt-1 -mr-1">

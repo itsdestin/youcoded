@@ -46,6 +46,8 @@ export const MARKETPLACE: readonly ScreenEntry[] = [
   { ...mp('marketplace/detail/install#failed-later', 'dialog', 'error-state'), params: { install: 'fail' }, waitMs: 8000 },
   // Phone-width Marketplace grid: the compact cards' chip rows.
   { ...mp('marketplace/skills#phone', 'view', 'narrow'), viewport: { width: 390, height: 844 } },
+  // The tab bar raised over Marketplace (phone-page-surface review, 2026-12-14).
+  { ...mp('marketplace/skills#phone-raised', 'view', 'narrow'), viewport: { width: 390, height: 844 }, open: ['Show games and pinned pages'], newIn: 'after' as const, mark: 'marketplace', escapeStepsBack: 'Back or Escape lowers the tab bar\'s drawer first; the screen stays' },
   { ...mp('marketplace/detail/install#slow', 'dialog'), params: { install: 'slow' } },
   { ...mp('marketplace/detail#update', 'dialog'), params: { mpUpdate: '1' } },
   mp('marketplace/theme-detail/install', 'dialog'),

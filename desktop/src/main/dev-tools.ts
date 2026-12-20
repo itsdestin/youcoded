@@ -13,6 +13,7 @@ import * as https from 'https';
 // instead of relying on navigator.userAgent from the renderer (Fix 2).
 import { app } from 'electron';
 import { getShell } from './harness/tools/bash';
+import { hostOs } from './headless/host-bridge';
 import { backendDeviceNoun } from './device-noun'; // WHY: the phone runs this backend too, so "this computer" must say "phone" there
 
 const GH_TOKEN_RE = /gh[opsu]_[A-Za-z0-9]{20,}/g;
@@ -89,7 +90,7 @@ export interface BuildIssueBodyArgs {
   description: string;
   log: string;
   version: string;
-  platform: 'desktop' | 'android';
+  platform: 'desktop' | 'android' | 'ios';
   os: string;
 }
 
@@ -608,7 +609,8 @@ export async function submitIssue(args: SubmitArgs): Promise<SubmitResult> {
     description: args.description,
     log: args.log ?? '',
     version: app.getVersion(),
-    platform: 'desktop',
+    // WHY asked, not fixed: the phones run this same backend, and every phone report used to say "desktop".
+    platform: hostOs() ?? 'desktop',
     os: `${os.platform()} ${os.release()}`,
   });
   const fallbackUrl = buildPrefillUrl({ title: args.title, body, label: args.label });

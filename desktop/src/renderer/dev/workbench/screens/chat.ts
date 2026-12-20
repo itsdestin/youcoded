@@ -330,6 +330,11 @@ export const CHAT: readonly ScreenEntry[] = [
   // The sign-in step's second page, one kind opened (deck first-run-2 P2-3).
   { name: 'first-run#signin-payg', tags: ['first-run', 'view'], params: { firstRun: 'AUTHENTICATE', signInPick: 'payg' } },
   // The sign-in choices in the Android app: the free row shows as "Coming soon" and cannot be opened (2026-11-25).
+  // Claude Code downloading on a phone after "Log in with Claude" (the box's first start, about 40 s on an iPhone).
+  { name: 'first-run#claude-installing-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing' }, newIn: 'after' as const },
+  { name: 'first-run#claude-getting-ready-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing', claudeStage: 'ready' }, newIn: 'after' as const },
+  { name: 'first-run#claude-downloading-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing', claudeStage: 'download' }, newIn: 'after' as const },
+  { name: 'first-run#claude-tools-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing', claudeStage: 'tools' }, newIn: 'after' as const },
   { name: 'first-run#authenticate-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android' }, newIn: 'after' as const },
   { name: 'first-run#installing', tags: ['first-run', 'view'], params: { firstRun: 'INSTALL_PREREQUISITES', prereqs: 'installing' } },
   { name: 'first-run#install-failed', tags: ['first-run', 'view'], params: { firstRun: 'INSTALL_PREREQUISITES', prereqs: 'failed' } },
@@ -417,8 +422,13 @@ export const CHAT: readonly ScreenEntry[] = [
   // nowhere (the drawer says where it looked) and once for a name two folders share (it lists both).
   ...([['missing', 'todo.md'], ['two-folders', 'summary.md']] as const).map(([which, chip]) => (
     { ...chat(`chat/files#chip-${which}`, 'pane', 'error-state'), newIn: 'after' as const, session: 'wb-1', params: { seed: 'bubbles-file-chips-cc' }, open: [chip] })),
-  { ...chat('chat/background#cc', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-background-cc' } },
-  { ...chat('chat/background#native', 'dialog'), session: 'wb-2', params: { seed: 'bubbles-background-native' } },
+  { ...chat('chat/background#cc', 'dialog'), newIn: 'after', session: 'wb-1', params: { seed: 'bubbles-background-cc' } },
+  // Helpers and a command started further back than the loaded part of the chat (2026-12-19), and everything finished.
+  { ...chat('chat#background-far-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-background-far-cc' } },
+  { ...chat('chat/specialists#far-cc', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-background-far-cc' } },
+  { ...chat('chat/background#far-cc', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-background-far-cc' } },
+  { ...chat('chat#background-done-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-background-done-cc' } },
+  { ...chat('chat/background#native', 'dialog'), newIn: 'after', session: 'wb-2', params: { seed: 'bubbles-background-native' } },
   // One card per management call (a note, a status check, a stop…), so each card's own words show.
   { ...chat('chat#manage-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-manage-cc' } },
   { ...chat('chat#manage-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-manage-native' } },

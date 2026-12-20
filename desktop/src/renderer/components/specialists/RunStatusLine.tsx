@@ -6,7 +6,7 @@ import { specialistFacts } from '../../state/native-run-facts';
 /** "Working in the background · 2m 14s" / "Finished in 4m · 5 steps" — the
  *  one line that answers "is it done?" without opening anything. Rides the
  *  shared seconds clock only while running. */
-export function RunStatusLine({ run, report, elapsedUnknown = false }: {
+export function RunStatusLine({ run, report, elapsedUnknown = false, waiting = false }: {
   run: NonNullable<ToolCallState['specialistRun']>;
   report?: ToolCallState['specialistReport'];
   /** No clock exists for this helper, so the line must not state one. Set for a
@@ -15,6 +15,8 @@ export function RunStatusLine({ run, report, elapsedUnknown = false }: {
    *  and the status bar's rule is that a value we do not have renders nothing
    *  rather than a fabricated one. */
   elapsedUnknown?: boolean;
+  /** It ended its turn while a command or helper it started still runs (Claude Code). */
+  waiting?: boolean;
 }) {
   const now = useSecondsTick(run.status === 'running' && !elapsedUnknown);
   const end = run.endedAt ?? now;
@@ -28,7 +30,7 @@ export function RunStatusLine({ run, report, elapsedUnknown = false }: {
   // failed — status colour in words. The words stay grey; the state is the setting row's status dot.
   let dot: string | null = null;
   if (run.status === 'running') {
-    const working = run.background ? 'Working in the background' : 'Working';
+    const working = waiting ? 'Waiting on its own background work' : run.background ? 'Working in the background' : 'Working';
     text = `${working}${elapsedUnknown ? '' : ` · ${elapsed}`}${run.stale ? ' · no activity for a while — may be stuck' : ''}`;
     if (run.stale) dot = 'bg-amber-500';
   } else if (run.status === 'completed') {

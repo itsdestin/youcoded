@@ -18,6 +18,7 @@ const LISTS: Record<string, Record<string, string>> = {
     modeFor: 'exempt: one short word per chat, kept on purpose so the chosen mode survives close and resume',
     rememberedFor: F, contextModeFor: F, childrenOf: F, takenNamesOf: F, specialistSlots: F, activeWriterChild: F, specialistSpawnCounts: F,
     pendingDeliveryParents: F, inMemoryFallback: F, pendingHostNotices: F, shellRegistries: F, shellSidecars: F, shellRestores: F,
+    contextSizeWrites: 'exempt: each save removes itself when it settles',
     drainingShellRegistries: 'exempt: emptied when the kill settles', unwrittenOutcomes: 'exempt: emptied by its own bounded retries',
     presetIdFor: F, lastQueueAnnounced: F, receipts: 'exempt: a local variable inside one function', destroying: 'exempt: holds a teardown only while it runs',
   },

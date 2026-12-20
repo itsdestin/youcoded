@@ -1405,7 +1405,7 @@ export const FEATURED = {
   ],
   "rails": [
     {
-      "title": "Destin's picks",
+      "title": "Editor's Choice",
       "description": "What I'm using this week.",
       "slugs": [
         "civic-report",

@@ -61,6 +61,19 @@ describe('opening the model list', () => {
     expect(screen.queryByLabelText('Search all models')).toBeNull(); // the panel closed on the way out
   });
 
+  // iPhone sweep F-5: setup finished offline saved the key but the catalogue could not load.
+  it('a saved provider whose models are not loaded yet is not reported as "none set up"', async () => {
+    world.providers = [{ id: 'openrouter', type: 'openrouter', label: 'OpenRouter', ready: true }];
+    world.catalog = [];
+    installBridge();
+    render(<ModelPicker value={null} onSelect={noop} includeClaude={false} />);
+    await openPanel();
+
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByText(/set up any/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /add provider/i })).toBeNull();
+  });
+
   // WHY: the first load runs with the panel closed, and only an open re-asked, so a read lost during a phone's drop
   // left the list empty until the panel was opened.
   it('a remote reconnect loads again even with the panel closed', async () => {
@@ -683,5 +696,34 @@ describe('changing Effort and Fast mode in the dialog', () => {
     expect(toasts[0]).toMatch(/fast/i);
     await waitFor(() => expect(sw).toBeChecked());
     expect(sent).toEqual(['/fast off\r', '/fast on\r']);
+  });
+});
+
+// Destin, 2026-12-14, on his iPhone: tapping the model search made the keyboard appear and "close" the panel. Measured on
+// the phone, it never closed: the page does not resize for the keyboard, so the panel opened BELOW the Model button, where
+// the keyboard then sat. The panel must be placed by the VISIBLE height (visualViewport), not the layout height.
+describe('the list is placed in the visible area when a keyboard shortens it', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('opens upward when the keyboard leaves no room below the button, and moves when the visible area changes', async () => {
+    installBridge();
+    const listeners = new Set<() => void>();
+    const vv = { height: 800, offsetTop: 0, addEventListener: (_: string, f: () => void) => listeners.add(f), removeEventListener: (_: string, f: () => void) => listeners.delete(f) };
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+    Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+    const rect = { top: 300, bottom: 340, left: 20, right: 360, width: 340, height: 40, x: 20, y: 300, toJSON: () => ({}) };
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect as DOMRect);
+    try {
+      render(<ModelPicker value={null} onSelect={noop} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+      const panel = () => document.querySelector('[data-model-picker-portal]') as HTMLElement;
+      await waitFor(() => expect(panel()).not.toBeNull());
+      // Room below (800 high): the panel hangs under the button.
+      expect(panel().style.top).toBe('344px');
+      // The keyboard rises: the visible area is 380 high, so under the button is only 32px. The panel goes above it.
+      await act(async () => { vv.height = 380; listeners.forEach((f) => f()); });
+      await waitFor(() => expect(panel().style.top).toBe(''));
+      expect(panel().style.bottom).toBe('504px'); // 800 - 300 + 4
+    } finally { spy.mockRestore(); }
   });
 });

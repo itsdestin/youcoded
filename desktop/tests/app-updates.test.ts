@@ -119,7 +119,7 @@ describe('app updates', () => {
   afterEach(() => {
     vi.useRealTimers(); setPlatform(realPlatform);
     Object.defineProperty(process, 'execPath', { value: realExec, configurable: true });
-    for (const k of ['APPIMAGE', 'ProgramFiles', 'YOUCODED_HEADLESS_PORT', 'YOUCODED_DEV_FAKE_UPDATE']) delete process.env[k];
+    for (const k of ['APPIMAGE', 'ProgramFiles', 'YOUCODED_HEADLESS_PORT', 'YOUCODED_DEV_FAKE_UPDATE', 'YOUCODED_HOST_OS']) delete process.env[k];
     mocks.kind = 'deb';
     fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
@@ -151,6 +151,17 @@ describe('app updates', () => {
     fs.mkdirSync(cacheDir, { recursive: true });
     const t = Date.now() / 1000 - hours * 3600; fs.writeFileSync(inCache(name), 'x'); fs.utimesSync(inCache(name), t, t);
   };
+
+  // "Get beta builds": an iPhone app is updated by Apple alone, so its backend says it has no channel and the row hides.
+  it('reports no beta channel on an iPhone, and the saved setting everywhere else', async () => {
+    process.env.YOUCODED_HOST_OS = 'ios';
+    const phone = await load();
+    expect(phone.betaChannelState()).toEqual({ betaChannel: null, effective: false, unsupported: true });
+    reboot(false);
+    process.env.YOUCODED_HOST_OS = 'android';
+    const android = await load();
+    expect(android.betaChannelState()).toEqual({ betaChannel: null, effective: false });
+  });
 
   describe('launching the installer by hand', () => {
     const input = { jobId: 'one', filePath: '/unused/package.deb' };

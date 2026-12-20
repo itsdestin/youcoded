@@ -25,6 +25,8 @@ export interface ConnectionStripProps {
   onRefresh?: () => void;
   /** The Android app leaves its unreachable computer for the phone's own runtime. */
   onUsePhoneOnly?: () => void;
+  /** The phone's own assistant dropped (not a computer): same band, wording without "your computer". */
+  ownBackend?: boolean;
 }
 
 /** Card #182 (Destin, overnight deck C-6, 2026-11-13): after about 20 s of no answer the strip says the computer may be asleep or off.
@@ -35,7 +37,7 @@ export const UNREACHABLE_MESSAGE = "Can't reach your computer. It may be asleep 
 const UNREACHABLE_AFTER_SLOW_MS = 15_000;
 const UNREACHABLE_AFTER_RECONNECTING_MS = 20_000;
 
-export function ConnectionStrip({ sessionId, conversationStatus, waitingForComputer, filling, onRefresh, onUsePhoneOnly }: ConnectionStripProps) {
+export function ConnectionStrip({ sessionId, conversationStatus, waitingForComputer, filling, onRefresh, onUsePhoneOnly, ownBackend }: ConnectionStripProps) {
   // The live status, plus a 2.5 s "Up to date" after a refresh so the person can see it worked (tester U9). An initial
   // `complete` — a phone that connected cleanly — shows nothing; only a transition OUT of restoring/incomplete earns the beat.
   const [status, setStatus] = useState<'reconnecting' | 'restoring' | 'incomplete' | 'up-to-date' | null>(null);
@@ -67,7 +69,7 @@ export function ConnectionStrip({ sessionId, conversationStatus, waitingForCompu
     const t = window.setTimeout(() => setUnreachable(true), silent === 'slow' ? UNREACHABLE_AFTER_SLOW_MS : UNREACHABLE_AFTER_RECONNECTING_MS);
     return () => window.clearTimeout(t);
   }, [silent !== null]); // eslint-disable-line react-hooks/exhaustive-deps -- slow and reconnecting share ONE clock: it restarts only when the silence ends
-  const shown = silent && unreachable ? 'unreachable' : live;
+  const shown = silent && unreachable && !ownBackend ? 'unreachable' : live;
   if (!shown) return null;
 
   return (
@@ -99,7 +101,7 @@ export function ConnectionStrip({ sessionId, conversationStatus, waitingForCompu
           actionBelow
           action={onUsePhoneOnly && isAndroid() ? <Button size="sm" variant="secondary" className="w-full justify-center" onClick={onUsePhoneOnly}>Use this phone only</Button> : undefined}
         >
-          Reconnecting to your computer…
+          {ownBackend ? 'Reconnecting…' : 'Reconnecting to your computer…'}
         </StatusStrip>
       ) : shown === 'slow' ? (
         <StatusStrip tone="busy" detail="It's taking longer than usual to answer. Anything you send will arrive once it does.">

@@ -1,0 +1,248 @@
+name: iOS CI
+
+# The iPhone app: builds it on a Mac, runs its unit tests and starts the whole app in an iPhone simulator
+# (ios/YouCodedUITests). WHY its own workflow, never a required check: it needs a Mac for about 20 minutes, so it runs
+# only where the iPhone's own files change, and a problem here must not hold up a desktop or Android change.
+on:
+  pull_request:
+    paths:
+      - 'ios/**'
+      - 'desktop/src/main/headless/**'
+      - 'desktop/src/main/harness/shell-registry.ts'
+      - 'desktop/src/main/harness/tools/bash.ts'
+      - 'desktop/src/main/github-client.ts'
+      - 'desktop/src/shared/android-page-origin.ts'
+      - 'desktop/src/shared/capabilities.ts'
+      - 'desktop/src/renderer/android-page.ts'
+      - 'desktop/package-lock.json'
+      - '.github/workflows/ios-ci.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'ios/**'
+      - 'desktop/src/main/headless/**'
+      - 'desktop/src/main/harness/shell-registry.ts'
+      - 'desktop/src/main/harness/tools/bash.ts'
+      - 'desktop/src/main/github-client.ts'
+      - 'desktop/src/shared/android-page-origin.ts'
+      - 'desktop/src/shared/capabilities.ts'
+      - 'desktop/src/renderer/android-page.ts'
+      - 'desktop/package-lock.json'
+      - '.github/workflows/ios-ci.yml'
+  workflow_dispatch:
+    # HAND-RUN ONLY: "explore" swaps the usual build-and-test job for the exploration job at the bottom of this file.
+    inputs:
+      explore:
+        description: 'Explore mode: build our test copy and drive it in a simulator, reading plans from branch ios-explore-in'
+        type: boolean
+        default: false
+      runner:
+        description: 'Explore mode: Mac image (macos-15 with Xcode 26 has the iOS 26 simulator; macos-26 may queue for long)'
+        type: string
+        default: 'macos-15'
+      ios:
+        description: 'Explore mode: iOS version to start on (prefix, e.g. 26 or 27)'
+        type: string
+        default: '26'
+      device:
+        description: 'Explore mode: first phone model'
+        type: string
+        default: 'iPhone 17 Pro Max'
+
+permissions:
+  contents: read
+
+concurrency:
+  # WHY the explore flag is in the name: an exploration run must not cancel, or be cancelled by, the normal job.
+  group: ios-ci-${{ github.ref }}-${{ inputs.explore }}
+  cancel-in-progress: true
+
+jobs:
+  simulator:
+    name: Build and start in a simulator
+    # WHY: an explore run does not also do the normal build. Push and pull_request runs have no inputs, so this is true.
+    if: ${{ !inputs.explore }}
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      YOUCODED_IOS_BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            ios/runtime/package-lock.json
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Show the toolchain
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available | grep -E "iPhone" | head -20
+      # WHY the flag: it adds the built-in command line's self-test to THIS simulator build only. At start-up the app runs
+      # ios/runtime/shell/conformance.json through the real Bash path and writes `SHELL_SELFTEST PASS n/n` to backend.log —
+      # the first run of the shell on the phone's own engine (no JIT, no ICU). "Check the shell self-test" below reads it.
+      - name: Build the page, the backend bundle and the Xcode project
+        env:
+          YOUCODED_IOS_SHELL_SELFTEST: '1'
+        run: bash ios/build-resources.sh
+      # WHY Node 18 here: the phone runs Node 18, and the list is only worth running on the same one, with the JIT off
+      # (`--jitless` is added by the script). Done in its own step because setup-node changes `node` for the steps after it.
+      - name: Run the command-line conformance list on Node 18
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with:
+          node-version: 18
+      - name: Check the command line against the built bundle (Node 18, no JIT)
+        run: NODE18_BIN="$(command -v node)" node ios/runtime/shell/conformance-run.mjs ios/build/Resources/backend
+      - name: Pick a simulator
+        id: sim
+        run: |
+          # The newest "Pro Max" the runner has (the owner's phone is an iPhone 15 Pro Max); any iPhone otherwise.
+          NAME="$(xcrun simctl list devices available | grep -oE 'iPhone [0-9]+ Pro Max' | sort -V | tail -1)"
+          [ -n "$NAME" ] || NAME="$(xcrun simctl list devices available | grep -oE 'iPhone [0-9A-Za-z ]+' | head -1 | sed 's/ *$//')"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "Using simulator: $NAME"
+      # WHY signed "to run locally" (identity "-") rather than unsigned: the iPhone's Keychain refuses an app with no
+      # signature at all, and the app keeps its secrets key there, so an unsigned build can only show "couldn't start".
+      # This signature needs no Apple account and is what Xcode itself uses for a simulator.
+      - name: Build, unit-test and start the app
+        run: |
+          mkdir -p "$RUNNER_TEMP/ios-shots"
+          set -o pipefail
+          TEST_RUNNER_SCREENSHOT_DIR="$RUNNER_TEMP/ios-shots" xcodebuild test \
+            -project ios/YouCoded.xcodeproj -scheme YouCoded \
+            -destination "platform=iOS Simulator,name=${{ steps.sim.outputs.name }}" \
+            -resultBundlePath "$RUNNER_TEMP/ios-result.xcresult" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -parallel-testing-enabled NO \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= \
+            2>&1 | tee "$RUNNER_TEMP/xcodebuild.log" | grep -vE '^\s*(CompileC|SwiftCompile|SwiftDriver|Ld|CodeSign|ProcessInfoPlistFile|CpResource|Copy|builtin-|cd |export |/Applications/Xcode|\s*$)' | tail -400
+      # WHY: the self-test starts with the app and takes about a minute, but the tests above close the app as soon as
+      # they are done, which can be sooner. If no verdict is in the log yet, the app is started once more (on its own,
+      # no test attached) and given up to five minutes. The log is appended to, so an earlier verdict still counts.
+      - name: Let the shell self-test finish
+        run: |
+          verdict() { find "$HOME/Library/Developer/CoreSimulator/Devices" -name 'backend*.log' -path '*userdata*' -exec grep -lE 'SHELL_SELFTEST (PASS|DONE)' {} + 2>/dev/null | grep -q .; }
+          if verdict; then echo "already finished"; exit 0; fi
+          xcrun simctl boot "${{ steps.sim.outputs.name }}" 2>/dev/null || true
+          for dev in $(xcrun simctl list devices | grep -E 'Booted' | grep -oE '[0-9A-F-]{36}'); do
+            xcrun simctl launch "$dev" com.youcoded.app.dev || true
+          done
+          for i in $(seq 1 60); do
+            if verdict; then echo "finished after about $((i * 5)) seconds"; exit 0; fi
+            sleep 5
+          done
+          echo "no verdict after five minutes; the check below reports it"
+      - name: Collect the app's logs
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/ios-logs"
+          # WHY a search, not `simctl get_app_container booted`: xcodebuild may run the tests on a CLONE of the
+          # simulator, which is not the "booted" device by the time this step runs.
+          n=0
+          find "$HOME/Library/Developer/CoreSimulator/Devices" \( -name 'backend*.log' -o -name 'page.log' \) -path '*userdata*' 2>/dev/null | while read -r f; do
+            n=$((n+1)); cp "$f" "$RUNNER_TEMP/ios-logs/$n-$(basename "$f")"
+          done
+          # Crash reports, if the app ended unexpectedly.
+          find "$HOME/Library/Logs/DiagnosticReports" -name 'YouCoded*' -mmin -90 2>/dev/null | while read -r f; do cp "$f" "$RUNNER_TEMP/ios-logs/"; done
+          tail -c 400000 "$RUNNER_TEMP/xcodebuild.log" > "$RUNNER_TEMP/ios-logs/xcodebuild-tail.log" 2>/dev/null || true
+          for dev in $(xcrun simctl list devices | grep -E 'Booted' | grep -oE '[0-9A-F-]{36}'); do
+            xcrun simctl spawn "$dev" log show --last 20m --predicate 'process == "YouCoded"' --style compact 2>/dev/null | tail -c 600000 > "$RUNNER_TEMP/ios-logs/unified-$dev.log" || true
+          done
+          ls -la "$RUNNER_TEMP/ios-logs" "$RUNNER_TEMP/ios-shots" || true
+      # WHY a check here and not in the Swift tests: the app writes the verdict to its own log; this reads it back. No
+      # PASS line means the self-test failed OR did not finish before the app was closed — both fail the job.
+      - name: Check the shell self-test
+        run: |
+          shopt -s nullglob
+          logs=("$RUNNER_TEMP"/ios-logs/*backend*.log)
+          [ ${#logs[@]} -gt 0 ] || { echo "no backend.log was collected"; exit 1; }
+          grep -h "SHELL_SELFTEST" "${logs[@]}" || true
+          grep -q "SHELL_SELFTEST PASS" "${logs[@]}" || { echo "the built-in shell self-test did not report PASS (see the lines above)"; exit 1; }
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: ios-simulator-run
+          path: |
+            ${{ runner.temp }}/ios-shots
+            ${{ runner.temp }}/ios-logs
+          if-no-files-found: warn
+          retention-days: 7
+
+  # HAND-RUN ONLY (workflow_dispatch with explore=true). Never signs anything and never touches the `macos-signing`
+  # environment. Builds OUR test copy (the cable tools, DevCable.swift) for the simulator, starts it on a fresh
+  # install and then keeps answering "plans" (ios/explore/explore.py) read from the branch ios-explore-in, putting
+  # the pictures on the branch ios-explore-out as it goes. For looking at the app on a given iOS version with no phone.
+  explore:
+    name: Explore the app in a simulator
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.explore }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 240
+    # WHY write access here only: the results branch is written by this job. Nothing else in the file gets it.
+    permissions:
+      contents: write
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      # OUR copy, with the test tools; it never leaves this runner.
+      YOUCODED_IOS_TOOLS: '1'
+      YOUCODED_IOS_BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            ios/runtime/package-lock.json
+      # WHY: macos-15 still has Xcode 26 beside its default; its simulator is the iOS 26 engine we want to see.
+      # Not fatal when absent (macos-26's default is already 26).
+      - name: Use the newest Xcode 26
+        run: |
+          X="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          [ -z "$X" ] || sudo xcode-select -s "$X"
+      - name: Show the toolchain and the iOS versions this Mac can run
+        run: |
+          ls /Applications | grep -i xcode || true
+          xcodebuild -version
+          xcrun simctl list runtimes
+          xcrun simctl list devicetypes | grep -i iphone
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build the page, the backend bundle and the Xcode project
+        run: bash ios/build-resources.sh
+      # WHY signed "to run locally" (identity "-"): same reason as the normal job (the Keychain needs some signature).
+      - name: Build the app for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild build -project ios/YouCoded.xcodeproj -scheme YouCoded -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= 2>&1 | tail -30
+          ls -d "$RUNNER_TEMP"/DerivedData/Build/Products/Debug-iphonesimulator/*.app
+      # WHY a worktree of a results branch: explore.py copies each plan's results into it and pushes (push-results.sh).
+      - name: Prepare the in and out branches
+        run: |
+          git fetch -q origin ios-explore-out
+          git worktree add "$RUNNER_TEMP/outwt" FETCH_HEAD
+          git -C "$RUNNER_TEMP/outwt" checkout -q -B ios-explore-out
+      - name: Start the app and answer plans
+        env:
+          EXPLORE_OUT: ${{ runner.temp }}/explore-out
+          EXPLORE_OUTWT: ${{ runner.temp }}/outwt
+        run: |
+          APP="$(ls -d "$RUNNER_TEMP"/DerivedData/Build/Products/Debug-iphonesimulator/*.app | head -1)"
+          python3 ios/explore/explore.py "$APP" "$EXPLORE_OUT" "${{ inputs.ios }}" "${{ inputs.device }}"
+      - name: Upload everything the run saw
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        with:
+          name: ios-explore-run
+          path: ${{ runner.temp }}/explore-out
+          if-no-files-found: warn
+          retention-days: 7

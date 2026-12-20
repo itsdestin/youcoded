@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getCapabilities } from '../platform';
 import { PRESETS } from '../../shared/harness-manifest';
+import { NO_FOLDER_CWD } from '../../shared/no-folder';
 import { ErrorState, FieldError, FoldRow, Pill, SettingRow, Toggle } from './ui';
 import { plainMessage } from '../utils/ipc-error';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
@@ -12,7 +13,10 @@ export type PresetId = 'assistant' | 'coder';
 
 /** Spec §3.4 heuristic: a project folder set at form-open → Coder, else Assistant.
  *  Both new-session forms seed the preset from this until the user picks one. */
-function defaultPresetFor(cwd: string): PresetId { return cwd.trim() ? 'coder' : 'assistant'; }
+// WHY "No folder" counts as no folder (iPhone sweep, items 4/F-7): its sentinel is a non-empty string, so the phone's first
+// form (which opens on "No folder") read as "a folder is set" and pre-picked Coder, while the drawer's form (empty) pre-picked
+// Assistant. "No folder" means just chat — Assistant by this very heuristic.
+export function defaultPresetFor(cwd: string): PresetId { return cwd.trim() && cwd !== NO_FOLDER_CWD ? 'coder' : 'assistant'; }
 
 // Preset lifecycle (spec §3.4): follow the folder heuristic (folder set → Coder,
 // empty → Assistant) UNTIL the user explicitly picks a card, then latch. Lifted
@@ -135,7 +139,14 @@ function isNativeSupported(): boolean {
 // replaces it is honest and reaches the same place in one tap — the model menu
 // says "You have not set up any model providers." and offers Add provider,
 // which opens Assistant settings (ModelPicker, P-3).
+//
+// WHY 'native' ALWAYS WHERE NO PROGRAM CAN RUN (2026-11-25, iPhone app, card #89): Claude Code is a program, and an
+// iPhone that cannot run Claude Code has none (capabilities.claudeCode). There the base state cannot be 'claude': a form opening on
+// "Sonnet · Claude Code" offers a session that can never start (seen when setup was skipped, so nothing had stored
+// 'native'). This is not the substitution the rule above forbids — no engine the person chose is being replaced; the
+// one engine that cannot exist on the device is simply never the starting point.
 export function defaultRuntime(): Runtime {
+  if (!getCapabilities().claudeCode) return 'native';
   try {
     if (localStorage.getItem('youcoded-runtime-default') === 'native') return 'native';
   } catch { /* storage blocked -- fall through to the base state */ }

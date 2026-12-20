@@ -38,7 +38,7 @@
 import { callbackPage } from './callback-page';
 import { currentChatGptRequest } from './chatgpt-request-diagnostics';
 import * as fs from 'fs';
-import * as http from 'http';
+import { listenLoopback } from './loopback-listener';
 import * as path from 'path';
 import { randomBytes as nodeRandomBytes, randomUUID } from 'crypto';
 import { SECRET_STORAGE_UNAVAILABLE_MESSAGE } from './secret-storage-errors';
@@ -248,19 +248,10 @@ export interface ChatGptAuthDeps {
 // Default (real) adapters
 // ---------------------------------------------------------------------------
 
-const defaultListen = (port: number, host: string, handler: CallbackHandler, log: LogFn): Promise<CallbackServerLike> =>
-  new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => handler(req, res));
-    const onError = (err: Error) => reject(err);
-    server.once('error', onError);
-    server.listen(port, host, () => {
-      server.off('error', onError);
-      // A post-bind 'error' is not seen in practice, but an unhandled one
-      // would take the main process down with every open session.
-      server.on('error', (err) => log('error', 'sign-in listener error', { reason: errorMessage(err) }));
-      resolve(server);
-    });
-  });
+// WHY listenLoopback and not a bare http server: it also opens the IPv6 loopback (the address says "localhost") and
+// can be reopened after iOS suspends the app. See loopback-listener.ts. `host` is always the IPv4 loopback here.
+const defaultListen = (port: number, _host: string, handler: CallbackHandler, log: LogFn): Promise<CallbackServerLike> =>
+  listenLoopback(port, (req, res) => handler(req, res), (message, reason) => log('error', message, { reason }));
 
 const defaultTimers: TimerFns = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),

@@ -113,6 +113,17 @@ describe('signing in during setup (manager)', () => {
     expect(new Set(lines).size).toBe(2);
   });
 
+  // A key error left from an earlier try must not sit on screen once a ChatGPT sign-in starts.
+  it('a stale key error is cleared as soon as ChatGPT sign-in starts', async () => {
+    const m = managerAtAuth();
+    (m as any).updateState({ lastError: "Couldn't verify the key: The API key was rejected - check it and try again." });
+    let during: string | undefined = 'unset';
+    const auth = fakeAuth('signed-in');
+    auth.signIn.mockImplementation(async () => { during = m.getState().lastError; return true; });
+    await m.handleChatGptLogin(auth);
+    expect(during).toBeUndefined();
+  });
+
   // Both IPC handlers swallow throws, so without folding the thrown sentence into lastError the button would silently do nothing.
   it.each(['Port 1455 is already in use on this computer.', 'Secure key storage is not available on this system.'])('a throw from signIn() ("%s") becomes the line and the wait never starts', async (sentence) => {
     const m = managerAtAuth();

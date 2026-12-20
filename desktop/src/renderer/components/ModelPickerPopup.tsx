@@ -66,9 +66,12 @@ interface Props {
    *  answer the menu instead of running the command (stray-Enter fix,
    *  youcoded#110). Returns false when the send was refused. */
   sendPtyCommand: (text: string) => boolean;
+  /** Set while the chat on screen is not running (an inactive chat, before it is continued): a pick is handed here
+   *  to be kept for when it is continued, instead of switching a running assistant. */
+  onPickForLater?: (c: ModelChoice) => void;
 }
 
-function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectModel, provider, currentModelId, onNativeModelChanged, onNativeSummaryPending, sendPtyCommand }: Props) {
+function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectModel, provider, currentModelId, onNativeModelChanged, onNativeSummaryPending, sendPtyCommand, onPickForLater }: Props) {
   useEscClose(open, onClose);
   const [fast, setFast] = useState(false);
   const [effort, setEffort] = useState<EffortLevel>('auto');
@@ -210,6 +213,13 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
    *  is written out anyway because a scoping bug should mis-render, not
    *  mis-dispatch. */
   const applyChoice = async (c: ModelChoice) => {
+    if (onPickForLater) {
+      onPickForLater(c);
+      // The same rule as a live switch: max effort only exists on the top models.
+      if (c.runtime === 'claude' && effort === 'max' && !MAX_EFFORT_MODELS.includes(c.alias as ModelAlias)) updateEffort('auto');
+      onClose();
+      return;
+    }
     if (c.runtime === 'claude') {
       handleModelSelect(c.alias as ModelAlias);
       onClose();

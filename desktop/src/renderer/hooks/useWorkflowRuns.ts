@@ -23,6 +23,8 @@ export interface WorkflowRunView {
   /** "step N of M": N counted from 1. */
   stepNumber: number;
   state: WorkflowRunState;
+  /** Its card is on a part of the chat that is not loaded, so its script (name, total steps) is unknown here. */
+  cardNotLoaded?: boolean;
 }
 
 /** How a run stands: Claude Code's end notice first (ccBackground), then the computer's reading of its record. */
@@ -60,6 +62,7 @@ export function useWorkflowProgress(sessionId: string | undefined, toolUseId: st
 // rebuilt, and the status-bar chip redrawn, on every unrelated tool call for the rest of the chat. Each run's view is kept
 // on its own (progress, tool) pair, and the previous list is handed back whenever every view in it is unchanged.
 const viewCache = new WeakMap<WorkflowProgress, { tool: ToolCallState; view: WorkflowRunView }>();
+const unloadedCache = new WeakMap<WorkflowProgress, WorkflowRunView>();
 const lastList = new WeakMap<object, WorkflowRunView[]>();
 const EMPTY: WorkflowRunView[] = [];
 function runsOf(owner: object, s: SessionChatState | undefined): WorkflowRunView[] {
@@ -68,7 +71,18 @@ function runsOf(owner: object, s: SessionChatState | undefined): WorkflowRunView
   const list: WorkflowRunView[] = [];
   for (const [id, progress] of Object.entries(runs)) {
     const tool = s.toolCalls.get(id);
-    if (!tool) continue;
+    if (!tool) {
+      // WHY (2026-12-19): after a reload, or on a phone, a workflow started further back than the loaded part of the chat
+      // vanished from the bar while still running. A finished one needs no chip, so it stays out.
+      if (progress.over) continue;
+      let view = unloadedCache.get(progress);
+      if (!view) {
+        view = { ...workflowRunView({ toolUseId: id, toolName: 'Workflow', input: {}, status: 'complete' }, progress), cardNotLoaded: true };
+        unloadedCache.set(progress, view);
+      }
+      list.push(view);
+      continue;
+    }
     let hit = viewCache.get(progress);
     if (!hit || hit.tool !== tool) { hit = { tool, view: workflowRunView(tool, progress) }; viewCache.set(progress, hit); }
     list.push(hit.view);
