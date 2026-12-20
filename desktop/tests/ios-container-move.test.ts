@@ -16,7 +16,9 @@ const read = (rel: string) => fs.readFileSync(path.join(home, rel), 'utf8');
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'ios-move-'));
-  home = path.join(root, 'Containers/Data/Application', NEW, 'Documents');
+  // WHY forward slashes: the code reads the iPhone's folder name out of a '/'-separated path, and on Windows path.join would
+  // write '\\' (this test failed there on GitHub, 2026-12-20). The phone itself only ever has '/'.
+  home = `${root.replace(/\\/g, '/')}/Containers/Data/Application/${NEW}/Documents`;
   fs.mkdirSync(home, { recursive: true });
 });
 afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
