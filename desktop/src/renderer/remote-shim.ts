@@ -262,7 +262,19 @@ function setConversationPhase(phase: ConversationPhase): void {
   // conversations running on the phone): the strip describes a copy of a COMPUTER's conversation. On the phone's own
   // backend there is no copy — the app loads conversations the way a desktop window does and never reports a fill
   // round, so the 10 s no-report timer turned every connect into "may be out of date".
-  if (isAndroidLocal()) return;
+  if (isAndroidLocal()) {
+    // WHY one narrow exception (iPhone lifecycle fix): when the phone's OWN backend drops (the phone slept, the backend restarted)
+    // the page now keeps retrying, and the person must be able to see that instead of a chat that looks fine and swallows Send.
+    // Only "reconnecting" and the all-clear that ends it pass: none of the computer-copy phases (restoring/incomplete) apply here.
+    if (phase === 'reconnecting') {
+      conversationPhase = 'reconnecting';
+      dispatchEvent('remote:conversation-status', { phase, slow: false });
+    } else if (conversationPhase === 'reconnecting') {
+      conversationPhase = null;
+      dispatchEvent('remote:conversation-status', { phase: 'complete', slow: false });
+    }
+    return;
+  }
   conversationPhase = phase;
   dispatchEvent('remote:conversation-status', { phase, slow: computerSlow });
 }
@@ -1837,8 +1849,14 @@ let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
  * and a connection that cannot answer it is replaced at once rather than waited on.
  */
 export function checkConnectionAfterWake(awayMs = 0): void {
-  // The Android app's own bridge is on the same device; the first sign-in has its own screen.
-  if (isAndroidLocal() || takenOver) return;
+  // The phone's own backend has no saved key or computer to ask: when its connection is down, start over now instead of waiting
+  // out the backoff (the phone slept; iOS freezes timers). A live connection is left alone.
+  // WHY (iPhone lifecycle fix, backend F-2): this used to return for the phone's own backend, so wake/online never recovered it.
+  if (isAndroidLocal()) {
+    if (connectionState === 'disconnected' && hasConnectedBefore) retryLocalBridgeNow();
+    return;
+  }
+  if (takenOver) return;
   markWake();
   if (!hasConnectedBefore) {
     // Still on the sign-in screen, trying the saved key: the network coming back is the moment to
@@ -1972,23 +1990,27 @@ function reconnectNow(token: string): void {
  * time. Needed because the bridge server may not be listening yet when the
  * WebView first loads (race between onCreate and WebView render).
  */
-const MAX_LOCAL_RETRIES = 5;
+// WHY no retry limit any more (iPhone lifecycle fix, backend F-2): after 5 tries (~16 s) the page gave up for good, so a phone
+// that slept longer than that stayed silently dead until force-quit. It now keeps trying, slowly, and wake/online retry at once.
+const MAX_LOCAL_RETRY_DELAY_MS = 15_000;
 let localRetryCount = 0;
 let localRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** Try the phone's own backend again right now, dropping any backoff (wake, back online). */
+export function retryLocalBridgeNow(): void {
+  if (localRetryTimer) { clearTimeout(localRetryTimer); localRetryTimer = null; }
+  localRetryCount = 0;
+  connect('android-local', false).catch(() => retryLocalBridge());
+}
+
 export function retryLocalBridge(): void {
   if (localRetryTimer) return;
-  if (localRetryCount >= MAX_LOCAL_RETRIES) {
-    console.error('[remote-shim] local bridge retry limit reached');
-    localRetryCount = 0;
-    return;
-  }
 
-  // Backoff: 500ms, 1s, 2s, 4s, 8s
-  const delay = 500 * Math.pow(2, localRetryCount);
+  // Backoff: 500ms, 1s, 2s, 4s, 8s, then every 15 s
+  const delay = Math.min(500 * Math.pow(2, localRetryCount), MAX_LOCAL_RETRY_DELAY_MS);
   localRetryTimer = setTimeout(async () => {
     localRetryTimer = null;
-    localRetryCount++;
+    localRetryCount = Math.min(localRetryCount + 1, 10);
     try {
       await connect('android-local', false);
       localRetryCount = 0; // Reset on success

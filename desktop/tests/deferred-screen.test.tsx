@@ -2,7 +2,7 @@
 // A screen whose code loads apart from the startup code (components/deferred-screen.tsx): nothing is loaded or drawn
 // until it may load, then it stays; a failed load is tried again the next time it may load.
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, act, waitFor } from '@testing-library/react';
+import { render, screen, act, waitFor, fireEvent } from '@testing-library/react';
 import { deferredScreen } from '../src/renderer/components/deferred-screen';
 
 function Settings({ title }: { title: string }) { return <div>{title}</div>; }
@@ -41,5 +41,43 @@ describe('a deferred screen', () => {
     render(<Deferred load title="Settings" />);
     expect(screen.getByText('Settings')).toBeTruthy();   // already there on the first render
     expect(load).toHaveBeenCalledTimes(1);
+  });
+});
+
+// iPhone lifecycle fix (webkit-code W2): a crash inside a screen, or a screen whose code will not load, is contained to that screen.
+describe('a deferred screen that crashes or fails to load', () => {
+  function Boom(): never { throw new Error('boom'); }
+
+  it('a crash shows a notice with Try again and Close for that screen, and Close leaves the screen', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const Deferred = deferredScreen(async () => Boom as unknown as typeof Settings);
+    const close = vi.fn();
+    render(<div>app<Deferred load wanted crashName="Settings" crashClose={close} title="x" /></div>);
+    await screen.findByText('Settings stopped working');
+    expect(screen.getByText('app')).toBeTruthy();   // the rest of the app is still there
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(close).toHaveBeenCalled();
+    err.mockRestore();
+  });
+
+  it('a failed load while the person wants the screen shows Try again, which loads it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const load = vi.fn<() => Promise<typeof Settings>>().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(Settings);
+    const Deferred = deferredScreen(load);
+    render(<Deferred load wanted crashName="Marketplace" title="Loaded" />);
+    await screen.findByText('Marketplace didn’t load');
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('Loaded');
+    warn.mockRestore();
+  });
+
+  it('a failed background load (not wanted) stays quiet', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const Deferred = deferredScreen<{ title: string }>(async () => { throw new Error('offline'); });
+    const { container } = render(<Deferred load wanted={false} crashName="Marketplace" title="x" />);
+    await waitFor(() => expect(warn).toHaveBeenCalled());
+    expect(container.textContent).toBe('');
+    warn.mockRestore();
   });
 });

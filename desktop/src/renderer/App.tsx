@@ -43,7 +43,7 @@ import StartupNotices from './components/StartupNotices';
 import { DevWindowLabel } from './components/DevWindowLabel';
 
 import ErrorBoundary from './components/ErrorBoundary';
-import { AnchorTip, Button, CARD_LEVEL_1, Dialog, ErrorState, OneJobCard, OneJobText, StatusStrip, Toast, Toggle } from './components/ui';
+import { AnchorTip, Button, CARD_LEVEL_1, Dialog, ErrorState, LoadingState, OneJobCard, OneJobText, StatusStrip, Toast, Toggle } from './components/ui';
 import ViewToggleHint from './components/ViewToggleHint';
 import { takeoverDialogCopy, HANDOFF_EXPLANATION } from './components/takeover-dialog-copy';
 import { runLeaseTakeoverGate } from './state/resume-lease-gate';
@@ -1840,9 +1840,11 @@ function AppInner() {
   // The phone's connection band above the message box (ConnectionStrip.tsx), for the conversation on screen. Undefined on the
   // computer's own window, which has no copy to describe. Memoised so the input bar sees a new value only when one changes.
   const activeFilling = sessionId ? remoteWatch.isFilling(sessionId) : false;
+  // WHY the second branch (iPhone lifecycle fix): the phone's OWN backend can drop too (the phone slept). The shim now tells us so with
+  // 'reconnecting' only, and the strip shows its "Reconnecting…" band (wording without "your computer"). Every other phase stays off here.
   const phoneConnection = useMemo(() => (isRemoteMode() ? {
     conversationStatus, waitingForComputer: computerSlow, filling: activeFilling, onRefresh: handleRefreshConversation, onUsePhoneOnly: handleUsePhoneOnly,
-  } : undefined), [conversationStatus, computerSlow, activeFilling, handleRefreshConversation, handleUsePhoneOnly]);
+  } : conversationStatus === 'reconnecting' ? { conversationStatus, ownBackend: true } : undefined), [conversationStatus, computerSlow, activeFilling, handleRefreshConversation, handleUsePhoneOnly]);
 
   // Fill every conversation this screen holds AGAIN (one-core R5-2). After a reconnect it sends where it got to, and the computer answers with
   // exactly the events it missed — or a fresh page when the record changed or the gap is older than it keeps; Refresh always takes a fresh
@@ -3821,7 +3823,8 @@ function AppInner() {
   if (isFirstRun === null) {
     // Change 24: bg-canvas, not a stock near-black. This paints before the app
     // chrome mounts, so on Light/Crème the old bg-gray-950 was a black flash.
-    return <div className="flex-1 flex items-center justify-center bg-canvas" />;
+    // WHY a loading line (webkit-code W2): this was an empty box, so a slow phone showed a blank screen for several seconds.
+    return <div className="flex-1 flex items-center justify-center bg-canvas"><LoadingState what="YouCoded" /></div>;
   }
 
   // First-run mode — show setup UI instead of normal app
@@ -4479,7 +4482,10 @@ function AppInner() {
           z-40, the SCREEN layer: BELOW every L1–L4 overlay, so a dialog opened
           from inside it (rename, a first-time warning) shows on top. This said
           z-[8000] long after ProjectView.tsx moved it down (see its header). */}
+      {/* crashName/wanted/crashClose on each screen below: a crash or failed load inside it shows a contained notice with Try again and Close
+          (components/deferred-screen.tsx) instead of taking the whole app down. */}
       <ProjectView
+        crashName="Projects" wanted={artifactState.projectViewOpen} crashClose={() => dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' })}
         load={screensReady || artifactState.projectViewOpen}
         // Project view homes to the focused conversation's folder on every open.
         activeSessionCwd={currentSession?.cwd}
@@ -4500,6 +4506,7 @@ function AppInner() {
           creator skill that turns that conversation into a page is Phase 1's
           next task, not part of this shell. */}
       <PagesView
+        crashName="Pages" wanted={artifactState.pagesViewOpen} crashClose={() => dispatchArtifact({ type: 'PAGES_VIEW_CLOSED' })}
         load={screensReady || artifactState.pagesViewOpen}
         // Make a page / Edit open the new-session dialog (folder, model, the
         // rest) with the creator skill waiting in the composer — not sent, so
@@ -4514,6 +4521,7 @@ function AppInner() {
         })}
       />
       <PageHost
+        crashName="This page" wanted={artifactState.pageViewOpen} crashClose={() => dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' })}
         load={screensReady || artifactState.pageViewOpen}
         settingsOpen={settingsOpen}
         onToggleSettings={() => setSettingsOpen(prev => !prev)}
@@ -4537,6 +4545,7 @@ function AppInner() {
           right slot (passed as ChatView's gamePane prop above), so it shares the
           artifact drawer's framed chrome instead of being a separate slide-out. */}
       <SettingsPanel
+        crashName="Settings" wanted={settingsOpen} crashClose={() => { setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setSpecialistsAutoOpen(false); }}
         load={screensReady || settingsOpen}
         open={settingsOpen}
         onClose={() => { setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setSpecialistsAutoOpen(false); }}
@@ -4619,6 +4628,7 @@ function AppInner() {
           its search/filter state and open/close behaviour untouched. */}
       {welcomeBackMode && (
         <ResumeBrowser
+          crashName="Past conversations" wanted crashClose={welcomeBackDone}
           load
           open
           onClose={welcomeBackDone}
@@ -4631,6 +4641,7 @@ function AppInner() {
         />
       )}
       <ResumeBrowser
+        crashName="Past conversations" wanted={resumeRequested} crashClose={() => setResumeRequested(false)}
         load={screensReady || resumeRequested}
         open={resumeRequested}
         onClose={() => setResumeRequested(false)}
@@ -4766,6 +4777,7 @@ function AppInner() {
       {(activeView === 'marketplace' || activeView === 'library') && (
         activeView === 'marketplace' ? (
           <MarketplaceScreen
+            crashName="Marketplace" wanted crashClose={() => { setActiveView('chat'); setMarketplaceInitialType(undefined); setMarketplaceInitialDetailId(undefined); }}
             load
             onExit={() => { setActiveView('chat'); setMarketplaceInitialType(undefined); setMarketplaceInitialDetailId(undefined); }}
             settingsOpen={settingsOpen}
@@ -4781,6 +4793,7 @@ function AppInner() {
           />
         ) : (
           <LibraryScreen
+            crashName="Library" wanted crashClose={() => setActiveView('chat')}
             load
             onExit={() => setActiveView('chat')}
             settingsOpen={settingsOpen}

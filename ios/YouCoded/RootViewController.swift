@@ -18,6 +18,7 @@ final class RootViewController: UIViewController {
     private var failedView: FailedView?
     private var pageReadyTimer: Timer?
     private var pageShown = false
+    private var reloadTimes: [Date] = []
     private var loadedToken: String?
     private var backStackEmpty = true
     private var signInSession: ASWebAuthenticationSession?
@@ -151,10 +152,17 @@ final class RootViewController: UIViewController {
         })
     }
 
-    private func show(failure message: String) {
+    /// Take the failure cover away again (only the "Try again" of a failure that can be retried does this).
+    private func dismissFailure() {
+        failedView?.removeFromSuperview()
+        failedView = nil
+        webView.alpha = 1
+    }
+
+    private func show(failure message: String, retry: (() -> Void)? = nil) {
         pageReadyTimer?.invalidate()
         guard failedView == nil else { return }
-        let failed = FailedView(message: message, details: { BackendRunner.shared.logTail() })
+        let failed = FailedView(message: message, retry: retry, details: { BackendRunner.shared.logTail() })
         failed.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(failed)
         NSLayoutConstraint.activate([
@@ -350,7 +358,16 @@ final class RootViewController: UIViewController {
                         self.tellForeground(cannotReach: true)
                         self.checkBackendAnswers(attemptsLeft: attemptsLeft - 1)
                     } else {
-                        self.show(failure: "iOS paused YouCoded for too long and its assistant could not carry on. Close YouCoded and open it again; your conversations are saved.")
+                        // WHY Try again here (iPhone lifecycle fix): the assistant may well be back a moment later, and the page now keeps
+                        // reconnecting by itself; this lifts the cover and looks again (and shows the cover again if there is still no answer).
+                        self.show(failure: "iOS paused YouCoded for too long and its assistant could not carry on. Try again, or close YouCoded and open it again; your conversations are saved.", retry: { [weak self] in
+                            guard let self else { return }
+                            self.dismissFailure()
+                            self.hostSocket.reopenIfNeeded { BackendRunner.shared.note("the app's own door: \($0)") }
+                            self.tellForeground()
+                            self.webView?.evaluateJavaScript("window.dispatchEvent(new Event('online'))", completionHandler: nil)
+                            self.checkBackendAnswers(attemptsLeft: 5)
+                        })
                     }
                 }
             }
@@ -703,10 +720,35 @@ extension RootViewController: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
     /// iOS ended the page's process (memory pressure while the app was off screen): load the page again rather
     /// than leave a blank screen. The backend, and every conversation, is untouched.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if case .ready(let port, let token) = BackendRunner.shared.state {
-            webView.load(URLRequest(url: AppWebView.pageURL(port: port, token: token)))
-        }
+        reloadPage()
     }
+
+    /// Load the page again. WHY the cap and the failure handlers below (2026-12-19 iPhone lifecycle fix): a reload that failed
+    /// (nothing answered yet) left a white page with no message and no retry, and a page that died every time it loaded would
+    /// have reloaded forever. Three reloads in a minute is the limit; then the person is told, in the same screen as other failures.
+    private func reloadPage() {
+        guard case .ready(let port, let token) = BackendRunner.shared.state, failedView == nil else { return }
+        let now = Date()
+        reloadTimes = reloadTimes.filter { now.timeIntervalSince($0) < 60 } + [now]
+        if reloadTimes.count > 3 {
+            show(failure: "The page keeps stopping. Close YouCoded and open it again; your conversations are saved.")
+            return
+        }
+        webView.load(URLRequest(url: AppWebView.pageURL(port: port, token: token)))
+    }
+
+    /// A load that failed (not one we cancelled ourselves): try again shortly instead of leaving a white page.
+    private func pageLoadFailed(_ error: Error) {
+        // Only a real load failure (network-style errors). A link we chose not to open in the page (a policy cancel) reports a
+        // WebKit-domain "frame load interrupted" error and must not reload the page.
+        let e = error as NSError
+        if e.domain != NSURLErrorDomain || e.code == NSURLErrorCancelled { return }
+        BackendRunner.shared.note("the page failed to load: \((error as NSError).code)")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.reloadPage() }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { pageLoadFailed(error) }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { pageLoadFailed(error) }
 
     // The outer scroll view never moves (see AppWebView.make): the page handles the keyboard itself.
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
