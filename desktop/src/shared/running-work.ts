@@ -20,6 +20,8 @@ export interface RunningWorkItem {
   waiting?: true;
   /** The helper that started this. Absent = the conversation itself, or not known. */
   ownerAgentId?: string;
+  /** The call that launched it (a workflow's progress is kept by that id, not by the task id). */
+  toolUseId?: string;
 }
 
 export interface RunningWork {
@@ -27,4 +29,6 @@ export interface RunningWork {
   /** True when Claude Code's full list was read and a few seconds have passed: anything NOT in `items` is over.
    *  False = `items` are running, but absence proves nothing yet (an end notice may still be on its way). */
   settled: boolean;
+  /** With `settled`: when the list was read (the computer's clock). Work begun after it is not disproved by being absent. */
+  asOf?: number;
 }

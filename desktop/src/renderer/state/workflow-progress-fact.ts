@@ -21,13 +21,14 @@ export function applyWorkflowProgress(state: ChatState, action: ChatAction): Cha
   return next;
 }
 
-/** Workflows still "running" whose card is not loaded are over: Claude Code closed, or its own list no longer has any.
+/** Workflows still "running" whose card is not loaded are over: Claude Code closed, or its own list no longer has them (`running`:
+ *  the launching calls it still lists).
  *  WHY (2026-12-19): a loaded card carries the end itself; without one nothing else ends the chip, so it would spin forever.
  *  The same record when nothing changed. */
-export function endUnloadedWorkflows(session: SessionChatState): SessionChatState['workflowRuns'] {
+export function endUnloadedWorkflows(session: SessionChatState, running?: ReadonlySet<string>): SessionChatState['workflowRuns'] {
   let runs = session.workflowRuns;
   for (const [id, p] of Object.entries(runs ?? {})) {
-    if (p.over || session.toolCalls.has(id)) continue;
+    if (p.over || session.toolCalls.has(id) || running?.has(id)) continue;
     if (runs === session.workflowRuns) runs = { ...runs };
     runs![id] = { ...p, over: true, status: 'killed' };
   }

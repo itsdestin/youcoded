@@ -38,10 +38,15 @@ function reconcile(session: SessionChatState): SessionChatState {
     toolCalls.set(cardId, { ...card, ccBackground: next });
   }
   // Commands only ever END here: one that already ended has its real exit code, and Claude Code never revives a command.
+  // WHY asOf: a command begun after the list was read can reach this screen before the computer's list names it. Ending it
+  // then would be for good.
   const backgroundCommands = work.settled
-    ? settleCommands(session.backgroundCommands, (c) => c.provider === 'claude-code' && !!c.taskId && !byId.has(c.taskId), { status: 'completed' })
+    ? settleCommands(session.backgroundCommands, (c) => c.provider === 'claude-code' && !!c.taskId && !byId.has(c.taskId) && (c.startedAt ?? 0) < (work.asOf ?? Infinity), { status: 'completed' })
     : session.backgroundCommands;
-  const workflowRuns = work.settled && !work.items.some((i) => i.kind === 'workflow') ? endUnloadedWorkflows(session) : session.workflowRuns;
+  // A listed workflow whose launch was not seen cannot be told from the others, so then none is ended.
+  const flows = work.items.filter((i) => i.kind === 'workflow');
+  const workflowRuns = work.settled && flows.every((i) => i.toolUseId)
+    ? endUnloadedWorkflows(session, new Set(flows.map((i) => i.toolUseId!))) : session.workflowRuns;
   return toolCalls === session.toolCalls && backgroundCommands === session.backgroundCommands && workflowRuns === session.workflowRuns
     ? session : { ...session, toolCalls, backgroundCommands, workflowRuns };
 }
@@ -54,9 +59,9 @@ export function applyRunningWork(state: ChatState, action: ChatAction): ChatStat
   // One settled reading arrives per reply; an identical one must not redraw anything (perf rule 4).
   const prev = session.runningWork;
   const same = !!prev && prev.settled === action.work.settled && JSON.stringify(prev.items) === JSON.stringify(action.work.items);
-  const listed = same ? session : { ...session, runningWork: action.work };
+  const listed = { ...session, runningWork: action.work };
   let fixed = reconcile(listed);
-  if (fixed === session) return state;
+  if (same && fixed === listed) return state; // only `asOf` moved, and it changed nothing
   // A helper that had ended and is listed again is on a NEW run: its earlier outcome must not be read as this run's end.
   const outcomes = { ...fixed.ccBackgroundOutcomes };
   let forgot = false;
@@ -76,6 +81,8 @@ export function applyRunningWork(state: ChatState, action: ChatAction): ChatStat
  *  page — put back what the computer says is running. */
 export function keepCardsWithRunningWork(state: ChatState, id: string, action: ChatAction): ChatState {
   if (action.type !== 'TRANSCRIPT_BACKGROUND_TASK' && action.type !== 'HISTORY_PAGE_LOADED') return state;
+  // A helper that failed or was stopped is over, and only this notice says so; the list drops it a moment later.
+  if (action.type === 'TRANSCRIPT_BACKGROUND_TASK' && action.status !== 'completed') return state;
   const session = state.get(id);
   if (!session?.runningWork) return state;
   const fixed = reconcile(session);

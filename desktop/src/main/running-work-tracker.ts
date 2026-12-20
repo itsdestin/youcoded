@@ -11,8 +11,10 @@
 //   - The owner is known from the launch: PostToolUse fired inside a helper carries its `agent_id`.
 //   - SubagentStart fires again when a finished helper is resumed. It also fires for agents that are not background work,
 //     and can arrive before the launch's PostToolUse, so a start of an id never seen is ignored.
+//   - A helper that is STOPPED partway fires no SubagentStop. Only its end notice (or a later list) says so.
+//   - A helper's last PostToolUse lands after its SubagentStop, so only PreToolUse counts as a sign of work.
 //
-// An older Claude Code sends no list: `settled` is then never published and the screens keep reading their cards.
+// An older Claude Code sends no list: nothing is tracked then, and the screens keep reading their cards as before.
 // Electron-free and injected, so a test drives it with the recording.
 import type { RunningWork, RunningWorkItem } from '../shared/running-work';
 
@@ -27,6 +29,8 @@ const KIND: Record<string, RunningWorkItem['kind'] | undefined> = {
 };
 /** Documented kinds no chip shows. Any OTHER unknown kind means the list cannot be fully read, so it may not end anything. */
 const UNSHOWN = /teammate|cloud|mcp/i;
+/** Every listed task measured so far said `running`; one that says it is over must not count as work. */
+const OVER = /^(completed|failed|killed|stopped|cancelled)$/;
 
 interface SessionWork {
   items: Map<string, RunningWorkItem & { seenAt: number }>;
@@ -35,6 +39,10 @@ interface SessionWork {
   names: Map<string, { label?: string; agentType?: string }>;
   /** When each helper last stopped: a tool hook of that same run can land just after it. */
   stoppedAt: Map<string, number>;
+  /** This Claude Code sends no list, so this conversation is left to its cards. */
+  noList?: boolean;
+  /** When the last full list was read. */
+  listedAt?: number;
   timer?: unknown;
   lastSent: string;
 }
@@ -61,6 +69,7 @@ export class RunningWorkTracker {
     if (!sessionId || !this.deps.isClaude(sessionId)) return;
     const event = str(payload.hook_event_name);
     const agentId = str(payload.agent_id);
+    if (event !== 'SessionStart' && this.sessions.get(sessionId)?.noList) return;
     switch (event) {
       case 'SessionStart':
         // A new process: everything the old one ran died with it. /clear and /compact stay inside the same process.
@@ -70,7 +79,6 @@ export class RunningWorkTracker {
         if (agentId) this.agentActive(sessionId, agentId, true);
         return;
       case 'PostToolUse':
-        if (agentId) this.agentActive(sessionId, agentId, true);
         this.toolDone(sessionId, payload, agentId);
         return;
       case 'SubagentStart':
@@ -87,12 +95,19 @@ export class RunningWorkTracker {
     }
   }
 
-  /** An end notice for a command, watcher or workflow. WHY not helpers: their notice can be delivered long after they were
-   *  given new work, and says "completed" for one that is only waiting; their own stop hook is exact. */
-  noteEnded(sessionId: string, taskIds: string[]): void {
+  /** An end notice. WHY a helper's "completed" is ignored: it can be delivered long after the helper was given new work, and
+   *  says so for one that is only waiting; its own stop hook is exact. Any other end is believed, because a helper that was
+   *  stopped or crashed fires no stop hook, and would otherwise read "working" until the next full list. */
+  noteEnded(sessionId: string, taskIds: string[], status: string | undefined): void {
     const s = this.sessions.get(sessionId);
     if (!s) return;
-    for (const id of taskIds) if (s.items.get(id)?.kind !== 'agent') s.items.delete(id);
+    for (const id of taskIds) {
+      if (s.items.get(id)?.kind === 'agent') {
+        if (!status || status === 'completed') continue;
+        s.stoppedAt.set(id, this.now());
+      }
+      s.items.delete(id);
+    }
     this.send(sessionId, s, false);
   }
 
@@ -114,7 +129,7 @@ export class RunningWorkTracker {
     const s = this.sessions.get(sessionId);
     if (!s) return;
     this.disarm(s);
-    s.items.clear(); s.owners.clear(); s.names.clear(); s.stoppedAt.clear();
+    s.items.clear(); s.owners.clear(); s.names.clear(); s.stoppedAt.clear(); s.noList = false;
     this.send(sessionId, s, false);
   }
 
@@ -125,7 +140,8 @@ export class RunningWorkTracker {
     const prev = s.items.get(id);
     if (prev && !prev.waiting) return; // the common case: every tool call of a working helper lands here
     // WHY: a late tool hook from the run that just stopped would put the helper back as "working" with nothing left to end it.
-    if (fromTool && this.now() - (s.stoppedAt.get(id) ?? -Infinity) < FRESH_MS) return;
+    // A real new run announces itself with SubagentStart, which is not held back.
+    if (fromTool && this.now() - (s.stoppedAt.get(id) ?? -Infinity) < SETTLE_MS) return;
     this.add(s, id, 'agent', { ...s.names.get(id), startedAt: prev?.startedAt ?? (prev ? undefined : this.now()) });
     this.send(sessionId, s, false);
   }
@@ -161,7 +177,8 @@ export class RunningWorkTracker {
       this.send(sessionId, s, false);
     } else if (tool === 'Workflow' && r.status === 'async_launched' && (id = str(r.taskId))) {
       const s = this.session(sessionId);
-      this.add(s, id, 'workflow', { label, startedAt });
+      const toolUseId = str(payload.tool_use_id);
+      this.add(s, id, 'workflow', { label, startedAt, ...(toolUseId ? { toolUseId } : {}) });
       this.send(sessionId, s, false);
     } else if (tool === 'TaskStop' && (id = str(r.task_id))) {
       const s = this.sessions.get(sessionId);
@@ -173,18 +190,21 @@ export class RunningWorkTracker {
   private readList(sessionId: string, raw: unknown, stopping: string | undefined): void {
     if (stopping) this.sessions.get(sessionId)?.stoppedAt.set(stopping, this.now());
     if (!Array.isArray(raw)) {
-      // An older Claude Code: a stop is all we are told, so the helper is simply over, as before this list existed.
-      const s = this.sessions.get(sessionId);
-      if (stopping && s?.items.delete(stopping)) this.send(sessionId, s, false);
+      // An older Claude Code: with no list to correct a missed end, a helper could read "working" forever. Its cards decide.
+      const s = this.session(sessionId);
+      s.noList = true;
+      s.items.clear();
+      this.send(sessionId, s, false);
       return;
     }
     const s = this.session(sessionId);
+    s.listedAt = this.now();
     const before = new Map(s.items);
     const next: SessionWork['items'] = new Map();
     let readable = true;
     for (const t of raw.map(obj)) {
       const id = str(t.id);
-      if (!id) continue;
+      if (!id || OVER.test(String(t.status))) continue;
       const prev = before.get(id);
       const kind = KIND[String(t.type)] ?? prev?.kind; // a renamed kind is still the work we saw launched
       if (!kind) { if (!UNSHOWN.test(String(t.type))) readable = false; continue; }
@@ -197,6 +217,7 @@ export class RunningWorkTracker {
         ...(label ? { label } : {}), ...(agentType ? { agentType } : {}),
         ...((str(t.command) ?? prev?.command) ? { command: str(t.command) ?? prev?.command } : {}),
         ...(prev?.startedAt ? { startedAt: prev.startedAt } : {}), ...(owner ? { ownerAgentId: owner } : {}),
+        ...(prev?.toolUseId ? { toolUseId: prev.toolUseId } : {}),
       };
       if (id === stopping) before.set(id, item); else next.set(id, item);
     }
@@ -236,6 +257,6 @@ export class RunningWorkTracker {
     const key = JSON.stringify(items);
     if (!settled && key === s.lastSent) return;
     s.lastSent = key;
-    this.deps.publish(sessionId, { items, settled });
+    this.deps.publish(sessionId, { items, settled, ...(settled && s.listedAt ? { asOf: s.listedAt } : {}) });
   }
 }

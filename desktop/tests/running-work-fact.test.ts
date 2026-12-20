@@ -30,8 +30,9 @@ describe('helpers', () => {
     expect(bg(run(...launch('A'), work([], true)), 'A')?.status).toBe('completed');
   });
   it('a failure reported before the list let go of the helper is still a failure', () => {
-    const s = run(...launch('A'), work([agent('A')]), notice('A', { status: 'failed' }), work([]), work([], true));
-    expect(bg(s, 'A')?.status).toBe('failed');
+    const told = run(...launch('A'), work([agent('A')]), notice('A', { status: 'failed' }));
+    expect(bg(told, 'A')?.status).toBe('failed'); // at once, not "working" until the list lets go
+    expect(bg([work([]), work([], true)].reduce(chatReducer, told), 'A')?.status).toBe('failed');
   });
   it('an earlier run’s failure is not read as the end of a later run', () => {
     const s = run(...launch('A'), notice('A', { status: 'failed' }), work([agent('A')]), work([], true));
@@ -50,6 +51,12 @@ describe('commands', () => {
     const again = chatReducer(s, work([{ id: 'far', kind: 'command', label: 'Full test run', ownerAgentId: 'x' }], true));
     expect(backgroundCommandList(again.get(S)!)).toBe(list);
   });
+  it('a list read before a command began does not end it', () => {
+    const settled = (asOf: number): ChatAction => ({ type: 'RUNNING_WORK_CHANGED', sessionId: S, work: { items: [], settled: true, asOf } });
+    const early = run(...launch('C', 'Bash'), settled(0));
+    expect(backgroundCommandList(early.get(S)!)[0].status).toBe('running');
+    expect(backgroundCommandList(chatReducer(early, settled(1_000)).get(S)!)[0].status).toBe('completed');
+  });
   it('lists a loaded one once, and ends one whose end was never reported', () => {
     const listed = run(...launch('C', 'Bash'), work([{ id: 'tC', kind: 'command' }], true));
     expect(backgroundCommandList(listed.get(S)!)).toHaveLength(1);
@@ -64,8 +71,12 @@ describe('a workflow whose card is not loaded', () => {
     expect(over(run(progress, { type: 'SESSION_PROCESS_EXITED', sessionId: S, exitCode: 0 } as ChatAction))).toBe(true);
     expect(over(run(progress, work([], true)))).toBe(true);
   });
-  it('keeps running while the list has one, or before the list is settled', () => {
-    expect(over(run(progress, work([{ id: 'x', kind: 'workflow' }], true)))).toBeUndefined();
+  it('ends while a different workflow runs', () => {
+    expect(over(run(progress, work([{ id: 'x', kind: 'workflow', toolUseId: 'other' }], true)))).toBe(true);
+  });
+  it('keeps running while the list has it, or before the list is settled', () => {
+    expect(over(run(progress, work([{ id: 'x', kind: 'workflow', toolUseId: 'w' }], true)))).toBeUndefined();
+    expect(over(run(progress, work([{ id: 'x', kind: 'workflow' }], true)))).toBeUndefined(); // cannot tell which one it is
     expect(over(run(progress, work([])))).toBeUndefined();
   });
 });

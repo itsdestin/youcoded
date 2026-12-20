@@ -513,9 +513,10 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 ### Running-work list: `background_tasks` on Stop / SubagentStop (CC 2.1.347-2.1.353, measured 2026-12-19)
 - **Files:** `desktop/src/main/running-work-tracker.ts`, `desktop/src/shared/running-work.ts`, `desktop/src/renderer/state/running-work-fact.ts`; recording `desktop/tests/fixtures/running-work-hooks.json`.
 - **Depends on:** (1) Stop and SubagentStop hook input carry `background_tasks: [{id, type: subagent|shell|monitor|workflow|…, status, description, command?, agent_type?}]`, the CONVERSATION's full list, with the same ids as launch receipts and end notices. (2) A helper's own SubagentStop still lists that helper. (3) A helper waiting on a command it started is absent from later lists while the command stays, with no owner named. (4) A PostToolUse fired inside a helper carries its `agent_id` beside `tool_response.backgroundTaskId`, which is how the owner is known. (5) SubagentStart fires again when SendMessage resumes a helper; it also fires for agents that are not background work.
+  (6) Types `monitor` and `workflow` confirmed live 2026-12-19, and the launch results carry `taskId` (Workflow also `status: async_launched`); a workflow's own helpers are not listed. (7) A helper waiting on its command fires SubagentStart when it wakes by itself. (8) A helper ended by TaskStop fires NO SubagentStop: its end notice, or a later list, is the only word.
 - **Why not the transcript:** its notice for a waiting helper says `<status>completed</status>` (summary "… is waiting on its own background work").
 - **Break symptom:** without (1) the chips fall back to what loaded cards say (a long chat can read "finished" while helpers work); if (3) changes, a waiting helper reads finished.
-- **Not verified:** whether SubagentStart fires when a waiting helper wakes by itself (its next tool call also marks it working); whether workflow helpers appear in the list.
+- **Not verified:** how an older Claude Code without the list behaves (nothing is tracked for it; its cards decide).
 - **Review trigger:** CC CHANGELOG entries touching hook input fields, background tasks or subagent resume.
 
 ### Cross-session messages and Workflow cards (CC 2.1.336, measured 2026-12-04)

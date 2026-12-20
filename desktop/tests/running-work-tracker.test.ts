@@ -95,10 +95,10 @@ describe('RunningWorkTracker', () => {
     r.advance(5_000);
     expect(r.last()).toMatchObject({ settled: true, items: [{ id: 'A' }] });
   });
-  it('an end notice ends a command but never a helper (its notice can arrive after new work)', () => {
+  it('a "completed" notice ends a command but never a helper (its notice can arrive after new work)', () => {
     const r = rig();
     r.hook(launch('A')); r.hook(bash('c'));
-    r.t.noteEnded(S, ['A', 'c']);
+    r.t.noteEnded(S, ['A', 'c'], 'completed');
     expect(r.last().items.map((i) => i.id)).toEqual(['A']);
   });
   it('a new Claude Code process starts empty; /clear and /compact do not', () => {
@@ -120,7 +120,7 @@ describe('RunningWorkTracker', () => {
     r.hook(launch('A')); r.hook(stop([['subagent', 'A']], 'A'));
     r.hook({ hook_event_name: 'PostToolUse', tool_name: 'Read', agent_id: 'A' });
     expect(r.last().items).toEqual([]);
-    r.advance(3_000); r.hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', agent_id: 'A' });
+    r.advance(6_000); r.hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', agent_id: 'A' });
     expect(shape(r.last())).toEqual(['agent']);
   });
   it('a list with a kind it cannot read never ends anything; a documented kind no chip shows does not matter', () => {
@@ -130,6 +130,33 @@ describe('RunningWorkTracker', () => {
     expect(shape(r.last())).toEqual(['command']);
     expect(r.last().settled).toBe(false);
     r.hook(stop([['MCP task', 'm']])); r.advance(5_000);
-    expect(r.last()).toEqual({ items: [], settled: true });
+    expect(r.last()).toMatchObject({ items: [], settled: true });
+  });
+  it('a helper that failed or was stopped is over at its notice, since it fires no stop hook', () => {
+    for (const status of ['failed', 'stopped']) {
+      const r = rig();
+      r.hook(launch('A')); r.t.noteEnded(S, ['A'], status);
+      expect(r.last().items).toEqual([]);
+      r.hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', agent_id: 'A' });
+      expect(r.last().items).toEqual([]);
+    }
+  });
+  it('tracks nothing for an older Claude Code once it is known to send no list, until the next process', () => {
+    const r = rig();
+    r.hook(launch('A')); r.hook({ hook_event_name: 'Stop' }); r.hook(launch('B'));
+    expect(r.last().items).toEqual([]);
+    r.hook({ hook_event_name: 'SessionStart', source: 'resume' }); r.hook(launch('C'));
+    expect(shape(r.last())).toEqual(['agent']);
+  });
+  it('a listed task that says it is over is not counted', () => {
+    const r = rig();
+    r.hook({ hook_event_name: 'Stop', background_tasks: [{ type: 'shell', id: 'c', status: 'completed' }, { type: 'shell', id: 'd', status: 'running' }] });
+    expect(r.last().items.map((i) => i.id)).toEqual(['d']);
+  });
+  it('keeps the launching call of a workflow through a full list, and says when that list was read', () => {
+    const r = rig();
+    r.hook({ hook_event_name: 'PostToolUse', tool_name: 'Workflow', tool_use_id: 'tu', tool_input: {}, tool_response: { status: 'async_launched', taskId: 'w' } });
+    r.hook(stop([['workflow', 'w']])); r.advance(5_000);
+    expect(r.last()).toMatchObject({ settled: true, asOf: 1_000_000, items: [{ kind: 'workflow', toolUseId: 'tu' }] });
   });
 });
