@@ -38,6 +38,8 @@ export interface CreateSessionOpts {
   /** This chat's own effort level and the settings file that starts it with its own Fast mode (chat-modes.ts launchModesOf, launch-fast-settings.ts); set only by the start path in ipc-handlers.ts, never read from a caller. */
   launchEffort?: string;
   launchFastSettings?: string;
+  /** The same Fast value as a boolean, for a talk-only chat (it carries it in its own settings file: two `--settings` do not combine). */
+  launchFast?: boolean;
   /** Which CLI backend to launch — defaults to 'claude' */
   provider?: SessionProvider;
   /** Native-runtime model binding (provider='native' only). Required for a
@@ -394,7 +396,7 @@ export class SessionManager extends EventEmitter {
       }
       // WHY at launch (2026-12-19): the chat's own effort and Fast mode apply to this session only and write nothing over the device's saved defaults; nothing is typed, so no command row appears in the chat
       if (opts.launchEffort) args.push('--effort', opts.launchEffort);
-      // not for a talk-only chat: it already passes its own `--settings` file below, and a second one is not known to combine
+      // not for a talk-only chat: it passes its own `--settings` file below (with the Fast value inside it), because two `--settings` flags do not combine
       if (opts.launchFastSettings && !opts.talkOnly) args.push('--settings', opts.launchFastSettings);
       // WHY (talk-only engine): no built-in tool at all (no file reading or writing, no commands, no web), and no MCP server except the ones this app
       // attaches below. `--strict-mcp-config` makes Claude Code ignore the person's own MCP servers (any of which could read files or run commands).
@@ -410,7 +412,7 @@ export class SessionManager extends EventEmitter {
         // ends "Initializing"), so a talk-only chat stayed unusable. Probed on 2.1.341, temp HOME: with `--restricted`, hooks given through `--settings <file>` DO run (SessionStart and UserPromptSubmit),
         // while the person's own hooks in their settings file do not. A FILE, not inline JSON: quotes in an argument are unsafe on a Windows `.cmd` shim.
         // (the file itself is written, async, before the start: talk-only-settings.ts)
-        args.push('--settings', talkOnlySettingsPath(app.getPath('userData')));
+        args.push('--settings', talkOnlySettingsPath(app.getPath('userData'), opts.launchFast));
       }
       // WHY `--system-prompt-snapshot off` with the note (live run, round 4; probed on 2.1.341, temp HOME): by default Claude Code records the assistant's instructions on a conversation's FIRST request and reuses that
       // record on every resume, ignoring a different `--append-system-prompt` (resumed with a new note: the note never appeared; with `off`: it did). Without this the "files are elsewhere" and "files are back" notes never

@@ -100,6 +100,17 @@ describe('the app\'s own relay stays on for a talk-only chat (live run: the chat
     expect(Object.keys(body.hooks)).not.toContain('PermissionRequest');
     for (const entries of Object.values(body.hooks) as Array<Array<{ hooks: Array<{ command: string }> }>>) for (const e of entries) for (const h of e.hooks) expect(h.command).toBe(`node ${JSON.stringify(relay)}`);
   });
+  it('a talk-only chat with its own Fast mode carries it in that same settings file (two --settings do not combine), and passes only one', async () => {
+    const { home } = makeHome();
+    await prepareTalkOnlySettings(tmpDir, home);
+    for (const fast of [true, false]) {
+      manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID, meshStart: true, talkOnly: { transcriptCwd: '/gone/p' }, launchFast: fast, launchFastSettings: '/never/used.json' });
+      const a = argsOfLast();
+      expect(a.filter((x) => x === '--settings')).toHaveLength(1);
+      const body = JSON.parse(fs.readFileSync(a[a.indexOf('--settings') + 1], 'utf8'));
+      expect(body.fastMode).toBe(fast); expect(Object.keys(body.hooks)).toContain('SessionStart');
+    }
+  });
   it('a missing relay refuses the start loudly (it never sits on "Initializing")', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'talk-home-empty-'));
     await expect(prepareTalkOnlySettings(tmpDir, home)).rejects.toThrow('talk-only-relay-missing');

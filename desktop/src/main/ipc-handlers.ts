@@ -647,7 +647,7 @@ export function registerIpcHandlers(
     // pending only in the brief window right after app launch.
     await adminCapabilityReady();
     checkWindow();
-    let opts: typeof rawOpts & { startMode?: string; launchEffort?: string; launchFastSettings?: string } = resolveNoFolderCwd({ ...rawOpts, startMode: undefined, launchEffort: undefined, launchFastSettings: undefined } /* WHY: the carried mode and the chat's own modes below are the only ways to name these; a caller cannot */, app.getPath('userData'));
+    let opts: typeof rawOpts & { startMode?: string; launchEffort?: string; launchFastSettings?: string; launchFast?: boolean } = resolveNoFolderCwd({ ...rawOpts, startMode: undefined, launchEffort: undefined, launchFastSettings: undefined, launchFast: undefined } /* WHY: the carried mode and the chat's own modes below are the only ways to name these; a caller cannot */, app.getPath('userData'));
     // WHY (reviewer item 1 and round 4, talk-only): every start the window makes itself (the Resume list, and "Continue here" which hands the window a resume target) is decided here from the chat's control log, in ONE place:
     // talk-only while the project folder is not on this device (never $HOME with tools), and the "files are back" note, once, when it is. Chats that are not talk-only, and a mesh that is off, are untouched.
     let afterStart: (() => Promise<void>) | undefined;
@@ -692,7 +692,7 @@ export function registerIpcHandlers(
       try {
         const conv = (activeMeshUi()?.chatKeyFor('claude-code', opts.resumeSessionId) ?? `claude-code:${opts.resumeSessionId}`).slice('claude-code:'.length);   // the chat's id, not a placed file's (see chatKeysFor)
         const own = await launchModesOf(conv);
-        opts = { ...opts, ...(own.effort ? { launchEffort: own.effort } : {}), ...(own.fast !== undefined ? { launchFastSettings: await prepareFastSettings(app.getPath('userData'), own.fast) } : {}) };
+        opts = { ...opts, ...(own.effort ? { launchEffort: own.effort } : {}), ...(own.fast !== undefined ? { launchFast: own.fast, launchFastSettings: await prepareFastSettings(app.getPath('userData'), own.fast) } : {}) };
       } catch (cause) { log('ERROR', 'IPC', 'could not read the chat\'s own effort / Fast mode; it starts with this device\'s', { error: String(cause) }); /* benign: the safe direction */ }
       checkWindow();
     }
