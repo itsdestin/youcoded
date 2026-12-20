@@ -280,6 +280,8 @@ describe('pairing a box with no screen', () => {
       out.length = 0;
       expect(await runCli(['status'], { ...w.cli, run: m.run }, typist([], out))).toBe(0);
       expect(out).toContain('This computer is not in a set yet. Run: youcoded-superhost setup');
+      expect(out).toContain('It cannot update itself: installing an update needs an administrator password.');
+      expect(out).toContain('When a new version comes out, install it yourself.');
       expect(await runCli(['stop'], { ...w.cli, run: m.run }, typist([], out))).toBe(0);
       expect(m.calls).toContain(`systemctl --user stop ${UNIT_NAME}`);
       await until(() => w.counts().quits === 1, 'the quit is carried out');

@@ -67,6 +67,16 @@ async function switchMeshOnHere(userData: string): Promise<void> {
   await fs.promises.rename(tmp, file);
 }
 
+/** Can the windowless super-host install its own updates? NOT YET, on any install: it has no update service of its own, and a package install would also need an administrator password.
+ *  WHY said out loud: an always-on box that never updates is a security risk, so `status` must not let it look fine. When the box gains its own updater this returns true for the installs that can use it and the lines below go quiet. */
+export function superHostCanUpdateItself(): boolean { return false; }
+export function selfUpdateLines(c: CliEnv): string[] {
+  if (superHostCanUpdateItself()) return [];
+  return isAppImage(c)
+    ? ['It cannot update itself. Replace the AppImage with the new version yourself.']
+    : ['It cannot update itself: installing an update needs an administrator password.', 'When a new version comes out, install it yourself.'];
+}
+
 async function isUp(c: CliEnv, sock: string): Promise<PairTarget | null> {
   const t = (c.target ?? socketTarget)(sock);
   try { await t.status(); return t; } catch { return null; /* benign: nothing is listening, which is the answer */ }
@@ -137,6 +147,7 @@ export async function runCli(argv: string[], c: CliEnv, io: PairIo): Promise<num
     io.print(s.inSet && !s.alone ? (s.keeper ? 'This computer is your super-host.' : 'This computer is in your set, but is not the super-host.') : 'This computer is not in a set yet. Run: youcoded-superhost setup');
     const en = await full.run!('systemctl', ['--user', 'is-enabled', UNIT_NAME]);
     io.print(en.code === 0 ? 'It starts at login.' : 'It does not start at login.');
+    for (const l of selfUpdateLines(full)) io.print(l);
     return 0;
   }
   if (cmd === 'stop') {
