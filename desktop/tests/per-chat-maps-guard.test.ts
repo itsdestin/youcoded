@@ -19,6 +19,7 @@ const LISTS: Record<string, Record<string, string>> = {
     rememberedFor: F, contextModeFor: F, effortFor: F, reasoningFacts: 'exempt: keyed by model (a catalog fact), not per chat', childrenOf: F, takenNamesOf: F, specialistSlots: F, activeWriterChild: F, specialistSpawnCounts: F,
     pendingDeliveryParents: F, inMemoryFallback: F, pendingHostNotices: F, shellRegistries: F, shellSidecars: F, shellRestores: F,
     contextSizeWrites: 'exempt: each save removes itself when it settles',
+    effortWrites: 'exempt: each save removes itself when it settles (same as contextSizeWrites)',
     drainingShellRegistries: 'exempt: emptied when the kill settles', unwrittenOutcomes: 'exempt: emptied by its own bounded retries',
     presetIdFor: F, lastQueueAnnounced: F, receipts: 'exempt: a local variable inside one function', destroying: 'exempt: holds a teardown only while it runs',
   },
