@@ -66,7 +66,10 @@ install files and by hand (`workflow_dispatch`). Re-run it when Google changes i
    `.zshrc` (macOS/Linux), and "alias purging" removes an `alias agy=…` line, leaving other aliases. Windows: puts
    `%LOCALAPPDATA%\agy\bin` first on the user PATH (HKCU\Environment).
 5. A second install: YouCoded runs nothing; Google's installer itself says "already installed" and exits 0.
-The reporter hook is timed there too (see `reporter-plugin.ts` `INSTALL_ON_WINDOWS`).
+6. The reporter plugin: YouCoded's own `AgyReporterPlugin` installs it into that fresh agy (`agy plugin install`, no sign-in needed), and the
+   installed copy's hook, run from Antigravity's folder as `cmd.exe /d /s /c` (Windows) or `sh -c`, answers `{}` and its report lands.
+   Windows holds the call about 60-120 ms while the runtime starts; macOS/Linux a few ms (`reporter-plugin.ts` `INSTALL_ON_WINDOWS`).
+   Not observed: which shell Antigravity itself uses for hooks on Windows (no hook runs without a signed-in chat).
 
 ## The drift check: run on each new agy
 

@@ -42,7 +42,7 @@ drives a chat its computer hosts. Version coupling, the drift check and the know
 ## First-use notice
 
 Before the first Antigravity chat on a computer: chats go to Google under Google's terms, where people working for Google may read
-them; Google's advice not to share anything confidential; and (not on Windows) YouCoded adds a small plugin. Words: `shared/agy-notice.ts` (check Google's terms before changing them).
+them; Google's advice not to share anything confidential; and YouCoded adds a small plugin. Words: `shared/agy-notice.ts` (check Google's terms before changing them).
 Shown by `renderer/components/AgyNoticeDialog.tsx` via `renderer/state/agy-notice.ts` from every start path (new chat, setup page,
 Create a page / Build a theme / Ask Your Assistant forms, buddy, Resume). The answer rides on `session:create`; a phone may accept
 it. Remembered in `~/.youcoded/agy-reporter.json` (`accepted`). The same words stay in the chat's info, the Settings card's (i) and Settings > About ("Antigravity chats", where Antigravity is set up).
@@ -114,7 +114,8 @@ ACP is silent about sub-agents' own steps and web search results. `reporter-plug
 - **Installed** after the notice is accepted, at the next chat start; only on agy ≥ 1.5.30. An older agy is first asked to update itself
   (`agy update`, once per app run, only when its own `--help` lists it, never when `AGY_CLI_DISABLE_AUTO_UPDATE` is set) and checked again;
   still older, it has it switched off and Settings says it needs updating (`oldAntigravity`), with Google's updater help page (its installer stops at "already installed", so the install page cannot update it) and, when `AGY_CLI_DISABLE_AUTO_UPDATE` is set, words naming that switch (`updatesOff`);
-  never on Windows (`INSTALL_ON_WINDOWS`, unrun there); replaced when `REPORTER_VERSION` rises (raise it with any change to its
+  on Windows too (`INSTALL_ON_WINDOWS`, Destin 2026-12-19): there the hook holds each tool call about 60-120 ms while the runtime
+  starts (macOS/Linux: a few ms), measured on GitHub's runner, which also installs it into a real agy (`agy-dependencies.md`); replaced when `REPORTER_VERSION` rises (raise it with any change to its
   files); a copy the person removed or switched off is left alone. Settings card: one header button (Remove plugin / Add plugin / Switch plugin on), its explanation in the card's (i) and in Remove's question (`renderer/components/AgyPluginRow.tsx`).
 - **Without it** everything works; sub-agent cards say their steps are not shown, and search cards show ACP's text only.
 - The app's Claude Code hooks (`desktop/hook-scripts/`, the hook relay) take no part in Antigravity chats.
@@ -192,9 +193,9 @@ YouCoded reads.
 
 ## Out of v1
 
-Chats moving between devices (Mesh) and their sync; Android as host; the plugin on Windows; rewind; swarm and workflow cards
+Chats moving between devices (Mesh) and their sync; Android as host; rewind; swarm and workflow cards
 (`swarm`, `run_workflow` never recorded); editing or cancelling a message agy already took; API-key and enterprise sign-in; a switch
-for `--dangerously-skip-permissions`. Unrun: Windows and macOS (CI covers logic only), automatic compaction.
+for `--dangerously-skip-permissions`. Unrun: chats on Windows and macOS (the install and the plugin's hook ran on real runners; a signed-in chat did not), automatic compaction.
 
 ## Tests
 
