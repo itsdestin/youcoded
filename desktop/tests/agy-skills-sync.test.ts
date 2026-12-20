@@ -104,11 +104,12 @@ describe('AgySkillsSync', () => {
 
   // WHY (grader G5): agy records `source: claude-code` both for YouCoded's import and for one the person ran by hand (`agy plugin import claude`),
   // so the manifest cannot tell them apart. YouCoded removes only what its own record says it added: names absent before its import ran.
-  const handImport = (r: Rig, name: string) => {
+  // WHY an ISO time to the second: that is how real agy writes importedAt (recorded, Task 36); claims compare against it.
+  const handImport = (r: Rig, name: string, when = new Date()) => {
     const mf = path.join(r.home, '.gemini', 'config', 'import_manifest.json');
     let m: { imports: unknown[] } = { imports: [] };
     try { m = JSON.parse(fs.readFileSync(mf, 'utf8')); } catch { /* none yet */ }
-    m.imports.push({ name, source: 'claude-code', importedAt: 'by hand', components: ['skills'] });
+    m.imports.push({ name, source: 'claude-code', importedAt: when.toISOString().replace(/\.\d+Z$/, 'Z'), components: ['skills'] });
     fs.mkdirSync(path.dirname(mf), { recursive: true });
     fs.writeFileSync(mf, JSON.stringify(m));
   };
@@ -201,6 +202,34 @@ describe('AgySkillsSync', () => {
     setEnabled(r, 'alpha@youcoded', true);
     await r.sync.sync();
     expect(state(r).ours).toEqual(['alpha']);
+  });
+
+  // WHY (Task 36 re-review): an app that quit before importing X leaves X pending; if the person imports X by hand days later, it is theirs.
+  it('a pending name imported long after it was saved is the person\'s, not claimed', async () => {
+    const r = rig({ alpha: 'standard' });
+    await r.sync.sync();
+    const f = path.join(r.yc, AGY_IMPORT_STATE_FILE);
+    fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), pending: [{ name: 'gamma', at: Date.now() - 2 * 86_400_000 }] }));
+    handImport(r, 'gamma'); // now, two days after the entry was saved
+    setEnabled(r, 'alpha@youcoded', false);
+    expect((await r.sync.sync()).removed).toEqual(['alpha']); // gamma (not enabled in Claude) would be removed too if it were claimed
+    expect(state(r)).toMatchObject({ ours: [], pending: [] });
+    expect(r.manifest().map((e) => e.name)).toEqual(['gamma']);
+  });
+
+  // WHY: agy can be stopped at the time limit after writing its manifest but before printing; the claim comes from the manifest, not the output.
+  it('a run that timed out after agy imported still claims what is now in the manifest', async () => {
+    let cut = true;
+    const run: AgyRunner = async (...a) => {
+      const out = await runAgyPlugin(...a);
+      if (cut && a[1].includes('claude')) { cut = false; return { code: 1, stdout: '', stderr: 'timed out after 20000 ms' }; }
+      return out;
+    };
+    const r = rig({ alpha: 'standard', beta: 'standard' }, { run });
+    expect(await r.sync.sync()).toMatchObject({ reason: 'failed' });
+    expect(state(r)).toMatchObject({ ours: ['alpha', 'beta'], pending: [] });
+    setEnabled(r, 'alpha@youcoded', false);
+    expect((await r.sync.sync()).removed).toEqual(['alpha']);
   });
 
   it('two app processes syncing at once: everything they added is recorded, and removed once Claude disables it', async () => {

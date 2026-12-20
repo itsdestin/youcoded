@@ -83,6 +83,8 @@ export interface AgySkillsSyncOptions {
 }
 
 const pendingKey = (p: { name: string; at: number }) => `${p.at}:${p.name}`;
+/** agy's importedAt (to the second) is no later than the window after a pending entry was saved. WHY NaN fails: no time, no proof. */
+const importedInWindow = (importedAt: number, savedAt: number, window: number) => Number.isFinite(importedAt) && importedAt <= savedAt + window;
 
 /** agy loads only this much of a skill's text (measured: `agy plugin validate` warns "only the first 24000 are loaded"). */
 const SKILL_BODY_LIMIT = 24_000;
@@ -238,15 +240,17 @@ export class AgySkillsSync {
     await sweepStaging(this.opts.youcodedDir);
     // WHY read before importing: a name that is already there (the person's own import, or one from before YouCoded kept a record) is not
     // claimed even though our --force import prints it as [ok]; only a name our import brings in becomes ours.
-    const before = await this.manifestNames();
+    const beforeTimes = await this.manifestTimes();
+    const before = beforeTimes ? new Set(beforeTimes.keys()) : null;
     // WHY earlier runs' pending names are claimed here: they were saved just before an import whose run never reached its end (quit, crash,
-    // failed write) or belong to another app process (both share ~/.youcoded). Present now = that import brought them in. A name absent
-    // after twice the sync time limit never arrived; it is dropped so a later hand import of it is not claimed. Others are left for their run.
+    // failed write) or belong to another app process (both share ~/.youcoded). Present AND imported within the time window after the entry
+    // was saved (agy's own importedAt) = that import brought it in; imported later (the person, by hand, after the app quit before importing
+    // it) = theirs, and the entry is dropped. A name absent after the window never arrived; dropped too. Others are left for their run.
     const staleAfter = 2 * (this.opts.deadlineMs ?? 90_000);
     const settled = new Set<string>();
     const claimed = new Set<string>();
     for (const p of state?.pending ?? []) {
-      if (before?.has(p.name)) { claimed.add(p.name); settled.add(pendingKey(p)); }
+      if (beforeTimes?.has(p.name)) { if (importedInWindow(beforeTimes.get(p.name)!, p.at, staleAfter)) claimed.add(p.name); settled.add(pendingKey(p)); }
       else if (this.now() - p.at > staleAfter) settled.add(pendingKey(p));
     }
     // WHY saved before importing, and no import when it cannot be: see AgyImportState.pending. Unknown manifest = nothing to claim, nothing saved.
@@ -270,7 +274,10 @@ export class AgySkillsSync {
     // WHY a record kept only for names still present: one the person uninstalled is forgotten once a sync sees it gone (limits: AgyImportState.ours).
     // A state from before this record existed has none: nothing is claimed for it (never delete what we cannot prove we added).
     const ours = new Set([...(state?.ours ?? []).filter((name) => !before || before.has(name)), ...claimed]);
-    if (before) for (const name of imported) if (!before.has(name)) ours.add(name);
+    // WHY from the manifest and not agy's printed lines: a run stopped at its time limit after agy wrote the manifest but before it printed
+    // would otherwise clear its own pending entries and claim nothing. Same importedAt rule as above.
+    const afterTimes = await this.manifestTimes();
+    for (const p of mine) { const t = afterTimes?.get(p.name); if (t !== undefined && importedInWindow(t, p.at, staleAfter)) ours.add(p.name); }
     const removed = failures.length ? [] : await this.removeStale(agy, enabled, ours, failures);
     for (const name of removed) ours.delete(name);
     const notConverted = await this.findNotConverted(enabled, warningsBy, skippedBy);
@@ -282,7 +289,7 @@ export class AgySkillsSync {
     };
     // WHY merged with what is on disk now, not written over it: another app process may have saved its own pending names or claims meanwhile.
     // Only the pending entries this run settled are cleared; the record keeps only names still in the manifest.
-    const after = await this.manifestNames();
+    const after = removed.length ? await this.manifestNames() : (afterTimes ? new Set(afterTimes.keys()) : null);
     await this.updateState((disk) => {
       const all = new Set([...(disk.ours ?? []), ...ours]);
       for (const name of removed) all.delete(name);
@@ -321,8 +328,8 @@ export class AgySkillsSync {
   }
 
   // ── removals ──────────────────────────────────────────────────────────────────────────────────────────────────────
-  /** The `imports` list of agy's own import manifest (names and sources only, nothing else under ~/.gemini); [] when there is none, null when unreadable. */
-  private async readManifest(): Promise<Array<{ name?: unknown; source?: unknown }> | null> {
+  /** The `imports` list of agy's own import manifest (names, sources and import times only, nothing else under ~/.gemini); [] when there is none, null when unreadable. */
+  private async readManifest(): Promise<Array<{ name?: unknown; source?: unknown; importedAt?: unknown }> | null> {
     let raw: string;
     try { raw = await fs.promises.readFile(path.join(this.home, '.gemini', 'config', 'import_manifest.json'), 'utf8'); }
     catch (error) { return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? [] : null; /* benign: no manifest = nothing was ever imported */ }
@@ -331,8 +338,14 @@ export class AgySkillsSync {
 
   /** The names in agy's manifest, or null when it cannot be read (then nothing new is claimed as ours this run). */
   private async manifestNames(): Promise<Set<string> | null> {
+    const times = await this.manifestTimes();
+    return times ? new Set(times.keys()) : null;
+  }
+
+  /** Each manifest name with its `importedAt` in ms (NaN when missing or unreadable), or null when the manifest cannot be read. */
+  private async manifestTimes(): Promise<Map<string, number> | null> {
     const imports = await this.readManifest();
-    return imports ? new Set(imports.flatMap((e) => (typeof e?.name === 'string' ? [e.name] : []))) : null;
+    return imports ? new Map(imports.flatMap((e) => (typeof e?.name === 'string' ? [[e.name, typeof e.importedAt === 'string' ? Date.parse(e.importedAt) : NaN] as const] : []))) : null;
   }
 
   /**

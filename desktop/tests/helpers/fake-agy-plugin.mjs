@@ -27,7 +27,8 @@ function main() {
     const have = m.imports.find((e) => e.name === j.name);
     if (have && !force) { console.log(`  [skip]  ${j.name} (already imported, use --force to re-import)`); return; }
     m.imports = m.imports.filter((e) => e.name !== j.name);
-    m.imports.push({ name: j.name, source: 'claude-code', importedAt: 'now', components: ['skills'] });
+    // importedAt as real agy writes it (recorded 2026-12-19): ISO time to the second.
+    m.imports.push({ name: j.name, source: 'claude-code', importedAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z'), components: ['skills'] });
     fs.mkdirSync(path.join(cfg, 'plugins', j.name), { recursive: true });
     fs.writeFileSync(path.join(cfg, 'plugins', j.name, 'copied-from'), dir);
     console.log(`  [ok]    ${j.name}`);
