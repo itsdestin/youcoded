@@ -39,6 +39,7 @@
 import { LABEL, concat, ctEqual, sha256, toHex, utf8, type Bytes } from './bytes';
 import { CborValue, asArray, asBytes, asMap, asText, asUint, decode, encode, onlyKeys, type CborMap } from './cbor';
 import { MeshCryptoError, guard } from './errors';
+import { foldAt, plausibleAt } from '../control/clock';
 import { deviceIdFor, requireAgreeKey, setIdFor, signWith, verifySig, type DeviceIdentity } from './identity';
 import { MAX_ADMISSIONS_PER_SIGNER, MAX_KNOWN_KEYS, MAX_SET_DEVICES, ROSTER_MAX_PER_SIGNER } from './limits';
 
@@ -195,12 +196,9 @@ function readSuperHost(body: unknown): Buffer | null {
   onlyKeys(m, ['to'], 'super-host body');
   return m.to === null ? null : asBytes(m.to, 'super-host to', 16);
 }
-/** The time the role comparison looks at. WHY a ceiling (the same rule as the control log's `foldAt`): `at` is any whole number a member picks, and a far-future value must not be able to win every later race.
+/** The time the role comparison looks at: the control log's own `foldAt` (one set of limits, control/clock.ts). WHY a ceiling: `at` is any whole number a member picks, and a far-future value must not be able to win every later race.
  *  A time past 1 January 2100 counts as no time at all, so it loses to any real time and a tie is broken by ids. A fixed number, never "now": every device must pick the same winner. */
-const ROLE_MAX_AT = Date.UTC(2100, 0, 1);
-export const roleAt = (at: number): number => (at > ROLE_MAX_AT ? 0 : at);
-/** How far past this device's clock a role entry's time may be and still count when this device lifts its own next entry above it (a day, the control log's `MAX_FUTURE_MS`). */
-export const ROLE_MAX_FUTURE_MS = 24 * 3600_000;
+export const roleAt = foldAt;
 export const makeRenameEntry = (signer: DeviceIdentity, name: string, seen: Bytes[], at: number): SignedEntry =>
   signEntry(signer, { kind: 'rename', body: { name: sanitizeDeviceName(name) }, seen, at });
 
@@ -350,7 +348,7 @@ export class RosterVerifier implements VerifiedRoster {
   /** The largest signed time among held `super-host` statements that look real (not more than a day past `nowMs`): a device writing its own next one goes above it. */
   latestRoleAt(nowMs: number): number {
     let m = 0;
-    for (const e of this.#order) if (e.kind === 'super-host' && e.at <= nowMs + ROLE_MAX_FUTURE_MS) m = Math.max(m, e.at);
+    for (const e of this.#order) if (e.kind === 'super-host' && plausibleAt(e.at, nowMs)) m = Math.max(m, e.at);
     return m;
   }
   /** Devices removed by an effective removal. */

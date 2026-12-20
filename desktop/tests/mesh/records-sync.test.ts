@@ -196,6 +196,17 @@ describe('a device that switches later (the import compares times, field by fiel
     await W.until(async () => (await tagLabels('A'))[0]?.startsWith('Laptop name') && (await tagLabels('B'))[0]?.startsWith('Laptop name'), 'the newer laptop rename wins on both', 60_000);
     expect((await W.devs.A.svc.settingTimesOf(tagKey('tag_late'))).label).toBe(Date.parse('2026-03-01T00:00:00.000Z'));   // stamped with its original time
   }, 120_000);
+  it('a far-future file date is held to a day past this clock when imported, so it cannot lift every later edit out of reach', async () => {
+    const { A } = await start();
+    tagFile('A', 'Restored from a wrong clock', '4000-01-01T00:00:00.000Z');
+    attach('A', A.svc); await sides.A.ready;
+    await W.until(async () => (await tagLabels('A'))[0]?.startsWith('Restored'), 'the tag is in the Mesh', 60_000);
+    const at = (await A.svc.settingTimesOf(tagKey('tag_late'))).label;
+    expect(at).toBeGreaterThan(0);
+    expect(at).toBeLessThanOrEqual(Date.now() + 24 * 3600_000);          // never the year 4000
+    await A.svc.setSetting(tagKey('tag_late'), 'label', 'Edited afterwards');   // a later edit still goes through
+    expect((await A.svc.settingsOf(tagKey('tag_late'))).label).toBe('Edited afterwards');
+  }, 120_000);
   it('a local field OLDER than the Mesh\'s gives way, and the file takes the Mesh\'s value', async () => {
     const { A, B } = await start();
     tagFile('A', 'Desktop name', '2026-03-01T00:00:00.000Z');

@@ -15,6 +15,7 @@ import { onLocalRecordChange, type RecordChange } from './conversations/record-c
 import { applyRemoteTag, readTagsForImport } from './conversations/tag-registry';
 import { applyRemoteProject, readProjectsForImport } from './sync-spaces/project-registry';
 import { repoNameForSpace } from './sync-spaces/space-manager';
+import { clampAt } from './mesh/control/clock';
 import { cleanedSetting, projectKey, recordIdOf, scopeOfKey, tagKey, type SettingValue } from './mesh/control/settings';
 import { PAGES_DIR } from './pages/pages-store';
 import { applyChatModes, chatModesOf, EFFORT_VALUES, type ChatModes } from './chat-modes';
@@ -113,7 +114,10 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
   //   * the local value is older (or the same): it gives way, and the apply pass below then writes the Mesh's value into the file.
   // WHY the original time is kept exactly (keepAt): the usual "at least 1 after everything seen" lift would stamp an old value as if it were new. A stopped / removed project (sticky) has no time to compare: it goes in whenever the Mesh does not already say true.
   // WHY this is safe to repeat and for two devices at once: once a value is in, the next pass finds the same value (nothing written); two devices importing the same record write the same time and value.
-  async function putField(key: string, have: Record<string, SettingValue>, times: Record<string, number>, f: { field: string; value: SettingValue; at: number }, sticky: boolean): Promise<void> {
+  async function putField(key: string, have: Record<string, SettingValue>, times: Record<string, number>, f0: { field: string; value: SettingValue; at: number }, sticky: boolean): Promise<void> {
+    // WHY clamped (the control log's clock rule, control/clock.ts): `at` here comes from a FILE's date, which can be anything (a restored backup, a wrong clock, a hand-made value in the far future). Kept exactly it would be
+    // written as the entry's time and lift every later time past what the log's wire format can hold. clampAt holds it to a day past this device's clock; a time that is not a number counts as no time.
+    const f = { ...f0, at: Number.isFinite(f0.at) ? clampAt(f0.at, Date.now()) : 0 };
     if (!(f.field in have)) { await mesh.setSetting(key, f.field, f.value, f.at, true); return; }
     if (have[f.field] === f.value) return;
     if (sticky ? have[f.field] !== true && f.value === true : f.at > (times[f.field] ?? 0)) await mesh.setSetting(key, f.field, f.value, f.at, true);

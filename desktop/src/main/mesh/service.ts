@@ -39,7 +39,8 @@ import { encodeStatement, signStatement } from './crypto/generation';
 import { DeviceCore, GenBook, type Out } from './device-core';
 import { deviceIdFor, setIdFor, type DeviceIdentity } from './crypto/identity';
 import { deriveRootId } from './replicator/directory';
-import { makeAddEntry, makeGenesisEntry, makeKeeperEntry, makeRemoveEntry, makeRenameEntry, makeSuperHostEntry, ROLE_MAX_FUTURE_MS, sanitizeDeviceName, parseEntry, encodeEntry, seenForNextEntry, signEntry, type RosterDevice, type SignedEntry } from './crypto/roster';
+import { clampAt } from './control/clock';
+import { makeAddEntry, makeGenesisEntry, makeKeeperEntry, makeRemoveEntry, makeRenameEntry, makeSuperHostEntry, sanitizeDeviceName, parseEntry, encodeEntry, seenForNextEntry, signEntry, type RosterDevice, type SignedEntry } from './crypto/roster';
 import { asMap, type CborValue } from './crypto/cbor';
 import { MeshCryptoError } from './crypto/errors';
 import { JoinFlow } from './join-flow';
@@ -916,7 +917,7 @@ export class MeshService {
   private writeRoleStatement(to: Buffer | null): Promise<void> {
     return this.serial(async () => {
       const nowMs = this.now();
-      const at = Math.min(Math.max(nowMs, this.roster.latestRoleAt(nowMs) + 1), nowMs + ROLE_MAX_FUTURE_MS);
+      const at = clampAt(Math.max(nowMs, this.roster.latestRoleAt(nowMs) + 1), nowMs); // WHY clampAt: the control log's one limit on how far past this clock a time may go (control/clock.ts)
       const entry = makeSuperHostEntry(this.id, to, seenForNextEntry(this.roster.entries, this.id.deviceId), at);
       // WHY not queued for the relay: like the old marker, the role is between devices; the relay only vouches for who may connect
       await this.roster.append(entry);
