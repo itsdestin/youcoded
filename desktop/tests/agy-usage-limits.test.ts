@@ -39,6 +39,20 @@ describe('when the limits are read', () => {
     expect((await asked)![0].five_hour!.utilization).toBe(100);
   });
 
+  it('signed in with no chat open, opening the card still reads the limits, at most once a minute', async () => {
+    const s = reader(() => RAW);
+    const r = rig([opened('S', gemini)], { usage: s.usage, now: s.clock });
+    await r.manager.create('c', { cwd: tmp });
+    await vi.waitFor(() => expect(r.manager.usageForStatus()).not.toBeNull());
+    await r.manager.destroy('c');
+    expect(r.manager.status().state).toBe('ready'); // signed in, as the chat found
+    const asked = r.manager.refreshUsage();
+    expect(s.run).toHaveBeenCalledTimes(1); // inside the minute: waits for it rather than reading again
+    s.minutePasses();
+    expect(await asked).toHaveLength(2);
+    expect(s.run).toHaveBeenCalledTimes(2);
+  });
+
   it('opening it while a read is running waits for that read, not for another minute', async () => {
     const s = reader(() => RAW);
     let finish!: () => void;

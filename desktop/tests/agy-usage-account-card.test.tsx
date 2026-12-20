@@ -15,6 +15,7 @@ import { getByHint } from './helpers/hint-queries';
 import { parseAgyUsage } from '../src/main/agy/usage';
 import { agyGroupFor, type AgyUsage } from '../src/shared/agy-usage';
 import { resetAgyNotice } from '../src/renderer/state/agy-notice';
+import { getAgyUsageHeld, noteAgyUsage, resetAgyUsageHeldForTests } from '../src/renderer/state/agy-usage-held';
 import { cancelSignIn, resetSignIn } from '../src/renderer/state/provider-sign-in-store';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import type { AgyAccountStatus } from '../src/shared/agy-account-types';
@@ -24,7 +25,10 @@ const recorded = parseAgyUsage(fs.readFileSync(path.join(__dirname, 'fixtures/ag
 const RECORDED_AT = new Date('2026-12-16T22:00:00Z');
 
 let status: AgyAccountStatus;
-let statusFeed: ((data: any) => void) | null;
+// Every status:data listener added, and every one removed. Real main sends status only when it changes (status-push-gate.ts), so this
+// mock never calls a listener: a card opened later must manage without a push.
+let statusListeners: Array<(data: any) => void>;
+let removed: unknown[];
 let refreshAnswer: AgyUsage | null;
 const refreshAgyUsage = vi.fn(async () => refreshAnswer);
 const tick = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -33,7 +37,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
   vi.setSystemTime(RECORDED_AT);
   status = { state: 'signed-in' };
-  statusFeed = null;
+  statusListeners = []; removed = [];
   refreshAnswer = null;
   (window as any).localStorage = {
     _s: {} as Record<string, string>,
@@ -48,13 +52,15 @@ beforeEach(() => {
     providers: { refreshAgyUsage },
     tags: { list: async () => [] },
     session: { getMeta: async () => ({}) },
+    // As preload does: `on.statusData` returns the handler, and `off(channel, handler)` removes it.
     on: {
       tagsChanged: () => () => {}, sessionMetaChanged: () => () => {},
-      statusData: (cb: (data: any) => void) => { statusFeed = cb; return () => { statusFeed = null; }; },
+      statusData: (cb: (data: any) => void) => { statusListeners.push(cb); return cb; },
     },
+    off: (_channel: string, handler: unknown) => { removed.push(handler); },
   };
 });
-afterEach(() => { resetAgyNotice(); cancelSignIn('antigravity'); resetSignIn('antigravity'); cleanup(); vi.useRealTimers(); vi.clearAllMocks(); delete (window as any).claude; });
+afterEach(() => { resetAgyUsageHeldForTests(); resetAgyNotice(); cancelSignIn('antigravity'); resetSignIn('antigravity'); cleanup(); vi.useRealTimers(); vi.clearAllMocks(); delete (window as any).claude; });
 
 describe('the usage chip in an Antigravity chat', () => {
   it('opens the Cloud providers page like the ChatGPT chip, not the in-chat /usage card', () => {
@@ -81,10 +87,9 @@ describe('the usage chip in an Antigravity chat', () => {
 describe('the Antigravity account card', () => {
   const bars = () => screen.queryAllByRole('progressbar');
 
-  it('signed in: every model group with its 5-hour and 7-day bars, from the recorded numbers', async () => {
+  it('signed in: every model group with its 5-hour and 7-day bars, from the numbers the app already holds, with no status push', async () => {
+    noteAgyUsage(recorded); // App heard them at launch; nothing new arrives after the card opens
     const { container } = render(<AntigravityBlock />);
-    await tick();
-    act(() => statusFeed?.({ agyUsage: recorded }));
     await tick();
     const text = container.textContent ?? '';
     expect(text).toContain('Gemini Models');
@@ -97,44 +102,70 @@ describe('the Antigravity account card', () => {
     expect(bars()).toHaveLength(4);
   });
 
-  it('asks for newer numbers once when opened, and shows them when they come', async () => {
+  it('asks main for a reading once when opened, and shows it when it comes, with nothing held before', async () => {
+    refreshAnswer = recorded;
+    const { container } = render(<AntigravityBlock />);
+    await tick();
+    expect(refreshAgyUsage).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('Gemini Models');
+    expect(getAgyUsageHeld()).toEqual(recorded); // kept for the next screen that opens
+  });
+
+  it('a newer reading replaces the held one; a later push of the same numbers asks nothing more', async () => {
+    noteAgyUsage(recorded);
     const newer: AgyUsage = recorded.map((g) => g.name === 'Gemini Models' ? { ...g, five_hour: { ...g.five_hour!, utilization: 30 } } : g);
     refreshAnswer = newer;
     const { container } = render(<AntigravityBlock />);
     await tick();
-    expect(refreshAgyUsage).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain('30%');
-    // A later status push from main carries the same reading; nothing asks again.
-    act(() => statusFeed?.({ agyUsage: newer }));
+    act(() => noteAgyUsage(newer));
     await tick();
     expect(refreshAgyUsage).toHaveBeenCalledTimes(1);
   });
 
-  it.each([['null', null], ['an empty list', []]] as const)('a refresh that brings %s keeps the numbers already shown', async (_label, nothing) => {
-    let answer!: (u: AgyUsage | null) => void;
-    refreshAgyUsage.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+  it.each([['null', null], ['an empty list', []]] as const)('a reading that brings %s keeps the numbers already shown', async (_label, nothing) => {
+    noteAgyUsage(recorded);
+    refreshAnswer = nothing as unknown as AgyUsage | null;
     const { container } = render(<AntigravityBlock />);
     await tick();
-    act(() => statusFeed?.({ agyUsage: recorded }));
-    await act(async () => { answer(nothing as AgyUsage | null); });
     expect(container.textContent).toContain('Gemini Models');
   });
 
-  it('signed in with no figures (no chat open yet, or an older agy): no bars, like the Claude Code card without a reading', async () => {
+  it('leaves no status listener behind: opening and closing the card adds none, or removes every one it added', async () => {
+    noteAgyUsage(recorded);
+    const { unmount } = render(<AntigravityBlock />);
+    await tick();
+    unmount();
+    expect(statusListeners.filter((h) => !removed.includes(h))).toEqual([]);
+  });
+
+  it('keeps the numbers while the sign-in is only being re-checked (cannot tell), and reads again once signed in', async () => {
+    noteAgyUsage(recorded);
+    status = { state: 'unknown' };
     const { container } = render(<AntigravityBlock />);
     await tick();
-    act(() => statusFeed?.({ agyUsage: null }));
+    expect(bars()).toHaveLength(4);
+    expect(refreshAgyUsage).not.toHaveBeenCalled(); // not known to be signed in: no reading asked for
+    status = { state: 'signed-in' };
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await tick();
+    expect(bars()).toHaveLength(4);
+    expect(container.textContent).toContain('Signed in with your Google account');
+    expect(refreshAgyUsage).toHaveBeenCalledTimes(1);
+  });
+
+  it('signed in with no figures (no reading yet, or an older agy): no bars, like the Claude Code card without a reading', async () => {
+    const { container } = render(<AntigravityBlock />);
     await tick();
     expect(container.textContent).toContain('Signed in with your Google account');
     expect(container.textContent).not.toContain('limit');
     expect(bars()).toHaveLength(0);
   });
 
-  it.each([['signed-out'], ['not-installed']] as const)('%s: no bars and no usage read, even with old numbers on the feed', async (state) => {
+  it.each([['signed-out'], ['not-installed']] as const)('%s: no bars and no usage read, even with old numbers held', async (state) => {
     status = { state };
+    noteAgyUsage(recorded);
     const { container } = render(<AntigravityBlock />);
-    await tick();
-    act(() => statusFeed?.({ agyUsage: recorded }));
     await tick();
     expect(container.textContent).not.toContain('Gemini Models');
     expect(bars()).toHaveLength(0);

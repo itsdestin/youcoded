@@ -11,6 +11,7 @@ vi.mock('@xterm/addon-webgl', async () => (await import('./helpers/busy-app-prob
 import AttentionBanner from '../src/renderer/components/AttentionBanner';
 import { isAppCommandInAgyChat } from '../src/renderer/state/agy-slash-commands';
 import { resetAgySideForTests } from '../src/renderer/state/agy-side-store';
+import { getAgyUsageHeld, resetAgyUsageHeldForTests } from '../src/renderer/state/agy-usage-held';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 import { AGY_ID, agySession, mountAgyApp } from './helpers/mount-agy-app';
 
@@ -27,7 +28,7 @@ const agyUsage = [
 ];
 const claudeUsage = { five_hour: win(91), seven_day: win(92) };
 
-beforeEach(() => { resetAgySideForTests(); });
+beforeEach(() => { resetAgySideForTests(); resetAgyUsageHeldForTests(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 async function mount() {
@@ -119,6 +120,15 @@ describe('the status bar chips', () => {
     expect(row.textContent).toBe('5-hour limitUnknown');
     expect(screen.queryByRole('progressbar', { name: '5-hour limit' })).toBeNull();
     expect(screen.getByRole('progressbar', { name: '7-day limit' })).toBeInTheDocument();
+  });
+});
+
+describe('the numbers the window holds for screens opened later', () => {
+  it('every status push is kept, so Settings shows the limits without waiting for the next change; signed out clears them', async () => {
+    const box = await mount();
+    expect(getAgyUsageHeld()).toEqual(agyUsage);
+    act(() => box.status({ usage: claudeUsage, chatgptUsage: null, agyUsage: null }));
+    expect(getAgyUsageHeld()).toBeNull();
   });
 });
 

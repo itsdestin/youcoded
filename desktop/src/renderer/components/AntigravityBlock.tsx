@@ -14,6 +14,7 @@ import { getAgyNotice, subscribeAgyNotice } from '../state/agy-notice';
 import { AGY_INSTALL_FAILED, AGY_INSTALL_PAGE, useAgyInstall } from '../hooks/useAgyInstall';
 import { PlanWindows } from './plan-windows';
 import type { AgyUsage } from '../../shared/agy-usage';
+import { getAgyUsageHeld, noteAgyUsage, subscribeAgyUsageHeld } from '../state/agy-usage-held';
 
 // The Antigravity card on Settings → Cloud providers: the same row, words and shared sign-in flow as the Claude Code and ChatGPT cards.
 // WHY its own file: ModelProvidersPopup.tsx is long already; the row and the notice are imported from it, so the cards cannot drift.
@@ -30,22 +31,20 @@ function withPlugin(pluginButton: React.ReactNode, own: React.ReactNode): React.
 }
 
 /**
- * The plan's limits for this card, every model group: what status:data carries (main's last reading), plus ONE ask for newer numbers each
- * time the card is shown signed in. WHY the same feed as the chat's chip: the card and the status bar must never disagree. The ask goes
- * through main's one reader, so it keeps the at-most-once-a-minute rule, and main answers null (nothing started) when no Antigravity chat
- * is open: looking at Settings never starts agy by itself. A null answer keeps whatever is shown.
+ * The plan's limits for this card, every model group. They come from what this window already holds (state/agy-usage-held.ts, which App
+ * fills from every status:data push since launch), so the card shows them at once: main sends status only when it changes, so a card
+ * opened later would otherwise wait for a push that may never come. WHY no listener of its own: nothing to leak, nothing to remove.
+ * `read` = known to be signed in: then ONE reading is asked for each time the card opens, through main's single reader (at most once a
+ * minute; main/agy/manager.ts refreshUsage). A null or empty answer keeps what is held.
  */
-function useAgyPlanUsage(active: boolean): AgyUsage | null {
-  const [usage, setUsage] = useState<AgyUsage | null>(null);
+function useAgyPlanUsage(read: boolean): AgyUsage | null {
+  const usage = useSyncExternalStore(subscribeAgyUsageHeld, getAgyUsageHeld);
   useEffect(() => {
-    if (!active) return;
-    const off = window.claude.on?.statusData?.((data: any) => setUsage(data?.agyUsage ?? null));
-    let live = true;
-    void Promise.resolve(window.claude.providers?.refreshAgyUsage?.()).then((newer) => { if (live && Array.isArray(newer) && newer.length) setUsage(newer); }) // WHY not just truthy: an empty list is no reading either
+    if (!read) return;
+    void Promise.resolve(window.claude.providers?.refreshAgyUsage?.()).then((newer) => { if (Array.isArray(newer) && newer.length) noteAgyUsage(newer); }) // WHY: no reading is not "no numbers"
       .catch(() => { /* benign: the card keeps the numbers it has; they also refresh after every Antigravity turn */ });
-    return () => { live = false; off?.(); };
-  }, [active]);
-  return active ? usage : null;
+  }, [read]);
+  return usage;
 }
 
 export function AntigravityBlock() {
@@ -60,8 +59,10 @@ export function AntigravityBlock() {
   const [signOutOpen, setSignOutOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const agyInstall = useAgyInstall();
-  // WHY only signed in: as on the Claude Code and ChatGPT cards, the bars belong to an account; signed out or missing shows none.
   const planUsage = useAgyPlanUsage(shown && status?.state === 'signed-in');
+  // WHY shown unless known signed out or missing: as on the Claude Code and ChatGPT cards, the bars belong to an account. "Cannot tell"
+  // (a sign-in check that did not answer) keeps the last numbers instead of blinking them out; main drops them itself when the account goes.
+  const showUsage = !!status && status.state !== 'signed-out' && status.state !== 'not-installed';
   useScreenOpen('settings/assistant/cloud/antigravity/sign-out', () => setSignOutOpen(true));
 
   // `refresh` asks Antigravity itself: it may have been signed in or out in a terminal since the app last heard.
@@ -159,7 +160,7 @@ export function AntigravityBlock() {
       >
         {/* The bars the Claude Code and ChatGPT cards draw (plan-windows.tsx), once per model group: Antigravity meters each group
             separately ("Gemini Models", "Claude and GPT models"), so the group's own name sits over its pair. Nothing when no figures. */}
-        {planUsage?.length ? (
+        {showUsage && planUsage?.length ? (
           <div className="space-y-3">
             {planUsage.map((group) => (
               <div key={group.name}>

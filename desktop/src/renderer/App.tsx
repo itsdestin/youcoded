@@ -157,6 +157,7 @@ import { handleAgySideUpdate, AGY_COMMAND_EVENT } from './state/agy-side-feed';
 import { runSettingsCommand } from './state/run-settings-command';
 import { agyContextLeft, forgetAgySide, getAgySide } from './state/agy-side-store';
 import { agyGroupFor, type AgyUsage } from '../shared/agy-usage';
+import { noteAgyUsage } from './state/agy-usage-held';
 import { agyErrorCopy } from './utils/agy-error-copy';
 import { reportAgyFailure } from './state/agy-sign-in-retry';
 import { useAgyModeCycle } from './hooks/useAgyModeCycle';
@@ -1648,6 +1649,7 @@ function AppInner() {
       if (json === lastStatusJsonRef.current) return;
       lastStatusJsonRef.current = json;
       noteAgyNotice(data.agyNotice);
+      noteAgyUsage(data.agyUsage); // WHY here: main sends status only when it changes, so a Settings card opened later reads the held copy
       const chatgptUsage = pruneExpiredUsage(data.chatgptUsage);
       // Signed in or signed out since the last push → the list of providers and
       // models has changed, so anything showing "which plan is this session on"

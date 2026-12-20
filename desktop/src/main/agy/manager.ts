@@ -192,7 +192,7 @@ export class AgyManager {
       this.observe(state);
       if (state !== 'ready') return;
       this.probeFailedAt = 0; // WHY: the model list that could not be fetched while signed out may be asked for again at once
-      // WHY only with a chat open and no numbers: accountChanged dropped the old account's, and only a chat shows them (see refreshUsage).
+      // WHY only with a chat open and no numbers: accountChanged dropped the old account's. With no chat, the Settings card asks itself on open (refreshUsage).
       if (this.hosts.size > 0 && !this.deps.usage?.current()) this.deps.usage?.refresh();
     },
     checkFailed: () => { this.probeFailedAt = (this.deps.now ?? Date.now)(); },
@@ -501,11 +501,14 @@ export class AgyManager {
   usageForStatus(): AgyUsage | null { return pruneAgyUsage(this.deps.usage?.current() ?? null, (this.deps.now ?? Date.now)()); }
 
   /**
-   * The person opened the usage card: ask for newer numbers and answer with them when they arrive (null = none came; the card keeps what it
-   * has). Only with a chat open, so looking at usage never starts agy by itself.
+   * The person opened the usage card or the Settings card: ask for newer numbers and answer with them when they arrive (null = none came;
+   * the screen keeps what it holds). With a chat open, or with none while Antigravity is known to be signed in (Destin, 19 Dec: the
+   * Antigravity card shows usage "like we do for claude/gpt", which read on open). WHY not otherwise: signed out or never checked, there is
+   * no account to read for. Either way the one reader keeps its at-most-once-a-minute rule; `agy usage` starts no chat turn.
    */
   async refreshUsage(): Promise<AgyUsage | null> {
-    if (this.hosts.size === 0 || !this.deps.usage) return null;
+    if (!this.deps.usage) return null;
+    if (this.hosts.size === 0 && this.observed.state !== 'ready') return this.usageForStatus();
     return pruneAgyUsage(await this.deps.usage.soonestReading(), (this.deps.now ?? Date.now)());
   }
 

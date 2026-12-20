@@ -868,12 +868,18 @@ function chatgptUsageFixture() {
   };
 }
 
-/** The Antigravity plan's limits on status:data (as main's agy.usageForStatus sends them), so the Antigravity card on Cloud providers
- *  draws its bars. Groups, names and numbers are the recording's (tests/fixtures/agy/usage.json: Gemini 96% / 95% left → 4% / 5% used;
- *  the other group untouched, so no reset time); only the reset times move with the clock so the bars never read "resetting".
- *  `?agyUsage=none` = no figures (no chat open yet, or an older agy); `?agyUsage=limit` = the Gemini 5-hour limit used up. */
+/** The Antigravity plan's limits, as `agy usage --json` reads them. Groups, names and numbers are the recording's
+ *  (tests/fixtures/agy/usage.json: Gemini 96% / 95% left → 4% / 5% used; the other group untouched, so no reset time); only the reset
+ *  times move with the clock so the bars never read "resetting".
+ *  Where they come from, as in the real app: main holds none at launch (no chat has run), so status:data carries none; the Antigravity card
+ *  asks main for a reading when it opens signed in (providers.refreshAgyUsage below), and that answer is what it draws.
+ *  `?agyUsage=none` = no reading comes (an older agy); `?agyUsage=limit` = the Gemini 5-hour limit used up;
+ *  `?agyUsage=held` = numbers already on status:data at launch (a chat ran earlier). */
+function agyUsagePin(): string | null {
+  return typeof location !== 'undefined' ? new URLSearchParams(location.search).get('agyUsage') : null;
+}
 function agyUsageFixture() {
-  const pin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('agyUsage') : null;
+  const pin = agyUsagePin();
   if (pin === 'none') return null;
   const gemini = ['Gemini 4 Neon', 'Gemini 4 Carbon', 'Gemini 4 Hydrogen', 'Orchestrator (Neon)', 'Orchestrator (Carbon)', 'Orchestrator (Argon)'];
   return [
@@ -1611,9 +1617,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       }
       return p;
     }),
-    // What main answers with no Antigravity chat open (agy/manager.ts refreshUsage): nothing new; the card keeps status:data's numbers.
-    // WHY written out: the catch-all would answer [] — an empty reading that wiped the bars.
-    refreshAgyUsage: async () => null,
+    // What main answers (agy/manager.ts refreshUsage): a reading while signed in, else what it holds (none here).
+    // WHY written out: the catch-all would answer [] — no reading at all.
+    refreshAgyUsage: async () => (agyStatus.state === 'signed-in' ? agyUsageFixture() : null),
     // The real reply carries Antigravity's own rows after the others (main/agy/catalog-rows.ts); a few fake ones keep the picker's rows drawable here.
     catalog: async () => [...store.getState().catalog, ...WORKBENCH_AGY_ROWS],
     upsert: async (config: any) => {
@@ -3787,7 +3793,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
         cb({
           usage: fixture.usage,
           chatgptUsage: chatgptUsageFixture(),
-          agyUsage: agyUsageFixture(),
+          agyUsage: agyUsagePin() === 'held' ? agyUsageFixture() : null, // see agyUsageFixture: none held at launch by default
           agyNotice: { needed: agyNoticeNeeded(), plugin: true },
           announcement: announcementSwitch(),
           updateStatus: updateStatusSwitch(),
