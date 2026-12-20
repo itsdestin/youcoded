@@ -34,7 +34,9 @@ function fakeRelease(o: { version: string; tamper?: 'signature' | 'file' | 'wron
   const assets = [{ name, browser_download_url: `${BASE}/v${o.version}/${name}` }, { name: 'youcoded-release.json', browser_download_url: `${BASE}/v${o.version}/youcoded-release.json` }, { name: 'youcoded-release.json.sig', browser_download_url: `${BASE}/v${o.version}/youcoded-release.json.sig` }];
   const listing = [{ tag_name: `v${o.version}`, draft: false, prerelease: /-/.test(o.version), html_url: 'x', assets: o.tamper === 'none-signed' ? assets.slice(0, 1) : assets }];
   const bodies = new Map<string, Buffer>([[assets[0].browser_download_url, served], [assets[1].browser_download_url, manifest], [assets[2].browser_download_url, sig]]);
-  return { listing, bodies, publicKeyPem };
+  const L = 'https://github.com/itsdestin/youcoded/releases/latest/download';
+  const withDirectLinks = (): void => { bodies.set(`${L}/youcoded-release.json`, manifest); bodies.set(`${L}/youcoded-release.json.sig`, sig); };
+  return { listing, bodies, publicKeyPem, withDirectLinks };
 }
 
 /** The same scripted-response trick the download engine's own tests use: a fake `https.get` that answers from a table. */
@@ -52,7 +54,7 @@ function fakeGet(bodies: Map<string, Buffer>) {
 }
 
 const depsFor = (rel: ReturnType<typeof fakeRelease>, over: Partial<AppImageSourceDeps> = {}): AppImageSourceDeps => ({
-  arch: 'x64', currentVersion: '0.0.0', say: () => undefined, publicKeyPem: rel.publicKeyPem,
+  arch: 'x64', currentVersion: '0.0.0', say: () => undefined, sleep: async () => undefined, publicKeyPem: rel.publicKeyPem,
   getJson: async () => rel.listing,
   fetchBuffer: async (url) => { const b = rel.bodies.get(url); if (!b) throw new Error('404'); return b; },
   download: async (url, dir) => (await createUpdateInstaller({ cacheDir: dir, platform: 'linux', httpsGet: fakeGet(rel.bodies) as never, onProgress: () => undefined }).startDownload(url)).filePath,
@@ -80,6 +82,32 @@ describe('downloading the official AppImage for a package install', () => {
     let asked = 0;
     await expect(downloadOfficialAppImage(depsFor(rel, { arch: 'arm64', getJson: async () => { asked++; return rel.listing; } }), tmp('dl-'))).rejects.toBeInstanceOf(AppImageDownloadError);
     expect(asked).toBe(0);
+  });
+});
+
+describe('the download avoids the hourly-limited listing and has a version floor', () => {
+  it('uses the plain download links when they work, and never asks the listing', async () => {
+    const rel = fakeRelease({ version: '1.4.0' }); rel.withDirectLinks();
+    let listed = 0;
+    const got = await downloadOfficialAppImage(depsFor(rel, { getJson: async () => { listed++; throw new Error('http 403'); } }), tmp('dl-'));
+    expect(got.version).toBe('1.4.0'); expect(listed).toBe(0);
+  });
+  it('tries a failing link again after a wait, and falls back to the listing when the links are not there', async () => {
+    const rel = fakeRelease({ version: '1.4.0' }); rel.withDirectLinks();
+    const waits: number[] = []; let fails = 2;
+    const base = depsFor(rel);
+    const got = await downloadOfficialAppImage({ ...base, sleep: async (ms) => { waits.push(ms); }, fetchBuffer: async (u, m) => { if (fails-- > 0) throw new Error('http 403'); return base.fetchBuffer(u, m); } }, tmp('dl-'));
+    expect(got.version).toBe('1.4.0'); expect(waits.length).toBeGreaterThan(0);
+    const plain = fakeRelease({ version: '1.4.0' });          // no plain links: the listing is used
+    expect((await downloadOfficialAppImage(depsFor(plain), tmp('dl-'))).version).toBe('1.4.0');
+  });
+  it('refuses a signed release older than the running app, and accepts the same version', async () => {
+    const old = fakeRelease({ version: '1.0.0' }); old.withDirectLinks();
+    await expect(downloadOfficialAppImage(depsFor(old, { currentVersion: '1.2.0' }), tmp('dl-'))).rejects.toMatchObject({ why: 'bad-file' });
+    const same = fakeRelease({ version: '1.2.0' }); same.withDirectLinks();
+    expect((await downloadOfficialAppImage(depsFor(same, { currentVersion: '1.2.0' }), tmp('dl-'))).version).toBe('1.2.0');
+    const viaList = fakeRelease({ version: '1.0.0' });
+    await expect(downloadOfficialAppImage(depsFor(viaList, { currentVersion: '1.2.0' }), tmp('dl-'))).rejects.toMatchObject({ why: 'bad-file' });
   });
 });
 
@@ -121,6 +149,22 @@ describe('the super-host copy: stable path, extract before every start, replaced
     sh(l.preStart, l.target, l.appDir);
     expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('2.0.0');
   });
+  it('a new file that cannot be unpacked leaves the old copy running, and with no old copy the previous file is put back', async () => {
+    const home = tmp('home-'); const l = appImageLayout(home, path.join(home, 'ud'));
+    fs.mkdirSync(path.dirname(l.target), { recursive: true }); fs.writeFileSync(l.target, fakeAppImage('1.0.0'), { mode: 0o755 });
+    await writePreStart(l.preStart); sh(l.preStart, l.target, l.appDir);
+    // an update that arrives corrupt (it cannot unpack)
+    fs.writeFileSync(l.target, '#!/bin/sh\nexit 7\n', { mode: 0o755 }); fs.utimesSync(l.target, new Date(Date.now() + 5_000), new Date(Date.now() + 5_000));
+    expect(() => sh(l.preStart, l.target, l.appDir)).not.toThrow();              // start-up still goes ahead
+    expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('1.0.0');       // on the old copy
+    expect(fs.existsSync(`${l.appDir}.new`)).toBe(false);
+    // no old copy at all, but a previous file is kept beside the new one
+    fs.rmSync(l.appDir, { recursive: true });
+    fs.writeFileSync(`${l.target}.prev`, fakeAppImage('0.9.0'), { mode: 0o755 });
+    expect(() => sh(l.preStart, l.target, l.appDir)).not.toThrow();
+    expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('0.9.0');
+    expect(fs.existsSync(l.rolledBack)).toBe(true);
+  });
   it('the unit runs the extracted copy, unpacks first, names the AppImage for the update code and restarts after any exit', () => {
     const l = appImageLayout('/home/u', '/home/u/.local/share/youcoded-superhost');
     const t = unitText({ nodePath: '/x', launcherPath: '/x.js', userDataDir: '/home/u/.local/share/youcoded-superhost', appImage: { file: l.target, exec: l.exec, launcher: l.launcher, preStart: l.preStart, appDir: l.appDir } });
@@ -136,6 +180,7 @@ describe('the super-host copy: stable path, extract before every start, replaced
 });
 
 describe('setup puts the super-host copy in place', () => {
+  const sh = (file: string, ...args: string[]) => execFileSync('/bin/sh', [file, ...args], { encoding: 'utf8' });
   const env = (root: string, extra: Record<string, string> = {}): CliEnv => {
     const run = async (cmd: string, args: string[]) => { try { return { code: 0, out: execFileSync(cmd, args, { encoding: 'utf8' }) }; } catch { return { code: 1, out: '' }; } };
     return { env: { HOME: path.join(root, 'home'), XDG_DATA_HOME: path.join(root, 'data'), XDG_CONFIG_HOME: path.join(root, 'cfg'), ...extra }, home: path.join(root, 'home'), nodePath: '/x', launcherPath: '/x.js', platform: 'linux', arch: 'x64', run };
@@ -177,6 +222,27 @@ describe('setup puts the super-host copy in place', () => {
     expect(code).toBe(1); expect(started).toBe(0);
     expect(out).toEqual(['This computer is not supported yet.', 'The super-host needs an Intel or AMD computer for now.']);
     expect(fs.existsSync(path.join(root, 'data'))).toBe(false);
+  });
+  it('a new build that keeps crashing at start-up is replaced by the previous AppImage after the fourth start, and status says so', async () => {
+    const root = tmp('crash-'); const c = env(root); const l = appImageLayout(c.home, superHostPathsOf(c));
+    fs.mkdirSync(path.dirname(l.target), { recursive: true }); fs.writeFileSync(l.target, fakeAppImage('1.0.0'), { mode: 0o755 });
+    await writePreStart(l.preStart); sh(l.preStart, l.target, l.appDir);
+    // 1.0.0 stayed up for a while (the next start sees an old start time), so it becomes the one to go back to
+    fs.writeFileSync(`${l.appDir}.tries`, `1 ${Math.floor(Date.now() / 1000) - 600}\n`);
+    sh(l.preStart, l.target, l.appDir);
+    expect(fs.existsSync(`${l.target}.prev`)).toBe(true);
+    fs.writeFileSync(`${l.appDir}.tries`, `1 ${Math.floor(Date.now() / 1000) - 600}\n`);   // it ran for ten minutes more
+    // the update: 2.0.0 replaces the file (a new name for the file, as the updater's rename does) and then crashes at every start
+    const next = `${l.target}.upd`; fs.writeFileSync(next, fakeAppImage('2.0.0'), { mode: 0o755 }); fs.utimesSync(next, new Date(Date.now() + 5_000), new Date(Date.now() + 5_000)); fs.renameSync(next, l.target);
+    sh(l.preStart, l.target, l.appDir);                                            // start 1 of the new one: unpacked
+    expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('2.0.0');
+    sh(l.preStart, l.target, l.appDir); sh(l.preStart, l.target, l.appDir);        // starts 2 and 3: nothing changes
+    expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('2.0.0');
+    expect(await selfUpdateLines(c)).toEqual([]);
+    sh(l.preStart, l.target, l.appDir);                                            // start 4: it goes back
+    expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('1.0.0');
+    expect(execFileSync(l.target, { encoding: 'utf8' }).trim()).toBe('1.0.0');
+    expect((await selfUpdateLines(c))[0]).toContain('the previous one was put back');
   });
   it('status only says it cannot update itself when its own copy is missing, and says how to fix it', async () => {
     const root = tmp('status-'); const c = env(root);

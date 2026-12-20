@@ -12,7 +12,7 @@ import fs from 'fs';
 import https from 'https';
 import path from 'path';
 import { createUpdateInstaller, UpdateInstallError } from '../update-installer';
-import { verifyDownloadedUpdate } from '../update-manifest-verify';
+import { parseReleaseManifest, verifyDownloadedUpdate, verifyManifestSignature } from '../update-manifest-verify';
 import { readAssets, readReleaseStatus, selectRelease } from '../update-release-status';
 import { UPDATE_SIGNING_PUBLIC_KEY_PEM } from '../update-signing-key';
 
@@ -29,12 +29,14 @@ export interface AppImageLayout {
   launcher: string;
   /** The re-extract script run before every start. */
   preStart: string;
+  /** Written by that script when it put the previous AppImage back (its date, in seconds); `status` reads it. */
+  rolledBack: string;
 }
 export function appImageLayout(home: string, userData: string): AppImageLayout {
   const appDir = path.join(userData, 'app');
   return {
     target: path.join(home, '.local', 'bin', APPIMAGE_FILE), appDir, exec: path.join(appDir, 'youcoded'),
-    launcher: path.join(appDir, 'resources', 'app.asar', 'dist', 'main', 'headless', 'superhost-main.js'), preStart: path.join(userData, 'pre-start.sh'),
+    launcher: path.join(appDir, 'resources', 'app.asar', 'dist', 'main', 'headless', 'superhost-main.js'), preStart: path.join(userData, 'pre-start.sh'), rolledBack: `${appDir}.rolledback`,
   };
 }
 
@@ -42,17 +44,42 @@ export function appImageLayout(home: string, userData: string): AppImageLayout {
 export const PRE_START_SCRIPT = `#!/bin/sh
 # Runs before every start of the super-host (and once at setup). $1 = the AppImage file, $2 = the folder for the extracted copy.
 # Extracts when there is no copy yet, or when the AppImage is newer than the copy (an update replaced it). Nothing here needs FUSE or root.
-set -e
+# WHY no "set -e" (review): the service restarts for ever, so a script that dies on a bad file would loop for ever. Instead:
+#  * the new copy is unpacked BESIDE the old one and swapped in only when it worked; if it did not, the old copy keeps running;
+#  * "$a.prev" is a second name (hard link) for the last AppImage that ran healthily (alive for 2 minutes); an update renames a new file over "$a" and leaves it behind;
+#  * starts are counted in "$d.tries"; the 4th start in a row that did not stay up 2 minutes puts "$a.prev" back, unpacks it, and leaves a note in "$d.rolledback" (status reads it).
 a="$1"; d="$2"
-if [ -x "$d/youcoded" ] && [ ! "$a" -nt "$d/.from-appimage" ]; then exit 0; fi
-w="$d.new"
-rm -rf "$w"; mkdir -p "$w"
-cd "$w"
-"$a" --appimage-extract >/dev/null
-rm -rf "$d"
-mv "$w/squashfs-root" "$d"
-touch "$d/.from-appimage"
-rmdir "$w"
+t="$d.tries"; note="$d.rolledback"; now=$(date +%s)
+n=0; last=0
+if [ -f "$t" ]; then read n last < "$t" || true; fi
+case "$n" in ''|*[!0-9]*) n=0;; esac
+case "$last" in ''|*[!0-9]*) last=0;; esac
+if [ "$n" -gt 0 ] && [ $((now - last)) -ge 120 ]; then
+  n=0
+  if [ -x "$d/youcoded" ] && [ ! "$a" -nt "$d/.from-appimage" ]; then ln -f "$a" "$a.prev" 2>/dev/null || cp -p "$a" "$a.prev" 2>/dev/null || true; fi
+fi
+n=$((n + 1))
+printf '%s %s\\n' "$n" "$now" > "$t"
+force=0
+if [ "$n" -ge 4 ] && [ -f "$a.prev" ] && [ ! "$a.prev" -ef "$a" ]; then
+  echo "The newest version keeps stopping at start-up: going back to the previous one." >&2
+  if mv -f "$a.prev" "$a"; then touch "$a"; force=1; printf '%s\\n' "$now" > "$note"; printf '0 %s\\n' "$now" > "$t"; fi
+fi
+if [ "$force" = 0 ] && [ -x "$d/youcoded" ] && [ ! "$a" -nt "$d/.from-appimage" ]; then exit 0; fi
+extract() {
+  w="$d.new"; rm -rf "$w"; mkdir -p "$w" || return 1
+  if ! ( cd "$w" && "$a" --appimage-extract >/dev/null 2>&1 ) || [ ! -x "$w/squashfs-root/youcoded" ]; then rm -rf "$w"; return 1; fi
+  rm -rf "$d"; mv "$w/squashfs-root" "$d" || return 1
+  touch "$d/.from-appimage"; rmdir "$w"
+}
+if extract; then exit 0; fi
+echo "The new copy of YouCoded could not be unpacked." >&2
+if [ -x "$d/youcoded" ]; then echo "Starting the copy that is already unpacked." >&2; exit 0; fi
+if [ -f "$a.prev" ] && [ ! "$a.prev" -ef "$a" ]; then
+  mv -f "$a.prev" "$a" && touch "$a" && printf '%s\\n' "$now" > "$note"
+  if extract; then exit 0; fi
+fi
+exit 1
 `;
 
 export async function writePreStart(file: string): Promise<void> {
@@ -77,8 +104,10 @@ export async function installAppImageFile(src: string, target: string): Promise<
 
 export interface AppImageSourceDeps {
   arch: string;
-  /** The running app's version: only used to decide whether the beta channel is wanted (a beta runs beta). */
+  /** The running app's version: decides whether the beta channel is wanted (a beta runs beta), and is the FLOOR for the download (a signed release older than this is refused). '0.0.0' = unknown, no floor. */
   currentVersion: string;
+  /** Wait between retries (replaceable so tests do not wait). */
+  sleep?(ms: number): Promise<void>;
   getJson(url: string): Promise<unknown>;
   fetchBuffer(url: string, maxBytes: number): Promise<Buffer>;
   /** Download one release file to a folder; resolves to its path. */
@@ -90,34 +119,70 @@ export interface AppImageSourceDeps {
 export type DownloadFailure = 'unsupported-arch' | 'no-release' | 'network' | 'bad-signature' | 'bad-file';
 export class AppImageDownloadError extends Error { constructor(readonly why: DownloadFailure) { super(`appimage download: ${why}`); } }
 
+const RELEASES = 'https://github.com/itsdestin/youcoded/releases';
+const RETRY_WAITS_MS = [2_000, 6_000, 15_000];
+/** WHY (rate limit): a few tries with growing waits. A missing file (http 404) is a real answer, so it is not retried. */
+async function withRetry<T>(d: AppImageSourceDeps, fn: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try { return await fn(); } catch (e) {
+      if (i >= RETRY_WAITS_MS.length || (e instanceof Error && e.message === 'http 404')) throw e;
+      await (d.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))))(RETRY_WAITS_MS[i]);
+    }
+  }
+}
+
+async function verifyFile(d: AppImageSourceDeps, file: string, manifestBytes: Buffer, signatureBytes: Buffer, tag: string): Promise<void> {
+  try {
+    // WHY currentVersion 0.0.0 plus highestInstalledVersion (review): nothing runs from this copy yet, so "newer than running" is trivially met, but a signed OLDER release than the app the person is running
+    // must not be installed (a first download with no floor could be fed an old vulnerable build). Equal to the running version is fine (the usual case: the installed app is the newest release).
+    await verifyDownloadedUpdate({ filePath: file, fileName: path.basename(file), manifestBytes, signatureBytes, tag, currentVersion: '0.0.0', highestInstalledVersion: d.currentVersion === '0.0.0' ? null : d.currentVersion, publicKeyPem: d.publicKeyPem ?? UPDATE_SIGNING_PUBLIC_KEY_PEM });
+  } catch (e) {
+    await fs.promises.rm(file, { force: true });
+    throw new AppImageDownloadError(e instanceof UpdateInstallError && e.code === 'signature-invalid' ? 'bad-signature' : 'bad-file');
+  }
+}
+
+/** The usual way: the newest full release's signed manifest and AppImage by their plain download links, which GitHub does not count against its hourly limit on its listing service.
+ *  Returns null when that route is not available (nothing found, a network failure), so the caller can use the listing instead. A bad signature is never "not available". */
+async function downloadByDirectLinks(d: AppImageSourceDeps, destDir: string): Promise<{ file: string; version: string } | null> {
+  let manifestBytes: Buffer; let signatureBytes: Buffer;
+  try { [manifestBytes, signatureBytes] = await Promise.all([withRetry(d, () => d.fetchBuffer(`${RELEASES}/latest/download/youcoded-release.json`, 1024 * 1024)), withRetry(d, () => d.fetchBuffer(`${RELEASES}/latest/download/youcoded-release.json.sig`, 8 * 1024))]); }
+  catch { return null; }
+  if (!verifyManifestSignature(manifestBytes, signatureBytes, d.publicKeyPem ?? UPDATE_SIGNING_PUBLIC_KEY_PEM)) throw new AppImageDownloadError('bad-signature');
+  let version: string; let name: string | undefined;
+  try { const m = parseReleaseManifest(manifestBytes); version = m.version.replace(/^v/, ''); name = m.assets.find((a) => a.name.endsWith('.AppImage') && !/arm64|aarch64/i.test(a.name))?.name; } catch { throw new AppImageDownloadError('bad-file'); }
+  if (!name) return null;
+  const tag = `v${version}`;
+  let file: string;
+  try { file = await withRetry(d, () => d.download(`${RELEASES}/download/${tag}/${encodeURIComponent(name!)}`, destDir)); } catch { throw new AppImageDownloadError('network'); }
+  await verifyFile(d, file, manifestBytes, signatureBytes, tag);
+  return { file, version };
+}
+
 /** The newest official x64 AppImage, downloaded and verified. Throws AppImageDownloadError (a named reason, never a raw message). */
 export async function downloadOfficialAppImage(d: AppImageSourceDeps, destDir: string): Promise<{ file: string; version: string }> {
   // WHY refused here and not later: there is no ARM AppImage in our releases yet, and the x64 one would download fine and then not run
   if (d.arch !== 'x64') throw new AppImageDownloadError('unsupported-arch');
+  // a beta runs beta, and only the listing shows pre-releases; everyone else tries the plain links first
+  if (!/-/.test(d.currentVersion)) { const direct = await downloadByDirectLinks(d, destDir); if (direct) return direct; }
   let list: unknown;
-  try { list = await d.getJson('https://api.github.com/repos/itsdestin/youcoded/releases?per_page=20'); } catch { throw new AppImageDownloadError('network'); }
+  try { list = await withRetry(d, () => d.getJson('https://api.github.com/repos/itsdestin/youcoded/releases?per_page=20')); } catch { throw new AppImageDownloadError('network'); }
   const release = selectRelease(list, { includePrereleases: /-/.test(d.currentVersion), platform: 'linux', arch: d.arch, linuxKind: 'appimage' });
   if (!release) throw new AppImageDownloadError('no-release');
   const st = readReleaseStatus(release, '0.0.0', 'linux', d.arch, 'appimage');
   const asset = readAssets(release).find((a) => a.name.endsWith('.AppImage'));
   if (!st || !asset || !st.manifest_url || !st.signature_url || !st.tag) throw new AppImageDownloadError('no-release');
   let file: string;
-  try { file = await d.download(asset.browser_download_url, destDir); } catch { throw new AppImageDownloadError('network'); }
+  try { file = await withRetry(d, () => d.download(asset.browser_download_url, destDir)); } catch { throw new AppImageDownloadError('network'); }
   let manifestBytes: Buffer; let signatureBytes: Buffer;
-  try { [manifestBytes, signatureBytes] = await Promise.all([d.fetchBuffer(st.manifest_url, 1024 * 1024), d.fetchBuffer(st.signature_url, 8 * 1024)]); }
+  try { [manifestBytes, signatureBytes] = await Promise.all([withRetry(d, () => d.fetchBuffer(st.manifest_url!, 1024 * 1024)), withRetry(d, () => d.fetchBuffer(st.signature_url!, 8 * 1024))]); }
   catch { await fs.promises.rm(file, { force: true }); throw new AppImageDownloadError('network'); }
-  try {
-    // currentVersion 0.0.0: nothing is running from this copy yet, so the "newer than running" rule is trivially met; the signature, tag, size and hash checks are the real gate
-    await verifyDownloadedUpdate({ filePath: file, fileName: path.basename(file), manifestBytes, signatureBytes, tag: st.tag, currentVersion: '0.0.0', publicKeyPem: d.publicKeyPem ?? UPDATE_SIGNING_PUBLIC_KEY_PEM });
-  } catch (e) {
-    await fs.promises.rm(file, { force: true });
-    throw new AppImageDownloadError(e instanceof UpdateInstallError && e.code === 'signature-invalid' ? 'bad-signature' : 'bad-file');
-  }
+  await verifyFile(d, file, manifestBytes, signatureBytes, st.tag);
   return { file, version: st.latest };
 }
 
 /** The real network pieces. Small and plain; the update code's own downloader does the large file. */
-export function realSourceDeps(over: { say: (l: string) => void }): Pick<AppImageSourceDeps, 'arch' | 'currentVersion' | 'getJson' | 'fetchBuffer' | 'download' | 'say'> {
+export function realSourceDeps(over: { say: (l: string) => void }): Pick<AppImageSourceDeps, 'arch' | 'currentVersion' | 'sleep' | 'getJson' | 'fetchBuffer' | 'download' | 'say'> {
   const buf = (url: string, max: number, hops = 0): Promise<Buffer> => new Promise((resolve, reject) => {
     const req = https.get(url, { headers: { 'User-Agent': 'YouCoded', Accept: 'application/vnd.github.v3+json' }, timeout: 15_000 }, (res) => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode ?? 0) && res.headers.location && hops < 5) { res.resume(); buf(new URL(res.headers.location, url).toString(), max, hops + 1).then(resolve, reject); return; }

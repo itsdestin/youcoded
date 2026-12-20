@@ -127,6 +127,37 @@ describe('refusals, each by name, nothing written', () => {
   });
 });
 
+describe('a holder that is removed', () => {
+  it('stops acting as the super-host at once, tells the app to switch the role off, and starts a new set without it', async () => {
+    const saved: boolean[] = [];
+    const { A, B, C } = await threeDevices({ B: { onSuperHostChange: (on) => { saved.push(on); } } });
+    expect(await B.svc.makeSuperHost()).toEqual({ ok: true });
+    await W.until(() => everyoneSays([A, B, C], idOf(B)), 'everyone names B', 60_000);
+    expect(B.svc.holdsRole()).toBe(true);
+    await A.svc.removeDevice(idOf(B));
+    await W.until(() => B.svc.removedHere(), 'B learns it was removed', 60_000);
+    // WHY: before the fix the role stayed on, so the tray, the login entry and the keep-awake outlived the removal
+    expect(B.svc.holdsRole()).toBe(false);
+    expect(B.svc.status().keeper).toBe(false);
+    expect(saved).toEqual([true, false]);
+    await B.svc.forgetRemovedSet();
+    expect(B.svc.holdsRole()).toBe(false);
+  }, 300_000);
+});
+
+describe('a statement naming a device that never agreed', () => {
+  it('does not make anyone the holder, and the named device can still withdraw it', async () => {
+    const { A, B, C } = await threeDevices();
+    // C signs "B is the super-host" without B ever turning the role on
+    await (C.svc as unknown as { writeRoleStatement(to: Buffer | null): Promise<void> }).writeRoleStatement(B.svc.id.deviceId);
+    await W.until(() => B.svc.roster.superHostEntry()?.to === idOf(B) && A.svc.roster.superHostEntry()?.to === idOf(B), 'the statement reached everyone', 60_000);
+    for (const d of [A, B, C]) { expect(d.svc.superHostId()).toBe(null); expect(d.svc.keepers()).toEqual([]); }
+    expect(B.svc.holdsRole()).toBe(false);
+    expect(await B.svc.stopSuperHost()).toEqual({ ok: true });
+    await W.until(() => A.svc.roster.superHostEntry()?.to === null, 'the withdrawal reached A', 60_000);
+  }, 300_000);
+});
+
 describe('renaming this device', () => {
   it('the new name is cleaned and the other devices see it', async () => {
     const { A, B } = await threeDevices();

@@ -779,7 +779,7 @@ export class MeshService {
         keepTryingWhenRemoved: () => this.#removedBelieved && !this.roster.isRemoved(this.id.deviceId), removedRetryMs: this.o.removedRetryMs,
       });
       // Loud and named in status(); cleared when the relay lets this device in again. NEVER sets #removed: only a removal in the roster does.
-      this.#relay.on('refused-while-listed', () => { this.#relayRefusesMe = true; this.o.log('relay-refuses-listed-device'); });
+      this.#relay.on('refused-while-listed', () => { this.#relayRefusesMe = true; this.roleOffNow('relay-refuses'); this.o.log('relay-refuses-listed-device'); });
       this.#relay.on('ready', () => {
         this.#relayRefusesMe = false; this.#groupRefuses = false;
         // the relay ACCEPTS this device again: a removal it only believed from a checked statement was false (or the relay is honest again): drop it and carry on as a member
@@ -790,7 +790,7 @@ export class MeshService {
       this.#relay.on('removal-statement', (st: unknown) => { this.bg('note that this device was removed (checked against the keys it already trusts)', this.takeRemovalStatement(st)); });
       // A removed device learns it here: nothing more is sent, and the screen (later) says so.
       // WHY the link is stopped too: its queued frames would otherwise wait forever for a connection that will never return.
-      this.#relay.on('removed', () => { this.#removed = true; if (this.#link) this.bg('finish saving the link state after this device was removed', this.#link.stop()); this.o.log('removed-from-set'); this.o.onRosterChange?.(); /* WHY: this device's own screens (the Settings "Devices" row, the chip, the Resume list) still said it was paired until the app was reopened */ });
+      this.#relay.on('removed', () => { this.#removed = true; this.roleOffNow('removed'); if (this.#link) this.bg('finish saving the link state after this device was removed', this.#link.stop()); this.o.log('removed-from-set'); this.o.onRosterChange?.(); /* WHY: this device's own screens (the Settings "Devices" row, the chip, the Resume list) still said it was paired until the app was reopened */ });
       this.#relay.on('doorbell', () => { this.#doorbells++; });
       // WHY kick on "on": frames kept while the relay was off are offered again at once, not at the next slow retry.
       this.#relay.on('holding-changed', (m: { on: boolean }) => { this.o.log('relay-holding', { on: m.on }); if (m.on) this.#link?.kick(); });
@@ -885,7 +885,13 @@ export class MeshService {
    *  the old per-device `keeper` markers are read (mixed builds), and at most one of them counts (the lowest id) so the rule "one super-host" holds for them too. A removed device never counts. */
   superHostId(): string | null {
     const e = this.roster.superHostEntry();
-    if (e) return e.to;
+    if (e) {
+      // WHY confirmed (review): any member can sign "the super-host is X". Until X itself raises its own marker (makeSuperHost does, in the same breath), or this IS X and acts as one, nobody counts as the holder,
+      // so a statement naming a device that never agreed cannot make the set believe someone keeps its chats (the relay would stop holding frames for a box that is not holding them).
+      if (e.to === null) return null;
+      if (e.to === toHex(this.id.deviceId) && this.#keeperOn) return e.to;
+      return this.roster.activeDevices().some((d) => d.keeper === true && toHex(d.deviceId) === e.to) ? e.to : null;
+    }
     const legacy = this.roster.activeDevices().filter((d) => d.keeper === true).map((d) => toHex(d.deviceId)).sort();
     return legacy[0] ?? null;
   }
@@ -951,7 +957,8 @@ export class MeshService {
   async stopSuperHost(): Promise<{ ok: true } | { ok: false; reason: 'not-holder' | 'not-in-set' }> {
     if (!this.inSet() || this.#removed || this.#stopped) return { ok: false, reason: 'not-in-set' };
     const self = toHex(this.id.deviceId);
-    if (!this.#keeperOn && this.superHostId() !== self) return { ok: false, reason: 'not-holder' };
+    // WHY the raw statement too (review): a statement naming this device that it never acted on (role off) must still be withdrawable, or the set is stuck believing in a holder
+    if (!this.#keeperOn && this.superHostId() !== self && this.roster.superHostEntry()?.to !== self) return { ok: false, reason: 'not-holder' };
     if (this.roster.superHostEntry()?.to === self || this.ownLegacyMarker()) await this.writeRoleStatement(null);
     this.#keeperOn = false;
     await this.o.onSuperHostChange?.(false);
@@ -961,6 +968,14 @@ export class MeshService {
     this.reviewHolding();
     this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));
     return { ok: true };
+  }
+  /** WHY (review): a removed, refused or departed device must stop acting as the super-host AT ONCE (tray, login entry, keep-awake, super-host.json), not only when a newer statement arrives (reconcileRole returns early once removed). Does not write a statement: a removed device cannot sign for the set. A later re-pair starts with the role off. */
+  private roleOffNow(why: string): void {
+    if (!this.#keeperOn) return;
+    this.#keeperOn = false;
+    this.o.log('super-host-off-' + why, {});
+    this.bg('remember that this device is no longer the super-host', Promise.resolve(this.o.onSuperHostChange?.(false)));
+    this.#policy?.announce();
   }
   /** A newer statement names someone else (or "none"): this device stops acting as the super-host by itself. Called at every roster change; costs nothing while nothing moved. */
   private reconcileRole(): void {
@@ -3282,6 +3297,7 @@ export class MeshService {
       this.#removedBy = verdict.by;
       this.#removedBelieved = true;
       this.#removed = true;
+      this.roleOffNow('removed');
       this.#relayRefusesMe = false; // it is known now, not a refusal it keeps retrying
       await this.#link?.stop();
       await writeFileDurable(path.join(this.dir, 'removal.json'), Buffer.from(JSON.stringify({ by: verdict.by })), 0o600);
@@ -3321,6 +3337,7 @@ export class MeshService {
   async forgetRemovedSet(): Promise<void> {
     if (!this.#k.setId || !(this.removedHere() || this.#relayRefusesMe || this.#groupRefuses)) throw new Error('this device was not removed or turned away');
     this.#switching = true; this.#stopped = true;
+    this.roleOffNow('left-set');
     await this.shutdownLive();
     const old = toHex(this.#k.setId);
     const arch = path.join(this.dir, 'sets', old);

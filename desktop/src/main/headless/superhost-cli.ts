@@ -25,6 +25,8 @@ export interface CliEnv {
   startBackend?: (logFile: string, cmd: StartCommand) => Promise<void>;
   /** The processor type (process.arch). */
   arch?: string;
+  /** The version of the app this command runs from: the floor for the first AppImage download. */
+  appVersion?: string;
   /** Get the super-host's own AppImage in place and extracted (see prepareAppImage). Replaceable so tests do not download or extract. */
   prepareAppImage?: (c: CliEnv, layout: AppImageLayout, io: PairIo) => Promise<boolean>;
   /** Replaceable so tests can talk to a fake instead of a socket. */
@@ -33,8 +35,13 @@ export interface CliEnv {
   appImageSource?: Partial<import('./superhost-appimage').AppImageSourceDeps>;
 }
 export interface StartCommand { exec: string; args: string[]; env: Record<string, string> }
+/** This program's own version (the app's package.json beside dist/), or '0.0.0' when it cannot be read. */
+function ownVersion(): string {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- one startup read of a JSON file, as electron-headless.ts does
+  try { return (require(path.resolve(__dirname, '..', '..', '..', 'package.json')) as { version: string }).version; } catch { return '0.0.0'; } // benign: an unreadable version means no floor, never a refused setup
+}
 export const realCliEnv = (launcherPath: string): CliEnv => ({
-  env: process.env, home: os.homedir(), nodePath: process.execPath, launcherPath, platform: process.platform,
+  env: process.env, home: os.homedir(), nodePath: process.execPath, launcherPath, platform: process.platform, appVersion: ownVersion(),
   run: (cmd, args, timeoutMs) => new Promise((res) => execFile(cmd, args, { timeout: timeoutMs ?? 30_000 }, (err, out, errOut) => res({ code: err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as unknown as { code: number }).code : 1) : 0, out: `${out}${errOut}` }))),
   startBackend: async (logFile, cmd) => {
     await fs.promises.mkdir(path.dirname(logFile), { recursive: true, mode: 0o700 });
@@ -75,7 +82,12 @@ async function switchMeshOnHere(userData: string): Promise<void> {
 export async function selfUpdateLines(c: CliEnv): Promise<string[]> {
   const l = appImageLayout(c.env.HOME || c.home, superHostPaths(c).userData);
   const ok = await fs.promises.access(l.target, fs.constants.X_OK).then(() => fs.promises.access(path.dirname(l.target), fs.constants.W_OK)).then(() => fs.promises.access(l.exec, fs.constants.X_OK)).then(() => true, () => false);
-  return ok ? [] : ['It cannot update itself: its own copy of YouCoded is missing.', 'To fix it, run: youcoded-superhost setup'];
+  const lines = ok ? [] : ['It cannot update itself: its own copy of YouCoded is missing.', 'To fix it, run: youcoded-superhost setup'];
+  // WHY (review): a newest version that kept failing to start was put back by the start-up script; the person should hear that, in plain words, not find an old version by surprise
+  const back = await fs.promises.readFile(l.rolledBack, 'utf8').catch(() => '');
+  const secs = Number(back.trim());
+  if (Number.isFinite(secs) && secs > 0) lines.push(`The newest version kept failing to start, so the previous one was put back (${new Date(secs * 1000).toLocaleString()}).`);
+  return lines;
 }
 
 /** Say why the AppImage step failed, in plain words, and what to do. */
@@ -95,7 +107,7 @@ export async function prepareAppImage(c: CliEnv, l: AppImageLayout, io: PairIo):
     else {
       io.print('Your installed YouCoded stays as it is. The super-host uses its own copy, which updates itself.');
       const dir = defaultDownloadDir(p.userData);
-      const d = await downloadOfficialAppImage({ ...realSourceDeps({ say: (x) => io.print(x) }), currentVersion: c.env.YOUCODED_APP_VERSION ?? '0.0.0', arch: c.arch ?? process.arch, ...(c.appImageSource ?? {}) }, dir);
+      const d = await downloadOfficialAppImage({ ...realSourceDeps({ say: (x) => io.print(x) }), currentVersion: c.appVersion ?? c.env.YOUCODED_APP_VERSION ?? '0.0.0', arch: c.arch ?? process.arch, ...(c.appImageSource ?? {}) }, dir);
       await installAppImageFile(d.file, l.target);
       await fs.promises.rm(dir, { recursive: true, force: true });
     }
