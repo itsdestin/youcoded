@@ -19,18 +19,9 @@ export interface DeviceVoice {
   onEvent(cb: (e: DeviceTtsEvent) => void): () => void;
 }
 
-/** Cuts one sentence into parts no longer than an engine takes at once, at spaces where it can (same rule as PhoneVoice.kt's splitForSpeech). */
-export function splitForSpeech(text: string, max: number): string[] {
-  if (text.length <= max) return [text];
-  const out: string[] = [];
-  let rest = text;
-  while (rest.length > max) {
-    const at = rest.lastIndexOf(' ', max);
-    if (at <= 0) { out.push(rest.slice(0, max)); rest = rest.slice(max); } else { out.push(rest.slice(0, at)); rest = rest.slice(at + 1); }
-  }
-  if (rest) out.push(rest);
-  return out;
-}
+// WHY it lives in shared/: the built-in voice's process cuts long sentences the same way (src/main/voice/tts-worker.ts).
+export { splitForSpeech } from '../../../shared/split-speech';
+import { splitForSpeech } from '../../../shared/split-speech';
 
 const NO_ENGINE = 'This device does not have a built-in voice the app can use.';
 const NO_VOICES = 'This device has no voices installed.';

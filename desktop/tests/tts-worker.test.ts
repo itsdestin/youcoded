@@ -17,6 +17,35 @@ function setup(opts: { fail?: (text: string) => boolean } = {}) {
 }
 const chunks = (s: TtsWorkerOut[]) => s.filter((m): m is Extract<TtsWorkerOut, { type: 'chunk' }> => m.type === 'chunk');
 
+describe('TtsWorkerCore: long text and bookkeeping', () => {
+  // Owner report 2026-12-19: one very long "sentence" (a list line, a table row) went to the engine whole and held the voice for minutes under load.
+  it('never hands the engine more than 250 characters at once, and every part keeps its sentence number', async () => {
+    const { core, sent, made } = setup();
+    const long = Array.from({ length: 80 }, (_, i) => `word${i},`).join(' '); // ~ 700 characters, no sentence end
+    core.handle({ type: 'speak', readId: 'r1', sentences: ['Short one.', long, 'Last one.'], from: 0 });
+    for (let n = 0, acked = -1; n < 500 && !sent.some((m) => m.type === 'done'); n++) { // the page acks each sound it has played
+      const got = chunks(sent).length - 1; if (got > acked) { acked = got; core.handle({ type: 'ack', readId: 'r1', seq: got }); }
+      await new Promise<void>((r) => setTimeout(r, 0));
+    }
+    await core.settled();
+    expect(Math.max(...made.map((t) => t.length))).toBeLessThanOrEqual(250);
+    expect(made.join(' ').replace(/\s+/g, ' ')).toContain('word79,');
+    const cs = chunks(sent);
+    expect(cs.map((c) => c.sentence)).toEqual([0, ...cs.filter((c) => c.sentence === 1).map(() => 1), 2]);
+    expect(cs.filter((c) => c.sentence === 1).length).toBeGreaterThan(2);
+    expect(cs.map((c) => c.seq)).toEqual(cs.map((_, i) => i));
+    expect(sent.filter((m) => m.type === 'done')).toHaveLength(1);
+  });
+  it('says "settled" exactly once for every speak, however it ended (done, stopped before it began, replaced)', async () => {
+    const { core, sent } = setup();
+    core.handle({ type: 'speak', readId: 'r1', sentences: ['A.'], from: 0 });
+    core.handle({ type: 'stop', readId: 'r1' });
+    core.handle({ type: 'speak', readId: 'r2', sentences: ['B.'], from: 0 });
+    await core.settled();
+    expect(sent.filter((m) => m.type === 'settled').map((m) => m.readId)).toEqual(['r1', 'r2']);
+  });
+});
+
 describe('TtsWorkerCore', () => {
   it('speaks every sentence in order as chunks carrying the sample rate, then says done once', async () => {
     const { core, sent } = setup();
@@ -89,7 +118,7 @@ describe('TtsWorkerCore', () => {
     const core = new TtsWorkerCore({ create: async () => { throw new Error('model missing'); }, send: (m) => sent.push(m), yieldTurn: () => Promise.resolve() });
     core.handle({ type: 'speak', readId: 'r1', sentences: ['x'], from: 0 });
     await core.settled();
-    expect(sent).toEqual([{ type: 'error', readId: 'r1', message: 'model missing' }]);
+    expect(sent.filter((m) => m.type !== 'settled')).toEqual([{ type: 'error', readId: 'r1', message: 'model missing' }]);
   });
 });
 

@@ -194,3 +194,64 @@ describe('TtsService', () => {
     t.finish();
   });
 });
+
+// Owner report 2026-12-19: one very long piece held the engine for minutes; stop and every later speak queued behind it and nothing was ever heard.
+describe('TtsService: an engine that is stuck', () => {
+  const MIN = 1000;
+  it('a new reading while the engine has made nothing for a while gets a fresh process, and the replaced reading is not reported as a crash', async () => {
+    vi.useFakeTimers();
+    const t = build();
+    await t.svc.speak(1, speak({ readId: 'r1' }));
+    vi.advanceTimersByTime(9 * MIN);
+    await t.svc.speak(1, speak({ readId: 'r2' }));
+    expect(t.workers).toHaveLength(2);
+    expect(t.workers[0].killed).toBe(true);
+    expect(t.workers[1].sent[0]).toMatchObject({ type: 'speak', readId: 'r2' });
+    t.workers[0].exit(null); // the killed process's exit arrives late
+    expect(t.pushed.filter(([, e]) => e.type === 'error')).toEqual([]);
+  });
+  it('a Stop while the engine is stuck lets the process go, quietly', async () => {
+    vi.useFakeTimers();
+    const t = build();
+    await t.svc.speak(1, speak({ readId: 'r1' }));
+    vi.advanceTimersByTime(9 * MIN);
+    await t.svc.stop(1, 'r1');
+    expect(t.workers[0].killed).toBe(true);
+    t.workers[0].exit(null);
+    expect(t.pushed.filter(([, e]) => e.type === 'error')).toEqual([]);
+  });
+  it('does not restart a process that is just busy for a moment, or one that has finished (settled) what it was asked', async () => {
+    vi.useFakeTimers();
+    const t = build();
+    await t.svc.speak(1, speak({ readId: 'r1' }));
+    vi.advanceTimersByTime(3 * MIN);
+    await t.svc.speak(1, speak({ readId: 'r2' }));
+    expect(t.workers).toHaveLength(1);
+    await t.svc.stop(1, 'r2');
+    t.workers[0].emit({ type: 'settled', readId: 'r1' }); t.workers[0].emit({ type: 'settled', readId: 'r2' });
+    vi.advanceTimersByTime(30 * MIN);
+    await t.svc.speak(1, speak({ readId: 'r3' }));
+    expect(t.workers).toHaveLength(1);
+    expect(t.workers[0].killed).toBe(false);
+  });
+  it('a reading that makes no sound at all within a minute ends with a plain notice and the process is restarted for the next one', async () => {
+    vi.useFakeTimers();
+    const t = build();
+    await t.svc.speak(1, speak({ readId: 'r1' }));
+    vi.advanceTimersByTime(61 * MIN);
+    expect(t.pushed.filter(([, e]) => e.type === 'error')).toEqual([[1, { type: 'error', readId: 'r1', message: 'The built-in voice took too long to start. Try again.' }]]);
+    expect(t.workers[0].killed).toBe(true);
+    await t.svc.speak(1, speak({ readId: 'r2' }));
+    expect(t.workers).toHaveLength(2);
+  });
+  it('the minute is counted until the first sound: a sound at 30 seconds means no notice at 70', async () => {
+    vi.useFakeTimers();
+    const t = build();
+    await t.svc.speak(1, speak({ readId: 'r1' }));
+    vi.advanceTimersByTime(30 * MIN);
+    t.workers[0].emit({ type: 'chunk', readId: 'r1', seq: 0, sentence: 0, sampleRate: 22050, samples: new Float32Array([0.1]) });
+    vi.advanceTimersByTime(40 * MIN);
+    expect(t.pushed.filter(([, e]) => e.type === 'error')).toEqual([]);
+    expect(t.workers[0].killed).toBe(false);
+  });
+});

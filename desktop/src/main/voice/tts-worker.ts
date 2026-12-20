@@ -12,6 +12,11 @@ import { createRequire } from 'module';
 import { addonPath, wrapperEntryPath } from './voice-pin';
 import { TTS_DATA_DIR, TTS_MODEL_FILE, TTS_TOKENS_FILE, TTS_VOICES_FILE, ttsModelDir } from './tts-pin';
 import { BUILTIN_DEFAULT_VOICE } from '../../shared/tts-types';
+import { splitForSpeech } from '../../shared/split-speech';
+
+/** WHY a ceiling: one very long "sentence" (a list line, a table row; sentencesOf only cuts at . ! ? before a capital) went to the engine whole, and under load a single generate took minutes
+ *  and could not be interrupted. Each call now gets at most this many characters, cut at spaces (owner report 2026-12-19). */
+export const TTS_MAX_PART_CHARS = 220;
 
 /** How many sentences of sound may be made beyond the last one the page finished playing. */
 export const TTS_AHEAD = 3;
@@ -24,7 +29,9 @@ export type TtsWorkerIn =
 export type TtsWorkerOut =
   | { type: 'chunk'; readId: string; seq: number; sentence: number; sampleRate: number; samples: Float32Array }
   | { type: 'done'; readId: string }
-  | { type: 'error'; readId: string; message: string };
+  | { type: 'error'; readId: string; message: string }
+  /** Sent once when a speak has finished being handled however it ended (done, error, stopped, replaced). The computer uses it to know the process is free again. */
+  | { type: 'settled'; readId: string };
 
 export interface TtsEngine { sampleRate: number; generate(text: string, sid: number): Float32Array }
 
@@ -51,7 +58,7 @@ export class TtsWorkerCore {
     if (m.type === 'speak') {
       this.current = m.readId; this.acked = -1; this.wake?.();
       const prev = this.loop;
-      this.loop = prev.then(() => this.run(m));
+      this.loop = prev.then(() => this.run(m)).finally(() => this.d.send({ type: 'settled', readId: m.readId }));
     } else if (m.type === 'stop') {
       if (this.current === m.readId) { this.current = null; this.wake?.(); }
     } else if (m.type === 'ack') {
@@ -71,17 +78,20 @@ export class TtsWorkerCore {
     }
     let seq = 0;
     for (let i = Math.max(0, m.from); i < m.sentences.length; i++) {
-      // WHY wait here: the bound. Woken by an ack (room to make more) or by stop / a new speak.
-      while (this.current === readId && seq - (this.acked + 1) >= TTS_AHEAD) await new Promise<void>((r) => { this.wake = r; });
-      this.wake = null;
-      if (this.current !== readId) return;
-      let samples: Float32Array;
-      try { samples = engine.generate(m.sentences[i], m.sid ?? BUILTIN_DEFAULT_VOICE); }
-      catch (e) { if (this.current === readId) { this.current = null; this.d.send({ type: 'error', readId, message: (e as Error)?.message ?? String(e) }); } return; }
-      if (this.current !== readId) return;
-      this.d.send({ type: 'chunk', readId, seq, sentence: i, sampleRate: engine.sampleRate, samples });
-      seq++;
-      await this.d.yieldTurn();
+      // WHY parts of one sentence share its number: the page highlights by sentence, and Pause resumes from a sentence.
+      for (const part of splitForSpeech(m.sentences[i], TTS_MAX_PART_CHARS)) {
+        // WHY wait here, per part: the bound. Woken by an ack (room to make more) or by stop / a new speak.
+        while (this.current === readId && seq - (this.acked + 1) >= TTS_AHEAD) await new Promise<void>((r) => { this.wake = r; });
+        this.wake = null;
+        if (this.current !== readId) return;
+        let samples: Float32Array;
+        try { samples = engine.generate(part, m.sid ?? BUILTIN_DEFAULT_VOICE); }
+        catch (e) { if (this.current === readId) { this.current = null; this.d.send({ type: 'error', readId, message: (e as Error)?.message ?? String(e) }); } return; }
+        if (this.current !== readId) return;
+        this.d.send({ type: 'chunk', readId, seq, sentence: i, sampleRate: engine.sampleRate, samples });
+        seq++;
+        await this.d.yieldTurn();
+      }
     }
     if (this.current === readId) { this.current = null; this.d.send({ type: 'done', readId }); }
   }
