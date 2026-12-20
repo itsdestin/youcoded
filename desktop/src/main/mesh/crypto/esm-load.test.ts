@@ -41,11 +41,11 @@ describe('ESM dependency under the app\'s real CommonJS build', () => {
       try {
         const tsc = path.join(desktop, 'node_modules/typescript/bin/tsc');
         const files = ['index.ts'].map((f) => path.join(desktop, 'src/main/mesh/crypto', f));
-        execFileSync(process.execPath, [tsc, ...files, '--outDir', out, '--rootDir', path.join(desktop, 'src/main/mesh/crypto'), '--module', 'commonjs', '--moduleResolution', 'bundler', '--target', 'ES2022', '--lib', 'ES2022', '--esModuleInterop', '--skipLibCheck', '--strict', '--ignoreConfig', '--types', 'node', '--typeRoots', path.join(desktop, 'node_modules/@types')], { cwd: desktop, stdio: 'pipe' });
-        const emitted = readFileSync(path.join(out, 'cpace.js'), 'utf8');
+        execFileSync(process.execPath, [tsc, ...files, '--outDir', out, '--rootDir', path.join(desktop, 'src/main/mesh') /* WHY mesh/, not mesh/crypto: roster.ts imports the one shared clock rule from ../control/clock */, '--module', 'commonjs', '--moduleResolution', 'bundler', '--target', 'ES2022', '--lib', 'ES2022', '--esModuleInterop', '--skipLibCheck', '--strict', '--ignoreConfig', '--types', 'node', '--typeRoots', path.join(desktop, 'node_modules/@types')], { cwd: desktop, stdio: 'pipe' });
+        const emitted = readFileSync(path.join(out, 'crypto', 'cpace.js'), 'utf8');
         expect(emitted).toMatch(/require\("@noble\/curves\/ed25519\.js"\)/); // CommonJS, not import()
         const script = `
-          const m = require(${JSON.stringify(path.join(out, 'index.js'))});
+          const m = require(${JSON.stringify(path.join(out, 'crypto', 'index.js'))});
           const a = m.generateIdentity();
           const setId = m.setIdFor(a.signKey);
           const S = m.newSetSecret();

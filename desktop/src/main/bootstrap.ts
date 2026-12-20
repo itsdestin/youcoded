@@ -24,7 +24,7 @@ if (process.env.YOUCODED_COMPILE_CACHE !== '0') {
 // hooks, servers, windows and state writes) entirely out of the helper process.
 if (process.env.YOUCODED_KEYCHAIN_HELPER === '1') {
   require('./providers/keychain-helper');
-} else if (process.argv.includes('--super-host')) {
+} else if (process.argv?.includes('--super-host')) { // WHY `?.`: this is the very first code to run; it must not assume argv exists (the start-up tests run it in a bare stand-in process)
   // WHY: `YouCoded --super-host setup|status|stop|...` is the super-host's command line (headless/superhost-entry.ts); it must never open a window or start the app
   require('./headless/superhost-entry');
 } else {
