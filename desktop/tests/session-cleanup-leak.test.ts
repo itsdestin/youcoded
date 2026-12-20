@@ -53,7 +53,7 @@ describe('cleanup registry unit behaviour', () => {
 describe('the leak check itself', () => {
   it('waits out file work still in flight, and still reports a timer that never ends', async () => {
     const before = activeResources();
-    const reading = fs.promises.readFile(__filename);
+    const reading = new Promise<void>((r) => { fs.stat(__filename, () => r()); });
     expect(activeResources()).not.toEqual(before); // really in flight at the first look
     expect(await settledResources(before)).toEqual({});
     await reading;
