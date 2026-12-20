@@ -207,7 +207,7 @@ describe('pairing a box with no screen', () => {
       const w = await world(); const m = machine();
       const { code } = await w.screen.openPairingViaRelay();
       const out: string[] = [];
-      const done = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code, 'n'], out));
+      const done = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code], out));
       await approve(w.screen);
       expect(await done).toBe(0);
       expect(w.counts()).toEqual({ quits: 1, starts: 1 });                       // our own copy steps aside for the unit
@@ -216,19 +216,24 @@ describe('pairing a box with no screen', () => {
       expect(JSON.parse(fs.readFileSync(path.join(w.p.userData, 'mesh-switch.json'), 'utf8'))).toEqual({ enabled: true });
       const unit = path.join(w.p.configDir, 'systemd', 'user', UNIT_NAME);
       expect(fs.readFileSync(unit, 'utf8')).toContain('ExecStart="/opt/YouCoded/youcoded" "/opt/YouCoded/resources/app.asar/dist/main/headless/superhost-main.js" start');
-      expect(m.calls).toEqual(['systemctl --user daemon-reload', `systemctl --user enable --now ${UNIT_NAME}`, 'loginctl show-user u --property=Linger --value']);
-      expect(out.join('\n')).toContain('To do it later, run: loginctl enable-linger u');
+      expect(m.calls).toEqual(['systemctl --user daemon-reload', `systemctl --user enable --now ${UNIT_NAME}`, 'loginctl show-user u --property=Linger --value', 'loginctl enable-linger u']);
+      expect(out.join('\n')).toContain('Turned on running with nobody logged in.');
+      expect(out.join('\n')).toContain('Tip: Claude can run commands on this computer.');
+      expect(out.indexOf('Done. This computer is now your super-host.')).toBeGreaterThan(out.findIndex((l) => l.startsWith('Tip:')));
       expect(out.join('\n')).toContain('Done. This computer is now your super-host.');
       expect(out.join('\n')).not.toContain(code);
     });
 
-    it('answering yes to staying on with nobody logged in runs enable-linger; already on says nothing about it', async () => {
+    it('linger is turned on without asking; a refusal prints the command to run later and setup still finishes; already on says nothing about it', async () => {
       const w = await world(); const m = machine();
       const { code } = await w.screen.openPairingViaRelay();
-      const done = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code, 'y'], []));
+      const refused = async (cmd: string, args: string[]) => (cmd === 'loginctl' && args[0] === 'enable-linger' ? { code: 1, out: '' } : m.run(cmd, args));
+      const o1: string[] = [];
+      const done = runCli(['setup'], { ...w.cli, run: refused, startBackend: w.start }, typist([code], o1));
       await approve(w.screen);
       expect(await done).toBe(0);
-      expect(m.calls).toContain('loginctl enable-linger u');
+      expect(o1).toContain('To do it later, run: loginctl enable-linger u');
+      expect(o1[o1.length - 1]).toBe('Done. This computer is now your super-host.');
       const w2m = machine({ linger: 'yes' }); const out: string[] = [];
       expect(await runCli(['setup'], { ...w.cli, run: w2m.run, startBackend: w.start }, typist([], out))).toBe(0);
       expect(w2m.calls.some((c) => c.includes('enable-linger'))).toBe(false);

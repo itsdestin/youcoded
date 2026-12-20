@@ -111,13 +111,13 @@ async function setup(c: CliEnv, io: PairIo): Promise<number> {
   io.print(`Start at login is on (${unit.file}).`);
   const linger = await run('loginctl', ['show-user', c.env.USER ?? os.userInfo().username, '--property=Linger', '--value']);
   if (linger.code === 0 && linger.out.trim() !== 'yes') {
-    io.print('One more thing: with nobody logged in (after a restart, say) it stays off.');
-    const a = await io.readLine('Keep it running while nobody is logged in? (y/n) ');
-    if (a && /^y/i.test(a.trim())) {
-      const r = await run('loginctl', ['enable-linger', c.env.USER ?? os.userInfo().username]);
-      io.print(r.code === 0 ? 'Done. It now runs even when nobody is logged in.' : `That did not work. To do it yourself, run: loginctl enable-linger ${c.env.USER ?? os.userInfo().username}`);
-    } else io.print(`To do it later, run: loginctl enable-linger ${c.env.USER ?? os.userInfo().username}`);
+    // WHY no question (owner, 2026-12-19): a super-host that stops when nobody is logged in is not a super-host. A refusal (permission) is told plainly and setup carries on.
+    const who = c.env.USER ?? os.userInfo().username;
+    const r = await run('loginctl', ['enable-linger', who]);
+    io.print(r.code === 0 ? 'Turned on running with nobody logged in.' : `To do it later, run: loginctl enable-linger ${who}`);
   }
+  // WHY a tip here: the box can run commands for Claude, so what it holds matters (wording to be edited by the owner)
+  io.print('Tip: Claude can run commands on this computer. Use a computer or account that holds nothing sensitive.');
   io.print('Done. This computer is now your super-host.');
   return 0;
 }
