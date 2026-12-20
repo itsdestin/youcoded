@@ -154,7 +154,8 @@ export interface RosterDeviceInfo {
 }
 export interface RosterDevice extends RosterDeviceInfo {
   deviceId: Buffer;
-  /** The device's own latest signed statement "I am a super-host (keeper)" (`keeper` entry); absent/false otherwise. Counts only while the device is active (never for a removed one). */
+  /** The device's own latest signed statement "I am a super-host (keeper)" (`keeper` entry); absent/false otherwise. Counts only while the device is active (never for a removed one).
+   *  Since phase 2 this is only the OLD marker (mixed builds): the service reads the role from `RosterVerifier.superHostEntry()` first. */
   keeper?: boolean;
 }
 
@@ -182,6 +183,24 @@ function readKeeper(body: unknown): boolean {
   if (typeof m.on !== 'boolean') throw new MeshCryptoError('malformed', 'keeper on');
   return m.on;
 }
+/** Super-host phase 2: the ONE role marker. A device signs "the super-host is `to`" (a device id) or "there is none" (`to: null`, which is how the holder switches off).
+ *  WHY not the per-device `keeper` entry: that one is signed by the device about ITSELF, so any number could hold it and an old holder that was asleep during a move would
+ *  still believe it was the holder. This one is a single statement about the whole set: the newest wins (by signed time, then by signer id, then by entry id) and every device honours
+ *  only the newest, so a device that sees a newer entry naming someone else stops acting as a keeper by itself. Any ACTIVE device may sign it (the confirm is on the new holder's own screen);
+ *  a removed device's statement is voided like a rename (GATED). Older builds treat the kind as unknown: it is kept and relayed and changes nothing for them. */
+export const makeSuperHostEntry = (signer: DeviceIdentity, to: Bytes | null, seen: Bytes[], at: number): SignedEntry =>
+  signEntry(signer, { kind: 'super-host', body: { to: to === null ? null : Buffer.from(to) }, seen, at });
+function readSuperHost(body: unknown): Buffer | null {
+  const m = asMap(body, 'super-host body');
+  onlyKeys(m, ['to'], 'super-host body');
+  return m.to === null ? null : asBytes(m.to, 'super-host to', 16);
+}
+/** The time the role comparison looks at. WHY a ceiling (the same rule as the control log's `foldAt`): `at` is any whole number a member picks, and a far-future value must not be able to win every later race.
+ *  A time past 1 January 2100 counts as no time at all, so it loses to any real time and a tie is broken by ids. A fixed number, never "now": every device must pick the same winner. */
+const ROLE_MAX_AT = Date.UTC(2100, 0, 1);
+export const roleAt = (at: number): number => (at > ROLE_MAX_AT ? 0 : at);
+/** How far past this device's clock a role entry's time may be and still count when this device lifts its own next entry above it (a day, the control log's `MAX_FUTURE_MS`). */
+export const ROLE_MAX_FUTURE_MS = 24 * 3600_000;
 export const makeRenameEntry = (signer: DeviceIdentity, name: string, seen: Bytes[], at: number): SignedEntry =>
   signEntry(signer, { kind: 'rename', body: { name: sanitizeDeviceName(name) }, seen, at });
 
@@ -263,7 +282,7 @@ export const DEFAULT_ADOPTED_RULE: AdoptedRule = 'stay';
  *  (MAX_REMOVALS_PER_SIGNER, one per target), parked entries per delivering member and stale secrets per minter (device-core.ts), waiting
  *  frames per relay-stamped writer (link.ts), roster entries answered per peer (device-core.ts). Generic test: tests/mesh/round3.test.ts. */
 export const MAX_REMOVALS_PER_SIGNER = 8;
-const GATED = new Set(['add', 'remove', 'rename', 'keeper']);
+const GATED = new Set(['add', 'remove', 'rename', 'keeper', 'super-host']);
 
 interface Computed {
   setId: Buffer;
@@ -277,6 +296,8 @@ interface Computed {
   admitted: Map<string, number>;
   /** removal entry ids (hex) that are effective, by target */
   removalsOf: Map<string, string[]>;
+  /** The newest effective `super-host` statement: who holds the role (hex device id) or null for "none". `undefined` = nobody ever wrote one (only the old per-device markers exist). */
+  superHost: { to: string | null } | undefined;
 }
 
 /**
@@ -321,6 +342,16 @@ export class RosterVerifier implements VerifiedRoster {
   }
   get facts(): Map<string, EntryFacts> {
     return this.c.facts;
+  }
+  /** The newest effective `super-host` statement (see `makeSuperHostEntry`): `{ to }` with the holder's hex id or null for "none"; `undefined` when no such statement exists. */
+  superHostEntry(): { to: string | null } | undefined {
+    return this.c.superHost;
+  }
+  /** The largest signed time among held `super-host` statements that look real (not more than a day past `nowMs`): a device writing its own next one goes above it. */
+  latestRoleAt(nowMs: number): number {
+    let m = 0;
+    for (const e of this.#order) if (e.kind === 'super-host' && e.at <= nowMs + ROLE_MAX_FUTURE_MS) m = Math.max(m, e.at);
+    return m;
   }
   /** Devices removed by an effective removal. */
   get removed(): Set<string> {
@@ -415,6 +446,8 @@ export class RosterVerifier implements VerifiedRoster {
       sanitizeDeviceName(asText(asMap(e.body, 'rename body').name, 'name', 200));
     } else if (e.kind === 'keeper') {
       readKeeper(e.body); // shape only here; whether it counts is decided in compute()
+    } else if (e.kind === 'super-host') {
+      readSuperHost(e.body); // shape only here (a refused shape is never held); who wins is decided in compute()
     } else if (e.kind === 'remove') {
       asBytes(asMap(e.body, 'remove body').target, 'target', 16);
     }
@@ -573,6 +606,7 @@ export class RosterVerifier implements VerifiedRoster {
     const voidedPos = new Set<number>();
     const facts = new Map<string, EntryFacts>();
     const removalsOf = new Map<string, number[]>();
+    const roleVotes: Array<{ at: number; signer: string; id: string; to: string | null }> = []; // every effective `super-host` statement; the winner is picked after the loop
     const killers = new Map<string, number[]>(); // target -> positions of the removals taken as effective
     void pos;
     for (const q of eff) {
@@ -648,6 +682,9 @@ export class RosterVerifier implements VerifiedRoster {
         } else if (e.kind === 'keeper') {
           const cur = devices.get(signer);
           if (cur) devices.set(signer, { ...cur, keeper: readKeeper(e.body) });
+        } else if (e.kind === 'super-host') {
+          const to = readSuperHost(e.body);
+          roleVotes.push({ at: roleAt(e.at), signer, id: idHex, to: to === null ? null : toHex(to) });
         } else if (e.kind === 'remove') {
           const target = targetOf(p);
           if (!devices.has(target)) { isVoid = true; why = 'unknown-target'; } // names a device nobody introduced
@@ -662,7 +699,15 @@ export class RosterVerifier implements VerifiedRoster {
     }
     const removalsHex = new Map<string, string[]>();
     for (const [t, ps] of removalsOf) removalsHex.set(t, ps.map((q) => toHex(order[q].id)));
-    return { out: { setId, devices, removed, confirmed, voided, facts, admitted, removalsOf: removalsHex }, voidedPos };
+    // WHY decided here, after every removal is known: a statement signed by a device that is removed (and gated void) never gets here, and a statement NAMING a removed or unknown device counts as "none".
+    // Newest first by the clamped signed time, then the lower signer id, then the lower entry id: a pure function of the held set, so every device that holds the same entries agrees.
+    let superHost: Computed['superHost'];
+    if (roleVotes.length) {
+      roleVotes.sort((a, b) => b.at - a.at || (a.signer < b.signer ? -1 : a.signer > b.signer ? 1 : 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const w = roleVotes[0];
+      superHost = { to: w.to !== null && devices.has(w.to) && !removed.has(w.to) ? w.to : null };
+    }
+    return { out: { setId, devices, removed, confirmed, voided, facts, admitted, removalsOf: removalsHex, superHost }, voidedPos };
   }
 }
 

@@ -72,6 +72,10 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_BATTERY_ASK_SHOWN, kind: 'handle', remoteAllowed: false, handler: async () => ({ shown: await (await import('../mesh/battery')).readBatteryAskShown((await import('electron')).app.getPath('userData')) }) }),
   // The same-wifi setting (DECISIONS section 9: on by default; the build's test-mode fence still decides `available`). Window-only. With the Mesh off both answer off/off.
   defineChannel({ name: IPC.MESH_DIRECT_GET, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.directGet(), { enabled: false, available: false }) }),
+  // Super-host (phase 2): rename this device, make it the set's super-host, stop being it. Window-only (the tap is on this device); with the Mesh off each answers a named "off".
+  defineChannel({ name: IPC.MESH_RENAME_DEVICE, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.renameThisDevice(typeof req?.name === 'string' ? req.name : ''), OFF) }),
+  defineChannel({ name: IPC.MESH_MAKE_SUPER_HOST, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.makeSuperHost(), OFF) }),
+  defineChannel({ name: IPC.MESH_REMOVE_SUPER_HOST, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.stopSuperHost(), OFF) }),
   defineChannel({ name: IPC.MESH_DIRECT_SET, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.directSet(req?.enabled === true), { enabled: false, available: false }) }),
   // Windows and macOS only: nothing listens until the person has answered the network-access window once. Window-only; with the Mesh off the answer is `shown: false` and nothing is saved.
   defineChannel({ name: IPC.MESH_DIRECT_ASK_SHOWN, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.directAskShown(), { shown: false }) }),

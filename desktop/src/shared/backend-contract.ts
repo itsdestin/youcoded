@@ -649,6 +649,9 @@ export const IPC = {
   MESH_BATTERY_ASK_SHOWN_SET: 'mesh:battery-ask-shown-set',
   MESH_DIRECT_GET: 'mesh:direct-get',
   MESH_DIRECT_SET: 'mesh:direct-set',
+  MESH_RENAME_DEVICE: 'mesh:rename-device',
+  MESH_MAKE_SUPER_HOST: 'mesh:make-super-host',
+  MESH_REMOVE_SUPER_HOST: 'mesh:remove-super-host',
   MESH_DIRECT_ASK_SHOWN: 'mesh:direct-ask-shown',
   MESH_DIRECT_ASK_SHOWN_SET: 'mesh:direct-ask-shown-set',
   // ---- WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades ----

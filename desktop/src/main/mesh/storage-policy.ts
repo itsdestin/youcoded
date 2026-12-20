@@ -510,6 +510,19 @@ export class StoragePolicy {
     }
     await this.saveState();
   }
+  /** Super-host phase 2: a device that has just taken the role fetches back every chat it had let go (it now holds everything). Chats nobody reachable holds stay listed as stranded, as with any fetch.
+   *  Returns how many chats it looked at; never throws for one chat's failure (that chat is listed, the rest go on). */
+  async catchUpAll(): Promise<number> {
+    const d = this.#d; let looked = 0;
+    for (const c of await d.chats()) {
+      let letGo = false;
+      for (const v of c.versions) { const loc = await d.rep.localId(Buffer.from(v, 'hex')).catch(() => null /* benign: nothing local */); if (loc && (await d.store.head(loc)).evictedLines > 0) letGo = true; }
+      if (!letGo) continue;
+      looked++;
+      await this.fetchChat(c).catch((cause) => reportFailure({ what: 'fetch back one chat this device had let go', cause, where: 'mesh.storage' }));
+    }
+    return looked;
+  }
   /** Chats this device let go that it cannot get back right now, with the names of the devices they were let go on. */
   stranded(): StrandedChat[] { return [...this.#stranded].map(([chatId, s]) => ({ ...s, chatId })); }
 

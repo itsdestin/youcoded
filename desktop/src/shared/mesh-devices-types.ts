@@ -85,6 +85,11 @@ export interface MeshFailure {
     | 'cannot-start'      // the other device cannot start this kind of chat by itself
     | 'already-here'      // this device already runs the chat
     | 'chat-arriving'     // the chat's lines are still arriving on this device, so it cannot be taken over yet
+    | 'phone'              // a phone cannot be the super-host
+    | 'no-secret-store'   // this computer keeps no real secret store, so it will not hold everything for the set
+    | 'no-chat-store'     // the chat store is not running here
+    | 'not-holder'        // only the super-host itself can stop being the super-host
+    | 'name-empty' | 'name-too-long' // a rename that is blank or over 120 characters
     | 'error';            // anything else: the engine reported it (never a guessed cause)
   detail?: string | number;
 }
@@ -342,6 +347,9 @@ export interface MeshChannelTypes {
   'mesh:direct-ask-shown': { request: Record<string, never>; response: { shown: boolean } };
   'mesh:direct-ask-shown-set': { request: { shown: boolean }; response: { shown: boolean } };
   'mesh:direct-set': { request: { enabled: boolean }; response: MeshDirectSetting };
+  'mesh:rename-device': { request: { name: string }; response: MeshAck };
+  'mesh:make-super-host': { request: void; response: MeshAck };
+  'mesh:remove-super-host': { request: void; response: MeshAck };
   'mesh:restore-from-backup': { request: { provider: MeshBackupProvider }; response: MeshRestoreFromBackupResult };
 }
 

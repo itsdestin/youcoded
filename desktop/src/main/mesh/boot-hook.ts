@@ -8,7 +8,7 @@
 // no folder, no file, no socket, no timer.
 import os from 'os';
 import path from 'path';
-import { meshSwitch } from './config';
+import { meshSwitch, readSuperHostSetting, writeSuperHostSetting } from './config';
 import type { SafeStorageLike } from './keystore';
 import { log } from '../logger';
 import { IPC } from '../../shared/backend-contract';
@@ -145,6 +145,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       return { stop: async () => { await trial.stop(); } };
     }
     // WHY a late-bound hook: the screen layer (below) is made after the service. A device-list change tells the open windows to ask for notices ONLY when the list of things to show changed (devices-ui.ts noticesChanged).
+    // WHY read before the service is made: `keeper` is an option of the service, fixed for the start. A phone never holds the role, so a saved "on" is ignored there.
+    const superHostSaved = ((i.platform ?? process.platform) !== 'android') && (await readSuperHostSetting(i.userData));
     const svc = new MeshService({
       onRosterChange: () => tell?.(),
       onChatsChange: () => tellChats?.(),
@@ -191,8 +193,11 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       // A device with the Mesh on and nobody paired yet is its own set of one (the service needs the replicator for it).
       setOfOne: on('YOUCODED_MESH_SET_OF_ONE'),
       // WHY test mode only: an inherited variable must never make an ordinary app a keeper or open a local control socket (the super-host launcher runs in test mode)
-      keeper: sw.testMode && process.env[KEEPER_ENV] === '1',
-      keeperPath: sw.testMode && process.env.YOUCODED_MESH_KEEPER_PATH === '1', // an ordinary device that should speak the super-host path (a keeper always does)
+      // WHY the saved setting joins the rig's variable (super-host phase 2): a person turns the role on from the Devices screen; it is remembered in <userData>/super-host.json and applies at every start
+      keeper: (sw.testMode && process.env[KEEPER_ENV] === '1') || superHostSaved,
+      // WHY every device speaks the keeper path in a normal build (phase 2): the role can be switched on at run time on any computer, and every other device must already understand its offers. It does nothing while the set has no super-host.
+      keeperPath: sw.testMode ? process.env.YOUCODED_MESH_KEEPER_PATH === '1' : true,
+      onSuperHostChange: (on) => writeSuperHostSetting(i.userData, on),
       feedScanMs: sw.testMode && process.env.YOUCODED_MESH_FEED_SCAN_MS ? Number(process.env.YOUCODED_MESH_FEED_SCAN_MS) : undefined,
     });
     started = svc;

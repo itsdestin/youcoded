@@ -60,3 +60,22 @@ export async function meshSwitch(input: MeshSwitchInput): Promise<MeshSwitch> {
 export async function isMeshOn(input: MeshSwitchInput): Promise<boolean> {
   return (await meshSwitch(input)).on;
 }
+
+// ---- the super-host setting (phase 2): "this device holds the super-host role", kept NEXT TO mesh-switch.json ----
+// WHY a file of its own and not a roster entry: the roster says WHO holds the role for the set; this says whether THIS device should start up acting as it (keeps every chat, speaks the keeper path). It is written only
+// after the role statement is in the roster, and read at the next start. Read strictly (only `true` counts) and never created by reading, like the Mesh switch.
+export const SUPER_HOST_FILE = 'super-host.json';
+export async function readSuperHostSetting(userData: string): Promise<boolean> {
+  try {
+    return (JSON.parse(await fs.promises.readFile(path.join(userData, SUPER_HOST_FILE), 'utf8')) as { on?: unknown } | null)?.on === true;
+  } catch {
+    return false; // missing, unreadable or not JSON: not the super-host
+  }
+}
+/** Save the setting whole-file-atomically (write a sibling, then rename), so a kill leaves the old answer or the new one. */
+export async function writeSuperHostSetting(userData: string, on: boolean): Promise<void> {
+  const file = path.join(userData, SUPER_HOST_FILE);
+  const tmp = `${file}.${process.pid}.tmp`; // WHY per-process (workspace rule atomic-tmp-name-per-process): a dev instance and the built app can share a profile folder
+  await fs.promises.writeFile(tmp, JSON.stringify({ on }), { mode: 0o600 });
+  await fs.promises.rename(tmp, file);
+}

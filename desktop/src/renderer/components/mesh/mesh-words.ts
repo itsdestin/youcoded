@@ -419,6 +419,13 @@ export function failureWords(f: MeshFailure, deviceName?: string): { message: st
     case 'set-leaving': return { message: 'Those devices are moving to another set. Try again later.' };
     case 'refused-other': return { message: 'The other device could not combine these two sets.' };
     case 'question-changed': return { message: 'The question changed while you were looking. Check the new one.' };
+    // Super-host refusals (phase 2). DRAFT wording for the wording pass: each says only what was checked.
+    case 'phone': return { message: 'A phone cannot be the super-host. Choose a computer.' };
+    case 'no-secret-store': return { message: 'This computer has no safe place to keep the key, so it cannot be the super-host.' };
+    case 'no-chat-store': return { message: 'Chats are not being kept on this device, so it cannot be the super-host.' };
+    case 'not-holder': return { message: 'Only the super-host itself can stop being the super-host.' };
+    case 'name-empty': return { message: 'The name cannot be blank.' };
+    case 'name-too-long': return { message: 'That name is too long. Use 120 characters or fewer.' };
     case 'not-an-active-device': return { message: 'That device is no longer in your list.' };
     case 'not-in-preview': return { message: 'Those devices are not the ones that were shown. Nothing was removed. Open Remove again.' };
     case 'device-is-on': return { message: 'That device is on now, so it was not removed.' };

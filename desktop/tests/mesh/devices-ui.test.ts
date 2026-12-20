@@ -17,9 +17,9 @@ import { tmp } from './helpers';
 const live: Array<{ stop(): Promise<void> }> = [];
 let relay: FakeRelay;
 afterEach(async () => { while (live.length) await live.pop()!.stop(); await relay?.close(); setActiveMeshUi(null); });
-const mk = async (name: string, now?: () => number, uiOpts: { graceMs?: number; longGraceMs?: number } = {}, reuseDir?: string) => {
+const mk = async (name: string, now?: () => number, uiOpts: { graceMs?: number; longGraceMs?: number } = {}, reuseDir?: string, extra: Partial<ConstructorParameters<typeof MeshService>[0]> = {}) => {
   const dir = reuseDir ?? tmp(`du-${name}-`);
-  const svc = new MeshService({ userData: dir, sealer: insecureTestSealer({ testMode: true }), testMode: true, relayUrl: relay.url, deviceName: name, platform: 'linux', log: () => undefined, relayBaseDelayMs: 20, genTakeoverMs: 150, headsEveryMs: 1000, removeWaitMs: 3000, ...(now ? { now } : {}) });
+  const svc = new MeshService({ userData: dir, sealer: insecureTestSealer({ testMode: true }), testMode: true, relayUrl: relay.url, deviceName: name, platform: 'linux', log: () => undefined, relayBaseDelayMs: 20, genTakeoverMs: 150, headsEveryMs: 1000, removeWaitMs: 3000, ...(now ? { now } : {}), ...extra });
   await svc.start();
   live.push(svc);
   return { svc, ui: new MeshDevicesUi(svc, { ...(now ? { now } : {}), ...uiOpts }), dir };
@@ -631,7 +631,9 @@ describe('the Mesh switch is off', () => {
     // (+1: restore from the chosen backup provider: GitHub, Drive or iCloud)
     // (+3: removed files list, restore, restore all)
     // (+4: battery exemption status, request and the ask-once memory get and set)
-    expect(meshChannels.length).toBe(40);
+    // (+3: super-host phase 2: rename this device, make it the super-host, stop being it)
+    expect(meshChannels.length).toBe(43);
+    for (const n of ['mesh:rename-device', 'mesh:make-super-host', 'mesh:remove-super-host']) expect(meshChannels.find((c) => c.name === n)?.remoteAllowed, n).toBe(false);
     // (+1: back up now, the real push-only GitHub backup, once, right away)
     expect(meshChannels.find((c) => c.name === 'mesh:backup-now')?.remoteAllowed).toBe(false);
     expect(meshChannels.find((c) => c.name === 'mesh:restore-from-github')?.remoteAllowed).toBe(false);
@@ -643,4 +645,49 @@ describe('the Mesh switch is off', () => {
     expect(await restore('github')).not.toEqual({ ok: false, failure: { reason: 'not-available' } });
     for (const c of meshChannels) { expect(c.remoteAllowed, c.name).toBe(false); expect(c.name.startsWith('mesh:')).toBe(true); }
   });
+});
+
+describe('the super-host on the list (phase 2)', () => {
+  it('a computer can be offered the role, the holder is marked on every device, and the three calls answer by name', async () => {
+    // WHY the chat store on: a device without it is refused the role by name (tests/mesh/superhost-one-holder.test.ts)
+    relay = await new FakeRelay().ready();
+    const A = await mk('Alpha', undefined, {}, undefined, { replicator: true });
+    await A.svc.createSet(); await A.svc.openRelay();
+    await until(() => A.svc.status().relay === 'ready', 'Alpha on the relay');
+    const B = await mk('Bravo', undefined, {}, undefined, { replicator: true });
+    await pair(A, B);
+    await until(async () => (await B.ui.state()).devices?.length === 2, 'Bravo lists both');
+    const rowOf = async (who: typeof A, name: string) => (await who.ui.state()).devices!.find((d) => d.name === name)!;
+    expect(await rowOf(A, 'Alpha')).toMatchObject({ isThis: true, canBeSuperHost: true, superHost: false });
+    expect((await rowOf(A, 'Bravo')).canBeSuperHost).toBeUndefined();   // only This device's row says whether it could hold the role
+    expect(await A.ui.stopSuperHost()).toEqual({ ok: false, failure: { reason: 'not-holder' } });
+    expect(await A.ui.makeSuperHost()).toEqual({ ok: true });
+    await until(async () => (await rowOf(B, 'Alpha')).superHost === true, 'Bravo sees Alpha as the super-host');
+    expect(await rowOf(A, 'Alpha')).toMatchObject({ superHost: true });
+    expect(await rowOf(B, 'Bravo')).toMatchObject({ superHost: false });
+    expect(await B.ui.renameThisDevice('')).toEqual({ ok: false, failure: { reason: 'name-empty' } });
+    expect(await B.ui.renameThisDevice('y'.repeat(121))).toEqual({ ok: false, failure: { reason: 'name-too-long' } });
+    expect(await B.ui.renameThisDevice('Study PC')).toEqual({ ok: true });
+    await until(async () => !!(await A.ui.state()).devices!.find((d) => d.name === 'Study PC'), 'Alpha sees the new name');
+  }, 60_000);
+
+  it('the holder that is off shows how long it has been unreachable; the screen draws its warning from that', async () => {
+    let skew = 0;
+    relay = await new FakeRelay().ready();
+    const A = await mk('Alpha', undefined, {}, undefined, { replicator: true });
+    await A.svc.createSet(); await A.svc.openRelay();
+    await until(() => A.svc.status().relay === 'ready', 'Alpha on the relay');
+    const B = await mk('Bravo', () => Date.now() + skew, {}, undefined, { replicator: true });
+    await pair(A, B);
+    await until(async () => (await B.ui.state()).devices?.length === 2, 'Bravo lists both');
+    expect(await A.ui.makeSuperHost()).toEqual({ ok: true });
+    await until(async () => (await B.ui.state()).devices!.find((d) => d.name === 'Alpha')?.superHost === true, 'Bravo sees Alpha as the super-host');
+    await until(async () => (await B.ui.state()).devices!.find((d) => d.name === 'Alpha')?.unreachableMs === null, 'Alpha is on the relay');
+    await A.svc.stop();
+    await until(async () => typeof (await B.ui.state()).devices!.find((d) => d.name === 'Alpha')?.unreachableMs === 'number', 'Alpha is off');
+    skew = 61 * 60_000;
+    const gone = (await B.ui.state()).devices!.find((d) => d.name === 'Alpha')!;
+    expect(gone.unreachableMs).toBeGreaterThanOrEqual(60 * 60_000);
+    expect(gone.superHost).toBe(true);
+  }, 60_000);
 });

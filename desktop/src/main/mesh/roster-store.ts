@@ -201,6 +201,10 @@ export class RosterStore {
   heads(): Buffer[] {
     return rosterHeads(this.#entries);
   }
+  /** Super-host phase 2: the newest effective `super-host` statement ({ to: holder's hex id | null }), or undefined when nobody ever wrote one. */
+  superHostEntry(): { to: string | null } | undefined { return this.#v?.superHostEntry(); }
+  /** Largest believable signed time among held `super-host` statements (0 when none): a new statement is written above it so it wins by time. */
+  latestRoleAt(nowMs: number): number { return this.#v?.latestRoleAt(nowMs) ?? 0; }
   /** Devices that were ever added and have not been removed by an entry in this log. */
   activeDevices(): RosterDevice[] {
     if (!this.#v) return [];

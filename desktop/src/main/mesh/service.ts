@@ -39,7 +39,7 @@ import { encodeStatement, signStatement } from './crypto/generation';
 import { DeviceCore, GenBook, type Out } from './device-core';
 import { deviceIdFor, setIdFor, type DeviceIdentity } from './crypto/identity';
 import { deriveRootId } from './replicator/directory';
-import { makeAddEntry, makeGenesisEntry, makeKeeperEntry, makeRemoveEntry, makeRenameEntry, parseEntry, encodeEntry, seenForNextEntry, signEntry, type RosterDevice, type SignedEntry } from './crypto/roster';
+import { makeAddEntry, makeGenesisEntry, makeKeeperEntry, makeRemoveEntry, makeRenameEntry, makeSuperHostEntry, ROLE_MAX_FUTURE_MS, sanitizeDeviceName, parseEntry, encodeEntry, seenForNextEntry, signEntry, type RosterDevice, type SignedEntry } from './crypto/roster';
 import { asMap, type CborValue } from './crypto/cbor';
 import { MeshCryptoError } from './crypto/errors';
 import { JoinFlow } from './join-flow';
@@ -118,6 +118,8 @@ import { meshHost, meshWatcher, onHostMeta, registerChatAliases, onHostStatus, o
 
 type MeshLog = (event: string, fields?: Record<string, string | number | boolean>) => void;
 type ResetupResult = { ok: true } | { ok: false; reason: 'unknown-project' | 'not-needed' | 'folder-not-here' | 'folder-is-another-project' | 'not-running' | 'failed' };
+/** The longest device name a person may type (characters, before cleaning). */
+export const MAX_RENAME_CHARS = 120;
 export interface MeshServiceOptions {
   /** This device's home folder (boot-hook.ts passes it: the mesh code itself never asks the system for it, tests/mesh/home-guard.test.ts). Needed by "copy this chat's project" to place a copy; without it that is off. */
   homeFolder?: string;
@@ -193,6 +195,9 @@ export interface MeshServiceOptions {
   keeper?: boolean;
   /** The super-host path over the relay (keeper-path.ts): offer frames to and from a keeper over the live lane. Default OFF; a keeper always speaks it. Both ends must speak it for it to be used; otherwise the relay is used as before. */
   keeperPath?: boolean;
+  /** Super-host phase 2: told whenever THIS device starts or stops holding the role (by the person's choice, or because a newer statement moved it away), so the app can keep the setting in its own small file
+   *  (boot-hook.ts writes `<userData>/super-host.json` next to `mesh-switch.json`) and pass it back as `keeper` at the next start. */
+  onSuperHostChange?: (on: boolean) => void | Promise<void>;
   /** Holding automation grace times (holding-policy.ts); defaults 20 s each. The rig shrinks them. */
   holdingGraceMs?: number;
   /** Two device sets joining (join-sets.ts): what this device holds, shown on both screens ("212 chats, 4 projects"). Omitted: chats are counted from the store when it runs, projects are unknown. */
@@ -517,6 +522,7 @@ export class MeshService {
   constructor(opts: MeshServiceOptions) {
     // WHY one clock: a test that moves time by hand must move every timer of this service together (a day offline is one jump); with no clock given everything is as it was.
     this.#clock = opts.clock ?? realClock;
+    this.#keeperOn = opts.keeper === true;
     this.o = opts.clock && !opts.now ? { ...opts, now: () => (opts.clock as Clock).now() } : opts;
     const o = this.o;
     this.dir = path.join(o.userData, 'mesh');
@@ -549,12 +555,17 @@ export class MeshService {
   /** Create the folder, load (or, on first enable, create) the identity, load the roster, and go live if already in a set. */
   /** Why project files are not running on this device (null = they are, or were never asked for). Machine name only. */
   #filesOffReason: string | null = null;
+  /** Super-host phase 2: does THIS device act as the super-host right now? Starts from the `keeper` option (the saved setting) and changes at run time with makeSuperHost / stopSuperHost / a newer statement naming someone else. */
+  #keeperOn = false;
+  /** True while this device is fetching back the chats it let go, after taking the role (the card says "Catching up"). */
+  #catchingUp = false;
   filesOffReason(): string | null { return this.#filesOffReason; }
   async start(): Promise<void> {
     // WHY here and undone in stop(): the git runner is shared by the whole process, so only a device that said "no programs" turns it off, and only while this service lives
     if (this.o.canRunPrograms === false) { setCarrierPrograms(false); this.#setPrograms = true; }
     // WHY before anything is created: a keeper without the chat store would pass for a keeper in the roster of an owner who trusts it to hold every chat while the laptop sleeps. Loud and named, nothing written.
-    if (this.o.keeper && !(this.o.testMode && this.o.replicator)) { this.o.log('keeper-refused', { reason: 'no-chat-store' }); throw new Error('keeper-needs-chat-store'); }
+    // WHY only the chat store is asked for (phase 2): the app now turns the role on from a screen, in a normal build too; testMode used to be required only because no other way to be a keeper existed
+    if (this.o.keeper && !this.o.replicator) { this.o.log('keeper-refused', { reason: 'no-chat-store' }); throw new Error('keeper-needs-chat-store'); }
     await ensureDir(this.dir);
     this.#k = await this.keys.loadOrCreate();
     // WHY before the roster is read: a set switch (join-sets.ts) that a kill stopped half way is finished (committed) or removed (not committed) here, so the roster and the
@@ -809,7 +820,7 @@ export class MeshService {
     this.#unNet = this.#direct && this.o.networkEvents ? this.o.networkEvents(() => { void this.refreshNetwork(); }) : null;
     // The super-host path (keeper-path.ts) is wrapped in only when asked for (a keeper always asks); everything else is exactly as before.
     const selfHex = toHex(this.id.deviceId);
-    const kpOn = (this.o.keeperPath === true || this.o.keeper === true) && baseCarrier !== null;
+    const kpOn = (this.o.keeperPath === true || this.#keeperOn) && baseCarrier !== null;
     const keeperOpts = kpOn ? {
       path: new KeeperPath({ relay: baseCarrier as Carrier, identity: this.id, signKeyFor: (h) => this.roster.signKeyFor(Buffer.from(h, 'hex')), timer: (fn, ms) => this.#clock.setTimeout(fn, ms), log: (e, f) => this.o.log(`keeper-${e}`, f) }),
       keepers: () => this.keepers().filter((h) => h !== selfHex), selfKeeper: () => this.isKeeper(selfHex), log: (e: string) => this.o.log(e),
@@ -822,7 +833,8 @@ export class MeshService {
     // WHY presence is watched: the holding automation needs to know when a super-host comes or goes (holding-policy.ts). Only a device that has a keeper path cares.
     // WHY a project round when anyone comes on or goes off: a device that returned is sent what it missed (project content waits for a connected device, nothing is stored for it)
     carrier.onPresence?.(() => this.nudgeProjectWatchers());
-    if (kpOn && !this.o.keeper) carrier.onPresence?.(() => this.reviewHolding());
+    // WHY always (phase 2): the role can be switched on later; reviewHolding() itself does nothing while this device is the super-host
+    if (kpOn) carrier.onPresence?.(() => this.reviewHolding());
     // a device or keeper coming on is a reason to try every frame the relay refused (the link keeps them, one pause per destination)
     if (kpOn) carrier.onPresence?.(() => this.#link?.kick());
     // An injected connection (test world) has no relay client to say "ready", so its own reconnect signal starts the same work.
@@ -868,14 +880,27 @@ export class MeshService {
   }
 
   // ---------------------------------------------------------------- super-host marker, path and relay-holding automation (design 2.5, 5.10)
-  /** Devices on the roster (not removed) that have said, in their own signed `keeper` entry, that they are super-hosts. A removed device never counts. */
-  keepers(): string[] { return this.roster.activeDevices().filter((d) => d.keeper === true).map((d) => toHex(d.deviceId)); }
-  isKeeper(deviceHex: string): boolean { return this.keepers().includes(deviceHex); }
-  /** Say, about THIS device only, whether it is a super-host. A signed roster entry, so every device can verify it and the latest one wins; saying it again with the same answer writes nothing. */
+  /** Who holds the super-host role, as a hex device id, or null. Phase 2: ONE statement for the whole set (`super-host {to}`, newest wins, see crypto/roster.ts `makeSuperHostEntry`). When nobody ever wrote one,
+   *  the old per-device `keeper` markers are read (mixed builds), and at most one of them counts (the lowest id) so the rule "one super-host" holds for them too. A removed device never counts. */
+  superHostId(): string | null {
+    const e = this.roster.superHostEntry();
+    if (e) return e.to;
+    const legacy = this.roster.activeDevices().filter((d) => d.keeper === true).map((d) => toHex(d.deviceId)).sort();
+    return legacy[0] ?? null;
+  }
+  /** The super-host as a list: empty or ONE id (kept as a list because holding-policy, the path carrier and the keeper path were built for several). */
+  keepers(): string[] { const id = this.superHostId(); return id ? [id] : []; }
+  isKeeper(deviceHex: string): boolean { return this.superHostId() === deviceHex; }
+  /** This device acts as the super-host right now (keeps everything, speaks the keeper path, never runs the relay holding switch). */
+  holdsRole(): boolean { return this.#keeperOn; }
+  /** The old per-device marker for THIS device, still kept in step for builds that do not know the new statement. */
+  private ownLegacyMarker(): boolean { return this.roster.activeDevices().some((d) => d.deviceId.equals(this.id.deviceId) && d.keeper === true); }
+  /** Say, about THIS device only, whether it carries the OLD super-host marker. A signed roster entry; saying it again with the same answer writes nothing.
+   *  WHY kept (phase 2): an older build reads only this marker, so while a set has mixed builds the holder still raises it and drops it on stopping. */
   setKeeper(on: boolean): Promise<void> {
     return this.serial(async () => {
       if (!this.inSet()) throw new Error('not in a set');
-      if (this.isKeeper(toHex(this.id.deviceId)) === on) return;
+      if (this.ownLegacyMarker() === on) return;
       const entry = makeKeeperEntry(this.id, on, seenForNextEntry(this.roster.entries, this.id.deviceId), this.now());
       // WHY not queued for the relay: the relay only vouches for who may connect (add, remove, rename); a keeper statement is between devices.
       await this.roster.append(entry);
@@ -885,13 +910,102 @@ export class MeshService {
   }
   private async syncKeeperMarker(): Promise<void> {
     if (this.#removed || this.#stopped) return;
-    const want = this.o.keeper === true;
-    if (this.isKeeper(toHex(this.id.deviceId)) !== want) await this.setKeeper(want);
+    if (this.ownLegacyMarker() !== this.#keeperOn) await this.setKeeper(this.#keeperOn);
+  }
+  /** Write one `super-host` statement (to this device, or "none"), signed above every believable earlier one so it wins by time. */
+  private writeRoleStatement(to: Buffer | null): Promise<void> {
+    return this.serial(async () => {
+      const nowMs = this.now();
+      const at = Math.min(Math.max(nowMs, this.roster.latestRoleAt(nowMs) + 1), nowMs + ROLE_MAX_FUTURE_MS);
+      const entry = makeSuperHostEntry(this.id, to, seenForNextEntry(this.roster.entries, this.id.deviceId), at);
+      // WHY not queued for the relay: like the old marker, the role is between devices; the relay only vouches for who may connect
+      await this.roster.append(entry);
+      void this.publishRoster([entry]).catch((cause) => reportFailure({ what: 'send the super-host statement to the other devices (it is offered again with the next change)', cause, where: 'mesh.roster' }));
+    });
+  }
+  /** Make THIS device the set's super-host. The statement moves the role from whoever held it (that device stops by itself when it sees this, even if it was off during the move).
+   *  Refused by name, nothing written: `phone` (a phone never holds it), `no-secret-store`, `no-chat-store`, `not-in-set`. */
+  async makeSuperHost(): Promise<{ ok: true } | { ok: false; reason: 'phone' | 'no-secret-store' | 'no-chat-store' | 'not-in-set' }> {
+    if (/android|ios|iphone|ipad/i.test(this.o.platform)) return { ok: false, reason: 'phone' };
+    // WHY the sealer's own word: a device whose key is not held by a real secret store must not be the one box that holds everything (the same rule superhost-key.ts applies before a windowless start; test mode is the rig's throwaway)
+    if (this.o.sealer.kind !== 'os-secret-store' && !this.o.testMode) return { ok: false, reason: 'no-secret-store' };
+    if (!this.o.replicator) return { ok: false, reason: 'no-chat-store' };
+    if (!this.inSet() || this.#removed || this.#stopped) return { ok: false, reason: 'not-in-set' };
+    const self = toHex(this.id.deviceId);
+    if (!(this.superHostId() === self && this.#keeperOn)) {
+      if (this.roster.superHostEntry()?.to !== self) await this.writeRoleStatement(this.id.deviceId);
+      this.#keeperOn = true;
+      await this.o.onSuperHostChange?.(true);
+      this.o.log('super-host-on', {});
+    }
+    await this.syncKeeperMarker();
+    this.#holdWake?.cancel(); this.#holdWake = null;
+    this.#policy?.announce();
+    this.startCatchUp();
+    this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));
+    return { ok: true };
+  }
+  /** Stop being the super-host: "none" is written, so the set has no super-host (the other devices do not pick one). Only the holder may; any other device is refused (`not-holder`). */
+  async stopSuperHost(): Promise<{ ok: true } | { ok: false; reason: 'not-holder' | 'not-in-set' }> {
+    if (!this.inSet() || this.#removed || this.#stopped) return { ok: false, reason: 'not-in-set' };
+    const self = toHex(this.id.deviceId);
+    if (!this.#keeperOn && this.superHostId() !== self) return { ok: false, reason: 'not-holder' };
+    if (this.roster.superHostEntry()?.to === self || this.ownLegacyMarker()) await this.writeRoleStatement(null);
+    this.#keeperOn = false;
+    await this.o.onSuperHostChange?.(false);
+    this.o.log('super-host-off', {});
+    await this.syncKeeperMarker();
+    this.#policy?.announce();
+    this.reviewHolding();
+    this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));
+    return { ok: true };
+  }
+  /** A newer statement names someone else (or "none"): this device stops acting as the super-host by itself. Called at every roster change; costs nothing while nothing moved. */
+  private reconcileRole(): void {
+    if (!this.#keeperOn || this.#stopped || this.#removed) return;
+    const e = this.roster.superHostEntry();
+    if (!e || e.to === toHex(this.id.deviceId)) return;
+    this.#keeperOn = false;
+    this.o.log('super-host-moved-away', {});
+    this.bg('remember that this device is no longer the super-host', Promise.resolve(this.o.onSuperHostChange?.(false)));
+    this.bg('drop the old super-host marker (it is dropped again at the next change)', this.syncKeeperMarker());
+    this.#policy?.announce();
+  }
+  /** Fetch back every chat this device let go of, so a device that has just become the super-host holds everything. One run at a time; `catchingUp()` is true until it ends. */
+  private startCatchUp(): void {
+    if (this.#catchingUp || !this.#policy) return;
+    this.#catchingUp = true;
+    this.o.onPresenceChange?.();
+    const policy = this.#policy;
+    void policy.catchUpAll().catch((cause) => reportFailure({ what: 'fetch back the chats this device had let go (it tries again next time the role is turned on)', cause, where: 'mesh.super-host' }))
+      .finally(() => { this.#catchingUp = false; this.o.onPresenceChange?.(); });
+  }
+  catchingUp(): boolean { return this.#catchingUp; }
+  /** Rename THIS device. Names are cleaned like every other (control and look-alike characters removed); an empty name or one over 120 characters is refused by name, nothing written. */
+  async renameThisDevice(name: string): Promise<{ ok: true; name: string } | { ok: false; reason: 'empty' | 'too-long' | 'not-in-set' }> {
+    if (!this.inSet() || this.#removed || this.#stopped) return { ok: false, reason: 'not-in-set' };
+    const typed = String(name).trim();
+    if (typed.length > MAX_RENAME_CHARS) return { ok: false, reason: 'too-long' };
+    const clean = sanitizeDeviceName(typed);
+    if (!typed || clean === 'Unnamed device') return { ok: false, reason: 'empty' };
+    const mine = this.roster.activeDevices().find((d) => d.deviceId.equals(this.id.deviceId));
+    if (mine?.name === clean) return { ok: true, name: clean };
+    await this.serial(async () => {
+      const entry = makeRenameEntry(this.id, clean, seenForNextEntry(this.roster.entries, this.id.deviceId), this.now());
+      const id = toHex(entry.id);
+      // WHY queued for the relay (unlike the role): the relay vouches for names too (add, remove, rename), the same path the pairing name-clash rename takes
+      this.#queueingEntry++;
+      try { await this.#sync.enqueue(id); await this.roster.append(entry); } finally { this.#queueingEntry--; }
+      this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay());
+      void this.publishRoster([entry]).catch((cause) => reportFailure({ what: 'send the new device name to the other devices (it is offered again with the next change)', cause, where: 'mesh.roster' }));
+      this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));
+    });
+    return { ok: true, name: clean };
   }
   /** The relay's holding switch under the rules in holding-policy.ts. Keepers never run it; a device with no keeper in the set does nothing. */
   private reviewHolding(): void {
     const base = this.#pathCarrier ?? this.#base;
-    if (this.#stopped || this.#removed || this.o.keeper || !base?.setHolding || !base.connected) return;
+    if (this.#stopped || this.#removed || this.#keeperOn || !base?.setHolding || !base.connected) return;
     this.#holdWake?.cancel(); this.#holdWake = null;
     const g = this.o.holdingGraceMs ?? 20_000;
     const policy = (this.#holdPolicy ??= new HoldingPolicy({ onGraceMs: g, offGraceMs: g }));
@@ -943,6 +1057,7 @@ export class MeshService {
       }
       this.#link?.retryPending();
       this.#link?.kick();
+      this.reconcileRole(); // a newer super-host statement may name someone else: this device then stops being the super-host by itself
       this.reviewHolding(); // a keeper statement may have arrived or been withdrawn
       this.o.onRosterChange?.();
     };
@@ -1269,11 +1384,12 @@ export class MeshService {
     const selfHex = toHex(this.id.deviceId);
     const names = (): Map<string, string> => new Map(this.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
     link.follow(GROUP_STORAGE);
+    const holdsRole = (): boolean => this.#keeperOn || this.isKeeper(selfHex);
     this.#policy = new StoragePolicy({
       dir: this.dir, self: selfHex, clock: this.#clock, rep, store, link,
       isMember: (hex) => this.roster.signKeyFor(Buffer.from(hex, 'hex')) !== undefined,
       nameOf: (hex) => names().get(hex) ?? hex.slice(0, 8),
-      mode: () => this.storageMode().mode, keeper: this.o.keeper === true || this.isKeeper(selfHex), // WHY both: the option (this run) or the signed roster marker (the device is a keeper for the set)
+      mode: () => this.storageMode().mode, get keeper(): boolean { return holdsRole(); }, // WHY a getter (phase 2): the role changes while the app runs, and every sweep must see the answer of that moment
       others: () => this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex),
       chats: () => this.storageFacts(), sweepEveryMs: this.o.storageSweepEveryMs,
       hostedNow: (chatId) => this.hostedHereNow(chatId),
@@ -1298,7 +1414,7 @@ export class MeshService {
   }
   /** This device's storage setting. A keeper, and a device with no second device paired, always holds everything; `available` is false until a second device exists (design 2.2: no such setting for one device). */
   storageMode(): { mode: StorageMode; available: boolean; isDefault: boolean } {
-    const available = this.roster.activeDevices().length >= 2 && this.o.keeper !== true && !this.isKeeper(toHex(this.id.deviceId));
+    const available = this.roster.activeDevices().length >= 2 && !this.#keeperOn && !this.isKeeper(toHex(this.id.deviceId));
     const chosen = this.#storageMode ?? defaultMode(this.o.platform);
     return { mode: available ? chosen : 'everything', available, isDefault: this.#storageMode === null };
   }
@@ -3356,7 +3472,7 @@ export class MeshService {
       unconfirmedJoins: this.#sync.joins.map((j) => j.dev),
       rosterGaps: this.#rosterGaps,
       doorbells: this.#doorbells,
-      keeper: this.o.keeper === true,
+      keeper: this.#keeperOn,
       keepers: this.keepers(),
       waitingForSuperHost: this.waitingForSuperHost(),
       waitingFor: this.waitingFor(),
