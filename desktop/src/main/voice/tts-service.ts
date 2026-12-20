@@ -11,10 +11,10 @@ import { TTS_MODEL_MB } from './tts-pin';
 export const TTS_IDLE_UNLOAD_MS = 10 * 60 * 1000;
 
 /** WHY: a synchronous engine call cannot be interrupted, so a process that has made nothing (no sound, no finish) for this long is treated as stuck and replaced. */
-export const TTS_STUCK_MS = 8_000;
+const TTS_STUCK_MS = 8_000;
 /** The longest wait for the FIRST sound of a reading before it ends with a notice (owner report 2026-12-19: nothing ever arrived and nothing ever said so). */
-export const TTS_FIRST_SOUND_MS = 60_000;
-export const TTS_SLOW_START = 'The built-in voice took too long to start. Try again.';
+const TTS_FIRST_SOUND_MS = 60_000;
+const TTS_SLOW_START = 'The built-in voice took too long to start. Try again.';
 
 export interface TtsWorkerHandle {
   send(m: TtsWorkerIn): void;

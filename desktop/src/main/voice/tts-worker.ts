@@ -16,7 +16,7 @@ import { splitForSpeech } from '../../shared/split-speech';
 
 /** WHY a ceiling: one very long "sentence" (a list line, a table row; sentencesOf only cuts at . ! ? before a capital) went to the engine whole, and under load a single generate took minutes
  *  and could not be interrupted. Each call now gets at most this many characters, cut at spaces (owner report 2026-12-19). */
-export const TTS_MAX_PART_CHARS = 220;
+const TTS_MAX_PART_CHARS = 220;
 
 /** How many sentences of sound may be made beyond the last one the page finished playing. */
 export const TTS_AHEAD = 3;
