@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { AgyManager } from '../src/main/agy/manager';
 import { AgySkillsSync, AGY_IMPORT_STATE_FILE } from '../src/main/agy/skills-sync';
+import { runAgyPlugin, type AgyRunner } from '../src/main/agy/plugin-runner';
 import { claudeOnlyToolsIn, parseImportOutput } from '../src/main/agy/skills-scan';
 
 // Slice 4: the importer-driven skills sync, run against a fake `agy plugin ...` (tests/helpers/fake-agy-plugin.mjs) in a temp HOME.
@@ -124,7 +125,9 @@ describe('AgySkillsSync', () => {
     expect(state(r).ours).toEqual([]);
   });
 
-  it('a plugin YouCoded added, then removed by the person and imported again by hand, is theirs from then on', async () => {
+  // WHY only "once a sync has seen it gone": the record is trimmed only when a sync runs, and one runs only when Claude's plugins change.
+  // Uninstalled and imported again by hand with no sync in between, it is still YouCoded's (the limit is in skills-sync.ts AgyImportState.ours).
+  it('a plugin YouCoded added, then removed by the person, is forgotten once a sync has seen it gone, so a later hand import is theirs', async () => {
     const r = rig({ alpha: 'standard', beta: 'standard' });
     await r.sync.sync();
     expect(state(r).ours).toEqual(['alpha', 'beta']);
@@ -140,6 +143,76 @@ describe('AgySkillsSync', () => {
     setEnabled(r, 'alpha@youcoded', false); // moves the fingerprint so the sync runs again
     expect((await r.sync.sync()).removed).toEqual(['alpha']);
     expect(r.manifest().map((e) => e.name)).toEqual(['beta']);
+  });
+
+  // WHY (Task 36 review): the claims used to live only in memory until the end of a run, so a quit, a crash or a failed write after the import
+  // lost them for good (the names were then "already there" on every later run). The names about to be imported are saved first.
+  it('a run interrupted right after the import still lets the next sync claim, and later remove, what it added', async () => {
+    let crash = true;
+    const run: AgyRunner = async (...a) => {
+      const out = await runAgyPlugin(...a);
+      if (crash && a[1].includes('claude')) { crash = false; throw new Error('the app quit here'); }
+      return out;
+    };
+    const r = rig({ alpha: 'standard', beta: 'standard' }, { run });
+    expect(await r.sync.sync()).toMatchObject({ reason: 'failed' });
+    expect(r.manifest().map((e) => e.name).sort()).toEqual(['alpha', 'beta']); // imported, but the run never reached its end
+    setEnabled(r, 'alpha@youcoded', false);
+    expect((await r.sync.sync()).removed).toEqual(['alpha']);
+    expect(state(r)).toMatchObject({ ours: ['beta'], pending: [] });
+  });
+
+  it('when the names about to be imported cannot be saved, nothing is imported', async () => {
+    const r = rig({ alpha: 'standard' });
+    fs.mkdirSync(path.dirname(r.yc), { recursive: true });
+    fs.writeFileSync(r.yc, 'not a folder'); // YouCoded's own folder cannot be written
+    expect(await r.sync.sync()).toMatchObject({ ran: true, reason: 'failed' });
+    expect(r.calls()).toEqual([]);
+    expect(r.manifest()).toEqual([]);
+  });
+
+  it('a name another app process is about to import is kept for it, and claimed once it is there', async () => {
+    const r = rig({ alpha: 'standard' });
+    await r.sync.sync();
+    const f = path.join(r.yc, AGY_IMPORT_STATE_FILE);
+    const s0 = JSON.parse(fs.readFileSync(f, 'utf8'));
+    fs.writeFileSync(f, JSON.stringify({ ...s0, pending: [{ name: 'gamma', at: Date.now() }] })); // the other process, mid-import
+    setEnabled(r, 'alpha@youcoded', false);
+    await r.sync.sync();
+    expect(state(r).pending.map((p: { name: string }) => p.name)).toEqual(['gamma']); // not this run's to settle
+    handImport(r, 'gamma'); // the other process's import lands (and then it quits before writing)
+    setEnabled(r, 'alpha@youcoded', true);
+    // Claimed as YouCoded's, and Claude does not enable it, so it is removed: proof it was claimed (a hand import would be left alone).
+    expect((await r.sync.sync()).removed).toEqual(['gamma']);
+    expect(state(r)).toMatchObject({ ours: ['alpha'], pending: [] });
+  });
+
+  it('a name that never arrived is dropped from the pending list once no import could still be running', async () => {
+    let now = Date.now();
+    const r = rig({ alpha: 'standard' }, { now: () => now, deadlineMs: 1000 });
+    await r.sync.sync();
+    const f = path.join(r.yc, AGY_IMPORT_STATE_FILE);
+    fs.writeFileSync(f, JSON.stringify({ ...JSON.parse(fs.readFileSync(f, 'utf8')), pending: [{ name: 'gamma', at: now }] }));
+    now += 60_000;
+    setEnabled(r, 'alpha@youcoded', false);
+    await r.sync.sync();
+    expect(state(r).pending).toEqual([]);
+    handImport(r, 'gamma'); // imported by hand much later: the person's, never claimed
+    setEnabled(r, 'alpha@youcoded', true);
+    await r.sync.sync();
+    expect(state(r).ours).toEqual(['alpha']);
+  });
+
+  it('two app processes syncing at once: everything they added is recorded, and removed once Claude disables it', async () => {
+    const a = rig({ alpha: 'standard', beta: 'root' });
+    const b = new AgySkillsSync({ resolveAgy: async () => process.execPath, argsPrefix: [FAKE], youcodedDir: a.yc, homeDir: a.home,
+      parentEnv: { HOME: a.home, PATH: process.env.PATH }, commandTimeoutMs: 10_000, debounceMs: 30 });
+    await Promise.all([a.sync.sync(), b.sync()]);
+    expect([...state(a).ours].sort()).toEqual(['alpha', 'beta']);
+    setEnabled(a, 'alpha@youcoded', false);
+    setEnabled(a, 'beta@youcoded', false);
+    await a.sync.sync();
+    expect(a.manifest()).toEqual([]);
   });
 
   it('entries from before YouCoded kept a record are left alone (nothing proves YouCoded added them)', async () => {

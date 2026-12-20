@@ -288,8 +288,8 @@ describe('a mode beside what else the chat can be doing', () => {
     await vi.waitFor(() => expect(answer()).toEqual(reply));
   });
 
-  // WHY only Auto: the note "<mode> starts with your next message" must be true. Measured on agy 1.6.0, Auto chosen during a reply waits for the
-  // next message (v160-auto-midturn) while Accept edits counts from the next step (mode-midturn). Plan and Default were never measured mid-reply,
+  // WHY only Auto: the note "<mode> starts with your next message" must be true. Auto chosen during a reply waits for the next message on agy 1.6.0
+  // (v160-auto-midturn); Accept edits counted from the next step on agy 1.5.32 (mode-midturn) and was not measured mid-reply on 1.6.0. Plan and Default were never measured mid-reply,
   // so no note is promised for them (grader G4).
   it('during a reply, only Auto is noted as starting with the next message; Accept edits, Plan and Default are not', async () => {
     const r = rig([steps(...fresh, out('session/prompt', 3))]);

@@ -151,7 +151,7 @@ describe('what each recording shows in the chat', () => {
       const later = t.findIndex((e) => e.kind === 'side' && e.update.kind === 'mode-later' && (e.update as any).mode === (chosen.msg as any).params.value);
       const ended = t.findIndex((e) => e.kind === 'side' && e.update.kind === 'mode-later' && (e.update as any).mode === null);
       const turnEnd = t.findIndex((e, i) => i > later && e.kind === 'event' && e.event.type === 'turn-complete');
-      // WHY only Auto shows it: Accept edits counts from the next step (mode-midturn), so a note there would be untrue (grader G4).
+      // WHY only Auto shows it: Accept edits counted from the next step on agy 1.5.32 (mode-midturn), so a note there would be untrue (grader G4).
       // A note shown must still end after the turn.
       if (name === 'v160-auto-midturn') expect(later, name).toBeGreaterThan(-1);
       else expect(runs[name].side.filter((u) => u.kind === 'mode-later'), name).toEqual([]);

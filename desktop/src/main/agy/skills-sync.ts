@@ -30,8 +30,19 @@ export interface AgyImportState {
    * The plugins YouCoded itself added to Antigravity: names absent from agy's import manifest before YouCoded's import ran and present
    * after. Only these are ever uninstalled. Absent in a state written before this record existed: then nothing is removed.
    * WHY our own record: agy writes `source: claude-code` for YouCoded's import and for one the person runs by hand, so its manifest cannot tell them apart.
+   * Names are agy's printed `[ok] <name>`, which is the plugin.json name and the manifest entry's name (checked on real agy 1.6.x, Task 36).
+   * Limits: a name is forgotten only when a sync sees it gone, and a sync runs only when Claude's plugins change. So a plugin YouCoded added
+   * that the person uninstalls and imports again by hand, with no sync in between, is still treated as YouCoded's; so is one they import by
+   * hand over YouCoded's copy. Both cannot be told apart from the manifest (agy keeps one `importedAt` per entry, to the second, and a
+   * re-import within that second leaves it unchanged, so it is not used as proof).
    */
   ours?: string[];
+  /**
+   * Names a run is about to import, saved BEFORE it imports: a run that quits, crashes or cannot write its result after the import would
+   * otherwise lose the claim for good (the names are "already there" on every later run). The next run claims those now in the manifest.
+   * `at` lets a name that never arrived be dropped once no import could still be running.
+   */
+  pending?: Array<{ name: string; at: number }>;
   notConverted: NotConverted[];
   /** Plain note about the last run that did not finish (timeout, agy error). Absent after a clean run. */
   lastError?: string;
@@ -71,6 +82,8 @@ export interface AgySkillsSyncOptions {
   log?: (message: string, data?: Record<string, unknown>) => void;
 }
 
+const pendingKey = (p: { name: string; at: number }) => `${p.at}:${p.name}`;
+
 /** agy loads only this much of a skill's text (measured: `agy plugin validate` warns "only the first 24000 are loaded"). */
 const SKILL_BODY_LIMIT = 24_000;
 const MAX_SCANNED_FILES = 300;
@@ -101,6 +114,7 @@ export class AgySkillsSync {
         hash: typeof raw.hash === 'string' ? raw.hash : '', importedAt: Number(raw.importedAt) || 0,
         imported: Array.isArray(raw.imported) ? raw.imported.filter((n): n is string => typeof n === 'string') : [],
         ...(Array.isArray(raw.ours) ? { ours: raw.ours.filter((n): n is string => typeof n === 'string') } : {}),
+        ...(Array.isArray(raw.pending) ? { pending: raw.pending.filter((p): p is { name: string; at: number } => !!p && typeof p.name === 'string' && typeof p.at === 'number') } : {}),
         notConverted: Array.isArray(raw.notConverted) ? raw.notConverted.filter((n): n is NotConverted => !!n && typeof n.name === 'string' && typeof n.reason === 'string') : [],
         ...(typeof raw.lastError === 'string' ? { lastError: raw.lastError } : {}),
         ...(typeof raw.failedAt === 'number' ? { failedAt: raw.failedAt } : {}),
@@ -225,6 +239,27 @@ export class AgySkillsSync {
     // WHY read before importing: a name that is already there (the person's own import, or one from before YouCoded kept a record) is not
     // claimed even though our --force import prints it as [ok]; only a name our import brings in becomes ours.
     const before = await this.manifestNames();
+    // WHY earlier runs' pending names are claimed here: they were saved just before an import whose run never reached its end (quit, crash,
+    // failed write) or belong to another app process (both share ~/.youcoded). Present now = that import brought them in. A name absent
+    // after twice the sync time limit never arrived; it is dropped so a later hand import of it is not claimed. Others are left for their run.
+    const staleAfter = 2 * (this.opts.deadlineMs ?? 90_000);
+    const settled = new Set<string>();
+    const claimed = new Set<string>();
+    for (const p of state?.pending ?? []) {
+      if (before?.has(p.name)) { claimed.add(p.name); settled.add(pendingKey(p)); }
+      else if (this.now() - p.at > staleAfter) settled.add(pendingKey(p));
+    }
+    // WHY saved before importing, and no import when it cannot be: see AgyImportState.pending. Unknown manifest = nothing to claim, nothing saved.
+    const at = this.now();
+    const mine = before ? [...new Set(enabled.flatMap((p) => [p.name, ...(p.manifestName ? [p.manifestName] : [])]))].filter((n) => !before.has(n)).map((name) => ({ name, at })) : [];
+    for (const p of mine) settled.add(pendingKey(p));
+    if (mine.length) {
+      try { await this.updateState((disk) => ({ ...disk, pending: [...(disk.pending ?? []), ...mine] })); }
+      catch (error) {
+        this.opts.log?.('antigravity skills sync: could not save what it is about to import; not importing', { error: failureKind(error) });
+        return { ran: true, reason: 'failed', error: 'YouCoded could not save its own record, so nothing was imported.' };
+      }
+    }
     take(await this.agyCommand(agy, ['plugin', 'import', 'claude', ...(useForce ? ['--force'] : [])]), 'import claude');
     for (const plugin of enabled.filter((p) => !p.standardLayout && p.installPath)) {
       // WHY skipped, not failed: with no manifest there is nothing to import, and retrying cannot change that.
@@ -232,9 +267,9 @@ export class AgySkillsSync {
       const staged = await this.importStaged(agy, plugin, useForce);
       if ('skip' in staged) skippedBy.set(plugin.name, staged.skip); else take(staged, plugin.name);
     }
-    // WHY a record kept only for names still present: one the person uninstalled is forgotten, so if they import it again by hand it is theirs.
+    // WHY a record kept only for names still present: one the person uninstalled is forgotten once a sync sees it gone (limits: AgyImportState.ours).
     // A state from before this record existed has none: nothing is claimed for it (never delete what we cannot prove we added).
-    const ours = new Set((state?.ours ?? []).filter((name) => !before || before.has(name)));
+    const ours = new Set([...(state?.ours ?? []).filter((name) => !before || before.has(name)), ...claimed]);
     if (before) for (const name of imported) if (!before.has(name)) ours.add(name);
     const removed = failures.length ? [] : await this.removeStale(agy, enabled, ours, failures);
     for (const name of removed) ours.delete(name);
@@ -245,7 +280,14 @@ export class AgySkillsSync {
       importedAt: this.now(), imported: [...imported].sort(), ours: [...ours].sort(), notConverted,
       ...(failures.length ? { lastError: failures.join('; ').slice(0, 500), failedAt: this.now(), failedHash: hash } : {}),
     };
-    await this.writeState(next);
+    // WHY merged with what is on disk now, not written over it: another app process may have saved its own pending names or claims meanwhile.
+    // Only the pending entries this run settled are cleared; the record keeps only names still in the manifest.
+    const after = await this.manifestNames();
+    await this.updateState((disk) => {
+      const all = new Set([...(disk.ours ?? []), ...ours]);
+      for (const name of removed) all.delete(name);
+      return { ...next, ours: [...all].filter((n) => !after || after.has(n)).sort(), pending: (disk.pending ?? []).filter((p) => !settled.has(pendingKey(p))) };
+    });
     return failures.length
       ? { ran: true, reason: 'failed', imported: next.imported, removed, error: next.lastError! }
       : { ran: true, imported: next.imported, removed };
@@ -338,6 +380,12 @@ export class AgySkillsSync {
       }
     }
     return out.slice(0, 200);
+  }
+
+  /** Read the state on disk now, change it, write it back. WHY read again: the state read at the start of the run may be stale (see pending). */
+  private async updateState(change: (disk: AgyImportState) => AgyImportState): Promise<void> {
+    const disk = (await this.readState()) ?? { hash: '', importedAt: 0, imported: [], ours: [], notConverted: [] };
+    await this.writeState(change(disk));
   }
 
   private async writeState(state: AgyImportState): Promise<void> {
