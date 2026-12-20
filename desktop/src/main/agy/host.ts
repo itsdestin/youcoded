@@ -191,6 +191,10 @@ export class AgyHost {
   get agySessionId(): string | null { return this.acpSessionId; }
   /** agy's own name for the current model family ("Gemini 4 Neon"); undefined until agy has said. The plan's limits are grouped by this name. */
   get modelName(): string | undefined { return this.config ? configState(this.config).family.name : undefined; }
+  /** agy's own id for the family the chat is on now; undefined until agy has said. WHY: a resume saves a family chosen for later only once agy has taken it. */
+  get familyId(): string | undefined { return this.config?.model; }
+  /** agy's own id for the level the chat is on now; undefined until agy has said. */
+  get levelId(): string | undefined { return this.config?.level; }
   /** How many messages, Compacts and Clears this chat has had: lets a late answer notice that the person has already moved on. */
   get actCount(): number { return this.acts; }
   /** True while this chat's agy still holds a sign-in the computer no longer has: what it says then proves nothing about the sign-in now. */

@@ -432,9 +432,12 @@ export class AgyManager {
       this.lastAcpId.set(sessionId, host.agySessionId);
       if (via === 'reseed' && host.agySessionId) await store.updateHeader(saved.cwd, sessionId, { acpSessionId: host.agySessionId });
       // WHY saved here (review fix): a family or level chosen on the unopened chat's chip arrives as these options. Like a live
-      // choice (setModel/setEffort) it must survive the next reopen, so the header follows; the level written is the one agy
-      // really has (chosenEffort), never a level the family lacks. An ordinary resume passes neither and writes nothing.
-      if (opts.modelId || opts.effort) await this.saveChoice(sessionId, host, opts.modelId ? { model: opts.modelId } : {});
+      // choice (setModel/setEffort) it must survive the next reopen, so the header follows. WHY only what agy took (re-review R2):
+      // reopen reports a refused family as a notice and goes on, and a live switch saves only on success; saving a refused family
+      // would retry it (and repeat the notice) on every later reopen. An ordinary resume passes neither and writes nothing.
+      const tookModel = !!opts.modelId && host.familyId === opts.modelId;
+      const tookEffort = !!opts.effort && host.levelId === opts.effort;
+      if (tookModel || tookEffort) await this.saveChoice(sessionId, host, { ...(tookModel ? { model: opts.modelId } : {}), ...(tookEffort ? { effort: opts.effort } : {}) });
       return { agySessionId: host.agySessionId, via, cwd: saved.cwd };
     } catch (error) {
       // WHY namedBy too: it was set before the attempt (a title agy sends while the chat opens must not rename it); a failed open keeps nothing.

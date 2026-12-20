@@ -368,6 +368,16 @@ function AppInner() {
   const [pastAgyEffort, setPastAgyEffort] = useState<{ tabId: string; level: string } | null>(null);
   const pastAgyEffortRef = useRef(pastAgyEffort);
   pastAgyEffortRef.current = pastAgyEffort;
+  // WHY cleared when the past tab ends or changes (re-review R1): the tab id is the same each time a chat is opened unopened
+  // (pastTabId), so a pick left here would come back on a later open of that chat, be applied again, and (Antigravity saves
+  // it) overwrite a choice made live in between. A pick applies to the one continue it was made for. Its readers take it
+  // before this runs: sendFromPastTab at Send, adoptPast before the tab is cleared, and Try again holds its own copy.
+  // A continue that fails keeps the tab, so the pick stays for the next Send.
+  const pastTabKey = pastTab?.tabId;
+  useEffect(() => {
+    if (pastPickRef.current && pastPickRef.current.tabId !== pastTabKey) setPastPick(null);
+    if (pastAgyEffortRef.current && pastAgyEffortRef.current.tabId !== pastTabKey) setPastAgyEffort(null);
+  }, [pastTabKey]);
   // The phone's open-on-last-chat (see phoneLayout below): the chat closed last, skipped when picking the one to show
   // next, and past chats whose read failed, never retried in a loop.
   const lastClosedRef = useRef<{ id: string; name?: string } | null>(null);

@@ -830,3 +830,41 @@ describe('a past chat another computer holds', () => {
     expect(sends).toHaveLength(0);
   });
 });
+
+// Re-review R1 (task 40): a family picked on an unopened Antigravity chat's chip applies to that one continue. The past tab's id
+// is the same each time the chat is opened unopened, so a pick left behind would come back, be applied again and (main saves it)
+// overwrite a choice made live in between.
+describe('a family picked on an unopened Antigravity chat', () => {
+  const CHAT = { sessionId: 'past-1', name: 'Old chat', projectSlug: 'p', projectPath: '/past', provider: 'antigravity' as const };
+  const info = () => agySession({ id: 'past-1', name: CHAT.name, cwd: '/past' });
+  const box = () => document.querySelector('form textarea') as HTMLTextAreaElement;
+  const shown = (id: string) => waitFor(() => expect(document.querySelector(`[data-chat-session-id="${id}"]:not([aria-hidden="true"])`)).not.toBeNull());
+  const openAndSend = async (text: string, family?: string) => {
+    act(() => openPastChat(CHAT));
+    await shown('past:past-1');
+    if (family) {
+      await act(async () => { fireEvent.click(document.querySelector('[data-model-chip]')!); });
+      await waitFor(() => expect(seam.pick).toBeTypeOf('function'));
+      await act(async () => { seam.pick({ runtime: 'antigravity', modelId: family }); });
+    }
+    fireEvent.input(box(), { target: { value: text } });
+    await act(async () => { fireEvent.keyDown(box(), { key: 'Enter' }); });
+  };
+
+  it('is used for that continue only: opened unopened again later, the chat resumes on its saved family', async () => {
+    await mount();
+    seam.pick = null;
+    await openAndSend('FIRST words', 'gemini-4-carbon');
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].args).toMatchObject({ provider: 'antigravity', resumeSessionId: 'past-1', model: 'gemini-4-carbon' });
+    await act(async () => { push.created(info()); });
+    await act(async () => { calls[0].resolve(info()); });
+    await shown('past-1');
+    // Closed, then opened from the menu again, unopened: no pick is carried over.
+    await act(async () => { push.destroyed('past-1'); });
+    await openAndSend('SECOND words');
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1].args.model).toBeUndefined();
+    expect(calls[1].args.effort).toBeUndefined();
+  });
+});

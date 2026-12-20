@@ -89,6 +89,37 @@ describe('AgyManager family and effort persistence', () => {
     expect(await store.locate('yc-1')).toMatchObject({ model: 'gemini-4-carbon', effort: 'low' });
   });
 
+  // Re-review R2 (task 40): reopen reports a refused family and goes on; like a live switch, only what agy took is saved.
+  it('a resume given a family agy refuses saves neither it nor the level, and the chat keeps its saved choice', async () => {
+    const store = new AgyStore(fs.mkdtempSync(path.join(tmp, 'home-')));
+    const a = rig('session/new', store);
+    await a.manager.create('yc-1', { cwd: tmp });
+    await a.manager.setEffort('yc-1', 'medium');
+    await a.manager.destroy('yc-1');
+    const b = rig('session/resume', store);
+    await b.manager.resume('yc-1', { modelId: 'gemini-9-nope', effort: 'low' });
+    const header = await store.locate('yc-1');
+    expect(header?.model).toBeUndefined();
+    expect(header?.effort).toBe('medium');
+  });
+
+  // Re-review R1 (task 40): the pick applies once; a plain reopen afterwards uses what is saved, including a later live choice.
+  it('after a resume with a pick, a later live choice is what the next plain resume applies', async () => {
+    const store = new AgyStore(fs.mkdtempSync(path.join(tmp, 'home-')));
+    const a = rig('session/new', store);
+    await a.manager.create('yc-1', { cwd: tmp });
+    await a.manager.destroy('yc-1');
+    const b = rig('session/resume', store);
+    await b.manager.resume('yc-1', { modelId: 'gemini-4-carbon', effort: 'low' });
+    await b.manager.setModel('yc-1', 'gemini-4-neon');
+    await b.manager.setEffort('yc-1', 'high');
+    await b.manager.destroy('yc-1');
+    const c = rig('session/resume', store);
+    await c.manager.resume('yc-1');
+    expect(c.sent().filter((m) => m.method?.startsWith('session/set')).map((m) => [m.params.configId, m.params.value])).toEqual([['model', 'gemini-4-neon'], ['thought_level', 'high']]);
+    expect(await store.locate('yc-1')).toMatchObject({ model: 'gemini-4-neon', effort: 'high' });
+  });
+
   it('a refused level comes back with agy\'s own words and the header is untouched', async () => {
     const store = new AgyStore(fs.mkdtempSync(path.join(tmp, 'home-')));
     const r = rig('session/new', store);
