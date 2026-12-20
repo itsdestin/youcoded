@@ -202,7 +202,7 @@ describe('the welcome screen', () => {
   });
   it('waiting for the browser names Antigravity and can be cancelled', async () => {
     const { firstRun } = open({ state: 'signed-out', signingIn: true }, { authMode: 'antigravity' });
-    expect(await screen.findByText(/Finish signing in to Antigravity there/)).toBeTruthy();
+    expect(await screen.findByText(/please sign in to Antigravity\./)).toBeTruthy();
     fireEvent.click(screen.getByText('Cancel'));
     expect(firstRun.cancelAuth).toHaveBeenCalled();
   });

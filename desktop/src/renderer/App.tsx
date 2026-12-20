@@ -2962,7 +2962,9 @@ function AppInner() {
       // that model set up on THIS device (resolveNativeBinding); only when it is not does the app still ask.
       let resolved: ModelBinding | null = null;
       if (c.provider === 'native' && picked?.runtime !== 'native') {
-        const [providers, catalog] = await Promise.all([window.claude.providers.list(), window.claude.providers.catalog()]).catch(() => [[], []] as [any[], any[]]);
+        // WHY inside .then (merge): a host without the providers bridge throws synchronously, which would skip the
+        // reopening entirely and strand the held message; this way it falls through to the model picker instead.
+        const [providers, catalog] = await Promise.resolve().then(() => Promise.all([window.claude.providers.list(), window.claude.providers.catalog()])).catch(() => [[], []] as [any[], any[]]);
         resolved = resolveNativeBinding(c.lastUsedModel, providers as any[], catalog as any[]);
       }
       const { resumeModel, binding } = pastResumeModel(c.provider, picked, resolved);

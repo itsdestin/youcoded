@@ -800,13 +800,13 @@ describe('FirstRunView completion path (authMode chatgpt)', () => {
     render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
     fireEvent.click((await screen.findByText('A plan you already pay for')).closest('button')!);
     fireEvent.click(await screen.findByText('Log in with ChatGPT'));
-    await screen.findByText(/Finish signing in to ChatGPT/);
+    await screen.findByText(/please sign in to ChatGPT\./);
     await waitFor(() => expect(auth.waitForSignIn).toHaveBeenCalled());
     if (end === 'pressed Cancel') fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await act(async () => { answer(end === 'pressed Cancel' ? 'cancelled' : end); await run; });
     await waitFor(() => expect(manager.getState()).toMatchObject({ currentStep: 'AUTHENTICATE', authMode: 'none' }));
     await settle();
-    expect(screen.queryByText(/Finish signing in to ChatGPT/)).toBeNull();
+    expect(screen.queryByText(/please sign in to ChatGPT\./)).toBeNull();
     expect(localStorage.getItem('youcoded-runtime-default')).toBe('antigravity');
     expect(remembered()).toEqual(binding);
     expect(set).not.toHaveBeenCalled();

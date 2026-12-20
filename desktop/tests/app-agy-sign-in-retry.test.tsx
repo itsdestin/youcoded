@@ -337,6 +337,9 @@ describe.each(CASES)('reopening a past %s chat from its message box, in %s', (pr
     await end(seam.endSignIn.length - 1, { phase: 'signed-in' });
   };
   const pick = async () => {
+    // WHY wait (merge with master): the past chat first looks for its own last model (providers list/catalog, async),
+    // and only with none usable does the pre-resume picker open.
+    await screen.findByRole('button', { name: 'Resume' });
     await act(async () => { seam.pick({ runtime: 'native', providerId: 'local', modelId: 'm1' }); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume' })); });
   };
@@ -560,6 +563,7 @@ describe.each(CASES)('Resume clicked for a past %s chat, in %s', (provider, _wid
   const announce = () => act(async () => { push.created(info()); });
   const answer = (i = 0) => act(async () => { calls[i].resolve(info()); });
   const pickModel = async () => {
+    await screen.findByRole('button', { name: 'Resume' }); // the picker opens after the async model lookup (pick above)
     await act(async () => { seam.pick({ runtime: 'native', providerId: 'local', modelId: 'm1' }); });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Resume' })); });
   };

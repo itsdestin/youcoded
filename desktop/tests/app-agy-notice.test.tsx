@@ -246,7 +246,7 @@ describe('the welcome screen', () => {
     expect(startAuth).toHaveBeenCalledWith('antigravity');
     if (account === 'signed-out') {
       await say({ authMode: 'antigravity' });
-      expect(await screen.findByText(/Finish signing in to Antigravity there/)).toBeInTheDocument();
+      expect(await screen.findByText(/please sign in to Antigravity\./)).toBeInTheDocument();
     }
     await say({ currentStep: 'COMPLETE', authMode: 'antigravity', authComplete: true });
     await screen.findByLabelText('Settings', {}, { timeout: 15_000 });
