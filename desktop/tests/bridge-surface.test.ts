@@ -92,7 +92,7 @@ const PHONE_SILENT: Record<string, string> = Object.fromEntries([
   'detach.getDirectory', 'detach.openDetached', 'dialog.saveClipboardImage', 'firstRun.cancelAuth', 'firstRun.connectLocalApp',
   'firstRun.getState', 'firstRun.localDownload', 'firstRun.localSetup', 'firstRun.resumeLocalDownload', 'firstRun.retry',
   'firstRun.skip', 'firstRun.startAuth', 'firstRun.submitApiKey', 'remote.rehydrate', 'session.ackOutput',
-  'session.noteSelected', 'session.requestRepaint', 'session.sendOutcomes', 'shell.openChangelog', 'shell.openPath',
+  'session.noteSelected', 'session.requestRepaint', 'session.sendOutcomes', 'shell.openPath',
   'shell.pictureAction', 'shell.showItemInFolder', 'update.cancel', 'update.download', 'update.getCachedDownload',
   'update.launch', 'update.restartToUpdate', 'voiceVocabulary.get', 'voiceVocabulary.save', 'zoom.get', 'zoom.reset',
   'zoom.zoomIn', 'zoom.zoomOut',
