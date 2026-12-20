@@ -136,6 +136,7 @@ export const CHAT: readonly ScreenEntry[] = [
   // switched off (medium chosen), and one that has no Off and lacks Max (greyed).
   { ...chat('chat/model-picker#native-effort', 'dialog'), newIn: 'after', session: 'wb-2', params: { effort: 'medium' } },
   { ...chat('chat/model-picker#native-effort-no-off', 'dialog'), newIn: 'after', session: 'wb-2', params: { effort: 'noOff' } },
+  { ...chat('chat/model-picker#native-effort-phone', 'dialog', 'narrow'), newIn: 'after', session: 'wb-2', params: { effort: 'medium' }, viewport: { width: 390, height: 844 } },
   chat('chat/model-picker/fast-mode', 'dialog'),
   chat('chat/model-picker/switch-model', 'dialog'),
   chat('chat/preferences', 'dialog'),

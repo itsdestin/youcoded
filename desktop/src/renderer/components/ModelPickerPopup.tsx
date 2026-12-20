@@ -34,8 +34,15 @@ const MODELS: { id: ModelAlias; label: string }[] = [
 // nothing rendered it since the picker moved to model/ModelPicker.
 
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'max', 'auto'] as const;
-// Built-in chats: the levels always shown in the row (greyed when the model lacks them), as Claude Code's row does.
-const NATIVE_ALWAYS_LISTED: readonly string[] = ['low', 'medium', 'high', 'max'];
+// Built-in chats' Effort row: Off (where the model allows it), then only the levels the model has,
+// weakest first. A model with no level list is a plain switch: Off and On ("auto" sends nothing, so the
+// model thinks as it does by default). Kept short so even six options fit the menu's width.
+const LEVEL_LABEL: Record<string, string> = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max' };
+function nativeEffortTabs(e: { levels: readonly string[]; canTurnOff: boolean }): { id: string; label: string }[] {
+  const off = e.canTurnOff ? [{ id: 'off', label: 'Off' }] : [];
+  if (e.levels.length === 0) return [...off, { id: 'auto', label: 'On' }];
+  return [...off, ...REASONING_LEVELS.filter((l) => e.levels.includes(l)).map((l) => ({ id: l, label: LEVEL_LABEL[l] }))];
+}
 type EffortLevel = typeof EFFORT_LEVELS[number];
 
 // `max` effort is only accepted by the top-tier models (Opus 1M + Fable);
@@ -461,37 +468,21 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
               {nativeSwapping && <p className="text-xs text-fg-muted mt-2">Switching…</p>}
             </div>
 
-            {/* Built-in chats: the Effort row, reused. Auto sends nothing (the model's own default);
-                Off appears only for a model that can think less than its lowest level; a level the model
-                does not offer stays visible and greyed, like Max on a Claude Code model that lacks it.
-                Low, Medium, High and Max are always listed (greyed when missing) so the row keeps its shape
-                from model to model; Minimal and XHigh appear only on models that have them. */}
+            {/* Built-in chats: the Effort row. Only the levels THIS model has are listed (Destin, 2026-12-19:
+                "only display the levels actually supported for any individual model"), Off only where the
+                model can stop thinking, and no "Auto": a new chat shows the level it really uses highlighted
+                (the host reports it). A model with no levels, only on/off, gets "Off" and "On". */}
             {isNative && nativeEffort && (nativeEffort.levels.length > 0 || nativeEffort.canTurnOff) && (
               <div className="px-3 pt-1 pb-3 space-y-1.5">
                 <span className="block text-xs font-medium text-fg">Effort</span>
-                {/* WHY the scroll wrapper: a model with every level plus Auto and Off has up to eight options, more
-                    than the menu's width holds (the Claude Code row has five). The row keeps its natural width and
-                    scrolls sideways rather than clipping its last options or squeezing the words. */}
-                <div className="scroll-mask overflow-x-auto">
                 <SegmentedTabs
                   variant="nested"
-                  className="w-max min-w-full"
+                  snug
                   aria-label="Effort"
                   value={pickedEffort ?? nativeEffort.chosen}
                   onChange={(id) => updateNativeEffort(id as ChatEffort)}
-                  tabs={[
-                    { id: 'auto', label: 'Auto' },
-                    ...(nativeEffort.canTurnOff ? [{ id: 'off', label: 'Off' }] : []),
-                    ...REASONING_LEVELS
-                      .filter((l) => nativeEffort.levels.includes(l) || NATIVE_ALWAYS_LISTED.includes(l))
-                      .map((l) => {
-                        const supported = nativeEffort.levels.includes(l);
-                        const label = l === 'xhigh' ? 'XHigh' : l.charAt(0).toUpperCase() + l.slice(1);
-                        return { id: l, label, disabled: !supported, title: supported ? undefined : `This model does not offer ${label} thinking` };
-                      }),
-                  ]}
+                  tabs={nativeEffortTabs(nativeEffort)}
                 />
-                </div>
               </div>
             )}
 

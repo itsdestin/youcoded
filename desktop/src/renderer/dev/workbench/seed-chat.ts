@@ -282,12 +282,12 @@ export function buildHydratePayload(): SerializedChatState {
   }
 
   // `?effort=medium|noOff|plain` (the picker's Effort row for a built-in chat): the practice native chat's
-  // record as the host publishes it. `medium`: a model with five levels that can be switched off, medium chosen.
-  // `noOff`: the same without an Off switch and with Max missing (shown greyed). `plain`: a model with no level choice.
+  // record as the host publishes it. `medium`: the widest row any model has (six levels plus Off), medium chosen.
+  // `noOff`: four levels and no Off switch, a new chat showing its default (High). `plain`: a model with no level choice.
   const effortParam = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('effort');
   const EFFORTS: Record<string, NonNullable<import('../../../shared/types').SessionContext['effort']>> = {
     medium: { chosen: 'medium', levels: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], canTurnOff: true },
-    noOff: { chosen: 'auto', levels: ['low', 'medium', 'high', 'xhigh'], canTurnOff: false },
+    noOff: { chosen: 'high', levels: ['low', 'medium', 'high', 'xhigh'], canTurnOff: false },
     plain: { chosen: 'auto', levels: [], canTurnOff: false },
   };
   const effort = effortParam ? EFFORTS[effortParam] : undefined;

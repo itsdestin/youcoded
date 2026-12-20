@@ -12,7 +12,7 @@ import { EffortStore } from '../src/main/harness/reasoning/store';
 import type { ReasoningFacts } from '../src/shared/reasoning-types';
 
 const binding = { providerId: 'anthropic', modelId: 'claude-opus-4-8' };
-const FACTS: ReasoningFacts = { levels: ['low', 'medium', 'high', 'xhigh', 'max'], canTurnOff: true, control: 'effort' };
+const FACTS: ReasoningFacts = { levels: ['low', 'medium', 'high', 'xhigh', 'max'], canTurnOff: true, control: 'effort', defaultLevel: 'high' };
 
 describe('per-chat thinking level', () => {
   let root: string;
@@ -49,11 +49,11 @@ describe('per-chat thinking level', () => {
     host.off('transcript-event', on);
   }
 
-  it('a new chat is Auto: the record offers the model\'s levels and sends no level', async () => {
+  it('a new chat shows the model\'s default level as chosen and sends no level (the provider uses that default)', async () => {
     const records: any[] = [];
     host.on('session-context', (e: any) => records.push(e.context));
     await host.create({ sessionId: 'c1', cwd: root, binding });
-    await vi.waitFor(() => expect(records.at(-1)?.effort).toEqual({ chosen: 'auto', levels: FACTS.levels, canTurnOff: true }));
+    await vi.waitFor(() => expect(records.at(-1)?.effort).toEqual({ chosen: 'high', levels: FACTS.levels, canTurnOff: true }));
     await turn('c1');
     expect(sent[0].anthropic.effort).toBeUndefined();
     expect(sent[0].anthropic.thinking).toEqual({ type: 'adaptive', display: 'summarized' });

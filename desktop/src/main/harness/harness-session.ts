@@ -280,9 +280,6 @@ export interface HarnessSessionOpts {
   sessionId: string; cwd: string; harness: HarnessManifest; binding: ModelBinding;
   /** Host admission backstop; must run before accepting any model/history mutation. */
   assertReady?: () => void;
-  /** "Remember the model's thinking" — asked at REQUEST time so a change applies to the next request of a running chat.
-   *  Absent = off (today's behaviour); the host always passes the real reader. */
-  rememberThinking?: () => boolean;
   /** Model context window (from the catalog); null = unknown — the budget math then uses
    *  profile.assumedContextWindow (250k cloud, 32k on this computer), never stored here. */
   contextLength?: number | null;
@@ -1362,14 +1359,17 @@ export class HarnessSession extends EventEmitter {
     return openAIContinuationBinding(model) ?? thinkingRouteKey(this.thinkingRoute());
   }
 
-  /** Setting on AND this route has not refused replayed thinking. ChatGPT keeps its own existing path. */
+  /** Kept unless this route has refused replayed thinking. ChatGPT keeps its own existing path.
+   *  WHY no setting any more (Destin, 2026-12-19): no other chat app offers a "remember thinking" switch;
+   *  they follow each provider's rules. Turning it off could break DeepSeek and Kimi (they refuse a tool
+   *  step whose earlier thinking is missing) and saved little, since it also breaks the provider's cache
+   *  of the unchanged conversation. Other models' thinking is still dropped (dropForeignThinking). */
   private keepsThinking(): boolean {
-    return this.profile.providerType !== 'chatgpt' && this.opts.rememberThinking?.() === true
-      && !thinkingRefusedFor(thinkingRouteKey(this.thinkingRoute()));
+    return this.profile.providerType !== 'chatgpt' && !thinkingRefusedFor(thinkingRouteKey(this.thinkingRoute()));
   }
 
-  /** Rules 2 and the setting: before a request, thinking from another route (or any thinking, when the
-   *  setting is off or the route refused it) leaves the history. ChatGPT is left to its own binding logic. */
+  /** Rule 2: before a request, thinking from another route (or any thinking, when the route refused it)
+   *  leaves the history. ChatGPT is left to its own binding logic. */
   private dropForeignThinking(key: string, chatgpt: boolean): void {
     // WHY the caller says whether the MODEL is ChatGPT (it owns a continuation binding) instead of reading the
     // profile: the binding is what the ChatGPT path itself keys on, so the two can never disagree.
@@ -3431,7 +3431,7 @@ export class HarnessSession extends EventEmitter {
           // WHY: the completed SDK response is the only faithful ordering and
           // metadata authority. Non-Responses models keep the established
           // flattened shape; SDK tool messages are never copied.
-          // WHY keptAssistantMessage first: with "Remember the model's thinking" on, the step keeps its reasoning
+          // WHY keptAssistantMessage first: the step keeps its reasoning
           // (and the signatures the provider needs back); null falls through to today's flat text + calls.
           const response = step.responseMessages.length > 0
             ? step.responseMessages
@@ -4592,7 +4592,7 @@ export class HarnessSession extends EventEmitter {
         ...(typeof reasoningTokens === 'number' && reasoningTokens > 0 ? { reasoningTokens } : {}),
       },
       // WHY both: ChatGPT's thinking rides responseMessages; every other model's kept thinking is taken from the
-      // raw response when "Remember the model's thinking" is on (keptAssistantMessage). The meter counts thinking
+      // raw response (keptAssistantMessage). The meter counts thinking
       // only when it really goes back with the next request, so it has to see both paths.
       reasoningReplayed: carriesReasoning(responseMessages) || (this.keepsThinking() && carriesReasoning(rawResponseMessages ?? [])),
       ...(hasMeasuredUsage ? { measuredUsage: {

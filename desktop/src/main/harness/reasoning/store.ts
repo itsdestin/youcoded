@@ -27,7 +27,7 @@ export class EffortStore {
   get(sessionId: string): ChatEffort {
     let raw: unknown;
     try { raw = this.home.readJson(FILE); } catch (err) {
-      log('WARN', 'EffortStore', 'could not read saved thinking levels; chats start on Auto', { error: String(err) });
+      log('WARN', 'EffortStore', 'could not read saved thinking levels; chats start on the model\u2019s default', { error: String(err) });
       return 'auto';
     }
     const v = effortsOf(raw)[sessionId];

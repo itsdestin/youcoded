@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-// The model picker's Effort row for a built-in chat: only the levels the model supports (the always-listed
-// four greyed when missing), Off only when the model can be switched off, the chat's own choice selected,
-// and a pick saved through native.setEffort.
+// The model picker's Effort row for a built-in chat: only the levels the model supports, no Auto option,
+// Off only when the model can be switched off, the chat's own choice (or its default) selected, and a pick
+// saved through native.setEffort.
 import React, { useEffect } from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -42,22 +42,35 @@ const labels = async () => Array.from((await row()).querySelectorAll('button')).
 describe('the model picker Effort row for a built-in chat', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });
 
-  it('offers Auto, Off (the model can switch off) and the levels it supports; the missing standard level is greyed', async () => {
+  it('offers Off (the model can switch off) and only the levels the model has, with no Auto and nothing greyed', async () => {
     renderPicker({ chosen: 'medium', levels: ['minimal', 'low', 'medium', 'high', 'xhigh'], canTurnOff: true });
-    expect(await labels()).toEqual(['Auto', 'Off', 'Minimal', 'Low', 'Medium', 'High', 'XHigh', 'Max']);
-    expect(screen.getByRole('tab', { name: 'Max' })).toBeDisabled();
-    expect(screen.getByRole('tab', { name: 'High' })).toBeEnabled();
+    expect(await labels()).toEqual(['Off', 'Minimal', 'Low', 'Medium', 'High', 'XHigh']);
+    for (const b of (await row()).querySelectorAll('button')) expect(b).toBeEnabled();
     expect(screen.getByRole('tab', { name: 'Medium' })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('has no Off for a model that cannot be switched off, and no Minimal/XHigh it does not have', async () => {
-    renderPicker({ chosen: 'auto', levels: ['low', 'medium', 'high'], canTurnOff: false });
-    expect(await labels()).toEqual(['Auto', 'Low', 'Medium', 'High', 'Max']);
-    expect(screen.getByRole('tab', { name: 'Auto' })).toHaveAttribute('aria-selected', 'true');
+  it('has no Off for a model that cannot be switched off, and shows the default the host reports as chosen', async () => {
+    renderPicker({ chosen: 'high', levels: ['low', 'medium', 'high'], canTurnOff: false });
+    expect(await labels()).toEqual(['Low', 'Medium', 'High']);
+    expect(screen.getByRole('tab', { name: 'High' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('a model that is only on or off gets Off and On, with On chosen for a new chat', async () => {
+    renderPicker({ chosen: 'auto', levels: [], canTurnOff: true });
+    expect(await labels()).toEqual(['Off', 'On']);
+    expect(screen.getByRole('tab', { name: 'On' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('the widest row (Off and six levels) lays its options out side by side instead of scrolling', async () => {
+    renderPicker({ chosen: 'medium', levels: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], canTurnOff: true });
+    const r = await row();
+    expect(await labels()).toEqual(['Off', 'Minimal', 'Low', 'Medium', 'High', 'XHigh', 'Max']);
+    // No sideways-scrolling wrapper around the row (it used to scroll and clip its last options).
+    expect(r.parentElement?.className ?? '').not.toMatch(/overflow-x-auto/);
   });
 
   it('saves a pick for THIS chat and shows it at once', async () => {
-    const { setEffort } = renderPicker({ chosen: 'auto', levels: ['low', 'medium', 'high'], canTurnOff: true });
+    const { setEffort } = renderPicker({ chosen: 'medium', levels: ['low', 'medium', 'high'], canTurnOff: true });
     fireEvent.click(await screen.findByRole('tab', { name: 'High' }));
     expect(setEffort).toHaveBeenCalledWith('s1', 'high');
     await waitFor(() => expect(screen.getByRole('tab', { name: 'High' })).toHaveAttribute('aria-selected', 'true'));

@@ -241,37 +241,6 @@ export function StepGuardRow() {
   </FieldRow>;
 }
 
-/** "Remember the model's thinking" — default on. WHY a toggle that saves on click and reverts on failure:
- *  it is one yes/no, so there is no draft to hold; the saved value is what the very next request reads. */
-function RememberThinkingRow() {
-  const api = window.claude.native;
-  const [value, setValue] = useState<boolean | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const mountedRef = useRef(true);
-  useEffect(() => () => { mountedRef.current = false; }, []);
-  const load = useCallback(async () => {
-    setError(null);
-    try { const v = await api.getRememberThinking(); if (mountedRef.current) setValue(v); }
-    catch { if (mountedRef.current) setError("This setting couldn't be loaded."); }
-  }, [api]);
-  useEffect(() => { void load(); }, [load]);
-  const change = async (next: boolean) => {
-    const previous = value;
-    setValue(next); setError(null);
-    try { const saved = await api.setRememberThinking(next); if (mountedRef.current) setValue(saved); }
-    catch { if (mountedRef.current) { setValue(previous); setError("This setting couldn't be saved. Your previous choice is kept."); } }
-  };
-  return <>
-    <SettingRow
-      variant="item"
-      title="Remember the model's thinking"
-      description="Lets the assistant re-read its own earlier reasoning while it works through a long task. Switching models forgets it. Turn off to send only the replies."
-      control={<Toggle checked={value ?? true} onChange={(on) => { if (value !== null) void change(on); }} />}
-    />
-    {error && <ErrorState variant="inline" message={error} onRetry={() => void load()} />}
-  </>;
-}
-
 function GeneralPage(ctx: PageContext) {
   const { defaults, onDefaultsChange } = ctx;
   // WHY the panel judges the saved default (Destin, deck 2026-09-07).
@@ -336,7 +305,6 @@ function GeneralPage(ctx: PageContext) {
         {/* WHY: naming belongs with conversation defaults, not provider setup. */}
         <SessionNaming />
         {window.claude.native.supported === true && <StepGuardRow />}
-        {window.claude.native.supported === true && <RememberThinkingRow />}
         <SettingRow
           variant="item"
           title="Close-session prompt"

@@ -27,9 +27,10 @@ describe('the cap is the model maximum, clamped to the room left in the window',
   });
 });
 
-describe('thinkingBudgetFor: half the cap, always leaving 1,024 for the answer (opencode fitThinkingBudget, pi)', () => {
-  it('is half of the cap when the cap is large', () => { expect(thinkingBudgetFor(32_000)).toBe(16_000); });
+describe('thinkingBudgetFor: thinking may use the allowance except the answer\'s room (a quarter, at least 1,024)', () => {
+  it('lets thinking take three quarters of a large cap', () => { expect(thinkingBudgetFor(32_000)).toBe(24_000); });
   it('leaves at least 1,024 for the answer when the cap is small', () => {
+    expect(thinkingBudgetFor(2_048)).toBe(1_024);
     expect(thinkingBudgetFor(1_500)).toBe(476);
     expect(thinkingBudgetFor(1_024)).toBe(0);
     expect(thinkingBudgetFor(0)).toBe(0);

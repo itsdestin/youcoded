@@ -83,7 +83,7 @@ describe('model facts from the catalogs', () => {
     expect(factsFromChatGpt({ supported_reasoning_levels: [] })).toBeUndefined();
   });
   it('local: only known thinking families', () => {
-    expect(factsForLocalModel('Qwen3-8B-Q4')).toMatchObject({ canTurnOff: true });
+    expect(factsForLocalModel('Qwen3-8B-Q4')).toMatchObject({ canTurnOff: true, defaultLevel: 'max', levels: ['minimal', 'low', 'medium', 'high', 'max'] });
     expect(factsForLocalModel('llama3.1:8b')).toBeUndefined();
   });
 });
@@ -112,7 +112,7 @@ describe('what each provider is sent', () => {
     expect(anthropicBodyFixup('not json "disabled"', 'claude-sonnet-5-5')).toBe('not json "disabled"');
   });
   it('Anthropic older models: a token budget only when a level is chosen; Auto and off ask for nothing', () => {
-    const legacy = facts({ levels: ['low', 'medium', 'high'], canTurnOff: true, control: 'budget', budget: { min: 1024 } });
+    const legacy = facts({ levels: ['low', 'medium', 'high'], canTurnOff: true, control: 'budget', budget: { min: 1024 }, defaultsOff: true });
     expect(send({ facts: legacy, provider: 'anthropic', modelId: 'claude-haiku-4-5', effort: 'auto' })).toEqual({});
     expect(send({ facts: legacy, provider: 'anthropic', modelId: 'claude-haiku-4-5', effort: 'off' })).toEqual({});
     expect(send({ facts: legacy, provider: 'anthropic', modelId: 'claude-haiku-4-5', effort: 'medium', maxOutputTokens: 64_000 }))
@@ -123,7 +123,7 @@ describe('what each provider is sent', () => {
     expect(send({ facts: f, provider: 'openai', modelId: 'gpt-5.5', effort: 'high' })).toEqual({ openai: { reasoningEffort: 'high', reasoningSummary: 'auto' } });
     expect(send({ facts: f, provider: 'chatgpt', modelId: 'gpt-5.5', effort: 'off' })).toEqual({ openai: { reasoningEffort: 'none' } });
     // an endpoint that says it refuses a summary request is not sent one
-    expect(send({ facts: facts({ summaries: false }), provider: 'chatgpt', modelId: 'x', effort: 'auto' })).toEqual({ openai: {} });
+    expect(send({ facts: facts({ summaries: false, defaultLevel: 'medium' }), provider: 'chatgpt', modelId: 'x', effort: 'auto' })).toEqual({ openai: {} });
   });
   it('Google: includeThoughts with a level (Gemini 3) or a budget (Gemini 2.5); off is budget 0', () => {
     expect(send({ facts: facts({ levels: ['minimal', 'low', 'high'] }), provider: 'google', modelId: 'gemini-3.6-flash', effort: 'xhigh' }))
@@ -137,7 +137,7 @@ describe('what each provider is sent', () => {
     const f = facts({ levels: ['low', 'medium', 'high'], canTurnOff: true });
     expect(send({ facts: f, provider: 'openrouter', modelId: 'openai/gpt-5.5', effort: 'medium' })).toEqual({ openrouter: { reasoning: { effort: 'medium' } } });
     expect(send({ facts: f, provider: 'openrouter', modelId: 'openai/gpt-5.5', effort: 'off' })).toEqual({ openrouter: { reasoning: { effort: 'none' } } });
-    const claude = facts({ levels: ['low', 'high'], canTurnOff: false });
+    const claude = facts({ levels: ['low', 'high'], canTurnOff: false, defaultLevel: 'high' });
     expect(send({ facts: claude, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'high' })).toEqual({ openrouter: { verbosity: 'high', reasoning: { enabled: true } } });
     // Auto still asks for the thinking text, with no level (OpenRouter returns it empty otherwise)
     expect(send({ facts: claude, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'auto' })).toEqual({ openrouter: { reasoning: { enabled: true } } });
@@ -155,15 +155,17 @@ describe('what each provider is sent', () => {
     expect(send({ facts: f, provider: 'openai-compatible', modelId: 'deepseek-v4-pro', effort: 'off', optionsKey: 'DeepSeek' })).toEqual({ DeepSeek: { thinking: { type: 'disabled' } } });
     expect(send({ facts: f, provider: 'openai-compatible', modelId: 'qwen-x', effort: 'off' })).toEqual({ openaiCompatible: { reasoningEffort: 'none' } });
   });
-  it('local llama.cpp: a thinking budget (half the cap at most, room left for the answer) and the template switch for off', () => {
-    const f = facts({ levels: ['minimal', 'low', 'medium', 'high'], canTurnOff: true, control: 'budget' });
+  it('local llama.cpp: a smaller budget per level, only the answer\'s room kept for Max and a new chat, and the template switch for off', () => {
+    const f = facts({ levels: ['minimal', 'low', 'medium', 'high'], canTurnOff: true, control: 'budget', defaultLevel: 'max' });
     expect(send({ facts: f, provider: 'local-engine', modelId: 'qwen3-8b', effort: 'high', maxOutputTokens: 8192, optionsKey: 'local' }).local)
       .toMatchObject({ thinking_budget_tokens: 4096, reasoning_budget_message: expect.any(String) });
     expect(send({ facts: f, provider: 'local-engine', modelId: 'qwen3-8b', effort: 'off', optionsKey: 'local' })).toEqual({ local: { chat_template_kwargs: { enable_thinking: false } } });
     expect(send({ facts: f, provider: 'local-engine', modelId: 'qwen3-8b', effort: 'auto', optionsKey: 'local' })).toEqual({});
-    // Auto on a local engine still stops thinking at half the cap so the model answers (Destin, 2026-12-18).
+    // A new chat (and Max) only keeps the answer's room: a quarter of the cap (Destin, 2026-12-19).
     expect(send({ facts: f, provider: 'local-engine', modelId: 'qwen3-8b', effort: 'auto', maxOutputTokens: 32768, optionsKey: 'local' }).local)
-      .toMatchObject({ thinking_budget_tokens: 16384 });
+      .toMatchObject({ thinking_budget_tokens: 24576 });
+    expect(send({ facts: { ...f, levels: [...f.levels, 'max'] }, provider: 'local-engine', modelId: 'qwen3-8b', effort: 'max', maxOutputTokens: 32768, optionsKey: 'local' }).local)
+      .toMatchObject({ thinking_budget_tokens: 24576 });
   });
   it('a token budget never takes more than half the cap and always leaves 1,024 for the answer', () => {
     const f = facts({ control: 'budget' });
@@ -173,8 +175,8 @@ describe('what each provider is sent', () => {
     expect(budgetFor('high', facts({ control: 'budget', budget: { min: 1024 } }), 1_500)).toBeUndefined();
   });
 
-  it('AUTO sends no level at all, but still asks for summaries wherever the model thinks', () => {
-    const f = facts({ canTurnOff: true });
+  it('a new chat on a model with a published default sends no level, but still asks for summaries wherever the model thinks', () => {
+    const f = facts({ canTurnOff: true, defaultLevel: 'medium' });
     expect(send({ facts: f, provider: 'anthropic', modelId: 'claude-opus-4-8', effort: 'auto' })).toEqual({ anthropic: { thinking: { type: 'adaptive', display: 'summarized' } } });
     expect(send({ facts: f, provider: 'openai', modelId: 'gpt-5.5', effort: 'auto' })).toEqual({ openai: { reasoningSummary: 'auto' } });
     expect(send({ facts: f, provider: 'google', modelId: 'gemini-3', effort: 'auto' })).toEqual({ google: { thinkingConfig: { includeThoughts: true } } });
@@ -184,6 +186,21 @@ describe('what each provider is sent', () => {
     expect(send({ facts: f, provider: 'local-engine', modelId: 'x', effort: 'auto', optionsKey: 'local' })).toEqual({});
     // and nothing known about the model = nothing asked
     expect(send({ facts: undefined, provider: 'anthropic', modelId: 'claude-x', effort: 'high' })).toEqual({});
+  });
+  it('a new chat on a model with no published default sends Medium (or its nearest level), so the highlighted level is what is sent', () => {
+    expect(planFor(facts({}), 'auto')).toEqual({ kind: 'level', level: 'medium' });
+    expect(planFor(facts({ levels: ['low', 'high'] }), 'auto')).toEqual({ kind: 'level', level: 'low' });
+    expect(planFor(facts({ defaultLevel: 'high' }), 'auto')).toEqual({ kind: 'auto' });
+    expect(planFor(facts({ canTurnOff: true, control: 'budget', defaultsOff: true }), 'auto')).toEqual({ kind: 'auto' });
+  });
+  it('Claude defaults come from Anthropic\'s documentation; an older budget-only Claude defaults to Off', () => {
+    const efforts = { reasoning: true, reasoning_options: [{ type: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }] };
+    expect(factsFromModelsDev(efforts, 'anthropic', 'claude-opus-5-5')!.defaultLevel).toBe('medium');
+    expect(factsFromModelsDev(efforts, 'anthropic', 'claude-haiku-5-5')!.defaultLevel).toBe('medium');
+    expect(factsFromModelsDev(efforts, 'anthropic', 'claude-sonnet-5-5')!.defaultLevel).toBe('high');
+    const old = factsFromModelsDev({ reasoning: true, reasoning_options: [{ type: 'budget_tokens', min: 1024 }] }, 'anthropic', 'claude-haiku-4-5')!;
+    expect(old.defaultsOff).toBe(true);
+    expect(old.defaultLevel).toBeUndefined();
   });
   it('a model with no level choice and a level asked for is just "on"', () => {
     expect(planFor(facts({ levels: [], control: 'toggle' }), 'high')).toEqual({ kind: 'auto' });
@@ -232,8 +249,8 @@ describe('SessionReasoning: effort used = stepEffortOverride ?? chatEffort', () 
     const r = make(() => 'max');
     expect(await r.optionsFor({ model, helper: true })).toEqual({ anthropic: { thinking: { type: 'disabled' } } });
   });
-  it('a new chat is Auto: no level, summaries only', async () => {
-    const r = make(() => 'auto');
+  it('a new chat on a model with a published default: no level, summaries only', async () => {
+    const r = make(() => 'auto', facts({ canTurnOff: true, defaultLevel: 'high' }));
     expect(await r.optionsFor({ model })).toEqual({ anthropic: { thinking: { type: 'adaptive', display: 'summarized' } } });
   });
   it('without wiring or facts nothing is sent', async () => {
@@ -276,7 +293,7 @@ describe('the session sends the options and shows summaries', () => {
     const session = new HarnessSession({
       sessionId: 's', cwd: '/x', harness: ASSISTANT_PRESET, binding: { providerId: 'anthropic', modelId: 'claude-opus-4-8' }, skillCatalog: EMPTY_SKILL_CATALOG,
       profile: resolveProfile({ providerType: 'anthropic', modelId: 'claude-opus-4-8', contextLength: 200_000 }),
-      reasoning: { factsFor: async () => facts({ canTurnOff: true }), chatEffort: () => chat },
+      reasoning: { factsFor: async () => facts({ canTurnOff: true, defaultLevel: 'high' }), chatEffort: () => chat },
     } as any, async () => model as any);
     const thinking: any[] = [];
     session.on('transcript-event', (e: any) => { if (e.type === 'assistant-thinking' && e.data?.text) thinking.push(e.data.text); });

@@ -51,14 +51,16 @@ export function publishedOutputMax(publishedMax: number | null | undefined): num
   return typeof publishedMax === 'number' && publishedMax > 0 ? Math.min(publishedMax, OWN_KEY_CEILING) : undefined;
 }
 
-/** The most a thinking budget may take: half the cap, leaving at least 1,024 for the answer.
- *  WHY (opencode https://github.com/sst/opencode/blob/dev/packages/ai/src/protocols/shared.ts fitThinkingBudget: "thinking counts against the output limit, so a budget
- *  near it leaves the answer, a tool call, or a summary without room"; pi: keep >= 1,024 for the reply).
- *  The reasoning layer uses this for local llama.cpp's `thinking_budget_tokens`. A cap too small to leave
- *  1,024 for the answer gets a budget of 0 — better no thinking than no answer. */
+/** The emergency limit on a local model's thinking: it may use the whole reply allowance except the room the
+ *  answer needs — a quarter of the cap, and never less than 1,024 tokens.
+ *  WHY not half any more (Destin, 2026-12-19, after the competitor check): no other local tool (llama.cpp,
+ *  Ollama, LM Studio, Jan, pi, opencode, Hermes, vLLM) limits thinking by default, and cutting it short
+ *  can worsen hard answers. But with no limit at all a model can think until the cap and never answer (seen
+ *  on the desktop PC: DeepSeek R1 14B at a 2,048 cap, 2 of 2 replies empty). So the limit only ever binds
+ *  when thinking would otherwise eat the answer's room. A cap too small to leave 1,024 gets 0 (no thinking). */
 export function thinkingBudgetFor(cap: number): number {
   if (!Number.isFinite(cap) || cap <= 0) return 0;
-  return Math.max(0, Math.min(Math.floor(cap / 2), cap - 1_024));
+  return Math.max(0, cap - Math.max(1_024, Math.ceil(cap / 4)));
 }
 
 /** Output cap for retry number `attempt` (1-based) after a cut-off, never above the model's own maximum.

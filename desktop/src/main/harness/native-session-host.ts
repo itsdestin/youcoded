@@ -63,6 +63,7 @@ import { PermissionModeStore } from './permission-mode-store';
 import { ContextSizeStore } from './context-size-store';
 import { EffortStore } from './reasoning/store';
 import { planFor } from './reasoning/wire';
+import { clampLevel } from './reasoning/effort';
 import type { SessionReasoningWiring } from './reasoning/session-policy';
 import type { ChatEffort, EffortChoices, ReasoningFacts } from '../../shared/reasoning-types';
 import { isChatEffort } from '../../shared/reasoning-types';
@@ -2490,8 +2491,6 @@ export class NativeSessionHost extends EventEmitter {
     private continuation: {
       acceptedHistory?: AcceptedHistoryStore;
       continuationIdentityFor?: (binding: ModelBinding) => string;
-      /** "Remember the model's thinking" (Settings → Assistant). Read by each session at REQUEST time. */
-      rememberThinking?: () => boolean;
     } = {},
     // What the model catalogs say about one model's thinking (levels, default, off-switch); null = not
     // said. Last and optional like every addition above, so existing constructions are untouched
@@ -3767,7 +3766,6 @@ export class NativeSessionHost extends EventEmitter {
         { sessionId: opts.sessionId, cwd: opts.cwd, harness, binding: opts.binding, contextLength, profile, pricing, free,
           reasoning: this.reasoningWiring(opts.sessionId),
           assertReady: () => { if (!start.value.isReady) throw new Error('This conversation is not ready to send yet.'); },
-          ...(this.continuation.rememberThinking ? { rememberThinking: this.continuation.rememberThinking } : {}),
           commitCompaction: proposal => this.commitCompaction(opts.sessionId, session, proposal),
           takeReadyBusyMessage: () => this.takeReadyBusyMessage(opts.sessionId, session),
           ...(mcpServers ? { mcpServers } : {}),
@@ -3925,7 +3923,6 @@ export class NativeSessionHost extends EventEmitter {
         sessionId: childId, cwd: workDir, binding, contextLength, profile, pricing, free,
         // A specialist doing real work keeps the CHAT's thinking level (Destin, 2026-12-18).
         reasoning: this.reasoningWiring(parentId),
-        ...(this.continuation.rememberThinking ? { rememberThinking: this.continuation.rememberThinking } : {}),
         commitCompaction: proposal => this.commitCompaction(childId, session, proposal),
 // WHY: specialist work is bounded by its narrow tool set, parent-managed
         // lifecycle controls, and the delegation spawn backstop—not an arbitrary
@@ -4311,7 +4308,6 @@ export class NativeSessionHost extends EventEmitter {
         { sessionId, cwd, harness, binding, contextLength, profile, pricing, free,
           reasoning: this.reasoningWiring(sessionId),
           assertReady: () => { if (!start.value.isReady) throw new Error('This conversation is not ready to send yet.'); },
-          ...(this.continuation.rememberThinking ? { rememberThinking: this.continuation.rememberThinking } : {}),
           commitCompaction: proposal => this.commitCompaction(sessionId, session, proposal),
           takeReadyBusyMessage: () => this.takeReadyBusyMessage(sessionId, session),
           ...(mcpServers ? { mcpServers } : {}),
@@ -5317,7 +5313,11 @@ export class NativeSessionHost extends EventEmitter {
     // Nothing known about the model: nothing is sent, so nothing is claimed.
     if (!facts) return { chosen: 'auto', levels: [], canTurnOff: false };
     const plan = planFor(facts, saved);
-    const chosen: ChatEffort = plan.kind === 'auto' ? 'auto' : plan.kind === 'off' ? 'off' : plan.level;
+    // "auto" (a new chat) is shown as the level it really uses: the provider's published default.
+    // Only a model with no level list (a plain on/off switch) keeps "auto", which the picker labels "On".
+    const chosen: ChatEffort = plan.kind === 'off' ? 'off' : plan.kind === 'level' ? plan.level
+      : facts.defaultsOff && facts.canTurnOff ? 'off'
+      : facts.defaultLevel && facts.levels.length > 0 ? clampLevel(facts.defaultLevel, facts.levels) : 'auto';
     return { chosen, levels: facts.levels, canTurnOff: facts.canTurnOff };
   }
 
@@ -5350,7 +5350,7 @@ export class NativeSessionHost extends EventEmitter {
     if (!isChatEffort(effort)) return { status: 'failed', reason: 'error', detail: 'Unknown thinking level.' };
     this.effortFor.set(sessionId, effort);
     this.efforts?.set(sessionId, () => this.effortFor.get(sessionId) ?? effort).catch((err) => {
-      log('WARN', 'NativeSessionHost', 'could not save the chat\u2019s thinking level; a reopen will start on Auto', { sessionId, error: String(err) });
+      log('WARN', 'NativeSessionHost', 'could not save the chat\u2019s thinking level; a reopen will start on the model\u2019s default', { sessionId, error: String(err) });
     });
     this.republishWindow(sessionId, entry);
     return { status: 'changed' };

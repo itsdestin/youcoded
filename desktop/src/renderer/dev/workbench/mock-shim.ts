@@ -2153,7 +2153,6 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
 
   let contextPreferences: import('../../../shared/context-preferences').ContextPreferences = { openrouter: 'standard', chatgpt: 'standard' };
   let stepGuard: number | null = null;
-  let rememberThinking = true;
   const nativeModes = new Map<string, NativePermissionMode>();
   const nativePermission = {
     getPermissionMode: async (sessionId: string) => nativeModes.get(sessionId) ?? 'ask',
@@ -2194,12 +2193,6 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // getPermissionMode is in preload but not in the renderer's Window type (App.tsx
     // reaches it through `as any`), so it is spread in rather than written here.
     ...nativePermission,
-    getRememberThinking: async () => rememberThinking,
-    setRememberThinking: async (value: boolean) => {
-      if (store.refuseWrites) throw new Error('The workbench is refusing writes.');
-      rememberThinking = value;
-      return rememberThinking;
-    },
     getStepGuard: async () => stepGuard,
     setStepGuard: async (value: number | null) => {
       if (store.refuseWrites) throw new Error('The workbench is refusing writes.');

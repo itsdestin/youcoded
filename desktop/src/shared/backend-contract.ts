@@ -546,8 +546,6 @@ export const IPC = {
   NATIVE_SET_CONTEXT_PREFERENCES: 'native:set-context-preferences',
   NATIVE_GET_STEP_GUARD: 'native:get-step-guard',
   NATIVE_SET_STEP_GUARD: 'native:set-step-guard',
-  NATIVE_GET_REMEMBER_THINKING: 'native:get-remember-thinking',
-  NATIVE_SET_REMEMBER_THINKING: 'native:set-remember-thinking',
   NATIVE_SESSIONS_LIST: 'native:sessions-list',
   NATIVE_KILL_SHELL: 'native:kill-shell',   // G-1: the Bash card's Stop button
   // admin-password design §2.5: the card's Confirm button. Request-response —
@@ -1498,8 +1496,6 @@ interface ClaudeApi {
     setContextPreferences: (patch: Partial<import('./context-preferences').ContextPreferences>) => Promise<import('./context-preferences').ContextPreferences>;
     getStepGuard: () => Promise<number | null>;
     setStepGuard: (value: number | null) => Promise<number | null>;
-    getRememberThinking: () => Promise<boolean>;
-    setRememberThinking: (value: boolean) => Promise<boolean>;
     sessionsList: () => Promise<any[]>;
     killShell: (sessionId: string, shellId: string) => Promise<{ ok: true } | { ok: false; reason: string }>;   // G-1
     // admin-password design §2.5: the card's Confirm button. false means the

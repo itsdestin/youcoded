@@ -118,7 +118,6 @@ export interface RunSpec {
   modelId: string;
   prompt: string;
   effort: ChatEffort;
-  rememberThinking: boolean;
   /** Forces the reply cap (profile.outputCap). Absent = the app's own policy (the model's published maximum, up to 128,000). */
   capOverride?: number;
   maxSteps: number;
@@ -138,13 +137,14 @@ export function planRuns(test: LiveTestName | SelfTestName, models: ModelChoices
   const timeoutMs = o.timeoutMs ?? 600_000;
   switch (test) {
     case 'southpark':
-      return [{ test, arm: 'cap-6000', repeat: 1, modelId: models.deepseek.id, prompt: SOUTH_PARK_REQUEST, effort: 'auto', rememberThinking: true, capOverride: 6_000, maxSteps: 12,
+      return [{ test, arm: 'cap-6000', repeat: 1, modelId: models.deepseek.id, prompt: SOUTH_PARK_REQUEST, effort: 'auto', capOverride: 6_000, maxSteps: 12,
         timeoutMs, fixture: 'empty', tools: FILE_TOOLS, inflightGuard: false, maxRequests: 14, typical: { requests: 6, inputPerRequest: 16_000, outputPerRequest: 4_500 } }];
     case 'memory-ab': {
       const runs: RunSpec[] = [];
       for (let repeat = 1; repeat <= (o.memoryRepeats ?? 2); repeat++) {
-        for (const on of [true, false]) {
-          runs.push({ test, arm: on ? 'remember-on' : 'remember-off', repeat, modelId: models.deepseek.id, prompt: MEMORY_PROMPT, effort: 'auto', rememberThinking: on,
+        // One arm: earlier thinking is always kept now (the Settings switch was removed, Destin 2026-12-19).
+        {
+          runs.push({ test, arm: 'thinking-kept', repeat, modelId: models.deepseek.id, prompt: MEMORY_PROMPT, effort: 'auto',
             // 32,000 not the app's 128,000: the steps here are small, and a smaller allowance keeps each request's worst case (what the cap checks) low.
             capOverride: 32_000, maxSteps: 25, timeoutMs, fixture: 'stats-bug', tools: FILE_TOOLS, inflightGuard: false, maxRequests: 30,
             typical: { requests: 9, inputPerRequest: 14_000, outputPerRequest: 1_500 } });
@@ -154,15 +154,15 @@ export function planRuns(test: LiveTestName | SelfTestName, models: ModelChoices
     }
     case 'effort-claude':
       return (['low', 'high'] as const).map((effort) => ({ test, arm: `effort-${effort}`, repeat: 1, modelId: models.claude.id, prompt: ONE_LINE_EFFORT_PROMPT, effort,
-        rememberThinking: true, capOverride: 8_000, maxSteps: 2, timeoutMs, fixture: 'none' as const, tools: [], inflightGuard: false, maxRequests: 3,
+        capOverride: 8_000, maxSteps: 2, timeoutMs, fixture: 'none' as const, tools: [], inflightGuard: false, maxRequests: 3,
         typical: { requests: 1, inputPerRequest: 4_000, outputPerRequest: 1_500 } }));
     case 'afford-402':
       // No capOverride: the point is the app's own full-maximum reply allowance. Thinking at `low` keeps a one-line reply cheap
       // once a request is accepted; the stream guard cuts it off at the cap regardless.
-      return [{ test, arm: 'full-maximum', repeat: 1, modelId: models.opus.id, prompt: AFFORD_PROMPT, effort: 'low', rememberThinking: true, maxSteps: 2, timeoutMs, fixture: 'none',
+      return [{ test, arm: 'full-maximum', repeat: 1, modelId: models.opus.id, prompt: AFFORD_PROMPT, effort: 'low', maxSteps: 2, timeoutMs, fixture: 'none',
         tools: [], inflightGuard: true, maxRequests: 3, typical: { requests: 1, inputPerRequest: 4_000, outputPerRequest: 800 } }];
     case 'selftest-leak':
-      return [{ test, arm: 'probe', repeat: 1, modelId: models.deepseek.id, prompt: 'probe', effort: 'auto', rememberThinking: false, capOverride: 2_000, maxSteps: 4, timeoutMs: 120_000,
+      return [{ test, arm: 'probe', repeat: 1, modelId: models.deepseek.id, prompt: 'probe', effort: 'auto', capOverride: 2_000, maxSteps: 4, timeoutMs: 120_000,
         fixture: 'none', tools: ['Bash'], inflightGuard: false, maxRequests: 4, typical: { requests: 2, inputPerRequest: 4_000, outputPerRequest: 100 } }];
   }
 }
@@ -276,8 +276,7 @@ function judge(spec: RunSpec, r: Omit<RunResult, 'verdict' | 'notes'>): { verdic
       const ok = (r.checks.fixtureOk as boolean) === true;
       notes.push(String(r.checks.fixtureWhy ?? ''));
       const replays = reqs.some((q) => q.replaysReasoning);
-      if (spec.rememberThinking && reqs.length > 1 && !replays) return { verdict: 'fail', notes: [...notes, 'remember-thinking was ON but no request carried earlier thinking: the setting did not reach the wire'] };
-      if (!spec.rememberThinking && replays) return { verdict: 'fail', notes: [...notes, 'remember-thinking was OFF but a request still carried earlier thinking'] };
+      if (reqs.length > 1 && !replays) return { verdict: 'fail', notes: [...notes, 'no request carried earlier thinking: the kept thinking did not reach the wire'] };
       return { verdict: ok ? 'pass' : 'fail', notes };
     }
     case 'effort-claude': {
@@ -379,7 +378,6 @@ export async function runLiveRun(cfg: RunConfig, env: { apiKey: string; realFetc
       profile,
       systemPrompt: assembleSystemPrompt({ presetBody: resolvePreset('assistant').body, cwd, appVersion: 'live-check', projectInstructionFiles }),
       reasoning: { factsFor: async () => info.facts ?? null, chatEffort: () => spec.effort },
-      rememberThinking: () => spec.rememberThinking,
       tools,
       // The fixture jail, as in run-case.ts: decide is permissive, askUser denies everything (external paths, doom loops, step gate).
       decide: async () => ({ action: 'allow', denyListed: false }),

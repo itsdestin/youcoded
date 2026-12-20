@@ -156,14 +156,14 @@ function summarizeTest(name, results) {
   }
   if (name === 'memory-ab') {
     const lines = [];
-    for (const arm of ['remember-on', 'remember-off']) {
+    for (const arm of ['thinking-kept']) {
       const rs = results.filter((r) => r.arm === arm);
       if (!rs.length) continue;
       const ok = rs.filter((r) => r.checks.fixtureOk === true).length;
       const avg = (f) => rs.reduce((s, r) => s + f(r), 0) / rs.length;
       lines.push(`${arm}: success ${ok}/${rs.length}, steps ${avg((r) => r.steps).toFixed(1)}, tokens in ${Math.round(avg((r) => r.inputTokens)).toLocaleString('en-US')} / out ${Math.round(avg((r) => r.outputTokens)).toLocaleString('en-US')}, cost ${usd(avg((r) => r.costUsd))}, time ${(avg((r) => r.wallMs) / 1000).toFixed(0)}s (means)`);
     }
-    notes.push(...lines, 'two runs per arm measures noise more than effect: read these as "did anything break", not as a winner');
+    notes.push(...lines, 'read these as "did anything break": earlier thinking must reach every later request');
   }
   return { verdict, notes };
 }

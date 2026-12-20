@@ -68,9 +68,9 @@ describe('planning', () => {
     expect(run.prompt).toBe(SOUTH_PARK_REQUEST);
     expect(run.capOverride).toBe(6_000);
   });
-  it('memory-ab is two arms x N repeats on one model', () => {
+  it('memory-ab is one arm (thinking kept) x N repeats on one model', () => {
     const runs = planRuns('memory-ab', models, { memoryRepeats: 2 });
-    expect(runs.map((r) => `${r.arm}#${r.repeat}`).sort()).toEqual(['remember-off#1', 'remember-off#2', 'remember-on#1', 'remember-on#2']);
+    expect(runs.map((r) => `${r.arm}#${r.repeat}`).sort()).toEqual(['thinking-kept#1', 'thinking-kept#2']);
     expect(new Set(runs.map((r) => r.modelId)).size).toBe(1);
   });
   it('the 402 test sends the app\'s own full allowance (no cap override) and the others price from the catalog', () => {
@@ -118,10 +118,10 @@ describe('the dry run proves the wiring end to end', () => {
     const sp = report.tests[0].runs[0];
     expect(sp.recoveryPaths[0]).toMatch(/^continue-thinking/);
     expect(sp.requests[0]).toMatchObject({ maxTokens: 6000, finishReason: 'length' });
-    // memory-ab: the setting really changes the wire.
+    // memory-ab: earlier thinking really reaches the wire.
     const arms = report.tests[1].runs;
-    expect(arms.filter((x: any) => x.arm === 'remember-on').every((x: any) => x.requests.some((q: any) => q.replaysReasoning))).toBe(true);
-    expect(arms.filter((x: any) => x.arm === 'remember-off').every((x: any) => x.requests.every((q: any) => !q.replaysReasoning))).toBe(true);
+    expect(arms.length).toBeGreaterThan(0);
+    expect(arms.every((x: any) => x.arm === 'thinking-kept' && x.requests.some((q: any) => q.replaysReasoning))).toBe(true);
     // afford-402: a 402, then ONE retry at a lower number.
     const af = report.tests[3].runs[0].requests;
     expect(af.map((q: any) => q.status)).toEqual([402, 200]);

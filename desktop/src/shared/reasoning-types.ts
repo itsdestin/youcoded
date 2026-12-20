@@ -31,6 +31,9 @@ export interface ReasoningFacts {
   levels: ReasoningLevel[];
   /** The level the provider uses when none is sent, when the source names one. */
   defaultLevel?: ReasoningLevel;
+  /** True when the model does NOT think unless asked (older budget-only Claude): a new chat then sends
+   *  nothing and the picker shows "Off" as its default. */
+  defaultsOff?: boolean;
   /** True only when the source (or a documented provider rule) says thinking can be switched off. */
   canTurnOff: boolean;
   /** Thinking is always on for this model (OpenRouter `reasoning.mandatory`). */

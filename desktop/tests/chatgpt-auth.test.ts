@@ -247,7 +247,7 @@ interface SeedOpts {
   expiresInMs?: number;
   plan?: string;
   usage?: Record<string, unknown>;
-  models?: { rows: unknown[]; at: string };
+  models?: { rows: unknown[]; at: string; format?: number };
   blocked?: { reason: string; at: string };
   marker?: string;
   /** Write the account file but NOT the secret — a userData copied from another machine. */

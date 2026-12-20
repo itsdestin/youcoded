@@ -7,7 +7,7 @@
 // `https://github.com/NousResearch/hermes-agent/blob/main/agent/anthropic_adapter.py` (which Claude families cannot be switched off).
 import type { ReasoningFacts, ReasoningLevel } from '../../../shared/reasoning-types';
 import { isReasoningLevel } from '../../../shared/reasoning-types';
-import { normalizeLevels } from './effort';
+import { clampLevel, normalizeLevels } from './effort';
 
 function isObj(x: unknown): x is Record<string, any> {
   return typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -20,6 +20,9 @@ const MANDATORY_THINKING = ['claude-fable', 'claude-mythos', 'claude-opus-5-5', 
 // Their documented "off" is `thinking:{type:"between_tools"}` (short notes between tool calls);
 // plain `disabled` answers 400 there with a message pointing at it.
 const BETWEEN_TOOLS_OFF = ['claude-sonnet-5-5', 'claude-sonnet-5.5'];
+
+// Claude models whose documented default effort is "medium" (the rest default to "high").
+const CLAUDE_MEDIUM_DEFAULT = ['claude-opus-5-5', 'claude-opus-5.5', 'claude-haiku-5-5', 'claude-haiku-5.5'];
 
 const has = (id: string, list: readonly string[]) => { const m = id.toLowerCase(); return list.some((v) => m.includes(v)); };
 const isMandatoryThinkingClaude = (modelId: string) => has(modelId, MANDATORY_THINKING);
@@ -77,6 +80,12 @@ export function factsFromModelsDev(row: unknown, kind: ProviderKind, modelId: st
     // A budget-only (older) Claude is off unless a budget is sent, so "off" is simply not asking.
     if (isMandatoryThinkingClaude(modelId)) facts.mandatory = true;
     facts.canTurnOff = !isMandatoryThinkingClaude(modelId);
+    // models.dev does not carry the default level; Anthropic documents it (effort "medium" on
+    // Opus 5.5 and Haiku 5.5, "high" on every other effort model). Knowing it lets the picker
+    // highlight the level the model really uses while the request sends nothing.
+    // A budget-only (older) Claude does not think unless a budget is sent, so its default is Off.
+    if (facts.control === 'budget') facts.defaultsOff = true;
+    if (facts.control === 'effort') facts.defaultLevel = clampLevel(has(modelId, CLAUDE_MEDIUM_DEFAULT) ? 'medium' : 'high', levels);
   } else if (kind === 'google') {
     // Gemini 2.5 Flash: a budget of 0 turns thinking off (models.dev lists it as a toggle or min 0). Gemini 3.x and 2.5 Pro cannot.
     facts.canTurnOff = toggle || facts.budget?.min === 0;
@@ -104,5 +113,8 @@ export function factsFromChatGpt(row: unknown): ReasoningFacts | undefined {
 const LOCAL_THINKING_FAMILY = /qwen3|qwq|deepseek-r1|gpt-oss|magistral|glm-4\.[5-9]|smollm3|phi-4-reasoning|nemotron/i;
 export function factsForLocalModel(modelId: string): ReasoningFacts | undefined {
   if (!LOCAL_THINKING_FAMILY.test(modelId)) return undefined;
-  return { levels: ['minimal', 'low', 'medium', 'high'] as ReasoningLevel[], canTurnOff: true, control: 'budget' };
+  // "max" = no limit except the emergency one (thinkingBudgetFor: the answer always keeps a quarter of the
+  // reply allowance). It is the default, as no competitor limits local thinking by default (Destin, 2026-12-19);
+  // Minimal to High are real, smaller limits a user can pick to make replies start sooner.
+  return { levels: ['minimal', 'low', 'medium', 'high', 'max'] as ReasoningLevel[], canTurnOff: true, control: 'budget', defaultLevel: 'max' };
 }

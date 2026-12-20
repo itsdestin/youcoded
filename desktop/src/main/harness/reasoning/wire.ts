@@ -39,11 +39,21 @@ export interface ResolveReasoningInput {
   optionsKey?: string;
 }
 
+/** The level a new chat uses when the provider does not say what its own default is. */
+const APP_DEFAULT_LEVEL: ReasoningLevel = 'medium';
+
 type Plan = { kind: 'auto' } | { kind: 'off' } | { kind: 'level'; level: ReasoningLevel };
 
 /** The decision shared by every provider: auto, off, or one supported level. */
 export function planFor(facts: ReasoningFacts, effort: ChatEffort): Plan {
-  if (effort === 'auto') return { kind: 'auto' };
+  // "auto" is a new chat's "the default" (the picker no longer offers it by name, Destin 2026-12-19:
+  // "drop auto and just show the default selected"). When the provider publishes its default, sending
+  // nothing gets exactly that level. When it does not, the picker could not truthfully highlight
+  // anything, so the app's own default (Medium, or the nearest level the model has) is SENT and shown.
+  if (effort === 'auto') {
+    if (facts.defaultLevel || facts.defaultsOff || facts.levels.length === 0) return { kind: 'auto' };
+    return { kind: 'level', level: clampLevel(APP_DEFAULT_LEVEL, facts.levels) };
+  }
   let want: EffortLevel = effort;
   if (want === 'off') {
     if (facts.canTurnOff) return { kind: 'off' };
@@ -198,10 +208,10 @@ function compatible(plan: Plan, modelId: string, optionsKey: string | undefined)
 const LOCAL_BUDGET_MESSAGE = 'Thinking budget reached. I will answer now.';
 function local(facts: ReasoningFacts, plan: Plan, max: number | undefined, optionsKey: string | undefined): ReasoningProviderOptions {
   if (!optionsKey) return {};
-  // WHY Auto still sends a budget here (Destin, 2026-12-18: "local models stop thinking in time to answer"):
-  // a local engine has no default of its own, so without one a model can think until the cap and answer
-  // nothing (a Qwen model thought 18 minutes about a 3D cat). Half the cap, leaving >= 1,024 to answer.
-  if (plan.kind === 'auto') {
+  // WHY a new chat (and Max) still sends a limit here: a local engine has no default of its own, so with
+  // nothing sent a model can think until the cap and answer nothing (a Qwen model thought 18 minutes about a
+  // 3D cat). The limit only keeps the answer's room (thinkingBudgetFor); it is not a cut to save time.
+  if (plan.kind === 'auto' || (plan.kind === 'level' && plan.level === 'max')) {
     const budget = max ? thinkingBudgetFor(max) : 0;
     return budget > 0 ? { [optionsKey]: { thinking_budget_tokens: budget, reasoning_budget_message: LOCAL_BUDGET_MESSAGE } } : {};
   }

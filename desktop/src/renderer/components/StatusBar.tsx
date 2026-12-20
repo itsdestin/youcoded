@@ -1134,7 +1134,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
               {nativeEffort && (nativeEffort.levels.length > 0 || nativeEffort.canTurnOff) && !compact && (
                 <>
                   <span className="opacity-40 flex-shrink-0">|</span>
-                  <span className="flex-shrink-0">{nativeEffort.chosen.replace(/^./, (c) => c.toUpperCase())} effort</span>
+                  {/* WHY the two special words: "auto" now only means a plain on/off model left on (the picker's
+                      "On"), and "xhigh" is written XHigh as in the picker. */}
+                  <span className="flex-shrink-0">{nativeEffort.chosen === 'auto' ? 'Thinking on' : `${nativeEffort.chosen === 'xhigh' ? 'XHigh' : nativeEffort.chosen.replace(/^./, (c) => c.toUpperCase())} effort`}</span>
                 </>
               )}
             </button>

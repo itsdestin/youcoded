@@ -154,16 +154,15 @@ const THINK_THEN_CALL = stream(...reasoningChunks('r', 'I should read the file')
 const DONE = stream(...textChunks('t', 'done'), finishChunk('stop'));
 const assistantParts = (prompt: any[]) => prompt.filter(m => m.role === 'assistant').flatMap(m => m.content);
 
-function session(providerType: string, scripts: any[][], prompts: any[], remember: boolean | (() => boolean) = true, modelId = 'qwen3') {
+function session(providerType: string, scripts: any[][], prompts: any[], modelId = 'qwen3') {
   const profile = resolveProfile({ providerType: providerType as any, modelId, contextLength: null });
-  const rememberThinking = typeof remember === 'function' ? remember : () => remember;
   return new HarnessSession(makeOpts({
-    binding: { providerId: `p-${providerType}`, modelId }, profile, tools: [fakeTool('Read')], rememberThinking,
+    binding: { providerId: `p-${providerType}`, modelId }, profile, tools: [fakeTool('Read')],
     decide: async () => ({ action: 'allow', denyListed: false }),
   } as any), async () => modelFor(scripts, prompts) as any);
 }
 
-describe('HarnessSession keeps thinking (rules 1, 2, setting)', () => {
+describe('HarnessSession keeps thinking (rules 1 and 2; there is no setting to turn it off)', () => {
   it('same route: the next request carries the previous step\'s thinking', async () => {
     const prompts: any[] = [];
     await session('openai-compatible', [THINK_THEN_CALL, DONE], prompts).send('go');
@@ -171,19 +170,12 @@ describe('HarnessSession keeps thinking (rules 1, 2, setting)', () => {
     expect(assistantParts(prompts[1])[0].text).toBe('I should read the file');
   });
 
-  it('setting off: exactly today\'s history (text and calls only)', async () => {
+  it('kept thinking survives into the next user turn on the same model', async () => {
     const prompts: any[] = [];
-    await session('openai-compatible', [THINK_THEN_CALL, DONE], prompts, false).send('go');
-    expect(assistantParts(prompts[1]).map(p => p.type)).toEqual(['tool-call']);
-  });
-
-  it('the setting is read at request time: turning it off mid-chat removes kept thinking', async () => {
-    const prompts: any[] = []; let on = true;
-    const s = session('openai-compatible', [THINK_THEN_CALL, DONE, DONE], prompts, () => on);
+    const s = session('openai-compatible', [THINK_THEN_CALL, DONE, DONE], prompts);
     await s.send('go');
-    on = false;
     await s.send('again');
-    expect(assistantParts(prompts[2]).some(p => p.type === 'reasoning')).toBe(false);
+    expect(assistantParts(prompts[2]).some(p => p.type === 'reasoning')).toBe(true);
   });
 
   it('a model switch drops all of it, text included', async () => {
@@ -199,7 +191,7 @@ describe('HarnessSession keeps thinking (rules 1, 2, setting)', () => {
     const prompts: any[] = [];
     const thinking = stream({ type: 'reasoning-start', id: 'r' }, { type: 'reasoning-delta', id: 'r', delta: 'plan', providerMetadata: sig('SIG-9') },
       { type: 'reasoning-end', id: 'r' }, toolCallChunk('c1', 'Read', { file_path: 'a' }), finishChunk('tool-calls'));
-    await session('anthropic', [thinking, DONE], prompts, true, 'claude-x').send('go');
+    await session('anthropic', [thinking, DONE], prompts, 'claude-x').send('go');
     const part = assistantParts(prompts[1]).find(p => p.type === 'reasoning');
     expect(part?.providerOptions?.anthropic?.signature).toBe('SIG-9');
   });
@@ -211,7 +203,7 @@ describe('self-heal (rule 6)', () => {
     const refusal = Object.assign(new Error('messages.1.content.0.thinking.signature: Invalid `signature` in `thinking` block'), { statusCode: 400 });
     const thinking = stream({ type: 'reasoning-start', id: 'r' }, { type: 'reasoning-delta', id: 'r', delta: 'plan', providerMetadata: sig('BAD') },
       { type: 'reasoning-end', id: 'r' }, toolCallChunk('c1', 'Read', { file_path: 'a' }), finishChunk('tool-calls'));
-    const s = session('anthropic', [thinking, stream({ type: 'error', error: refusal }), DONE, thinking, DONE], prompts, true, 'claude-heal');
+    const s = session('anthropic', [thinking, stream({ type: 'error', error: refusal }), DONE, thinking, DONE], prompts, 'claude-heal');
     await s.send('go');
     // call 0 thinks, call 1 is refused, call 2 is the retry WITHOUT the thinking
     expect(prompts).toHaveLength(3);
