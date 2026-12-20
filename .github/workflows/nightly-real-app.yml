@@ -38,7 +38,14 @@ jobs:
           if [ -n "$FROM_RUN" ]; then run=$FROM_RUN sha=$FROM_SHA
           else  # manual or development run: the latest scheduled nightly
             read -r run sha < <(gh run list -R "$GITHUB_REPOSITORY" --workflow 'Desktop CI' --event schedule --status success --limit 1 \
-              --json databaseId,headSha -q '.[0] | "\(.databaseId) \(.headSha)"')
+              --json databaseId,headSha -q '.[0] | "\(.databaseId) \(.headSha)"') || true   # `|| true`: read fails on empty output and the shell stops on any failure
+          fi
+          # WHY (2026-12-19): with no successful nightly run on record, gh prints "null null" and the next job died on
+          # `gh run download null` with an error that never said why. No build to test is itself a problem: stop here in plain
+          # words; the alert job below fails on this step too, so the phone is still told.
+          if [ -z "${run:-}" ] || [ "$run" = null ]; then
+            msg='There is no successful nightly Desktop CI run to test, so there is no finished app to start. Check why the nightly build has not succeeded.'
+            echo "::error::$msg"; echo "$msg" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1
           fi
           echo "Testing the builds from nightly run $run (code $sha)" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "run=$run" >> "$GITHUB_OUTPUT"; echo "sha=$sha" >> "$GITHUB_OUTPUT"
