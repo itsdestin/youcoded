@@ -71,15 +71,33 @@ const REQUIRED_DIST_MODULES = [
  * build instead of a hand-rolled tsc invocation, which also removes the risk of
  * this helper's flags drifting from what `npm run build:main` produces.
  * Measured at ~11s on a cold tree; an already-built tree pays nothing.
+ *
+ * Fix (2026-12-19): the whole-project build blew this hook's 300s budget on a
+ * cold tree while the machine ran several full suites at once (the file took
+ * 424s that run). The work was the problem, not the budget: it type-checked and
+ * emitted all ~1,770 files when the CLI and worker load ~776. Now it builds
+ * ONLY what they import, from the project's own tsconfig (`extends`, so no flag
+ * can drift), with `--noCheck` — type errors are verify.sh's `tsc --noEmit` job,
+ * and emit is per-file, so the output is byte-identical to `build:main`'s
+ * (checked: 776/776 files equal). Measured 16.0s -> 6.0s on an idle machine.
+ * It compiles into a temp folder and renames each file into dist/, so a second
+ * suite in the same worktree, or shoot's office editor, never loads a half-written file.
  */
 function ensureBuiltGraders(): void {
   const missing = REQUIRED_DIST_MODULES.filter((file) => !fs.existsSync(file));
   if (missing.length === 0) return;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-dist-'));
   try {
-    execFileSync(process.execPath, [requireCjs.resolve('typescript/bin/tsc'), '-p', 'tsconfig.json'], {
-      cwd: DESKTOP,
-      stdio: 'pipe',
-    });
+    const tsconfig = path.join(tmp, 'tsconfig.json');
+    fs.writeFileSync(tsconfig, JSON.stringify({
+      extends: path.join(DESKTOP, 'tsconfig.json'),
+      files: graderEntrySources(),
+      include: [],
+    }));
+    execFileSync(process.execPath, [
+      requireCjs.resolve('typescript/bin/tsc'), '-p', tsconfig, '--noCheck', '--outDir', path.join(tmp, 'out'),
+    ], { cwd: DESKTOP, stdio: 'pipe' });
+    publishInto(path.join(tmp, 'out'), path.join(DESKTOP, 'dist'));
   } catch (err) {
     // Fix (review round 3, MINOR 4): stdio 'pipe' means tsc's diagnostics land
     // on err.stdout and execFileSync's own message is only
@@ -94,6 +112,8 @@ function ensureBuiltGraders(): void {
       String(e.stdout ?? '').trim(),
       String(e.stderr ?? '').trim(),
     ].filter(Boolean).join('\n'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
   }
   const stillMissing = REQUIRED_DIST_MODULES.filter((file) => !fs.existsSync(file));
   if (stillMissing.length) {
@@ -101,7 +121,49 @@ function ensureBuiltGraders(): void {
   }
 }
 
-// The build is a whole-project tsc, so give the hook room; the default 10s
+/** The source of every dist module the CLI and its worker import, read off
+ *  their own `main/harness/….js` strings — so a grader added to the CLI is
+ *  built here without anyone remembering to list it. */
+function graderEntrySources(): string[] {
+  const rels = new Set<string>();
+  for (const file of ['test-engine/harness-eval.mjs', 'test-engine/harness-eval-worker.mjs']) {
+    const text = fs.readFileSync(path.join(DESKTOP, file), 'utf8');
+    for (const m of text.matchAll(/main\/harness\/[\w/.-]+?\.js/g)) rels.add(m[0]);
+  }
+  const sources = [...rels].map((rel) => path.join(DESKTOP, 'src', rel.replace(/\.js$/, '.ts')));
+  const absent = sources.filter((s) => !fs.existsSync(s));
+  if (absent.length) throw new Error(`harness-eval names dist modules with no source: ${absent.join(', ')}`);
+  return sources;
+}
+
+/** Move a compiled tree into dist/, each changed file by one rename (never an
+ *  in-place write), identical files untouched. */
+function publishInto(from: string, to: string): void {
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+    const src = path.join(from, entry.name);
+    const dest = path.join(to, entry.name);
+    if (entry.isDirectory()) {
+      fs.mkdirSync(dest, { recursive: true });
+      publishInto(src, dest);
+      continue;
+    }
+    const bytes = fs.readFileSync(src);
+    if (fs.existsSync(dest) && fs.readFileSync(dest).equals(bytes)) continue;
+    const staged = `${dest}.${process.pid}.tmp`;
+    fs.writeFileSync(staged, bytes);
+    try {
+      fs.renameSync(staged, dest);
+    } catch (err) {
+      // Windows refuses to rename over a file another process holds open; a copy
+      // there is what the old in-place build did anyway.
+      fs.rmSync(staged, { force: true });
+      if ((err as NodeJS.ErrnoException).code !== 'EPERM' && (err as NodeJS.ErrnoException).code !== 'EACCES') throw err;
+      fs.copyFileSync(src, dest);
+    }
+  }
+}
+
+// The build is a tsc run, so give the hook room; the default 10s
 // hook timeout would fail on a cold tree for no reason but the clock.
 const BUILD_TIMEOUT_MS = 300_000;
 
