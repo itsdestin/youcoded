@@ -35,6 +35,9 @@ export interface CreateSessionOpts {
   model?: string;
   /** A permission mode the chat brought from another device, already capped (carried-start.ts); set only by the start path in ipc-handlers.ts, never read from a caller. */
   startMode?: string;
+  /** This chat's own effort level and the settings file that starts it with its own Fast mode (chat-modes.ts launchModesOf, launch-fast-settings.ts); set only by the start path in ipc-handlers.ts, never read from a caller. */
+  launchEffort?: string;
+  launchFastSettings?: string;
   /** Which CLI backend to launch — defaults to 'claude' */
   provider?: SessionProvider;
   /** Native-runtime model binding (provider='native' only). Required for a
@@ -389,6 +392,10 @@ export class SessionManager extends EventEmitter {
       if (opts.model) {
         args.push('--model', opts.model);
       }
+      // WHY at launch (2026-12-19): the chat's own effort and Fast mode apply to this session only and write nothing over the device's saved defaults; nothing is typed, so no command row appears in the chat
+      if (opts.launchEffort) args.push('--effort', opts.launchEffort);
+      // not for a talk-only chat: it already passes its own `--settings` file below, and a second one is not known to combine
+      if (opts.launchFastSettings && !opts.talkOnly) args.push('--settings', opts.launchFastSettings);
       // WHY (talk-only engine): no built-in tool at all (no file reading or writing, no commands, no web), and no MCP server except the ones this app
       // attaches below. `--strict-mcp-config` makes Claude Code ignore the person's own MCP servers (any of which could read files or run commands).
       // The note rides the assistant's instructions: nothing in the chat's own file is touched.

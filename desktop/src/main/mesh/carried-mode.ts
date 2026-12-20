@@ -3,8 +3,8 @@
 // WHY (Destin, 2026-12-18: "keep its permission settings", with the reviewer's rule that an older, looser stored value must never silently loosen a chat):
 //   * the device handing the chat over writes the mode the chat had AT THAT MOMENT, named by the head it was sealed at (`sealedMode`, `<lines>:<mode>`);
 //   * the device taking it over uses that value only when it took the chat over at exactly that head (`pickCarried`), so a value from an earlier move can never apply;
-//   * with nothing sealed (the old device was off) it may use the latest mode that was recorded, but only if that is no looser than what a new chat on THIS device starts in;
-//   * a mode that needs a device-level opt-in this device never gave (Skip permissions = "bypass") is never switched on by a chat arriving: the device's own default is used.
+//   * with nothing sealed (the old device was off) it uses the latest mode that was recorded for the chat;
+//   * the chat then starts in that mode exactly as a new chat started in it on this device would (no caps: Destin, 2026-12-19).
 // `null` as an answer always means "start the way this device starts a chat" (the safe direction).
 import type { SettingValue } from './control/settings';
 
@@ -15,8 +15,6 @@ const CLAUDE_ORDER: readonly string[] = ['plan', 'normal', 'auto-accept', 'auto'
 const NATIVE_ORDER: readonly string[] = ['ask', 'auto-edit', 'full-auto'];
 export const isClaudeMode = (m: string): boolean => CLAUDE_ORDER.includes(m);
 export const isNativeMode = (m: string): boolean => NATIVE_ORDER.includes(m);
-/** Higher = looser. -1: not a mode of that kind. */
-const looseness = (kind: StartKind, m: string): number => (kind === 'claude' ? CLAUDE_ORDER : NATIVE_ORDER).indexOf(m);
 
 /** The seal a takeover was made at: the lease it belongs to (the old holder's host entry, hex) and the head. */
 export interface SealRef { lease: string; lines: number }
@@ -34,30 +32,15 @@ export function pickCarried(settings: Readonly<Record<string, SettingValue>>, se
   return typeof settings.permissionMode === 'string' ? { mode: settings.permissionMode, sealed: false } : null;
 }
 
-export interface StartChoice {
-  kind: StartKind;
-  carried: Carried | null;
-  /** This device has turned on Skip permissions as a standing choice (Claude Code chats: the only way "bypass" may start here). */
-  bypassAllowed: boolean;
-  /** An assistant chat only: the person has chosen Full auto on this device at least once (it has a first-time warning, like Skip permissions). */
-  fullAutoAllowed?: boolean;
-  /** The mode a new chat starts in on this device (the badge's name). For an assistant chat: not needed (see below). */
-  deviceDefault: string | null;
-}
+export interface StartChoice { kind: StartKind; carried: Carried | null }
 /**
  * The mode to start in, or null for "this device's own way". `why` is for the log and the report.
- * An assistant chat's own default depends on its preset, which is not known here, so there only the strictest mode ("ask") is ever carried when nothing was sealed:
- * it can never be looser than any default. A sealed one is carried as it was (no assistant mode needs an opt-in).
+ * WHY no caps (Destin, 2026-12-19): the permission mode is a setting of the CHAT, and a moved chat starts in its own mode exactly as a new chat started in that mode on this device would.
+ * A paired device is already fully trusted (a watcher can type into and approve prompts of a chat hosted elsewhere), so holding back "bypass" or "full-auto" protected nothing. What stays is
+ * protection against a STALE value (pickCarried: the seal's lease and head, `none`), and a value that is not a mode of this kind of chat at all.
  */
-export function chooseStartMode(c: StartChoice): { mode: string | null; why: 'none' | 'carried' | 'needs-opt-in' | 'looser-than-default' | 'unknown-mode' } {
+export function chooseStartMode(c: StartChoice): { mode: string | null; why: 'none' | 'carried' | 'unknown-mode' } {
   const m = c.carried?.mode;
   if (!m) return { mode: null, why: 'none' };
-  if (looseness(c.kind, m) < 0) return { mode: null, why: 'unknown-mode' };
-  if (c.kind === 'claude' && m === 'bypass' && !c.bypassAllowed) return { mode: null, why: 'needs-opt-in' };
-  // WHY the same cap for Full auto (2026-12-19, review): it has its own first-time warning, so a device where it was never chosen must not have it switched on by a chat arriving
-  if (c.kind === 'native' && m === 'full-auto' && c.fullAutoAllowed !== true) return { mode: null, why: 'needs-opt-in' };
-  if (c.carried!.sealed) return { mode: m, why: 'carried' };
-  if (c.kind === 'native') return m === 'ask' ? { mode: m, why: 'carried' } : { mode: null, why: 'looser-than-default' };
-  const def = c.deviceDefault ? looseness('claude', c.deviceDefault) : -1;
-  return def >= 0 && looseness('claude', m) <= def ? { mode: m, why: 'carried' } : { mode: null, why: 'looser-than-default' };
+  return (c.kind === 'claude' ? CLAUDE_ORDER : NATIVE_ORDER).includes(m) ? { mode: m, why: 'carried' } : { mode: null, why: 'unknown-mode' };
 }

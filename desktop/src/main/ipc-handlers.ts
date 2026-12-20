@@ -50,7 +50,8 @@ import { talkOnlyNote } from './mesh/talk-only-words';
 import { prepareTalkOnlySettings } from './talk-only-settings';
 import { reportFailure } from './report-failure';
 import { makeMoveHost, signInForTakeover } from './mesh-move-host';
-import { adoptChatModes, restoreChatModes } from './chat-modes';
+import { adoptChatModes, launchModesOf } from './chat-modes';
+import { prepareFastSettings } from './launch-fast-settings';
 import { applyCarriedMode } from './carried-start';
 import { isClaudeMode, isNativeMode } from './mesh/carried-mode';
 import { claudeModels, nativeModels } from './host-models';
@@ -646,7 +647,7 @@ export function registerIpcHandlers(
     // pending only in the brief window right after app launch.
     await adminCapabilityReady();
     checkWindow();
-    let opts = resolveNoFolderCwd({ ...rawOpts, startMode: undefined } /* WHY: the carried mode below is the only way to name one; a caller cannot */, app.getPath('userData'));
+    let opts: typeof rawOpts & { startMode?: string; launchEffort?: string; launchFastSettings?: string } = resolveNoFolderCwd({ ...rawOpts, startMode: undefined, launchEffort: undefined, launchFastSettings: undefined } /* WHY: the carried mode and the chat's own modes below are the only ways to name these; a caller cannot */, app.getPath('userData'));
     // WHY (reviewer item 1 and round 4, talk-only): every start the window makes itself (the Resume list, and "Continue here" which hands the window a resume target) is decided here from the chat's control log, in ONE place:
     // talk-only while the project folder is not on this device (never $HOME with tools), and the "files are back" note, once, when it is. Chats that are not talk-only, and a mesh that is off, are untouched.
     let afterStart: (() => Promise<void>) | undefined;
@@ -665,15 +666,12 @@ export function registerIpcHandlers(
       if (t && t.talkOnly) opts = { ...opts, cwd: await talkOnlyScratchDir(t.chatId), meshStart: true, talkOnly: { transcriptCwd: opts.cwd }, contextNote: t.note };
       else if (t) { opts = { ...opts, contextNote: t.note }; afterStart = t.after; }
     }
-    // WHY (Destin, 2026-12-18: "keep its permission settings"): a chat that was just taken over from another device starts in the mode it had, within the caps in mesh/carried-mode.ts (never switching on Skip permissions by itself, never looser than a new chat here when nothing was sealed).
+    // WHY (Destin, 2026-12-18: "keep its permission settings"): a chat that was just taken over from another device starts in the mode it had, in the very way a new chat started in that mode would (no caps, Destin 2026-12-19; mesh/carried-mode.ts) (that may be Skip permissions).
     if (opts.resumeSessionId && opts.provider !== 'shell') {
       try {
         // WHY through the alias (2026-12-19, review): a chat placed beside an older file resumes under a fresh id, so the plain id is not the chat's
         const ui = activeMeshUi(); const carried = ui ? await ui.carriedMode(ui.chatKeyFor(opts.provider === 'native' ? 'native' : 'claude-code', opts.resumeSessionId)) : null;
         if (carried) opts = await applyCarriedMode(opts, carried, {
-          bypassAllowed: async () => (await readDefaults()).skipPermissions === true,
-          fullAutoAllowed: () => nativeHost.hasChosenFullAuto(),
-          claudeDefault: (cwd) => claudeStartMode(false, projectDefaultMode(cwd) ?? userDefaultMode()).badge,
           setNativeMode: (id, mode) => nativeHost.setStartMode(id, mode as NativePermissionMode | null),
           log: (what, f) => log('INFO', 'IPC', what, f),
         });
@@ -689,6 +687,15 @@ export function registerIpcHandlers(
       if (refusal) throw new Error(refusal);
       checkWindow();
     }
+    // WHY (Destin, 2026-12-18, effort and Fast mode are per chat; 2026-12-19 at launch, not typed): a chat that starts again is launched with its own effort and Fast mode (chat-modes.ts launchModesOf)
+    if (opts.provider !== 'native' && opts.provider !== 'shell' && opts.resumeSessionId) {
+      try {
+        const conv = (activeMeshUi()?.chatKeyFor('claude-code', opts.resumeSessionId) ?? `claude-code:${opts.resumeSessionId}`).slice('claude-code:'.length);   // the chat's id, not a placed file's (see chatKeysFor)
+        const own = await launchModesOf(conv);
+        opts = { ...opts, ...(own.effort ? { launchEffort: own.effort } : {}), ...(own.fast !== undefined ? { launchFastSettings: await prepareFastSettings(app.getPath('userData'), own.fast) } : {}) };
+      } catch (cause) { log('ERROR', 'IPC', 'could not read the chat\'s own effort / Fast mode; it starts with this device\'s', { error: String(cause) }); /* benign: the safe direction */ }
+      checkWindow();
+    }
     // Snapshot BEFORE spawn (a fallback page can otherwise include new turns); then a resume naming no model reopens on the conversation's own, for every screen and both doors (resume-model.ts).
     // WHY the talk-only chat's project path (not its scratch folder): the transcript stays filed under the chat's own project (Claude Code resumes by id from any folder and
     // appends to that same file), so the page boundary, and the file the watcher follows (chooseTranscriptPath), must name THAT file.
@@ -701,7 +708,7 @@ export function registerIpcHandlers(
     // WHY the entry waits for the session to have really started (reviewer round 5): a Claude Code chat's first SessionStart report (a native chat: its resume succeeding) is the proof; a start that dies first leaves the log unchanged, so the next start sends the note again.
     if (afterStart && info.provider !== 'native') startAfter.set(info.id, afterStart);
     // WHY (Destin, 2026-12-18, effort and Fast mode are per chat): a chat that starts again gets its own back once Claude Code has started (see the SessionStart handler below)
-    if (info.provider === 'claude' && opts.resumeSessionId) restoreModesFor.set(info.id, (activeMeshUi()?.chatKeyFor('claude-code', opts.resumeSessionId) ?? `claude-code:${opts.resumeSessionId}`).slice('claude-code:'.length));   // WHY the chat's id, not the placed file's (see chatKeysFor)
+    if (info.provider === 'claude' && opts.resumeSessionId) resumedWithOwnModes.add(info.id);   // WHY: its effort and Fast mode went in at launch (above); a NEW chat's are moved to its own id at its first SessionStart instead
     if (resumeBoundary) { resumePageBoundaries.set(info.id, resumeBoundary); pageSources.rememberResumed(info.id, resumeBoundary.jsonlPath); } // WHY: see TranscriptPageSources.rememberResumed (a chat started by a move has no screen to say where its history is)
     // WHY: a holder takeover can arrive during the FIRST native await or before
     // CC emits SessionStart. Register the resumed identity synchronously now.
@@ -1149,7 +1156,7 @@ export function registerIpcHandlers(
   // Forward session exit events — exitCode is piped through to the renderer
   // so the reducer can distinguish clean shutdowns from 'session-died' cases.
   sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
-    startAfter.delete(sessionId); restoreModesFor.delete(sessionId);
+    startAfter.delete(sessionId); resumedWithOwnModes.delete(sessionId);
     void claudeQueues?.forget(sessionId).catch(error => log('WARN','ClaudeQueue','Queue close failed',{error:String(error)}));
     sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode]);
     runtime.records.drop(sessionId); // the session is over: its record goes with it (one-core R5-1)
@@ -1407,7 +1414,7 @@ export function registerIpcHandlers(
   /** Control-log writes that wait for a Claude Code session's first SessionStart report (see startSession). */
   const startAfter = new Map<string, () => Promise<void>>();
   /** Chats that started again and still need their own effort / Fast mode typed in (desktop id -> conversation id), done at the first SessionStart report. */
-  const restoreModesFor = new Map<string, string>();
+  const resumedWithOwnModes = new Set<string>();
   // Welcome back (design §2): desktop ids the store has already been told to
   // `track()`, so the first-user-message hook (below) fires the store write
   // exactly ONCE per session instead of on every subsequent message — the
@@ -2131,14 +2138,7 @@ export function registerIpcHandlers(
       const hookEventName = event.payload?.hook_event_name as string | undefined;
       const source = event.payload?.source as string | undefined;
       if (hookEventName === 'SessionStart') {
-        const conv = restoreModesFor.get(desktopId);
-        if (conv) {
-          restoreModesFor.delete(desktopId);
-          // the same guard a watching device's typed /fast and /effort go through (peer-actions.ts mode:set): never over a Claude Code question or a half-typed message
-          void restoreChatModes({ conversationId: conv, blocked: () => screens.queueInputBlock(desktopId) !== null || screens.boxDraft(desktopId) !== '', send: (t) => sessionManager.sendInput(desktopId, t), wait: (ms) => new Promise((r) => setTimeout(r, ms)) })
-            .then((r) => { if (r === 'gave-up') log('WARN', 'IPC', 'could not re-apply the chat\'s own effort / Fast mode: the terminal stayed busy'); })
-            .catch((e) => log('ERROR', 'IPC', 'could not re-apply the chat\'s own effort / Fast mode', { error: String(e) }));
-        } else void adoptChatModes(desktopId, claudeId).catch((e) => log('ERROR', 'IPC', 'could not move a new chat\'s effort / Fast mode to its own id', { error: String(e) }));
+        if (resumedWithOwnModes.delete(desktopId)) { /* launched with its own modes: nothing to do */ } else void adoptChatModes(desktopId, claudeId).catch((e) => log('ERROR', 'IPC', 'could not move a new chat\'s effort / Fast mode to its own id', { error: String(e) }));
       }
       if (hookEventName === 'SessionStart') { const after = startAfter.get(desktopId); if (after) { startAfter.delete(desktopId); void after().catch((e) => log('ERROR', 'IPC', 'could not write the talk-only entry after the chat started', { error: String(e) })); } }
       // WHY (reviewer round 5, talk-only backstop): a talk-only chat must stay on its own conversation id; a new one means rows would land under the scratch folder and reach no other device. End it (loudly), never remap it.

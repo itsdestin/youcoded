@@ -925,6 +925,18 @@ describe('shell sessions', () => {
       expect(msg.sessionId).toBe(info.id);
     });
 
+    it('a chat started again with its own effort and Fast mode is launched with them, and nothing is typed', () => {
+      manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false, resumeSessionId: 'abc', launchEffort: 'max', launchFastSettings: '/u/launch-fast-on.json' });
+      const args = spawnMessage().args as string[];
+      expect(args[args.indexOf('--effort') + 1]).toBe('max');
+      expect(args[args.indexOf('--settings') + 1]).toBe('/u/launch-fast-on.json');
+      expect(inputMessages()).toEqual([]);
+    });
+    it('a chat with no values of its own gets neither flag, and a terminal never does', () => {
+      manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false, resumeSessionId: 'abc' });
+      expect(spawnMessage().args).not.toContain('--effort'); expect(spawnMessage().args).not.toContain('--settings');
+    });
+
     it('takes none of the Claude CLI flags', () => {
       manager.createSession({
         name: 'fish', cwd: tmpDir, skipPermissions: true, provider: 'shell', ...shellGate(),
