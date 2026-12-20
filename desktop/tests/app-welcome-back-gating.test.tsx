@@ -154,6 +154,11 @@ beforeAll(async () => { await import('../src/renderer/App'); }, APP_IMPORT_MS);
 // file passed alone. A found screen returns at once, so only a broken one pays the wait (under
 // the 30 s test timeout); the negative checks do not use this number.
 const APPEAR_MS = 20_000;
+// WHY the Resume all button has its own wait (2026-12-19): it is not there when "Welcome back" first shows; it
+// appears once the list of past chats loads (measured: absent at that moment on a quiet machine). Under heavy load
+// (~240) that took longer than the suite's 15 s default, failing three tests that pass alone. It is part of the
+// same screen appearing, so it gets the same budget; a found button returns at once.
+const findResumeAll = () => screen.findByRole('button', { name: /^Resume all/ }, { timeout: APPEAR_MS });
 // WHY CPU budget, not the 30 s wall limit (2026-11-18): mounting the whole App is CPU work, and at load 58-149 different
 // tests here ran past 30 s of WALL time while passing alone in seconds. Budgeted in CPU instead (cpu-budget.ts); the wall
 // limit only catches a hang, and each wait below still has its own condition and budget.
@@ -235,7 +240,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
       release.push(() => { void api.create(args).then(resolve, reject); });
     }));
     window.claude.session = new Proxy(api, { get: (target, key) => key === 'create' ? create : Reflect.get(target, key) });
-    fireEvent.click(await screen.findByRole('button', { name: /^Resume all/ }));
+    fireEvent.click(await findResumeAll());
     try {
       // No clock budget: the slow create is deliberately unresolved. Other
       // conversations must reach backend admission without waiting for it.
@@ -268,7 +273,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
     }));
     window.claude.session = new Proxy(api, { get: (target, key) => key === 'create' ? create : Reflect.get(target, key) });
     const active = () => document.querySelector('[data-chat-session-id]:not([aria-hidden="true"])')?.getAttribute('data-chat-session-id');
-    fireEvent.click(await screen.findByRole('button', { name: /^Resume all/ }));
+    fireEvent.click(await findResumeAll());
     try {
       await waitFor(() => expect(create).toHaveBeenCalledTimes(3));
       await act(async () => { await release[0](); });
@@ -303,7 +308,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
     } });
     await screen.findByText('Welcome back', {}, { timeout: APPEAR_MS });
     act(() => { setConnectionMode(mode); });
-    fireEvent.click(await screen.findByRole('button', { name: /^Resume all/ }));
+    fireEvent.click(await findResumeAll());
     await waitFor(() => expect(screen.queryByText('Reopening…')).not.toBeInTheDocument());
     await waitFor(() => expect(pushes).toHaveLength(3));
     const active = () => document.querySelector('[data-chat-session-id]:not([aria-hidden="true"])')?.getAttribute('data-chat-session-id');
@@ -366,7 +371,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
     const create = vi.fn();
     window.claude.providers = new Proxy(providers, { get: (target, key) => key === 'list' ? list : Reflect.get(target, key) });
     window.claude.session = new Proxy(api, { get: (target, key) => key === 'create' ? create : Reflect.get(target, key) });
-    fireEvent.click(await screen.findByRole('button', { name: /^Resume all/ }));
+    fireEvent.click(await findResumeAll());
     await waitFor(() => expect(finish).toBeTypeOf('function'));
     act(() => { setConnectionMode('remote'); });
     await act(async () => { finish([]); });
@@ -401,7 +406,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
         release.push(() => { result ??= api.create(args).then(value => { resolve(value); return value; }, reject); return result; }); }));
     window.claude.session = new Proxy(api, { get: (target, key) => key === 'create' ? create : Reflect.get(target, key) });
     const active = () => document.querySelector('[data-chat-session-id]:not([aria-hidden="true"])')?.getAttribute('data-chat-session-id');
-    fireEvent.click(await screen.findByRole('button', { name: /^Resume all/ }));
+    fireEvent.click(await findResumeAll());
     try {
       await waitFor(() => expect(create).toHaveBeenCalledTimes(3));
       await act(async () => { await release[0](); });
@@ -429,7 +434,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
         release.push(() => { result ??= api.create(args).then(value => { resolve(value); return value; }, reject); return result; }); }));
     window.claude.session = new Proxy(api, { get: (target, key) => key === 'create' ? create : Reflect.get(target, key) });
     const active = () => document.querySelector('[data-chat-session-id]:not([aria-hidden="true"])')?.getAttribute('data-chat-session-id');
-    fireEvent.click(await screen.findByRole('button', { name: /^Resume all/ }));
+    fireEvent.click(await findResumeAll());
     try {
       await waitFor(() => expect(create).toHaveBeenCalledTimes(3));
       await act(async () => { await release[0](); });
@@ -480,7 +485,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
       ? new Promise<Awaited<ReturnType<typeof api.create>>>((_, reject) => { fail = () => reject(new Error('startup failed')); })
       : api.create(args));
     window.claude.session = new Proxy(api, { get: (target, key) => key === 'create' ? create : Reflect.get(target, key) });
-    fireEvent.click(await screen.findByRole('button', { name: /^Resume all/ }));
+    fireEvent.click(await findResumeAll());
     try {
       await waitFor(() => expect(create).toHaveBeenCalledTimes(3));
       const store = (window as any).__workbenchStore;
@@ -506,7 +511,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
         queried.push(id);
         return id === 'wb-past-4' ? { held: false } : { held: true, self: false, device: `device-${id}` };
       } : Reflect.get(target, key) });
-    fireEvent.click(await screen.findByRole('button', { name: /^Resume all/ }));
+    fireEvent.click(await findResumeAll());
     try {
       await waitFor(() => expect(queried).toHaveLength(3));
       const store = (window as any).__workbenchStore;
@@ -548,7 +553,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
     } });
     await screen.findByText('Welcome back', {}, { timeout: APPEAR_MS });
     setConnectionMode(mode);
-    fireEvent.click(await screen.findByRole('button', { name: /^Resume all/ }));
+    fireEvent.click(await findResumeAll());
     try {
       await screen.findByText('device-wb-past-0');
       fireEvent.click(screen.getByRole('button', { name: 'Take over' }));
@@ -579,7 +584,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
     await screen.findByText('Welcome back', {}, { timeout: APPEAR_MS });
     const before = store.getState().sessions.length;
 
-    fireEvent.click(await screen.findByRole('button', { name: /^Resume all/ }));
+    fireEvent.click(await findResumeAll());
 
     await waitFor(() => expect(store.getState().sessions.length).toBeGreaterThan(before));
     const opened = store.getState().sessions.slice(before);
@@ -610,7 +615,7 @@ describe('App — the Welcome back screen only ever opens once, in the leader wi
     await screen.findByText('Welcome back', {}, { timeout: APPEAR_MS });
     const before = store.getState().sessions.length;
 
-    fireEvent.click(await screen.findByRole('button', { name: /^Resume all/ }));
+    fireEvent.click(await findResumeAll());
 
     await waitFor(() => expect(store.getState().sessions.some((s: any) => s.resumeSessionId === 'wb-past-0')).toBe(true));
     const opened = store.getState().sessions.slice(before);
