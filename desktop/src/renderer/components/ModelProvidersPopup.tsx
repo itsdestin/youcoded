@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { takeOpenRouterKeyRequest, onOpenRouterKeyRequest } from '../openrouter-key-request';
 import { useEscClose } from '../hooks/use-esc-close';
 import ProvidersSection from './ProvidersSection';
 import LocalModelsSection from './LocalModelsSection';
@@ -678,6 +679,11 @@ export function OpenRouterBlock() {
   // state (it's the manual paste-a-key route) — `openrouter` is already
   // resolved by the time `shoot` clicks through here.
   useScreenOpen('settings/assistant/cloud/openrouter/key', () => setConnectOpen(true));
+  // "Paste a new key" on a chat's error card: open the key box as soon as this card is on screen (openrouter-key-request.ts).
+  useEffect(() => {
+    if (takeOpenRouterKeyRequest()) setConnectOpen(true);
+    return onOpenRouterKeyRequest(() => { if (takeOpenRouterKeyRequest()) setConnectOpen(true); });
+  }, []);
   // Sign in with OpenRouter (design §3.5). Gated on `supported === true` like
   // the ChatGPT card: over remote access there is no browser on this computer
   // for the phone to use, so the card keeps only the paste-a-key route there.

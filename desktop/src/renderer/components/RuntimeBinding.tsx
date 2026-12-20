@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getCapabilities } from '../platform';
 import { PRESETS } from '../../shared/harness-manifest';
+import { NO_FOLDER_CWD } from '../../shared/no-folder';
 import { ErrorState, FieldError, FoldRow, Pill, SettingRow, Toggle } from './ui';
 import { plainMessage } from '../utils/ipc-error';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
@@ -12,7 +13,10 @@ export type PresetId = 'assistant' | 'coder';
 
 /** Spec §3.4 heuristic: a project folder set at form-open → Coder, else Assistant.
  *  Both new-session forms seed the preset from this until the user picks one. */
-function defaultPresetFor(cwd: string): PresetId { return cwd.trim() ? 'coder' : 'assistant'; }
+// WHY "No folder" counts as no folder (iPhone sweep, items 4/F-7): its sentinel is a non-empty string, so the phone's first
+// form (which opens on "No folder") read as "a folder is set" and pre-picked Coder, while the drawer's form (empty) pre-picked
+// Assistant. "No folder" means just chat — Assistant by this very heuristic.
+export function defaultPresetFor(cwd: string): PresetId { return cwd.trim() && cwd !== NO_FOLDER_CWD ? 'coder' : 'assistant'; }
 
 // Preset lifecycle (spec §3.4): follow the folder heuristic (folder set → Coder,
 // empty → Assistant) UNTIL the user explicitly picks a card, then latch. Lifted

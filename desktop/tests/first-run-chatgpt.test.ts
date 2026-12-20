@@ -106,6 +106,18 @@ function authPrereq(m: FirstRunManager) {
 beforeEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
 afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
 
+describe('FirstRunManager — a stale key error', () => {
+  it('does not stay on screen once ChatGPT sign-in starts', async () => {
+    const m = managerAtAuth();
+    (m as any).updateState({ lastError: "Couldn't verify the key: The API key was rejected - check it and try again." });
+    let during: string | undefined = 'unset';
+    const auth = fakeAuth('signed-in');
+    auth.signIn.mockImplementation(async () => { during = m.getState().lastError; return true; });
+    await m.handleChatGptLogin(auth);
+    expect(during).toBeUndefined();
+  });
+});
+
 describe('FirstRunManager — sign-in with no internet', () => {
   const OFFLINE = 'No internet connection. Connect, then try again.';
 

@@ -400,7 +400,7 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
           <div data-tab-push className="flex-1 min-h-0 flex flex-col">
           <div ref={outerScrollRef} className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none settings-drawer-scroll flex-1">
             {isAndroid() ? (
-              <AndroidSettings open={open} onClose={onClose} onSendInput={onSendInput} onRunCommand={onRunCommand} onOpenThemeMarketplace={onOpenThemeMarketplace} onPublishTheme={onPublishTheme} syncAutoOpen={syncAutoOpen} onSyncAutoOpenHandled={onSyncAutoOpenHandled} />
+              <AndroidSettings open={open} onClose={onClose} onSendInput={onSendInput} onRunCommand={onRunCommand} onOpenThemeMarketplace={onOpenThemeMarketplace} onPublishTheme={onPublishTheme} syncAutoOpen={syncAutoOpen} onSyncAutoOpenHandled={onSyncAutoOpenHandled} providersAutoOpen={providersAutoOpen} onProvidersAutoOpenHandled={onProvidersAutoOpenHandled} />
             ) : (
               <DesktopSettings
                 open={open}
@@ -2652,7 +2652,7 @@ export function ConnectToDesktopButton() {
   );
 }
 
-function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketplace, onPublishTheme, syncAutoOpen, onSyncAutoOpenHandled }: { open: boolean; onClose: () => void; onSendInput: (text: string) => void; onRunCommand?: (command: string) => void; onOpenThemeMarketplace?: () => void; onPublishTheme?: (slug: string) => void; syncAutoOpen?: boolean; onSyncAutoOpenHandled?: () => void }) {
+function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketplace, onPublishTheme, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled }: { open: boolean; onClose: () => void; onSendInput: (text: string) => void; onRunCommand?: (command: string) => void; onOpenThemeMarketplace?: () => void; onPublishTheme?: (slug: string) => void; syncAutoOpen?: boolean; onSyncAutoOpenHandled?: () => void; providersAutoOpen?: boolean; onProvidersAutoOpenHandled?: () => void }) {
   // Read at startup and refreshed quietly on each open, so opening never flashes "Loading..." (android-settings-data.ts).
   const { loading, aboutInfo, defaults, setDefaults } = useAndroidSettingsData(open);
   const [remoteConnected, setRemoteConnected] = useState(false);
@@ -2703,7 +2703,9 @@ function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketpla
         {/* Assistant settings sits right under Account (Destin, 2026-09-08) — the
             same row as desktop, with the pages the phone can serve today —
             General. (Originally added here as Q-6b, 2026-09-05.) */}
-        <AssistantSettingsRow platform="android" defaults={defaults} onDefaultsChange={handleDefaultsChange} />
+        {/* WHY autoOpen here too (iPhone sweep F-8): the phone's settings ignored the "go to provider settings" request, so an error card's
+            Open settings / Paste a new key landed on the top of Settings and the person had to find the key themselves. */}
+        <AssistantSettingsRow platform="android" defaults={defaults} onDefaultsChange={handleDefaultsChange} autoOpen={providersAutoOpen} autoOpenPage="cloud" onAutoOpenHandled={onProvidersAutoOpenHandled} />
 
         <ThemeButton onSendInput={onSendInput} onRunCommand={onRunCommand} onOpenMarketplace={onOpenThemeMarketplace} onPublishTheme={onPublishTheme} />
 

@@ -32,15 +32,17 @@ export function usePhoneNoChatYet(): boolean {
 }
 
 /** App's wrapper around the welcome form: the phone's first-session screen when `on`, the form unchanged otherwise. */
-export function PhoneFirstSessionFrame({ on, children, settingsBadge, settingsDangerBadge }: {
-  on: boolean; children: React.ReactNode; settingsBadge?: boolean; settingsDangerBadge?: boolean;
+export function PhoneFirstSessionFrame({ on, children, firstEver = true, settingsBadge, settingsDangerBadge }: {
+  on: boolean; firstEver?: boolean; children: React.ReactNode; settingsBadge?: boolean; settingsDangerBadge?: boolean;
 }) {
   if (!on) return <>{children}</>;
-  return <PhoneFirstSession settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge}>{children}</PhoneFirstSession>;
+  return <PhoneFirstSession firstEver={firstEver} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge}>{children}</PhoneFirstSession>;
 }
 
 /** The first-session screen: the Sessions tab's head, a stuck-open "Create your first session" card, the tab bar. */
-function PhoneFirstSession({ children, settingsBadge, settingsDangerBadge }: {
+function PhoneFirstSession({ children, firstEver, settingsBadge, settingsDangerBadge }: {
+  /** false when past chats exist (or are unknown): "Create your first session" would be untrue. */
+  firstEver: boolean;
   /** The welcome form's fields and its Create button. */
   children: React.ReactNode;
   settingsBadge?: boolean;
@@ -57,7 +59,7 @@ function PhoneFirstSession({ children, settingsBadge, settingsDangerBadge }: {
       {/* The card sits where the Sessions tab's new-session card does: at the foot, just above the tab bar. */}
       <div data-tab-push className="scroll-mask flex-1 min-h-0 overflow-y-auto scrollbar-none flex flex-col justify-end">
         <div className={`${CARD_LEVEL_1} mx-3 mb-2 p-3 flex flex-col gap-2`} data-guide-anchor="new-session-form">
-          <h3 className="text-sm font-semibold text-fg -mt-1">Create your first session</h3>
+          <h3 className="text-sm font-semibold text-fg -mt-1">{firstEver ? 'Create your first session' : 'Create a session'}</h3>
           {children}
         </div>
       </div>

@@ -767,7 +767,9 @@ export class FirstRunManager extends EventEmitter {
    *  this only learns the outcome word. */
   async handleChatGptLogin(auth: ChatGptSignInAuth): Promise<void> {
     const round = ++this.authRound;
-    this.updateState({ authMode: 'chatgpt', statusMessage: 'Waiting for you to sign in…' });
+    // WHY lastError cleared (iPhone sweep F-6): a rejected OpenRouter key's red line stayed on screen after going back and
+    // choosing ChatGPT — the other sign-ins already clear it when they start (lines above/below).
+    this.updateState({ authMode: 'chatgpt', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
     this.updatePrereq('auth', { status: 'installing' });
     if (await this.stoppedForNoInternet(round)) return;
 

@@ -727,6 +727,11 @@ export default function ModelPicker({
   /** Nothing on this install can actually start a conversation. Drives the
    *  "You have not set up any model providers." block (P-3). */
   const anyPickable = useMemo(() => entries.some((e) => !e.unavailable), [entries]);
+  /** A provider is set up and ready but no model rows came back for it (offline setup). See F-5 above the empty-state block. */
+  const keySavedNoModels = useMemo(
+    () => includeNative && providers.some((p) => p.ready && p.type !== 'local-engine' && !catalog.some((c) => c.providerId === p.id)),
+    [providers, catalog, includeNative],
+  );
 
   /** Every provider with rows in the list, ready or not — the filter chips must
    *  be able to reach a greyed source too. */
@@ -1115,7 +1120,16 @@ export default function ModelPicker({
                       <p className="text-xs text-fg-muted leading-relaxed">These models can only be chosen on your computer.</p>
                     </div>
                   )}
-                  {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && (
+                  {/* WHY (iPhone sweep F-5, 2026-12-17): setup finished offline saves the key but cannot fetch the model catalogue,
+                      so the list is empty even though a provider IS set up. "You have not set up any model providers" then blamed the
+                      person. A ready provider with no models says what is true: the key is saved and the list needs the internet. */}
+                  {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && keySavedNoModels && (
+                    <div className="px-4 py-4 text-center space-y-2.5">
+                      <p className="text-xs text-fg-muted leading-relaxed">Your provider is saved, but its list of models could not be loaded. Models load when you are back online.</p>
+                      <Button variant="secondary" size="sm" onClick={() => setReload((n) => n + 1)}>Try again</Button>
+                    </div>
+                  )}
+                  {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && !keySavedNoModels && (
                     <div className="px-4 py-4 text-center space-y-2.5">
                       <p className="text-xs text-fg-muted leading-relaxed">You have not set up any model providers.</p>
                       <Button
