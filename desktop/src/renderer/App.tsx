@@ -4,7 +4,6 @@
 import { MeshStaleGate } from './components/mesh/mesh-gate';
 import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
 import { withoutSession, pendingModelAfterClose } from './state/closed-session-state';
-import { useModelModes } from './hooks/useModelModes';
 import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard';
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
@@ -587,9 +586,6 @@ function AppInner() {
   // the same page (only across tabs). Fallback '' when there's no session gives
   // an empty task list via useChatState's singleton EMPTY_SESSION_STATE.
   const openTasks = useSessionTasks(sessionId ?? '');
-  // Fast + effort state — surfaced via status bar chips. Per chat (chat-modes.ts); a chat with no choice of its own shows this device's last choice (youcoded-model-modes.json).
-  // WHY (card #134 round 4, Destin Q-1): the chips stay hidden until the saved values are really read (see the hook).
-  const { fast: fastMode, effort: effortLevel, read: modesRead } = useModelModes(modelPickerOpen, sessionId);
   // App-scoped marketplace destinations (NOT per-session). The full-screen
   // marketplace + library replaced the legacy three-tab modal entirely.
   const [activeView, setActiveView] = useState<'chat' | 'terminal' | 'marketplace' | 'library'>('chat');
@@ -4281,9 +4277,7 @@ function AppInner() {
                   permissionMode={isPendingTab || isPastTabId(sessionId) ? undefined : isNativeSession ? currentNativeMode : currentPermissionMode}
                   onCyclePermission={isNativeSession ? cycleNativePermission : cyclePermission}
                   permissionPending={!!sessionId && modePending.has(`mode:${sessionId}`)}
-                  fast={fastMode}
-                  effort={effortLevel}
-                  modesUnread={!modesRead}
+                  modesReloadKey={modelPickerOpen}
                   onOpenModelPicker={isPastTabId(sessionId) ? undefined : openModelPicker}
                   sessionId={sessionId}
                   sessionName={currentSession?.name}

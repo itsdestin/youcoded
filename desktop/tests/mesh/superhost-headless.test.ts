@@ -123,7 +123,7 @@ describe('pairing a box with no screen', () => {
     expect(out.find((l) => l.startsWith('Matching number:'))).toBe(`Matching number: ${shown.sas}`);   // the check is on the device with the screen
     expect(box.status().inSet).toBe(false);                                                         // nothing is added before the person approves there
     await screen.hostPairingDecide(shown.conn, true);
-    expect(await paired).toBe('paired');
+    expect(await paired, out.join(' | ')).toBe('paired');
     expect(box.status().inSet).toBe(true);
     expect(box.status().keeper).toBe(true);
     expect(out).toContain('That code does not look right. Check it and try again.');

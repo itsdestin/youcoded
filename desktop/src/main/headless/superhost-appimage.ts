@@ -63,7 +63,10 @@ printf '%s %s\\n' "$n" "$now" > "$t"
 force=0
 if [ "$n" -ge 4 ] && [ -f "$a.prev" ] && [ ! "$a.prev" -ef "$a" ]; then
   echo "The newest version keeps stopping at start-up: going back to the previous one." >&2
-  if mv -f "$a.prev" "$a"; then touch "$a"; force=1; printf '%s\\n' "$now" > "$note"; printf '0 %s\\n' "$now" > "$t"; fi
+  # WHY the failed version is written down (review follow-up): the night update must not fetch the same bad version again; it skips any version at or below this one. Asked of the build that is failing (its own package.json); if it cannot answer, nothing is recorded.
+  bad=$(ELECTRON_RUN_AS_NODE=1 "$d/youcoded" -e 'process.stdout.write(String(require(process.argv[1]).version))' "$d/resources/app.asar/package.json" 2>/dev/null) || bad=""
+  case "$bad" in ''|*[!0-9A-Za-z.+-]*) bad="";; esac
+  if mv -f "$a.prev" "$a"; then [ -n "$bad" ] && printf '%s\\n' "$bad" > "$d.skip"; touch "$a"; force=1; printf '%s\\n' "$now" > "$note"; printf '0 %s\\n' "$now" > "$t"; fi
 fi
 if [ "$force" = 0 ] && [ -x "$d/youcoded" ] && [ ! "$a" -nt "$d/.from-appimage" ]; then exit 0; fi
 extract() {
@@ -81,6 +84,13 @@ if [ -f "$a.prev" ] && [ ! "$a.prev" -ef "$a" ]; then
 fi
 exit 1
 `;
+
+/** The version the start script gave up on (written next to the extracted copy); the night update skips it and anything older. */
+const skippedVersionFile = (userData: string): string => path.join(userData, 'app.skip');
+export async function readSkippedVersion(userData: string): Promise<string | null> {
+  const v = (await fs.promises.readFile(skippedVersionFile(userData), 'utf8').catch(() => '' /* benign: no file means nothing is skipped */)).trim();
+  return v || null;
+}
 
 export async function writePreStart(file: string): Promise<void> {
   await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });

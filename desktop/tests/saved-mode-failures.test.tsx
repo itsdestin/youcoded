@@ -22,7 +22,7 @@ describe('/fast and /effort', () => {
   it('only an exact on / true / 1 turns Fast mode on', () => {
     for (const [arg, want] of [['on', true], ['TRUE', true], ['1', true], ['off', false], ['only', false], ['version-1', false]] as const) {
       set.mockClear(); run(`/fast ${arg}`);
-      expect(set).toHaveBeenCalledWith({ fast: want });
+      expect(set).toHaveBeenCalledWith({ fast: want, sessionId: 's' }); // WHY sessionId: modes are saved per chat, not in the device file
     }
   });
   it('says so when the save fails, and says nothing when it works', async () => {

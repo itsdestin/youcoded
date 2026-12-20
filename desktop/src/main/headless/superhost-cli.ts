@@ -13,7 +13,7 @@ import path from 'path';
 import { installUnit, uninstallUnit, UNIT_NAME } from './superhost-unit';
 import { pairWithoutScreen, type PairIo } from './superhost-pair';
 import { socketTarget, type PairTarget } from './superhost-control';
-import { AppImageDownloadError, appImageLayout, defaultDownloadDir, downloadOfficialAppImage, installAppImageFile, realSourceDeps, writePreStart, type AppImageLayout } from './superhost-appimage';
+import { AppImageDownloadError, appImageLayout, defaultDownloadDir, downloadOfficialAppImage, installAppImageFile, readSkippedVersion, realSourceDeps, writePreStart, type AppImageLayout } from './superhost-appimage';
 
 export interface RunResult { code: number; out: string }
 export interface CliEnv {
@@ -87,6 +87,8 @@ export async function selfUpdateLines(c: CliEnv): Promise<string[]> {
   const back = await fs.promises.readFile(l.rolledBack, 'utf8').catch(() => '');
   const secs = Number(back.trim());
   if (Number.isFinite(secs) && secs > 0) lines.push(`The newest version kept failing to start, so the previous one was put back (${new Date(secs * 1000).toLocaleString()}).`);
+  const skip = await readSkippedVersion(superHostPaths(c).userData);
+  if (skip) lines.push(`It will not install version ${skip} again, only a newer one.`);
   return lines;
 }
 

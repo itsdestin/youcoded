@@ -3113,8 +3113,12 @@ export class MeshService {
     const first = this.joinStart({ room: utf8(meetingPart), code: secret });
     const client = new MeetingClient({ url: this.o.relayUrl, id: meetingIdFor(utf8(meetingPart)).toString('hex'), role: 'guest', log: this.o.log });
     this.#joinMeeting = client;
+    // WHY one chain (flaky-test finding): messages used to be handled each in its own async task. The host sends its last message and then ends the meeting, so 'ended' could arrive while that last
+    // message was still being worked on; the guest then wrote 'meeting-ended' (a person polling saw "Pairing did not finish") and a moment later the same message finished and said done.
+    // Now messages are handled one after the other, and an end of the meeting is judged only after every message that came before it has been handled.
+    let chain: Promise<void> = Promise.resolve();
     client.on('message', (m: { bytes: Buffer }) => {
-      void (async () => {
+      chain = chain.then(async () => {
         try {
           const r = await this.joinMessage(m.bytes);
           this.#joinState = { stage: r.stage, sas: r.sas, done: r.done, failed: r.failed, offer: r.offer, refusal: r.refusal };
@@ -3126,10 +3130,10 @@ export class MeshService {
           this.#joinState = { stage: 'failed', done: false, failed: 'pairing-error' };
           client.close();
         }
-      })();
+      });
     });
     // The host ending the meeting before we finished means the pairing did not happen.
-    const gone = (): void => { if (!this.#joinState.done && !this.#joinState.failed && this.#joinState.stage !== 'merging') this.#joinState = { ...this.#joinState, failed: 'meeting-ended' }; };
+    const gone = (): void => { void chain.then(() => { if (!this.#joinState.done && !this.#joinState.failed && this.#joinState.stage !== 'merging') this.#joinState = { ...this.#joinState, failed: 'meeting-ended' }; }); };
     client.on('ended', gone);
     client.on('closed', gone);
     await client.connect();
