@@ -82,6 +82,11 @@ export const SETTINGS: readonly ScreenEntry[] = [
     params: (k === '-device' ? { readAloudDemo: 'device' } : k === '-cloud' ? { readAloudDemo: 'cloud' } : k === '-android' ? { readAloudDemo: 'phone', platform: 'android' } : {}) as Record<string, string>,
     viewport: PHONE, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }], newIn: 'after' as const,
   })),
+  // DESIGN-ONLY (card 267, two-tab proposal): three alternative Built-in voices layouts, on Linux and Windows, desktop and phone. Removed once the owner picks.
+  ...(['a', 'b', 'c'] as const).flatMap((l) => (['linux', 'windows'] as const).flatMap((os) => [
+    { ...settings(`settings/assistant/general#read-aloud-layout-${l}-${os}`, 'dialog'), params: { readAloudLayout: l, readAloudOs: os }, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }], newIn: 'after' as const },
+    { ...settings(`settings/assistant/general#read-aloud-layout-${l}-${os}-phone`, 'dialog', 'narrow'), params: { readAloudLayout: l, readAloudOs: os }, viewport: PHONE, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }], newIn: 'after' as const },
+  ])),
   // Card #134 batch 2: the web-search options read refused (the block sits at the foot of General).
   { ...settings('settings/assistant/general#search-failed', 'dialog', 'error-state'), params: { fail: 'search.list' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   settings('settings/assistant/cloud', 'dialog'),

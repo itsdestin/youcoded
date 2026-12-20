@@ -3,7 +3,7 @@
 // only when Cloud is chosen. Rebuilt 2026-12-13 as THREE tiers the person picks on each device (owner: "offer tiers"): This device's own voice (whatever
 // its quality), the Built-in voice (Kokoro, on a computer), and a Cloud voice (Google, OpenAI, OpenRouter; paid).
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, CARD_LEVEL_1, ErrorState, SegmentedTabs, Select } from '../ui';
+import { Button, CARD_LEVEL_1, CARD_LEVEL_2, ErrorState, RadioGroup, SegmentedTabs, Select, SettingRow } from '../ui';
 import { BUILTIN_VOICES, BUILTIN_DEFAULT_VOICE, READ_ALOUD_VOICE_DOWNLOAD_MB, type DeviceVoiceStatus, type ReadAloudSettings, type ReadAloudTier, type TtsStatus } from '../../../shared/tts-types';
 import { getCapabilities } from '../../platform';
 import { readAloudPrefs } from '../read-aloud/prefs';
@@ -27,7 +27,25 @@ const NO_BUILTIN = {
 };
 const PlayMark = () => <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="currentColor" aria-hidden><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" /></svg>;
 
+// DESIGN-ONLY (card 267, owner's two-tab proposal): `?readAloudLayout=a|b|c` draws one of three alternative Built-in voices layouts; `?readAloudOs=linux|windows|mac`
+// picks the platform story. Not user-visible; removed once the owner picks one. Engine choice and the basic voice are local state: nothing is saved.
+const designParams = () => {
+  if (typeof location === 'undefined') return null;
+  const q = new URLSearchParams(location.search);
+  const layout = q.get('readAloudLayout');
+  if (layout !== 'a' && layout !== 'b' && layout !== 'c') return null;
+  const os = q.get('readAloudOs') === 'windows' ? 'windows' : q.get('readAloudOs') === 'mac' ? 'mac' : 'linux';
+  return { layout, os } as const;
+};
+type DesignEngine = 'device' | 'basic' | 'kokoro';
+const DEVICE_NAME = { linux: 'System voices', windows: 'Windows voices', mac: 'Apple voices' } as const;
+const BASIC_VOICES = [{ value: 'a', label: 'Clear voice' }, { value: 'b', label: 'Deep voice' }, { value: 'c', label: 'Soft voice' }];
+
 export default function ReadAloudVoice() {
+  const design = designParams();
+  const [engine, setEngine] = useState<DesignEngine>(design?.os === 'linux' ? 'basic' : 'device');
+  const [basicVoice, setBasicVoice] = useState('a');
+  const [localTab, setLocalTab] = useState<'builtin' | 'cloud'>('builtin');
   const [settings, setSettings] = useState<ReadAloudSettings | null>(null);
   const [status, setStatus] = useState<TtsStatus | null>(null);
   const [device, setDevice] = useState<DeviceVoiceStatus | null>(null);
@@ -127,6 +145,120 @@ export default function ReadAloudVoice() {
   const SampleButton = ({ label = 'Play a sample', onClick, busy }: { label?: string; onClick: () => void; busy?: boolean }) => (
     <Button variant="secondary" size="sm" className="shrink-0" onClick={onClick} disabled={busy}>{sampleActive && label === 'Play a sample' ? 'Stop' : <><PlayMark /> {label}</>}</Button>
   );
+
+  if (design) {
+    const os = design.os;
+    const deviceOk = os !== 'linux' && deviceUsable;
+    const kokoroReady = status?.builtin?.state !== 'needs-download';
+    const kokoroSize = READ_ALOUD_VOICE_DOWNLOAD_MB;
+    const engines: Array<{ id: DesignEngine; name: string; tradeoff: string; disabled?: boolean; reason?: string }> = [
+      { id: 'device', name: DEVICE_NAME[os], tradeoff: deviceOk ? 'Free · built into this device' : 'No voices installed.', disabled: !deviceOk },
+      { id: 'basic', name: 'YouCoded basic voice', tradeoff: 'Fast · robotic · works on any computer' },
+      { id: 'kokoro', name: 'Natural voice', tradeoff: 'Natural · needs a faster computer' },
+    ];
+    const cur = engines.find((e) => e.id === engine)!;
+    const InstalledLine = ({ text, size, onRemove }: { text: string; size?: string; onRemove?: () => void }) => (
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-2xs text-fg-muted min-w-0">{text}{size ? ` (${size})` : ''}</p>
+        {onRemove && <Button variant="secondary" size="sm" className="shrink-0" onClick={onRemove}>Remove voice</Button>}
+      </div>
+    );
+    const details = (e: DesignEngine) => e === 'device' ? (
+      <div className="space-y-2">
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-fg">Voice</p>
+          <Select size="sm" aria-label="Device voice" value={settings.deviceVoice ?? ''} options={[{ value: '', label: 'Device default' }, ...(device?.voices ?? []).map((v) => ({ value: v.id, label: `${v.name} (${v.lang})` }))]} onChange={() => {}} />
+        </div>
+        <div className="flex justify-end"><SampleButton onClick={() => {}} /></div>
+      </div>
+    ) : e === 'basic' ? (
+      <div className="space-y-2">
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-fg">Voice</p>
+          <Select size="sm" aria-label="Basic voice" value={basicVoice} options={BASIC_VOICES} onChange={setBasicVoice} />
+        </div>
+        <div className="flex justify-end"><SampleButton onClick={() => {}} /></div>
+        <InstalledLine text="The voice is on this computer." size="4 MB" onRemove={() => {}} />
+      </div>
+    ) : (
+      <div className="space-y-2">
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-fg">Voice</p>
+          <Select size="sm" aria-label="Natural voice speaker" value={String(settings.builtinVoice ?? BUILTIN_DEFAULT_VOICE)} options={BUILTIN_VOICES.map((v) => ({ value: String(v.id), label: v.label }))} onChange={() => {}} />
+        </div>
+        {kokoroReady ? (
+          <>
+            <div className="flex justify-end"><SampleButton onClick={() => {}} /></div>
+            <InstalledLine text="The voice is on this computer." size={`${kokoroSize} MB`} onRemove={() => {}} />
+          </>
+        ) : (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-2xs text-fg-muted min-w-0">Not on this computer yet.</p>
+            <Button variant="primary" size="sm" className="shrink-0" onClick={() => {}}>Download ({kokoroSize} MB)</Button>
+          </div>
+        )}
+      </div>
+    );
+    const pick = (id: DesignEngine) => { const e = engines.find((x) => x.id === id)!; if (!e.disabled) setEngine(id); };
+    const ids = engines.filter((e) => !e.disabled).map((e) => e.id);
+    const builtinTabs = (
+      design.layout === 'a' ? (
+        // A: one row per engine in the app's radio-row list (Claude Code preferences' permission list); the picked row opens its details beneath it.
+        <RadioGroup options={ids} value={engine} onChange={(v) => pick(v as DesignEngine)} aria-label="Voice engine" className="space-y-1.5">
+          {engines.map((e) => (
+            <div key={e.id} className="space-y-2">
+              <SettingRow variant="item" title={e.name} description={e.tradeoff} selected={engine === e.id} disabled={e.disabled} onSelect={() => pick(e.id)} radioTabIndex={engine === e.id ? 0 : -1} />
+              {engine === e.id && <div className="pl-1 pr-1 pb-1">{details(e.id)}</div>}
+            </div>
+          ))}
+        </RadioGroup>
+      ) : design.layout === 'b' ? (
+        // B: three small option tiles (name + one-line trade-off); the picked tile's details sit in a panel below.
+        <div className="space-y-2">
+          <RadioGroup options={ids} value={engine} onChange={(v) => pick(v as DesignEngine)} aria-label="Voice engine" className="grid grid-cols-1 min-[520px]:grid-cols-3 gap-1.5">
+            {engines.map((e) => (
+              <button key={e.id} type="button" role="radio" aria-checked={engine === e.id} disabled={e.disabled} tabIndex={engine === e.id ? 0 : -1} onClick={() => pick(e.id)}
+                className={`text-left rounded-control px-2.5 py-2 border transition-colors ${engine === e.id ? 'bg-inset border-accent' : 'bg-inset/50 border-edge-dim hover:bg-inset'} ${e.disabled ? 'opacity-50 cursor-not-allowed' : ''}`}>
+                <span className="block text-xs font-medium text-fg">{e.name}</span>
+                <span className="block text-3xs text-fg-muted mt-0.5">{e.tradeoff}</span>
+              </button>
+            ))}
+          </RadioGroup>
+          <div className={`${CARD_LEVEL_2} px-2.5 py-2`}>{details(engine)}</div>
+        </div>
+      ) : (
+        // C: one dropdown picks the engine; its trade-off line and details follow.
+        <div className="space-y-2">
+          <div className="space-y-1">
+            <p className="text-xs font-medium text-fg">Voice engine</p>
+            <Select size="sm" aria-label="Voice engine" value={engine} options={engines.map((e) => ({ value: e.id, label: e.disabled ? `${e.name} (not available)` : e.name, disabled: e.disabled }))} onChange={(v) => pick(v as DesignEngine)} />
+          </div>
+          <p className="text-2xs text-fg-muted">{cur.tradeoff}</p>
+          {details(engine)}
+          {!deviceOk && <p className="text-2xs text-fg-muted">{DEVICE_NAME[os]}: no voices installed on this computer.</p>}
+        </div>
+      )
+    );
+    return (
+      <section className={`${CARD_LEVEL_1} px-3 py-2.5 space-y-2`} aria-label="Read-aloud voice">
+        <h3 className="text-xs font-medium text-fg">Read-aloud voice</h3>
+        <div className="space-y-3">
+          <SegmentedTabs aria-label="Read-aloud voice" variant="nested" value={localTab} tabs={[{ id: 'builtin', label: 'Built-in voices' }, { id: 'cloud', label: 'Cloud voices' }]} onChange={(m) => setLocalTab(m as 'builtin' | 'cloud')} />
+          {localTab === 'builtin' ? builtinTabs : (
+            <div className="space-y-2">
+              <p className="text-xs text-fg-2 leading-relaxed">{MODE_TEXT.cloud}</p>
+              {owner && maker && voice ? (
+                <>
+                  <div className="space-y-1"><p className="text-xs font-medium text-fg">Service</p><Select size="sm" options={makers.map((m) => ({ value: m.id, label: m.service }))} value={maker.id} onChange={() => {}} aria-label="Service that reads aloud" /></div>
+                  <div className="space-y-1"><p className="text-xs font-medium text-fg">Voice</p><Select size="sm" options={maker.voices.map((v) => ({ value: v, label: v }))} value={voice} onChange={() => {}} aria-label="Voice" /></div>
+                </>
+              ) : null}
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className={`${CARD_LEVEL_1} px-3 py-2.5 space-y-2`} aria-label="Read-aloud voice">
