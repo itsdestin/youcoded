@@ -4,6 +4,7 @@
 // plain `git` with cwd only — the repo is whatever the user's project is.
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { scrubAppOnlyEnv } from '../child-env';
 
 const execFileP = promisify(execFile);
 
@@ -26,7 +27,7 @@ export async function execGit(cwd: string, args: string[]): Promise<GitExecResul
     // GIT_LITERAL_PATHSPECS, a file whose name has square brackets (like a
     // Next.js `[id]` page) is read as a pattern that also matches other files, so Discard/Stage/Unstage would silently hit that other
     // file and lose its edits.
-    const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1' };
+    const env: NodeJS.ProcessEnv = scrubAppOnlyEnv({ ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1' });
     delete env.GIT_DIR;
     delete env.GIT_WORK_TREE;
     delete env.GIT_INDEX_FILE;

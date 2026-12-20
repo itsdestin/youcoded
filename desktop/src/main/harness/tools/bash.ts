@@ -21,6 +21,7 @@ import { forgetOnCallExit } from '../askpass/admin-forget';
 import { getSettledAdminCapability } from '../admin-capability';
 import { ADMIN_WORK_GUIDANCE } from '../prompts/admin-work-guidance';
 import { adminRefusedModelLine } from '../../../shared/admin-password-copy';
+import { scrubAppOnlyEnv } from '../../child-env';
 // Why re-exported: harness-tools-core.test.ts and other callers import
 // stripAnsi from here; moving the implementation into shell-text.ts (so the
 // ShellRegistry can use it without an import cycle) must not move the import
@@ -555,6 +556,7 @@ export const BashTool = defineTool({
     // gone — its wrapper runs under `env -i` and the server refuses any
     // helper whose environment isn't exactly the allowlist (verify.ts).
     delete spawnEnv.ELECTRON_RUN_AS_NODE;
+    scrubAppOnlyEnv(spawnEnv); // WHY: super-host-only settings (APPIMAGE, YOUCODED_SUPERHOST_*, YOUCODED_USER_DATA) are not the person's shell's business (child-env.ts)
     // NODE_V8_COVERAGE is NOT a plain `delete` (verified empirically,
     // Node 26): when the APP's own process has real coverage collection
     // active, `child_process.spawn` force-re-adds this ONE variable to the

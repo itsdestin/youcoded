@@ -530,6 +530,8 @@ process.on('message', (msg) => {
       delete childEnv.CLAUDE_CODE_ENTRYPOINT;
       delete childEnv.CLAUDE_CODE_EXECPATH;
       delete childEnv.CLAUDE_EFFORT;
+      // WHY (review): the super-host's own settings (same rule as child-env.ts, repeated here because this file is plain JS) never reach a session; ELECTRON_RUN_AS_NODE would turn any Electron app a session starts into plain Node
+      for (const key of Object.keys(childEnv)) if (key === 'YOUCODED_USER_DATA' || key === 'APPIMAGE' || key === 'ELECTRON_RUN_AS_NODE' || key.startsWith('YOUCODED_SUPERHOST_')) delete childEnv[key];
       // WHY: an app started from another Claude session must never inherit that
       // session's control capability. Only this parent-issued pair is admitted.
       for (const key of Object.keys(childEnv)) if (key.startsWith('YOUCODED_CC_CONTROL_')) delete childEnv[key];

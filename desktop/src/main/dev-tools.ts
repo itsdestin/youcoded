@@ -13,6 +13,7 @@ import * as https from 'https';
 // instead of relying on navigator.userAgent from the renderer (Fix 2).
 import { app } from 'electron';
 import { getShell } from './harness/tools/bash';
+import { scrubAppOnlyEnv } from './child-env';
 import { backendDeviceNoun } from './device-noun'; // WHY: the phone runs this backend too, so "this computer" must say "phone" there
 
 const GH_TOKEN_RE = /gh[opsu]_[A-Za-z0-9]{20,}/g;
@@ -758,7 +759,7 @@ function runStreamed(
 ): Promise<void> {
   const { command, shell } = resolveCmd(cmd);
   return new Promise((resolve, reject) => {
-    const proc = spawn(command, args, { cwd: opts.cwd, env: process.env, shell });
+    const proc = spawn(command, args, { cwd: opts.cwd, env: scrubAppOnlyEnv({ ...process.env }), shell });
     proc.stdout?.on('data', (b) => splitLines(b.toString()).forEach(onProgress));
     proc.stderr?.on('data', (b) => splitLines(b.toString()).forEach(onProgress));
     proc.on('error', reject);

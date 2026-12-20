@@ -40,6 +40,22 @@ describe('super-host key storage', () => {
     expect(raw.includes(Buffer.from(first.identity.deviceId))).toBe(false);
   });
 
+  it('an empty key file left by a crash holds no key: it is replaced, and two starts at once end with one and the same key', async () => {
+    const ud = tmp('sealer-empty-'); fs.mkdirSync(meshDirOf(ud), { recursive: true }); fs.writeFileSync(keyPath(ud), '', { mode: 0o600 });
+    const [a, b] = await Promise.all([chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf(undefined) }), chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf(undefined) })]);
+    expect(fs.statSync(keyPath(ud)).size).toBe(32);
+    expect(fs.statSync(keyPath(ud)).mode & 0o777).toBe(0o600);
+    const sealed = a.sealer.seal(Buffer.from('hello'));
+    expect(b.sealer.open(sealed).toString()).toBe('hello');                       // both starts hold the key that is on disk
+    expect(fs.readdirSync(meshDirOf(ud))).toEqual([SUPER_HOST_KEY_FILE]);         // no temp file left
+  });
+  it('an empty key file with keys sealed under it is still refused as damaged', async () => {
+    const ud = tmp('sealer-empty2-');
+    const c = await chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf(undefined) });
+    await new MeshKeyStore(meshDirOf(ud), c.sealer).loadOrCreate();
+    fs.writeFileSync(keyPath(ud), '');
+    await expect(chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf(undefined) })).rejects.toMatchObject({ code: 'corrupt' });
+  });
   it('a key file with wider permissions is tightened and a damaged one is refused', async () => {
     const ud = tmp('sealer-perm-');
     await chooseSuperHostSealer({ userData: ud, openKeeper: keeperOf('basic_text') });

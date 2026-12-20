@@ -16,6 +16,7 @@ import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { scrubAppOnlyEnv } from './child-env';
 
 const execFileAsync = promisify(execFile);
 
@@ -37,7 +38,7 @@ async function safeExec(
     const { stdout, stderr } = await execFileAsync(cmd, args, {
       timeout: opts?.timeout ?? DETECT_TIMEOUT,
       cwd: opts?.cwd,
-      env: { ...process.env, ...(opts?.env || {}) },
+      env: scrubAppOnlyEnv({ ...process.env, ...(opts?.env || {}) }),
     });
     return { code: 0, stdout: stdout?.toString() || '', stderr: stderr?.toString() || '' };
   } catch (e: any) {

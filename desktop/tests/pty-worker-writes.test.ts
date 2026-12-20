@@ -31,6 +31,15 @@ describe('Claude Code specialist model launch default', () => {
   });
 });
 
+describe('the super-host\'s own settings stay out of a session', () => {
+  it('a terminal or Claude session does not inherit them', () => {
+    const own = { APPIMAGE: '/home/u/.local/bin/YouCoded.AppImage', YOUCODED_USER_DATA: '/d', YOUCODED_SUPERHOST_UPDATES: '1', YOUCODED_SUPERHOST_LAUNCHER: '1', ELECTRON_RUN_AS_NODE: '1', KEEP_ME: 'yes' };
+    const { spawnedEnv } = loadWorker(undefined, own);
+    for (const k of ['APPIMAGE', 'YOUCODED_USER_DATA', 'YOUCODED_SUPERHOST_UPDATES', 'YOUCODED_SUPERHOST_LAUNCHER', 'ELECTRON_RUN_AS_NODE']) expect(spawnedEnv[k], k).toBeUndefined();
+    expect(spawnedEnv.KEEP_ME).toBe('yes');
+  });
+});
+
 describe('Claude control environment isolation', () => {
   const inherited = { YOUCODED_CC_CONTROL_URL: 'http://old-host', YOUCODED_CC_CONTROL_TOKEN: 'old-secret' };
   it('uses only this session\'s allowlisted bridge fields', () => {

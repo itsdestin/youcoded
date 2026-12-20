@@ -14,6 +14,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { PageProgramResult } from '../../shared/pages-types';
 import { MAX_PAGE_PROGRAM_INPUT } from '../../shared/pages-types';
+import { scrubAppOnlyEnv } from '../child-env';
 
 /** How long a program may run before it is stopped. */
 const PROGRAM_TIMEOUT_MS = 120_000;
@@ -99,7 +100,7 @@ export class PageProgramRunner {
       try {
         child = spawn(interp.command, [file], {
           cwd: dir,
-          env: { ...process.env, ...interp.env },
+          env: scrubAppOnlyEnv({ ...process.env, ...interp.env }),
           stdio: ['pipe', 'pipe', 'pipe'],
           windowsHide: true,
           // WHY detached on POSIX: its own process group, so kill() can end a script's children too.

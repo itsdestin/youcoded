@@ -23,31 +23,51 @@ import { readFileIfExists } from './fs-durable';
 export const SUPER_HOST_KEY_FILE = 'super-host.key';
 const KEY_BYTES = 32;
 
-/** Read the key file (tightening loose permissions), or create it when `create` and it does not exist. Never overwrites an existing file. */
+const making = new Map<string, Promise<unknown>>();
+
+/** Read the key file (tightening loose permissions), or create it when `create` and it does not exist. Never overwrites a real key file.
+ *  WHY (review): the key is written to a temp file (0600, flushed) and put in place with a no-replace link, so a crash can never leave an empty or half-written key file under the real name.
+ *  A 0-byte file (left by an older build that crashed mid-write) holds no key, so when keys are not sealed under it (`create`) it counts as absent. */
 async function readOrMakeKey(file: string, create: boolean): Promise<Buffer | null> {
+  // two starts in one process (one temp name per process) take turns
+  const run = (making.get(file) ?? Promise.resolve()).catch(() => undefined /* benign: the other start's own error is its own */).then(() => readOrMakeNow(file, create));
+  making.set(file, run);
+  try { return await run; } finally { if (making.get(file) === run) making.delete(file); }
+}
+
+async function readOrMakeNow(file: string, create: boolean): Promise<Buffer | null> {
   const have = await readFileIfExists(file);
-  if (have) {
+  if (have && !(have.length === 0 && create)) {
     if (have.length !== KEY_BYTES) throw new MeshKeyStoreRefused('corrupt');
     // WHY chmod, not refuse: a copy or restore that widened the permissions must not leave the key readable by other accounts; fixing it keeps an unattended box starting.
     await fs.promises.chmod(file, 0o600);
     return have;
   }
   if (!create) return null;
+  return makeKeyFile(file, have !== undefined);
+}
+
+async function makeKeyFile(file: string, replaceEmpty: boolean): Promise<Buffer> {
   await fs.promises.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const key = crypto.randomBytes(KEY_BYTES);
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fs.promises.rm(tmp, { force: true });
   let h: fs.promises.FileHandle | undefined;
   try {
-    // 'wx': fails if another start made it a moment ago, so two starts can never replace each other's key; mode 0600 from the file's first moment
-    h = await fs.promises.open(file, 'wx', 0o600);
+    h = await fs.promises.open(tmp, 'wx', 0o600); // mode 0600 from the file's first moment
     await h.writeFile(key);
     await h.sync();
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return readOrMakeKey(file, false);
-    throw e;
+    await h.close(); h = undefined;
+    if (replaceEmpty) await fs.promises.unlink(file).catch(() => undefined /* benign: already gone */);
+    try { await fs.promises.link(tmp, file); } // fails if another start put a key there a moment ago: two starts can never replace each other's key
+    catch (e) { if ((e as NodeJS.ErrnoException).code === 'EEXIST') return (await readOrMakeNow(file, false)) as Buffer; throw e; }
+    const dir = await fs.promises.open(path.dirname(file), 'r');
+    try { await dir.sync(); } finally { await dir.close(); }
+    return key;
   } finally {
     await h?.close();
+    await fs.promises.rm(tmp, { force: true });
   }
-  return key;
 }
 
 /** AES-256-GCM with the key held in memory. Layout: 12-byte nonce, 16-byte tag, ciphertext. */

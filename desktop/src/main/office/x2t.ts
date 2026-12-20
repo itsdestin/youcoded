@@ -1,6 +1,7 @@
 import { type ChildProcess, execFile } from 'node:child_process';
 import { createReadStream, promises as fsp } from 'node:fs';
 import path from 'node:path';
+import { scrubAppOnlyEnv } from '../child-env';
 
 // x2t format codes (OnlyOffice AVS_OFFICESTUDIO_FILE_*). The three kinds Office opens and saves,
 // the editor's own internal form (bin), and what Save As / Export writes.
@@ -229,7 +230,7 @@ async function runX2t(bin: string, args: string[], signal?: AbortSignal, cwd?: s
   // harmless backup (a signed app's hardened runtime ignores it). Windows needs neither: it
   // looks for a program's DLLs in the program's own folder first.
   // Each variable is set only on the platform that reads it.
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const env: NodeJS.ProcessEnv = scrubAppOnlyEnv({ ...process.env });
   if (process.platform === 'linux') env.LD_LIBRARY_PATH = bin;
   if (process.platform === 'darwin') env.DYLD_LIBRARY_PATH = bin;
   // Network containment: proxy vars always (backstop), plus a real network namespace on Linux.

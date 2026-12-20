@@ -34,6 +34,7 @@ import { isFollowerPart } from '../../shared/gguf-split';
 import { renderPresetFile, writePresetFile, type ExternalPresetModel } from './model-presets';
 import { openEngineLog, type EngineLog } from './engine-log';
 import { slotField } from './slot-pins';
+import { scrubAppOnlyEnv } from '../child-env';
 
 /** Everything the spawn reads out of `~/.youcoded/config.json` — re-read at
  *  EVERY spawn (and at every idle check), never frozen into the constructor. */
@@ -774,7 +775,7 @@ export class EngineSupervisor extends EventEmitter {
         // llama-server's own -hf auto-download path, which nothing uses yet —
         // it's effectively vestigial (kept harmlessly). See engine-dependencies.md.
         // LLAMA_API_KEY is llama-server's own spelling of --api-key; the router passes the password on to its model children (measured on b10665).
-        env: { ...process.env, ...(this.opts.env ?? {}), LLAMA_CACHE: cfg.cacheDir, LLAMA_API_KEY: this.apiKey },
+        env: { ...scrubAppOnlyEnv({ ...process.env }), ...(this.opts.env ?? {}), LLAMA_CACHE: cfg.cacheDir, LLAMA_API_KEY: this.apiKey },
         stdio: ['ignore', 'pipe', 'pipe'],
       }
     );

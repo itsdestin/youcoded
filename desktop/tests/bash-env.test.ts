@@ -182,6 +182,19 @@ describe('Bash env — the sudo askpass variables', () => {
     }
   });
 
+  it('the super-host\'s own settings never reach a command the person runs', async () => {
+    const names = ['APPIMAGE', 'YOUCODED_USER_DATA', 'YOUCODED_SUPERHOST_UPDATES', 'YOUCODED_SUPERHOST_LAUNCHER'] as const;
+    const saved = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+    for (const n of names) process.env[n] = '1';
+    try {
+      const r = await BashTool.execute({ command: 'echo "[$APPIMAGE][$YOUCODED_USER_DATA][$YOUCODED_SUPERHOST_UPDATES][$YOUCODED_SUPERHOST_LAUNCHER]"' }, makeCtx());
+      expect(r.text).toContain('[][][][]');
+      expect(process.env.APPIMAGE).toBe('1');        // the app itself still sees them
+    } finally {
+      for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    }
+  });
+
   it('a command CAN still override the vars for its own process — the app is simply never asked', async () => {
     // `export` (not a prefix assignment) so the SAME shell's own expansion
     // of $SUDO_ASKPASS below sees the new value — a prefix assignment
