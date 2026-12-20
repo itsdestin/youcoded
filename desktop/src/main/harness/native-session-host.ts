@@ -494,6 +494,7 @@ export class NativeSessionHost extends EventEmitter {
   // when a session record is built (the record is assembled synchronously in several places).
   private reasoningFacts = new Map<string, ReasoningFacts | null>();
   private contextSizeWrites = new Set<Promise<void>>(); // size saves still in flight; resume waits for them
+  private effortWrites = new Set<Promise<void>>(); // thinking-level saves still in flight; resume waits for them too
 
   // Per-session in-memory copy of "Always allow" rules remembered THIS session.
   // WHY memory is the source of session-truth: the disk persist (PermissionStore)
@@ -4282,6 +4283,9 @@ export class NativeSessionHost extends EventEmitter {
     // the file before its save landed and silently move to the default. Waited for here, not in
     // destroy(): a save stuck behind another process's lock must never use up the app's quit time.
     if (this.contextSizeWrites.size) await Promise.all([...this.contextSizeWrites]);
+    // The same for the thinking level (review, 2026-12-20): a level picked just before closing must not be lost to a
+    // reopen that reads the file before its save landed.
+    if (this.effortWrites.size) await Promise.all([...this.effortWrites]);
     this.assertStartup(start);
     const savedMode = this.contextSizes?.get(sessionId) ?? null;
     const { contextLength, profile, pricing, free, slotsUnknown, contextMode } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(binding, savedMode ?? undefined));
@@ -5284,7 +5288,9 @@ export class NativeSessionHost extends EventEmitter {
     const known = this.effortFor.get(sessionId);
     if (known) return known;
     const saved = this.efforts?.get(sessionId) ?? 'auto';
-    this.effortFor.set(sessionId, saved);
+    // WHY only for a live chat: a specialist still running after its parent closed reads the parent's level here,
+    // and caching it would put back the entry close() removed (review, 2026-12-20).
+    if (this.live.has(sessionId)) this.effortFor.set(sessionId, saved);
     return saved;
   }
 
@@ -5356,7 +5362,7 @@ export class NativeSessionHost extends EventEmitter {
     if (!entry) return { status: 'failed', reason: 'not-live' };
     if (!isChatEffort(effort)) return { status: 'failed', reason: 'error', detail: 'Unknown thinking level.' };
     this.effortFor.set(sessionId, effort);
-    this.efforts?.set(sessionId, () => this.effortFor.get(sessionId) ?? effort).catch((err) => {
+    if (this.efforts) trackWrite(this.effortWrites, this.efforts.set(sessionId, () => this.effortFor.get(sessionId) ?? effort)).catch((err) => {
       log('WARN', 'NativeSessionHost', 'could not save the chat\u2019s thinking level; a reopen will start on the model\u2019s default', { sessionId, error: String(err) });
     });
     this.republishWindow(sessionId, entry);

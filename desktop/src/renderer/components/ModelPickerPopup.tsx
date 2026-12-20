@@ -196,19 +196,25 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     if (!open || provider !== 'native') return;
     // WHY separately: the provider-name list can take about a second on the first open after launch, and
     // waiting for all three left the menu empty that long. Each part now fills in as soon as it arrives.
-    window.claude.providers.catalog().catch(() => []).then((cat) => setCatalog(Array.isArray(cat) ? cat : []));
+    // WHY `stale`: the three answers land separately now, so one meant for a previous open or another chat could land
+    // after the next has begun and highlight that chat's model here (review, 2026-12-20). Answers after cleanup are dropped.
+    let stale = false;
+    window.claude.providers.catalog().catch(() => []).then((cat) => { if (!stale) setCatalog(Array.isArray(cat) ? cat : []); });
     window.claude.providers.list().catch(() => []).then((list) => {
+      if (stale) return;
       const labels: Record<string, string> = {};
       if (Array.isArray(list)) for (const p of list) if (p?.id) labels[p.id] = p.label ?? p.id;
       setProviderLabels(labels);
     });
     (window.claude.native.sessionsList?.() ?? Promise.resolve([])).catch(() => []).then((sessions) => {
+      if (stale) return;
       // Current binding for the highlighted row — sessionsList carries the
       // per-session header binding keyed by sessionId.
       const row = Array.isArray(sessions) ? sessions.find((s: any) => s?.sessionId === sessionId) : null;
       const b = row?.binding;
       setNativeBinding(b && b.providerId && b.modelId ? { providerId: b.providerId, modelId: b.modelId } : null);
     }).catch(() => {});
+    return () => { stale = true; };
   }, [open, provider, sessionId, reload]);
 
   // Load persisted state when opening. We don't live-sync with external changes

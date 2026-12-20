@@ -74,6 +74,16 @@ describe('per-chat thinking level', () => {
     expect(sent.at(-1).anthropic.effort).toBe('high');
   });
 
+  it('a level picked just before closing is the level the reopened chat uses', async () => {
+    await host.create({ sessionId: 'c3', cwd: root, binding });
+    expect(await host.setEffort('c3', 'high')).toEqual({ status: 'changed' });
+    // No wait for the save: the reopen itself must wait for it.
+    await host.destroy('c3');
+    expect(await host.resume('c3', root)).toBe(true);
+    await turn('c3');
+    expect(sent.at(-1).anthropic.effort).toBe('high');
+  });
+
   it('the levels still appear when the model list was not ready at open', async () => {
     // The saved model list can still be loading when a chat opens; the row must not stay hidden.
     let ready = false;
