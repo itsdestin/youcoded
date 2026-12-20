@@ -4,7 +4,7 @@ import { useChunkedReveal } from '../hooks/use-chunked-reveal';
 import { summarizeBackgroundCommands, type BackgroundCommand } from '../state/background-commands';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Dialog, Pill, SectionLabel, Tooltip } from './ui';
 import BrailleSpinner from './BrailleSpinner';
-import { CheckIcon, FailIcon, StoppedIcon } from './Icons';
+import { CheckIcon, CommandsIcon, FailIcon, StoppedIcon } from './Icons';
 import { useElapsed, STOP_REASON } from './tool-views/ToolBody';
 import { jumpToCard } from './SpecialistsChip';
 import { useScreenOpen } from '../shoot-mode';
@@ -60,7 +60,7 @@ export default function BackgroundCommandsChip({ sessionId }: { sessionId: strin
       >
         {counts.running > 0 ? <BrailleSpinner size="xs" />
           : counts.failed > 0 ? <FailIcon className="w-3 h-3" />
-          : <CheckIcon className="w-3 h-3" />}
+          : <CommandsIcon className="w-3 h-3" />}
         <span>{label}</span>
       </button>
       </Tooltip>

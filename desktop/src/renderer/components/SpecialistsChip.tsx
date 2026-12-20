@@ -8,7 +8,7 @@ import { AgentSections } from './tool-views/ToolBody';
 import { friendlyToolDisplay } from './ToolCard';
 import { Callout, CARD_LEVEL_1, Dialog, Pill, SectionLabel, Tooltip } from './ui';
 import BrailleSpinner from './BrailleSpinner';
-import { CheckIcon, FailIcon, QuestionIcon, StoppedIcon } from './Icons';
+import { CheckIcon, FailIcon, QuestionIcon, StoppedIcon, SubagentsIcon } from './Icons';
 import { useScreenOpen } from '../shoot-mode';
 import { liveReport } from '../state/native-run-facts';
 
@@ -51,7 +51,7 @@ export default function SpecialistsChip({ sessionId, compact = false }: { sessio
       // B4: failures and stops are said as such, never folded into "finished" with
       // a check. Failures first — they are what a person scans for.
       // WHY no finished count (Destin, 2026-12-19: "fine to drop the finished count"): it counted only the loaded part
-      // of the chat and only ever grew. All done = a check and the name.
+      // of the chat and only ever grew. All done = the chip's own icon and its name.
       : [failed > 0 && `${failed} failed`, stopped > 0 && finished === 0 && `${stopped} stopped`]
         .filter(Boolean).join(' · ') || Noun;
   const tooltip = needsYou > 0
@@ -82,7 +82,7 @@ export default function SpecialistsChip({ sessionId, compact = false }: { sessio
           : working > 0 ? <BrailleSpinner size="xs" />
           : failed > 0 ? <FailIcon className="w-3 h-3" />
           : stopped > 0 && finished === 0 ? <StoppedIcon className="w-3 h-3" />
-          : <CheckIcon className="w-3 h-3" />}
+          : <SubagentsIcon className="w-3 h-3" />}
         <span>{compact && needsYou === 0 && working > 0 ? working : label}</span>
       </button>
       </Tooltip>
