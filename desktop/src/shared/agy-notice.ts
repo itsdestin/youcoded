@@ -33,7 +33,7 @@ export interface AgyInstallResult { success: boolean; error?: string; notice?: '
 
 /** `installed` / `enabled` are null when Antigravity could not be asked: "unknown" must not read as "not installed". */
 export interface AgyReporterStatus {
-  accepted: boolean; installed: boolean | null; enabled: boolean | null; /** YouCoded adds none on this computer (none today: reporter-plugin.ts INSTALL_ON_WINDOWS) */ notHere?: true;
+  accepted: boolean; installed: boolean | null; enabled: boolean | null; /** YouCoded adds none on this computer. Never set while reporter-plugin.ts INSTALL_ON_WINDOWS is on (every desktop); a too-old Antigravity is `oldAntigravity`, not this. Kept for that switch. */ notHere?: true;
   /** The last check found this Antigravity version, too old for the plugin (needs AGY_PLUGIN_OLDEST), and it could not be updated from here. */
   oldAntigravity?: string;
   /** With oldAntigravity: the person switched Antigravity's own updates off (AGY_CLI_DISABLE_AUTO_UPDATE), so no update will come by itself. */

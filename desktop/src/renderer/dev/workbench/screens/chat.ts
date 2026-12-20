@@ -200,7 +200,8 @@ export const CHAT: readonly ScreenEntry[] = [
   // Each first-run warning, once per kind (localStorage is unwritten on a fresh
   // photo-only tab, so every kind is still un-acknowledged).
   ...['skip-permissions', 'full-auto', 'small-model', 'agy-auto', 'antigravity'].map((k) => chat(`chat/first-time-warning/${k}`, 'dialog')),
-  // Where YouCoded adds no plugin (none today; it is a removed or too-old copy's words), the notice does not name one.
+  // Where YouCoded adds no plugin, the notice does not name one. No computer reaches it while reporter-plugin.ts INSTALL_ON_WINDOWS is on
+  // (a too-old Antigravity gets the normal notice); pictured because the switch path is kept.
   { ...chat('chat/first-time-warning/antigravity#no-plugin', 'dialog'), params: { agyPlugin: '0' } },
   chat('chat/files', 'pane'),
   chat('chat/terminal', 'view'),

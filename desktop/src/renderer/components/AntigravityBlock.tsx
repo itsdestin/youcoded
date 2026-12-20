@@ -89,7 +89,8 @@ export function AntigravityBlock() {
     return () => window.removeEventListener('focus', again);
   }, [missing, refresh]);
 
-  // WHY not where YouCoded adds none (none today; reporter-plugin.ts INSTALL_ON_WINDOWS): nothing to show or remove. Not heard yet: the hook asks the computer itself.
+  // WHY not where YouCoded adds none: nothing to show or remove. Unreachable while reporter-plugin.ts INSTALL_ON_WINDOWS is on (every desktop gets
+  // the plugin; a too-old Antigravity still shows the row, with Update help); kept for that switch. Not heard yet: the hook asks the computer itself.
   const plugin = useAgyPlugin(shown && canSignIn && pluginHere !== false && !!status && !missing);
 
   if (!shown) return null;
