@@ -9,6 +9,18 @@ import { utf8 } from '../../src/main/mesh/crypto/bytes';
 import { FakeRelay } from './fake-relay';
 import { tmp } from './helpers';
 
+/**
+ * Whether anything of the typed code is in what the relay could see. WHY whole pieces only (the meeting part, the secret, the full code, in any case, with or without the dashes): the old check looked for each 3 to 4 symbol GROUP of
+ * the displayed code. Those groups are only a way of showing the code on screen, never something that is sent, and a 3 symbol group turns up by chance in random encrypted bytes or in the digits of a set number (measured: about 1 run in
+ * 2400 with a fresh random code). A real leak always carries a whole piece, and a whole piece (6 symbols or more) does not turn up by chance.
+ */
+function leaksTypedCode(seen: string, code: string): boolean {
+  const flat = code.replace(/-/g, '').toUpperCase();
+  const haystack = [seen, seen.toUpperCase(), seen.toUpperCase().replace(/[^A-Z0-9]/g, '')];
+  const pieces = [code, flat, flat.slice(0, MEETING_PART_LENGTH), flat.slice(MEETING_PART_LENGTH)];
+  return pieces.some((piece) => haystack.some((h) => h.includes(piece)));
+}
+
 const live: Array<{ stop(): Promise<void> }> = [];
 let relay: FakeRelay;
 afterEach(async () => { while (live.length) await live.pop()!.stop(); await relay?.close(); });
@@ -25,6 +37,16 @@ const until = async (cond: () => boolean, what: string, ms = 5000): Promise<void
 };
 
 describe('typed code', () => {
+  it('the leak check finds a whole piece of the code in any form, and ignores a group that only turns up by chance', () => {
+    const c = newTypedCode('K7QD4M').display;
+    expect(leaksTypedCode(`x{"code":"${c}"}x`, c)).toBe(true);                                   // as shown
+    expect(leaksTypedCode(`x${c.replace(/-/g, '')}x`, c)).toBe(true);                            // without the dashes
+    expect(leaksTypedCode(`x${c.replace(/-/g, '').toLowerCase()}x`, c)).toBe(true);              // in lower case
+    expect(leaksTypedCode(`x${c.replace(/-/g, '').slice(0, MEETING_PART_LENGTH)}x`, c)).toBe(true);   // the meeting part alone
+    expect(leaksTypedCode('x' + c.replace(/-/g, '').slice(MEETING_PART_LENGTH) + 'x', c)).toBe(true);  // the secret alone
+    expect(leaksTypedCode(`x${c.split('-')[1]}x ${c.split('-')[4]}`, c)).toBe(false);           // two displayed groups: a chance match, not the code
+  });
+
   it('is a 13-symbol meeting part plus a 6-symbol secret, shown in groups of four, parsed back from any case or spacing', () => {
     const c = newTypedCode('K7QD4M');
     expect(c.meetingPart).toHaveLength(MEETING_PART_LENGTH);
@@ -70,7 +92,7 @@ describe('pairing through the meeting point', () => {
     await until(() => relay.meetings.size === 0, 'meeting erased');
     // nothing the relay could log or hold contains the code
     const everything = JSON.stringify(logs) + relay.stored.map((b) => b.toString('latin1')).join('');
-    for (const part of code.split('-')) expect(everything.includes(part)).toBe(false);
+    expect(leaksTypedCode(everything, code)).toBe(false);
   });
 
   it('a wrong code never pairs: the host counts the try and the joiner learns nothing but failure', async () => {
