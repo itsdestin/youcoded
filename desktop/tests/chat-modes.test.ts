@@ -12,7 +12,7 @@ vi.mock('../src/main/mesh/active', () => ({ activeMeshUi: () => (meshSettings ? 
 
 import { modesChannels } from '../src/main/ipc/modes';
 import { IPC } from '../src/shared/backend-contract';
-import { chatModesOf, commandsAtStart, restoreChatModes, applyChatModes, adoptChatModes } from '../src/main/chat-modes';
+import { chatModesOf, launchModesOf, applyChatModes, adoptChatModes } from '../src/main/chat-modes';
 import { onLocalRecordChange, type RecordChange } from '../src/main/conversations/record-changes';
 
 const get = (p?: unknown) => (modesChannels.find((c) => c.name === IPC.MODES_GET) as any).handler(p, {});
@@ -68,26 +68,15 @@ describe('each chat keeps its own Fast mode and effort', () => {
   });
 });
 
-describe('what a chat that starts again is given', () => {
-  const last = { fast: false, effort: 'auto' };
-  it('nothing when its values already match what Claude Code starts with', () => {
-    expect(commandsAtStart({}, last)).toEqual([]);
-    expect(commandsAtStart({ effort: 'auto', fast: false }, last)).toEqual([]);
+describe('what a chat that starts again is launched with', () => {
+  it('nothing when it has no values of its own (it starts as it always did)', async () => { expect(await launchModesOf('nobody')).toEqual({}); });
+  it('its own effort level and Fast mode, whatever the device last chose', async () => {
+    await applyChatModes('c1', { effort: 'max', fast: true }); await applyChatModes('c2', { effort: 'low', fast: false });
+    expect(await launchModesOf('c1')).toEqual({ effort: 'max', fast: true });
+    expect(await launchModesOf('c2')).toEqual({ effort: 'low', fast: false });
   });
-  it('its own effort when it differs, and always "max" and Fast ON (Claude Code starts a session without them)', () => {
-    expect(commandsAtStart({ effort: 'high' }, last)).toEqual(['/effort high\r']);
-    expect(commandsAtStart({ effort: 'max' }, { fast: false, effort: 'max' })).toEqual(['/effort max\r']);
-    expect(commandsAtStart({ fast: true }, { fast: true, effort: 'auto' })).toEqual(['/fast on\r']);
-    expect(commandsAtStart({ fast: false }, { fast: true, effort: 'auto' })).toEqual(['/fast off\r']);
-  });
-  it('is typed once the terminal is free, never over a question, and gives up (said, not guessed) if it stays busy', async () => {
-    await applyChatModes('c1', { effort: 'low', fast: true });
-    const sent: string[] = []; let busy = 3; const waited: number[] = [];
-    const r = await restoreChatModes({ conversationId: 'c1', blocked: () => busy-- > 0, send: (t) => { sent.push(t); return true; }, wait: async (ms) => { waited.push(ms); } });
-    expect(r).toBe('sent'); expect(sent).toEqual(['/effort low\r', '/fast on\r']); expect(waited.length).toBe(3);
-    const none: string[] = [];
-    expect(await restoreChatModes({ conversationId: 'c1', blocked: () => true, send: (t) => { none.push(t); return true; }, wait: async () => undefined })).toBe('gave-up');
-    expect(none).toEqual([]);
-    expect(await restoreChatModes({ conversationId: 'unknown', blocked: () => false, send: () => true, wait: async () => undefined })).toBe('nothing');
+  it('"auto" is not a level the launch flag takes: the chat starts on the device\'s own', async () => {
+    await applyChatModes('c3', { effort: 'auto', fast: false });
+    expect(await launchModesOf('c3')).toEqual({ fast: false });
   });
 });

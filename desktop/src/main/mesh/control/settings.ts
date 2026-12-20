@@ -33,7 +33,7 @@ export interface SettingSpec {
 const EFFORT_LEVELS: readonly string[] = ['low', 'medium', 'high', 'max', 'auto'];
 /** Both vocabularies of permission mode: Claude Code chats (the badge's names) and assistant chats. */
 const PERMISSION_MODES: readonly string[] = ['normal', 'auto-accept', 'plan', 'auto', 'bypass', 'ask', 'auto-edit', 'full-auto'];
-const SEALED_MODE = /^\d{1,9}:(normal|auto-accept|plan|auto|bypass|ask|auto-edit|full-auto)$/;
+const SEALED_MODE = /^[0-9a-f]{16}:\d{1,9}:(normal|auto-accept|plan|auto|bypass|ask|auto-edit|full-auto|none)$/;
 
 /** WHY these numbers: the note limit is the app's own (session:set-note refuses more than 8000); the project description limit is PROJECT_DESCRIPTION_MAX (shared/artifacts/types.ts, 200, copied here so the Mesh imports nothing of the app). */
 export const SETTING_FIELDS: Readonly<Record<string, SettingSpec>> = {
@@ -54,8 +54,8 @@ export const SETTING_FIELDS: Readonly<Record<string, SettingSpec>> = {
   fast: { scope: 'chat', type: 'bool', merge: 'newest' },
   // a chat's permission mode as the device running it last knew it (only ever USED to start a chat when nothing was sealed, and then never looser than the starting device's own default)
   permissionMode: { scope: 'chat', type: 'text', max: 16, oneOf: PERMISSION_MODES, merge: 'newest' },
-  // the mode the chat had at the moment it was handed over, named by the head it was sealed at: `<lines>:<mode>`. WHY the lines: the taker uses it only for the seal it is taking over, so an older (and looser) one from an earlier move can never apply
-  sealedMode: { scope: 'chat', type: 'text', max: 32, pattern: SEALED_MODE, merge: 'newest' },
+  // the mode the chat had at the moment it was handed over: `<lease>:<lines>:<mode>` (the first 16 hex digits of the holder's lease entry, the head it sealed, and the mode or `none` when the holder could not tell). WHY the lease AND the head: the taker uses it only for the seal it is taking over, so one from an earlier move (even one made at the very same head) can never apply
+  sealedMode: { scope: 'chat', type: 'text', max: 48, pattern: SEALED_MODE, merge: 'newest' },
 };
 
 /** The reserved key of a personal record (where a chat id would go). WHY `rec:` and not a chat-looking id: a chat id is `<runtime>:<id>`; this prefix never is one, so no chat can ever be mistaken for a record or the reverse. */
@@ -75,13 +75,22 @@ export const recordIdOf = (key: string): string | null => { const m = /^rec:(?:t
 /** Does this field apply to this key? A field written under the wrong kind of key is ignored (it cannot mean anything there). */
 export const fieldFits = (field: string, key: string): boolean => { const s = SETTING_FIELDS[field]; return !!s && s.scope === scopeOfKey(key); };
 
-// Same character list as entries.ts cleanText (control and format characters, bidi marks, zero-width and blank-looking letters), except that a multi-line text keeps its line breaks and tabs.
-const UNSAFE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}͏ᅟᅠ឴឵⠀ㅤﾠ]/gu;
+// WHY this list (2026-12-19, review: the old one rewrote people's own text): the person's own text must come out of the Mesh exactly as it went in, so only what is dangerous or invisible-by-design is dropped, never
+// what real writing needs. KEPT on purpose: the zero-width joiner and non-joiner (👩‍💻 is a joiner sequence; Persian and Indic scripts need both), variation selectors (emoji vs text style), the left-to-right /
+// right-to-left marks and the Arabic letter mark (Hebrew and Arabic text next to numbers or Latin words), and every ordinary space (a run of spaces is the author's own).
+// DROPPED: control characters (a note keeps its line breaks and tabs), unpaired surrogates, private-use and line / paragraph separators, the bidi OVERRIDES / EMBEDDINGS / ISOLATES (they make text read in a different order than
+// it is written, which is how a label is faked), zero-width space / word joiner / byte-order mark / Mongolian vowel separator (invisible text that is nothing but a hiding place), the blank-looking letters (Hangul and Braille fillers,
+// Khmer inherent vowels) and the Unicode "tag" characters, except inside an emoji flag sequence (🏴 followed by tags), the only place they carry meaning.
+const UNSAFE = /[\p{Cc}\p{Cs}\p{Co}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069\u200B\u2060\uFEFF\u180E\u115F\u1160\u17B4\u17B5\u2800\u3164\uFFA0]|(?<!\u{1F3F4}[\u{E0020}-\u{E007F}]*)[\u{E0000}-\u{E007F}]/gu;
 function cleanSettingText(raw: string, spec: SettingSpec): string {
   const max = spec.max ?? 200;
-  const keepBreaks = (s: string): string => s.replace(UNSAFE, (c) => (spec.multiline && (c === '\n' || c === '\t') ? c : ''));
-  const body = spec.multiline ? keepBreaks(raw.replace(/\r\n?/g, '\n')) : keepBreaks(raw).replace(/\p{Z}+/gu, ' ');
-  return Array.from(spec.multiline ? body : body.trim()).slice(0, max).join('');
+  const body = (spec.multiline ? raw.replace(/\r\n?/g, '\n') : raw).replace(UNSAFE, (c) => (spec.multiline && (c === '\n' || c === '\t') ? c : ''));
+  return Array.from(body).slice(0, max).join('');
+}
+
+/** The value a field would hold if `value` were written to it, or null when it could not be written at all. Lets a device ask "is what I hold already what the Mesh holds?" without rewriting its own text. */
+export function cleanedSetting(field: string, value: unknown): SettingValue | null {
+  try { return readSettingValue(field, value); } catch { return null; /* benign: not a value this field can hold: the caller treats it as different */ }
 }
 
 /** The cleaned value a field may hold, or a refusal. `unknown` = the field is not on the list (the caller keeps the entry and ignores it). */
@@ -95,7 +104,7 @@ export function readSettingValue(field: string, value: unknown): SettingValue {
   // WHY the raw length is bounded before cleaning: a hostile text is cut by character count after cleaning, but must not be allowed to be huge first
   if (typeof value !== 'string' || value.length > (spec.max ?? 200) * 4) throw new MeshCryptoError('malformed', 'setting: text');
   const clean = cleanSettingText(value, spec);
-  if (!clean && !spec.allowEmpty) throw new MeshCryptoError('malformed', 'setting: empty');
+  if (!clean.trim() && !spec.allowEmpty) throw new MeshCryptoError('malformed', 'setting: empty');
   if (spec.oneOf && !spec.oneOf.includes(clean)) throw new MeshCryptoError('malformed', 'setting: not an allowed value');
   if (spec.pattern && !spec.pattern.test(clean)) throw new MeshCryptoError('malformed', 'setting: wrong shape');
   return clean;

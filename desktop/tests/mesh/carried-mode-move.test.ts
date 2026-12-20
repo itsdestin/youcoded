@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cc } from '../../src/main/mesh/store/fixtures';
 import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
-import { chooseStartMode } from '../../src/main/mesh/carried-mode';
 import { applyCarriedMode } from '../../src/main/carried-start';
 import { serviceWorld } from './service-world';
 
@@ -44,10 +43,10 @@ async function setup() {
   });
   return { A, B };
 }
-// What device B's own start does with what the chat brought (ipc-handlers.ts startSession), for a device whose default is `claudeDefault` and which has / has not turned Skip permissions on
-const startOn = async (carried: Awaited<ReturnType<import('../../src/main/mesh/service').MeshService['carriedModeFor']>>, o: { claudeDefault?: string; skip?: boolean } = {}) =>
+// What device B's own start does with what the chat brought (ipc-handlers.ts startSession)
+const startOn = async (carried: Awaited<ReturnType<import('../../src/main/mesh/service').MeshService['carriedModeFor']>>) =>
   applyCarriedMode({ provider: 'claude', resumeSessionId: SESSION, cwd: '/p', skipPermissions: false } as { provider: string; resumeSessionId: string; cwd: string; skipPermissions: boolean; startMode?: string }, carried, {
-    bypassAllowed: async () => o.skip === true, claudeDefault: () => o.claudeDefault ?? 'auto', setNativeMode: async () => undefined, log: () => undefined });
+    setNativeMode: async () => undefined, log: () => undefined });
 
 describe('the permission mode moves with the chat', () => {
   it('A moves the chat to B: B starts it in the mode the chat had at that moment, and only once', async () => {
@@ -62,22 +61,20 @@ describe('the permission mode moves with the chat', () => {
   it('an older, looser value never applies: the mode at the moment of the move is the one carried', async () => {
     const { A, B } = await setup();
     // an earlier move (or an older build) left a looser mode in the chat's settings
-    await A.svc.setSetting(CHAT, 'permissionMode', 'bypass'); await A.svc.setSetting(CHAT, 'sealedMode', '1:bypass');
+    await A.svc.setSetting(CHAT, 'permissionMode', 'bypass'); await A.svc.setSetting(CHAT, 'sealedMode', '0123456789abcdef:1:bypass');
     aMode = 'normal';
     expect((await A.svc.moveChatTo(B.svc.status().deviceId, CHAT)).ok).toBe(true);
-    await W.until(async () => (await B.svc.settingsOf(CHAT)).sealedMode !== '1:bypass', 'B sees the new sealed mode', 20_000);
+    await W.until(async () => (await B.svc.settingsOf(CHAT)).sealedMode !== '0123456789abcdef:1:bypass', 'B sees the new sealed mode', 20_000);
     expect(await B.svc.carriedModeFor(CHAT)).toEqual({ mode: 'normal', sealed: true });
   }, 180_000);
 
-  it('a chat that was in bypass does not turn Skip permissions on at a device that never did', async () => {
+  it('a chat that was in bypass starts in bypass, the way a new Skip-permissions chat does, on any device', async () => {
     const { A, B } = await setup();
     aMode = 'bypass';
     expect((await A.svc.moveChatTo(B.svc.status().deviceId, CHAT)).ok).toBe(true);
     const carried = await B.svc.carriedModeFor(CHAT);
     expect(carried).toEqual({ mode: 'bypass', sealed: true });
-    const plain = await startOn(carried, { claudeDefault: 'auto' });
-    expect(plain.skipPermissions).toBe(false); expect(plain.startMode).toBeUndefined();     // starts the way this device starts any chat
-    expect((await startOn(carried, { skip: true })).skipPermissions).toBe(true);            // a device that did turn it on keeps the chat's mode
+    expect((await startOn(carried)).skipPermissions).toBe(true);
   }, 180_000);
 
   it('Continue here while A is on (B pulls): A seals its mode, B reads it', async () => {
@@ -90,17 +87,24 @@ describe('the permission mode moves with the chat', () => {
     expect(await B.svc.carriedModeFor(CHAT)).toEqual({ mode: 'plan', sealed: true });
   }, 180_000);
 
-  it('Continue here with A off (nothing sealed): the latest recorded mode, and only when no looser than this device\'s own default', async () => {
+  it('Continue here with A off (nothing sealed): the latest recorded mode, carried exactly', async () => {
     const { A, B } = await setup();
-    await A.svc.setSetting(CHAT, 'permissionMode', 'auto');           // what A's session last reported (ipc-handlers.ts records every change)
-    await W.until(async () => (await B.svc.settingsOf(CHAT)).permissionMode === 'auto', 'B has the recorded mode', 20_000);
+    await A.svc.setSetting(CHAT, 'permissionMode', 'bypass');          // what A's session last reported (ipc-handlers.ts records every change)
+    await W.until(async () => (await B.svc.settingsOf(CHAT)).permissionMode === 'bypass', 'B has the recorded mode', 20_000);
     await W.stop('A');
     await B.svc.takeOver(CHAT, { reason: 'host-offline' });
     const carried = await B.svc.carriedModeFor(CHAT);
-    expect(carried).toEqual({ mode: 'auto', sealed: false });
-    expect((await startOn(carried, { claudeDefault: 'auto' })).startMode).toBe('auto');            // equal to the default: used
-    expect((await startOn(carried, { claudeDefault: 'normal' })).startMode).toBeUndefined();       // looser than this device's default: the default is used
-    expect(chooseStartMode({ kind: 'claude', carried: { mode: 'plan', sealed: false }, bypassAllowed: false, deviceDefault: 'normal' }).mode).toBe('plan');   // stricter: used
+    expect(carried).toEqual({ mode: 'bypass', sealed: false });
+    expect((await startOn(carried)).skipPermissions).toBe(true);
+  }, 180_000);
+
+  it('a holder that cannot tell its mode seals `none`, which carries nothing (not an older seal\'s mode)', async () => {
+    const { A, B } = await setup();
+    await A.svc.setSetting(CHAT, 'sealedMode', '0123456789abcdef:2:bypass');    // an older move's value, at the very same head (2 lines)
+    aMode = null;
+    expect((await A.svc.moveChatTo(B.svc.status().deviceId, CHAT)).ok).toBe(true);
+    await W.until(async () => /:none$/.test(String((await B.svc.settingsOf(CHAT)).sealedMode)), 'B sees the `none` seal', 20_000);
+    expect(await B.svc.carriedModeFor(CHAT)).toBeNull();
   }, 180_000);
 
   it('a chat with nothing recorded starts the ordinary way', async () => {

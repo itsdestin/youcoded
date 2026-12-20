@@ -143,6 +143,8 @@ describe('after B pulls the chat by resuming the same conversation under a new s
     await W.until(() => !!A.svc.placedSessionOf(CHAT), 'A placed the chat beside its older file: ' + JSON.stringify(A.svc.hostStatus(CHAT)), 30_000);
     const placed = A.svc.placedSessionOf(CHAT);
     expect(placed && placed !== SESSION).toBe(true);   // (the shape under test: a fresh conversation id)
+    // the id the resume runs under is not the chat's own, yet it names the same chat (carried mode and per-chat effort/Fast are looked up through it)
+    expect(A.svc.chatKeyFor('claude-code', placed as string)).toBe(CHAT); expect(A.svc.chatKeyFor('claude-code', SESSION)).toBe(CHAT); expect(A.svc.chatKeyFor('claude-code', 'unrelated')).toBe('claude-code:unrelated');
     // A's window resumes the placed conversation: its desktop id pairs with the PLACED id, not the chat's
     records.open('asess2'); pairs.set('asess2', placed as string);
     let opened: { ok: boolean; sessionId?: string; reason?: string } = { ok: false };

@@ -24,6 +24,7 @@
 // otherwise read active and resurrect. We fold in memory ONLY (no writeback);
 // copy files are left in place (rare, inert — they always lose or re-fold
 // identically; a future cleanup can prune them).
+import { cleanedSetting } from '../mesh/control/settings';
 import fs from 'fs';
 import path from 'path';
 import { mapLimit } from '../map-limit';
@@ -354,7 +355,7 @@ export async function applyRemoteProject(personalRoot: string, name: string, rep
     await mutateCanonical(personalRoot, name, (cur) => {
       const next: ProjectRegistryEntry = { ...(cur ?? { schemaVersion: PROJECT_REGISTRY_SCHEMA, name, repoName, displayName: name, state: 'active' as ProjectState, updatedAt: now, description: null, descriptionUpdatedAt: 0 }) };
       if (!cur) changed = true;
-      if (typeof fields.displayName === 'string' && fields.displayName && fields.displayName !== next.displayName) { next.displayName = fields.displayName; next.updatedAt = now; changed = true; }
+      if (typeof fields.displayName === 'string' && fields.displayName && fields.displayName !== next.displayName && fields.displayName !== cleanedSetting('displayName', next.displayName)) { next.displayName = fields.displayName; next.updatedAt = now; changed = true; }
       if (typeof fields.description === 'string') { const d = fields.description.trim().slice(0, PROJECT_DESCRIPTION_MAX) || null; if (d !== next.description) { next.description = d; next.descriptionUpdatedAt = now; changed = true; } }
       if (fields.stopped === true && next.state !== 'stopped') { next.state = 'stopped'; next.updatedAt = Math.max(next.updatedAt, now); changed = true; }
       return changed ? next : null;

@@ -13,6 +13,10 @@ import { chatReducer } from '../src/renderer/state/chat-reducer';
 import { createSessionChatState, type SessionChatState } from '../src/renderer/state/chat-types';
 import { applySessionLive } from '../src/renderer/state/apply-session-live';
 import { Terminal } from '@xterm/headless';
+import fs from 'node:fs';
+import path from 'node:path';
+import { PromptAnswerer } from '../src/main/mesh-prompt-answer';
+import { MenuAnswerLock } from '../src/main/menu-answer-lock';
 
 const S = 's1', PHONE = -1001;
 const screen = () => {
@@ -103,3 +107,30 @@ describe('the card path, end to end', () => {
     expect(cards(late.get())).toHaveLength(1);
   });
 });
+
+describe('the Skip permissions warning, for a person watching from another device', () => {
+  // A REAL capture of Claude Code 2.1.329 starting in Skip permissions on a folder it had not accepted it for: the folder-trust dialog, then "WARNING: Claude Code running in Bypass Permissions mode".
+  const capture = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'startup-dialogs', 'cc-2.1.329-bypass-untrusted-100x35.json'), 'utf8')) as { chunks: Array<{ b64: string }>; marks: Array<{ label: string; chunkIndex: number }> };
+  it('shows as a card on a watching device while the chat is still starting, and the watcher can answer it ("Yes, I accept")', async () => {
+    const r = rig();                                        // the chat's session on the running device: begun, no hook yet (Claude Code runs none until every startup dialog is answered)
+    r.registry.subscribe(S, PHONE);                         // the person who pressed Continue here is watching from another device
+    const upTo = capture.marks.find((m) => m.label === 'dialog-2-visible')!.chunkIndex;
+    for (const c of capture.chunks.slice(0, upTo + 1)) r.output(Buffer.from(c.b64, 'base64').toString('utf8'));
+    await r.advance(1500);
+    const shown = cards(r.phone.get()).filter((c) => !c.prompt.completed);
+    expect(shown.map((c) => c.prompt.title)).toEqual(['Skip Permissions Warning']);          // the app's own wording for it
+    expect(shown[0].prompt.buttons.map((b: { label: string }) => b.label)).toEqual(['No, exit', 'Yes, I accept']);
+    // the watcher's pick goes to the running device, which presses the keys itself, only while the screen still shows the dialog (in this capture the recorded screen already has the cursor on "Yes, I accept", so Enter is all it presses)
+    const open = shown[0].prompt as { promptId: string; instance?: string };   // what the WATCHER holds: the card's id and the showing's own token
+    const before = r.screens.visibleScreen(S) as string;
+    const keys: string[] = []; let current: string | null = before; let clock = 0;   // a clock that moves only when the driver waits, so a driver that never finishes ends in a refusal, not a hang
+    const answerer = new PromptAnswerer({
+      read: () => current, write: (_s, d) => { keys.push(d); if (d === '\r') current = ''; return true; },
+      settle: async (_s, ms) => { clock += ms; }, now: () => clock, lock: new MenuAnswerLock(() => clock),
+      promptOf: (sid, id) => r.records.promptOf(sid, id), askEventOf: () => null, respond: () => false, after: (fn) => fn(),
+    });
+    expect(await answerer.answer(S, 'phone', { kind: 'card', promptId: open.promptId, ...(open.instance ? { instance: open.instance } : {}), label: 'Yes, I accept' })).toEqual({ status: 'done' });
+    expect(keys).toEqual(['\r']);
+  });
+});
+

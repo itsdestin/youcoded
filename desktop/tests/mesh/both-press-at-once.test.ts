@@ -62,7 +62,7 @@ const settle = async (devs: Dev[], host: string): Promise<void> => {
 describe('two presses at the same moment, through the real services', () => {
   it('the SAME outcome ("Continue here" on B while A presses "Move to B"): both succeed, nobody sees an error, the chat is on B everywhere with every line', async () => {
     const { A, B, C, uiOf } = await world3();
-    const [moved, continued] = await together([() => A.svc.moveChatTo(B.svc.status().deviceId, CHAT), () => uiOf(B).continueHere({ chatId: CHAT })]);
+    const [moved, continued] = await together<unknown>([() => A.svc.moveChatTo(B.svc.status().deviceId, CHAT), () => uiOf(B).continueHere({ chatId: CHAT })]);
     expect(moved, 'the push is told it worked').toMatchObject({ ok: true });
     expect(continued, 'the pull is told it worked, never "something went wrong"').toMatchObject({ ok: true });
     await settle([A, B, C], 'B');
@@ -85,7 +85,7 @@ describe('two presses at the same moment, through the real services', () => {
 
   it('OPPOSING presses ("Move to B" on A, "Continue here" on C): one winner, the loser is told "moved to <winner> first"', async () => {
     const { A, B, C, uiOf } = await world3();
-    const [moved, continued] = await together([() => A.svc.moveChatTo(B.svc.status().deviceId, CHAT), () => uiOf(C).continueHere({ chatId: CHAT })]);
+    const [moved, continued] = await together<{ ok: boolean; reason?: string }>([() => A.svc.moveChatTo(B.svc.status().deviceId, CHAT), () => uiOf(C).continueHere({ chatId: CHAT })]);
     const bWon = moved.ok; const winner = bWon ? 'B' : 'C';
     expect([moved.ok, continued.ok].filter(Boolean), 'exactly one of the two presses won').toHaveLength(1);
     if (bWon) expect(continued).toMatchObject({ ok: false, failure: { reason: 'chat-moved-first', detail: 'B' } });

@@ -3,6 +3,7 @@
 // under <personalRoot>/Tags/. All disk access lives here; all DECISIONS live in
 // tag-registry-core.ts. Uses the same mkdir-lock read-modify-write primitive and
 // path-traversal guards as conversation-store.ts.
+import { cleanedSetting } from '../mesh/control/settings';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -171,7 +172,8 @@ export async function applyRemoteTag(tagsRoot: string, id: string, fields: { lab
     if (!cur && typeof fields.label !== 'string') return null;
     const next: StoredTag = cur ? { ...cur } : { schema: TAG_SCHEMA_VERSION, id, label: fields.label as string, labelUpdatedAt: at, color: DEFAULT_TAG_COLOR, colorUpdatedAt: at, archived: false, archivedUpdatedAt: at, deleted: false, deletedUpdatedAt: at, createdAt: at };
     if (!cur) changed = true;
-    if (typeof fields.label === 'string' && fields.label !== next.label) { next.label = fields.label; next.labelUpdatedAt = at; changed = true; }
+    // WHY the stored form is compared too (2026-12-19): the Mesh's copy of a label is the cleaned one; the same label must not be rewritten (and re-announced) at every start
+    if (typeof fields.label === 'string' && fields.label !== next.label && fields.label !== cleanedSetting('label', next.label)) { next.label = fields.label; next.labelUpdatedAt = at; changed = true; }
     if (typeof fields.color === 'string' && isTagColor(fields.color) && fields.color !== next.color) { next.color = fields.color; next.colorUpdatedAt = at; changed = true; }
     if (typeof fields.archived === 'boolean' && fields.archived !== next.archived) { next.archived = fields.archived; next.archivedUpdatedAt = at; changed = true; }
     if (fields.deleted === true && !next.deleted) { next.deleted = true; next.deletedUpdatedAt = at; changed = true; }
@@ -194,7 +196,8 @@ export async function readTagsForImport(tagsRoot: string): Promise<Array<{ id: s
     id: t.id,
     fields: [
       { field: 'label' as const, value: t.label, at: ms(t.labelUpdatedAt) }, { field: 'color' as const, value: t.color, at: ms(t.colorUpdatedAt) },
-      ...(t.archived ? [{ field: 'archived' as const, value: true, at: ms(t.archivedUpdatedAt) }] : []),
+      // WHY archived goes in whatever its value (2026-12-19): only true was imported, so a tag this device had UNARCHIVED after the Mesh said archived was put back by the next start. The import compares times per field (mesh-records-bridge putField).
+      { field: 'archived' as const, value: t.archived, at: ms(t.archivedUpdatedAt) },
       ...(t.deleted ? [{ field: 'deleted' as const, value: true, at: ms(t.deletedUpdatedAt) }] : []),
     ],
   }));

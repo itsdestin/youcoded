@@ -79,36 +79,16 @@ async function write(chatId: string, patch: ChatModes): Promise<void> {
   });
 }
 
+/** The effort levels Claude Code's `--effort` flag takes. "auto" is not one: it means "the device's own", which is what a start without the flag gives. */
+const LAUNCH_EFFORTS: readonly string[] = ['low', 'medium', 'high', 'max'];
+export interface LaunchModes { effort?: string; fast?: boolean }
 /**
- * What to type into a chat that is starting again (a resume, a move) so it has ITS OWN effort and Fast mode, not whatever Claude Code starts with.
- * WHY only when it could differ: Claude Code keeps an effort level of its own (not "max") and a Fast mode as the default for new sessions (read from its program text, not run), which is this device's last choice;
- * a chat whose value already equals that needs nothing typed. "max" and Fast ON are session-only in Claude Code (a new session starts without them), so they are always typed.
+ * What a chat that is starting again (a resume, a move) is LAUNCHED with, so it has ITS OWN effort and Fast mode (2026-12-19; replaces typing `/effort` and `/fast` after the start).
+ * WHY at launch and not typed: a typed command is recorded in the chat file as a command row that every device (and every watcher) would draw, it races with Claude Code's own start-up prompts, and it
+ * could not be told apart from a command the person typed. Claude Code takes the effort as `--effort <level>` and Fast mode as `fastMode` in a `--settings` file; both apply to this session only and are
+ * not saved over the device's own default (a saved default comes only from the person's own `/effort` and `/fast`). A chat with no value of its own gets no flag: it starts as it always did.
  */
-export function commandsAtStart(own: ChatModes, last: { fast: boolean; effort: string }): string[] {
-  const out: string[] = [];
-  if (own.effort !== undefined && (own.effort !== last.effort || own.effort === 'max')) out.push(`/effort ${own.effort}\r`);
-  if (own.fast !== undefined && (own.fast !== last.fast || own.fast === true)) out.push(`/fast ${own.fast ? 'on' : 'off'}\r`);
-  return out;
-}
-
-export interface RestoreDeps {
-  conversationId: string;
-  /** True while a Claude Code question or a half-typed message holds the terminal (the same guard the typed /fast and /effort of a watching device use): nothing is typed then. */
-  blocked(): boolean;
-  /** Type one command into the chat's terminal. False: it could not be sent. */
-  send(text: string): boolean;
-  wait(ms: number): Promise<void>;
-}
-/**
- * Re-apply a chat's own effort and Fast mode after it started again. Waits while the terminal is held by a question (up to about 15 seconds), never types over one.
- * Returns what happened, for the log: 'nothing' (the chat has no value that differs), 'sent', or 'gave-up' (the terminal stayed busy; the chat keeps Claude Code's own values and the chip, which shows the recorded ones, is then not true until the next change: said in the log, never guessed).
- */
-export async function restoreChatModes(d: RestoreDeps): Promise<'nothing' | 'sent' | 'gave-up'> {
-  const cmds = commandsAtStart(await chatModesOf(d.conversationId), await deviceModes());
-  if (cmds.length === 0) return 'nothing';
-  for (let i = 0; i < 10; i++) {
-    if (!d.blocked()) { for (const c of cmds) if (!d.send(c)) return 'gave-up'; return 'sent'; }
-    await d.wait(1500);
-  }
-  return 'gave-up';
+export async function launchModesOf(conversationId: string): Promise<LaunchModes> {
+  const own = await chatModesOf(conversationId);
+  return { ...(own.effort !== undefined && LAUNCH_EFFORTS.includes(own.effort) ? { effort: own.effort } : {}), ...(own.fast !== undefined ? { fast: own.fast } : {}) };
 }

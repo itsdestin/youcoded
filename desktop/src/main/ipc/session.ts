@@ -201,7 +201,8 @@ async function meshChatFor(sessionId: string): Promise<string | null> {
   let chat = (w?.owns(sessionId) ? ui.chatOfVersion(w.versionOf(sessionId) ?? '') : null) ?? meshHost()?.chatIdForSession(sessionId) ?? null;
   if (!chat) {
     const id = ops().sessionIdMap.get(sessionId) || sessionId;
-    const candidate = `${ops().nativeHost.isNativeSessionId(id) ? 'native' : 'claude-code'}:${id}`;
+    // WHY through the alias (2026-12-19): a chat placed beside an older file runs under a fresh id; the chat is the one the placed file names
+    const candidate = ui.chatKeyFor(ops().nativeHost.isNativeSessionId(id) ? 'native' : 'claude-code', id);
     // benign: if the Mesh cannot say whether it knows the chat, the change stays on this device exactly as before this check existed
     chat = (await ui.knowsChat(candidate).catch(() => false)) ? candidate : null;
   }
@@ -215,7 +216,9 @@ async function meshChatFor(sessionId: string): Promise<string | null> {
 export async function chatKeysFor(sessionId: string): Promise<{ conversationId: string; meshChat: string | null; watched: boolean }> {
   const watched = remoteChats()?.owns(sessionId) === true;
   const meshChat = await meshChatFor(sessionId);
-  return { conversationId: watched ? sessionId : (ops().sessionIdMap.get(sessionId) || sessionId), meshChat, watched };
+  // WHY the chat's own id when the Mesh names one (2026-12-19): a placed chat runs under a fresh session id, but its effort and Fast mode are kept, and sent to the other devices, under the chat's id
+  const own = meshChat?.startsWith('claude-code:') ? meshChat.slice('claude-code:'.length) : null;
+  return { conversationId: watched ? sessionId : (own ?? (ops().sessionIdMap.get(sessionId) || sessionId)), meshChat, watched };
 }
 
 /**

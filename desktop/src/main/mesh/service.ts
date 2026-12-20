@@ -68,6 +68,7 @@ import { openWatchRetrying } from './open-watch';
 import { ControlLog, CONTROL_KINDS } from './control';
 import { INTERNAL_PROJECT_IDS, PERSONAL_PAGES_ID } from './files/internal-projects';
 import { pickCarried } from './carried-mode';
+import { cleanedSetting } from './control/settings';
 import { isRecordKey, fieldFits, SETTING_FIELDS, type SettingValue } from './control/settings';
 import { HostChange } from './host-change';
 import { becomeHost, loadAliases, loadAdoptions, saveAdoption, type BecomeHostResult, type BesideInfo } from './become-host';
@@ -1327,9 +1328,15 @@ export class MeshService {
     const row = (await this.chats()).find((r) => r.chatId === chat);
     if (row && (await moveHost()?.signInRefusal?.(row.runtime)) === 'signed-out') throw new Error('signed-out: this device has no working Claude sign-in');
     // WHY the seal's head is read BEFORE the takeover is written (permission mode moves with the chat, mesh/carried-mode.ts): afterwards the chat's current lease is this device's own, which has no seal. Only a takeover made AT the sealed head may use the mode sealed there.
-    const sealLines = o?.final?.lines ?? (o?.reason === 'chip' ? ((await this.sealOf(chat).catch(() => null /* benign: no readable seal: the chat then starts the way this device starts any chat */))?.lines ?? null) : null);
+    // WHY the lease too (2026-12-19, review): the value must belong to THIS holder's seal, not just to a head of the same length (see carried-mode.ts pickCarried)
+    let sealRef: { lease: string; lines: number } | null = null;
+    try {
+      const d0 = await this.hostChange.decision(chat); const lease = d0.versions[d0.main]?.hostEntry ?? null;
+      const lines = o?.final?.lines ?? (o?.reason === 'chip' ? ((await this.sealOf(chat))?.lines ?? null) : null);
+      sealRef = lease && lines !== null ? { lease, lines } : null;
+    } catch { sealRef = null; /* benign: no readable log: the chat then starts the way this device starts any chat */ }
     const entry = await this.takeOverEntry(chat, o);
-    this.#carry.set(chat, sealLines);
+    this.#carry.set(chat, sealRef);
     this.o.log('takeover-written', { chat: chat.slice(chat.indexOf(':') + 1, chat.indexOf(':') + 9) });   // (INFO, ids cut short, no chat words)
     // WHY: this device took the chat BACK on purpose, so "I handed it away" no longer holds
     await this.#handOver?.forgetHanded(chat);
@@ -1338,15 +1345,15 @@ export class MeshService {
     return entry;
   }
   /** Chats this device took over since the last time one started here, with the head each was taken at (null: not at a seal). Memory only: if the app restarts first, the chat simply starts the way this device starts any chat. */
-  readonly #carry = new Map<string, number | null>();
+  readonly #carry = new Map<string, { lease: string; lines: number } | null>();
   /**
    * The permission mode the chat had when it came here, ONCE (the first start after the takeover consumes it, so a later restart never re-applies an old, looser mode over the person's own change since). The app caps it
    * (mesh/carried-mode.ts chooseStartMode) before using it. Null: nothing was taken over here, or nothing was recorded.
    */
   async carriedModeFor(chat: string): Promise<import('./carried-mode').Carried | null> {
     if (!this.#carry.has(chat)) return null;
-    const lines = this.#carry.get(chat) ?? null; this.#carry.delete(chat);
-    return pickCarried(await this.settingsOf(chat), lines);
+    const seal = this.#carry.get(chat) ?? null; this.#carry.delete(chat);
+    return pickCarried(await this.settingsOf(chat), seal);
   }
   private async takeOverEntry(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string } }): Promise<string> {
     const p = this.#policy;
@@ -1640,8 +1647,9 @@ export class MeshService {
     const replyEndLines = Math.min(fin.lines, ends.length ? Math.max(...ends) + 1 : 0);
     await ctl.seal(chat, { lease: mv.hostEntry, lines: fin.lines, hash: fin.hash, replyEndLines });
     // WHY the mode is written with the seal (permission mode moves with the chat): the taker reads it only for this exact head (carried-mode.ts). A failure is only logged: the chat then starts the way the new device starts any chat, the safe direction.
-    const mode = moveHost()?.modeOf?.(chat);
-    if (mode) await this.setSetting(chat, 'sealedMode', `${fin.lines}:${mode}`).catch((e: unknown) => this.o.log('seal-mode-failed', { why: String(e).slice(0, 80) }));
+    // WHY `none` when the mode is unknown (2026-12-19, review): silence would let a taker fall back on an older seal's mode; `none` says "this holder's seal carries no mode"
+    const mode = moveHost()?.modeOf?.(chat) || 'none';
+    await this.setSetting(chat, 'sealedMode', `${mv.hostEntry.slice(0, 16)}:${fin.lines}:${mode}`).catch((e: unknown) => this.o.log('seal-mode-failed', { why: String(e).slice(0, 80) }));
     // WHY logged (run 18: a run could not confirm a seal was written): INFO, ids cut short and counts only, no chat words
     this.o.log('seal-written', { chat: chat.slice(chat.indexOf(':') + 1, chat.indexOf(':') + 9), lines: fin.lines, replyEndLines });
   }
@@ -1863,8 +1871,15 @@ export class MeshService {
     if (!this.#files || !this.#link) return false;
     await fs.promises.mkdir(folder, { recursive: true });
     // WHY a .gitignore and not a rule in the carrier: the staging step already honours a folder's own .gitignore, and a person who reads the folder sees why `.pins` does not travel. Written only when there is none (never over the person's own).
+    // WHY the older sync is checked first and is NOT a failure (2026-12-19, review): while the older two-way sync still manages Personal (the switch-over has not finished) the folder cannot be shared by both, and registering throws. That is an expected state, not an error, and
+    // it would have been reported at every start. The Pages folder simply waits; the start after the switch-over (when the older sync is push-only) registers it.
+    if (await this.oldSyncClaims(folder)) { this.o.log('pages-wait-older-sync', {}); return false; }
     const gi = path.join(folder, '.gitignore');
-    await fs.promises.writeFile(gi, '# This device\'s pinned pages stay on this device.\n.pins/\n', { flag: 'wx' }).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'EEXIST') throw e; });
+    const line = '.pins/';
+    const have = await fs.promises.readFile(gi, 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e; });
+    if (have === null) await fs.promises.writeFile(gi, `# This device's pinned pages stay on this device.\n${line}\n`, { flag: 'wx' }).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'EEXIST') throw e; });
+    // WHY appended when the person's own .gitignore lacks it (2026-12-19, review): their file stays theirs (nothing else is touched), but this device's pins must never be sent to the others
+    else if (!have.split(/\r?\n/).some((l) => /^\/?\.pins\/?$/.test(l.trim()))) await fs.promises.appendFile(gi, `${have === '' || have.endsWith('\n') ? '' : '\n'}# This device's pinned pages stay on this device.\n${line}\n`);
     await this.registerProject({ id: `project:${PERSONAL_PAGES_ID}`, kind: 'project', root: folder }, PERSONAL_PAGES_ID, { seedRoot: true });
     return true;
   }
@@ -2250,6 +2265,11 @@ export class MeshService {
     this.#foldedStrays.add(`claude-code:${path.basename(file, '.jsonl')}`);   // (its copy of the same file, if the feed made one before the report, is hidden from the chat list; nothing is deleted)
     await this.#feed?.rebind(chat);
   }
+  /**
+   * The Mesh's id for the chat a conversation id belongs to on THIS device (2026-12-19, review): a chat placed beside an older file runs under a FRESH id (become-host.ts newId), which is not the chat's own id; the placed file's alias
+   * names the chat. An id with no alias is the chat's own.
+   */
+  chatKeyFor(kind: 'claude-code' | 'native', conversationId: string): string { const k = `${kind}:${conversationId}`; return this.#aliasOf.get(k) ?? k; }
   /** The ids of the older files this device placed for `chat` (the journals), not counting the one it is bound to now. */
   leftoverSessionsOf(chat: string): string[] { const now = this.placedSessionOf(chat); const out: string[] = []; for (const [alias, c] of this.#aliasOf) { const id = alias.slice(alias.indexOf(':') + 1); if (c === chat && id !== now) out.push(id); } return out; }
   /**
@@ -2384,12 +2404,15 @@ export class MeshService {
   async settingsOf(key: string): Promise<Record<string, SettingValue>> { const log = isRecordKey(key) ? this.#records : this.#ctl; return log ? { ...(await log.row(key)).settings } : {}; }
   /** The signed time of the entry behind each folded setting (see ChatControl.settingsAt). */
   async settingTimesOf(key: string): Promise<Record<string, number>> { const log = isRecordKey(key) ? this.#records : this.#ctl; return log ? { ...(await log.row(key)).settingsAt } : {}; }
+  /** The flags (complete, priority, `tag:<id>`) the log holds for one chat. Read only; a flag nobody ever set is absent. */
+  async flagsOf(chat: string): Promise<Record<string, boolean>> { return this.#ctl ? { ...(await this.#ctl.row(chat)).flags } : {}; }
   async setSetting(key: string, field: string, value: SettingValue, at?: number, keepAt = false): Promise<boolean> {
     const log = isRecordKey(key) ? this.#records : this.#ctl;
     if (!log) throw new Error('the control log is not running');
     if (!fieldFits(field, key)) throw new Error('that setting does not belong to this record');
     const cur = (await log.row(key)).settings[field];
-    if (cur === value) return false;
+    // WHY the value is compared the way it would be stored (2026-12-19): a device holding text the Mesh would clean (a Windows line break, say) must find the Mesh already says it, or every start would add another entry
+    if (cur === value || (typeof value === 'string' && cur === cleanedSetting(field, value))) return false;
     // WHY a sticky field is never written back to false: once a stop, a removal or a delete is in the log it stays (settings.ts), and a write of false would only add an entry that loses
     if (SETTING_FIELDS[field].merge === 'sticky' && cur === true) return false;
     await log.setting(key, field, value, at, keepAt);
