@@ -3,7 +3,20 @@ import { isSendId } from './send-outcome-types'
 export type ClaudeControlRequest =
   | { kind: 'send-text'; text: string; sendId: string }
   | { kind: 'stop' }
-  | { kind: 'command'; command: 'model' | 'clear' | 'compact'; args?: string; notice?: 'model-switch' }
+  | { kind: 'command'; command: 'model' | 'clear' | 'compact' | 'autocompact'; args?: string; notice?: 'model-switch' }
+
+/** Claude Code's auto-compact size for one chat, as it is really running (main/claude-auto-compact.ts). */
+export interface AutoCompactState {
+  /** Tokens the chat can hold before Claude Code summarizes it; the whole model window when that is switched off. */
+  size: number
+  modelWindow: number
+  enabled: boolean
+  /** Set by the computer's environment, which outranks every setting the app can change. */
+  fixed?: true
+}
+
+/** The computer's refusal while a reply is being written; the popup has its own sentence for it. */
+export const AUTO_COMPACT_BUSY = 'turn-in-flight'
 
 export type ClaudeControlResult =
   | { status: 'accepted'; requestId: string; model?: string; claudeSessionId?: string }
@@ -36,7 +49,10 @@ export function isClaudeControlRequest(value: unknown): value is ClaudeControlRe
   switch (v.kind) {
     case 'send-text': return keys(['kind', 'text', 'sendId']) && bounded(v.text, 262144, false) && isSendId(v.sendId)
     case 'stop': return keys(['kind'])
-    case 'command': return keys(['kind', 'command', 'args', 'notice']) && ['model', 'clear', 'compact'].includes(v.command as string)
+    // WHY its own shape: Claude Code saves this argument in the user's settings, and with no argument it opens a menu in the
+    // terminal that nobody in the chat can see.
+    case 'command': if (v.command === 'autocompact') return keys(['kind', 'command', 'args']) && typeof v.args === 'string' && /^[1-9]\d{5,6}$/.test(v.args)
+      return keys(['kind', 'command', 'args', 'notice']) && ['model', 'clear', 'compact'].includes(v.command as string)
       && (v.args === undefined || bounded(v.args, 8192)) && (v.notice === undefined || v.notice === 'model-switch')
     default: return false
   }

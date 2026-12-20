@@ -158,6 +158,12 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/status-bar', 'dialog'),
   chat('chat/status-bar/themes', 'dialog'),
   chat('chat/context', 'dialog'),
+  // Claude Code's auto-compact size on the practice Claude Code chat (wb-1), one entry per state, and the divider an automatic compaction leaves.
+  ...(['standard', 'other', 'small', 'off', 'fixed'] as const).map((z) => ({ ...chat(`chat/context#auto-${z}`, 'dialog'), session: 'wb-1', params: { autoCompact: z }, newIn: 'after' as const })),
+  { ...chat('chat/context#auto-phone', 'dialog', 'narrow'), session: 'wb-1', params: { autoCompact: 'standard' }, viewport: { width: 390, height: 844 }, newIn: 'after' as const },
+  { ...chat('chat/context#auto-ask', 'dialog'), session: 'wb-1', params: { autoCompact: 'standard' }, open: [{ do: 'click', target: { role: 'tab', label: '200k' } }], newIn: 'after' as const },
+  { ...chat('chat/context#auto-busy', 'dialog'), session: 'wb-1', params: { autoCompact: 'standard', autoFit: 'busy' }, open: [{ do: 'click', target: { role: 'tab', label: '1M' } }], newIn: 'after' as const },
+  { ...chat('chat#auto-compacted', 'view'), session: 'wb-1', params: { autoCompact: 'standard' }, newIn: 'after' as const },
   // Card #342: the rebuilt popup on the practice ChatGPT/OpenRouter chat (wb-2), one entry per state.
   ...(['medium', 'standard', 'capped', 'local', 'fixed'] as const).map((z) => ({ ...chat(`chat/context#size-${z}`, 'dialog'), session: 'wb-2', params: { contextSize: z }, newIn: 'after' as const })),
   { ...chat('chat/context#size-count', 'dialog'), session: 'wb-2', params: { contextSize: 'medium' }, open: [{ do: 'click', target: { role: 'tab', label: 'Count' } }], newIn: 'after' as const },

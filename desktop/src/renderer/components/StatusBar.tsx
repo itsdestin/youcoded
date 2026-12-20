@@ -15,6 +15,7 @@ import { type WidgetId, type SessionRuntime, type RelevanceContext, nativeDispla
 import { FastIcon } from './Icons';
 import UpdatePanel from './UpdatePanel';
 import ContextPopup from './ContextPopup';
+import type { AutoCompactState } from '../../shared/claude-control-types';
 import OpenTasksChip from './OpenTasksChip';
 import { isAndroid, isRemoteMode, getCapabilities } from '../platform';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
@@ -40,7 +41,10 @@ interface SessionStats {
   outputTokens: number | null;
   cacheReadTokens: number | null;
   cacheCreationTokens: number | null;
+  /** The size the percentage is measured against: a Claude Code chat's auto-compact size (main/claude-auto-compact.ts). */
   contextTokens: number | null;
+  contextUsedTokens?: number | null;
+  autoCompact?: AutoCompactState;
   duration: number | null;       // seconds (converted from ms in statusline.sh)
   apiDuration: number | null;    // seconds (converted from ms in statusline.sh)
   linesAdded: number | null;
@@ -380,15 +384,11 @@ export function formatContextPill(
   return { value: `${pct}%`, suffix: 'Remaining' };
 }
 
-/** Tokens CONSUMED, derived from a percent-remaining reading and the window size.
- *  Used by the Claude Code chip, which is told the window and the percentage but
- *  never the raw used count (statusline.sh exposes `context_window_size` +
- *  `contextPercent`, not consumption). The native chip does NOT use this — it has
- *  a real measured used-token count and passes that straight through.
+/** Tokens CONSUMED, derived from a percent-remaining reading and the window size. A fallback
+ *  for a Claude Code chat whose status line gave no usable count (a very old version); every
+ *  other chip has a measured count and passes it straight through.
  *
- *  Necessarily APPROXIMATE: `pct` arrives already rounded to a whole number, so
- *  the result carries up to half a percent of the window as error. Fine for a
- *  glanceable pill; do not reuse it anywhere a token count must be exact. */
+ *  Necessarily APPROXIMATE: `pct` arrives already rounded to a whole number. */
 export function derivedUsedTokens(pct: number, windowTokens: number | null | undefined): number | null {
   if (windowTokens == null || windowTokens <= 0) return null;
   const clamped = Math.max(0, Math.min(100, pct));
@@ -1263,7 +1263,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
       {show('context') && contextPercent != null && (() => {
         const pill = formatContextPill(
           contextPercent,
-          derivedUsedTokens(contextPercent, sessionStats?.contextTokens),
+          sessionStats?.contextUsedTokens ?? derivedUsedTokens(contextPercent, sessionStats?.contextTokens),
           sessionStats?.contextTokens,
           contextDisplay,
         );
@@ -1819,11 +1819,12 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         onClose={() => setContextPopupOpen(false)}
         sessionId={sessionId ?? null}
         contextPercent={contextPercent ?? nativeChips?.contextPct ?? null}
-        // Card #342: the ring needs both numbers. A Claude Code chat is told only the
-        // window and the percent, so its used count is derived (approximate, like its chip).
-        usedTokens={contextPercent != null ? derivedUsedTokens(contextPercent, sessionStats?.contextTokens) : nativeChips?.contextUsedTokens ?? null}
+        // Card #342: the ring needs both numbers. The used count is derived (approximate, like
+        // the chip) only when Claude Code's own count is missing.
+        usedTokens={contextPercent != null ? sessionStats?.contextUsedTokens ?? derivedUsedTokens(contextPercent, sessionStats?.contextTokens) : nativeChips?.contextUsedTokens ?? null}
         windowTokens={sessionStats?.contextTokens ?? nativeContextLength ?? null}
         provider={provider === 'native' ? 'native' : 'claude'}
+        autoCompact={provider === 'native' ? null : sessionStats?.autoCompact ?? null}
         contextSize={provider === 'native' ? nativeContextSize ?? null : null}
         onDispatch={onDispatch ?? (() => {})}
       />

@@ -674,9 +674,22 @@ describe('SubagentWatcher default: existing helper files are not replayed', () =
     expect(looseData(emitted[0]).toolUseId).toBe('toolu_NEW');
   });
 
+  it('does not replay an existing file when the clock runs a tick behind the disk', async () => {
+    writeMeta(subagentsDir, 'old', 'Find bug', 'Explore');
+    appendLine(subagentsDir, 'old', toolUseLine('u-old', 'toolu_OLD', 'Read', { file_path: '/old' }));
+    index.recordParentAgentToolUse('toolu_parent', 'Find bug', 'Explore');
+    // WHY pinned to the file's own time: start() sees a clock 20 ms earlier, as a Windows clock tick can make it.
+    const born = fs.statSync(path.join(subagentsDir, 'agent-old.jsonl'));
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Math.floor(born.birthtimeMs || born.mtimeMs) - 20);
+    try { watcher.start(); } finally { clock.mockRestore(); }
+    await vi.waitFor(() => expect((watcher as any).perFile.has('old')).toBe(true), { timeout: SETTLE_MS });
+    await wait(200);
+    expect(emitted).toHaveLength(0);
+  });
+
   it('still reads a helper that first appears after start from its first byte', async () => {
     watcher.start();
-    await wait(20); // a helper made in the very same instant as start() counts as already there
+    await wait(150); // well past NEW_FILE_MARGIN_MS: a helper made in the very same instant as start() counts as already there
     index.recordParentAgentToolUse('toolu_parent', 'Find bug', 'Explore');
     writeMeta(subagentsDir, 'fresh', 'Find bug', 'Explore');
     appendLine(subagentsDir, 'fresh', toolUseLine('u1', 'toolu_F1', 'Read', { file_path: '/a' }));
