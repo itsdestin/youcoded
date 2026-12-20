@@ -8,7 +8,7 @@ import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { applyCloseChoices } from './state/close-prompt-writes';
-import { claimFirstMessage, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, takeSavedMessages, useTabsWithWaitingMessage, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, pastResumeModel, type PastChat, type HeldMessage } from './state/past-chat-reader';
+import { claimFirstMessage, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, takeSavedMessages, useTabsWithWaitingMessage, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, pastResumeModel, pastPickFits, type PastChat, type HeldMessage } from './state/past-chat-reader';
 import { holdHistoryUntilPage } from './state/session-fill';
 import { countTyping, movedOn, placeNow, wasStartedHere, type ScreenPlace } from './state/screen-place';
 import { sendWaitingOffScreen } from './state/waiting-send';
@@ -2970,7 +2970,13 @@ function AppInner() {
       const { resumeModel, binding } = pastResumeModel(c.provider, picked, resolved);
       // Whatever happens next is handled where every reopening ends (handleResumeSession).
       await handleResumeRef.current?.(c.sessionId, c.projectSlug, c.projectPath, resumeModel, undefined, undefined, c.provider, binding, c.name);
-    })();
+    })().catch(() => {
+      // WHY (review fix): a throw before handleResumeSession reaches its one end (bad saved model data, a synchronous
+      // failure while building the reopening) would skip its give-back and leave the message stuck in its bubble.
+      // Same as a reopening that did not happen: clear the claim, bubble down, words back in the box.
+      reopeningRef.current.delete(c.sessionId);
+      giveBackPastMessageRef.current(c.sessionId);
+    });
     return true;
   }, []);
   // The continue did not happen: the bubble comes down and the words go back in the past chat's box, on screen or not.
@@ -3307,6 +3313,10 @@ function AppInner() {
         cwd,
         runtime: 'antigravity',
         resumeSessionId: claudeSessionId,
+        // WHY (review fix): a family picked on the unopened chat's chip arrives as an 'antigravity' binding (pastResumeModel)
+        // and goes to main as the chat's model (AgyManager.resume uses it over the saved one). Never `resumeModel`: the
+        // Resume list fills that with a Claude alias even for an Antigravity row.
+        ...(nativeBinding?.providerId === 'antigravity' && nativeBinding.modelId ? { model: nativeBinding.modelId } : {}),
       }));
       if (!agySession) return false;
       if (launchInNewWindow && !agySession.reused) {
@@ -3541,8 +3551,10 @@ function AppInner() {
   }, []);
 
   // A past chat's tab stands in as the current chat for the screen around it (its folder, provider, name).
+  // WHY the antigravity pick too (review fix): the chip and picker read `model`, so a family picked on an unopened
+  // Antigravity chat shows at once, as a built-in pick does; it is then used when the chat is continued.
   const currentSession: any = sessions.find((s) => s.id === sessionId)
-    ?? (pastTab && sessionId === pastTab.tabId ? { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider, model: (pastPick?.tabId === pastTab.tabId && pastPick.choice.runtime === 'native' ? pastPick.choice.modelId : undefined) ?? pastTab.chat.lastUsedModel?.modelId } : undefined);
+    ?? (pastTab && sessionId === pastTab.tabId ? { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider, model: (pastPick?.tabId === pastTab.tabId && (pastPick.choice.runtime === 'native' || pastPick.choice.runtime === 'antigravity') ? pastPick.choice.modelId : undefined) ?? pastTab.chat.lastUsedModel?.modelId } : undefined);
   modelPickerProviderRef.current = currentSession?.provider;
   // A request made for one chat never carries over to another (a switch to a Claude tab must not open what an Antigravity chat could not).
   useEffect(() => { setModelPickerOpenRaw(false); }, [sessionId]);
@@ -5091,8 +5103,7 @@ function AppInner() {
         onPickForLater={pastOnScreen ? (c) => {
           const t = pastTabRef.current; if (!t) return;
           // WHY three-way (merge): master compared native vs not; with Antigravity a Claude pick must not land on an Antigravity chat either.
-          const own = t.chat.provider === 'native' ? 'native' : t.chat.provider === 'antigravity' ? 'antigravity' : 'claude';
-          if (c.runtime !== own) return;
+          if (!pastPickFits(t.chat.provider, c)) return;
           setPastPick({ tabId: t.tabId, choice: c });
           if (c.runtime === 'claude') { const alias = matchModelAlias(c.alias); if (alias !== 'unknown') setSessionModels((m) => new Map(m).set(t.tabId, alias)); }
         } : undefined}

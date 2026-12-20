@@ -16,6 +16,7 @@
 //   2. the first message, waiting for the restarted chat's own message box to send it.
 import { useSyncExternalStore } from 'react';
 import type { PastSession } from '../../shared/types';
+import { isClaudeCode } from '../../shared/session-capabilities';
 import { clearRecoveryDraft, flushRecoveryDrafts, readRecoveryDraft, recoveryDraftIds, writeRecoveryDraft } from './draft-recovery';
 
 // lastUsedModel: the status bar shows it before the chat is continued (Destin, 2026-12-07: "model unknown" should
@@ -128,9 +129,22 @@ export function useFirstMessagePending(tabId: string): boolean {
 export function resetHeldMessages(): void { byConversation.clear(); byTab.clear(); }
 
 /** A model picked on an inactive chat's chip (the shape ModelPicker hands back). */
-// WHY the antigravity member (merge): ModelPicker's choice has three engines on this branch; an Antigravity chat is
-// resumed with no model at all (the agent is Antigravity's own), so its pick is accepted here and ignored below.
+// WHY the antigravity member (merge): ModelPicker's choice has three engines on this branch. The chip on an unopened
+// Antigravity chat offers Antigravity's own families, so that pick is carried into the resume below, like the others.
 export type PastModelPick = { runtime: 'claude'; alias: string } | { runtime: 'native'; providerId: string; modelId: string } | { runtime: 'antigravity'; modelId?: string };
+
+/**
+ * Whether a model picked on an inactive chat's chip belongs to that chat's own engine. WHY its own function (review
+ * fix after the merge with master, which compared only "built-in or not"): with Antigravity there are three engines,
+ * and a Claude pick must not land on an Antigravity chat (nor the reverse); a pure check is what a test can pin.
+ */
+export function pastPickFits(provider: string | undefined, pick: PastModelPick): boolean {
+  switch (pick.runtime) {
+    case 'native': return provider === 'native';
+    case 'antigravity': return provider === 'antigravity';
+    case 'claude': return isClaudeCode(provider);
+  }
+}
 
 /**
  * The model an inactive chat is continued on. WHY (Destin, 2026-12-11: "i dont like that it asks me for a model when
@@ -146,6 +160,10 @@ export function pastResumeModel(
     const binding = pick?.runtime === 'native' ? { providerId: pick.providerId, modelId: pick.modelId } : resolved ?? undefined;
     return { binding, ask: !binding };
   }
-  if (provider === 'antigravity') return { ask: false };
+  // WHY a binding with providerId 'antigravity' (review fix, was: no model at all, so a chip pick was silently dropped):
+  // the resume's Claude-alias slot also carries the Resume list's Claude model for Antigravity rows, so the family
+  // rides in the binding slot, which no other caller fills for Antigravity. No pick (or agy's "default" row, which
+  // has no id) means none: main then reopens the chat on its saved family.
+  if (provider === 'antigravity') return { ...(pick?.runtime === 'antigravity' && pick.modelId ? { binding: { providerId: 'antigravity', modelId: pick.modelId } } : {}), ask: false };
   return { resumeModel: pick?.runtime === 'claude' ? pick.alias : undefined, ask: false };
 }

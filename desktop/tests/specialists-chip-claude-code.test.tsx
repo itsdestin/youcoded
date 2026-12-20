@@ -374,3 +374,21 @@ describe('helpers the computer says are running', () => {
     expect(ccRunFromCard('tu-1', card, { id: 't', kind: 'agent' })!.elapsedUnknown).toBe(true);
   });
 });
+
+// Review fix after the merge with master (task 40): RunStatusLine takes this branch's `canResume` and master's
+// `waiting` together; each must keep its own meaning when the other is set.
+describe('RunStatusLine with both options', () => {
+  const r = (over: Partial<SpecialistRunView>): SpecialistRunView => ({ childId: 'c1', parentToolCallId: 't1', agentType: 'x', title: 'T', background: false, status: 'running', startedAt: 0, ...over } as SpecialistRunView);
+  it('running and waiting reads "Waiting…", whatever canResume says', () => {
+    render(<RunStatusLine run={r({})} elapsedUnknown canResume={false} waiting />);
+    expect(screen.getByTestId('specialist-status-line').textContent).toBe('Waiting on its own background work');
+  });
+  it('stopped with canResume false offers no pick-up, and a stale waiting flag adds nothing', () => {
+    render(<RunStatusLine run={r({ status: 'interrupted', endedAt: 0 })} elapsedUnknown canResume={false} waiting />);
+    expect(screen.getByTestId('specialist-status-line').textContent).toBe('Stopped');
+  });
+  it('stopped with canResume true still offers it while waiting is set', () => {
+    render(<RunStatusLine run={r({ status: 'interrupted', endedAt: 0 })} elapsedUnknown canResume waiting />);
+    expect(screen.getByTestId('specialist-status-line').textContent).toBe('Stopped — the assistant can pick this back up');
+  });
+});

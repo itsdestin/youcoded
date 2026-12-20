@@ -43,11 +43,6 @@ function antigravityWay(state: AgyAccountStatus['state'], installHere: boolean):
   return { id: 'antigravity', label: 'Log in with Google Antigravity' };
 }
 
-/** "A", "A or B", "A, B or C". */
-function orList(items: string[]): string {
-  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`;
-}
-
 // WHY these words: every fact is something the user can check for themselves, and none
 // claims what a company does with their messages beyond "it goes to them" — the
 // error-message rule's "never invent a cause" applied to promises.
@@ -55,21 +50,21 @@ function orList(items: string[]): string {
 // cannot start programs. Since 2026-12-10 an iPhone on iOS 27 runs Claude Code in "the box" (capabilities.claudeCode);
 // on an older iPhone, offering "Log in with Claude" would end in an install that can never succeed, so the button is
 // left out there and one sentence says where a Claude plan does work.
-function groups(chatGpt: boolean, claude: boolean, antigravity: AgyAccountStatus['state'] | null, installHere: boolean): Group[] {
-  // WHY built from a list (merge: master's no-Claude iPhone wording + this branch's Antigravity wording): each
-  // combination gives exactly the sentence either side wrote for it ("Claude or ChatGPT", "Claude, ChatGPT or
-  // Google", "ChatGPT"; "as in its own app" when only one company is left).
-  const plans = [...(claude ? ['Claude'] : []), 'ChatGPT', ...(antigravity ? ['Google'] : [])];
-  const companies = [...(claude ? ['Anthropic'] : []), 'OpenAI', ...(antigravity ? ['Google'] : [])];
+function groups(chatGpt: boolean, claude: boolean, agyOffered: AgyAccountStatus['state'] | null, installHere: boolean): Group[] {
+  // WHY Antigravity only alongside Claude (review fix after the merge with master): "no Claude" happens only on an
+  // older iPhone, where Antigravity is never offered (it needs a computer). Making the pair impossible here keeps
+  // the page to the three sentence pairs either side actually wrote and Destin approved, instead of composing a
+  // "ChatGPT or Google" wording nobody has seen if one of those gates ever changes.
+  const antigravity = claude ? agyOffered : null;
   return [
     {
       id: 'plan',
       title: 'A plan you already pay for',
       badge: 'No extra cost',
-      summary: `Use your ${orList(plans)} subscription.`,
+      summary: !claude ? 'Use your ChatGPT subscription.' : antigravity ? 'Use your Claude, ChatGPT or Google subscription.' : 'Use your Claude or ChatGPT subscription.',
       facts: [
         { kind: 'cost', text: 'Included in your plan. Its usage limits apply.' },
-        { kind: 'privacy', text: companies.length === 1 ? `Messages go to ${companies[0]}, as in its own app.` : `Messages go to ${orList(companies)}, as in their own apps.` },
+        { kind: 'privacy', text: !claude ? 'Messages go to OpenAI, as in its own app.' : antigravity ? 'Messages go to Anthropic, OpenAI or Google, as in their own apps.' : 'Messages go to Anthropic or OpenAI, as in their own apps.' },
         { kind: 'good', text: 'The strongest models.' },
       ],
       ways: [...(claude ? [{ id: 'claude' as const, label: 'Log in with Claude' }] : []), ...(chatGpt ? [{ id: 'chatgpt' as const, label: 'Log in with ChatGPT' }] : []), ...(antigravity ? [antigravityWay(antigravity, installHere)] : [])],
