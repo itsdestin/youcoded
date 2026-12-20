@@ -29,6 +29,14 @@ describe('helpers', () => {
     expect(bg(run(...launch('A'), work([])), 'A')?.status).toBe('running');
     expect(bg(run(...launch('A'), work([], true)), 'A')?.status).toBe('completed');
   });
+  it('a failure reported before the list let go of the helper is still a failure', () => {
+    const s = run(...launch('A'), work([agent('A')]), notice('A', { status: 'failed' }), work([]), work([], true));
+    expect(bg(s, 'A')?.status).toBe('failed');
+  });
+  it('an earlier run’s failure is not read as the end of a later run', () => {
+    const s = run(...launch('A'), notice('A', { status: 'failed' }), work([agent('A')]), work([], true));
+    expect(bg(s, 'A')?.status).toBe('completed');
+  });
   it('a late notice still says how it ended', () => {
     expect(bg(run(...launch('A'), work([], true), notice('A', { status: 'failed' })), 'A')?.status).toBe('failed');
   });
@@ -46,6 +54,19 @@ describe('commands', () => {
     const listed = run(...launch('C', 'Bash'), work([{ id: 'tC', kind: 'command' }], true));
     expect(backgroundCommandList(listed.get(S)!)).toHaveLength(1);
     expect(backgroundCommandList(chatReducer(listed, work([], true)).get(S)!)[0].status).toBe('completed');
+  });
+});
+
+describe('a workflow whose card is not loaded', () => {
+  const progress = { type: 'WORKFLOW_PROGRESS', sessionId: S, toolUseId: 'w', progress: { runId: 'r', helpers: [] } } as ChatAction;
+  const over = (s: ChatState) => s.get(S)!.workflowRuns!.w.over;
+  it('ends when Claude Code exits, or when its settled list has no workflow', () => {
+    expect(over(run(progress, { type: 'SESSION_PROCESS_EXITED', sessionId: S, exitCode: 0 } as ChatAction))).toBe(true);
+    expect(over(run(progress, work([], true)))).toBe(true);
+  });
+  it('keeps running while the list has one, or before the list is settled', () => {
+    expect(over(run(progress, work([{ id: 'x', kind: 'workflow' }], true)))).toBeUndefined();
+    expect(over(run(progress, work([])))).toBeUndefined();
   });
 });
 

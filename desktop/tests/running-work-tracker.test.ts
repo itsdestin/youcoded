@@ -115,4 +115,21 @@ describe('RunningWorkTracker', () => {
     expect(r.last().items).toEqual([]);
     expect(r.sent.some((w) => w.settled)).toBe(false);
   });
+  it('a tool hook landing just after the helper stopped does not bring it back; a later run does', () => {
+    const r = rig();
+    r.hook(launch('A')); r.hook(stop([['subagent', 'A']], 'A'));
+    r.hook({ hook_event_name: 'PostToolUse', tool_name: 'Read', agent_id: 'A' });
+    expect(r.last().items).toEqual([]);
+    r.advance(3_000); r.hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', agent_id: 'A' });
+    expect(shape(r.last())).toEqual(['agent']);
+  });
+  it('a list with a kind it cannot read never ends anything; a documented kind no chip shows does not matter', () => {
+    const r = rig();
+    r.hook(bash('c')); r.advance(3_000);
+    r.hook(stop([['renamed', 'c'], ['brand new', 'x']])); r.advance(10_000);
+    expect(shape(r.last())).toEqual(['command']);
+    expect(r.last().settled).toBe(false);
+    r.hook(stop([['MCP task', 'm']])); r.advance(5_000);
+    expect(r.last()).toEqual({ items: [], settled: true });
+  });
 });

@@ -330,6 +330,10 @@ describe('helpers the computer says are running', () => {
     renderChip([...done, work([{ id: 'task-a1', kind: 'agent', label: 'Old review' }])]);
     expect(chipLabel()).toBe('1 Subagent');
   });
+  it('counts a new helper once when the list names it before its card has an id', () => {
+    renderChip([toolUse('a1', 'Agent', { description: 'New review' }), work([{ id: 'fresh', kind: 'agent', label: 'New review' }])]);
+    expect(chipLabel()).toBe('1 Subagent');
+  });
   it('a helper given new work shows this run’s time, not the time since its first launch', () => {
     const card = agentCard({ status: 'complete', ccBackground: { taskId: 't', status: 'running' }, subagentSegments: [seg({ timestamp: 1_000 })] });
     expect(ccRunFromCard('tu-1', card, { id: 't', kind: 'agent', startedAt: 900_000 })!.run.startedAt).toBe(900_000);

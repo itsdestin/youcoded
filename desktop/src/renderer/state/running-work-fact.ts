@@ -8,6 +8,7 @@
 import type { CcBackgroundRun, ToolCallState } from '../../shared/types';
 import type { ChatAction, ChatState, SessionChatState } from './chat-types';
 import { settleCommands } from './background-commands';
+import { endUnloadedWorkflows } from './workflow-progress-fact';
 
 const taskIdOf = (card: ToolCallState): string | undefined => card.ccBackground?.taskId ?? card.agentId;
 
@@ -28,7 +29,9 @@ function reconcile(session: SessionChatState): SessionChatState {
     if (item) {
       if (bg?.status !== 'running' || !!bg.waiting !== !!item.waiting) next = { taskId, status: 'running', ...(item.waiting ? { waiting: true } : {}) };
     } else if (work.settled && bg?.status === 'running') {
-      next = { taskId, status: 'completed' };
+      // How it ended, when a notice said so before the list let go of it; "finished" only when nothing ever did.
+      const known = session.ccBackgroundOutcomes[taskId];
+      next = known && known.status !== 'running' ? { ...known, taskId } : { taskId, status: 'completed' };
     }
     if (!next) continue;
     if (toolCalls === session.toolCalls) toolCalls = new Map(toolCalls);
@@ -38,8 +41,9 @@ function reconcile(session: SessionChatState): SessionChatState {
   const backgroundCommands = work.settled
     ? settleCommands(session.backgroundCommands, (c) => c.provider === 'claude-code' && !!c.taskId && !byId.has(c.taskId), { status: 'completed' })
     : session.backgroundCommands;
-  return toolCalls === session.toolCalls && backgroundCommands === session.backgroundCommands
-    ? session : { ...session, toolCalls, backgroundCommands };
+  const workflowRuns = work.settled && !work.items.some((i) => i.kind === 'workflow') ? endUnloadedWorkflows(session) : session.workflowRuns;
+  return toolCalls === session.toolCalls && backgroundCommands === session.backgroundCommands && workflowRuns === session.workflowRuns
+    ? session : { ...session, toolCalls, backgroundCommands, workflowRuns };
 }
 
 /** Returns the new state for RUNNING_WORK_CHANGED (the same state when nothing changed), or null for any other action. */
@@ -51,15 +55,25 @@ export function applyRunningWork(state: ChatState, action: ChatAction): ChatStat
   const prev = session.runningWork;
   const same = !!prev && prev.settled === action.work.settled && JSON.stringify(prev.items) === JSON.stringify(action.work.items);
   const listed = same ? session : { ...session, runningWork: action.work };
-  const fixed = reconcile(listed);
+  let fixed = reconcile(listed);
   if (fixed === session) return state;
+  // A helper that had ended and is listed again is on a NEW run: its earlier outcome must not be read as this run's end.
+  const outcomes = { ...fixed.ccBackgroundOutcomes };
+  let forgot = false;
+  for (const [cardId, card] of fixed.toolCalls) {
+    const was = session.toolCalls.get(cardId)?.ccBackground?.status;
+    if (card.ccBackground?.status !== 'running' || !was || was === 'running' || !outcomes[card.ccBackground.taskId]) continue;
+    delete outcomes[card.ccBackground.taskId];
+    forgot = true;
+  }
+  if (forgot) fixed = { ...fixed, ccBackgroundOutcomes: outcomes };
   const next = new Map(state);
   next.set(action.sessionId, fixed);
   return next;
 }
 
 /** After an action that can write a card's background state from older information — an end notice, an older history
- *  page, a launch receipt read late — put back what the computer says is running. */
+ *  page — put back what the computer says is running. */
 export function keepCardsWithRunningWork(state: ChatState, id: string, action: ChatAction): ChatState {
   if (action.type !== 'TRANSCRIPT_BACKGROUND_TASK' && action.type !== 'HISTORY_PAGE_LOADED') return state;
   const session = state.get(id);

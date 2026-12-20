@@ -29,7 +29,7 @@ import { updatePendingSendEntry } from './pending-send-entry';
 import { interruptedAssistantTurns } from './interrupted-turn';
 import { applyBrowserAsk } from './browser-ask-fact';
 import { applyPeerDelivery } from './peer-delivery-fact';
-import { applyWorkflowProgress } from './workflow-progress-fact';
+import { applyWorkflowProgress, endUnloadedWorkflows } from './workflow-progress-fact';
 import { applyRunningWork, keepCardsWithRunningWork } from './running-work-fact';
 import { touchTurnTime } from './turn-time';
 
@@ -1240,7 +1240,8 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       const exited = next.get(action.sessionId);
       if (!exited) return state;
       // Nothing is running any more, whatever the computer's last list said.
-      const session = exited.runningWork ? { ...exited, runningWork: undefined } : exited;
+      const workflowRuns = endUnloadedWorkflows(exited);
+      const session = exited.runningWork || workflowRuns !== exited.workflowRuns ? { ...exited, runningWork: undefined, workflowRuns } : exited;
       const hadInFlight = session.isThinking || session.activeTurnToolIds.size > 0;
       // Claude Code's background helpers and commands die with its process,
       // and no notice will ever say so — without this their cards spin forever.

@@ -298,6 +298,13 @@ export function useSpecialistSummary(sessionId: string | undefined): SpecialistS
     // Running helpers whose card is on an older page that is not loaded: real work, so counted and listed (2026-12-19 —
     // this was the chip saying "8 finished" while two helpers started days earlier were working). The stand-in card
     // carries only what Claude Code's list says.
+    // WHY the label check: the launch hook can beat the card's receipt, and until that lands the card has no id to match, so
+    // one new helper would briefly count as two.
+    for (const tool of session.toolCalls.values()) {
+      if (unseen.size === 0) break;
+      if (tool.toolName !== 'Agent' || tool.status !== 'running' || tool.agentId || tool.ccBackground) continue;
+      for (const i of unseen.values()) if (i.label && i.label === tool.input.description) { unseen.delete(i.id); break; }
+    }
     for (const i of unseen.values()) {
       const tool = {
         toolUseId: i.id, toolName: 'Agent', status: 'running', agentId: i.id,

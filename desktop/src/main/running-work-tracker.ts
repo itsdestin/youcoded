@@ -25,12 +25,16 @@ const FRESH_MS = 2_000;
 const KIND: Record<string, RunningWorkItem['kind'] | undefined> = {
   subagent: 'agent', shell: 'command', monitor: 'watcher', workflow: 'workflow',
 };
+/** Documented kinds no chip shows. Any OTHER unknown kind means the list cannot be fully read, so it may not end anything. */
+const UNSHOWN = /teammate|cloud|mcp/i;
 
 interface SessionWork {
   items: Map<string, RunningWorkItem & { seenAt: number }>;
   /** Who started each task, and what each helper is called. Kept after the work ends: a resumed helper needs both. */
   owners: Map<string, string>;
   names: Map<string, { label?: string; agentType?: string }>;
+  /** When each helper last stopped: a tool hook of that same run can land just after it. */
+  stoppedAt: Map<string, number>;
   timer?: unknown;
   lastSent: string;
 }
@@ -63,10 +67,10 @@ export class RunningWorkTracker {
         if (payload.source === 'startup' || payload.source === 'resume') this.reset(sessionId);
         return;
       case 'PreToolUse':
-        if (agentId) this.agentActive(sessionId, agentId);
+        if (agentId) this.agentActive(sessionId, agentId, true);
         return;
       case 'PostToolUse':
-        if (agentId) this.agentActive(sessionId, agentId);
+        if (agentId) this.agentActive(sessionId, agentId, true);
         this.toolDone(sessionId, payload, agentId);
         return;
       case 'SubagentStart':
@@ -102,7 +106,7 @@ export class RunningWorkTracker {
 
   private session(id: string): SessionWork {
     let s = this.sessions.get(id);
-    if (!s) { s = { items: new Map(), owners: new Map(), names: new Map(), lastSent: '[]' }; this.sessions.set(id, s); }
+    if (!s) { s = { items: new Map(), owners: new Map(), names: new Map(), stoppedAt: new Map(), lastSent: '[]' }; this.sessions.set(id, s); }
     return s;
   }
 
@@ -110,16 +114,18 @@ export class RunningWorkTracker {
     const s = this.sessions.get(sessionId);
     if (!s) return;
     this.disarm(s);
-    s.items.clear(); s.owners.clear();
+    s.items.clear(); s.owners.clear(); s.names.clear(); s.stoppedAt.clear();
     this.send(sessionId, s, false);
   }
 
   /** A helper we know did something: it is working, not waiting or finished. An unknown id is not counted (see the header). */
-  private agentActive(sessionId: string, id: string): void {
+  private agentActive(sessionId: string, id: string, fromTool = false): void {
     const s = this.sessions.get(sessionId);
     if (!s || !s.names.has(id)) return;
     const prev = s.items.get(id);
     if (prev && !prev.waiting) return; // the common case: every tool call of a working helper lands here
+    // WHY: a late tool hook from the run that just stopped would put the helper back as "working" with nothing left to end it.
+    if (fromTool && this.now() - (s.stoppedAt.get(id) ?? -Infinity) < FRESH_MS) return;
     this.add(s, id, 'agent', { ...s.names.get(id), startedAt: prev?.startedAt ?? (prev ? undefined : this.now()) });
     this.send(sessionId, s, false);
   }
@@ -165,6 +171,7 @@ export class RunningWorkTracker {
 
   /** Claude Code's full list. `stopping` is the helper whose own stop carried it (still listed as running, but it is not). */
   private readList(sessionId: string, raw: unknown, stopping: string | undefined): void {
+    if (stopping) this.sessions.get(sessionId)?.stoppedAt.set(stopping, this.now());
     if (!Array.isArray(raw)) {
       // An older Claude Code: a stop is all we are told, so the helper is simply over, as before this list existed.
       const s = this.sessions.get(sessionId);
@@ -174,11 +181,13 @@ export class RunningWorkTracker {
     const s = this.session(sessionId);
     const before = new Map(s.items);
     const next: SessionWork['items'] = new Map();
+    let readable = true;
     for (const t of raw.map(obj)) {
       const id = str(t.id);
-      const kind = KIND[String(t.type)];
-      if (!id || !kind) continue; // a kind no chip shows (a teammate, a cloud session, an MCP task)
+      if (!id) continue;
       const prev = before.get(id);
+      const kind = KIND[String(t.type)] ?? prev?.kind; // a renamed kind is still the work we saw launched
+      if (!kind) { if (!UNSHOWN.test(String(t.type))) readable = false; continue; }
       const label = str(t.description) ?? str(t.name) ?? prev?.label;
       const agentType = str(t.agent_type) ?? prev?.agentType;
       if (kind === 'agent') s.names.set(id, { label, agentType });
@@ -207,7 +216,7 @@ export class RunningWorkTracker {
     }
     s.items = next;
     this.send(sessionId, s, false);
-    this.arm(sessionId, s);
+    if (readable) this.arm(sessionId, s); else this.disarm(s);
   }
 
   private arm(sessionId: string, s: SessionWork): void {
