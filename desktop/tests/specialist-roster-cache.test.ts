@@ -3,7 +3,7 @@
  * Task 10 — the per-cwd roster cache's four states (loading/ready/failed/
  * unavailable), and the exact 'not-implemented-on-mobile' string that flips a
  * response into 'unavailable' rather than the retryable 'failed'. Pinned
- * separately from specialist-envelope.test.tsx because these are cache-shape
+ * separately from specialist-results-in-the-chat.test.tsx because these are cache-shape
  * facts, not component-rendering ones — see NOT_IMPLEMENTED_ON_MOBILE's own
  * WHY in hooks/useSpecialists.ts for why the distinction matters (a 'failed'
  * roster shows a Retry button that would never work against a host that
@@ -39,7 +39,7 @@ describe('roster cache states', () => {
 
   // The exact shape SessionService.kt (Android) and an un-upgraded remote
   // peer answer with — RESOLVES (never rejects), `ok: false`, and this exact
-  // error string. tests/ipc-channels.test.ts pins the Kotlin side; this pins
+  // error string. The retired Kotlin service answered this way; this pins
   // that the renderer reads it as 'unavailable', not 'failed'.
   it('reads the not-implemented-on-mobile shape as unavailable, not failed', async () => {
     mockList(async () => ({ ok: false, error: NOT_IMPLEMENTED_ON_MOBILE }));

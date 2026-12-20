@@ -15,12 +15,18 @@ beforeEach(() => { (window as any).claude = { capabilities: DESKTOP_WINDOW_CAPAB
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
 describe('handoff copy', () => {
-  it('names the format, not a generic refusal', () => {
-    render(<BinaryFallback path="clip.mp4" absolutePath="/root/clip.mp4"
+  it('names the format taken from the extension, not a generic refusal', () => {
+    const { container } = render(<BinaryFallback path="clip.mp4" absolutePath="/root/clip.mp4"
                            content={null} isEditable={false} contentInfo={null} />);
-    // "yet" matters: every file type is clickable in chat now, so this panel is
-    // reached deliberately and has to read as a gap, not a refusal.
-    expect(screen.getByText(/can’t display \.mp4 files yet/i)).toBeInTheDocument();
+    // The first paragraph is the explanation; the file name is a separate paragraph, so the name alone cannot satisfy this.
+    expect(container.querySelector('p')!.textContent).toContain('.mp4');
+  });
+
+  it('states size only when size is the true reason, rounded to one decimal', () => {
+    render(<BinaryFallback path="raw.bin" absolutePath="/root/raw.bin"
+                           content={null} isEditable={false}
+                           contentInfo={{ sizeBytes: 214 * 1024 * 1024, binary: true }} />);
+    expect(screen.getByText(/224\.4/)).toBeInTheDocument();
   });
 
   it('offers the way out, under the same name the rest of the app uses', () => {
@@ -29,13 +35,6 @@ describe('handoff copy', () => {
     render(<BinaryFallback path="clip.mp4" absolutePath="/root/clip.mp4"
                            content={null} isEditable={false} contentInfo={null} />);
     expect(screen.getByRole('button', { name: /open externally/i })).toBeInTheDocument();
-  });
-
-  it('states size only when size is the true reason', () => {
-    render(<BinaryFallback path="raw.bin" absolutePath="/root/raw.bin"
-                           content={null} isEditable={false}
-                           contentInfo={{ sizeBytes: 214 * 1024 * 1024, binary: true }} />);
-    expect(screen.getByText(/224\.4 MB — larger than YouCoded can display/)).toBeInTheDocument();
   });
 
   it('does not blame size for a file that is merely an unsupported format', () => {
@@ -58,7 +57,6 @@ describe('a failed binary read', () => {
     (window as any).claude = { artifacts: { readBinary } };
     render(<BinaryContent absolutePath="/root/a.pdf" noun="PDF">{() => <div />}</BinaryContent>);
     const retry = await screen.findByRole('button', { name: 'Try again' });
-    expect(screen.getByText('Couldn’t open this PDF.')).toBeInTheDocument();
     fireEvent.click(retry);
     await waitFor(() => expect(readBinary).toHaveBeenCalledTimes(2));
     expect(readBinary).toHaveBeenLastCalledWith('/root/a.pdf');

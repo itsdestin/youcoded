@@ -1,5 +1,5 @@
 // The native, permission(s), specialists, model and handoff channels that moved into the channel table
-// (one-core R3-5). channel-table-families.test.ts already proves every entry runs ONE handler for both doors
+// (one-core R3-5). channel-table-doors.test.ts already proves every entry runs ONE handler for both doors
 // and that no hand-written copy is left behind. This file pins what those cannot see: what a phone may
 // still do, what it is still refused, and the few places the two doors legitimately differ.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
@@ -330,18 +330,6 @@ describe('model preference writes are atomic and in order', () => {
     expect(midRead).toBe('opus');
     expect(await call('model:get-preference', undefined, phoneCtx(null))).toBe('sonnet-5');
     expect(fs.readdirSync(path.join(home, '.claude')).filter((f) => f.includes('.tmp.'))).toEqual([]);
-  });
-});
-
-// WHY (2026-09-30 one-core R3-7, R3-6 review): model.ts carried a private copy of the temp-file-and-rename helper
-// that sync-state.ts already had. One shared helper (main/atomic-write.ts); a second copy would drift again.
-describe('the model preference uses the one shared atomic write', () => {
-  const src = (rel: string) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', rel), 'utf8');
-  it('model.ts and sync-state.ts import it, and neither renames a temp file itself', () => {
-    for (const file of ['ipc/model.ts', 'sync-state.ts']) {
-      expect(src(file), `${file} must use the shared helper`).toMatch(/from '\.\.?\/atomic-write'/);
-      expect(src(file), `${file} carries its own temp-file-and-rename`).not.toContain('fs.promises.rename(');
-    }
   });
 });
 

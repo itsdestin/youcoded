@@ -1,12 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { assignSpecialistName, POOL_SIZE } from '../src/main/harness/specialists/names';
 
-// ---- Task 8: the naming easter egg -----------------------------------------
-// Each specialist child gets a fun, alliterative title ("Rowan the Relentless
-// Researcher") instead of a bare role label — the descriptor alliterates with
-// the role, and the first name is drawn without replacement per parent (the
-// caller owns the `taken` set and re-adds each drawn name before the next
-// call, mirroring how the host will use this against its per-parent set).
+// The caller owns the `taken` set and re-adds each drawn name before the next call, as the host does per parent.
 
 describe('assignSpecialistName', () => {
   it('titles alliterate with the role and draw without replacement', () => {

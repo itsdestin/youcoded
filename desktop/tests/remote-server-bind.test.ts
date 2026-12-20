@@ -13,7 +13,7 @@ import { EventEmitter } from 'events';
  * mocked to hand back that address, exactly as it would hand back a real tailnet IP — the code
  * under test (`start()` binding to `this.bindAddress`) does not know or care which address it is.
  *
- * `ws` is intentionally left unmocked here (unlike tests/remote-server.test.ts): the WebSocketServer
+ * `ws` is intentionally left unmocked here (unlike tests/remote-access-server.test.ts): the WebSocketServer
  * just attaches upgrade handling to the real http.Server, and no test below opens a socket to it.
  */
 
@@ -41,7 +41,7 @@ vi.mock('../src/main/remote-config', async () => {
 });
 
 function makeServer() {
-  // Typed `any`, matching tests/remote-server.test.ts: RemoteServer's real SessionManager/
+  // Typed `any`, matching tests/remote-access-server.test.ts: RemoteServer's real SessionManager/
   // HookRelay types carry many fields these tests never touch, and this file only exercises
   // start()'s bind/error paths.
   const mockSessionManager: any = Object.assign(new EventEmitter(), {
@@ -83,7 +83,7 @@ describe('the listener is private by construction', () => {
 
     await server.start();
 
-    // Reach into the private httpServer the way tests/remote-files.test.ts reaches into
+    // Reach into the private httpServer the way tests/files-from-a-phone.test.ts reaches into
     // other private state — there is no public accessor, and adding one only for a test
     // would be a larger change than the pin it replaces.
     const address = (server as any).httpServer.address();
@@ -97,6 +97,26 @@ describe('the listener is private by construction', () => {
     server = new RemoteServer(mockSessionManager, mockHookRelay, config);
     await server.start();
     expect((server as any).wss.options.perMessageDeflate).toMatchObject({ threshold: 1024, zlibDeflateOptions: { level: 1 } });
+  });
+
+  // WHY: this page is readable by anyone who can reach the port without signing in. If it ever
+  // also listed paired devices or sessions, a stranger could see who uses this computer before
+  // knowing the password. It must say exactly one thing: whether a password still needs setting.
+  it('/remote-state tells a not-signed-in visitor one fact and nothing else', async () => {
+    const { mockSessionManager, mockHookRelay, config } = makeServer();
+    const { RemoteServer } = await import('../src/main/remote-server');
+    server = new RemoteServer(mockSessionManager, mockHookRelay, config);
+    await server.start();
+    const { port } = (server as any).httpServer.address();
+    const http = await import('node:http');
+    const body = await new Promise<string>((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port, path: '/remote-state' }, (res) => {
+        let text = '';
+        res.on('data', (c) => { text += c; });
+        res.on('end', () => resolve(text));
+      }).on('error', reject);
+    });
+    expect(JSON.parse(body)).toEqual({ needsSetup: false });
   });
 
   it('two starts at once bind one listener, and the terminal is relayed once', async () => {
@@ -178,5 +198,42 @@ describe('the listener is private by construction', () => {
     await expect(server.start()).rejects.toThrow(
       'Tailscale is not installed, so there is no private address to listen on.',
     );
+  });
+});
+
+// WHY (replaces the remote-status-channel source pin, 2026-11-03): the Settings light follows
+// getStatus(), so getStatus() must report what the listener really did — never the switch.
+describe('the status the Settings light reads', () => {
+  it('reports listening once the port is bound, and tells subscribers', async () => {
+    const { mockSessionManager, mockHookRelay, config } = makeServer();
+    const { RemoteServer } = await import('../src/main/remote-server');
+    server = new RemoteServer(mockSessionManager, mockHookRelay, config);
+    const seen: string[] = [];
+    server.onStatusChange((s) => seen.push(s.state));
+    expect(server.getStatus().state).toBe('stopped');
+    await server.start();
+    expect(server.getStatus().state).toBe('listening');
+    expect(seen).toContain('listening');
+  });
+
+  it('reports failed with the system\'s own reason when the port is taken, though the switch is on', async () => {
+    const http = await import('node:http');
+    const blocker = http.createServer();
+    await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const { mockSessionManager, mockHookRelay, config } = makeServer();
+      config.port = (blocker.address() as import('node:net').AddressInfo).port;
+      const { RemoteServer } = await import('../src/main/remote-server');
+      server = new RemoteServer(mockSessionManager, mockHookRelay, config);
+      const seen: string[] = [];
+      server.onStatusChange((s) => seen.push(s.state));
+      await expect(server.start()).rejects.toThrow();
+      const status = server.getStatus();
+      expect(status.state).toBe('failed');
+      expect(status.reason).toMatch(/EADDRINUSE/);
+      expect(seen).toContain('failed');
+    } finally {
+      await new Promise<void>((resolve) => blocker.close(() => resolve()));
+    }
   });
 });

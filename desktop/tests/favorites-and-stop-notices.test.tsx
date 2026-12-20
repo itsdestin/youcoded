@@ -57,17 +57,17 @@ describe('marketplace card star', () => {
   }
   const star = () => screen.getByLabelText('Favorite');
 
-  it('a plugin star the host refuses says "Couldn\'t change your favorites."', async () => {
+  it('a plugin star the host refuses shows one failure notice', async () => {
     claude({ setFavorite: vi.fn().mockRejectedValue(new Error('disk full')) });
     await card({ kind: 'skill', entry: skill });
     fireEvent.click(star());
-    await vi.waitFor(() => expect(t.got).toEqual(["Couldn't change your favorites."]));
+    await vi.waitFor(() => expect(t.got).toHaveLength(1));
   });
-  it('a theme star the host refuses says the same', async () => {
+  it('a theme star the host refuses shows one failure notice', async () => {
     claude({ favoriteTheme: vi.fn().mockRejectedValue(new Error('disk full')) });
     await card({ kind: 'theme', entry: theme });
     fireEvent.click(star());
-    await vi.waitFor(() => expect(t.got).toEqual(["Couldn't change your favorites."]));
+    await vi.waitFor(() => expect(t.got).toHaveLength(1));
   });
   it('a star that saves shows nothing', async () => {
     const setFavorite = vi.fn().mockResolvedValue(undefined);
@@ -99,21 +99,16 @@ describe('background task Stop', () => {
     fireEvent.click(screen.getByTestId('tool-card-chevron').closest('button')!);
     fireEvent.click(screen.getByText('Stop'));
   }
-  it('a request that fails says "Couldn\'t stop this task." and puts the Stop button back', async () => {
+  it('a request that fails shows one failure notice and puts the Stop button back', async () => {
     open(async () => { throw new Error('socket closed'); });
-    await vi.waitFor(() => expect(t.got).toEqual(["Couldn't stop this task."]));
+    await vi.waitFor(() => expect(t.got).toHaveLength(1));
     await vi.waitFor(() => expect(screen.getByText('Stop')).toBeInTheDocument());
   });
-  it('a host refusal (already finished) is silent and returns the button', async () => {
-    const killShell = vi.fn(async () => ({ ok: false, reason: 'not-running' }));
-    open(killShell);
-    await vi.waitFor(() => expect(killShell).toHaveBeenCalled());
-    await vi.waitFor(() => expect(screen.getByText('Stop')).toBeInTheDocument());
-    await settle();
-    expect(t.got).toEqual([]);
-  });
-  it('an "unsupported here" rejection is silent', async () => {
-    const killShell = vi.fn(async () => { throw unsupported; });
+  it.each([
+    ['a host refusal (already finished)', async () => ({ ok: false, reason: 'not-running' })],
+    ['an "unsupported here" rejection', async () => { throw unsupported; }],
+  ])('%s is silent and returns the button', async (_label, impl) => {
+    const killShell = vi.fn(impl);
     open(killShell);
     await vi.waitFor(() => expect(killShell).toHaveBeenCalled());
     await vi.waitFor(() => expect(screen.getByText('Stop')).toBeInTheDocument());

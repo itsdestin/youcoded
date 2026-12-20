@@ -38,26 +38,30 @@ describe('CsvView — column cap', () => {
     expect(dataCols).toBe(100);
   });
 
-  it('a CSV too wide but short says only that columns were cut', () => {
+  it('a CSV too wide but short shows a note naming only the column cap', () => {
     const csv = Array.from({ length: 10 }, (_, r) => Array.from({ length: 300 }, (_, c) => `${r}-${c}`).join(',')).join('\n');
     const { getByText } = render(<CsvView {...baseProps(csv)} />);
-    const note = getByText(/Large sheet/).textContent!;
-    expect(note).toContain('showing the first 100 columns.');
+    const note = getByText(/showing the first/).textContent!;
+    expect(note).toMatch(/\b100\b/);
+    expect(note).toMatch(/columns/);
     expect(note).not.toMatch(/rows/);
   });
 
-  // WHY the tall cases check the wording function, not a render: drawing even
-  // 2,000 rows × 26 columns in jsdom took 30s+ on Windows CI and timed out, and
-  // 2,000 × 100 took 28s on Linux. The short-and-wide render above proves the
-  // viewer shows this function's words.
-  it('a sheet too tall but narrow says only that rows were cut', () => {
+  // WHY these check the note function, not a render: drawing even 2,000 rows x 26 columns in jsdom
+  // took 30s+ on Windows CI and timed out. The wide-and-short render above proves the viewer shows it.
+  it('a sheet too tall but narrow names only the row cap', () => {
     const note = largeSheetNote(true, false, 2000, 100);
-    expect(note).toContain('showing the first 2,000 rows.');
+    expect(note).toMatch(/2,000/);
+    expect(note).toMatch(/rows/);
     expect(note).not.toMatch(/columns/);
   });
 
-  it('a sheet too tall AND too wide names both limits', () => {
-    expect(largeSheetNote(true, true, 2000, 100)).toContain('showing the first 2,000 rows × 100 columns.');
+  it('a sheet too tall AND too wide names both caps', () => {
+    const note = largeSheetNote(true, true, 2000, 100);
+    expect(note).toMatch(/2,000/);
+    expect(note).toMatch(/\b100\b/);
+    expect(note).toMatch(/rows/);
+    expect(note).toMatch(/columns/);
   });
 
   it('renders every column and no truncation note under the cap', () => {

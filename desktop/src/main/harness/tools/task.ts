@@ -38,7 +38,7 @@ const MIN_PROMPT_LENGTH = 40;
 // Deliberately NARROW and tested against the WHOLE TRIMMED PROMPT ONLY (never
 // per-line) — external review 2026-08-12 flagged the false-positive risk of a
 // per-line variant, which would catch a real multi-line brief that happens to
-// contain a "TODO:" note among real content. See task-tool.test.ts's pinned
+// contain a "TODO:" note among real content. See handing-work-to-a-helper.test.ts's pinned
 // ~45-char real-sentence boundary test.
 const PLACEHOLDER_RE = /^(?:todo|tbd|task ?\d*|fixme|<[^>]*>|\{\{[^}]*\}\}|\.{3}|xxx+)[.!]?$/i;
 

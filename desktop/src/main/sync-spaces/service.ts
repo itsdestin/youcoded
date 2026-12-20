@@ -707,6 +707,11 @@ export async function syncSpacesEnable(enabled: boolean) {
   });
   transition = run;
   await run;
+  // WHY: setEnabled only queues the save; a failed write was held in memory and never reported, so the
+  // switch looked saved and flipped back after a restart. Waiting here rejects with the write error, which
+  // the Sync panel already shows as its error note on a failed toggle. The switch itself stays applied
+  // for this session and the save is retried by the next change.
+  await manager!.flush();
   return syncSpacesStatus();
 }
 

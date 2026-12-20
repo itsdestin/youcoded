@@ -13,6 +13,16 @@ import { getSheetFind, notifySheetDrawn } from '../src/renderer/components/artif
 import { buildContextMenu } from '../src/renderer/components/context-menu/build-menu';
 import { rangeToTsv } from '../src/renderer/components/artifact-views/sheet-copy';
 import type { ArtifactViewProps } from '../src/renderer/components/artifact-views/types';
+import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
+
+// WHY a CPU budget, not the suite's 30 s wall limit (2026-12-19): every test here renders a sheet in jsdom and the two Find
+// tests walk its DOM and re-mark it after a scroll, all pure CPU: measured alone 3.2-4.8 s of CPU for the two Find tests and
+// 0.6-1.4 s for the rest. In verify.sh --full at load 76-140 on this machine the first Find test took 59 s of WALL time and
+// timed out, and the 7 tests after it failed with a half-torn-down render (cascade). Shrinking the sheet again (98826a4b3 did)
+// cannot help a machine that is 10x oversubscribed, so each test is charged its own CPU (helpers/cpu-budget.ts), which still
+// catches a render or search turning quadratic; the wall limit only catches a hang, and `until` below gets the same limit.
+vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
+budgetCpuPerTest();
 
 const csvProps = (content: string): ArtifactViewProps => ({ path: 'big.csv', content, absolutePath: '/tmp/big.csv', isEditable: false });
 const bigCsv = (rows: number, cols: number) =>
@@ -23,7 +33,8 @@ function scrollTo(el: HTMLElement, top: number, left = 0) {
   Object.defineProperty(el, 'scrollLeft', { configurable: true, writable: true, value: left });
   act(() => { fireEvent.scroll(el); });
 }
-const settle = (ms = 120) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+// WHY a signal, not a sleep: Find marks land after its own debounce, which a fixed wait outruns on a busy machine.
+const until = (check: () => void) => act(async () => { await vi.waitFor(check, { timeout: CPU_BOUND_WALL_LIMIT_MS }); });
 function copyText(el: HTMLElement): string | null {
   let got: string | null = null;
   fireEvent.copy(el, { clipboardData: { setData: (_t: string, v: string) => { got = v; } } });
@@ -60,22 +71,24 @@ describe('a merged cell stays readable wherever any part of it shows', () => {
 
 describe('Find marks what is on screen, also after scrolling, and only data cells', () => {
   it('marks matches in data cells only, re-marks rows that mount while scrolling, and marks the current match', async () => {
+    // WHY 400 × 20, not 2,000 × 100: the 200,000-cell sheet is the same cost that already made the next test shrink (it hit
+    // the 30 s budget at load ~45 on 2026-12-13, and the timeout then cascaded into 7 later tests failing with a half-torn-down
+    // render). Row 300 is still far below the first drawn window, so reaching it means scrolling, which is all this proves.
     const marks = installHighlights();
-    const view = render(<CsvView {...csvProps(bigCsv(2000, 100))} />);
+    const view = render(<CsvView {...csvProps(bigCsv(400, 20))} />);
     const bar = withBar(view.container);
     fireEvent.change(bar.getByLabelText('Find in document'), { target: { value: '1' } });
-    await settle();
     const all = () => marks.get('artifact-find')!.ranges;
-    expect(all().length).toBeGreaterThan(50);
+    await until(() => { expect(marks.get('artifact-find')?.ranges.length).toBeGreaterThan(50); expect(marks.get('artifact-find-current')?.ranges).toHaveLength(1); });
     // row numbers / column letters hold "1" too and are not counted, so they are not marked
     expect(all().every((r) => !!(r.startContainer.parentElement as HTMLElement).closest('td[data-r]'))).toBe(true);
     expect(marks.get('artifact-find-current')?.ranges).toHaveLength(1);
     // scroll far down: rows that mount now must be marked too (no Next / Previous pressed)
-    scrollTo(scroller(view.container), 24 * 1300);
+    scrollTo(scroller(view.container), 24 * 300);
     act(() => notifySheetDrawn());
-    await settle();
+    await until(() => expect(all().some((r) => /^r3\d\dc/.test(r.startContainer.textContent ?? ''))).toBe(true));
     const texts = all().map((r) => r.startContainer.textContent ?? '');
-    expect(texts.some((t) => /^r13\d\dc/.test(t))).toBe(true);
+    expect(texts.some((t) => /^r3\d\dc/.test(t))).toBe(true);
     expect(texts.some((t) => /^r0c/.test(t))).toBe(false);
   });
 
@@ -86,21 +99,19 @@ describe('Find marks what is on screen, also after scrolling, and only data cell
     const bar = withBar(view.container);
     const input = bar.getByLabelText('Find in document');
     fireEvent.change(input, { target: { value: 'r599c19' } });
-    await settle();
+    await until(() => expect(bar.container.textContent).toContain('1/1'));
     expect(bar.container.textContent).toContain('1/1');
     expect(getSheetFind()!.search('r599c19')).toBe(1);
     fireEvent.change(input, { target: { value: 'r500c' } });
-    await settle();
-    expect(bar.container.textContent).toContain('/20');
+    await until(() => expect(bar.container.textContent).toContain('/20'));
     fireEvent.keyDown(input, { key: 'Enter' });
-    await settle(250);
+    await until(() => expect([...view.container.querySelectorAll<HTMLElement>('td[data-r]')].filter((td) => td.style.boxShadow)).toHaveLength(1));
     const marked = [...view.container.querySelectorAll<HTMLElement>('td[data-r]')].filter((td) => td.style.boxShadow);
     expect(marked).toHaveLength(1);
     expect(marked[0].textContent).toBe('r500c1');
     // clearing the search clears the outline
     fireEvent.change(input, { target: { value: '' } });
-    await settle();
-    expect([...view.container.querySelectorAll<HTMLElement>('td[data-r]')].some((td) => td.style.boxShadow)).toBe(false);
+    await until(() => expect([...view.container.querySelectorAll<HTMLElement>('td[data-r]')].some((td) => td.style.boxShadow)).toBe(false));
   });
 });
 
@@ -254,7 +265,7 @@ describe('selection and copy edge cases', () => {
     const copy = entries.find((e) => e.type === 'item' && e.id === 'copy');
     expect(copy && copy.type === 'item' && !copy.disabled).toBe(true);
     if (copy && copy.type === 'item') copy.run();
-    await settle(20);
+    await until(() => expect(written).toHaveLength(1));
     expect(written[0]).toBe('r1c1\tr1c2\nr2c1\tr2c2\nr3c1\tr3c2');
     void el; wrap.remove();
   });

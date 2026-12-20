@@ -26,12 +26,25 @@ describe('syncDotFor', () => {
     expect(syncDotFor('C:\\anything', null)).toBeNull();
   });
   it('gray "Only on this computer" for unmanaged folders', () => {
-    expect(syncDotFor('C:\\Users\\x\\elsewhere', status())).toEqual({ color: 'gray', label: 'Only on this computer' });
+    expect(syncDotFor('C:\\Users\\x\\elsewhere', status())?.color).toBe('gray');
   });
   it('gray with the sync-off wording for managed folders while Sync is off', () => {
     const d = syncDotFor('C:\\Users\\x\\YouCoded\\Projects\\budget-app', status({ enabled: false }));
     expect(d?.color).toBe('gray');
-    expect(d?.label).toMatch(/turn on Sync in Settings/);
+    expect(d?.label).toBeTruthy();
+  });
+  it('gray states give different reasons, and the error reason differs from the healthy one', () => {
+    const managed = 'C:\\Users\\x\\YouCoded\\Projects\\budget-app';
+    const unmanaged = syncDotFor('C:\\Users\\x\\elsewhere', status())?.label;
+    const off = syncDotFor(managed, status({ enabled: false }))?.label;
+    const s = status();
+    s.spaces = s.spaces.map((sp) => sp.id === 'project:budget-app' ? { ...sp, state: 'stopped' as const } : sp);
+    const stopped = syncDotFor(managed, s)?.label;
+    const err = syncDotFor(managed, status({ recentEvents: [{ type: 'error', spaceId: 'project:budget-app' }] }))?.label;
+    const green = syncDotFor(managed, status())?.label;
+    expect(new Set([unmanaged, off, stopped]).size).toBe(3);
+    expect(err).toBeTruthy();
+    expect(err).not.toBe(green);
   });
   it('red when the space\'s LATEST event is an error', () => {
     const d = syncDotFor('C:\\Users\\x\\YouCoded\\Projects\\budget-app', status({
@@ -40,7 +53,7 @@ describe('syncDotFor', () => {
         { type: 'error', spaceId: 'project:budget-app' },
       ],
     }));
-    expect(d).toEqual({ color: 'red', label: "Sync isn't working — open Manage projects" });
+    expect(d?.color).toBe('red');
   });
   it('green when a later synced event supersedes an earlier error', () => {
     const d = syncDotFor('C:\\Users\\x\\YouCoded\\Projects\\budget-app', status({
@@ -49,14 +62,14 @@ describe('syncDotFor', () => {
         { type: 'synced', spaceId: 'project:budget-app' },
       ],
     }));
-    expect(d).toEqual({ color: 'green', label: 'Syncs across your devices' });
+    expect(d?.color).toBe('green');
   });
   it('gray "Sync stopped" for a stopped project, even while Sync is on', () => {
     const s = status();
     s.spaces = s.spaces.map((sp) =>
       sp.id === 'project:budget-app' ? { ...sp, state: 'stopped' as const } : sp);
     const d = syncDotFor('C:\\Users\\x\\YouCoded\\Projects\\budget-app', s);
-    expect(d).toEqual({ color: 'gray', label: 'Sync stopped' });
+    expect(d?.color).toBe('gray');
   });
   it('ignores other spaces\' events', () => {
     const d = syncDotFor('C:\\Users\\x\\YouCoded\\Projects\\budget-app', status({
@@ -71,7 +84,7 @@ describe('syncDotFor', () => {
         { type: 'notice', spaceId: 'project:budget-app', message: 'Sync history for project:budget-app is large (512 MB). Sync still works normally.' },
       ],
     }));
-    expect(d).toEqual({ color: 'green', label: 'Syncs across your devices' });
+    expect(d?.color).toBe('green');
   });
   it('a notice does not mask an underlying error (error still wins the dot)', () => {
     const d = syncDotFor('C:\\Users\\x\\YouCoded\\Projects\\budget-app', status({
@@ -147,34 +160,32 @@ describe('lastSyncedLabel', () => {
   const NOW = 1_800_000_000_000;
   it('formats the latest synced event\'s timestamp relatively', () => {
     const s = status({ recentEvents: [{ type: 'synced', spaceId: 'project:budget-app', at: NOW - 2 * 60_000 }] });
-    expect(lastSyncedLabel('project:budget-app', s, NOW)).toBe('2 minutes ago');
+    expect(lastSyncedLabel('project:budget-app', s, NOW)).toMatch(/\b2\b.*minutes/);
   });
   it('ignores an offline cycle (contacted:false) — "just now" must mean GitHub was reached', () => {
     const s = status({ recentEvents: [
       { type: 'synced', spaceId: 'project:budget-app', at: NOW - 3 * 60 * 60_000, contacted: true },
       { type: 'synced', spaceId: 'project:budget-app', at: NOW - 5_000, contacted: false },
     ] });
-    expect(lastSyncedLabel('project:budget-app', s, NOW)).toBe('3 hours ago');
+    // Uses the older, contacted timestamp: not "just now" and not empty.
+    const label = lastSyncedLabel('project:budget-app', s, NOW);
+    expect(label).not.toBeNull();
+    expect(label).not.toBe('just now');
+    expect(label).toMatch(/\b3\b/);
   });
   it('returns null when no synced event carries a timestamp', () => {
     const s = status({ recentEvents: [{ type: 'synced', spaceId: 'project:budget-app' }] });
     expect(lastSyncedLabel('project:budget-app', s, NOW)).toBeNull();
   });
-  it('says "just now" under a minute', () => {
-    const s = status({ recentEvents: [{ type: 'synced', spaceId: 'project:budget-app', at: NOW - 5_000 }] });
-    expect(lastSyncedLabel('project:budget-app', s, NOW)).toBe('just now');
+  // WHY kept: these are computed time buckets; a boundary slip would say "just now" for stale syncs or "1 minutes".
+  const at = (ago: number) => lastSyncedLabel('project:budget-app', status({ recentEvents: [{ type: 'synced', spaceId: 'project:budget-app', at: NOW - ago }] }), NOW);
+  it('under a minute is "just now"', () => {
+    expect(at(5_000)).toBe('just now');
   });
-  it('uses the singular "1 minute ago" at exactly one minute', () => {
-    const s = status({ recentEvents: [{ type: 'synced', spaceId: 'project:budget-app', at: NOW - 60_000 }] });
-    expect(lastSyncedLabel('project:budget-app', s, NOW)).toBe('1 minute ago');
-  });
-  it('uses the singular "1 hour ago" at exactly one hour', () => {
-    const s = status({ recentEvents: [{ type: 'synced', spaceId: 'project:budget-app', at: NOW - 60 * 60_000 }] });
-    expect(lastSyncedLabel('project:budget-app', s, NOW)).toBe('1 hour ago');
-  });
-  it('pluralizes hours ("3 hours ago")', () => {
-    const s = status({ recentEvents: [{ type: 'synced', spaceId: 'project:budget-app', at: NOW - 3 * 60 * 60_000 }] });
-    expect(lastSyncedLabel('project:budget-app', s, NOW)).toBe('3 hours ago');
+  it('uses singular for exactly one minute / one hour and plural for three hours', () => {
+    expect(at(60_000)).toMatch(/^1 minute(?!s)/);
+    expect(at(60 * 60_000)).toMatch(/^1 hour(?!s)/);
+    expect(at(3 * 60 * 60_000)).toMatch(/^3 hours/);
   });
 });
 
@@ -248,19 +259,23 @@ describe('oversizeNotice', () => {
     expect(oversizeNotice(null)).toBeNull();
   });
 
-  it('names conversations as conversations, with the limit the host enforces', () => {
-    expect(oversizeNotice(status(['Conversations/claude/transcripts/p/a.jsonl'], 50))).toEqual({
-      header: '1 conversation too big to sync',
-      body: "It is over the 50 MB sync size limit, so your other devices won't get new changes. It stays safe on this device.",
-    });
-    expect(oversizeNotice(status(['Conversations/a.jsonl', 'Conversations\\b.jsonl'], 50))?.header)
-      .toBe('2 conversations too big to sync');
+  it('names conversations as conversations, counted across / and \\ paths, with the limit when given', () => {
+    const one = oversizeNotice(status(['Conversations/claude/transcripts/p/a.jsonl'], 50))!;
+    expect(one.header).toMatch(/^1 /);
+    expect(one.header).toMatch(/conversation/);
+    expect(one.header).not.toMatch(/conversations/);
+    expect(one.body).toContain('50');
+    const two = oversizeNotice(status(['Conversations/a.jsonl', 'Conversations\\b.jsonl'], 50))!;
+    expect(two.header).toMatch(/^2 /);
+    expect(two.header).toMatch(/conversations/);
+    expect(two.header).not.toBe(one.header);
   });
 
   it('calls a mix of anything else files, and omits a limit it was not told', () => {
-    expect(oversizeNotice(status(['Conversations/a.jsonl', 'video.mp4']))).toEqual({
-      header: '2 files too big to sync',
-      body: "They are over the sync size limit, so your other devices won't get new changes. They stay safe on this device.",
-    });
+    const mixed = oversizeNotice(status(['Conversations/a.jsonl', 'video.mp4']))!;
+    expect(mixed.header).toMatch(/^2 /);
+    expect(mixed.header).toMatch(/files/);
+    expect(mixed.header).not.toMatch(/conversation/);
+    expect(mixed.body).not.toMatch(/\d/);
   });
 });

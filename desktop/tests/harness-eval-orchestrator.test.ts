@@ -387,79 +387,29 @@ describe('plan validation goes through matrix.ts validatePlan', () => {
     expect(cells[0].dist).toBe(path.join(DESKTOP, 'dist'));
   });
 
-  it('rejects a non-positive-integer repeats in the plan file', async () => {
-    const { readPlanFile } = await import('../test-engine/harness-eval.mjs');
-    await expect(readPlanFile(writePlan({ ...BASE_PLAN, repeats: 0 })))
-      .rejects.toThrow(/"repeats" must be a positive integer/);
-  });
+  // WHY these exist: each is a plan shape that used to expand silently into byte-identical or nonsense arms.
+  // "file" omitted = indistinguishable from a deliberate null baseline (N paid runs of ONE task reported as an
+  // instructions comparison); '' would be a falsy instructionsFile, the same silent collapse by another route;
+  // two null arms run one task twice; a non-string case/model can never be a known id (cell id "null|baseline|...").
+  const REJECTED_PLANS: Array<[string, Record<string, unknown>, RegExp[]]> = [
+    ['a non-positive-integer repeats', { repeats: 0 }, [/"repeats" must be a positive integer/]],
+    ['an instruction arm that omits "file", naming the arm and the reason (a null baseline cannot be told apart)',
+      { instructions: [{ id: 'baseline', file: null }, { id: 'terse' }] },
+      [/Instruction arm "terse" has no "file" key/, /cannot be told apart from a deliberate null baseline/]],
+    ['a plan where EVERY arm forgot "file", not just one of them',
+      { instructions: [{ id: 'baseline' }, { id: 'terse' }] }, [/Instruction arm "baseline" has no "file" key/]],
+    ['an instruction arm whose "file" is neither a path nor null',
+      { instructions: [{ id: 'baseline', file: null }, { id: 'terse', file: '' }] }, [/Instruction arm "terse" has an invalid "file": ""/]],
+    ['two baseline arms, which are not a comparison',
+      { instructions: [{ id: 'baseline', file: null }, { id: 'control', file: null }] }, [/all set "file": null/]],
+    ['a non-string entry in cases', { cases: [null] }, [/Unknown case id null/]],
+    ['a non-string entry in models', { models: ['Claude Opus 5', 7] }, [/Unknown model 7/]],
+  ];
 
-  it('rejects an instruction arm that omits "file", naming the arm', async () => {
+  it.each(REJECTED_PLANS)('rejects %s', async (_name, override, messages) => {
     const { readPlanFile } = await import('../test-engine/harness-eval.mjs');
-    // Regression pin (review round 3, IMPORTANT 2): `[{id:'baseline'},{id:'terse'}]`
-    // — one forgotten key — used to expand into two arms that were byte-identical
-    // to a legitimate baseline. Both downstream guards stay silent for it (there
-    // is no unresolved file to complain about), so N paid runs of ONE task got
-    // reported as an instructions comparison.
-    const file = writePlan({
-      ...BASE_PLAN,
-      instructions: [{ id: 'baseline', file: null }, { id: 'terse' }],
-    });
-    await expect(readPlanFile(file)).rejects.toThrow(/Instruction arm "terse" has no "file" key/);
-    // Fix pass 1 (2026-08-12 review, MINOR 1): the REASON is the part a
-    // non-developer needs, and it was lost when this rule moved into matrix.ts.
-    // Pinned so a future message rewrite cannot quietly drop it again.
-    await expect(readPlanFile(file)).rejects.toThrow(/cannot be told apart from a deliberate null baseline/);
-  });
-
-  it('rejects a plan where EVERY arm forgot "file", not just one of them', async () => {
-    const { readPlanFile } = await import('../test-engine/harness-eval.mjs');
-    // Fix pass 1 (2026-08-12 review, MINOR 1): the original scenario. When the
-    // test above was repointed at matrix.ts's validator its fixture gained an
-    // explicit `file: null` on the first arm, so "the author never learned the
-    // key exists" — the case where NO arm has it, and the whole instructions
-    // axis is therefore one task repeated — stopped being exercised at all.
-    const file = writePlan({
-      ...BASE_PLAN,
-      instructions: [{ id: 'baseline' }, { id: 'terse' }],
-    });
-    await expect(readPlanFile(file)).rejects.toThrow(/Instruction arm "baseline" has no "file" key/);
-  });
-
-  it('rejects an instruction arm whose "file" is neither a path nor null', async () => {
-    const { readPlanFile } = await import('../test-engine/harness-eval.mjs');
-    // '' would be carried as a falsy instructionsFile, i.e. treated downstream
-    // as "baseline, nothing to resolve" — the same silent collapse by another
-    // route. matrix.ts's validator accepted '' until Step 0 carried this rule
-    // over from the deleted local one (`typeof '' === 'string'` passed).
-    const file = writePlan({
-      ...BASE_PLAN,
-      instructions: [{ id: 'baseline', file: null }, { id: 'terse', file: '' }],
-    });
-    await expect(readPlanFile(file)).rejects.toThrow(/Instruction arm "terse" has an invalid "file": ""/);
-  });
-
-  it('rejects two baseline arms, which are not a comparison', async () => {
-    const { readPlanFile } = await import('../test-engine/harness-eval.mjs');
-    // Also carried over from the deleted local validator — matrix.ts had no
-    // equivalent rule, so two `"file": null` arms validated cleanly and would
-    // have run one task twice, billed as an instructions comparison.
-    const file = writePlan({
-      ...BASE_PLAN,
-      instructions: [{ id: 'baseline', file: null }, { id: 'control', file: null }],
-    });
-    await expect(readPlanFile(file)).rejects.toThrow(/all set "file": null/);
-  });
-
-  it('rejects a non-string entry in cases or models', async () => {
-    const { readPlanFile } = await import('../test-engine/harness-eval.mjs');
-    // Regression pin (review round 3, MINOR 5): only array-non-emptiness was
-    // checked, so `cases: [null]` produced a cell id reading "null|baseline|...".
-    // validatePlan catches the same class through membership: a non-string can
-    // never be a known case id or roster label.
-    await expect(readPlanFile(writePlan({ ...BASE_PLAN, cases: [null] })))
-      .rejects.toThrow(/Unknown case id null/);
-    await expect(readPlanFile(writePlan({ ...BASE_PLAN, models: ['Claude Opus 5', 7] })))
-      .rejects.toThrow(/Unknown model 7/);
+    const file = writePlan({ ...BASE_PLAN, ...override });
+    for (const message of messages) await expect(readPlanFile(file)).rejects.toThrow(message);
   });
 });
 

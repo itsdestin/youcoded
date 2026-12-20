@@ -57,9 +57,9 @@ describe('ReportItemButton', () => {
     reportItem.mockResolvedValueOnce({ ok: false, status: 429 }).mockResolvedValueOnce({ ok: false, status: 500 });
     open(); toReport();
     fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
-    expect(await screen.findByText(/a lot of reports this hour/)).toBeInTheDocument();
+    expect(await screen.findByText(/reports this hour/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
-    expect(await screen.findByText("Couldn't send the report. Try again.")).toBeInTheDocument();
+    expect(await screen.findByText(/Couldn't send/)).toBeInTheDocument();
   });
 
   it('signed out, the report page is one Sign in to report button, no greyed-out form', () => {

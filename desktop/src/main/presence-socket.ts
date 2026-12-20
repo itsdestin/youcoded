@@ -7,7 +7,6 @@
 // Task 7) re-invokes presence-connect when sign-in completes.
 import {
   createReconnectingWs,
-  type ReconnectingWebSocketLike,
   type ReconnectingWebSocketCtor,
 } from './reconnecting-ws';
 
@@ -48,10 +47,10 @@ export async function probeHiddenPresence(fetchImpl: typeof fetch = fetch, timeo
   }
 }
 
-// Structural socket surface + injectable constructor. Kept as named exports so
-// the state-machine test (tests/presence-socket.test.ts) can substitute a fake
-// socket. Both alias the shared engine's types (identical shape).
-export type PresenceWebSocketLike = ReconnectingWebSocketLike;
+// Injectable constructor, so the state-machine test (tests/who-is-online.test.ts)
+// can substitute a fake socket. It aliases the shared engine's type.
+// WHY no socket-shape alias any more: nothing imported it once the old
+// presence-socket test was replaced, and knip counts it as an unused export.
 export type WebSocketCtor = ReconnectingWebSocketCtor;
 
 export interface PresenceSocket {

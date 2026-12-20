@@ -212,7 +212,7 @@ const EDITOR_SCRIPTS = new Set(['sdk-all.js', 'sdk-all-min.js', 'app.js', 'code.
 // WHY only the first 4000 characters are scanned: the editor can send a huge message; a fixed
 // bound keeps this from ever stalling the app. The true length is still reported.
 const LOG_SCAN_CHARS = 4000;
-export function editorLogFacts(msg: string): Record<string, unknown> {
+function editorLogFacts(msg: string): Record<string, unknown> {
   const head = msg.slice(0, LOG_SCAN_CHARS);
   const kinds = SAFE_ERROR_KINDS.filter((k) => head.includes(k));
   // Frames look like "at fn (office://TOKEN/path/sdk-all.js:12:34)"; keep "sdk-all.js:12:34" only.
@@ -232,7 +232,7 @@ const CONVERTER_MARKERS = [
   'out of memory', 'terminate called', 'std::bad_alloc', 'std::exception', 'Uncaught', 'TypeError', 'ReferenceError',
   'RangeError', 'SyntaxError', 'System error', 'validity error', 'stream corrupt', 'Failed to parse', 'USAGE:',
 ];
-export function converterLogFacts(e: X2tError): Record<string, unknown> {
+function converterLogFacts(e: X2tError): Record<string, unknown> {
   // WHY the first and last 4000 characters only: the output can be up to 64 MB, and a fatal
   // message usually comes last; a fixed bound keeps the scan from ever stalling the app.
   const t = e.stderr;
@@ -279,7 +279,7 @@ function toEditorError(e: unknown, cmd: string, filePath: string): Error {
 }
 
 /** What "Save a copy…" can do for a document whose save failed. */
-export interface OfficeCopyRunner {
+interface OfficeCopyRunner {
   /** Whether a copy can succeed: an edited Editor.bin exists and the last save did not fail
    *  in the translation itself (a copy would go through that same translation). */
   canCopy(token: string): boolean;
@@ -299,9 +299,9 @@ export interface OfficeCopyRunner {
 }
 /** The editor's export choices for a Save As (bridge.js): its TXT/CSV dialog's `text`, and its
  *  save options `json` (a spreadsheet PDF's print range). Checked by x2t.ts exportParams. */
-export interface SaveAsOptions { text?: unknown; json?: unknown }
+interface SaveAsOptions { text?: unknown; json?: unknown }
 /** Work that must not interleave with the document's saves (a restore, Task 7). */
-export interface OfficeExclusiveRunner {
+interface OfficeExclusiveRunner {
   /** Put the document's current pictures aside for an editor that keeps its typing after a
    *  restore. Call inside `exclusive` work, before any reload rebuilds them. */
   keepMedia(token: string): Promise<void>;
@@ -871,8 +871,8 @@ export function createOfficeCommands(deps: {
 }
 
 // Private save folders are named `.<file><SAVE_DIR_MARK><random>` beside the file.
-// Exported for versions.ts: a restore writes the file back through the same kind of folder.
-export const SAVE_DIR_MARK = '.office-save-';
+// Not exported: versions.ts never imported it, and knip counts an unused export (test rebuild, 2026-12).
+const SAVE_DIR_MARK = '.office-save-';
 /** The private save folder's name before mkdtemp's random part: `.<file name>.office-save-`.
  *  WHY shortened for long names (office review 2026-11-14): a folder name may be at most 255 bytes,
  *  and this one adds ~20 to the file's own — so a file named with ~230+ bytes (about 75 Chinese

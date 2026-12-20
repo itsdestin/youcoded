@@ -83,6 +83,15 @@ it.each([false, true])('cycling cancels a delayed incoming theme (preview exit: 
   await act(async () => finish(raw));
   expect(buddy.result.current.theme).toBe(chosen);
 });
+it('a broadcast with a blank or non-text theme changes nothing', async () => {
+  const buddy = mount(); await flush();
+  const before = buddy.result.current.theme;
+  read.mockClear();
+  act(() => sync[0]({ theme: '' }));
+  act(() => sync[0]({ theme: 7 } as any)); await flush();
+  expect(buddy.result.current.theme).toBe(before);
+  expect(read).not.toHaveBeenCalled();
+});
 it('a newer unknown sync wins over an older delayed read', async () => {
   const buddy = mount(); await flush();
   let finish!: (raw: string) => void;
@@ -256,4 +265,100 @@ it('builds each built-in mascot pose on first read, once, as a plain string prop
   expect(Object.keys({ ...yc!.mascot })).toEqual(['rig', 'idle', 'welcome', 'inquisitive', 'shocked']);
   expect(JSON.parse(JSON.stringify(yc!.mascot)).idle).toMatch(/^data:image\/svg\+xml/);
   encode.mockRestore();
+});
+
+// ── the theme engine, driven the way a user does: choose, relaunch, change elsewhere, break a theme file ──
+const paintMode = () => document.documentElement.getAttribute('data-theme-mode');
+it('choosing a theme repaints the page, and the repaint follows the next choice', async () => {
+  const main = mount(); await flush();
+  act(() => main.result.current.setTheme('light'));
+  await waitFor(() => expect(paintMode()).toBe('light'));
+  expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+  act(() => main.result.current.setTheme('midnight'));
+  await waitFor(() => expect(paintMode()).toBe('dark'));
+  expect(document.documentElement.getAttribute('data-theme')).toBe('midnight');
+  main.unmount();
+});
+it('relaunching brings back every saved appearance choice, and a saved theme that no longer exists shows the default without erasing the choice', async () => {
+  (window as any).claude.appearance.get = vi.fn(async () => ({
+    theme: 'gone-theme', reducedEffects: true, showTimestamps: true, showTurnMetadata: true, showDeletedArtifacts: true, contextDisplay: 'tokens',
+    themeCycle: ['light', 'dark'], lookOverrides: { roundness: 0.5 },
+  }));
+  read.mockRejectedValue(new Error('missing'));
+  const main = mount(); await flush();
+  await waitFor(() => expect(main.result.current.showTimestamps).toBe(true));
+  const v = main.result.current;
+  expect([v.reducedEffects, v.showTurnMetadata, v.showDeletedArtifacts, v.contextDisplay, v.cycleList])
+    .toEqual([true, true, true, 'tokens', ['light', 'dark']]);
+  // The theme file is gone: something real is drawn, and nothing is saved over the user's choice.
+  expect(main.result.current.allThemes.some((t) => t.slug === main.result.current.activeTheme.slug)).toBe(true);
+  expect(persist).not.toHaveBeenCalled();
+  expect(v.lookOverrides.roundness).toBe(0.5);
+  main.unmount();
+  // The next launch in this browser has them at once, before the appearance file answers.
+  (window as any).claude.appearance.get = vi.fn(() => new Promise(() => {}));
+  const next = mount(); await flush();
+  const n = next.result.current;
+  expect([n.showTimestamps, n.showTurnMetadata, n.showDeletedArtifacts, n.reducedEffects, n.contextDisplay]).toEqual([true, true, true, true, 'tokens']);
+  next.unmount();
+});
+it('a first launch with no saved choice shows the install default and does not save it as a choice', async () => {
+  (window as any).claude.appearance.get = vi.fn(async () => ({ defaultTheme: 'midnight' }));
+  const main = mount(); await flush();
+  await waitFor(() => expect(main.result.current.theme).toBe('midnight'));
+  expect(persist).not.toHaveBeenCalled();
+  main.unmount();
+});
+it.each([
+  ['a choice already made on this screen is not replaced by the install default', { defaultTheme: 'midnight' }, 'light', 'light'],
+  ['a theme saved in the file wins over the install default', { defaultTheme: 'midnight', theme: 'dark' }, null, 'dark'],
+])('%s', async (_n, prefs, stored, shown) => {
+  if (stored) localStorage.setItem('youcoded-theme', stored);
+  (window as any).claude.appearance.get = vi.fn(async () => prefs);
+  const main = mount(); await flush();
+  await waitFor(() => expect(main.result.current.theme).toBe(shown));
+  main.unmount();
+});
+it('a change made in another window reaches this one, and is kept for the next launch', async () => {
+  const main = mount(); await flush();
+  act(() => sync[0]({
+    reducedEffects: true, showTimestamps: true, showTurnMetadata: true, showDeletedArtifacts: true, contextDisplay: 'tokens',
+    themeCycle: ['dark', 'light'], lookOverrides: { roundness: 0.5 },
+  } as any));
+  const v = main.result.current;
+  expect([v.reducedEffects, v.showTimestamps, v.showTurnMetadata, v.showDeletedArtifacts, v.contextDisplay, v.cycleList])
+    .toEqual([true, true, true, true, 'tokens', ['dark', 'light']]);
+  expect(v.lookOverrides.roundness).toBe(0.5);
+  main.unmount();
+  // A second launch in this same browser reads the kept copy before the appearance file answers.
+  (window as any).claude.appearance.get = vi.fn(() => new Promise(() => {}));
+  const next = mount(); await flush();
+  const n = next.result.current;
+  expect([n.showTimestamps, n.showTurnMetadata, n.showDeletedArtifacts, n.contextDisplay, n.reducedEffects, n.cycleList, n.lookOverrides.roundness])
+    .toEqual([true, true, true, 'tokens', true, ['dark', 'light'], 0.5]);
+  next.unmount();
+});
+it('a theme file that arrives broken leaves the theme in use alone; a good update to the theme in use repaints it', async () => {
+  installed = [slug]; const main = mount(); await flush();
+  act(() => main.result.current.setTheme(slug)); await flush();
+  read.mockResolvedValueOnce('{ this is not a theme');
+  act(() => reload[0](slug)); await flush();
+  expect(main.result.current.theme).toBe(slug);
+  expect(main.result.current.activeTheme.name).toBe('Devils Garden');
+  read.mockResolvedValueOnce(JSON.stringify({ ...midnight, slug, name: 'Devils Garden Two' }));
+  act(() => reload[0](slug)); await flush();
+  await waitFor(() => expect(main.result.current.activeTheme.name).toBe('Devils Garden Two'));
+  main.unmount();
+});
+it('a theme being built (preview) takes over the screen, and deleting it returns to the theme the user had', async () => {
+  const main = mount(); await flush();
+  act(() => main.result.current.setTheme('light')); await flush();
+  read.mockResolvedValueOnce(JSON.stringify({ ...midnight, slug: '_preview' }));
+  act(() => reload[0]('_preview')); await flush();
+  expect(main.result.current.theme).toBe('_preview');
+  read.mockRejectedValueOnce(new Error('folder deleted'));
+  // The newest subscription: the provider re-subscribes as the preview state changes.
+  act(() => reload.at(-1)!('_preview')); await flush();
+  await waitFor(() => expect(main.result.current.theme).toBe('light'));
+  main.unmount();
 });

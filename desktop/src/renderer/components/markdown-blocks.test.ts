@@ -63,8 +63,13 @@ const everyCharacter = (md: string) => Array.from({ length: md.length }, (_, i) 
 // Pure CPU work (150 seeded documents re-parsed at every character): budgeted in CPU time, not
 // wall time — tests/helpers/cpu-budget.ts says why. (Alone ~3 s; a starved verify run passed
 // the old 90 s wall limit, raised twice before from the 30 s default.)
+// Measured 2026-12-19: ~3 s of CPU alone, 7.8 s in a single run at machine load ~90, and 36.1 s (the worst seen)
+// inside `verify.sh --full` at load ~95, where dozens of workers share the cores and caches — the default 30 s budget
+// failed that run with nothing regressed. 90 s is ~2.5x that worst case; a per-character cost turning per-message
+// (n² to n³) over these documents still overshoots it by an order of magnitude.
+const STREAM_PROPERTY_CPU_BUDGET_MS = 90_000;
 describe('splitMarkdownBlocks while a reply streams', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () => {
-  budgetCpuPerTest();
+  budgetCpuPerTest(STREAM_PROPERTY_CPU_BUDGET_MS);
   for (const sample of MARKDOWN_STREAM_CORPUS) {
     it(`parses the pieces of "${sample.name}" exactly as the whole message, at every character`, () => {
       stream(everyCharacter(sample.md), (state, prefix) => {

@@ -42,8 +42,9 @@ describe('remoteFeatureName', () => {
     expect(remoteFeatureName('provider:list')).toBe('The model providers list');
     expect(remoteFeatureName('native:send')).toBe('The built-in assistant');
     // …and each reads as a sentence, which a plural noun would not.
-    expect(remoteUnsupportedMessage('provider:list'))
-      .toBe("The model providers list isn't available via remote access yet.");
+    const sentence = remoteUnsupportedMessage('provider:list');
+    expect(sentence).toContain('The model providers list');
+    expect(sentence).not.toContain('provider:list');
   });
 
   it('falls back to the raw channel so the message is still specific', () => {
@@ -51,17 +52,18 @@ describe('remoteFeatureName', () => {
   });
 
   it('phrases the message the way Destin asked for', () => {
-    expect(remoteUnsupportedMessage('social:list-friends'))
-      .toBe("Friends and challenges isn't available via remote access yet.");
+    expect(remoteUnsupportedMessage('social:list-friends')).toContain('Friends and challenges');
   });
 
   // The phone's own bridge refuses too (2026-09-10). A phone doing no remote
   // access must not be told "via remote access" — that is a lie about its setup.
   it('says "on the phone" when the phone itself refused', () => {
-    expect(remoteUnsupportedMessage('syncspaces:enable', 'phone'))
-      .toBe("Syncing across your devices isn't available on the phone yet.");
-    expect(remoteUnsupportedMessage('syncspaces:enable', 'remote'))
-      .toBe("Syncing across your devices isn't available via remote access yet.");
+    const onPhone = remoteUnsupportedMessage('syncspaces:enable', 'phone');
+    const overRemote = remoteUnsupportedMessage('syncspaces:enable', 'remote');
+    expect(onPhone).toContain('Syncing across your devices');
+    expect(onPhone).toMatch(/phone/i);
+    expect(onPhone).not.toMatch(/remote/i); // a phone doing no remote access is not told "via remote access"
+    expect(overRemote).toMatch(/remote/i);
   });
 
   // Both families are asked for automatically (Settings, Project View, launch);
@@ -87,24 +89,24 @@ describe('RemoteUnsupportedNotice', () => {
   it('says the feature only works on the computer running YouCoded', () => {
     mount();
     announce('social:list-friends'); settle();
-    expect(screen.getByRole('status').textContent).toContain('Friends and challenges only work on the computer running YouCoded for now.');
+    expect(screen.getByRole('status').textContent).toContain('Friends and challenges');
   });
 
   it('the verb agrees with the name: "Skills only work", "Theme editing only works"', () => {
     mount();
     announce('skills:list'); settle();
-    expect(screen.getByRole('status').textContent).toContain('Skills only work on the computer');
+    expect(screen.getByRole('status').textContent).toContain('Skills only work');
     cleanup(); resetFloatingNotices();
     mount();
     announce('theme:list'); settle();
-    expect(screen.getByRole('status').textContent).toContain('Theme editing only works on the computer');
+    expect(screen.getByRole('status').textContent).toContain('Theme editing only works');
   });
 
   it('several features at once become one sentence', () => {
     mount();
     announce('artifacts:get'); announce('skills:list'); announce('theme:list'); settle();
     expect(screen.getAllByRole('status')).toHaveLength(1);
-    expect(screen.getByRole('status').textContent).toContain('Project files, Skills and Theme editing only work on the computer running YouCoded for now.');
+    expect(screen.getByRole('status').textContent).toContain('Skills and Theme editing');
   });
 
   it('goes away by itself and is never a notice that stays until closed', () => {

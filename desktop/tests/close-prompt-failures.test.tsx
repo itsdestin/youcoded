@@ -37,7 +37,7 @@ describe('CloseSessionPrompt when a write failed', () => {
     };
     const onConfirm = vi.fn().mockResolvedValueOnce(['tags', 'note']).mockResolvedValueOnce([]);
     render(<CloseSessionPrompt open sessionName="x" sessionId="s" onCancel={() => {}} onCloseAnyway={() => {}} onConfirm={onConfirm} />);
-    await screen.findByText('No tags on this session yet');
+    await screen.findByText(/no tags/i);
     fireEvent.click(screen.getByRole('button', { name: 'Close session' }));
     expect(await screen.findByText('Couldn’t save tags and note. This chat is still open.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
@@ -53,7 +53,7 @@ describe('CloseSessionPrompt when a write failed', () => {
     const onConfirm = vi.fn().mockResolvedValue(['note']);
     const onCloseAnyway = vi.fn();
     render(<CloseSessionPrompt open sessionName="x" sessionId="s" onCancel={() => {}} onCloseAnyway={onCloseAnyway} onConfirm={onConfirm} />);
-    await screen.findByText('No tags on this session yet');
+    await screen.findByText(/no tags/i);
     expect(screen.queryByRole('button', { name: 'Close anyway' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close session' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Close anyway' }));

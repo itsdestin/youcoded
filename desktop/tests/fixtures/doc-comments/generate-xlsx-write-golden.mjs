@@ -187,7 +187,7 @@ async function main() {
     // ── Edit/delete build (2026-09-28, design doc §"Edit and delete"), added
     // for this task's own T21 parity extension. Reuses docling's real F7
     // (root + one reply) and G12 (root only) threads — the same two threads
-    // xlsx-comments.test.ts's own edit/delete suite already exercises. ──────
+    // spreadsheet-comments.test.ts's own edit/delete suite already exercises. ──────
 
     // edit-docling: overwrite G12's (root-only) text.
     {
@@ -266,7 +266,7 @@ async function main() {
 
     // delete-last-comment-fresh: add the ONLY comment to a brand-new,
     // comment-free workbook (`fresh-single-comment.xlsx`, built the same way
-    // xlsx-comments.test.ts's own `writeMinimalXlsxTo` does, via exceljs),
+    // spreadsheet-comments.test.ts's own `writeMinimalXlsxTo` does, via exceljs),
     // then delete it — proves ALL comment parts/rels/content-type overrides/
     // <legacyDrawing> are removed, leaving the workbook exactly as if it
     // never had comments (§"Edit and delete", `cleanupEmptyCommentPartsIfNeeded`).

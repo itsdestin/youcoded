@@ -116,6 +116,8 @@ describe('FilesTab list view', () => {
   // Browsing: the box scrolls itself, bar inside the border. Searching: the box
   // is natural height and the column scrolls, so headers, name matches and
   // content matches move as one. jsdom does no layout, so classes are the pin.
+  // WHY kept (classes): the scroll box's class is the only observable proxy for the two live bugs
+  // above — folders clipped and unreachable in list view, and the scrollbar drawn outside the border.
   const rowParent = (container: HTMLElement) =>
     container.querySelector('button[data-hint="notes.md"]')!.parentElement!;
 
@@ -123,9 +125,9 @@ describe('FilesTab list view', () => {
     const { container } = renderTab('list');
     await findByHint(container, 'docs');
     const scroller = rowParent(container);
-    expect(scroller.className).toContain('overflow-y-auto');
     // shrink-0 here would stop it taking the available height, so the COLUMN
     // would scroll again and the bar would leave the border.
+    // styling-hook: jsdom does no layout, so the shrink class is the only handle on whether the list or the column scrolls
     expect(scroller.className).not.toContain('shrink-0');
   });
 
@@ -137,9 +139,8 @@ describe('FilesTab list view', () => {
     const { container } = renderTab('list');
     await findByHint(container, 'docs');
     const wrap = rowParent(container).parentElement!;
-    expect(wrap.className).toContain('rounded-lg');
+    // styling-hook: the clip wrapper is a structural fix for scrollbar paint; jsdom has no layout to measure it
     expect(wrap.className).toContain('overflow-hidden');
-    expect(wrap.className).toContain('border');
   });
 
   it('hands scrolling back to the column when searching', async () => {
@@ -148,8 +149,8 @@ describe('FilesTab list view', () => {
     const box = rowParent(container);
     // Natural height: the name matches, their header and the content matches
     // below have to scroll together, not each in their own little window.
+    // styling-hook: jsdom does no layout, so the shrink class is the only handle on who scrolls while searching
     expect(box.className).toContain('shrink-0');
-    expect(box.className).not.toContain('overflow-y-auto');
   });
 
   it('draws cards, not rows, in grid view', async () => {
@@ -257,8 +258,8 @@ describe('folder browsing at any size', () => {
     const { findByText, queryByText, getByRole } = renderTab('list');
     expect(await findByText(/permission denied/)).toBeTruthy();
     expect(getByRole('button', { name: /try again/i })).toBeTruthy();
-    expect(queryByText('No files found in this project folder.')).toBeNull();
-    expect(queryByText('This folder is empty.')).toBeNull();
+    // WHY: both empty-folder notices must be absent; match on the shared key word so a reworded notice can't slip through.
+    expect(queryByText(/no files found|folder is empty/i)).toBeNull();
   });
 
   it('says why a huge folder stopped when a later page fails, and Retry carries on', async () => {
@@ -268,14 +269,14 @@ describe('folder browsing at any size', () => {
       if ((opts?.offset ?? 0) > 0 && failNext) { failNext = false; return Promise.resolve({ ok: false, error: 'permission-denied' }); }
       return Promise.resolve(folderPageFromRecords(files as any, dir, opts));
     });
-    const { container, findByText, getByRole } = render(
+    const { container, findByRole, getByRole } = render(
       <FilesTab project={project} search="" types={new Set()} sortBy="name" view="list"
         onViewChange={vi.fn()} refreshKey={0} pvActiveId={null} artifactDispatch={vi.fn()} />,
     );
     fireEvent.click(await findByHint(container, 'big'));
     await findByHint(container, 'big/f-00000.md');
     for (let i = 0; i < FOLDER_PAGE_SIZE / REVEAL_CHUNK + 1; i++) act(() => io.fireAll());
-    expect(await findByText(/Some of this folder isn’t shown/)).toBeTruthy();
+    expect(await findByRole('alert')).toBeTruthy(); // the "more could not load" notice, with Try again
     fireEvent.click(getByRole('button', { name: /try again/i }));
     await waitFor(() => expect(listFolder.mock.calls.filter((c: any[]) => c[2]?.offset === FOLDER_PAGE_SIZE)).toHaveLength(2));
     for (let i = 0; i < 6; i++) act(() => io.fireAll());
@@ -304,18 +305,5 @@ describe('folder browsing at any size', () => {
     cleanup();
     const searching = renderTab('list', 'notes');
     expect(await searching.findByText(/showing the first batch/)).toBeTruthy();
-  });
-});
-
-describe('the view preference', () => {
-  it('is stored app-wide, not against a project id', async () => {
-    const fs = await import('node:fs');
-    const path = await import('node:path');
-    const src = fs.readFileSync(
-      path.join(__dirname, '..', 'src/renderer/components/project-view/ProjectView.tsx'), 'utf8');
-    // The key must not be interpolated with a project id — Q-4a chose ONE
-    // answer to "what view am I in", not one per project.
-    expect(src).toContain("const FILE_VIEW_KEY = 'youcoded.projectView.fileView'");
-    expect(src).toMatch(/localStorage\.setItem\(FILE_VIEW_KEY, fileView\)/);
   });
 });

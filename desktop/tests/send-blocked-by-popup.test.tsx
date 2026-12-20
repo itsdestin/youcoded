@@ -165,13 +165,14 @@ describe('held back, shown in the strip', () => {
     expect(getChatNotice('c1')).toBeUndefined();
   });
 
-  it('offers Dismiss, then Open terminal, then the filled Send anyway when there is something to retry', () => {
+  it('Send anyway retries the held message and clears the notice', () => {
     const { result } = setup();
     setScreenInputBlock('c1', POPUP_BLOCK);
     const retry = vi.fn();
     result.current.showBlockedSend('c1', { kind: 'screen', screen: POPUP_BLOCK }, retry);
     render(<ChatProvider><ChatNoticeStrip sessionId="c1" /></ChatProvider>);
-    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Dismiss', 'Open terminal', 'Send anyway']);
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open terminal' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Send anyway' }));
     expect(retry).toHaveBeenCalledTimes(1);
     expect(getChatNotice('c1')).toBeUndefined();

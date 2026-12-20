@@ -179,7 +179,7 @@ export interface RemoteStatus {
  * server served a built copy whenever one existed on disk, and a dev window found one left by an
  * Android test build the night before, so a whole day of phone-side fixes never reached the phone.
  * The installed app serves its built copy; a dev window serves live code unless a fresh copy was
- * built for the phone (run-dev.sh --phone-build). Pinned by tests/remote-server-connections.test.ts.
+ * built for the phone (run-dev.sh --phone-build). Pinned by tests/remote-access-connections.test.ts.
  */
 export function choosePhonePageSource(opts: { serveBuiltPage: boolean; hasBuild: boolean }): 'built' | 'dev-server' {
   return opts.serveBuiltPage && opts.hasBuild ? 'built' : 'dev-server';
@@ -549,6 +549,9 @@ export class RemoteServer {
       },
     });
     this.wss.on('connection', (ws, req) => this.handleConnection(ws, req));
+    // WHY: `ws` re-emits the http server's 'error' here BEFORE listen()'s onError runs; unheard, it threw (uncaught), so a
+    // taken port hung start() and the light gave no reason (2026-11-03, remote-server-bind "port is taken"). onError reports it.
+    this.wss.on('error', () => { /* reported by listen()'s onError */ });
 
     // Dev mode: proxy WebSocket upgrades (non-/ws) to Vite for HMR. Never in local mode, where every path is ours.
     if (!hasStaticBuild && !this.local) proxyUpgradesToVite(this.httpServer, viteDevUrl);
@@ -564,12 +567,8 @@ export class RemoteServer {
 
     // Topic names are tracked by ipc-handlers.ts and forwarded via setLastTopic() + broadcast()
 
-    // listen() errors (EADDRINUSE, EACCES) used to have no handler at all: the
-    // promise simply never settled and the 'error' event went unhandled. That
-    // was survivable when start() ran once during boot inside a try/catch that
-    // only logged, but the Settings toggle now awaits this — an unsettled
-    // promise would hang the toggle forever with no feedback. Reject with the
-    // real OS error so the caller can surface it verbatim rather than guess.
+    // listen() errors (EADDRINUSE, EACCES) once had no handler: the promise never settled, and the Settings toggle awaits
+    // it, so it hung with no feedback. Reject with the real OS error so the caller can surface it verbatim, not guess.
     return new Promise<void>((resolve, reject) => {
       const server = this.httpServer!;
       let settled = false;
@@ -914,7 +913,7 @@ export class RemoteServer {
     // This used to carry a five-attempt counter. The counter was unreachable — the
     // detach happens before a second message could ever be counted — so the code
     // claimed five and delivered one. One is the stronger of the two, so it is what
-    // the code now says. Found by writing the behaviour test in remote-server-connections.test.ts;
+    // the code now says. Found by writing the behaviour test in remote-access-connections.test.ts;
     // the source-scan version passed happily, because the words were all present.
     const slowStart = this.shouldSlowConnection() ? HOST_SLOWDOWN_MS : 0;
 

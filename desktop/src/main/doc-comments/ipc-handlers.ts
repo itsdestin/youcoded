@@ -5,7 +5,7 @@
 // entries now (main/ipc/doc-comments.ts), served to the computer's windows and to a phone by one body each. What
 // stays here is the one thing that is not a request: the watcher's change report, fanned out to every window and
 // every phone. `deps` is deliberately a couple of plain functions (not the `webContents` module or a RemoteServer),
-// so tests/doc-comments-ipc-handlers.test.ts can drive it without standing up registerIpcHandlers.
+// so tests/commenting-on-a-document.test.ts can drive it without standing up registerIpcHandlers.
 import { initDocCommentsWatcher } from './doc-comments-watcher';
 import { DOC_COMMENTS_IPC } from './ipc-channels';
 

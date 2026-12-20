@@ -1,7 +1,7 @@
 // Static-asset serving policy for remote access (compression + caching).
 //
 // Why this is a separate, dependency-free module: RemoteServer.handleHttpRequest
-// is private and `http` is mocked wholesale in tests/remote-server.test.ts, so
+// is private and `http` is mocked wholesale in tests/remote-access-server.test.ts, so
 // the rules below could not be pinned by a test if they lived inline. Same
 // reasoning as remote-static-policy's sibling, remote-unsupported.ts.
 //

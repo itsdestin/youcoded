@@ -3,7 +3,7 @@
 // §4.3, mirroring §3.3 steps 1/6) factored out for xlsx-comments.ts's own
 // write path (`desktop/src/main/doc-comments/write-pipeline.ts`) — the same
 // contract docx-comments.ts's own `writeDocxMutation` pins inline in
-// docx-comments.test.ts, tested here once at the shared-module level since
+// word-document-comments.test.ts, tested here once at the shared-module level since
 // EVERY xlsx write op (add/reply/resolve/reopen/move) delegates its
 // backup/atomic-write/verify/rollback behaviour to this one function.
 import { describe, it, expect, vi } from 'vitest';

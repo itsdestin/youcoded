@@ -1,5 +1,5 @@
 // Shared HarnessSession test scaffolding — extracted from
-// harness-session-loop.test.ts (which now re-imports HARNESS/makeOpts/fakeTool)
+// harness-session.test.ts (which now re-imports HARNESS/makeOpts/fakeTool)
 // so the profile-driven driver test (Task 5) and later tasks build a REAL
 // HarnessSession over a scripted model without duplicating this setup. Kept
 // deliberately minimal; later tasks extend it.

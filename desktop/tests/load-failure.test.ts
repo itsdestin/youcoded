@@ -99,8 +99,11 @@ describe('the load-failure classifier, on the engine\'s real sentences', () => {
     expect(isRouterLoadFailure('the request exceeds the available context size')).toBe(false);
   });
 
-  it('the stored note carries the plain sentence and the engine\'s words', () => {
-    const f = classifyLoadFailure({ status: 500, routerMessage: ROUTER('q'), engineReason: "error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'" });
-    expect(loadFailureText(f)).toBe("This model needs a newer version of the local engine than YouCoded has. (error loading model vocabulary: unknown pre-tokenizer type: 'qwen4')");
+  it('the stored note carries a plain sentence and the engine\'s own words', () => {
+    const reason = "error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'";
+    const f = classifyLoadFailure({ status: 500, routerMessage: ROUTER('q'), engineReason: reason });
+    const note = loadFailureText(f);
+    expect(note).toContain(reason);
+    expect(note).not.toBe(reason);
   });
 });

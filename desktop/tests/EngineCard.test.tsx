@@ -111,19 +111,23 @@ describe('EngineCard — the live hardware fact line', () => {
 
   it('shows both rates from a real b10665 reading, rounded', async () => {
     // The captured b10665 numbers: 84.057… reading, 37.821… writing.
-    expect(await line(running({
+    const text = await line(running({
       deviceName: 'AMD Radeon 8060S Graphics',
       loadedModelsBytes: 9_527_502_048,
       lastReply: { promptPerSecond: 84.05715886803026, generatePerSecond: 37.821109441135555 },
-    }))).toContain('9.5 GB loaded · last reply 84 read / 38 write per second');
+    }));
+    // WHY loose: the numbers and their rounding are the facts; the sentence around them is not pinned.
+    expect(text).toMatch(/\b9\.5\b/);
+    expect(text).toMatch(/\b84\b/);
+    expect(text).toMatch(/\b38\b/);
   });
 
   it('shows the write rate alone when the prompt came out of the cache', async () => {
     // A fully-cached prompt has no reading work to time. The card must not
     // print "0 read", and must not drop the write rate it does have.
     const text = await line(running({ lastReply: { generatePerSecond: 37.821109441135555 } }));
-    expect(text).toContain('last reply 38 write per second');
-    expect(text).not.toContain('read');
+    expect(text).toMatch(/\b38\b/); // the write rate it does have
+    expect(text).not.toMatch(/\bread\b/); // no reading rate (whole word, so 'ready' cannot trip it)
     expect(text).not.toContain('NaN');
   });
 

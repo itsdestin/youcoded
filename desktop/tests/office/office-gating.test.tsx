@@ -32,14 +32,14 @@ describe('the Office page', () => {
   it("says Office isn't included when this build has no Office, with nothing to retry", async () => {
     withOffice({ status: async () => ({ ...READY, available: false }) });
     const { findByText, queryByRole } = render(<OfficeView />);
-    expect(await findByText("Office isn't included in this build.")).toBeTruthy();
+    expect(await findByText(/included in this build/)).toBeTruthy();
     expect(queryByRole('button', { name: /try again/i })).toBeNull();
   });
 
   it('says the same when the host refuses Office (the remote browser, the phone)', async () => {
     withOffice({ status: () => Promise.reject(new Error('remote-unsupported: office:status')) });
     const { findByText, queryByRole } = render(<OfficeView />);
-    expect(await findByText("Office isn't included in this build.")).toBeTruthy();
+    expect(await findByText(/included in this build/)).toBeTruthy();
     expect(queryByRole('button', { name: /try again/i })).toBeNull();
   });
 
@@ -47,7 +47,7 @@ describe('the Office page', () => {
     const status = vi.fn(async () => READY);
     withOffice({ status });
     const { findByText } = render(<OfficeView projectRoot="/home/you/Projects/garden" />);
-    await findByText('Files you open in Office will show up here.');
+    await findByText(/will show up here/i);
     expect(status).toHaveBeenCalledWith('/home/you/Projects/garden');
   });
 
@@ -55,7 +55,7 @@ describe('the Office page', () => {
     const status = vi.fn(async () => READY);
     withOffice({ status });
     const { findByText, rerender } = render(<OfficeView visible />);
-    await findByText('Files you open in Office will show up here.');
+    await findByText(/will show up here/i);
     expect(status).toHaveBeenCalledTimes(1);
     rerender(<OfficeView visible={false} />);
     expect(status).toHaveBeenCalledTimes(1);
@@ -75,7 +75,7 @@ describe('the Office page', () => {
       close: async () => {},
     });
     const { findByText } = render(<OfficeView visible />);
-    await findByText('Files you open in Office will show up here.');
+    await findByText(/will show up here/i);
     expect(status).toHaveBeenCalledTimes(1);
     // The page never hides here — only its tab changes — so `visible` alone would miss this.
     act(() => openDoc(FILE));
@@ -132,7 +132,7 @@ describe('the Office page', () => {
     const create = vi.fn(async () => ({ ok: false as const, message: "Office can't create files in this protected folder." }));
     withOffice({ status: async () => READY, create });
     const { findByText, getByText, getByRole, queryByRole } = render(<OfficeView />);
-    await findByText('Files you open in Office will show up here.');
+    await findByText(/will show up here/i);
     fireEvent.click(getByText('Document'));
     expect(await findByText("Office can't create files in this protected folder.")).toBeTruthy();
     // Specific and known: Retry, and no bug report.
@@ -146,9 +146,9 @@ describe('the Office page', () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
     withOffice({ status: async () => READY, create: async () => { throw new Error('ipc gone'); } });
     const { findByText, getByText, getByRole } = render(<OfficeView />);
-    await findByText('Files you open in Office will show up here.');
+    await findByText(/will show up here/i);
     fireEvent.click(getByText('Spreadsheet'));
-    expect(await findByText("Office couldn't create a new file.")).toBeTruthy();
+    expect(await findByText(/create a new file/)).toBeTruthy();
     expect(getByRole('button', { name: /report/i })).toBeTruthy();
     expect(quiet).toHaveBeenCalled();
     quiet.mockRestore();
@@ -158,9 +158,9 @@ describe('the Office page', () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
     withOffice({ status: async () => READY, pick: async () => { throw new Error('no window'); } });
     const { findByText, getByText, getByRole } = render(<OfficeView />);
-    await findByText('Files you open in Office will show up here.');
+    await findByText(/will show up here/i);
     fireEvent.click(getByText('Browse files'));
-    expect(await findByText("Office couldn't open the file picker.")).toBeTruthy();
+    expect(await findByText(/open the file picker/)).toBeTruthy();
     expect(getByRole('button', { name: /try again/i })).toBeTruthy();
     quiet.mockRestore();
   });

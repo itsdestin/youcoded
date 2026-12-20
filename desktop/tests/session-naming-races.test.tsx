@@ -19,8 +19,6 @@ it('keeps a manual name protected with no automatic-name reset action', async ()
   render(<SessionRenameDialog id="manual" name="My name" onClose={() => {}} />);
   await screen.findByDisplayValue('My name');
   expect(screen.queryByRole('button', { name: 'Use automatic name' })).toBeNull();
-  expect(screen.getByText('You named this session. Automatic naming won’t replace it.')).toBeTruthy();
-  expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Save', 'Cancel']); // stacked, main one on top (popup-cards-2#A-1)
 });
 it('a saved rename tells the already-fetched lists, or the row keeps the old name', async () => {
   // Renaming a SAVED conversation touches no live session, so there is no

@@ -4110,7 +4110,10 @@ export class NativeSessionHost extends EventEmitter {
     // Card #148: a report may already be in the durable transcript even though its ledger write never
     // landed (or the app died between the marker and the injection). Match records to the transcript's
     // report receipts so restart neither replays a shown report nor excludes an unshown one forever.
-    let receipts: Set<string>;
+    // WHY null, not an early return (2026-12-19): a transcript read that fails transiently (the store retries twice over 300 ms,
+    // then throws; seen at machine load 76-140) used to abandon this whole method, so a helper whose app had died stayed
+    // 'running' forever, though cleaning up a dead owner needs no transcript at all. Now only the receipt-dependent steps wait.
+    let receipts: Set<string> | null;
     try {
       const events = records.some(r => r.background && !r.delivered) ? await this.store.readEventsAsync(parentId, cwd) : [];
       receipts = new Set(events.flatMap(e => {
@@ -4121,11 +4124,11 @@ export class NativeSessionHost extends EventEmitter {
     } catch (err) {
       // Absence is evidence only after a successful, complete transcript read.
       log('WARN', 'NativeSessionHost', 'delivery receipt reconcile could not read transcript', { parentId, error: String(err) });
-      return;
+      receipts = null;
     }
     let hasUndelivered = false;
     for (const rec of records) {
-      if (rec.background && !rec.delivered && (!rec.claimedBy || !isOwnerAlive(rec.claimedBy))) {
+      if (receipts && rec.background && !rec.delivered && (!rec.claimedBy || !isOwnerAlive(rec.claimedBy))) {
         try {
           if (receipts.has(this.reportKey(rec.childId, rec.parentToolCallId, rec.runNumber))) {
             await this.ledger.confirmDelivered(cwd, parentId, rec.childId, rec.runNumber ?? 1);
@@ -4179,7 +4182,8 @@ export class NativeSessionHost extends EventEmitter {
     // just marks the parent pending and kicks a pass if it's already idle;
     // drainDeliveries itself drains every eligible record in the ledger, not
     // just one.
-    if (hasUndelivered) this.queueDelivery(parentId, true); // recovered at reopen: held for the user's next message
+    // No transcript read means no proof of what was shown, so nothing is queued for delivery on this pass (as before).
+    if (receipts && hasUndelivered) this.queueDelivery(parentId, true); // recovered at reopen: held for the user's next message
   }
 
   /** Rebuild a live session from its stored header + events. Returns false when
@@ -5157,7 +5161,7 @@ export class NativeSessionHost extends EventEmitter {
    *  takeover/teardown — never the user-facing Stop button (that's interrupt()).
    *
    *  WHY stronger: interrupt() aborts only the CURRENT turn and lets the M1 FIFO
-   *  queue keep draining (pinned by native-session-host.test.ts "interrupt aborts
+   *  queue keep draining (pinned by native-host-session.test.ts "interrupt aborts
    *  the current turn only"). For a takeover that is WRONG — a queued message
    *  would start a NEW turn AFTER the flush and append PAST it, corrupting the
    *  transcript the requester is about to pull. quiesce guarantees the opposite:

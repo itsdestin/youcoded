@@ -7,19 +7,12 @@ describe('detectFilepaths', () => {
     expect(matches).toEqual([{ path: '/home/user/docs/plan.md', start: 4, end: 27 }]);
   });
 
-  it('matches a Windows path', () => {
-    const matches = detectFilepaths('Wrote C:\\Users\\desti\\notes.md just now');
-    expect(matches[0].path).toBe('C:\\Users\\desti\\notes.md');
-  });
-
-  it('matches a tilde path', () => {
-    const matches = detectFilepaths('saved to ~/Documents/foo.txt');
-    expect(matches[0].path).toBe('~/Documents/foo.txt');
-  });
-
-  it('matches a relative path', () => {
-    const matches = detectFilepaths('open ./docs/plan.md please');
-    expect(matches[0].path).toBe('./docs/plan.md');
+  it.each([
+    ['a Windows path', 'Wrote C:\\Users\\desti\\notes.md just now', 'C:\\Users\\desti\\notes.md'],
+    ['a tilde path', 'saved to ~/Documents/foo.txt', '~/Documents/foo.txt'],
+    ['a relative path', 'open ./docs/plan.md please', './docs/plan.md'],
+  ])('matches %s', (_label, text, path) => {
+    expect(detectFilepaths(text)[0].path).toBe(path);
   });
 
   // Was: "does not match unwhitelisted extensions". The whitelist is gone
@@ -39,74 +32,50 @@ describe('detectFilepaths', () => {
     }
   });
 
-  it('matches a doubled extension', () => {
-    // `.bak` used to fail the whitelist, so this whole path was skipped.
-    expect(detectFilepaths('abc/foo.md.bak').map((m) => m.path)).toEqual(['abc/foo.md.bak']);
+  // `.bak` used to fail the whitelist, so the doubled-extension path was skipped whole.
+  it.each([
+    ['a doubled extension', 'abc/foo.md.bak', 'abc/foo.md.bak'],
+    ['an all-caps extension', 'open docs/README.MD', 'docs/README.MD'],
+  ])('matches %s', (_label, text, path) => {
+    expect(detectFilepaths(text).map((m) => m.path)).toEqual([path]);
   });
 
-  it('accepts an all-caps extension', () => {
-    expect(detectFilepaths('open docs/README.MD').map((m) => m.path)).toEqual(['docs/README.MD']);
+  // A number after a slash ("3/4.5") needs a letter in its extension; a capitalised word after a missing space ("either/or.It's")
+  // is a typo in prose, not a filename; domains and bare names with no folder are not paths.
+  it.each([
+    ['a ratio', 'a ratio of 3/4.5 here'],
+    ['a step fraction', 'step 2/3.1 of the plan'],
+    ['a capitalised word after a missing space', "either/or.It's the same"],
+    ['an acronym slash capitalised word', 'TCP/IP.Then we continue'],
+    ['an over-long extension', 'read/write.Nonetheless it works'],
+    ['a bare filename without separator', 'see plan.md'],
+  ])('does not match %s', (_label, text) => {
+    expect(detectFilepaths(text)).toEqual([]);
   });
 
-  it('does not treat a number after a slash as a file', () => {
-    // "a ratio of 3/4.5" and "step 2/3.1" must stay prose — an extension needs
-    // at least one letter.
-    expect(detectFilepaths('a ratio of 3/4.5 here')).toEqual([]);
-    expect(detectFilepaths('step 2/3.1 of the plan')).toEqual([]);
+  // Claude commonly outputs `docs/foo.md` rather than `./docs/foo.md`; trailing sentence punctuation is prose, not path;
+  // an interior `.md` followed by `.html` must not stop the match early.
+  it.each([
+    ['a bare relative path with one slash', 'I added a line to docs/knowledge-debt.md', 'docs/knowledge-debt.md'],
+    ['a multi-segment bare relative path', 'see src/main/foo.ts', 'src/main/foo.ts'],
+    ['a path followed by a full stop', 'The file is /docs/plan.md.', '/docs/plan.md'],
+    ['a path followed by a question mark', 'Did you mean src/app.tsx?', 'src/app.tsx'],
+    ['a path followed by an exclamation mark', 'Done — see docs/notes.md!', 'docs/notes.md'],
+    ['a path followed by a full stop and more prose', 'See /docs/plan.md. Then continue.', '/docs/plan.md'],
+    ['a path with an interior dot that looks like an extension', 'see src/x.md.html now', 'src/x.md.html'],
+  ])('matches %s', (_label, text, path) => {
+    expect(detectFilepaths(text).map((m) => m.path)).toEqual([path]);
   });
 
-  it('does not treat a capitalised word after a missing space as a file', () => {
-    // "either/or.It's" — a typo in prose, not a filename. Real extensions are
-    // written all-lower or all-upper.
-    expect(detectFilepaths("either/or.It's the same")).toEqual([]);
-    expect(detectFilepaths('TCP/IP.Then we continue')).toEqual([]);
-  });
-
-  it('does not match an over-long extension', () => {
-    expect(detectFilepaths('read/write.Nonetheless it works')).toEqual([]);
-  });
-
-  it('does not match a bare filename without separator', () => {
-    expect(detectFilepaths('see plan.md')).toEqual([]);
-  });
-
-  it('matches a bare relative path with one slash (no ./ prefix)', () => {
-    // Claude commonly outputs paths like `docs/foo.md` rather than `./docs/foo.md`.
-    const matches = detectFilepaths('I added a line to docs/knowledge-debt.md');
-    expect(matches).toHaveLength(1);
-    expect(matches[0].path).toBe('docs/knowledge-debt.md');
-  });
-
-  it('matches a multi-segment bare relative path', () => {
-    const matches = detectFilepaths('see src/main/foo.ts');
-    expect(matches[0].path).toBe('src/main/foo.ts');
-  });
-
-  it('matches a path followed by sentence-final punctuation', () => {
-    // "The file is /docs/plan.md." — the trailing period is prose, not path.
-    expect(detectFilepaths('The file is /docs/plan.md.')[0].path).toBe('/docs/plan.md');
-    expect(detectFilepaths('Did you mean src/app.tsx?')[0].path).toBe('src/app.tsx');
-    expect(detectFilepaths('Done — see docs/notes.md!')[0].path).toBe('docs/notes.md');
-    expect(detectFilepaths('See /docs/plan.md. Then continue.')[0].path).toBe('/docs/plan.md');
-  });
-
-  it('is not cut short by an interior dot that looks like an extension', () => {
-    // `.md` here is mid-path (followed by `.html`, not whitespace) — the match
-    // must be the FULL path, not a premature stop at `.md`.
-    const matches = detectFilepaths('see src/x.md.html now');
-    expect(matches).toHaveLength(1);
-    expect(matches[0].path).toBe('src/x.md.html');
-  });
-
-  it('rejects protocol-less domains that look like bare relative paths', () => {
-    expect(detectFilepaths('per w3.org/intro.html the spec says')).toEqual([]);
-    expect(detectFilepaths('see example.com/page.html')).toEqual([]);
+  it.each([
+    ['w3.org/intro.html in prose', 'per w3.org/intro.html the spec says'],
+    ['example.com/page.html', 'see example.com/page.html'],
+  ])('rejects the protocol-less domain %s', (_label, text) => {
+    expect(detectFilepaths(text)).toEqual([]);
   });
 
   it('keeps dotted directory names that are not domains', () => {
-    const matches = detectFilepaths('open docs.old/file.md');
-    expect(matches).toHaveLength(1);
-    expect(matches[0].path).toBe('docs.old/file.md');
+    expect(detectFilepaths('open docs.old/file.md').map((m) => m.path)).toEqual(['docs.old/file.md']);
   });
 
   it('finds a path ending in a well-known file that has no extension', () => {
@@ -126,19 +95,16 @@ describe('detectFilepaths', () => {
       .toEqual(['src/Makefile', 'src/main.ts']);
   });
 
-  it('does not make a chip of an ordinary word after a slash', () => {
-    // Only the known names count — "and/or", "input/output" and a path-like
-    // prose fragment stay text.
-    expect(detectFilepaths('either and/or works')).toEqual([]);
-    expect(detectFilepaths('the input/output layer')).toEqual([]);
-    expect(detectFilepaths('see /usr/bin/python')).toEqual([]);
-    // A known name that is only the START of a longer name is not that file.
-    expect(detectFilepaths('open src/Makefiles now')).toEqual([]);
-  });
-
-  it('does not make a chip of a bare known name with no folder', () => {
-    // Same rule as a bare "plan.md": a folder separator is required.
-    expect(detectFilepaths('update the Dockerfile')).toEqual([]);
+  // Only known names count: "and/or", "input/output" and a path-like prose fragment stay text; a known name that is only the START
+  // of a longer name is not that file; a bare known name with no folder needs a separator like a bare "plan.md".
+  it.each([
+    ['and/or', 'either and/or works'],
+    ['input/output', 'the input/output layer'],
+    ['a path ending in an ordinary word', 'see /usr/bin/python'],
+    ['a longer name starting with a known one', 'open src/Makefiles now'],
+    ['a bare known name with no folder', 'update the Dockerfile'],
+  ])('does not make a chip of %s', (_label, text) => {
+    expect(detectFilepaths(text)).toEqual([]);
   });
 
   it('prefers the extension match for a known name with an extension', () => {

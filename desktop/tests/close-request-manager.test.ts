@@ -1,8 +1,12 @@
 // Design: docs/archive/specs/2026-09-24-welcome-back-design.md §4, §6.
-// A deterministic id generator (same DI shape as welcome-back-store.test.ts's
+// A deterministic id generator (same DI shape as welcome-back-memory.test.ts's
 // fake fs) lets these assert on exact ordering — including that a reused
 // request never sends a second push.
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import path from 'node:path';
+import { bindWindow } from '../src/main/ipc/window';
+import { findChannel } from '../src/main/ipc/channel-table';
+import { readStripped } from './helpers/guard-scope';
 import { createCloseRequestManager, applyCloseAnswer, UPDATE_REQUEST_KEY, type CloseRequestManager, type CloseRequestPush } from '../src/main/close-request-manager';
 
 function createIdSequence() {
@@ -189,5 +193,53 @@ describe('applyCloseAnswer', () => {
     expect(untracked).toEqual([]);
     expect(destroyed).toEqual([]);
     expect(released).toEqual([]);
+  });
+});
+
+describe('the quit prompt: the page answers through the window:answer-close channel', () => {
+  // WHY: bindWindow keeps module-level state; leave it unbound-equivalent so later tests never see this file's manager.
+  afterEach(() => { bindWindow({ answerClose: () => {} } as any); });
+
+  it('a real answer settles the waiting request; a malformed one is ignored', async () => {
+    // WHY a number id: the live request is literally 42, so the ONLY reason `{requestId: 42}` can be refused is the handler's own
+    // "requestId must be a string" check, not "no such request".
+    const ids: any[] = [42, 'req-2'];
+    const manager = createCloseRequestManager({ genId: () => ids.shift() });
+    const pushes: CloseRequestPush[] = [];
+    const waiting = manager.request(1, 2, (p) => pushes.push(p));
+    const real = manager.request(2, 1, (p) => pushes.push(p));
+    // The same hand-over main.ts makes (checked below): the table entry passes the page's answer to the manager.
+    bindWindow({ answerClose: (a) => manager.answer(a.requestId, { close: a.close, reopen: a.reopen }) });
+    const answer = findChannel('window:answer-close')!;
+    await answer.handler(undefined, {} as any);
+    await answer.handler({ requestId: pushes[0].requestId, close: true }, {} as any);
+    let settled = false;
+    void waiting.then(() => { settled = true; });
+    await new Promise((r) => setImmediate(r));
+    expect(settled).toBe(false); // neither malformed answer (the live request's own id, but not a string) closed anything
+    await answer.handler({ requestId: pushes[1].requestId, close: true, reopen: true }, {} as any);
+    await expect(real).resolves.toEqual({ close: true, reopen: true });
+    expect(settled).toBe(false); // and the numeric-id request is still waiting
+  });
+
+  it('an answer that does not say close:true keeps the window open', async () => {
+    const manager = createCloseRequestManager({ genId: () => 'req-9' });
+    const waiting = manager.request(1, 1, () => {});
+    bindWindow({ answerClose: (a) => manager.answer(a.requestId, { close: a.close, reopen: a.reopen }) });
+    await findChannel('window:answer-close')!.handler({ requestId: 'req-9', close: undefined }, {} as any);
+    await expect(waiting).resolves.toEqual({ close: false });
+  });
+
+  it('is computer-only: a phone cannot answer a window\'s quit prompt', () => {
+    expect(findChannel('window:answer-close')!.desktopOnly).toBe(true);
+  });
+
+  // WHY source-read: main.ts boots Electron and cannot run in a unit test. Both pushes and the hand-over to the manager
+  // are what make the unsaved-work prompt appear and take effect; deleting any one fails silently everywhere else.
+  it('main.ts pushes the prompt and its cancellation, and hands the answer to the manager (source-read)', () => {
+    const main = readStripped(path.join(__dirname, '..', 'src', 'main', 'main.ts'));
+    expect(main).toContain('IPC.WINDOW_CLOSE_REQUEST,');
+    expect(main).toContain('IPC.WINDOW_CLOSE_REQUEST_CANCELLED');
+    expect(main).toMatch(/answerClose:[^\n]*closeRequests\.answer\(/);
   });
 });

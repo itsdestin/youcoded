@@ -270,7 +270,7 @@ export function parseExtraFlags(raw: string): ExtraFlagsResult {
       const canonical = normaliseArgKey(token);
       // Unreachable today, and deliberately kept: FLAG_TOKEN_RE already allows
       // only ident-shaped names, and every value in the pin's alias table is
-      // ident-shaped too (checked by model-presets.test.ts). It is here because
+      // ident-shaped too (checked by model-engine-settings-file.test.ts). It is here because
       // the day one of those changes, this is what stops a key the INI grammar
       // cannot express from making the WHOLE file unparseable.
       if (!INI_KEY_RE.test(canonical)) {

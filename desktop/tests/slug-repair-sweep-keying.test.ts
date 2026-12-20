@@ -8,7 +8,7 @@
 //   3. projectNameFromSlug(slug)    — lossy last-segment fallback
 // RECORD-KEYED, not directory-keyed. A planned data repair (case-C aftermath,
 // spec §6.0) builds on "record wins" — this test is the guard that keeps it
-// true. Fixture style mirrors tests/conversation-reconciler.test.ts (real tmp
+// true. Fixture style mirrors tests/chats-started-outside-the-app.test.ts (real tmp
 // dirs, real store, no fs mocking).
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
@@ -27,7 +27,7 @@ function jsonlLine(obj: Record<string, unknown>): string {
   return JSON.stringify(obj) + '\n';
 }
 
-// Same shape as conversation-reconciler.test.ts's writeTranscript: a >500-byte
+// Same shape as chats-started-outside-the-app.test.ts's writeTranscript: a >500-byte
 // transcript with a parseable tail timestamp, so it clears both the junk gate
 // and the corrupt-transcript guard.
 function writeTranscript(projectsDir: string, slug: string, sid: string, lastTimestamp: string): string {

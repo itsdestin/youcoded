@@ -2,7 +2,7 @@
 // one-shot call would have returned" helper (backend design §4.2, P0-5: the
 // endpoint refuses a non-streaming call, and the auto-title feeder makes one).
 //
-// The happy path is already covered end to end in provider-registry.test.ts.
+// The happy path is already covered end to end in ai-providers.test.ts.
 // What is pinned HERE is the ways it can go wrong QUIETLY, because each of them
 // used to mutate green: turning `case 'error': throw` into a `break`, dropping
 // the 'other' finish-reason default, and not closing the connection when the

@@ -25,7 +25,7 @@ export type { CloseButtonProps } from './CloseButton';
 export { Toggle } from './Toggle';
 export type { ToggleProps, ToggleTone } from './Toggle';
 
-export { FIELD, FIELD_SURFACE, FIELD_TEXT, FIELD_SIZE, fieldClasses } from './field';
+export { FIELD_SURFACE, FIELD_TEXT, FIELD_SIZE, fieldClasses } from './field';
 export type { FieldSize } from './field';
 
 // Card-levels trial (2026-09-27) — see cardLevels.ts for the WHY.
@@ -77,7 +77,7 @@ export type { FilterChipProps } from './FilterChip';
 export { FilterMenuChip } from './FilterMenuChip';
 export { ChevronDown } from './ChevronDown';
 export type { FilterMenuChipProps } from './FilterMenuChip';
-export { Dialog, DIALOG_WIDTHS } from './Dialog';
+export { Dialog } from './Dialog';
 export type { DialogProps, DialogSize } from './Dialog';
 
 export { SettingRow, RowStatus } from './SettingRow';

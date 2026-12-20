@@ -27,7 +27,7 @@ const NOW_HOUR = 8;
 const NOW_MINUTE = 0;
 
 /** The shared base for a given real "now": that local day at 07:40. */
-export function fixtureBase(now: number = Date.now()): number {
+function fixtureBase(now: number = Date.now()): number {
   const d = new Date(now);
   return new Date(d.getFullYear(), d.getMonth(), d.getDate(), BASE_HOUR, BASE_MINUTE).getTime();
 }

@@ -203,32 +203,31 @@ describe('findVisionFile — preference order F16 → BF16 → first mmproj*', (
   });
 });
 
+// WHY these compare descriptions with each other and never quote them: which quality tier a quant lands in is the
+// behaviour; the words are copy. (An IQ4 quant once fell into the "smallest" tier though it is a 4-bit quant.)
 describe('quantDescription', () => {
-  it('maps quant families to plain language', () => {
-    expect(quantDescription('Q8_0')).toMatch(/highest quality/i);
-    expect(quantDescription('UD-Q4_K_XL')).toMatch(/recommended/i);
-    expect(quantDescription('IQ2_XXS')).toMatch(/smallest/i);
-    expect(quantDescription('F16')).toMatch(/original/i);
-    expect(quantDescription('MXFP4')).toMatch(/native/i);
-    expect(quantDescription('MXFP4_MOE')).toMatch(/native/i);
-  });
-
-  it('describes an IQ4 quant as 4-bit, never as the smallest', () => {
-    for (const q of ['IQ4_XS', 'UD-IQ4_XS', 'IQ4_NL', 'iq4_xs']) {
-      expect(quantDescription(q)).not.toMatch(/smallest/i);
-      expect(quantDescription(q)).toMatch(/4-bit/i);
-    }
+  const smallest = quantDescription('IQ2_XXS');
+  it('an IQ4 quant reads as its own 4-bit tier, never as the smallest or the 3-bit tier', () => {
+    const tier = quantDescription('IQ4_XS');
+    for (const q of ['UD-IQ4_XS', 'IQ4_NL', 'iq4_xs']) expect(quantDescription(q)).toBe(tier);
+    expect(tier).not.toBe(smallest);
+    expect(tier).not.toBe(quantDescription('Q3_K_M'));
   });
 
   it('only the 1- and 2-bit families read as the smallest', () => {
-    for (const q of ['Q2_K', 'IQ2_XXS', 'UD-IQ1_S', 'Q2_K_XL']) expect(quantDescription(q)).toMatch(/smallest/i);
-    for (const q of ['Q3_K_M', 'IQ3_XXS', 'Q4_0', 'Q5_K_M', 'Q6_K', 'Q8_0', 'BF16']) {
-      expect(quantDescription(q)).not.toMatch(/smallest/i);
-    }
+    for (const q of ['Q2_K', 'IQ2_XXS', 'UD-IQ1_S', 'Q2_K_XL']) expect(quantDescription(q)).toBe(smallest);
+    for (const q of ['Q3_K_M', 'IQ3_XXS', 'Q4_0', 'Q5_K_M', 'Q6_K', 'Q8_0', 'BF16']) expect(quantDescription(q)).not.toBe(smallest);
+  });
+
+  it('every quality step from Q8 down to Q3 reads differently, and the float formats differ from them', () => {
+    const steps = ['Q8_0', 'Q6_K', 'Q5_K_M', 'Q4_K_M', 'Q3_K_M', 'F16', 'MXFP4'].map((q) => quantDescription(q));
+    expect(new Set(steps).size).toBe(steps.length);
+    expect(quantDescription('MXFP4_MOE')).toBe(quantDescription('MXFP4'));
   });
 
   it('keeps the unsloth line for a lowercase ud- prefix', () => {
     expect(quantDescription('ud-q4_k_xl')).toBe(quantDescription('UD-Q4_K_XL'));
+    expect(quantDescription('UD-Q4_K_XL')).not.toBe(quantDescription('Q4_K_M'));
   });
 });
 

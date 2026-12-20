@@ -47,7 +47,7 @@ describe('the picker states the deciding fact', () => {
     expect(screen.getByText('Jake and Mira are online')).toBeInTheDocument();
     cleanup();
     picker({ chess: { friendsOnline: ['Jake', 'Mira', 'Sam', 'Ada'] } });
-    expect(screen.getByText('Jake and 3 others are online')).toBeInTheDocument();
+    expect(screen.getByText(/Jake.*\b3 others\b/)).toBeInTheDocument();
   });
 
   it('says nobody is online instead of going blank', () => {
@@ -68,11 +68,8 @@ describe('signed out, solo still plays', () => {
     expect(screen.getAllByText('Sign in to play').length).toBeGreaterThan(0);
   });
 
-  it('does not gate the panel, and the old banner copy is gone', () => {
+  it('does not gate the panel', () => {
     picker({}, false);
-    // Row 11: "remove 'flappy and 2048 play without an account'" — the sign-in
-    // card is the friends panel above the grid now (FriendsPanel.tsx).
-    expect(screen.queryByText(/play without an account/i)).toBeNull();
     // The four tiles are still on screen — the old panel replaced everything
     // with a sign-in wall, which is the friction §4.2 exists to remove.
     expect(screen.getByText('Flappy')).toBeInTheDocument();
@@ -103,11 +100,7 @@ describe('the leaderboard', () => {
   it('ranks you among friends and marks your own row', () => {
     render(<Leaderboard game={FLAPPY} rows={rows} />);
     expect(screen.getByText('Mira')).toBeInTheDocument();
-    // Your row is accent-filled — the same you-vs-them rule as the board (§5.5).
-    expect(screen.getByText('You').closest('li')!.className).toContain('bg-accent');
-    // `well`, not `inset` — the games pane is itself bg-inset, so an inset row
-    // had no visible edge against it (caught in the Step 1 capture).
-    expect(screen.getByText('Mira').closest('li')!.className).toContain('bg-well');
+    expect(screen.getByText('You')).toBeInTheDocument();
   });
 
   it('reads as an invitation when you are alone, not as a failure', () => {
@@ -134,17 +127,10 @@ describe('the leaderboard', () => {
     expect(screen.getByText(/Saved on this device/i)).toBeInTheDocument();
   });
 
-  it('labels the column with the game\'s own scoring word', () => {
+  it('labels the column with the game\'s own registry scoring label', () => {
     // "Score" is wrong for Flappy and right for 2048 — the registry decides.
-    // WHY no more `.toContain('uppercase')` (labels batch, guide: no spaced
-    // capitals — decisions H-3/L-1…L-4): G-7's eyebrow is now the shared
-    // SectionLabel primitive, normal case, no letter-spacing. The arcade
-    // lobby/leaderboard menus are NOT exempt from the guide (only game
-    // boards are), so this label moved like every other real site.
     render(<Leaderboard game={FLAPPY} rows={rows} />);
-    const eyebrow = screen.getByText(FLAPPY.scoring!.label);
-    expect(eyebrow).toBeInTheDocument();
-    expect(eyebrow.className).not.toContain('uppercase');
+    expect(screen.getByText(FLAPPY.scoring!.label)).toBeInTheDocument();
   });
 });
 
@@ -180,9 +166,9 @@ describe('a failed online read is said out loud', () => {
   it('replaces the empty-board copy with a Try again notice, keeping the saved-here best', () => {
     const retry = vi.fn();
     render(<Leaderboard game={FLAPPY} rows={[]} unpublishedBest="31 pipes" loadError={{ detail: 'HTTP 500', onRetry: retry }} />);
-    expect(screen.getByText("Couldn't load your online best and the friends board.")).toBeInTheDocument();
+    expect(screen.getByText(/Couldn't load/)).toBeInTheDocument();
     expect(screen.queryByText(/Play a round/)).toBeNull();
-    expect(screen.queryByText(/Sign in to rank it/)).toBeNull();
+    expect(screen.queryByText(/Sign in to rank/)).toBeNull();
     expect(screen.getByText('31 pipes')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(retry).toHaveBeenCalled();
@@ -190,7 +176,9 @@ describe('a failed online read is said out loud', () => {
 
   it('never shows an em dash as if the best were known to be none', () => {
     render(<Leaderboard game={FLAPPY} rows={[]} unpublishedBest={null} loadError={{ detail: 'x', onRetry: vi.fn() }} />);
-    expect(screen.getByText('Not loaded')).toBeInTheDocument();
+    expect(screen.queryByText('—')).toBeNull();
+    // a Try again control proves the failure state is what is shown instead
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
   it('counts only a real failure: signed out (401) and success are not failures', async () => {

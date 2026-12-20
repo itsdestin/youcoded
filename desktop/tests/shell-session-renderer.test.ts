@@ -26,12 +26,14 @@ describe('a shell session in the renderer', () => {
     it('labels a shell session by its shell, not as Claude Code', () => {
       const label = sessionRuntimeLabel({ provider: 'shell', shellName: 'fish' });
       expect(label.runtime).toBe('Terminal');
-      expect(label.text).toBe('Terminal · fish');
+      expect(label.text).toContain('fish');
       expect(label.text).not.toContain('Claude');
     });
 
     it('still labels a shell session honestly when the shell name is missing', () => {
-      expect(sessionRuntimeLabel({ provider: 'shell' }).text).toBe('Terminal');
+      const label = sessionRuntimeLabel({ provider: 'shell' });
+      expect(label.runtime).toBe('Terminal');
+      expect(label.text).not.toMatch(/undefined|Claude/);
     });
 
     it('leaves the Claude Code and native labels alone', () => {

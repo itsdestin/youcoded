@@ -88,7 +88,7 @@
 // off the same day when it landed. Exactly the lifecycle this registry is for — the UI was
 // built against a fake, and the fake said what to build. Their fakes in mock-shim.ts STAY:
 // the workbench has no git, no network and no ~/YouCoded. Only the "no real backend" claim
-// goes. They are deliberately desktop-only, which ipc-channels.test.ts's DESKTOP_ONLY set
+// goes. They are deliberately desktop-only, which bridge-surface.test.ts's DESKTOP_ONLY set
 // enforces rather than leaving implicit.
 //
 // The six Office rows (office.status, office.create, office.pick, office.source,

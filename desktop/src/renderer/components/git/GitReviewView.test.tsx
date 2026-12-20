@@ -125,7 +125,7 @@ describe('GitReviewView', () => {
       expect(git.commitFileDiff).toHaveBeenCalledWith('/proj', 'c'.repeat(40), 'src/f.ts', 'old-name.ts'));
     await waitFor(() =>
       expect(screen.getByText('Moved from “old-name.ts” — no content changes in this commit.')).toBeInTheDocument());
-    expect(screen.queryByText('No direct changes to this file in this commit.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/no direct changes/i)).not.toBeInTheDocument();
   });
 
   it('Show more appears when hasMore and fetches the next page', async () => {
@@ -247,10 +247,10 @@ describe('GitReviewView', () => {
     await waitFor(() => expect(screen.getByText('This commit’s changes couldn’t be loaded.')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     expect(screen.getByText('fatal: bad object')).toBeInTheDocument();
-    expect(screen.queryByText('No direct changes to this file in this commit.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/no direct changes/i)).not.toBeInTheDocument();
     // Try again asks again without folding the card shut; the second answer draws.
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(screen.getByText('No direct changes to this file in this commit.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/no direct changes/i)).toBeInTheDocument());
     expect(git.commitFileDiff).toHaveBeenCalledTimes(2);
   });
 
@@ -403,10 +403,13 @@ describe('GitReviewCard highlight', () => {
     // Destin, submit-ticket-5#ST5-Q2 (the ST4-2 sweep): the header tint ran edge to edge and
     // stopped in a hard line above the opened changes.
     const { GitReviewCard } = await import('./GitReviewCard');
-    render(<GitReviewCard expanded onToggle={() => {}} headerLeft={<span>abc fix</span>}><p>diff</p></GitReviewCard>);
-    const header = screen.getByRole('button', { name: /abc fix/ });
-    expect(header.className).not.toMatch(/hover:bg-/);
-    expect(header.parentElement!.className).toContain('has-[>button:hover]:bg-inset');
+    // WHY no class check: the highlight's looks (which class tints, where) are judged on the before/after
+    // screenshots (test-suite-hygiene.md: never pin styling). What a test can hold is that the header is
+    // still one button that toggles the card.
+    const onToggle = vi.fn();
+    render(<GitReviewCard expanded onToggle={onToggle} headerLeft={<span>abc fix</span>}><p>diff</p></GitReviewCard>);
+    fireEvent.click(screen.getByRole('button', { name: /abc fix/ }));
+    expect(onToggle).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -429,8 +432,7 @@ describe('GitReviewView failed reads', () => {
 
   it('shows nothing while the first read is only slow', async () => {
     mountFailing(vi.fn(() => new Promise(() => {})));
-    // settle: a slow read must not raise an error
-    await new Promise((r) => setTimeout(r, 30));
+    await new Promise((r) => setTimeout(r, 30)); // settle (negative: no error appears)
     expect(screen.queryByText(/Couldn't/)).toBeNull();
   });
 
@@ -442,7 +444,7 @@ describe('GitReviewView failed reads', () => {
     render(<GitReviewView projectRoot="/proj" relPath="src/f.ts" fileName="f.ts" onBack={() => {}} onRequestDiscard={() => {}} />);
     await screen.findByText('Uncommitted changes');
     changed();
-    expect(await screen.findByText("Couldn't refresh this file's changes, so what's shown may be out of date.")).toBeInTheDocument();
+    expect(await screen.findByText(/Couldn't refresh/)).toBeInTheDocument();
     expect(screen.getByText('Uncommitted changes')).toBeInTheDocument(); // older content stays
     changed();
     await waitFor(() => expect(screen.queryByText(/Couldn't refresh/)).toBeNull());

@@ -1,35 +1,36 @@
-// Pins the Destin-approved (2026-07-23; 'force' reworded 2026-09-21) takeover
-// dialog copy verbatim, per phase. Failing this test on a copy change is the
-// point — it forces a deliberate edit instead of a silent drive-by wording drift.
+// The takeover dialog's per-phase shape: which phases carry a "consequence" paragraph,
+// that the holding device is always named, and that each phase says something different.
+// WHY shape, not sentences: wording is judged on the screens; what must not regress is
+// that a claim denial never offers an override and that the risky phases explain the cost.
 import { describe, it, expect } from 'vitest';
 import { takeoverDialogCopy } from '../src/renderer/components/takeover-dialog-copy';
 
 describe('takeoverDialogCopy', () => {
-  it('claim denial reports the holder without inventing a move or offering an override', () => {
-    expect(takeoverDialogCopy('claim-denied', 'Laptop-B')).toEqual({
-      lead: 'This conversation is now active on Laptop-B.',
-    });
+  const phases = ['claim-denied', 'confirm', 'undeliverable', 'force'] as const;
+
+  it('claim denial and confirm are a single paragraph with no consequence', () => {
+    expect(takeoverDialogCopy('claim-denied', 'Laptop-B').consequence).toBeUndefined();
+    expect(takeoverDialogCopy('confirm', 'Laptop-B').consequence).toBeUndefined();
   });
 
-  it('confirm: single-paragraph ask, no consequence', () => {
-    expect(takeoverDialogCopy('confirm', 'Laptop-B')).toEqual({
-      lead: 'This session is active on Laptop-B — take over here?',
-    });
+  it('undeliverable and force explain what taking over costs', () => {
+    for (const phase of ['undeliverable', 'force'] as const) {
+      const c = takeoverDialogCopy(phase, 'Laptop-B');
+      expect(c.consequence).toBeTruthy();
+      expect(c.consequence).toContain('Laptop-B');
+    }
   });
 
-  it('undeliverable: honest "can\'t be reached" framing, never blames the device', () => {
-    expect(takeoverDialogCopy('undeliverable', 'Laptop-B')).toEqual({
-      lead: "This conversation is open on Laptop-B, and that device can't be reached right now.",
-      consequence:
-        'You can still take over. When Laptop-B reconnects it will stop and save on its own — but anything it writes before then is kept as a separate copy, not added to this conversation.',
-    });
+  it('every phase names the device that holds the conversation, and each says something different', () => {
+    const leads = phases.map((p) => takeoverDialogCopy(p, 'Laptop-B').lead);
+    for (const lead of leads) expect(lead).toContain('Laptop-B');
+    expect(new Set(leads).size).toBe(4);
   });
 
-  it('force: "couldn\'t confirm" framing — never claims the device was reached', () => {
-    expect(takeoverDialogCopy('force', 'Laptop-B')).toEqual({
-      lead: "We couldn't confirm that Laptop-B handed off this conversation. It may be offline or busy.",
-      consequence:
-        'You can still take over. When Laptop-B catches up it will stop and save on its own — but anything it writes before then is kept as a separate copy, not added to this conversation.',
-    });
+  it('never claims the device was reached when it could not be confirmed', () => {
+    // WHY kept: undeliverable/force are the "can't reach it" phases; they must not read like the plain confirm ask.
+    const confirm = takeoverDialogCopy('confirm', 'Laptop-B').lead;
+    expect(takeoverDialogCopy('undeliverable', 'Laptop-B').lead).not.toBe(confirm);
+    expect(takeoverDialogCopy('force', 'Laptop-B').lead).not.toBe(confirm);
   });
 });

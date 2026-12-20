@@ -10,7 +10,7 @@ import type { ModelBinding } from '../../shared/provider-types';
 // WHY nativeStoreSlug (NOT the CC mirror): the slug is the FROZEN app-private
 // rule (slug-encoding.ts) — deliberately NOT CC's; changing it orphans
 // existing native transcripts. It disagrees with ccProjectSlug on a cwd like
-// 'c:\Users\d\proj' (see session-store.test.ts's slug-divergence pin).
+// 'c:\Users\d\proj' (see saved-chats-on-disk.test.ts's slug-divergence pin).
 // conversations/service.ts's localJsonlPath mirrors this same convention for
 // native paths.
 import { nativeStoreSlug } from '../slug-encoding';

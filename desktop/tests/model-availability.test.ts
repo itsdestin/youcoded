@@ -1,5 +1,7 @@
-import { describe, it, expect } from 'vitest';
-import { unavailableReason, type AvailabilityData } from '../src/renderer/components/model/availability';
+// @vitest-environment jsdom
+import { describe, it, expect, afterEach } from 'vitest';
+import { renderHook, waitFor, cleanup } from '@testing-library/react';
+import { unavailableReason, useClaudeStatus, type AvailabilityData } from '../src/renderer/components/model/availability';
 import type { ModelChoice } from '../src/renderer/components/model/ModelPicker';
 import type { ClaudeAccountStatus } from '../src/shared/claude-account-types';
 
@@ -60,5 +62,50 @@ describe('the model menu and Claude Code', () => {
       claudeStatus: { state: 'signed-out' },
     };
     expect(unavailableReason(other, d)).toBeNull();
+  });
+});
+
+describe('useClaudeStatus: where the menu gets the sign-in answer', () => {
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+
+  // firstRun is a getter so any read of the setup wizard's notes is counted, not just a call to it.
+  function stub(answer: () => Promise<unknown>) {
+    const reads = { firstRun: 0 };
+    (window as any).claude = {
+      claudeCode: { status: answer },
+      get firstRun() { reads.firstRun++; return { getState: async () => ({ currentStep: 'COMPLETE' }) }; },
+    };
+    return reads;
+  }
+
+  it('asks Claude Code itself and never reads the setup wizard\'s notes', async () => {
+    // Main answers the wizard with a bare {currentStep:'COMPLETE'} on every launch after the first; reading it
+    // as a sign-in answer once greyed out every Claude model on a working install.
+    const reads = stub(async () => ({ state: 'signed-in', apiKey: true }));
+    const { result } = renderHook(() => useClaudeStatus());
+    await waitFor(() => expect(result.current.status).toEqual({ state: 'signed-in', apiKey: true }));
+    expect(reads.firstRun).toBe(0);
+  });
+
+  it.each([
+    ['nothing', undefined],
+    ['a refusal', { ok: false, error: 'x' }],
+    ['a shape from a future version', { state: 'rate-limited' }],
+  ])('an answer of %s is "unknown", never "signed out"', async (_label, answer) => {
+    stub(async () => answer);
+    const { result } = renderHook(() => useClaudeStatus());
+    await waitFor(() => expect(result.current.status).toEqual({ state: 'unknown' }));
+  });
+
+  it('a failed ask is "unknown" too', async () => {
+    stub(async () => { throw new Error('no answer'); });
+    const { result } = renderHook(() => useClaudeStatus());
+    await waitFor(() => expect(result.current.status).toEqual({ state: 'unknown' }));
+  });
+
+  it('a definite signed-out is kept', async () => {
+    stub(async () => ({ state: 'signed-out' }));
+    const { result } = renderHook(() => useClaudeStatus());
+    await waitFor(() => expect(result.current.status).toEqual({ state: 'signed-out' }));
   });
 });

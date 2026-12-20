@@ -141,12 +141,24 @@ describe('staleNote — says WHEN, never why', () => {
     expect(staleNote(null, now)).toBeUndefined();
   });
 
-  it('reads naturally at every scale', () => {
-    expect(staleNote(now - 10_000, now)).toBe('Updated just now');
-    expect(staleNote(now - 60_000, now)).toBe('Updated 1 minute ago');
-    expect(staleNote(now - 4 * 60_000, now)).toBe('Updated 4 minutes ago');
-    expect(staleNote(now - 60 * 60_000, now)).toBe('Updated 1 hour ago');
-    expect(staleNote(now - 5 * 60 * 60_000, now)).toBe('Updated 5 hours ago');
+  it('uses a different phrase per time scale and shows the number, singular vs plural', () => {
+    const just = staleNote(now - 10_000, now)!;
+    const oneMin = staleNote(now - 60_000, now)!;
+    const fourMin = staleNote(now - 4 * 60_000, now)!;
+    const oneHr = staleNote(now - 60 * 60_000, now)!;
+    const fiveHr = staleNote(now - 5 * 60 * 60_000, now)!;
+    // Digits stripped, so the phrases themselves (not just the numbers) must differ per scale and for singular vs plural.
+    const words = (t: string) => t.replace(/\d+/g, '#');
+    expect(new Set([just, oneMin, fourMin, oneHr, fiveHr].map(words)).size).toBe(5);
+    expect(fourMin).toMatch(/\b4\b/);
+    expect(fiveHr).toMatch(/\b5\b/);
+    expect(oneMin).toMatch(/\b1\b/);
+    expect(oneHr).toMatch(/\b1\b/);
+    // singular for exactly one, plural otherwise
+    expect(oneMin).not.toMatch(/minutes/i);
+    expect(fourMin).toMatch(/minutes/i);
+    expect(oneHr).not.toMatch(/hours/i);
+    expect(fiveHr).toMatch(/hours/i);
   });
 
   it('never names a cause it has not verified', () => {

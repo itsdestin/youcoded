@@ -168,7 +168,7 @@ describe('the card follows the ask, not a guess', () => {
   it('hides it when the host did not say so (PowerShell, an older peer, a replay)', () => {
     open(tool({}));
     expect(screen.queryByText('Each part on its own')).toBeNull();
-    expect(screen.getByText(/Always allow this exact command/)).toBeTruthy();
+    expect(screen.getByText(/exact command/)).toBeTruthy();
   });
   it('the dispatcher keeps the flag only when it is literally true', () => {
     const ev = (v: unknown) => hookEventToAction({ type: 'PermissionRequest', sessionId: 's', payload: { _requestId: 'native-1', tool_name: 'Bash', tool_input: {}, chainsHonoured: v } } as any) as any;

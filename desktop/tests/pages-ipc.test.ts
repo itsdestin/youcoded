@@ -2,7 +2,7 @@
 // pages/page-owner.ts): who a socket's events go to, what happens when the window cannot be written to, and that a
 // window going away closes what it held.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { PAGE_SOCKET_CHANNELS, type PageSocketEvent } from '../src/shared/pages-types';
+import { PAGE_SOCKET_CHANNELS, PAGE_VIDEO_CHANNELS, type PageSocketEvent } from '../src/shared/pages-types';
 import type { SocketOwner } from '../src/main/pages/page-live-socket';
 
 const service = vi.hoisted(() => ({ current: null as any }));
@@ -89,5 +89,21 @@ describe('pages:approve, one entry for both doors', () => {
     const { serveRemoteChannel } = await import('../src/main/ipc/channel-table');
     await serveRemoteChannel(findChannel(IPC.PAGES_APPROVE)!, body, { door: 'remote', runtime: null, clientId: 'A', broadcast: () => {} } as never);
     expect(r.service.approve).toHaveBeenLastCalledWith('personal:home', { ha: 'k' }, { remote: true, addresses: { ha: '192.168.4.54:8123' } });
+  });
+});
+
+describe('the page socket and video channel names the main process uses are the contract\'s', () => {
+  // WHY: shared/pages-types.ts writes the names out by hand because preload cannot import it; a name that drifted from
+  // the contract would be a socket the page opens on a channel nothing answers.
+  it.each([['socket', PAGE_SOCKET_CHANNELS], ['video', PAGE_VIDEO_CHANNELS]] as const)('every %s channel is a contract channel', (_kind, channels) => {
+    const contract = new Set<string>(Object.values(IPC));
+    expect(Object.values(channels).filter((c) => !contract.has(c))).toEqual([]);
+    expect(Object.keys(channels).length).toBeGreaterThan(2);
+  });
+
+  it('the socket and video request channels each have a table entry', () => {
+    for (const c of [...Object.values(PAGE_SOCKET_CHANNELS).filter((c) => c !== PAGE_SOCKET_CHANNELS.event), ...Object.values(PAGE_VIDEO_CHANNELS)]) {
+      expect(findChannel(c), c).toBeTruthy();
+    }
   });
 });

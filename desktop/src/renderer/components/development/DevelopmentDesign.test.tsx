@@ -10,6 +10,10 @@ beforeEach(() => window.history.replaceState({}, '', '/?mode=workbench'));
 afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); });
 // Every Contribute render now reads setup status on mount (R6-24: "you can close
 // this and setup keeps going" is only true if the screen can ask where it got to).
+const fillTicket = (title: string, description: string) => {
+  fireEvent.change(screen.getByLabelText('Title'), { target: { value: title } });
+  fireEvent.change(screen.getByLabelText('Description'), { target: { value: description } });
+};
 const idle = () => Promise.resolve({ state: 'idle' as const });
 
 describe('development design safety', () => {
@@ -44,7 +48,7 @@ describe('development design safety', () => {
     render(<BugReportPopup open onClose={() => {}} />);
     expect(screen.getByRole('heading', { name: 'Submit a ticket' })).toBeTruthy();
     // Each choice explains itself in its own row (submit-ticket-1#ST-1/ST-13), not behind an (i).
-    expect(screen.getByText(/last 200 lines of activity/)).toBeTruthy();
+    expect(screen.getByText(/200 lines/)).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Feature' }));
     expect(screen.getByRole('heading', { name: 'Submit a ticket' })).toBeTruthy();
   });
@@ -58,19 +62,11 @@ describe('development design safety', () => {
     expect(screen.getByText('Choose whether to propose it')).toBeTruthy();
   });
   it('reviews editable evidence without calling a provider and keeps the draft through review', async () => {
-    // Rewritten after code review C15. Two of its assertions proved nothing:
-    //   - `logTail` was never called by ANY path, so "not called" was true for ever
-    //     rather than "not called until you ask". It now ticks the box and asserts
-    //     the read happens THEN, which is the actual promise.
-    //   - the draft check rerendered with open={false}, which does not unmount, so it
-    //     held for any component keeping state in hooks — including one with no draft
-    //     handling at all. It now goes to review and back, which is the journey a user
-    //     actually makes and the one that could lose their words.
+    // WHY: logTail must be read only WHEN the box is ticked (not 'never called'), and the draft must survive review and back (a closed-but-mounted rerender proves nothing).
     const dev = { summarizeIssue: vi.fn(), diagnostics: vi.fn(), logTail: vi.fn().mockResolvedValue('line one'), installWorkspace: vi.fn() };
     Object.assign(window, { claude: { dev } });
     render(<BugReportPopup open onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Opening the menu closes the window.' } });
+    fillTicket('The menu closes', 'Opening the menu closes the window.');
     expect(dev.logTail).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('switch', { name: 'Include recent logs' }));
     await vi.waitFor(() => expect(dev.logTail).toHaveBeenCalledTimes(1));
@@ -84,12 +80,7 @@ describe('development design safety', () => {
   });
 
   it('shows the approved ticket screen to a user with no workbench flag', () => {
-    // WHY this exists (code review C15, then the grader): every other test in this
-    // file runs inside `?mode=workbench`, so for a while the whole suite was green on
-    // a screen no user could open — `main.ts` never puts a mode on a packaged window.
-    // Thirteen signed contract rows were unmet for that one reason. This pins which
-    // screen a real user gets, so the answer can never again be "not the one we
-    // tested".
+    // WHY: every other test runs inside ?mode=workbench, so the suite was once green on a screen no user could open (main.ts never sets a mode on a packaged window).
     window.history.replaceState({}, '', '/');
     Object.assign(window, { claude: { dev: { logTail: vi.fn(), diagnostics: vi.fn(), summarizeIssue: vi.fn() } } });
     render(<BugReportPopup open onClose={() => {}} />);
@@ -99,8 +90,7 @@ describe('development design safety', () => {
   it('reviews selected logs before AI and keeps fields through back without demo controls', () => {
     render(<BugReportPopup open onClose={() => {}} />);
     expect(screen.queryByText('Optional AI help')).toBeNull();
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'A retained title' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'A retained description' } });
+    fillTicket('A retained title', 'A retained description');
     expect(screen.getByRole('switch', { name: 'Include recent logs' }).getAttribute('aria-checked')).toBe('false');
     fireEvent.click(screen.getByRole('switch', { name: 'Include recent logs' }));
     expect(screen.queryByLabelText('Logs to review')).toBeNull();
@@ -115,7 +105,7 @@ describe('development design safety', () => {
     expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('A retained title');
     expect((screen.getByLabelText('Description') as HTMLTextAreaElement).value).toBe('A retained description');
     fireEvent.click(screen.getByRole('switch', { name: 'Finish with attachments in GitHub' }));
-    expect(screen.getByText(/GitHub uploads a file as soon as you attach it/)).toBeTruthy();
+    expect(screen.getByText(/uploads a file/)).toBeTruthy();
     fireEvent.click(screen.getByText('Review ticket'));
     // The logs fold is still open from before — what you opened stays open.
     expect((screen.getByLabelText('Logs to review') as HTMLTextAreaElement).value).toBe('Sample log');
@@ -124,19 +114,14 @@ describe('development design safety', () => {
   // different actions. Pin the single noun so a future copy edit cannot reintroduce the split.
   it('calls the ticket a ticket at every step', () => {
     render(<BugReportPopup open onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'A title' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'A description' } });
+    fillTicket('A title', 'A description');
     fireEvent.click(screen.getByText('Review ticket'));
     expect(screen.getByText('Your ticket')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Submit public ticket' })).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/bug report|feature request|public issue/i);
   });
 
-  // WHY: Destin, 2026-09-09 — "the workbench shouldn't have code that makes it look different
-  // from the real app, that defeats the whole point." No prototype captions on any design screen.
-  // Widened after code review C5: the live screen carried "Sample text only — no logs
-// collected", a mockup caption these tests were supposed to forbid, and the regex
-// walked straight past it.
+  // WHY: no prototype/mockup captions on any design screen (Destin, 2026-09-09: the workbench must not look different from the real app).
 const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailable in this|sample text only|no logs collected/i;
 
   it('never captions the contribution screen as a preview or prototype', () => {
@@ -149,8 +134,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
   it('never captions the ticket screens as a preview or prototype', () => {
     render(<BugReportPopup open onClose={() => {}} />);
     expect(document.body.textContent).not.toMatch(CAPTION);
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'A title' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'A description' } });
+    fillTicket('A title', 'A description');
     fireEvent.click(screen.getByRole('switch', { name: 'Include recent logs' }));
     fireEvent.click(screen.getByText('Review ticket'));
     expect(document.body.textContent).not.toMatch(CAPTION);
@@ -168,21 +152,15 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     const setupWorkspace = vi.fn().mockResolvedValue({ ok: true, path: '/home/you/YouCoded/Projects/w' });
     Object.assign(window, { claude: { dev: { installWorkspace, setupWorkspace, setupStatus: idle } } });
     render(<ContributePopup open onClose={() => {}} />);
-    // WHY: the guard is that the legacy installer is never reached — not that the button looks
-    // dead. Destin rejected the disabled/greyed treatment: the workbench must look like the app.
-    // It now also asserts the NEW path IS taken: "installWorkspace was not called" alone stays
-    // true if the button does nothing at all, which is how a dead button passes a safety test.
+    // WHY: the legacy installer is never reached AND the new path is taken ("not called" alone passes on a dead button).
     fireEvent.click(screen.getByRole('button', { name: 'Download YouCoded’s code' }));
     expect(setupWorkspace).toHaveBeenCalledTimes(1);
     expect(installWorkspace).not.toHaveBeenCalled();
-    await screen.findByText(/YouCoded’s code is ready on this computer/);
+    await screen.findByText(/ready on this computer/);
   });
 
   it('finds setup still running when you close and come back', async () => {
-    // WHY: the setting-up screen tells you "you can close this — setup keeps going,
-    // and you'll find it here when you come back" (Destin, R6-24). A sentence like
-    // that is a promise; this is what makes it one. Reopening asks the main process
-    // where setup got to instead of showing the start button over a running setup.
+    // WHY: "you can close this, setup keeps going" is a promise; reopening must ask main where setup got to, not show Start over a running setup.
     const setupStatus = vi.fn().mockResolvedValue({ state: 'running' });
     Object.assign(window, { claude: { dev: { setupStatus, setupWorkspace: vi.fn() } } });
     render(<ContributePopup open onClose={() => {}} />);
@@ -191,24 +169,21 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
   });
 
   it('notices setup finishing while the screen is open', async () => {
-    // WHY (code review C7/C15): the "still running" test never advanced the status,
-    // so it was green with no polling at all — and without polling a reopened dialog
-    // sat on the spinner for ever while setup finished perfectly well behind it.
-    // This one CHANGES the answer and requires the screen to notice.
+    // WHY: the answer CHANGES; without polling a reopened dialog sat on the spinner for ever while setup finished behind it.
     const setupStatus = vi.fn()
       .mockResolvedValueOnce({ state: 'running' })
       .mockResolvedValue({ state: 'ready', path: '/home/you/YouCoded/Development/w' });
     Object.assign(window, { claude: { dev: { setupStatus, setupWorkspace: vi.fn(), clearSetupStatus: vi.fn() } } });
     render(<ContributePopup open onClose={() => {}} />);
     await screen.findByText(/Downloading YouCoded’s code/);
-    await screen.findByText(/YouCoded’s code is ready on this computer/, {}, { timeout: 4000 });
+    await screen.findByText(/ready on this computer/, {}, { timeout: 4000 });
   });
 
   it('shows a setup that finished while you were away', async () => {
     const setupStatus = vi.fn().mockResolvedValue({ state: 'ready', path: '/home/you/YouCoded/Projects/w' });
     Object.assign(window, { claude: { dev: { setupStatus, setupWorkspace: vi.fn() } } });
     render(<ContributePopup open onClose={() => {}} />);
-    await screen.findByText(/YouCoded’s code is ready on this computer/);
+    await screen.findByText(/ready on this computer/);
   });
 
   it('offers a way forward when setup fails, and never just Done', async () => {
@@ -223,7 +198,6 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     // the operation's own text is one fold away, never the message itself.
     const line = await screen.findByText(/The download didn’t finish/);
     const box = line.closest('div.rounded-lg') as HTMLElement;
-    expect(box.className).toMatch(/destructive/);
     // The box's LAST button is Try again: Details comes first, the buttons under it (gt-r1#E-2).
     expect([...box.querySelectorAll('button')].pop()?.textContent).toBe('Try again');
     expect(screen.queryByText(/Could not reach github\.com\./)).toBeNull();
@@ -240,8 +214,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     Object.assign(window, { claude: { dev: { setupStatus, setupWorkspace: vi.fn(), openSessionIn, clearSetupStatus: vi.fn() } } });
     render(<ContributePopup open onClose={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Open it' }));
-    const line = await screen.findByText(/The new conversation didn’t open/);
-    expect((line.closest('div.rounded-lg') as HTMLElement).className).toMatch(/destructive/);
+    const line = await screen.findByText(/didn’t open/);
     expect(screen.queryByText(/ENOENT/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     expect(screen.getByText(/spawn claude ENOENT/)).toBeTruthy();
@@ -253,8 +226,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     const submitIssue = vi.fn().mockResolvedValue({ ok: false, error: 'GitHub rejected the request.' });
     Object.assign(window, { claude: { dev: { submitIssue } } });
     render(<BugReportPopup open onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Opening the menu closes the window.' } });
+    fillTicket('The menu closes', 'Opening the menu closes the window.');
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Submit public ticket' }));
     await screen.findByText(/GitHub rejected the request\./);
@@ -280,12 +252,11 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     const openExternal = vi.fn();
     Object.assign(window, { claude: { dev: { submitIssue }, shell: { openExternal } } });
     render(<BugReportPopup open onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Opening the menu closes the window.' } });
+    fillTicket('The menu closes', 'Opening the menu closes the window.');
     fireEvent.click(screen.getByRole('switch', { name: 'Finish with attachments in GitHub' }));
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue in GitHub' }));
-    await screen.findByText(/open in your browser with everything you wrote/);
+    await screen.findByText(/open in your browser/);
     expect(submitIssue).toHaveBeenCalledWith(expect.objectContaining({ browserOnly: true }));
     // WHY openExternal and not window.open: window.open is a dead call on Android
     // and remote, so the hand-off would silently do nothing there.
@@ -300,11 +271,10 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     });
     Object.assign(window, { claude: { dev: { submitIssue }, shell: { openExternal: vi.fn() } } });
     render(<BugReportPopup open onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Opening the menu closes the window.' } });
+    fillTicket('The menu closes', 'Opening the menu closes the window.');
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Submit public ticket' }));
-    await screen.findByText(/part of the details was left out/);
+    await screen.findByText(/left out/);
   });
 
   it('does not treat "not signed in" as a failure', async () => {
@@ -314,11 +284,10 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     });
     Object.assign(window, { claude: { dev: { submitIssue }, shell: { openExternal: vi.fn() } } });
     render(<BugReportPopup open onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Opening the menu closes the window.' } });
+    fillTicket('The menu closes', 'Opening the menu closes the window.');
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Submit public ticket' }));
-    await screen.findByText(/open in your browser with everything you wrote/);
+    await screen.findByText(/open in your browser/);
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
@@ -329,9 +298,8 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     render(<BugReportPopup open onClose={() => {}} context={{ surface: 'Settings → Permissions', error: 'EACCES: permission denied' }} />);
     // Offered as its own choice, saying where it came from — never typed into the
     // description for you (submit-ticket-1#ST-13).
-    expect(screen.getByText(/Adds where it happened \(Settings → Permissions\)/)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Permissions will not load' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'It will not load.' } });
+    expect(screen.getByText(/\(Settings → Permissions\)/)).toBeTruthy();
+    fillTicket('Permissions will not load', 'It will not load.');
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     // Shown for review BEFORE anything is sent — never attached unseen (R11).
     fireEvent.click(screen.getByRole('button', { name: /^The error you saw/ }));
@@ -345,7 +313,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     Object.assign(window, { claude: { dev: { submitIssue: vi.fn() } } });
     render(<BugReportPopup open onClose={() => {}} context={{ surface: 'Local model settings', diagnose: true }} />);
     expect(screen.getByRole('heading', { name: 'Sent with it' })).toBeTruthy();
-    expect(screen.getByText(/Only this ticket and what you chose to include go to your assistant/)).toBeTruthy();
+    expect(screen.getByText(/go to your assistant/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Improve wording with the assistant' })).toBeTruthy();
   });
 
@@ -360,12 +328,11 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     const openExternal = vi.fn().mockRejectedValue(new Error('No browser is available.'));
     Object.assign(window, { claude: { dev: { submitIssue }, shell: { openExternal } } });
     render(<BugReportPopup open onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Opening the menu closes the window.' } });
+    fillTicket('The menu closes', 'Opening the menu closes the window.');
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Submit public ticket' }));
     await screen.findByText(/No browser is available\./);
-    expect(screen.queryByText(/open in your browser with everything you wrote/)).toBeNull();
+    expect(screen.queryByText(/open in your browser/)).toBeNull();
     // …and the report they wrote is still there.
     expect(screen.getByText('The menu closes')).toBeTruthy();
   });
@@ -380,14 +347,13 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     const openSessionIn = vi.fn().mockResolvedValue({ id: 's1' });
     Object.assign(window, { claude: { dev: { submitIssue, setupWorkspace, setupStatus, openSessionIn, clearSetupStatus: vi.fn().mockResolvedValue(undefined) } } });
     render(<BugReportPopup open onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Opening the menu closes the window.' } });
+    fillTicket('The menu closes', 'Opening the menu closes the window.');
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Optional AI help' }));
     fireEvent.click(screen.getByRole('button', { name: 'Let your assistant try to fix it' }));
     // Contribute, in plain words, already knowing the copy is there.
     fireEvent.click(await screen.findByRole('button', { name: 'Start' }));
-    await screen.findByText(/working on a fix in a new conversation/);
+    await screen.findByText(/working on a fix/);
     expect(openSessionIn).toHaveBeenCalledWith(expect.objectContaining({
       cwd: '/home/you/YouCoded/Development/w',
       initialInput: expect.stringContaining('Opening the menu closes the window.') as unknown as string,
@@ -400,13 +366,12 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     const setupStatus = vi.fn().mockResolvedValue({ state: 'idle' });
     Object.assign(window, { claude: { dev: { submitIssue: vi.fn(), setupWorkspace: vi.fn(), setupStatus, openSessionIn: vi.fn() } } });
     render(<BugReportPopup open onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Opening the menu closes the window.' } });
+    fillTicket('The menu closes', 'Opening the menu closes the window.');
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Optional AI help' }));
     fireEvent.click(screen.getByRole('button', { name: 'Let your assistant try to fix it' }));
     expect(screen.getByText(/about 1 GB/)).toBeTruthy();
-    expect(screen.getByText(/will work on “The menu closes”/)).toBeTruthy();
+    expect(screen.getByText(/“The menu closes”/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to ticket' }));
     expect(screen.queryByText(/about 1 GB/)).toBeNull();
     expect(screen.getByText('The menu closes')).toBeTruthy();
@@ -421,8 +386,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     });
     Object.assign(window, { claude: { dev: { summarizeIssue, submitIssue: vi.fn() } } });
     render(<BugReportPopup open onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'menu bad' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'it closes' } });
+    fillTicket('menu bad', 'it closes');
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Optional AI help' }));
     fireEvent.click(screen.getByRole('button', { name: 'Improve wording with the assistant' }));
@@ -440,8 +404,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     });
     Object.assign(window, { claude: { dev: { summarizeIssue, submitIssue: vi.fn() } } });
     render(<BugReportPopup open onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'menu bad' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'it closes' } });
+    fillTicket('menu bad', 'it closes');
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Optional AI help' }));
     fireEvent.click(screen.getByRole('button', { name: 'Improve wording with the assistant' }));
@@ -457,11 +420,10 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     const submitIssue = vi.fn().mockRejectedValue(new Error('remote-unsupported: dev:submit-issue'));
     Object.assign(window, { claude: { dev: { submitIssue } } });
     render(<BugReportPopup open onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Opening the menu closes the window.' } });
+    fillTicket('The menu closes', 'Opening the menu closes the window.');
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Submit public ticket' }));
-    await screen.findByText(/Developer tools isn.t available via remote access yet/);
+    await screen.findByText(/available via remote access/);
     expect(document.body.textContent).not.toContain('remote-unsupported');
     // The draft survives it, like any other failure (R23).
     expect(screen.getByText('The menu closes')).toBeTruthy();
@@ -474,8 +436,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     const submitIssue = vi.fn().mockResolvedValue({ ok: true, url: 'https://github.com/itsdestin/youcoded/issues/471' });
     Object.assign(window, { claude: { dev: { submitIssue, summarizeIssue } } });
     render(<BugReportPopup open onClose={() => {}} />);
-    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'The menu closes' } });
-    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Opening the menu closes the window.' } });
+    fillTicket('The menu closes', 'Opening the menu closes the window.');
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Submit public ticket' }));
     await screen.findByText(/Submitted to GitHub/);

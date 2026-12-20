@@ -31,6 +31,10 @@ function Harness() {
 
 describe('ContentFindBar and the text-node walk', () => {
   let highlights: Map<string, FakeHighlight>;
+  // The recentre tests replace these browser globals; put the real ones back after every test.
+  const nativeRO = globalThis.ResizeObserver;
+  const nativeRaf = globalThis.requestAnimationFrame;
+  const nativeCancel = globalThis.cancelAnimationFrame;
 
   beforeEach(() => {
     highlights = new Map();
@@ -41,32 +45,45 @@ describe('ContentFindBar and the text-node walk', () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
+    globalThis.ResizeObserver = nativeRO;
+    globalThis.requestAnimationFrame = nativeRaf;
+    globalThis.cancelAnimationFrame = nativeCancel;
     vi.restoreAllMocks();
     delete (globalThis as any).CSS;
     delete (window as any).Highlight;
   });
 
-  it('recentres a jumped-to match after neighboring rows change its geometry', async () => {
-    const ref = React.createRef<HTMLDivElement>();
-    let top = 2000;
-    const scroll = vi.fn(() => { top = 400; });
-    Range.prototype.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 0, right: 100, width: 100, height: 20 } as DOMRect);
-    render(<><div ref={ref}><span data-message-find-body="0">needle</span></div>
+  // One selected hit ("needle") inside a scrolled container; `scroll` stands in for scrollIntoView on the hit's row.
+  function mountNeedle(ref: React.RefObject<HTMLDivElement | null>, scroll: () => void, afterScroll?: () => void) {
+    const view = render(<><div ref={ref}><span data-message-find-body="0">needle</span></div>
       <ContentFindBar containerRef={ref} onClose={() => {}} resetKey="chat" chatFind={{
         search: () => ({ hits: [{ id: 'a', body: 0, ordinal: 0 }], pending: false }),
         pin: () => () => {},
         resolve: async (_hit, query) => resolveBodyRanges(ref.current!.firstElementChild as HTMLElement, query)[0],
-        afterScroll: () => { top = 950; },
+        ...(afterScroll ? { afterScroll } : {}),
       }} /></>);
     ref.current!.getBoundingClientRect = () => ({ top: 100, bottom: 1000 } as DOMRect);
     ref.current!.firstElementChild!.scrollIntoView = scroll;
-    fireEvent.change(screen.getByLabelText('Find in document'), { target: { value: 'needle' } });
+    return view;
+  }
+  const typeNeedle = () => fireEvent.change(screen.getByLabelText('Find in document'), { target: { value: 'needle' } });
+  const rangeAt = (getTop: () => number) => {
+    Range.prototype.getBoundingClientRect = () => ({ top: getTop(), bottom: getTop() + 20, left: 0, right: 100, width: 100, height: 20 } as DOMRect);
+  };
+
+  it('recentres a jumped-to match after neighboring rows change its geometry', async () => {
+    const ref = React.createRef<HTMLDivElement>();
+    let top = 2000;
+    const scroll = vi.fn(() => { top = 400; });
+    rangeAt(() => top);
+    mountNeedle(ref, scroll, () => { top = 950; });
+    typeNeedle();
     await vi.waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
     expect(top).toBe(400);
   });
 
   it('re-centres after a later content resize shifts the selected Range beneath the input chrome', async () => {
-    const original = globalThis.ResizeObserver;
     const callbacks: Array<() => void> = [];
     (globalThis as any).ResizeObserver = class {
       constructor(cb: () => void) { callbacks.push(cb); }
@@ -75,85 +92,57 @@ describe('ContentFindBar and the text-node walk', () => {
     const ref = React.createRef<HTMLDivElement>();
     let top = 2000;
     const scroll = vi.fn(() => { top = 450; });
-    Range.prototype.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 0, right: 100, width: 100, height: 20 } as DOMRect);
-    const view = render(<><div ref={ref}><span data-message-find-body="0">needle</span></div>
-      <ContentFindBar containerRef={ref} onClose={() => {}} resetKey="chat" chatFind={{
-        search: () => ({ hits: [{ id: 'a', body: 0, ordinal: 0 }], pending: false }),
-        pin: () => () => {},
-        resolve: async (_hit, query) => resolveBodyRanges(ref.current!.firstElementChild as HTMLElement, query)[0],
-      }} /></>);
-    ref.current!.getBoundingClientRect = () => ({ top: 100, bottom: 1000 } as DOMRect);
-    ref.current!.firstElementChild!.scrollIntoView = scroll;
-    fireEvent.change(screen.getByLabelText('Find in document'), { target: { value: 'needle' } });
+    rangeAt(() => top);
+    mountNeedle(ref, scroll);
+    typeNeedle();
     await vi.waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
     top = 950; // browser scroll anchoring AFTER both synchronous recenter calls
     await act(async () => { callbacks.forEach((cb) => cb()); await Promise.resolve(); });
     await vi.waitFor(() => expect(scroll).toHaveBeenCalledTimes(3));
     expect(top).toBe(450);
-    view.unmount(); globalThis.ResizeObserver = original;
   });
 
   it('settles an RO-displaced match when expiry beats its queued animation frame', async () => {
-    const nativeRO = globalThis.ResizeObserver;
-    const nativeRaf = globalThis.requestAnimationFrame;
-    const nativeCancel = globalThis.cancelAnimationFrame;
     const deliveries: Array<{ callback: () => void; target?: Element; disconnected?: boolean }> = [];
     const frames = new Map<number, FrameRequestCallback>();
     const cancelled: number[] = [];
-    let frameId = 0, disconnected = 0;
+    let frameId = 0;
     (globalThis as any).ResizeObserver = class {
       private delivery: { callback: () => void; target?: Element; disconnected?: boolean };
       constructor(cb: () => void) { this.delivery = { callback: cb }; deliveries.push(this.delivery); }
       observe(target: Element) { this.delivery.target = target; }
-      unobserve() {} disconnect() { this.delivery.disconnected = true; disconnected++; }
+      unobserve() {} disconnect() { this.delivery.disconnected = true; }
     };
     globalThis.requestAnimationFrame = (cb) => { const id = ++frameId; frames.set(id, cb); return id; };
     globalThis.cancelAnimationFrame = (id) => { cancelled.push(id); frames.delete(id); };
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      const ref = React.createRef<HTMLDivElement>();
-      let top = 2000;
-      const scroll = vi.fn(() => { top = 450; });
-      Range.prototype.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 0, right: 100 } as DOMRect);
-      const view = render(<><div ref={ref}><span data-message-find-body="0">needle</span></div>
-        <ContentFindBar containerRef={ref} onClose={() => {}} resetKey="chat" chatFind={{
-          search: () => ({ hits: [{ id: 'a', body: 0, ordinal: 0 }], pending: false }),
-          pin: () => () => {},
-          resolve: async (_hit, query) => resolveBodyRanges(ref.current!.firstElementChild as HTMLElement, query)[0],
-        }} /></>);
-      ref.current!.getBoundingClientRect = () => ({ top: 100, bottom: 1000 } as DOMRect);
-      ref.current!.firstElementChild!.scrollIntoView = scroll;
-      await act(async () => { fireEvent.change(screen.getByLabelText('Find in document'), { target: { value: 'needle' } }); await Promise.resolve(); });
-      const findDelivery = deliveries.find((delivery) => delivery.target === ref.current && !delivery.disconnected);
-      expect(findDelivery).toBeDefined();
-      expect(scroll).toHaveBeenCalledTimes(2);
-      top = 950; // layout moved the Range below the visible band's midpoint
-      act(() => { findDelivery!.callback(); });
-      expect(frames.size).toBe(1);
-      act(() => { vi.advanceTimersByTime(800); }); // held rAF never runs
-      expect(cancelled).toEqual([1]);
-      expect(scroll).toHaveBeenCalledTimes(3);
-      expect(top).toBe(450);
-      expect(findDelivery!.disconnected).toBe(true);
-      top = 950;
-      act(() => { findDelivery!.callback(); vi.advanceTimersByTime(800); });
-      expect(scroll).toHaveBeenCalledTimes(3); // expiry cannot restart tracking
-      view.unmount();
-    } finally {
-      vi.useRealTimers();
-      globalThis.ResizeObserver = nativeRO;
-      globalThis.requestAnimationFrame = nativeRaf;
-      globalThis.cancelAnimationFrame = nativeCancel;
-    }
+    const ref = React.createRef<HTMLDivElement>();
+    let top = 2000;
+    const scroll = vi.fn(() => { top = 450; });
+    rangeAt(() => top);
+    mountNeedle(ref, scroll);
+    await act(async () => { typeNeedle(); await Promise.resolve(); });
+    const findDelivery = deliveries.find((delivery) => delivery.target === ref.current && !delivery.disconnected);
+    expect(findDelivery).toBeDefined();
+    expect(scroll).toHaveBeenCalledTimes(2);
+    top = 950; // layout moved the Range below the visible band's midpoint
+    act(() => { findDelivery!.callback(); });
+    expect(frames.size).toBe(1);
+    act(() => { vi.advanceTimersByTime(800); }); // held rAF never runs
+    expect(cancelled).toEqual([1]);
+    expect(scroll).toHaveBeenCalledTimes(3);
+    expect(top).toBe(450);
+    expect(findDelivery!.disconnected).toBe(true);
+    top = 950;
+    act(() => { findDelivery!.callback(); vi.advanceTimersByTime(800); });
+    expect(scroll).toHaveBeenCalledTimes(3); // expiry cannot restart tracking
   });
 
   it('cancels a queued Find correction on wheel intent rather than flushing it at expiry', async () => {
-    const nativeRO = globalThis.ResizeObserver;
-    const nativeRaf = globalThis.requestAnimationFrame;
-    const nativeCancel = globalThis.cancelAnimationFrame;
     let findDelivery: (() => void) | undefined;
     const frames = new Map<number, FrameRequestCallback>();
     const cancelled: number[] = [];
+    const ref = React.createRef<HTMLDivElement>();
     (globalThis as any).ResizeObserver = class {
       constructor(private cb: () => void) {}
       observe(target: Element) { if (target === ref.current) findDelivery = this.cb; }
@@ -162,37 +151,21 @@ describe('ContentFindBar and the text-node walk', () => {
     globalThis.requestAnimationFrame = (cb) => { frames.set(1, cb); return 1; };
     globalThis.cancelAnimationFrame = (id) => { cancelled.push(id); frames.delete(id); };
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const ref = React.createRef<HTMLDivElement>();
-    try {
-      let top = 2000;
-      const scroll = vi.fn(() => { top = 450; });
-      Range.prototype.getBoundingClientRect = () => ({ top, bottom: top + 20, left: 0, right: 100 } as DOMRect);
-      const view = render(<><div ref={ref}><span data-message-find-body="0">needle</span></div>
-        <ContentFindBar containerRef={ref} onClose={() => {}} resetKey="chat" chatFind={{
-          search: () => ({ hits: [{ id: 'a', body: 0, ordinal: 0 }], pending: false }),
-          pin: () => () => {},
-          resolve: async (_hit, query) => resolveBodyRanges(ref.current!.firstElementChild as HTMLElement, query)[0],
-        }} /></>);
-      ref.current!.getBoundingClientRect = () => ({ top: 100, bottom: 1000 } as DOMRect);
-      ref.current!.firstElementChild!.scrollIntoView = scroll;
-      await act(async () => { fireEvent.change(screen.getByLabelText('Find in document'), { target: { value: 'needle' } }); await Promise.resolve(); });
-      expect(findDelivery).toBeDefined();
-      expect(scroll).toHaveBeenCalledTimes(2);
-      top = 950;
-      act(() => { findDelivery!(); });
-      expect(frames.size).toBe(1);
-      fireEvent.wheel(ref.current!, { deltaY: -100 });
-      act(() => { vi.advanceTimersByTime(800); });
-      expect(cancelled).toEqual([1]);
-      expect(scroll).toHaveBeenCalledTimes(2);
-      expect(top).toBe(950);
-      view.unmount();
-    } finally {
-      vi.useRealTimers();
-      globalThis.ResizeObserver = nativeRO;
-      globalThis.requestAnimationFrame = nativeRaf;
-      globalThis.cancelAnimationFrame = nativeCancel;
-    }
+    let top = 2000;
+    const scroll = vi.fn(() => { top = 450; });
+    rangeAt(() => top);
+    mountNeedle(ref, scroll);
+    await act(async () => { typeNeedle(); await Promise.resolve(); });
+    expect(findDelivery).toBeDefined();
+    expect(scroll).toHaveBeenCalledTimes(2);
+    top = 950;
+    act(() => { findDelivery!(); });
+    expect(frames.size).toBe(1);
+    fireEvent.wheel(ref.current!, { deltaY: -100 });
+    act(() => { vi.advanceTimersByTime(800); });
+    expect(cancelled).toEqual([1]);
+    expect(scroll).toHaveBeenCalledTimes(2);
+    expect(top).toBe(950);
   });
 
   it('chat adapter leaves other folded rows alone, pins only the chosen row and releases on close', async () => {

@@ -67,7 +67,7 @@ type Calls = { show: number; hide: number; install: number; remove: number };
 
 function fakeClaude(
   helper: Helper | 'pending',
-  opts: { show?: ShowResult; install?: boolean; remove?: boolean } = {},
+  opts: { show?: ShowResult; install?: boolean; remove?: boolean; dismissed?: boolean } = {},
 ): Calls {
   const calls: Calls = { show: 0, hide: 0, install: 0, remove: 0 };
   (window as any).claude = {
@@ -75,7 +75,7 @@ function fakeClaude(
     window: {},
     getPlatform: async () => 'linux',
     buddy: {
-      getStatus: async () => ({ dismissed: false, visible: true }),
+      getStatus: async () => ({ dismissed: opts.dismissed ?? false, visible: true }),
       onStatusChanged: () => () => {},
       helperStatus: helper === 'pending'
         // A status that never arrives: the state the popup is in for the first
@@ -122,7 +122,6 @@ describe('row 1 — no helper is needed here', () => {
     expect(removeButton()).not.toBeInTheDocument();
     expect(screen.queryByText(UNSUPPORTED_ROW)).not.toBeInTheDocument();
     expect(screen.queryByText(CONSENT_CARD)).not.toBeInTheDocument();
-    expect(screen.getByText(/always-on-top mascot/)).toBeInTheDocument();
   });
 
   it('switches the buddy on with no question asked', async () => {
@@ -136,7 +135,9 @@ describe('row 1 — no helper is needed here', () => {
     expect(toggleSwitch()).toHaveAttribute('aria-checked', 'true');
     expect(localStorage.getItem('youcoded-buddy-enabled')).toBe('1');
   });
+});
 
+describe('row 1 — the collapsed settings row', () => {
   it('reads Off, not "not yet supported", on the settings row', async () => {
     // The collapsed row is what a user sees WITHOUT opening the popup. On Linux
     // X11 the desktop answers supported:false — for the unrelated reason that
@@ -190,8 +191,6 @@ describe('row 3 — a helper is needed and cannot work here', () => {
     // WHY: the popup heading appears before the async helper-status response;
     // wait for the actual unsupported state, not just the popup shell.
     await waitFor(() => expect(screen.getAllByText(UNSUPPORTED_ROW)).toHaveLength(2));
-    expect(screen.getByText(/other desktops do not let apps place their own windows/))
-      .toBeInTheDocument();
     // No switch to flip: offering one would be an action that does nothing.
     expect(toggleSwitch()).not.toBeInTheDocument();
     expect(removeButton()).not.toBeInTheDocument();
@@ -296,5 +295,26 @@ describe('the two gates that would otherwise survive deletion', () => {
     await waitFor(() => expect(calls.remove).toBe(1));
     await waitFor(() => expect(calls.hide).toBe(1));
     expect(localStorage.getItem('youcoded-buddy-enabled')).toBe('0');
+  });
+
+  it('a buddy put away from its bar stays put for this run, and Settings offers to bring it back', async () => {
+    // Main remembers the dismissal for the run only: the saved on/off choice is untouched, so Settings has to
+    // read the dismissal when it opens and show the way back.
+    localStorage.setItem('youcoded-buddy-enabled', '1');
+    const calls = fakeClaude(NO_HELPER_WANTED, { dismissed: true });
+    render(<BuddyButton />);
+    fireEvent.click(screen.getByRole('button', { name: /buddy floater/i }));
+    const bringBack = await screen.findByRole('button', { name: 'Show now' });
+    expect(calls.show).toBe(0);
+    fireEvent.click(bringBack);
+    await waitFor(() => expect(calls.show).toBe(1));
+  });
+  it('a buddy that was not put away offers no way back', async () => {
+    localStorage.setItem('youcoded-buddy-enabled', '1');
+    fakeClaude(NO_HELPER_WANTED, { dismissed: false });
+    render(<BuddyButton />);
+    fireEvent.click(screen.getByRole('button', { name: /buddy floater/i }));
+    await waitFor(() => expect(toggleSwitch()).toBeTruthy());
+    expect(screen.queryByRole('button', { name: 'Show now' })).toBeNull();
   });
 });

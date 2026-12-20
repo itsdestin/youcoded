@@ -1,5 +1,3 @@
-// The sentences a person approves are the permission model's whole surface,
-// so the wording rules decided on the Phase 2 questions decks are pinned here.
 import { describe, expect, it } from 'vitest';
 import { describeConnection, needsApproval, splitAddress } from '../src/renderer/components/pages/page-connections';
 import type { PageConnection, PageSummary } from '../src/shared/pages-types';
@@ -16,6 +14,8 @@ const ALL: PageConnection[] = [
 const sentence = (c: PageConnection) => { const w = describeConnection(c); return `${w.what} ${w.limit}`; };
 
 describe('page connection wording', () => {
+  // WHY: this is what a person approves; the facts disclosed matter, not the exact sentences.
+  // A page must never be told a connection is read-only/safe/revocable when we do not promise it.
   it('never promises read-only, safe or revoked for any connection', () => {
     for (const c of ALL) expect(sentence(c)).not.toMatch(/read-only|\bsafe\b|revoke/i);
   });
@@ -23,18 +23,20 @@ describe('page connection wording', () => {
   it('says a look-up connection cannot send changes, and a full one does not', () => {
     for (const c of ALL) {
       const lookup = c.kind === 'youcoded' || ((c.kind === 'key' || c.kind === 'github') && c.access === 'lookup');
-      if (lookup) expect(sentence(c)).toContain('Cannot change anything there. The page decides what it sends to this address.');
-      else expect(sentence(c)).not.toContain('Cannot change anything there.');
+      if (lookup) expect(sentence(c)).toMatch(/cannot change/i);
+      else expect(sentence(c)).not.toMatch(/cannot change/i);
     }
+  });
+
+  it('describes the whole-internet connection differently from address-specific ones', () => {
+    const open = sentence(ALL[6]);
+    expect(open).toMatch(/any website|anywhere/i);
+    for (const c of [ALL[1], ALL[2], ALL[3]]) expect(sentence(c)).not.toBe(open);
   });
 
   it('names the exact address a key is used with', () => {
     expect(sentence(ALL[1])).toContain('api.openweathermap.org');
     expect(sentence(ALL[2])).toContain('api.todoist.com');
-  });
-
-  it('is blunt about the whole internet', () => {
-    expect(sentence(ALL[6])).toBe('Reach any website. Anything shown in this page, or typed into it, could be sent anywhere.');
   });
 });
 
@@ -60,7 +62,8 @@ describe('reading an address', () => {
 describe('a YouCoded connection that may change things', () => {
   it('names each place and says the rest of the account is out of reach', () => {
     const w = describeConnection({ id: 'y', kind: 'youcoded', writePaths: ['/admin/analytics/website-campaigns'] });
-    expect(`${w.what} ${w.limit}`).toBe("Look things up on YouCoded's own service using your YouCoded sign-in, and make changes at /admin/analytics/website-campaigns. Nothing else on your account can be changed.");
+    // WHY: assert the computed fact (the one writable path), not the sentence around it.
+    expect(`${w.what} ${w.limit}`).toContain('/admin/analytics/website-campaigns');
   });
 });
 

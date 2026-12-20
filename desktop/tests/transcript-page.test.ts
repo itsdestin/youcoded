@@ -267,7 +267,7 @@ describe('readTranscriptPage — CC transcript', () => {
     expect(last.events.some((e) => String(looseData(e).text ?? '').includes('\uFFFD'))).toBe(false);
   });
 
-  // Moved from transcript-watcher.test.ts when TranscriptWatcher.getHistory
+  // Moved from chat-log-watcher.test.ts when TranscriptWatcher.getHistory
   // (the whole-transcript replay) was removed as dead — the page reader is now
   // the only replay, so it owns this rule.
   it('skips a repeated assistant-text for the same uuid (first write wins, mirrors live dedup)', async () => {

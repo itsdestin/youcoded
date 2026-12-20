@@ -53,10 +53,10 @@ describe('Friends when a read fails', () => {
     const listFriends = vi.fn().mockResolvedValueOnce(err(503, 'the server is busy')).mockResolvedValue(ok([]));
     (window as any).claude = { social: { listFriends, listRequests: vi.fn().mockResolvedValue(ok({ incoming: [], outgoing: [] })) } };
     const u = render(<GameLobby connection={makeConnection()} gameId="connect-four" />);
-    expect(await u.findByText(/Couldn.t load your friends: the server is busy/)).toBeTruthy();
+    expect(await u.findByText(/the server is busy/)).toBeTruthy();
     expect(u.queryByText(/Loading your friends/)).toBeNull();
     await act(async () => { fireEvent.click(u.getByText('Try again')); });
-    await waitFor(() => expect(u.queryByText(/Couldn.t load your friends/)).toBeNull());
+    await waitFor(() => expect(u.queryByText(/the server is busy/)).toBeNull());
     expect(listFriends).toHaveBeenCalledTimes(2);
   });
 
@@ -67,7 +67,7 @@ describe('Friends when a read fails', () => {
     } };
     const u = render(<FriendsPanel social="online" onRetry={vi.fn()} onToggleIncognito={vi.fn()} />);
     fireEvent.click(await u.findByRole('button', { name: /^Show all/ }));
-    expect(await u.findByText(/Couldn.t load your friend requests: requests unavailable/)).toBeTruthy();
+    expect(await u.findByText(/requests unavailable/)).toBeTruthy();
   });
 
   it('panel: a failed friends read replaces "Loading your friends…"', async () => {
@@ -77,6 +77,6 @@ describe('Friends when a read fails', () => {
     } };
     const u = render(<FriendsPanel social="online" onRetry={vi.fn()} onToggleIncognito={vi.fn()} />);
     fireEvent.click(await u.findByRole('button', { name: /^Show all/ }));
-    expect(await u.findByText(/Couldn.t load your friends: offline/)).toBeTruthy();
+    expect(await u.findByText(/offline/)).toBeTruthy();
   });
 });

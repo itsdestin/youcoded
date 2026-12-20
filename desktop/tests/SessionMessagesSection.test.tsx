@@ -25,7 +25,7 @@ describe('SessionMessagesSection', () => {
   it('puts the dropdown under the description, full width, on a phone', () => {
     narrow = true;
     render(<SessionMessagesSection />);
-    const description = screen.getByText(/When one of your Claude Code sessions/);
+    const description = screen.getByText(/Claude Code sessions/);
     // Same text column as the description, after it — not a sibling column squeezing it.
     expect(description.parentElement).toContainElement(picker());
     expect(description.compareDocumentPosition(picker()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -35,7 +35,7 @@ describe('SessionMessagesSection', () => {
   it('keeps the dropdown beside the text on a computer', () => {
     narrow = false;
     render(<SessionMessagesSection />);
-    const description = screen.getByText(/When one of your Claude Code sessions/);
+    const description = screen.getByText(/Claude Code sessions/);
     expect(description.parentElement).not.toContainElement(picker());
   });
 });

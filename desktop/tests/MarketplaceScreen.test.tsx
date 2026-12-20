@@ -185,7 +185,7 @@ describe('MarketplaceScreen', () => {
   it('says when the install and like counts could not load, with Try again', async () => {
     statsState.value.error = 'HTTP 503';
     const { container, getByText } = await renderScreen();
-    expect(getByText(/Couldn't load the install and like counts/)).toBeTruthy();
+    expect(getByText(/install and like counts/)).toBeTruthy();
     expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === 'Try again')).toBe(true);
   });
 
@@ -193,7 +193,7 @@ describe('MarketplaceScreen', () => {
   it('says a refresh failed while the older list stays on screen, with Try again', async () => {
     mpError.registry = 'timed out';
     const { container, getByText } = await renderScreen();
-    expect(getByText("Couldn't refresh the marketplace, so this list may be out of date.")).toBeTruthy();
+    expect(getByText(/refresh the marketplace/)).toBeTruthy();
     expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === 'Try again')).toBe(true);
     expect(cards(container)).toBeGreaterThan(0); // the list is still there and usable
   });
@@ -201,14 +201,14 @@ describe('MarketplaceScreen', () => {
   it('shows no refresh strip when only the INSTALLED skills failed to load (that is not the marketplace)', async () => {
     mpError.skills = 'could not read installed skills';
     const { queryByText } = await renderScreen();
-    expect(queryByText(/Couldn't refresh the marketplace/)).toBeNull();
+    expect(queryByText(/refresh the marketplace/)).toBeNull();
   });
 
   it('is one thin line: the sentence and Try again, no Details row, the raw reason logged instead', async () => {
     mpError.registry = 'ECONNRESET 10.0.0.1';
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { getByText, queryByText, container } = await renderScreen();
-    expect(getByText("Couldn't refresh the marketplace, so this list may be out of date.")).toBeTruthy();
+    expect(getByText(/refresh the marketplace/)).toBeTruthy();
     expect(queryByText(/ECONNRESET/)).toBeNull();                                   // not shown
     expect(queryByText('Details')).toBeNull();                                      // no Details row
     expect(Array.from(container.querySelectorAll('button')).some((b) => b.textContent === 'Try again')).toBe(true);
@@ -217,12 +217,12 @@ describe('MarketplaceScreen', () => {
 
   it('shows no refresh notice when the refresh did not fail', async () => {
     const { queryByText } = await renderScreen();
-    expect(queryByText(/Couldn't refresh the marketplace/)).toBeNull();
+    expect(queryByText(/refresh the marketplace/)).toBeNull();
   });
 
   it('shows no notice while the counts are fine', async () => {
     const { queryByText } = await renderScreen();
-    expect(queryByText(/Couldn't load the install and like counts/)).toBeNull();
+    expect(queryByText(/install and like counts/)).toBeNull();
   });
 
   it('draws one chunk of the Explore-everything grid for 300 entries, and another on scroll', async () => {

@@ -1,5 +1,5 @@
 // The providers, ChatGPT / OpenRouter / Claude Code sign-in, search keys, local engine and model-manager
-// channels that moved into the channel table (one-core R3-6). channel-table-families.test.ts proves every entry
+// channels that moved into the channel table (one-core R3-6). channel-table-doors.test.ts proves every entry
 // runs ONE handler for both doors and that no hand-written copy is left. This file pins what that cannot see:
 // what a phone may still do, the two sign-ins a phone is refused, that no key is ever in an answer, the answers
 // a phone gets before the runtime exists, and the one place the doors differ (run-in-terminal).
@@ -7,10 +7,12 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { IPC } from '../src/shared/backend-contract';
 import { CHANNEL_TABLE, findChannel, serveRemoteChannel } from '../src/main/ipc/channel-table';
 import { bindSessionOps } from '../src/main/ipc/session';
+import { readStripped } from './helpers/guard-scope';
+import path from 'node:path';
 
 const FAMILY = /^(models|engine|provider|search|chatgpt|openrouter|claude-code|endpoints):/;
 // Pushes are never entries.
-const PUSHES = new Set<string>([IPC.ENGINE_INSTALL_PROGRESS, IPC.ENGINE_STATUS_CHANGED, IPC.ENGINE_MODELS_CHANGED, IPC.MODELS_DOWNLOAD_PROGRESS]);
+const PUSHES = new Set<string>([IPC.ENGINE_INSTALL_PROGRESS, IPC.ENGINE_STATUS_CHANGED, IPC.ENGINE_MODELS_CHANGED, IPC.MODELS_DOWNLOAD_PROGRESS, IPC.CLAUDE_CODE_INSTALL_PROGRESS]);
 const desktopCtx = (runtime: any, extra: any = {}): any => ({ door: 'desktop', runtime, broadcast: () => {}, windowId: 1, ...extra });
 const phoneCtx = (runtime: any, extra: any = {}): any => ({ door: 'remote', runtime, broadcast: () => {}, clientId: 'phone-a', ...extra });
 const call = (name: string, payload: unknown, ctx: any) => findChannel(name)!.handler(payload, ctx);
@@ -239,5 +241,21 @@ describe('engine:run-in-terminal', () => {
       await out;
       expect(createSession).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); }
+  });
+});
+
+// WHY source-read: these pushes are sent from inside registerIpcHandlers, which needs a full Electron and runtime to
+// run. Both halves must be there for one push: sent to every window AND broadcast to every phone; the phone half alone
+// missing is a progress bar that moves on the computer and freezes on the phone.
+describe('engine and download progress reach every window and every phone (source-read)', () => {
+  const handlers = readStripped(path.join(__dirname, '..', 'src', 'main', 'ipc-handlers.ts'));
+  it.each([
+    ['engine:install-progress', 'ENGINE_INSTALL_PROGRESS'],
+    ['engine:status-changed', 'ENGINE_STATUS_CHANGED'],
+    ['models:download-progress', 'MODELS_DOWNLOAD_PROGRESS'],
+  ])('%s is sent to the windows and broadcast to the phones', (channel, konst) => {
+    // \s* so a reformat (line breaks, spacing) is not a failure.
+    expect(handlers).toMatch(new RegExp(`send\\(IPC\\.${konst},`));
+    expect(handlers).toMatch(new RegExp(`remoteServer\\?\\.broadcast\\(\\{\\s*type:\\s*'${channel}'`));
   });
 });

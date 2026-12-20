@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-// Electron mock: identical to ipc-handlers.test.ts (registerIpcHandlers
+// Electron mock: identical to window-requests.test.ts (registerIpcHandlers
 // transitively imports main.ts, which touches Electron at module scope).
 vi.mock('electron', () => {
   const BrowserWindowMock: any = vi.fn(() => ({ loadURL: vi.fn(), on: vi.fn(), webContents: { send: vi.fn() } }));

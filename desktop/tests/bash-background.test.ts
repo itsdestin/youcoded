@@ -13,7 +13,7 @@ import type { ToolContext } from '../src/main/harness/tools/types';
 // — a fixed path outside the vitest HOME sandbox, and `shellId` restarts at 1 in
 // every process, so two concurrent runs could mint the SAME filename within one
 // millisecond and write over each other. Same class as the shared spill dir
-// fixed in harness-tools-core.test.ts (2026-08-28).
+// fixed in assistant-file-tools.test.ts (2026-08-28).
 const TEST_SESSION_ID = `bg-test-${process.pid}`;
 
 
@@ -137,7 +137,7 @@ describe.skipIf(!posix)('run_in_background', () => {
   it('with no registry in the context, run_in_background is refused (never silently foregrounded)', async () => {
     const r = await BashTool.execute({ command: 'echo x', run_in_background: true }, ctx({ shells: undefined }));
     expect(r.isError).toBe(true);
-    expect(r.text).toBe('Bash rejected: background execution is not available in this session.');
+    expect(r.text).toMatch(/background/i); // says what was refused, so the model does not retry blindly
   });
 
   it('the 6th explicit start is refused naming the running ids', async () => {

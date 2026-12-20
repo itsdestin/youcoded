@@ -712,7 +712,7 @@ export async function repairRelativeExternals(
 export async function runSidecarMigration(
   projectRoot: string,
   // Injectable so a test can change the saved-folder list without writing the
-  // shared sandbox file other suites write (remote-files.test.ts).
+  // shared sandbox file other suites write (files-from-a-phone.test.ts).
   savedRootsOf: () => string[] = () => readFolders().map((f) => f.path),
   home?: string,
 ): Promise<{ migrated: boolean; reclassified: number; merged: number }> {

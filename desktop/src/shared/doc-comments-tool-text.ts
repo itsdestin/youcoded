@@ -11,7 +11,7 @@
 // description drifting from the exact 'sparingly' wording is how R4 quietly
 // regresses later." The MCP server is a dependency-free plain-JS string (§9)
 // that cannot `import` this file, so it hand-copies this text verbatim into
-// its own template — `claude-code-doc-comments-mcp.test.ts` pins the two
+// its own template — `doc-comments-for-claude-code.test.ts` pins the two
 // copies against each other so a future edit to one is caught if the other
 // isn't updated too.
 export const READ_FILE_COMMENTS_DESCRIPTION =

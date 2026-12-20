@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Card #134 round 4: the Settings panel's small saves, rendered through the REAL SettingsPanel.
 //  - new-session defaults on the Android and desktop screens ("Couldn't save this setting." and the control returns to the last saved value)
-//  - Android plan tier ("Couldn't change the plan tier.")
 //  - Remote access password ("Couldn't set the password.", typed text kept; closing the panel clears it)
 // Each failure has a no-false-alarm partner (success, and an "unsupported here" rejection).
 import React from 'react';
@@ -123,7 +122,6 @@ describe.each([['desktop', false], ['Android', true]])('new-session defaults on 
 // The Android "Package tier" row was removed on 2026-12-07 (neither phone could act on the choice), and its
 // save-failure tests with it.
 
-
 // ── Remote access password ──────────────────────────────────────────────────
 describe('Remote access password (desktop)', () => {
   const field = () => screen.getByLabelText('Remote access password') as HTMLInputElement;
@@ -167,5 +165,77 @@ describe('Remote access password (desktop)', () => {
     await screen.findByLabelText('Remote access password');
     await vi.waitFor(() => expect(field()).not.toBeDisabled());
     expect(field().value).toBe('');
+  });
+});
+
+// ── choices that must still be there after closing and reopening Settings ───────────────────────
+describe('a settings change is kept after the panel is closed and reopened', () => {
+  const reopen = async (r: ReturnType<typeof render>) => {
+    await act(async () => { r.rerender(panel(false)); });
+    await act(async () => { r.rerender(panel(true)); });
+  };
+
+  it('the Sound volume you set is the volume you find after the app is reopened', async () => {
+    claude();
+    const first = await mount();
+    await click(screen.getAllByRole('button', { name: /Sound/ })[0]);
+    const volume = () => screen.getByRole('slider', { name: 'Volume' }) as HTMLInputElement;
+    await act(async () => { fireEvent.change(volume(), { target: { value: '0.8' } }); });
+    expect(volume().value).toBe('0.8');
+    // A fresh mount: nothing in memory carries over, only what was saved.
+    first.unmount();
+    await mount();
+    await click(screen.getAllByRole('button', { name: /Sound/ })[0]);
+    expect(volume().value).toBe('0.8');
+  });
+
+  it('Remote access: unpairing a device removes its row; when the computer cannot do it, the row stays and the list is read again', async () => {
+    const device = (id: string, name: string) => ({ id, name, online: false, createdAt: 1, lastSeenAt: 1 });
+    const list = vi.fn().mockResolvedValue([device('phone', 'My phone'), device('tablet', 'My tablet')]);
+    const unpair = vi.fn(async (id: string) => { if (id === 'tablet') throw new Error('socket closed'); return id === 'phone'; });
+    claude({ remote: {
+      getConfig: vi.fn().mockResolvedValue({ enabled: true, port: 9900, hasPassword: true, weakPassword: false, clientCount: 0, keepAwakeHours: 0 }),
+      devices: { list, unpair }, getStatus: vi.fn().mockResolvedValue(null), detectTailscale: vi.fn().mockResolvedValue({ installed: false }),
+      setPassword: vi.fn().mockResolvedValue(true), setConfig: vi.fn().mockResolvedValue({}),
+    } });
+    await mount();
+    await click(screen.getByText('Remote access'));
+    await screen.findByRole('button', { name: 'Unpair My phone' });
+    const unpairAndConfirm = async (name: string) => {
+      await click(screen.getByRole('button', { name: `Unpair ${name}` }));
+      await click(await screen.findByRole('button', { name: 'Confirm unpair' }));
+    };
+    await unpairAndConfirm('My phone');
+    await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Unpair My phone' })).toBeNull());
+    // The computer says no (a row it does not hold): the row is not wiped, and what it holds is fetched again.
+    const readsBefore = list.mock.calls.length;
+    await unpairAndConfirm('My tablet');
+    await vi.waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(readsBefore));
+    expect(screen.getByRole('button', { name: 'Unpair My tablet' })).toBeInTheDocument();
+  });
+
+  it('Remote access: Keep awake and the on/off switch save, show the saved answer, and are read back on reopening', async () => {
+    // A computer that really remembers what it is told (the earlier tests only watch what is sent).
+    const saved = { enabled: true, port: 9900, hasPassword: true, weakPassword: false, clientCount: 0, keepAwakeHours: 0 };
+    const setConfig = vi.fn(async (patch: Record<string, unknown>) => { Object.assign(saved, patch); return { ...saved }; });
+    claude({ remote: {
+      getConfig: vi.fn(async () => ({ ...saved })), devices: { list: vi.fn().mockResolvedValue([]) }, getStatus: vi.fn().mockResolvedValue(null),
+      detectTailscale: vi.fn().mockResolvedValue({ installed: false }), setPassword: vi.fn().mockResolvedValue(true), setConfig,
+    } });
+    const r = await mount();
+    await click(screen.getByText('Remote access'));
+    const awake = (hours: string) => screen.getByRole('tab', { name: hours });
+    await vi.waitFor(() => expect(awake('Off').getAttribute('aria-selected')).toBe('true'));
+    await click(awake('8h'));
+    await vi.waitFor(() => expect(awake('8h').getAttribute('aria-selected')).toBe('true'));
+    expect(setConfig).toHaveBeenCalledWith({ keepAwakeHours: 8 });
+    const power = () => screen.getByRole('switch', { name: 'Remote access server enabled' });
+    await vi.waitFor(() => expect(power()).toBeChecked());
+    await click(power());
+    await vi.waitFor(() => expect(power()).not.toBeChecked());
+    expect(setConfig).toHaveBeenCalledWith({ enabled: false });
+    await reopen(r);
+    await vi.waitFor(() => expect(awake('8h').getAttribute('aria-selected')).toBe('true'));
+    expect(power()).not.toBeChecked();
   });
 });

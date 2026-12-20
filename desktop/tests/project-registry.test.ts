@@ -135,8 +135,9 @@ describe('project registry store — review-fix regressions', () => {
   it('#5: renaming to the identical displayName is a no-op (no mtime churn / redundant push)', async () => {
     write('app.json', E({ displayName: 'Same', updatedAt: 5 }));
     const file = path.join(dir(), 'app.json');
+    // WHY back-date instead of sleeping: a rewrite would stamp "now", so any later mtime proves one happened.
+    fs.utimesSync(file, new Date(1_000_000), new Date(1_000_000));
     const m1 = fs.statSync(file).mtimeMs;
-    await new Promise((r) => setTimeout(r, 15));
     await setProjectDisplayName(personal, 'app', 'r-app', 'Same');
     expect(fs.statSync(file).mtimeMs).toBe(m1); // skipped
   });
@@ -144,8 +145,8 @@ describe('project registry store — review-fix regressions', () => {
   it('#5: stopping an already-stopped project is a no-op (no mtime churn)', async () => {
     write('app.json', E({ state: 'stopped', updatedAt: 5 }));
     const file = path.join(dir(), 'app.json');
+    fs.utimesSync(file, new Date(1_000_000), new Date(1_000_000)); // back-dated: a rewrite would stamp "now"
     const m1 = fs.statSync(file).mtimeMs;
-    await new Promise((r) => setTimeout(r, 15));
     await setProjectStopped(personal, 'app', 'r-app');
     expect(fs.statSync(file).mtimeMs).toBe(m1);
   });

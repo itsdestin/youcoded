@@ -22,10 +22,10 @@ describe('Local models list when a read fails', () => {
       },
     };
     render(<LocalModelBrowser />);
-    await waitFor(() => expect(screen.getByText(/Couldn't load the model list/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy()); // the list-failed notice, with Try again
     expect(screen.queryByText(/No models match/)).toBeNull();
     await act(async () => { fireEvent.click(screen.getByText('Try again')); });
-    await waitFor(() => expect(screen.queryByText(/Couldn't load the model list/)).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     expect(installed).toHaveBeenCalledTimes(2);
   });
 });

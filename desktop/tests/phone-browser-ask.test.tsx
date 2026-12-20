@@ -79,7 +79,8 @@ describe('the phone card', () => {
 
   it('a hand-off says to do it on the computer and offers only I can\'t do this', async () => {
     const b = draw({ kind: 'handoff', id: 'p2', message: 'Please sign in to your account.' });
-    expect(screen.getByText(/Do this in the browser on your computer/)).toBeInTheDocument();
+    // The hand-off body is the message the page gave plus a pointer to the computer; the card is still the asking group.
+    expect(screen.getByRole('group', { name: 'The browser is asking you' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: "I'm done" })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: "I can't do this" }));
     await waitFor(() => expect(b.bridge.answer).toHaveBeenCalledWith('s1', 'p2', 'cant'));

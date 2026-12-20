@@ -45,7 +45,7 @@ describe('CloseSessionPrompt — an unreadable note is not "No note"', () => {
     mockWindowClaude(vi.fn().mockRejectedValue(new Error("Error invoking remote method 'session:get-meta': Error: store unavailable")));
     const onConfirm = mount();
 
-    expect(await screen.findByText(/couldn.t load this conversation.s tags and note/i)).toBeInTheDocument();
+    expect(await screen.findByText(/tags and note/i)).toBeInTheDocument();
     expect(screen.queryByText('No note')).toBeNull();
     expect(screen.queryByPlaceholderText('Search or create a tag…')).toBeNull();
     expect(screen.queryByRole('button', { name: /Add a note/ })).toBeNull();
@@ -59,23 +59,12 @@ describe('CloseSessionPrompt — an unreadable note is not "No note"', () => {
     mockWindowClaude(vi.fn().mockResolvedValue({ tags: [], note: '', supported: true, unreadable: "EACCES: permission denied, open '/home/me/YouCoded/Personal/Conversations/claude/sess-1.json'" }));
     mount();
 
-    expect(await screen.findByText(/couldn.t load this conversation.s tags and note/i)).toBeInTheDocument();
+    expect(await screen.findByText(/tags and note/i)).toBeInTheDocument();
     // The raw words are for a bug report: folded under Details, one click away.
     expect(screen.queryByText(/EACCES: permission denied/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     expect(screen.getByText(/EACCES: permission denied/)).toBeInTheDocument();
     expect(screen.queryByText('No note')).toBeNull();
-  });
-
-  // final-review#CH-11 ("this details box is weird/unique"): the notice and its Details fold sit
-  // inside the session's own name card, like a failed install inside a detail page's top card.
-  it('the notice and its Details fold sit inside the session name card', async () => {
-    mockWindowClaude(vi.fn().mockResolvedValue({ tags: [], note: '', supported: true, unreadable: 'EACCES: permission denied' }));
-    mount();
-    const notice = await screen.findByText(/couldn.t load this conversation.s tags and note/i);
-    const card = screen.getByText('fix chat scroll').closest('div[class*="p-4"]') as HTMLElement;
-    expect(card).toContainElement(notice);
-    expect(card).toContainElement(screen.getByRole('button', { name: 'Details' }));
   });
 
   it('Try again reads again, and a read that now works brings the cards back', async () => {

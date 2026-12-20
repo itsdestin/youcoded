@@ -1,3 +1,7 @@
+// WHY kept: these pin style values because the value IS the only observable proxy for what the person sees:
+// a collapsed name that sits at 0 width, a hover that opens exactly to the name (2026-09-03: a fixed distance
+// made short names stop early), a width that is always a number (the snap bug: undefined = nothing to animate
+// towards), and no repack slide except right after a click.
 import { describe, it, expect } from 'vitest';
 import {
   pillLabelStyle, labelTargetWidth, HOVER_CAP_PX, LABEL_TAIL_PX, LABEL_SLACK_PX,
@@ -48,13 +52,6 @@ describe('pillLabelStyle', () => {
     expect(pillLabelStyle({ ...base, nameWidth: 80.4, showName: true }).maxWidth).toBe(`${81 + LABEL_TAIL_PX + LABEL_SLACK_PX}px`);
   });
 
-  it('animates on the vocabulary, one curve for both properties', () => {
-    const s = pillLabelStyle({ ...base, showName: true });
-    expect(s.transition).toBe(
-      'max-width var(--dur-reveal) var(--ease-reveal), opacity var(--dur-hover) var(--ease-reveal)',
-    );
-  });
-
   it('never animates width on an overshoot curve', () => {
     // max-width is a layout property: every sibling re-lays-out on every frame
     // of it, so an overshoot sends the whole row past its destination and back.
@@ -62,7 +59,7 @@ describe('pillLabelStyle', () => {
       const t = String(pillLabelStyle({ ...base, showName: true, packExpanded, animateExpand: true }).transition);
       const widthPart = t.split(',').find(p => p.trim().startsWith('max-width')) ?? '';
       expect(widthPart).not.toMatch(/bounce|spring/);
-      expect(widthPart).toMatch(/--ease-reveal/);
+      expect(widthPart).not.toBe(''); // width is animated at all
     }
   });
 

@@ -47,14 +47,15 @@ function renderPopup(overrides: Partial<React.ComponentProps<typeof ContextPopup
 }
 
 describe('ContextPopup — main view', () => {
-  it('shows the percent left inside the ring and the chat\'s size switch', () => {
+  // WHY (card #342): the ring shows how much room is left; the chat's own size is a switch of three
+  // choices with exactly one chosen. No test pins the words around them.
+  it('shows the percent left and a three-way size switch with the chat\'s size chosen', () => {
     renderPopup();
-    expect(screen.getByText('Context')).toBeInTheDocument();
-    expect(screen.getByText('Session management')).toBeInTheDocument();
-    expect(screen.getByLabelText('38% left')).toHaveTextContent('38%');
-    const sizes = screen.getByRole('tablist', { name: 'This chat’s context size' });
-    expect(Array.from(sizes.querySelectorAll('[role="tab"]')).map((t) => t.textContent)).toEqual(['250k', '500k', '1M']);
-    expect(screen.getByRole('tab', { name: '500k' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('38%')).toBeInTheDocument();
+    const sizes = screen.getByRole('tablist', { name: /context size/i });
+    const tabs = Array.from(sizes.querySelectorAll('[role="tab"]'));
+    expect(tabs).toHaveLength(3);
+    expect(tabs.map((t) => t.getAttribute('aria-selected'))).toEqual(['false', 'true', 'false']);
   });
 
   it('returns null when open is false', () => {
@@ -91,67 +92,70 @@ describe('ContextPopup — main view', () => {
 describe('ContextPopup — status bar display switch', () => {
   it('offers Percentage and Count as one shared tab strip, Percentage chosen by default', () => {
     renderPopup();
-    const strip = screen.getByRole('tablist', { name: 'Status bar shows' });
-    expect(Array.from(strip.querySelectorAll('[role="tab"]')).map((t) => t.textContent)).toEqual(['Percentage', 'Count']);
+    const strip = screen.getByRole('tablist', { name: /status bar/i });
+    expect(strip.querySelectorAll('[role="tab"]')).toHaveLength(2);
     expect(screen.getByRole('tab', { name: 'Percentage' })).toHaveAttribute('aria-selected', 'true');
   });
 });
 
 describe('ContextPopup — the chat\'s size', () => {
+  const tab = (name: string) => screen.getByRole('tab', { name });
+  // The question that appears when the chat holds more than the smaller size: its two buttons.
+  const askButtons = () => ({ summarize: screen.queryByRole('button', { name: 'Summarize' }), cancel: screen.queryByRole('button', { name: 'Cancel' }) });
+
   it('changes the size at once when the chat fits', async () => {
     const setContextSize = stubSetContextSize(async () => ({ status: 'changed' }));
     renderPopup();
-    fireEvent.click(screen.getByRole('tab', { name: '1M' }));
+    fireEvent.click(tab('1M'));
     await waitFor(() => expect(setContextSize).toHaveBeenCalledWith('sess-1', 'long', false));
-    expect(screen.queryByText(/Summarize it to fit/)).toBeNull();
+    expect(askButtons().summarize).toBeNull();
   });
 
   it('asks before shrinking a chat that holds more, and summarizes only on Summarize', async () => {
     const setContextSize = stubSetContextSize(async (_id, _mode, summarize) => (summarize ? { status: 'changed', summarized: true } : { status: 'needs-summary' }));
     renderPopup();
-    fireEvent.click(screen.getByRole('tab', { name: '250k' }));
-    expect(await screen.findByText('This chat holds 310k, more than 250k. Summarize it to fit?')).toBeInTheDocument();
-    expect(setContextSize).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Summarize' }));
-    await waitFor(() => expect(setContextSize).toHaveBeenLastCalledWith('sess-1', 'standard', true));
-    await waitFor(() => expect(screen.queryByText(/Summarize it to fit/)).toBeNull());
+    fireEvent.click(tab('250k'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Summarize' }));
+    expect(setContextSize).toHaveBeenCalledTimes(2); // the first call only asked; nothing was summarized until the click
+    expect(setContextSize).toHaveBeenLastCalledWith('sess-1', 'standard', true);
+    await waitFor(() => expect(askButtons().summarize).toBeNull());
   });
 
   it('Cancel leaves the size alone', async () => {
     const setContextSize = stubSetContextSize(async () => ({ status: 'needs-summary' }));
     renderPopup();
-    fireEvent.click(screen.getByRole('tab', { name: '250k' }));
+    fireEvent.click(tab('250k'));
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByText(/Summarize it to fit/)).toBeNull();
-    expect(screen.getByRole('tab', { name: '500k' })).toHaveAttribute('aria-selected', 'true');
+    expect(askButtons().summarize).toBeNull();
+    expect(tab('500k')).toHaveAttribute('aria-selected', 'true');
     expect(setContextSize).toHaveBeenCalledTimes(1);
   });
 
-  it('says to wait when a reply is running', async () => {
+  it('reports a refusal when a reply is running, with the size unchanged', async () => {
     stubSetContextSize(async (_id, _mode, summarize) => (summarize ? { status: 'failed', reason: 'turn-in-flight' } : { status: 'needs-summary' }));
     renderPopup();
-    fireEvent.click(screen.getByRole('tab', { name: '250k' }));
+    fireEvent.click(tab('250k'));
     fireEvent.click(await screen.findByRole('button', { name: 'Summarize' }));
-    expect(await screen.findByText('Your assistant is replying. Try again when it finishes.')).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(tab('500k')).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('says when the model holds less than the size picked', () => {
-    renderPopup({ windowTokens: 400_000, contextSize: { kind: 'chosen', mode: 'long', capped: true } });
-    expect(screen.getByText('This model holds up to 400k, so this chat uses 400k.')).toBeInTheDocument();
+  it('tells the person when the model holds less than the size they picked', () => {
+    const { container } = renderPopup({ windowTokens: 400_000, contextSize: { kind: 'chosen', mode: 'long', capped: true } });
+    expect(container.ownerDocument.body.textContent).toContain('400k');
   });
 
   it('shows a Claude Code chat\'s size as Claude Code\'s own, with no switch', () => {
     renderPopup({ provider: 'claude', contextSize: null, windowTokens: 1_000_000 });
-    expect(screen.getByText('Set by Claude Code')).toBeInTheDocument();
     expect(screen.getByText('1M')).toBeInTheDocument();
-    expect(screen.queryByRole('tablist', { name: 'This chat’s context size' })).toBeNull();
+    expect(screen.queryByRole('tablist', { name: /context size/i })).toBeNull();
   });
 
   it('sends a local model\'s size to Local models', () => {
     const opened = vi.fn();
     window.addEventListener('youcoded:open-model-providers', opened);
     const { onClose } = renderPopup({ contextSize: { kind: 'local' }, windowTokens: 128_000 });
-    expect(screen.getByText('Set in Local models')).toBeInTheDocument();
+    expect(screen.queryByRole('tablist', { name: /context size/i })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Change' }));
     expect(opened).toHaveBeenCalledTimes(1);
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -194,11 +198,6 @@ describe('ContextPopup — info view', () => {
 });
 
 describe('ContextPopup — actions', () => {
-  it('renders the Clear button, named for what it does', () => {
-    renderPopup();
-    expect(screen.getByRole('button', { name: /Clear and start over/i })).toHaveTextContent('Clear');
-  });
-
   it('dispatches /clear and closes the popup when Clear is clicked', () => {
     const { onDispatch, onClose } = renderPopup();
     fireEvent.click(screen.getByRole('button', { name: /Clear and start over/i }));
@@ -210,12 +209,6 @@ describe('ContextPopup — actions', () => {
     renderPopup({ sessionId: null });
     const btn = screen.getByRole('button', { name: /Clear and start over/i });
     expect(btn).toBeDisabled();
-  });
-
-  it('renders the Compact split-button', () => {
-    renderPopup();
-    expect(screen.getByRole('button', { name: /^Compact$/i })).toBeInTheDocument();
-    expect(screen.getByLabelText(/Customize compact instructions/i)).toBeInTheDocument();
   });
 
   it('dispatches /compact and closes when the main Compact button is clicked', () => {

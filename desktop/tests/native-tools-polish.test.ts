@@ -1,7 +1,6 @@
 // Ledger items from docs/archive/investigations/2026-08-26-native-tools-vs-other-harnesses.md
-// (batches A + B). Each `describe` names the ledger id it pins. Wording pins
-// assert the NEW sentence is present and the OLD one absent — the description
-// is the only place a model learns a tool's rules before it trips one.
+// (batches A + B). Each `describe` names the ledger id it pins. Tool-description
+// wording is not pinned here; only behaviour is.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -13,6 +12,7 @@ import { BashTool } from '../src/main/harness/tools/bash';
 import { WebFetchTool } from '../src/main/harness/tools/web-fetch';
 import type { ToolContext } from '../src/main/harness/tools/types';
 import { canonicalize } from '../src/main/harness/tools/guards';
+import { makeSession, scriptModel, FAKE_SUMMARY } from './helpers/harness-fakes';
 
 // WHY the registry is read through canonicalize(): the tools key it by the
 // canonical form (forward slashes, lower-case on Windows), so looking it up by
@@ -36,31 +36,8 @@ afterEach(() => {
 });
 
 // ---------------------------------------------------------------------------
-// Batch A — wording
+// Batch A — refusals and schema
 // ---------------------------------------------------------------------------
-
-describe('D-1: Bash no longer tells the model to re-run through head/tail/grep', () => {
-  // WHY: there is no `pipefail`, so `npm test | tail -50` reports tail's exit 0
-  // and hides a failing test run — the same description already warns there is
-  // no `set -e`. The saved full-output file is the honest way to see more.
-  it('the description drops the pipe advice and gives the redirect-and-echo-exit shape instead', () => {
-    const d = BashTool.description;
-    expect(d).not.toMatch(/piped through head\/tail\/grep/);
-    expect(d).toMatch(/redirect/i);
-    expect(d).toMatch(/echo exit=/);
-    expect(d).toMatch(/pipefail/);
-  });
-
-  it('a truncated result no longer advises piping the original command', async () => {
-    const r = await BashTool.execute(
-      { command: `node -e "for(let i=1;i<=120;i++)console.log('L'+i)"` },
-      ctx,
-    );
-    expect((r as any).truncated).toBe(true);
-    expect(r.text).not.toMatch(/pipe the ORIGINAL command through head\/tail\/grep/);
-    expect(r.text).toMatch(/Read that file/);
-  });
-});
 
 describe('D-4: the read-gate refusal names a session resume as a cause', () => {
   // WHY: readRegistry resets on resume (types.ts), so the first Edit after
@@ -85,55 +62,15 @@ describe('D-4: the read-gate refusal names a session resume as a cause', () => {
 describe('D-6: WebFetch has no `prompt` parameter', () => {
   // WHY: it was only ever echoed back as a header ("Fetched for: …"), which
   // invites the model to expect an answer that never comes.
-  it('the schema no longer accepts it and the description does not mention it', () => {
+  it('the schema no longer accepts it', () => {
     const shape = (WebFetchTool.inputSchema as any).shape ?? {};
     expect(Object.keys(shape)).not.toContain('prompt');
-    expect(WebFetchTool.description).not.toMatch(/\bprompt\b/);
   });
 });
 
-describe('G-4: Edit parameters carry descriptions', () => {
-  const shape = () => (EditTool.inputSchema as any).shape as Record<string, { description?: string }>;
-
-  it('every parameter is described', () => {
-    for (const key of ['file_path', 'old_string', 'new_string', 'replace_all']) {
-      expect(shape()[key]?.description, key).toBeTruthy();
-    }
-  });
-
-  it('old_string warns about the Read line-number prefix and asks for a minimal anchor', () => {
-    const d = shape().old_string.description!;
-    expect(d).toMatch(/exactly once|unique/i);
-    expect(d).toMatch(/line.number/i);   // "line-number prefix" / "line number"
-    expect(d).toMatch(/tab/i);
-    expect(d).toMatch(/1.3 lines/);
-  });
-});
-
-describe('G-13: Bash steers the model to the dedicated tools', () => {
-  it('names Read/Grep/Glob/Edit as the alternatives to cat/grep/find/sed', () => {
-    const d = BashTool.description;
-    expect(d).toMatch(/Read \(not cat\/head\/tail\)/);
-    expect(d).toMatch(/Grep \(not grep\/rg\)/);
-    expect(d).toMatch(/Glob \(not find\/ls\)/);
-    expect(d).toMatch(/Edit \(not sed\/awk\)/);
-    expect(d).toMatch(/Edit only accepts files seen via Read/);
-  });
-});
-
-describe('T-3: Read carries a token-frugality nudge and states both caps', () => {
-  it('both full variants say to read only the part you need, and name the ~50 KB cap', () => {
-    const textOnly = ReadTool.description;
-    const vision = ReadTool.descriptionFor!({ supportsVision: true })!;
-    for (const d of [textOnly, vision]) {
-      expect(d).toMatch(/When you already know which part you need, read only that part/);
-      expect(d).toMatch(/2000 lines or ~50 KB, whichever comes first/);
-    }
-  });
-
-  it('the short description stays short (small-model variant)', () => {
+describe('T-3: the small-model Read description stays short', () => {
+  it('the short description stays under its length budget', () => {
     expect(ReadTool.shortDescription!.length).toBeLessThan(120);
-    expect(ReadTool.shortDescription).not.toMatch(/already know which part/);
   });
 });
 
@@ -416,20 +353,71 @@ describe('G-11: a repeat Read of an unchanged slice returns a short notice', () 
   });
 });
 
-describe('G-1: Bash description — background execution', () => {
-  it('names run_in_background, BashOutput, KillShell, the hand-off, and the cwd asymmetry; drops SIGKILL and exit 124', () => {
-    const d = BashTool.description;
-    expect(d).toMatch(/run_in_background/);
-    expect(d).toMatch(/BashOutput/);
-    expect(d).toMatch(/KillShell/);
-    expect(d).toMatch(/handed off to the background/);
-    expect(d).toMatch(/only a foreground command changes your working directory/i);
-    expect(d).toMatch(/leading `sleep`/);
-    expect(d).not.toMatch(/SIGKILL|force-kill/);
-    expect(d).not.toMatch(/\b124\b/);
-  });
+describe('G-1: Bash background execution', () => {
   it('the schema accepts run_in_background and stays strict', () => {
     expect(BashTool.inputSchema.safeParse({ command: 'x', run_in_background: true }).success).toBe(true);
     expect(BashTool.inputSchema.safeParse({ command: 'x', background: true }).success).toBe(false);
+  });
+});
+
+// G-11: the Read re-read dedupe (and the Skill repeat guard) promise the earlier result is still in the
+// model's view, so every site that discards or shrinks history must forget what was served.
+
+function seededSession(session: any): any {
+  // history: user A → assistant → a 20k-char Read result (old enough to be
+  // outside the prune-protected window once a 7k-char user turn follows it).
+  session.seedHistory([
+    { role: 'user', content: 'USER-A: look at the file' },
+    { role: 'assistant', content: 'reading' },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 't1', toolName: 'Read', output: { type: 'text', value: 'x'.repeat(20_000) } }] },
+    { role: 'user', content: 'USER-B ' + 'y'.repeat(7_000) },
+    { role: 'assistant', content: 'ok' },
+  ]);
+  session.servedReads.set('/x/a.txt|1|2000', { mtimeMs: 1, fingerprint: '0:x', callIndex: 1, from: 1, to: 3 });
+  expect(session.servedReads.size).toBe(1);
+  // The Skill tool's repeat guard (2026-09-23) shares this lifetime contract:
+  // "already loaded" is only true while the skill's body is still in view.
+  session.servedSkills.add('superpowers:brainstorming');
+  return session;
+}
+
+describe('servedReads and servedSkills are forgotten wherever history is discarded or shrunk', () => {
+  it('seedHistory (resume) clears it', () => {
+    const s = seededSession(makeSession({ contextLength: 4096 }) as any);
+    s.seedHistory([]);
+    expect(s.servedReads.size).toBe(0);
+    expect(s.servedSkills.size).toBe(0);
+  });
+
+  it('clearHistory (/clear) clears it', () => {
+    const s = seededSession(makeSession({ contextLength: 4096 }) as any);
+    expect(s.clearHistory()).toEqual({ ok: true });
+    expect(s.servedReads.size).toBe(0);
+    expect(s.servedSkills.size).toBe(0);
+  });
+
+  it('automatic compaction clears it when a complete summary retires old history', async () => {
+    const s = seededSession(makeSession({ contextLength: 32_768, model: scriptModel([{ text: FAKE_SUMMARY }]) }) as any);
+    // WHY: 30k reported input crosses the legacy trigger in a window that
+    // still has room for the summary request and its output allowance.
+    s.abort = new AbortController(); // normally owned by send() around maybeCompact
+    try { await s.maybeCompact(scriptModel([{ text: FAKE_SUMMARY }]), 30_000, {}); }
+    finally { s.abort = null; }
+    expect(s.servedReads.size).toBe(0);
+    expect(s.servedSkills.size).toBe(0);
+  });
+
+  it('automatic compaction leaves it alone when nothing needs compacting', async () => {
+    const s = seededSession(makeSession({ contextLength: 4096 }) as any);
+    await s.maybeCompact(scriptModel([{ text: FAKE_SUMMARY }]), 10);
+    expect(s.servedReads.size).toBe(1);
+    expect(s.servedSkills.size).toBe(1);
+  });
+
+  it('manual compaction (compactNow) clears it', async () => {
+    const s = seededSession(makeSession({ contextLength: 32_768, model: scriptModel([{ text: FAKE_SUMMARY }]) }) as any);
+    expect(await s.compactNow()).toEqual({ ok: true });
+    expect(s.servedReads.size).toBe(0);
+    expect(s.servedSkills.size).toBe(0);
   });
 });

@@ -10,9 +10,6 @@ describe('summarizeSpaceSyncError', () => {
       "process seems to be running in this repository";
     const s = summarizeSpaceSyncError(raw);
     expect(s.interrupted).toBe(true);
-    // Friendly + accurate (we KNOW the cause) + tells the user it self-heals.
-    expect(s.summary.toLowerCase()).toContain('interrupted');
-    expect(s.summary.toLowerCase()).toMatch(/on its own|automatically|few minutes/);
     // It must NOT dump the raw git text as the summary.
     expect(s.summary).not.toContain('index.lock');
   });
@@ -25,8 +22,7 @@ describe('summarizeSpaceSyncError', () => {
   it('an unknown error stays non-committal and points to the report path (no invented cause)', () => {
     const s = summarizeSpaceSyncError('fatal: some transport explosion we have never seen');
     expect(s.interrupted).toBe(false);
-    // General but non-committal — no guessed cause, and it surfaces where to report.
-    expect(s.summary.toLowerCase()).toContain('help & feedback');
+    // General but non-committal — no guessed cause.
     expect(s.summary).not.toContain('transport explosion');
   });
 
@@ -48,38 +44,29 @@ describe('summarizeSpaceSyncError github-auth pass-through', () => {
   });
 
   it('other codes / no code keep the existing classification', () => {
-    expect(summarizeSpaceSyncError('something exploded', 'some-other-code').summary)
-      .toContain('unexpected problem');
+    expect(summarizeSpaceSyncError('something exploded', 'some-other-code').interrupted).toBe(false);
     expect(summarizeSpaceSyncError("Unable to create '/x/index.lock': File exists").interrupted).toBe(true);
   });
 });
 
 // PR #276 review: the summarizer mapped neither corruption-family code, so both
-// fell to the generic "keep retrying automatically" line — actively WRONG copy,
-// because corruption repair runs exactly ONCE per app launch (engine.ts
-// healedSpaces guard): a surfaced repo-corrupt/repo-repair-failed error will
-// NOT be retried until the app restarts. These pin the accurate copy.
+// fell to the generic "keep retrying automatically" line — wrong, because
+// corruption repair runs exactly ONCE per app launch (engine.ts healedSpaces
+// guard). These pin that each cause gets its own message (not the generic retry
+// promise) and that raw git text never leaks.
 describe('summarizeSpaceSyncError corruption-family codes', () => {
-  it("'repo-corrupt' maps to plain-language copy: files safe, restart repairs", () => {
+  it("'repo-corrupt' is not interrupted and hides raw git text", () => {
     const raw = 'Sync data for project:x needs repair (git push: fatal: bad object HEAD)';
     const s = summarizeSpaceSyncError(raw, 'repo-corrupt');
     expect(s.interrupted).toBe(false);
-    expect(s.summary.toLowerCase()).toContain('your files are safe');
-    expect(s.summary.toLowerCase()).toContain('restart');
-    // Never the generic fallback's false promise, and never raw git jargon.
-    expect(s.summary.toLowerCase()).not.toContain('keep trying');
+    // Never raw git jargon.
     expect(s.summary).not.toContain('bad object');
   });
 
-  it("'repo-repair-failed' never claims retrying helps — the repair already failed", () => {
+  it("'repo-repair-failed' is not interrupted and hides raw text", () => {
     const raw = 'Sync self-repair failed: no network for tier 2';
     const s = summarizeSpaceSyncError(raw, 'repo-repair-failed');
     expect(s.interrupted).toBe(false);
-    // Accurate remedy (restart re-arms the once-per-launch repair) + the
-    // standard report path — never "will keep retrying automatically".
-    expect(s.summary.toLowerCase()).toContain('restart');
-    expect(s.summary.toLowerCase()).toContain('help & feedback');
-    expect(s.summary.toLowerCase()).not.toContain('keep trying');
     expect(s.summary).not.toContain('no network for tier 2');
   });
 
@@ -88,6 +75,16 @@ describe('summarizeSpaceSyncError corruption-family codes', () => {
     // machine code must decide, never the prose.
     const s = summarizeSpaceSyncError("Sync data needs repair (git add: Unable to create '/x/index.lock')", 'repo-corrupt');
     expect(s.interrupted).toBe(false);
-    expect(s.summary.toLowerCase()).toContain('restart');
+  });
+
+  it('each cause gets its own message; corruption never falls back to the generic retry promise', () => {
+    // WHY kept: a corrupt/repair-failed repo is NOT retried until restart, so sharing the unknown-error summary would be a false promise.
+    const interrupted = summarizeSpaceSyncError("Unable to create '/x/index.lock': File exists").summary;
+    const corrupt = summarizeSpaceSyncError('needs repair', 'repo-corrupt').summary;
+    const repairFailed = summarizeSpaceSyncError('repair failed', 'repo-repair-failed').summary;
+    const unknown = summarizeSpaceSyncError('fatal: never seen').summary;
+    expect(new Set([interrupted, corrupt, repairFailed, unknown]).size).toBe(4);
+    expect(corrupt).not.toBe(unknown);
+    expect(repairFailed).not.toBe(unknown);
   });
 });

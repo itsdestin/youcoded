@@ -36,7 +36,7 @@ import {
   armGuideForFreshInstall, bumpCounter, guideDoneAt, isGuidePending, markGuideDone,
   resetGuideState, setTipsArmed, tipSeen, tipsArmed,
 } from '../src/renderer/components/guide/guide-state';
-import { dismissTip, resetTipsForSitting, stopAllTips, triggerTip, TIPS } from '../src/renderer/components/guide/tips';
+import { dismissTip, resetTipsForSitting, retractTip, stopAllTips, triggerTip, TIPS } from '../src/renderer/components/guide/tips';
 import GuideTour from '../src/renderer/components/guide/GuideTour';
 import GuideTipHost from '../src/renderer/components/guide/GuideTipHost';
 import { EscCloseProvider, useEscClose } from '../src/renderer/hooks/use-esc-close';
@@ -75,6 +75,15 @@ describe('tips', () => {
     resetTipsForSitting();
     expect(triggerTip('tags')).toBe(false);  // never twice
     expect(triggerTip('notes')).toBe(true);
+  });
+
+  it('a retracted tip leaves the screen but may still earn its turn later', () => {
+    setTipsArmed(true);
+    expect(triggerTip('resume')).toBe(true);
+    retractTip('resume');
+    expect(tipSeen('resume')).toBe(false);
+    resetTipsForSitting();
+    expect(triggerTip('resume')).toBe(true);
   });
 
   it('"Stop showing tips" disarms them for good', () => {
@@ -145,10 +154,9 @@ describe('the nine stops', () => {
     for (const s of GUIDE_STOPS) expect(s.text.split(' ').length).toBeLessThan(45);
   });
 
-  it('the backup stop and Settings → Permissions say the same words, Destin\'s own', async () => {
+  it('the backup stop and Settings → Permissions say the same words', async () => {
     const { GUIDE_STOPS } = await import('../src/renderer/components/guide/guide-stops');
     const { BACKUP_WARNING } = await import('../src/renderer/components/backup-warning-copy');
-    expect(BACKUP_WARNING).toBe('With your permission, the assistant may create, change, or delete files on your device. Create backups for anything you cannot replace.');
     expect(GUIDE_STOPS.find((s) => s.id === 'backups')?.text).toBe(BACKUP_WARNING);
   });
 });

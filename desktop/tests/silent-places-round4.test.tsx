@@ -11,6 +11,8 @@ import { useTagRegistry, __resetTagRegistryForTests } from '../src/renderer/hook
 // No sleeps: every test awaits the promise the code under test returns, or waits on the toast itself.
 const toasts = () => { const got: string[] = []; const on = (e: Event) => got.push((e as CustomEvent).detail.message); window.addEventListener(APP_NOTICE_EVENT, on); return { got, off: () => window.removeEventListener(APP_NOTICE_EVENT, on) }; };
 let t: ReturnType<typeof toasts>;
+// WHY shared: lets a test hold a save open and answer it later, to order stale vs newest answers.
+const deferred = () => { let resolve!: (v: unknown) => void; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; };
 beforeEach(() => { t = toasts(); vi.spyOn(console, 'warn').mockImplementation(() => {}); });
 afterEach(() => { t.off(); delete (window as any).claude; vi.restoreAllMocks(); });
 
@@ -182,7 +184,6 @@ describe('session meta rolls back to the last confirmed value', () => {
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });   // let the first read land
     return hook;
   };
-  const deferred = () => { let resolve!: (v: unknown) => void; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; };
 
   it('tag: on then off, first fails late, second fails -> shows OFF (what the server holds), not ON', async () => {
     const a = deferred(); const b = deferred();
@@ -237,7 +238,6 @@ describe('session meta rolls back to the last confirmed value', () => {
 
 // Review of 12b302b16: only the newest save confirms, and an answer for a conversation we left changes nothing.
 describe('session meta acknowledgements are checked for staleness', () => {
-  const deferred = () => { let resolve!: (v: unknown) => void; const p = new Promise((r) => { resolve = r; }); return { p, resolve }; };
   const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
   const open = async (api: Record<string, unknown>, id = { v: 's1' }) => {
     (window as any).claude = { session: { getMeta: vi.fn().mockResolvedValue({ tags: [], note: '', flags: {}, supported: true }), ...api }, on: {} };

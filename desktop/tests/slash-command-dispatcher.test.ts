@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { dispatchSlashCommand, type DispatcherCallbacks } from '../src/renderer/state/slash-command-dispatcher';
+import { dispatchSlash as dispatchModelCommand } from './helpers/dispatch-slash-command';
 import { routeSlashResult } from '../src/renderer/state/native-slash-actions';
 import { YOUCODED_COMMANDS, expandWithAliases } from '../src/main/youcoded-commands';
 import { CC_BUILTIN_COMMANDS } from '../src/main/cc-builtin-commands';
@@ -21,19 +22,6 @@ import type { ChatAction, ChatState } from '../src/renderer/state/chat-types';
 // text: it dispatches USER_PROMPT (isThinking: true) and nothing ever clears
 // it. See slash-command-dispatcher.ts's `/model`/`/fast`/`/effort` case for
 // the full story.
-function dispatchModelCommand(raw: string, callbacks: DispatcherCallbacks = {}, dispatch: (a: ChatAction) => void = () => {}) {
-  return dispatchSlashCommand({
-    raw,
-    sessionId: 'sess-1',
-    view: 'chat',
-    files: [],
-    dispatch,
-    timeline: [],
-    callbacks,
-    deferUiEffectsToRuntime: false,
-  });
-}
-
 // These pin what a screen draws ITSELF; a host with a record draws the divider from the host's event instead (tests/session-live-two-screens.test.ts),
 // so they run as a screen whose host has none (one-core R5-4a).
 beforeEach(() => { (window as any).claude = { capabilities: NO_RECORD_SCREEN }; });

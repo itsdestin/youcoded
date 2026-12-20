@@ -54,7 +54,8 @@ describe('StartupDialogLog', () => {
     b.log.end('s2', 'started');
     vi.advanceTimersByTime(STARTUP_DIALOG_WARN_MS);
     expect(b.lines.some((l) => l.level === 'WARN')).toBe(false);
-    expect(b.lines.at(-1)!.msg).toBe('Startup dialogs answered; session started');
+    expect(b.lines.at(-1)!.level).not.toBe('WARN'); // the last line is the calm "answered" note
+    expect(b.lines.at(-1)!.msg).toMatch(/answered/i);
   });
 
   it('ignores output after the session started, and sessions it was never told about', () => {

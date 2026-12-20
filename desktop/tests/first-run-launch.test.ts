@@ -1,6 +1,8 @@
 // The launch decision: setup screen or app. A slow answer must never open the app on a device that still needs setup.
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import path from 'node:path';
 import { decideFirstRun, FIRST_RUN_ANSWER_WAIT_MS } from '../src/renderer/state/first-run-launch';
+import { readStripped } from './helpers/guard-scope';
 
 afterEach(() => { vi.useRealTimers(); });
 
@@ -65,5 +67,28 @@ describe('decideFirstRun', () => {
     const decide = vi.fn();
     decideFirstRun(undefined, decide);
     expect(decide.mock.calls).toEqual([[false]]);
+  });
+});
+
+// WHY source-read: main.ts boots Electron (windows, sockets, app events) and cannot be run in a unit test; these are
+// the ordering and call-count facts of that boot which no other test can see, each a one-line deletion that would
+// otherwise pass every other test. Comments are stripped so a mention in a comment cannot satisfy them.
+describe('main.ts launch wiring for setup (source-read)', () => {
+  const main = readStripped(path.join(__dirname, '..', 'src', 'main', 'main.ts'));
+
+  it('both launch paths hand the setup channels their manager and wire the download hand-off', () => {
+    expect(main.match(/bindFirstRunManager\(\{/g)?.length ?? 0).toBe(2);
+    expect(main.match(/wireSetupDownloadHandoff\(\(\) =>/g)?.length ?? 0).toBe(2);
+  });
+
+  it('re-showing the wizard to an established install marks setup complete first', () => {
+    // Without the mark, closing the window unsigned makes the next launch re-run the installers on a working install.
+    const i = main.indexOf("forceStep('AUTHENTICATE')");
+    expect(i, 'main.ts no longer re-shows the wizard').toBeGreaterThan(0);
+    expect(main.slice(Math.max(0, i - 400), i)).toContain('markSetupCompleted()');
+  });
+
+  it('every launch binds the local setup channels the band above the message box reads after setup', () => {
+    expect(readStripped(path.join(__dirname, '..', 'src', 'main', 'ipc-handlers.ts'))).toContain('bindFirstRunNative(');
   });
 });

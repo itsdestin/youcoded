@@ -1,160 +1,55 @@
 import { describe, it, expect } from 'vitest';
 import { resolveTrackedPath } from '../src/shared/artifacts/resolve-tracked-path';
 
+type Resolved = ReturnType<typeof resolveTrackedPath>;
+const internal = (path: string): Resolved => ({ kind: 'internal', path, absolutePath: null });
+const external = (path: string, absolutePath: string): Resolved => ({ kind: 'external', path, absolutePath });
+
+const COOK = '/home/desti/YouCoded/Projects/cook';
+const WIN_COOK = 'C:\\Users\\desti\\YouCoded\\Projects\\cook';
+
 describe('resolveTrackedPath', () => {
-  it('same-device path under the project root → internal relative', () => {
-    expect(resolveTrackedPath('C:\\Users\\desti\\YouCoded\\Projects\\cook\\recipe.md',
-      'C:\\Users\\desti\\YouCoded\\Projects\\cook')).toEqual({
-      kind: 'internal', path: 'recipe.md', absolutePath: null,
-    });
-  });
-
-  it('nested same-device path → internal relative with subdirs', () => {
-    expect(resolveTrackedPath('/home/desti/YouCoded/Projects/cook/sub/recipe.md',
-      '/home/desti/YouCoded/Projects/cook')).toEqual({
-      kind: 'internal', path: 'sub/recipe.md', absolutePath: null,
-    });
-  });
-
-  it('the project root itself → internal with empty relative path', () => {
-    expect(resolveTrackedPath('/home/desti/YouCoded/Projects/cook',
-      '/home/desti/YouCoded/Projects/cook')).toEqual({
-      kind: 'internal', path: '', absolutePath: null,
-    });
-  });
-
-  it('CROSS-DEVICE: Windows-recorded path resumed on Linux → remapped internal', () => {
-    // Device A (Windows) recorded this absolute path; device B (Linux) has the
-    // synced folder at a different absolute location. The bug this fixes:
-    // without remap this filed as external → "deleted" in the artifact viewer.
-    expect(resolveTrackedPath('C:\\Users\\desti\\YouCoded\\Projects\\cook\\recipe.md',
-      '/home/desti/YouCoded/Projects/cook')).toEqual({
-      kind: 'internal', path: 'recipe.md', absolutePath: null,
-    });
-  });
-
-  it('CROSS-DEVICE with subdirs → remapped internal preserving the tail', () => {
-    expect(resolveTrackedPath('C:\\Users\\desti\\YouCoded\\Projects\\cook\\dips\\salsa.md',
-      '/home/desti/YouCoded/Projects/cook')).toEqual({
-      kind: 'internal', path: 'dips/salsa.md', absolutePath: null,
-    });
-  });
-
-  it('SAME-OS different home (both Windows) → NOT remapped, stays external', () => {
-    // Known limitation: the cross-OS gate can't safely remap here (no on-disk
-    // check in a pure helper). Reads "deleted" — unchanged from before the fix,
-    // never worse. Same-USERNAME same-OS devices hit step 1 (identical paths).
-    expect(resolveTrackedPath('C:\\Users\\Destin\\YouCoded\\Projects\\cook\\recipe.md',
-      'C:\\Users\\desti\\YouCoded\\Projects\\cook')).toEqual({
-      kind: 'external', path: 'recipe.md',
-      absolutePath: 'C:/Users/Destin/YouCoded/Projects/cook/recipe.md',
-    });
-  });
-
-  it('REGRESSION GUARD: same-OS external whose path contains the project name → external', () => {
-    // The bug this guards: without the cross-OS gate, project "docs" would remap
-    // this real, existing external file to internal `readme.md` → phantom
-    // "deleted" (WORSE than external, which is openable).
-    expect(resolveTrackedPath('/home/desti/other-repo/docs/readme.md',
-      '/home/desti/YouCoded/Projects/docs')).toEqual({
-      kind: 'external', path: 'readme.md',
-      absolutePath: '/home/desti/other-repo/docs/readme.md',
-    });
-  });
-
-  it('genuinely external file (no project-name segment) → external', () => {
-    expect(resolveTrackedPath('/tmp/scratch/notes.md',
-      '/home/desti/YouCoded/Projects/cook')).toEqual({
-      kind: 'external', path: 'notes.md', absolutePath: '/tmp/scratch/notes.md',
-    });
-  });
-
-  it('external path whose FOLDER equals the project name (no tail) → external', () => {
-    // The project name appears but as the final segment (a directory, not a file
-    // inside it) — nothing to remap, stays external.
-    expect(resolveTrackedPath('/somewhere/else/cook',
-      '/home/desti/YouCoded/Projects/cook')).toEqual({
-      kind: 'external', path: 'cook', absolutePath: '/somewhere/else/cook',
-    });
-  });
-
-  it('trailing slash on the project root is tolerated', () => {
-    expect(resolveTrackedPath('/home/desti/YouCoded/Projects/cook/recipe.md',
-      '/home/desti/YouCoded/Projects/cook/')).toEqual({
-      kind: 'internal', path: 'recipe.md', absolutePath: null,
-    });
-  });
-
-  it('CROSS-DEVICE case-insensitive project-name match (Windows→Linux, case drift)', () => {
-    // Windows-recorded (capital Cook) resumed on Linux (lowercase cook): cross-OS
-    // gate fires, case-insensitive segment match still finds it.
-    expect(resolveTrackedPath('C:\\Users\\desti\\YouCoded\\Projects\\Cook\\recipe.md',
-      '/home/desti/youcoded/projects/cook')).toEqual({
-      kind: 'internal', path: 'recipe.md', absolutePath: null,
-    });
-  });
-
-  // ── Relative recorded paths (native harness) ────────────────────────────
-  // The native harness Write/Edit/Read tools accept a relative file_path and
-  // resolve it with path.resolve(ctx.cwd, p) (harness/tools/guards.ts), but the
-  // transcript event carries the RAW arg. The tracker passes session.cwd as
-  // projectRoot (App.tsx:1507) — the SAME value — so a relative recorded path is
-  // by definition in-project and must file as internal. Filing it external with
-  // a relative absolutePath produced the 2026-08-12 "no longer on disk" false
-  // positive on files that exist.
-
-  it('relative recorded path → internal, NOT external', () => {
-    expect(resolveTrackedPath('play.html', '/home/desti/proj')).toEqual({
-      kind: 'internal', path: 'play.html', absolutePath: null,
-    });
-  });
-
-  it('relative nested path → internal preserving subdirs', () => {
-    expect(resolveTrackedPath('flappy-bird/play.html', '/home/desti/proj')).toEqual({
-      kind: 'internal', path: 'flappy-bird/play.html', absolutePath: null,
-    });
-  });
-
-  it('leading ./ is stripped', () => {
-    expect(resolveTrackedPath('./ROADMAP.md', '/home/desti/proj')).toEqual({
-      kind: 'internal', path: 'ROADMAP.md', absolutePath: null,
-    });
-  });
-
-  // PRE-EXISTING BUG, fixed by the absoluteness gate on step 2. Without it the
-  // cross-OS remap fires on a RELATIVE path (its OS-ness trivially differs from
-  // a Windows root), finds 'proj' at index 0, and returns internal 'notes.md' —
-  // but the harness resolved this arg to C:/Users/desti/proj/proj/notes.md.
-  it('relative path under a Windows root is joined, not remapped', () => {
-    expect(resolveTrackedPath('proj/notes.md', 'C:/Users/desti/proj')).toEqual({
-      kind: 'internal', path: 'proj/notes.md', absolutePath: null,
-    });
-  });
-
-  // REGRESSION TRAP: 'C:/Users/...' is NOT absolute by POSIX rules, so on Linux
-  // a naive "not absolute → internal" check swallows every cross-device Windows
-  // record and yields the garbage internal path join(root, 'C:/Users/...').
-  // This case has no project-root segment to remap, so step 2 cannot fire and
-  // it falls through to the new branch — which must reject it.
-  it('unremappable Windows path on a Linux root stays EXTERNAL', () => {
-    expect(resolveTrackedPath('C:\\Users\\desti\\AppData\\Local\\Temp\\paste.png',
-      '/home/desti/proj')).toEqual({
-      kind: 'external', path: 'paste.png',
-      absolutePath: 'C:/Users/desti/AppData/Local/Temp/paste.png',
-    });
-  });
-
-  // A '..' segment escapes the root once joined, manufacturing a phantom
-  // internal artifact that authorizeArtifactRead then rejects. Leave external.
-  it('relative path escaping the root with .. stays EXTERNAL', () => {
-    expect(resolveTrackedPath('../other/notes.md', '/home/desti/proj')).toEqual({
-      kind: 'external', path: 'notes.md', absolutePath: '../other/notes.md',
-    });
-  });
-
-  it('empty recorded path stays EXTERNAL (unchanged behavior)', () => {
-    expect(resolveTrackedPath('', '/home/desti/proj')).toEqual({
-      kind: 'external', path: '', absolutePath: '',
-    });
+  // WHY the cross-device cases: device A (Windows) records an absolute path;
+  // device B (Linux) has the synced folder elsewhere. Without the remap it filed
+  // as external and read "deleted" in the artifact viewer. Relative cases: the
+  // native harness records the RAW relative arg while projectRoot is session.cwd,
+  // so a relative path is in-project (filing it external gave a false
+  // "no longer on disk").
+  it.each<[string, string, string, Resolved]>([
+    ['same-device path under the project root → internal relative', `${WIN_COOK}\\recipe.md`, WIN_COOK, internal('recipe.md')],
+    ['nested same-device path → internal relative with subdirs', `${COOK}/sub/recipe.md`, COOK, internal('sub/recipe.md')],
+    ['the project root itself → internal with empty relative path', COOK, COOK, internal('')],
+    ['CROSS-DEVICE: Windows-recorded path resumed on Linux → remapped internal', `${WIN_COOK}\\recipe.md`, COOK, internal('recipe.md')],
+    ['CROSS-DEVICE with subdirs → remapped internal preserving the tail', `${WIN_COOK}\\dips\\salsa.md`, COOK, internal('dips/salsa.md')],
+    // Known limitation: the cross-OS gate can't safely remap same-OS paths.
+    ['SAME-OS different home (both Windows) → NOT remapped, stays external',
+      'C:\\Users\\Destin\\YouCoded\\Projects\\cook\\recipe.md', WIN_COOK,
+      external('recipe.md', 'C:/Users/Destin/YouCoded/Projects/cook/recipe.md')],
+    // Without the cross-OS gate, project "docs" would remap this real external
+    // file to a phantom "deleted" internal readme.md.
+    ['REGRESSION GUARD: same-OS external whose path contains the project name → external',
+      '/home/desti/other-repo/docs/readme.md', '/home/desti/YouCoded/Projects/docs',
+      external('readme.md', '/home/desti/other-repo/docs/readme.md')],
+    ['genuinely external file (no project-name segment) → external', '/tmp/scratch/notes.md', COOK, external('notes.md', '/tmp/scratch/notes.md')],
+    ['external path whose FOLDER equals the project name (no tail) → external', '/somewhere/else/cook', COOK, external('cook', '/somewhere/else/cook')],
+    ['trailing slash on the project root is tolerated', `${COOK}/recipe.md`, `${COOK}/`, internal('recipe.md')],
+    ['CROSS-DEVICE case-insensitive project-name match (Windows→Linux, case drift)',
+      'C:\\Users\\desti\\YouCoded\\Projects\\Cook\\recipe.md', '/home/desti/youcoded/projects/cook', internal('recipe.md')],
+    ['relative recorded path → internal, NOT external', 'play.html', '/home/desti/proj', internal('play.html')],
+    ['relative nested path → internal preserving subdirs', 'flappy-bird/play.html', '/home/desti/proj', internal('flappy-bird/play.html')],
+    ['leading ./ is stripped', './ROADMAP.md', '/home/desti/proj', internal('ROADMAP.md')],
+    // Absoluteness gate: without it the cross-OS remap fires on a RELATIVE path
+    // and returns internal 'notes.md' while the harness resolved proj/proj/notes.md.
+    ['relative path under a Windows root is joined, not remapped', 'proj/notes.md', 'C:/Users/desti/proj', internal('proj/notes.md')],
+    // 'C:/Users/...' is NOT absolute by POSIX rules: a naive "not absolute → internal"
+    // would swallow every cross-device Windows record into a garbage joined path.
+    ['unremappable Windows path on a Linux root stays EXTERNAL',
+      'C:\\Users\\desti\\AppData\\Local\\Temp\\paste.png', '/home/desti/proj',
+      external('paste.png', 'C:/Users/desti/AppData/Local/Temp/paste.png')],
+    // A '..' segment escapes the root once joined, manufacturing a phantom internal artifact.
+    ['relative path escaping the root with .. stays EXTERNAL', '../other/notes.md', '/home/desti/proj', external('notes.md', '../other/notes.md')],
+    ['empty recorded path stays EXTERNAL (unchanged behavior)', '', '/home/desti/proj', external('', '')],
+  ])('%s', (_label, recorded, root, expected) => {
+    expect(resolveTrackedPath(recorded, root)).toEqual(expected);
   });
 });

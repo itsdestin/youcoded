@@ -39,7 +39,7 @@ describe('computeReportBudget', () => {
   // pair fed through the same subtraction, split three ways — so a future
   // edit to that call site (e.g. swapping the subtraction order, or dropping
   // the per-reporter division) shows up here even though it lives in a
-  // different file. specialist-run.test.ts's own "formatted at DELIVERY time
+  // different file. native-host-helper-runs.test.ts's own "formatted at DELIVERY time
   // with concurrentReporters" test additionally exercises the real call site
   // end-to-end; this is the unit-level companion the 1a review asked for.
   it('the window-minus-used case with concurrentReporters > 1 — the real delivery-time call shape', () => {

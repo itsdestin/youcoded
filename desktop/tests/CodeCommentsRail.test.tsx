@@ -92,18 +92,30 @@ describe('CodeCommentsRail — a comment the live editor can no longer anchor', 
   });
 
   it('never wires a click-to-jump for the detached card — nothing to jump to', async () => {
-    const id = addComment(PATH, 'gone forever', 'label', { startLine: 1, endLine: 1, prefix: '', suffix: '', occurrence: 0 });
-    writeNote(id, 'a note on missing text');
-    const { view, host } = mountEditor('completely different content');
+    // WHY (2026-12-13): this used to read the row's "cursor-pointer" class. What matters is what a click DOES:
+    // an anchored card broadcasts a jump, a detached one stays silent. The anchored card is the positive control —
+    // without it "no jump" would also pass if clicking never jumped anything.
+    const original = 'TARGET LINE\nline two';
+    const start = original.indexOf('TARGET LINE');
+    const ctx = quoteContextAt(original, start, start + 'TARGET LINE'.length);
+    const anchoredId = addComment(PATH, 'TARGET LINE', 'label', { startLine: 1, endLine: 1, prefix: ctx.prefix, suffix: ctx.suffix, occurrence: ctx.occurrence });
+    const detachedId = addComment(PATH, 'gone forever', 'label', { startLine: 1, endLine: 1, prefix: '', suffix: '', occurrence: 0 });
+    writeNote(anchoredId, 'anchored note body');
+    writeNote(detachedId, 'a note on missing text');
+    const { view, host } = mountEditor(original);
+    const jumps: unknown[] = [];
+    const onJump = (e: Event) => jumps.push((e as CustomEvent).detail);
+    window.addEventListener('youcoded:jump-to-ref', onJump);
     try {
       const { container } = render(<CodeCommentsRail path={PATH} />);
-      await waitFor(() => expect(container.querySelector('[data-comments-list] > div')).toBeTruthy());
-      const row = container.querySelector('[data-comments-list] > div') as HTMLElement;
-      // linesRef() returns null for a comment resolveSelector can't anchor —
-      // CodeCommentsRail's own guard then skips jumpToRef/hover wiring and
-      // the row never gets the "cursor-pointer" affordance a jumpable one has.
-      expect(row.className).not.toMatch(/cursor-pointer/);
+      await waitFor(() => expect(container.querySelectorAll('[data-comments-list] > div')).toHaveLength(2));
+      const [anchoredRow, detachedRow] = [...container.querySelectorAll<HTMLElement>('[data-comments-list] > div')];
+      act(() => { anchoredRow.click(); });
+      expect(jumps).toHaveLength(1);
+      act(() => { detachedRow.click(); });
+      expect(jumps).toHaveLength(1);
     } finally {
+      window.removeEventListener('youcoded:jump-to-ref', onJump);
       teardown(view, host);
     }
   });

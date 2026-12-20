@@ -5,7 +5,7 @@
 // stopped when the session ends. WHY wired via listeners rather than inside
 // session-manager.ts's own createSession/destroySession (where the doc-
 // comments MCP server's DEPLOYMENT itself lives, since that affects the
-// spawned CLI args directly): session-manager.test.ts constructs a bare
+// spawned CLI args directly): starting-and-closing-chats.test.ts constructs a bare
 // `SessionManager` with no listeners attached and reuses a single shared
 // `os.tmpdir()` as `cwd` across dozens of tests — starting a real chokidar
 // watcher on that shared directory from inside createSession would leak a

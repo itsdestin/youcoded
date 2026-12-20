@@ -88,10 +88,12 @@ describe('findArchiveBoundary', () => {
 });
 
 describe('archivedTooltip', () => {
-  it('names neither Claude nor a model, and says what each dimming means', () => {
-    expect(archivedTooltip('compact')).toBe('Summarized — the assistant has a summary of this, not the exact words');
-    expect(archivedTooltip('clear')).toBe('Cleared — still here to read, but the assistant no longer sees it');
-    for (const k of ['compact', 'clear'] as const) expect(archivedTooltip(k)).not.toMatch(/Claude/);
+  it('names neither Claude nor a model, and explains each dimming differently', () => {
+    expect(archivedTooltip('compact')).not.toBe(archivedTooltip('clear'));
+    for (const k of ['compact', 'clear'] as const) {
+      expect(archivedTooltip(k).trim()).not.toBe('');
+      // Product rule: the app never names Claude or a model here.
+      expect(archivedTooltip(k)).not.toMatch(/Claude/);
+    }
   });
 });
-

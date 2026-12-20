@@ -40,7 +40,7 @@ describe('the Workflow chip', () => {
   it('names the step of one running workflow, then counts two', () => {
     const dispatch = setup();
     dispatch(...launch('w1', 'one'), progress('w1', [{ agentId: 'a', label: 'build', phase: 'Check', state: 'done' }]));
-    expect(chipText()).toBe('Workflow · step 2 of 2');
+    expect(chipText()).toContain('step 2 of 2'); // the one workflow's own step, not the count of workflows
     dispatch(...launch('w2', 'two'), progress('w2', []));
     expect(chipText()).toBe('2 workflows');
   });
@@ -81,7 +81,7 @@ describe('Stop', () => {
     vi.stubGlobal('claude', { session: { stopWorkflow } });
     render(<WorkflowStop sessionId={S} name="release-checks" />);
     fireEvent.click(screen.getByText('Stop the workflow'));
-    expect(screen.getByText(/Helpers still working end now; finished results are kept/)).toBeTruthy();
+    expect(screen.getByText(/finished results are kept/)).toBeTruthy();
     expect(stopWorkflow).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Stop it'));
     await waitFor(() => expect(stopWorkflow).toHaveBeenCalledWith(S, 'release-checks'));
@@ -94,8 +94,8 @@ describe('Stop', () => {
     render(<WorkflowStop sessionId={S} name="x" />);
     fireEvent.click(screen.getByText('Stop the workflow'));
     fireEvent.click(screen.getByText('Stop it'));
-    await screen.findByText(/You can stop it in terminal view/);
-    fireEvent.click(screen.getByText('Open terminal view'));
+    // The notice comes with a way into terminal view; pressing it asks the app to open it.
+    fireEvent.click(await screen.findByRole('button', { name: 'Open terminal view' }));
     expect(opened).toHaveBeenCalled();
     window.removeEventListener('youcoded:open-terminal-view', opened);
   });

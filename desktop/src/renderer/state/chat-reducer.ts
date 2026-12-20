@@ -2955,7 +2955,7 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
           status: 'failed',
           requestId: undefined,
           resolvedRequestId: undefined,
-          error: 'This request closed before an answer reached it.', // was transport jargon that also claimed no answer was sent — tests/permission-expired-wording.test.ts
+          error: 'This request closed before an answer reached it.', // was transport jargon that also claimed no answer was sent
         }), /* matchResolved */ true);
         if (nested) { next.set(action.sessionId, { ...session, toolCalls: nested }); return next; }
       }
@@ -3007,7 +3007,7 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
             // The note and the kept id go with the truth: nobody answered (T2 review).
             answeredElsewhere: undefined,
             resolvedRequestId: undefined,
-            error: 'This request closed before an answer reached it.', // was transport jargon that also claimed no answer was sent — tests/permission-expired-wording.test.ts
+            error: 'This request closed before an answer reached it.', // was transport jargon that also claimed no answer was sent
           });
           break;
         }

@@ -24,6 +24,7 @@ describe('first-run provider choice on a phone', () => {
     fireEvent.click(row);
     expect(screen.queryByText('Use a local model')).toBeNull(); // no second page
     expect(onPick).not.toHaveBeenCalled();
-    expect(screen.getByText('A plan you already pay for')).toBeTruthy();
+    // WHY a key phrase, not the sentence: wording is free to change (no-sentence-pins guard).
+    expect(screen.getByText(/already pay/)).toBeTruthy();
   });
 });

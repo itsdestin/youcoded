@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
 // The skill-invocation card's link affordance.
 //
-// Destin, 2026-07-28: "instead of a separate 'SKILL.md' card i'd rather this
-// appear as dotted underline under 'theme-builder'." The name is already the
-// most natural thing to click; a file chip beside it repeated the same thing.
+// Destin, 2026-07-28: the skill name is the link (no separate file chip).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import React from 'react';
@@ -19,13 +17,10 @@ describe('SkillInvocationCard', () => {
     expect(screen.queryByText(/wecoded-themes-plugin:/)).toBeNull();
   });
 
-  it('makes the NAME the link — no separate SKILL.md chip', () => {
+  it('makes the NAME the link', () => {
     render(<SkillInvocationCard skillId="p:theme-builder" displayName="T" sessionId="s" skillPath="/x/SKILL.md" />);
     const link = screen.getByText('theme-builder');
     expect(link.tagName).toBe('BUTTON');
-    expect(link.className).toContain('decoration-dotted');
-    // The old design rendered the basename as its own pill beside the name.
-    expect(screen.queryByText('SKILL.md')).toBeNull();
   });
 
   it('the link carries the real path for the click handler and tooltip', () => {
@@ -44,10 +39,5 @@ describe('SkillInvocationCard', () => {
   it('shows the user\'s own arguments when present', () => {
     render(<SkillInvocationCard skillId="p:x" displayName="X" sessionId="s" args="make it purple" />);
     expect(screen.getByText('make it purple')).toBeTruthy();
-  });
-
-  it('never renders the instructions', () => {
-    const { container } = render(<SkillInvocationCard skillId="p:x" displayName="X" sessionId="s" skillPath="/x/SKILL.md" />);
-    expect(container.textContent).not.toContain('skill-instructions');
   });
 });

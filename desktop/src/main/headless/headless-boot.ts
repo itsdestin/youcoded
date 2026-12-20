@@ -190,6 +190,14 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
     } catch (e) {
       log('ERROR', 'Headless', 'Failed to reconcile MCP servers', { error: String(e) });
     }
+    // WHY (Destin, 2026-12-13): the phone runs this same backend, so it answers Claude Code's first-run theme question
+    // the same way as the desktop (main.ts). Never overwrites an existing choice.
+    try {
+      const { seedClaudeFirstRun } = require('../claude-first-run-seed');
+      await seedClaudeFirstRun();
+    } catch (e) {
+      log('ERROR', 'Headless', 'Failed to seed Claude Code first-run answers', { error: String(e) });
+    }
   })();
   // A ceiling, so a hung chore can never hold every terminal back forever without a word (review 2026-12-01). Before the
   // chores ran in the background, the same hang stopped the whole backend; now terminals start after 15 s, logged.

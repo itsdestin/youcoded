@@ -13,6 +13,7 @@ describe('SavedPageKeys rejections', () => {
     process.on('unhandledRejection', unhandled);
     (window as any).claude = { pages: { savedKeys: () => Promise.reject(new Error('unsupported')) } };
     render(<SavedPageKeys />);
+    // settle: negative — an unhandled rejection would surface a tick or two after the failed load.
     await new Promise((r) => setTimeout(r, 20));
     process.off('unhandledRejection', unhandled);
     expect(unhandled).not.toHaveBeenCalled();

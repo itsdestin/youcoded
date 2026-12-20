@@ -245,7 +245,9 @@ describe('review schedule', () => {
 describe('attachment paths do not become the title', () => {
   it('names the conversation from the words after the attached files', () => {
     const msg = '/data/user/0/com.youcoded.app/files/tmp/attachments/1793591907575/yc-attach-test.txt What is the secret word in the attached file?';
-    expect(basicNameFrom(msg)).toBe('What is the secret word in the…');
+    const name = basicNameFrom(msg);
+    expect(name).toContain('secret word'); // named from the words after the attachment path
+    expect(name).not.toContain('attachments');
   });
   it('skips several attachments, and keeps an attachment-only message nameable', () => {
     expect(basicNameFrom('/tmp/a/one.png /tmp/b/two.png Describe these')).toBe('Describe these');

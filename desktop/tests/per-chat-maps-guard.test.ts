@@ -1,7 +1,7 @@
 // R-4 phase 2 guard: every per-chat Map/Set held by the main-side owners of chat state is listed here with how it is put away.
 // WHY: the review could not say which of ~100 lists leak, and a new one can be added silently. Adding a list to one of these
 // files now fails this test until you say how it is cleaned: 'forget' (the owner's own forget()/destroy() path, proven by
-// session-cleanup-leak.test.ts or native-host-leak.test.ts), 'registry' (signed up with SessionManager.onSessionClose),
+// session-cleanup-leak.test.ts or native-host-session.test.ts), 'registry' (signed up with SessionManager.onSessionClose),
 // or 'exempt: <why>' (bounded, or not per chat). The list below was audited 2026-11-18 by reading every delete site.
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';

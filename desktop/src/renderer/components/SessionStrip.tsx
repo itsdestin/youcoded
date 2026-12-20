@@ -2452,7 +2452,7 @@ export default function SessionStrip({
               {/* SectionLabel: the design guide's section heading.
                   Margin, not padding (px-3 pt-1.5) — SectionLabel owns only
                   margin/layout (design lint no-restyle), and margin keeps
-                  this a flat sibling of the list below (SessionStrip.test.tsx
+                  this a flat sibling of the list below (chat-tab-strip.test.tsx
                   finds it via `heading.nextElementSibling`). */}
               {/* WHY hidden when empty on the phone: the phone now opens on a past chat with nothing running (App,
                   open-on-last-chat), so an empty "Active sessions" heading over nothing became the usual sight. */}

@@ -63,13 +63,11 @@ describe('BareHeaderBar (welcome screen frame)', () => {
   });
 
   it('keeps the header-bar class so the window stays draggable and the CSS no-drag rules apply', () => {
+    // WHY kept: globals.css only excludes buttons inside .header-bar from the drag region (CSS-to-TSX coupling).
     const { container } = renderBare();
     const bar = container.querySelector('.header-bar');
     expect(bar).toBeTruthy();
-    // Only buttons inside .header-bar are excluded from the drag region by
-    // globals.css — every control here must therefore be a <button>.
-    const controls = bar!.querySelectorAll('button');
-    expect(controls.length).toBeGreaterThanOrEqual(2);
+    expect(bar!.querySelectorAll('button').length).toBeGreaterThanOrEqual(2);
   });
 
   it('wires the gear to onToggleSettings and Projects to PROJECT_VIEW_OPENED', () => {
@@ -81,17 +79,26 @@ describe('BareHeaderBar (welcome screen frame)', () => {
     expect(dispatch).toHaveBeenCalledWith({ type: 'PROJECT_VIEW_OPENED' });
   });
 
-  it('shows the settings badges exactly like the session header (danger beats info)', () => {
-    const { container, rerender } = renderBare({ settingsBadge: true });
-    expect(container.querySelector('.bg-blue-500')).toBeTruthy();
-    const value = { state: { sessionArtifacts: {}, drawerOpenBySession: {} } as any, dispatch: vi.fn() };
+  it('shows the settings badges like the session header: a plain badge appears, and a danger badge overrides it', () => {
+    const { container, rerender } = renderBare();
+    const none = container.innerHTML;
     rerender(
-      <ArtifactContext.Provider value={value as any}>
+      <ArtifactContext.Provider value={{ state: { sessionArtifacts: {}, drawerOpenBySession: {} } as any, dispatch: vi.fn() } as any}>
+        <BareHeaderBar settingsOpen={false} onToggleSettings={vi.fn()} settingsBadge />
+      </ArtifactContext.Provider>,
+    );
+    const info = container.innerHTML;
+    rerender(
+      <ArtifactContext.Provider value={{ state: { sessionArtifacts: {}, drawerOpenBySession: {} } as any, dispatch: vi.fn() } as any}>
         <BareHeaderBar settingsOpen={false} onToggleSettings={vi.fn()} settingsBadge settingsDangerBadge />
       </ArtifactContext.Provider>,
     );
-    expect(container.querySelector('.bg-red-500')).toBeTruthy();
-    expect(container.querySelector('.bg-blue-500')).toBeNull();
+    const danger = container.innerHTML;
+    // WHY kept: danger must take priority over the plain badge, so the three states all look different.
+    expect(new Set([none, info, danger]).size).toBe(3);
+    // Priority: the danger state still shows ONE badge dot (it replaces the plain one, not stacks on it).
+    const dots = (html: string) => (new DOMParser().parseFromString(html, 'text/html').querySelectorAll('span.rounded-full').length);
+    expect([dots(none), dots(info), dots(danger)]).toEqual([0, 1, 1]);
   });
 
   it('on a narrow viewport still shows gear + Projects directly (no session-scoped ||| menu)', () => {

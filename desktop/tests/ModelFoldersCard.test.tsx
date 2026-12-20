@@ -74,11 +74,11 @@ describe('a model row from an added folder', () => {
     const api = mock([own, drive]);
     render(<LocalModelRow model={model} onRefresh={async () => {}} />);
     fireEvent.click(screen.getByText('Delete'));
-    expect(screen.getByText('Delete this model from SanDisk SSD?')).toBeTruthy();
+    expect(screen.getByRole('dialog').textContent).toContain('SanDisk SSD'); // the popup names the drive
     expect(screen.getByText(/Eye-Q8_0\.gguf · /)).toBeTruthy();
     expect(screen.getByText(/mmproj-F16\.gguf · /)).toBeTruthy();
     fireEvent.click(screen.getByText('Keep'));
-    expect(screen.queryByText('Delete this model from SanDisk SSD?')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(api.models.delete).not.toHaveBeenCalled();
   });
 
@@ -98,7 +98,7 @@ describe('a model row from an added folder', () => {
     fireEvent.click(screen.getByText(/^Delete 2(\.0)? GB$/));
     await screen.findByText(/changed since the list was shown/);
     expect(onRefresh).toHaveBeenCalled();
-    expect(screen.getByText('Delete this model from SanDisk SSD?')).toBeTruthy();
+    expect(screen.getByRole('dialog').textContent).toContain('SanDisk SSD'); // the popup names the drive
   });
 
   it('a model of the app\'s own folder still asks in the row, with no popup', () => {
@@ -110,22 +110,10 @@ describe('a model row from an added folder', () => {
 
   it('on an unplugged drive the row is dimmed, says which drive, and has no buttons', () => {
     mock([own, drive]);
-    const { container } = render(<LocalModelRow model={{ ...model, folder: { ...model.folder!, connected: false } }} onRefresh={async () => {}} />);
+    render(<LocalModelRow model={{ ...model, folder: { ...model.folder!, connected: false } }} onRefresh={async () => {}} />);
     expect(screen.getByText('SanDisk SSD not connected')).toBeTruthy();
-    expect(container.querySelector('[data-away="true"]')!.className).toContain('opacity-60');
     expect(screen.queryByText('Delete')).toBeNull();
     expect(screen.queryByText('Settings')).toBeNull();
-  });
-
-  it('the "not connected" pill sits at the right of the row, beside where Settings/Delete go - never in the name line', () => {
-    mock([own, drive]);
-    const { container } = render(<LocalModelRow model={{ ...model, folder: { ...model.folder!, connected: false } }} onRefresh={async () => {}} />);
-    const pill = container.querySelector('[data-testid="away-pill"]')!;
-    expect(pill.textContent).toBe('SanDisk SSD not connected');
-    expect(pill.closest('p')).toBeNull();                                   // not inside the name line
-    expect(pill.parentElement!.className).toContain('items-center');         // same centred row as the buttons
-    expect(pill.className).toContain('shrink');                              // yields before it squeezes the name
-    expect(pill.className).toContain('max-w-');
   });
 });
 

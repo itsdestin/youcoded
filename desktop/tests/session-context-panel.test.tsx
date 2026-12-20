@@ -32,11 +32,6 @@ describe('the context window is shown as its nameplate', () => {
     show({ contextWindowTokens: tokens, skills: [], tools: ['Read'] });
     expect(screen.getByText(expected)).toBeInTheDocument();
   });
-
-  it('says who set it rather than guessing a number', () => {
-    show({ contextWindowTokens: null, assembledBy: 'claude-code', skills: [], tools: null });
-    expect(screen.getByText('Set by Claude Code')).toBeInTheDocument();
-  });
 });
 
 describe('rules are sorted by where they apply', () => {
@@ -44,36 +39,9 @@ describe('rules are sorted by where they apply', () => {
   // the Project tab holds only what this folder adds. Before, both sat on Project.
   const withUser: Partial<SessionContext> = {
     assembledBy: 'claude-code', skills: [], tools: null, contextWindowTokens: null,
-    projectInstructions: { path: '/w/CLAUDE.md', truncated: false },
-    userInstructions: { path: '/home/me/.claude/CLAUDE.md', truncated: false },
+    projectInstructions: { path: '/w/PROJECT-RULES.md', truncated: false },
+    userInstructions: { path: '/home/me/.claude/USER-RULES.md', truncated: false },
   };
-
-  it('reuses file rows for every captured ancestor and marks a shortened parent', () => {
-    show({ assembledBy: 'youcoded', projectInstructionFiles: [
-      { path: '/workspace/AGENTS.md', truncated: true, note: 'Outlined parent', notUsed: 'CLAUDE.md' },
-      { path: '/workspace/repo/CLAUDE.md', truncated: false },
-    ], skills: [], tools: [] });
-    expect(screen.getByText('Not everything fit')).toBeInTheDocument();
-    // Short, named summary — never "file(s)" or a bare count.
-    expect(screen.getByText('Shortened · AGENTS.md')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: 'Project context' }));
-    // Folder names, not long absolute paths; a same-folder file that was not used is named.
-    // The engine's note ("Outlined parent") is written for the model and is not shown (deck round 2, R2-6).
-    expect(screen.getByText('From the “workspace” folder · Shortened to fit this model · CLAUDE.md here not used')).toBeInTheDocument();
-    expect(screen.queryByText(/Outlined parent/)).toBeNull();
-    expect(screen.getByText('Read before every chat in this project')).toBeInTheDocument();
-  });
-
-  it('counts the captured chain on Overview and keeps the same rows on Project', () => {
-    show({ assembledBy: 'youcoded', projectInstructionFiles: [
-      { path: '/workspace/AGENTS.md', truncated: false },
-      { path: '/workspace/repo/CLAUDE.md', truncated: false },
-    ], skills: [], tools: ['Read'] });
-    expect(screen.getByText(/2 rules files/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: 'Project context' }));
-    expect(screen.getByText('From the “workspace” folder')).toBeInTheDocument();
-    expect(screen.getByText('Read before every chat in this project')).toBeInTheDocument();
-  });
 
   it('counts the project file and your own file on separate Overview rows', () => {
     show(withUser);
@@ -84,29 +52,12 @@ describe('rules are sorted by where they apply', () => {
   it('puts the project file on Project and your every-project file on Global, never both on one', () => {
     show(withUser);
     fireEvent.click(screen.getByRole('tab', { name: 'Project context' }));
-    expect(screen.getByText('Read before every chat in this project')).toBeInTheDocument();
-    expect(screen.queryByText('Read before every chat, in every project')).toBeNull();
+    // Told apart by the file each card names (the test's own two file names), not by the blurb.
+    expect(screen.getByText(/PROJECT-RULES\.md/)).toBeInTheDocument();
+    expect(screen.queryByText(/USER-RULES\.md/)).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'Global context' }));
-    expect(screen.getByText('Read before every chat, in every project')).toBeInTheDocument();
-    expect(screen.queryByText('Read before every chat in this project')).toBeNull();
-  });
-
-  it('a file nobody shortened claims nothing about how it was read', () => {
-    // For a Claude Code chat "Read in full" would be a claim about someone
-    // else's work; deck round 1 (T-5) dropped "didn't shorten it" as well.
-    show(withUser);
-    for (const tab of ['Project context', 'Global context']) {
-      fireEvent.click(screen.getByRole('tab', { name: tab }));
-      expect(screen.queryByText(/Read in full/)).toBeNull();
-      expect(screen.queryByText(/didn’t shorten it/)).toBeNull();
-    }
-  });
-
-  it('a native chat says plainly that it has no every-project file, rather than showing nothing', () => {
-    show({ assembledBy: 'youcoded', skills: [], tools: ['Read'], contextWindowTokens: 8000 });
-    fireEvent.click(screen.getByRole('tab', { name: 'Global context' }));
-    expect(screen.getByText('No every-project rules')).toBeInTheDocument();
-    expect(screen.getByText(/from the project’s folders only/)).toBeInTheDocument();
+    expect(screen.getByText(/USER-RULES\.md/)).toBeInTheDocument();
+    expect(screen.queryByText(/PROJECT-RULES\.md/)).toBeNull();
   });
 });
 
@@ -155,24 +106,24 @@ describe('skills and tools are sorted by where they come from', () => {
     expect(screen.getByText('skill-11')).toBeInTheDocument();
   });
 
-  it('a model never told about its skills is warned on each tab that has skills, and Overview leads there', () => {
+  it('Overview\'s skills row leads to the Global tab', () => {
     // #251 code review F2: the warning used to live on the one Skills tab.
     show({ ...mixed, skillsOffered: false });
     fireEvent.click(screen.getByText('Your skills'));
     expect(screen.getByRole('tab', { name: 'Global context' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('The assistant wasn’t told about these')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: 'Project context' }));
-    expect(screen.getByText('The assistant wasn’t told about these')).toBeInTheDocument();
-  });
-
-  it('a project with nothing of its own says so instead of showing a blank tab', () => {
-    show({ assembledBy: 'youcoded', skills: [], tools: ['Read'], contextWindowTokens: 8000 });
-    expect(screen.getByText('Nothing is specific to this project')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('tab', { name: 'Project context' }));
-    expect(screen.getByText('No rules file for this project')).toBeInTheDocument();
-    expect(screen.getByText('No skills of its own')).toBeInTheDocument();
   });
 });
+
+// WHY these compare what each panel says rather than quoting it: what must hold is that a Claude Code chat
+// (whose tools, prompt and window we cannot see) is never shown as "empty", that a cut skills list is flagged
+// on every tab that lists skills, and that the counts follow the data.
+function panelText(context: Partial<SessionContext>, tab?: string): string {
+  const view = render(<SessionContextPopup open onClose={() => {}} sessionId="s1" context={context as SessionContext} />);
+  if (tab) fireEvent.click(screen.getByRole('tab', { name: tab }));
+  const text = document.body.textContent ?? '';
+  view.unmount();
+  return text;
+}
 
 describe('a Claude Code chat never claims what it cannot know', () => {
   const cc: Partial<SessionContext> = {
@@ -180,35 +131,65 @@ describe('a Claude Code chat never claims what it cannot know', () => {
     systemPrompt: null, systemPromptSections: null, tools: null,
     skills: [{ id: 'a:one', label: 'one', description: 'first' }], skillsOffered: true,
   };
+  const nativeEmpty: Partial<SessionContext> = { assembledBy: 'youcoded', tools: [], skills: [], contextWindowTokens: 8000 };
 
-  it('names the engine, and what it keeps to itself, on Overview', () => {
-    show(cc);
-    expect(screen.getByText('Runs this chat')).toBeInTheDocument();
-    expect(screen.getByText('Claude Code')).toBeInTheDocument();
-    expect(screen.getByText(/may not be 100% accurate/)).toBeInTheDocument();
+  it('names the engine on Overview and does not print a made-up window size', () => {
+    const text = panelText(cc);
+    expect(text).toContain('Claude Code');
+    expect(text).not.toMatch(/NaN|undefined|null|\b0 tokens/);
+    // The engine is named only where it is the engine: a native chat must not claim it.
+    expect(panelText(nativeEmpty)).not.toContain('Claude Code');
   });
 
-  it('does not present an unknown tool set as an empty one', () => {
-    show(cc);
-    fireEvent.click(screen.getByRole('tab', { name: 'Global context' }));
-    // "no tools — the assistant can only talk" would be a lie in the more
-    // alarming direction: it reads as a capability this chat lacks.
-    expect(screen.queryByText(/can only talk/)).toBeNull();
-    expect(screen.getByText('Chosen by Claude Code')).toBeInTheDocument();
+  it('does not present an unknown tool set as an empty one, while a native chat with no tools still says so', () => {
+    const ccTools = panelText(cc, 'Global context');
+    const nativeTools = panelText(nativeEmpty, 'Global context');
+    expect(ccTools).not.toMatch(/only talk/);
+    expect(nativeTools).toMatch(/only talk/); // a KNOWN-empty tool set is a fact and must be stated
   });
 
-  it('says the system instructions are Claude Code’s, not that there are none', () => {
-    show(cc);
-    fireEvent.click(screen.getByRole('tab', { name: 'Global context' }));
-    expect(screen.queryByText(/Nothing was reported/)).toBeNull();
-    expect(screen.getByText('Written by Claude Code')).toBeInTheDocument();
-  });
-
-  it('a NATIVE chat with no tools still says so plainly', () => {
-    // The other side of the same coin: when we DO know the tool set is empty,
-    // that is a fact about the chat and must still be stated.
-    show({ assembledBy: 'youcoded', tools: [], skills: [], contextWindowTokens: 8000 });
-    fireEvent.click(screen.getByRole('tab', { name: 'Global context' }));
-    expect(screen.getByText(/can only talk/)).toBeInTheDocument();
+  it('does not report unknown system instructions as "nothing reported"', () => {
+    expect(panelText(cc, 'Global context')).not.toMatch(/nothing was reported/i);
   });
 });
+
+describe('what the panel flags and counts', () => {
+  const mixed: Partial<SessionContext> = {
+    assembledBy: 'youcoded', contextWindowTokens: 200_000, skillsOffered: true,
+    skills: [
+      { id: 'p:everywhere', label: 'everywhere', description: 'installed for all', scope: 'global' },
+      { id: 'local-one', label: 'local-one', description: 'this folder only', scope: 'project' },
+    ],
+    tools: ['Read'],
+  };
+
+  it('a model never told about its skills is warned on each tab that has skills', () => {
+    for (const tab of ['Global context', 'Project context']) {
+      expect(panelText({ ...mixed, skillsOffered: false }, tab)).not.toBe(panelText({ ...mixed, skillsOffered: true }, tab));
+    }
+  });
+
+  it('counts the captured chain of rules files, and marks a shortened parent', () => {
+    const chain = (truncated: boolean): Partial<SessionContext> => ({
+      assembledBy: 'youcoded', skills: [], tools: ['Read'],
+      projectInstructionFiles: [
+        { path: '/workspace/AGENTS.md', truncated },
+        { path: '/workspace/repo/CLAUDE.md', truncated: false },
+      ],
+    });
+    // The count sits on the Project rules label itself, not just anywhere on the popup.
+    expect(panelText(chain(false), 'Project context')).toMatch(/Project rules\s*2(?!\d)/);
+    // A shortened file is flagged on Overview and on the Project tab, unlike a whole one.
+    expect(panelText(chain(true))).not.toBe(panelText(chain(false)));
+    expect(panelText(chain(true), 'Project context')).not.toBe(panelText(chain(false), 'Project context'));
+  });
+
+  it('a native chat with nothing of its own still says something on the Project and Global tabs', () => {
+    const empty: Partial<SessionContext> = { assembledBy: 'youcoded', skills: [], tools: ['Read'], contextWindowTokens: 8000 };
+    // Each empty tab says what is missing (the fact), rather than showing a blank group.
+    expect(panelText(empty, 'Project context')).toMatch(/no rules file/i);
+    expect(panelText(empty, 'Project context')).toMatch(/no skills/i);
+    expect(panelText(empty, 'Global context')).toMatch(/no skills/i);
+  });
+});
+

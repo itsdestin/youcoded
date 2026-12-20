@@ -125,7 +125,7 @@ only prunes the older installs after a replacement has booted. It never discards
 an install that already existed before the call — a re-install of the running
 version reaches `verifyBoot` too, and a transient failure there must not delete a
 build that has been working.
-Guard: `desktop/tests/engine-manager.test.ts` → "launch auto-update".
+Guard: `desktop/tests/engine-lifecycle.test.ts` → "launch auto-update".
 
 ## Touchpoints
 
@@ -174,7 +174,7 @@ no usable preset file:
   are complementary, and "Keep loaded" on a model turns BOTH off for it
   (`sleep-idle-seconds = -1` in its section, and `hasKeepLoadedResident()` holds the
   engine timer). `SLEEP_IDLE_SECONDS` still lives in `engine-supervisor.ts` because the
-  preset writer reads it. **`engine-supervisor.test.ts` now pins the flag's ABSENCE from
+  preset writer reads it. **`engine-process.test.ts` now pins the flag's ABSENCE from
   the command line** — it only reappears on the recovery boot that has no usable preset.
   (Raised 5→15 min and 10→25 min on 2026-09-07 per Destin.)
 - **"Busy" means a request whose answer is still unread (fixed 2026-11-09).**
@@ -185,8 +185,8 @@ no usable preset file:
   on the desktop (1.3.3) a context change waited the full 10-minute apply limit
   (`CONFIG_APPLY_MAX_WAIT_MS`) and idle shutdown never fired. Every caller now reads or
   cancels its body, success too (rule: `.claude/rules/engine-local-models.md`). Guards:
-  `engine-supervisor.test.ts` "abandoned bodies do not leak inFlight",
-  `engine-manager.test.ts` "a successful model load's answer is read to the end".
+  `engine-process.test.ts` "abandoned bodies do not leak inFlight",
+  `engine-lifecycle.test.ts` "a successful model load's answer is read to the end".
 - **Keeping each chat's reading (2026-11-07, b10665, Qwen3.8-27B — a hybrid `qwen35`
   model — Z13 Vulkan; scripts and numbers in the local-model-hardening session).**
   - **`--no-cache-idle-slots` is on the command line.** The default (with the unified KV
@@ -299,7 +299,7 @@ no usable preset file:
     off** — verified with `-fa off -ctv q8_0`: `quantized V cache requires flash_attn to
     be enabled`, the model never loads. `-fa` is `auto`, so a CPU fallback or a GPU
     without FA support would break every local send. `-ctk q8_0 -fa off` boots fine
-    (also verified). `engine-supervisor.test.ts` pins the ABSENCE of `--cache-type-v`.
+    (also verified). `engine-process.test.ts` pins the ABSENCE of `--cache-type-v`.
 - **`--jinja`** from day one so Phase 2 tool calling needs no process-shape change.
 - **The context length every model inherits is `[*] ctx-size` in the preset file** —
   the router writes each model child's command line from it (visible in `/models`
@@ -392,7 +392,7 @@ Observed b9992 shape:
   a bare string.** `listModels` maps `row.status.value` → `EngineModelState` via
   `mapModelState` (unknown → `'unloaded'`, the safe default). `'sleeping'` is
   produced by `--sleep-idle-seconds` (below). Regression-pinned in
-  `engine-supervisor.test.ts`.
+  `engine-process.test.ts`.
 - **No `size` field** on `/models` rows — `sizeBytes` comes from the cache scan,
   merged in by id (the loading banner needs the model size).
 - **`architecture.input_modalities` is now CONSUMED, not just observed (design
@@ -737,8 +737,8 @@ first part and cache-scan sums the parts' sizes into one entry.
   a model already `loaded` SURVIVES a rescan unchanged, and an in-flight streaming
   completion survives one (599 SSE chunks, clean exit); a model whose file was
   deleted is dropped from the list.
-  Guards: engine-supervisor.test.ts → the "router rescan" describe (esp. "the
-  background model poll NEVER sends reload=1"); provider-registry.test.ts →
+  Guards: engine-process.test.ts → the "router rescan" describe (esp. "the
+  background model poll NEVER sends reload=1"); ai-providers.test.ts →
   "an unservable model fails with the REAL cause, not the router 400".
 
 ## Verification

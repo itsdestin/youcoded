@@ -29,7 +29,7 @@ let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{
     const rem=j.context_window?.remaining_percentage!=null?Math.round(j.context_window.remaining_percentage):100;
     const home=process.env.HOME||process.env.USERPROFILE||'';
     // --- Rate limits: Line 4 + ~/.claude/.usage-cache.json ---
-    // No token-reading usage fetch here (legal reason: tests/statusline-rate-limits.test.ts).
+    // No token-reading usage fetch here (legal reason: see git history of the retired statusline-rate-limits test).
     // Claude Code itself hands this script the same figures as rate_limits
     // (CC >= 2.1.80, docs: code.claude.com/docs/en/statusline#rate-limit-usage):
     //   rate_limits.<five_hour|seven_day>.used_percentage  0-100
@@ -226,7 +226,7 @@ printf '%b\n' "$MODEL_LINE"
 
 # --- Line 3: Rate limit info (from Claude Code's rate_limits payload) ---
 # Rendered by the parser above straight from the stdin JSON; nothing here reads
-# a token or touches the network (legal reason: tests/statusline-rate-limits.test.ts). Empty until Claude Code sends rate_limits (after the
+# a token or touches the network (legal reason: see git history of the retired statusline-rate-limits test). Empty until Claude Code sends rate_limits (after the
 # first reply of a session, Pro/Max only) and no earlier figures are cached.
 # USAGE_LINE carries raw ANSI bytes from node — %s, not %b, so they are not
 # reinterpreted (same reason as the announcement fragment below).

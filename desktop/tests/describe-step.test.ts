@@ -20,41 +20,36 @@ function state(overrides: Partial<FirstRunState> = {}): FirstRunState {
   };
 }
 
-const INSTALL_LINE = 'Setting up the tools your assistant needs. This can take a few minutes.';
-
-describe('describeStep — the heading and grey line per step (brand rebuild)', () => {
-  it('describes the detect phase', () => {
-    expect(describeStep(state({ currentStep: 'DETECT_PREREQUISITES' })))
-      .toEqual({ heading: 'Getting things ready', line: "Checking what's already on this computer…" });
+describe('describeStep — the heading and grey line per step', () => {
+  const installing = (name: string) => state({
+    currentStep: 'INSTALL_PREREQUISITES',
+    prerequisites: [{ name, displayName: name, status: 'installing' }],
   });
 
-  // Deck first-run-4 P4-1: no "Step 1 of 2", no tool names while things go well.
-  it('says the same plain line whichever tool is installing', () => {
-    for (const name of ['node', 'git', 'claude']) {
-      const s = state({
-        currentStep: 'INSTALL_PREREQUISITES',
-        prerequisites: [{ name, displayName: name, status: 'installing' }],
-      });
-      expect(describeStep(s, false)).toEqual({ heading: 'Getting things ready', line: INSTALL_LINE });
-    }
-    expect(describeStep(state({ currentStep: 'INSTALL_PREREQUISITES' }), false).line).toBe(INSTALL_LINE);
+  it('gives each step its own heading', () => {
+    const headings = (['DETECT_PREREQUISITES', 'INSTALL_PREREQUISITES', 'AUTHENTICATE', 'COMPLETE'] as const)
+      .map((currentStep) => describeStep(state({ currentStep }), false).heading);
+    headings.forEach((h) => expect(h).toBeTruthy());
+    expect(headings[1]).toBe(headings[0]); // detect and install share the "getting ready" heading
+    expect(new Set(headings).size).toBe(3);
   });
 
-  it('tells a Mac user to answer Apple’s window while Git installs', () => {
-    const s = state({
-      currentStep: 'INSTALL_PREREQUISITES',
-      prerequisites: [{ name: 'git', displayName: 'Git', status: 'installing' }],
-    });
-    expect(describeStep(s, true).line).toMatch(/click Install/);
+  // Deck first-run-4 P4-1: no tool names while things go well — the same line whichever tool installs.
+  it('says the same plain line whichever tool is installing, without naming it', () => {
+    const lines = ['node', 'git', 'claude'].map((n) => describeStep(installing(n), false).line);
+    expect(new Set(lines).size).toBe(1);
+    expect(lines[0]).toBeTruthy();
+    expect(lines[0]).not.toMatch(/node|git|claude/i);
+    expect(describeStep(state({ currentStep: 'INSTALL_PREREQUISITES' }), false).line).toBe(lines[0]);
   });
 
-  it('heads the sign-in step with the question and no line', () => {
-    expect(describeStep(state({ currentStep: 'AUTHENTICATE' })))
-      .toEqual({ heading: 'Choose how your assistant runs', line: null });
+  it('tells a Mac user something extra only while Git installs', () => {
+    expect(describeStep(installing('git'), true).line).not.toBe(describeStep(installing('git'), false).line);
+    expect(describeStep(installing('node'), true).line).toBe(describeStep(installing('node'), false).line);
   });
 
-  it('describes the completion step', () => {
-    expect(describeStep(state({ currentStep: 'COMPLETE' })).heading).toBe("You're all set");
+  it('heads the sign-in step with no grey line', () => {
+    expect(describeStep(state({ currentStep: 'AUTHENTICATE' })).line).toBeNull();
   });
 });
 
@@ -76,7 +71,8 @@ describe('isStopped / stoppedSentence — the failure card', () => {
   it('a refused key on the sign-in step is not a stop', () => {
     const s = state({ currentStep: 'AUTHENTICATE', lastError: "OpenRouter didn't accept this key." });
     expect(isStopped(s)).toBe(false);
-    expect(describeStep(s).heading).toBe('Choose how your assistant runs');
+    // WHY compared with the same step without the error: the refused key must not change what the step says.
+    expect(describeStep(s).heading).toBe(describeStep(state({ currentStep: 'AUTHENTICATE' })).heading);
   });
 
   it('an off-step failure (no disk space) stops with a general sentence', () => {

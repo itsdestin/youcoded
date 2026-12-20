@@ -11,7 +11,7 @@ import { installChatRefHighlight } from '../src/renderer/components/context-menu
 import { splitComposeRefs, makeDraftToken, expandDraftTokens, genRefId, type ComposeRef } from '../src/renderer/components/context-menu/compose-ref';
 
 beforeAll(() => {
-  // jsdom does not implement scrollIntoView (SessionDrawer.test.tsx sets the
+  // jsdom does not implement scrollIntoView (chat-list-drawer.test.tsx sets the
   // same precedent), and never lays out real geometry, so
   // chat-ref-highlight.ts's own "pick the VISIBLE copy of the entry" check
   // (`getClientRects().length > 0`) would otherwise reject every element.

@@ -42,7 +42,9 @@ describe('sign-in loopback listener', () => {
     });
     try {
       open = await startSigninListener();
-      expect(spy).toHaveBeenCalledTimes(2);
+      // WHY at least, not exactly: the retry picks a random high port, and on a busy machine that port can itself be taken, which
+      // legitimately retries once more (seen as 3 calls under load). What matters is that it did retry and ended up listening.
+      expect(spy.mock.calls.length).toBeGreaterThanOrEqual(2);
       expect((await get(open.port, '/')).status).toBe(404); // really listening
     } finally { spy.mockRestore(); expect(http.Server.prototype.listen).toBe(real); }
   });

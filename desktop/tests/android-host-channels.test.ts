@@ -35,3 +35,19 @@ describe('the Android app answers exactly what the page asks it', () => {
     expect([...declared].filter((t) => !fromShim.has(t))).toEqual([]);
   });
 });
+
+// The other direction: what the app pushes INTO the page. WHY: the checks above only cover what the page asks the app;
+// a push the app sends and the page ignores (the hardware back button, the open-session nudge) fails silently.
+describe('everything the Android app pushes to the page is something the page handles', () => {
+  const pushed = new Set([...kotlin.matchAll(/\bpush\("([^"]+)"/g)].map((m) => m[1]));
+  const handledByPage = (type: string) => (shim + bridge).includes(`case '${type}'`) || (shim + bridge).includes(`type === '${type}'`);
+
+  it('finds the pushes (the scan itself works), including the hardware back button', () => {
+    expect(pushed.size).toBeGreaterThan(1);
+    expect(pushed.has('system:back')).toBe(true);
+  });
+
+  it('each pushed type has a handler in the page bridge', () => {
+    expect([...pushed].filter((t) => !handledByPage(t))).toEqual([]);
+  });
+});

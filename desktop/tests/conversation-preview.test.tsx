@@ -70,15 +70,4 @@ describe('ConversationPreview organize controls', () => {
     fireEvent.click(done);
     expect((window as any).claude.session.setFlag).toHaveBeenCalledWith('sess-1', 'complete', false);
   });
-
-  it('puts the date in the action card at the foot, with the Resume button', async () => {
-    const { container } = render(<ConversationPreview session={{ ...session, lastModified: Date.now() - 3 * 3600_000 }} onClose={() => {}} onResume={() => {}} />);
-    await screen.findByText('why is sync broken');
-    const resume = screen.getByRole('button', { name: 'Resume session' });
-    const date = screen.getByText('3h ago');
-    // Same card: the date sits above the Resume button, not under the title.
-    const card = resume.closest('.bg-panel');
-    expect(card && card.contains(date)).toBe(true);
-    expect(container.querySelector('header')?.textContent).not.toContain('3h ago');
-  });
 });

@@ -5,7 +5,7 @@
 // WHY (2026-10-04, one-core merge of master's Office): master wrote these as `ipcMain.handle` / `ipcMain.on` calls inside
 // main/office/office-ipc.ts, office-comments.ts, unsaved-quit.ts and office-journal-sync.ts. After the one-core move a feature
 // channel is a table entry, so the name, the types and the phone's refusal live here and the guard test
-// (channel-table-complete.test.ts) keeps it that way. `desktopOnly`: a phone gets the same refusal master's host gave
+// (channel-table-rules.test.ts) keeps it that way. `desktopOnly`: a phone gets the same refusal master's host gave
 // ("Office isn't available via remote access yet."): the phone shim words it, the table refuses the call before any handler runs.
 //
 // WHY the handlers are not rewritten: those four modules keep their own tested logic and take their listeners through a small

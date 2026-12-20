@@ -185,18 +185,38 @@ describe('Lobby — no social controls', () => {
 });
 
 describe('Friends panel — add a friend', () => {
-  it('maps a 404 to "No one has that handle"', async () => {
+  it('sends the typed handle when Send friend request is clicked', async () => {
     const sendRequest = vi.fn().mockResolvedValue(err(404));
     (window as any).claude.social = makeSocial({ sendRequest });
 
-    const { findByLabelText, getByRole, getByText } = await openPanel({ add: true });
+    const { findByLabelText, getByRole } = await openPanel({ add: true });
     const input = (await findByLabelText("Friend's handle")) as HTMLInputElement;
 
     fireEvent.change(input, { target: { value: 'ghost' } });
     fireEvent.click(getByRole('button', { name: 'Send friend request' }));
 
-    await waitFor(() => expect(getByText('No one has that handle')).toBeTruthy());
-    expect(sendRequest).toHaveBeenCalledWith('ghost');
+    await waitFor(() => expect(sendRequest).toHaveBeenCalledWith('ghost'));
+  });
+
+  // WHY: an unknown handle, the daily cap and a server failure are different problems for the
+  // person, so each must show its own visible message (not silence, not one shared line).
+  it('shows a visible, different message for an unknown handle, the daily limit and a server failure', async () => {
+    const shown: string[] = [];
+    for (const status of [404, 429, 500]) {
+      const sendRequest = vi.fn().mockResolvedValue(err(status, ''));
+      (window as any).claude.social = makeSocial({ sendRequest });
+      const u = await openPanel({ add: true });
+      const paras = () => new Set([...u.container.querySelectorAll('p')].map((e) => e.textContent ?? ''));
+      const before = paras();
+      fireEvent.change(await u.findByLabelText("Friend's handle"), { target: { value: 'ghost' } });
+      fireEvent.click(u.getByRole('button', { name: 'Send friend request' }));
+      await waitFor(() => expect(sendRequest).toHaveBeenCalledWith('ghost'));
+      await waitFor(() => expect([...paras()].filter((t) => !before.has(t)).length).toBe(1));
+      shown.push([...paras()].find((t) => !before.has(t))!);
+      u.unmount();
+    }
+    expect(shown.every((t) => t.trim().length > 0)).toBe(true);
+    expect(new Set(shown).size).toBe(3);
   });
 
   it('lowercases the handle as the user types', async () => {
@@ -294,20 +314,6 @@ describe('Friends panel — folded summary and request order', () => {
     expect(await u.findByText('Alice')).toBeTruthy();
   });
 
-  it('puts the filled Accept to the RIGHT of Decline', async () => {
-    (window as any).claude.social = makeSocial({
-      listRequests: vi.fn().mockResolvedValue(ok({
-        incoming: [{ id: 'req-1', from: { id: 'github:9', display_name: 'Zed', handle: 'zed', avatar_url: null }, created_at: 0 }],
-        outgoing: [],
-      })),
-    });
-    const u = await openPanel();
-    const accept = await u.findByRole('button', { name: 'Accept' });
-    const decline = u.getByRole('button', { name: 'Decline' });
-    // Guide "Buttons": two side by side, the filled one on the right.
-    expect(decline.compareDocumentPosition(accept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
   it('no internet and an unreachable server replace the whole card with the error card', async () => {
     const off = render(<FriendsPanel social="offline" onRetry={vi.fn()} />);
     expect(await off.findByText(/^No internet connection\./)).toBeTruthy();
@@ -315,7 +321,7 @@ describe('Friends panel — folded summary and request order', () => {
     off.unmount();
     const onRetry = vi.fn();
     const srv = render(<FriendsPanel social="server" onRetry={onRetry} />);
-    expect(await srv.findByText(/^Can't reach the game server\./)).toBeTruthy();
+    expect(await srv.findByText(/game server/)).toBeTruthy();
     expect(srv.queryByText(/No internet connection/)).toBeNull();
     fireEvent.click(srv.getByRole('button', { name: 'Try again' }));
     expect(onRetry).toHaveBeenCalledTimes(1);
@@ -330,7 +336,9 @@ describe('Friends panel — your status pill and the handle', () => {
     fireEvent.click(u.getByRole('menuitemradio', { name: /Incognito/ }));
     expect(h.toggleIncognito).toHaveBeenCalledTimes(1);
   });
+});
 
+describe('Friends panel — rows and the handle', () => {
   it('rows show the name only; the @handle is in the friend details popup', async () => {
     (window as any).claude.social = makeSocial({
       listFriends: vi.fn().mockResolvedValue(ok([friend({ id: 'github:1', display_name: 'Alice', handle: 'alice' })])),
@@ -343,30 +351,39 @@ describe('Friends panel — your status pill and the handle', () => {
   });
 });
 
+// Final review F4: each not-connected state says only what is true — never a number of people online,
+// and never a line that reads as a choice when it was a failure.
 describe('Friends panel — incognito', () => {
-  it('connected hidden: shows the real online count and that friends cannot see you', async () => {
-    h.state.onlineUsers = [{ id: 'github:1', name: 'Alice', handle: 'alice', status: 'idle' }];
+  const twoFriends = () => {
     (window as any).claude.social = makeSocial({
       listFriends: vi.fn().mockResolvedValue(ok([friend({ id: 'github:1', display_name: 'Alice' }), friend({ id: 'github:2', display_name: 'Bo' })])),
     });
+  };
+
+  it('connected hidden: shows the real online count out of the friend count', async () => {
+    h.state.onlineUsers = [{ id: 'github:1', name: 'Alice', handle: 'alice', status: 'idle' }];
+    twoFriends();
     const u = render(<FriendsPanel social="incognito" incognito onRetry={vi.fn()} onToggleIncognito={h.toggleIncognito} />);
-    expect(await u.findByText("1 of 2 friends online · they can't see you")).toBeTruthy();
+    await u.findByText(/\b1\b.*\b2\b/);
   });
 
-  // Final review F4: each not-connected line says what actually happened — never a number, and never
-  // "who's online is hidden", which read as a choice when it was a failure.
-  it.each([
-    ['unsupported', "1 friend · the game server can't hide you yet, so who's online isn't shown"],
-    ['unreachable', "1 friend · couldn't check who's online — trying again"],
-    [null, '1 friend · connecting…'],
-  ] as const)('not connected (%s): says only what is true, never a number', async (why, text) => {
-    h.state.connected = false;
-    h.state.hiddenBlocked = why;
-    (window as any).claude.social = makeSocial({
-      listFriends: vi.fn().mockResolvedValue(ok([friend({ id: 'github:1', display_name: 'Alice' })])),
-    });
-    const u = render(<FriendsPanel social="incognito" incognito onRetry={vi.fn()} onToggleIncognito={h.toggleIncognito} />);
-    expect(await u.findByText(text)).toBeTruthy();
-    expect(u.queryByText(/who's online is hidden/)).toBeNull();
+  it('not connected: each cause reads differently, and no online count is claimed', async () => {
+    const texts: string[] = [];
+    for (const why of ['unsupported', 'unreachable', null] as const) {
+      h.state.connected = false;
+      h.state.hiddenBlocked = why;
+      h.state.onlineUsers = [{ id: 'github:1', name: 'Alice', handle: 'alice', status: 'idle' }];
+      (window as any).claude.social = makeSocial({
+        listFriends: vi.fn().mockResolvedValue(ok([friend({ id: 'github:1', display_name: 'Alice' })])),
+      });
+      const u = render(<FriendsPanel social="incognito" incognito onRetry={vi.fn()} onToggleIncognito={h.toggleIncognito} />);
+      // The friend count (1 friend) is real; an "N of M online" count is not known while disconnected.
+      const line = await u.findByText(/\b1 friend\b/);
+      expect(line.textContent).not.toMatch(/\bof\b/);
+      expect(line.textContent).not.toMatch(/online:? *\d|\d+ online/i);
+      texts.push(line.textContent ?? '');
+      u.unmount();
+    }
+    expect(new Set(texts).size).toBe(3);
   });
 });

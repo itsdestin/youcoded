@@ -333,7 +333,8 @@ describe('a Word file that never finishes converting cannot hang the viewer or f
     const { container } = render(<DocxView path="slow.docx" absolutePath="/t/slow.docx" content="" isEditable={false} />);
     expect(container.textContent).toContain('Loading document');
     await act(async () => { await vi.advanceTimersByTimeAsync(DOCX_CONVERT_TIME_LIMIT_MS); });
-    expect(container.textContent).toContain('Couldn’t open this document. This document took too long to open.');
+    expect(container.textContent).not.toContain('Loading document');
+    expect(container.textContent).toContain('took too long');
     expect(onPage).not.toHaveBeenCalled();                 // red on the old test: a real conversion was left running
   });
 });
@@ -374,6 +375,7 @@ describe('a spreadsheet that never finishes reading cannot hang the viewer', () 
     const { container } = render(<XlsxView path="slow.xlsx" absolutePath="/t/slow.xlsx" content="" isEditable={false} />);
     expect(container.textContent).toContain('Loading spreadsheet');
     await act(async () => { await vi.advanceTimersByTimeAsync(XLSX_PARSE_TIME_LIMIT_MS); });
-    expect(container.textContent).toContain('Couldn’t open this spreadsheet. This spreadsheet took too long to open.');
+    expect(container.textContent).not.toContain('Loading spreadsheet');
+    expect(container.textContent).toContain('took too long');
   });
 });

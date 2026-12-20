@@ -55,6 +55,13 @@ export function dismissTip(): void {
   emit();
 }
 
+/** Take a tip off screen because its moment passed, without marking it seen (it may still earn its turn). */
+export function retractTip(id: string): void {
+  if (active?.id !== id) return;
+  active = null;
+  emit();
+}
+
 export function stopAllTips(): void {
   if (active) markTipSeen(active.id);
   active = null;

@@ -59,17 +59,6 @@ describe('Deliverables card in the bubble', () => {
     expect(card.compareDocumentPosition(screen.getByText(/perf\.mjs/)) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
   });
 
-  it('a bubble holding only the card gets prose padding, not the tools-only padding', () => {
-    const { container } = renderTurn(
-      turn([{ type: 'tool-group', groupId: 'g1' }]),
-      { g1: ['send1'] },
-      [send('send1', ['/p/report.md'])],
-    );
-    const bubble = container.querySelector('.assistant-bubble') as HTMLElement;
-    expect(bubble.className).toContain('pt-4');
-    expect(bubble.className).not.toContain('py-2.5');
-  });
-
   it('merges every SendUserFile call in the bubble into ONE card: files in call order, each keeping its own call\'s status', () => {
     const err = 'SendUserFile failed — nothing was sent:\n- /p/b.md is a directory';
     renderTurn(
@@ -101,31 +90,38 @@ describe('Deliverables card in the bubble', () => {
 });
 
 describe('fallback surfaces', () => {
-  it('friendlyToolDisplay: singular, plural, and never "Sent 0 files" on malformed input', () => {
-    expect(friendlyToolDisplay({ toolName: 'SendUserFile', input: { files: ['/p/a.md'] } } as any))
-      .toEqual({ label: 'Sent a file', detail: '· a.md' });
-    expect(friendlyToolDisplay({ toolName: 'SendUserFile', input: { files: ['/p/a.md', '/q/b.png'] } } as any))
-      .toEqual({ label: 'Sent 2 files', detail: '· a.md, b.png' });
-    // Pin the label only: whether the code yields '' or '· ' for detail on
-    // garbage input is not worth a rule.
-    expect(friendlyToolDisplay({ toolName: 'SendUserFile', input: { files: 'not-an-array' } } as any).label)
-      .toBe('Sent files');
+  it('friendlyToolDisplay: singular vs plural, and never a zero count on malformed input', () => {
+    const one = friendlyToolDisplay({ toolName: 'SendUserFile', input: { files: ['/p/a.md'] } } as any);
+    const two = friendlyToolDisplay({ toolName: 'SendUserFile', input: { files: ['/p/a.md', '/q/b.png'] } } as any);
+    expect(one.label).not.toBe(two.label);
+    expect(two.label).toMatch(/\b2\b/);
+    expect(one.detail).toContain('a.md');
+    expect(two.detail).toContain('a.md');
+    expect(two.detail).toContain('b.png');
+    const bad = friendlyToolDisplay({ toolName: 'SendUserFile', input: { files: 'not-an-array' } } as any);
+    expect(bad.label).toBeTruthy();
+    expect(bad.label).not.toMatch(/\b0\b|undefined|NaN/);
   });
 
-  it('friendlyToolDisplay: SendUserLink shows the host, never the raw id', () => {
-    expect(friendlyToolDisplay({ toolName: 'SendUserLink', input: { links: [{ url: 'https://example.com', label: 'The Site' }] } } as any))
-      .toEqual({ label: 'Sent a link', detail: '· example.com' });
-    expect(friendlyToolDisplay({ toolName: 'SendUserLink', input: { links: [{ url: 'http://localhost:5173' }, { url: 'http://192.168.1.5:8000' }] } } as any))
-      .toEqual({ label: 'Sent 2 links', detail: '· localhost:5173, 192.168.1.5:8000' });
-    expect(friendlyToolDisplay({ toolName: 'SendUserLink', input: { links: 'not-an-array' } } as any).label)
-      .toBe('Sent links');
+  it('friendlyToolDisplay: SendUserLink shows the host, never the raw id or full URL', () => {
+    const one = friendlyToolDisplay({ toolName: 'SendUserLink', input: { links: [{ url: 'https://example.com/some/path', label: 'The Site' }] } } as any);
+    expect(one.detail).toContain('example.com');
+    expect(one.detail).not.toContain('https://');
+    const two = friendlyToolDisplay({ toolName: 'SendUserLink', input: { links: [{ url: 'http://localhost:5173' }, { url: 'http://192.168.1.5:8000' }] } } as any);
+    expect(two.label).toMatch(/\b2\b/);
+    expect(two.label).not.toBe(one.label);
+    expect(two.detail).toContain('localhost:5173');
+    expect(two.detail).toContain('192.168.1.5:8000');
+    const bad = friendlyToolDisplay({ toolName: 'SendUserLink', input: { links: 'not-an-array' } } as any);
+    expect(bad.label).toBeTruthy();
+    expect(bad.label).not.toMatch(/\b0\b|undefined|NaN/);
   });
 
   it('friendlyToolDisplay: the Claude Code MCP link tool reads identically', () => {
-    // Without an explicit case it would fall to the generic MCP label
-    // ("Youcoded: Senduserlink"), which names the plumbing, not the deliverable.
-    expect(friendlyToolDisplay({ toolName: CLAUDE_CODE_LINK_TOOL, input: { links: [{ url: 'https://example.com' }] } } as any))
-      .toEqual({ label: 'Sent a link', detail: '· example.com' });
+    // Without an explicit case it would fall to the generic MCP label, which names the plumbing.
+    const input = { links: [{ url: 'https://example.com' }] };
+    expect(friendlyToolDisplay({ toolName: CLAUDE_CODE_LINK_TOOL, input } as any))
+      .toEqual(friendlyToolDisplay({ toolName: 'SendUserLink', input } as any));
   });
 
   it('a bare Claude Code MCP link ToolCard expands to the card, not the raw JSON view', () => {

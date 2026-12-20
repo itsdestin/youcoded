@@ -3,7 +3,7 @@
 // Every wire fact pinned here was measured against a real account on
 // 2026-10-05: youcoded-dev docs/archive/investigations/2026-10-05-chatgpt-official-siwc-phase0.md.
 //
-// Same harness idea as chatgpt-auth.test.ts: a REAL http listener for the
+// Same harness idea as chatgpt-sign-in.test.ts: a REAL http listener for the
 // callback, a routed fake fetch standing in for OpenAI, the real SecretsStore
 // against the electron mock's reversible safeStorage, a tmp userData dir.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';

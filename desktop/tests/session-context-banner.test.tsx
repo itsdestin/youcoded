@@ -46,10 +46,13 @@ describe('the whole row opens the panel', () => {
     expect(onOpen).toHaveBeenCalled();
   });
 
-  it('goes amber and says so when something was left out', () => {
+  it('tells the person when something was left out, unlike the banner for a context that fit', () => {
+    // WHY kept: a skills list that was cut must not read like the all-clear banner.
     const cut: SessionContext = { ...fits, skillsOffered: false, skills: [{ id: 'a', label: 'a' }] };
-    render(<SessionContextBanner context={cut} onOpen={vi.fn()} />);
-    expect(screen.getByText(/were left out/)).toBeInTheDocument();
-    expect(screen.getByRole('button').className).toContain('border-amber-700/40');
+    const fit = render(<SessionContextBanner context={fits} onOpen={vi.fn()} />);
+    const fitText = fit.container.textContent;
+    fit.unmount();
+    const left = render(<SessionContextBanner context={cut} onOpen={vi.fn()} />);
+    expect(left.container.textContent).not.toBe(fitText);
   });
 });

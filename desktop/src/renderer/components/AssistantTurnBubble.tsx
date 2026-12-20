@@ -487,7 +487,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
   // split happen exactly when its input does. Combined with the memo
   // comparator below, completed turns still never re-split (and never
   // re-parse their markdown) on a sibling's streaming frame. Pinned by
-  // tests/assistant-turn-split-depends-on-segments.test.tsx.
+  // a retired test for this memo (see git history).
   const segments = turn.segments;
   const bubbles = React.useMemo(() => splitIntoBubbles({ segments }), [segments]);
   // Skills are reordered to the end of the turn's last bubble (view-layer only).

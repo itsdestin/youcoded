@@ -173,7 +173,10 @@ export function rmsOf(samples: Float32Array, from: number, count: number): numbe
 }
 
 /** How many seconds of quiet are sitting at the END of the loudness readings. */
-export function trailingSilenceSeconds(frames: readonly number[]): number {
+// WHY not exported (this and the two pause/cut helpers below): their own small
+// tests were folded into the speech-loop scenarios in tests/voice-transcription.test.ts,
+// which reach them through the worker itself.
+function trailingSilenceSeconds(frames: readonly number[]): number {
   let quiet = 0;
   for (let i = frames.length - 1; i >= 0; i -= 1) {
     if (frames[i] >= SPEECH_RMS_FLOOR) break;
@@ -189,7 +192,7 @@ export function heardSpeech(frames: readonly number[]): boolean {
 }
 
 /** Should this stretch be closed off because the speaker paused? */
-export function shouldCommitOnPause(segmentSeconds: number, frames: readonly number[]): boolean {
+function shouldCommitOnPause(segmentSeconds: number, frames: readonly number[]): boolean {
   if (segmentSeconds <= COMMIT_MIN_SECONDS) return false;
   if (!heardSpeech(frames)) return false;
   return trailingSilenceSeconds(frames) >= COMMIT_PAUSE_SECONDS;
@@ -207,7 +210,7 @@ export function shouldCommitOnPause(segmentSeconds: number, frames: readonly num
  *  guess anyone can make.
  *
  *  Returns a number of samples: everything before it is closed off. */
-export function hardCutSamples(frames: readonly number[], totalSamples: number): number {
+function hardCutSamples(frames: readonly number[], totalSamples: number): number {
   const lookback = Math.min(10, frames.length); // the last second, in frames
   if (lookback === 0) return totalSamples;
   const first = frames.length - lookback;

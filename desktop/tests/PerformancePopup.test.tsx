@@ -19,20 +19,22 @@ describe('PerformancePopup', () => {
   });
 
   // Destin's N1: a failed save is said inside the popup, next to the toggle; it clears when the retry works.
-  it('says "Couldn\'t save the power saving setting" with Try again when the save rejects, and clears when the retry succeeds', async () => {
+  it('shows a save-failed alert with Try again when the save rejects, and clears when the retry succeeds', async () => {
     const set = vi.fn().mockRejectedValueOnce(new Error('config locked')).mockResolvedValue(undefined);
     render(<PerformancePopup onClose={() => {}} saved={false} gpuList={[]} needsRestart={false} setPreferPowerSaving={set} restart={async () => {}} />);
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Prefer power saving' })); });
-    expect(await screen.findByText("Couldn't save the power saving setting")).toBeInTheDocument();
+    // The failure is said in an alert inside the popup, with Try again beside it.
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Try again' })); });
-    expect(screen.queryByText(/Couldn't save/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(set).toHaveBeenCalledTimes(2);
   });
 
   it('shows nothing while a save is merely slow', async () => {
     render(<PerformancePopup onClose={() => {}} saved={false} gpuList={[]} needsRestart={false} setPreferPowerSaving={() => new Promise<void>(() => {})} restart={async () => {}} />);
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Prefer power saving' })); });
+    // settle: a slow save must not show a failure
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
-    expect(screen.queryByText(/Couldn't save/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

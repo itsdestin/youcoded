@@ -8,20 +8,7 @@
 // inventories — cc-builtin-commands.ts and youcoded-commands.ts hold 30 names,
 // none with a slash — and skill ids namespace with ':' (plugin:skill), not '/'.
 import { describe, it, expect } from 'vitest';
-import { dispatchSlashCommand } from '../src/renderer/state/slash-command-dispatcher';
-
-function dispatch(raw: string) {
-  return dispatchSlashCommand({
-    raw,
-    sessionId: 'sess-1',
-    view: 'chat',
-    files: [],
-    dispatch: () => {},
-    timeline: [],
-    callbacks: {},
-    deferUiEffectsToRuntime: false,
-  } as any);
-}
+import { dispatchSlash as dispatch } from './helpers/dispatch-slash-command';
 
 describe('dispatchSlashCommand — absolute paths are text, not commands', () => {
   for (const path of [

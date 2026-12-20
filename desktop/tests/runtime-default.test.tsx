@@ -84,3 +84,31 @@ describe('defaultRuntime()', () => {
     expect(localStorage.getItem(KEY)).toBe('claude');
   });
 });
+
+// A first-run API-key / ChatGPT / local setup stores 'native' only at its end, after the Welcome form already
+// opened on 'claude'. The form must switch once setup hands off, or "Start session" launches a Claude Code
+// that was never installed (release walk-through, 2026-11-01).
+describe('useAdoptDefaultAfterSetup', () => {
+  afterEach(() => { localStorage.clear(); delete (window as any).claude; delete (window as any).__PLATFORM__; });
+
+  it('switches the Welcome form to the default setup stored, once setup ends', async () => {
+    const { renderHook } = await import('@testing-library/react');
+    const { useAdoptDefaultAfterSetup } = await import('../src/renderer/components/RuntimeBinding');
+    stubNative(true);
+    const seen: string[] = [];
+    const { rerender } = renderHook(({ first }) => useAdoptDefaultAfterSetup(first, (r) => seen.push(r)), { initialProps: { first: true as boolean | null } });
+    localStorage.setItem(KEY, 'native'); // setup finishing through an API key
+    rerender({ first: false });
+    expect(seen).toEqual(['native']);
+  });
+
+  it('leaves an install that was already set up alone', async () => {
+    const { renderHook } = await import('@testing-library/react');
+    const { useAdoptDefaultAfterSetup } = await import('../src/renderer/components/RuntimeBinding');
+    stubNative(true);
+    const seen: string[] = [];
+    const { rerender } = renderHook(({ first }) => useAdoptDefaultAfterSetup(first, (r) => seen.push(r)), { initialProps: { first: null as boolean | null } });
+    rerender({ first: false });
+    expect(seen).toEqual([]);
+  });
+});

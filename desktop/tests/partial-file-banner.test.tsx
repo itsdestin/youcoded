@@ -10,15 +10,12 @@ const screenCan = (caps: typeof DESKTOP_WINDOW_CAPABILITIES) => { (window as any
 beforeEach(() => screenCan(DESKTOP_WINDOW_CAPABILITIES));
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
-// Sizes are MiB-based, matching every existing size string in the app (the
-// message Destin saw called his 2,411,724-byte file "2.3 MB"). The bar shares
-// its width with a button, so the copy is a label plus a fraction, not a
-// sentence.
+// Sizes are MiB-based, matching every existing size string in the app (a 2,411,724-byte file was once
+// called "2.3 MB"). The numbers are behaviour: rounding and the shown-so-far part of the whole.
 describe('PartialFileBanner', () => {
   it('states how much of how much, so the notice is information not a refusal', () => {
-    render(<PartialFileBanner sizeBytes={8.4 * 1024 * 1024} onLoadFull={() => {}} onOpenExternally={() => {}} />);
-    expect(screen.getByText(/Large file/)).toBeInTheDocument();
-    expect(screen.getByText(/Showing 3\.1\/8\.8 MB/)).toBeInTheDocument();
+    const { container } = render(<PartialFileBanner sizeBytes={8.4 * 1024 * 1024} onLoadFull={() => {}} onOpenExternally={() => {}} />);
+    expect(container.textContent).toMatch(/3\.1\D+8\.8/);
   });
 
   it('offers to load the rest while the file is under the full-read ceiling', () => {

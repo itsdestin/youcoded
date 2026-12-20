@@ -110,6 +110,9 @@ jobs:
         run: |
           node -e "var p=require('path').resolve('package.json'),pkg=JSON.parse(require('fs').readFileSync(p,'utf8'));pkg.version=process.argv[1];require('fs').writeFileSync(p,JSON.stringify(pkg,null,2)+'\n')" "$BETA_VERSION"
           echo "Set desktop/package.json version to $BETA_VERSION"
+          # WHY the lock too: tests/single-version-source.test.ts requires the lock's root version to mirror package.json, so
+          # stamping only package.json made `npm test` fail on every platform in this workflow (seen 2026-12-20).
+          node -e "var fs=require('fs'),p=require('path').resolve('package-lock.json'),l=JSON.parse(fs.readFileSync(p,'utf8'));l.version=process.argv[1];if(l.packages&&l.packages[''])l.packages[''].version=process.argv[1];fs.writeFileSync(p,JSON.stringify(l,null,2)+'\n')" "$BETA_VERSION"
 
       - name: Install dependencies
         run: npm ci

@@ -318,7 +318,7 @@ export function pruneToolOutputs(messages: ModelMessage[], cfg: CompactionConfig
     // an unconditional `{ ...m, content }` made that diff fire on a genuine
     // no-op — bumping the accepted-history revision and invalidating a
     // published checkpoint for a history that never moved. Pinned by
-    // tests/compaction.test.ts ("returns an UNCHANGED tool message by identity").
+    // tests/conversation-summary.test.ts ("returns an UNCHANGED tool message by identity").
     let changed = false;
     const content = (m as any).content.map((part: any) => {
       const pruned = prunePart(part, cfg);

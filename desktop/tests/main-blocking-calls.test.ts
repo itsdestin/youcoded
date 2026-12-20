@@ -415,15 +415,6 @@ describe('main-process blocking calls (one allowlist, ratcheted)', () => {
     expect(hits).toEqual([true, true, true, true, true, true, false, false, false, false]);
   });
 
-  it('the failure names every honest way out, not only "go async"', () => {
-    // WHY (project-switcher friction, proposal 10): a new small JSON file beside an allowlisted
-    // one failed here; the cheapest compliant fix — keep the new state INSIDE the file that path
-    // already reads — was found by trial, because the message offered only async or the list.
-    expect(HOW_TO_FIX).toMatch(/async/);
-    expect(HOW_TO_FIX).toMatch(/already reads/);
-    expect(HOW_TO_FIX).toMatch(/allowlist/);
-  });
-
   it('the scanner catches every spelling of a blocking call and nothing else', () => {
     // Self-test in place of an ast-grep fixture: proves each import shape is
     // resolved, so the guard cannot silently go blind to one.

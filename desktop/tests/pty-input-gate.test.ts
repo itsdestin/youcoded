@@ -4,7 +4,6 @@ import {
   canRetrySubmit,
   canPtySend,
   pendingInteractionKind,
-  pendingInteractionRefusalCopy,
   pendingCardRef,
   sendBlock,
 } from '../src/renderer/state/pty-input-gate';
@@ -171,7 +170,7 @@ describe('canPtySend (M1 honest guard)', () => {
 
 // The send-refusal toast names what is blocking: a card in the chat (including a
 // kept card whose hook closed) or a prompt scraped from the terminal.
-describe('pendingInteractionKind and its refusal copy', () => {
+describe('pendingInteractionKind', () => {
   it('an awaiting card — live or kept — is an approval', () => {
     expect(pendingInteractionKind(withTool(createSessionChatState(), makeTool({ status: 'awaiting-approval', requestId: 'r' })))).toBe('approval');
     expect(pendingInteractionKind(withTool(createSessionChatState(), makeTool({ status: 'awaiting-approval', expired: true })))).toBe('approval');
@@ -188,11 +187,6 @@ describe('pendingInteractionKind and its refusal copy', () => {
     }
   });
 
-  it('every reason reads the same one sentence (the button says where to look)', () => {
-    for (const kind of ['approval', 'prompt', 'screen', null] as const) {
-      expect(pendingInteractionRefusalCopy(kind)).toBe('Claude Code is waiting on something — answer it first.');
-    }
-  });
 });
 
 // The refusal toast's way forward: "Show card" needs the waiting card's id;

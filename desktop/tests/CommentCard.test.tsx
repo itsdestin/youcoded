@@ -59,42 +59,46 @@ describe('CommentCard — a comment whose saved text/cell can no longer be found
     expect(screen.queryByText(/no longer found/i)).toBeNull();
   });
 
-  it('a detached text comment gets the plain, non-committal line, quoting the saved words', () => {
-    renderCard(baseComment({ status: 'detached', quote: 'the quick brown fox' }));
-    expect(screen.getByText(/text no longer found in this file\./i)).toBeTruthy();
-    expect(screen.getByText(/the quick brown fox/)).toBeTruthy();
+  // The notes carry data-detached-note / data-unchecked-note, so presence is checked without pinning wording.
+  const detachedNote = (c: HTMLElement) => c.querySelector('[data-detached-note]');
+  const uncheckedNote = (c: HTMLElement) => c.querySelector('[data-unchecked-note]');
+
+  it('a detached text comment shows a note quoting the saved words', () => {
+    const { container } = renderCard(baseComment({ status: 'detached', quote: 'the quick brown fox' }));
+    expect(detachedNote(container)).not.toBeNull();
+    expect(detachedNote(container)!.textContent).toContain('the quick brown fox');
   });
 
-  it('never invents a cause — the message names only what is actually known', () => {
-    renderCard(baseComment({ status: 'detached' }));
-    const note = screen.getByText(/text no longer found/i);
-    // error-message-standards.md: general-and-non-committal, or specific-and-
-    // true — never a guessed reason ("was deleted", "moved", "renamed", …).
-    expect(note.textContent).not.toMatch(/delet|remov|rename|moved/i);
+  it('never invents a cause — the note names only what is actually known', () => {
+    const { container } = renderCard(baseComment({ status: 'detached' }));
+    // error-message-standards.md: never a guessed reason ("was deleted", "moved", "renamed", …).
+    expect(detachedNote(container)!.textContent).not.toMatch(/delet|remov|rename|moved/i);
   });
 
   it('truncates a long saved quote rather than dumping the whole passage', () => {
     const long = 'word '.repeat(40).trim(); // well past the 60-char truncation point
-    renderCard(baseComment({ status: 'detached', quote: long }));
-    const note = screen.getByText(/text no longer found/i);
-    expect(note.textContent!.length).toBeLessThan(long.length);
-    expect(note.textContent).toContain('…');
+    const { container } = renderCard(baseComment({ status: 'detached', quote: long }));
+    const text = detachedNote(container)!.textContent!;
+    expect(text.length).toBeLessThan(long.length);
+    expect(text).toContain('…');
   });
 
-  it('a detached spreadsheet cell comment gets cell-specific wording, not text wording', () => {
-    renderCard(baseComment({ status: 'detached', cell: 'Z99', sheet: 'Q3', quote: '42' }));
-    expect(screen.getByText(/cell no longer exists in this file\./i)).toBeTruthy();
-    expect(screen.queryByText(/text no longer found/i)).toBeNull();
-    // The cell's old value isn't quoted the way text is — "Z99"/"Q3" are
-    // already shown by the card's own cell-reference line.
-    expect(screen.queryByText(/“42”/)).toBeNull();
+  it('a detached spreadsheet cell comment gets a different note than a text comment, and does not quote the cell value', () => {
+    const text = renderCard(baseComment({ status: 'detached', quote: '42' })).container;
+    const textNote = detachedNote(text)!.textContent;
+    cleanup();
+    const { container } = renderCard(baseComment({ status: 'detached', cell: 'Z99', sheet: 'Q3', quote: '42' }));
+    const cellNote = detachedNote(container)!.textContent!;
+    expect(cellNote).not.toBe(textNote);
+    // The cell's old value isn't quoted the way text is — "Z99"/"Q3" are shown by the card's own cell line.
+    expect(cellNote).not.toContain('42');
   });
 
   it('a RESOLVED detached comment still shows the note, and stays repliable/resolvable (R6)', () => {
-    renderCard(baseComment({
+    const { container } = renderCard(baseComment({
       status: 'detached', resolved: true, resolvedBy: 'user', resolvedAt: Date.now(),
     }));
-    expect(screen.getByText(/text no longer found in this file\./i)).toBeTruthy();
+    expect(detachedNote(container)).not.toBeNull();
     // Collapsed-resolved cards still render the reopen toggle (CompleteToggle) —
     // nothing about being detached removes the way back.
     expect(getByHint(document.body, /reopen/i)).toBeTruthy();
@@ -145,22 +149,17 @@ describe('CommentCard — a resolved comment with replies (Docs-style resolved t
 // status — 'unchecked' — rather than reusing 'detached', which would falsely
 // claim the text is specifically gone.
 describe('CommentCard — a comment in a file too large to check (status "unchecked")', () => {
-  it('shows the honest "too large to check" line, never the "no longer found" one', () => {
-    renderCard(baseComment({ status: 'unchecked' }));
-    expect(screen.getByText(/too large to show where this comment points/i)).toBeTruthy();
-    expect(screen.queryByText(/no longer found/i)).toBeNull();
-    expect(screen.queryByText(/no longer exists/i)).toBeNull();
-  });
-
-  it('never invents a cause for why the file is too large', () => {
-    renderCard(baseComment({ status: 'unchecked' }));
-    const note = screen.getByText(/too large/i);
-    expect(note.textContent).not.toMatch(/delet|remov|rename|moved/i);
+  it('shows its own honest note, never the detached one, and never invents a cause', () => {
+    const { container } = renderCard(baseComment({ status: 'unchecked' }));
+    const note = container.querySelector('[data-unchecked-note]');
+    expect(note).not.toBeNull();
+    expect(container.querySelector('[data-detached-note]')).toBeNull();
+    expect(note!.textContent).not.toMatch(/delet|remov|rename|moved/i);
   });
 
   it('a RESOLVED unchecked comment still shows the note and stays reopenable (R6)', () => {
-    renderCard(baseComment({ status: 'unchecked', resolved: true, resolvedBy: 'user', resolvedAt: Date.now() }));
-    expect(screen.getByText(/too large to show where this comment points/i)).toBeTruthy();
+    const { container } = renderCard(baseComment({ status: 'unchecked', resolved: true, resolvedBy: 'user', resolvedAt: Date.now() }));
+    expect(container.querySelector('[data-unchecked-note]')).not.toBeNull();
     expect(getByHint(document.body, /reopen/i)).toBeTruthy();
   });
 

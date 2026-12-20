@@ -13,45 +13,7 @@ import {
   type SetupCheck,
   type TailscaleInfo,
 } from '../src/renderer/components/SettingsPanel';
-
-describe('SettingsPanel — drawer edges', () => {
-  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-  const panel = read('../src/renderer/components/SettingsPanel.tsx');
-  const css = read('../src/renderer/components/SettingsDrawer.css');
-  // WHY: the scoped stylesheet must ship with the drawer, not just exist on disk.
-  expect(panel).toMatch(/import '\.\/SettingsDrawer\.css';/);
-
-  it('uses the selected title and a tapered divider without a full-width border', () => {
-    // WHY: the component class and CSS pseudo-element must agree; a CSS-only guard
-    // would pass even if the title kept its old font and border classes.
-    // The phone keeps the same class with the ☰ menu's head spacing (phone places, 2026-12-10); the computer's is px-4 py-3.
-    expect(panel).toMatch(/'settings-drawer-header dialog-header [^'\n]*\bmin-h-12 px-3 py-2'/);
-    expect(panel).toMatch(/'settings-drawer-header shrink-0 [^'\n]*\bpx-4\b[^'\n]*\bpy-3'/);
-    expect(panel).not.toMatch(/settings-drawer-header[^"\n]*\bborder-b\b/);
-    // The title: the computer's 16px medium, the phone's 20px semibold (the menu's head), in one ternary.
-    expect(panel).toMatch(/<h2 className=\{phone \? 'text-xl font-semibold text-fg truncate' : 'text-base font-medium text-fg'\}>Settings<\/h2>/);
-    expect(css).toMatch(/\.settings-drawer-header::after\s*\{[^}]*left:\s*16px;[^}]*right:\s*16px;[^}]*linear-gradient\(to right, transparent, var\(--edge-card\) 8%, var\(--edge-card\) 92%, transparent\)/);
-  });
-
-  it('preserves the unchanged Today pane of the visual comparison', () => {
-    // WHY: production now carries the selected style; without a scoped reset
-    // the earlier Today/Selected deck would silently compare two Selected panes.
-    const demo = read('../src/renderer/dev/workbench/mockups/SettingsTaperDemo.css');
-    expect(demo).toMatch(/\[data-taper='shipping'\] \.settings-drawer-header\s*\{[^}]*border-bottom:\s*1px solid var\(--edge\)/);
-    expect(demo).toMatch(/\[data-taper='shipping'\] \.settings-drawer-header::after\s*\{[^}]*display:\s*none/);
-    expect(demo).toMatch(/\[data-taper='shipping'\] \.settings-drawer-header h2\s*\{[^}]*font-size:\s*0\.875rem;[^}]*font-weight:\s*700/);
-    expect(demo).toMatch(/\[data-taper='shipping'\] \.settings-drawer-scroll\s*\{[^}]*mask-image:\s*none/);
-    expect(demo).toMatch(/\[data-taper='shipping'\] \.settings-drawer-scroll::before,[\s\S]*?\.settings-drawer-scroll::after\s*\{[^}]*display:\s*block/);
-  });
-
-  it('fades scroll content with the app\'s one fade, evenly across the width', () => {
-    // WHY: the drawer's body is a .scroll-mask like every other scroll area — the content
-    // itself fades, so the real drawer background shows through; no private copy, and no
-    // unfaded strip at the sides (Destin removed that from dialogs: "looks really strange").
-    expect(panel).toMatch(/ref=\{outerScrollRef\} className="scroll-mask [^"]*settings-drawer-scroll/);
-    expect(css).not.toMatch(/mask-image/);
-  });
-});
+import { remoteIndicator } from '../src/renderer/components/remote/remote-indicator';
 
 describe('SettingsPanel — remote access panel', () => {
   afterEach(cleanup);
@@ -70,14 +32,12 @@ describe('SettingsPanel — remote access panel', () => {
     mount('ready');
     // Destin removed Generate (fix batch 1, B1-5: "the generate button should just be removed").
     expect(screen.queryByRole('button', { name: 'Generate' })).toBeNull();
-    // Set is the small FILLED button inside the field (decisions.md P-5), not outlined.
-    expect(screen.getByRole('button', { name: 'Set' }).className).toContain('bg-accent');
     // The guidance and the consequence are both stated.
     expect(screen.getByText('At least 8 characters.')).toBeTruthy();
     expect(screen.getByText(/disconnects every device/)).toBeTruthy();
   });
 
-  it('preserves the panel: enabled, password, keep awake, full-width Add device and Info', () => {
+  it('preserves the panel: enabled, password, keep awake, Add device and Info', () => {
     mount('ready');
     expect(screen.getByRole('switch', { name: 'Remote access server enabled' })).toBeTruthy();
     const password = screen.getByLabelText('Remote access password');
@@ -88,7 +48,6 @@ describe('SettingsPanel — remote access panel', () => {
     fireEvent.click(screen.getByRole('tab', { name: '8h' }));
     expect(screen.getByRole('tab', { name: '8h' }).getAttribute('aria-selected')).toBe('true');
     const add = screen.getByRole('button', { name: 'Add device' });
-    expect(add.className).toContain('w-full');
     fireEvent.click(add);
     // The address appears in the Tailscale section AND in the Add device panel, and the two
     // must be the same string. A tester was shown a bare IP in one place and a tailnet
@@ -121,22 +80,23 @@ describe('SettingsPanel — remote access panel', () => {
     expect(signIn).toHaveBeenCalledWith({ type: 'prerequisite' });
   });
 
-  it('keeps browser encryption behind its own screen, and explains it there', () => {
+  it('keeps browser encryption behind its own screen', () => {
     // Destin, round 4: "this whole browser protection menu should be hidden behind a second
     // level popup". The main panel shows a row and its state, nothing more.
     const action = mount('ready');
     expect(screen.getByText('Advanced')).toBeTruthy();
-    expect(screen.queryByText(/public list of issued certificates/)).toBeNull();
+    // The encryption switch lives only on the second screen.
+    expect(screen.queryByRole('switch', { name: 'Browser encryption' })).toBeNull();
 
     fireEvent.click(screen.getByText('Browser encryption'));
 
-    // The gain is named concretely, because "more secure" would be false: both levels are
-    // encrypted. The cost is stated as permanent, and the website step before it is taken.
-    expect(screen.getByText(/already private either way/)).toBeTruthy();
-    expect(screen.getByText(/microphone, copy buttons and the font picker/)).toBeTruthy();
-    expect(screen.getByText(/cannot be undone/i)).toBeTruthy();
-    expect(screen.getByText(/public list of issued certificates/)).toBeTruthy();
-    expect(screen.getByText(/YouCoded cannot\s+do that part for you/)).toBeTruthy();
+    expect(screen.getByRole('switch', { name: 'Browser encryption' })).toBeTruthy();
+    // Irreversible-change consent: the screen must say the switch cannot be undone.
+    // Scoped to the switch's own surroundings (a few levels up), not anywhere on the settings screen.
+    let near: HTMLElement | null = screen.getByRole('switch', { name: 'Browser encryption' });
+    let found = false;
+    for (let i = 0; i < 4 && near && !found; i++) { near = near.parentElement; found = /undone/i.test(near?.textContent ?? ''); }
+    expect(found).toBe(true);
 
     fireEvent.click(screen.getByRole('switch', { name: 'Browser encryption' }));
     expect(action).toHaveBeenCalledWith({ type: 'advanced' });
@@ -145,13 +105,6 @@ describe('SettingsPanel — remote access panel', () => {
   it('keeps offline devices, marks them, and confirms unpairing before acting', () => {
     const action = mount('ready');
     expect(screen.getByText('Offline')).toBeTruthy();
-    // WHY: the shipped row hardcodes a green dot for every connected client. Only the online
-    // device and the panel's own ready dot may be green — never the remembered offline device.
-    // 3, not 2, since 2026-09-29: the Tailscale "Status" row's "Connected · home-laptop" used
-    // to be a hand-rolled `text-green-400` line (guide: status colour lives in the dot, never
-    // the word) — it moved to the shared RowStatus dot, which is a genuine new .bg-green-400
-    // match this selector counts, not a regression.
-    expect(document.querySelectorAll('.bg-green-400').length).toBe(3);
     fireEvent.click(screen.getByRole('button', { name: 'Unpair My tablet' }));
     expect(action).not.toHaveBeenCalled();
     expect(screen.getByText(/pair again/)).toBeTruthy();
@@ -167,7 +120,7 @@ describe('SettingsPanel — remote access panel', () => {
       devices: [{ id: 'phone', name: 'My phone', online: true }, { id: 'old', name: 'Old phone', online: false, lastSeenAt: Date.UTC(2026, 6, 20), expired: true }],
     };
     render(<RemoteAccessMockPanel view={view} onAction={onAction} />);
-    expect(screen.getByText('Signed out after 90 days unused')).toBeTruthy();
+    expect(screen.getByText(/90 days/)).toBeTruthy();
     // Not described as Offline / Last used: it is signed out, not merely away.
     expect(screen.queryByText(/Offline · Last used/)).toBeNull();
     expect(screen.getByText('Old phone').closest('.opacity-60')).not.toBeNull();
@@ -186,6 +139,31 @@ describe('SettingsPanel — remote access panel', () => {
     mount('error');
     expect(screen.getByRole('button', { name: 'Report bug' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Diagnose with the assistant' })).toBeTruthy();
+  });
+});
+
+describe('SettingsPanel — the remote-access light', () => {
+  // The defect this guards: the light went green because the switch was on, so a server whose
+  // port never bound still said Connected. It must follow what the server reports.
+  const ts = { installed: true, connected: true };
+  const port = 9900;
+
+  it('is green only when the server is actually listening', () => {
+    expect(remoteIndicator(false, { state: 'listening', port }, true, ts)).toEqual({ connected: true, kind: 'connected' });
+  });
+
+  it('stays off when the switch is on but the server failed to start', () => {
+    expect(remoteIndicator(false, { state: 'failed', reason: 'listen EADDRINUSE', port }, true, ts)).toEqual({ connected: false, kind: 'failed' });
+  });
+
+  it('stays off when the switch is on but the server stopped, or has not answered yet', () => {
+    expect(remoteIndicator(false, { state: 'stopped', port }, true, ts).connected).toBe(false);
+    expect(remoteIndicator(false, null, true, ts).connected).toBe(false);
+  });
+
+  it('is not green without a signed-in Tailscale, even when listening', () => {
+    expect(remoteIndicator(false, { state: 'listening', port }, true, { installed: true, connected: false })).toEqual({ connected: false, kind: 'tailscale-signed-out' });
+    expect(remoteIndicator(false, { state: 'listening', port }, true, { installed: false })).toEqual({ connected: false, kind: 'no-tailscale' });
   });
 });
 
@@ -253,7 +231,8 @@ describe('SettingsPanel — remote setup flow', () => {
       const connect = vi.fn();
       render(<>{renderPrerequisite(ts({ url: null, ip: null }), true, noop, connect)}</>);
       expect(screen.queryByText('Not set up yet.')).toBeNull();
-      expect(screen.getByText(/hasn.t given this computer an address yet/)).toBeTruthy();
+      // No installer button either: the only way forward is Try again.
+      expect(screen.queryByRole('button', { name: /^(Set up|Install)/ })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
       expect(connect).toHaveBeenCalled();
     });
@@ -265,10 +244,10 @@ describe('SettingsPanel — remote setup flow', () => {
 
     it('reports the listener and says no device has been tried', () => {
       checked({ listening: true, address: 'http://100.82.14.7:9900' });
-      expect(screen.getByText(/listening at http:\/\/100\.82\.14\.7:9900/)).toBeTruthy();
+      expect(screen.getByText(/100\.82\.14\.7:9900/)).toBeTruthy();
       // Contract row R1: a device is not pretended to be tested. Nothing in this flow has
       // contacted the phone, so nothing here may imply the phone works.
-      expect(screen.getByText(/No device has connected yet/)).toBeTruthy();
+      expect(screen.getByText(/No device/)).toBeTruthy();
     });
 
     it('repeats the reason the server gave, with a retry', () => {

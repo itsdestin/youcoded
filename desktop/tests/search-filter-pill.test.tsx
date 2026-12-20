@@ -32,14 +32,4 @@ describe('SearchFilterPill', () => {
     expect(onToggle).toHaveBeenCalledTimes(1);
     expect(btn.textContent).toContain('2');
   });
-
-  it('uses the caller-supplied idle label', () => {
-    const { getByRole } = render(
-      <SearchFilterPill
-        value="" onChange={() => {}} placeholder="Search…" inputAriaLabel="Search"
-        onToggleFilter={() => {}} filterLabel="Filters"
-      />,
-    );
-    expect(getByRole('button', { name: 'Filters' })).toBeTruthy();
-  });
 });

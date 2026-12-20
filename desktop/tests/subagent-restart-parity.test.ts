@@ -92,6 +92,7 @@ describe('helper cards after a restart: skipping the start-up replay changes not
     const { subagentsDir, helperPath } = setup({ turns: 5, agentTurn: 3 });
     const live = await resume(subagentsDir, replayExisting);
     fs.appendFileSync(helperPath, helperLine('h-3', 'toolu_H3', '/three') + '\n');
+    // settle: negative — the held-back line must stay unemitted for the whole window.
     await wait(1500);
     // Pre-existing behaviour, identical before and after the change: the live index never learns the
     // pre-restart parent, so the new line is held back (not emitted) in BOTH modes. Pinned so a later

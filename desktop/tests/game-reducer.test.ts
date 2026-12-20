@@ -92,7 +92,7 @@ describe('gameReducer — challenges (account identity)', () => {
     const state: GameState = { ...withUsers([bob]), screen: 'waiting' };
     const next = gameReducer(state, { type: 'CHALLENGE_FAILED', target: 'github:2' });
     expect(next.screen).toBe('lobby');
-    expect(next.partyError).toBe('Bob is no longer online.');
+    expect(next.partyError).toContain('Bob'); // the visible name, not the account id
   });
 
   it('CLEAR_CHALLENGE clears all challenge fields', () => {

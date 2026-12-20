@@ -49,7 +49,9 @@ function startupRequires(file: string): string[] {
     fileName: file.endsWith('.tsx') ? 'virtual.tsx' : 'virtual.ts', // a virtual name: the real path makes tsc try to write over the source
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
-  const sf = ts.createSourceFile(file, js, ts.ScriptTarget.ES2022, true);
+  // WHY forward slashes (Windows CI, 2026-12-09): TypeScript stops with "Debug Failure. Expected D:/… === D:\\…" when a
+  // .json file's name reaches it with Windows back-slashes; the name is only a label here.
+  const sf = ts.createSourceFile(file.replace(/\\/g, '/'), js, ts.ScriptTarget.ES2022, true);
   const out: string[] = [];
   const visit = (n: ts.Node) => {
     if (ts.isFunctionLike(n) || ts.isClassLike(n)) return;
@@ -108,7 +110,7 @@ describe('startup does not load features nobody has used yet', () => {
         if (hit) problems.push(`${f} via ${show(hit)}`);
       }
       expect(problems).toEqual([]);
-    });
+    }, 120_000); // WHY: walks every file startup loads, 15 s alone; a full run on a busy machine passed the default 30 s
   }
 
   it('the walker sees a known static import (so a pass above means something)', () => {

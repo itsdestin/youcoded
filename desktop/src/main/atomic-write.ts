@@ -9,7 +9,7 @@ import path from 'path';
 
 // WHY a per-call counter on top of the pid: `.tmp.<pid>` alone is the SAME name for every write in this
 // process, so two overlapping writes to one target both write the same tmp path — the first rename moves
-// it away and the second rename throws ENOENT (the cross-OS CI flake in sync-service.test.ts). pid keeps
+// it away and the second rename throws ENOENT (the cross-OS CI flake in backup-health-check.test.ts). pid keeps
 // the dev instance and the built app apart; the counter keeps calls apart.
 let atomicWriteSeq = 0;
 

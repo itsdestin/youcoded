@@ -1438,6 +1438,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // finishes after 2.5 s, like the ChatGPT and OpenRouter fakes above.
   const signInPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('signIn') : null;
   let claudeSignInTimer: ReturnType<typeof setTimeout> | null = null;
+  const installListeners = new Set<(p: any) => void>();
+  let lastInstallFrame: any = null;
   // WHY `?signIn=failed` (overnight bug hunt, 2026-12-10): pictures the "Signing in failed." card that main
   // reports when Claude Code's login process exits early — same words as main's SIGN_IN_ENDED_MESSAGE.
   let claudeSignInFailed: string | null = null;
@@ -1456,10 +1458,30 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     cancelSignIn: async () => { if (claudeSignInTimer) clearTimeout(claudeSignInTimer); claudeSignInTimer = null; return true; },
     // First-run local models (F-5): a short wait, then installed but signed out —
     // what a real install leaves behind before the Claude sign-in.
+    // `?ccInstall=wait` never finishes and `?ccInstall=fail` is refused: the two states of Install on Start
+    // (design deck 2026-12-03, D-3) that no real photo run could reach. The reply has the real channel's shape.
+    // Redesign 2026-12-09: the wait states report progress frozen at 84 of 212 MB so pictures are deterministic.
+    // `?ccInstall=wait` = known total, `wait-unknown` = MB received but no total (the sweeping bar), `wait-blind` = nothing seen yet.
     install: async () => {
-      await new Promise((resolve) => setTimeout(resolve, 2500));
+      const pin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('ccInstall') : null;
+      if (pin === 'wait' || pin === 'wait-unknown' || pin === 'wait-blind') {
+        const frame = pin === 'wait' ? { running: true, receivedBytes: 84_000_000, totalBytes: 212_000_000 }
+          : pin === 'wait-unknown' ? { running: true, receivedBytes: 84_000_000, totalBytes: null }
+          : { running: true, receivedBytes: null, totalBytes: null };
+        lastInstallFrame = frame;
+        for (const l of installListeners) l(frame);
+        await new Promise(() => {});
+      }
+      await new Promise((resolve) => setTimeout(resolve, pin === 'fail' ? 0 : 2500));
+      if (pin === 'fail') return { success: false, error: 'The download did not finish. Check your internet connection.' };
       claudeCodeStatus = { state: 'signed-out' };
-      return true;
+      return { success: true };
+    },
+    onInstallProgress: (cb: (p: any) => void) => {
+      installListeners.add(cb);
+      // A screen that mounts after the install began still sees where it stands (the real channel re-sends on every change).
+      if (lastInstallFrame) cb(lastInstallFrame);
+      return () => { installListeners.delete(cb); };
     },
   };
 
@@ -2140,8 +2162,12 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // sentence a word at a time — the same sentence the speech bench used — so
   // the live-words treatment (deck Q-2: a grey tail that settles) and the
   // first-run card (Q-5) can be judged in the workbench without a microphone.
+  // WHY voiceHold (what-changed run 9, 2026-11-08): a picture of the mic mid-sentence caught whichever word the
+  // fake had reached — a different one every time — so two pictures of the same code never matched. With
+  // `voiceHold=<n>` the fake stops after n words and keeps listening, so a screen shows the same words every time.
   const voice = createVoiceMock(
     typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('voice'),
+    { holdAt: typeof location === 'undefined' ? undefined : Number(new URLSearchParams(location.search).get('voiceHold')) || undefined },
   );
 
   const defaults: Ns<'defaults'> = {
@@ -2528,6 +2554,14 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       const st = await base();
       const events = st.recentEvents.filter((e: { type: string }) => e.type !== 'error');
       if (syncSwitch === 'auth-error') return { ...st, recentEvents: [...events, { type: 'error', spaceId: 'personal', at: SYNC_NOW - 30_000, errorCode: 'github-auth', message: 'GitHub sign-in expired — reconnect your GitHub account in the Sync settings' }] };
+      // The three pauses security hardening added (2026-10-30), with the words main sends: main/github-client.ts repoPublicError,
+      // main/sync-spaces/repo-visibility.ts repoUncheckedError, main/sync-spaces/repo-trust.ts untrustedRepoError. The panel shows its
+      // own plain summary and keeps these under "Show details"; copied here because the renderer cannot import main-process files.
+      const pause = syncSwitch === 'repo-public' ? { errorCode: 'repo-public', message: 'Sync is paused because the GitHub repository "you/youcoded-personal" is public, so anyone could read what YouCoded syncs there. Make it private on GitHub (Settings, then Danger Zone), or delete it so YouCoded can create a private one, then try again.' }
+        : syncSwitch === 'repo-unconfirmed' ? { errorCode: undefined, message: 'Sync is paused because YouCoded couldn\'t confirm that the GitHub repository "you/youcoded-personal" is private. It will check again shortly. If this keeps happening, make sure you\'re connected to GitHub in the Sync settings.' }
+        : syncSwitch === 'folder-untrusted' ? { errorCode: 'sync-repo-untrusted', message: 'This folder came with its own hidden sync data that YouCoded did not create, so sync is paused for it. If you trust the folder, delete or rename the ".youcoded" folder inside it and sync will start fresh. (unexpected setting core.fsmonitor)' }
+        : null;
+      if (pause) return { ...st, recentEvents: [...events, { type: 'error', spaceId: 'personal', at: SYNC_NOW - 30_000, ...pause }] };
       if (syncSwitch === 'oversize') return { ...st, recentEvents: events, oversize: [{ spaceId: 'personal', files: ['Conversations/claude/transcripts/youcoded-dev/84ee31a9.jsonl', 'Conversations/claude/transcripts/youcoded-dev/b4c2255f.jsonl'] }], oversizeLimitMb: 50 };
       return { ...st, recentEvents: events };
     };
@@ -3241,6 +3275,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // (fixtures/artifacts.ts studentSessionFiles — why every session is there).
     listSession: async (sessionId: string) => {
       if (filesRefused()) return refuseAsToday('artifacts:list-session');
+      // `?files=none`: a conversation that has touched no files yet, so the drawer's empty state can be photographed.
+      // Same answer shape as the real channel (an ok list with no rows); no new channel.
+      if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('files') === 'none') return { ok: true, artifacts: [] };
       return { ok: true, artifacts: withRemoteRows(studentSwitch ? studentSessionFiles() : sessionArtifacts(sessionId)) };
     },
     listProject: async (projectId: string) => ({
@@ -3800,16 +3837,24 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     },
   ];
   let gitStagedCount = 0;
+  const gitError = typeof location !== 'undefined' && new URLSearchParams(location.search).get('git') === 'error';
+  const gitClean = typeof location !== 'undefined' && new URLSearchParams(location.search).get('git') === 'clean';
   const gitSubs = new Set<() => void>();
   const gitFireChanged = () => gitSubs.forEach((cb) => cb());
   const git = {
     fileStatus: async (): Promise<GitFileStatusResult> => ({
       ok: true, isRepo: true, branch: 'session/ui-consistency-audit',
-      counts: { added: 4, removed: 1 }, hasHistory: true, staged: gitStagedCount > 0, conflicted: false,
+      counts: gitClean ? null : { added: 4, removed: 1 }, hasHistory: true, staged: gitStagedCount > 0, conflicted: false,
     }),
-    fileReview: async (): Promise<GitFileReviewResult> => ({
+    fileReview: async (): Promise<GitFileReviewResult> => gitError ? ({
+      // `?git=error`: the real handler's own failure answer (ok:false with git's words), not a rejected call.
+      ok: false, error: 'fatal: not a git repository (or any of the parent directories): .git', isRepo: true, branch: null,
+      uncommitted: null, log: [], hasMore: false, stagedCount: 0,
+    }) : ({
       ok: true, isRepo: true, branch: 'session/ui-consistency-audit',
-      uncommitted: {
+      // `?git=clean`: the file has nothing uncommitted (the real answer is `uncommitted: null` for an unchanged file),
+      // so the review shows only its history.
+      uncommitted: gitClean ? null : {
         hunks: [GIT_HUNK], counts: { added: 4, removed: 1 }, staged: gitStagedCount > 0,
         untracked: false, inHead: true, binary: false, conflicted: false,
       },
@@ -4261,7 +4306,13 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       }
       return new Promise(() => {});
     },
-    download: async () => ({ jobId: 'wb-update-1', filePath: '/home/destin/Downloads/YouCoded-1.3.0.AppImage' }),
+    // `?updateDownloadError=<code>`: the download is refused the way main refuses it, with an UpdateInstallError's own
+    // `<code>: <detail>` message (update-installer.ts), so the panel draws that code's real sentence.
+    download: async () => {
+      const code = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('updateDownloadError') : null;
+      if (code) throw new Error(`${code}: refusing rollback: 1.3.0 < highest installed 1.3.4`);
+      return { jobId: 'wb-update-1', filePath: '/home/destin/Downloads/YouCoded-1.3.0.AppImage' };
+    },
     cancel: async () => undefined,
     launch: async (jobId: string): Promise<UpdateLaunchResult> => {
       if (!updateInstall) return { success: true, quitPending: false, fallback: 'browser' };
@@ -4331,6 +4382,16 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     } } } : {}),
     skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, openrouter, claudeCode, network, search, performance: perfMock,
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
+    // WHY only with `?github=code` (coverage batch C): the "Connect GitHub" modal shows a one-time code that a real GitHub
+    // hands out mid-flow. This answers with a fixed sample code and never finishes; without the switch the page keeps
+    // treating GitHub as unavailable, exactly as before, so no existing picture changes.
+    ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('github') === 'code' ? { github: {
+      status: async () => ({ installed: true, authed: false }),
+      connectStart: async () => ({ userCode: 'WDJB-MJHT', verificationUri: 'https://github.com/login/device', expiresAt: Date.now() + 15 * 60_000 }),
+      connectCancel: async () => ({ ok: true }),
+      onConnectDone: () => () => {},
+      disconnect: async () => ({ ok: true }),
+    } } : {}),
     pages: createPagesMock(activeScenario),
     office: createOfficeMock(activeScenario === 'empty'),
     docComments: createDocCommentsMock(activeScenario === 'empty'),
@@ -4830,6 +4891,10 @@ const OFFICE_PAGE: PageDocument = { ...OFFICE_PAGE_SUMMARY, html: '', data: null
  *  content, as Destin reviewed them. */
 function createOfficeMock(empty: boolean): OfficeBridge {
   const HOUR = 3_600_000;
+  // `?office=<state>` (coverage batch B): the failure states a real host can answer with — `failed` (status cannot be read),
+  // `unavailable` (a build with no Office add-on), `versions-error` / `versions-empty` (the history list). Each mirrors a
+  // real channel's own answer (rejecting, `available: false`, an empty list); nothing here is a new channel.
+  const state = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('office');
   const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
   // WHY `let` lists (card #143 design stage): Home's Rename, Make a copy and Remove from Recent
   // change them, and the next status answer must show it — as main's would.
@@ -4852,8 +4917,16 @@ function createOfficeMock(empty: boolean): OfficeBridge {
   const everywhere = () => [...recent, ...projectFiles];
   const withName = (f: OfficeFile, name: string): OfficeFile => ({ ...f, name, path: `${f.path.slice(0, f.path.lastIndexOf('/') + 1)}${name}` });
   let created = 0;
+  let statusCalls = 0;
   return {
-    status: async () => ({ available: true, recent, project: empty ? null : { name: 'community-garden', files: projectFiles } }),
+    status: async () => {
+      // WHY the `-later` switches (coverage batch C): the Pages list hides Office whenever the FIRST status answer is a failure or
+      // "not available", so Office's own failed / not-included notices are reached only when a later answer differs. These answer
+      // the list normally, then fail (or say unavailable) for Office's own request.
+      const nth = ++statusCalls;
+      if (state === 'failed' || (state === 'failed-later' && nth > 1)) throw new Error('Mock failure (office.status)');
+      return { available: state !== 'unavailable' && !(state === 'unavailable-later' && nth > 1), recent, project: empty ? null : { name: 'community-garden', files: projectFiles } };
+    },
     // MOCK_ONLY (card #143): Home's row actions, designed ahead of main (mock-only.ts).
     rename: async (path, newName) => {
       const f = everywhere().find((x) => x.path === path);
@@ -4915,7 +4988,8 @@ function createOfficeMock(empty: boolean): OfficeBridge {
     // "Save a copy…" answers as main would for a failed save whose translation worked.
     saveCopy: async (_token, mode) => (mode === 'check' ? { ok: true, possible: true } : { ok: true, folder: 'Documents', path: '/home/you/Documents/Garden plan (copy).docx', ...(mode === 'again' ? { unchanged: true } : {}) }),
     versions: async () => {
-      if (empty) return [];
+      if (state === 'versions-error') throw new Error('Mock failure (office.versions)');
+      if (empty || state === 'versions-empty') return [];
       const v = (id: string, h: number, reason: OfficeVersion['reason']): OfficeVersion => ({ id, at: ago(h * HOUR), reason, bytes: 37_000 });
       return [v('v4', 0.1, 'autosave'), v('v3', 0.4, 'opened'), v('v2', 3, 'autosave'), v('v1', 26, 'opened')];
     },
@@ -4928,7 +5002,7 @@ const VOICE_SCRIPT = "Can you look at the budget spreadsheet I sent yesterday? R
 /** A self-contained fake of `window.claude.voice`. Exported so the compare view
  *  can mount one composer per readiness state on ONE page (each pane swaps its
  *  own instance in before its InputBar mounts — see registry.tsx `voice-mic`). */
-export function createVoiceMock(initial: string | null, opts: { loopReset?: boolean } = {}): NonNullable<Window['claude']['voice']> {
+export function createVoiceMock(initial: string | null, opts: { loopReset?: boolean; holdAt?: number } = {}): NonNullable<Window['claude']['voice']> {
   const engine = 'Parakeet';
   let readiness: VoiceReadiness =
     initial === 'needs-download' ? { state: 'needs-download', engine, sizeMb: 639 }
@@ -5001,6 +5075,7 @@ export function createVoiceMock(initial: string | null, opts: { loopReset?: bool
         // being reviewed behaves like the one that ships.
         emit({ type: 'heartbeat' });
         // The silence stop (Q-3): the script ends, two quiet seconds pass, the mic closes itself.
+        if (opts.holdAt && words >= opts.holdAt) return;   // held for a picture: still listening, no more words
         if (words < VOICE_SCRIPT.length) later(step, 300 + Math.random() * 160); else later(finish, 2000);
       };
       later(step, 450);

@@ -39,6 +39,13 @@ async function composer() {
   return { box, chip };
 }
 const typeWords = (box: HTMLTextAreaElement, v: string) => fireEvent.change(box, { target: { value: v } });
+// The tap-vs-mouse cases all start with words typed in a focused box.
+async function typedAndFocused() {
+  const r = await composer();
+  typeWords(r.box, 'Draft a reply to Maya');
+  r.box.focus();
+  return r;
+}
 const strip = () => document.querySelector('[data-chip-choice-strip]');
 
 describe('quick chip over typed words', () => {
@@ -150,9 +157,7 @@ describe('quick chip over typed words', () => {
   // A click as the browser makes it: a pointer click carries its pointerType ('' for a keyboard-made one); React reads it from there.
   const tap = (el: Element, type: string) => { const e = new MouseEvent('click', { bubbles: true, cancelable: true }); Object.defineProperty(e, 'pointerType', { value: type }); act(() => { el.dispatchEvent(e); }); };
   it('a tap leaves focus where it is (the keyboard stays up); a mouse click moves focus to Add to end', async () => {
-    const { box, chip } = await composer();
-    typeWords(box, 'Draft a reply to Maya');
-    box.focus();
+    const { box, chip } = await typedAndFocused();
     tap(chip, 'touch');
     expect(strip()).not.toBeNull();
     expect(document.activeElement).toBe(box);
@@ -162,9 +167,7 @@ describe('quick chip over typed words', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add to end' }));
   });
   it('a pen counts as touch, and a keyboard-made click counts as keyboard', async () => {
-    const { box, chip } = await composer();
-    typeWords(box, 'Draft a reply to Maya');
-    box.focus();
+    const { box, chip } = await typedAndFocused();
     tap(chip, 'pen');
     expect(document.activeElement).toBe(box);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -186,34 +189,26 @@ describe('quick chip over typed words', () => {
   const down = (el: Element, type: string) => { const e = new Event('pointerdown', { bubbles: true, cancelable: true }); Object.defineProperty(e, 'pointerType', { value: type }); act(() => { el.dispatchEvent(e); }); };
   const plainClick = (el: Element) => act(() => { el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); });
   it('a plain click after a touch pointerdown is a tap: focus stays in the box', async () => {
-    const { box, chip } = await composer();
-    typeWords(box, 'Draft a reply to Maya');
-    box.focus();
+    const { box, chip } = await typedAndFocused();
     down(chip, 'touch');
     plainClick(chip);
     expect(strip()).not.toBeNull();
     expect(document.activeElement).toBe(box);
   });
   it('a plain click after a mouse pointerdown is a mouse click: focus moves to Add to end', async () => {
-    const { box, chip } = await composer();
-    typeWords(box, 'Draft a reply to Maya');
-    box.focus();
+    const { box, chip } = await typedAndFocused();
     down(chip, 'mouse');
     plainClick(chip);
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add to end' }));
   });
   it('a touchstart alone also counts as touch', async () => {
-    const { box, chip } = await composer();
-    typeWords(box, 'Draft a reply to Maya');
-    box.focus();
+    const { box, chip } = await typedAndFocused();
     act(() => { chip.dispatchEvent(new Event('touchstart', { bubbles: true })); });
     plainClick(chip);
     expect(document.activeElement).toBe(box);
   });
   it('a keyboard click after an earlier touch is keyboard: each click uses only its own press', async () => {
-    const { box, chip } = await composer();
-    typeWords(box, 'Draft a reply to Maya');
-    box.focus();
+    const { box, chip } = await typedAndFocused();
     down(chip, 'touch');
     plainClick(chip);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -224,18 +219,14 @@ describe('quick chip over typed words', () => {
 
   const fire = (el: Element, type: string) => act(() => { el.dispatchEvent(new Event(type, { bubbles: true, cancelable: true })); });
   it('a touch press the browser cancelled (dragged off to scroll), then a keyboard click, is keyboard', async () => {
-    const { box, chip } = await composer();
-    typeWords(box, 'Draft a reply to Maya');
-    box.focus();
+    const { box, chip } = await typedAndFocused();
     down(chip, 'touch');
     fire(chip, 'pointercancel');
     plainClick(chip); // Enter / Space on the chip a moment later
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add to end' }));
   });
   it('a touchcancel clears it too', async () => {
-    const { box, chip } = await composer();
-    typeWords(box, 'Draft a reply to Maya');
-    box.focus();
+    const { box, chip } = await typedAndFocused();
     act(() => { chip.dispatchEvent(new Event('touchstart', { bubbles: true })); });
     fire(chip, 'touchcancel');
     plainClick(chip);
@@ -244,9 +235,7 @@ describe('quick chip over typed words', () => {
   it('a press that ended without a click and a keyboard click well after the finger lifted is keyboard', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
-      const { box, chip } = await composer();
-      typeWords(box, 'Draft a reply to Maya');
-      box.focus();
+      const { box, chip } = await typedAndFocused();
       down(chip, 'touch');
       fire(chip, 'pointerup');
       vi.setSystemTime(Date.now() + 900);
@@ -255,9 +244,7 @@ describe('quick chip over typed words', () => {
     } finally { vi.useRealTimers(); }
   });
   it('the normal tap (pointerdown, pointerup, click a moment later) is still a tap', async () => {
-    const { box, chip } = await composer();
-    typeWords(box, 'Draft a reply to Maya');
-    box.focus();
+    const { box, chip } = await typedAndFocused();
     down(chip, 'touch');
     fire(chip, 'pointerup');
     plainClick(chip);

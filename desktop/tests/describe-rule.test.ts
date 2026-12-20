@@ -2,77 +2,84 @@ import { describe, it, expect } from 'vitest';
 import { describeRule, ruleKind } from '../src/renderer/components/permissions/describe-rule';
 
 describe('describeRule', () => {
+  // WHY: this is a permissions screen. The verbs are copy and are not pinned; the width, subject,
+  // grouping and the no-leak rules are what tell a person how much they have allowed.
   it('describes admin approvals by their actual scope, never an internal tool id', () => {
-    expect(describeRule({ tool: 'AdminFullAuto', action: 'allow', match: 'exact' })).toEqual({ verb: 'Run passwordless admin commands in Full Auto', subject: undefined, width: 'tool-wide' });
-    expect(describeRule({ tool: 'Bash', pattern: 'sudo true', action: 'allow', match: 'exact' })).toEqual({ verb: 'Run', subject: 'sudo true', width: 'exact' });
+    const admin = describeRule({ tool: 'AdminFullAuto', action: 'allow', match: 'exact' });
+    expect(admin.width).toBe('tool-wide');
+    expect(admin.subject).toBeUndefined();
+    expect(admin.verb).not.toContain('AdminFullAuto');
+    const bash = describeRule({ tool: 'Bash', pattern: 'sudo true', action: 'allow', match: 'exact' });
+    expect(bash).toMatchObject({ subject: 'sudo true', width: 'exact' });
     expect(ruleKind({ tool: 'AdminFullAuto', action: 'allow' })).toBe('commands');
     expect(ruleKind({ tool: 'Bash', action: 'allow' })).toBe('commands');
   });
-  it('renders a Bash grant as the command it runs', () => {
-    expect(describeRule({ tool: 'Bash', pattern: 'git push origin main', action: 'allow' }))
-      .toEqual({ verb: 'Run', subject: 'git push origin main', width: 'exact' });
-  });
 
-  it('renders file tools with their path', () => {
-    expect(describeRule({ tool: 'Edit', pattern: 'src/a.ts', action: 'allow' }))
-      .toEqual({ verb: 'Edit', subject: 'src/a.ts', width: 'exact' });
-    expect(describeRule({ tool: 'Write', pattern: 'src/b.ts', action: 'allow' }))
-      .toEqual({ verb: 'Create or overwrite', subject: 'src/b.ts', width: 'exact' });
+  it('keeps the command or path as the subject of a grant', () => {
+    expect(describeRule({ tool: 'Bash', pattern: 'git push origin main', action: 'allow' }))
+      .toMatchObject({ subject: 'git push origin main', width: 'exact' });
+    const edit = describeRule({ tool: 'Edit', pattern: 'src/a.ts', action: 'allow' });
+    const write = describeRule({ tool: 'Write', pattern: 'src/b.ts', action: 'allow' });
+    expect(edit).toMatchObject({ subject: 'src/a.ts', width: 'exact' });
+    expect(write).toMatchObject({ subject: 'src/b.ts', width: 'exact' });
+    expect(edit.verb).not.toBe(write.verb);
   });
 
   it('names the server and tool for an MCP grant', () => {
-    expect(describeRule({ tool: 'mcp__github__create_issue', action: 'allow' }))
-      .toEqual({ verb: 'Use the create_issue tool from the github connection', width: 'exact' });
+    const d = describeRule({ tool: 'mcp__github__create_issue', action: 'allow' });
+    expect(d.verb).toContain('create_issue');
+    expect(d.verb).toContain('github');
+    expect(d.width).toBe('exact');
   });
 
   // A server id containing a double underscore must not swallow the tool name.
   it('splits an MCP id on the FIRST separator after the prefix', () => {
-    expect(describeRule({ tool: 'mcp__my__server__do_thing', action: 'allow' }).verb)
-      .toBe('Use the server__do_thing tool from the my connection');
+    const verb = describeRule({ tool: 'mcp__my__server__do_thing', action: 'allow' }).verb;
+    expect(verb).toContain('server__do_thing');
+    expect(verb).toMatch(/\bmy\b/);
   });
 
   it('flags a pattern-less grant as tool-wide', () => {
-    expect(describeRule({ tool: 'Write', action: 'allow' }))
-      .toEqual({ verb: 'Create or overwrite', subject: undefined, width: 'tool-wide' });
+    expect(describeRule({ tool: 'Write', action: 'allow' })).toMatchObject({ subject: undefined, width: 'tool-wide' });
   });
 
   // The type permits deny; nothing writes one today, but the UI must not
   // render a deny rule as though it were a grant.
-  it('describes a deny rule as a block', () => {
-    expect(describeRule({ tool: 'Bash', pattern: 'sudo *', action: 'deny' }))
-      .toEqual({ verb: 'Never run', subject: 'sudo *', width: 'exact' });
+  it('describes a deny rule as a block, not a grant', () => {
+    const deny = describeRule({ tool: 'Bash', pattern: 'sudo *', action: 'deny' });
+    const allow = describeRule({ tool: 'Bash', pattern: 'sudo *', action: 'allow' });
+    expect(deny.verb).not.toBe(allow.verb);
+    expect(deny.verb).toMatch(/never|not|block|deny/i);
+    expect(deny).toMatchObject({ subject: 'sudo *', width: 'exact' });
   });
 
   it('falls back to the tool name for an unknown tool', () => {
-    expect(describeRule({ tool: 'SomeFutureTool', pattern: 'x', action: 'allow' }))
-      .toEqual({ verb: 'Use SomeFutureTool', subject: 'x', width: 'exact' });
+    const d = describeRule({ tool: 'SomeFutureTool', pattern: 'x', action: 'allow' });
+    expect(d.verb).toContain('SomeFutureTool');
+    expect(d).toMatchObject({ subject: 'x', width: 'exact' });
   });
 
-  // Fix 1 — remembered Task grants must read as plain language, never the raw
-  // `${charter}:${work_dir}` envelope key task.ts's permissionSubject mints,
-  // and never say "Task" out loud (model-facing vocabulary; the spec's word
-  // for the user is "specialist").
-  describe('Task grants (plain-language specialist copy)', () => {
-    it('renders a read-only charter subject', () => {
-      expect(describeRule({ tool: 'Task', pattern: 'read-only:/home/x/proj', action: 'allow' }))
-        .toEqual({ verb: 'Let a read-only specialist work in', subject: '/home/x/proj', width: 'exact' });
+  // Remembered Task grants must never show the raw `${charter}:${work_dir}` key or say "Task" out loud.
+  describe('Task grants', () => {
+    it('shows only the folder as the subject, and read-only reads differently from read-write', () => {
+      const ro = describeRule({ tool: 'Task', pattern: 'read-only:/home/x/proj', action: 'allow' });
+      const rw = describeRule({ tool: 'Task', pattern: 'read-write:/home/x/proj', action: 'allow' });
+      expect(ro).toMatchObject({ subject: '/home/x/proj', width: 'exact' });
+      expect(rw).toMatchObject({ subject: '/home/x/proj', width: 'exact' });
+      expect(ro.verb).not.toBe(rw.verb);
+      for (const d of [ro, rw]) expect(`${d.verb} ${d.subject}`).not.toMatch(/read-only:|read-write:|\bTask\b/);
     });
 
-    it('renders a read-write charter subject', () => {
-      expect(describeRule({ tool: 'Task', pattern: 'read-write:/home/x/proj', action: 'allow' }))
-        .toEqual({ verb: 'Let a specialist edit files in', subject: '/home/x/proj', width: 'exact' });
-    });
-
-    // The unknown-agent fallback in task.ts's permissionSubject — no charter
-    // prefix, just the bare work_dir.
     it('renders a bare-path pattern (unknown-agent fallback) without a charter prefix', () => {
       expect(describeRule({ tool: 'Task', pattern: '/home/x/proj', action: 'allow' }))
-        .toEqual({ verb: 'Let a specialist work in', subject: '/home/x/proj', width: 'exact' });
+        .toMatchObject({ subject: '/home/x/proj', width: 'exact' });
     });
 
-    it('renders a pattern-less Task grant as broad, in plain language', () => {
-      expect(describeRule({ tool: 'Task', action: 'allow' }))
-        .toEqual({ verb: 'Let specialists work anywhere in this project', width: 'tool-wide' });
+    it('renders a pattern-less Task grant as broad', () => {
+      const d = describeRule({ tool: 'Task', action: 'allow' });
+      expect(d.width).toBe('tool-wide');
+      expect(d.subject).toBeUndefined();
+      expect(d.verb).not.toMatch(/\bTask\b/);
     });
 
     it('groups under "commands", not the "other" catch-all', () => {
@@ -80,50 +87,40 @@ describe('describeRule', () => {
     });
   });
 
-  // D2 (2026-08-26): a grant on a FILE-DEFINED helper carries the helper's own
-  // id and its file's content hash — `read-only:file:code-reviewer@a1b2c3d4e5f6`
-  // (everywhere) or `read-write:/work/proj:file:repo-worker@…` (that folder
-  // only). Rendered by the plain charter branches these read as a DIRECTORY
-  // literally named "file:code-reviewer@a1b2c3…": internal syntax on a screen
-  // written for non-developers, naming no helper the user recognises, and
-  // describing the everywhere-grant as if it were pinned to a place. The words
-  // ARE the feature here, so they are what these pin.
-  describe('file-defined helper grants (D2)', () => {
-    it('a user-folder grant reads as covering every project, with no subject to imply a place', () => {
-      expect(describeRule({ tool: 'Task', pattern: 'read-write:file:docs-writer@aaaaaaaaaaaa', action: 'allow' }))
-        .toEqual({ verb: 'Let the docs-writer specialist edit files in every project', subject: undefined, width: 'exact' });
+  // A grant on a FILE-DEFINED helper carries the helper's id and its file's content hash. Those are
+  // internal syntax on a screen for non-developers and must never reach the person.
+  describe('file-defined helper grants', () => {
+    it('a user-folder grant covers every project, with no subject to imply a place', () => {
+      const d = describeRule({ tool: 'Task', pattern: 'read-write:file:docs-writer@aaaaaaaaaaaa', action: 'allow' });
+      expect(d.subject).toBeUndefined();
+      expect(d.width).toBe('exact');
+      expect(d.verb).toContain('docs-writer');
+      expect(d.verb).toMatch(/every project/i);
     });
 
     it('a project-scoped grant names the folder it is pinned to', () => {
-      expect(describeRule({ tool: 'Task', pattern: 'read-only:/work/proj:file:repo-reviewer@bbbbbbbbbbbb', action: 'allow' }))
-        .toEqual({ verb: 'Let the repo-reviewer specialist work in', subject: '/work/proj', width: 'exact' });
+      const d = describeRule({ tool: 'Task', pattern: 'read-only:/work/proj:file:repo-reviewer@bbbbbbbbbbbb', action: 'allow' });
+      expect(d.subject).toBe('/work/proj');
+      expect(d.verb).toContain('repo-reviewer');
     });
 
-    // The new branch runs FIRST, ahead of the two charter-prefix branches, so
-    // this is the regression that matters: a built-in's grant (no `file:`
-    // segment) must render exactly as it did before the branch existed.
-    it('a built-in grant is untouched by the new branch', () => {
+    // The file-defined branch runs first, so a built-in's grant (no `file:` segment) must be unchanged.
+    it('a built-in grant is untouched by the file-defined branch', () => {
       expect(describeRule({ tool: 'Task', pattern: 'read-write:/work/proj', action: 'allow' }))
-        .toEqual({ verb: 'Let a specialist edit files in', subject: '/work/proj', width: 'exact' });
+        .toMatchObject({ subject: '/work/proj', width: 'exact' });
       expect(describeRule({ tool: 'Task', pattern: 'read-only:/work/proj', action: 'allow' }))
-        .toEqual({ verb: 'Let a read-only specialist work in', subject: '/work/proj', width: 'exact' });
+        .toMatchObject({ subject: '/work/proj', width: 'exact' });
     });
 
-    // Review-2 minor 3: the hash part was `[0-9a-f]+`, so the one non-hex value
-    // tools/task.ts can actually substitute — the literal 'unverified', used
-    // when a definition somehow carries no fingerprint — fell through to the
-    // plain-charter branch and rendered as a directory literally named
-    // "file:docs-writer@unverified". Nothing after the final '@' is ever shown,
-    // so the sentence is the same one; only the syntax leak is gone.
-    it('reads in words even when the fingerprint is the literal "unverified"', () => {
-      expect(describeRule({ tool: 'Task', pattern: 'read-write:file:docs-writer@unverified', action: 'allow' }))
-        .toEqual({ verb: 'Let the docs-writer specialist edit files in every project', subject: undefined, width: 'exact' });
-      expect(describeRule({ tool: 'Task', pattern: 'read-only:/work/proj:file:repo-reviewer@unverified', action: 'allow' }))
-        .toEqual({ verb: 'Let the repo-reviewer specialist work in', subject: '/work/proj', width: 'exact' });
+    // The one non-hex fingerprint task.ts can substitute is the literal 'unverified'.
+    it('reads the same way when the fingerprint is the literal "unverified"', () => {
+      const d = describeRule({ tool: 'Task', pattern: 'read-write:file:docs-writer@unverified', action: 'allow' });
+      expect(d.subject).toBeUndefined();
+      expect(d.verb).toContain('docs-writer');
+      const p = describeRule({ tool: 'Task', pattern: 'read-only:/work/proj:file:repo-reviewer@unverified', action: 'allow' });
+      expect(p.subject).toBe('/work/proj');
     });
 
-    // The whole point of the branch: nothing the user reads may carry the
-    // content hash or the internal `file:` marker.
     it('never leaks the hash or the file: marker into what the screen shows', () => {
       const patterns = [
         'read-write:file:docs-writer@aaaaaaaaaaaa',
@@ -134,38 +131,35 @@ describe('describeRule', () => {
         const d = describeRule({ tool: 'Task', pattern, action: 'allow' });
         expect(`${d.verb} ${d.subject ?? ''}`).not.toContain('file:');
         expect(`${d.verb} ${d.subject ?? ''}`).not.toMatch(/@[0-9a-f]{4}/);
+        expect(`${d.verb} ${d.subject ?? ''}`).not.toContain('unverified');
       }
     });
   });
 
-  // Task 11: a specialist-keyed rule must read as what it actually is — the
-  // assistant itself never gets this permission, only a specialist working
-  // under it does. Plain language, no jargon (project constraint).
+  // A specialist-keyed rule names the specialist, never the assistant itself.
   describe('specialist-keyed rules', () => {
-    // Fix 3: the display NAME ("Worker"), never the raw internal agentType id
-    // ("worker") — every other user-facing site (e.g. tools/task.ts's error
-    // copy) names a specialist this way.
-    it('names the specialist in the verb by its DISPLAY NAME, reusing the ordinary tool verb', () => {
-      expect(describeRule({ tool: 'Bash', pattern: 'npm test*', action: 'allow', specialist: 'worker' }))
-        .toEqual({ verb: 'Let the Worker specialist run', subject: 'npm test*', width: 'exact' });
+    it('names the specialist by its display name, not its raw id', () => {
+      const scoped = describeRule({ tool: 'Bash', pattern: 'npm test*', action: 'allow', specialist: 'worker' });
+      const plain = describeRule({ tool: 'Bash', pattern: 'npm test*', action: 'allow' });
+      expect(scoped).toMatchObject({ subject: 'npm test*', width: 'exact' });
+      expect(scoped.verb).toContain('Worker');
+      expect(scoped.verb).not.toBe(plain.verb);
     });
 
     it('still reports breadth correctly for a pattern-less specialist grant', () => {
       expect(describeRule({ tool: 'Write', action: 'allow', specialist: 'worker' }))
-        .toEqual({ verb: 'Let the Worker specialist create or overwrite', subject: undefined, width: 'tool-wide' });
+        .toMatchObject({ subject: undefined, width: 'tool-wide' });
     });
 
     it('an unscoped rule (no specialist) is unaffected', () => {
-      expect(describeRule({ tool: 'Bash', pattern: 'npm test*', action: 'allow' }))
-        .toEqual({ verb: 'Run', subject: 'npm test*', width: 'exact' });
+      const d = describeRule({ tool: 'Bash', pattern: 'npm test*', action: 'allow' });
+      expect(d).toMatchObject({ subject: 'npm test*', width: 'exact' });
+      expect(d.verb).not.toMatch(/specialist/i);
     });
 
-    // A future specialist added to the registry but not yet mirrored in this
-    // file's local display-name table must still read as a name, not crash
-    // or render blank.
-    it('falls back to capitalizing an unmapped specialist id', () => {
-      expect(describeRule({ tool: 'Bash', pattern: 'x*', action: 'allow', specialist: 'archivist' }))
-        .toEqual({ verb: 'Let the Archivist specialist run', subject: 'x*', width: 'exact' });
+    // A specialist not yet in the local display-name table must still read as a name.
+    it('falls back to a capitalised name for an unmapped specialist id', () => {
+      expect(describeRule({ tool: 'Bash', pattern: 'x*', action: 'allow', specialist: 'archivist' }).verb).toContain('Archivist');
     });
   });
 

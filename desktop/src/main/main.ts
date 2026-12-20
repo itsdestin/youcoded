@@ -1563,6 +1563,16 @@ void app.whenReady().then(async () => {
   }
   perfMark('main:chore:reconcile-mcp:done');
 
+  // WHY (Destin, 2026-12-13): answer Claude Code's own first-run "Choose a Theme" question for a brand-new user, so the
+  // first Claude Code session after Install on Start goes straight on instead of asking something that means nothing in
+  // YouCoded. Never overwrites an existing choice. See claude-first-run-seed.ts.
+  try {
+    const { seedClaudeFirstRun } = require('./claude-first-run-seed');
+    log('INFO', 'Main', 'Claude Code first-run theme seed', { result: await seedClaudeFirstRun() });
+  } catch (e) {
+    log('ERROR', 'Main', 'Failed to seed Claude Code first-run answers', { error: String(e) });
+  }
+
   try {
     const { startAnnouncementService } = require('./announcement-service');
     startAnnouncementService();

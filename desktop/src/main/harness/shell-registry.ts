@@ -27,8 +27,9 @@ export const RING_LINES = 200;
 /** After a child's `exit`, how long to wait for its stdio `close` before settling
  *  the run anyway. WHY: `exit` fires before the last stdout chunk is delivered, so
  *  settling on it lost the final line of output (macOS CI, 2026-09-16). Settling on
- *  `close` alone would hang on `sleep 100 &` — a grandchild keeps the pipe open. */
-export const EXIT_DRAIN_GRACE_MS = 200;
+ *  `close` alone would hang on `sleep 100 &` — a grandchild keeps the pipe open.
+ *  Not exported: only the replaced shell-registry test read it (knip). */
+const EXIT_DRAIN_GRACE_MS = 200;
 /** Lines sent to the card per 'change' event (review G: the wire is a phone on cellular). */
 export const WIRE_TAIL_LINES = 40;
 /** Lines quoted in the finished notice. */
@@ -378,7 +379,7 @@ export class ShellRegistry extends EventEmitter {
 
   /** `longRunNoticeMs` is a test seam — production callers pass nothing and
    *  get LONG_RUN_NOTICE_MS. `runningCalls`/`wipeUpfront` are optional so
-   *  every existing direct construction (shell-registry.test.ts and
+   *  every existing direct construction (background-commands.test.ts and
    *  friends) keeps working unchanged; real wiring (native-session-host.ts)
    *  always supplies both, sharing the ONE RunningCalls instance
    *  tools/bash.ts's own foreground spawn path registers into. */

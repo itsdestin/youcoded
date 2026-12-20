@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDismissTop } from '../../hooks/use-esc-close';
 import type { ArtifactViewProps } from './types';
 import { inlineLocalAssets } from './html-inline-assets';
 import { CenterLoading } from './BinaryContent';
@@ -21,8 +22,26 @@ import { HTML_PREVIEW_CSP, previewFrameProps, withPolicyMeta } from './html-prev
 // so they are INLINED first via html-inline-assets.ts (guarded read-binary
 // IPC). A page whose assets fail to fetch degrades to the old behavior:
 // unstyled markup, not a broken pane.
+// WHY (found 2026-10-30 by using the real app): once a person clicked into a previewed page, Escape went to the page,
+// not to the app, so the viewer would not close. The frame is sealed off (opaque origin), so the app cannot listen from
+// outside; this tiny script, added to the page inside the frame, tells the app when Escape was pressed and the page
+// itself did not use it (preventDefault) — a game that uses Escape to pause keeps it.
+const ESC_BRIDGE = '<script>addEventListener("keydown",function(e){if(e.key==="Escape"&&!e.defaultPrevented)parent.postMessage({ycHtmlPreviewEsc:1},"*")})</script>';
+
 export function HtmlView({ content, absolutePath }: ArtifactViewProps) {
   const [doc, setDoc] = useState<string | null>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const dismissTop = useDismissTop();
+  const dismissRef = useRef(dismissTop);
+  dismissRef.current = dismissTop;
+  // Only this frame's own message counts — another frame or window cannot close the viewer.
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      if (e.source && e.source === frameRef.current?.contentWindow && e.data?.ycHtmlPreviewEsc) dismissRef.current();
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, []);
   useEffect(() => {
     let cancelled = false;
     setDoc(null);
@@ -34,7 +53,7 @@ export function HtmlView({ content, absolutePath }: ArtifactViewProps) {
   }, [content, absolutePath]);
 
   // Built once per document, not per render.
-  const framed = useMemo(() => (doc === null ? '' : withPolicyMeta(doc, HTML_PREVIEW_CSP)), [doc]);
+  const framed = useMemo(() => (doc === null ? '' : withPolicyMeta(doc, HTML_PREVIEW_CSP) + ESC_BRIDGE), [doc]);
   if (content === null || doc === null) {
     // WHY CenterLoading, not a bare "Loading…": the shared LoadingState names what is loading
     // (guide "File viewers" known deviation, 2026-10-13).
@@ -42,6 +61,7 @@ export function HtmlView({ content, absolutePath }: ArtifactViewProps) {
   }
   return (
     <iframe
+      ref={frameRef}
       srcDoc={framed}
       {...previewFrameProps(HTML_PREVIEW_CSP)}
       sandbox="allow-scripts allow-popups allow-forms"

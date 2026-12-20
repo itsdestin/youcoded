@@ -15,9 +15,9 @@ describe('Web search options when the read fails', () => {
       .mockResolvedValue([{ id: 'tavily', label: 'Tavily', hasKey: false }]);
     (globalThis as any).window.claude = { search: { list } };
     render(<SearchProvidersBlock />);
-    await waitFor(() => expect(screen.getByText(/Couldn't load the search options/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('alert')).toBeTruthy());
     await act(async () => { fireEvent.click(screen.getByText('Try again')); });
     await waitFor(() => expect(screen.getByText('Tavily')).toBeTruthy());
-    expect(screen.queryByText(/Couldn't load the search options/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

@@ -81,8 +81,8 @@ describe('a column is something you can reach without a mouse', () => {
     render(<ConnectFourBoard connection={connection} />);
 
     // Columns are named 1-7 for a player, not 0-6 like the array.
-    expect(screen.getByLabelText('Column 1, 0 of 6 filled, drop here')).toBeInTheDocument();
-    expect(screen.getByLabelText('Column 3, 2 of 6 filled, drop here')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Column 1\b.*\b0\b.*\b6\b/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Column 3\b.*\b2\b.*\b6\b/)).toBeInTheDocument();
   });
 
   it('drops a disc when the column is activated', () => {
@@ -138,7 +138,8 @@ describe('the keyboard gets the same preview the mouse does', () => {
     render(<ConnectFourBoard connection={connection} />);
 
     const col = columns()[1];
-    // The ghost is the only translucent-accent disc on the board.
+    // WHY kept: the ghost disc has no attribute, only its translucent-accent class, so the class is the
+    // only observable proxy; without it a keyboard player gets no preview of where the disc will land.
     const ghosts = () => document.querySelectorAll('.bg-accent\\/35');
 
     expect(ghosts()).toHaveLength(0);
@@ -150,14 +151,19 @@ describe('the keyboard gets the same preview the mouse does', () => {
 });
 
 describe('the board narrates itself', () => {
-  it('announces whose turn it is', () => {
+  it('announces whose turn it is, differently for you and your opponent', () => {
     gameState = playing();
-    render(<ConnectFourBoard connection={connection} />);
+    const { unmount } = render(<ConnectFourBoard connection={connection} />);
+    const mine = screen.getByRole('status').textContent ?? '';
+    expect(mine.trim()).not.toBe('');
+    unmount();
 
-    expect(screen.getByRole('status')).toHaveTextContent('Your turn.');
+    gameState = playing({ turnSeat: 1 });
+    render(<ConnectFourBoard connection={connection} />);
+    expect(screen.getByRole('status').textContent ?? '').not.toBe(mine);
   });
 
-  it('names who dropped the last disc and where', () => {
+  it('names who dropped the last disc and where (columns count from 1)', () => {
     const board = emptyBoard();
     board[5][0] = 2; // seat 1's disc — the opponent's, since we hold seat 0
     gameState = playing({
@@ -166,8 +172,10 @@ describe('the board narrates itself', () => {
     });
     render(<ConnectFourBoard connection={connection} />);
 
-    expect(screen.getByRole('status'))
-      .toHaveTextContent('Mira dropped in column 6. Your turn.');
+    const text = screen.getByRole('status').textContent ?? '';
+    expect(text).toContain('Mira');
+    expect(text).toMatch(/\b6\b/);
+    expect(text).not.toMatch(/\b5\b/);
   });
 
   it('stays quiet before the match starts', () => {

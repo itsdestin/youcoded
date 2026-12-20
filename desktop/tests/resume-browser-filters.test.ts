@@ -135,18 +135,13 @@ describe('groupSessions', () => {
     expect(groups.get('/p1')!.map((s) => s.sessionId)).toEqual(['b', 'c', 'a']);
   });
 
-  it('orders groups between each other by anchor in chosen direction (desc = newest first)', () => {
+  it.each([
+    ['desc = newest first', 'desc', ['/p2', '/p1']],
+    ['asc = oldest first', 'asc', ['/p1', '/p2']],
+  ] as const)('orders groups between each other by anchor in chosen direction (%s)', (_label, dir, expected) => {
     const p1Old = session({ sessionId: 'a', projectPath: '/p1', lastModified: 100 });
     const p2New = session({ sessionId: 'b', projectPath: '/p2', lastModified: 1000 });
-    const groups = groupSessions([p1Old, p2New], 'desc');
-    expect([...groups.keys()]).toEqual(['/p2', '/p1']);
-  });
-
-  it('orders groups between each other by anchor in chosen direction (asc = oldest first)', () => {
-    const p1Old = session({ sessionId: 'a', projectPath: '/p1', lastModified: 100 });
-    const p2New = session({ sessionId: 'b', projectPath: '/p2', lastModified: 1000 });
-    const groups = groupSessions([p1Old, p2New], 'asc');
-    expect([...groups.keys()]).toEqual(['/p1', '/p2']);
+    expect([...groupSessions([p1Old, p2New], dir).keys()]).toEqual(expected);
   });
 
   it('group anchor uses newest member when desc, oldest when asc', () => {
@@ -185,14 +180,11 @@ describe('getAvailableProjects', () => {
     expect(out.map((p) => p.path)).toEqual(['/p3', '/p1', '/p2']);
   });
 
-  it('uses the last path segment for the label, normalizing backslashes', () => {
-    const out = getAvailableProjects([session({ projectPath: 'C:\\Users\\dev\\proj-a' })]);
-    expect(out).toEqual([{ path: 'C:\\Users\\dev\\proj-a', label: 'proj-a', count: 1 }]);
-  });
-
-  it('falls back to the full path if there is no separator', () => {
-    const out = getAvailableProjects([session({ projectPath: 'singletoken' })]);
-    expect(out).toEqual([{ path: 'singletoken', label: 'singletoken', count: 1 }]);
+  it.each([
+    ['uses the last path segment for the label, normalizing backslashes', 'C:\\Users\\dev\\proj-a', 'proj-a'],
+    ['falls back to the full path if there is no separator', 'singletoken', 'singletoken'],
+  ])('%s', (_name, projectPath, label) => {
+    expect(getAvailableProjects([session({ projectPath })])).toEqual([{ path: projectPath, label, count: 1 }]);
   });
 
   it('does not include the internal recency anchor in the returned shape', () => {

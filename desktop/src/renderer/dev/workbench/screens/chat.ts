@@ -91,6 +91,8 @@ export const CHAT: readonly ScreenEntry[] = [
   // Waiting-notice T2/T6: the session list with the red dot on a chat whose failure you have not seen (wb-2).
   { ...chat('chat/sessions#failure-dot', 'menu'), session: 'wb-1', params: { dot: '1' }, waitMs: 2_500, newIn: 'after' as const },
   chat('chat/sessions', 'menu'),
+  // A row pointed at: its close x widens in (it takes no room until then; no newIn: the menu exists in v1.3.3).
+  { ...chat('chat/sessions#close-hover', 'menu'), open: [{ do: 'hover', target: { role: 'button', labelStarts: 'theme contrast pass' } }] },
   // The phone app's full-screen menu.
   { ...chat('chat/sessions#menu-tiles', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const },
   // The phone's tab bar with its drawer raised: Games and the pinned pages (components/header/phone-tabs.ts).
@@ -129,9 +131,9 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/model-picker', 'dialog'),
   // Custom providers (2026-10-20): a search that finds nothing offers "Check for new
   // models"; the first check finds Mercury 3, a failed one says which list it couldn't reach.
-  { ...chat('chat/model-picker#no-match', 'dialog'), newIn: 'after', session: 'wb-2', open: [{ do: 'type', target: { role: 'textbox', label: 'Search all models' }, text: 'mercury' }] },
-  { ...chat('chat/model-picker#refreshed', 'dialog'), newIn: 'after', session: 'wb-2', waitMs: 1500, open: [{ do: 'type', target: { role: 'textbox', label: 'Search all models' }, text: 'mercury' }, 'Check for new models'] },
-  { ...chat('chat/model-picker#refresh-failed', 'dialog', 'error-state'), newIn: 'after', session: 'wb-2', params: { refresh: 'fail' }, open: [{ do: 'type', target: { role: 'textbox', label: 'Search all models' }, text: 'mercury' }, 'Check for new models'] },
+  { ...chat('chat/model-picker#no-match', 'dialog'), session: 'wb-2', open: [{ do: 'type', target: { role: 'textbox', label: 'Search all models' }, text: 'mercury' }] },
+  { ...chat('chat/model-picker#refreshed', 'dialog'), session: 'wb-2', waitMs: 1500, open: [{ do: 'type', target: { role: 'textbox', label: 'Search all models' }, text: 'mercury' }, 'Check for new models'] },
+  { ...chat('chat/model-picker#refresh-failed', 'dialog', 'error-state'), session: 'wb-2', params: { refresh: 'fail' }, open: [{ do: 'type', target: { role: 'textbox', label: 'Search all models' }, text: 'mercury' }, 'Check for new models'] },
   chat('chat/model-picker/fast-mode', 'dialog'),
   chat('chat/model-picker/switch-model', 'dialog'),
   chat('chat/preferences', 'dialog'),
@@ -219,10 +221,11 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/browser#starting', 'pane', 'browser'), params: { browser: 'starting' } },
   { ...chat('chat/browser#error', 'pane', 'browser', 'error-state'), params: { browser: 'error' } },
   // WHY (2026-11-02 rework 3): the "extra protection is off" notice had no screen. Closed, and with its Details folded open.
-  { ...chat('chat/browser#protection-off', 'pane', 'browser'), params: { browser: 'sandbox' } },
+  { ...chat('chat/browser#protection-off', 'pane', 'browser'), newIn: 'after' as const, params: { browser: 'sandbox' } },
   { ...chat('chat/browser#protection-off-open', 'pane', 'browser'), params: { browser: 'sandbox' }, open: ['Details'], newIn: 'after' },
   { ...chat('chat/browser#narrow', 'pane', 'browser', 'narrow'), params: { browser: 'working' }, viewport: { width: 390, height: 844 } },
-  ...['site', 'form', 'final', 'local', 'handoff', 'no-browser', 'downloading'].map((b) => ({ ...chat(`chat#browser-${b}`, 'view', 'browser'), params: { browser: b } })),
+  // WHY only "form" is newIn: the form ask is new since v1.3.3; the other browser asks were already there
+  ...['site', 'form', 'final', 'local', 'handoff', 'no-browser', 'downloading'].map((b) => ({ ...chat(`chat#browser-${b}`, 'view', 'browser'), ...(b === 'form' ? { newIn: 'after' as const } : {}), params: { browser: b } })),
   // Right-click menus, opened on the first visible element of each kind.
   chat('chat/menu/assistant', 'menu'),
   chat('chat/menu/user', 'menu'),
@@ -241,8 +244,24 @@ export const CHAT: readonly ScreenEntry[] = [
   { name: 'welcome', tags: ['view'], scenario: 'empty' },
   { name: 'welcome/back', tags: ['dialog'], scenario: 'welcome-back', mark: 'chat/resume',
     escapeStepsBack: 'Recovery requires an explicit Resume or Start fresh choice; Escape must leave the popup open.' },
+  // The folder list in a window as small as the buddy's chat (320 wide, short): never wider than the window, and it opens upward when
+  // there is no room below the button. No newIn: the folder list exists in v1.3.3 (only its fit changed).
+  { name: 'welcome/new-session#folders-small-window', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 320, height: 380 }, open: ['youcoded'] },
   // A returning user: past conversations but none open, so Resume session shows beside New session.
   { name: 'welcome#returning', tags: ['view'], scenario: 'returning' },
+  // Install on Start (design deck 2026-12-03, D-3): a Claude Code model chosen on a computer without Claude Code.
+  // Start installs it first, and the wait (or the failure) takes the whole form's place.
+  { name: 'welcome#installing-claude-code', tags: ['view'], scenario: 'empty', mark: 'welcome', params: { claudeCode: 'not-installed', ccInstall: 'wait' }, open: ['Start session'] },
+  { name: 'welcome#installing-claude-code-unknown-total', tags: ['view'], scenario: 'empty', mark: 'welcome', params: { claudeCode: 'not-installed', ccInstall: 'wait-unknown' }, open: ['Start session'] },
+  { name: 'welcome#install-claude-code-failed', tags: ['view'], scenario: 'empty', mark: 'welcome', params: { claudeCode: 'not-installed', ccInstall: 'fail' }, open: ['Start session'] },
+  { name: 'welcome#installing-claude-code-phone', tags: ['view', 'narrow'], scenario: 'empty', mark: 'welcome', viewport: { width: 390, height: 844 }, params: { claudeCode: 'not-installed', ccInstall: 'wait' }, open: ['Start session'] },
+  { name: 'welcome#install-claude-code-failed-phone', tags: ['view', 'narrow'], scenario: 'empty', mark: 'welcome', viewport: { width: 390, height: 844 }, params: { claudeCode: 'not-installed', ccInstall: 'fail' }, open: ['Start session'] },
+  // Install on Start with a chat already open: Start adds a "New session" tab that looks like an ordinary empty chat, with the download
+  // band above the message box; a failure keeps the tab and shows the notice in its pane. (`installTab=1` presses Start for the screen.)
+  { ...chat('chat#installing-claude-code-tab', 'view'), session: 'wb-1', params: { claudeCode: 'not-installed', ccInstall: 'wait', installTab: '1' } },
+  { ...chat('chat#installing-claude-code-tab-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { claudeCode: 'not-installed', ccInstall: 'wait', installTab: '1', platform: 'android' } },
+  { ...chat('chat#install-claude-code-tab-failed', 'view'), session: 'wb-1', params: { claudeCode: 'not-installed', ccInstall: 'fail', installTab: '1' } },
+  { ...chat('chat#install-claude-code-tab-failed-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { claudeCode: 'not-installed', ccInstall: 'fail', installTab: '1', platform: 'android' } },
   { name: 'welcome/new-session', tags: ['view'], scenario: 'empty', sameAs: { name: 'welcome', why: 'a first-ever launch opens the form already' } },
   // The first-ever launch as the phone app draws it: the one start screen phones keep (Destin, 2026-12-09: "the only
   // exception would be the first-ever app launch"). With past chats, a phone opens the newest one instead.
@@ -259,26 +278,28 @@ export const CHAT: readonly ScreenEntry[] = [
   // WHY: photograph the real admin confirmation and the unchanged push confirmation it reuses.
   { ...chat('chat#push-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-push-approval', latency: '150' }, open: ['Always allow'] },
   // WHY (Ask first, websites): the first-visit question a native chat raises for a new site.
-  { ...chat('chat#web-visit', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-web-visit-approval', latency: '150' } },
+  // WHY newIn on these asks (release-comparison audit, 2026-11-07): the website visit, the always-allow
+  // choices, the file-edit ask and the outside-comments ask are all new since v1.3.3
+  { ...chat('chat#web-visit', 'view', 'approval'), newIn: 'after' as const, session: 'wb-2', params: { seed: 'bubbles-web-visit-approval', latency: '150' } },
   // WHY (audit finding 10): the Always-allow choices for a download, an upload and a plain package install.
-  ...['curl-download', 'curl-upload', 'npm-install'].map((g) => ({ ...chat(`chat#grant-${g}`, 'view', 'approval'), session: 'wb-2', params: { seed: `bubbles-grant-${g}`, latency: '150' }, open: ['Always allow'] })),
+  ...['curl-download', 'curl-upload', 'npm-install'].map((g) => ({ ...chat(`chat#grant-${g}`, 'view', 'approval'), newIn: 'after' as const, session: 'wb-2', params: { seed: `bubbles-grant-${g}`, latency: '150' }, open: ['Always allow'] })),
   // WHY (Always-allow review 2026-11-01): the new Always-allow states — a download limited to one website (and the redirect
   // case, which keeps only the word-for-word choice), a joined-up command remembered part by part, and the file-edit card
   // with "Allow for this chat" plus the this-file / this-folder choice.
-  { ...chat('chat#grant-curl-redirect', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-grant-curl-redirect', latency: '150' }, open: ['Always allow'] },
+  { ...chat('chat#grant-curl-redirect', 'view', 'approval'), newIn: 'after' as const, session: 'wb-2', params: { seed: 'bubbles-grant-curl-redirect', latency: '150' }, open: ['Always allow'] },
   // Round-3 Q-7: a download that follows links can now take the one-website choice; this shows it picked, with its small print.
-  { ...chat('chat#grant-curl-redirect-site', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-grant-curl-redirect', latency: '150' }, open: ['Always allow', 'Always allow downloads from example.com only'] },
-  ...['chain', 'chain-risky'].map((g) => ({ ...chat(`chat#grant-${g}`, 'view', 'approval'), session: 'wb-2', params: { seed: `bubbles-grant-${g}`, latency: '150' }, open: ['Always allow', 'Each part on its own'] })),
-  { ...chat('chat#edit-ask', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' } },
-  { ...chat('chat#edit-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' }, open: ['Always allow', 'Files in src/components'] },
+  { ...chat('chat#grant-curl-redirect-site', 'view', 'approval'), newIn: 'after' as const, session: 'wb-2', params: { seed: 'bubbles-grant-curl-redirect', latency: '150' }, open: ['Always allow', 'Always allow downloads from example.com only'] },
+  ...['chain', 'chain-risky'].map((g) => ({ ...chat(`chat#grant-${g}`, 'view', 'approval'), newIn: 'after' as const, session: 'wb-2', params: { seed: `bubbles-grant-${g}`, latency: '150' }, open: ['Always allow', 'Each part on its own'] })),
+  { ...chat('chat#edit-ask', 'view', 'approval'), newIn: 'after' as const, session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' } },
+  { ...chat('chat#edit-choices', 'view', 'approval'), newIn: 'after' as const, session: 'wb-2', params: { seed: 'bubbles-edit-ask', latency: '150' }, open: ['Always allow', 'Files in src/components'] },
   { ...chat('chat#admin-approval', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' } },
   { ...chat('chat#admin-choices', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' }, open: ['Always allow'] },
   { ...chat('chat#admin-choices-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-admin', latency: '150' }, open: ['Always allow'], viewport: { width: 390, height: 844 } },
   // WHY (card #207): the comment tool's outside-the-project ask, on both chat kinds and a phone.
-  { ...chat('chat#outside-comments', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-outside-comments', latency: '150' } },
-  { ...chat('chat#outside-comments-cc', 'view', 'approval'), session: 'wb-1', params: { seed: 'bubbles-outside-comments-cc', latency: '150' } },
-  { ...chat('chat#outside-comments-today-cc', 'view', 'approval'), session: 'wb-1', params: { seed: 'bubbles-outside-comments-today-cc', latency: '150' } },
-  { ...chat('chat#outside-comments-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-outside-comments', latency: '150' }, viewport: { width: 390, height: 844 } },
+  { ...chat('chat#outside-comments', 'view', 'approval'), newIn: 'after' as const, session: 'wb-2', params: { seed: 'bubbles-outside-comments', latency: '150' } },
+  { ...chat('chat#outside-comments-cc', 'view', 'approval'), newIn: 'after' as const, session: 'wb-1', params: { seed: 'bubbles-outside-comments-cc', latency: '150' } },
+  { ...chat('chat#outside-comments-today-cc', 'view', 'approval'), newIn: 'after' as const, session: 'wb-1', params: { seed: 'bubbles-outside-comments-today-cc', latency: '150' } },
+  { ...chat('chat#outside-comments-phone', 'view', 'approval', 'narrow'), newIn: 'after' as const, session: 'wb-2', params: { seed: 'bubbles-outside-comments', latency: '150' }, viewport: { width: 390, height: 844 } },
   // WHY: the same recovered history remains readable at every readiness phase.
   ...['opening', 'connecting', 'failed', 'ready'].flatMap(phase => [
     { ...chat(`chat#native-startup-${phase}`, 'view', 'native-startup', ...(phase === 'failed' ? ['error-state'] : [])),
@@ -394,6 +415,13 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#background-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-background-native' } },
   { ...chat('chat#background-native-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-background-native' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat/specialists#cc', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-background-cc' } },
+  // A watcher that reached its time limit reads as ended, not "Watching" forever (new since v1.3.3; fixtures/bubbles/background-expired-cc.jsonl).
+  { ...chat('chat#background-expired-cc', 'view'), newIn: 'after', session: 'wb-1', params: { seed: 'bubbles-background-expired-cc' } },
+  { ...chat('chat/background#cc-expired', 'dialog'), newIn: 'after', session: 'wb-1', params: { seed: 'bubbles-background-expired-cc' } },
+  // A file named in the chat that cannot be opened: the note the files drawer shows (new words since v1.3.3), once for a file that is
+  // nowhere (the drawer says where it looked) and once for a name two folders share (it lists both).
+  ...([['missing', 'todo.md'], ['two-folders', 'summary.md']] as const).map(([which, chip]) => (
+    { ...chat(`chat/files#chip-${which}`, 'pane', 'error-state'), newIn: 'after' as const, session: 'wb-1', params: { seed: 'bubbles-file-chips-cc' }, open: [chip] })),
   { ...chat('chat/background#cc', 'dialog'), newIn: 'after', session: 'wb-1', params: { seed: 'bubbles-background-cc' } },
   // Helpers and a command started further back than the loaded part of the chat (2026-12-19), and everything finished.
   { ...chat('chat#background-far-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-background-far-cc' } },
@@ -427,6 +455,8 @@ export const CHAT: readonly ScreenEntry[] = [
     open: ['Launch installer'], viewport: { width: 390, height: 844 } },
   // The update's download failed: the notice box with its sentence, Open in browser instead and
   // Try again, in the Update button's place (small-fixes-2).
+  // A download refused because the release is older than one this computer already ran (new since v1.3.3): its own sentence, no Open-in-browser.
+  { ...chat('chat/update#older', 'dialog', 'error-state'), newIn: 'after', params: { update: 'available', updateDownloadError: 'older-than-installed' }, open: ['Update now…'] },
   { ...chat('chat/update#download-failed', 'dialog', 'error-state'), params: { update: 'available', fail: 'update.download' }, open: ['Update now…'] },
   // Files in the viewer: a chart image, a diagram, a PDF (fixture files).
   chat('chat/files/open/a-sent-chart', 'pane', 'viewer'),
@@ -448,7 +478,10 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/files/open/a-launch-brief#git-review', 'pane', 'viewer'), mark: 'chat/files',
     open: ['Review changes', '▸ a1b2c3d chat: cache the per-session selector…', { do: 'hover', target: { role: 'button', labelStarts: '▸ a1b2c3d chat: cache the per-session selector' } }] },
   // Card #134 round 4: the review's first read fails, so the area says so with Try again (the Before has the header over a blank timeline).
-  { ...chat('chat/files/open/a-launch-brief#git-review-failed', 'pane', 'viewer', 'error-state'), mark: 'chat/files', params: { fail: 'git.fileReview' }, open: ['Review changes'] },
+  { ...chat('chat/files/open/a-launch-brief#git-review-failed', 'pane', 'viewer', 'error-state'), mark: 'chat/files', params: { fail: 'git.fileReview' }, open: ['Review changes'],
+    // WHY sameAs: a review that throws and one that answers "error" draw the same notice, so the two pictures match
+    // whenever no stray pixel differs; undeclared, that made the screens check fail on and off.
+    sameAs: { name: 'chat/files/open/a-launch-brief#git-review-error', why: 'both show the same could-not-load notice with Try again' } },
   chat('chat/files/open/a-q3-sales-comments', 'pane', 'viewer'),
   // WHY exercise the actual Add comment action rather than seed an already-open draft.
   { ...chat('chat/files/open/a-q3-sales-comments#new-comment', 'pane', 'viewer'),

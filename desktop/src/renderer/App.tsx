@@ -26,6 +26,8 @@ import { SessionTerminal } from './components/SessionTerminal';
 import ChatView from './components/ChatView';
 import PendingHandoffView from './components/PendingHandoffView';
 import { PendingHandoff, type PendingTab } from './state/pending-handoff';
+import { createInstallOnStart, publishInstallTab, useInstallTab, type InstallTab } from './state/install-on-start';
+import { InstallingCard, InstallFailedPane } from './components/ClaudeInstall';
 import HeaderBar, { BareHeaderBar } from './components/HeaderBar';
 import InputBar, { type InputBarHandle } from './components/InputBar';
 import StatusBar from './components/StatusBar';
@@ -118,7 +120,7 @@ import QuitSessionsPrompt from './components/QuitSessionsPrompt';
 import { fetchReopenList, forgetReopenList, resolveNativeBinding } from './state/welcome-back'; import { isSyncAlarm } from './state/sync-display-state';
 import CloseSessionPrompt, { CLOSE_PROMPT_SUPPRESS_KEY } from './components/CloseSessionPrompt';
 import PreferencesPopup from './components/PreferencesPopup';
-import { useNativeBinding, usePreset, NativeExtras, loadLastBinding, persistLastBinding, defaultRuntime, type Runtime, type Binding } from './components/RuntimeBinding';
+import { useNativeBinding, usePreset, NativeExtras, loadLastBinding, persistLastBinding, defaultRuntime, useAdoptDefaultAfterSetup, type Runtime, type Binding } from './components/RuntimeBinding';
 import ModelPicker, { type ModelChoice } from './components/model/ModelPicker';
 import ModelPickerPopup from './components/ModelPickerPopup';
 import type { ModelBinding } from '../shared/provider-types';
@@ -196,7 +198,7 @@ import GuideTipHost from './components/guide/GuideTipHost';
 import { findGuideAnchor } from './components/guide/GuideRing';
 import { requestGuideAdvance, requestGuideReset } from './components/guide/guide-events';
 import { armGuideForFreshInstall, bumpCounter, guideDoneAt, isGuidePending, markGuideDone } from './components/guide/guide-state';
-import { triggerTip } from './components/guide/tips';
+import { triggerTip, retractTip } from './components/guide/tips';
 // --- First-time warnings: Skip permissions, Full auto, a small model ---
 import { useFocusComposerAfterSwitch } from './hooks/use-focus-composer-after-switch';
 import { useFirstTimeGate } from './components/FirstTimeWarning';
@@ -411,6 +413,13 @@ function AppInner() {
   // which over remote access waits behind a catch-up.
   const [startingSession, setStartingSession] = useState(false);
   const [startFailed, setStartFailed] = useState<string | null>(null);
+  // WHY (Destin, design deck 2026-12-03, D-3 "Install on Start"): a session on a Claude Code model, on a
+  // computer without Claude Code, used to look ready and then fail. Start now installs it first. He asked
+  // that the wait REPLACE the whole form ("i shouldn't see project folder/model/skip perms toggle while
+  // installing"), so it shares the Starting notice's place. `installFailed` words the failure as an
+  // install failure, not a session failure, so the message never names the wrong cause.
+  const [installingClaude, setInstallingClaude] = useState(false);
+  const [installFailed, setInstallFailed] = useState(false);
   const startArgsRef = useRef<unknown[] | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerSearchMode, setDrawerSearchMode] = useState(false);
@@ -425,6 +434,11 @@ function AppInner() {
   // rebinds the pending tab. Hold matching announcements until the wait ends so
   // the strip never shows the same conversation twice; release them afterwards.
   const deferredCreatedRef = useRef(new Map<string, any>());
+  // WHY (review fix): same idea for the "New session" install tab. While its real session is being created the computer announces it
+  // before the tab is rebound, so the strip briefly showed the new session as a SECOND tab. Announcements for that folder are held
+  // until the create answers; the tab then takes the session over (or, if the tab was closed, the session is torn down).
+  const installCreatingRef = useRef<{ cwd: string } | null>(null);
+  const deferredInstallRef = useRef(new Map<string, any>());
   if (!pendingRef.current) {
     pendingRef.current = new PendingHandoff(window.claude.session.handoff,
       (result, tab) => {
@@ -442,6 +456,27 @@ function AppInner() {
       (info) => { void window.claude.session.destroy(info.id); });
   }
   useEffect(() => () => pendingRef.current?.dispose(), []);
+  // Install on Start with a chat already open (redesign 2026-12-09): the "New session" tab that waits for Claude Code. The controller
+  // (state/install-on-start.ts) owns the tab's life; these hooks are how it reaches this screen. Filled in below, once the
+  // session list's own helpers exist.
+  type InstallStart = { cwd: string; model: string; rest: unknown[] };
+  const installHooksRef = useRef<{ open: (t: InstallTab) => void; close: (id: string) => void; create: (a: InstallStart) => Promise<any>; admit: (tabId: string, info: any, a: InstallStart) => void; discard: (info: any) => void }>({ open: () => {}, close: () => {}, create: async () => null, admit: () => {}, discard: () => {} });
+  const installOnStartRef = useRef<ReturnType<typeof createInstallOnStart<InstallStart, any>> | null>(null);
+  if (!installOnStartRef.current) {
+    const c = createInstallOnStart<InstallStart, any>({
+      install: async () => (window as any).claude?.claudeCode?.install?.(),
+      createSession: (a) => installHooksRef.current.create(a),
+      admit: (tabId, info, a) => installHooksRef.current.admit(tabId, info, a),
+      discard: (info) => installHooksRef.current.discard(info),
+      onOpen: (t) => installHooksRef.current.open(t),
+      onClose: (id) => installHooksRef.current.close(id),
+    });
+    // The composer band and the failed pane read the tab from a small shared slot, not from App's props.
+    c.subscribe(() => publishInstallTab(c.tab));
+    installOnStartRef.current = c;
+  }
+  const installOnStart = installOnStartRef.current;
+  const installTab = useInstallTab(installOnStart);
   const headerRef = useRef<HTMLDivElement>(null);
   const bottomBarRef = useRef<HTMLDivElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -656,6 +691,7 @@ function AppInner() {
   // 'claude' normally, 'native' on an install that signed in with ChatGPT.
   const [welcomeRuntime, setWelcomeRuntime] = useState<Runtime>(() => defaultRuntime());
   const [welcomeBinding, setWelcomeBinding] = useState<Binding | null>(() => loadLastBinding());
+  useAdoptDefaultAfterSetup(isFirstRun, setWelcomeRuntime); // first run: the form was built before setup chose the default
   const welcomeNb = useNativeBinding({ active: welcomeFormOpen, runtime: welcomeRuntime, binding: welcomeBinding, setBinding: setWelcomeBinding });
   // Native harness preset for the welcome form — shared lifecycle hook (see
   // RuntimeBinding.usePreset). Follows the folder heuristic until the user picks a
@@ -674,6 +710,8 @@ function AppInner() {
     : { runtime: 'claude', alias: welcomeModel };
 
   const applyWelcomeModelChoice = (c: ModelChoice) => {
+    // WHY: the "Couldn't install Claude Code" notice belongs to the model that was tried; picking another clears it.
+    if (installFailed) { setInstallFailed(false); setStartFailed(null); }
     if (c.runtime === 'claude') {
       setWelcomeRuntime('claude');
       setWelcomeModel(c.alias);
@@ -1297,6 +1335,8 @@ function AppInner() {
       // Exact conversation match only: another conversation opened meanwhile must appear at once.
       if (waiting?.phase === 'waiting' && (info.resumeSessionId ?? info.id) === waiting.conversationId)
         deferredCreatedRef.current.set(info.id, info);
+      else if (installCreatingRef.current && info.cwd === installCreatingRef.current.cwd)
+        deferredInstallRef.current.set(info.id, info);
       else {
         // WHY here, not inside the updater below: updaters run at the next
         // render and must be pure, so a dispatch in there landed AFTER a
@@ -2119,7 +2159,7 @@ function AppInner() {
       // Batch 2 (§3): a new host means a new place, decided when its session list arrives.
       placeDecidedRef.current = false;
       sessionEpochRef.current++;
-      setStartingSession(false); setStartFailed(null); startArgsRef.current = null;
+      setStartingSession(false); setStartFailed(null); setInstallingClaude(false); setInstallFailed(false); startArgsRef.current = null;
       // Back on this device's own runtime there is no computer's copy to describe; a strip
       // left saying "reconnecting" would never clear (T4 review, 3).
       if (mode === 'local') setConversationStatus(undefined);
@@ -2533,6 +2573,9 @@ function AppInner() {
       if (!sessionId) return;
       setDrawerOpen(false);
       setDrawerFilter(undefined);
+      // WHY (review fix): a pending tab (handoff or "New session" install) has no Claude process behind its id. Picking a command there
+      // would wipe what the person had drafted and send it nowhere, so the drawer just closes and the draft stays.
+      if (String(sessionId).startsWith('pending-handoff:')) return;
       inputBarRef.current?.clear();
 
       if (entry.source === 'youcoded') {
@@ -2830,7 +2873,9 @@ function AppInner() {
     setSessionModels((prev) => new Map(prev).set(info.id, matchModelAlias(info.model)));
     if (info.provider === 'native') setInitializedSessions((prev) => new Set(prev).add(info.id));
     dispatch({ type: 'SESSION_INIT', sessionId: info.id });
-    void loadFirstPage(info.id, info.provider === 'claude' && pendingTab ? {
+    // WHY the tabId check (review fix): an install tab is admitted through here too; the waiting HANDOFF tab (if one is open) belongs to a
+    // different conversation, and its history must not be preloaded into this session.
+    void loadFirstPage(info.id, info.provider === 'claude' && pendingTab && pendingTab.tabId === tabId ? {
       claudeSessionId: pendingTab.conversationId, projectSlug: pendingTab.projectSlug,
     } : undefined);
     // WHY: only the admitted non-reused writer may move. Carry the unsent
@@ -2846,6 +2891,7 @@ function AppInner() {
     return () => setGlobalShortcutsBlocked(false);
   }, [artifactState.pageViewOpen, artifactState.pagesViewOpen, settingsOpen, pageCreate]);
 
+  const installingRef = useRef(false);
   const createSession = useCallback(async (cwd: string, dangerous: boolean, sessionModel?: string, provider?: 'claude' | 'native', launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string, initialInput?: string) => {
     const epoch = sessionEpochRef.current;
     // Use the explicitly chosen model; fall back to the current session's model.
@@ -2862,7 +2908,66 @@ function AppInner() {
     // The screen changes on the tap, not when the computer answers.
     setStartingSession(true);
     setStartFailed(null);
-    startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset];
+    setInstallFailed(false);
+    startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset, initialInput]; // WHY initialInput (review fix): Try again re-sends these arguments, and a prefilled prompt was being lost
+    // Install on Start (D-3, see installingClaude above). Only a DEFINITE "not-installed" installs: an
+    // unanswered or unknown status counts as available everywhere else in the app (availability.ts), and
+    // a surprise download on a guess would be worse than the start failing with its own reason.
+    if (provider !== 'native') {
+      let missing = false;
+      // WHY the remembered answer first (review, 2026-12-08): asking afresh on every start made each new session
+      // wait for a re-check of Claude Code (a round trip to the computer from a phone). Only a remembered
+      // "not installed" is asked again, so an install done elsewhere a moment ago is not repeated.
+      const cc = (window as any).claude?.claudeCode;
+      try { missing = (await cc?.status?.())?.state === 'not-installed' && (await cc?.status?.({ refresh: true }))?.state === 'not-installed'; } catch { /* benign: a status that cannot be read counts as available, as everywhere else (availability.ts); the start below then reports its own failure */ }
+      if (epoch !== sessionEpochRef.current) return;
+      // WHY one install at a time (review, 2026-12-08): with a chat open the start form is not what hides the button,
+      // so a second press during a slow install started a second installer and then a second session.
+      // Redesign 2026-12-09: the guard also covers an install whose tab was closed (the installer is still running).
+      if (missing && (installingRef.current || installOnStart.installing)) {
+        setStartingSession(false);
+        // A second press focuses the one "New session" tab already waiting, never adds another.
+        const waiting = installOnStart.tab;
+        if (waiting) setSessionId(waiting.tabId);
+        return;
+      }
+      if (missing) {
+        const inChat = sessionsRef.current.length > 0;
+        if (inChat) {
+          // WHY a tab, not a banner (owner, 2026-12-09 "this should look more like a normal chat window"): the new session appears at once as
+          // an ordinary empty chat with the download band above its message box. No toast any more; the tab says it all.
+          setStartingSession(false);
+          installOnStart.begin({ cwd, model: m, rest: [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset, initialInput] });
+          return;
+        }
+        installingRef.current = true;
+        setInstallingClaude(true);
+        let error: string | null = null;
+        try {
+          const r = await (window as any).claude?.claudeCode?.install?.();
+          // The installer's own sentence is shown as-is; with none, nothing is guessed (error-message-standards.md).
+          if (!r || r.success === false) error = r?.error ?? '';
+        } catch (e) { error = e instanceof Error ? e.message : ''; }
+        installingRef.current = false;
+        if (epoch !== sessionEpochRef.current) return;
+        setInstallingClaude(false);
+        if (error !== null) {
+          setStartingSession(false);
+          // The welcome screen brings the form back with the failure inside it (owner-approved sketch "fc").
+          // WHY put the form back as it was: pressing Start closed it and reset its model to the saved default (right for a
+          // session that started). The failure notice lives INSIDE the form, so reopen it with the choices that were tried.
+          // (Applied before the failure is raised, because picking a model clears an install notice.)
+          // WHY this order is safe (review): applyWelcomeModelChoice clears an install notice only when installFailed is true in ITS closure.
+          // This closure was made before setInstallFailed(true) below, so it normally sees false and clears nothing; and even if it saw a stale
+          // true, the clear happens first and the notice is raised after, so the failure message always ends up shown.
+          const tried = startArgsRef.current as any[] | null;
+          if (tried) { setWelcomeCwd(tried[0]); setWelcomeDangerous(!!tried[1]); if (tried[2]) applyWelcomeModelChoice({ runtime: 'claude', alias: tried[2] }); }
+          setInstallFailed(true); setStartFailed(error);
+          setWelcomeFormOpen(true);
+          return;
+        }
+      }
+    }
     let info: any;
     try {
       info = await (window.claude.session.create as any)(buildSessionCreateArgs({
@@ -2925,6 +3030,55 @@ function AppInner() {
   // A conversation that ended while this screen was away: shown the way an ended one is (its pill goes away), never as "may be behind".
   useEffect(() => { goneRef.current = removeSessionLocally; }, [removeSessionLocally]);
   // R6-2: a phone's instant Close and mode chip; the computer's own window takes the old direct paths.
+  // Install on Start tab (redesign 2026-12-09): how the controller reaches the session list. Reassigned every render so it always sees
+  // the current helpers.
+  // Shows the announcements held while an install tab's session was being created, except the session that tab itself is about to take.
+  const releaseInstallHeld = (exceptId?: string) => {
+    const held = [...deferredInstallRef.current.values()].filter((i) => i.id !== exceptId);
+    deferredInstallRef.current.clear();
+    if (held.length === 0) return;
+    setSessions((prev) => [...prev, ...held.filter((info) => !prev.some((x) => x.id === info.id))]);
+    for (const info of held) dispatch({ type: 'SESSION_INIT', sessionId: info.id });
+  };
+  installHooksRef.current = {
+    open: (t) => {
+      // WHY an ordinary-looking session entry: the tab must read as a normal empty "New session" chat (own chips and status bar),
+      // so it is a real list entry with no Claude process behind it. Marked started so its message box takes a draft; sending stays
+      // blocked by `sendBlocked` until the real session replaces it.
+      const info = { id: t.tabId, name: t.name, cwd: t.cwd, permissionMode: 'normal', skipPermissions: false, status: 'idle', createdAt: Date.now(), provider: 'claude' } as any;
+      dispatch({ type: 'SESSION_INIT', sessionId: t.tabId });
+      setSessions((prev) => (prev.some((x) => x.id === t.tabId) ? prev : [...prev, info]));
+      setViewModes((vm) => new Map(vm).set(t.tabId, 'chat'));
+      setInitializedSessions((prev) => new Set(prev).add(t.tabId));
+      setSessionId(t.tabId);
+    },
+    close: (id) => removeSessionLocally(id),
+    create: async (a) => {
+      const [cwd, dangerous, sessionModel, provider, , binding, preset, initialInput] = a.rest as any[];
+      installCreatingRef.current = { cwd };
+      try {
+        // Throws on failure: the controller turns that into the tab's "Couldn't start the session" state.
+        const info: any = await (window.claude.session.create as any)(buildSessionCreateArgs({
+          name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : 'claude', model: a.model, skipPermissions: dangerous, binding, preset, initialInput,
+        }));
+        if (!info?.id) throw new Error('');
+        return info;
+      } catch (e) {
+        releaseInstallHeld(); // no session of ours is coming: show anything held
+        throw e;
+      } finally { installCreatingRef.current = null; }
+    },
+    // Same hand-over a moved chat uses: the tab becomes the real session in place and the unsent draft goes with it.
+    admit: (tabId, info, a) => {
+      const launchInNewWindow = (a.rest as any[])[4];
+      releaseInstallHeld(info.id);
+      pendingAdmitRef.current(tabId, info, false);
+      if (info.harnessId) setSessions((prev) => prev.map((x) => (x.id === info.id ? { ...x, harnessId: info.harnessId } : x)));
+      if (launchInNewWindow) (window as any).claude?.detach?.openDetached?.({ sessionId: info.id });
+    },
+    // The tab was closed while the session was being made: end that session, as the handoff tab does for an orphaned one.
+    discard: (info) => { releaseInstallHeld(info.id); void window.claude.session.destroy(info.id); },
+  };
   const refillQuiet = useCallback((sid: string) => firstPages.refill(sid, { fresh: false }), [firstPages]);
   const { stripSessions, modePending, closeNow, cycleNativeNow, cycleClaudeNow } = usePhoneSessionActions({
     sessionId, sessions, setSessionId, removeSessionLocally, permissionModes, nativePermissionModes, setPermissionModes, setNativePermissionModes,
@@ -3182,7 +3336,7 @@ function AppInner() {
       if (!sessionId) return;
       // A shell session is terminal-only. The header hides its toggle, but Ctrl+`
       // still lands here, so refuse rather than trust the callers.
-      if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'shell' || pendingRef.current?.active?.tabId === sessionId) return;
+      if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'shell' || pendingRef.current?.active?.tabId === sessionId || String(sessionId).startsWith('pending-handoff:')) return; // WHY the prefix (review fix): the install tab has no terminal to show, so the toggle must do nothing there
       setViewModes((prev) => new Map(prev).set(sessionId, mode));
       // Batch 2 (§5): no broadcast. This screen's switch is this screen's own —
       // the Android-only `switch-view` broadcast moved the desktop and every
@@ -3231,7 +3385,8 @@ function AppInner() {
       const forward = shouldForwardEscToPty({
         defaultPrevented: e.defaultPrevented,
         viewMode: s.viewMode,
-        hasActiveSession: !!s.activeSessionId,
+        // WHY (review fix): Escape on a pending tab would send an interrupt to an id with no process behind it.
+        hasActiveSession: !!s.activeSessionId && !s.activeSessionId.startsWith('pending-handoff:'),
       });
       if (!forward) return;
       // Native sessions have no PTY — interrupt the in-process harness stream
@@ -3406,6 +3561,8 @@ function AppInner() {
     // the guard that makes pty-input-gate's "exactly once, at creation, and
     // never again" true.
     if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'shell') return;
+    // WHY (review fix): a pending tab (handoff or install) has no process to cycle; Shift+Tab would be typed into nothing.
+    if (String(sessionId).startsWith('pending-handoff:')) return;
     // An unreported Claude Code pop-up has the keyboard (review F5): Shift+Tab
     // would go to it, and the optimistic chip would show a mode never applied.
     // Hook-reported cards keep today's behaviour, so only the screen verdict.
@@ -3730,6 +3887,10 @@ function AppInner() {
   useEffect(() => {
     if (isFirstRun !== false || tourOpen) return;
     if (sessions.length === 0 && hasResumable === true) triggerTip('resume');
+    // WHY: the tip's moment is "a past session and none open". Once a chat is open that past session
+    // may be the one just opened (the Resume list leaves open chats out), so the tip would say "you
+    // have a session from earlier" beside a list reading "No previous sessions found".
+    else if (sessions.length > 0) retractTip('resume');
   }, [isFirstRun, tourOpen, sessions.length, hasResumable]);
   useEffect(() => {
     if (isFirstRun !== false) return;
@@ -3809,6 +3970,8 @@ function AppInner() {
     // WHY: a pending tab is not a writer. Closing it invalidates admission
     // synchronously; session:destroy and the ordinary close prompt are wrong here.
     if (pendingRef.current?.close(id)) { removeSessionLocally(id); return; }
+    // The install tab is not a writer either: closing it drops the wait (the installer may finish in the background; no session starts).
+    if (installOnStart.close(id)) return;
     // Skip prompt if the user has checked "Don't show again". In that case
     // destroy immediately without any flags — the user can still tag sessions
     // from the resume menu later. WHY: session:destroy is a global main-process
@@ -3833,7 +3996,7 @@ function AppInner() {
   const toggleGamePanel = useCallback(() => gameDispatch({ type: 'TOGGLE_PANEL' }), [gameDispatch]);
   const toggleSettings = useCallback(() => setSettingsOpen(prev => !prev), []);
   // Photo-only build: `shoot` opens these screens by name (shoot-app-screens.ts).
-  useAppScreens({ sessionId, setSettingsOpen, setActiveView, setClosePromptFor, openDrawer: handleOpenDrawer, setModelPickerOpen, setPreferencesOpen, setResumeRequested, setOpenTasksPopupOpen, toggleView: handleToggleView, openSessionFiles: (id) => dispatchArtifact({ type: 'DRAWER_OPENED', sessionId: id }), selectSession: handleSelectSession, gamePanelOpen: gameState.panelOpen, toggleGamePanel, openProjects: () => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }), openPagesView: () => dispatchArtifact({ type: 'PAGE_VIEW_OPENED' }), openPagesLibrary: () => dispatchArtifact({ type: 'PAGES_VIEW_OPENED' }), createPage: () => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' }), themeNewChat: () => setPageCreate(THEME_NEW_CHAT), showTakeover: (phase) => { void askTakeover('Devins laptop', phase); }, openWelcomeForm, showNativeResumeModel: () => { setPendingNativeBinding(null); setPendingNativeResume({ claudeSessionId: 'shoot-native-resume', projectSlug: 'youcoded', projectPath: '/home/destin/youcoded-dev/youcoded' }); }, setQuitPrompt, gateSkip, gateSmallModel, gateFullAuto, setPublishThemeSlug, setShareSkillId, setTourOpen, setResumeNotice, setPendingTab, setHandoffNote });
+  useAppScreens({ sessionId, setSettingsOpen, setActiveView, setClosePromptFor, openDrawer: handleOpenDrawer, setModelPickerOpen, setPreferencesOpen, setResumeRequested, setOpenTasksPopupOpen, toggleView: handleToggleView, openSessionFiles: (id) => dispatchArtifact({ type: 'DRAWER_OPENED', sessionId: id }), selectSession: handleSelectSession, gamePanelOpen: gameState.panelOpen, toggleGamePanel, openProjects: () => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }), openPagesView: () => dispatchArtifact({ type: 'PAGE_VIEW_OPENED' }), openPagesLibrary: () => dispatchArtifact({ type: 'PAGES_VIEW_OPENED' }), createPage: () => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' }), themeNewChat: () => setPageCreate(THEME_NEW_CHAT), showTakeover: (phase) => { void askTakeover('Devins laptop', phase); }, openWelcomeForm, showNativeResumeModel: () => { setPendingNativeBinding(null); setPendingNativeResume({ claudeSessionId: 'shoot-native-resume', projectSlug: 'youcoded', projectPath: '/home/destin/youcoded-dev/youcoded' }); }, setQuitPrompt, gateSkip, gateSmallModel, gateFullAuto, setPublishThemeSlug, setShareSkillId, setTourOpen, setResumeNotice, setPendingTab, setHandoffNote, startInstallTab: () => { void (createSession as any)(welcomeCwd || '/home/destin/youcoded-dev/youcoded', false, 'sonnet', 'claude'); } });
   const openResumeBrowser = useCallback(() => setResumeRequested(true), []);
 
   // Still loading first-run check
@@ -4002,7 +4165,10 @@ function AppInner() {
                   background covers it. Task 5 deletes the native renderer. */}
               {sessions.map((s) => (
                 <React.Fragment key={s.id}>
-                  {pendingTab && pendingTab.tabId === s.id ? (
+                  {installTab && installTab.tabId === s.id && installTab.phase === 'failed' ? (
+                    <InstallFailedPane tab={installTab} visible={s.id === sessionId}
+                      onRetry={() => installOnStart.retry(s.id)} onClose={() => installOnStart.close(s.id)} />
+                  ) : pendingTab && pendingTab.tabId === s.id ? (
                     <ErrorBoundary name="Chat"><PendingHandoffView tab={pendingTab} visible={s.id === sessionId}
                       drawerOpen={s.id === sessionId && activeDrawerOpen} expanded={artifactState.drawerExpanded}
                       gamePane={s.id === sessionId ? activeSidePane : null}
@@ -4254,11 +4420,11 @@ function AppInner() {
               <StatusStrip tone="busy" detail="Loading the newest messages…">Catching up with your computer…</StatusStrip>
             ) : phoneFirstSession ? null /* the phone draws its own screen (PhoneFirstSessionFrame), including the starting and failed states */ : phoneWaitSlow ? (
               <StatusStrip tone="busy" detail="This can take a moment on a slow connection.">Looking for your chats…</StatusStrip>
-            ) : startingSession ? (
+            ) : startingSession && !installingClaude ? (
               /* The wait between the tap and the session existing. The Initializing screen
                  takes over the moment it does; on a phone this covers the round trip. */
               <StatusStrip tone="busy" detail="Opening the folder and starting the assistant.">Starting your session…</StatusStrip>
-            ) : startFailed !== null ? (
+            ) : startFailed !== null && !installFailed ? (
               <ErrorState
                 variant="inline"
                 message={startFailed ? `Couldn't start the session: ${startFailed}` : "Couldn't start the session."}
@@ -4300,8 +4466,12 @@ function AppInner() {
               </div>
             )}
             {/* Welcome screen: New session (expandable) + Resume session */}
-            <div className={`flex flex-col items-center gap-2 mt-1 ${firstTimeWelcome ? 'w-96 max-w-full max-sm:px-4' : 'w-64'}${remoteCatchingUp || (startingSession && !phoneFirstSession) || (phoneOpeningLastChat && !firstTimeWelcome) ? ' hidden' : ''}`}>
-              {welcomeFormOpen || phoneFirstSession ? (
+            <div className={`flex flex-col items-center gap-2 mt-1 ${firstTimeWelcome ? 'w-96 max-w-full max-sm:px-4' : 'w-64'}${remoteCatchingUp || (startingSession && !installingClaude && !phoneFirstSession) || (phoneOpeningLastChat && !firstTimeWelcome) ? ' hidden' : ''}`}>
+              {startingSession && installingClaude ? (
+                /* Install on Start, owner-approved "Card" (2026-12-09): stands exactly where the form was, same width and place, so nothing jumps.
+                   The form is not rendered at all while installing. */
+                <InstallingCard active />
+              ) : welcomeFormOpen || phoneFirstSession ? (
                 /* Expanded new-session form with toggles.
                    data-guide-anchor: the tour's "sessions" stop rings the form.
                    phoneFirstSession: the same fields inside the Sessions tab's look (PhoneFirstSession). */
@@ -4355,6 +4525,20 @@ function AppInner() {
                       was declared. */}
                   {welcomeRuntime === 'native' && welcomeNb.nativeSupported && (
                     <NativeExtras nb={welcomeNb} preset={welcomePreset} onPreset={setWelcomePreset} />
+                  )}
+                  {/* Install on Start failed (owner-approved "Notice in the form", 2026-12-09): the form is back and usable, and the failure sits
+                      inside it between the model and the toggles, as the app's one danger notice. It goes away when the model changes or Try again runs. */}
+                  {installFailed && startFailed !== null && (
+                    <ErrorState
+                      variant="inline"
+                      message={startFailed ? `Couldn't install Claude Code. ${startFailed}` : "Couldn't install Claude Code."}
+                      onRetry={() => {
+                        const args = startArgsRef.current;
+                        setStartFailed(null); setInstallFailed(false);
+                        setWelcomeFormOpen(false); // as the Start button does: the form is not shown while the session starts
+                        if (args) void (createSession as any)(...args);
+                      }}
+                    />
                   )}
                   {/* Skip permissions is CLAUDE-CODE ONLY — it bypasses the CLI's
                       permission flow, and a native session has neither a PTY nor

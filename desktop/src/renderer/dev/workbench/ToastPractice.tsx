@@ -27,6 +27,29 @@ const STRIPS: Record<string, ChatNotice> = {
     actions: [{ label: 'Try again', onClick: noop, primary: true }] },
 };
 
+// WHY (coverage batch B): the most-seen of the app's one-line notices. Their words live inline in App.tsx and the
+// phone-action code (not exported), so they are copied here; the toast itself is still the app's own <Toast>.
+// If a notice's wording changes in the app, this picture shows the old words until this table follows it.
+const NOTICES: Record<string, string> = {
+  'resume-failed': "Couldn't resume this conversation.",
+  'model-switch-failed': "Couldn't switch to Opus",
+  'handoff-unavailable': 'Live handoff is available from a computer or a remote connection to one.',
+  'slash-unavailable': "/compact isn't available in YouCoded-runtime sessions yet.",
+  'skill-unavailable': "That skill can't be started from here in a YouCoded-runtime session yet.",
+  'stop-offline': "Not connected — Stop wasn't sent. Press it again once you're back online.",
+  'mode-unconfirmed': "The permission mode didn't change. Your computer didn't confirm it.",
+  'download-failed': 'Couldn’t download Q3 sales.xlsx: the file is no longer on your computer.',
+  'open-first': 'Open a conversation first, then try again.',
+};
+
+// WHY two call shapes (what-changed run 3, 2026-12-08): the before/after picture tool runs THIS page inside a copy of
+// the last release, whose announce() still took the time as a bare number (three parameters). Handed today's options
+// object it read the time as nothing, the notice vanished at once, and seven old notices read as "changed".
+const hold = (text: string) => {
+  if (announce.length >= 3) (announce as unknown as (m: string, ms: number) => void)(text, 60_000);
+  else announce(text, { durationMs: 60_000 });
+};
+
 export default function ToastPractice() {
   const [shown, setShown] = useState(false);
   // The red dot (`?dot=1`, waiting-notice T2): a failure raised for a chat nobody is looking at (wb-2, while wb-1 is on screen)
@@ -69,7 +92,9 @@ export default function ToastPractice() {
     else if (which === 'settings-repaired') announceSettingsRepaired('/home/me/.claude/settings.json.corrupt-2026-11-12T04-30-00-000Z', 60_000); // card #11 a
     else if (which === 'action-failed') announceFailed('copy the path'); // card #134 round 4
     else if (which === 'signed-out') announceSessionLost(() => {}, 60_000); // card #216
-    else announce(which === 'password' ? savedPasswordRefusedNotice('Home PC') : LOST_SEND_NOTICE, { durationMs: 60_000 });
+    // WHY: every notice either side supports must still open; NOTICES (this branch) covers the one-line toasts, and
+    // announce() now takes { durationMs } (master) instead of a bare number.
+    else hold(which === 'password' ? savedPasswordRefusedNotice('Home PC') : (which && NOTICES[which]) || LOST_SEND_NOTICE);
     setShown(true);
   });
   // Escape closes the marker like any layer (shoot --check presses it).

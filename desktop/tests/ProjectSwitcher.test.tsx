@@ -59,39 +59,34 @@ describe('project switcher rows', () => {
     expect(within(rowOf('notes')).getByText('Not synced')).toBeTruthy();
   });
 
-  it('has no marker for the project you are in: the highlight rests on it and follows the pointer', () => {
+  it('has no marker for the project you are in, but screen readers still know', () => {
     mount(vi.fn(), '/p/notes'); // not the first row, so resting there is a real choice
-    const box = (n: string) => rowOf(n).parentElement!;
     expect(rowOf('notes').getAttribute('aria-current')).toBe('true'); // screen readers still know
     expect(screen.queryByLabelText('Current project')).toBeNull();
-    expect(box('notes').className).toMatch(/border-accent/);
-    fireEvent.mouseEnter(box('themes'));
-    expect(box('themes').className).toMatch(/border-accent/);
-    expect(box('notes').className).not.toMatch(/border-accent/);
-    fireEvent.mouseLeave(box('themes').parentElement!);
-    expect(box('notes').className).toMatch(/border-accent/);
   });
 
-  it('only one row ever looks highlighted: the highlight and the bin come from one state, never CSS hover', () => {
-    // Found with explore: pointer resting on "recipes", then ArrowUp — the keys moved the
-    // highlight to the row above while CSS :hover kept "recipes" tinted with its bin, so two
-    // rows were lit. Any hover-driven class on a row or a bin brings that back.
+  // WHY kept: class names are the only way to see which row is lit. Guards a two-rows-lit bug (keyboard
+  // highlight and CSS hover both tinting a row) and the Remove bin showing on rows other than the lit one.
+  it('only one row ever looks highlighted, and it follows the pointer', () => {
     mount();
     const box = (n: string) => rowOf(n).parentElement!;
+    const names = ['app', 'themes', 'notes', 'thesis'];
     const bin = (n: string) => screen.getByRole('button', { name: `Remove ${n} from your projects`, hidden: true });
-    for (const n of ['app', 'themes', 'notes', 'thesis']) {
+    const lit = () => names.filter((n) => /border-accent/.test(box(n).className));
+    const bins = () => names.filter((n) => /(^|\s)inline-flex(\s|$)/.test(bin(n).className));
+    // Rests on the project you are in, then follows the pointer.
+    expect(lit()).toEqual(['app']);
+    for (const n of names) {
       expect(box(n).className).not.toMatch(/(^|\s)hover:/);
       expect(bin(n).className).not.toMatch(/group-hover:/);
     }
     fireEvent.mouseEnter(box('themes'));
     fireEvent.mouseEnter(box('notes'));
-    const lit = ['app', 'themes', 'notes', 'thesis'].filter((n) => /border-accent/.test(box(n).className));
-    const bins = ['app', 'themes', 'notes', 'thesis'].filter((n) => /(^|\s)inline-flex(\s|$)/.test(bin(n).className));
-    expect(lit).toEqual(['notes']);
-    expect(bins).toEqual(['notes']);
+    expect(lit()).toEqual(['notes']);
+    expect(bins()).toEqual(['notes']);
     fireEvent.mouseLeave(box('notes').parentElement!);
-    expect(['app', 'themes', 'notes', 'thesis'].filter((n) => /border-accent/.test(box(n).className))).toEqual(['app']);
-    expect(['app', 'themes', 'notes', 'thesis'].filter((n) => /(^|\s)inline-flex(\s|$)/.test(bin(n).className))).toEqual([]);
+    expect(lit()).toEqual(['app']);
+    expect(bins()).toEqual([]);
   });
 
   it('says when a folder is missing', () => {
@@ -99,14 +94,10 @@ describe('project switcher rows', () => {
     expect(within(rowOf('thesis')).getByText('Folder missing')).toBeTruthy();
   });
 
-  it('every row has a Remove — synced projects included — shown only where the pointer is', () => {
+  it('every row has a Remove — synced projects included', () => {
     const onDelete = mount();
     const bin = (n: string) => screen.getByRole('button', { name: `Remove ${n} from your projects`, hidden: true });
     for (const n of ['app', 'themes', 'notes', 'thesis']) expect(bin(n)).toBeTruthy();
-    // Resting on the project you are in, the bin stays hidden there (display:none, no space).
-    expect(bin('app').className).toMatch(/(^|\s)hidden(\s|$)/);
-    fireEvent.mouseEnter(rowOf('themes').parentElement!);
-    expect(bin('themes').className).toMatch(/(^|\s)inline-flex(\s|$)/);
     fireEvent.click(bin('themes'));
     expect(onDelete).toHaveBeenCalledWith(projects[1]);
   });

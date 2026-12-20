@@ -10,12 +10,13 @@ import { describe, it, expect } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { usePreset } from '../src/renderer/components/RuntimeBinding';
 
+// The hook is driven by the form-open flag and the chosen folder; every case starts from one pair.
+const mount = (initialProps: { active: boolean; cwd: string }) =>
+  renderHook(({ active, cwd }) => usePreset({ active, cwd }), { initialProps });
+
 describe('usePreset', () => {
   it('(a) tracks the folder heuristic while the user has not picked', () => {
-    const { result, rerender } = renderHook(
-      ({ active, cwd }) => usePreset({ active, cwd }),
-      { initialProps: { active: true, cwd: '' } },
-    );
+    const { result, rerender } = mount({ active: true, cwd: '' });
     // Empty folder → Assistant.
     expect(result.current.preset).toBe('assistant');
     // Folder set while untouched → tracks to Coder.
@@ -27,10 +28,7 @@ describe('usePreset', () => {
   });
 
   it('(b) a manual pick latches — the heuristic stops overriding it', () => {
-    const { result, rerender } = renderHook(
-      ({ active, cwd }) => usePreset({ active, cwd }),
-      { initialProps: { active: true, cwd: '' } },
-    );
+    const { result, rerender } = mount({ active: true, cwd: '' });
     expect(result.current.preset).toBe('assistant');
     // User explicitly picks Coder against the empty-folder heuristic.
     act(() => result.current.setPreset('coder'));
@@ -45,10 +43,7 @@ describe('usePreset', () => {
   it('(c) re-arms on active false→true and re-derives from the CURRENT cwd EVEN WHEN cwd is unchanged (the I2 regression)', () => {
     // Model the exact failure: default folder → Coder; user opens, picks
     // Assistant, creates; reopens with the folder UNCHANGED.
-    const { result, rerender } = renderHook(
-      ({ active, cwd }) => usePreset({ active, cwd }),
-      { initialProps: { active: true, cwd: '/proj' } },
-    );
+    const { result, rerender } = mount({ active: true, cwd: '/proj' });
     // Folder set → Coder heuristic.
     expect(result.current.preset).toBe('coder');
     // User overrides to Assistant and creates.
@@ -63,10 +58,7 @@ describe('usePreset', () => {
   });
 
   it('(c2) re-arm also re-derives when the reopen cwd differs', () => {
-    const { result, rerender } = renderHook(
-      ({ active, cwd }) => usePreset({ active, cwd }),
-      { initialProps: { active: true, cwd: '/proj' } },
-    );
+    const { result, rerender } = mount({ active: true, cwd: '/proj' });
     act(() => result.current.setPreset('assistant'));
     expect(result.current.preset).toBe('assistant');
     rerender({ active: false, cwd: '/proj' });

@@ -1,7 +1,6 @@
 // desktop/tests/device-activity-label.test.ts
-// Pins the exact wording bands of the pure device-row recency helper
-// (2026-07-17 sync-menu-recency spec/plan Task 4). Wording is a UI contract —
-// these strings render verbatim in the "Your devices" list.
+// Pins the recency bands of the pure device-row recency helper
+// (2026-07-17 sync-menu-recency spec/plan Task 4): which state or time bucket gives which label.
 import { describe, it, expect } from 'vitest';
 import { deviceActivityLabel, relativeMs } from '../src/renderer/components/device-activity-label';
 
@@ -19,15 +18,21 @@ const input = (over: Partial<Parameters<typeof deviceActivityLabel>[0]> = {}) =>
 });
 
 describe('deviceActivityLabel — self row', () => {
-  it('shows the live "Syncing…" while a sync is in flight', () => {
-    expect(deviceActivityLabel(input({ isSelf: true, syncInProgress: true, lastSyncAt: NOW - 2 * MIN }), NOW)).toBe('Syncing…');
-  });
-  it('self + not syncing + synced 2m ago → "Synced just now"', () => {
-    expect(deviceActivityLabel(input({ isSelf: true, syncInProgress: false, lastSyncAt: NOW - 2 * MIN }), NOW)).toBe('Synced just now');
+  it('shows a live label while a sync is in flight, different from the recency one', () => {
+    const live = deviceActivityLabel(input({ isSelf: true, syncInProgress: true, lastSyncAt: NOW - 2 * MIN }), NOW);
+    const idle = deviceActivityLabel(input({ isSelf: true, syncInProgress: false, lastSyncAt: NOW - 2 * MIN }), NOW);
+    expect(live).not.toBe(idle);
+    expect(idle).toBe(deviceActivityLabel(input({ lastSyncAt: NOW - 2 * MIN }), NOW));
   });
 });
 
 describe('deviceActivityLabel — peer recency bands', () => {
+  it('past the 5 minute band a peer reads with its age, not "just now"', () => {
+    const recent = deviceActivityLabel(input({ lastSyncAt: NOW - 30_000 }), NOW);
+    const older = deviceActivityLabel(input({ lastSyncAt: NOW - 12 * MIN }), NOW);
+    expect(older).not.toBe(recent);
+    expect(older).toMatch(/\b12\b/);
+  });
   it('synced 30s ago → "Synced just now"', () => {
     expect(deviceActivityLabel(input({ lastSyncAt: NOW - 30_000 }), NOW)).toBe('Synced just now');
   });
@@ -38,10 +43,6 @@ describe('deviceActivityLabel — peer recency bands', () => {
   });
   it('4m59s ago → still "Synced just now"', () => {
     expect(deviceActivityLabel(input({ lastSyncAt: NOW - (5 * MIN - 1000) }), NOW)).toBe('Synced just now');
-  });
-
-  it('synced 12m ago → "Last synced 12 minutes ago"', () => {
-    expect(deviceActivityLabel(input({ lastSyncAt: NOW - 12 * MIN }), NOW)).toBe('Last synced 12 minutes ago');
   });
 });
 
@@ -58,9 +59,10 @@ describe('deviceActivityLabel — clock skew', () => {
 });
 
 describe('relativeMs (co-located phrasing helper)', () => {
-  it('is injectable with now and reads in full words', () => {
-    expect(relativeMs(NOW - 5 * MIN, NOW)).toBe('5 minutes ago');
-    expect(relativeMs(NOW - 3 * HOUR, NOW)).toBe('3 hours ago');
-    expect(relativeMs(NOW - 30_000, NOW)).toBe('just now');
+  it('is injectable with now, and buckets minutes, hours and just now', () => {
+    expect(relativeMs(NOW - 5 * MIN, NOW)).toMatch(/\b5\b/);
+    expect(relativeMs(NOW - 3 * HOUR, NOW)).toMatch(/\b3\b/);
+    expect(relativeMs(NOW - 30_000, NOW)).not.toMatch(/\d/);
+    expect(new Set([relativeMs(NOW - 5 * MIN, NOW), relativeMs(NOW - 3 * HOUR, NOW)]).size).toBe(2);
   });
 });

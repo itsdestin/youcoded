@@ -68,7 +68,6 @@ describe('Add file: result dialog', () => {
     });
     await runImport();
     const dialog = await screen.findByRole('alertdialog');
-    expect(dialog).toHaveTextContent('Import failed');
     expect(dialog).toHaveTextContent('b.txt — disk full');
     expect(dialog).toHaveTextContent('c.txt — EACCES: permission denied');
     expect(dialog).not.toHaveTextContent('a.txt'); // the file that worked adds no line
