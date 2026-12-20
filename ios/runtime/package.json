@@ -5,7 +5,7 @@
   "type": "module",
   "devDependencies": {
     "esbuild": "0.25.12",
-    "just-bash": "3.6.1",
+    "just-bash": "3.6.5",
     "just-git": "1.10.0",
     "pyodide": "314.0.8",
     "unkernel": "0.3.0-261211-8c60aa6"
