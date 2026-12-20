@@ -1,6 +1,8 @@
 import path from 'path';
 import os from 'os';
+import fs from 'fs';
 import { mutateFileUnderLock } from './artifacts/cas-write';
+import { atomicWrite } from './atomic-write';
 
 // Answers Claude Code's own first-run "Choose the text style that looks best with your terminal" question
 // BEFORE the person ever meets it.
@@ -29,7 +31,7 @@ export async function seedClaudeFirstRun(): Promise<SeedResult> {
   // Resolved per call (not at module load) so a changed home, and tests that stub it, are honoured.
   const target = path.join(os.homedir(), '.claude.json');
   let result: SeedResult = 'already-set';
-  const ok = await mutateFileUnderLock(target, (onDisk) => {
+  const ok = await mutateFileUnderLock(target, async (onDisk) => {
     let cfg: Record<string, unknown> = {};
     if (onDisk !== null && onDisk.trim() !== '') {
       try {
@@ -40,7 +42,15 @@ export async function seedClaudeFirstRun(): Promise<SeedResult> {
     }
     if ('theme' in cfg || 'hasCompletedOnboarding' in cfg) { result = 'already-set'; return null; }
     result = 'seeded';
-    return JSON.stringify({ ...cfg, theme: SEEDED_THEME, hasCompletedOnboarding: true }, null, 2);
+    // WHY we write here and return null, not return the text (same as mcp-reconciler.ts mutateClaudeJson): the lock helper's own
+    // write uses the default 0644, and this file holds decrypted MCP keys, so a private (0600) file became world-readable
+    // after the first launch. The shared atomicWrite takes a mode. A stricter existing mode (e.g. 0400) is kept, never loosened.
+    let mode = 0o600;
+    if (process.platform !== 'win32') {
+      try { mode = (await fs.promises.stat(target)).mode & 0o600 || 0o600; } catch { /* benign: no file yet, so the default private mode applies */ }
+    }
+    await atomicWrite(target, JSON.stringify({ ...cfg, theme: SEEDED_THEME, hasCompletedOnboarding: true }, null, 2), { mode });
+    return null;
   });
   return ok ? result : 'locked';
 }

@@ -41,4 +41,22 @@ describe('first launch answers Claude Code\'s theme question for a new user', ()
     expect(await seedClaudeFirstRun()).toBe('unreadable');
     expect(fs.readFileSync(cfgPath(), 'utf8')).toBe('{ not json');
   });
+
+  // Windows has no POSIX permission bits, so these two cannot say anything there.
+  it.skipIf(process.platform === 'win32')('a private config file stays private after the marks are added, and a new one is created private', async () => {
+    fs.writeFileSync(cfgPath(), JSON.stringify({ mcpServers: {} }), { mode: 0o600 });
+    fs.chmodSync(cfgPath(), 0o600);   // the creation mode is trimmed by the umask; set it exactly
+    expect(await seedClaudeFirstRun()).toBe('seeded');
+    expect(fs.statSync(cfgPath()).mode & 0o777).toBe(0o600);
+    fs.rmSync(cfgPath(), { force: true });
+    expect(await seedClaudeFirstRun()).toBe('seeded');
+    expect(fs.statSync(cfgPath()).mode & 0o777).toBe(0o600);
+  });
+
+  it.skipIf(process.platform === 'win32')('a stricter existing mode is kept, never loosened', async () => {
+    fs.writeFileSync(cfgPath(), '{}');
+    fs.chmodSync(cfgPath(), 0o400);
+    expect(await seedClaudeFirstRun()).toBe('seeded');
+    expect(fs.statSync(cfgPath()).mode & 0o777).toBe(0o400);
+  });
 });
