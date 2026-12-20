@@ -233,6 +233,9 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/cloud/chatgpt#official', 'dialog', 'sign-in'), params: { chatgpt: 'official', planUsage: '1' } },
   { ...settings('settings/assistant/cloud/chatgpt#reauth', 'dialog', 'sign-in'), params: { chatgpt: 'reauth', planUsage: '1' } },
   { ...settings('settings/assistant/cloud/antigravity', 'dialog'), sameAs: { name: 'settings/assistant/cloud', why: 'the Antigravity card, signed in with its plugin, is already in full view on the Cloud providers page' } },
+  // The card's plan bars (agyUsageFixture in mock-shim): no figures yet, and a group's 5-hour limit used up.
+  { ...settings('settings/assistant/cloud/antigravity#no-usage', 'dialog'), params: { agyUsage: 'none' }, newIn: 'after' as const },
+  { ...settings('settings/assistant/cloud/antigravity#limit-reached', 'dialog'), params: { agyUsage: 'limit' }, newIn: 'after' as const },
   { ...settings('settings/assistant/cloud/antigravity#plugin-removed', 'dialog'), params: { agyPlugin: 'removed' } },
   { ...settings('settings/assistant/cloud/antigravity#plugin-waiting', 'dialog'), params: { agyPlugin: 'waiting' } },
   { ...settings('settings/assistant/cloud/antigravity#signed-out', 'dialog', 'sign-in'), params: { antigravity: 'signed-out' } },

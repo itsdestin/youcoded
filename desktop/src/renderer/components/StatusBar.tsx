@@ -1000,12 +1000,13 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   const show = (id: WidgetId) => (LOCKED_WIDGETS.has(id) || visible.has(id))
     && (widgetApplies(id, runtime) || (planWindows && (id === 'usage-5h' || id === 'usage-7d')));
   // Where a usage chip goes when clicked: the Claude account page, or — for a
-  // ChatGPT plan — the Model Providers row that shows the plan and its windows.
-  // Antigravity has no usage page of its own in the app or on the web that we know of, so its chip opens the /usage card in the chat.
-  const openUsage = () => usagePlan === 'antigravity' ? onDispatch?.('/usage') : planWindows
+  // ChatGPT or Antigravity plan — the Cloud providers page, whose card shows the plan and its windows.
+  // WHY Antigravity joined ChatGPT here (Destin, 19 Dec): its chip used to post the /usage card into the chat; he picked the account card
+  // instead, which now draws the same bars. Typing /usage still posts the card.
+  const openUsage = () => planWindows
     ? window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))
     : void Promise.resolve(window.claude.shell.openExternal('https://claude.ai/settings/usage')).catch((e) => announceFailed('open the browser', e));
-  const usageTitle = usagePlan === 'antigravity' ? 'Your Antigravity plan — click to see your usage' : planWindows ? 'Your ChatGPT plan — click to open Model Providers' : 'View usage on claude.ai';
+  const usageTitle = usagePlan === 'antigravity' ? 'Your Antigravity plan — click to open Model Providers' : planWindows ? 'Your ChatGPT plan — click to open Model Providers' : 'View usage on claude.ai';
   const ss = sessionStats; // shorthand
 
   // Native-runtime chips (Task 12). Non-null only for native sessions that have

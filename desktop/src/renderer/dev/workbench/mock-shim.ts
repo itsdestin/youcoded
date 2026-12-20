@@ -868,6 +868,23 @@ function chatgptUsageFixture() {
   };
 }
 
+/** The Antigravity plan's limits on status:data (as main's agy.usageForStatus sends them), so the Antigravity card on Cloud providers
+ *  draws its bars. Groups, names and numbers are the recording's (tests/fixtures/agy/usage.json: Gemini 96% / 95% left → 4% / 5% used;
+ *  the other group untouched, so no reset time); only the reset times move with the clock so the bars never read "resetting".
+ *  `?agyUsage=none` = no figures (no chat open yet, or an older agy); `?agyUsage=limit` = the Gemini 5-hour limit used up. */
+function agyUsageFixture() {
+  const pin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('agyUsage') : null;
+  if (pin === 'none') return null;
+  const gemini = ['Gemini 4 Neon', 'Gemini 4 Carbon', 'Gemini 4 Hydrogen', 'Orchestrator (Neon)', 'Orchestrator (Carbon)', 'Orchestrator (Argon)'];
+  return [
+    { name: 'Gemini Models', models: gemini,
+      five_hour: { utilization: pin === 'limit' ? 100 : 4, resets_at: new Date(Date.now() + 4 * 3_600_000 + 22 * 60_000).toISOString() },
+      seven_day: { utilization: 5, resets_at: new Date(Date.now() + 4 * 86_400_000 + 3 * 3_600_000).toISOString() } },
+    { name: 'Claude and GPT models', models: ['Claude Opus 5.5', 'Claude Sonnet 5.5'],
+      five_hour: { utilization: 0, resets_at: '' }, seven_day: { utilization: 0, resets_at: '' } },
+  ];
+}
+
 /** `?openrouter=<state>` — what the OpenRouter key looks like to the card:
  *  verified | rejected | expired | wrong-type | unchecked | none. Absent = the
  *  fixture as it always was (no key reported), so no other deck's baseline
@@ -3767,6 +3784,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
         cb({
           usage: fixture.usage,
           chatgptUsage: chatgptUsageFixture(),
+          agyUsage: agyUsageFixture(),
           agyNotice: { needed: agyNoticeNeeded(), plugin: true },
           announcement: announcementSwitch(),
           updateStatus: updateStatusSwitch(),
