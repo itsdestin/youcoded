@@ -1,6 +1,6 @@
 // Start at login on Linux: a systemd USER unit for the super-host (design 5.10 "start at login").
 //
-// WHAT THIS FILE NEVER DOES: call systemctl, enable or start anything, or touch the real ~/.config on its own. installUnit() writes ONE file under the
+// WHAT THIS FILE NEVER DOES: call systemctl, enable or start anything, or touch the real ~/.config on its own (superhost-cli.ts `setup` is the one place that runs systemctl, because the person asked for setup). installUnit() writes ONE file under the
 // configDir the CALLER names (the launcher passes the owner's XDG config folder only when the owner runs `install-unit`; every test passes a temp folder) and
 // RETURNS the commands the person would run to turn it on; uninstallUnit() removes only that one file. dryRun writes nothing and returns the same text.
 // The unit holds no secret: the secret-store key reaches the process through the provider the owner chooses (superhost-key.ts), never through this file.
@@ -10,9 +10,9 @@ import path from 'path';
 export const UNIT_NAME = 'youcoded-superhost.service';
 
 export interface UnitInput {
-  /** Absolute path of the node program (process.execPath). */
+  /** Absolute path of the program that runs the launcher: process.execPath. In the installed app that is the app's own binary (started as plain Node with ELECTRON_RUN_AS_NODE, below), because the installed app has no `node` of its own. */
   nodePath: string;
-  /** Absolute path of the compiled launcher (dist/main/headless/superhost-main.js). */
+  /** Absolute path of the compiled launcher (dist/main/headless/superhost-main.js; inside app.asar when installed). */
   launcherPath: string;
   /** The app's data folder this super-host uses (kept separate from the desktop app's own). */
   userDataDir: string;
@@ -40,6 +40,8 @@ export function unitText(i: UnitInput): string {
     '[Service]',
     'Type=simple',
     // WHY these three variables: the launcher names this a Linux keeper and gives it its own data folder; none of them is a secret.
+    // WHY ELECTRON_RUN_AS_NODE: the installed app is one Electron binary and no `node` exists on the box; this makes the binary run the launcher as a plain program (the app's fuse for it stays on, see electron-builder.yml). Harmless under a real node.
+    'Environment=ELECTRON_RUN_AS_NODE=1',
     'Environment=YOUCODED_HEADLESS_PLATFORM=linux',
     `Environment=${quote(`YOUCODED_USER_DATA=${i.userDataDir}`, false)}`,
     `ExecStart=${absWord(i.nodePath)} ${absWord(i.launcherPath)} start`,
@@ -61,7 +63,7 @@ const unitFile = (configDir: string): string => path.join(configDir, 'systemd', 
 export async function installUnit(configDir: string, i: UnitInput, o: { dryRun?: boolean } = {}): Promise<UnitPlan> {
   if (!path.isAbsolute(configDir)) throw new Error('unit-config-dir-must-be-absolute');
   const file = unitFile(configDir); const text = unitText(i);
-  const nextSteps = ['systemctl --user daemon-reload', `systemctl --user enable --now ${UNIT_NAME}`, 'loginctl enable-linger "$USER"   # only if it must run without you logged in'];
+  const nextSteps = ['systemctl --user daemon-reload', `systemctl --user enable --now ${UNIT_NAME}`, 'loginctl enable-linger "$USER"   # only if it must run while nobody is logged in'];
   if (o.dryRun) return { file, text, wrote: false, nextSteps };
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
   // temp file in the same folder then rename: a kill leaves the old unit or the new one, never half of one

@@ -1,9 +1,10 @@
-// youcoded-superhost: `node dist/main/headless/superhost-main.js <start|pair|install-unit|uninstall-unit>`.
+// youcoded-superhost: `<app binary, run as plain Node> dist/main/headless/superhost-main.js <setup|status|stop|start|pair|install-unit|uninstall-unit>`.
+// The installed app has no `node`: the `youcoded-superhost` wrapper (linux/youcoded-superhost) starts the app's own binary with ELECTRON_RUN_AS_NODE=1 on this file (the app's run-as-node fuse is on, see electron-builder.yml).
 // `start` is the windowless desktop backend (headless-main.ts) started as a Mesh super-host on LINUX: no window, no phone app around it.
 // Everything else (pair, install-unit, uninstall-unit) is superhost-cli.ts and boots nothing.
 //
 // `start` REFUSES, with a named exit code and nothing created, when: the Mesh is switched off in this folder (a super-host without the Mesh does nothing), or the secret store
-// is not a real one (superhost-key.ts). Exit code 3 means "refused on purpose": the start-at-login unit does not retry it in a loop.
+// cannot be opened safely (superhost-key.ts: a lost key or damaged key file; a missing OS keeper is NOT a refusal, the key file stands in). Exit code 3 means "refused on purpose": the start-at-login unit does not retry it in a loop; a locked keeper exits 1 and IS retried.
 // WHY the platform words are set here and not by the caller: so a super-host can never be started as a "phone" by mistake (host-os.ts).
 import { randomBytes } from 'crypto';
 import net from 'net';
@@ -34,7 +35,8 @@ async function start(): Promise<void> {
   const p = superHostPaths(cli);
   process.env.YOUCODED_USER_DATA = p.userData;
   process.env.YOUCODED_HEADLESS_PLATFORM = 'linux';
-  process.env.YOUCODED_MESH_KEEPER = '1';
+  process.env.YOUCODED_MESH_KEEPER = '1'; // test rig only: honoured in test mode, ignored otherwise
+  process.env.YOUCODED_SUPERHOST_LAUNCHER = '1'; // the key rule and the local control socket (boot-hook.ts); not a test switch
   process.env.YOUCODED_SUPERHOST_SOCKET = p.socket;
   // the electron stand-in first (every backend module imports `electron`)
   await import('./install-electron-shim');
@@ -45,8 +47,8 @@ async function start(): Promise<void> {
   const sw = await meshSwitch({ userData: p.userData, packaged: false });
   if (!sw.on) { console.error('[superhost] The Mesh is switched off in this folder, so there is nothing for a super-host to do. Nothing was created.'); process.exit(REFUSED); }
   const { superHostKeyGate } = await import('./superhost-key');
-  const gate = superHostKeyGate({ safeStorage: shim.safeStorage, backend: () => shim.hostSecretStoreBackend(), testMode: sw.testMode });
-  if (!gate.ok) { console.error(`[superhost] ${gate.message}`); process.exit(REFUSED); }
+  const gate = await superHostKeyGate({ userData: p.userData, safeStorage: shim.safeStorage, backend: () => shim.hostSecretStoreBackend(), testMode: sw.testMode });
+  if (!gate.ok) { console.error(`[superhost] ${gate.message}`); process.exit(gate.retry ? 1 : REFUSED); }
   // the local door the backend needs (loopback only, a random owner token nobody is given: a super-host has no phone app to hand it to)
   process.env.YOUCODED_HEADLESS_PORT = String(await freePort());
   process.env.YOUCODED_HEADLESS_TOKEN = randomBytes(32).toString('hex');

@@ -928,7 +928,8 @@ export class MeshService {
   async makeSuperHost(): Promise<{ ok: true } | { ok: false; reason: 'phone' | 'no-secret-store' | 'no-chat-store' | 'not-in-set' }> {
     if (/android|ios|iphone|ipad/i.test(this.o.platform)) return { ok: false, reason: 'phone' };
     // WHY the sealer's own word: a device whose key is not held by a real secret store must not be the one box that holds everything (the same rule superhost-key.ts applies before a windowless start; test mode is the rig's throwaway)
-    if (this.o.sealer.kind !== 'os-secret-store' && !this.o.testMode) return { ok: false, reason: 'no-secret-store' };
+    // WHY 'key-file' is accepted (owner, 2026-12-19): a super-host with no OS keeper keeps its key in an owner-only file (superhost-sealer.ts); only the insecure test file is still refused
+    if (this.o.sealer.kind !== 'os-secret-store' && this.o.sealer.kind !== 'key-file' && !this.o.testMode) return { ok: false, reason: 'no-secret-store' };
     if (!this.o.replicator) return { ok: false, reason: 'no-chat-store' };
     if (!this.inSet() || this.#removed || this.#stopped) return { ok: false, reason: 'not-in-set' };
     const self = toHex(this.id.deviceId);

@@ -31,7 +31,8 @@ import { generateIdentity, parseIdentity, serializeIdentity, type DeviceIdentity
 import { readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
 import { OFFICIAL_BUILD } from '../official-build';
 
-export type KeyStoreKind = 'os-secret-store' | 'insecure-test-file';
+// 'key-file' (super-host only, superhost-sealer.ts): the key sits in a file only this user's account can open, for an unattended box with no OS password keeper.
+export type KeyStoreKind = 'os-secret-store' | 'insecure-test-file' | 'key-file';
 export interface SecretSealer {
   readonly kind: KeyStoreKind;
   seal(plain: Buffer): Buffer;
@@ -104,7 +105,17 @@ export interface MeshKeys {
 }
 
 const MAGIC = Buffer.from('YCMK');
-const KIND_BYTE: Record<KeyStoreKind, number> = { 'os-secret-store': 1, 'insecure-test-file': 0 };
+const KIND_BYTE: Record<KeyStoreKind, number> = { 'os-secret-store': 1, 'insecure-test-file': 0, 'key-file': 2 };
+
+/** Which kind of sealer wrote the key file in this folder, or null when there is no key file yet. Reads one byte; opens nothing. WHY: the super-host picks (and may switch) its sealer by what already protects its keys. */
+export async function storedKeyKind(meshDir: string): Promise<KeyStoreKind | null> {
+  const raw = await readFileIfExists(path.join(meshDir, 'keys.bin'));
+  if (!raw) return null;
+  if (raw.length < MAGIC.length + 1 || !raw.subarray(0, MAGIC.length).equals(MAGIC)) throw new MeshKeyStoreRefused('corrupt');
+  const kind = (Object.keys(KIND_BYTE) as KeyStoreKind[]).find((k) => KIND_BYTE[k] === raw[MAGIC.length]);
+  if (!kind) throw new MeshKeyStoreRefused('corrupt');
+  return kind;
+}
 const BLOB_LABEL = LABEL + 'keys-file';
 
 function encodeKeys(k: MeshKeys): Buffer {
@@ -179,6 +190,14 @@ export class MeshKeyStore {
     };
     const p = this.#queue.then(run, run);
     this.#queue = p.catch(() => undefined); /* benign: p itself is returned, so its caller gets the failure; this copy only keeps one failed rename from blocking the queue */
+    return p;
+  }
+
+  /** Seal keys that were opened by ANOTHER sealer with this store's sealer (the super-host moving between the OS keeper and its key file). Queued like every write. */
+  adopt(k: MeshKeys): Promise<void> {
+    const run = (): Promise<void> => this.write(k);
+    const p = this.#queue.then(run, run);
+    this.#queue = p.catch(() => undefined); /* benign: p itself is returned, so its caller gets the failure */
     return p;
   }
 

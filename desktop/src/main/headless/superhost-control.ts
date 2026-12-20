@@ -2,8 +2,8 @@
 // can talk to the running windowless backend. It exists only for PAIRING without a screen (design 5.10: "pairing without a screen").
 //
 // SAFETY: a Unix socket is reachable only through the file system: the folder is made 0700 and the socket 0600, so only this user (and root) can connect; there is no
-// network port and no token to leak. It answers exactly three questions and nothing else: `status` (is this device in a set), `join <code>` (type the code a screen
-// device shows) and `join-status` (the matching number to compare, and whether it finished). It cannot remove devices, send, read chats or approve anything: the
+// network port and no token to leak. It answers exactly five things and nothing else: `status` (is this device in a set), `join <code>` (type the code a screen
+// device shows), `join-status` (the matching number to compare, and whether it finished), `make-super-host` (turn the role on for THIS box, the same as its button) and `quit`. It cannot remove devices, send, read chats or approve anything: the
 // approval ("Add this device?" with the same matching number) is made on the device that has a screen. One JSON object per line, request lines capped.
 // NOTHING HERE LOGS a code, a number or a reply body.
 import fs from 'fs';
@@ -13,34 +13,42 @@ import type { MeshService } from '../mesh/service';
 
 /** What pairing needs from a device; the in-process service and the socket client both provide it (superhost-pair.ts). */
 export interface PairTarget {
-  status(): Promise<{ inSet: boolean; keeper: boolean; deviceId: string }>;
+  /** `alone`: in a set, but a set of only this device (what a fresh box starts as). Pairing joins it to another device's set. */
+  status(): Promise<{ inSet: boolean; alone: boolean; keeper: boolean; deviceId: string }>;
   join(code: string): Promise<{ ok: boolean; error?: string }>;
   joinStatus(): Promise<{ stage: string; sas?: string; done: boolean; failed?: string }>;
+  /** Turn the super-host role on for this device (the same call as the button on the Devices screen). */
+  makeSuperHost(): Promise<{ ok: boolean; reason?: string }>;
+  /** Ask the running super-host to shut down cleanly. */
+  quit(): Promise<{ ok: boolean }>;
 }
 
 const MAX_LINE = 4096;
 
 /** Run one command against a service (the server's whole behaviour; also what the tests call directly). */
-export function serviceTarget(svc: MeshService): PairTarget {
+export function serviceTarget(svc: MeshService, onQuit: () => void = () => undefined): PairTarget {
   return {
-    status: async () => { const s = svc.status(); return { inSet: s.inSet, keeper: s.keeper, deviceId: s.deviceId }; },
+    status: async () => { const s = svc.status(); return { inSet: s.inSet, alone: s.inSet && svc.isSetOfOne(), keeper: s.keeper, deviceId: s.deviceId }; },
     join: async (code) => {
       try { await svc.joinWithCode(code); return { ok: true }; }
       // a fixed phrase per cause, never the thrown text (a wrong code must not be echoed back anywhere)
       catch (e) { return { ok: false, error: e instanceof Error && /invalid-code/.test(e.message) ? 'invalid-code' : e instanceof Error && /already in a set/.test(e.message) ? 'already-in-a-set' : 'could-not-join' }; }
     },
     joinStatus: async () => svc.joinStatus(),
+    makeSuperHost: async () => { const r = await svc.makeSuperHost(); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
+    // WHY a short delay: the answer reaches the terminal before the process starts closing the socket it is answering on
+    quit: async () => { setTimeout(onQuit, 100).unref(); return { ok: true }; },
   };
 }
 
-export async function startControlSocket(svc: MeshService, sockPath: string): Promise<{ close(): Promise<void> }> {
+export async function startControlSocket(svc: MeshService, sockPath: string, onQuit?: () => void): Promise<{ close(): Promise<void> }> {
   const dir = path.dirname(sockPath);
   await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
   await fs.promises.chmod(dir, 0o700);
   // a socket left by a killed run is removed; anything else at that path is NOT ours to delete
   const st = await fs.promises.lstat(sockPath).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; /* nothing there: the normal first start */ throw e; });
   if (st) { if (!st.isSocket()) throw new Error('control-path-not-a-socket'); await fs.promises.unlink(sockPath); }
-  const target = serviceTarget(svc);
+  const target = serviceTarget(svc, onQuit);
   const server = net.createServer((c) => {
     let buf = '';
     c.on('data', (d) => {
@@ -66,6 +74,8 @@ async function answer(t: PairTarget, line: string): Promise<Record<string, unkno
   if (q.cmd === 'status') return { ok: true, ...(await t.status()) };
   if (q.cmd === 'join') return typeof q.code === 'string' && q.code.length <= 64 ? { ...(await t.join(q.code)) } : { ok: false, error: 'bad-request' };
   if (q.cmd === 'join-status') return { ok: true, ...(await t.joinStatus()) };
+  if (q.cmd === 'make-super-host') return { ...(await t.makeSuperHost()) };
+  if (q.cmd === 'quit') return { ...(await t.quit()) };
   return { ok: false, error: 'unknown-command' };
 }
 
@@ -82,5 +92,7 @@ export function socketTarget(sockPath: string): PairTarget {
     status: async () => (await call({ cmd: 'status' })) as unknown as Awaited<ReturnType<PairTarget['status']>>,
     join: async (code) => (await call({ cmd: 'join', code })) as unknown as Awaited<ReturnType<PairTarget['join']>>,
     joinStatus: async () => (await call({ cmd: 'join-status' })) as unknown as Awaited<ReturnType<PairTarget['joinStatus']>>,
+    makeSuperHost: async () => (await call({ cmd: 'make-super-host' })) as unknown as Awaited<ReturnType<PairTarget['makeSuperHost']>>,
+    quit: async () => (await call({ cmd: 'quit' })) as unknown as Awaited<ReturnType<PairTarget['quit']>>,
   };
 }

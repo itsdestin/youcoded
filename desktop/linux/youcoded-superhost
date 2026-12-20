@@ -1,0 +1,7 @@
+#!/bin/sh
+# youcoded-superhost: set up and run YouCoded's always-on super-host (no window) on Linux.
+# WHY this wrapper: the installed app has no `node` program on the computer, but its own binary can run as one (ELECTRON_RUN_AS_NODE).
+# This file sits next to that binary (installed with it) and finds it by its own location, following the link in /usr/bin if it is run through one.
+self="$(readlink -f "$0")"
+dir="$(dirname "$self")"
+exec env ELECTRON_RUN_AS_NODE=1 "$dir/youcoded" "$dir/resources/app.asar/dist/main/headless/superhost-main.js" "$@"

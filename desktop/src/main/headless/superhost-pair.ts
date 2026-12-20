@@ -20,7 +20,9 @@ const POLL_MS = 500;
 const GIVE_UP_MS = 6 * 60_000; // longer than a code's life (5 minutes): a person who never approves is not waited for forever
 
 export async function pairWithoutScreen(t: PairTarget, io: PairIo, o: { giveUpMs?: number; pollMs?: number } = {}): Promise<PairResult> {
-  if ((await t.status()).inSet) { io.print('This device is already in a set. Nothing to do.'); return 'already-in-a-set'; }
+  // WHY `alone`: a fresh box is already its own set of one, and typing a code joins it to the other device's set; only a box with other devices in its set is "already in a set"
+  const first = await t.status();
+  if (first.inSet && !first.alone) { io.print('This device is already in a set. Nothing to do.'); return 'already-in-a-set'; }
   io.print('On a device with a screen: open Devices, choose Add device, and keep that screen open.');
   let started = false;
   for (let i = 0; i < MAX_CODE_TRIES && !started; i++) {

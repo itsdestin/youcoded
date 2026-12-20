@@ -42,6 +42,13 @@ export interface MeshHandle { stop(): Promise<void> }
 /** The super-host launcher (headless/superhost-main.ts) sets these two; nobody else does. Both are honoured ONLY in test mode (never in a shipped build, whatever the environment says) and need the Mesh switch. */
 const KEEPER_ENV = 'YOUCODED_MESH_KEEPER';
 const SUPERHOST_SOCKET_ENV = 'YOUCODED_SUPERHOST_SOCKET';
+/** Set ONLY by the windowless super-host launcher (superhost-main.ts). Not a test switch: it is how a box that is not yet a super-host (setup, before pairing) already gets the super-host key rule. */
+const LAUNCHER_ENV = 'YOUCODED_SUPERHOST_LAUNCHER';
+/** Does this process follow the super-host key rule (OS keeper, else an owner-only key file)? A phone never does. */
+async function superHostKeyRule(i: MeshBootInput): Promise<boolean> {
+  if ((i.platform ?? process.platform) === 'android') return false;
+  return process.env[LAUNCHER_ENV] === '1' || (await readSuperHostSetting(i.userData));
+}
 
 /** The running Mesh of this process (null when off or stopped). WHY here: the desktop's quit sequence has no handle (main.ts keeps none), so it asks this module to stop it. */
 let running: MeshHandle | null = null;
@@ -70,6 +77,8 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
   // WHY the marker is read first: a phone that lost its key and was restarted before it was paired again must still say so
   { const kl = await import('./key-loss'); if (await kl.readNeedsRepair(i.userData)) (await import('./active')).setNeedsRepair(true, i.userData); }
   // WHY asked before anything is written: a device with no real secret store REFUSES and creates NOTHING (not even the switch-over phase file); the same check runs again inside the start.
+  // WHY skipped for a super-host: it never refuses for want of a keeper (the key file stands in); the same rule runs inside the start below, which also reports a lost key
+  if (await superHostKeyRule(i)) return runSwitchover2(i);
   try {
     const { insecureTestSealer, safeStorageSealer, MeshKeyStoreRefused } = await import('./keystore');
     try { if (!(sw.testMode && process.env.YOUCODED_MESH_KEYSTORE !== 'os')) safeStorageSealer(i.secretStoreBackend ? { ...hostBound(i.safeStorage), getSelectedStorageBackend: i.secretStoreBackend } : i.safeStorage); else insecureTestSealer({ testMode: true }); }
@@ -132,6 +141,12 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     try {
       // Test mode may use the insecure plaintext file (the rig's homes are throwaway); everything else needs a real OS
       // secret store and REFUSES otherwise (design 5.1; round-15 P-3 default: refuse, never plaintext).
+      if (!(sw.testMode && process.env.YOUCODED_MESH_KEYSTORE !== 'os') && await superHostKeyRule(i)) {
+        // WHY here: the OS keeper when it is there and unlocked, else an owner-only key file, and a move between the two when the keeper comes or goes (superhost-sealer.ts)
+        const { chooseSuperHostSealer } = await import('./superhost-sealer');
+        const chosen = await chooseSuperHostSealer({ userData: i.userData, openKeeper: () => safeStorageSealer(i.secretStoreBackend ? { ...hostBound(i.safeStorage), getSelectedStorageBackend: i.secretStoreBackend } : i.safeStorage) });
+        sealer = chosen.sealer; event('key-store', { store: chosen.store, moved: chosen.moved ?? 'no' });
+      } else
       sealer = sw.testMode && process.env.YOUCODED_MESH_KEYSTORE !== 'os' ? insecureTestSealer({ testMode: true }) : safeStorageSealer(i.secretStoreBackend ? { ...hostBound(i.safeStorage), getSelectedStorageBackend: i.secretStoreBackend } : i.safeStorage);
     } catch (e) {
       if (e instanceof MeshKeyStoreRefused) { event('refused', { reason: e.code }); setMeshStartFailed(true); return null; }
@@ -250,7 +265,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     if (sw.testMode && token && token.length >= 32) control = await (await import('./test-control')).startTestControl(svc, token);
     // The super-host's local control socket (pairing without a screen). WHY here: this is where the live service is, and headless-boot.ts keeps no handle to it.
     const sockPath = process.env[SUPERHOST_SOCKET_ENV];
-    if (sw.testMode && sockPath && process.env[KEEPER_ENV] === '1') superControl = await (await import('../headless/superhost-control')).startControlSocket(svc, sockPath);
+    if (sockPath && ((sw.testMode && process.env[KEEPER_ENV] === '1') || process.env[LAUNCHER_ENV] === '1')) superControl = await (await import('../headless/superhost-control')).startControlSocket(svc, sockPath, () => { process.kill(process.pid, 'SIGTERM'); /* WHY: headless-main.ts turns SIGTERM into a clean stop; this is only this process's own pid */ });
     // WHY here (DECISIONS §2): stay awake while a reply runs on this device. The blocker is the app's one keep-awake door (a computer: the real blocker; the phone: its wake lock through the host bridge). Loaded late so Mesh-off pulls in nothing.
     // WHY 2 hours only on a computer: the phone's wake lock has its own 4 hour ceiling in BackendService.kt.
     // WHY a failed load is skipped: the always-on launcher (superhost-main.ts) runs plain Node with no Electron and no replies of its own to keep awake.

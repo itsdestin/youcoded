@@ -5,14 +5,13 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { hostOs } from '../../src/main/headless/host-os';
 import { installUnit, uninstallUnit, unitText, UNIT_NAME } from '../../src/main/headless/superhost-unit';
-import { superHostKeyGate } from '../../src/main/headless/superhost-key';
-import { runCli, superHostPaths } from '../../src/main/headless/superhost-cli';
+import { runCli, superHostPaths, type CliEnv } from '../../src/main/headless/superhost-cli';
 import { pairWithoutScreen, type PairIo } from '../../src/main/headless/superhost-pair';
 import { serviceTarget, socketTarget, startControlSocket } from '../../src/main/headless/superhost-control';
 import { insecureTestSealer } from '../../src/main/mesh/keystore';
 import { MeshService } from '../../src/main/mesh/service';
 import { FakeRelay } from './fake-relay';
-import { fakeSafeStorage, tmp } from './helpers';
+import { tmp } from './helpers';
 
 const IN = { nodePath: '/usr/bin/node', launcherPath: '/opt/yc/dist/main/headless/superhost-main.js', userDataDir: '/home/u/.local/share/youcoded-superhost' };
 
@@ -24,6 +23,7 @@ describe('start-at-login unit', () => {
     expect(plan.file).toBe(path.join(dir, 'systemd', 'user', UNIT_NAME));
     expect(fs.readFileSync(plan.file, 'utf8')).toBe(unitText(IN));
     expect(plan.text).toContain('WantedBy=default.target');
+    expect(plan.text).toContain('Environment=ELECTRON_RUN_AS_NODE=1');   // the installed app has no node: its own binary runs the launcher
     expect(plan.text).toContain('RestartPreventExitStatus=3');          // a deliberate refusal is not retried in a loop
     expect(plan.text).not.toMatch(/KEY|TOKEN|SECRET/i);
     expect(plan.nextSteps.join('\n')).toContain('systemctl --user enable --now');
@@ -60,18 +60,6 @@ describe('platform word', () => {
     expect(hostOs({ YOUCODED_HOST_OS: 'ios' })).toBe('ios');
     expect(hostOs({ YOUCODED_HEADLESS_PLATFORM: 'linux' })).toBe('linux');
     expect(hostOs({ YOUCODED_HEADLESS_PLATFORM: 'win32' })).toBe('android');
-  });
-});
-
-describe('secret-store gate', () => {
-  it('refuses plain-text and unknown stores and a missing answer on Linux; accepts a store the host truthfully names; test mode passes', () => {
-    const gate = (backend: string, avail = true, testMode = false) => superHostKeyGate({ safeStorage: fakeSafeStorage(backend, avail), backend: () => backend, testMode });
-    expect(gate('basic_text')).toMatchObject({ ok: false, reason: 'no-secret-store' });
-    expect(gate('unknown')).toMatchObject({ ok: false, reason: 'no-secret-store' });
-    expect(gate('android_keystore', false)).toMatchObject({ ok: false, reason: 'unavailable' });
-    expect(gate('key_lost')).toMatchObject({ ok: false, reason: 'key-lost' });
-    expect(gate('android_keystore')).toEqual({ ok: true });
-    expect(gate('basic_text', true, true)).toEqual({ ok: true });
   });
 });
 
@@ -138,6 +126,7 @@ describe('pairing a box with no screen', () => {
     expect(box.status().keeper).toBe(true);
     expect(out).toContain('That code does not look right. Check it and try again.');
     expect(out.join('\n')).not.toContain(code);                                                      // the typed code is never echoed
+    expect(await pairWithoutScreen(serviceTarget(box), typist([], []))).toBe('already-in-a-set');     // a box that now has other devices in its set
   });
 
   it('a declined pairing ends as failed with a fixed phrase; already in a set and cancelled are told apart', async () => {
@@ -150,11 +139,11 @@ describe('pairing a box with no screen', () => {
     await until(() => !!screen.pairingPrompt(), 'prompt');
     await screen.hostPairingDecide(screen.pairingPrompt()!.conn, false);
     expect(await r).toBe('failed');
-    expect(await pairWithoutScreen(serviceTarget(screen), typist([], []))).toBe('already-in-a-set');
+    expect(await pairWithoutScreen(serviceTarget(screen), typist([], []))).toBe('cancelled');   // a set of one is not "already in a set": typing a code joins it to the other device's
     expect(await pairWithoutScreen(serviceTarget(await mk('Empty')), typist([], []))).toBe('cancelled');
   });
 
-  it('the local socket answers only status / join / join-status, is private to the owner, and carries a pairing end to end', async () => {
+  it('the local socket answers only status / join / join-status / make-super-host / quit, is private to the owner, and carries a pairing end to end', async () => {
     relay = await new FakeRelay().ready();
     const screen = await mk('Desktop'); const box = await mk('Pi', true);
     await screen.createSet(); await screen.openRelay(); await until(() => screen.status().relay === 'ready', 'screen on relay');
@@ -183,5 +172,112 @@ describe('pairing a box with no screen', () => {
     const d = tmp('sock2-'); const f = path.join(d, 'control.sock'); fs.writeFileSync(f, 'precious');
     await expect(startControlSocket(box, f)).rejects.toThrow('control-path-not-a-socket');
     expect(fs.readFileSync(f, 'utf8')).toBe('precious');
+  });
+
+  describe('setup, the one command', () => {
+    const mkBox = async (): Promise<MeshService> => {
+      const s = new MeshService({ userData: tmp('sh-box-'), sealer: insecureTestSealer({ testMode: true }), testMode: true, relayUrl: relay.url, deviceName: 'Pi', platform: 'linux', log: () => undefined, relayBaseDelayMs: 20, genTakeoverMs: 150, headsEveryMs: 1000, replicator: true });
+      await s.start(); live.push(s); return s;
+    };
+    /** A fake machine: records every program it was asked to run, answers like a box where linger is still off. */
+    const machine = (o: { enableCode?: number; linger?: string } = {}) => {
+      const calls: string[] = [];
+      const run = async (cmd: string, args: string[]) => {
+        calls.push([cmd, ...args].join(' '));
+        if (cmd === 'loginctl' && args[0] === 'show-user') return { code: 0, out: `${o.linger ?? 'no'}\n` };
+        if (args.includes('enable')) return { code: o.enableCode ?? 0, out: '' };
+        return { code: 0, out: '' };
+      };
+      return { calls, run };
+    };
+    const world = async () => {
+      relay = await new FakeRelay().ready();
+      const screen = await mk('Desktop'); const box = await mkBox();
+      await screen.createSet(); await screen.openRelay(); await until(() => screen.status().relay === 'ready', 'screen on relay');
+      const root = tmp('setup-'); const home = path.join(root, 'home');
+      const cli: CliEnv = { env: { USER: 'u', XDG_DATA_HOME: path.join(root, 'data'), XDG_CONFIG_HOME: path.join(root, 'config') }, home, nodePath: '/opt/YouCoded/youcoded', launcherPath: '/opt/YouCoded/resources/app.asar/dist/main/headless/superhost-main.js', platform: 'linux' };
+      const p = superHostPaths(cli);
+      let quits = 0; let starts = 0; let sock: { close(): Promise<void> } | null = null;
+      const open = async () => { sock = await startControlSocket(box, p.socket, () => { quits++; void sock?.close(); }); socks.push({ close: async () => { await sock?.close().catch(() => undefined /* benign: already closed by quit */); } }); };
+      return { screen, box, cli, p, open, counts: () => ({ quits, starts }), start: async () => { starts++; await open(); } };
+    };
+    const approve = async (screen: MeshService): Promise<void> => { await until(() => !!screen.pairingPrompt(), 'prompt'); await screen.hostPairingDecide(screen.pairingPrompt()!.conn, true); };
+
+    it('starts the box, pairs with the number approved on the screen device, turns super-host on, enables start at login and says what to do about staying on with nobody logged in', async () => {
+      const w = await world(); const m = machine();
+      const { code } = await w.screen.openPairingViaRelay();
+      const out: string[] = [];
+      const done = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code, 'n'], out));
+      await approve(w.screen);
+      expect(await done).toBe(0);
+      expect(w.counts()).toEqual({ quits: 1, starts: 1 });                       // our own copy steps aside for the unit
+      expect(w.box.status().inSet).toBe(true);
+      expect(w.box.status().keeper).toBe(true);
+      expect(JSON.parse(fs.readFileSync(path.join(w.p.userData, 'mesh-switch.json'), 'utf8'))).toEqual({ enabled: true });
+      const unit = path.join(w.p.configDir, 'systemd', 'user', UNIT_NAME);
+      expect(fs.readFileSync(unit, 'utf8')).toContain('ExecStart="/opt/YouCoded/youcoded" "/opt/YouCoded/resources/app.asar/dist/main/headless/superhost-main.js" start');
+      expect(m.calls).toEqual(['systemctl --user daemon-reload', `systemctl --user enable --now ${UNIT_NAME}`, 'loginctl show-user u --property=Linger --value']);
+      expect(out.join('\n')).toContain('To do it later, run: loginctl enable-linger u');
+      expect(out.join('\n')).toContain('Done. This computer is now your super-host.');
+      expect(out.join('\n')).not.toContain(code);
+    });
+
+    it('answering yes to staying on with nobody logged in runs enable-linger; already on says nothing about it', async () => {
+      const w = await world(); const m = machine();
+      const { code } = await w.screen.openPairingViaRelay();
+      const done = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code, 'y'], []));
+      await approve(w.screen);
+      expect(await done).toBe(0);
+      expect(m.calls).toContain('loginctl enable-linger u');
+      const w2m = machine({ linger: 'yes' }); const out: string[] = [];
+      expect(await runCli(['setup'], { ...w.cli, run: w2m.run, startBackend: w.start }, typist([], out))).toBe(0);
+      expect(w2m.calls.some((c) => c.includes('enable-linger'))).toBe(false);
+      expect(out.join('\n')).not.toContain('nobody is logged in');
+    });
+
+    it('running it again on a set-up box starts nothing new, pairs nothing and still ends done', async () => {
+      const w = await world(); const m = machine({ linger: 'yes' });
+      const { code } = await w.screen.openPairingViaRelay();
+      const first = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code], []));
+      await approve(w.screen); expect(await first).toBe(0);
+      await w.open();                                                             // the unit has started it, as systemd would
+      const before = w.counts(); const out: string[] = [];
+      expect(await runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([], out))).toBe(0);
+      expect(w.counts()).toEqual(before);
+      expect(out.join('\n')).not.toContain('Type the code');
+      expect(out[out.length - 1]).toBe('Done. This computer is now your super-host.');
+    });
+
+    it('when systemctl cannot enable the unit it says so with the exact command and exits 1', async () => {
+      const w = await world(); const m = machine({ enableCode: 1 });
+      const { code } = await w.screen.openPairingViaRelay(); const out: string[] = [];
+      const done = runCli(['setup'], { ...w.cli, run: m.run, startBackend: w.start }, typist([code], out));
+      await approve(w.screen);
+      expect(await done).toBe(1);
+      expect(out.join('\n')).toContain(`systemctl --user enable --now ${UNIT_NAME}`);
+      expect(w.counts().starts).toBe(2);                                          // it was brought back up so the box is not left dead
+    });
+
+    it('refuses the AppImage and other systems by name before starting anything', async () => {
+      const w = await world(); const out: string[] = [];
+      expect(await runCli(['setup'], { ...w.cli, env: { ...w.cli.env, APPIMAGE: '/x/YouCoded.AppImage' }, startBackend: w.start }, typist([], out))).toBe(1);
+      expect(await runCli(['setup'], { ...w.cli, platform: 'darwin', startBackend: w.start }, typist([], out))).toBe(1);
+      expect(w.counts().starts).toBe(0);
+      expect(out.join('\n')).toContain('not the AppImage');
+      expect(fs.existsSync(path.join(w.p.userData, 'mesh-switch.json'))).toBe(false);
+    });
+
+    it('status and stop talk to the running box, and say so plainly when it is not running', async () => {
+      const w = await world(); const m = machine(); const out: string[] = [];
+      expect(await runCli(['status'], { ...w.cli, run: m.run }, typist([], out))).toBe(1);
+      expect(out.join('\n')).toContain('The super-host is not running.');
+      await w.open();
+      out.length = 0;
+      expect(await runCli(['status'], { ...w.cli, run: m.run }, typist([], out))).toBe(0);
+      expect(out).toContain('This computer is not in a set yet. Run: youcoded-superhost setup');
+      expect(await runCli(['stop'], { ...w.cli, run: m.run }, typist([], out))).toBe(0);
+      expect(m.calls).toContain(`systemctl --user stop ${UNIT_NAME}`);
+      await until(() => w.counts().quits === 1, 'the quit is carried out');
+    });
   });
 });

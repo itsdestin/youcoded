@@ -112,7 +112,19 @@ linux:
   extraFiles:
     - from: linux/ai.youcoded.YouCoded.metainfo.xml
       to: usr/share/metainfo/ai.youcoded.YouCoded.metainfo.xml
+    # WHY: `youcoded-superhost setup` (the always-on super-host, no window). The installed app has no `node`, so this small script runs the
+    # app's own binary as one. It lands beside the binary (/opt/YouCoded/); the packages' install script links it into /usr/bin (below).
+    - from: linux/youcoded-superhost
+      to: youcoded-superhost
+deb:
+  afterInstall: linux/after-install.sh
+  afterRemove: linux/after-remove.sh
+rpm:
+  afterInstall: linux/after-install.sh
+  afterRemove: linux/after-remove.sh
 pacman:
+  afterInstall: linux/after-install.sh
+  afterRemove: linux/after-remove.sh
   # electron-builder auto-generates Debian-style dependency names for the
   # pacman target, and `libappindicator-gtk3` is AUR-only — not in Arch's
   # official repos — so a stock `pacman -U` of the package fails to resolve
