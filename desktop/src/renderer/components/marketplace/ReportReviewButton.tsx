@@ -9,7 +9,7 @@
 //
 // Behavior:
 //   - Signed out:   tooltip on click; no API call (same pattern as LikeButton)
-//   - Signed in:    opens confirmation dialog (Scrim + OverlayPanel at layer 2)
+//   - Signed in:    opens confirmation dialog (the shared Dialog, layer 2)
 //   - Submit flow:
 //       ok:true     → "Report submitted" shown in-place ~2s, then dialog closes
 //       ok:false 429 → inline rate-limit message, dialog stays open
@@ -23,29 +23,12 @@ import React, {
   useEffect,
   useCallback,
 } from 'react';
-import { Scrim, OverlayPanel } from '../overlays/Overlay';
-import { Button, CloseButton, FieldError, Textarea } from '../ui';
-import { useEscClose } from '../../hooks/use-esc-close';
+import { Button, Dialog, FieldError, Textarea } from '../ui';
+// WHY the item flag's icon: this file's own filled path drew a bare triangle that read as "play" on the iPhone.
+import { FlagIcon } from './ReportItemButton';
 import { useAccount } from '../../state/account-context';
 import { REPORT_REASON_MAX } from '../../state/marketplace-constants';
 import { Tooltip } from '../ui';
-
-// ── Flag icon SVG ─────────────────────────────────────────────────────────────
-
-function FlagIcon({ size = 14 }: { size?: number }) {
-  return (
-    <svg
-      aria-hidden="true"
-      width={size}
-      height={size}
-      viewBox="0 0 16 16"
-      fill="currentColor"
-    >
-      {/* Simple triangular flag path */}
-      <path d="M3 2a.5.5 0 0 1 .5-.5h.5v12.5a.5.5 0 0 1-1 0V2zm1.5-.5a.5.5 0 0 1 .354.146L13 9l-8.146 7.354A.5.5 0 0 1 4 16V1.5a.5.5 0 0 1 .5-.5zm0 1.207V14.5L12 9 5 2.707z" />
-    </svg>
-  );
-}
 
 // ── Mini local toast (same pattern as LikeButton) ─────────────────────────────
 
@@ -103,13 +86,6 @@ function ReportDialog({ reviewerLogin, onClose, onSubmit }: ReportDialogProps) {
     };
   }, []);
 
-  // Close on Escape — gated: don't close mid-submit (inFlight guard preserves
-  // the previous behavior of blocking ESC while a report submission is in flight).
-  const handleEscapeClose = useCallback(() => {
-    if (dialogState.phase !== 'submitting') onClose();
-  }, [dialogState.phase, onClose]);
-  useEscClose(true, handleEscapeClose);
-
   const handleSubmit = useCallback(async () => {
     if (dialogState.phase === 'submitting') return;
     setDialogState({ phase: 'submitting' });
@@ -138,27 +114,16 @@ function ReportDialog({ reviewerLogin, onClose, onSubmit }: ReportDialogProps) {
   const displayName = reviewerLogin ?? 'reviewer';
 
   return (
-    <>
-      {/* Scrim — clicking outside closes the dialog */}
-      <Scrim layer={2} onClick={onClose} />
-
-      {/* Dialog panel — centered */}
-      <OverlayPanel
-        layer={2}
-        role="dialog"
-        aria-modal
-        aria-labelledby="report-dialog-title"
-        className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-full max-w-sm rounded-xl p-5"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between mb-4">
-          <h2 id="report-dialog-title" className="text-sm font-semibold text-fg">
-            Report this review?
-          </h2>
-          {/* Fix: disabled during submitting phase to prevent closing a mid-flight request */}
-          <CloseButton onClick={onClose} disabled={inFlight} />
-        </div>
-
+    // WHY the shared Dialog (busy while sending blocks the ✕, Escape and outside clicks, as before): drawn in place
+    // inside the item page's frosted panel, the iPhone laid that panel's frost over this dialog's text.
+    <Dialog
+      open
+      onClose={onClose}
+      busy={inFlight}
+      title="Report this review?"
+      size="prompt"
+      noScreen="Opened from a review's flag mid-flow; ReportReviewButton tests cover its states"
+    >
         {/* Success state */}
         {dialogState.phase === 'success' ? (
           <div className="py-4 flex flex-col items-center gap-2">
@@ -237,8 +202,7 @@ function ReportDialog({ reviewerLogin, onClose, onSubmit }: ReportDialogProps) {
             </div>
           </div>
         )}
-      </OverlayPanel>
-    </>
+    </Dialog>
   );
 }
 

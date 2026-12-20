@@ -185,7 +185,9 @@ export function scanSkills(): SkillEntry[] {
       .map(d => path.join(pluginsDir, d.name));
 
     for (const entry of readdirSafe(userSkillsDir)) {
-      if (!entry.isDirectory()) continue;
+      // WHY (2026-12-12 iPhone sweep): hidden folders (".trash") are housekeeping, never skills — they were listed as
+      // broken skills with "Reinstall it from the marketplace", which nobody could do.
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
       const skillDir = path.join(userSkillsDir, entry.name);
 
       // Skip symlinks — those are toolkit-managed mirrors (legacy layout).
@@ -203,6 +205,10 @@ export function scanSkills(): SkillEntry[] {
       if (discoveredIds.has(entry.name)) continue;
 
       const meta = readSkillMeta(path.join(skillDir, 'SKILL.md'));
+      // WHY (same sweep): a folder with NO SKILL.md (a "Synced" folder some other tool left here) is not a skill, so it is
+      // skipped — Claude Code does not load it either. Only a SKILL.md that exists but cannot be opened keeps the
+      // "can't be read" mark (waiting-notice T5), because that one IS a broken skill.
+      if (meta.missing) continue;
       discoveredIds.add(entry.name);
       skills.push({
         id: entry.name,
@@ -271,7 +277,8 @@ function readdirSafe(dir: string): fs.Dirent[] {
 
 /** Minimal SKILL.md frontmatter reader — just `name` and `description`. */
 // `readable` is false when the file is missing, is not a regular file, or can't be opened (waiting-notice T5: the skills list marks those).
-function readSkillMeta(skillMdPath: string): { name?: string; description?: string; readable: boolean } {
+// `missing` is true only when there is no SKILL.md at all (ENOENT): the folder is not a skill, as opposed to a skill whose file is broken.
+function readSkillMeta(skillMdPath: string): { name?: string; description?: string; readable: boolean; missing?: boolean } {
   try {
     // WHY (2026-10-01 one-core R6-3): look at the file kind BEFORE reading. A SKILL.md that is a named pipe made this synchronous read
     // wait forever for a writer and froze the whole main process. statSync follows links, so a link to a regular file still reads.
@@ -282,7 +289,9 @@ function readSkillMeta(skillMdPath: string): { name?: string; description?: stri
     const body = fm[1];
     const name = /^name:\s*["']?([^"'\n]+)["']?\s*$/m.exec(body)?.[1]?.trim();
     return { name, description: readFrontmatterDescription(body), readable: true };
-  } catch { return { readable: false }; }
+  } catch (e) {
+    return (e as NodeJS.ErrnoException)?.code === 'ENOENT' ? { readable: false, missing: true } : { readable: false };
+  }
 }
 
 // `description:` is sometimes a YAML folded/literal block scalar

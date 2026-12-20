@@ -63,7 +63,9 @@ export type SessionLiveBody =
    * changed. WHY a session fact (deck cc-workflows-messaging A-4, A-5): the card and the Workflow chip must read the same on the
    * computer and on a phone, and a screen that opens mid-run must get the current state (record.liveFill).
    */
-  | { kind: 'workflow'; toolUseId: string; progress: import('./workflow-plan').WorkflowProgress };
+  | { kind: 'workflow'; toolUseId: string; progress: import('./workflow-plan').WorkflowProgress }
+  /** What a Claude Code conversation has running in the background now (shared/running-work.ts). A snapshot: it replaces the last one. */
+  | { kind: 'running-work'; work: import('./running-work').RunningWork };
 
 export type SessionLive = { sessionId: string } & SessionLiveBody;
 

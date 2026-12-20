@@ -1,4 +1,5 @@
 import { Button, Dialog } from './ui';
+import { openUrl } from '../open-url';
 
 const DONATE_URL = 'https://buymeacoffee.com/itsdestin';
 
@@ -50,7 +51,7 @@ export function DonateConfirm({ open, onClose }: { open: boolean; onClose: () =>
             near-black accent and blew out the glow packs. */}
         <Button
           onClick={() => {
-            window.open(DONATE_URL, '_blank');
+            openUrl(DONATE_URL);
             onClose();
           }}
           className="w-full py-2.5"

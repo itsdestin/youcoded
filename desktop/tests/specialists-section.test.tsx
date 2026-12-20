@@ -21,7 +21,7 @@ import SpecialistsSection from '../src/renderer/components/SpecialistsSection';
 // a hand-typed copy means this test breaks the moment that string changes,
 // instead of silently testing the wrong thing.
 import { NOT_IMPLEMENTED_ON_MOBILE } from '../src/renderer/hooks/useSpecialists';
-import { REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
+import { DESKTOP_WINDOW_CAPABILITIES, IOS_LOCAL_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
@@ -38,6 +38,8 @@ function mockClaude(list: ReturnType<typeof vi.fn>) {
       catalog: vi.fn().mockResolvedValue([]),
     },
     shell: { openPath: vi.fn() },
+    // The computer's own window by default: Open folder needs openInOs.
+    capabilities: DESKTOP_WINDOW_CAPABILITIES,
   };
 }
 
@@ -84,6 +86,16 @@ describe('SpecialistsSection mount', () => {
 });
 
 describe('Open folder', () => {
+  it('is hidden on the iPhone, where shell.openPath does nothing (it was a dead button)', async () => {
+    const list = vi.fn().mockResolvedValue({ definitions: [], skipped: [], folders: { personal: '/p', claudeUser: '/c' } });
+    mockClaude(list);
+    (window as any).claude.capabilities = IOS_LOCAL_CAPABILITIES;
+    render(<SpecialistsSection cwd="cwd-open-folder-ios" />);
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await screen.findByRole('button', { name: 'Refresh' });
+    expect(screen.queryByRole('button', { name: 'Open folder' })).toBeNull();
+  });
+
   it('surfaces the real error string when shell.openPath resolves with one, instead of failing silently', async () => {
     const list = vi.fn().mockResolvedValue({
       definitions: [], skipped: [],

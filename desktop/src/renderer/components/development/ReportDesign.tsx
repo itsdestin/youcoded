@@ -7,7 +7,7 @@ import type { PillTone } from '../ui/Pill';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { networkOnlineNow } from '../../hooks/useNetworkOnline';
-import { deviceNoun } from '../../platform';
+import { deviceNoun, getCapabilities } from '../../platform';
 import { ContributionDesign } from './ContributionDesign';
 
 // WHY a phase rather than a boolean: the flow stopped at draft -> review, so
@@ -315,9 +315,10 @@ function ReportDesignImpl({ open, onClose, context }: { open: boolean; onClose: 
       {aiNote && <p className="text-xs text-fg-2">{aiNote}</p>}
       <SettingRow variant="item" title="Improve the wording" description="Rewrites your title and description. You read it before sending."
         control={<Button size="sm" variant="secondary" aria-label="Improve wording with the assistant" disabled={aiBusy} onClick={improve}>{aiBusy ? 'Rewriting…' : 'Rewrite'}</Button>} />
-      <SettingRow variant="item" title={isBug ? 'Let your assistant try to fix it' : 'Let your assistant try to build it'}
+      {/* WHY gated: the hand-over downloads the code with git, impossible where programs cannot run (iPhone). */}
+      {getCapabilities().programs && <SettingRow variant="item" title={isBug ? 'Let your assistant try to fix it' : 'Let your assistant try to build it'}
         description="Opens a new conversation that works on it, in your assistant’s own copy of YouCoded’s code. Uses a lot of your plan."
-        control={<Button size="sm" variant="secondary" aria-label={isBug ? 'Let your assistant try to fix it' : 'Let your assistant try to build it'} disabled={!description.trim()} onClick={handOver}>Start</Button>} />
+        control={<Button size="sm" variant="secondary" aria-label={isBug ? 'Let your assistant try to fix it' : 'Let your assistant try to build it'} disabled={!description.trim()} onClick={handOver}>Start</Button>} />}
     </div>
   </FoldRow>;
 

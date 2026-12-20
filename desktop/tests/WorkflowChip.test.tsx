@@ -45,6 +45,14 @@ describe('the Workflow chip', () => {
     expect(chipText()).toBe('2 workflows');
   });
 
+  it('still shows a running workflow whose card is not loaded, without inventing its step count', () => {
+    const dispatch = setup();
+    dispatch(progress('far', [{ agentId: 'a', label: 'build', phase: 'Check', state: 'working' }]));
+    expect(chipText()).toBe('1 workflow');
+    dispatch(progress('far', [{ agentId: 'a', label: 'build', phase: 'Check', state: 'done' }], { over: true, status: 'completed' }));
+    expect(screen.queryByTestId('workflow-chip')).toBeNull();
+  });
+
   it('says how the last one ended once none runs', () => {
     const dispatch = setup();
     dispatch(...launch('w1', 'one'), progress('w1', [{ agentId: 'a', label: 'build', phase: 'Check', state: 'stopped' }], { over: true, status: 'killed' }));

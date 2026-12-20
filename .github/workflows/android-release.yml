@@ -41,8 +41,10 @@ jobs:
             NAME="$BETA_VERSION"
           fi
           CODE=$((100 + ${{ github.run_number }}))
-          sed -i -E "s/versionCode = [0-9]+/versionCode = ${CODE}/; s/versionName = \"[^\"]+\"/versionName = \"${NAME}\"/" app/build.gradle.kts
-          grep -nE 'versionCode|versionName' app/build.gradle.kts | head -2
+          # WHY package.json, not build.gradle.kts: Gradle reads the version from desktop/package.json (the one place it lives).
+          sed -i -E "s/versionCode = [0-9]+/versionCode = ${CODE}/" app/build.gradle.kts
+          node -e "var p='desktop/package.json',fs=require('fs'),j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.argv[1];fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')" "${NAME}"
+          grep -nE 'versionCode' app/build.gradle.kts | head -1; grep -n '"version"' desktop/package.json | head -1
           echo "APP_VERSION=${NAME}" >> "$GITHUB_ENV"
 
       - name: Set up JDK 17
@@ -63,7 +65,7 @@ jobs:
       # The app's bundled programs (app/runtime/build-runtime.sh) are cross-built with clang + lld and
       # assembled from pinned downloads, cached by their pins (Android clean rebuild, 2026-10-14).
       - name: Install runtime build tools
-        run: sudo apt-get update -q && sudo apt-get install -y -q clang lld
+        run: (sudo apt-get update -q || echo "::warning::a package list did not refresh") && sudo apt-get install -y -q clang lld
       - name: Test runtime redistribution fixtures
         run: python3 -m unittest discover -s app/runtime -p 'test_*.py' -v
       # Alpine owns APK version ordering; do not approximate it with semver.
@@ -86,7 +88,7 @@ jobs:
         # `apt-get update` prefix: the cached package index on ubuntu-latest
         # often points to .deb versions that have rolled off the mirror, so
         # a bare install hits HTTP 404 / exit 100. Refresh the index first.
-        run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools
+        run: (sudo apt-get update || echo "::warning::a package list did not refresh") && sudo apt-get install -y rpm libarchive-tools
 
       # Only release builds send analytics check-ins (desktop/src/main/official-build.ts);
       # stamped before the backend is compiled. Fails loudly.

@@ -25,7 +25,7 @@ export interface ScreenBandProps {
   settingsDangerBadge?: boolean;
   /** Which destination this screen is; a focused pinned page lights its own
    *  pinned button instead (PinnedPageButtons reads that from state). */
-  active: 'pages' | 'projects' | null;
+  active: 'pages' | 'projects' | 'marketplace' | null;
   title: React.ReactNode;
   /** The screen's own icon, drawn before the title (decisions "Full-screen
    *  titles", H-1: "centered, small, with the screen's icon"). */

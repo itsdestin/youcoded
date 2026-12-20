@@ -316,6 +316,12 @@ export function loadFixture(
         const action: ChatAction = { type: 'PEER_DELIVERY', sessionId, msgId: parsed.msgId, state: parsed.state };
         state = chatReducer(state, action);
         actions.push(action);
+      } else if (parsed.type === 'running_work') {
+        // What runs in the background now, as the computer publishes it (session:live `running-work`); `startedAgo` in seconds.
+        const items = parsed.items.map(({ startedAgo, ...i }: any) => ({ ...i, ...(typeof startedAgo === 'number' ? { startedAt: Date.now() - startedAgo * 1000 } : {}) }));
+        const action: ChatAction = { type: 'RUNNING_WORK_CHANGED', sessionId, work: { items, settled: true } };
+        state = chatReducer(state, action);
+        actions.push(action);
       } else if (parsed.type === 'workflow_progress') {
         // A running workflow's progress, as the computer publishes it (session:live `workflow`, main/workflow-watcher.ts).
         // `ago` times (seconds before now) keep a running helper's clock ticking from a believable start.

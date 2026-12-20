@@ -6,6 +6,7 @@ import { NoticeBand } from './NoticeBand';
 import { SessionDrawer } from './SessionDrawer';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { ScreenMark } from '../shoot-mode';
+import ErrorBoundary from './ErrorBoundary';
 
 /** WHY: the saved provider-local transcript is a read-only preview, not a
  * fabricated writer. Its pager never opens a native host or Claude process. */
@@ -54,8 +55,11 @@ export default function PendingHandoffView({ tab, visible, onRetry, onContinue, 
           <><div className="frame-divider" /><div className="drawer-pane game-pane">{gamePane}</div></>
         ) : drawerOpen && (
           <><div className="frame-divider" /><div className="drawer-pane">
-            <SessionDrawer sessionId={tab.tabId} cwd={tab.cwd} projectRoot={activeProject?.path ?? ''}
-              projectId={activeProject?.id ?? ''} projectName={activeProject?.name ?? 'project'} />
+            {/* WHY its own boundary: see ChatView's drawer. */}
+            <ErrorBoundary name="Files">
+              <SessionDrawer sessionId={tab.tabId} cwd={tab.cwd} projectRoot={activeProject?.path ?? ''}
+                projectId={activeProject?.id ?? ''} projectName={activeProject?.name ?? 'project'} />
+            </ErrorBoundary>
           </div></>
         ))}
         <div className="frame-edge" />

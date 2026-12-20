@@ -14,8 +14,9 @@
 // startup, so the handlers reach them through bindAccountDeps; before that runs they answer
 // "signed out" (the same fallback remote-server had when no store was injected).
 import fs from 'fs';
-import { dialog } from 'electron';
-import { safeOpenExternal } from '../safe-open';
+import path from 'path';
+import { app, dialog } from 'electron';
+import { safeOpenExternal, openPathSafely } from '../safe-open';
 import { IPC } from '../../shared/backend-contract';
 import type { ApiResult } from '../../shared/account-types';
 import type { MarketplaceAuthStore } from '../marketplace-auth-store';
@@ -25,7 +26,7 @@ import { notifySignedOut } from '../social-handlers';
 import { clearArcadeCache } from '../arcade-handlers';
 import { reconcileInstalls, type InstalledSkillSource } from '../install-reconcile';
 import { defineChannel, type MainChannelDef } from './channel-def';
-import { returnToApp } from '../headless/host-bridge';
+import { returnToApp, hostOs } from '../headless/host-bridge';
 import { startSigninListener, type SigninListener } from '../signin-loopback';
 import { backendDeviceNoun } from '../device-noun';
 
@@ -242,15 +243,7 @@ export const accountChannels: MainChannelDef[] = [
       // (a disk-full write must not reject instead). status:0 = local/non-API failure.
       try {
         const data = await client.exportData();
-        const stamp = new Date().toISOString().slice(0, 10);
-        const { canceled, filePath } = await dialog.showSaveDialog({
-          title: 'Export account data',
-          defaultPath: `youcoded-account-export-${stamp}.json`,
-          filters: [{ name: 'JSON', extensions: ['json'] }],
-        });
-        if (canceled || !filePath) return { canceled: true as const };
-        await fs.promises.writeFile(filePath, JSON.stringify(data, null, 2), 'utf8');
-        return { path: filePath };
+        return await saveExport(data);
       } catch (e) {
         if (e instanceof MarketplaceApiError) {
           if (e.status === 401) clearSessionAfter401(store, 'account:export', e.message); // dead session: flip UI signed-out, log it, raise the notice (card #216)
@@ -261,3 +254,29 @@ export const accountChannels: MainChannelDef[] = [
     },
   }),
 ];
+
+/** Save the export file where this device can. WHY the phone branch: the phone's backend has no save dialog (its stand-in
+ *  always answers "cancelled"), so "Download my data" silently did nothing there. It writes the file into the app's own
+ *  temp folder and asks the phone to open it (a preview with the iPhone's Share / Save to Files button). The empty
+ *  `path` keeps the page from printing a meaningless internal folder under the button. */
+export async function saveExport(data: unknown): Promise<{ path: string } | { canceled: true } | { ok: false; status: number; error: string }> {
+  const stamp = new Date().toISOString().slice(0, 10);
+  const name = `youcoded-account-export-${stamp}.json`;
+  const body = JSON.stringify(data, null, 2);
+  // WHY iOS only: Android's host (BackendService.kt) has no 'openPath', so this path would only error there; it keeps
+  // the save-dialog route exactly as before.
+  if (hostOs() === 'ios') {
+    const file = path.join(app.getPath('temp'), name);
+    await fs.promises.writeFile(file, body, 'utf8');
+    const err = await openPathSafely(file);
+    return err ? { ok: false as const, status: 0, error: err } : { path: '' };
+  }
+  const { canceled, filePath } = await dialog.showSaveDialog({
+    title: 'Export account data',
+    defaultPath: name,
+    filters: [{ name: 'JSON', extensions: ['json'] }],
+  });
+  if (canceled || !filePath) return { canceled: true as const };
+  await fs.promises.writeFile(filePath, body, 'utf8');
+  return { path: filePath };
+}

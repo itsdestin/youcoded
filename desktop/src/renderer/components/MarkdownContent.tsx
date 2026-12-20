@@ -261,21 +261,24 @@ function CopyButton({ text }: { text: string }) {
   };
 
   return (
-    <Button
-      // ghost, not secondary (spec §11 decision 74): this floats over a code
-      // block, and a bordered button would draw a visible box on top of the code.
-      variant="ghost"
-      size="sm"
-      onClick={handleCopy}
-      data-message-find-ignore
-      // WHY: Copy/Copied is code chrome, not a word of the assistant's message.
-      // Floating overlay control in the code block's corner, so opacity-0 at rest
-      // is correct and stays (spec decision 74). focus-visible:opacity-100 is new:
-      // at opacity-0 the button was invisible to keyboard users who tabbed to it.
-      className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
-    >
-      {copied ? 'Copied!' : 'Copy'}
-    </Button>
+    // WHY the reveal classes sit on a wrapper (not the Button, which owns its own effects): hover never happens on a
+    // touch screen, so Copy was invisible there; .touch-reveal keeps it shown when the pointer is coarse.
+    <span data-copy-reveal className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 touch-reveal">
+      <Button
+        // ghost, not secondary (spec §11 decision 74): this floats over a code
+        // block, and a bordered button would draw a visible box on top of the code.
+        variant="ghost"
+        size="sm"
+        onClick={handleCopy}
+        data-message-find-ignore
+        // WHY: Copy/Copied is code chrome, not a word of the assistant's message.
+        // Floating overlay control in the code block's corner, so opacity-0 at rest
+        // is correct and stays (spec decision 74). focus-visible:opacity-100 is new:
+        // at opacity-0 the button was invisible to keyboard users who tabbed to it.
+      >
+        {copied ? 'Copied!' : 'Copy'}
+      </Button>
+    </span>
   );
 }
 

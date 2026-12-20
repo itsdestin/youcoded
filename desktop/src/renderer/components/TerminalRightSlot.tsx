@@ -2,6 +2,7 @@ import React from 'react';
 import { SessionDrawer } from './SessionDrawer';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { useBrowserExpanded } from '../state/browser-store';
+import ErrorBoundary from './ErrorBoundary';
 
 interface Props {
   sessionId: string;
@@ -53,7 +54,8 @@ export default function TerminalRightSlot({ sessionId, cwd, gamePane, drawerOpen
           <>
             <div className="frame-divider" />
             <div className="drawer-pane">
-              <SessionDrawer
+              {/* WHY its own boundary: see ChatView's drawer. */}
+              <ErrorBoundary name="Files"><SessionDrawer
                 // Fix: remount the drawer when the active session changes so
                 // per-session state (open file, scroll, review, a late git
                 // discard failure banner) can't cross-paint into the other
@@ -69,7 +71,7 @@ export default function TerminalRightSlot({ sessionId, cwd, gamePane, drawerOpen
                 projectRoot={activeProject?.path ?? ''}
                 projectId={activeProject?.id ?? ''}
                 projectName={activeProject?.name ?? 'project'}
-              />
+              /></ErrorBoundary>
             </div>
           </>
         )}

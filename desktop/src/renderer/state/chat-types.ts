@@ -536,6 +536,9 @@ export interface SessionChatState {
   /** Each workflow's latest progress, by its Workflow call's id (host's `session:live workflow`). Live only: a finished
    *  workflow's card reads its result from ccBackground. Absent = none seen. */
   workflowRuns?: Record<string, import('../../shared/workflow-plan').WorkflowProgress>;
+  /** What Claude Code has running in the background now (host's `session:live running-work`, state/running-work-fact.ts),
+   *  whether or not its card is loaded. Absent = the computer has not said (a native chat, or an older Claude Code). */
+  runningWork?: import('../../shared/running-work').RunningWork;
 }
 
 export function createSessionChatState(): SessionChatState {
@@ -692,6 +695,8 @@ export type ChatAction =
     }
   /** The host's `session:live workflow`: a running workflow's progress (state/workflow-progress-fact.ts). */
   | { type: 'WORKFLOW_PROGRESS'; sessionId: string; toolUseId: string; progress: import('../../shared/workflow-plan').WorkflowProgress }
+  /** The host's `session:live running-work`: what runs in the background now (state/running-work-fact.ts). */
+  | { type: 'RUNNING_WORK_CHANGED'; sessionId: string; work: import('../../shared/running-work').RunningWork }
   /** Claude Code's notice of what became of a message Claude sent to another session (state/peer-delivery-fact.ts). */
   | { type: 'PEER_DELIVERY'; sessionId: string; msgId: string; state: import('../../shared/peer-delivery').PeerDeliveryState }
   /** The host's `session:live browser-ask`: the Browser's card for this conversation, or null once it closes. */
@@ -1344,6 +1349,7 @@ export interface SerializedSessionChatState {
   browserAsk?: import("../../shared/browser-types").BrowserPrompt | null;
   peerDeliveries?: Record<string, import('../../shared/peer-delivery').PeerDeliveryState>;
   workflowRuns?: Record<string, import('../../shared/workflow-plan').WorkflowProgress>;
+  runningWork?: import('../../shared/running-work').RunningWork;
 }
 
 export interface SerializedChatState {
@@ -1393,6 +1399,7 @@ export function serializeChatState(state: ChatState): SerializedChatState {
         browserAsk: s.browserAsk ?? null,
         ...(s.peerDeliveries ? { peerDeliveries: s.peerDeliveries } : {}),
         ...(s.workflowRuns ? { workflowRuns: s.workflowRuns } : {}),
+        ...(s.runningWork ? { runningWork: s.runningWork } : {}),
       },
     ]);
   }
@@ -1467,6 +1474,7 @@ export function deserializeChatState(s: SerializedChatState): ChatState {
       backgroundCommands: ser.backgroundCommands ?? {},
       ...(ser.peerDeliveries ? { peerDeliveries: ser.peerDeliveries } : {}),
       ...(ser.workflowRuns ? { workflowRuns: ser.workflowRuns } : {}),
+      ...(ser.runningWork ? { runningWork: ser.runningWork } : {}),
     });
   }
   return result;
