@@ -12,6 +12,7 @@
 // streamed word, never for a shell's tail update — and every function here hands
 // back the SAME object when nothing changed, so a selector can compare by identity.
 import type { ShellRunView, ToolCallState } from '../../shared/types';
+import type { RunningWork } from '../../shared/running-work';
 import type { SessionChatState } from './chat-types';
 import { shellEndKind, shellFacts } from './native-run-facts';
 
@@ -56,6 +57,8 @@ export interface BackgroundCommand {
   viewOnly?: boolean;
   /** Set when the command belongs to a helper rather than to the conversation itself. */
   ownerHelper?: { toolUseId: string; agentId?: string };
+  /** Known only from the computer's running list: its card is on a part of the chat that is not loaded. */
+  cardNotLoaded?: boolean;
 }
 
 export type BackgroundCommands = Record<string, BackgroundCommand>;
@@ -177,13 +180,32 @@ export function nativeCommandFromRun(run: ShellRunView, card?: ToolCallState): B
 // ── The cached selector ────────────────────────────────────────────────────────
 // useSyncExternalStore compares snapshots by identity, so the array is built ONCE
 // per record object and handed back until a launch or an end replaces the record.
-const listCache = new WeakMap<BackgroundCommands, BackgroundCommand[]>();
+const listCache = new WeakMap<BackgroundCommands, { work?: RunningWork; list: BackgroundCommand[] }>();
+
+/** Commands running now that no loaded card launched (2026-12-19): started on an older page, or by a helper whose card is. */
+function unloadedCommands(rec: BackgroundCommands, work: RunningWork | undefined): BackgroundCommand[] {
+  const running = (work?.items ?? []).filter((i) => i.kind === 'command' || i.kind === 'watcher');
+  if (running.length === 0) return [];
+  const known = new Set(Object.values(rec).map((c) => c.taskId));
+  return running.filter((i) => !known.has(i.id)).map((i) => ({
+    id: `claude-code:${i.id}`, provider: 'claude-code', kind: i.kind === 'watcher' ? 'watcher' : 'command',
+    toolUseId: i.id, taskId: i.id, status: 'running', cardNotLoaded: true,
+    label: commandLabel({ description: i.label, command: i.command }, i.kind === 'watcher' ? 'Watcher' : undefined),
+    ...(i.command ? { command: i.command } : {}), ...(i.startedAt ? { startedAt: i.startedAt } : {}),
+    ...(i.ownerAgentId ? { ownerHelper: { toolUseId: i.ownerAgentId, agentId: i.ownerAgentId } } : {}),
+  }));
+}
 
 /** The session's background commands, oldest launch first. Same array until something changes. */
-export function backgroundCommandList(session: Pick<SessionChatState, 'backgroundCommands'>): BackgroundCommand[] {
+export function backgroundCommandList(session: Pick<SessionChatState, 'backgroundCommands' | 'runningWork'>): BackgroundCommand[] {
   const rec = session.backgroundCommands;
-  let list = listCache.get(rec);
-  if (!list) { list = Object.values(rec); listCache.set(rec, list); }
+  const work = session.runningWork;
+  const hit = listCache.get(rec);
+  if (hit && hit.work === work) return hit.list;
+  const built = [...unloadedCommands(rec, work), ...Object.values(rec)];
+  // A new reading of the same work must hand back the same array, or the chip redraws once per reply (perf rule 4).
+  const list = hit && JSON.stringify(hit.list) === JSON.stringify(built) ? hit.list : built;
+  listCache.set(rec, { work, list });
   return list;
 }
 

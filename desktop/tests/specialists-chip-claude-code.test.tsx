@@ -24,7 +24,7 @@
  *     rather than pinning an ask on a guessed helper.
  */
 import { describe, it, expect, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
 import React from 'react';
 import { ccRunFromCard } from '../src/renderer/hooks/useSpecialists';
 import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
@@ -32,6 +32,7 @@ import SpecialistsChip from '../src/renderer/components/SpecialistsChip';
 import { RunStatusLine } from '../src/renderer/components/specialists/RunStatusLine';
 import { ChatProvider, useChatDispatch } from '../src/renderer/state/chat-context';
 import type { ChatAction } from '../src/renderer/state/chat-types';
+import type { RunningWorkItem } from '../src/shared/running-work';
 import type { ToolCallState, SpecialistRunView, SubagentSegment } from '../src/shared/types';
 
 afterEach(cleanup);
@@ -249,13 +250,13 @@ describe('the chip tells failures from finishes (B4) and tracks ccBackground (A1
     renderChip([...launchAgent(), end('a1', 'stopped')]);
     expect(chipLabel()).toBe('1 stopped');
   });
-  it('a clean finish still says finished', () => {
+  it('a clean finish shows the name with no count', () => {
     renderChip([...launchAgent(), end('a1', 'completed')]);
-    expect(chipLabel()).toBe('1 finished');
+    expect(chipLabel()).toBe('Subagents');
   });
-  it('mixed outcomes list each, failures first', () => {
+  it('a failure beside a clean finish says only the failure', () => {
     renderChip([...launchAgent('a1'), ...launchAgent('a2'), end('a1', 'completed'), end('a2', 'failed')]);
-    expect(chipLabel()).toBe('1 failed · 1 finished');
+    expect(chipLabel()).toBe('1 failed');
   });
   it('redraws when the notice lands AFTER the chip first rendered', () => {
     let dispatch!: (a: ChatAction) => void;
@@ -304,5 +305,38 @@ describe('a Claude Code subagent’s ask (agent_id on the hook payload)', () => 
   it('an ask from an unknown agent id stays a plain top-level ask (the chip does not guess)', () => {
     renderChip([...launched, hook({ agent_id: 'someone-else' })]);
     expect(chipLabel()).toBe('1 Subagent');
+  });
+});
+
+// ── 2026-12-19: work the loaded part of the chat does not show ────────────────
+describe('helpers the computer says are running', () => {
+  const work = (items: RunningWorkItem[], settled = false): ChatAction => ({ type: 'RUNNING_WORK_CHANGED', sessionId: 's1', work: { items, settled } });
+  const done: ChatAction[] = [
+    toolUse('a1', 'Agent', { description: 'Old review', subagent_type: 'Explore' }),
+    { type: 'TRANSCRIPT_TOOL_RESULT', sessionId: 's1', uuid: 'r-a1', toolUseId: 'a1', result: 'launched', isError: false, backgroundTaskId: 'task-a1' } as ChatAction,
+    { type: 'TRANSCRIPT_BACKGROUND_TASK', sessionId: 's1', uuid: 'n-a1', toolUseId: 'a1', taskIds: ['task-a1'], status: 'completed' } as ChatAction,
+  ];
+  it('counts and lists a helper whose card is not loaded, with no dead link', () => {
+    renderChip([...done, work([{ id: 'far', kind: 'agent', label: 'Builder', waiting: true }])]);
+    expect(chipLabel()).toBe('1 Subagent');
+    fireEvent.click(screen.getByTestId('specialists-chip'));
+    const row = screen.getByTestId('helper-card-far');
+    expect(row.textContent).toContain('Builder');
+    // Not seen starting, so it states no elapsed time.
+    expect(within(row).getByTestId('specialist-status-line').textContent).toBe('Waiting on its own background work');
+    expect(within(row).queryByRole('button', { name: 'Builder' })).toBeNull();
+  });
+  it('counts a helper once when its card is loaded too', () => {
+    renderChip([...done, work([{ id: 'task-a1', kind: 'agent', label: 'Old review' }])]);
+    expect(chipLabel()).toBe('1 Subagent');
+  });
+  it('counts a new helper once when the list names it before its card has an id', () => {
+    renderChip([toolUse('a1', 'Agent', { description: 'New review' }), work([{ id: 'fresh', kind: 'agent', label: 'New review' }])]);
+    expect(chipLabel()).toBe('1 Subagent');
+  });
+  it('a helper given new work shows this run’s time, not the time since its first launch', () => {
+    const card = agentCard({ status: 'complete', ccBackground: { taskId: 't', status: 'running' }, subagentSegments: [seg({ timestamp: 1_000 })] });
+    expect(ccRunFromCard('tu-1', card, { id: 't', kind: 'agent', startedAt: 900_000 })!.run.startedAt).toBe(900_000);
+    expect(ccRunFromCard('tu-1', card, { id: 't', kind: 'agent' })!.elapsedUnknown).toBe(true);
   });
 });

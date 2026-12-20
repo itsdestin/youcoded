@@ -4,7 +4,7 @@ import { useChunkedReveal } from '../hooks/use-chunked-reveal';
 import { summarizeBackgroundCommands, type BackgroundCommand } from '../state/background-commands';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Dialog, Pill, SectionLabel, Tooltip } from './ui';
 import BrailleSpinner from './BrailleSpinner';
-import { CheckIcon, FailIcon, StoppedIcon } from './Icons';
+import { CheckIcon, CommandsIcon, FailIcon, StoppedIcon } from './Icons';
 import { useElapsed, STOP_REASON } from './tool-views/ToolBody';
 import { jumpToCard } from './SpecialistsChip';
 import { useScreenOpen } from '../shoot-mode';
@@ -32,15 +32,12 @@ export default function BackgroundCommandsChip({ sessionId }: { sessionId: strin
   const counts = useMemo(() => summarizeBackgroundCommands(commands), [commands]);
   if (counts.total === 0) return null;
 
-  // "finished" here means ended without failing: completed or stopped. A stop is not a
-  // failure (a dev server you ended did its job), so it never takes the red dot.
-  const finished = counts.completed + counts.stopped;
+  // A stop is not a failure (a dev server you ended did its job), so it never takes the red mark.
   const parts = [
     counts.running > 0 ? `${counts.running} running` : null,
     counts.failed > 0 ? `${counts.failed} failed` : null,
-    finished > 0 ? `${finished} finished` : null,
   ].filter(Boolean).join(', ');
-  const tooltip = `Background commands: ${parts} — click to see them`;
+  const tooltip = parts ? `Background commands: ${parts} — click to see them` : 'Background commands finished — click to see them';
   // WHY the Subagents chip's shape (Destin, background-status-review#B-1/B-4: "notice how loading
   // icon is before text in the subagents card? … too many different numbers and its not clear what
   // each of the 3 means"): one icon, then words — never bare dotted numbers. While anything runs,
@@ -49,7 +46,7 @@ export default function BackgroundCommandsChip({ sessionId }: { sessionId: strin
   // (background-status-review-2#R-2), as the Subagents chip's is.
   const label = counts.running > 0
     ? `${counts.running} ${counts.running === 1 ? 'Command' : 'Commands'}`
-    : [counts.failed > 0 && `${counts.failed} failed`, finished > 0 && `${finished} finished`].filter(Boolean).join(' · ');
+    : counts.failed > 0 ? `${counts.failed} failed` : 'Commands'; // no finished count (Destin, 2026-12-19), as the Subagents chip
 
   return (
     <>
@@ -63,7 +60,7 @@ export default function BackgroundCommandsChip({ sessionId }: { sessionId: strin
       >
         {counts.running > 0 ? <BrailleSpinner size="xs" />
           : counts.failed > 0 ? <FailIcon className="w-3 h-3" />
-          : <CheckIcon className="w-3 h-3" />}
+          : <CommandsIcon className="w-3 h-3" />}
         <span>{label}</span>
       </button>
       </Tooltip>
@@ -94,11 +91,9 @@ function BackgroundCommandsPopup({ commands, sessionId, onClose }: {
   // body is what scrolls, and this list is only part of it.
   const viewportRoot = useRef<HTMLElement | null>(null);
   const { visible: endedVisible, hasMore, sentinelRef } = useChunkedReveal(ended, { resetKey: sessionId ?? '', rootRef: viewportRoot });
-  const finished = counts.completed + counts.stopped;
   const subtitle = [
     counts.running > 0 ? `${counts.running} running` : null,
     counts.failed > 0 ? `${counts.failed} failed` : null,
-    finished > 0 ? `${finished} finished` : null,
   ].filter(Boolean).join(' · ');
   const jump = useCallback((toolUseId: string) => { jumpToCard(toolUseId); onClose(); }, [onClose]);
 
@@ -196,6 +191,7 @@ const CommandRow = memo(function CommandRow({ c, sessionId, onJump }: {
       <div className="flex items-baseline gap-2 min-w-0">
         <div className="min-w-0 flex-1">
           {/* The name is the link to its card — dotted underline, like the Subagents popup. */}
+          {c.cardNotLoaded ? <span className="text-xs font-medium text-fg break-words">{c.label}</span> : (
           <Tooltip text={c.ownerHelper ? "Show the helper that started this" : 'Show this command in the conversation'}>
           <button
             type="button"
@@ -205,6 +201,7 @@ const CommandRow = memo(function CommandRow({ c, sessionId, onJump }: {
             {c.label}
           </button>
           </Tooltip>
+          )}
         </div>
         <div className="shrink-0 flex items-center gap-1.5">
           <StatusPill c={c} />

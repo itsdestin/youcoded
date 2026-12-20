@@ -129,6 +129,7 @@ import { ARTIFACT_IPC } from './artifacts/ipc-channels';
 import { createPublish } from './publish';
 import { rendererGeneration, sendToRenderer } from './renderer-recovery';
 import { SessionLiveFacts } from './session-live';
+import { RunningWorkTracker } from './running-work-tracker';
 import { SessionScreens } from './session-screens';
 import { startSessionSummaryPush, SESSION_SUMMARY_CHANNEL } from './session-summary-push';
 import { listProjects } from './artifacts/central-index';
@@ -437,6 +438,12 @@ export function registerIpcHandlers(
     currentMode: (id) => sessionManager.getSession(id)?.permissionMode,
     onModeRead: (id, mode) => { const info = sessionManager.getSession(id); if (info) info.permissionMode = mode; }, // WHY: see session-live.ts onModeRead
     // A Claude Code session: not native (its host says these things itself) and not a plain shell.
+    isClaude: (id) => { const p = sessionManager.getSession(id)?.provider; return p !== 'native' && p !== 'shell' && !!sessionManager.getSession(id); },
+  });
+
+  // What each Claude Code conversation has running in the background, from its own hooks: the status-bar chips read it.
+  const runningWork = new RunningWorkTracker({
+    publish: (id, work) => liveFacts.runningWork(id, work),
     isClaude: (id) => { const p = sessionManager.getSession(id)?.provider; return p !== 'native' && p !== 'shell' && !!sessionManager.getSession(id); },
   });
 
@@ -1070,6 +1077,7 @@ export function registerIpcHandlers(
     sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode]);
     runtime.records.drop(sessionId); // the session is over: its record goes with it (one-core R5-1)
     liveFacts.forget(sessionId);
+    runningWork.forget(sessionId);
     screens.forget(sessionId);
     terminalOutput.end(sessionId);
     windowRegistry?.endSession(sessionId); // over: windows' AND phones' watches go (a window merely releasing keeps phones', R5-3)
@@ -1533,6 +1541,7 @@ export function registerIpcHandlers(
     // CC summary, without mutating the saved transcript line.
     const event = liveFacts.prepareTranscript(sourceEvent);
     publish(event.sessionId, IPC.TRANSCRIPT_EVENT, event);
+    if (event.type === 'background-task') runningWork.noteEnded(event.sessionId, event.data.backgroundTask?.taskIds ?? [], event.data.backgroundTask?.status);
     liveFacts.noteTranscript(event.sessionId, event); // a refused /model, a card Claude Code has moved past (R5-4a)
     // WHY (card #236): this listener is the LIVE tail only (history is paged by transcript-page.ts), so an
     // old "login expired" line in a reopened chat never marks today's login refused.
@@ -2013,6 +2022,7 @@ export function registerIpcHandlers(
   // Listen for hook events to extract the desktop→claude session ID mapping
   if (hookRelay) {
     hookRelay.on('hook-event', (event: { sessionId: string; payload: Record<string, unknown> }) => {
+      runningWork.noteHook(event.sessionId, event.payload ?? {});
       const desktopId = event.sessionId; // _desktop_session_id (set by parseHookPayload)
       const claudeId = event.payload?.session_id as string;
       if (!desktopId || !claudeId) return;
