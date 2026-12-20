@@ -116,6 +116,11 @@ export const MODELS_MAX_AGE_MS = 60 * 60 * 1000;
 /** … and a FAILED refresh is not retried for five minutes, so a dead network
  *  does not turn every `models()` call into another attempt. */
 export const MODELS_RETRY_MS = 5 * 60 * 1000;
+/** Bumped whenever a saved model row gains a field the app relies on. A list saved under an
+ *  older number counts as stale at once.
+ *  WHY: rows saved before the thinking levels existed carry no `reasoning`, so for up to an
+ *  hour after an update every ChatGPT chat hid its Effort row (seen in the dev copy, 2026-12-19). */
+export const MODELS_FORMAT = 2;
 /** Hard cap on the code exchange and the token refresh: without it a stalled
  *  TLS connection would leave the card on "waiting" until the round's own
  *  timer, and a stalled refresh would hang a turn with no message at all. */
@@ -152,7 +157,7 @@ export interface ChatGptAccountFile {
   plan: string;
   blocked?: { reason: string; at: string };
   usage?: ChatGptUsage & { at: string };
-  models?: { rows: CatalogModel[]; at: string };
+  models?: { rows: CatalogModel[]; at: string; format?: number };
   // Cache stage 4: durable identity for OpenAI continuation state, minted
   // fresh whenever a sign-in round writes a NEW account row. Unlike
   // `generation` below (in-memory, restarts at 0 every process) this survives
@@ -1379,7 +1384,7 @@ export class ChatGptAuth {
     const cached = this.account?.models;
     const rows = cached?.rows ?? [];
     const at = cached ? Date.parse(cached.at) : NaN;
-    const stale = !Number.isFinite(at) || this.now() - at >= MODELS_MAX_AGE_MS;
+    const stale = !Number.isFinite(at) || this.now() - at >= MODELS_MAX_AGE_MS || cached?.format !== MODELS_FORMAT;
     if (stale && this.isSignedIn()) void this.refreshModels();
     return Promise.resolve(rows);
   }
@@ -1414,7 +1419,7 @@ export class ChatGptAuth {
       const generation = this.generation;
       await this.mutate((cur) => {
         if (!cur || generation !== this.generation) return null;
-        return { ...cur, models: { rows, at: new Date(this.now()).toISOString() } };
+        return { ...cur, models: { rows, at: new Date(this.now()).toISOString(), format: MODELS_FORMAT } };
       });
     } catch (e) {
       this.log('warn', 'models refresh failed; keeping the cached rows', { reason: errorMessage(e) });

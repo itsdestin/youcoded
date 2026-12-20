@@ -123,6 +123,9 @@ const NOOP_REMEMBERED_STORE: RememberedRuleStore = {
 type SendUnit = { text: string; attachments: string[]; modelAttachments?: ModelAttachment[] };
 
 const SEND_QUEUE_LIMIT = 10;
+/** Waits between later tries to learn a chat's thinking levels when the saved model list was not
+ *  ready at open (refreshEffort). About three minutes in all, then the next model switch tries again. */
+export const EFFORT_FACTS_RETRY_MS = [2_000, 8_000, 30_000, 120_000] as const;
 /** Resume could not read the saved conversation. No cause named: a lock, EMFILE and a bad disk look alike. */
 export const TRANSCRIPT_UNREADABLE_MESSAGE = "This conversation's saved data couldn't be read just now. Try again in a moment.";
 
@@ -5321,7 +5324,19 @@ export class NativeSessionHost extends EventEmitter {
   /** Load the facts, then re-send the record so the row appears on every screen. */
   private async refreshEffort(sessionId: string, entry: LiveEntry): Promise<void> {
     try {
-      await this.loadReasoningFacts(entry.session.binding);
+      const binding = entry.session.binding;
+      let facts = await this.loadReasoningFacts(binding);
+      // WHY ask again: the lookup reads only the saved model list, and that list may still be
+      // loading (first launch, or a list saved by an older version being fetched again). One try
+      // at open left the Effort row hidden for the whole chat (seen in the dev copy, 2026-12-19).
+      // Each retry is a memory read; it stops once the chat closes or changes model.
+      for (const wait of EFFORT_FACTS_RETRY_MS) {
+        if (facts) break;
+        await new Promise<void>((r) => { const t = setTimeout(r, wait); t.unref?.(); });
+        const now = entry.session.binding;
+        if (this.live.get(sessionId) !== entry || now.providerId !== binding.providerId || now.modelId !== binding.modelId) return;
+        facts = await this.loadReasoningFacts(binding);
+      }
       if (this.live.get(sessionId) === entry) this.republishWindow(sessionId, entry);
     } catch (err) { log('WARN', 'NativeSessionHost', 'could not describe the chat\u2019s thinking choices', { sessionId, error: String(err) }); }
   }

@@ -7,7 +7,7 @@ import * as path from 'path';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import { NativeHome } from '../src/main/native-home';
 import { SessionStore } from '../src/main/harness/session-store';
-import { NativeSessionHost } from '../src/main/harness/native-session-host';
+import { NativeSessionHost, EFFORT_FACTS_RETRY_MS } from '../src/main/harness/native-session-host';
 import { EffortStore } from '../src/main/harness/reasoning/store';
 import type { ReasoningFacts } from '../src/shared/reasoning-types';
 
@@ -72,6 +72,29 @@ describe('per-chat thinking level', () => {
     expect(await host.resume('c2', root)).toBe(true);
     await turn('c2');
     expect(sent.at(-1).anthropic.effort).toBe('high');
+  });
+
+  it('the levels still appear when the model list was not ready at open', async () => {
+    // The saved model list can still be loading when a chat opens; the row must not stay hidden.
+    let ready = false;
+    const late = new NativeSessionHost(new SessionStore(new NativeHome(root)), (async () => new MockLanguageModelV4({})) as any,
+      async () => ({ contextLength: 200_000, totalSlots: null }), async () => 'anthropic', async () => null,
+      undefined, undefined, undefined, undefined, undefined, undefined, new NativeHome(root),
+      undefined, undefined, {}, async () => (ready ? FACTS : null));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const records: any[] = [];
+      late.on('session-context', (e: any) => records.push(e.context));
+      await late.create({ sessionId: 'c-late', cwd: root, binding });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(records.at(-1)?.effort?.levels ?? []).toEqual([]);
+      ready = true;
+      await vi.advanceTimersByTimeAsync(EFFORT_FACTS_RETRY_MS[0]);
+      expect(records.at(-1)?.effort).toMatchObject({ levels: FACTS.levels, canTurnOff: true });
+    } finally {
+      vi.useRealTimers();
+      await late.destroyAll();
+    }
   });
 
   it('refuses an unknown level and a chat that is not open', async () => {

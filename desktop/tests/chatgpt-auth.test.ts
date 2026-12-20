@@ -29,7 +29,7 @@ import {
   DEFAULT_SIGN_IN_TIMEOUT_MS,
   LINGER_MS,
   USAGE_POLL_MS,
-  USAGE_DEBOUNCE_MS,
+  USAGE_DEBOUNCE_MS, MODELS_FORMAT,
   type ChatGptAuthDeps,
   type ListenFn,
   type TimerFns,
@@ -1433,7 +1433,7 @@ describe('ChatGptAuth: models()', () => {
   });
 
   it('a fresh stamp means no network at all; no cache and signed out means []', async () => {
-    await h.seedSignedIn({ models: { rows: cachedRows, at: new Date(T0 - 10 * 60 * 1000).toISOString() } });
+    await h.seedSignedIn({ models: { rows: cachedRows, at: new Date(T0 - 10 * 60 * 1000).toISOString(), format: MODELS_FORMAT } });
     const auth = h.build();
     expect(await auth.models()).toEqual(cachedRows);
     await settle();
@@ -1441,6 +1441,15 @@ describe('ChatGptAuth: models()', () => {
     const signedOut = h.build({ userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'yc-chatgpt-empty-')) });
     expect(await signedOut.models()).toEqual([]);
     expect(modelsCalls()).toHaveLength(0);
+  });
+
+  it('a fresh list saved by an older version is refreshed at once, so new fields such as thinking levels arrive', async () => {
+    h.fetch.routes.push([chatGptModelsUrl(APP_VERSION), () => json(200, MODELS_BODY)]);
+    await h.seedSignedIn({ models: { rows: cachedRows, at: new Date(T0 - 10 * 60 * 1000).toISOString() } });
+    const auth = h.build();
+    expect(await auth.models()).toEqual(cachedRows);
+    await vi.waitFor(() => expect(modelsCalls()).toHaveLength(1));
+    await vi.waitFor(() => expect(auth.models()).resolves.toEqual([expect.objectContaining({ id: 'gpt-5.5' })]));
   });
 
   it('a 401/403 on the manifest is silent: the cached rows stand and the account is untouched', async () => {
