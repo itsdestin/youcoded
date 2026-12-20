@@ -423,6 +423,10 @@ if (DEV_PROFILE) {
   app.setPath('userData', path.join(app.getPath('appData'), `youcoded-${DEV_PROFILE}`));
   app.setName(DEV_PROFILE === 'dev' ? 'YouCoded Dev' : `YouCoded Dev (${DEV_PROFILE})`);
 }
+// WHY (review): a second launch of the SAME profile (a tray app that is hidden, a double-clicked icon, the login entry) used to open a second copy on the same data and the same Mesh identity.
+// Electron keys the lock by userData, so dev instances with their own profile still run side by side. Placed after the profile override above on purpose.
+if (!app.requestSingleInstanceLock()) app.quit();
+else app.on('second-instance', () => { if (mainWindow && !mainWindow.isDestroyed()) { if (mainWindow.isMinimized()) mainWindow.restore(); mainWindow.show(); mainWindow.focus(); } });
 
 // Dev-only window title suffix, so several concurrent dev instances are
 // distinguishable in the OS taskbar / Alt-Tab / window switcher (the app's own

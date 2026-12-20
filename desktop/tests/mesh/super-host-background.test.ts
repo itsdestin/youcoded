@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PluggedInAwake, linuxOnBattery } from '../../src/main/mesh/super-host-awake';
-import { SuperHostBackground, autostartText, linuxLoginItem, markQuietRestart, startsHidden, AUTOSTART_FILE, NOTICE_WORDS, type BackgroundDeps } from '../../src/main/super-host-background';
-import { QuietUpdate, nightOf, TRIES_PER_NIGHT, type NightState, type Plan, type QuietUpdateDeps } from '../../src/main/super-host-update';
+import { SuperHostBackground, autostartText, clearQuietRestart, desktopExecQuote, linuxLoginItem, markQuietRestart, startsHidden, AUTOSTART_FILE, NOTICE_WORDS, type BackgroundDeps } from '../../src/main/super-host-background';
+import { QuietUpdate, nightOf, quietRestartAnswer, TRIES_PER_NIGHT, type NightState, type Plan, type QuietUpdateDeps } from '../../src/main/super-host-update';
 import { meshMoveInProgress, onSuperHostRole, setMoveProbe, setSuperHostRole, superHostRoleOn } from '../../src/main/mesh/super-host-role';
 import { tmp } from './helpers';
 
@@ -28,6 +28,12 @@ describe('keep awake while plugged in', () => {
     const off = mk({ role: false, battery: false }); await off.a.check(); expect(off.b.held.size).toBe(0);
     const unknown = mk({ role: true, battery: null }); await unknown.a.check(); expect(unknown.b.held.size).toBe(0);
     const bad = mk({ role: true, battery: 'throw' }); await bad.a.check(); expect(bad.b.held.size).toBe(0);
+  });
+  it('a look that fails while the computer is held lets the hold go instead of forgetting it', async () => {
+    const { a, b, state } = mk({ role: true, battery: false });
+    await a.check(); expect(b.held.size).toBe(1);
+    state.battery = 'throw'; await a.check();
+    expect(b.held.size).toBe(0); expect(a.holding).toBe(false);
   });
 });
 
@@ -99,6 +105,16 @@ describe('closing the window on the super-host', () => {
     const b = world({ trayFails: true }); await b.bg.roleChanged(true); expect(b.bg.holdOnClose()).toBe(false);
     const c = world({ platform: 'darwin', host: false }); await c.bg.roleChanged(true); expect(c.bg.holdOnClose()).toBe(true);   // only Linux needs a tray host
   });
+  it('a start with no window shows the window when no tray icon could be made, and stays hidden when one was', async () => {
+    const a = world({ host: false }); await a.bg.roleFoundAtStart(true); expect(a.calls.open).toBe(1);
+    const b = world({ trayFails: true }); await b.bg.roleFoundAtStart(true); expect(b.calls.open).toBe(1);
+    const c = world(); await c.bg.roleFoundAtStart(true); expect(c.calls.open).toBe(0);
+    const e = world({ host: false }); await e.bg.roleFoundAtStart(false); expect(e.calls.open).toBe(0);   // an ordinary start already has its window
+  });
+  it('the login entry quotes a program path the way the desktop-entry rules say', () => {
+    expect(desktopExecQuote('/opt/You Coded/youcoded')).toBe('"/opt/You Coded/youcoded"');
+    expect(desktopExecQuote('/a/$b`c"d\\e%f')).toBe('"/a/\\\\$b\\\\`c\\\\"d\\\\\\\\e%%f"');
+  });
   it('shows the one-line notice the first time only', async () => {
     const w = world(); await w.bg.roleChanged(true);
     expect(await w.bg.onAllWindowsClosed()).toBe(true);
@@ -130,6 +146,17 @@ describe('start at login and the hidden start', () => {
     expect(await startsHidden({ argv: ['x'], userData: ud, roleOn: true, now })).toBe(false);   // used up
     await markQuietRestart(ud, now - 3_600_000);
     expect(await startsHidden({ argv: ['x'], userData: ud, roleOn: true, now })).toBe(false);   // stale
+    // a restart that did not happen takes its marker back, so the person's next manual launch shows a window
+    await markQuietRestart(ud, now - 1_000); await clearQuietRestart(ud);
+    expect(await startsHidden({ argv: ['x'], userData: ud, roleOn: true, now })).toBe(false);
+  });
+});
+
+describe('the last look before the quiet update closes chats', () => {
+  it('says go when nothing is running and no when a reply or a move began meanwhile', async () => {
+    let busy = false; const ask = quietRestartAnswer(() => busy);
+    expect(await ask()).toEqual({ close: true, reopen: true });
+    busy = true; expect((await ask()).close).toBe(false);
   });
 });
 

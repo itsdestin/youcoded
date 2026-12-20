@@ -31,7 +31,8 @@ export class PluggedInAwake {
       this.#reported = false;
     } catch (cause) {
       if (!this.#reported) { this.#reported = true; this.d.log?.(cause instanceof Error ? cause.message : 'plugged-in keep-awake failed'); }
-      this.#id = null;
+      // WHY released, not just forgotten (review): dropping the id without stopping the blocker left the computer held awake for ever
+      this.release();
     }
   }
   release(): void {
@@ -73,11 +74,11 @@ export function inhibitBlocker(log?: (what: string) => void): AwakeBlocker {
   return {
     start() {
       const id = ++next;
-      const c = spawn('systemd-inhibit', ['--what=sleep', '--who=YouCoded', '--why=This computer is the super-host and is plugged in', '--mode=block', 'sh', '-c', `while kill -0 ${process.pid} 2>/dev/null; do sleep 5; done`], { stdio: 'ignore' });
+      const c = spawn('systemd-inhibit', ['--what=sleep', '--who=YouCoded', '--why=This computer is the super-host and is plugged in', '--mode=block', 'sh', '-c', `while kill -0 ${process.pid} 2>/dev/null; do sleep 5; done`], { stdio: 'ignore', detached: true /* WHY: its own process group, so stop() ends the whole helper (inhibit, sh and the sleep), not only the first program */ });
       c.on('error', () => log?.('systemd-inhibit is not available, so this computer may still sleep'));
       kids.set(id, c);
       return id;
     },
-    stop(id) { const c = kids.get(id); kids.delete(id); if (c?.pid) { try { process.kill(c.pid); } catch { /* benign: it already ended */ } } },
+    stop(id) { const c = kids.get(id); kids.delete(id); if (c?.pid) { try { process.kill(-c.pid); } catch { try { process.kill(c.pid); } catch { /* benign: it already ended */ } } } },
   };
 }

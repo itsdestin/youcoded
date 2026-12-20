@@ -87,3 +87,8 @@ export function fileNightState(userData: string): Pick<QuietUpdateDeps, 'readSta
     writeState: async (s) => { const tmp = `${file}.${process.pid}.tmp`; await fs.promises.writeFile(tmp, JSON.stringify(s), { mode: 0o600 }); await fs.promises.rename(tmp, file); },
   };
 }
+
+/** The quiet update's answer to "close your chats and restart?", asked at the last moment before they are closed. WHY here too (review): the busy look happens before the plan, and the plan and the question take time; a reply or a chat move that began since must stop the restart. */
+export function quietRestartAnswer(busyNow: () => boolean): () => Promise<{ close: boolean; reopen: boolean }> {
+  return async () => ({ close: !busyNow(), reopen: true });
+}

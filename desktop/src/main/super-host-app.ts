@@ -3,8 +3,8 @@
 import path from 'path';
 import { app, Menu, Notification, Tray, nativeImage } from 'electron';
 import { execFile } from 'child_process';
-import { SuperHostBackground, linuxLoginItem, markQuietRestart, startsHidden, TRAY_WORDS, BACKGROUND_FLAG } from './super-host-background';
-import { fileNightState, startQuietUpdate, type Plan } from './super-host-update';
+import { SuperHostBackground, clearQuietRestart, desktopExecQuote, linuxLoginItem, markQuietRestart, startsHidden, TRAY_WORDS, BACKGROUND_FLAG } from './super-host-background';
+import { fileNightState, quietRestartAnswer, startQuietUpdate, type Plan } from './super-host-update';
 import { onSuperHostRole, superHostRoleOn } from './mesh/super-host-role';
 import { readSuperHostSetting } from './mesh/config';
 import { createRestartToUpdate, type RestartDeps } from './update-restart';
@@ -20,9 +20,11 @@ export function holdOnAllWindowsClosed(): boolean {
 }
 
 /** For main.ts before the first window: a hidden start (the login entry's flag or a quiet-update restart), only when the role was saved on. */
+let startedHidden = false;
 export async function superHostStartsHidden(): Promise<boolean> {
   const userData = app.getPath('userData');
-  return startsHidden({ argv: process.argv, userData, roleOn: await readSuperHostSetting(userData), now: Date.now() });
+  startedHidden = await startsHidden({ argv: process.argv, userData, roleOn: await readSuperHostSetting(userData), now: Date.now() });
+  return startedHidden;
 }
 
 /** Linux: is anything listening for tray icons? (the StatusNotifier service on the user's session bus). Unknown answers count as yes. */
@@ -35,7 +37,7 @@ export function startSuperHostApp(o: { restartDeps: RestartDeps; openWindow: () 
   const iconPath = path.join(__dirname, '../../assets', process.platform === 'darwin' ? 'tray-macTemplate.png' : 'tray.png');
   const loginItem = process.platform === 'linux'
     // WHY the AppImage path when there is one: its mounted copy changes on every run
-    ? linuxLoginItem({ configDir: process.env.XDG_CONFIG_HOME || path.join(process.env.HOME ?? '', '.config'), execLine: JSON.stringify(process.env.APPIMAGE || process.execPath) })
+    ? linuxLoginItem({ configDir: process.env.XDG_CONFIG_HOME || path.join(process.env.HOME ?? '', '.config'), execLine: desktopExecQuote(process.env.APPIMAGE || process.execPath) })
     : { set: async (on: boolean) => { if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: on, args: [BACKGROUND_FLAG] }); } };
   bg = new SuperHostBackground({
     platform: process.platform, userData,
@@ -58,9 +60,10 @@ export function startSuperHostApp(o: { restartDeps: RestartDeps; openWindow: () 
   });
   app.on('before-quit', () => bg?.quitting());
   onSuperHostRole((on) => { void bg?.roleChanged(on); });
-  if (superHostRoleOn()) void bg.roleChanged(true);
+  // WHY roleFoundAtStart: a hidden start is undone (the window opens) when no tray icon could be made
+  if (superHostRoleOn()) void bg.roleFoundAtStart(startedHidden);
   // the quiet update: the same "Restart to update", answered for the person (chats reopen after the restart), and the next start comes up without a window
-  const quiet = createRestartToUpdate({ ...o.restartDeps, ask: async () => ({ close: true, reopen: true }) });
+  const quiet = createRestartToUpdate({ ...o.restartDeps, ask: quietRestartAnswer(() => o.replyRunning() || o.moveInProgress()) });
   startQuietUpdate({
     roleOn: superHostRoleOn, now: Date.now, anyReplyRunning: o.replyRunning, moveInProgress: o.moveInProgress,
     plan: async (): Promise<Plan> => {
@@ -73,7 +76,13 @@ export function startSuperHostApp(o: { restartDeps: RestartDeps; openWindow: () 
       if (p.kind === 'none') return 'nothing';
       return p.kind === 'exit-install' && !p.macPassword ? 'install' : 'needs-password';
     },
-    restart: async () => { await markQuietRestart(userData, Date.now()); return quiet(); },
+    restart: async () => {
+      await markQuietRestart(userData, Date.now());
+      // WHY the marker is taken back when the restart did not happen (review): a stale marker would hide the window of the person's next, manual launch within ten minutes
+      let r: { restarting: boolean } = { restarting: false };
+      try { r = await quiet(); } finally { if (!r.restarting) await clearQuietRestart(userData); }
+      return r;
+    },
     ...fileNightState(userData),
     log: (what, f) => log('INFO', 'SuperHost', what, f),
   });

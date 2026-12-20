@@ -29,6 +29,7 @@ export interface BackgroundDeps {
 }
 
 const NOTICE_FILE = 'super-host-notice.json';
+const RESTART_FILE = 'super-host-restart.json';
 
 export class SuperHostBackground {
   #tray: TrayLike | null = null;
@@ -66,6 +67,12 @@ export class SuperHostBackground {
     try { await this.d.loginItem.set(on); } catch (cause) { this.d.log('login-item-failed', { why: cause instanceof Error ? cause.message : 'unknown' }); }
   }
 
+  /** At start with the role found on. A start with no window (the login entry or a quiet restart) is only safe when the tray icon really exists: with no icon the app would be running and unreachable, so the window is shown. */
+  async roleFoundAtStart(startedHidden: boolean): Promise<void> {
+    await this.roleChanged(true);
+    if (startedHidden && !this.#trayOk) { this.d.log('hidden-start-without-tray-shows-window'); this.d.openWindow(); }
+  }
+
   /** The app is quitting for another reason (an update, the system): never hold it. */
   quitting(): void { this.#quitting = true; }
 
@@ -82,15 +89,23 @@ export class SuperHostBackground {
 export async function startsHidden(o: { argv: string[]; userData: string; roleOn: boolean; now: number }): Promise<boolean> {
   if (!o.roleOn) return false;
   if (o.argv.includes(BACKGROUND_FLAG)) return true;
-  const file = path.join(o.userData, 'super-host-restart.json');
+  const file = path.join(o.userData, RESTART_FILE);
   try {
     const at = (JSON.parse(await fs.promises.readFile(file, 'utf8')) as { at?: unknown }).at;
     await fs.promises.unlink(file).catch(() => undefined /* benign: already removed */);
     return typeof at === 'number' && o.now - at >= 0 && o.now - at < 10 * 60_000;
   } catch { return false; /* benign: no marker means an ordinary start */ }
 }
+export async function clearQuietRestart(userData: string): Promise<void> {
+  await fs.promises.rm(path.join(userData, RESTART_FILE), { force: true });
+}
 export async function markQuietRestart(userData: string, now: number): Promise<void> {
-  await fs.promises.writeFile(path.join(userData, 'super-host-restart.json'), JSON.stringify({ at: now }), { mode: 0o600 });
+  await fs.promises.writeFile(path.join(userData, RESTART_FILE), JSON.stringify({ at: now }), { mode: 0o600 });
+}
+
+/** One program path as the Desktop Entry spec wants it in Exec: in double quotes, with " ` $ and \ escaped, every backslash doubled again for the file's own string layer, and % written %% (JSON.stringify got none of that right for $ or a backtick). */
+export function desktopExecQuote(arg: string): string {
+  return `"${arg.replace(/[\\"`$]/g, '\\$&').replace(/\\/g, '\\\\').replace(/%/g, '%%')}"`;
 }
 
 /** Text of the Linux autostart entry. WHY a marker line: only an entry carrying it is ever removed, so a file the person made by hand is never touched. */
