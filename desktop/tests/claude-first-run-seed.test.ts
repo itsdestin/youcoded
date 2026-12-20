@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -8,7 +8,19 @@ import { seedClaudeFirstRun } from '../src/main/claude-first-run-seed';
 // chores, Claude Code's first session must not open on its terminal-colour question. The test home is isolated by vitest.config.
 const cfgPath = () => path.join(os.homedir(), '.claude.json');
 const read = () => JSON.parse(fs.readFileSync(cfgPath(), 'utf8'));
-beforeEach(() => { fs.rmSync(cfgPath(), { force: true }); });
+// WHY (2026-12-19): the suite-wide sandbox HOME is shared by every test file in a run, and the last test
+// below leaves ~/.claude.json at mode 0400. mcp-reconciler-concurrent-write (another worker, same HOME)
+// then failed with EACCES writing that file, whenever the two overlapped (seen under load in verify --full).
+// This file now owns a private home so its deletes and chmods can never reach another file's fixture.
+let ownHome = '';
+beforeEach(() => {
+  ownHome = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-first-run-seed-'));
+  vi.spyOn(os, 'homedir').mockReturnValue(ownHome);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  fs.rmSync(ownHome, { recursive: true, force: true, maxRetries: 5 });
+});
 
 describe('first launch answers Claude Code\'s theme question for a new user', () => {
   it('on a machine with no Claude Code config, writes the answered-onboarding marks', async () => {

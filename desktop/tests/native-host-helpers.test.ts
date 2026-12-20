@@ -571,7 +571,10 @@ describe('what the person and the model are told about helpers', () => {
     expect(h2.steerFromUser('root-1', a.childId, 'focus on auth.ts instead')).toEqual({ ok: true });
     await vi.waitFor(() => expect(rowOf(h2, t.root, 'root-1', a.childId).notes?.length).toBe(1));
     expect(rowOf(h2, t.root, 'root-1', a.childId)).toMatchObject({ notes: [{ text: 'focus on auth.ts instead', from: 'user' }], missedSteers: [] });
-    expect(runEvents.filter((e) => e.run.childId === a.childId)).toHaveLength(1);
+    // WHY waitFor (2026-12-19): the note is on disk when the row shows it, but the run event is emitted a moment
+    // later (the ledger tells its listener only after the write call returns). Reading the feed the instant the
+    // row changed saw it empty under load. Wait for the event itself; the exact count still catches a duplicate.
+    await vi.waitFor(() => expect(runEvents.filter((e) => e.run.childId === a.childId)).toHaveLength(1));
     await turn;
     // an over-cap assistant steer reaches the helper in full but is kept short (and marked) on the row; an under-cap one is kept as written
     const postSteer = vi.spyOn(sessionOf(h2, a.childId), 'postSteer');
