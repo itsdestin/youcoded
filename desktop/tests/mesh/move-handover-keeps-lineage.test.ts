@@ -75,7 +75,9 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
     const say = async (text: string, midMove?: Dev): Promise<void> => {
       const sid = path.basename(file as string, '.jsonl'); const on = runsOn as Dev;
       fs.appendFileSync(file as string, prompt(sid, `Write about ${text}.`)); replying = true; await on.svc.chatFeedPoke();
-      if (midMove) { const r = await midMove.svc.holdForContinue(CHAT, true); expect(r.refused).toMatchObject({ ok: false, reason: 'reply-running' }); }   // the other device presses "Continue here": the running device says a reply is being written
+      // WHY wait first: the pressing device asks whoever it believes runs the chat; right after a move its view may still name the old host, and then nobody is asked (a test race, seen 1 run in 5)
+      if (midMove) await W.until(async () => (await midMove.svc.chats()).find((c) => c.chatId === CHAT)?.hostDeviceName === on.name, `${midMove.name} sees ${on.name} as the host`, 30_000);
+      if (midMove) { const r = await midMove.svc.holdForContinue(CHAT, true); expect(r.refused, JSON.stringify({ r, on: on.name, mid: midMove.name }).slice(0, 600)).toMatchObject({ ok: false, reason: 'reply-running' }); }   // the other device presses "Continue here": the running device says a reply is being written
       fs.appendFileSync(file as string, Buffer.concat([reply(sid, text), cc.turnDuration(), cc.bookkeeping('last-prompt')])); replying = false; turns.push(text);
       await on.svc.chatFeedPoke();
     };
