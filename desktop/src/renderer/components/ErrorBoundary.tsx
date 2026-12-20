@@ -13,6 +13,8 @@ interface Props {
   onClose?: () => void;
   /** When this changes the crash is forgotten, so a screen that is closed and opened again gets a fresh try. */
   resetOn?: unknown;
+  /** Draw nothing on a crash (a screen that is mounted but closed); `resetOn` gives it a fresh try when it opens. */
+  quiet?: boolean;
 }
 
 interface State {
@@ -37,6 +39,7 @@ export default class ErrorBoundary extends React.Component<Props, State> {
   }
 
   render() {
+    if (this.state.error && this.props.quiet) return null;
     if (this.state.error) {
       const raw = this.state.error.message || String(this.state.error);
       // WHY the "we don't know why" shape (final review F19; docs/error-message-standards.md

@@ -4396,8 +4396,10 @@ function AppInner() {
                         (bg-inset text-fg-dim hover:bg-edge) that decision 60 collapses
                         into the outline, and it sits beside Create as a peer choice —
                         the exact case decision 60 gives for rejecting ghost. */}
-                    {/* No Cancel on the first-time screen: there is nothing to go back to (D1). */}
-                    {!firstTimeWelcome && <Button
+                    {/* No Cancel on the first-time screen: there is nothing to go back to (D1).
+                        WHY not on the phone's new-chat screen either (2026-12-19 review): there the form IS the page and the
+                        effect above reopens it at once, so Cancel would do nothing. */}
+                    {!firstTimeWelcome && !phoneFirstSession && <Button
                       variant="secondary"
                       size="lg"
                       onClick={() => setWelcomeFormOpen(false)}

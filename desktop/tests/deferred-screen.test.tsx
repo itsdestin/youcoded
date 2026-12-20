@@ -72,6 +72,21 @@ describe('a deferred screen that crashes or fails to load', () => {
     warn.mockRestore();
   });
 
+  // 2026-12-19 review: a pre-loaded screen that was never opened used to cover the app with its crash notice.
+  it('a crash in a screen that is mounted but closed draws nothing, and opening it tries again', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let crash = true;
+    function Flaky({ title }: { title: string }) { if (crash) throw new Error('boom'); return <span>{title}</span>; }
+    const Deferred = deferredScreen(async () => Flaky);
+    const { container, rerender } = render(<Deferred load wanted={false} crashName="Settings" title="Opened" />);
+    await waitFor(() => expect(err).toHaveBeenCalled());
+    expect(container.textContent).toBe('');
+    crash = false;
+    rerender(<Deferred load wanted crashName="Settings" title="Opened" />);
+    await screen.findByText('Opened');
+    err.mockRestore();
+  });
+
   it('a failed background load (not wanted) stays quiet', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const Deferred = deferredScreen<{ title: string }>(async () => { throw new Error('offline'); });

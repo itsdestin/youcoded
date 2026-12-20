@@ -60,8 +60,11 @@ export function deferredScreen<P extends object>(importScreen: () => Promise<Com
         </div>
       );
     }
+    // WHY overlay only while wanted (2026-12-19 review): a screen pre-loaded but never opened (wanted false) that crashed
+    // drew a full-screen notice over whatever the person was doing; now it draws nothing until they open it, and opening
+    // it (resetOn) gives it a fresh try.
     return Screen ? (
-      <ErrorBoundary name={crashName ?? 'This screen'} overlay={wanted !== undefined} onClose={crashClose} resetOn={wanted}>
+      <ErrorBoundary name={crashName ?? 'This screen'} overlay={wanted === true} quiet={wanted === false} onClose={crashClose} resetOn={wanted}>
         <Screen {...(rest as unknown as P)} />
       </ErrorBoundary>
     ) : null;

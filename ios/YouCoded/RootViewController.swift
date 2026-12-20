@@ -731,7 +731,16 @@ extension RootViewController: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
         let now = Date()
         reloadTimes = reloadTimes.filter { now.timeIntervalSince($0) < 60 } + [now]
         if reloadTimes.count > 3 {
-            show(failure: "The page keeps stopping. Close YouCoded and open it again; your conversations are saved.")
+            // WHY a Try again (2026-12-19 review): the backend can still be waking up when the page fails to load, which hit the
+            // cap within seconds and left a screen whose only way out was to force-quit the app. Try again clears the count,
+            // lifts the cover and loads the page once more; a page that really keeps dying lands back here after three more.
+            show(failure: "The page keeps stopping. Try again, or close YouCoded and open it again; your conversations are saved.",
+                 retry: { [weak self] in
+                     guard let self else { return }
+                     self.reloadTimes = []
+                     self.dismissFailure()
+                     self.reloadPage()
+                 })
             return
         }
         webView.load(URLRequest(url: AppWebView.pageURL(port: port, token: token)))
