@@ -1441,6 +1441,14 @@ export class MeshService {
   storageStranded(): ReturnType<StoragePolicy['stranded']> { return this.#policy?.stranded() ?? []; }
   /** Make THIS device the chat's host ("Continue here" when the host is offline, the chip when it is on). Returns the takeover entry's id; throws by name: no-such-chat, checking, already-host, and (design 2.7) chat-body-on-no-device-that-is-on. The lines must be on this device first: If this device let them go and no device that holds them is reachable it refuses by name (design 2.7); a device never hosts a chat it cannot read. */
   async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string }; finalWaitMs?: number }): Promise<string> {
+    // WHY counted: the quiet update must never restart in the middle of a takeover (super-host-update.ts asks moveInProgress())
+    this.#takeOvers++;
+    try { return await this.#takeOverInner(chat, o); } finally { this.#takeOvers--; }
+  }
+  #takeOvers = 0;
+  /** Is a chat being moved, taken over or started here right now? The quiet update waits for this to be false. */
+  moveInProgress(): boolean { return this.#takeOvers > 0 || this.#starting.size > 0 || this.#initiated.size > 0; }
+  async #takeOverInner(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string }; finalWaitMs?: number }): Promise<string> {
     // WHY here, the one door every takeover passes (the strip, the Resume popup, the chip menu, "Continue without project files", a move asked for by another device): a device with no working Claude sign-in took the chat over and left it stalled at Claude's theme chooser. Refused before anything is written, so the chat stays where it was.
     const row = (await this.chats()).find((r) => r.chatId === chat);
     if (row && (await moveHost()?.signInRefusal?.(row.runtime)) === 'signed-out') throw new Error('signed-out: this device has no working Claude sign-in');

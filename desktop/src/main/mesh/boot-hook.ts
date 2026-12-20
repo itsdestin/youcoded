@@ -17,6 +17,7 @@ import { NativeHome } from '../native-home';
 import { setMeshStartFailed } from './active';
 import { trailingThrottle } from './trailing-throttle';
 import { moveHost } from './move-bridge';
+import { setMoveProbe, setSuperHostRole } from './super-host-role';
 
 export interface MeshBootInput {
   userData: string;
@@ -124,8 +125,9 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
   let tellPresence: (() => void) | null = null;
   let stopAwake: (() => void) | null = null;
   let stopRecords: (() => void) | null = null;
+  let stopPlugged: (() => void) | null = null;
   const teardown = async (): Promise<void> => {
-    stopAwake?.(); stopAwake = null; stopRecords?.(); stopRecords = null;
+    stopAwake?.(); stopAwake = null; stopRecords?.(); stopRecords = null; stopPlugged?.(); stopPlugged = null; setSuperHostRole(false); setMoveProbe(null);
     chatsThrottle?.cancel(); chatsThrottle = null; tell = null; tellChats = null; tellPresence = null; if (presenceTimer) clearTimeout(presenceTimer);
     (await import('./active')).setActiveMeshUi(null);
     // WHY each step on its own (review): a socket that throws on close must not skip stopping the service
@@ -212,7 +214,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       keeper: (sw.testMode && process.env[KEEPER_ENV] === '1') || superHostSaved,
       // WHY every device speaks the keeper path in a normal build (phase 2): the role can be switched on at run time on any computer, and every other device must already understand its offers. It does nothing while the set has no super-host.
       keeperPath: sw.testMode ? process.env.YOUCODED_MESH_KEEPER_PATH === '1' : true,
-      onSuperHostChange: (on) => writeSuperHostSetting(i.userData, on),
+      onSuperHostChange: async (on) => { await writeSuperHostSetting(i.userData, on); setSuperHostRole(on); /* WHY after the file: the follower (tray, login entry, keep-awake) acts on a role that is already remembered */ },
       feedScanMs: sw.testMode && process.env.YOUCODED_MESH_FEED_SCAN_MS ? Number(process.env.YOUCODED_MESH_FEED_SCAN_MS) : undefined,
     });
     started = svc;
@@ -266,6 +268,16 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     // The super-host's local control socket (pairing without a screen). WHY here: this is where the live service is, and headless-boot.ts keeps no handle to it.
     const sockPath = process.env[SUPERHOST_SOCKET_ENV];
     if (sockPath && ((sw.testMode && process.env[KEEPER_ENV] === '1') || process.env[LAUNCHER_ENV] === '1')) superControl = await (await import('../headless/superhost-control')).startControlSocket(svc, sockPath, () => { process.kill(process.pid, 'SIGTERM'); /* WHY: headless-main.ts turns SIGTERM into a clean stop; this is only this process's own pid */ });
+    // The role as one shared answer (super-host-role.ts) for the window-close rule, the tray, the login entry, the plugged-in keep-awake and the quiet update.
+    setSuperHostRole(superHostSaved); setMoveProbe(() => svc.moveInProgress());
+    // WHY (owner, 2026-12-19): a super-host keeps the computer awake while it is PLUGGED IN, and only then. The windowless Linux box has no Electron, so it asks the kernel and systemd; the app uses its own power monitor and blocker.
+    if ((i.platform ?? process.platform) !== 'android') {
+      try {
+        const aw = await import('./super-host-awake'); const { superHostRoleOn } = await import('./super-host-role');
+        if (process.env[LAUNCHER_ENV] === '1') stopPlugged = aw.startPluggedInAwake({ roleOn: superHostRoleOn, onBattery: () => aw.linuxOnBattery(), blocker: aw.inhibitBlocker((w) => event('plugged-in-awake', { problem: w })), log: (w) => event('plugged-in-awake', { problem: w }) }).stop;
+        else { const { powerMonitor, powerSaveBlocker } = await import('electron'); stopPlugged = aw.startPluggedInAwake({ roleOn: superHostRoleOn, onBattery: () => powerMonitor.isOnBatteryPower(), blocker: powerSaveBlocker, log: (w) => event('plugged-in-awake', { problem: w }) }).stop; }
+      } catch { /* benign: no power information here (a rig, a build without Electron) means no hold, and the computer sleeps as usual */ }
+    }
     // WHY here (DECISIONS §2): stay awake while a reply runs on this device. The blocker is the app's one keep-awake door (a computer: the real blocker; the phone: its wake lock through the host bridge). Loaded late so Mesh-off pulls in nothing.
     // WHY 2 hours only on a computer: the phone's wake lock has its own 4 hour ceiling in BackendService.kt.
     // WHY a failed load is skipped: the always-on launcher (superhost-main.ts) runs plain Node with no Electron and no replies of its own to keep awake.

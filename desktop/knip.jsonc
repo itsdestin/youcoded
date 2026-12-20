@@ -50,6 +50,10 @@
   // the `binaries` category stays at its default (error), so a NEW unlisted
   // binary still fails CI.
   "ignoreBinaries": [
+    // Linux power-management and desktop-bus tools used by the super-host (mesh/super-host-awake.ts, super-host-app.ts): systemd-inhibit blocks sleep
+    // while plugged in; busctl asks whether a tray host is listening. Both ship with systemd; a missing one is a handled case (no hold / assume a tray).
+    "systemd-inhibit",
+    "busctl",
     // Creates a named pipe for tests/remote-download.test.ts, which proves a pipe
     // swapped in for a downloaded file cannot freeze a file thread on the host.
     // A POSIX utility (coreutils), not an npm package: Node has no mkfifo API.

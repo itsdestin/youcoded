@@ -63,7 +63,10 @@ import { refuseCloseForUnsaved, refuseQuitForUnsaved, watchUnsavedEdits } from '
 import { syncJournals } from './office/office-journal-sync';
 import { createCloseGate } from './window-close-gate';
 import { gatedQuit, onWillQuit, quitAfterTeardown, shutdownStep, requestInstallRestart, registerInstallExit, currentExitAction, takeUntrackForTeardown } from './app-restart';
-import { createRestartToUpdate } from './update-restart';
+import { createRestartToUpdate, type RestartDeps } from './update-restart';
+import { moveHost } from './mesh/move-bridge';
+import { meshMoveInProgress } from './mesh/super-host-role';
+import { holdOnAllWindowsClosed, startSuperHostApp, superHostStartsHidden } from './super-host-app'; // the super-host's background life (tray, hidden start, quiet update); inert on every other computer
 import { bindUpdateRestart } from './ipc/update';
 import { isAppPageUrl } from './app-navigation';
 import { FirstRunManager, markSetupCompleted, setupIsUsable, type FirstRunNativeDeps } from './first-run';
@@ -624,7 +627,7 @@ setForgetSessionAttention(forgetSessionAttention); // ipc-handlers reaches it th
 // windows spawned by the detach subsystem. Keeps webPreferences, security
 // hardening, and fullscreen relay consistent across every window so renderers
 // don't have to guess which features are available.
-function createAppWindow(opts?: { x?: number; y?: number; width?: number; height?: number; maximize?: boolean; inactive?: boolean; buddy?: 'mascot' | 'chat' | 'bar'; buddyTitle?: string }): BrowserWindow {
+function createAppWindow(opts?: { x?: number; y?: number; width?: number; height?: number; maximize?: boolean; inactive?: boolean; hidden?: boolean; buddy?: 'mascot' | 'chat' | 'bar'; buddyTitle?: string }): BrowserWindow {
   // WHY app-icon.ts: Windows gets the crisp multi-size .ico the installer uses.
   const icon = loadDefaultAppIcon(path.join(__dirname, '../../assets'));
   const isMac = process.platform === 'darwin';
@@ -708,7 +711,7 @@ function createAppWindow(opts?: { x?: number; y?: number; width?: number; height
     // keep keyboard/pointer focus. show: false + showInactive() below prevents
     // the OS from focusing the new window on creation.
     // Buddy windows start hidden — BuddyWindowManager will show them explicitly.
-    show: !opts?.inactive && !opts?.buddy,
+    show: !opts?.inactive && !opts?.buddy && !opts?.hidden, // hidden: the super-host's start at login or after a quiet update (super-host-app.ts); the tray icon opens a window
     ...buddyExtras,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -788,7 +791,7 @@ function createAppWindow(opts?: { x?: number; y?: number; width?: number; height
   // Disable Chromium's pinch-to-zoom so our IPC zoom handler is the sole zoom path
   void win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
 
-  if (opts?.maximize) win.maximize();
+  if (opts?.maximize && !opts?.hidden) win.maximize();
 
   // Append mode query param for buddy windows so React can branch on the mode
   const modeQuery = opts?.buddy ? `?mode=buddy-${opts.buddy}` : '';
@@ -980,8 +983,8 @@ function createAppWindow(opts?: { x?: number; y?: number; width?: number; height
   return win;
 }
 
-function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
-  mainWindow = createAppWindow({ maximize: true });
+function createWindow(firstRunManager?: FirstRunManager, hidden = false): OutboxBroadcast {
+  mainWindow = createAppWindow({ maximize: true, hidden });
   // Perf lab: the renderer bundle has finished loading (not yet mounted).
   // Registered HERE, not in createAppWindow: createAppWindow also builds the
   // three detached/tear-off windows (and the buddy floaters), and the rig's log
@@ -1305,7 +1308,7 @@ function bindWindowPlumbing() {
   bindWindow({ answerClose: (answer) => closeRequests.answer(answer.requestId, { close: answer.close, reopen: answer.reopen }) });
   // Restart to update (#183 T3): sessions counted across every window; the question goes to the main window under
   // its OWN request key, so it never shares a slot with a window's close prompt.
-  bindUpdateRestart(createRestartToUpdate({
+  const restartDeps: RestartDeps = {
     service: () => getUpdateService(),
     allSessionIds: () => windowRegistry.getWindowIds().flatMap((id) => windowRegistry.sessionsForWindow(id)),
     ask: async (count) => {
@@ -1317,7 +1320,10 @@ function bindWindowPlumbing() {
     },
     shuttingDown: () => !!shuttingDown,
     quitForUpdate: (untrack, installsAtExit) => requestInstallRestart(() => app.quit(), untrack, installsAtExit),
-  }));
+  };
+  bindUpdateRestart(createRestartToUpdate(restartDeps));
+  // WHY here: the super-host's tray, quiet update and login entry need the same restart deps and the window maker; every one of them stays idle unless this computer holds the role
+  startSuperHostApp({ restartDeps, openWindow: () => { if (mainWindow && !mainWindow.isDestroyed()) { mainWindow.show(); mainWindow.focus(); } else mainWindow = createAppWindow({ maximize: true }); }, replyRunning: () => moveHost()?.anyReplyRunning?.() ?? false, moveInProgress: meshMoveInProgress });
   bindDetach({ windowRegistry, sessionManager, pendingAcquire, fills: nativeRuntime?.fills, createAppWindow, windowFromWcId });
 }
 
@@ -1645,7 +1651,8 @@ void app.whenReady().then(async () => {
   void welcomeBackStore.startup();
 
   perfMark('main:create-window:start');
-  const outboxBroadcast = createWindow(isFirstRun ? firstRunManager : undefined);
+  // WHY awaited here: a hidden start must be decided before the window exists. A first run is never hidden.
+  const outboxBroadcast = createWindow(isFirstRun ? firstRunManager : undefined, !isFirstRun && (await superHostStartsHidden()));
   perfMark('main:create-window:done');
   bindWindowPlumbing();
 
@@ -2098,6 +2105,7 @@ async function runShutdown(): Promise<void> {
 // here, so there is exactly ONE teardown path (before-quit, below) instead of
 // two that can drift apart.
 app.on('window-all-closed', () => {
+  if (holdOnAllWindowsClosed()) return; // the super-host keeps running with its tray icon (super-host-app.ts); every other computer quits as before
   app.quit();
 });
 
