@@ -39,6 +39,7 @@ const ALLOWLIST: Record<string, string> = {
   'dev/workbench/compare/registry.tsx': 'workbench-only, never in the shipped app',
   'dev/workbench/mock-shim.ts': 'workbench-only fake backend, never in the shipped app',
   'dev/workbench/BuddyPractice.tsx': 'photo-only build page (shoot), never in the shipped app',
+  'dev/workbench/fixtures/kit-pieces-page.ts': 'workbench-only, never in the shipped app: says its demo menu is open, only while it is',
 };
 
 function walk(dir: string): string[] {
