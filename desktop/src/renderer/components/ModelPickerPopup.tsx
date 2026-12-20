@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { memoWhileClosed } from './memo-while-closed';
 import { createPortal } from 'react-dom';
 import type { ModelAlias } from './StatusBar';
@@ -12,6 +12,24 @@ import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { reportFailure } from '../utils/report-failure';
 import { useNativeEffort } from '../hooks/useNativeSessionUsage';
 import { REASONING_LEVELS, type ChatEffort } from '../../shared/reasoning-types';
+
+// WHY a memoised list: picking an Effort level re-renders this popup, and the model list under it (every row,
+// icon and tooltip) was redrawn each time though nothing in it changed, which made each click feel slow
+// (Destin, 2026-12-19: "feels really laggy"). It now redraws only when what it shows changes. `value` is
+// compared by content because the popup builds a fresh object each render; the handlers passed are stable.
+const sameChoice = (a: ModelChoice | null, b: ModelChoice | null) =>
+  a === b || (!!a && !!b && a.runtime === b.runtime && (a.runtime === 'claude'
+    ? a.alias === (b as typeof a).alias
+    : a.providerId === (b as typeof a).providerId && a.modelId === (b as typeof a).modelId));
+const QuietModelPicker = memo(ModelPicker, (prev, next) => {
+  const keys = new Set([...Object.keys(prev), ...Object.keys(next)]) as Set<keyof typeof prev>;
+  for (const k of keys) {
+    if (k === 'value') { if (!sameChoice(prev.value ?? null, next.value ?? null)) return false; }
+    else if (prev[k] !== next[k]) return false;
+  }
+  return true;
+});
+const openModelProviders = () => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
 
 // Model + effort + fast picker. Replaces the cycle-only status bar chip with
 // a full picker. Invoked by:
@@ -92,6 +110,9 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   // shown at once and dropped when the host's record catches up, so a slow save never makes the row lag.
   const nativeEffort = useNativeEffort(provider === 'native' ? sessionId : null);
   const [pickedEffort, setPickedEffort] = useState<ChatEffort | null>(null);
+  // Stable handle for the memoised list (above); it always calls the latest applyChoice.
+  const applyChoiceRef = useRef<(c: ModelChoice) => Promise<void>>(async () => {});
+  const onPickModel = useCallback((c: ModelChoice) => { void applyChoiceRef.current(c); }, []);
   useEffect(() => { setPickedEffort(null); }, [nativeEffort?.chosen, sessionId]);
   // Enabling fast mode is a paid action (API billing, not Pro/Max subscription) —
   // gate behind an explicit confirmation popup so it can't be flipped accidentally.
@@ -170,15 +191,15 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
 
   useEffect(() => {
     if (!open || provider !== 'native') return;
-    Promise.all([
-      window.claude.providers.catalog().catch(() => []),
-      window.claude.providers.list().catch(() => []),
-      (window.claude.native.sessionsList?.() ?? Promise.resolve([])).catch(() => []),
-    ]).then(([cat, list, sessions]) => {
-      setCatalog(Array.isArray(cat) ? cat : []);
+    // WHY separately: the provider-name list can take about a second on the first open after launch, and
+    // waiting for all three left the menu empty that long. Each part now fills in as soon as it arrives.
+    window.claude.providers.catalog().catch(() => []).then((cat) => setCatalog(Array.isArray(cat) ? cat : []));
+    window.claude.providers.list().catch(() => []).then((list) => {
       const labels: Record<string, string> = {};
       if (Array.isArray(list)) for (const p of list) if (p?.id) labels[p.id] = p.label ?? p.id;
       setProviderLabels(labels);
+    });
+    (window.claude.native.sessionsList?.() ?? Promise.resolve([])).catch(() => []).then((sessions) => {
       // Current binding for the highlighted row — sessionsList carries the
       // per-session header binding keyed by sessionId.
       const row = Array.isArray(sessions) ? sessions.find((s: any) => s?.sessionId === sessionId) : null;
@@ -250,6 +271,8 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     onNativeModelChanged?.(c.modelId);
     onClose();
   };
+
+  applyChoiceRef.current = applyChoice;
 
   const requestSwitch = async (c: Extract<ModelChoice, { runtime: 'native' }>, summarize: boolean, sid = sessionId!): Promise<NativeSwitchResult> => {
     try {
@@ -450,10 +473,10 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
         ) : (
           <>
             <div className="p-3 pb-2">
-              <ModelPicker
+              <QuietModelPicker
                 key={pickerEpoch}
                 value={isNative ? nativeValue : (currentModel ? { runtime: 'claude', alias: currentModel } : null)}
-                onSelect={(c) => { void applyChoice(c); }}
+                onSelect={onPickModel}
                 includeClaude={!isNative}
                 includeNative={isNative}
                 runsOn="host" // the conversation lives on the computer; a phone switching its model is executed there
@@ -461,7 +484,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
                 layout="flat"
                 pinSelectedToTop
                 hideSearch={!isNative}
-                onManageModels={() => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))}
+                onManageModels={openModelProviders}
               />
               {/* FieldError: the design guide's error line */}
               {nativeError && <FieldError as="p" className="mt-2">{nativeError}</FieldError>}
