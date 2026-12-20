@@ -374,9 +374,16 @@ function AppInner() {
   // before this runs: sendFromPastTab at Send, adoptPast before the tab is cleared, and Try again holds its own copy.
   // A continue that fails keeps the tab, so the pick stays for the next Send.
   const pastTabKey = pastTab?.tabId;
+  const prevPastTabKeyRef = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (pastPickRef.current && pastPickRef.current.tabId !== pastTabKey) setPastPick(null);
     if (pastAgyEffortRef.current && pastAgyEffortRef.current.tabId !== pastTabKey) setPastAgyEffort(null);
+    // WHY the chip's value too (re-review RR2-1): a Claude pick also writes the chip's model under the tab id
+    // (onPickForLater). Left behind, a later unopened open of a chat whose last model is unknown would show that pick on
+    // the chip while the continue uses the chat's own model. The next open sets it again from the chat (pastAsk effect).
+    const prev = prevPastTabKeyRef.current;
+    prevPastTabKeyRef.current = pastTabKey;
+    if (prev && prev !== pastTabKey) setSessionModels((m) => { if (!m.has(prev)) return m; const n = new Map(m); n.delete(prev); return n; });
   }, [pastTabKey]);
   // The phone's open-on-last-chat (see phoneLayout below): the chat closed last, skipped when picking the one to show
   // next, and past chats whose read failed, never retried in a loop.

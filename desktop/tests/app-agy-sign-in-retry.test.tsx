@@ -868,3 +868,31 @@ describe('a family picked on an unopened Antigravity chat', () => {
     expect(calls[1].args.effort).toBeUndefined();
   });
 });
+
+// Re-review RR2-1 (task 40): a Claude pick on an unopened chat also sets the chip's model under the tab id. Left without sending,
+// the pick is dropped, so the chip must not keep showing it on a later open of that chat. (The chip is the only way to pick on an
+// unopened chat, so the chat first opens on a known model; the later open has a model the app cannot name, which leaves the chip's
+// value to whatever was kept under the tab id.)
+describe('a Claude model picked on an unopened chat, then left unsent', () => {
+  const CHAT = { sessionId: 'past-1', name: 'Old chat', projectSlug: 'p', projectPath: '/past', provider: 'claude' as const };
+  const shown = (id: string) => waitFor(() => expect(document.querySelector(`[data-chat-session-id="${id}"]:not([aria-hidden="true"])`)).not.toBeNull());
+  const chip = () => document.querySelector('[data-model-chip]')?.textContent ?? '';
+  it('is not on the chip when the chat is opened unopened again', async () => {
+    await mount();
+    act(() => openPastChat({ ...CHAT, lastUsedModel: { modelId: 'sonnet', providerType: 'anthropic', providerLabel: 'Anthropic' } } as any));
+    await shown('past:past-1');
+    await waitFor(() => expect(chip()).toMatch(/Sonnet/));
+    seam.pick = null;
+    await act(async () => { fireEvent.click(document.querySelector('[data-model-chip]')!); });
+    await waitFor(() => expect(seam.pick).toBeTypeOf('function'));
+    await act(async () => { seam.pick({ runtime: 'claude', alias: 'opus' }); });
+    await waitFor(() => expect(chip()).toMatch(/Opus/));
+    // Left for another chat without sending: the pick is dropped.
+    await act(async () => { seam.select('open-1'); });
+    await shown('open-1');
+    act(() => openPastChat({ ...CHAT, lastUsedModel: { modelId: 'some-model-the-app-cannot-name', providerType: 'anthropic', providerLabel: 'Anthropic' } } as any));
+    await shown('past:past-1');
+    await act(async () => {});
+    expect(chip()).not.toMatch(/Opus/);
+  });
+});

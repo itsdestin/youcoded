@@ -325,6 +325,11 @@ export class AgyHost {
     // WHY reported, not swallowed: the person chose it; silently answering from another model is a wrong answer they cannot see.
     await this.applyChoice(client, acpSessionId).catch((error) => {
       this.emit(this.translator.modelRefused(agentWords(error)));
+      // WHY adopt agy's own family (re-review RR2-2): the chat goes on with what agy reports, so a restart in this run must not
+      // send the refused family again (and repeat the notice), and each turn must be recorded with the family agy really used.
+      // With no report there is nothing better known: the choice is dropped and agy's default is what runs.
+      if (this.config?.model) this.adoptModel(this.config.model);
+      else { this.options.modelId = undefined; this.translator.setModel(undefined); }
     });
     try { await this.restoreMode(client, acpSessionId); } catch (error) { await this.discard(client); this.setState('dead'); throw error; }
     this.setState('idle');

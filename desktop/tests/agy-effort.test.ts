@@ -100,6 +100,22 @@ describe('AgyHost family and effort', () => {
     }
   });
 
+  // Re-review RR2-2 (task 40): after agy refuses the chosen family on a reopen, the chat goes on with agy's own family: a later
+  // reopen in the same run (a process restart) does not send the refused family again, and new turns are stamped with agy's.
+  it('a family refused on resume is given up for the one agy reports', async () => {
+    const r = rig({ modelId: 'gemini-9-nope', effort: 'low' }, true);
+    await r.host.resume('S');
+    expect(r.events.some((e) => JSON.stringify(e).includes('gemini-9-nope'))).toBe(true); // the refusal is said once
+    expect(r.host.familyId).toBe('gemini-4-neon');
+    // The process is replaced (as a crash and revive would): the new one is not asked for the refused family again.
+    await (r.host as any).discard((r.host as any).client);
+    const before = r.sent().filter((m) => m.method === 'session/set_config_option').length;
+    await r.host.resume('S');
+    const again = r.sent().filter((m) => m.method === 'session/set_config_option').slice(before).map((m) => m.params);
+    expect(again.some((p) => p.configId === 'model' && p.value === 'gemini-9-nope')).toBe(false);
+    expect((r.host as any).translator.options.model).toBe('gemini-4-neon');
+  });
+
   it('a saved level the family does not offer is skipped, not sent', async () => {
     const r = rig({ modelId: 'gemini-4-carbon', effort: 'xhigh' });
     await r.host.start();

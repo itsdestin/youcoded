@@ -239,8 +239,9 @@ export class AcpTranslator {
   private readonly now: () => number;
   private readonly newUuid: () => string;
 
-  /** A live model switch: later turn-complete events carry the new model's id. */
-  setModel(model: string): void { this.options.model = model; }
+  /** A live model switch: later turn-complete events carry the new model's id. Undefined (a refused family with no report of agy's own,
+   *  host.reopen) stamps no model rather than one agy did not use. */
+  setModel(model: string | undefined): void { this.options.model = model; }
 
   constructor(private readonly options: TranslatorOptions) {
     this.now = options.now ?? Date.now;
