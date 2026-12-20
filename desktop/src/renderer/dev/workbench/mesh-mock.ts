@@ -22,6 +22,30 @@ const TABLET = dev('tablet', 'Tablet', 'android', { lastSeenMs: NOW - 34 * D, ad
 const PHONE_HERE = dev('phone', 'Phone', 'android', { isThis: true });
 const DESKTOP_THERE = dev('desktop', 'Desktop', 'win32', { online: true, addedBy: 'Phone' });
 
+// Super-host screens (`?mesh=sh-*`, super-host phase 1): the Home computer is the other device. `?phone=1` makes THIS device the phone instead (its cog offers Rename only).
+// WHY a separate set of names: the approved pictures call the holder "Home computer"; nothing here is ever loaded by the real app.
+const phoneParam = (): boolean => typeof location !== 'undefined' && new URLSearchParams(location.search).get('phone') === '1';
+const MIN = 60_000;
+function superHostVariant(v: string): MeshState | null {
+  const phone = phoneParam();
+  const me = phone ? dev('phone', 'Phone', 'android', { isThis: true, canBeSuperHost: false }) : dev('desktop', 'Desktop', 'win32', { isThis: true, canBeSuperHost: true });
+  const homeBase = dev('home', 'Home computer', 'win32', { online: true, addedBy: me.name, path: 'relay', canBeSuperHost: true });
+  const home = (o: Partial<MeshDeviceRow>): MeshDeviceRow => ({ ...homeBase, ...o });
+  const holderDown = (ms: number) => base([me, home({ superHost: true, online: false, unreachableMs: ms, path: 'offline' })]);
+  switch (v) {
+    case 'sh-one': return base([me]);
+    case 'sh-none': return base([me, homeBase]);
+    case 'sh-on': return base([me, home({ superHost: true })]);
+    case 'sh-quiet': return holderDown(30 * MIN);
+    case 'sh-down': return holderDown(61 * MIN);
+    case 'sh-catching': return base([me, home({ superHost: true, catchingUp: true })]);
+    case 'sh-here': return base([{ ...me, superHost: true }, homeBase]);
+    // a long name and every part at once, to see the card hold on a 390px phone
+    case 'sh-long': return base([me, home({ name: 'The very long name of the computer that sits in the hall cupboard at home', superHost: true, online: false, unreachableMs: 61 * MIN, path: 'offline' })]);
+    default: return null;
+  }
+}
+
 const CODE = 'K7M2-X9QD-4TPA-W6RB-3HN'; // 19 letters and digits in groups of four, as the engine shows it
 const base = (devices: MeshDeviceRow[], more: Partial<MeshState> = {}): MeshState => ({ on: true, inSet: true, relay: 'ready', devices, hosting: null, joining: null, stale: null, ...more });
 const hosting = (stage: MeshHosting['stage'], more: Partial<MeshHosting> = {}): MeshHosting => ({ stage, code: CODE, expiresAtMs: NOW + 4 * 60_000, ...more });
@@ -30,6 +54,8 @@ const joining = (j: MeshJoining): Partial<MeshState> => ({ joining: j, inSet: tr
 
 /** The state each `?mesh=` value shows. Unknown or missing = the Mesh is off (what a real user sees). */
 function meshVariant(v: string | null): MeshState {
+  const sh = v ? superHostVariant(v) : null;
+  if (sh) return sh;
   switch (v) {
     // design-2 S-4: the same-wifi switch is shown (available), on or off
     case 'direct': return base([DESKTOP, PHONE, LAPTOP, HOME], { direct: { enabled: true, available: true } });
@@ -128,9 +154,12 @@ export function createMeshMock(variant: string | null): MeshBridge {
   // WHY guarded: the mock is also built by node tests that have no page (no `location`); with no page there are no switches
   const search = typeof location === 'undefined' ? '' : location.search;
   if (variant === 'watch-phone' || new URLSearchParams(search).get('phone') === '1') (window as { __PLATFORM__?: string }).__PLATFORM__ = 'android';
+  // WHY cleared for the super-host states: `shoot` reuses one page for several screens, so a phone picture's platform would otherwise stay on for the computer picture taken next and hide its Make super-host item
+  if (variant?.startsWith('sh-') && new URLSearchParams(search).get('phone') !== '1') delete (window as { __PLATFORM__?: string }).__PLATFORM__;
   const watchParam = variant === 'watch' || variant === 'watch-phone' ? new URLSearchParams(search).get('watch') : null;
   if (watchParam) seedWatch(variant === 'watch-phone', watchParam);
   const flow = !!variant && variant.startsWith('flow');
+  const shVariant = !!variant && variant.startsWith('sh-');
   let s = meshVariant(flow ? 'list' : variant);
   if (flow) s = { ...s, devices: [DESKTOP, PHONE, LAPTOP, HOME] };
   const set = (m: Partial<MeshState>): void => { s = { ...s, ...m }; };
@@ -174,6 +203,10 @@ export function createMeshMock(variant: string | null): MeshBridge {
       set({ devices: all().filter((x) => !devices.includes(x.id)) });
       return variant === 'flow-pending' ? { ok: true, removed: [], pending: devices } : { ok: true, removed: devices, pending: [] };
     },
+    // Super-host stubs (phase 1): in the `sh-` states they move the practice role so the saved click paths can see the screens change; elsewhere they only answer ok.
+    renameDevice: async (name) => { if (shVariant) set({ devices: all().map((d) => (d.isThis ? { ...d, name } : d)) }); return ok; },
+    makeSuperHost: async () => { if (shVariant) set({ devices: all().map((d) => ({ ...d, superHost: d.isThis, catchingUp: d.isThis ? true : undefined, unreachableMs: null })) }); return ok; },
+    removeSuperHost: async () => { if (shVariant) set({ devices: all().map((d) => ({ ...d, superHost: false })) }); return ok; },
     staleAnswer: async () => ok,
     // `?watch=busy` never answers (the standard busy strip stays up); `?watch=failed` answers with a named reason (the standard error box).
     fetchProjectFacts: async () => {

@@ -293,20 +293,20 @@ describe('how a connected device is reached (design-2 S-4)', () => {
     current = state([DESKTOP, { ...PHONE, path: 'direct' }, { ...HOME, path: 'relay' }, { ...LAPTOP, path: 'offline' }]);
     await openDevices();
     expect(screen.getByText('Direct local connection · Android device')).toBeInTheDocument();
-    expect(screen.getByText('Connected via YouCoded mesh relay · Always on · Linux computer')).toBeInTheDocument();
+    expect(screen.getByText('Connected via YouCoded mesh relay · Linux computer')).toBeInTheDocument();
     expect(screen.getByText('Last on 2 days ago · Mac computer')).toBeInTheDocument();
     expect(screen.queryByText(/^Online/)).toBeNull();
   });
 });
 
 describe('the list (plain rows)', () => {
-  it('shows this device first, then the others: online, last on, always on, kind; Remove only on the others', async () => {
+  it('shows this device first, then the others: online, last on, kind; Remove only on the others', async () => {
     current = state([DESKTOP, PHONE, LAPTOP, HOME]);
     await openDevices();
     expect(screen.getByText('This device · Windows computer')).toBeInTheDocument();
     expect(screen.getByText('Connected · Android device')).toBeInTheDocument();
     expect(screen.getByText('Last on 2 days ago · Mac computer')).toBeInTheDocument();
-    expect(screen.getByText('Connected · Always on · Linux computer')).toBeInTheDocument();
+    expect(screen.getByText('Connected · Linux computer')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Remove Desktop' })).toBeNull();
     expect(screen.getAllByRole('button', { name: /^Remove / })).toHaveLength(3);
     expect(screen.getByRole('button', { name: 'Add a device' })).toBeInTheDocument();
@@ -849,5 +849,90 @@ describe('the "added by" / "removed by" notice', () => {
     current = state([DESKTOP, PHONE, LAPTOP]);
     pushNotice!();
     expect(await screen.findByText('This device and 2 others')).toBeInTheDocument();
+  });
+});
+
+// Super-host, phase 1 (screens only): the approved cog-menu, confirm, tag, quiet and warn pictures.
+describe('the super-host screens', () => {
+  const ME = { ...DESKTOP, canBeSuperHost: true };
+  const HOLDER = { ...HOME, name: 'Home computer', superHost: true };
+  const cogItems = async (): Promise<string[]> => {
+    fireEvent.click(await screen.findByRole('button', { name: 'This device settings' }));
+    return screen.getAllByRole('menuitem').map((e) => e.textContent ?? '');
+  };
+  it('a computer with a second device offers Rename and Make super-host', async () => {
+    current = state([ME, { ...HOME, name: 'Home computer' }]);
+    await openDevices();
+    expect(await cogItems()).toEqual(['Rename', 'Make super-host']);
+  });
+  it('a phone offers Rename only, and so does a lone computer', async () => {
+    current = state([{ ...PHONE, isThis: true, canBeSuperHost: false }, LAPTOP]);
+    await openDevices();
+    expect(await cogItems()).toEqual(['Rename']);
+    cleanup();
+    current = state([ME]);
+    await openDevices();
+    expect(await cogItems()).toEqual(['Rename']);
+  });
+  it('the device holding the role offers Stop being super-host instead of Make', async () => {
+    current = state([{ ...ME, superHost: true }, { ...HOME, name: 'Home computer' }]);
+    await openDevices();
+    expect(await cogItems()).toEqual(['Rename', 'Stop being super-host']);
+  });
+  it('the tag sits on the right of the card, before Remove, and the old grey "Always on" words are gone', async () => {
+    current = state([ME, HOLDER]);
+    await openDevices();
+    const tag = screen.getByText('Super-host');
+    const remove = screen.getByRole('button', { name: 'Remove Home computer' });
+    expect(tag.compareDocumentPosition(remove) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(tag.parentElement).toBe(remove.parentElement);
+    expect(screen.queryByText(/Always on/)).toBeNull();
+  });
+  it('the warning box shows at one hour unreachable and not at 59 minutes', async () => {
+    const MIN = 60_000;
+    current = state([ME, { ...HOLDER, online: false, unreachableMs: 59 * MIN }]);
+    await openDevices();
+    expect(screen.getByText(/^Not reachable since /)).toBeInTheDocument();
+    expect(screen.queryByText(/Our server is holding your chats/)).toBeNull();
+    cleanup();
+    current = state([ME, { ...HOLDER, online: false, unreachableMs: 60 * MIN }]);
+    await openDevices();
+    expect(screen.getByText(/Our server is holding your chats until the super-host is back/)).toBeInTheDocument();
+  });
+  it('a catching-up super-host says so, still with its tag', async () => {
+    current = state([ME, { ...HOLDER, catchingUp: true }]);
+    await openDevices();
+    expect(screen.getByText('Catching up · Linux computer')).toBeInTheDocument();
+    expect(screen.getByText('Super-host')).toBeInTheDocument();
+  });
+  it('the confirm names the current holder, asks nothing twice, and Make calls the stub once', async () => {
+    const made = vi.fn(async () => ok);
+    (bridge as { makeSuperHost?: () => Promise<MeshAck> }).makeSuperHost = made;
+    try {
+      current = state([ME, HOLDER]);
+      await openDevices();
+      await cogItems();
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Make super-host' }));
+      expect(await screen.findByText('Home computer is the super-host now. This moves the role here. Home computer stays paired and keeps its copy.')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Make super-host' }));
+      await waitFor(() => expect(made).toHaveBeenCalledTimes(1));
+    } finally { delete (bridge as { makeSuperHost?: unknown }).makeSuperHost; }
+  });
+  it('with no holder yet the confirm shows the three plain lines, and Rename sends the typed name', async () => {
+    const renamed = vi.fn(async (_n: string) => ok);
+    (bridge as { renameDevice?: (n: string) => Promise<MeshAck> }).renameDevice = renamed;
+    try {
+      current = state([ME, { ...HOME, name: 'Home computer' }]);
+      await openDevices();
+      await cogItems();
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Make super-host' }));
+      expect(await screen.findByText('This device keeps a full copy.')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+      await cogItems();
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }));
+      fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Study PC' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(renamed).toHaveBeenCalledWith('Study PC'));
+    } finally { delete (bridge as { renameDevice?: unknown }).renameDevice; }
   });
 });

@@ -9,18 +9,48 @@
 // one-job popup card (OneJobCard) every small popup in the app uses.
 import { QRCodeSVG } from 'qrcode.react';
 import { Toggle } from '../settings-toggle';
-import { Button, Callout, Checkbox, ErrorState, LoadingState, OneJobCard, OneJobText, SectionLabel, SettingRow, TextInput } from '../ui';
+import { Button, Callout, Checkbox, ErrorState, LoadingState, Menu, MenuItem, OneJobCard, OneJobText, Pill, SectionLabel, SettingRow, TextInput } from '../ui';
+import { useState } from 'react';
 import { CARD_LEVEL_1 } from '../ui';
 import type { MeshDeviceRow, MeshFailure, MeshHoldings, MeshHosting, MeshRemovePreview, MeshStaleOffer } from '../../../shared/mesh-devices-types';
 import { agoText, combineIntroFor, failureWords, directWords, holdingsText, kindLabel, repairWords, W } from './mesh-words';
 
+const Gear = () => (
+  <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5h0a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+  </svg>
+);
+
+/** What the This-device cog can do (the approved cog-menu picture). Absent = no cog (the Pair-again box has none). */
+export interface DeviceCog { canMake: boolean; holdsRole: boolean; onRename: () => void; onMake: () => void; onStop: () => void }
+
+/** The cog on the This device row. WHY the app's own Menu (the one the status menus use), a ghost icon Button for the trigger: both already carry the 44px phone tap area, Escape and outside-press handling. */
+function CogMenu({ cog }: { cog: DeviceCog }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Menu open={open} onOpenChange={setOpen} align="right" label={W.cogLabel} className="min-w-56"
+      trigger={<Button variant="ghost" size="icon" aria-label={W.cogLabel} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}><Gear /></Button>}>
+      <MenuItem onSelect={cog.onRename}>{W.cogRename}</MenuItem>
+      {cog.canMake && !cog.holdsRole && <MenuItem onSelect={cog.onMake}>{W.cogMake}</MenuItem>}
+      {cog.holdsRole && <MenuItem onSelect={cog.onStop}>{W.cogStop}</MenuItem>}
+    </Menu>
+  );
+}
+
 const dot = (online: boolean) => (online ? 'bg-green-400' : 'bg-fg-faint');
 
 /** What a row says under the name. */
+/** One hour: the super-host's warning box appears only at or after this (Destin, DECISIONS 15: "after an hour unreachable"); sooner than that the card just says since when. */
+const SUPER_HOST_BOX_MS = 3_600_000;
+const clockTime = (ms: number) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }).replace(' AM', ' am').replace(' PM', ' pm');
+
 function rowStatus(d: MeshDeviceRow, now: number): string {
   if (d.isThis) return `${W.thisDevice} · ${kindLabel(d.platform)}`;
+  // WHY the super-host's own wording first: the approved warn/quiet pictures replace "Last on ..." with "Not reachable since <time>"; a catching-up holder says so instead of its path.
+  if (d.superHost && d.catchingUp) return `${W.catchingUp} · ${kindLabel(d.platform)}`;
+  if (d.superHost && d.unreachableMs != null) return `${W.notReachableSince(clockTime(now - d.unreachableMs))} · ${kindLabel(d.platform)}`;
   const status = d.pending ? W.notFinished : d.online ? (d.path === 'direct' ? W.direct : d.path === 'relay' ? W.viaRelay : W.online) : d.lastSeenMs !== null ? W.lastOn(agoText(d.lastSeenMs, now)) : W.offline;
-  return `${status} · ${d.alwaysOn ? `${W.alwaysOn} · ` : ''}${kindLabel(d.platform)}`;
+  return `${status} · ${kindLabel(d.platform)}`;
 }
 
 export function FailureNotice({ failure, onRetry, onReport, deviceName }: { failure: MeshFailure; onRetry?: () => void; onReport: () => void; deviceName?: string }) {
@@ -32,14 +62,28 @@ export function FailureNotice({ failure, onRetry, onReport, deviceName }: { fail
 
 // ── C-1: the list, plain rows ─────────────────────────────────────────────────────
 
-export function DeviceListBody({ devices, now, onRemove, inSet, onRepair }: { devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean; onRepair?: () => void }) {
+export function DeviceListBody({ devices, now, onRemove, inSet, onRepair, cog }: { devices: MeshDeviceRow[]; now: number; onRemove: (d: MeshDeviceRow) => void; inSet: boolean; onRepair?: () => void; cog?: DeviceCog }) {
   if (!inSet) return <OneJobText><p>{W.listUnpaired}</p></OneJobText>;
   const here = devices.find((d) => d.isThis);
   const others = devices.filter((d) => !d.isThis);
-  const row = (d: MeshDeviceRow) => (
-    <SettingRow key={d.id} variant="item" icon={<span className={`w-2 h-2 rounded-full shrink-0 ${dot(d.online)}`} />} title={d.name} description={rowStatus(d, now)}
-      control={d.isThis ? undefined : <Button variant="ghost" size="sm" aria-label={`${W.remove} ${d.name}`} onClick={() => onRemove(d)}>{W.remove}</Button>} />
-  );
+  const row = (d: MeshDeviceRow) => {
+    // WHY the tag sits in the control slot, left of Remove (Destin, approved tag/warn pictures): it is on the RIGHT of the card, and Remove stays the last thing at the edge.
+    const tag = d.superHost ? <Pill>{W.superHostTag}</Pill> : null;
+    const control = d.isThis
+      ? (cog || tag ? <span className="flex items-center gap-2">{tag}{cog && <CogMenu cog={cog} />}</span> : undefined)
+      : <span className="flex items-center gap-2">{tag}<Button variant="ghost" size="sm" aria-label={`${W.remove} ${d.name}`} onClick={() => onRemove(d)}>{W.remove}</Button></span>;
+    const item = <SettingRow key={d.id} variant="item" header={!!d.superHost} icon={<span className={`w-2 h-2 rounded-full shrink-0 ${dot(d.online)}`} />} title={d.name} description={rowStatus(d, now)} control={control} />;
+    if (!d.superHost) return item;
+    // WHY a card around the row only for the holder: the warning box goes INSIDE its own card (decision 15, "a warning box inside the row"), and SettingRow has no slot below its text.
+    // The row is drawn as the card's header (`header`) so the card keeps the shape every other row has.
+    const box = !d.isThis && d.unreachableMs != null && d.unreachableMs >= SUPER_HOST_BOX_MS;
+    return (
+      <div key={d.id} className={`${CARD_LEVEL_1} px-3 py-0.5`}>
+        {item}
+        {box && <Callout compact tone="warning" className="mb-2 text-left">{W.holdingBox}</Callout>}
+      </div>
+    );
+  };
   return (
     <div className="space-y-4">
       {/* design-2 S-2: a phone that lost its key shows a red box IN PLACE of its own row, with Pair again at the bottom (no extra right margin: his mark) */}
@@ -61,6 +105,28 @@ export function DirectAskBody({ onContinue, onCancel }: { onContinue: () => void
   return (
     <OneJobCard actions={<><Button variant="primary" onClick={onContinue}>{directWords.continue}</Button><Button variant="secondary" onClick={onCancel}>{directWords.cancel}</Button></>}>
       <OneJobText><p>{directWords.askBody}</p></OneJobText>
+    </OneJobCard>
+  );
+}
+
+// ── Super-host: the rename window and the "Make super-host?" window (approved cog-window / confirm pictures) ──
+
+export function RenameBody({ value, onChange, onSave, onCancel, busy }: { value: string; onChange: (v: string) => void; onSave: () => void; onCancel: () => void; busy: boolean }) {
+  return (
+    <OneJobCard actions={<><Button onClick={onSave} disabled={busy || !value.trim()}>{W.renameSave}</Button><Button variant="secondary" onClick={onCancel} disabled={busy}>{W.cancel}</Button></>}>
+      <div className="space-y-1.5">
+        <p className="text-xs text-fg-2">{W.renameLabel}</p>
+        <TextInput aria-label={W.renameLabel} value={value} onChange={(e) => onChange(e.target.value)} className="w-full" onKeyDown={(e) => { if (e.key === 'Enter' && value.trim() && !busy) onSave(); }} />
+      </div>
+    </OneJobCard>
+  );
+}
+
+/** `holder` = the device that is the super-host now (names it, as the picture does); null = nobody yet, so the three plain lines are shown instead. */
+export function MakeSuperHostBody({ holder, onMake, onCancel, busy }: { holder: string | null; onMake: () => void; onCancel: () => void; busy: boolean }) {
+  return (
+    <OneJobCard actions={<><Button onClick={onMake} disabled={busy}>{W.cogMake}</Button><Button variant="secondary" onClick={onCancel} disabled={busy}>{W.cancel}</Button></>}>
+      <OneJobText>{holder ? <p>{W.makeMove(holder)}</p> : W.makeFirst.map((l) => <p key={l}>{l}</p>)}</OneJobText>
     </OneJobCard>
   );
 }

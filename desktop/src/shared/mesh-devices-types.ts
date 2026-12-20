@@ -31,6 +31,15 @@ export interface MeshDeviceRow {
   pending: boolean;
   /** A super-host: a device left on at home that holds everything. */
   alwaysOn: boolean;
+  /** Super-host phase 1 (screens only; the engine fills these in phase 2, until then they are absent and the screens show nothing new).
+   *  `superHost` = this device holds the role (the one device that keeps a full copy and stays on). */
+  superHost?: boolean;
+  /** How long (ms) a device has been unreachable, or null while it is reachable. Only read for the super-host: the warning box shows at one hour. */
+  unreachableMs?: number | null;
+  /** This device can hold the role (a computer: yes; a phone: no). Read on This device's row only. */
+  canBeSuperHost?: boolean;
+  /** The super-host has just taken the role and is still copying everything; the card says so until it has all of it. */
+  catchingUp?: boolean;
   /** How this device is reached right now: `direct` = a live same-wifi link, `relay` = connected through the relay, `offline` = neither. Absent for this device. No `keeper` value: whether a frame went through the always-on device is decided per frame, so there is no per-device state to show. */
   path?: 'direct' | 'relay' | 'offline';
 }
@@ -399,6 +408,10 @@ export interface MeshBridge {
   directGet?(): Promise<MeshDirectSetting>;
   /** Turn same-wifi on or off now (no restart); the choice is remembered. */
   directSet?(enabled: boolean): Promise<MeshDirectSetting>;
+  /** Super-host phase 1: stubs the screens call. The real channels (`mesh:rename-device`, `mesh:make-super-host`, `mesh:remove-super-host`) arrive in phase 2; optional so a build without them draws the screens and the buttons do nothing. */
+  renameDevice?(name: string): Promise<MeshAck>;
+  makeSuperHost?(): Promise<MeshAck>;
+  removeSuperHost?(): Promise<MeshAck>;
   /** Has the person answered the network-access window (Windows and macOS)? */
   directAskShown?(): Promise<{ shown: boolean }>;
   /** Remember that the window was answered; same-wifi starts listening right away when it is on. */

@@ -10,6 +10,13 @@ const dlg = (state: string, e: Partial<ScreenEntry>): ScreenEntry[] => {
 };
 const ADD = 'Add a device';
 const JOIN = 'Join another set of devices';
+const COG = { do: 'click', target: { role: 'button', label: 'This device settings' } };
+const item = (label: string) => ({ do: 'click', target: { role: 'menuitem', label } });
+const sh = (state: string, mesh: string, open?: ScreenEntry['open'], phoneToo = true): ScreenEntry[] => {
+  const [c, p] = dlg(state, { ...params(mesh), ...(open ? { open } : {}) });
+  // WHY no phone twin for the confirm window: a phone's cog offers Rename only, so that window cannot be reached there
+  return phoneToo ? [c, { ...p, params: { mesh, phone: '1' } }] : [c];
+};
 const row = (n: string) => `Remove ${n}`;
 const params = (mesh: string, more: Record<string, string> = {}) => ({ params: { mesh, ...more } });
 
@@ -137,6 +144,15 @@ export const MESH: readonly ScreenEntry[] = [
   ...dlg('remove-added', { ...params('several'), open: [row('Phone')] }),
   ...dlg('remove-added-ticked', { ...params('several'), open: [row('Phone'), { do: 'click', target: { role: 'checkbox', label: 'Also remove Laptop' } }] }),
   // failures the engine names
+  // Super-host (phase 1, approved pictures cog-menu / confirm / tag / quiet / warn). The `-phone` twin runs the same state as the phone (`?phone=1`: this device is the phone).
+  ...(['sh-one', 'sh-none', 'sh-on', 'sh-quiet', 'sh-down', 'sh-catching', 'sh-long'] as const).flatMap((m) => sh(m, m)),
+  // WHY no phone twin for sh-here: a phone cannot hold the role
+  ...sh('sh-here', 'sh-here', undefined, false),
+  ...(['sh-one', 'sh-none'] as const).flatMap((m) => sh(`${m}-cog`, m, [COG])),
+  ...sh('sh-here-cog', 'sh-here', [COG], false),
+  ...sh('sh-confirm-first', 'sh-none', [COG, item('Make super-host')], false),
+  ...sh('sh-confirm-move', 'sh-on', [COG, item('Make super-host')], false),
+  ...sh('sh-rename', 'sh-one', [COG, item('Rename')]),
   ...dlg('join-wrong', params('join-wrong')),
   ...dlg('join-closed', params('join-closed')),
   ...dlg('join-error', params('join-error')),

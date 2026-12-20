@@ -111,7 +111,7 @@ describe('bounded and cancellable', () => {
   });
 });
 
-describe('a lookup that never answers cannot keep the holder busy for ever (review round 2)', () => {
+describe('a lookup that never answers cannot keep the holder busy for ever', () => {
   it('a cancelled question whose chat lookup hangs still frees the holder (nothing stays running or in flight), so the next question is not answered busy', async () => {
     let hang = true;
     const r = await rig({ holderPort: { projectOfChat: async (c: string) => { if (hang) await new Promise<never>(() => {}); return r.chats.get(c) ?? 'no-such-chat'; } } });

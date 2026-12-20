@@ -12,13 +12,14 @@ import { BugReportPopup } from '../development/BugReportPopup';
 import { useScreenOpen } from '../../shoot-mode';
 import type { MeshAck, MeshFailure, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 import { CameraScan, canScan, codeFromScan } from './CameraScan';
-import { DirectAskBody, DirectRow, AddDeviceBody, CountsBody, DeviceListBody, FailureNotice, JoinScanBody, JoinTypeBody, NumberAskBody, NumberWaitBody, RemoveBody, StaleBody } from './DevicesViews';
+import { DirectAskBody, DirectRow, AddDeviceBody, CountsBody, DeviceListBody, type DeviceCog, FailureNotice, JoinScanBody, JoinTypeBody, NumberAskBody, MakeSuperHostBody, NumberWaitBody, RemoveBody, RenameBody, StaleBody } from './DevicesViews';
 import { BatteryAsk } from './BatteryAsk';
 import { clockWords, directWords, nothingToCombine, W } from './mesh-words';
 import { OPEN_DEVICES_EVENT, takeOpenDevices, takeOpenJoin } from './open-devices';
 import { OneJobCard, OneJobText, Button, Callout } from '../ui';
 
 const POLL_MS = 1500;
+const ok: MeshAck = { ok: true };
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 
 /** One snapshot of the engine's state, refreshed while `active`. `null` = not asked yet.
@@ -97,7 +98,7 @@ export function MeshDevicesRow() {
   );
 }
 
-type View = 'list' | 'add' | 'join-scan' | 'join-type' | 'remove';
+type View = 'list' | 'add' | 'join-scan' | 'join-type' | 'remove' | 'rename' | 'super-confirm';
 
 const DevicesDialogMemo = memoWhileClosed(DevicesDialog);
 function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; onClose: () => void; startJoin?: boolean }) {
@@ -111,6 +112,7 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
   const [preview, setPreview] = useState<MeshRemovePreview | null>(null);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [note, setNote] = useState<string | null>(null);
+  const [newName, setNewName] = useState('');
   const [report, setReport] = useState(false);
   // design-2 S-4/S-5: the same-wifi switch, and (Windows and Mac only) the small window shown before it is turned ON
   const [directBusy, setDirectBusy] = useState(false);
@@ -203,6 +205,19 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
     if (r && r.ok) { setPreview((r as { preview: MeshRemovePreview }).preview); setTicked(new Set()); setView('remove'); }
   };
 
+  // Super-host (phase 1: the screens; the three calls are stubs the engine answers in phase 2, so with no engine behind them nothing changes).
+  const thisRow = s?.devices?.find((d) => d.isThis);
+  const holderRow = s?.devices?.find((d) => d.superHost);
+  const holdsRole = !!thisRow?.superHost;
+  // WHY the cog even for one device: Rename works alone; "Make super-host" is offered once there are two devices and this one can hold the role (a phone cannot).
+  const cog: DeviceCog | undefined = thisRow && !s?.needsRepair ? {
+    canMake: !!thisRow.canBeSuperHost && (s?.devices?.length ?? 0) >= 2, holdsRole,
+    onRename: () => { setNewName(thisRow.name); setFailure(null); setView('rename'); },
+    onMake: () => { setFailure(null); setView('super-confirm'); },
+    onStop: () => void run(async () => (await b?.removeSuperHost?.()) ?? ok),
+  } : undefined;
+  const doRename = async () => { const r = await run(async () => (await b?.renameDevice?.(newName.trim())) ?? ok); if (r?.ok) setView('list'); };
+  const doMake = async () => { const r = await run(async () => (await b?.makeSuperHost?.()) ?? ok); if (r?.ok) setView('list'); };
   const hosting = s?.hosting ?? null;
   const joining = s?.joining ?? null;
   // WHY (two-computer test: "Combine your devices?" said both sides hold chats and projects while both held none): when both sides were counted and neither has anything, the question is skipped. The joining device answers yes for the person (nothing is combined, nothing can be lost); the host goes straight to adding.
@@ -284,6 +299,12 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
     body = <RemoveBody preview={preview} ticked={ticked} busy={busy} failure={failure} onReport={() => setReport(true)}
       onTick={(id, on) => setTicked((t) => { const n = new Set(t); if (on) n.add(id); else n.delete(id); return n; })}
       onRemove={() => void doRemove()} onCancel={() => { setPreview(null); setTicked(new Set()); setFailure(null); setView('list'); }} />;
+  } else if (view === 'rename') {
+    title = W.renameTitle; size = 'prompt';
+    body = <RenameBody value={newName} onChange={setNewName} busy={busy} onSave={() => void doRename()} onCancel={() => setView('list')} />;
+  } else if (view === 'super-confirm') {
+    title = W.makeTitle; size = 'prompt';
+    body = <MakeSuperHostBody holder={holderRow?.name ?? null} busy={busy} onMake={() => void doMake()} onCancel={() => setView('list')} />;
   } else if (view === 'add') {
     title = W.addTitle; // WHY no back arrow: the chosen Add-a-device drawing has none; the ✕ closes the popup and the open code with it
     body = hosting
@@ -309,13 +330,15 @@ function DevicesDialog({ open, onClose, startJoin = false }: { open: boolean; on
         {note && <Callout compact tone="info">{note}</Callout>}
         {s.inSet && s.direct?.available && <DirectRow enabled={s.direct.enabled} busy={directBusy} onToggle={() => void toggleDirect()} />}
         {failure && <FailureNotice failure={failure} onReport={() => setReport(true)} />}
-        <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} now={now} onRemove={(d) => void startRemove(d.id)} {...(s.needsRepair ? { onRepair: openJoin } : {})} />
+        <DeviceListBody devices={s.devices ?? []} inSet={!!s.inSet} now={now} onRemove={(d) => void startRemove(d.id)} {...(s.needsRepair ? { onRepair: openJoin } : {})} {...(cog ? { cog } : {})} />
       </div>
     );
   }
 
   // WHY a trailing notice for every engine-driven screen: a refused yes or no (a question that changed, a device that left the list) must be SAID where the person pressed it;
   // the list, typing and remove screens already draw their own copy of `failure`.
+  // WHY: a refused rename or role move is said on its own window, where the person pressed it.
+  if (s && failure && (view === 'rename' || view === 'super-confirm')) body = <div className="space-y-3">{body}<FailureNotice failure={failure} onReport={() => setReport(true)} /></div>;
   const engineDriven = !!joining || (!!hosting && ['asking', 'waiting-agree', 'added', 'declined'].includes(hosting.stage));
   if (s && failure && engineDriven && joining?.stage !== 'failed') body = <div className="space-y-3">{body}<FailureNotice failure={failure} onReport={() => setReport(true)} /></div>;
   return (
