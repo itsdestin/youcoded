@@ -178,6 +178,17 @@ const KIT_PIECES_HTML = `<!doctype html>
         try { demoSel.focus(); } catch (e) {}
         setTimeout(ensureFocus, 100);
       })();
+      // WHY say it out loud (2026-12-19): the app cannot see inside this frame, and the screenshot tool focuses the frame itself,
+      // so "the frame has focus" did not prove the list was open: under load Escape came first and closed the page.
+      // Repeated while the list is open, because the tool starts listening at a moment of its own.
+      var told = false;
+      var said = setInterval(function () {
+        if (demoSel.getAttribute('aria-expanded') !== 'true') {
+          if (told) { clearInterval(said); return; }
+          // Closed before anyone heard: the tool handing focus over again blurs the list. Open it as before.
+          demoSel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        } else if (document.hasFocus()) { told = true; parent.postMessage({ demoMenuOpen: true }, '*'); }
+      }, 100);
     }, { once: true });
   }
   // The filter chips are the page's own: one meal at a time, as an author would write them.

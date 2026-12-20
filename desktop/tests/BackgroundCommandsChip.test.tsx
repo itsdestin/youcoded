@@ -37,7 +37,7 @@ describe('the Background chip', () => {
     expect(screen.queryByTestId('background-chip')).toBeNull();
   });
 
-  it('counts running and failed — a stop is not a failure, and finished ones are not counted (Destin, 2026-12-19)', () => {
+  it('counts running and failed — a stop is not a failure, and finished ones are not counted', () => {
     const dispatch = setup();
     dispatch(
       ...ccLaunch('a', 'b1', { command: 'sleep 99', run_in_background: true }),

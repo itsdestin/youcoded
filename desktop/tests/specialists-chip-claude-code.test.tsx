@@ -250,7 +250,7 @@ describe('the chip tells failures from finishes (B4) and tracks ccBackground (A1
     renderChip([...launchAgent(), end('a1', 'stopped')]);
     expect(chipLabel()).toBe('1 stopped');
   });
-  it('a clean finish shows the name with no count (Destin, 2026-12-19)', () => {
+  it('a clean finish shows the name with no count', () => {
     renderChip([...launchAgent(), end('a1', 'completed')]);
     expect(chipLabel()).toBe('Subagents');
   });
