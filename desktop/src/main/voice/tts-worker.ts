@@ -13,6 +13,7 @@ import { addonPath, wrapperEntryPath } from './voice-pin';
 import { TTS_AHEAD, TTS_DATA_DIR, TTS_MODEL_FILE, TTS_TOKENS_FILE, TTS_VOICES_FILE, ttsModelDir } from './tts-pin';
 import { BUILTIN_DEFAULT_VOICE } from '../../shared/tts-types';
 import { splitForEngine } from '../../shared/split-speech';
+import { createBasicEngine } from './basic-voice';
 
 /** WHY a ceiling: one very long "sentence" (a list line, a table row; sentencesOf only cuts at . ! ? before a capital) went to the engine whole, and under load a single generate took minutes
  *  and could not be interrupted. Each call now gets at most this many characters (the very first of a reading fewer, so sound starts fast), cut at commas, then spaces (owner report 2026-12-19). */
@@ -21,7 +22,7 @@ const TTS_FIRST_PART_CHARS = 80, TTS_MAX_PART_CHARS = 150;
 export { TTS_AHEAD };
 
 export type TtsWorkerIn =
-  | { type: 'speak'; readId: string; sentences: string[]; from: number; /** the speaker (Kokoro sid); absent = the default */ sid?: number }
+  | { type: 'speak'; readId: string; sentences: string[]; from: number; /** the speaker (Kokoro sid); absent = the default */ sid?: number; /** the voice's name (the basic voice's eSpeak spelling); Kokoro ignores it */ voice?: string }
   | { type: 'stop'; readId: string }
   | { type: 'ack'; readId: string; seq: number };
 
@@ -32,7 +33,7 @@ export type TtsWorkerOut =
   /** Sent once when a speak has finished being handled however it ended (done, error, stopped, replaced). The computer uses it to know the process is free again. */
   | { type: 'settled'; readId: string };
 
-export interface TtsEngine { sampleRate: number; generate(text: string, sid: number): Float32Array }
+export interface TtsEngine { sampleRate: number; generate(text: string, sid: number, voice?: string): Float32Array }
 
 export interface TtsWorkerDeps {
   create(): Promise<TtsEngine>;
@@ -84,7 +85,7 @@ export class TtsWorkerCore {
         this.wake = null;
         if (this.current !== readId) return;
         let samples: Float32Array;
-        try { samples = engine.generate(part, m.sid ?? BUILTIN_DEFAULT_VOICE); }
+        try { samples = engine.generate(part, m.sid ?? BUILTIN_DEFAULT_VOICE, m.voice); }
         catch (e) { if (this.current === readId) { this.current = null; this.d.send({ type: 'error', readId, message: (e as Error)?.message ?? String(e) }); } return; }
         if (this.current !== readId) return;
         this.d.send({ type: 'chunk', readId, seq, sentence: i, sampleRate: engine.sampleRate, samples });
@@ -118,9 +119,10 @@ export function createTtsEngine(userDataPath: string, requireModule?: (p: string
   return Promise.resolve({ sampleRate: tts.sampleRate, generate: (text, sid) => tts.generate({ text, sid, speed: 1, enableExternalBuffer: false }).samples });
 }
 
-function runTtsWorker(userDataPath: string, port: { on(e: 'message', cb: (ev: { data: TtsWorkerIn }) => void): void; postMessage(m: TtsWorkerOut): void }): TtsWorkerCore {
+function runTtsWorker(userDataPath: string, engine: 'kokoro' | 'basic', port: { on(e: 'message', cb: (ev: { data: TtsWorkerIn }) => void): void; postMessage(m: TtsWorkerOut): void }): TtsWorkerCore {
   const core = new TtsWorkerCore({
-    create: () => createTtsEngine(userDataPath),
+    // WHY chosen by an argument: Kokoro and the basic voice are separate downloads with separate processes (tts-handlers.ts), so each loads only its own engine.
+    create: () => (engine === 'basic' ? createBasicEngine(userDataPath) : createTtsEngine(userDataPath)),
     send: (m) => port.postMessage(m),
     yieldTurn: () => new Promise<void>((r) => setImmediate(r)),
   });
@@ -129,5 +131,5 @@ function runTtsWorker(userDataPath: string, port: { on(e: 'message', cb: (ev: { 
 }
 
 // Electron's utilityProcess gives the forked file a `parentPort`; nothing else does (same test voice-worker.ts uses).
-const parentPort = (process as unknown as { parentPort?: Parameters<typeof runTtsWorker>[1] }).parentPort;
-if (parentPort) runTtsWorker(process.argv[2], parentPort);
+const parentPort = (process as unknown as { parentPort?: Parameters<typeof runTtsWorker>[2] }).parentPort;
+if (parentPort) runTtsWorker(process.argv[2], process.argv[3] === 'basic' ? 'basic' : 'kokoro', parentPort);

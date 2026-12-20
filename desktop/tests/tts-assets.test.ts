@@ -22,8 +22,8 @@ vi.mock('../src/main/voice/voice-pin', async (importOriginal) => {
 import { unpackTarBz2 } from '../src/main/voice/tar-bz2'; // in-process stand-in for the worker: the app itself never decodes on its main thread (unpack-off-main-thread.test.ts)
 import { VoiceAssets, type VoiceFileSet, type VoiceAssetProgress, type VoiceFetch } from '../src/main/voice/voice-assets';
 import { VOICE_WRAPPERS } from '../src/main/voice/voice-pin';
-import { READ_ALOUD_VOICE_LIMIT_MB, READ_ALOUD_VOICE_DOWNLOAD_MB } from '../src/shared/tts-types';
-import { TTS_MODEL_BYTES, TTS_MODEL_MB, ttsFileSet } from '../src/main/voice/tts-pin';
+import { READ_ALOUD_VOICE_LIMIT_MB, READ_ALOUD_VOICE_DOWNLOAD_MB, BASIC_VOICE_DOWNLOAD_MB } from '../src/shared/tts-types';
+import { TTS_MODEL_BYTES, TTS_MODEL_MB, ttsFileSet, basicFileSet, BASIC_VOICE_MB, BASIC_FILE } from '../src/main/voice/tts-pin';
 
 const TAR_BIN = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
 let tmp: string; let userData: string; let served: Map<string, Buffer>; let fetched: string[];
@@ -250,5 +250,46 @@ describe('the pinned built-in voice (Kokoro)', () => {
   });
   it('the pinned JS wrapper list requires the speech-making half, so a layout change fails at unpack', () => {
     expect(VOICE_WRAPPERS.requiredRelPaths).toContain('package/non-streaming-tts.js');
+  });
+});
+
+// 2026-12-20: the YouCoded basic voice (eSpeak NG as WASM). A separate component: downloaded on the person's computer (GPL-3.0 code is never bundled
+// in the MIT app), not tied to the sherpa runtime, unpacked from an npm .tgz.
+describe('the YouCoded basic voice download', () => {
+  it('pins the exact npm tarball, with its sha256, as a standalone set that needs no speech runtime', () => {
+    const b = basicFileSet('/u');
+    expect(b.archive!.url).toBe('https://registry.npmjs.org/@echogarden/espeak-ng-emscripten/-/espeak-ng-emscripten-0.3.5.tgz');
+    expect(b.archive!.digest).toEqual({ algo: 'sha256', encoding: 'hex', digest: '6b0bac048e123de9a690e3fe79346ed377c18797e9b09c3e0d8761a3ac00abe6' });
+    expect(b.archive!.bytes).toBe(12528264);
+    expect(b.archive!.compression).toBe('gz');
+    expect(b.standalone).toBe(true);
+    expect(b.rootDir).toBe(path.join('/u', 'voice', 'basic-voice'));
+    expect(b.archive!.requiredRelPaths).toEqual(expect.arrayContaining(['espeak-ng.js', 'espeak-ng.data', 'COPYING', 'package.json']));
+    expect(BASIC_FILE).toBe('espeak-ng.js');
+  });
+  it('the size the cards promise matches the real archive, and is far under the natural voice', () => {
+    expect(BASIC_VOICE_MB).toBe(BASIC_VOICE_DOWNLOAD_MB);
+    expect(BASIC_VOICE_MB).toBe(13);
+  });
+  it('installs without touching the speech runtime, is installed with no runtime on disk, and keeps its licence file beside the code', async () => {
+    const stage = path.join(tmp, 'stage-b'); fs.mkdirSync(path.join(stage, 'package'), { recursive: true });
+    for (const f of ['espeak-ng.js', 'espeak-ng.data', 'COPYING', 'package.json']) fs.writeFileSync(path.join(stage, 'package', f), f);
+    const arc = path.join(tmp, 'b.tgz'); execFileSync(TAR_BIN, ['-czf', arc, '-C', stage, 'package']);
+    const bytes = fs.readFileSync(arc); served.set('https://m.test/b.tgz', bytes);
+    const b: VoiceFileSet = { ...basicFileSet(userData), archive: { ...basicFileSet(userData).archive!, url: 'https://m.test/b.tgz', digest: { algo: 'sha256', encoding: 'hex', digest: sha(bytes, 'sha256', 'hex') }, bytes: bytes.length } };
+    const assets = new VoiceAssets(userData, fetchStub, unpackTarBz2);
+    expect(assets.fileSetInstalled(b)).toBe(false);
+    await assets.installFileSet(b, () => {});
+    expect(fetched).toEqual(['https://m.test/b.tgz']); // no runtime, no wrappers
+    expect(assets.fileSetInstalled(b)).toBe(true);
+    expect(fs.readFileSync(path.join(b.rootDir, 'package', 'COPYING'), 'utf8')).toBe('COPYING');
+    expect(fs.existsSync(path.join(userData, 'voice', 'runtime'))).toBe(false);
+  });
+  it('a wrong fingerprint installs nothing', async () => {
+    served.set('https://m.test/b.tgz', Buffer.from('tampered'));
+    const b: VoiceFileSet = { ...basicFileSet(userData), archive: { ...basicFileSet(userData).archive!, url: 'https://m.test/b.tgz' } };
+    const assets = new VoiceAssets(userData, fetchStub, unpackTarBz2);
+    await expect(assets.installFileSet(b, () => {})).rejects.toThrow(/did not download correctly/);
+    expect(assets.fileSetInstalled(b)).toBe(false);
   });
 });

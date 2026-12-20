@@ -3,7 +3,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
-import { BUILTIN_VOICES, type ReadAloudSettings } from '../../shared/tts-types';
+import { BUILTIN_VOICES, BASIC_VOICES, type ReadAloudSettings } from '../../shared/tts-types';
 
 type MediaKind = 'picture' | 'sound' | 'video';
 export interface MediaPrefs {
@@ -13,17 +13,20 @@ export interface MediaPrefs {
   /** The Read aloud voice (card 267 task 9): never chosen = the device's own default (a computer: the free built-in voice). */
   readAloud: ReadAloudSettings;
 }
-const defaultReadAloud = (): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null });
+const defaultReadAloud = (): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null });
 const defaults = (): MediaPrefs => ({ v: 1, lastMaker: {}, voice: null, readAloud: defaultReadAloud() });
 function parseReadAloud(j: any): ReadAloudSettings {
   return {
     // WHY anything unknown means "not chosen" (null), never cloud: a surprise value must never silently turn on a paid voice. null = the device's own default
-    // (computer: built-in; the Android app: the phone's voice).
-    mode: j?.mode === 'cloud' || j?.mode === 'builtin' || j?.mode === 'device' ? j.mode : null,
+    // (a Linux computer: the basic voice; any other device: its own voice).
+    // WHY 'basic' is just one more accepted word: a file saved before it existed has no basicVoice and keeps its mode, voices and cloud choice untouched (no rewrite, no migration step to get wrong).
+    mode: j?.mode === 'cloud' || j?.mode === 'builtin' || j?.mode === 'device' || j?.mode === 'basic' ? j.mode : null,
     makerId: typeof j?.makerId === 'string' ? j.makerId : null,
     voice: typeof j?.voice === 'string' ? j.voice : null,
     // WHY the range check: only the model's eleven speakers exist; a stray number would fail every built-in reading.
     builtinVoice: Number.isInteger(j?.builtinVoice) && j.builtinVoice >= 0 && j.builtinVoice < BUILTIN_VOICES.length ? j.builtinVoice : null,
+    // WHY the list check: only the offered voices exist in the downloaded component; a stray name would fail every basic reading.
+    basicVoice: BASIC_VOICES.some((v) => v.id === j?.basicVoice) ? j.basicVoice : null,
     deviceVoice: typeof j?.deviceVoice === 'string' && j.deviceVoice.length <= 500 ? j.deviceVoice : null,
   };
 }

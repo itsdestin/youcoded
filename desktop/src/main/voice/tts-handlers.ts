@@ -5,12 +5,17 @@ import * as path from 'path';
 import type { TtsEvent } from '../../shared/tts-types';
 import { VoiceAssets } from './voice-assets';
 import { pickRuntime, unsupportedReason as runtimeReason } from './voice-pin';
-import { ttsFileSet } from './tts-pin';
+import { ttsFileSet, basicFileSet } from './tts-pin';
+import { BASIC_VOICE_DOWNLOAD_MB } from '../../shared/tts-types';
 import { TtsService, type TtsWorkerHandle } from './tts-service';
 import type { TtsWorkerOut } from './tts-worker';
 
 const TTS_EVENT_CHANNEL = 'tts:chunk';
-let service: TtsService | null = null;
+// WHY two services (Kokoro, the YouCoded basic voice): separate downloads and separate speaking processes, so one never waits on or breaks the other.
+const services: { kokoro: TtsService | null; basic: TtsService | null } = { kokoro: null, basic: null };
+
+/** WHY Linux only: a Linux desktop very often has no speech voice installed at all, so a computer that never chose reads with the basic voice there; Windows and macOS always ship one. */
+export function basicDefaultsToThisComputer(): boolean { return process.platform === 'linux'; }
 
 /** The sentence for a computer the built-in voice cannot run on, or null. The Android backend has no Electron: its voice is the phone's own. */
 function unsupported(): string | null {
@@ -19,17 +24,21 @@ function unsupported(): string | null {
   return runtimeReason(process.platform, process.arch)?.replace('Voice typing is', 'Reading aloud with the built-in voice is') ?? null;
 }
 
-export function getTtsService(): TtsService {
-  if (service) return service;
+export function getTtsService(kind: 'kokoro' | 'basic' = 'kokoro'): TtsService {
+  const have = services[kind];
+  if (have) return have;
   const userData = app.getPath('userData');
   const assets = new VoiceAssets(userData);
-  service = new TtsService({
-    fileSet: ttsFileSet(userData),
+  const svc = new TtsService({
+    kind,
+    sizeMb: kind === 'basic' ? BASIC_VOICE_DOWNLOAD_MB : undefined,
+    fileSet: kind === 'basic' ? basicFileSet(userData) : ttsFileSet(userData),
     assets,
-    unsupportedReason: unsupported,
+    // WHY not the runtime check for the basic voice: it is WebAssembly and needs no speech runtime, so it runs on every computer Electron does (Windows on ARM too).
+    unsupportedReason: kind === 'basic' ? () => (process.versions.electron ? null : 'The basic voice runs on computers. A phone reads with its own voice.') : unsupported,
     spawnWorker: (): TtsWorkerHandle => {
       // WHY utilityProcess (as voice typing): Electron's own Node, which the speech add-on was built for, with its lifetime tied to the app's.
-      const child = utilityProcess.fork(path.join(__dirname, 'tts-worker.js'), [userData], { serviceName: 'youcoded-read-aloud', stdio: 'pipe' });
+      const child = utilityProcess.fork(path.join(__dirname, 'tts-worker.js'), [userData, kind], { serviceName: kind === 'basic' ? 'youcoded-read-aloud-basic' : 'youcoded-read-aloud', stdio: 'pipe' });
       // WHY drained: stdio is piped, and a pipe nobody reads fills up and blocks the process that writes to it (the engine prints while it loads).
       child.stdout?.on('data', () => {});
       child.stderr?.on('data', () => {});
@@ -43,8 +52,9 @@ export function getTtsService(): TtsService {
     deliver: (id: number, e: TtsEvent) => { const wc = webContents.fromId(id); if (wc && !wc.isDestroyed()) wc.send(TTS_EVENT_CHANNEL, e); },
     isWindowAlive: (id: number) => { const wc = webContents.fromId(id); return !!wc && !wc.isDestroyed(); },
   });
-  return service;
+  services[kind] = svc;
+  return svc;
 }
 
 /** Quit: let go of the speaking process so it cannot outlive the app. */
-export function shutdownTts(): void { service?.shutdown(); service = null; }
+export function shutdownTts(): void { for (const k of ['kokoro', 'basic'] as const) { services[k]?.shutdown(); services[k] = null; } }

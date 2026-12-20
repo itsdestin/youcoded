@@ -9,7 +9,7 @@ import { IPC } from '../../shared/backend-contract';
 import type { TtsSpeakRequest, TtsSpeakResult, TtsStatus } from '../../shared/tts-types';
 import { getMediaSupport } from '../media/service';
 import { listSoundMakers } from '../media/catalog';
-import { getTtsService } from '../voice/tts-handlers';
+import { getTtsService, basicDefaultsToThisComputer } from '../voice/tts-handlers';
 import { defineChannel, type MainChannelDef, type MainChannelCtx } from './channel-def';
 
 const support = () => { const s = getMediaSupport(); if (!s) throw new Error('read aloud is not ready'); return s; };
@@ -47,6 +47,9 @@ async function status(ctx: MainChannelCtx): Promise<TtsStatus> {
   return {
     settings,
     builtin: desktop ? getTtsService().builtinState() : null,
+    basic: desktop ? getTtsService('basic').builtinState() : null,
+    // WHY decided here and not in the page: only the computer knows its own system, and a phone browser connected to it must still read with the phone's own voice.
+    defaultTier: desktop && basicDefaultsToThisComputer() ? 'basic' : 'device',
     cloud: pick
       ? { ready: true, makerLabel: pick.maker.label, service: SERVICE_WORDS[pick.maker.service] ?? pick.maker.service, voice: pick.voice }
       : { ready: false, reason: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.' },
@@ -56,8 +59,9 @@ async function status(ctx: MainChannelCtx): Promise<TtsStatus> {
 
 export const ttsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.TTS_STATUS, kind: 'handle', handler: (_p, ctx) => status(ctx) }),
-  defineChannel({ name: IPC.TTS_DOWNLOAD, kind: 'handle', desktopOnly: true, handler: (_p, ctx) => getTtsService().download(windowOf(ctx)) }),
-  defineChannel({ name: IPC.TTS_REMOVE, kind: 'handle', desktopOnly: true, handler: () => getTtsService().remove() }),
+  // WHY the voice named in the request, Kokoro when none: the page's download and remove calls meant Kokoro before the basic voice existed.
+  defineChannel({ name: IPC.TTS_DOWNLOAD, kind: 'handle', desktopOnly: true, handler: (p, ctx) => getTtsService(p?.engine === 'basic' ? 'basic' : 'kokoro').download(windowOf(ctx)) }),
+  defineChannel({ name: IPC.TTS_REMOVE, kind: 'handle', desktopOnly: true, handler: (p) => getTtsService(p?.engine === 'basic' ? 'basic' : 'kokoro').remove() }),
   defineChannel({
     name: IPC.TTS_SPEAK, kind: 'handle',
     handler: async (p, ctx): Promise<TtsSpeakResult> => {
@@ -69,10 +73,10 @@ export const ttsChannels: MainChannelDef[] = [
       // connected to this computer may pick differently from the computer), so the request carries it. WHY a missing tier is refused, never defaulted: a
       // reading is paid only when the page SAYS cloud, so no old or odd caller can turn on a paid voice by omission.
       const tier = p.sample ? 'cloud' : p.tier;
-      if (tier === 'builtin') {
-        // The built-in voice's audio is pushed to ONE window of this computer; a phone or browser can receive no pushed audio (see the top of this file).
-        if (ctx.door !== 'desktop') return { ok: false, error: 'The built-in voice only runs on the computer itself.', kind: 'failed' };
-        return getTtsService().speak(windowOf(ctx), p);
+      if (tier === 'builtin' || tier === 'basic') {
+        // The built-in voices' audio is pushed to ONE window of this computer; a phone or browser can receive no pushed audio (see the top of this file).
+        if (ctx.door !== 'desktop') return { ok: false, error: `The ${tier === 'basic' ? 'basic' : 'built-in'} voice only runs on the computer itself.`, kind: 'failed' };
+        return getTtsService(tier === 'basic' ? 'basic' : 'kokoro').speak(windowOf(ctx), p);
       }
       if (tier !== 'cloud') return { ok: false, error: 'No voice was chosen for this reading.', kind: 'failed' };
       const tooLong = validateCloud(p);
@@ -84,7 +88,8 @@ export const ttsChannels: MainChannelDef[] = [
     name: IPC.TTS_STOP, kind: 'handle',
     handler: async (p, ctx) => {
       if (p && typeof p.readId === 'string') {
-        if (ctx.door === 'desktop') await getTtsService().stop(windowOf(ctx), p.readId);
+        // WHY both: the page does not say which voice made this reading, and a stop for a reading the other voice never had is a no-op.
+        if (ctx.door === 'desktop') { await getTtsService().stop(windowOf(ctx), p.readId); await getTtsService('basic').stop(windowOf(ctx), p.readId); }
         await support().readAloud.stop(p.readId);
       }
       return { ok: true as const };

@@ -59,3 +59,38 @@ export function ttsFileSet(userData: string): VoiceFileSet {
 
 /** How many pieces of sound the voice may make beyond the last one the page finished playing (the worker's bound; the service mirrors it to know when the voice is waiting on the page). */
 export const TTS_AHEAD = 3;
+
+// ─── The YouCoded basic voice (eSpeak NG as WebAssembly), added 2026-12-20 ───────────────────────────────────────────────────────────────────
+// A fast, robotic, no-AI voice for slow or busy computers (owner: "our own installed basic, no-AI tts engine that can run very fast on shitty or busy hardware").
+//  - What it is: @echogarden/espeak-ng-emscripten 0.3.5 (Aug 2025), eSpeak NG compiled to WebAssembly: one ~0.8 MB JavaScript file with the engine inside, plus a 23 MB
+//    speech-data file (all languages; we speak English only). Same files on every operating system and chip: no native code, so it runs wherever Node does.
+//  - LICENCE: eSpeak NG is GPL-3.0 (the package says GPL-3.0; its COPYING file is the GPL text and is unpacked beside the code). YouCoded is MIT. So this is
+//    NEVER bundled in the app or listed in package.json: the computer downloads it on first use, exactly as it does Kokoro, from the npm registry, into its own
+//    folder (`<userData>/voice/basic-voice`), where it stays a separate program-and-data component. Our code talks to it through one narrow call (text in, sound
+//    out: basic-voice.ts) and never links its source. The About screen lists it with its licence and source address. This is a design choice that follows common
+//    practice for GPL components, not a lawyer's opinion (the research note says a short legal check is sensible).
+//  - Digest: the registry tarball downloaded fresh from the URL below and `sha256sum`-ed, 2026-12-20 (npm's own sha512 integrity string for it is
+//    sha512-Izbkm7NW...BFE+A==). 12,528,264 bytes; unpacks to about 25.7 MB under `package/`.
+//  - It does not use the sherpa-onnx runtime, so it is `standalone`: no speech-runtime download, no waiting on voice typing's install.
+const BASIC_ID = 'espeak-ng-emscripten-0.3.5';
+const BASIC_URL = 'https://registry.npmjs.org/@echogarden/espeak-ng-emscripten/-/espeak-ng-emscripten-0.3.5.tgz';
+const BASIC_SHA256 = '6b0bac048e123de9a690e3fe79346ed377c18797e9b09c3e0d8761a3ac00abe6';
+export const BASIC_VOICE_BYTES = 12528264;
+const BASIC_UNPACKED_BYTES = 25_800_000;
+export const BASIC_VOICE_MB = Math.ceil(BASIC_VOICE_BYTES / 1e6);
+/** The engine's one JavaScript file (inside the package folder). */
+export const BASIC_FILE = 'espeak-ng.js';
+export const BASIC_DATA_FILE = 'espeak-ng.data';
+const BASIC_REQUIRED = [BASIC_FILE, BASIC_DATA_FILE, 'COPYING', 'package.json'];
+
+const basicRoot = (userData: string): string => path.join(voiceRoot(userData), 'basic-voice');
+/** The folder holding espeak-ng.js, espeak-ng.data, COPYING and package.json (`{"type":"module"}`, which is what lets Node load the engine). */
+export const basicModelDir = (userData: string): string => path.join(basicRoot(userData), 'package');
+
+export function basicFileSet(userData: string): VoiceFileSet {
+  return {
+    id: `${BASIC_ID}@${BASIC_SHA256.slice(0, 12)}`, label: 'the YouCoded basic voice', rootDir: basicRoot(userData), innerDir: 'package', files: [], standalone: true,
+    // WHY the npm tarball's own top folder is `package/`: the unpacker keeps names as they are, so it lands in `<rootDir>/package`, which is `innerDir`.
+    archive: { url: BASIC_URL, digest: { algo: 'sha256' as const, encoding: 'hex' as const, digest: BASIC_SHA256 }, bytes: BASIC_VOICE_BYTES, unpackedBytes: BASIC_UNPACKED_BYTES, requiredRelPaths: BASIC_REQUIRED, compression: 'gz' as const },
+  };
+}

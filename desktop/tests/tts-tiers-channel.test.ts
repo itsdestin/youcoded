@@ -3,7 +3,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const builtinSpeak = vi.fn(async () => ({ ok: true as const, via: 'builtin' as const }));
-vi.mock('../src/main/voice/tts-handlers', () => ({ getTtsService: () => ({ speak: builtinSpeak, stop: vi.fn(), builtinState: () => ({ state: 'ready' }), download: vi.fn(), remove: vi.fn(), ack: vi.fn() }) }));
+const basicSpeak = vi.fn(async () => ({ ok: true as const, via: 'builtin' as const }));
+const download = vi.fn(async () => ({ ok: true }));
+const basicDownload = vi.fn(async () => ({ ok: true }));
+// WHY two fakes: the page's request names which voice (Kokoro or the YouCoded basic voice) a reading, download or status is for.
+vi.mock('../src/main/voice/tts-handlers', () => ({
+  getTtsService: (kind?: string) => kind === 'basic'
+    ? { speak: basicSpeak, stop: vi.fn(), builtinState: () => ({ state: 'needs-download', sizeMb: 13 }), download: basicDownload, remove: vi.fn(), ack: vi.fn() }
+    : { speak: builtinSpeak, stop: vi.fn(), builtinState: () => ({ state: 'ready' }), download, remove: vi.fn(), ack: vi.fn() },
+  basicDefaultsToThisComputer: () => true,
+}));
 
 import { ttsChannels } from '../src/main/ipc/tts';
 import { installMediaSupport } from '../src/main/media/service';
@@ -15,7 +24,7 @@ const desktop = { door: 'desktop', windowId: 4 } as any;
 const phone = { door: 'remote' } as any;
 
 beforeEach(() => {
-  builtinSpeak.mockClear(); cloudSpeak.mockClear();
+  builtinSpeak.mockClear(); cloudSpeak.mockClear(); basicSpeak.mockClear(); download.mockClear(); basicDownload.mockClear();
   installMediaSupport({
     prefs: { get: async () => ({ readAloud: { mode: 'cloud', makerId: null, voice: null, builtinVoice: null, deviceVoice: null } }) },
     readAloud: { speak: cloudSpeak, stop: async () => {}, accounts: async () => ({}), choose: async () => null },
@@ -61,5 +70,33 @@ describe('tts:status', () => {
     expect(d.builtin).toEqual({ state: 'ready' });
     expect(p.builtin).toBeNull();
     expect('route' in d).toBe(false);
+  });
+});
+
+describe('the YouCoded basic voice on the channels', () => {
+  it('tier "basic" reaches the basic voice (never Kokoro) on the computer, with its voice name', async () => {
+    const r: any = await channel('tts:speak').handler(req({ tier: 'basic', basicVoice: 'gmw/en' }), desktop);
+    expect(r).toEqual({ ok: true, via: 'builtin' });
+    expect(basicSpeak).toHaveBeenCalledWith(4, expect.objectContaining({ basicVoice: 'gmw/en' }));
+    expect(builtinSpeak).not.toHaveBeenCalled(); expect(cloudSpeak).not.toHaveBeenCalled();
+  });
+  it('tier "basic" from a phone or browser is refused in plain words', async () => {
+    const r: any = await channel('tts:speak').handler(req({ tier: 'basic' }), phone);
+    expect(r.ok).toBe(false); expect(r.error).toMatch(/only runs on the computer/i);
+    expect(basicSpeak).not.toHaveBeenCalled();
+  });
+  it('status carries the basic voice\'s own state, and which voice a never-chosen computer reads with', async () => {
+    const d: any = await channel('tts:status').handler(undefined, desktop);
+    const p: any = await channel('tts:status').handler(undefined, phone);
+    expect(d.basic).toEqual({ state: 'needs-download', sizeMb: 13 });
+    expect(d.defaultTier).toBe('basic');
+    expect(p.basic).toBeNull();
+    expect(p.defaultTier).toBe('device'); // a phone's own voice, always
+  });
+  it('download goes to the voice named, and to Kokoro when none is named (what the call meant before the basic voice)', async () => {
+    await channel('tts:download').handler({ engine: 'basic' }, desktop);
+    expect(basicDownload).toHaveBeenCalledWith(4);
+    await channel('tts:download').handler(undefined, desktop);
+    expect(download).toHaveBeenCalledWith(4);
   });
 });

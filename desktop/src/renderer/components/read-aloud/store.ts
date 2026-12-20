@@ -2,6 +2,7 @@
 // One reading at a time, in the whole window (design §9). The three tiers (this device's own voice, the built-in Kokoro voice on the computer, a cloud
 // voice) are the same to the chip: they all end up as phase 'reading' with Pause / Play / Stop. Which tier is read from THIS device's saved choice.
 import React from 'react';
+import { BASIC_VOICE_DOWNLOAD_MB, READ_ALOUD_VOICE_DOWNLOAD_MB } from '../../../shared/tts-types';
 import type { TtsBridge, TtsEvent, DeviceTtsEvent, TtsStatus, ReadAloudSettings, ReadAloudTier } from '../../../shared/tts-types';
 import type { DeviceVoice } from './device-voice';
 import { sentencesOf } from './speakable';
@@ -25,24 +26,24 @@ export interface ReadAloudState {
   error: string | null;
   /** The card's own "Try again" is only for a failed download. */
   downloadFailed: boolean;
+  /** Which downloadable voice the first-time card is offering, and its size in MB (Kokoro ~104, the YouCoded basic voice ~13). */
+  offer: { engine: 'builtin' | 'basic'; sizeMb: number } | null;
   /** frozen: a photo's reading shows as playing but nothing runs (workbench pictures only). */
   frozen: boolean;
 }
-const IDLE: ReadAloudState = { phase: 'idle', key: null, sessionId: null, playing: false, percent: 0, error: null, downloadFailed: false, frozen: false };
+const IDLE: ReadAloudState = { phase: 'idle', key: null, sessionId: null, playing: false, percent: 0, error: null, downloadFailed: false, offer: null, frozen: false };
 
-/** The tier a reading uses. A device that never chose (null) reads with the free built-in voice if it can run it (a computer), else with its own voice; never cloud (paid).
- *  WHY an explicit "builtin" is NOT rewritten any more (owner, 2026-12-19: "fine with no auto fallback"): a saved choice that cannot be used says why instead of quietly
- *  reading with a different voice than the one the person picked. `builtinPossible` only matters for the null default. */
-export function effectiveTier(mode: ReadAloudTier | null, builtinPossible: boolean): ReadAloudTier {
-  if (mode === 'cloud') return 'cloud';
-  if (mode === 'device') return 'device';
-  if (mode === 'builtin') return 'builtin';
-  return builtinPossible ? 'builtin' : 'device';
+/** The tier a reading uses. A device that never chose (null) reads with `defaultTier` (the computer says it: a Linux computer the free basic voice, everything else this device's own voice);
+ *  never cloud (paid). WHY an explicit choice is NOT rewritten (owner, 2026-12-19: "fine with no auto fallback"): a saved choice that cannot be used says why instead of quietly
+ *  reading with a different voice than the one the person picked. */
+export function effectiveTier(mode: ReadAloudTier | null, defaultTier: 'basic' | 'device'): ReadAloudTier {
+  return mode ?? defaultTier;
 }
 
 // WHY a pointer to Settings in these notices: with no fallback, the person's next step is to pick a voice that works.
 const CHOOSE_ANOTHER = 'You can choose another voice in Settings.';
 const NO_BUILTIN_HERE = `The built-in voice isn't available on this device. ${CHOOSE_ANOTHER}`;
+const NO_BASIC_HERE = `The YouCoded basic voice isn't available on this device. ${CHOOSE_ANOTHER}`;
 
 export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAloudPlayer; device: DeviceVoice; prefs: { get(): Promise<ReadAloudSettings> } }) {
   const { bridge, player, device } = deps;
@@ -52,12 +53,15 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
   let route: ReadAloudTier = 'builtin';
   let lastTier: ReadAloudTier | null = null;
   let builtinVoice: number | undefined;
+  let basicVoice: string | undefined;
   let deviceVoice: string | null = null;
+  /** Which downloadable voice a pending first-time offer is for. */
+  let offerEngine: 'builtin' | 'basic' = 'builtin';
   let sentences: string[] = [];
   let pending: { key: string; sessionId: string | null; sentences: string[] } | null = null;
   let scheduled = 0, ended = 0, genDone = false, sentence = 0;
   let waiters: Array<() => void> = [];
-  let lastAsk: { key: string; text: string; sessionId: string | null } | null = null;
+  let lastAsk: { key: string; text: string; sessionId: string | null; override?: Partial<ReadAloudSettings> } | null = null;
   const set = (patch: Partial<ReadAloudState>) => { state = { ...state, ...patch }; for (const l of listeners) l(); };
   const reset = () => { readId = ''; scheduled = ended = sentence = 0; genDone = false; waiters.forEach((w) => w()); waiters = []; };
   const newId = () => `r_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
@@ -107,9 +111,9 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     readId = newId();
     const id = readId;
     if (route === 'cloud') { void runCloud(id, list, sessionId); return; }
-    const r = await bridge.speak({ readId: id, sessionId, sentences: list, from: 0, tier: 'builtin', builtinVoice });
+    const r = await bridge.speak(route === 'basic' ? { readId: id, sessionId, sentences: list, from: 0, tier: 'basic', basicVoice } : { readId: id, sessionId, sentences: list, from: 0, tier: 'builtin', builtinVoice });
     if (readId !== id) return;
-    if (!r.ok) { if ('needs' in r) { reset(); set({ ...IDLE, phase: 'offer', key, sessionId: state.sessionId }); } else fail(r.error); }
+    if (!r.ok) { if ('needs' in r) { reset(); set({ ...IDLE, phase: 'offer', key, sessionId: state.sessionId, offer: { engine: route === 'basic' ? 'basic' : 'builtin', sizeMb: route === 'basic' ? BASIC_VOICE_DOWNLOAD_MB : READ_ALOUD_VOICE_DOWNLOAD_MB } }); } else fail(r.error); }
   }
 
   /** A cloud voice is paid per part, so the next part is asked for only when the one playing is nearly finished: what is paid for is
@@ -142,8 +146,9 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     subscribe(l: () => void) { listeners.add(l); return () => { listeners.delete(l); }; },
     readingKey: () => (state.phase === 'reading' ? state.key : null),
 
-    async start(key: string, text: string, sessionId: string | null = null) {
-      lastAsk = { key, text, sessionId };
+    /** `override` is for the setting card's per-voice play buttons: read with THAT voice without saving it as the choice. */
+    async start(key: string, text: string, sessionId: string | null = null, override?: Partial<ReadAloudSettings>) {
+      lastAsk = { key, text, sessionId, override };
       // WHY first and synchronous: some browsers (iPhone Safari) only let a page speak when a tap has asked for speech, and everything below awaits.
       // WHY only until the choice is known: the warm-up is for the device's own voice (and only iPhone Safari acts on it); once this window knows the choice is
       // Built-in or Cloud, the device engine is not touched at all.
@@ -153,25 +158,32 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       if (list.length === 0) { set({ ...IDLE, phase: 'failed', key, sessionId, error: 'There is nothing to read.' }); return; }
       let prefs: ReadAloudSettings;
       try { prefs = await deps.prefs.get(); } catch (e) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `Reading aloud could not start: ${(e as Error).message}` }); return; }
-      builtinVoice = prefs.builtinVoice ?? undefined; deviceVoice = prefs.deviceVoice;
+      if (override) prefs = { ...prefs, ...override };
+      builtinVoice = prefs.builtinVoice ?? undefined; basicVoice = prefs.basicVoice ?? undefined; deviceVoice = prefs.deviceVoice;
       // WHY the computer is asked only when the device's own voice is not simply chosen: that voice needs nothing from the computer (and works with it unreachable).
       let st: TtsStatus | null = null;
       if (prefs.mode !== 'device') {
         try { st = await bridge.status(); } catch (e) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `Reading aloud could not start: ${(e as Error).message}` }); return; }
       }
-      route = prefs.mode === 'device' ? 'device' : effectiveTier(prefs.mode, !!st?.builtin);
+      route = prefs.mode === 'device' ? 'device' : effectiveTier(prefs.mode, st?.defaultTier ?? 'device');
       lastTier = route;
       if (route === 'device') {
         const ds = await device.status();
         if (!ds.available) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `${ds.reason ?? 'This device has no voice the app can use.'} ${CHOOSE_ANOTHER}` }); return; }
       } else if (route === 'cloud') {
         if (!st!.cloud.ready) { set({ ...IDLE, phase: 'failed', key, sessionId, error: st!.cloud.reason }); return; }
-      } else if (!st!.builtin) {
-        // WHY a notice and not the device voice: this device cannot run the built-in voice (the Android app, a phone browser) and the saved choice is Built-in.
-        set({ ...IDLE, phase: 'failed', key, sessionId, error: NO_BUILTIN_HERE }); return;
       } else {
-        if (st!.builtin.state === 'unavailable') { set({ ...IDLE, phase: 'failed', key, sessionId, error: st!.builtin.reason }); return; }
-        if (st!.builtin.state !== 'ready') { pending = { key, sessionId, sentences: list }; sentences = list; set({ ...IDLE, phase: 'offer', key, sessionId }); return; }
+        // The two downloadable voices (Kokoro, the YouCoded basic voice) run on the computer and are asked the same way.
+        const which = route === 'basic' ? st!.basic : st!.builtin;
+        // WHY a notice and not the device voice: this device cannot run the voice (the Android app, a phone browser) and the saved choice is that voice.
+        if (!which) { set({ ...IDLE, phase: 'failed', key, sessionId, error: route === 'basic' ? NO_BASIC_HERE : NO_BUILTIN_HERE }); return; }
+        if (which.state === 'unavailable') { set({ ...IDLE, phase: 'failed', key, sessionId, error: which.reason }); return; }
+        if (which.state !== 'ready') {
+          offerEngine = route === 'basic' ? 'basic' : 'builtin';
+          pending = { key, sessionId, sentences: list }; sentences = list;
+          set({ ...IDLE, phase: 'offer', key, sessionId, offer: { engine: offerEngine, sizeMb: which.state === 'needs-download' ? which.sizeMb : (route === 'basic' ? BASIC_VOICE_DOWNLOAD_MB : READ_ALOUD_VOICE_DOWNLOAD_MB) } });
+          return;
+        }
       }
       sentences = list;
       set({ ...IDLE, phase: 'reading', key, sessionId, playing: true });
@@ -181,18 +193,18 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     /** The first-time card's Download: get the voice, then read what was asked for. */
     async download() {
       const p = pending; if (!p) return;
-      set({ phase: 'downloading', percent: 0, error: null, downloadFailed: false });
-      const r = await bridge.download().catch((e: Error) => ({ ok: false, error: e.message }));
+      set({ phase: 'downloading', percent: 0, error: null, downloadFailed: false }); // `offer` stays, so the card keeps saying which voice
+      const r = await bridge.download(offerEngine === 'basic' ? 'basic' : undefined).catch((e: Error) => ({ ok: false, error: e.message }));
       if (state.phase !== 'downloading') return; // Not now was pressed meanwhile
       if (!r.ok) { set({ phase: 'offer', error: r.error ?? 'The voice download did not finish.', downloadFailed: true }); return; }
       pending = null;
-      route = 'builtin';
+      route = offerEngine === 'basic' ? 'basic' : 'builtin';
       set({ ...IDLE, phase: 'reading', key: p.key, sessionId: p.sessionId, playing: true });
       await begin(p.key, p.sentences);
     },
     dismissOffer() { pending = null; set({ ...IDLE }); },
     /** The failure notice's Try again: ask for the same message again. */
-    retry() { return lastAsk ? self.start(lastAsk.key, lastAsk.text, lastAsk.sessionId) : Promise.resolve(); },
+    retry() { return lastAsk ? self.start(lastAsk.key, lastAsk.text, lastAsk.sessionId, lastAsk.override) : Promise.resolve(); },
     dismissFailure() { if (state.phase === 'failed') set({ ...IDLE }); },
 
     toggle() {

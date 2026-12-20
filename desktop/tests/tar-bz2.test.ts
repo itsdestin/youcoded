@@ -47,4 +47,16 @@ describe('unpackTarBz2', () => {
     expect(() => safeJoin('/a/b', '../../etc/passwd')).toThrow(/outside/);
     expect(safeJoin('/a/b', 'c/d')).toBe('/a/b/c/d');
   });
+  // 2026-12-20: the YouCoded basic voice comes as an npm .tgz; the same unpacker reads it, with the same refusals.
+  it('reads a .tgz with the same result as tar, and refuses a symlink in it', async () => {
+    const src = path.join(tmp, 'src3'); fs.mkdirSync(path.join(src, 'package'), { recursive: true });
+    fs.writeFileSync(path.join(src, 'package', 'a.js'), 'x'); fs.writeFileSync(path.join(src, 'package', 'big.data'), Buffer.alloc(900000, 7));
+    const arc = path.join(tmp, 'c.tgz'); execFileSync('tar', ['-czf', arc, '-C', src, 'package']);
+    const out = path.join(tmp, 'out3'); fs.mkdirSync(out);
+    expect((await unpackTarBz2(arc, out, 'gz')).files).toBe(2);
+    expect(walk(path.join(out, 'package'))).toEqual(walk(path.join(src, 'package')));
+    fs.symlinkSync('a.js', path.join(src, 'package', 'l'));
+    const arc2 = path.join(tmp, 'd.tgz'); execFileSync('tar', ['-czf', arc2, '-C', src, 'package']);
+    await expect(unpackTarBz2(arc2, path.join(tmp, 'out4'), 'gz')).rejects.toThrow(/does not unpack/);
+  });
 });

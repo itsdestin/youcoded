@@ -3,20 +3,21 @@
 //  - a phone/tablet/other browser connected to a computer is NOT the owner (the backend refuses it the media settings, and the file is the computer's),
 //    so its choice lives in that browser's own localStorage. Two devices on one computer can therefore read differently.
 import type { ReadAloudSettings } from '../../../shared/tts-types';
-import { BUILTIN_VOICES } from '../../../shared/tts-types';
+import { BUILTIN_VOICES, BASIC_VOICES } from '../../../shared/tts-types';
 import { getCapabilities } from '../../platform';
 
 const KEY = 'youcoded-read-aloud-prefs';
-const EMPTY: ReadAloudSettings = { mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null };
+const EMPTY: ReadAloudSettings = { mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null };
 
 function readLocal(): ReadAloudSettings {
   try {
     const j = JSON.parse(localStorage.getItem(KEY) ?? 'null');
     return {
-      mode: j?.mode === 'cloud' || j?.mode === 'builtin' || j?.mode === 'device' ? j.mode : null,
+      mode: j?.mode === 'cloud' || j?.mode === 'builtin' || j?.mode === 'device' || j?.mode === 'basic' ? j.mode : null,
       makerId: null, voice: null, // the cloud service and voice are the computer's (shown by status), never edited from here
       builtinVoice: Number.isInteger(j?.builtinVoice) && j.builtinVoice >= 0 && j.builtinVoice < BUILTIN_VOICES.length ? j.builtinVoice : null,
       deviceVoice: typeof j?.deviceVoice === 'string' ? j.deviceVoice : null,
+      basicVoice: BASIC_VOICES.some((v) => v.id === j?.basicVoice) ? j.basicVoice : null,
     };
   } catch { return { ...EMPTY }; }
 }

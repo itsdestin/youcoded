@@ -8,12 +8,13 @@ function setup(opts: { fail?: (text: string) => boolean } = {}) {
   const sent: TtsWorkerOut[] = [];
   const made: string[] = [];
   const sids: Array<number | undefined> = [];
+  const voices: Array<string | undefined> = [];
   const core = new TtsWorkerCore({
-    create: async () => ({ sampleRate: 22050, generate: (t: string, sid?: number) => { if (opts.fail?.(t)) throw new Error('engine said no'); made.push(t); sids.push(sid); return new Float32Array([0.1, 0.2]); } }),
+    create: async () => ({ sampleRate: 22050, generate: (t: string, sid?: number, voice?: string) => { if (opts.fail?.(t)) throw new Error('engine said no'); made.push(t); sids.push(sid); voices.push(voice); return new Float32Array([0.1, 0.2]); } }),
     send: (m) => sent.push(m),
     yieldTurn: () => Promise.resolve(),
   });
-  return { core, sent, made, sids };
+  return { core, sent, made, sids, voices };
 }
 const chunks = (s: TtsWorkerOut[]) => s.filter((m): m is Extract<TtsWorkerOut, { type: 'chunk' }> => m.type === 'chunk');
 
@@ -169,5 +170,15 @@ describe('the built-in voice engine loader', () => {
     expect(k.voices).toMatch(/voices\.bin$/); expect(k.tokens).toMatch(/tokens\.txt$/); expect(k.dataDir).toMatch(/espeak-ng-data$/);
     expect(configs[0].model.numThreads).toBe(2);
     expect(configs[0].model.vits).toBeUndefined();
+  });
+});
+
+describe('TtsWorkerCore: the basic voice\'s name', () => {
+  // 2026-12-20: the YouCoded basic voice picks its voice by name (eSpeak's spelling), not by Kokoro's speaker number.
+  it('hands the engine the voice name the reading asked for, on every part', async () => {
+    const { core, voices } = setup();
+    core.handle({ type: 'speak', readId: 'r1', sentences: ['One.', 'Two.'], from: 0, voice: 'gmw/en' });
+    await core.settled();
+    expect(voices).toEqual(['gmw/en', 'gmw/en']);
   });
 });

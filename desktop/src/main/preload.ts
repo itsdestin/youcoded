@@ -2142,8 +2142,9 @@ contextBridge.exposeInMainWorld('claude', {
   // Read aloud (card 267 task 9). The built-in voice's sound arrives as tts:chunk pushes to THIS window only.
   tts: {
     status: () => ipcRenderer.invoke(IPC.TTS_STATUS),
-    download: () => ipcRenderer.invoke(IPC.TTS_DOWNLOAD),
-    remove: () => ipcRenderer.invoke(IPC.TTS_REMOVE),
+    // WHY the voice is named: Kokoro and the YouCoded basic voice are separate downloads; naming none means Kokoro (what these meant before the basic voice).
+    download: (engine?: string) => ipcRenderer.invoke(IPC.TTS_DOWNLOAD, engine ? { engine } : undefined),
+    remove: (engine?: string) => ipcRenderer.invoke(IPC.TTS_REMOVE, engine ? { engine } : undefined),
     speak: (req: Record<string, unknown>) => ipcRenderer.invoke(IPC.TTS_SPEAK, req),
     stop: (readId: string) => ipcRenderer.invoke(IPC.TTS_STOP, { readId }),
     ack: (readId: string, seq: number) => ipcRenderer.send(IPC.TTS_ACK, { readId, seq }),

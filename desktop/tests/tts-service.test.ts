@@ -8,7 +8,7 @@ import type { VoiceAssetProgress, VoiceFileSet } from '../src/main/voice/voice-a
 afterEach(() => vi.useRealTimers());
 const set = { id: 'v', label: 'the read-aloud voice', rootDir: '/x', innerDir: 'v', files: [] } as VoiceFileSet;
 
-function build(over: { installed?: boolean; platformOk?: boolean } = {}) {
+function build(over: { installed?: boolean; platformOk?: boolean; kind?: 'kokoro' | 'basic' } = {}) {
   let installed = over.installed ?? true;
   let removed = 0;
   const pushed: Array<[number, TtsEvent]> = [];
@@ -17,6 +17,7 @@ function build(over: { installed?: boolean; platformOk?: boolean } = {}) {
   let finishInstall: (() => void) | null = null;
   const alive = new Set([1, 2]);
   const svc = new TtsService({
+    kind: over.kind, sizeMb: over.kind === 'basic' ? 13 : undefined,
     fileSet: set,
     assets: {
       fileSetInstalled: () => installed,
@@ -46,6 +47,31 @@ describe('TtsService speakers', () => {
     expect(t.workers[0].sent[1]).toMatchObject({ sid: 3 });
     await t.svc.speak(1, speak({ readId: 'r3', builtinVoice: -1 }));
     expect(t.workers[0].sent[2]).toMatchObject({ sid: 3 });
+  });
+});
+
+describe('TtsService as the YouCoded basic voice', () => {
+  it('passes the chosen voice NAME (never a Kokoro speaker number), falls back to American for anything not offered', async () => {
+    const t = build({ kind: 'basic' });
+    await t.svc.speak(1, speak({ basicVoice: 'gmw/en', builtinVoice: 9 }));
+    expect(t.workers[0].sent[0]).toMatchObject({ voice: 'gmw/en' });
+    expect(t.workers[0].sent[0]).not.toHaveProperty('sid');
+    await t.svc.speak(1, speak({ readId: 'r2', basicVoice: '../x' }));
+    expect(t.workers[0].sent[1]).toMatchObject({ voice: 'en-us' });
+    await t.svc.speak(1, speak({ readId: 'r3' }));
+    expect(t.workers[0].sent[2]).toMatchObject({ voice: 'en-us' });
+  });
+  it('tells the first-time card its own (small) download size', () => {
+    expect(build({ kind: 'basic', installed: false }).svc.builtinState()).toEqual({ state: 'needs-download', sizeMb: 13 });
+  });
+  it('names itself, not "the built-in voice", when it goes quiet', async () => {
+    vi.useFakeTimers();
+    const t = build({ kind: 'basic' });
+    await t.svc.speak(1, speak());
+    await vi.advanceTimersByTimeAsync(61_000);
+    const err = t.pushed.find(([, e]) => e.type === 'error')![1] as { message: string };
+    expect(err.message).toMatch(/basic voice/i);
+    expect(err.message).not.toMatch(/built-in/i);
   });
 });
 

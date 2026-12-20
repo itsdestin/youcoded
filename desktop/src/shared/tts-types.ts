@@ -5,8 +5,9 @@
 //  2. "builtin": Kokoro, run on the computer (sherpa-onnx, downloaded once). Its audio is pushed to the window that asked.
 //  3. "cloud": a paid voice (Google, OpenAI, OpenRouter), charged per reading.
 
-/** The three tiers. */
-export type ReadAloudTier = 'device' | 'builtin' | 'cloud';
+/** The tiers. 'builtin' is Kokoro (the natural-sounding voice, ~104 MB); 'basic' is the YouCoded basic voice (eSpeak NG, ~13 MB; fast and robotic, no AI).
+ *  WHY 'basic' is a new tier value and not a Kokoro setting: saved choices of the three older values keep meaning exactly what they did (media-prefs.json is never rewritten). */
+export type ReadAloudTier = 'device' | 'builtin' | 'basic' | 'cloud';
 
 /** What the setting card stores for ONE device: on a computer and in the Android app, media-prefs.json `readAloud`; in a phone/tablet browser connected to a computer,
  *  that browser's own localStorage (so each device keeps its own choice). `makerId`/`voice` matter only for Cloud. */
@@ -21,7 +22,18 @@ export interface ReadAloudSettings {
   builtinVoice: number | null;
   /** This device's own voice, as its engine names it (a speech:status voice id); null = the engine's own default. */
   deviceVoice: string | null;
+  /** The YouCoded basic voice's choice (a BASIC_VOICES id); null = the default (American). */
+  basicVoice: string | null;
 }
+
+/** The YouCoded basic voice's choices: eSpeak NG voice names (the engine's own spelling; "+f3" is its female variant, "+m3" a deeper male one). Few on purpose. */
+export const BASIC_VOICES: ReadonlyArray<{ id: string; label: string }> = [
+  { id: 'en-us', label: 'American' }, { id: 'en-us+f3', label: 'American (higher)' }, { id: 'en-us+m3', label: 'American (deeper)' },
+  { id: 'gmw/en', label: 'British' }, { id: 'gmw/en+f3', label: 'British (higher)' }, { id: 'gmw/en-GB-scotland', label: 'Scottish' },
+];
+export const BASIC_DEFAULT_VOICE = 'en-us';
+/** What the basic voice's one-time download is, in MB (the npm tarball is 12.5 MB). Pinned to the real archive by tests/tts-assets.test.ts. */
+export const BASIC_VOICE_DOWNLOAD_MB = 13;
 
 /** The eleven speakers of the built-in voice (Kokoro v0.19, sherpa-onnx speaker ids 0..10, in the model's own order). */
 export const BUILTIN_VOICES: ReadonlyArray<{ id: number; label: string }> = [
@@ -64,6 +76,10 @@ export interface TtsStatus {
   settings: ReadAloudSettings;
   /** Null on a door that cannot run the built-in voice (a paired phone, a remote browser, the Android backend). */
   builtin: TtsBuiltinState | null;
+  /** The YouCoded basic voice: same doors and same states as `builtin`. */
+  basic: TtsBuiltinState | null;
+  /** What a device that never chose reads with: a Linux computer the basic voice (most Linux machines have no speech voice installed), everything else its own voice. */
+  defaultTier: 'basic' | 'device';
   /** The cloud voice a read would use, or why there is none. */
   cloud: { ready: true; makerLabel: string; service: string; voice: string } | { ready: false; reason: string };
   makers: TtsMakerOption[];
@@ -88,9 +104,11 @@ export interface TtsSpeakRequest {
   from: number;
   /** Which paid-or-free backend voice this reading is for. WHY explicit: a reading is charged only when the page SAYS cloud; a missing tier never turns on a paid voice.
    *  (The device's own voice is never asked of the backend.) */
-  tier?: 'builtin' | 'cloud';
+  tier?: 'builtin' | 'basic' | 'cloud';
   /** The built-in voice's speaker (BUILTIN_VOICES id); absent = the default. */
   builtinVoice?: number;
+  /** The basic voice's choice (BASIC_VOICES id); absent = the default. */
+  basicVoice?: string;
   /** The setting card's "Play a sample": read with the cloud voice being shown, charged to no chat. */
   sample?: { makerId: string; voice: string };
 }
@@ -104,10 +122,13 @@ export type TtsSpeakResult =
   | { ok: false; needs: 'download' }
   | { ok: false; error: string; kind?: 'no-account' | 'limit' | 'stopped' | 'failed' };
 
+/** Which downloadable voice a download or remove is for; absent = Kokoro (what the calls meant before the basic voice existed). */
+export interface TtsVoiceRef { engine?: 'builtin' | 'basic' }
+
 export interface TtsChannelTypes {
   'tts:status': { request: void; response: TtsStatus };
-  'tts:download': { request: void; response: { ok: boolean; error?: string } };
-  'tts:remove': { request: void; response: { ok: boolean; error?: string } };
+  'tts:download': { request: TtsVoiceRef | void; response: { ok: boolean; error?: string } };
+  'tts:remove': { request: TtsVoiceRef | void; response: { ok: boolean; error?: string } };
   'tts:speak': { request: TtsSpeakRequest; response: TtsSpeakResult };
   'tts:stop': { request: { readId: string }; response: { ok: true } };
   /** The page has finished playing this sentence's sound; the voice may make another (a bounded queue). */
@@ -116,9 +137,9 @@ export interface TtsChannelTypes {
 
 export interface TtsBridge {
   status: () => Promise<TtsStatus>;
-  download: () => Promise<{ ok: boolean; error?: string }>;
-  /** Take the built-in voice off this computer (the setting card's Remove voice). */
-  remove: () => Promise<{ ok: boolean; error?: string }>;
+  download: (engine?: 'builtin' | 'basic') => Promise<{ ok: boolean; error?: string }>;
+  /** Take a downloaded voice off this computer (no screen calls it today: the card's Remove voice button was dropped on 2026-12-20; kept for the backend and tests). */
+  remove: (engine?: 'builtin' | 'basic') => Promise<{ ok: boolean; error?: string }>;
   speak: (req: TtsSpeakRequest) => Promise<TtsSpeakResult>;
   stop: (readId: string) => Promise<{ ok: true }>;
   ack: (readId: string, seq: number) => void;
