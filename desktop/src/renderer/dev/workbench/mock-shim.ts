@@ -4682,7 +4682,6 @@ function createPagesMock(scenario: string): PagesBridge {
       // busy machine let the check press Escape before the list was open, so Escape closed the whole page. Opening the
       // list focuses the frame (page-kit.ts openFor), so hold the picture until the frame has focus (cap 8 s).
       if (id === 'page-kit-pieces' && (page?.data as { demoMenu?: string } | null)?.demoMenu) {
-        window.addEventListener('message', (e) => { if (e.data?.ycDemoMenuOpen) (window as unknown as { __pagesMenuOpen?: boolean }).__pagesMenuOpen = true; });
         const w = window as unknown as { __shootInflight?: number; __shootHoldUntil?: number };
         if (typeof w.__shootInflight === 'number') {
           w.__shootInflight += 1;
@@ -4691,9 +4690,7 @@ function createPagesMock(scenario: string): PagesBridge {
           w.__shootHoldUntil = performance.now() + 30000;
           const until = performance.now() + 30000;
           const poll = () => {
-            // WHY the page's own "list is open" message, not iframe focus (2026-12-19): the shoot tool now focuses the frame
-            // element itself, so focus no longer shows the list opened, and Escape could close the panel instead.
-            if (!(window as unknown as { __pagesMenuOpen?: boolean }).__pagesMenuOpen && performance.now() < until) { setTimeout(poll, 50); return; }
+            if (document.activeElement?.tagName !== 'IFRAME' && performance.now() < until) { setTimeout(poll, 50); return; }
             w.__shootHoldUntil = 0; w.__shootInflight = (w.__shootInflight ?? 1) - 1;
           };
           setTimeout(poll, 50);

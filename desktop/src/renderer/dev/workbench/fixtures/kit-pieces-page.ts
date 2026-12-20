@@ -164,10 +164,6 @@ const KIT_PIECES_HTML = `<!doctype html>
     window.addEventListener('load', function () {
       var demoSel = document.getElementById(saved.demoMenu);
       demoSel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-      // WHY tell the app (2026-12-19): the screen check must press Escape only once the list is really open. Its old signal
-      // (the frame element has focus) is now given by the check itself, so Escape could land before the list opened and
-      // close the whole panel. Workbench only; the app's own handlers ignore this message.
-      try { parent.postMessage({ ycDemoMenuOpen: 1 }, '*'); } catch (e) {}
       // WHY keep asking for focus until it lands (2026-10-22, shoot --check "frame never took focus" under heavy
       // load): the page runs in its own browser process, and the press's single focus() call can arrive before
       // the browser has finished attaching that process to the app window - then it is silently dropped. The
