@@ -47,7 +47,7 @@ export default class ErrorBoundary extends React.Component<Props, State> {
       return (
         // WHY fixed for a screen: a screen that crashed while open must not leave a box in the page's flow once closed, and must sit
         // where the screen itself did (iPhone lifecycle fix, webkit-code W2).
-        <div className={this.props.overlay ? 'fixed inset-0 z-[100] flex items-center justify-center p-4 bg-canvas' : 'flex items-center justify-center h-full p-4'}>
+        <div className={this.props.overlay ? 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-canvas' : 'flex items-center justify-center h-full p-4'}>
           <div className="w-full max-w-md space-y-2">
             <ErrorState
               title={`${this.props.name} stopped working`}

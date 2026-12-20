@@ -74,7 +74,7 @@ describe('a deferred screen that crashes or fails to load', () => {
 
   it('a failed background load (not wanted) stays quiet', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const Deferred = deferredScreen(async () => { throw new Error('offline'); });
+    const Deferred = deferredScreen<{ title: string }>(async () => { throw new Error('offline'); });
     const { container } = render(<Deferred load wanted={false} crashName="Marketplace" title="x" />);
     await waitFor(() => expect(warn).toHaveBeenCalled());
     expect(container.textContent).toBe('');

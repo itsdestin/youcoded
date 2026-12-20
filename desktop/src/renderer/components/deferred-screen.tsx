@@ -11,7 +11,7 @@ import { ErrorState } from './ui';
 
 /** What every deferred screen also takes (iPhone lifecycle fix, webkit-code W2). All optional: a screen without them behaves as before
  *  except that a crash inside it is now contained to that screen. */
-export interface ScreenSafety {
+interface ScreenSafety {
   /** What the person calls this screen, for "<name> stopped working". */
   crashName?: string;
   /** True while the person has this screen open (as opposed to `load`, which is also true when it is only being fetched ahead). A failed
@@ -48,7 +48,7 @@ export function deferredScreen<P extends object>(importScreen: () => Promise<Com
     const name = crashName ?? 'This screen';
     if (!Screen && failed && wanted) {
       return (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-canvas">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-canvas">
           <div className="w-full max-w-md space-y-2">
             <ErrorState
               title={`${name} didn’t load`}
