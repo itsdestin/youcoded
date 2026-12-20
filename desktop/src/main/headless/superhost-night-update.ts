@@ -6,6 +6,8 @@ import fs from 'fs';
 import { fileNightState, startQuietUpdate, type Plan } from '../super-host-update';
 import { meshMoveInProgress } from '../mesh/super-host-role';
 import { moveHost } from '../mesh/move-bridge';
+import { readSkippedVersion } from './superhost-appimage';
+import { compareVersions } from '../update-manifest-verify';
 
 const mtimeOf = async (f: string | undefined): Promise<number | null> => (f ? fs.promises.stat(f).then((s) => s.mtimeMs, () => null /* benign: no such file */) : null);
 
@@ -24,6 +26,9 @@ export async function startNightUpdate(userData: string, log: (what: string, f?:
     plan: async (): Promise<Plan> => {
       const st = svc.getUpdateStatus();
       if (!st.update_available || !st.downloaded) return 'nothing';
+      // WHY (review follow-up): after the start script put the previous version back because this one kept failing, the same version (or an older one) is not installed again; a newer release is
+      const bad = await readSkippedVersion(userData);
+      if (bad && compareVersions(st.latest, bad) <= 0) { log('night-update-skips-failed-version', { version: bad }); return 'nothing'; }
       const p = await svc.planRestart();
       if (p.kind === 'none') return 'nothing';
       return p.kind === 'exit-install' && !p.macPassword ? 'install' : 'needs-password';

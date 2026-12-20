@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { AppImageDownloadError, appImageLayout, downloadOfficialAppImage, installAppImageFile, PRE_START_SCRIPT, writePreStart, type AppImageSourceDeps } from '../../src/main/headless/superhost-appimage';
+import { AppImageDownloadError, appImageLayout, downloadOfficialAppImage, installAppImageFile, PRE_START_SCRIPT, readSkippedVersion, writePreStart, type AppImageSourceDeps } from '../../src/main/headless/superhost-appimage';
 import { createUpdateInstaller } from '../../src/main/update-installer';
 import { stageAppImage } from '../../src/main/update-staging';
 import { runExitPlan } from '../../src/main/update-exit';
@@ -243,6 +243,10 @@ describe('setup puts the super-host copy in place', () => {
     expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('1.0.0');
     expect(execFileSync(l.target, { encoding: 'utf8' }).trim()).toBe('1.0.0');
     expect((await selfUpdateLines(c))[0]).toContain('the previous one was put back');
+    // the failed version is written down, status says it will not be installed again, and the night job reads it
+    expect(fs.readFileSync(`${l.appDir}.skip`, 'utf8').trim()).toBe('2.0.0');
+    expect(await readSkippedVersion(superHostPathsOf(c))).toBe('2.0.0');
+    expect((await selfUpdateLines(c)).join('\n')).toContain('It will not install version 2.0.0 again, only a newer one.');
   });
   it('status only says it cannot update itself when its own copy is missing, and says how to fix it', async () => {
     const root = tmp('status-'); const c = env(root);
