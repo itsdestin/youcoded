@@ -86,11 +86,12 @@ describe('AgyReporterPlugin', () => {
     expect(r.installs()).toBe(1);
   });
 
-  it('is not installed on Windows yet', async () => {
+  it('is installed on Windows too, with its Windows files (proved on a real Windows runner: agy-install-real.test.ts)', async () => {
     const r = rig([], { platform: 'win32' });
     const plugin = await r.chat();
-    expect(await plugin.install()).toEqual({ ok: false, reason: 'not-on-windows' });
-    expect(r.calls).toEqual([]);
+    expect(r.installs()).toBe(1);
+    expect(r.agy.staged).toEqual(reporterFiles('win32'));
+    expect(await plugin.install()).toEqual({ ok: true });
   });
 
   it.each(['1.5.29', '1.4.99', '0.9', 'who knows', ''])('is not installed when `agy --version` says "%s"', async (agyVersion) => {
@@ -296,10 +297,11 @@ describe('AgyReporterPlugin', () => {
     expect(r.state()).toEqual({ accepted: true });
   });
 
-  it('on Windows the status says YouCoded adds none here, and asks no Antigravity', async () => {
+  it('on Windows the status asks Antigravity, as elsewhere', async () => {
     const r = rig([], { platform: 'win32' });
-    expect(await r.app().status()).toMatchObject({ installed: false, notHere: true });
-    expect(r.calls).toEqual([]);
+    const status = await r.app().status();
+    expect(status.notHere).toBeUndefined();
+    expect(status).toMatchObject({ installed: false });
   });
 
   it('a removed plugin does not bring the notice back', async () => {
@@ -309,13 +311,20 @@ describe('AgyReporterPlugin', () => {
     expect((await r.app().notice()).needed).toBe(false);
   });
 
-  it('on Windows the notice says nothing of a plugin, and accepting it there is no consent to one', async () => {
+  it('on Windows the notice names the plugin, and accepting it there is consent to one', async () => {
     const r = rig([], { platform: 'win32' });
     const plugin = r.app();
-    expect(await plugin.notice()).toEqual({ needed: true, plugin: false });
+    expect(await plugin.notice()).toEqual({ needed: true, plugin: true });
     await plugin.accept();
-    expect(await plugin.notice()).toEqual({ needed: false, plugin: false });
-    expect(r.state()).toEqual({ acceptedWithoutPlugin: true });
+    expect(await plugin.notice()).toEqual({ needed: false, plugin: true });
+    expect(r.state()).toEqual({ accepted: true });
+  });
+
+  it('on Windows, an earlier acceptance of the notice without the plugin asks again, now naming it', async () => {
+    const r = rig([], { platform: 'win32' });
+    fs.mkdirSync(r.yc, { recursive: true });
+    fs.writeFileSync(path.join(r.yc, REPORTER_STATE_FILE), JSON.stringify({ acceptedWithoutPlugin: true }));
+    expect(await r.app().notice()).toEqual({ needed: true, plugin: true });
   });
 
   it('installing from the app also switches a disabled copy on', async () => {

@@ -142,11 +142,11 @@ describe('the welcome screen', () => {
   }
   const plans = async () => fireEvent.click((await screen.findByText('A plan you already pay for')).closest('button')!);
 
-  it('not signed in: "Log in with Antigravity", beside the others', async () => {
+  it('not signed in: "Log in with Google Antigravity", beside the others', async () => {
     const { firstRun } = open({ state: 'signed-out' });
     await plans();
     expect(screen.getByText('Log in with Claude')).toBeTruthy();
-    fireEvent.click(await screen.findByText('Log in with Antigravity'));
+    fireEvent.click(await screen.findByText('Log in with Google Antigravity'));
     expect(firstRun.startAuth).toHaveBeenCalledWith('antigravity');
   });
   it('already signed in: one press goes on', async () => {
@@ -193,7 +193,7 @@ describe('the welcome screen', () => {
     await screen.findByText('Install Antigravity');
     antigravity.status.mockResolvedValue({ state: 'signed-out' });
     act(() => { window.dispatchEvent(new Event('focus')); });
-    expect(await screen.findByText('Log in with Antigravity')).toBeTruthy();
+    expect(await screen.findByText('Log in with Google Antigravity')).toBeTruthy();
   });
   it('is not offered where the app cannot run it', async () => {
     open(null);

@@ -63,7 +63,7 @@ export function AntigravityBlock() {
     return () => window.removeEventListener('focus', again);
   }, [missing, refresh]);
 
-  // WHY not where YouCoded adds none (Windows): nothing to show or remove. Not heard yet: the hook asks the computer itself.
+  // WHY not where YouCoded adds none (none today; reporter-plugin.ts INSTALL_ON_WINDOWS): nothing to show or remove. Not heard yet: the hook asks the computer itself.
   const plugin = useAgyPlugin(shown && canSignIn && pluginHere !== false && !!status && !missing);
 
   if (!shown) return null;

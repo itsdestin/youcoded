@@ -284,7 +284,7 @@ describe('the plugin on the Settings card', () => {
     for (const words of agyNoticeWords(true)) expect(screen.getByText(words)).toBeInTheDocument();
   });
 
-  it('on Windows the same card, not told yet, learns that there is no plugin', async () => {
+  it('where YouCoded adds no plugin, the same card, not told yet, learns that there is none', async () => {
     plugin = { accepted: false, installed: false, enabled: false, notHere: true };
     const { container } = render(<AntigravityBlock />);
     await tick();
@@ -293,7 +293,7 @@ describe('the plugin on the Settings card', () => {
     expect(document.body).not.toHaveTextContent('small plugin');
   });
 
-  it('is not shown where YouCoded adds none (Windows), nor on a connected phone or browser', async () => {
+  it('is not shown where YouCoded adds none, nor on a connected phone or browser', async () => {
     noteAgyNotice({ needed: false, plugin: false });
     const windows = render(<AntigravityBlock />);
     await tick();

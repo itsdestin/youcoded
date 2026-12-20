@@ -294,7 +294,7 @@ describe('a sub-agent is called finished only when it was told so', () => {
   };
   const endTurn = (r: ReturnType<typeof tracker>) => r.acp('turn-complete', { stopReason: 'end_turn' });
 
-  // On Windows, with an older Antigravity or with the plugin removed, this is every sub-agent: it must not read as gone wrong.
+  // With an older Antigravity or with the plugin removed, this is every sub-agent: it must not read as gone wrong.
   it('with no reports at all it works until the turn ends, and then is simply over', () => {
     const r = tracker();
     r.launch(README_CALL);

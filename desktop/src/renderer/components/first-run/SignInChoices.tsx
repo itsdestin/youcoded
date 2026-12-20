@@ -37,7 +37,8 @@ function antigravityWay(state: AgyAccountStatus['state'], installHere: boolean):
   // user clicks 'log in with'"): the press installs it first, then signs in, as "Log in with Claude" does for a missing Claude Code.
   // Only where Google has no installer YouCoded can run (installHere false) does the button send the person to Google's page.
   if (state === 'not-installed') return installHere ? { id: 'antigravity', label: 'Log in with Google Antigravity' } : { id: 'antigravity', label: 'Install Antigravity', note: "Antigravity isn't installed, or can't be run. Install it from Google, then log in here." };
-  return { id: 'antigravity', label: 'Log in with Antigravity' };
+  // WHY "Google Antigravity" here too (Destin, 2026-12-19): the button keeps one name whether or not Antigravity is installed yet.
+  return { id: 'antigravity', label: 'Log in with Google Antigravity' };
 }
 
 // WHY these words: every fact is something the user can check for themselves, and none

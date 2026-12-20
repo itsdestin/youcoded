@@ -16,7 +16,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { agyInstallerCommand, agyInstallPaths, findAgyProgram, runAgyInstaller } from '../src/main/agy/install';
 import { AgyManager } from '../src/main/agy/manager';
-import { REPORT_RUNTIME_ENV, REPORT_SOCKET_ENV, REPORT_TOKEN_ENV, reporterFiles } from '../src/main/agy/reporter-plugin';
+import { AgyReporterPlugin, REPORTER_PLUGIN, REPORT_RUNTIME_ENV, REPORT_SOCKET_ENV, REPORT_TOKEN_ENV, reporterFiles } from '../src/main/agy/reporter-plugin';
 
 const REAL = process.env.AGY_REAL_INSTALL === '1';
 const WIN = process.platform === 'win32';
@@ -242,9 +242,10 @@ describe.runIf(REAL)("the reporter plugin's hook command, run as Antigravity run
   const electron = path.join(__dirname, '..', 'node_modules', 'electron', 'dist',
     WIN ? 'electron.exe' : process.platform === 'darwin' ? path.join('Electron.app', 'Contents', 'MacOS', 'Electron') : 'electron');
 
-  async function runHook(command: string, files: Record<string, string>, runtime: string): Promise<{ exitMs: number; closeMs: number; stdout: string; report: string | null; reportMs: number | null }> {
-    const dir = fs.mkdtempSync(path.join(sandbox, 'plugin-'));
-    for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
+  /** `files`: the plugin's files, written to a fresh folder; or the folder of a copy Antigravity installed. */
+  async function runHook(command: string, files: Record<string, string> | string, runtime: string): Promise<{ exitMs: number; closeMs: number; stdout: string; report: string | null; reportMs: number | null }> {
+    const dir = typeof files === 'string' ? files : fs.mkdtempSync(path.join(sandbox, 'plugin-'));
+    if (typeof files !== 'string') for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
     const socket = WIN ? `\\\\.\\pipe\\yc-agy-real-${process.pid}-${Date.now()}` : path.join(fs.mkdtempSync(path.join(os.tmpdir(), 's-')), 'r.sock');
     let report: string | null = null;
     let reportMs: number | null = null;
@@ -297,4 +298,44 @@ describe.runIf(REAL)("the reporter plugin's hook command, run as Antigravity run
       note(`hook start /b (${runtimeName})`, { times, stdout: last!.stdout, report: last!.report !== null });
     }, 120_000);
   }
+
+  it("YouCoded's own code installs the plugin into the real Antigravity, and the installed hook answers and reports", async () => {
+    const agy = await findAgyProgram();
+    expect(path.isAbsolute(agy)).toBe(true);
+    const plugin = new AgyReporterPlugin({ resolveAgy: async () => agy, youcodedDir: path.join(sandbox, '.youcoded'), homeDir: sandbox, log: (m, d) => note(`plugin log: ${m}`, d ?? '') });
+    expect(await plugin.notice()).toEqual({ needed: true, plugin: true });
+    await plugin.accept();
+    const installed = await plugin.install();
+    note('plugin install', installed);
+    expect(installed).toEqual({ ok: true });
+    const status = await plugin.status();
+    note('plugin status', status);
+    expect(status).toMatchObject({ installed: true, enabled: true });
+    // Where Antigravity keeps it: found by our own plugin's folder name under the sandbox's .gemini; only our hooks.json is read there.
+    const found: string[] = [];
+    const walk = (dir: string, depth: number) => {
+      if (depth > 8) return;
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!e.isDirectory()) continue;
+        const sub = path.join(dir, e.name);
+        if (e.name.includes(REPORTER_PLUGIN) && fs.existsSync(path.join(sub, 'hooks.json'))) found.push(sub); else walk(sub, depth + 1);
+      }
+    };
+    walk(path.join(sandbox, '.gemini'), 0);
+    note('installed plugin folder', found.map((f) => path.relative(sandbox, f)));
+    expect(found.length).toBeGreaterThan(0);
+    const dir = found[0];
+    note('installed plugin files', fs.readdirSync(dir));
+    const command = commandOf({ 'hooks.json': fs.readFileSync(path.join(dir, 'hooks.json'), 'utf8') });
+    expect(command).toBe(commandOf(reporterFiles(process.platform)));
+    const times: Array<{ exitMs: number; closeMs: number; reportMs: number | null }> = [];
+    let last: Awaited<ReturnType<typeof runHook>> | null = null;
+    for (let i = 0; i < 5; i++) { last = await runHook(command, dir, electron); times.push({ exitMs: last.exitMs, closeMs: last.closeMs, reportMs: last.reportMs }); }
+    note('installed hook (electron)', { platform: process.platform, times });
+    expect(last!.stdout).toBe('{}');
+    expect(JSON.parse(last!.report!)).toMatchObject({ token: 'test-token-not-secret', event: 'PostToolUse', call: { name: 'read_file' } });
+    // The tool call is held no longer than measured before (Windows 56-118 ms over two runs; macOS/Linux under 15 ms): the slowest of
+    // the warm runs stays under 200 ms. A real-runner bound, not a unit test (this file runs only in the agy-install-check workflow).
+    expect(Math.max(...times.slice(1).map((t) => t.closeMs))).toBeLessThan(200);
+  }, 120_000);
 });

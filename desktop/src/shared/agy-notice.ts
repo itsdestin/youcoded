@@ -4,7 +4,7 @@
 export interface AgyNotice {
   /** Nobody has accepted it on this computer yet: no Antigravity chat starts or reopens before that. */
   needed: boolean;
-  /** YouCoded adds its plugin on this computer (not on Windows), so the notice names it. */
+  /** YouCoded adds its plugin on this computer, so the notice names it (every desktop system since Windows was switched on). */
   plugin: boolean;
 }
 
@@ -33,7 +33,7 @@ export interface AgyInstallResult { success: boolean; error?: string; notice?: '
 
 /** `installed` / `enabled` are null when Antigravity could not be asked: "unknown" must not read as "not installed". */
 export interface AgyReporterStatus {
-  accepted: boolean; installed: boolean | null; enabled: boolean | null; /** YouCoded adds none on this computer (Windows) */ notHere?: true;
+  accepted: boolean; installed: boolean | null; enabled: boolean | null; /** YouCoded adds none on this computer (none today: reporter-plugin.ts INSTALL_ON_WINDOWS) */ notHere?: true;
   /** The last check found this Antigravity version, too old for the plugin (needs AGY_PLUGIN_OLDEST), and it could not be updated from here. */
   oldAntigravity?: string;
   /** With oldAntigravity: the person switched Antigravity's own updates off (AGY_CLI_DISABLE_AUTO_UPDATE), so no update will come by itself. */

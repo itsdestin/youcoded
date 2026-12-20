@@ -799,7 +799,7 @@ export class FirstRunManager extends EventEmitter {
     await this.browserRound(round, 'openrouter', 'OpenRouter', auth, { authMode: 'openrouter', setupProvider: 'openrouter' });
   }
 
-  /** "Log in with Antigravity" / "Use Antigravity". Antigravity keeps its own sign-in, so one made earlier (or in a terminal) finishes setup
+  /** "Log in with Google Antigravity" / "Use Antigravity". Antigravity keeps its own sign-in, so one made earlier (or in a terminal) finishes setup
    *  at once; otherwise it opens Google's page itself and this waits. Never sees a token. */
   async handleAntigravityLogin(auth: AntigravitySignInAuth): Promise<void> {
     const round = ++this.authRound;

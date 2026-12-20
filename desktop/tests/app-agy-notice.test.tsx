@@ -229,7 +229,7 @@ describe('the welcome screen', () => {
     return { startAuth, clear, say: (over: Record<string, unknown>) => act(async () => { say(at(over)); }) };
   };
 
-  it.each([['Use Antigravity', 'signed-in'], ['Log in with Antigravity', 'signed-out']])('"%s": the notice, then the sign-in if needed, then the chat, which is not asked again', async (button, account) => {
+  it.each([['Use Antigravity', 'signed-in'], ['Log in with Google Antigravity', 'signed-out']])('"%s": the notice, then the sign-in if needed, then the chat, which is not asked again', async (button, account) => {
     pushed = true;
     const { startAuth, clear, say } = await setup(account);
     fireEvent.click(await screen.findByText(button));

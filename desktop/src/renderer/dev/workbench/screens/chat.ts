@@ -200,7 +200,7 @@ export const CHAT: readonly ScreenEntry[] = [
   // Each first-run warning, once per kind (localStorage is unwritten on a fresh
   // photo-only tab, so every kind is still un-acknowledged).
   ...['skip-permissions', 'full-auto', 'small-model', 'agy-auto', 'antigravity'].map((k) => chat(`chat/first-time-warning/${k}`, 'dialog')),
-  // Where YouCoded adds no plugin (Windows), the notice does not name one.
+  // Where YouCoded adds no plugin (none today; it is a removed or too-old copy's words), the notice does not name one.
   { ...chat('chat/first-time-warning/antigravity#no-plugin', 'dialog'), params: { agyPlugin: '0' } },
   chat('chat/files', 'pane'),
   chat('chat/terminal', 'view'),
