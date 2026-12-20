@@ -323,18 +323,30 @@ describe('AgyAcpClient close', () => {
 
   it('kills a wedged agy that ignores its closed pipe, and its tool child with it, and still resolves', async () => {
     const { client, grandchild, child, dir } = await wedged({ AGY_FAKE_IGNORE_STDIN_END: '1' });
-    expect(alive(child) && alive(grandchild)).toBe(true);
-    await client.close();
-    // WHY waitFor: a killed process stays visible as a zombie until its parent (init, for the orphaned grandchild) reaps it.
-    await vi.waitFor(() => expect(alive(child) || alive(grandchild)).toBe(false));
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    // WHY try/finally: a failed expectation used to skip close(), leaving the wedged fake (and its endless grandchild) running for good.
+    try {
+      expect(alive(child) && alive(grandchild)).toBe(true);
+      await client.close();
+      // WHY waitFor: a killed process stays visible as a zombie until its parent (init, for the orphaned grandchild) reaps it.
+      await vi.waitFor(() => expect(alive(child) || alive(grandchild)).toBe(false));
+    } finally {
+      await client.close(); // no-op after a normal close
+      for (const pid of [child, grandchild]) { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } }
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
   });
 
   it('leaves no tool child behind even when agy exits by itself on the closed pipe', async () => {
     const { client, grandchild, dir } = await wedged({});
-    await client.close();
-    await vi.waitFor(() => expect(alive(grandchild)).toBe(false));
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    // WHY try/finally: same as above, a failure must not leave the fake or its grandchild running.
+    try {
+      await client.close();
+      await vi.waitFor(() => expect(alive(grandchild)).toBe(false));
+    } finally {
+      await client.close();
+      try { process.kill(grandchild, 'SIGKILL'); } catch { /* already gone */ }
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
   });
 });
 

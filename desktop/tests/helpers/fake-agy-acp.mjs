@@ -30,10 +30,23 @@ if (process.env.AGY_FAKE_ENV_DUMP) fs.writeFileSync(process.env.AGY_FAKE_ENV_DUM
 
 // AGY_FAKE_GRANDCHILD=<file>: start a long-lived child (what agy's own tool process is) and write its pid to <file> once it runs.
 // AGY_FAKE_IGNORE_STDIN_END=1: do not exit when stdin closes (a wedged agy), so close() has to escalate to a kill.
+// WHY the guards below: a test worker that dies hard (timeout kill, crash, Ctrl-C) never runs its cleanup. Before this, the
+// grandchild below was an endless `setInterval` that nothing ever stopped once the fake was SIGKILLed (reproduced 2026-12-20:
+// it stayed alive for good), and a fake with AGY_FAKE_IGNORE_STDIN_END lived on for ever. Leftovers piled up and, on a loaded
+// machine, many of them together used several CPU cores.
 if (process.env.AGY_FAKE_GRANDCHILD) {
-  const grand = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+  // The grandchild watches its own parent (the fake) and exits when it changes (the fake died, even by SIGKILL).
+  const grand = spawn(process.execPath, ['-e', 'const p = process.ppid; setInterval(() => { if (process.ppid !== p) process.exit(0); }, 500)'], { stdio: 'ignore' });
   fs.writeFileSync(process.env.AGY_FAKE_GRANDCHILD, String(grand.pid));
+  // A normal exit of the fake takes the grandchild with it (the SIGKILL case is the watcher above).
+  process.on('exit', () => { try { grand.kill('SIGKILL'); } catch { /* already gone */ } });
 }
+
+// The fake itself exits when whoever started it is gone (parent pid changes), even when stdin-end is deliberately ignored.
+// Ref'd (keeps the process alive) only in the deliberately wedged mode, so that mode still behaves as a stuck agy until close() kills it.
+const parentAtStart = process.ppid;
+const orphanWatch = setInterval(() => { if (process.ppid !== parentAtStart) process.exit(0); }, 500);
+if (!process.env.AGY_FAKE_IGNORE_STDIN_END) orphanWatch.unref();
 
 if (process.env.AGY_FAKE_STDERR) process.stderr.write('x'.repeat(Number(process.env.AGY_FAKE_STDERR)));
 
