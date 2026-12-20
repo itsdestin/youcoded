@@ -64,7 +64,7 @@ describe('main-process perf marks are all present', () => {
 
   it('create-window:start precedes the createWindow call in whenReady', () => {
     const a = src.indexOf(`perfMark('main:create-window:start')`);
-    const b = src.indexOf('createWindow(isFirstRun ? firstRunManager : undefined)');
+    const b = src.indexOf('createWindow(isFirstRun ? firstRunManager : undefined,'); // WHY the comma: the call also passes the hidden-start answer (super-host)
     expect(a).toBeGreaterThan(0); expect(b).toBeGreaterThan(a);
   });
 

@@ -1,4 +1,5 @@
 import { gitChipLabel } from '../state/git-chip-label';
+import { useModelModes } from '../hooks/useModelModes';
 import { announceFailed } from '../utils/announce';
 import { versionPillTooltip } from './version-pill-tooltip';
 import { useState, useCallback, useEffect, useSyncExternalStore, memo, type ReactNode } from 'react';
@@ -454,6 +455,8 @@ interface Props {
   /** True until the saved Effort/Fast values have really been read: the effort label and Fast chip are hidden
    *  rather than showing "auto"/off as if chosen (card #134 round 4, Q-1). Absent = values are known. */
   modesUnread?: boolean;
+  /** When the open model picker changes, the saved values are read again. Passed by the app: the bar reads the open chat's Fast/Effort itself (see the hook call below). */
+  modesReloadKey?: unknown;
   onOpenModelPicker?: () => void;
   // Context popup: session and a dispatcher wrapper threaded from App.tsx.
   sessionId?: string | null;
@@ -940,11 +943,15 @@ const INPUT_NOTE = 'Input is counted per request — a long turn re-sends its hi
 
 export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App hands this bar a memoised projection + stable handlers (hooks/useStatusBarProps.ts), so unrelated shell state no longer re-renders it
   statusData, onRunSync, onOpenSync, model, modelProviderType, provider, usagePlan,
-  permissionMode, onCyclePermission, permissionPending, fast, effort, modesUnread, onOpenModelPicker,
+  permissionMode, onCyclePermission, permissionPending, fast: fastProp, effort: effortProp, modesUnread: modesUnreadProp, modesReloadKey, onOpenModelPicker,
   sessionId, sessionName, onDispatch,
   openTasksCounts, onOpenOpenTasks,
   nativeUsage, nativeContextLength, nativeContextOverride, nativeContextSize, turnsWithUsage, nativeTotals,
 }: Props) {
+  // WHY read here and not in App (render-budget fix): the answer lands a moment after every tab switch, and while the hook lived in the app shell that landing redrew the WHOLE shell once per switch.
+  // Here it redraws only this bar. Explicit props still win (the workbench and tests hand values in directly).
+  const own = useModelModes(modesReloadKey, sessionId);
+  const fast = fastProp ?? own.fast; const effort = effortProp ?? own.effort; const modesUnread = modesUnreadProp ?? (fastProp === undefined && effortProp === undefined ? !own.read : false);
   const { usage, updateStatus, contextPercent, gitBranch, sessionStats, syncWarnings } = statusData;
 
   // Dev-instance label (run-dev.sh --label → preload's devLabel). Read here rather

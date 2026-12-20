@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 /**
  * Fast + Effort values for the status-bar chips, for the OPEN CHAT. `read` stays false until a real answer has arrived,
@@ -12,24 +12,23 @@ import { useEffect, useRef, useState } from 'react';
  * and a chat that runs on another device and has nothing recorded yet (null) shows no chip rather than this device's own value.
  */
 export function useModelModes(reloadKey: unknown, sessionId?: string | null) {
-  const [fast, setFast] = useState(false);
-  const [effort, setEffort] = useState('auto');
-  const [read, setRead] = useState(false);
-  const shownFor = useRef<string | null | undefined>(undefined);
+  // WHY one state value that remembers WHICH chat it answered for (render-budget fix): hiding the chips on a chat change used to be a state write inside the effect, which cost the whole app shell an extra
+  // redraw on every tab switch. Now the chips are hidden by comparing, while drawing, the chat the answer belongs to with the chat on screen, so a switch writes nothing until the answer itself arrives.
+  const [got, setGot] = useState<{ id: string | null | undefined; fast: boolean; effort: string; read: boolean }>({ id: undefined, fast: false, effort: 'auto', read: false });
   useEffect(() => {
     const api = (window.claude as any)?.modes;
     if (!api) return;
     let cancelled = false;
-    // only a CHANGE of chat hides the chips (a re-read after the picker closes keeps the last values on screen meanwhile)
-    if (shownFor.current !== sessionId) { shownFor.current = sessionId; setRead(false); }
     Promise.resolve(api.get(sessionId ? { sessionId } : undefined)).then((m: { fast?: boolean; effort?: string } | null) => {
       if (cancelled) return;
-      if (!m || typeof m !== 'object') { setRead(false); return; }   // null = nothing recorded for this chat (one that runs on another device)
-      setFast(!!m.fast);
-      if (m.effort) setEffort(m.effort);
-      setRead(true);
+      if (!m || typeof m !== 'object') { setGot((p) => (p.id === sessionId && !p.read ? p : { id: sessionId, fast: false, effort: 'auto', read: false })); return; }   // null = nothing recorded for this chat (one that runs on another device)
+      const fast = !!m.fast;
+      // a re-read that changes nothing writes nothing
+      setGot((p) => { const effort = m.effort || (p.id === sessionId ? p.effort : 'auto'); return p.id === sessionId && p.read && p.fast === fast && p.effort === effort ? p : { id: sessionId, fast, effort, read: true }; });
     }).catch(() => { /* stay hidden / keep last values — silence over a false notice */ });
     return () => { cancelled = true; };
   }, [reloadKey, sessionId]);
-  return { fast, effort, read };
+  // another chat's answer is never shown under this chat's name; a chat with no answer yet shows no chip
+  const mine = got.id === sessionId;
+  return { fast: mine ? got.fast : false, effort: mine ? got.effort : 'auto', read: mine && got.read };
 }
