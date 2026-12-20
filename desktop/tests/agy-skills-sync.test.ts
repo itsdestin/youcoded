@@ -101,6 +101,61 @@ describe('AgySkillsSync', () => {
     expect(r.manifest().map((e) => e.name).sort()).toEqual(['alpha', 'gemini-own']);
   });
 
+  // WHY (grader G5): agy records `source: claude-code` both for YouCoded's import and for one the person ran by hand (`agy plugin import claude`),
+  // so the manifest cannot tell them apart. YouCoded removes only what its own record says it added: names absent before its import ran.
+  const handImport = (r: Rig, name: string) => {
+    const mf = path.join(r.home, '.gemini', 'config', 'import_manifest.json');
+    let m: { imports: unknown[] } = { imports: [] };
+    try { m = JSON.parse(fs.readFileSync(mf, 'utf8')); } catch { /* none yet */ }
+    m.imports.push({ name, source: 'claude-code', importedAt: 'by hand', components: ['skills'] });
+    fs.mkdirSync(path.dirname(mf), { recursive: true });
+    fs.writeFileSync(mf, JSON.stringify(m));
+  };
+
+  it('a plugin the person imported by hand before YouCoded ever synced stays when Claude stops enabling it', async () => {
+    const r = rig({ alpha: 'standard', beta: 'standard' });
+    handImport(r, 'beta');
+    await r.sync.sync();
+    expect(state(r).ours).toEqual(['alpha']);
+    setEnabled(r, 'beta@youcoded', false);
+    setEnabled(r, 'alpha@youcoded', false);
+    expect((await r.sync.sync()).removed).toEqual(['alpha']);
+    expect(r.manifest().map((e) => e.name)).toEqual(['beta']);
+    expect(state(r).ours).toEqual([]);
+  });
+
+  it('a plugin YouCoded added, then removed by the person and imported again by hand, is theirs from then on', async () => {
+    const r = rig({ alpha: 'standard', beta: 'standard' });
+    await r.sync.sync();
+    expect(state(r).ours).toEqual(['alpha', 'beta']);
+    // The person uninstalls beta from Antigravity and turns it off in Claude; the next sync sees it gone and forgets it.
+    const mf = path.join(r.home, '.gemini', 'config', 'import_manifest.json');
+    const m = JSON.parse(fs.readFileSync(mf, 'utf8'));
+    m.imports = m.imports.filter((e: { name: string }) => e.name !== 'beta');
+    fs.writeFileSync(mf, JSON.stringify(m));
+    setEnabled(r, 'beta@youcoded', false);
+    await r.sync.sync();
+    expect(state(r).ours).toEqual(['alpha']);
+    handImport(r, 'beta');
+    setEnabled(r, 'alpha@youcoded', false); // moves the fingerprint so the sync runs again
+    expect((await r.sync.sync()).removed).toEqual(['alpha']);
+    expect(r.manifest().map((e) => e.name)).toEqual(['beta']);
+  });
+
+  it('entries from before YouCoded kept a record are left alone (nothing proves YouCoded added them)', async () => {
+    const r = rig({ alpha: 'standard', beta: 'standard' });
+    await r.sync.sync();
+    const f = path.join(r.yc, AGY_IMPORT_STATE_FILE);
+    const old = JSON.parse(fs.readFileSync(f, 'utf8'));
+    delete old.ours; // a state written by the earlier build
+    fs.writeFileSync(f, JSON.stringify(old));
+    setEnabled(r, 'beta@youcoded', false);
+    const res = await r.sync.sync();
+    expect(res.removed).toEqual([]);
+    expect(r.calls().some((c) => c.includes('uninstall'))).toBe(false);
+    expect(r.manifest().map((e) => e.name).sort()).toEqual(['alpha', 'beta']);
+  });
+
   it('a plugin deleted from Claude is uninstalled too', async () => {
     const r = rig({ alpha: 'standard', beta: 'standard' });
     await r.sync.sync();

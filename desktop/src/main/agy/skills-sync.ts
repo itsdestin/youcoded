@@ -26,6 +26,12 @@ export interface AgyImportState {
   hash: string;
   importedAt: number;
   imported: string[];
+  /**
+   * The plugins YouCoded itself added to Antigravity: names absent from agy's import manifest before YouCoded's import ran and present
+   * after. Only these are ever uninstalled. Absent in a state written before this record existed: then nothing is removed.
+   * WHY our own record: agy writes `source: claude-code` for YouCoded's import and for one the person runs by hand, so its manifest cannot tell them apart.
+   */
+  ours?: string[];
   notConverted: NotConverted[];
   /** Plain note about the last run that did not finish (timeout, agy error). Absent after a clean run. */
   lastError?: string;
@@ -94,6 +100,7 @@ export class AgySkillsSync {
       return {
         hash: typeof raw.hash === 'string' ? raw.hash : '', importedAt: Number(raw.importedAt) || 0,
         imported: Array.isArray(raw.imported) ? raw.imported.filter((n): n is string => typeof n === 'string') : [],
+        ...(Array.isArray(raw.ours) ? { ours: raw.ours.filter((n): n is string => typeof n === 'string') } : {}),
         notConverted: Array.isArray(raw.notConverted) ? raw.notConverted.filter((n): n is NotConverted => !!n && typeof n.name === 'string' && typeof n.reason === 'string') : [],
         ...(typeof raw.lastError === 'string' ? { lastError: raw.lastError } : {}),
         ...(typeof raw.failedAt === 'number' ? { failedAt: raw.failedAt } : {}),
@@ -146,7 +153,7 @@ export class AgySkillsSync {
   private async markUsed(): Promise<void> {
     if (await this.hasEverUsed()) return;
     // An empty hash never matches, so the first sync always imports.
-    await this.writeState({ hash: '', importedAt: 0, imported: [], notConverted: [] }).catch((e) => this.opts.log?.('antigravity import state could not be created', { error: failureKind(e) }));
+    await this.writeState({ hash: '', importedAt: 0, imported: [], ours: [], notConverted: [] }).catch((e) => this.opts.log?.('antigravity import state could not be created', { error: failureKind(e) }));
   }
 
   // ── one sync ──────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -215,6 +222,9 @@ export class AgySkillsSync {
     };
     // WHY swept first: a crash or a killed run mid-copy leaves its random scratch folder behind; nothing else would ever remove it.
     await sweepStaging(this.opts.youcodedDir);
+    // WHY read before importing: a name that is already there (the person's own import, or one from before YouCoded kept a record) is not
+    // claimed even though our --force import prints it as [ok]; only a name our import brings in becomes ours.
+    const before = await this.manifestNames();
     take(await this.agyCommand(agy, ['plugin', 'import', 'claude', ...(useForce ? ['--force'] : [])]), 'import claude');
     for (const plugin of enabled.filter((p) => !p.standardLayout && p.installPath)) {
       // WHY skipped, not failed: with no manifest there is nothing to import, and retrying cannot change that.
@@ -222,12 +232,17 @@ export class AgySkillsSync {
       const staged = await this.importStaged(agy, plugin, useForce);
       if ('skip' in staged) skippedBy.set(plugin.name, staged.skip); else take(staged, plugin.name);
     }
-    const removed = failures.length ? [] : await this.removeStale(agy, enabled, failures);
+    // WHY a record kept only for names still present: one the person uninstalled is forgotten, so if they import it again by hand it is theirs.
+    // A state from before this record existed has none: nothing is claimed for it (never delete what we cannot prove we added).
+    const ours = new Set((state?.ours ?? []).filter((name) => !before || before.has(name)));
+    if (before) for (const name of imported) if (!before.has(name)) ours.add(name);
+    const removed = failures.length ? [] : await this.removeStale(agy, enabled, ours, failures);
+    for (const name of removed) ours.delete(name);
     const notConverted = await this.findNotConverted(enabled, warningsBy, skippedBy);
     const next: AgyImportState = {
       // WHY the old hash on failure: the same fingerprint must be retried next time, not recorded as done.
       hash: failures.length ? '' : hash,
-      importedAt: this.now(), imported: [...imported].sort(), notConverted,
+      importedAt: this.now(), imported: [...imported].sort(), ours: [...ours].sort(), notConverted,
       ...(failures.length ? { lastError: failures.join('; ').slice(0, 500), failedAt: this.now(), failedHash: hash } : {}),
     };
     await this.writeState(next);
@@ -264,23 +279,33 @@ export class AgySkillsSync {
   }
 
   // ── removals ──────────────────────────────────────────────────────────────────────────────────────────────────────
+  /** The `imports` list of agy's own import manifest (names and sources only, nothing else under ~/.gemini); [] when there is none, null when unreadable. */
+  private async readManifest(): Promise<Array<{ name?: unknown; source?: unknown }> | null> {
+    let raw: string;
+    try { raw = await fs.promises.readFile(path.join(this.home, '.gemini', 'config', 'import_manifest.json'), 'utf8'); }
+    catch (error) { return (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? [] : null; /* benign: no manifest = nothing was ever imported */ }
+    try { const imports = JSON.parse(raw)?.imports; return Array.isArray(imports) ? imports : null; } catch { return null; /* benign: torn = unknown, nothing is claimed */ }
+  }
+
+  /** The names in agy's manifest, or null when it cannot be read (then nothing new is claimed as ours this run). */
+  private async manifestNames(): Promise<Set<string> | null> {
+    const imports = await this.readManifest();
+    return imports ? new Set(imports.flatMap((e) => (typeof e?.name === 'string' ? [e.name] : []))) : null;
+  }
+
   /**
-   * The importer never removes, so a plugin disabled or deleted in Claude Code would stay in Antigravity for ever. Read agy's
-   * own import manifest (the NAME list only, nothing else under ~/.gemini) and uninstall each entry that WE imported
-   * (`source: 'claude-code'`) and Claude no longer has enabled. An entry from any other source is never touched.
-   * WHY this also removes a plugin the person imported by hand from Claude Code with `agy plugin import claude` themselves: agy records
-   * the same source for both, so they cannot be told apart, and "Antigravity mirrors what Claude has enabled" is the promise.
+   * The importer never removes, so a plugin disabled or deleted in Claude Code would stay in Antigravity for ever. Uninstall each
+   * manifest entry that YouCoded itself added (`ours`, see AgyImportState) and Claude no longer has enabled. An entry from any other
+   * source, or one the person imported by hand, is never touched.
    */
-  private async removeStale(agy: string, enabled: EnabledPlugin[], failures: string[]): Promise<string[]> {
+  private async removeStale(agy: string, enabled: EnabledPlugin[], ours: Set<string>, failures: string[]): Promise<string[]> {
     const keep = new Set<string>();
     for (const p of enabled) { keep.add(p.name); if (p.manifestName) keep.add(p.manifestName); }
-    let imports: unknown;
-    try { imports = JSON.parse(await fs.promises.readFile(path.join(this.home, '.gemini', 'config', 'import_manifest.json'), 'utf8'))?.imports; }
-    catch { return []; /* benign: no manifest = nothing was ever imported */ }
-    if (!Array.isArray(imports)) return [];
+    const imports = await this.readManifest();
+    if (!imports) return [];
     const removed: string[] = [];
-    for (const entry of imports as Array<{ name?: unknown; source?: unknown }>) {
-      if (entry?.source !== 'claude-code' || typeof entry.name !== 'string' || keep.has(entry.name)) continue;
+    for (const entry of imports) {
+      if (entry?.source !== 'claude-code' || typeof entry.name !== 'string' || keep.has(entry.name) || !ours.has(entry.name)) continue;
       // WHY the name check: it becomes an argument; a manifest we do not fully trust must not smuggle in an option.
       if (!SAFE_PLUGIN_NAME.test(entry.name)) continue;
       const r = await this.agyCommand(agy, ['plugin', 'uninstall', entry.name]);
