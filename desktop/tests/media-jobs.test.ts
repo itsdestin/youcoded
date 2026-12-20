@@ -240,7 +240,9 @@ describe('Stop', () => {
   it('stops a poll that is in flight', async () => {
     pollFn.mockImplementation((_j: any, o: any) => new Promise((_res, rej) => o.signal.addEventListener('abort', () => rej(new MediaAbortError(true)))));
     await jobs.start(row());
-    await advance(6_000);
+    // WHY advanceParked, not advance: this poll never answers, so the poller can never be "idle" and advance() would burn its full real-time
+    // idle wait (up to 10 s) on every one-second step after the poll starts, which blew the 30 s test timeout under machine load.
+    await advanceParked(6_000);
     expect(pollFn).toHaveBeenCalledTimes(1);
     await jobs.stop(CHAT, 'm_0123456789abcdef');
     await advance(1_000);
