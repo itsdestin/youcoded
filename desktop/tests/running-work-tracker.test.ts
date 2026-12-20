@@ -159,4 +159,18 @@ describe('RunningWorkTracker', () => {
     r.hook(stop([['workflow', 'w']])); r.advance(5_000);
     expect(r.last()).toMatchObject({ settled: true, asOf: 1_000_000, items: [{ kind: 'workflow', toolUseId: 'tu' }] });
   });
+  it('a stop without a list cancels the pending "all over", and a later list starts tracking again', () => {
+    const r = rig();
+    r.hook(launch('A')); r.hook(stop([['subagent', 'A']])); r.hook({ hook_event_name: 'Stop' }); r.advance(60_000);
+    expect(r.sent.some((w) => w.settled)).toBe(false);
+    r.hook(stop([['subagent', 'A']]));
+    expect(shape(r.last())).toEqual(['agent']);
+  });
+  it('a helper ended with TaskStop is not brought back by its last tool hook', () => {
+    const r = rig();
+    r.hook(launch('A'));
+    r.hook({ hook_event_name: 'PostToolUse', tool_name: 'TaskStop', tool_response: { task_id: 'A' } });
+    r.hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', agent_id: 'A' });
+    expect(r.last().items).toEqual([]);
+  });
 });

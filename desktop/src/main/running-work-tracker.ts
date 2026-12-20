@@ -69,7 +69,8 @@ export class RunningWorkTracker {
     if (!sessionId || !this.deps.isClaude(sessionId)) return;
     const event = str(payload.hook_event_name);
     const agentId = str(payload.agent_id);
-    if (event !== 'SessionStart' && this.sessions.get(sessionId)?.noList) return;
+    // A list that does arrive later ends the opt-out (readList): one stop without it must not switch this off for good.
+    if (event !== 'SessionStart' && !Array.isArray(payload.background_tasks) && this.sessions.get(sessionId)?.noList) return;
     switch (event) {
       case 'SessionStart':
         // A new process: everything the old one ran died with it. /clear and /compact stay inside the same process.
@@ -182,6 +183,7 @@ export class RunningWorkTracker {
       this.send(sessionId, s, false);
     } else if (tool === 'TaskStop' && (id = str(r.task_id))) {
       const s = this.sessions.get(sessionId);
+      if (s?.names.has(id)) s.stoppedAt.set(id, this.now()); // its last tool hook may still be on its way
       if (s?.items.delete(id)) this.send(sessionId, s, false);
     }
   }
@@ -193,12 +195,14 @@ export class RunningWorkTracker {
       // An older Claude Code: with no list to correct a missed end, a helper could read "working" forever. Its cards decide.
       const s = this.session(sessionId);
       s.noList = true;
+      this.disarm(s); // an armed timer would still say "everything is over"
       s.items.clear();
       this.send(sessionId, s, false);
       return;
     }
     const s = this.session(sessionId);
     s.listedAt = this.now();
+    s.noList = false;
     const before = new Map(s.items);
     const next: SessionWork['items'] = new Map();
     let readable = true;
