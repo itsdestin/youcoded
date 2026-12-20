@@ -61,7 +61,6 @@ export const ttsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.TTS_STATUS, kind: 'handle', handler: (_p, ctx) => status(ctx) }),
   // WHY the voice named in the request, Kokoro when none: the page's download and remove calls meant Kokoro before the basic voice existed.
   defineChannel({ name: IPC.TTS_DOWNLOAD, kind: 'handle', desktopOnly: true, handler: (p, ctx) => getTtsService(p?.engine === 'basic' ? 'basic' : 'kokoro').download(windowOf(ctx)) }),
-  defineChannel({ name: IPC.TTS_REMOVE, kind: 'handle', desktopOnly: true, handler: (p) => getTtsService(p?.engine === 'basic' ? 'basic' : 'kokoro').remove() }),
   defineChannel({
     name: IPC.TTS_SPEAK, kind: 'handle',
     handler: async (p, ctx): Promise<TtsSpeakResult> => {

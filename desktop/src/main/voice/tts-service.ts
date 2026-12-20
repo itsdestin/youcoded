@@ -58,8 +58,13 @@ export class TtsService {
     const why = this.d.unsupportedReason();
     if (why) return { state: 'unavailable', reason: why };
     if (this.dl) return this.dl;
-    return this.d.assets.fileSetInstalled(this.d.fileSet) ? { state: 'ready' } : { state: 'needs-download', sizeMb: this.d.sizeMb ?? TTS_MODEL_MB };
+    // WHY a short cache: the settings card asks for both voices' state on every status call, and each answer is synchronous file reads on the thread that serves every window.
+    // A few seconds old is fine for a card; `speak` still checks the disk itself, and a finished download clears this.
+    const now = Date.now();
+    if (!this.installedCache || now - this.installedCache.at > 5000) this.installedCache = { at: now, installed: this.d.assets.fileSetInstalled(this.d.fileSet) };
+    return this.installedCache.installed ? { state: 'ready' } : { state: 'needs-download', sizeMb: this.d.sizeMb ?? TTS_MODEL_MB };
   }
+  private installedCache: { at: number; installed: boolean } | null = null;
 
   /** The one-time download; progress goes to the window that pressed Download. A second press joins the first. */
   download(windowId: number): Promise<{ ok: boolean; error?: string }> {
@@ -75,7 +80,7 @@ export class TtsService {
       else this.dl = null;
       push();
     }).then(() => ({ ok: true }), (e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
-      .then((r) => { this.dl = null; this.downloading = null; push(); this.waiting.clear(); return r; });
+      .then((r) => { this.dl = null; this.downloading = null; this.installedCache = null; push(); this.waiting.clear(); return r; });
     return this.downloading;
   }
 
@@ -124,15 +129,6 @@ export class TtsService {
     // WHY: Stop cannot interrupt a sound being made; if the process is stuck in one it is let go so the next reading starts clean.
     this.replaceIfStuck();
     this.armIdle();
-  }
-
-  /** The Remove voice control: let go of the speaking process, then delete the files. Not while it is downloading. */
-  async remove(): Promise<{ ok: boolean; error?: string }> {
-    if (this.downloading) return { ok: false, error: 'The voice is being downloaded right now.' };
-    if (this.reading) this.d.deliver(this.reading.windowId, { type: 'done', readId: this.reading.readId });
-    this.letGo(); // the process holds the files open on Windows
-    try { await this.d.assets.removeFileSet(this.d.fileSet); return { ok: true }; }
-    catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
   }
 
   shutdown(): void { this.letGo(); }

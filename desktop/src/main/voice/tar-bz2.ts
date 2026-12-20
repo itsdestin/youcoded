@@ -10,6 +10,8 @@ import { bunzip2File } from './bunzip2';
 const BLOCK = 512;
 /** WHY a cap: a long-name or extended-header entry is held whole in memory; real ones are a few hundred bytes, so anything larger is a damaged or hostile file. */
 const MAX_META_BYTES = 64 * 1024;
+/** WHY a ceiling on the total: a pinned archive is checked by hash, but a gzip file can still unpack to far more than it weighs; the biggest real one (Kokoro) is ~150 MB, so 1 GiB is a damaged or hostile file and the disk is never filled by it. */
+const MAX_UNPACKED_BYTES = 1024 ** 3;
 
 /** Join an archive name onto a folder, refusing any name that would land outside it (a downloaded file never chooses where it writes). */
 export function safeJoin(destDir: string, entryName: string): string {
@@ -28,7 +30,7 @@ export async function unpackTarBz2(archive: string, destDir: string, compression
   let longName: string | null = null;
   let current: { fh: fsp.FileHandle; left: number; pad: number } | null = null;
   let skipPad = 0;
-  let files = 0, ended = false;
+  let files = 0, ended = false, total = 0;
   const label = path.basename(archive);
 
   const text = (b: Buffer, from: number, len: number) => { const raw = b.subarray(from, from + len); const nul = raw.indexOf(0); return raw.subarray(0, nul === -1 ? raw.length : nul).toString('utf8'); };
@@ -81,6 +83,8 @@ export async function unpackTarBz2(archive: string, destDir: string, compression
       pending = pending.subarray(BLOCK);
       if (type === '5') { await fsp.mkdir(safeJoin(destDir, name), { recursive: true }); continue; }
       if (type !== '0' && type !== '\0') throw new Error(`${label} contains "${name}", which is a kind of entry this app does not unpack (tar type "${type}"). The download was not installed.`);
+      total += size;
+      if (total > MAX_UNPACKED_BYTES) throw new Error(`${label} would unpack to more than this app allows. The download was not installed.`);
       const target = safeJoin(destDir, name);
       await fsp.mkdir(path.dirname(target), { recursive: true });
       current = { fh: await fsp.open(target, 'w'), left: size, pad };

@@ -59,7 +59,10 @@ export default function ReadAloudVoice() {
   const mounted = useRef(true);
   const store = readAloud();
   const reading = useReadAloud(store);
-  useEffect(() => () => { mounted.current = false; audio.current?.pause(); if (store.get().key === SAMPLE_KEY) void store.stop(); }, [store]);
+  // WHY mounted is set true here too: React's dev double-mount runs the cleanup once before the real mount, which left every late answer ignored for good.
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; audio.current?.pause(); if (store.get().key === SAMPLE_KEY) void store.stop(); }; }, [store]);
+  // WHY one stop for every way out: the list closing, a row chosen, the tab switching and the cloud sample starting must all end a sample that is playing (owner: playing another interrupts the first).
+  const stopSample = () => { audio.current?.pause(); if (store.get().key === SAMPLE_KEY && store.get().phase === 'reading') void store.stop(); };
 
   const loadStatus = () => window.claude.tts.status().then((s) => { if (mounted.current) setStatus(s); }).catch(() => {});
   const load = () => {
@@ -113,6 +116,7 @@ export default function ReadAloudVoice() {
   function playSample(value: string) {
     // Pressing the row that is playing stops it; pressing any other row starts that one (the store stops the first: one reading at a time).
     if (sampleActive && playingRow === value) { void store.stop(); return; }
+    audio.current?.pause(); // a cloud sample still playing
     setPlayingRow(value);
     void store.start(SAMPLE_KEY, SAMPLE_TEXT, null, settingsFor(value));
   }
@@ -153,18 +157,32 @@ export default function ReadAloudVoice() {
   const downloadMb = (e: 'builtin' | 'basic') => (stateOf(e)?.state === 'needs-download' ? (stateOf(e) as { sizeMb: number }).sizeMb : e === 'basic' ? BASIC_VOICE_DOWNLOAD_MB : READ_ALOUD_VOICE_DOWNLOAD_MB);
   // WHY the sample starts the download (not the pick): choosing a voice must never begin a 100 MB download by surprise. The one-line strip says the size and has a Download
   // button; pressing it asks the store for a sample of the picked voice, which answers with the same first-time offer a real reading would, then downloads and plays it.
+  const pendingOffer = sampleHere && reading.phase === 'offer' ? reading.offer : null;
   const downloadSelected = async () => {
-    if (store.get().key === SAMPLE_KEY && store.get().phase === 'offer') await store.download();
-    else { setPlayingRow(selected); await store.start(SAMPLE_KEY, SAMPLE_TEXT, null, settingsFor(selected)); if (store.get().phase === 'offer') await store.download(); }
+    const cur = store.get();
+    // WHY the engine check: a sample offer for ANOTHER voice may be waiting (its row's play was pressed); Download here must fetch the voice this line names, never that one.
+    const wanted = selectedEngine === 'basic' ? 'basic' : 'builtin';
+    if (cur.key === SAMPLE_KEY && cur.phase === 'offer' && cur.offer?.engine === wanted) await store.download();
+    else {
+      if (cur.key === SAMPLE_KEY && cur.phase === 'offer') store.dismissOffer();
+      setPlayingRow(selected); await store.start(SAMPLE_KEY, SAMPLE_TEXT, null, settingsFor(selected)); if (store.get().phase === 'offer') await store.download(); }
     void loadStatus(); // the voice is on the computer now: the line stops asking for a download
   };
   let line: React.ReactNode;
   if (sampleHere && reading.phase === 'downloading') {
     line = <div className="space-y-1"><ProgressBar percent={reading.percent} showLabel aria-label="Voice download" /><p className="text-2xs text-fg-muted">Getting the voice ready. It plays a sample when it is done.</p></div>;
   } else if (sampleHere && reading.phase === 'offer' && reading.downloadFailed) {
-    line = <ErrorState message="The voice download didn't finish." details={reading.error ?? undefined} onRetry={() => { void downloadSelected(); }} />;
+    line = <ErrorState message="The voice download didn't finish." details={reading.error ?? undefined} onRetry={() => { void store.download().then(() => loadStatus()); }} />;
   } else if (sampleFailed) {
     line = <ErrorState message={sampleFailed} onRetry={() => { void store.retry(); }} />;
+  } else if (pendingOffer) {
+    // WHY drawn here: pressing play on a row whose voice is not on the computer has no chat to show the first-time card in, so the answer is this line, naming that voice's size.
+    line = (
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-2xs text-fg-muted min-w-0">{pendingOffer.engine === 'basic' ? 'The YouCoded basic voice' : 'Kokoro'} is not downloaded yet (about {pendingOffer.sizeMb} MB).</p>
+        <Button variant="primary" size="sm" className="shrink-0" onClick={() => { void store.download().then(() => loadStatus()); }}>Download</Button>
+      </div>
+    );
   } else if (tier === 'cloud') {
     line = null;
   } else if (selectedState?.state === 'unavailable') {
@@ -197,6 +215,7 @@ export default function ReadAloudVoice() {
   const play = async () => {
     if (!maker || !voice || sampling) return;
     setSampling(true); setSampleError(null);
+    if (store.get().key === SAMPLE_KEY && store.get().phase === 'reading') void store.stop(); // a built-in sample still playing
     try {
       const r = await window.claude.tts.speak({ readId: `sample_${Date.now().toString(36)}`, sentences: [SAMPLE_TEXT], from: 0, sample: { makerId: maker.id, voice } });
       if (!r.ok) throw new Error('error' in r ? r.error : 'The sample could not be made.');
@@ -214,13 +233,13 @@ export default function ReadAloudVoice() {
       <h3 className="text-xs font-medium text-fg">Read-aloud voice</h3>
       <div className="space-y-3">
         <SegmentedTabs aria-label="Read-aloud voice" variant="nested" value={tab} tabs={[{ id: 'builtin', label: 'Built-in voices' }, { id: 'cloud', label: 'Cloud voices' }]}
-          onChange={(t) => { if (t === 'cloud') save({ mode: 'cloud' }); else if (tab === 'cloud') backToBuiltin(); }} />
+          onChange={(t) => { stopSample(); if (t === 'cloud') save({ mode: 'cloud' }); else if (tab === 'cloud') backToBuiltin(); }} />
         {error && <ErrorState message={error} onRetry={load} />}
 
         {tab === 'builtin' && (
           <div className="space-y-2">
             <Select size="sm" aria-label="Read-aloud voice" value={selected} options={rows.map(({ engine: _e, ...o }) => o)}
-              onChange={(v) => { const { engine } = parseRow(v); void engine; save(settingsFor(v)); }} />
+              onChange={(v) => { stopSample(); if (store.get().key === SAMPLE_KEY && store.get().phase === 'offer') store.dismissOffer(); save(settingsFor(v)); }} onOpenChange={(o) => { if (!o) stopSample(); }} />
             {line}
           </div>
         )}

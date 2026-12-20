@@ -46,7 +46,7 @@
     "main/engine/engine-manager.ts": 2138,
     "renderer/components/ResumeBrowser.tsx": 2074,
     "renderer/components/SessionDrawer.tsx": 1614,
-    "main/preload.ts": 2720,
+    "main/preload.ts": 2718,
     "renderer/components/StatusBar.tsx": 1812,
     "renderer/components/ToolCard.tsx": 1829,
     "main/doc-comments/docx-comments.ts": 2031,

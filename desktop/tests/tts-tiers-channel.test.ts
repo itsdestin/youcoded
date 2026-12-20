@@ -9,8 +9,8 @@ const basicDownload = vi.fn(async () => ({ ok: true }));
 // WHY two fakes: the page's request names which voice (Kokoro or the YouCoded basic voice) a reading, download or status is for.
 vi.mock('../src/main/voice/tts-handlers', () => ({
   getTtsService: (kind?: string) => kind === 'basic'
-    ? { speak: basicSpeak, stop: vi.fn(), builtinState: () => ({ state: 'needs-download', sizeMb: 13 }), download: basicDownload, remove: vi.fn(), ack: vi.fn() }
-    : { speak: builtinSpeak, stop: vi.fn(), builtinState: () => ({ state: 'ready' }), download, remove: vi.fn(), ack: vi.fn() },
+    ? { speak: basicSpeak, stop: vi.fn(), builtinState: () => ({ state: 'needs-download', sizeMb: 13 }), download: basicDownload, ack: vi.fn() }
+    : { speak: builtinSpeak, stop: vi.fn(), builtinState: () => ({ state: 'ready' }), download, ack: vi.fn() },
   basicDefaultsToThisComputer: () => true,
 }));
 

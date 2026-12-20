@@ -326,7 +326,6 @@ const IPC = {
   MEDIA_PREFS_SET: 'media:prefs-set',
   TTS_STATUS: 'tts:status',
   TTS_DOWNLOAD: 'tts:download',
-  TTS_REMOVE: 'tts:remove',
   TTS_SPEAK: 'tts:speak',
   TTS_STOP: 'tts:stop',
   TTS_ACK: 'tts:ack',
@@ -2144,7 +2143,6 @@ contextBridge.exposeInMainWorld('claude', {
     status: () => ipcRenderer.invoke(IPC.TTS_STATUS),
     // WHY the voice is named: Kokoro and the YouCoded basic voice are separate downloads; naming none means Kokoro (what these meant before the basic voice).
     download: (engine?: string) => ipcRenderer.invoke(IPC.TTS_DOWNLOAD, engine ? { engine } : undefined),
-    remove: (engine?: string) => ipcRenderer.invoke(IPC.TTS_REMOVE, engine ? { engine } : undefined),
     speak: (req: Record<string, unknown>) => ipcRenderer.invoke(IPC.TTS_SPEAK, req),
     stop: (readId: string) => ipcRenderer.invoke(IPC.TTS_STOP, { readId }),
     ack: (readId: string, seq: number) => ipcRenderer.send(IPC.TTS_ACK, { readId, seq }),

@@ -59,4 +59,18 @@ describe('unpackTarBz2', () => {
     const arc2 = path.join(tmp, 'd.tgz'); execFileSync('tar', ['-czf', arc2, '-C', src, 'package']);
     await expect(unpackTarBz2(arc2, path.join(tmp, 'out4'), 'gz')).rejects.toThrow(/does not unpack/);
   });
+
+  // Review nit 10: a gzip file can unpack to far more than it weighs.
+  it('refuses an archive whose files add up past the ceiling, before writing them', async () => {
+    const h = Buffer.alloc(512);
+    h.write('package/huge.bin', 0); h.write('0000644\0', 100); h.write('00000000000\0', 108 + 0); // mode
+    h.write((2 * 1024 ** 3).toString(8).padStart(11, '0') + '\0', 124);
+    h.write('0', 156); h.write('        ', 148);
+    let sum = 0; for (const b of h) sum += b;
+    h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
+    const arc = path.join(tmp, 'huge.tgz'); fs.writeFileSync(arc, require('zlib').gzipSync(h));
+    const out = path.join(tmp, 'outhuge'); fs.mkdirSync(out);
+    await expect(unpackTarBz2(arc, out, 'gz')).rejects.toThrow(/more than this app allows/);
+    expect(fs.existsSync(path.join(out, 'package', 'huge.bin'))).toBe(false);
+  });
 });

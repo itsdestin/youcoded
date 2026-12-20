@@ -122,13 +122,12 @@ export type TtsSpeakResult =
   | { ok: false; needs: 'download' }
   | { ok: false; error: string; kind?: 'no-account' | 'limit' | 'stopped' | 'failed' };
 
-/** Which downloadable voice a download or remove is for; absent = Kokoro (what the calls meant before the basic voice existed). */
+/** Which downloadable voice a download is for; absent = Kokoro (what the calls meant before the basic voice existed). */
 export interface TtsVoiceRef { engine?: 'builtin' | 'basic' }
 
 export interface TtsChannelTypes {
   'tts:status': { request: void; response: TtsStatus };
   'tts:download': { request: TtsVoiceRef | void; response: { ok: boolean; error?: string } };
-  'tts:remove': { request: TtsVoiceRef | void; response: { ok: boolean; error?: string } };
   'tts:speak': { request: TtsSpeakRequest; response: TtsSpeakResult };
   'tts:stop': { request: { readId: string }; response: { ok: true } };
   /** The page has finished playing this sentence's sound; the voice may make another (a bounded queue). */
@@ -138,8 +137,6 @@ export interface TtsChannelTypes {
 export interface TtsBridge {
   status: () => Promise<TtsStatus>;
   download: (engine?: 'builtin' | 'basic') => Promise<{ ok: boolean; error?: string }>;
-  /** Take a downloaded voice off this computer (no screen calls it today: the card's Remove voice button was dropped on 2026-12-20; kept for the backend and tests). */
-  remove: (engine?: 'builtin' | 'basic') => Promise<{ ok: boolean; error?: string }>;
   speak: (req: TtsSpeakRequest) => Promise<TtsSpeakResult>;
   stop: (readId: string) => Promise<{ ok: true }>;
   ack: (readId: string, seq: number) => void;

@@ -54,6 +54,8 @@ export type SelectProps = {
    * layer scale is correct for the settings panels.
    */
   escapeHost?: boolean;
+  /** Told when the list opens or closes (the Read-aloud card stops a playing sample when it closes). */
+  onOpenChange?: (open: boolean) => void;
 };
 
 export function Select({
@@ -66,6 +68,7 @@ export function Select({
   className = '',
   menuClassName = '',
   escapeHost = false,
+  onOpenChange,
   'aria-label': ariaLabel,
 }: SelectProps) {
   const [open, setOpen] = useState(false);
@@ -84,6 +87,8 @@ export function Select({
   const valueRef = useRef(value); valueRef.current = value;
   // WHY a flag: only the keyboard (and opening) should scroll the highlighted row into view. Doing it for every highlight change made hovering near an edge scroll the list under the mouse.
   const scrollToActive = useRef(false);
+  // WHY: scrolling the list under a resting mouse fires mouseenter on whatever slides beneath it, which stole the highlight from the keyboard.
+  const keyScrolledAt = useRef(0);
 
   // The menu is exactly the trigger's width and centered under it — for equal
   // widths that means aligning their horizontal centers (left = center -
@@ -112,15 +117,24 @@ export function Select({
     const i = optionsRef.current.findIndex((o) => o.value === valueRef.current);
     scrollToActive.current = true;
     setActiveIndex(i === -1 ? 0 : i);
+    // WHY the rect is dropped on close: a stale one made the list mount in the same pass as the highlight reset, so it scrolled to the OLD highlighted row on a second open.
+    return () => setRect(null);
   }, [open]);
+
+  const onOpenChangeRef = useRef(onOpenChange); onOpenChangeRef.current = onOpenChange;
+  const firstRun = useRef(true);
+  useEffect(() => { if (firstRun.current) { firstRun.current = false; return; } onOpenChangeRef.current?.(open); }, [open]);
 
   // The selected option can be dozens deep — RuntimeBinding's model select
   // renders whatever a provider's catalog returns, and OpenRouter-style
   // providers return a lot. Without this the menu opens scrolled to the top with
   // the current value nowhere in sight.
+  // WHY menuMounted in the deps: the list is drawn one pass AFTER `open` (it waits for the trigger's measurement), so on the first open the row did not exist yet when this ran,
+  // the flag was spent on nothing, and the list opened at the top.
+  const menuMounted = open && rect !== null;
   useLayoutEffect(() => {
-    if (open && scrollToActive.current) { scrollToActive.current = false; activeRef.current?.scrollIntoView({ block: 'nearest' }); }
-  }, [open, activeIndex]);
+    if (menuMounted && scrollToActive.current && activeRef.current) { scrollToActive.current = false; activeRef.current.scrollIntoView({ block: 'nearest' }); }
+  }, [menuMounted, activeIndex]);
 
   // All six call sites live inside scrollable settings panels, so a menu
   // positioned once on open drifts away from its trigger as soon as the panel
@@ -175,6 +189,7 @@ export function Select({
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (open && e.key !== 'ArrowRight') keyScrolledAt.current = Date.now();
     if (!open) {
       if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
         e.preventDefault();
@@ -230,7 +245,8 @@ export function Select({
       ta.buffer = now - ta.at < 500 ? ta.buffer + e.key.toLowerCase() : e.key.toLowerCase();
       ta.at = now;
       const hit = options.findIndex(
-        (o) => !o.disabled && o.label.toLowerCase().startsWith(ta.buffer),
+        // WHY the part after "·" too: rows read "Engine · Voice", and people type the voice's name.
+        (o) => { if (o.disabled) return false; const l = o.label.toLowerCase(); return l.startsWith(ta.buffer) || l.split(' · ').slice(1).join(' · ').startsWith(ta.buffer); },
       );
       if (hit !== -1) { scrollToActive.current = true; setActiveIndex(hit); }
     }
@@ -239,7 +255,7 @@ export function Select({
   // WHY stable handlers that read the latest through refs: every row is memoised (SelectRow), so a hover redraws only the two rows whose look changes, not all of
   // them (150 voices in the Read-aloud list). Fresh closures per render would defeat that.
   const commitRef = useRef(commit); commitRef.current = commit;
-  const hoverRow = useCallback((i: number) => { if (!optionsRef.current[i]?.disabled) setActiveIndex(i); }, []);
+  const hoverRow = useCallback((i: number) => { if (Date.now() - keyScrolledAt.current < 100) return; if (!optionsRef.current[i]?.disabled) setActiveIndex(i); }, []);
   const pickRow = useCallback((i: number) => commitRef.current(i), []);
   const actionRow = useCallback((i: number) => optionsRef.current[i]?.action?.onClick(), []);
 
@@ -299,6 +315,7 @@ export function Select({
             <div
               role="listbox"
               aria-label={ariaLabel}
+              aria-description={options.some((o) => o.action) ? 'Press Right Arrow on a voice to hear a sample.' : undefined}
               // overscroll-contain: wheeling or swiping past the end of the list must not scroll the Settings panel behind it.
               className="scroll-mask p-1 max-h-64 overflow-y-auto overscroll-contain"
               onKeyDown={onKeyDown}
@@ -363,6 +380,7 @@ const SelectRow = React.memo(function SelectRow(p: {
             tabIndex={-1}
             aria-label={actionLabel}
             aria-pressed={actionActive}
+            aria-keyshortcuts="ArrowRight"
             // WHY mousedown is stopped: it would move focus off the trigger (and the list's keys), and the row's own handlers must never see this press.
             onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
             onClick={(e) => { e.stopPropagation(); p.onAction(index); }}

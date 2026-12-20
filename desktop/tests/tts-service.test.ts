@@ -34,7 +34,8 @@ function build(over: { installed?: boolean; platformOk?: boolean; kind?: 'kokoro
     isWindowAlive: (id) => alive.has(id),
     unsupportedReason: () => (over.platformOk === false ? 'Not available on this computer (win32 arm64).' : null),
   });
-  return { svc, pushed, workers, alive, removedCount: () => removed, progress: () => installProgress!, finish: () => finishInstall!() };
+  const reads = { n: 0 }; const origCheck = (svc as any).d.assets.fileSetInstalled; (svc as any).d.assets.fileSetInstalled = (x: any) => { reads.n++; return origCheck(x); };
+  return { reads, svc, pushed, workers, alive, removedCount: () => removed, progress: () => installProgress!, finish: () => finishInstall!() };
 }
 const speak = (over: Record<string, unknown> = {}) => ({ readId: 'r1', sentences: ['One.', 'Two.'], from: 0, ...over });
 
@@ -202,23 +203,6 @@ describe('TtsService', () => {
     t.finish(); await a; await b;
   });
 
-  it('removing the voice stops a reading, deletes the files and then reads as not downloaded', async () => {
-    const t = build();
-    await t.svc.speak(1, speak());
-    expect(await t.svc.remove()).toEqual({ ok: true });
-    expect(t.removedCount()).toBe(1);
-    expect(t.workers[0].killed).toBe(true);
-    expect(t.svc.builtinState()).toMatchObject({ state: 'needs-download' });
-  });
-
-  it('refuses to remove the voice while it is downloading', async () => {
-    const t = build({ installed: false });
-    void t.svc.download(1);
-    await vi.waitFor(() => expect(t.progress()).toBeTruthy());
-    expect(await t.svc.remove()).toMatchObject({ ok: false });
-    expect(t.removedCount()).toBe(0);
-    t.finish();
-  });
 });
 
 // Owner report 2026-12-19: one very long piece held the engine for minutes; stop and every later speak queued behind it and nothing was ever heard.
@@ -311,5 +295,16 @@ describe('TtsService: an engine that is stuck', () => {
     vi.advanceTimersByTime(60 * MIN);
     await t.svc.speak(1, speak({ readId: 'r2' }));
     expect(t.workers).toHaveLength(1);
+  });
+
+  // Review item 8: the settings card asks for the state on every status call, and each answer was synchronous disk reads on the main thread.
+  it('answers the state from a short cache: many status calls read the disk once, and a finished download clears it', async () => {
+    const t = build({ installed: false });
+    for (let i = 0; i < 20; i++) t.svc.builtinState();
+    expect(t.reads.n).toBe(1);
+    const d = t.svc.download(1);
+    await vi.waitFor(() => expect(t.progress()).toBeTruthy());
+    t.finish(); await d;
+    expect(t.svc.builtinState()).toMatchObject({ state: 'ready' });
   });
 });

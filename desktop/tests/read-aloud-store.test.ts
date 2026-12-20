@@ -31,7 +31,6 @@ function setup(st: TtsStatus, speak?: (req: any) => Promise<TtsSpeakResult>, opt
   const bridge: TtsBridge = {
     status: vi.fn(async () => st),
     download: vi.fn(async () => ({ ok: true })),
-    remove: vi.fn(async () => ({ ok: true })),
     speak: vi.fn(speak ?? (async () => ({ ok: true as const, via: 'builtin' as const }))),
     stop: vi.fn(async () => ({ ok: true as const })),
     ack: vi.fn(),

@@ -515,7 +515,6 @@ export const IPC = {
   MEDIA_PREFS_SET: 'media:prefs-set',
   TTS_STATUS: 'tts:status',
   TTS_DOWNLOAD: 'tts:download',
-  TTS_REMOVE: 'tts:remove',
   TTS_SPEAK: 'tts:speak',
   TTS_STOP: 'tts:stop',
   TTS_ACK: 'tts:ack',

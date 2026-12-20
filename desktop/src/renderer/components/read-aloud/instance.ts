@@ -13,8 +13,8 @@ export function deviceVoiceEngine(): DeviceVoice { return (device ??= createDevi
 // it is looked up at call time so the store never holds a bridge that was swapped or not yet installed.
 const bridge: TtsBridge = {
   status: () => window.claude.tts.status(),
-  download: () => window.claude.tts.download(),
-  remove: () => window.claude.tts.remove(),
+  // WHY the engine is passed on: without it a basic-voice download fetched Kokoro (the main side reads which voice from this argument).
+  download: (engine) => window.claude.tts.download(engine),
   speak: (r) => window.claude.tts.speak(r),
   stop: (id) => window.claude.tts.stop(id),
   ack: (id, seq) => window.claude.tts.ack(id, seq),

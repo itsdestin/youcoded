@@ -76,3 +76,37 @@ describe('Select stays smooth with a long list', () => {
     expect(s.list.className).toContain('overscroll-contain');
   });
 });
+
+describe('Select opens on the chosen row (review MUST 1)', () => {
+  it('scrolls the chosen row into view on the first open and on the second', () => {
+    const scrollInto = vi.fn(); Element.prototype.scrollIntoView = scrollInto;
+    const r = render(<Select options={many} value="v100" onChange={() => {}} aria-label="Voice" />);
+    const t = r.getByRole('button', { name: 'Voice' });
+    fireEvent.click(t);
+    expect(scrollInto).toHaveBeenCalledTimes(1);
+    expect((scrollInto.mock.contexts[0] as HTMLElement).textContent).toContain('Voice 100');
+    fireEvent.keyDown(t, { key: 'Escape' }); fireEvent.click(t); // close then reopen
+    if (!r.queryByRole('listbox')) fireEvent.click(t);
+    expect(scrollInto.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect((scrollInto.mock.contexts[scrollInto.mock.calls.length - 1] as HTMLElement).textContent).toContain('Voice 100');
+  });
+  it('typeahead also matches the voice name after the dot', () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const opts = [{ value: 'a', label: 'Kokoro · Sarah' }, { value: 'b', label: 'Apple voices · Samantha' }];
+    const r = render(<Select options={opts} value="a" onChange={() => {}} aria-label="V" />);
+    const t = r.getByRole('button', { name: 'V' });
+    fireEvent.click(t);
+    for (const k of 'sam') fireEvent.keyDown(t, { key: k });
+    expect(r.getAllByRole('option')[1].className).toContain('bg-inset');
+  });
+});
+
+describe('Select row buttons are announced', () => {
+  it('names the Right Arrow shortcut on the button and on the list', () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    const r = render(<Select options={many.slice(0, 3)} value="v0" onChange={() => {}} aria-label="Voice" />);
+    fireEvent.click(r.getByRole('button', { name: 'Voice' }));
+    expect(r.getByRole('listbox').getAttribute('aria-description')).toMatch(/Right Arrow/);
+    expect(r.getAllByRole('button', { name: /^Play 0/ })[0].getAttribute('aria-keyshortcuts')).toBe('ArrowRight');
+  });
+});

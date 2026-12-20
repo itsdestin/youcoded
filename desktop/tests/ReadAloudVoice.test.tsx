@@ -5,8 +5,8 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
 const engine = vi.hoisted(() => ({ status: { available: true, voices: [{ id: 'v-a', name: 'Alice', lang: 'en-US' }, { id: 'v-b', name: 'Bob', lang: 'en-GB' }] } as any }));
 const fakeStore = vi.hoisted(() => {
-  const f: any = { start: vi.fn(async () => {}), stop: vi.fn(async () => {}), download: vi.fn(async () => {}), retry: vi.fn(async () => {}), state: { phase: 'idle', key: null, error: null } as any, listeners: new Set<() => void>() };
-  f.api = { start: f.start, stop: f.stop, download: f.download, retry: f.retry, get: () => f.state, subscribe: (l: () => void) => { f.listeners.add(l); return () => f.listeners.delete(l); }, readingKey: () => null };
+  const f: any = { start: vi.fn(async () => {}), stop: vi.fn(async () => {}), download: vi.fn(async () => {}), retry: vi.fn(async () => {}), dismissOffer: vi.fn(), state: { phase: 'idle', key: null, error: null } as any, listeners: new Set<() => void>() };
+  f.api = { start: f.start, stop: f.stop, download: f.download, retry: f.retry, dismissOffer: f.dismissOffer, get: () => f.state, subscribe: (l: () => void) => { f.listeners.add(l); return () => f.listeners.delete(l); }, readingKey: () => null };
   return f;
 });
 vi.mock('../src/renderer/components/read-aloud/instance', () => ({
@@ -226,5 +226,53 @@ describe('the Cloud voices tab', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Cloud voices' }));
     await screen.findByText('Uses the cloud voice set up on your computer. It costs a little each time.');
     expect(screen.queryByText('Service')).toBeNull();
+  });
+});
+
+describe('review follow-ups (card 267)', () => {
+  const push = (st: any) => { fakeStore.state = st; fakeStore.listeners.forEach((l: () => void) => l()); };
+  it('play on a voice that is not downloaded shows THAT voice\'s size and a Download button under the list, and Download fetches that one', async () => {
+    install({ mode: 'basic', builtin: { state: 'needs-download', sizeMb: 104 } });
+    render(<ReadAloudVoice />);
+    await openList();
+    fireEvent.click(await screen.findByRole('button', { name: 'Play a sample of Kokoro · Sarah (American)' }));
+    push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'builtin', sizeMb: 104 } });
+    await screen.findByText('Kokoro is not downloaded yet (about 104 MB).');
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(fakeStore.download).toHaveBeenCalled());
+    expect(fakeStore.start).not.toHaveBeenCalledWith('read-aloud-sample', expect.anything(), null, { mode: 'basic', basicVoice: 'en-us' });
+  });
+  it('Download for the picked voice never takes over a pending offer for another voice', async () => {
+    install({ mode: 'basic', basic: { state: 'needs-download', sizeMb: 13 } });
+    fakeStore.start.mockImplementation(async () => { push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'basic', sizeMb: 13 } }); });
+    render(<ReadAloudVoice />);
+    // a stale offer for Kokoro is waiting, then the person picks the basic voice
+    push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'builtin', sizeMb: 104 } });
+    await openList();
+    fireEvent.click(await screen.findByRole('option', { name: /YouCoded basic · British$/ }));
+    expect(fakeStore.dismissOffer).toHaveBeenCalled();
+    push({ phase: 'idle', key: null, error: null });
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(fakeStore.start).toHaveBeenCalled());
+    expect(fakeStore.start.mock.calls.at(-1)![3]).toMatchObject({ mode: 'basic' });
+    fakeStore.start.mockImplementation(async () => {});
+  });
+  it('closing the list, switching tab or choosing a row stops a sample that is playing', async () => {
+    install({ mode: 'basic' });
+    render(<ReadAloudVoice />);
+    await openList();
+    push({ phase: 'reading', key: 'read-aloud-sample', sessionId: null, error: null });
+    fakeStore.stop.mockClear();
+    fireEvent.mouseDown(document.body); // an outside click closes the list
+    await waitFor(() => expect(fakeStore.stop).toHaveBeenCalled());
+    fakeStore.stop.mockClear();
+    fireEvent.click(screen.getByRole('tab', { name: 'Cloud voices' }));
+    expect(fakeStore.stop).toHaveBeenCalled();
+  });
+  it('a Linux computer keeps Kokoro for someone who chose it before', async () => {
+    install({ mode: 'builtin', defaultTier: 'basic', builtinVoice: 3 });
+    render(<ReadAloudVoice />);
+    await screen.findByText('Natural-sounding. Needs a reasonably fast computer.');
+    expect(screen.getByLabelText('Read-aloud voice', { selector: 'button' }).textContent).toContain('Kokoro · Sarah');
   });
 });

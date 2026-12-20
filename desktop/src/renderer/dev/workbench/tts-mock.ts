@@ -35,7 +35,7 @@ function installFakeSpeechEngine(): void {
 export function createTtsMock(): { tts: TtsBridge; prefsGet: () => Promise<{ readAloud: ReadAloudSettings }>; prefsSet: (p: Partial<ReadAloudSettings>) => Promise<{ readAloud: ReadAloudSettings }> } {
   // WHY `openrouter`: draws the Cloud card with OpenRouter already picked as the service.
   let settings: ReadAloudSettings = { mode: story() === 'cloud' || story() === 'openrouter' ? 'cloud' : story() === 'device' || story() === 'phone' || story() === 'browser' || story() === 'novoice' || story() === 'none' ? 'device' : story() === 'builtin' || story() === 'kokoro-offer' ? 'builtin' : null, builtinVoice: null, deviceVoice: null, basicVoice: null, makerId: story() === 'openrouter' ? 'openrouter-voice' : null, voice: story() === 'openrouter' ? 'Kore' : null };
-  let removed = false;
+  const removed = false;
   installFakeSpeechEngine();
   let handler: (e: TtsEvent | DeviceTtsEvent) => void = () => {};
   const status = async (): Promise<TtsStatus> => {
@@ -58,7 +58,6 @@ export function createTtsMock(): { tts: TtsBridge; prefsGet: () => Promise<{ rea
         if (story() === 'downloading') { setTimeout(() => handler({ type: 'readiness', state: { state: 'downloading', percent: 42 } }), 0); return new Promise(() => {}); }
         return Promise.resolve({ ok: true });
       },
-      remove: async () => { removed = true; return { ok: true }; },
       speak: async () => ({ ok: true as const, via: 'builtin' as const }),
       stop: async () => ({ ok: true as const }),
       ack: () => {},
