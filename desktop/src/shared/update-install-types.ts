@@ -76,7 +76,9 @@ export type UpdateCachedDownloadResult = UpdateCachedDownload | UpdateDownloadin
 // WHY (2026-09-30 one-core R3-2): the beta-channel answer and the changelog answer were typed
 // inline in the window.claude type; the channel table's rows now share these.
 /** `betaChannel` is the saved answer (null = never chosen); `effective` is what the next check uses. */
-export interface UpdateBetaChannelState { betaChannel: boolean | null; effective: boolean }
+/** `unsupported: true` = this device has no update channel to choose (the iPhone: Apple alone updates the app), so the
+ *  "Get beta builds" row is hidden. */
+export interface UpdateBetaChannelState { betaChannel: boolean | null; effective: boolean; unsupported?: true }
 /** "Install updates automatically" (#183). `supported:false` = no in-app updater here (Android's
  *  headless backend; an unpackaged build without YOUCODED_DEV_FAKE_UPDATE=1): the row is hidden. */
 export type UpdateAutoInstallState = { supported: true; enabled: boolean } | { supported: false };

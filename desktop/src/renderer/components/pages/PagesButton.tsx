@@ -17,6 +17,7 @@
 //
 // Both call the artifact hooks, so like ProjectsButton they must render inside
 // ArtifactProvider (HeaderBar's only render site, App.tsx, does).
+import { pagesOffered } from './pages-offered';
 import React from 'react';
 import { useArtifactSelector, useArtifactDispatch } from '../../state/ArtifactContext';
 import { Tooltip } from '../ui';
@@ -35,6 +36,8 @@ export function PagesButton({ active = false }: { active?: boolean } = {}) {
   // Narrow selector (perf, 2026-09-23): redraws only when this flag flips.
   const inView = useArtifactSelector((s) => s.pageViewOpen && !s.pageFocus);
   const toggle = () => dispatch({ type: inView ? 'PAGE_VIEW_CLOSED' : 'PAGE_VIEW_OPENED' });
+  // Every header that shows this button (chat header, bare header, ScreenBand) loses it where Pages are not offered.
+  if (!pagesOffered()) return null;
   return (
     <Tooltip text={active ? 'Back to chat' : 'Pages'} placement="bottom">
       <button
@@ -58,7 +61,7 @@ export function PinnedPageButtons({ className = '' }: { className?: string } = {
   const focusedId = useArtifactSelector((s) => (s.pageViewOpen && s.pageFocus ? s.openPageId : null));
   const { pages } = usePages();
   const pinned = pages.filter((p) => p.pinned).slice(0, MAX_PINNED_PAGES);
-  if (pinned.length === 0) return null;
+  if (pinned.length === 0 || !pagesOffered()) return null;
   return (
     <>
       {pinned.map((p) => {

@@ -61,3 +61,6 @@ terminal-emulator-vendored/build/
 # Gradle's bundleWebUi task regenerates the folder before every APK build.
 app/src/main/assets/web/
 .superpowers/
+
+# Python's own cache
+__pycache__/

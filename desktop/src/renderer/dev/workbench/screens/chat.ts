@@ -309,6 +309,11 @@ export const CHAT: readonly ScreenEntry[] = [
   // The sign-in step's second page, one kind opened (deck first-run-2 P2-3).
   { name: 'first-run#signin-payg', tags: ['first-run', 'view'], params: { firstRun: 'AUTHENTICATE', signInPick: 'payg' } },
   // The sign-in choices in the Android app: the free row shows as "Coming soon" and cannot be opened (2026-11-25).
+  // Claude Code downloading on a phone after "Log in with Claude" (the box's first start, about 40 s on an iPhone).
+  { name: 'first-run#claude-installing-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing' }, newIn: 'after' as const },
+  { name: 'first-run#claude-getting-ready-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing', claudeStage: 'ready' }, newIn: 'after' as const },
+  { name: 'first-run#claude-downloading-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing', claudeStage: 'download' }, newIn: 'after' as const },
+  { name: 'first-run#claude-tools-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing', claudeStage: 'tools' }, newIn: 'after' as const },
   { name: 'first-run#authenticate-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android' }, newIn: 'after' as const },
   { name: 'first-run#installing', tags: ['first-run', 'view'], params: { firstRun: 'INSTALL_PREREQUISITES', prereqs: 'installing' } },
   { name: 'first-run#install-failed', tags: ['first-run', 'view'], params: { firstRun: 'INSTALL_PREREQUISITES', prereqs: 'failed' } },

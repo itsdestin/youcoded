@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { log } from './logger';
+import { hostOs } from './headless/host-bridge';
 import { isExpired, sanitizeAnnouncementText, type Announcement } from '../shared/announcement';
 
 /**
@@ -15,6 +16,13 @@ import { isExpired, sanitizeAnnouncementText, type Announcement } from '../share
  *   YYYY-MM-DD: message         -> expires at that date
  *   message                     -> never expires
  *   (empty or comments only)    -> no announcement
+ *
+ * Who a line is for (iPhone lifecycle fix, backend F-3: every iPhone showed the Android announcement): a line may start with
+ * a tag in square brackets naming the apps it is for, `[android]`, `[ios]`, `[desktop]`, several with commas, or `[all]`. The
+ * tag comes before the optional date: `[ios] 2027-01-31: message`. A line with NO tag is for the computer and Android apps only
+ * (every line written so far predates the iPhone app and meant them), so an iPhone shows only lines tagged for it. The first
+ * line that is for THIS app wins. A new tag must stay below any untagged line the older apps should show: they read the first
+ * line and would print the tag.
  *
  * Lifecycle bugs this service is responsible for preventing:
  *   - Fetch-time expiry filter: past-date lines are treated as empty so
@@ -45,12 +53,21 @@ function writeAtomic(data: Announcement): void {
   }
 }
 
+type AppKind = 'desktop' | 'android' | 'ios';
+function thisApp(): AppKind { return hostOs() ?? 'desktop'; }
+
 // Returns { message, expires? } for a valid unexpired line, or null for
 // empty/comments-only/expired input. Callers treat null as "clear the cache."
-function parseAnnouncement(text: string): { message: string; expires?: string } | null {
+function parseAnnouncement(text: string, app: AppKind = thisApp()): { message: string; expires?: string } | null {
   for (const line of text.split('\n')) {
-    const trimmed = line.trim();
+    let trimmed = line.trim();
     if (!trimmed || trimmed.startsWith('#')) continue;
+    const tagMatch = trimmed.match(/^\[((?:all|android|ios|desktop)(?:\s*,\s*(?:all|android|ios|desktop))*)\]\s*(.*)$/i) // only the known words: "[BETA] news" stays an ordinary line;
+    const tags = tagMatch ? tagMatch[1].toLowerCase().split(',').map(t => t.trim()).filter(Boolean) : null;
+    // Not for this app: look at the next line. Untagged lines are for the computer and Android apps (see the header).
+    if (tags ? !(tags.includes('all') || tags.includes(app)) : app === 'ios') continue;
+    if (tagMatch) trimmed = tagMatch[2].trim();
+    if (!trimmed) continue;
     const dateMatch = trimmed.match(/^(\d{4}-\d{2}-\d{2}): (.+)$/);
     if (dateMatch) {
       const expires = dateMatch[1];

@@ -27,12 +27,21 @@ describe('Help & feedback carries the development rows', () => {
     expect(screen.getByText(/^Roadmap$/)).toBeInTheDocument();
   });
 
+  // The iPhone has neither update switch (Apple updates the app): the group's list is empty, and the section hides
+  // itself through the stylesheet rule on it rather than showing an "Updates" heading over nothing.
+  it('hides the Updates group when the host offers neither update switch', () => {
+    renderHelp(); // this test's window.claude has no update channel at all
+    const section = screen.getByText('Updates').closest('section')!;
+    expect(section.className).toContain('has-[>div:empty]:hidden');
+    expect(section.querySelector(':scope > div')!.childElementCount).toBe(0);
+  });
+
   it('opens the GitHub issues URL when Known issues is clicked, and leaves Help open', () => {
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     const onClose = vi.fn();
     renderHelp({ onClose });
     fireEvent.click(screen.getByText(/^Known issues$/));
-    expect(openSpy).toHaveBeenCalledWith('https://github.com/itsdestin/youcoded/issues', '_blank');
+    expect(openSpy).toHaveBeenCalledWith('https://github.com/itsdestin/youcoded/issues', '_blank', 'noopener');
     // Card #142 (deck C-9): Help stays open behind the browser page.
     expect(onClose).not.toHaveBeenCalled();
     openSpy.mockRestore();

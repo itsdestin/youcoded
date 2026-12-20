@@ -1,7 +1,12 @@
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
+import { pagesOffered } from '../components/pages/pages-offered';
+
 import type { SkillEntry, ChipConfig, CommandEntry } from '../../shared/types';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { plainMessage } from '../utils/ipc-error';
+
+/** The bundled plugin behind /page-builder (shared/bundled-plugins.ts). */
+const PAGES_PLUGIN_ID = 'wecoded-pages-plugin';
 
 interface SkillState {
   installed: SkillEntry[];
@@ -144,7 +149,12 @@ export function SkillProvider({ children }: { children: ReactNode }) {
   // CommandDrawer itself so callers can apply category/search filters first.
   // The seed-favorites first-run logic still runs — it pre-populates the
   // favorites array so the drawer's Favorites section is non-empty on day 1.
-  const drawerSkills = useMemo(() => installed, [installed]);
+  // WHY one exception: where Pages are not offered (pages-offered.ts: the iPhone's first App Store version, card
+  // #90), the bundled /page-builder skill is left out, since everything it makes would have nowhere to show.
+  const drawerSkills = useMemo(
+    () => (pagesOffered() ? installed : installed.filter((s) => s.pluginName !== PAGES_PLUGIN_ID && s.id !== PAGES_PLUGIN_ID)),
+    [installed],
+  );
 
   // Stable references for pass-through IPC methods (no state dependencies)
   const getShareLink = useCallback((id: string) => window.claude.skills.getShareLink(id), []);

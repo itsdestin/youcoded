@@ -39,6 +39,7 @@
 // it back with the page still open.
 // First-run refinement (2026-09-23): keep the quoted decision above for pages
 // that exist; with none, the frame carries the former Manage pages welcome card.
+import WallpaperBackdrop from '../WallpaperBackdrop';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useArtifactSelector, useArtifactDispatch } from '../../state/ArtifactContext';
 import { useDismissTop, useEscClose } from '../../hooks/use-esc-close';
@@ -585,7 +586,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     // inert (fix round 2): kept but closed, nothing inside may take focus or the keyboard.
     <>
     <OfficeAlerts onReview={reviewOffice} />
-    <div className={`screen-view fixed inset-0 bg-panel z-40 flex flex-col ${open ? '' : 'invisible pointer-events-none'}`} aria-hidden={open ? undefined : true} inert={!open} data-screen-frame={workbenchScreenFrame()}>
+    <div className={`screen-view fixed inset-0 bg-panel z-40 flex flex-col${phoneLayout ? ' phone-page' : ''} ${open ? '' : 'invisible pointer-events-none'}`} aria-hidden={open ? undefined : true} inert={!open} data-screen-frame={workbenchScreenFrame()}>
+      {open && phoneLayout && <WallpaperBackdrop />}
       {open && <ScreenBand
         settingsOpen={settingsOpen}
         onToggleSettings={onToggleSettings}

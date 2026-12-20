@@ -2,6 +2,7 @@
 // Shares MarketplaceProvider with MarketplaceScreen (per design doc — do
 // not fork the context; install/uninstall must mutate one source of truth).
 
+import { usePhoneLayout } from '../../hooks/use-phone-layout';
 import React, { useCallback, useMemo, useState, useEffect } from "react";
 import { useMarketplace } from "../../state/marketplace-context";
 import { useEscClose } from "../../hooks/use-esc-close";
@@ -39,6 +40,8 @@ interface Props {
 export default function LibraryScreen({
   onExit, settingsOpen, onToggleSettings, settingsBadge, settingsDangerBadge, onOpenMarketplace, onOpenShareSheet, onOpenThemeShare, initialTab,
 }: Props) {
+  // The phone's one page surface (globals.css → "The phone page surface"), as every other tab.
+  const phonePage = usePhoneLayout();
   const mp = useMarketplace();
 
   // What a tab shows INSTEAD of its sections while it has nothing real to show.
@@ -185,7 +188,9 @@ export default function LibraryScreen({
   return (
     // WHY flex column with the band on top (H-1/H-5): the band stays put while only
     // the body under it scrolls, like Projects and Pages.
-    <div className="fixed inset-0 z-40 flex flex-col">
+    // data-tab-scope + data-tab-push (the scroller below): the phone's pull-up tab bar hides the part of the page it
+    // rises over (PhoneTabBar pushParts). Unmarked, the page showed through the bar's glass (Destin's iPhone, 2026-12-13).
+    <div data-tab-scope data-swipe-away={phonePage ? '' : undefined} className={`fixed inset-0 z-40 flex flex-col${phonePage ? ' phone-page' : ''}`}>
       {!mp.loading && <ScreenMark name="library" />}
       {!mp.loading && tab === 'themes' && <ScreenMark name="library/themes" />}
       {/* Pre-blurred wallpaper as a non-scrolling backdrop — pinned to the
@@ -207,7 +212,7 @@ export default function LibraryScreen({
           hero and filter bar showed the wallpaper sharp through them on Meadow Mist). The fade
           here needs a masked wallpaper copy laid over the page (the chat's ChatEdgeFade) — an
           open question for Destin, not decided here. */}
-      <div className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div data-tab-push className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {/* WHY no h1 or exit here (decisions "Full-screen titles", H-1; "Way back to
           chat", H-5): the band above names the screen, centred with its icon, and
           leaves by its light "Esc · Back to chat" (final-review#FV-6), like Projects and Pages. The

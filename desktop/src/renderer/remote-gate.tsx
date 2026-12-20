@@ -11,7 +11,7 @@
 // desktop bundle never evaluates it (the same reason remote-events.ts exists).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { markBootReady } from './boot-ready';
-import { Button, FieldError, TextInput } from './components/ui';
+import { Button, ErrorState, FieldError, TextInput } from './components/ui';
 import { BrandWordmark } from './components/brand/BrandLockup';
 import BrailleSpinner from './components/BrailleSpinner';
 import type { RemoteConnectionState, SavedKeySignInEvent, SignInFailure } from './remote-shim';
@@ -319,6 +319,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
   const [connected, setConnected] = useState(false);
   const [hasConnectedOnce, setHasConnectedOnce] = useState(false);
   const [savedKey, setSavedKey] = useState<SavedKey>('pending');
+  const [loadFailed, setLoadFailed] = useState(false);
   const [attempting, setAttempting] = useState(false);
   // Why the password box is back, when the computer stopped accepting this device.
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -432,6 +433,10 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
         if (e.type === 'refused' && e.reason === 'expired') setNotice(DEVICE_EXPIRED_NOTICE);
       });
       setSavedKey(started ? 'connecting' : 'none');
+    }).catch((err) => {
+      // WHY (webkit-code W2): a shim file that failed to load (a flaky connection) or an install that threw left "Loading YouCoded" on screen for good.
+      console.error('[remote-gate] could not start the page', err);
+      setLoadFailed(true);
     });
     // Once, for the page's life: the shim is a module-level singleton.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -459,6 +464,20 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
   // Once connected, keep showing the app even during transient disconnections.
   if ((connected || hasConnectedOnce) && resume === 'none') return <>{renderApp()}</>;
 
+  if (loadFailed) {
+    // Not a known cause: the page's own code did not finish starting. Reloading is the one thing that can help.
+    return (
+      <div className="fixed inset-0 flex items-center justify-center p-4">
+        <div className="w-full max-w-md">
+          <ErrorState
+            title="YouCoded didn’t finish loading"
+            explainer="The page didn’t finish starting. Try again."
+            onRetry={() => window.location.reload()}
+          />
+        </div>
+      </div>
+    );
+  }
   if (!shim || savedKey === 'pending') return <BootSpinner label="Loading YouCoded" />;
 
   // Android always auto-connects to local bridge — never show the password screen.

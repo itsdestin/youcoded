@@ -1,4 +1,5 @@
-import { execFile, execSync, spawn, ExecFileOptions } from 'child_process';
+import { claudeBox } from './claude-box';
+import { execFile, execSync, spawn, ExecFileOptions, type ChildProcess } from 'child_process';
 import { promisify } from 'util';
 import os from 'os';
 import path from 'path';
@@ -717,6 +718,14 @@ export async function detectGit(): Promise<DetectionResult> {
 
 /** Detect Claude Code CLI. */
 export async function detectClaude(): Promise<DetectionResult> {
+  // On an iPhone, Claude Code lives in the box, which installs it itself (claude-box.ts): ask it there.
+  const box = claudeBox();
+  if (box) {
+    try {
+      const version = (await box.runClaude(['--version'])).stdout.trim();
+      return { installed: true, version, path: 'claude' };
+    } catch (err) { return { installed: false, error: String(err) }; }
+  }
   // Resolve via PATH first (covers npm/global installs and a propagated PATH).
   // Fall back to the native installer's known absolute path so a brand-new
   // install is recognized even when its bin dir hasn't propagated to this
@@ -744,8 +753,8 @@ export async function detectClaude(): Promise<DetectionResult> {
 /** Detect whether Claude Code is authenticated. */
 export async function detectAuth(): Promise<DetectionResult> {
   try {
-    const claudePath = resolveClaudeCommand();
-    const { stdout } = await runCommand(claudePath, ['auth', 'status']);
+    const box = claudeBox();
+    const { stdout } = box ? await box.runClaude(['auth', 'status']) : await runCommand(resolveClaudeCommand(), ['auth', 'status']);
     // claude auth status prints JSON either way (older CLIs exit 0 when logged out, newer exit 1 — see the catch)
     const parsed = JSON.parse(stdout.trim());
     if (parsed.loggedIn === true) {
@@ -983,6 +992,10 @@ export async function ensureNode(): Promise<{ success: boolean; error?: string }
   // WHY remember a found Node: this runs before EVERY Claude Code / Terminal
   // session start, and detectNode spawns `node --version` each time.
   if (nodeFound) return { success: true };
+  // WHY (iPhone, build 20: "Node.js is needed for this kind of session and couldn't be installed"): Node is wanted
+  // here to run the session's worker program and Claude Code's helpers. With the box (claude-box.ts) the worker is a
+  // thread of the app and the box has its own Node, so there is nothing to find or install on the phone.
+  if (claudeBox()) return { success: true };
   if ((await detectNode()).installed) { nodeFound = true; return { success: true }; }
   if (!nodeInstallInFlight) {
     nodeInstallInFlight = installNode()
@@ -1258,6 +1271,13 @@ async function runClaudeBootstrap(): Promise<void> {
 const CLAUDE_INSTALL_LOCK_RETRIES = 3;
 
 export async function installClaude(): Promise<{ success: boolean; error?: string }> {
+  // WHY (iPhone): the box installs Claude Code itself as it starts (claude-box.ts). This is the one place a fresh
+  // phone's box is started for setup ("Log in with Claude", Destin 2026-12-13): installing is that start.
+  const box = claudeBox();
+  if (box) {
+    try { await box.ensure(); return { success: true }; }
+    catch (e) { return { success: false, error: String((e as Error)?.message ?? e) }; }
+  }
   try {
     log('INFO', 'prereq', 'Installing Claude Code via native installer...');
 
@@ -1365,7 +1385,9 @@ export function startOAuthLogin(): OAuthLogin {
   let nodePath = 'node';
   try { if (whichSync) nodePath = whichSync('node'); } catch { /* use bare 'node' */ }
 
-  const worker = spawn(nodePath, [workerPath], {
+  // On an iPhone the sign-in runs in the box, on the same kind of worker a session there uses (claude-box.ts).
+  const box = claudeBox();
+  const worker = box ? box.startWorker(`sign-in-${Date.now()}`) as ChildProcess : spawn(nodePath, [workerPath], {
     stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
     windowsHide: true,
   });

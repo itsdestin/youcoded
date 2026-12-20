@@ -62,6 +62,20 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
   });
 
+  // iPhone sweep F-5: setup finished offline saved the key but the catalogue could not load.
+  it('a saved provider whose models are not loaded yet says so, never "none set up"', async () => {
+    bridge(
+      vi.fn().mockResolvedValue([{ id: 'openrouter', type: 'openrouter', label: 'OpenRouter', ready: true }]),
+      vi.fn().mockResolvedValue([]),
+    );
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    await openPanel();
+
+    expect(await screen.findByText(/provider is saved, but its list of models could not be loaded/i)).toBeInTheDocument();
+    expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
   it('Retry loads again, and a real empty result may then say none are set up', async () => {
     const list = vi.fn().mockRejectedValueOnce(new Error('not readable')).mockResolvedValue([]);
     bridge(list, vi.fn().mockResolvedValue([]));
@@ -1033,5 +1047,41 @@ describe('ModelPicker — Check for new models on an empty search', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Check for new models' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: /Check for new models|Checking/ })).toBeNull());
     expect(screen.queryByText(/Couldn't reach/)).toBeNull();
+  });
+});
+
+// ── The keyboard on a phone ──────────────────────────────────────────────────
+/**
+ * Destin, 2026-12-14, on his iPhone: tapping the model search made the keyboard appear and "close" the panel. Measured on
+ * the phone, it never closed: the page does not resize for the keyboard, so the panel opened BELOW the Model button, where
+ * the keyboard then sat. The panel must be placed by the VISIBLE height (visualViewport), not the layout height.
+ */
+describe('ModelPicker — placed in the visible area when a keyboard shortens it', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  it('opens upward when the keyboard leaves no room below the button, and moves when the visible area changes', async () => {
+    (globalThis as any).window.claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn().mockResolvedValue([]), catalog: vi.fn().mockResolvedValue([]) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    const listeners = new Set<() => void>();
+    const vv = { height: 800, offsetTop: 0, addEventListener: (_: string, f: () => void) => listeners.add(f), removeEventListener: (_: string, f: () => void) => listeners.delete(f) };
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+    Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+    const rect = { top: 300, bottom: 340, left: 20, right: 360, width: 340, height: 40, x: 20, y: 300, toJSON: () => ({}) };
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect as DOMRect);
+    try {
+      render(<ModelPicker value={null} onSelect={() => {}} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+      const panel = () => document.querySelector('[data-model-picker-portal]') as HTMLElement;
+      await waitFor(() => expect(panel()).not.toBeNull());
+      // Room below (800 high): the panel hangs under the button.
+      expect(panel().style.top).toBe('344px');
+      // The keyboard rises: the visible area is 380 high, so under the button is only 32px. The panel goes above it.
+      await act(async () => { vv.height = 380; listeners.forEach((f) => f()); });
+      await waitFor(() => expect(panel().style.top).toBe(''));
+      expect(panel().style.bottom).toBe('504px'); // 800 - 300 + 4
+    } finally { spy.mockRestore(); }
   });
 });

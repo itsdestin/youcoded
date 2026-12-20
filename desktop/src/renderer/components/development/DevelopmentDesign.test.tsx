@@ -15,14 +15,30 @@ const idle = () => Promise.resolve({ state: 'idle' as const });
 describe('development design safety', () => {
   // Development's rows live in Help & feedback since 2026-09-28 (help-merge#HM-1..3).
   it('keeps the walkthrough inside Contribute and public navigation usable', () => {
-    const openExternal = vi.spyOn(window, 'open').mockImplementation(() => null);
+    // openUrl() goes through shell.openExternal (the iPhone shell drops window.open).
+    const openExternal = vi.fn().mockResolvedValue(undefined);
+    Object.assign(window, { claude: { shell: { openExternal } } });
     render(<HelpPopup open onClose={() => {}} onOpenBug={() => {}} onOpenContribute={() => {}} />);
     expect(screen.queryByRole('button', { name: 'How contributing works' })).toBeNull();
     fireEvent.click(screen.getByText('Roadmap'));
-    expect(openExternal).toHaveBeenCalledWith('https://youcoded.ai/roadmap', '_blank', 'noopener,noreferrer');
+    expect(openExternal).toHaveBeenCalledWith('https://youcoded.ai/roadmap');
     fireEvent.click(screen.getByText('Known issues'));
-    expect(openExternal).toHaveBeenCalledWith('https://github.com/itsdestin/youcoded/issues', '_blank');
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/itsdestin/youcoded/issues');
     openExternal.mockRestore();
+  });
+  it('hides Contribute and the assistant hand-over where programs cannot run (iPhone)', () => {
+    // WHY: both start a git download an iPhone cannot run; they used to end in "The download didn't finish".
+    Object.assign(window, { claude: { capabilities: { programs: false }, shell: { openExternal: vi.fn() } } });
+    render(<HelpPopup open onClose={() => {}} onOpenBug={() => {}} onOpenContribute={() => {}} />);
+    expect(screen.queryByText('Contribute to YouCoded')).toBeNull();
+    cleanup();
+    render(<BugReportPopup open onClose={() => {}} />);
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'T' } });
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'D' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Optional AI help' }));
+    expect(screen.queryByRole('button', { name: 'Let your assistant try to fix it' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Improve wording with the assistant' })).toBeTruthy();
   });
   it('uses one ticket heading for both report types and discloses evidence on demand', () => {
     render(<BugReportPopup open onClose={() => {}} />);

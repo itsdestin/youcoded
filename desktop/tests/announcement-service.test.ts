@@ -94,3 +94,28 @@ describe('announcement text is safe to print to a terminal', () => {
     expect(__test.parseAnnouncement('\u001b[31m\u001b[0m')).toBeNull();
   });
 });
+
+// iPhone lifecycle fix (backend F-3): every iPhone showed the Android announcement, because lines had no audience.
+describe('parseAnnouncement: who a line is for', () => {
+  const androidNews = 'Our companion app for Android is now fully functional.';
+  it('an untagged line (all the news written so far) is not shown on an iPhone, but still is on computers and Android', () => {
+    expect(parseAnnouncement(androidNews, 'ios')).toBeNull();
+    expect(parseAnnouncement(androidNews, 'android')).toEqual({ message: androidNews });
+    expect(parseAnnouncement(androidNews, 'desktop')).toEqual({ message: androidNews });
+  });
+  it('a tagged line shows only on the apps it names, tag removed, date still honoured', () => {
+    expect(parseAnnouncement('[ios] Hello iPhone', 'ios')).toEqual({ message: 'Hello iPhone' });
+    expect(parseAnnouncement('[ios] Hello iPhone', 'android')).toBeNull();
+    expect(parseAnnouncement('[android, desktop] 2999-01-01: Hi', 'desktop')).toEqual({ message: 'Hi', expires: '2999-01-01' });
+    expect(parseAnnouncement('[all] For everyone', 'ios')).toEqual({ message: 'For everyone' });
+  });
+  it('the first line that is for this app wins, skipping the others', () => {
+    expect(parseAnnouncement(`${androidNews}\n[ios] iPhone news`, 'ios')).toEqual({ message: 'iPhone news' });
+    expect(parseAnnouncement(`${androidNews}\n[ios] iPhone news`, 'android')).toEqual({ message: androidNews });
+  });
+});
+describe('parseAnnouncement: brackets that are not a tag', () => {
+  it('an ordinary line that starts with a bracketed word is still shown everywhere it was before', () => {
+    expect(parseAnnouncement('[BETA] New thing', 'desktop')).toEqual({ message: '[BETA] New thing' });
+  });
+});

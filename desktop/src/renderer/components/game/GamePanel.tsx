@@ -77,7 +77,7 @@ export default function GamePanel({ connection, chessConnection, incognito, onTo
     // the popups' `panel` surface. On an `inset` pane it was the pane's own colour, so
     // the friends card and the game tiles were bare outlines. The pane now wears the
     // same surface as Settings.
-    <div className="game-panel relative h-full flex flex-col overflow-hidden bg-panel">
+    <div className={`game-panel relative h-full flex flex-col overflow-hidden${fullScreen ? '' : ' bg-panel'}`}>
       <ScreenMark name="chat/games" />
       {/* w-1.5 is a 6px hit area hugging the pane's left edge; the visible
           affordance is the hover/drag accent tint. Theme tokens only — no new

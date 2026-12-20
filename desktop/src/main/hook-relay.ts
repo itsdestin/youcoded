@@ -1,3 +1,4 @@
+import type { Duplex } from 'stream';
 import net from 'net';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
@@ -121,7 +122,7 @@ export class HookRelay extends EventEmitter {
   // hasPendingPermission() can tell automated PTY writers (e.g. the
   // /reload-plugins broadcast) that this session's terminal currently shows
   // a live permission/AskUserQuestion menu and must not be typed into.
-  private pendingSockets = new Map<string, { socket: net.Socket; sessionId: string }>();
+  private pendingSockets = new Map<string, { socket: Duplex; sessionId: string }>();
   private pipeName: string;
   private owners = new HookOwnerGate();
   private warnedForeign = new Set<string>();
@@ -194,7 +195,14 @@ export class HookRelay extends EventEmitter {
   }
 
   private createServer(): net.Server {
-    return net.createServer((socket) => {
+    return net.createServer((socket) => this.accept(socket));
+  }
+
+  /** Serve one hook connection. Normally a connection to this relay's own socket; also called directly with a
+   *  stream that reached the app another way: on an iPhone, Claude Code runs in "the box" (claude-box.ts), whose hook
+   *  scripts cannot reach a socket of the phone, so their connections arrive through the box's bridge instead. */
+  accept(socket: Duplex): void {
+    {
       let data = '';
       let processed = false;
       socket.setEncoding('utf8');
@@ -304,7 +312,7 @@ export class HookRelay extends EventEmitter {
           processPayload(data);
         }
       });
-    });
+    }
   }
 
   async start(): Promise<void> {

@@ -36,6 +36,7 @@ const PACKAGES_UNREAD = Symbol('packages-unread');
 // upgrade path disagrees with.
 import { isNewerVersion } from '../../shared/version-compare';
 import { isBundledPlugin } from '../../shared/bundled-plugins';
+import { isHiddenMaker, useHiddenMakers } from './hidden-makers';
 import { themeFingerprint, themeFilesChanged } from '../../shared/theme-fingerprint';
 
 // ── Types ────────────────────────────────────────────────────────────────────
@@ -231,11 +232,19 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   // row sharing a built-in's slug is dropped: applying that slug always picks the
   // built-in (theme-context looks built-ins up first), so its row is the true one.
   // `allThemes ?? []` because some tests stand in a theme context without it.
+  // Makers hidden from the Report dialog (hidden-makers.ts): their items leave every list here, except what is
+  // already installed, which stays in the Library.
+  const hiddenMakers = useHiddenMakers();
   const themeEntriesWithBuiltins = useMemo(() => {
     const builtins = (allThemes ?? []).filter(t => t.source === 'youcoded-core').map(builtinThemeEntry);
     const builtinSlugs = new Set(builtins.map(b => b.slug));
-    return [...themeEntries.filter(t => !builtinSlugs.has(t.slug)), ...builtins];
-  }, [themeEntries, allThemes]);
+    const listed = themeEntries.filter(t => !builtinSlugs.has(t.slug) && (t.installed || !isHiddenMaker(t.author, hiddenMakers)));
+    return [...listed, ...builtins];
+  }, [themeEntries, allThemes, hiddenMakers]);
+  const visibleSkillEntries = useMemo(
+    () => (hiddenMakers.length === 0 ? skillEntries : skillEntries.filter(e => !!packages[e.id] || !isHiddenMaker(e.author, hiddenMakers))),
+    [skillEntries, packages, hiddenMakers],
+  );
   // SkillContext owns the installed list and the favourites (audit W17):
   // this context READS them and exposes them under its old names, and every
   // mutator below awaits refreshInstalled() before clearing its progress key
@@ -694,7 +703,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   // ── Memoized value ───────────────────────────────────────────────────────
 
   const value = useMemo<MarketplaceContextValue>(() => ({
-    skillEntries,
+    skillEntries: visibleSkillEntries,
     themeEntries: themeEntriesWithBuiltins,
     featured,
     packages,
@@ -726,7 +735,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     publishSkill,
     ensureLoaded,
   }), [
-    skillEntries, themeEntriesWithBuiltins, featured, packages, updateAvailable, installedSkills,
+    visibleSkillEntries, themeEntriesWithBuiltins, featured, packages, updateAvailable, installedSkills,
     favorites, themeFavorites, themesListed, installingIds, installOps, installError, dismissInstallError, loading, skillsLoading,
     error, skillsLoadError, themesError, packagesError,
     installSkill, uninstallSkill, installTheme, uninstallTheme, update,

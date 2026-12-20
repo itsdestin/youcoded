@@ -106,6 +106,18 @@ function authPrereq(m: FirstRunManager) {
 beforeEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
 afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
 
+describe('FirstRunManager — a stale key error', () => {
+  it('does not stay on screen once ChatGPT sign-in starts', async () => {
+    const m = managerAtAuth();
+    (m as any).updateState({ lastError: "Couldn't verify the key: The API key was rejected - check it and try again." });
+    let during: string | undefined = 'unset';
+    const auth = fakeAuth('signed-in');
+    auth.signIn.mockImplementation(async () => { during = m.getState().lastError; return true; });
+    await m.handleChatGptLogin(auth);
+    expect(during).toBeUndefined();
+  });
+});
+
 describe('FirstRunManager — sign-in with no internet', () => {
   const OFFLINE = 'No internet connection. Connect, then try again.';
 
@@ -636,7 +648,7 @@ describe('FirstRunView completion path (authMode chatgpt)', () => {
   it('the wait screen offers Cancel, which asks main to stop the sign-in', async () => {
     const { firstRun } = stubClaude({ state: viewState({ currentStep: 'AUTHENTICATE', authMode: 'openrouter' }) });
     render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
-    await waitFor(() => expect(screen.getByText(/Finish signing in to OpenRouter/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/please sign in to OpenRouter/)).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(firstRun.cancelAuth).toHaveBeenCalledTimes(1);
   });
@@ -793,7 +805,7 @@ describe('FirstRunView — a ChatGPT sign-in still in progress seeds nothing', (
     render(React.createElement(FirstRunView, { onComplete: vi.fn() }));
 
     // The screen is mid-sign-in: the spinner line, not the three buttons.
-    await waitFor(() => expect(screen.getByText(/A browser window should have opened/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/Opening your browser, please sign in to/)).toBeTruthy());
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(localStorage.getItem('youcoded-runtime-default')).toBeNull();
     expect(localStorage.getItem('youcoded-last-binding')).toBeNull();
