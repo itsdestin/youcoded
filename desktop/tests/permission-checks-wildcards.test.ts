@@ -125,8 +125,11 @@ describe.skipIf(process.platform === 'win32')('a spelling that could name a prot
 
 describe.runIf(process.platform === 'win32')('PowerShell wildcards', () => {
   it.each(['Copy-Item x ~\\.youcode?\\permissions.json', 'del ~/.youcode?/permissions.json'])('%s', (command) => { expect(stop(command)).toMatch(/^protected-config/); });
-  // `*` also fits hidden names there. A plain `*.json` is everyday (below); any more of the name still asks.
-  it.each(['cat *s.json', 'cat *cred*.json', 'cat .*.json', 'cat *.local', 'cat *env', 'cat ~/.claude/*.json', 'cd ~/.claude; cat *.json'])('%s', (command) => { expect(stop(command)).toBe('secret-maybe'); });
+  // `*` also fits hidden names there. One simple command with a plain `*.json` is everyday (below); all of these still ask.
+  it.each([
+    'cat *s.json', 'cat *cred*.json', 'cat .*.json', 'cat [.]*.json', 'cat *.local', 'cat *env', 'cat ~/.claude/*.json', 'cat */*.json', 'cd ~/.claude; cat *.json', 'Set-Location ~/.claude; cat *.json', 'sl ~/.claude; cat *.json',
+    'cd "$HOME\\.claude"; cat *.json', '$d="$HOME\\.claude"; cat $d\\*.json', 'cat ..\\*.json',
+  ])('%s', (command) => { expect(stop(command)).toBe('secret-maybe'); });
 });
 
 // What people type every day. None of these may stop.
