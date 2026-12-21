@@ -55,6 +55,7 @@ import { OfficeView } from '../office/OfficeView';
 import { HOME_TAB, officeDocFor, previewOfficeComments, previewOfficeTabs, revealInline, selectTab, useOfficeTabs } from '../office/office-store';
 import { OfficeAlerts } from '../office/OfficeAlerts';
 import { PageGlyph, PagesIcon, PinGlyph } from './page-icons';
+import { copyText } from '../context-menu/clipboard';
 import { PagesEmptyCard } from './PagesEmptyCard';
 import type { PageStartSessionRequest } from './PageCreateDialog';
 import { usePages, setPagePinned, refreshPages } from './use-pages';
@@ -760,7 +761,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
 /** Data that is not on disk yet: still retrying, or (final) held until copied or discarded. */
 function PageSaveNotice({ problem }: { problem: SaveProblem }) {
   const text = `Latest changes to “${problem.name}” are not saved. ${problem.message}`;
-  const copy = { label: 'Copy unsaved data', onClick: () => { void navigator.clipboard?.writeText(JSON.stringify(unsavedPageData(problem.pageId)?.data ?? null)); } };
+  const copy = { label: 'Copy unsaved data', onClick: () => { void copyText(JSON.stringify(unsavedPageData(problem.pageId)?.data ?? null)); } };
   return (
     <div className="absolute inset-x-0 top-0 z-10 p-3">
       {problem.final ? (
