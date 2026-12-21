@@ -132,6 +132,11 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/model-picker#no-match', 'dialog'), newIn: 'after', session: 'wb-2', open: [{ do: 'type', target: { role: 'textbox', label: 'Search all models' }, text: 'mercury' }] },
   { ...chat('chat/model-picker#refreshed', 'dialog'), newIn: 'after', session: 'wb-2', waitMs: 1500, open: [{ do: 'type', target: { role: 'textbox', label: 'Search all models' }, text: 'mercury' }, 'Check for new models'] },
   { ...chat('chat/model-picker#refresh-failed', 'dialog', 'error-state'), newIn: 'after', session: 'wb-2', params: { refresh: 'fail' }, open: [{ do: 'type', target: { role: 'textbox', label: 'Search all models' }, text: 'mercury' }, 'Check for new models'] },
+  // Built-in chats get the same Effort row (thinking level per chat): a model with five levels that can be
+  // switched off (medium chosen), and one that has no Off and lacks Max (greyed).
+  { ...chat('chat/model-picker#native-effort', 'dialog'), newIn: 'after', session: 'wb-2', params: { effort: 'medium' } },
+  { ...chat('chat/model-picker#native-effort-no-off', 'dialog'), newIn: 'after', session: 'wb-2', params: { effort: 'noOff' } },
+  { ...chat('chat/model-picker#native-effort-phone', 'dialog', 'narrow'), newIn: 'after', session: 'wb-2', params: { effort: 'medium' }, viewport: { width: 390, height: 844 } },
   chat('chat/model-picker/fast-mode', 'dialog'),
   chat('chat/model-picker/switch-model', 'dialog'),
   chat('chat/preferences', 'dialog'),
@@ -307,6 +312,8 @@ export const CHAT: readonly ScreenEntry[] = [
   // The sorted error card (error-card.questions, 2026-10-21): one per kind, on an Anthropic session.
   ...['overloaded', 'spend-limit', 'key-rejected', 'too-long', 'unknown'].map((e) => ({ ...chat(`chat#anthropic-${e}`, 'view', 'error-state'), session: 'wb-2', params: { anthropicError: '1', providerError: `anthropic-${e}` } })),
   { ...chat('chat#step-limit', 'view'), session: 'wb-2', params: { anthropicError: '1', providerError: 'step-limit' } },
+  // The other endings that also offer Keep going (recovery piece, 2026-12-18): cut off at the reply limit, thinking used the whole allowance, empty reply.
+  ...['cutoff', 'thinking', 'empty'].map((e) => ({ ...chat(`chat#${e}-keep-going`, 'view'), session: 'wb-2', params: { anthropicError: '1', providerError: `${e}-keep-going` } })),
   ...['handoff', 'reasoning-stop', 'skill-first', 'approval', 'skills-spread', 'skills-chain', 'deliverables', 'mix', 'silent-steps'].map((b) => ({ ...chat(`chat#bubbles-${b}`, 'view', 'conversation'), session: 'wb-2', params: { seed: `bubbles-${b}` } })),
   // First-run setup, one entry per step (?firstRun=<STEP>). LAUNCH_WIZARD is left out: it
   // hands over to the app after 1.5 s by design.

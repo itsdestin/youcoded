@@ -131,6 +131,10 @@ export type NativeContextSizeResult =
   | { status: 'changed'; summarized?: true }
   | { status: 'needs-summary' }
   | { status: 'failed'; reason: NativeSwitchFailure | 'not-adjustable'; detail?: string };
+/** The model picker's Effort row (`native:set-effort`). */
+export type NativeEffortResult =
+  | { status: 'changed' }
+  | { status: 'failed'; reason: 'not-live' | 'error'; detail?: string };
 export type NativeSwitchResult =
   // `summarized`: a summary committed first, so its marker ends the chat's card.
   | { status: 'switched'; summarized?: true }
@@ -237,7 +241,8 @@ export type TranscriptEventType =
   | 'replay-complete'
   // Native-runtime only: a provider/stream failure ended the turn. Carries the
   // human-readable message in data.text. Never emitted by CC's transcript
-  // watcher and never persisted to the native session store (stale on resume).
+  // watcher. Persisted to the native session store (text/code/kind/usage only) so a
+  // reopened chat shows the same error note; the renderer drops it once anything newer follows.
   | 'session-error'
   // Native-runtime only: /clear's CONTEXT BARRIER (M3 item 2). The native
   // session log is append-only with a write-once header, so "clear" cannot
@@ -817,6 +822,10 @@ export interface SessionContext {
    *  model holds less than that. `local`: set in Local models. `fixed`: the model's own.
    *  Absent on Claude Code records and on hosts from before this existed. */
   contextSize?: { kind: 'chosen'; mode: import('./context-preferences').ContextMode; capped: boolean } | { kind: 'local' } | { kind: 'fixed' } | null;
+  /** The model picker's Effort row for a built-in chat: the levels this model supports, whether
+   *  thinking can be switched off, and the chat's current choice (what is actually sent). Absent on
+   *  Claude Code records, whose effort comes from Claude Code itself. */
+  effort?: import('./reasoning-types').EffortChoices | null;
   /** Summary line for the top of the panel. */
   summary?: string | null;
   /** The system prompt split into the parts the host assembled it from. WHY split

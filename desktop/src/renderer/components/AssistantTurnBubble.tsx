@@ -69,6 +69,9 @@ function stopReasonCopy(reason: string, provider: SessionProvider | undefined): 
     empty_response: 'The model returned an empty response twice. Trying again may help.',
     // error-card.questions#Q-6: plain words, never the raw code. The Keep going
     // button lives under the newest turn (ChatView KeepGoingRow), not on every footer.
+    // Provisional wording (wording pass comes later). States only what the harness knows: the step used its whole
+    // reply allowance on thinking before writing anything; it already tried again once.
+    thinking_exhausted: 'The model used up its whole reply allowance thinking, before it wrote an answer. A lower thinking level may help.',
     max_steps: 'Stopped after reaching the step limit for one reply.',
   };
   return map[reason] ?? `Response ended: ${reason}.`;

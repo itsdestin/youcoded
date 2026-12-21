@@ -11,6 +11,7 @@ import { getAgyNotice, subscribeAgyNotice } from '../state/agy-notice';
 import { agyNoticeWords } from '../../shared/agy-notice';
 import { AgyTermsLink } from './AgyTermsLink';
 import { phoneOs } from '../android-page';
+import { iosSourceUrl } from '../../shared/ios-source';
 
 // Shared About popup for Desktop and Android settings. Previously this was an
 // inline collapsible inside SettingsPanel on both platforms, which didn't match
@@ -215,7 +216,7 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
                 </ul>
                   )}
                   {/* WHY (analytics deck U-2/U-6, 2026-10-31): the two one-time messages analytics-service.ts can send besides the daily one. */}
-                  <p className="text-2xs text-fg-dim leading-relaxed">Two more messages are sent at most once each: while you first set up the app, whether setup finished, the name of a setup step that failed or that you cancelled, and whether you sent a first message; and if you turn this off, one last notice saying so, without the device hash.</p>
+                  <p className="text-2xs text-fg-dim leading-relaxed">Two more kinds of message are sent at most once each: while you first set up the app, how far setup got (reaching sign-in, which way you chose to sign in, setup finishing, your first chat opening, your first message) and a one-word name for a step that failed or that you cancelled; and if you turn this off, one last notice saying so, without the device hash.</p>
                   <p className="text-2xs text-fg-dim leading-relaxed">No message content, no usernames, no tokens, no file paths. The collection of this information helps improve YouCoded for yourself and future users. You may disable this below at any time.</p>
                 </div>
               </FoldRow>
@@ -265,6 +266,12 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
                   ))}
                 </div>
               </FoldRow>
+              {/* WHY (legal review 2026-12-21, item 1): the GPL parts of the iPhone app (Linux kernel, BusyBox) need their exact
+                  source offered to every recipient. One outlined button, the same kind as the policy links below, goes to
+                  this build's source release. */}
+              {ios && (
+                <Button variant="secondary" size="sm" className="w-full" onClick={() => void window.claude.shell.openExternal(iosSourceUrl(version, build))}>Source code for the Linux parts</Button>
+              )}
             </div>
           </section>
           {/* WHY at the bottom, buttons full width (nothing-bare#NB-2, Destin: text

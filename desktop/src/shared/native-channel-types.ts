@@ -6,11 +6,12 @@
 // ChannelTypes. Push channels (native:model-state, native:shell-event, native:permission-mode,
 // native:session-context, specialists:event) are not rows: they have no request.
 import type {
-  NativeSendResult, NativeSwitchResult, NativeContextSizeResult, SessionContextText, SpecialistsListResult, DelegatedModelsView,
+  NativeSendResult, NativeSwitchResult, NativeContextSizeResult, NativeEffortResult, SessionContextText, SpecialistsListResult, DelegatedModelsView,
   HandoffAttemptResult, HandoffCreateParams,
 } from './types';
 import type { NativePermissionMode, PermissionRule, StoredProject } from './permission-types';
 import type { ContextMode, ContextPreferences } from './context-preferences';
+import type { ChatEffort } from './reasoning-types';
 import type { NativeStartupAction, NativeStartupState } from './native-startup';
 import type { NativeSessionHost } from '../main/harness/native-session-host';
 
@@ -37,6 +38,7 @@ export interface NativeChannelTypes {
   'native:switch-model': { request: { sessionId: string; binding: ModelBinding & { /** Antigravity only: the thinking level to set (modelId is then ''). */ effort?: string; /** Antigravity only: the Antigravity mode to set (modelId is then ''). */ mode?: string }; summarize?: boolean }; response: NativeSwitchResult };
   // Card #342: the Context popup's per-chat size.
   'native:set-context-size': { request: { sessionId: string; mode: ContextMode; summarize?: boolean }; response: NativeContextSizeResult };
+  'native:set-effort': { request: { sessionId: string; effort: ChatEffort }; response: NativeEffortResult };
   'native:set-permission-mode': { request: { sessionId: string; mode: NativePermissionMode }; response: NativePermissionMode };
   'native:get-permission-mode': { request: { sessionId: string }; response: NativePermissionMode };
   'native:get-context-preferences': { request: void; response: ContextPreferences };

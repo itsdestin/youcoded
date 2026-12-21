@@ -474,7 +474,7 @@ footer{padding:0 0 46px}
 }
 
 /* The author display:flex above would beat the hidden attribute (UA rule);
-   the iOS popup hides the footer because there is nothing to download. */
+   a popup with nothing to download hides the footer. */
 .install-modal-footer[hidden]{display:none}
 
 /* ==========================================================================
@@ -2739,7 +2739,7 @@ Contract: mascots/README.md (from the repo root)
         <a data-dl="dl-macos" class="dlbtn" href="https://github.com/itsdestin/youcoded/releases"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z"/></svg><span>macOS</span></a>
         <a data-dl="dl-linux" class="dlbtn" href="https://github.com/itsdestin/youcoded/releases"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19,16C19,17.72 18.37,19.3 17.34,20.5C17.75,20.89 18,21.41 18,22H6C6,21.41 6.25,20.89 6.66,20.5C5.63,19.3 5,17.72 5,16H3C3,14.75 3.57,13.64 4.46,12.91L4.47,12.89C6,11.81 7,10 7,8V7A5,5 0 0,1 12,2A5,5 0 0,1 17,7V8C17,10 18,11.81 19.53,12.89L19.54,12.91C20.43,13.64 21,14.75 21,16H19M16,16A4,4 0 0,0 12,12A4,4 0 0,0 8,16A4,4 0 0,0 12,20A4,4 0 0,0 16,16Z"/></svg><span>Linux</span></a>
         <a data-dl="dl-android" class="dlbtn" href="https://github.com/itsdestin/youcoded/releases"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.44 5.56c-.68 1.16-1.36 2.33-2.03 3.5-.04-.02-.08-.03-.11-.04-1.83-.7-3.49-.8-4.42-.79-1.86.02-3.36.46-4.26.82-.09-.15-1.76-3.02-2.03-3.49a1.15 1.15 0 0 0-.14-.19c-.33-.36-.9-.49-1.38-.2-.47.28-.71.94-.39 1.5 1.95 3.37-.1-.22 1.95 3.36.02.03-.5.26-1.4 1.02C2.9 12.18.45 14.77 0 18.99h24c-.12-1.11-.37-2.1-.75-3.07-.74-1.91-1.84-3.29-2.74-4.18a12.1 12.1 0 0 0-2.13-1.69c.66-1.12 1.31-2.25 1.96-3.38.21-.36.19-.8-.01-1.12a1.1 1.1 0 0 0-.85-.53c-.52-.05-.94.31-1.05.54z"/></svg><span>Android</span></a>
-        <a data-dl="dl-ios" class="dlbtn" href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z"/></svg><span>iOS<sup>*</sup></span></a>
+        <a data-dl="dl-ios" class="dlbtn" href="https://testflight.apple.com/join/afGu9ndS"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z"/></svg><span>iOS<sup>*</sup></span></a>
     </div>
     <div class="hero-app"><div class="frame embed"><div class="embed-stage">
       <img class="embed-poster" src="media/embed-desktop-youcoded.webp" alt="YouCoded chat window">
@@ -2754,7 +2754,7 @@ Contract: mascots/README.md (from the repo root)
         <a data-dl="dl-macos" class="dlchip" href="https://github.com/itsdestin/youcoded/releases"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z"/></svg><span>macOS</span></a>
         <a data-dl="dl-linux" class="dlchip" href="https://github.com/itsdestin/youcoded/releases"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19,16C19,17.72 18.37,19.3 17.34,20.5C17.75,20.89 18,21.41 18,22H6C6,21.41 6.25,20.89 6.66,20.5C5.63,19.3 5,17.72 5,16H3C3,14.75 3.57,13.64 4.46,12.91L4.47,12.89C6,11.81 7,10 7,8V7A5,5 0 0,1 12,2A5,5 0 0,1 17,7V8C17,10 18,11.81 19.53,12.89L19.54,12.91C20.43,13.64 21,14.75 21,16H19M16,16A4,4 0 0,0 12,12A4,4 0 0,0 8,16A4,4 0 0,0 12,20A4,4 0 0,0 16,16Z"/></svg><span>Linux</span></a>
         <a data-dl="dl-android" class="dlchip" href="https://github.com/itsdestin/youcoded/releases"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.44 5.56c-.68 1.16-1.36 2.33-2.03 3.5-.04-.02-.08-.03-.11-.04-1.83-.7-3.49-.8-4.42-.79-1.86.02-3.36.46-4.26.82-.09-.15-1.76-3.02-2.03-3.49a1.15 1.15 0 0 0-.14-.19c-.33-.36-.9-.49-1.38-.2-.47.28-.71.94-.39 1.5 1.95 3.37-.1-.22 1.95 3.36.02.03-.5.26-1.4 1.02C2.9 12.18.45 14.77 0 18.99h24c-.12-1.11-.37-2.1-.75-3.07-.74-1.91-1.84-3.29-2.74-4.18a12.1 12.1 0 0 0-2.13-1.69c.66-1.12 1.31-2.25 1.96-3.38.21-.36.19-.8-.01-1.12a1.1 1.1 0 0 0-.85-.53c-.52-.05-.94.31-1.05.54z"/></svg><span>Android</span></a>
-        <a data-dl="dl-ios" class="dlchip" href="#"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z"/></svg><span>iOS<sup>*</sup></span></a>
+        <a data-dl="dl-ios" class="dlchip" href="https://testflight.apple.com/join/afGu9ndS"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z"/></svg><span>iOS<sup>*</sup></span></a>
         <!-- WHY: on phones the live demo opens on a page of its own (demo.html),
              in the look the visitor picked. Destin chose it as a quiet button
              INSIDE the download bar ("3 is good"): platform, Demo, chevron in one
@@ -4634,7 +4634,9 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
   var CACHE_KEY = 'youcoded-latest-release';
   var CACHE_VERSION = 4; // 4: official-only, per-platform picks (drops cached beta links)
   var CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
-  var API_URL = 'https://api.github.com/repos/itsdestin/youcoded/releases?per_page=10';
+  // per_page=100 (2026-12-21): iPhone builds add installer-less `ios-source-*` pre-releases; a short page could hold
+  // no official release at all and leave the buttons on the /releases fallback.
+  var API_URL = 'https://api.github.com/repos/itsdestin/youcoded/releases?per_page=100';
   // Keys that match a data-dl button set that button's href too; the
   // dl-linux-* and dl-macos-* keys have no button on purpose — they only populate
   // __youcodedReleaseAssets so the Linux modal's distro picker can offer them.
@@ -4659,6 +4661,29 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
 
   window.__youcodedReleaseAssets = window.__youcodedReleaseAssets || {};
 
+  // Card #365: installer buttons go through our own link, which counts the download (by day, system and campaign;
+  // nothing about the visitor) and sends the browser straight on to the same GitHub file. Updates inside the app
+  // never pass through it. The campaign comes from this page's own address, read the same way site-analytics.mjs
+  // reads it: one bare 6-letter code (youcoded.ai/?k7qm2x), else one utm_source + utm_campaign pair.
+  window.__youcodedDownloadLink = function(fileUrl) {
+    // Not counted, straight to GitHub: the owner's own browser (marked with youcoded.ai/?me, the same mark the visit
+    // counter honours) and any copy of the page that is not the real youcoded.ai home page (previews, tests).
+    try {
+      if (window.localStorage && window.localStorage.getItem('youcoded-analytics-me') === '1') return fileUrl;
+      if (window.self !== window.top || window.location.origin !== 'https://youcoded.ai' || window.location.pathname !== '/') return fileUrl;
+    } catch (e) { return fileUrl; }
+    var q = 'to=' + encodeURIComponent(fileUrl);
+    try {
+      var params = new URL(window.location.href).searchParams, codes = [];
+      params.forEach(function(value, key) { if (value === '' && /^[a-hjkmnp-z2-9]{6}$/.test(key)) codes.push(key); });
+      if (codes.length === 1) q += '&c=' + codes[0];
+      else if (params.getAll('utm_source').length === 1 && params.getAll('utm_campaign').length === 1) {
+        q += '&s=' + encodeURIComponent(params.get('utm_source')) + '&cp=' + encodeURIComponent(params.get('utm_campaign'));
+      }
+    } catch (e) { /* untagged */ }
+    return 'https://api.youcoded.ai/dl?' + q;
+  };
+
   function applyAssets(assets) {
     if (!assets || !assets.length) return;
     Object.keys(matchers).forEach(function(id) {
@@ -4667,7 +4692,7 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
       // The redesign renders each platform twice (hero row + docked pill), so
       // this is querySelectorAll on data-dl rather than the old getElementById.
       document.querySelectorAll('[data-dl="' + id + '"]').forEach(function(el) {
-        el.href = match.browser_download_url;
+        el.href = window.__youcodedDownloadLink(match.browser_download_url);
       });
       window.__youcodedReleaseAssets[id] = {
         url: match.browser_download_url,
@@ -4778,16 +4803,22 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
       // markup.
       var platforms = {
         'dl-ios': {
-          platformLabel: 'iOS',
-          title: 'YouCoded on iPhone',
-          noDownload: true,
-          // Destin 2026-09-10: say we are looking at iOS, above the browser route.
-          banner: '<strong>We\'re exploring options to bring YouCoded to iOS.</strong> No date yet &mdash; the browser route below works today.',
-          intro: 'iOS isn\'t natively supported yet &mdash; but you don\'t need a download to use YouCoded from an iPhone.',
+          platformLabel: 'iPhone',
+          // WHY a link, not a download (Destin, 2026-12-14: "update the ios tab ... include the testflight link and say it's open
+          // to testers"): the iPhone app is in an open TestFlight beta, so the footer button opens Apple's join page instead of
+          // fetching a file. `link` is read by openModal; the Download Now handlers leave it alone.
+          link: { href: 'https://testflight.apple.com/join/afGu9ndS', label: 'Join the beta on TestFlight' },
+          // Wording edited by Destin, 2026-12-16.
+          banner: '<strong>YouCoded for iPhone is now in open beta!</strong> Anyone can join the beta through TestFlight. The iOS app has been tested internally and is largely functional, but you are still likely to encounter minor bugs and issues; please report those via TestFlight.',
+          // WHY three ways and one exception: every sign-in but the Claude plan works on any supported iPhone. Claude Code needs
+          // iOS 27 (ios/YouCoded/BoxHost.swift); older phones reach it through a computer.
+          intro: 'Works on iPhones with iOS 16 or newer. ChatGPT plans, OpenRouter, and API keys work on all iPhones, but Claude subscription access needs iOS 27 (or utilize your subscription via remote access to a desktop).',
+          // WHY its own list: GitHub sign-in is hidden on iPhone, and "Log in with Claude" downloads Claude Code first.
+          afterInstall: '<ol><li>Choose how to connect your AI and follow the setup prompts.</li><li>If you pick Claude, keep the app open while it downloads Claude Code the first time.</li></ol>',
           steps: [
-            'Install YouCoded on any other platform &mdash; Windows, Mac, Linux, or Android.',
-            'Turn on remote access in the app on that device.',
-            'Open the address it gives you in Safari on your iPhone &mdash; the full app, in the browser.'
+            'Install <strong>TestFlight</strong> from the App Store. It\'s Apple\'s tool for testing new apps.',
+            'Tap <strong>Join the beta on TestFlight</strong> below, then <strong>Accept</strong> and <strong>Install</strong>.',
+            'Open YouCoded and follow the setup prompts.'
           ],
           note: null
         },
@@ -5033,7 +5064,7 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
         var note = platformKey === 'dl-macos' ? macInstallNote(downloadKeyFor(platformKey)) : content.note;
         var noteHtml = note ? '<p class="install-modal-note">' + note + '</p>' : '';
         var pickerHtml = active ? renderVariantPicker(p, active) : '';
-        var afterInstallHtml = AFTER_INSTALL;
+        var afterInstallHtml = p.afterInstall || AFTER_INSTALL;
         var bannerHtml = p.banner ? '<p class="install-modal-banner" role="note">' + p.banner + '</p>' : '';
         return '' +
           bannerHtml +
@@ -5073,7 +5104,8 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
         // generic /releases list page so the button is never broken.
         var asset = (window.__youcodedReleaseAssets || {})[assetKey];
         if (asset && asset.url) {
-          downloadBtn.href = asset.url;
+          // Card #365: through our counting link; asset.url stays the GitHub file (the Mac note reads its version).
+          downloadBtn.href = window.__youcodedDownloadLink ? window.__youcodedDownloadLink(asset.url) : asset.url;
           var sizeLabel = formatSize(asset.sizeBytes);
           if (sizeLabel) {
             downloadBtn.textContent = label + ' (' + sizeLabel + ')';
@@ -5099,6 +5131,9 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
         title.textContent = p.title || ('Before you install YouCoded on ' + p.platformLabel);
         body.innerHTML = renderPlatform(platformKey);
         resetDownloadButton(downloadKeyFor(platformKey), 'Download Now');
+        // A platform with a `link` (iPhone: TestFlight) points the footer button there instead of at a release file.
+        if (p.link) { downloadBtn.href = p.link.href; downloadBtn.textContent = p.link.label; downloadBtn.setAttribute('data-link', ''); }
+        else downloadBtn.removeAttribute('data-link');
         downloadBtn.parentElement.hidden = !!p.noDownload;
         modal.setAttribute('data-open', '');
         modal.setAttribute('aria-hidden', 'false');
@@ -5139,16 +5174,19 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
       // the default navigation runs. We don't preventDefault — the anchor's
       // native click-to-download (or new-tab) is what actually starts the file.
       function recordInstallerActivation(e) {
-        if (e.defaultPrevented || !openPlatformKey || platforms[openPlatformKey].noDownload) return;
+        if (e.defaultPrevented || !openPlatformKey || platforms[openPlatformKey].noDownload || platforms[openPlatformKey].link) return;
         // The selected asset and actual href must agree; releases-list fallback is not a file click.
         var key = downloadKeyFor(openPlatformKey);
         var asset = (window.__youcodedReleaseAssets || {})[key];
-        if (asset && asset.url === downloadBtn.href) {
-          siteAnalyticsSignal('download', { key: downloadKeyFor(openPlatformKey), href: downloadBtn.href });
+        var linked = asset && (window.__youcodedDownloadLink ? window.__youcodedDownloadLink(asset.url) : asset.url);
+        if (asset && linked === downloadBtn.href) {
+          // The click counter checks the GitHub file itself, so it gets asset.url, not our link.
+          siteAnalyticsSignal('download', { key: downloadKeyFor(openPlatformKey), href: asset.url });
         }
       }
       downloadBtn.addEventListener('click', function(e) {
         if (e.button !== 0) return;
+        if (openPlatformKey && platforms[openPlatformKey].link) return; // a link opens as it is: no "Download Initiated"
         recordInstallerActivation(e);
         downloadBtn.setAttribute('data-initiated', '');
         downloadBtn.textContent = 'Download Initiated';

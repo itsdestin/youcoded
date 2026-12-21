@@ -323,16 +323,16 @@ describe('FirstRunManager — setup problems are reported by a fixed word only',
     await m.handleOpenRouterLogin(fakeAuth('signed-in') as any);
     expect(sent()).toEqual(['setup_failed_internet']);
   });
-  it('a refused key → key, and the key itself is never sent', async () => {
+  it('a refused key → keyrejected, and the key itself is never sent', async () => {
     const m = managerAtAuth();
     await m.handleNativeApiKey(SECRET, 'openrouter', deps({ ok: false, verdict: 'rejected', message: `refused ${SECRET}` }));
-    expect(sent()).toEqual(['setup_failed_key']);
+    expect(sent()).toEqual(['setup_failed_keyrejected']);
   });
-  it('an OpenRouter sign-in that errors → openrouter; one the person cancels → cancelled', async () => {
+  it('an OpenRouter sign-in that errors → openroutererror; one the person cancels → cancelled', async () => {
     const m = managerAtAuth();
     await m.handleOpenRouterLogin(fakeAuth({ error: SECRET }) as any);
     await m.handleOpenRouterLogin(fakeAuth('cancelled') as any);
-    expect(sent()).toEqual(['setup_failed_openrouter', 'setup_failed_cancelled']);
+    expect(sent()).toEqual(['setup_failed_openroutererror', 'setup_failed_cancelled']);
   });
   it("the wait screen's Cancel → cancelled", async () => {
     const m = managerAtAuth();
@@ -343,10 +343,24 @@ describe('FirstRunManager — setup problems are reported by a fixed word only',
     await m.cancelAuth(); await run;
     expect(sent()).toEqual(['setup_failed_cancelled']);
   });
-  it('a local app that does not answer → local', async () => {
+  it('a local app that does not answer → localnoanswer', async () => {
     const m = managerAtAuth();
     await m.handleConnectLocalApp('http://127.0.0.1:1234', 'LM Studio', deps({ ok: false, message: 'no answer' }));
-    expect(sent()).toEqual(['setup_failed_local']);
+    expect(sent()).toEqual(['setup_failed_localnoanswer']);
+  });
+  // Card #374: which sign-in went wrong, and how — still fixed words only.
+  it('a key that cannot be checked → keycheckfailed; a sign-in that times out names its service', async () => {
+    const m = managerAtAuth();
+    await m.handleNativeApiKey(SECRET, 'openrouter', deps({ ok: false, verdict: 'error', message: SECRET }));
+    await m.handleOpenRouterLogin(fakeAuth('timed-out') as any);
+    await m.handleChatGptLogin(fakeAuth('timed-out') as any);
+    expect(sent()).toEqual(['setup_failed_keycheckfailed', 'setup_failed_openroutertimeout', 'setup_failed_chatgpttimeout', 'setup_failed_auth']);
+  });
+  it('the way in the person picks is noted by a fixed word', async () => {
+    const m = managerAtAuth();
+    await m.handleOpenRouterLogin(fakeAuth('signed-in') as any);
+    const chose = noteMilestone.mock.calls.map((c) => c[0] as string).filter((n) => n.startsWith('setup_chose_'));
+    expect(chose).toEqual(['setup_chose_openrouter']);
   });
   it('too little free space → disk', async () => {
     const { checkDiskSpace } = await import('../src/main/prerequisite-installer');

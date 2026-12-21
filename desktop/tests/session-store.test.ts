@@ -168,22 +168,43 @@ describe('SessionStore', () => {
     expect((events[1] as any).data).toMatchObject({ text: 'Hello!', partId: 'p1' });
   });
 
-  it('never persists session-error events', async () => {
+  // WHY persisted: a chat that ended in a provider error used to reopen looking cut off,
+  // because the error was display-only. Only the fields the red note already shows are saved.
+  it('persists a session-error with only its user-facing fields (no secrets ride along)', async () => {
     await store.create(HEADER);
-    await store.append(HEADER.cwd, ev('session-error', { text: 'boom' }, 'e1') as any);
-    expect(store.readEvents('s-1', HEADER.cwd)).toEqual([]);
+    await store.append(HEADER.cwd, ev('session-error', {
+      text: 'Key rejected', errorCode: 'openrouter-key-rejected', errorKind: 'account',
+      usage: { inputTokens: 3, outputTokens: 1 },
+      authorization: 'Bearer sk-SECRET', requestHeaders: { 'x-api-key': 'sk-SECRET' },
+    }, 'e1') as any);
+    const events = store.readEvents('s-1', HEADER.cwd);
+    expect(events.map((e: any) => e.type)).toEqual(['session-error']);
+    expect((events[0] as any).data).toEqual({
+      text: 'Key rejected', errorCode: 'openrouter-key-rejected', errorKind: 'account',
+      usage: { inputTokens: 3, outputTokens: 1 },
+    });
+    expect(JSON.stringify(events)).not.toContain('sk-SECRET');
+  });
+
+  it('caps a huge saved error text at 2,000 characters with an ellipsis', async () => {
+    await store.create(HEADER);
+    await store.append(HEADER.cwd, ev('session-error', { text: 'x'.repeat(50_000) }, 'e1') as any);
+    const text = (store.readEvents('s-1', HEADER.cwd)[0] as any).data.text as string;
+    expect(text).toHaveLength(2000);
+    expect(text.endsWith('…')).toBe(true);
+    await store.append(HEADER.cwd, ev('session-error', { text: 'short' }, 'e2') as any);
+    expect((store.readEvents('s-1', HEADER.cwd)[1] as any).data.text).toBe('short');
   });
 
   // session-error is a turn boundary: it must flush the open part (the partial
-  // assistant text the user already saw live) even though its own line is
-  // display-only and never hits disk.
-  it('session-error flushes the open part but is not itself persisted', async () => {
+  // assistant text the user already saw live) BEFORE its own line, so order matches live.
+  it('session-error flushes the open part first, then is saved after it', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('assistant-text', { text: 'Hel', partId: 'p1' }, 'a1') as any);
     await store.append(HEADER.cwd, ev('assistant-text', { text: 'lo!', partId: 'p1' }, 'a2') as any);
     await store.append(HEADER.cwd, ev('session-error', { text: 'boom' }, 'e1') as any);
     const events = store.readEvents('s-1', HEADER.cwd);
-    expect(events.map((e: any) => e.type)).toEqual(['assistant-text']);
+    expect(events.map((e: any) => e.type)).toEqual(['assistant-text', 'session-error']);
     expect((events[0] as any).data).toMatchObject({ text: 'Hello!', partId: 'p1' });
   });
 

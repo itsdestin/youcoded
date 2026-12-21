@@ -289,7 +289,10 @@ describe('an Escape-taking overlay that is not a popup', () => {
 // Destin, 2026-12-07: "back gestures dont go back properly, all return to chat". A place opened from
 // the phone menu (which closes as it opens the place) comes back to the menu on Back.
 describe('useBackReturn', () => {
-  const frames = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 50)); }); };
+  // WHY real frames, not a 50 ms sleep: useBackReturn waits two animation frames before it looks for the opened
+  // place, and two frames take longer than 50 ms on a loaded machine, so the place was never seen (failed under
+  // load, passed alone, 2026-12-19). A double frame requested AFTER back() runs after the hook's own two.
+  const frames = async () => { await act(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(undefined)))); }); };
   function Harness({ api }: { api: { back?: (r: () => void) => () => void; dismiss?: () => void } }) {
     api.back = useBackReturn();
     api.dismiss = useDismissTop();

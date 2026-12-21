@@ -3533,6 +3533,7 @@ export function installShim(): void {
       setBinding: (sessionId: string, binding: unknown) => invoke('native:set-binding', { sessionId, binding }),
       switchModel: (sessionId: string, binding: unknown, summarize?: boolean) => invoke('native:switch-model', { sessionId, binding, summarize }),
       setContextSize: (sessionId: string, mode: unknown, summarize?: boolean) => invoke('native:set-context-size', { sessionId, mode, summarize }),
+      setEffort: (sessionId: string, effort: unknown) => invoke('native:set-effort', { sessionId, effort }),
       setPermissionMode: (sessionId: string, mode: string) => invoke('native:set-permission-mode', { sessionId, mode }),
       getPermissionMode: (sessionId: string) => invoke('native:get-permission-mode', { sessionId }),
       getContextPreferences: () => invoke('native:get-context-preferences'),

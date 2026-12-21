@@ -295,6 +295,22 @@ export function buildHydratePayload(): SerializedChatState {
     state.set('wb-2', { ...wb2, assistantTurns: turns, sessionContext: { ...base, contextWindowTokens: sized.window, contextSize: sized.size } });
   }
 
+  // `?effort=medium|noOff|plain` (the picker's Effort row for a built-in chat): the practice native chat's
+  // record as the host publishes it. `medium`: the widest row any model has (six levels plus Off), medium chosen.
+  // `noOff`: four levels and no Off switch, a new chat showing its default (High). `plain`: a model with no level choice.
+  const effortParam = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('effort');
+  const EFFORTS: Record<string, NonNullable<import('../../../shared/types').SessionContext['effort']>> = {
+    medium: { chosen: 'medium', levels: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], canTurnOff: true },
+    noOff: { chosen: 'high', levels: ['low', 'medium', 'high', 'xhigh'], canTurnOff: false },
+    plain: { chosen: 'auto', levels: [], canTurnOff: false },
+  };
+  const effort = effortParam ? EFFORTS[effortParam] : undefined;
+  const wb2e = effort ? state.get('wb-2') : undefined;
+  if (effort && wb2e) {
+    const base = wb2e.sessionContext ?? { modelLabel: 'gpt-5.6-sol', summary: null } as any;
+    state.set('wb-2', { ...wb2e, sessionContext: { ...base, effort } });
+  }
+
   // `?autoCompact=` also puts an automatic-compaction divider in the practice Claude Code chat, above its last message.
   const wb1 = typeof location !== 'undefined' && new URLSearchParams(location.search).has('autoCompact') ? state.get('wb-1') : undefined;
   if (wb1) {

@@ -4,7 +4,7 @@ import { announceFailed } from '../utils/announce';
 import { useModelProviderType } from '../hooks/use-provider-type';
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useChatState, useChatDispatch } from '../state/chat-context';
-import { shouldRenderAssistantTurn, type AssistantTurn } from '../state/chat-types';
+import { shouldRenderAssistantTurn, canKeepGoing, type AssistantTurn } from '../state/chat-types';
 import QueuedMessagesStrip from './QueuedMessagesStrip';
 import { workbenchQueuePreview, workbenchModelLoading } from '../workbench-mode';
 import ToolCard from './ToolCard';
@@ -1406,7 +1406,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
               // and nothing is running → Keep going continues the same task.
               const lastEntry = state.timeline[state.timeline.length - 1];
               const lastTurn = lastEntry?.kind === 'assistant-turn' ? state.assistantTurns.get(lastEntry.turnId) : undefined;
-              if (provider === 'native' && !state.isThinking && lastTurn?.stopReason === 'max_steps') {
+              if (provider === 'native' && !state.isThinking && canKeepGoing(lastTurn?.stopReason)) {
                 return <KeepGoingRow onKeepGoing={() => window.claude.native.continueTurn(sessionId)} />;
               }
               return null;

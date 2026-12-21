@@ -106,3 +106,27 @@ describe('ChatView timeline gate — segment-less turns (empty-step recovery)', 
     expect(container.textContent).not.toContain('Response ended');
   });
 });
+
+// Recovery piece (2026-12-18): Keep going also after a reply cut off at its length limit, thinking that used the
+// whole allowance, and an empty reply - not only after the step limit. Same row as the step limit's.
+describe('ChatView Keep going row (native chats)', () => {
+  const renderNative = (stopReason: string | null) => {
+    mocks.state = {
+      ...emptySessionState(),
+      timeline: [{ kind: 'assistant-turn', turnId: 'turn_1' }],
+      assistantTurns: new Map([['turn_1', segmentlessTurn(stopReason)]]),
+    };
+    return render(<ChatView sessionId="s1" visible={true} sessionActive={true} provider="native" />);
+  };
+  it.each(['max_steps', 'max_tokens', 'thinking_exhausted', 'empty_response'])('shows Keep going after %s', (reason) => {
+    cleanup();
+    const { container } = renderNative(reason);
+    expect(container.textContent).toContain('Keep going');
+  });
+  it('shows no Keep going after a normal ending, and says plainly what happened when thinking ran out', () => {
+    cleanup();
+    expect(renderNative('end_turn').container.textContent).not.toContain('Keep going');
+    cleanup();
+    expect(renderNative('thinking_exhausted').container.textContent).toContain('used up its whole reply allowance thinking');
+  });
+});

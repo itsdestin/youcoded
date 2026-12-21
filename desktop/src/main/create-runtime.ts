@@ -40,6 +40,8 @@ import { IMAGE_CACHE_DIR_NAME } from './harness/image-support';
 import { createResizeService } from './image-resize-service';
 import { SpecialistCatalog } from './harness/specialists/catalog';
 import type { ProfileProviderType } from './harness/capability-profile';
+import { helperReasoning, optionsKeyOf } from './harness/reasoning';
+import type { ReasoningFacts } from '../shared/reasoning-types';
 import { PermissionStore } from './harness/permission-store';
 import { StepGuardSettings } from './harness/step-guard-settings';
 import { ContextSettingsStore } from './harness/context-settings-store';
@@ -312,6 +314,12 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   const imagePreparer = new ImagePreparer(path.join(userDataDir, IMAGE_CACHE_DIR_NAME), createResizeService().resize);
   // WHY a startup sweep (card #66 f): copies were never deleted, up to 10 MB per provider switch.
   void imagePreparer.sweepStale().catch(() => { /* best-effort cleanup */ });
+  // What the catalogs say about how a model thinks (levels, default, off-switch), or null. cacheOnly: this
+  // is read at a request and for the picker, never worth waiting on the network for; the context lookup
+  // at session start has already filled the cache for a hosted model.
+  const reasoningFactsFor = async (binding: ModelBinding): Promise<ReasoningFacts | null> => {
+    try { return await modelCatalog.reasoningFactsFor(binding, await providerRegistry.list(), { cacheOnly: true }); } catch { return null; }
+  };
   const nativeHost = new NativeSessionHost(
     new SessionStore(nativeHome),
     // Pass the per-turn opts (e.g. serialToolCalls for small local models) straight through.
@@ -486,6 +494,9 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // up can never disagree. It throws when ChatGPT is signed out; the host
     // treats that as a fallback to ordinary reconstruction.
     { acceptedHistory, continuationIdentityFor: (binding) => providerRegistry.continuationIdentity(binding) },
+    // Thinking facts (16th param): what the catalogs say about this model's levels and off-switch. The
+    // same lookup the chat-title helper below uses, so both read one answer.
+    (binding) => reasoningFactsFor(binding),
   );
 
   // admin-password: the password card's app-start wiring and its quit teardown
@@ -642,7 +653,14 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       const model = await providerRegistry.languageModel(binding);
       // WHY (launch speed, 2026-12-01): `ai` loads here on the first naming call, not at app start.
       const { generateText } = await import('ai');
-      const { text } = await generateText({ model, prompt, abortSignal: AbortSignal.timeout(15_000) });
+      // A title is a helper: it runs at the lowest thinking the model allows (Destin, 2026-12-18), so
+      // thinking cannot spend the short answer's allowance. Nothing known about the model = nothing sent.
+      const providers = await providerRegistry.list();
+      const providerType = providers.find((x) => x.id === binding.providerId)?.type as ProfileProviderType | undefined;
+      const providerOptions = providerType
+        ? helperReasoning({ facts: (await reasoningFactsFor(binding)) ?? undefined, provider: providerType, modelId: binding.modelId, optionsKey: optionsKeyOf(model) })
+        : {};
+      const { text } = await generateText({ model, prompt, abortSignal: AbortSignal.timeout(15_000), ...(Object.keys(providerOptions).length > 0 ? { providerOptions: providerOptions as any } : {}) });
       return text;
     },
     // The free lane for a Claude Code session with no separately chosen naming

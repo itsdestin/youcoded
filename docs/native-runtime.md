@@ -154,7 +154,7 @@ Cloud-first slice: `~/.youcoded/` home, provider registry + keychain keys, `Harn
 
 - **API-key storage** — `safeStorage`-encrypted in `userData/native-secrets.json`, NEVER in `~/.youcoded/`. `providers.json` holds only a `secretRef`. `SecretsStore` encrypts BEFORE the file write (no path can serialize plaintext) and refuses unavailable secure storage — no plaintext fallback. Linux recovery uses `providers/secret-storage.ts`: if the main process cached a failed keychain initialization, a private Electron helper retries with the same application name and secure backend. `bootstrap.ts` keeps normal app services out of that helper; only browser files are isolated, not the OS wallet. Failed reads preserve ciphertext and report unavailable/undecryptable credentials rather than missing sign-in. Guards: `secrets-store.test.ts`, `chatgpt-auth.test.ts`, `keychain-client.test.ts`, `keychain-helper.test.ts`, `keychain-launch.test.ts`, `keychain-operation.test.ts`, `recoverable-safe-storage.test.ts`, `secret-storage-wiring.test.ts`. `list()` never returns key material. Machine-bound ciphertext must not enter a syncable home; per-profile `userData` is deliberate.
 - **`NativeHome` write path** — all `~/.youcoded/` JSON writes go through `mutateFileUnderLock`; it THROWS on lock exhaustion, never silently drops (dev + built app share the home — same cross-process race as the artifact index). `readJson` absorbs ENOENT only and rethrows other I/O errors. `readSessionHead` (256KB bounded head-read) is what `list()` uses so a huge session file can't throw-then-vanish from the Resume Browser; `readSessionLines` (full read) is only for replay.
-- **`SessionStore` delta coalescing** — same-`partId` `assistant-text`/`assistant-thinking` deltas coalesce into ONE persisted event before disk (~50× smaller; replay reproduces the identical merged reducer segment). **Display-only is a family, not a single event, and the filter is structural.** `SessionStore.append` drops (a) `session-error`, and (b) any `assistant-thinking` carrying **neither `text` nor `partId`** — which is what keeps `stallWarning`, `promptProcessing`, and `toolPreparing` (streaming tool-argument progress, the preparing-tool-card feed) off disk. Because the filter keys on the *absence* of those two fields rather than on a payload name, **adding `text` or `partId` to any of those payloads silently starts persisting it** — that is the regression shape to watch for, not a forgotten allow-list entry. The two halves differ on flushing: `session-error` IS a turn boundary and flushes the open streaming part first (a stale error banner on resume would be wrong); the heartbeats are NOT boundaries and must leave the open part buffered, since the stream may resume the same `partId`. Guard: `session-store.test.ts` pins both halves, including a `toolPreparing` case asserting the surrounding deltas still coalesce into one event. `SessionStore.append()` and `HarnessSession.send()` both require the CALLER to serialize per session — `NativeSessionHost` enforces a per-session append promise chain (forward-to-renderer is synchronous and NOT gated on the disk write); HarnessSession hard-throws on a re-entrant `send()`.
+- **`SessionStore` delta coalescing** — same-`partId` `assistant-text`/`assistant-thinking` deltas coalesce into ONE persisted event before disk (~50× smaller; replay reproduces the identical merged reducer segment). **Display-only is a family, not a single event, and the filter is structural.** `session-error` is NOT in it: it is saved (whitelisted to text/errorCode/errorKind/usage, never other fields) so a reopened chat whose last turn failed shows the same red note; `HISTORY_PAGE_LOADED` carries it onto the session only for the first page with nothing newer after it. `SessionStore.append` drops any `assistant-thinking` carrying **neither `text` nor `partId`** — which is what keeps `stallWarning`, `promptProcessing`, and `toolPreparing` (streaming tool-argument progress, the preparing-tool-card feed) off disk. Because the filter keys on the *absence* of those two fields rather than on a payload name, **adding `text` or `partId` to any of those payloads silently starts persisting it** — that is the regression shape to watch for, not a forgotten allow-list entry. The two halves differ on flushing: `session-error` IS a turn boundary and flushes the open streaming part before its own line; the heartbeats are NOT boundaries and must leave the open part buffered, since the stream may resume the same `partId`. Guard: `session-store.test.ts` pins both halves, including a `toolPreparing` case asserting the surrounding deltas still coalesce into one event. `SessionStore.append()` and `HarnessSession.send()` both require the CALLER to serialize per session — `NativeSessionHost` enforces a per-session append promise chain (forward-to-renderer is synchronous and NOT gated on the disk write); HarnessSession hard-throws on a re-entrant `send()`.
 - **`NativeSessionHost` lifecycle** — `send()` still never throws; it now returns a `NativeSendResult` synchronously (`{status:'sent'|'queued'}` or `{status:'failed', reason}`) instead of blocking on the turn. `'sent'` means dispatched, not completed — turn failures arrive later as `session-error` events, not as a rejected call. The dispatch is deferred one `setImmediate` so the invoke ack reaches the renderer before the `user-message` event does (ordering the UI depends on). `destroy()` order is load-bearing: `session.destroy()` (abort + removeAllListeners — synchronous, this stops re-enqueue, NOT the map delete) → await the append chain → `store.dispose()` (flush open part) → `live.delete`. App-quit calls `destroyAll()` (best-effort flush; bounded to one in-flight part).
 - **Step limits are explicit snapshots, never model guesses.** `HarnessSession` applies the existing `max_steps` continuation ask only when its manifest has `limits.maxSteps`. For an ordinary root, `NativeSessionHost` reads `native.stepGuard` once at fresh creation, persists that normalized value in `NativeSessionHeader.stepGuard`, and resumes from the header only; changing Settings cannot alter an existing session, and an old header means no guard. Specialist children have no step cap at all since 2026-09-08 (`fix: remove specialist child step budgets`; a legacy `stepCap` in a personal definition file is ignored); evaluator runs explicitly use `maxSteps: 100`. There is no model-name or model-tier fallback.
 - **`quiesce(id)` (M2) is a SEPARATE, STRONGER teardown than `interrupt()` — cross-device takeover only, never the Stop button.** `interrupt()` aborts only the in-flight turn and leaves the M1 send queue draining (a queued message starts a new turn right after). `quiesce()` additionally clears the queue synchronously, awaits one macrotask (lets a same-tick `send()` finish its deferred dispatch before the abort), and awaits the turn settling + append chain — its postcondition is "no further appends", which a cross-device transcript flush depends on. From its first line until the session is destroyed, `send()`, `/clear`, `/compact`, `/skill` and idle report delivery are refused (`not-live`) — the takeover's flush and lease release come after `quiesce()` returns; `endQuiesce()` lifts the refusal only for a handoff that stopped BEFORE the lease release — after it the conversation belongs to another device, so a session that failed to destroy keeps refusing. `createHolderTakeover` (conversations/takeover.ts) branches to it for a native holder instead of sending the ESC byte. Depth + full 5-step order: `docs/conversations.md` → "Native provider participation".
@@ -1357,16 +1357,55 @@ and one way a long task could never finish.
   A user's own Anthropic/OpenAI/Google key: the catalog's published maximum
   (`CatalogModel.maxOutputTokens` from models.dev `limit.output`), capped at
   128k, 16k when unpublished — billed by tokens produced, and Anthropic
-  documents that `max_tokens` does not count against rate limits. OpenRouter:
-  32k (Destin, 2026-10-21), never above the model's own maximum — the cap
-  exists because OpenRouter reserves credit for it up front. ChatGPT sign-in:
-  none (the endpoint refuses one). Local/custom: the manifest's 16k.
+  documents that `max_tokens` does not count against rate limits. OpenRouter
+  (since 2026-12-18, youcoded#864): the model's published maximum too, ≤128k;
+  32k only for a model the catalog gives no maximum. The old fixed 32k cut off
+  long code replies (the South Park request, reproduced 3/3 against the old
+  code); OpenRouter holding credit for the allowance is handled where it
+  happens instead — a 402 "can only afford N" is retried ONCE at N
+  (`affordableTokensFrom402`). ChatGPT sign-in: none (the endpoint refuses
+  one). Local/custom: up to 32k, never more than half the window or the
+  model's published maximum. Cloud caps are
+  clamped at request time to the room left in the window (`planContextBudget`
+  `replyCap`); a budget-steered Claude's `max_tokens` is reply + thinking
+  budget, so `harness-session.ts` shrinks the reply share to fit.
+- **A local model's thinking limit.** At the default ("auto") and Max
+  (`thinkingBudgetFor`, `output-cap.ts`): none in practice — thinking may use
+  everything except a quarter of the cap (≥1,024) kept for the answer (Destin,
+  2026-12-19: no other local tool limits thinking); a cap too small for that
+  sends `enable_thinking:false`. Any other explicit level (Minimal to XHigh) uses
+  that level's budget (`wire.ts` `budgetFor`, ≤ half the cap).
 - **A reply cut off at that cap** (`finishReason: 'length'`, no runnable tool
   call) is recovered inside the turn, at most twice (`truncation-recovery.ts`):
   text gets an app-generated "continue exactly where you stopped"; a tool call
   cut off mid-arguments is never run (its partial arguments are discarded, as
-  before) and the model is told to split the work. A step with nothing written
-  ends as before.
+  before) and the model is told to split the work. A step that spent its whole
+  allowance thinking: plain-text thinking (DeepSeek, local, custom) is carried
+  into the next request with "stop deliberating"; signed thinking (Claude,
+  ChatGPT, Gemini, signed OpenRouter blocks) retries once with thinking off (or
+  at the model's lowest level when it cannot be switched off) and a raised cap
+  (`boostedOutputCap`) unless that would resend the identical request; a
+  second such cut-off ends as `thinking_exhausted`.
+- **Thinking and effort** (youcoded#864, `harness/reasoning/`): `facts.ts`
+  reads each model's levels, default and off switch from the catalogs, plus
+  Claude generation rules the catalogs lack (adaptive only from 4.6; 4.6–4.8
+  do not think unless asked, so their default shows Off; Claude 5+, Fable and
+  Mythos think by default). `wire.ts` is the per-provider request table (one
+  pure function, every row pinned in `tests/reasoning-layer.test.ts`); the
+  chat's choice "auto" means "the model's default": nothing about effort is
+  sent when the model publishes a default level or has no levels (only a
+  request for thinking summaries), and nothing at all when it defaults to off;
+  otherwise Medium is sent, clamped to what the model has (`planFor`). `effort.ts`
+  clamps an unsupported level to the nearest weaker one — never to off, and up
+  only to the weakest level when nothing weaker exists; `session-policy.ts` retries once at a level the provider's
+  refusal lists; `store.ts` keeps each chat's level in
+  `~/.youcoded/effort-levels.json`. The picker row reads `useNativeEffort`
+  (`hooks/useNativeSessionUsage.ts`) and shows only the model's own levels.
+  Earlier thinking is kept in history by `reasoning-history.ts` (no switch —
+  "Remember thinking" was removed 2026-12-19; not on ChatGPT, which has its own
+  path, nor on a route that refused replayed thinking, `keepsThinking`). Paid live check:
+  `desktop/test-engine/reasoning-live-check.mjs` (`--dry-run` free; key by
+  `--key-file` only, as the harness evaluator). Left for later: card #375.
 - **One classifier for every provider error** (`providers/provider-failure.ts`
   `classifyFailure`): temporary (overload, rate limit, 5xx, 408/409, network —
   including the AI SDK's "Cannot connect to API" and a garbled 2xx), account

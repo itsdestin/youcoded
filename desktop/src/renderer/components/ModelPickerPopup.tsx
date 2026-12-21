@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { memoWhileClosed } from './memo-while-closed';
 import { createPortal } from 'react-dom';
 import type { ModelAlias } from './StatusBar';
@@ -11,6 +11,29 @@ import type { NativeSwitchResult, SessionProvider } from '../../shared/types';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { reportFailure } from '../utils/report-failure';
 import { useAgySide } from '../state/agy-side-store';
+import { useNativeEffort } from '../hooks/useNativeSessionUsage';
+import { REASONING_LEVELS, type ChatEffort } from '../../shared/reasoning-types';
+
+// WHY a memoised list: picking an Effort level re-renders this popup, and the model list under it (every row,
+// icon and tooltip) was redrawn each time though nothing in it changed, which made each click feel slow
+// (Destin, 2026-12-19: "feels really laggy"). It now redraws only when what it shows changes. `value` is
+// compared by content because the popup builds a fresh object each render; the handlers passed are stable.
+// WHY the antigravity arm: an Antigravity choice has no providerId, only agy's family id (or none for agy's own default).
+const sameChoice = (a: ModelChoice | null, b: ModelChoice | null) =>
+  a === b || (!!a && !!b && a.runtime === b.runtime && (a.runtime === 'claude'
+    ? a.alias === (b as typeof a).alias
+    : a.runtime === 'antigravity'
+      ? a.modelId === (b as typeof a).modelId
+      : a.providerId === (b as typeof a).providerId && a.modelId === (b as typeof a).modelId));
+const QuietModelPicker = memo(ModelPicker, (prev, next) => {
+  const keys = new Set([...Object.keys(prev), ...Object.keys(next)]) as Set<keyof typeof prev>;
+  for (const k of keys) {
+    if (k === 'value') { if (!sameChoice(prev.value ?? null, next.value ?? null)) return false; }
+    else if (prev[k] !== next[k]) return false;
+  }
+  return true;
+});
+const openModelProviders = () => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
 
 // Model + effort + fast picker. Replaces the cycle-only status bar chip with
 // a full picker. Invoked by:
@@ -33,6 +56,15 @@ const MODELS: { id: ModelAlias; label: string }[] = [
 // nothing rendered it since the picker moved to model/ModelPicker.
 
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'max', 'auto'] as const;
+// Built-in chats' Effort row: Off (where the model allows it), then only the levels the model has,
+// weakest first. A model with no level list is a plain switch: Off and On ("auto" sends nothing, so the
+// model thinks as it does by default). Kept short so even six options fit the menu's width.
+const LEVEL_LABEL: Record<string, string> = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max' };
+function nativeEffortTabs(e: { levels: readonly string[]; canTurnOff: boolean }): { id: string; label: string }[] {
+  const off = e.canTurnOff ? [{ id: 'off', label: 'Off' }] : [];
+  if (e.levels.length === 0) return [...off, { id: 'auto', label: 'On' }];
+  return [...off, ...REASONING_LEVELS.filter((l) => e.levels.includes(l)).map((l) => ({ id: l, label: LEVEL_LABEL[l] }))];
+}
 type EffortLevel = typeof EFFORT_LEVELS[number];
 
 // `max` effort is only accepted by the top-tier models (Opus 1M + Fable);
@@ -78,8 +110,13 @@ interface Props {
 
 function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectModel, provider, currentModelId, onNativeModelChanged, onNativeSummaryPending, sendPtyCommand, onPickForLater, onPickEffortForLater, agyEffortForLater }: Props) {
   useEscClose(open, onClose);
+  // WHY named once, up here: every hook below branches on the chat's engine, and one named pair (rather than a comparison
+  // at each site) keeps a new engine from silently taking the built-in chat's or Claude Code's path (provider-native-branches ratchet).
+  const isNative = provider === 'native';
+  // Antigravity shows ONLY its own model list here, plus its own Effort row: no Fast, no Claude aliases (those are Claude Code PTY commands).
+  const isAgy = provider === 'antigravity';
   // WHY here, before any early return: hook order must not depend on `open`. Antigravity's live facts (agy:side-update): see agySide below.
-  const agySide = useAgySide(provider === 'antigravity' ? sessionId : null);
+  const agySide = useAgySide(isAgy ? sessionId : null);
   const [fast, setFast] = useState(false);
   const [effort, setEffort] = useState<EffortLevel>('auto');
   // WHY latest-value refs (review of R-1 batch 1): a save that fails late must only undo ITS OWN change. If the
@@ -87,6 +124,14 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   const latestFast = useRef(false);
   const latestEffort = useRef<EffortLevel>('auto');
   const [loaded, setLoaded] = useState(false);
+  // A built-in chat's own thinking choices (the host's session record) and what was just picked. The pick is
+  // shown at once and dropped when the host's record catches up, so a slow save never makes the row lag.
+  const nativeEffort = useNativeEffort(isNative ? sessionId : null);
+  const [pickedEffort, setPickedEffort] = useState<ChatEffort | null>(null);
+  // Stable handle for the memoised list (above); it always calls the latest applyChoice.
+  const applyChoiceRef = useRef<(c: ModelChoice) => Promise<void>>(async () => {});
+  const onPickModel = useCallback((c: ModelChoice) => { void applyChoiceRef.current(c); }, []);
+  useEffect(() => { setPickedEffort(null); }, [nativeEffort?.chosen, sessionId]);
   // Enabling fast mode is a paid action (API billing, not Pro/Max subscription) —
   // gate behind an explicit confirmation popup so it can't be flipped accidentally.
   const [fastConfirmOpen, setFastConfirmOpen] = useState(false);
@@ -155,7 +200,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   // lands, and re-running it here would erase whatever the user had typed in the
   // search box at that moment.
   useEffect(() => {
-    if (!open || provider !== 'native') return;
+    if (!open || !isNative) return;
     setNativeSearch('');
     setNativeError(null);
     setNativeSwapping(false);
@@ -164,22 +209,28 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
 
   // WHY agy too: its rows come from the same catalog reply, and labelFor() names the current/target model in a failure sentence.
   useEffect(() => {
-    if (!open || (provider !== 'native' && provider !== 'antigravity')) return;
-    Promise.all([
-      window.claude.providers.catalog().catch(() => []),
-      window.claude.providers.list().catch(() => []),
-      (window.claude.native.sessionsList?.() ?? Promise.resolve([])).catch(() => []),
-    ]).then(([cat, list, sessions]) => {
-      setCatalog(Array.isArray(cat) ? cat : []);
+    if (!open || (!isNative && !isAgy)) return;
+    // WHY separately: the provider-name list can take about a second on the first open after launch, and
+    // waiting for all three left the menu empty that long. Each part now fills in as soon as it arrives.
+    // WHY `stale`: the three answers land separately now, so one meant for a previous open or another chat could land
+    // after the next has begun and highlight that chat's model here (review, 2026-12-20). Answers after cleanup are dropped.
+    let stale = false;
+    window.claude.providers.catalog().catch(() => []).then((cat) => { if (!stale) setCatalog(Array.isArray(cat) ? cat : []); });
+    window.claude.providers.list().catch(() => []).then((list) => {
+      if (stale) return;
       const labels: Record<string, string> = {};
       if (Array.isArray(list)) for (const p of list) if (p?.id) labels[p.id] = p.label ?? p.id;
       setProviderLabels(labels);
+    });
+    (window.claude.native.sessionsList?.() ?? Promise.resolve([])).catch(() => []).then((sessions) => {
+      if (stale) return;
       // Current binding for the highlighted row — sessionsList carries the
       // per-session header binding keyed by sessionId.
       const row = Array.isArray(sessions) ? sessions.find((s: any) => s?.sessionId === sessionId) : null;
       const b = row?.binding;
       setNativeBinding(b && b.providerId && b.modelId ? { providerId: b.providerId, modelId: b.modelId } : null);
     }).catch(() => {});
+    return () => { stale = true; };
   }, [open, provider, sessionId, reload]);
 
   // Load persisted state when opening. We don't live-sync with external changes
@@ -269,6 +320,8 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     onNativeModelChanged?.(c.modelId);
     onClose();
   };
+
+  applyChoiceRef.current = applyChoice;
 
   const requestSwitch = async (c: Extract<ModelChoice, { runtime: 'native' }>, summarize: boolean, sid = sessionId!): Promise<NativeSwitchResult> => {
     try {
@@ -372,6 +425,20 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     });
   };
 
+  // Built-in chats: choose how hard THIS chat's model thinks. Only what the model supports can be picked;
+  // the host keeps it per chat and the next step uses it. A failed save puts the row back and says so.
+  const updateNativeEffort = (level: ChatEffort) => {
+    if (!sessionId) return;
+    const before = pickedEffort ?? nativeEffort?.chosen ?? 'auto';
+    setPickedEffort(level);
+    Promise.resolve(window.claude.native.setEffort(sessionId, level)).then((r: any) => {
+      if (r?.status === 'failed') throw new Error(r.detail ?? 'The chat did not accept the change.');
+    }).catch((cause: unknown) => {
+      setPickedEffort(before);
+      reportFailure({ what: 'save the thinking level', cause, where: 'ModelPickerPopup.updateNativeEffort', show: 'toast' });
+    });
+  };
+
   if (!open) return null;
 
   // Native sessions get a provider-scoped model catalog (grouped by provider),
@@ -401,9 +468,6 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   // concepts the native harness does not implement, and rendering them for a
   // native session would be a control that lies.
 
-  const isNative = provider === 'native';
-  // Antigravity shows ONLY its own model list here: no Effort, no Fast, no Claude aliases (those are Claude Code PTY commands).
-  const isAgy = provider === 'antigravity';
   // Antigravity's live facts (agy:side-update `config`): the family and level agy reports for THIS chat, and the levels that family offers.
   // WHY agy's own report first, then the chosen id, then agy's default row: before the user chooses, the chat runs agy's default family,
   // which agy's list marks `current` (and agy's own report says so too).
@@ -479,10 +543,10 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
         ) : (
           <>
             <div className="p-3 pb-2">
-              <ModelPicker
+              <QuietModelPicker
                 key={pickerEpoch}
                 value={isAgy ? agyValue : isNative ? nativeValue : (currentModel ? { runtime: 'claude', alias: currentModel } : null)}
-                onSelect={(c) => { void applyChoice(c); }}
+                onSelect={onPickModel}
                 includeClaude={!isNative && !isAgy}
                 includeNative={isNative}
                 includeAntigravity={isAgy}
@@ -491,12 +555,30 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
                 layout="flat"
                 pinSelectedToTop
                 hideSearch={!isNative}
-                onManageModels={() => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))}
+                onManageModels={openModelProviders}
               />
               {/* FieldError: the design guide's error line */}
               {nativeError && <FieldError as="p" className="mt-2">{nativeError}</FieldError>}
               {nativeSwapping && <p className="text-xs text-fg-muted mt-2">Switching…</p>}
             </div>
+
+            {/* Built-in chats: the Effort row. Only the levels THIS model has are listed (Destin, 2026-12-19:
+                "only display the levels actually supported for any individual model"), Off only where the
+                model can stop thinking, and no "Auto": a new chat shows the level it really uses highlighted
+                (the host reports it). A model with no levels, only on/off, gets "Off" and "On". */}
+            {isNative && nativeEffort && (nativeEffort.levels.length > 0 || nativeEffort.canTurnOff) && (
+              <div className="px-3 pt-1 pb-3 space-y-1.5">
+                <span className="block text-xs font-medium text-fg">Effort</span>
+                <SegmentedTabs
+                  variant="nested"
+                  snug
+                  aria-label="Effort"
+                  value={pickedEffort ?? nativeEffort.chosen}
+                  onChange={(id) => updateNativeEffort(id as ChatEffort)}
+                  tabs={nativeEffortTabs(nativeEffort)}
+                />
+              </div>
+            )}
 
             {/* Effort and Fast: Claude Code only (see above). WHY plain, not
                 cards (ui-model-picker-3#MP3-1: "i liked effort being a bare

@@ -22,7 +22,7 @@
   "renderer/components/ChatTimelineRow.tsx": 1,
   "renderer/components/ChatView.tsx": 4,
   "renderer/components/InputBar.tsx": 6,
-  "renderer/components/ModelPickerPopup.tsx": 3,
+  "renderer/components/ModelPickerPopup.tsx": 1,
   "renderer/components/ResumeBrowser.tsx": 1,
   "renderer/components/ResumeOptions.tsx": 4,
   "renderer/components/RuntimeBinding.tsx": 4,

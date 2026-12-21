@@ -107,7 +107,7 @@ import { useAttentionSound } from './hooks/useAttentionSound';
 import { useRemoteWatch } from './hooks/useRemoteWatch';
 import { useActiveSessionModel } from './hooks/useActiveSessionModel';
 import { useCompactionWatchdog } from './hooks/useCompactionWatchdog';
-import { useNativeSessionUsage, useNativeContextOverride, useNativeContextWindow, useNativeContextSize, useTurnsWithUsage } from './hooks/useNativeSessionUsage';
+import { useNativeSessionUsage, useNativeContextOverride, useNativeContextWindow, useNativeContextSize, useNativeEffort, useTurnsWithUsage } from './hooks/useNativeSessionUsage';
 import { useNativeSessionTotals } from './hooks/useNativeSessionTotals';
 import { useZoomControls } from './hooks/useZoomControls';
 import { useChromeMeasurements } from './hooks/useChromeMeasurements';
@@ -3615,6 +3615,7 @@ function AppInner() {
   // nativeContextWindow in usage-snapshot.ts.
   const nativeContextWindow = useNativeContextWindow(isNativeSession ? sessionId : null);
   const nativeContextSize = useNativeContextSize(isNativeSession ? sessionId : null);
+  const nativeEffort = useNativeEffort(isNativeSession ? sessionId : null);
   // NOT gated on isNativeSession — CC turns carry usage too (the transcript
   // watcher stamps it), and the reuse chip serves both runtimes.
   const turnsWithUsage = useTurnsWithUsage(sessionId);
@@ -4523,6 +4524,7 @@ function AppInner() {
                   nativeContextLength={nativeContextWindow}
                   nativeContextOverride={nativeContextOverride}
                   nativeContextSize={nativeContextSize}
+                  nativeEffort={nativeEffort}
                   turnsWithUsage={turnsWithUsage}
                   nativeTotals={sessionTotals}
                 />

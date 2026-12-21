@@ -1,6 +1,6 @@
 # YouCoded Privacy Policy
 
-**Effective date:** November 19, 2026
+**Effective date:** December 21, 2026
 
 YouCoded is made and published by **Destin's Adventures, LLC**, an Arizona limited liability company. It is not affiliated with Anthropic or any other commercial entity. This page explains, in plain words, what information the YouCoded app sends off your device, who gets it, how long it is kept, and what you can switch off.
 
@@ -50,7 +50,7 @@ If you find something in the app that contradicts this list, treat it as a priva
 
 **Two one-time messages:**
 
-- **Setup progress, on a new install only.** Once each, with the same code, version and platform: that the app was opened for the first time, that setup finished, that a first message was sent, and, if a setup step failed or was cancelled, a one-word name for it (for example `node`, `key` or `cancelled`). Never the error text, file paths or anything you typed. Installs from before this was added never send them.
+- **Setup progress, on a new install only.** Once each, with the same code, version and platform: that the app was opened for the first time, that the sign-in screen was reached, which way in was chosen (for example `claude`, `key` or `local`), that setup finished, that a first chat opened, that a first message was sent, and, if a setup step failed or was cancelled, a one-word name for it (for example `node`, `keyrejected` or `cancelled`). Never the error text, file paths or anything you typed. Installs from before this was added never send them.
 - **Turning the count off.** When you switch it off, the app sends one last notice saying so, with the version and platform but **without** the device code, and then nothing more.
 
 **What our server adds:** Your country and region (for example, US state), worked out by Cloudflare from your internet address.
@@ -157,6 +157,8 @@ YouCoded's servers are not a destination. But please remember: your **conversati
 
 Optionally, an "improve my wording" button sends your description and log excerpt to Anthropic (through Claude Code on your device, under your own Anthropic account) to tidy the text.
 
+**iPhone test version (TestFlight).** If you test the iPhone app through Apple's TestFlight, you can send us feedback, screenshots and crash reports there. They reach us through Apple and may include your email address (if you share it), your device and iOS version, and anything visible in a screenshot. We use them only to fix and improve YouCoded. Apple handles TestFlight under its own privacy policy. Please do not include anything private in a screenshot.
+
 ### 3.9 Background lookups that carry nothing about you
 
 These fetch public files. They do not send anything about you beyond what any web request carries (your internet address, and the app or browser name). The servers (mainly GitHub and Cloudflare) can log those requests under their own policies.
@@ -184,6 +186,8 @@ If you turn on remote access, your device serves the app to a browser on your ne
 ### 3.12 Website analytics (youcoded.ai)
 
 The top-level landing page at `https://youcoded.ai/` sends a visit and cumulative counts of instruction opens and final installer-link clicks to `api.youcoded.ai`. Opening iOS instructions counts as an instruction open, not a download. Installer variants are grouped into Windows, macOS, Linux, and Android. Clicks do not prove download completion or installation. There is no periodic website heartbeat.
+
+The website's installer buttons go through a link on our server (`api.youcoded.ai/dl`), which adds one to a count for that day, system (Windows, macOS, Linux or Android) and registered campaign, then sends your browser straight on to the same file on GitHub. Only the count is stored: not your address, browser, visit or the file name. Automated programs, link previews and repeated presses from one address are not counted. Updates inside the app go to GitHub directly and are never counted here.
 
 Attribution uses an owner-registered source/campaign pair from the link and a referring hostname, never the full referring URL or other query parameters. Invalid or unregistered pairs are untagged. Website analytics do not send message content, app device hashes, account identifiers, inferred visitor platform, or geography. Hosting and security providers still process network requests and may keep operational logs under their own policies; this is not a promise of no server logs.
 
