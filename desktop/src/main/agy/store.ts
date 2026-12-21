@@ -40,7 +40,6 @@ type HeaderPatch = Partial<Pick<AgySessionHeader, 'acpSessionId' | 'model' | 'ef
 
 export interface AgyStoreEntry extends AgySessionHeader { mtimeMs: number; sizeBytes: number; path: string }
 
-/** Display-only events are never written (a stale error banner on resume would describe a failure that is over). */
 /**
  * Replace a lane file with `next`, built from `read`. WHY the re-read (final review M2): the per-file queue only orders writes inside
  * this app, and a second copy of the app (the installed one and a dev copy share ~/.youcoded) may append to the same chat between the
@@ -63,6 +62,7 @@ async function rewriteKeepingAppends(file: string, read: string, next: string): 
   await atomicWrite(file, content, { mode: 0o600 });
 }
 
+/** Display-only events are never written (a stale error banner on resume would describe a failure that is over). */
 function isDisplayOnly(event: TranscriptEvent): boolean {
   if (event.type === 'session-error') return true;
   return event.type === 'assistant-thinking' && !event.data?.text && !event.data?.partId;
