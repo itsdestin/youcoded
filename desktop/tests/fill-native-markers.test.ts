@@ -15,6 +15,7 @@ import { newState, screenOf, SID } from './helpers/fill-scenarios';
 import { ev } from './helpers/transcript-events';
 import { eventToAction } from '../src/renderer/state/transcript-event-actions';
 import type { TranscriptEvent } from '../src/shared/types';
+import type { ChatAction } from '../src/renderer/state/chat-types';
 import { clearDividerId } from '../src/shared/divider-ids';
 import { routeSessionLive } from '../src/renderer/state/transcript-batch';
 
@@ -208,8 +209,8 @@ describe('the buddy and the preview run the same page case', () => {
     });
 
     it("counts the failed turn's spend once when the first page is applied again", () => {
-      const spent = e(ev('session-error', { text: 'boom', usage: { inputTokens: 40, outputTokens: 2 } }));
-      const page = { type: 'HISTORY_PAGE_LOADED', sessionId: SID, events: [e(ev('user-message', { text: 'hi' })), spent], cursor: null, hasMore: false } as const;
+      const spent = e(ev('session-error', { text: 'boom', usage: { inputTokens: 40, outputTokens: 2, cacheReadTokens: 0, cacheCreationTokens: 0 } }));
+      const page: ChatAction = { type: 'HISTORY_PAGE_LOADED', sessionId: SID, events: [e(ev('user-message', { text: 'hi' })), spent], cursor: null, hasMore: false };
       let st = chatReducer(newState(), page);
       st = chatReducer(st, page);
       expect(st.get(SID)!.totals.inputTokens).toBe(40);

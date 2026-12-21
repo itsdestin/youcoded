@@ -127,7 +127,7 @@ function sortNewestFirst(rows: NativeSessionListEntry[]): NativeSessionListEntry
 }
 
 /** Longest error message kept on disk (characters, ellipsis included). */
-export const SAVED_ERROR_TEXT_MAX = 2000;
+const SAVED_ERROR_TEXT_MAX = 2000;
 
 export class SessionStore {
   // One open (still-streaming) part per session, buffered until flushed by a

@@ -91,8 +91,10 @@ jobs:
           (umask 077 && printf '%s' "$APPLE_API_KEY_BASE64" | base64 --decode > "$KEY")
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$APPLE_API_KEY_ID" -authenticationKeyIssuerID "$APPLE_API_ISSUER")
 
-          # Apple signs a development copy only for iPhones registered on the team. Registering is asked on every
-          # run and "already registered" (409) is the normal answer. The hardware ID is never printed.
+          # Apple signs a development copy only for iPhones registered on the team. WHY look first, then register only
+          # if missing: this job's Developer-role key may read the team's devices but not add one (403 FORBIDDEN_ERROR,
+          # 2026-12-21); the test iPhone is already registered, so a run normally never asks. A new test phone is
+          # added once by an Admin in the developer site. The hardware ID is never printed.
           KEY="$KEY" node -e '
             const crypto = require("crypto"), fs = require("fs");
             const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -101,9 +103,15 @@ jobs:
             const body = b64({ iss: process.env.APPLE_API_ISSUER, iat: now, exp: now + 600, aud: "appstoreconnect-v1" });
             const sig = crypto.sign("sha256", Buffer.from(head + "." + body),
               { key: fs.readFileSync(process.env.KEY), dsaEncoding: "ieee-p1363" }).toString("base64url");
-            fetch("https://api.appstoreconnect.apple.com/v1/devices", {
+            const auth = { authorization: "Bearer " + head + "." + body + "." + sig };
+            fetch("https://api.appstoreconnect.apple.com/v1/devices?filter[platform]=IOS&filter[status]=ENABLED&limit=200", { headers: auth })
+            .then(async (r) => {
+              if (!r.ok) { console.error("Apple refused to list the team's iPhones: HTTP " + r.status); process.exit(1); }
+              const list = await r.json();
+              if (list.data.some((d) => d.attributes.udid === process.env.IOS_TEST_DEVICE_UDID)) return console.log("Test iPhone already registered.");
+            return fetch("https://api.appstoreconnect.apple.com/v1/devices", {
               method: "POST",
-              headers: { authorization: "Bearer " + head + "." + body + "." + sig, "content-type": "application/json" },
+              headers: { ...auth, "content-type": "application/json" },
               body: JSON.stringify({ data: { type: "devices", attributes:
                 { name: "YouCoded test iPhone", platform: "IOS", udid: process.env.IOS_TEST_DEVICE_UDID } } }),
             }).then(async (r) => {
@@ -112,6 +120,7 @@ jobs:
               if (r.status === 409) return console.log("Test iPhone already registered.");
               console.error("Apple refused to register the test iPhone: HTTP " + r.status + " " + text.slice(0, 600));
               process.exit(1);
+            });
             });'
 
           # Unsigned archive, signed at export: the same shape as ios-testflight.yml, for the same reason.

@@ -47,7 +47,7 @@ function switchedModelLabel(model: string): string {
  *  saved note would be stale on a later reopen. An absent kind (older host) is NOT transient. */
 const TRANSIENT_ERROR_KINDS = new Set(['temporary']);
 const TRANSIENT_ERROR_CODES = new Set(['no-internet', 'chatgpt-signin-expired', 'chatgpt-signin-required']);
-export function isTransientSavedError(kind?: string, code?: string): boolean {
+function isTransientSavedError(kind?: string, code?: string): boolean {
   return (!!kind && TRANSIENT_ERROR_KINDS.has(kind)) || (!!code && TRANSIENT_ERROR_CODES.has(code));
 }
 
