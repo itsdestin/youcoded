@@ -90,7 +90,7 @@ import { createGithubClient, setGithubClient } from './github-client';
 // which device "holds" a conversation so two devices don't append to the same
 // transcript. Constructed in the main process (needs userData-scoped device id).
 import { getDeviceIdentity, getMachineIdentity } from './device-identity';
-import { createLeaseClient, sweepExpiredLeases, sweepLegacyLeaseDir, type LeaseClient } from './conversations/lease-client';
+import { createLeaseClient, sweepExpiredLeases, type LeaseClient } from './conversations/lease-client';
 // Plan 2b Task 9: the requester-side takeover flow (ask-hand-off, poll, pull,
 // acquire). Built here where deviceId + hubLeaseRequest + materializeOne +
 // syncSpacesSyncNow are all reachable, then passed to registerIpcHandlers.
@@ -1926,15 +1926,6 @@ void app.whenReady().then(async () => {
     const pr = getManagedRoots()?.personalRoot;
     if (pr && machineIdentity) void upsertSelf(pr, { id: machineIdentity.id, platform: process.platform }).catch(() => { /* best-effort */ });
     else if (pr) log('INFO', 'Main', 'Device registry: no durable machine identity — skipping self-registration');
-    // One-time migration off the LEGACY in-space lease dir. Those files are
-    // TRACKED in the space's git repo, and `git add -A` re-stages tracked files
-    // regardless of the ignore list — so adding 'Leases/' to DEFAULT_IGNORES
-    // silences new installs but cannot stop an existing repo churning. Removing
-    // them yields ONE final delete-commit, then permanent silence.
-    if (pr) {
-      const swept = sweepLegacyLeaseDir(pr);
-      if (swept > 0) log('INFO', 'Main', `Removed ${swept} legacy in-space lease file(s) — leases now live in userData`);
-    }
   } catch { /* sync not configured */ }
 
   // Conversation Store (Phase 2a): records + transcript sync ride the personal
