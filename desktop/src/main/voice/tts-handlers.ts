@@ -8,6 +8,7 @@ import { pickRuntime, unsupportedReason as runtimeReason } from './voice-pin';
 import { basicFileSet } from './tts-pin';
 import { BASIC_VOICE_DOWNLOAD_MB } from '../../shared/tts-types';
 import { TtsService, type TtsWorkerHandle } from './tts-service';
+import { removeLeftoverKokoro } from './kokoro-cleanup';
 import type { TtsWorkerOut } from './tts-worker';
 
 const TTS_EVENT_CHANNEL = 'tts:chunk';
@@ -52,6 +53,12 @@ export function getTtsService(): TtsService {
   });
   service = svc;
   return svc;
+}
+
+/** Once the window is up: delete the old Kokoro voice's ~104 MB, if this computer still has it (dropped 2026-12-21). WHY delayed 20 s and unref'd: nobody waits for housekeeping (performance rules 1 and 14); async fs; a failure is logged and ignored. */
+export function scheduleKokoroCleanup(): void {
+  const t = setTimeout(() => { void removeLeftoverKokoro(app.getPath('userData'), (m) => console.log(m)); }, 20_000);
+  (t as { unref?: () => void }).unref?.();
 }
 
 /** Quit: let go of the speaking process so it cannot outlive the app. */
