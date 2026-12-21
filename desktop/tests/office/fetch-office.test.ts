@@ -193,9 +193,10 @@ describe('sweepStaleStaging', () => {
 
   it('removes a staging directory whose pid is no longer alive', async () => {
     const dest = await tempDest();
-    // WHY 4194305: it is above the largest process number Linux can ever hand out (4194304), so it is never alive. The old
-    // 999999 was a real process on a machine that had been up for days, and the test then failed for no code reason.
-    const deadPidDir = `${dest}.staging-4194305`;
+    // The largest number a process id can hold, above every system's real ceiling, so process.kill(pid, 0) always throws
+    // ESRCH: "the run that made this dir is gone". WHY not 999999: Linux counts up to 4194304, and a computer that had been
+    // on for a while really was running a process with that number (2026-12-21).
+    const deadPidDir = `${dest}.staging-2147483647`;
     await mkdir(deadPidDir, { recursive: true });
     await sweepStaleStaging(dest);
     expect(await readdirOrEmpty(path.dirname(dest))).not.toContain(path.basename(deadPidDir));

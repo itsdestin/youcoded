@@ -12,6 +12,7 @@ import { safeOpenExternal, openPathSafely } from '../safe-open';
 import { IPC } from '../../shared/backend-contract';
 import { runPictureAction } from '../picture-actions';
 import { privateTempDirOrFresh } from '../private-temp-dir';
+import { imageToPng } from '../png-encode';
 import { defineChannel, type MainChannelDef, type MainChannelCtx } from './channel-def';
 import { pickLiveWindow } from '../live-window';
 
@@ -112,6 +113,9 @@ export const shellChannels: MainChannelDef[] = [
       const bytes = Buffer.from(await blob.arrayBuffer());
       const img = nativeImage.createFromBuffer(bytes);
       if (img.isEmpty()) return null;
+      // WHY not toPNG(): it froze every window for ~0.6 s on a full-screen picture (card #378). WHY a PNG is redrawn too: that
+      // refuses a damaged one and drops hidden extras (location, author) the copied picture may carry.
+      const png = await imageToPng(img);
       // Owner-only folder; if someone else already owns the usual name, a fresh unpredictable one is used.
       const pasteDir = await privateTempDirOrFresh(clipboardActiveDir);
       clipboardActiveDir = pasteDir;
@@ -120,7 +124,7 @@ export const shellChannels: MainChannelDef[] = [
         setInterval(cleanupClipboardTemp, 3600_000);
       }
       const filePath = path.join(pasteDir, `paste-${Date.now()}.png`);
-      await fs.promises.writeFile(filePath, img.toPNG(), { mode: 0o600 });
+      await fs.promises.writeFile(filePath, png, { mode: 0o600 });
       return filePath;
     },
   }),
