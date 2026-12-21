@@ -38,6 +38,19 @@ describe('pageEventToActions', () => {
     expect(fromPage).toEqual(eventToAction(ev('session-error', data), { live: true }));
   });
 
+  it('does not replay a saved note for a problem that fixes itself (no internet, rate limit, expired sign-in)', () => {
+    expect(pageEventToActions(ev('session-error', { text: 'x', errorKind: 'temporary' }))).toEqual([]);
+    expect(pageEventToActions(ev('session-error', { text: 'x', errorKind: 'temporary', errorCode: 'no-internet' }))).toEqual([]);
+    expect(pageEventToActions(ev('session-error', { text: 'x', errorKind: 'account', errorCode: 'chatgpt-signin-expired' }))).toEqual([]);
+    // Live is never filtered; and what still needs the user's action does replay.
+    expect(eventToAction(ev('session-error', { text: 'x', errorKind: 'temporary' }), { live: true })).toHaveLength(1);
+    for (const [errorKind, errorCode] of [['account', 'openrouter-key-rejected'], ['account', 'out-of-credits'], ['blocked', 'policy'], ['too-long', 'context-too-long'], ['unknown', undefined]] as const) {
+      expect(pageEventToActions(ev('session-error', { text: 'x', errorKind, ...(errorCode ? { errorCode } : {}) }))).toHaveLength(1);
+    }
+    // An older host saved no kind: treated as not transient.
+    expect(pageEventToActions(ev('session-error', { text: 'x' }))).toHaveLength(1);
+  });
+
   it('restores a saved summary boundary even without a pending spinner', () => {
     expect(pageEventToActions(ev('compact-summary', { summary: 's', contextUsedAfter: 100 }))).toEqual([
       expect.objectContaining({ type: 'NATIVE_HISTORY_REWRITTEN', contextUsedTokens: 100 }),

@@ -126,6 +126,9 @@ function sortNewestFirst(rows: NativeSessionListEntry[]): NativeSessionListEntry
   return rows;
 }
 
+/** Longest error message kept on disk (characters, ellipsis included). */
+export const SAVED_ERROR_TEXT_MAX = 2000;
+
 export class SessionStore {
   // One open (still-streaming) part per session, buffered until flushed by a
   // different partId, a non-delta event, or a turn boundary. The slug is
@@ -213,10 +216,14 @@ export class SessionStore {
     // event might gain (headers, request bodies, keys).
     if (event.type === 'session-error') {
       const { text, errorCode, errorKind, usage } = event.data ?? ({} as typeof event.data);
+      // WHY a cap: a provider can answer with a huge body; the red note never needs it all
+      // and it must not bloat the saved chat. Cut with an ellipsis so the cut is visible.
+      const capped = typeof text === 'string' && text.length > SAVED_ERROR_TEXT_MAX
+        ? text.slice(0, SAVED_ERROR_TEXT_MAX - 1) + '…' : text;
       event = {
         ...event,
         data: {
-          text,
+          text: capped,
           ...(errorCode ? { errorCode } : {}),
           ...(errorKind ? { errorKind } : {}),
           ...(usage ? { usage } : {}),

@@ -1,6 +1,11 @@
 // A cleared (or compacted) native chat, reopened through the real session:open answer: every divider is drawn ONCE and in order.
 // The answer carries the record's recent past (played as live events) AND the transcript page (prepended); both hold the same events.
 import { describe, it, expect } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { NativeHome } from '../src/main/native-home';
+import { SessionStore } from '../src/main/harness/session-store';
 import { SessionRecords } from '../src/main/session-record';
 import { openSession } from '../src/main/session-open';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
@@ -200,6 +205,39 @@ describe('the buddy and the preview run the same page case', () => {
         e(ev('assistant-text', { text: 'ok', partId: 'p' })), e(ev('turn-complete', { stopReason: 'end_turn' }))]);
       expect(s.attentionState).toBe('ok');
       expect(s.errorMessage).toBeNull();
+    });
+
+    it("counts the failed turn's spend once when the first page is applied again", () => {
+      const spent = e(ev('session-error', { text: 'boom', usage: { inputTokens: 40, outputTokens: 2 } }));
+      const page = { type: 'HISTORY_PAGE_LOADED', sessionId: SID, events: [e(ev('user-message', { text: 'hi' })), spent], cursor: null, hasMore: false } as const;
+      let st = chatReducer(newState(), page);
+      st = chatReducer(st, page);
+      expect(st.get(SID)!.totals.inputTokens).toBe(40);
+    });
+
+    it('a scroll-up page that ends in an error does not raise the note on a chat already showing newer things', () => {
+      let st = chatReducer(newState(), { type: 'HISTORY_PAGE_LOADED', sessionId: SID, cursor: null, hasMore: true,
+        events: [e(ev('user-message', { text: 'newer' })), e(ev('turn-complete', { stopReason: 'end_turn' }))] });
+      st = chatReducer(st, { type: 'HISTORY_PAGE_LOADED', sessionId: SID, cursor: null, hasMore: false,
+        events: [e(ev('user-message', { text: 'older' })), failed()] });
+      expect(st.get(SID)!.attentionState).toBe('ok');
+      expect(st.get(SID)!.errorMessage).toBeNull();
+    });
+
+    it('survives the real save-and-read path: SessionStore writes it, the open answer replays it', async () => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-err-'));
+      try {
+        const store = new SessionStore(new NativeHome(root));
+        const cwd = '/tmp/proj';
+        await store.create({ v: 1, sessionId: SID, harnessId: 'chat', binding: { providerId: 'openrouter', modelId: 'm' }, cwd, createdAt: 1 });
+        await store.append(cwd, e(ev('user-message', { text: 'hi' })));
+        await store.append(cwd, failed());
+        const events = store.readEvents(SID, cwd);
+        const s = await reopenSession(events);
+        expect(s.attentionState).toBe('error');
+        expect(s.errorMessage).toBe('Your key was rejected.');
+        expect(s.errorCode).toBe('openrouter-key-rejected');
+      } finally { fs.rmSync(root, { recursive: true, force: true }); }
     });
   });
 });

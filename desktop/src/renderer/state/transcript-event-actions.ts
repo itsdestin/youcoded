@@ -42,6 +42,15 @@ function switchedModelLabel(model: string): string {
  * the renderer has never handled, and a future producer may add one: a screen
  * must ignore what it does not know, never throw inside an IPC listener.
  */
+/** Failure kinds/codes (main/providers/provider-failure.ts FailureKind 'temporary', which also
+ *  covers 'no-internet', 'load-busy' and rate limits; provider-error-code.ts sign-in codes) whose
+ *  saved note would be stale on a later reopen. An absent kind (older host) is NOT transient. */
+const TRANSIENT_ERROR_KINDS = new Set(['temporary']);
+const TRANSIENT_ERROR_CODES = new Set(['no-internet', 'chatgpt-signin-expired', 'chatgpt-signin-required']);
+export function isTransientSavedError(kind?: string, code?: string): boolean {
+  return (!!kind && TRANSIENT_ERROR_KINDS.has(kind)) || (!!code && TRANSIENT_ERROR_CODES.has(code));
+}
+
 export interface EventToActionOptions {
   /** A live stream (true) or a history page (false). See above. */
   live: boolean;
@@ -318,6 +327,12 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
       // the same note. Safe because (a) the scratch replay in HISTORY_PAGE_LOADED
       // clears it again when any newer event follows, exactly like live, and (b)
       // only the NEWEST page's banner is carried onto the session there.
+      // WHY skip transient failures on history only (2026-12-21): a saved "no internet",
+      // rate-limit/overload or expired-sign-in note describes a problem that is usually
+      // gone by the next day; a reopened chat showing it would be a stale alarm. What the
+      // user must still act on (key rejected, credit short, refused, too long) replays.
+      // The error stays on disk; only the replay is skipped. Live is never filtered.
+      if (!opts.live && isTransientSavedError(ev.data.errorKind, ev.data.errorCode)) return [];
       return [{
         type: 'NATIVE_SESSION_ERROR',
         sessionId,

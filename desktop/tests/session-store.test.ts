@@ -186,6 +186,16 @@ describe('SessionStore', () => {
     expect(JSON.stringify(events)).not.toContain('sk-SECRET');
   });
 
+  it('caps a huge saved error text at 2,000 characters with an ellipsis', async () => {
+    await store.create(HEADER);
+    await store.append(HEADER.cwd, ev('session-error', { text: 'x'.repeat(50_000) }, 'e1') as any);
+    const text = (store.readEvents('s-1', HEADER.cwd)[0] as any).data.text as string;
+    expect(text).toHaveLength(2000);
+    expect(text.endsWith('…')).toBe(true);
+    await store.append(HEADER.cwd, ev('session-error', { text: 'short' }, 'e2') as any);
+    expect((store.readEvents('s-1', HEADER.cwd)[1] as any).data.text).toBe('short');
+  });
+
   // session-error is a turn boundary: it must flush the open part (the partial
   // assistant text the user already saw live) BEFORE its own line, so order matches live.
   it('session-error flushes the open part first, then is saved after it', async () => {
