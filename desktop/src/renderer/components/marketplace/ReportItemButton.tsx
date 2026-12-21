@@ -1,17 +1,16 @@
 // ReportItemButton.tsx — the flag on a marketplace item's page: report the item, or hide everything its maker lists.
 //
 // WHY (deck iphone-app-store Q-5 "with-report", Destin 2026-12-12): Apple asks every app that shows other people's
-// content for a way to report that content and to block the person behind it. Reviews already had a flag
-// (ReportReviewButton.tsx, whose dialog this one follows); the items themselves had none. Reporting needs an account
-// (the Worker's POST /reports/item, like review reports); hiding a maker does not (hidden-makers.ts, this device only).
+// content for a way to report that content and to block the person behind it. Reporting needs an account
+// (the Worker's POST /reports/item); hiding a maker does not (hidden-makers.ts, this device only).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Dialog, FieldError, SettingRow, Textarea } from '../ui';
 import { useAccount } from '../../state/account-context';
 import { REPORT_REASON_MAX } from '../../state/marketplace-constants';
 import { hideMaker } from '../../state/hidden-makers';
 
-// WHY drawn as pole + waving flag (stroke, like the share and star beside it): the path first copied from
-// ReportReviewButton fills to a bare triangle, which read as a "play" button on the iPhone (build 15 capture).
+// WHY drawn as pole + waving flag (stroke, like the share and star beside it): a filled pennant path
+// read as a "play" button on the iPhone.
 export function FlagIcon({ size = 16 }: { size?: number }) {
   return (
     <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
