@@ -979,9 +979,8 @@ export function BuddyButton() {
         // WHY re-read the preference on every broadcast (B5 review, F1): this
         // row is mounted for the whole session and seeded its switch ONCE, from
         // localStorage, during the first render — before three other things can
-        // turn the buddy off. The one-shot "hidden after the update" migration
-        // writes the preference from App.tsx; so does a refused show() on the
-        // launch path; and main puts the buddy away by itself if the KDE script
+        // turn the buddy off. A refused show() on the launch path writes the
+        // preference from App.tsx; and main puts the buddy away by itself if the KDE script
         // stops running mid-session. None of them could reach this switch.
         //
         // The user-visible cost was the headline flow of the whole feature:

@@ -23,7 +23,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/re
 import '@testing-library/jest-dom/vitest';
 import { BuddyButton } from '../src/renderer/components/SettingsPanel';
 
-// jsdom in this suite ships no localStorage (same gap buddy-linux-migration.test.ts
+// jsdom in this suite ships no localStorage (same gap buddy-boot.test.ts
 // documents), and the buddy switch persists through it.
 const store = new Map<string, string>();
 const localStorageShim = {
