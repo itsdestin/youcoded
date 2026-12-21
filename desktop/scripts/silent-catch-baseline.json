@@ -228,6 +228,7 @@
     "remove": 1
   },
   "main/conversations/reconciler.ts": {
+    "buildSlugToName": 1,
     "readTopicTitle": 1,
     "safeMirror": 1,
     "reconcile": 2
@@ -258,11 +259,14 @@
     "runReconcile": 2,
     "mirror": 1
   },
-  "main/conversations/slug-repair-state.ts": {
-    "messageHashes": 1
-  },
   "main/conversations/slug-repair.ts": {
-    "runSlugRepair": 2
+    "uuidSet": 1,
+    "uuidContentHashes": 1,
+    "move": 1,
+    "repairRecordsAndSpace": 3,
+    "repairOrphanDirs": 1,
+    "runSlugRepair": 2,
+    "firstCwdOf": 1
   },
   "main/conversations/tag-registry.ts": {
     "readAll": 1
@@ -1126,7 +1130,8 @@
     "searchFirst": 1
   },
   "main/transcript-cwd.ts": {
-    "firstCwd": 1
+    "firstCwd": 1,
+    "scanFirstCwd": 1
   },
   "main/transcript-page.ts": {
     "readTranscriptPage": 1

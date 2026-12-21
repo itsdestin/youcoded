@@ -54,7 +54,6 @@ vi.mock('../src/main/conversations/reconciler', () => ({
 }));
 vi.mock('../src/main/conversations/slug-repair-state', () => ({
   heldForkIds: (_stateFile?: string) => new Set(h.heldForks),
-  holdIfMisfiledAndDiverged: async () => false,
 }));
 vi.mock('../src/main/sync-spaces/service', () => ({
   onSyncSpacesEvent: (fn: (e: any) => void) => {

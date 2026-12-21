@@ -21,7 +21,7 @@ import { reconcile } from './reconciler';
 // Fix (fork hold): read from the leaf module, NOT from ./slug-repair — that
 // module imports getConversationStore from THIS file, so importing it back
 // here would be a cycle. See heldForkIds' WHY in slug-repair-state.ts.
-import { heldForkIds, holdIfMisfiledAndDiverged } from './slug-repair-state';
+import { heldForkIds } from './slug-repair-state';
 import { laneMatches } from './lane-guards';
 import { containedTranscriptPath } from './transcript-path';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
@@ -116,8 +116,14 @@ let pauseDepth = 0;
 let reconcilePending = false;
 let materializePending = false;
 // Fix: called by main.ts around the one-shot slug repair, BEFORE it runs.
-// WHY: the sweeps copy transcripts; running them while the repair moves stray copies would re-create
-// one it just quarantined. Pausing turns those triggers into one deferred run after the repair.
+// WHY: the reconciler snapshots every record at its start (reconciler.ts
+// list() preload) and then walks directories for seconds; if the repair
+// rewrites records / moves files mid-walk, that stale snapshot mirrors files
+// back into buckets the repair just retired, and a concurrent materialize
+// sweep re-creates a quarantined local copy from the pre-repair space record.
+// Observed 2026-08-15 on real data: 8 space files + 1 local file resurrected
+// this way. Pausing turns those triggers into one deferred run AFTER the
+// repair, so the sweeps operate on repaired records instead of stale ones.
 export function pauseSweeps(): void { pauseDepth++; }
 export function resumeSweeps(): void {
   if (pauseDepth > 0) pauseDepth--;
@@ -630,8 +636,8 @@ async function materializeSweepBody(): Promise<void> {
   let saved: Array<{ path: string }> = [];
   try { saved = readFolders(); } catch { /* saved folders unreadable */ }
   // Fix (fork hold): read ONCE per sweep, not per record — a surfaced fork
-  // (diverged copies) must be frozen out of this direction until a
-  // human resolves it; see heldForkIds in slug-repair-state.ts.
+  // (slug-repair.ts §6.0 Case C) must be frozen out of this direction until a
+  // human resolves it; see heldForkIds' WHY in slug-repair-state.ts.
   const heldForks = heldForkIds();
   // WHY resolved up front, bounded (2026-10-22 freeze hunt): this used to be one blocking existsSync
   // per record (~2,600 per sweep). Now the distinct paths are probed off the main thread, a few at a
@@ -691,11 +697,9 @@ async function materializeSweepBody(): Promise<void> {
       // id, or a takeover) can land in that gap. Re-checking liveness right
       // before the rename closes it; see materializeOut's WHY for the full
       // shape.
-      const localPath = localJsonlPath(local, rec.id, sessionProvider);
-      if (await holdIfMisfiledAndDiverged(s, s.root(), rec, localPath, path.basename(local))) continue;
       await materializeOut({
         spaceTranscriptPath: src,
-        localJsonlPath: localPath,
+        localJsonlPath: localJsonlPath(local, rec.id, sessionProvider),
         shouldCommit: () => !sessions.has(rec.id) && !handoffPins.has(rec.id),
       });
     } catch { /* per-record isolation — one bad copy must not abort the sweep */ }
@@ -731,7 +735,7 @@ export function noteSessionEnded(claudeSessionId: string): void {
 export async function materializeOne(id: string, cwd?: string): Promise<void> {
   const s = store; if (!s) return;
   // Fix (fork hold): a surfaced fork must be frozen out of this direction
-  // until a human resolves it — see heldForkIds in slug-repair-state.ts.
+  // until a human resolves it — see heldForkIds' WHY in slug-repair-state.ts.
   // Checked before any I/O (quiescence wait, project resolution) below.
   if (heldForkIds().has(id) || handoffPins.has(id)) {
     // Fix (review, MINOR): a takeover attempt silently doing nothing against
@@ -804,7 +808,6 @@ export async function materializeOne(id: string, cwd?: string): Promise<void> {
     // WHY shouldCommit: same gap as materializeSweep above — a resume
     // (takeover.ts:220 resumes right after this call) can land between the
     // check above and the rename.
-    if (await holdIfMisfiledAndDiverged(s, s.root(), rec, localPath, path.basename(local))) return;
     await materializeOut({ spaceTranscriptPath: src, localJsonlPath: localPath, shouldCommit: () => !sessions.has(id) && !handoffPins.has(id) });
   } catch { /* grow-only copy failed — startup sweep catches up */ }
 }

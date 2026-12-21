@@ -32,7 +32,9 @@ function extractCwd(lineText: string): string | null {
 }
 
 // WHY chunked (2026-09-26): this read a fixed 512 KB head and decoded ALL of it
-// to a string, though the cwd is almost always within the first few lines.
+// to a string, though the cwd is almost always within the first few lines. The
+// launch-time slug repair calls it for every transcript (~3,300 on a big
+// history): profiled at ~1.1 s of string decoding alone, part of a ~9 s repair.
 // Reading 16 KB at a time and stopping at the first match scans the same lines
 // in the same order — same 512 KB / 200-line bounds — without the waste.
 const HEAD_CHUNK_BYTES = 16 * 1024;
@@ -45,6 +47,12 @@ const HEAD_CHUNK_BYTES = 16 * 1024;
  *  otherwise a POSIX fixture silently only tests correctly on POSIX runners
  *  (this exact gap turned 4 tests wrong on the Windows CI leg). */
 export async function firstCwd(filePath: string, platform: NodeJS.Platform = process.platform): Promise<string | null> {
+  return scanFirstCwd(filePath, platform).catch(() => null);
+}
+
+/** firstCwd, except an unreadable file THROWS instead of reading as "no cwd" —
+ *  for callers that remember the answer and must never remember a failed read. */
+export async function scanFirstCwd(filePath: string, platform: NodeJS.Platform = process.platform): Promise<string | null> {
   const accept = (line: string): string | null => {
     const cwd = extractCwd(line);
     return cwd && !isForeignCwd(cwd, platform) ? cwd : null;
@@ -79,10 +87,9 @@ export async function firstCwd(filePath: string, platform: NodeJS.Platform = pro
     if (lines < R2_SCAN_CAP && pending.length) return accept(pending.toString('utf8'));
     return null;
   }
-  catch { return null; } // benign: an unreadable transcript just has no cwd
   // WHY .catch on close: a rejection thrown inside `finally` REPLACES the
   // function's return value. An uncaught close failure would turn a successful
-  // read into a throw that climbs r1CwdForDir -> resolveSlugToPath,
+  // read into a throw that climbs firstCwd -> r1CwdForDir -> resolveSlugToPath,
   // which session-browser.ts awaits outside any try — so the whole Resume
   // Browser listing would reject and show nothing. A failed close must stay
   // invisible, never cost the listing.
@@ -103,7 +110,7 @@ export async function allCwds(filePath: string, platform: NodeJS.Platform = proc
 
 /** R1 — directory identity. Tier 1 (cheap): each file's first cwd. Tier 2
  *  (exhaustive): every cwd in every file. Lowercased compare matches
- *  foldersBySlug's Windows case-drift convention (reconciler.ts). */
+ *  buildSlugToName's Windows case-drift convention (reconciler.ts). */
 export async function r1CwdForDir(dirPath: string, platform: NodeJS.Platform = process.platform): Promise<string | null> {
   const dirName = path.basename(dirPath).toLowerCase();
   let files: string[] = [];

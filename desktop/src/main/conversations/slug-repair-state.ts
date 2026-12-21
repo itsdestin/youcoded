@@ -1,133 +1,102 @@
-// Diverged chats: how two copies of one transcript are compared, and the held list that keeps the
-// size-gated mirrors from overwriting either one. A leaf module, so service.ts, reconciler.ts and
-// slug-repair.ts can all import it without a cycle.
-import crypto from 'crypto';
+// Leaf module — the slug repair runner's on-disk state shape, plus the
+// fork-hold reader BOTH slug-repair.ts (the runner) and conversations/
+// service.ts (the mirror sweeps) need. No imports beyond fs/path/os on
+// purpose: service.ts importing slug-repair.ts directly would create a
+// CYCLE (slug-repair.ts imports getConversationStore from ./service), so
+// this tiny module is the shared seam both sides import from instead.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { log } from '../logger';
-import type { ConversationStore } from './conversation-store';
-import type { ConversationRecord } from './store-core';
 
+// A held fork's id, plus the exact absolute paths its snapshot/finding named
+// at the moment it was (re)surfaced (review fix, IMPORTANT 2 — auto-release
+// on absence of evidence). Recording paths lets the runner tell "user
+// resolved the fork" (a recorded path no longer exists on disk) apart from
+// "this run's scan simply didn't reach the pair" (e.g. a knownFolders miss,
+// or readFolders() throwing) — the latter must NOT release the hold, or
+// materializeSweep can clobber the smaller fork copy within seconds of the
+// hold silently dropping.
 export interface SurfacedFork {
   id: string;
-  paths: string[]; // the copies the hold protects
+  paths: string[];
 }
 export interface RepairState {
   v: 1;
+  deferred: Record<string, number>;
+  // True forks (spec §6.0 Case C) the repair has surfaced to the user and
+  // left on disk, untouched. See heldForkIds' WHY below for what holding a
+  // fork actually protects against.
   surfacedForks: SurfacedFork[];
 }
 
 export function defaultStateFile(homeDir: string = os.homedir()): string {
-  // WHY the env override: a test-only seam, so tests never read the real machine's held list.
+  // Test seam (review fix, MINOR): conversations/service.ts calls
+  // heldForkIds()/readState() with no stateFile override on the production
+  // code path, so a test that exercises that path with no seam reads the
+  // DEVELOPER'S REAL ~/.youcoded/slug-repair-state.json — non-hermetic, and
+  // whatever this machine's file happens to hold silently changes what the
+  // test observes. This env var is a test-only seam: it is never documented
+  // for users, ships in no user-facing config or docs, and production code
+  // never sets it — only tests do, to get a hermetic state file per run.
   if (process.env.YOUCODED_SLUG_REPAIR_STATE) return process.env.YOUCODED_SLUG_REPAIR_STATE;
   return path.join(homeDir, '.youcoded', 'slug-repair-state.json');
 }
 
-// An older state file holds bare id strings; anything unrecognised is dropped rather than guessed at.
+// Normalizes one raw surfacedForks entry: the pre-this-fix shape was a bare
+// session-id string (no recorded paths); tolerate that on read so an
+// existing state file doesn't get treated as corrupt. Anything unrecognized
+// is dropped rather than guessed at — a bad entry silently disappearing is
+// safer than a bad entry silently holding the wrong thing.
 function normalizeSurfacedFork(entry: unknown): SurfacedFork | null {
   if (typeof entry === 'string') return { id: entry, paths: [] };
-  const e = entry as { id?: unknown; paths?: unknown } | null;
-  if (typeof e?.id !== 'string') return null;
-  return { id: e.id, paths: Array.isArray(e.paths) ? e.paths.filter((p): p is string => typeof p === 'string') : [] };
-}
-
-/** A missing or corrupt state file reads as nothing held. */
-export function readState(stateFile: string = defaultStateFile()): RepairState {
-  try {
-    const raw = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as { surfacedForks?: unknown };
-    const list = Array.isArray(raw.surfacedForks) ? raw.surfacedForks : [];
-    return { v: 1, surfacedForks: list.map(normalizeSurfacedFork).filter((f): f is SurfacedFork => f !== null) };
-  } catch {
-    return { v: 1, surfacedForks: [] };
-  }
-}
-
-export function writeState(state: RepairState, stateFile: string = defaultStateFile()): void {
-  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-  fs.writeFileSync(stateFile, JSON.stringify(state));
-}
-
-/** WHY: the mirrors are grow-only BY SIZE, and for a diverged chat larger is not a superset, so a held
- *  id is frozen in both directions. A hold ends once one of its recorded copies is gone from disk. */
-export function heldForkIds(stateFile?: string): Set<string> {
-  const held = readState(stateFile).surfacedForks.filter((f) => f.paths.every((p) => fs.existsSync(p)));
-  return new Set(held.map((f) => f.id));
-}
-
-/** Adds (or refreshes) a hold, then leaves a note on the chat if it has none. The hold is written
- *  first: a failing note must never cost the protection. */
-export async function holdDivergedChat(
-  store: ConversationStore, id: string, paths: string[], stateFile?: string,
-): Promise<void> {
-  log('WARN', 'Conversations', 'diverged copies left on disk — user decision required', { sessionId: id, paths });
-  try {
-    const state = readState(stateFile);
-    state.surfacedForks = [...state.surfacedForks.filter((f) => f.id !== id), { id, paths }];
-    writeState(state, stateFile);
-  } catch (e) { log('WARN', 'Conversations', 'held list not written', { sessionId: id, error: String(e) }); }
-  try {
-    const rec = await store.get('claude', id);
-    if (rec && !rec.note) {
-      await store.setNote('claude', id, 'Repair notice: this conversation has two diverged copies on disk. Both were preserved.');
+  if (entry && typeof entry === 'object') {
+    const e = entry as { id?: unknown; paths?: unknown };
+    if (typeof e.id === 'string') {
+      const paths = Array.isArray(e.paths) ? e.paths.filter((p): p is string => typeof p === 'string') : [];
+      return { id: e.id, paths };
     }
-  } catch (e) { log('WARN', 'Conversations', 'fork note not written', { sessionId: id, error: String(e) }); }
+  }
+  return null;
 }
 
-// uuid -> md5 of that message's raw line. Raw bytes on purpose: transcripts are append-only, so the
-// same uuid with different bytes means a truncated or corrupted line.
-async function messageHashes(filePath: string): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  let raw = '';
-  try { raw = await fs.promises.readFile(filePath, 'utf8'); }
-  catch { return out; } // benign: an unreadable copy has no messages, so it compares as a subset
-  for (const line of raw.split('\n')) {
-    if (!line.includes('"uuid"')) continue;
-    try {
-      const u = (JSON.parse(line) as { uuid?: unknown }).uuid;
-      if (typeof u === 'string') out.set(u, crypto.createHash('md5').update(line).digest('hex'));
-    } catch { /* corrupt line — skip */ }
+/** Reads the state file, normalizing a missing/corrupt file, a
+ *  pre-fork-hold file (no `surfacedForks` key), or a pre-paths-tracking file
+ *  (`surfacedForks` as bare id strings) to the current shape. */
+export function readState(stateFile?: string): RepairState {
+  const file = stateFile ?? defaultStateFile();
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { deferred?: Record<string, number>; surfacedForks?: unknown };
+    const surfacedForks = Array.isArray(raw.surfacedForks)
+      ? raw.surfacedForks.map(normalizeSurfacedFork).filter((f): f is SurfacedFork => f !== null)
+      : [];
+    return {
+      v: 1,
+      deferred: raw.deferred ?? {},
+      surfacedForks,
+    };
+  } catch {
+    return { v: 1, deferred: {}, surfacedForks: [] };
   }
-  return out;
 }
 
-/** wrongCopy is the stray; correctCopy is where the chat belongs. A shared message with different
- *  bytes is a fork, so a person decides rather than the copy with the intact line being dropped. */
-export async function classifyPair(wrongCopy: string, correctCopy: string):
-  Promise<'identical' | 'wrong-is-subset' | 'wrong-is-superset' | 'fork'> {
-  try { if ((await fs.promises.readFile(wrongCopy)).equals(await fs.promises.readFile(correctCopy))) return 'identical'; }
-  catch { /* benign: one is unreadable — the message comparison below decides */ }
-  const w = await messageHashes(wrongCopy);
-  const c = await messageHashes(correctCopy);
-  let wrongOnly = 0;
-  for (const [u, h] of w) {
-    const other = c.get(u);
-    if (other === undefined) wrongOnly++;
-    else if (other !== h) return 'fork';
-  }
-  if (wrongOnly === 0) return 'wrong-is-subset';
-  return [...c.keys()].every((u) => w.has(u)) ? 'wrong-is-superset' : 'fork';
+export function writeState(state: RepairState, stateFile?: string): void {
+  const file = stateFile ?? defaultStateFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(state));
 }
 
-/** The one hold test for a misfiled record (wrong project name, or no location): does a synced copy
- *  under either name differ from the local transcript? Holds the chat and returns true if so. Asked by
- *  the scan before it corrects a record, and by the download sync before it writes the transcript,
- *  because neither is guaranteed to run first. `folderName` is the folder the transcript sits under. */
-export async function holdIfMisfiledAndDiverged(
-  store: ConversationStore, spaceRoot: string, rec: ConversationRecord, localFile: string, folderName: string,
-): Promise<boolean> {
-  if (rec.provider !== 'claude' || !rec.projectName) return false;
-  if (rec.originalPath && rec.projectName === folderName) return false;
-  try { await fs.promises.access(localFile); } catch { return false; } // benign: nothing here to overwrite
-  const copies: string[] = [];
-  let forked = false;
-  const named = [rec.projectName, folderName].map((n) => `claude/transcripts/${n}/${rec.id}.jsonl`);
-  for (const ref of new Set([rec.transcriptRef, ...named].filter(Boolean))) { // transcriptRef: what a download copies
-    const copy = path.join(spaceRoot, ref);
-    try { await fs.promises.access(copy); } catch { continue; } // benign: no copy under this name
-    copies.push(copy);
-    if (await classifyPair(copy, localFile) === 'fork') forked = true;
-  }
-  if (forked) await holdDivergedChat(store, rec.id, [localFile, ...copies]);
-  return forked;
+/** WHY: a surfaced fork (spec §6.0 Case C — two diverged copies of one
+ *  session, both preserved, never auto-resolved) must be immune to the
+ *  size-gated mirrors in BOTH directions until a human resolves it.
+ *  transcript-mirror.ts's materializeOut/mirrorIn are grow-only BY SIZE, not
+ *  content-aware — for a fork, larger is not a superset. Without this hold,
+ *  materializeOut's grow-only rule clobbers the smaller fork copy within
+ *  seconds of the repair releasing the sweeps (observed 2026-08-15: 74
+ *  messages of session 26d919ff displaced into quarantine because the space
+ *  copy of the fork happened to be larger than the project-dir copy), and the
+ *  next launch sees two identical copies and silently stops surfacing the
+ *  fork. Cheap on-disk read; returns an empty set on a missing/corrupt state
+ *  file so a fresh install never treats "no state yet" as "everything held". */
+export function heldForkIds(stateFile?: string): Set<string> {
+  return new Set(readState(stateFile).surfacedForks.map((f) => f.id));
 }

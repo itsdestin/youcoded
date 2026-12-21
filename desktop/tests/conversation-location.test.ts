@@ -112,4 +112,16 @@ describe('where a Claude Code chat is filed after launch', () => {
     expect(fs.readFileSync(right, 'utf8')).toBe(before);
     expect((await store.get('claude', SID))?.projectName).toBe('project');
   });
+
+  it('carries a longer synced copy to the corrected name, so no message drops out', async () => {
+    const p = folder('my-project');
+    write(local(p), p, ['u1', 'u2']);
+    write(spaceCopy('project'), p, ['u1', 'u2', 'u3']);
+    await store.upsert({ id: SID, provider: 'claude', projectName: 'project', lastActive: '2026-06-01T00:00:00.000Z', transcriptRef: `claude/transcripts/project/${SID}.jsonl` });
+    await launch([p]);
+    const rec = await store.get('claude', SID);
+    expect(rec?.projectName).toBe('my-project');
+    expect(fs.readFileSync(path.join(store.root(), rec!.transcriptRef), 'utf8')).toContain('"u3"');
+  });
+
 });
