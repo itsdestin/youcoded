@@ -111,6 +111,14 @@ export function registerPhoneMenuOpener(open: () => void): () => void {
   return () => { if (openMenuDirect === open) openMenuDirect = null; };
 }
 export function reopenPhoneMenu(): void { (reopenMenu ?? openMenuDirect)?.(); }
+// Is the full-screen menu up? App tells the computer the chat underneath is not being read (card #232).
+let phoneMenuOpen = false;
+const menuOpenListeners = new Set<() => void>();
+/** The session list says so while it is a phone's menu. */
+export function setPhoneMenuOpen(open: boolean): void { if (phoneMenuOpen !== open) { phoneMenuOpen = open; menuOpenListeners.forEach((l) => l()); } }
+export function usePhoneMenuOpen(): boolean {
+  return useSyncExternalStore((l) => { menuOpenListeners.add(l); return () => { menuOpenListeners.delete(l); }; }, () => phoneMenuOpen, () => false);
+}
 /** Open the menu now if it is on screen, else as soon as it mounts. */
 export function openPhoneMenuSoon(): void { if (openMenuDirect) openMenuDirect(); else openWhenMounted = true; }
 /** Close the menu (a tab switch away from Sessions, phone-tabs.ts). The switch marks the page first, so it goes at once

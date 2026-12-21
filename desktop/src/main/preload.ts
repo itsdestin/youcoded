@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer, IpcRendererEvent, webFrame, webUtils } from
 import type { AuthStartResponse, AuthPollResponse, PostRatingInput } from '../renderer/state/marketplace-api-client';
 import type { MarketplaceUser } from './marketplace-auth-store';
 import type { ApiResult } from './marketplace-api-handlers';
-import type { AttentionSummary, AttentionReport, PerformanceConfigSnapshot, ReopenEntry, SessionMetaResult, TranscriptEvent } from '../shared/types';
+import type { AttentionSummary, AttentionPresence, AttentionReport, PerformanceConfigSnapshot, ReopenEntry, SessionMetaResult, TranscriptEvent } from '../shared/types';
 // Type-only (erased at build), so the sandboxed preload still resolves nothing at
 // runtime — same footing as the '../shared/types' line above.
 import type { FirstRunState } from '../shared/first-run-types';
@@ -277,6 +277,8 @@ const IPC = {
   SESSION_ATTENTION_SUMMARY: 'session:attention-summary',
   ATTENTION_REPORT: 'attention:report',
   ATTENTION_GET_SUMMARY: 'attention:get-summary',
+  ATTENTION_PRESENCE: 'attention:presence',
+  ATTENTION_CHIME: 'attention:chime',
   DEV_LOG_TAIL: 'dev:log-tail',
   DEV_DIAGNOSTICS: 'dev:diagnostics',
   DEV_SUMMARIZE_ISSUE: 'dev:summarize-issue',
@@ -1252,12 +1254,17 @@ contextBridge.exposeInMainWorld('claude', {
       return handler;
     },
     // The small per-session facts (working, asks waiting, attention, history) the computer pushes about EVERY session (one-core R5-3).
-    // A phone draws its dots from them; the computer's own windows derive theirs from the events they already receive, so nothing here
-    // subscribes on the desktop. Present so the bridge has one shape on every screen.
+    // A phone draws its dots from them; the computer's own windows derive the rest of theirs from the events they receive.
+    // The computer's windows read "ready", "holding" and the last message's time from it (card #232).
     sessionSummary: (cb: (payload: any) => void) => {
       const handler = (_e: IpcRendererEvent, payload: any) => cb(payload);
       ipcRenderer.on(IPC.SESSION_SUMMARY, handler);
       return () => { ipcRenderer.removeListener(IPC.SESSION_SUMMARY, handler); };
+    },
+    attentionChime: (cb: () => void) => {
+      const handler = () => cb();
+      ipcRenderer.on(IPC.ATTENTION_CHIME, handler);
+      return () => { ipcRenderer.removeListener(IPC.ATTENTION_CHIME, handler); };
     },
     sessionRenamed: (cb: (sessionId: string, name: string) => void) => {
       const handler = (_e: IpcRendererEvent, sid: string, name: string) => cb(sid, name);
@@ -2078,6 +2085,7 @@ contextBridge.exposeInMainWorld('claude', {
   // and broadcasts a global AttentionSummary to buddy subscribers.
   attention: {
     report: (payload: AttentionReport) => ipcRenderer.send(IPC.ATTENTION_REPORT, payload),
+    presence: (payload: AttentionPresence) => ipcRenderer.send(IPC.ATTENTION_PRESENCE, payload),
     // Pull-style snapshot of that same aggregate. The push channel
     // (buddy.onAttentionSummary, which every window may subscribe to) only
     // fires on change, so a window that opens while a peer session is already

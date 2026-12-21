@@ -255,12 +255,11 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
 
   // WHY (Android background notifications, 2026-11-01): the phone's always-on notification shows "N working · N waiting · N done" and
   // alerts when a session needs the person. The backend decides (background-status.ts); the phone only displays what 'status' hands it.
-  // The app tells us when it is on screen ('foreground' event) so "done" clears only when the person actually looks.
+  // The app tells us when it is on screen ('foreground' event) so a reply that lands meanwhile counts as unseen (reply-attention.ts).
   if (hasHost() && nativeRuntime) {
     const bg = startBackgroundStatus({
       records: nativeRuntime.records,
       nameOf: (id) => sessionManager.listSessions().find((s) => s.id === id)?.name || 'A session',
-      watched: (id) => windowRegistry.getSocketWatchers(id).length > 0,
       send: (status) => hostNotify('status', status as unknown as Record<string, unknown>),
     });
     // WHY iPhone only (2026-12-19): Android's foreground service keeps a reply running with the screen off, and the phone's
@@ -271,7 +270,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
       if (event !== 'foreground') return;
       const said = params as { on?: boolean; cannotReach?: boolean } | null;
       const on = !!said?.on;
-      bg.setForeground(on);
+      nativeRuntime?.replyAttention.setAppForeground(on); // off screen, nobody is reading: a reply counts as unseen (card #232)
       // Back on screen: iOS may have taken the page's door away while the app was suspended (reviveLocalListener).
       // `cannotReach` is the app saying its own knock went unanswered: reopen without asking (see `force` there).
       // WHY iPhone only (pre-merge review, 2026-12-16): Android's foreground service is never suspended, and a slow answer

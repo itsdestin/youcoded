@@ -2,7 +2,7 @@
 // can call getScreenText for the attention classifier's ~1s buffer reads.
 // Must run before any TerminalView mounts (which call registerTerminal).
 import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
-import { withoutSession, pendingModelAfterClose } from './state/closed-session-state';
+import { pendingModelAfterClose } from './state/closed-session-state';
 import { useModelModes } from './hooks/useModelModes';
 import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard';
 import './bootstrap/terminal-bridge';
@@ -10,7 +10,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMe
 import { applyCloseChoices } from './state/close-prompt-writes';
 import { claimFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, pastResumeModel, type PastChat, type HeldMessage } from './state/past-chat-reader';
 import { holdHistoryUntilPage } from './state/session-fill';
-import { reopenPhoneMenu, openPhoneMenuSoon, closePhoneMenuNow } from './components/header/phone-screen-menu';
+import { reopenPhoneMenu, openPhoneMenuSoon, closePhoneMenuNow, usePhoneMenuOpen } from './components/header/phone-screen-menu';
 import { registerPhoneNav } from './components/header/phone-tabs';
 import { usePhoneLayout } from './hooks/use-phone-layout';
 import { PhonePlaceFoot, usePhonePlaceSwipe } from './components/header/phone-place-nav';
@@ -94,9 +94,10 @@ import { usePartyGame } from './hooks/usePartyGame';
 import { useChessGame } from './hooks/useChessGame';
 import { useRemoteAttentionSync } from './hooks/useRemoteAttentionSync';
 import { useSubmitConfirmation } from './hooks/useSubmitConfirmation';
-import { useSessionAttention, mergePeerSessionStatuses, mergeSummaryStatuses, withFailureDots } from './hooks/useSessionAttention';
+import { useSessionAttention, mergePeerSessionStatuses, mergeSummaryStatuses, withFailureDots, useStableStatuses } from './hooks/useSessionAttention';
 import { useAttentionSummary } from './hooks/useAttentionSummary';
-import { useSessionSummaries } from './hooks/useSessionSummaries';
+import { useMessageTimes, useSessionSummaries, withMessageTimes } from './hooks/useSessionSummaries';
+import { usePresenceReport } from './hooks/usePresenceReport';
 import { useAttentionSound } from './hooks/useAttentionSound';
 import { useRemoteWatch } from './hooks/useRemoteWatch';
 import { useActiveSessionModel } from './hooks/useActiveSessionModel';
@@ -508,7 +509,6 @@ function AppInner() {
     return () => window.removeEventListener(SPECIALIST_SETTINGS_EVENT, open);
   }, []);
   // Track which sessions the user has "seen" (switched to after activity completed)
-  const [viewedSessions, setViewedSessions] = useState<Set<string>>(new Set());
   const [resumeRequested, setResumeRequested] = useState(false);
   // Plan 2b "Moved Gate" (2026-07-14). Sessions another device took over: we keep
   // the pill and render <MovedGate> (instead of chat/terminal) when it's clicked.
@@ -1026,22 +1026,24 @@ function AppInner() {
   // Tranche 1: sessionStatuses now derives from the cached selector — AppInner
   // re-renders only when a triple changes, not on every dispatch (see
   // useSessionAttention). sessionStatuses keeps its old shape for HeaderBar.
-  const sessionAttention = useSessionAttention(sessions, viewedSessions, sessionId);
+  // The computer's own word on every conversation (card #232): is a finished reply unseen, is something still running, when was the last message.
+  const sessionSummaries = useSessionSummaries();
+  const sessionAttention = useSessionAttention(sessions, sessionSummaries);
   // ONE subscription for every chat's failure dot (waiting-notice T2): the set is replaced only when a failure is raised or seen.
   const unseenFailureIds = useSyncExternalStore(subscribeUnseenFailures, getUnseenFailureIds, getUnseenFailureIds);
   const attentionSummary = useAttentionSummary();
   // WHY (one-core R5-3): a phone watches only the conversation on its screen and a few it looked at lately, so every other
   // conversation's dot (and the attention sound, which reads the dots) comes from the computer's per-session summary, not from events
-  // this screen no longer receives. Null on the computer's own windows, which keep deriving theirs from the events they get.
-  const sessionSummaries = useSessionSummaries(isRemoteMode(), setViewedSessions);
+  // this screen no longer receives. Null on the computer's own windows, which draw the rest of a dot from the events they get.
+  const phoneSummaries = isRemoteMode() ? sessionSummaries : null;
   // A phone learns a session has STARTED from the computer's summary too (one-core sync-fix2): the first-hook event and the "initialized" broadcast reach only a phone that was
   // connected and watching at that moment, and the list/created announcements carry the flag only as of when they were sent.
   useEffect(() => {
-    if (!sessionSummaries) return;
-    const started = startedFromSummaries(sessionSummaries, initializedRef.current);
+    if (!phoneSummaries) return;
+    const started = startedFromSummaries(phoneSummaries, initializedRef.current);
     if (started.length) setInitializedSessions((prev) => { const n = new Set(prev); for (const id of started) n.add(id); return n; });
-  }, [sessionSummaries]);
-  const sessionStatuses = useMemo(() => {
+  }, [phoneSummaries]);
+  const sessionStatuses = useStableStatuses(useMemo(() => {
     const m = new Map<string, SessionStatusColor>();
     for (const [id, info] of sessionAttention) m.set(id, info.status);
     // WHY (2026-09-07, Destin: "status lights properly displayed across
@@ -1058,8 +1060,7 @@ function AppInner() {
     //      survives places the summary doesn't run (remote browsers, and the
     //      instant before this window's first summary arrives).
     // So: summary first, attentionMap as the fallback. A session THIS window
-    // owns always keeps its local derivation — blue depends on what *you* have
-    // looked at, which only this window knows. Precedence lives in the pure
+    // owns always keeps its local derivation. Precedence lives in the pure
     // mergePeerSessionStatuses so it can be pinned by tests.
     const merged = mergePeerSessionStatuses({
       base: m,
@@ -1068,16 +1069,16 @@ function AppInner() {
       summaryPerSession: attentionSummary.perSession,
       attentionMap: statusData.attentionMap,
     });
-    const withSummaries = mergeSummaryStatuses({ base: merged, sessionIds: sessions.map((s: any) => s.id), summaries: sessionSummaries, viewedSessions, activeSessionId: sessionId });
+    const withSummaries = mergeSummaryStatuses({ base: merged, sessionIds: sessions.map((s: any) => s.id), summaries: phoneSummaries });
     // WHY its own step AFTER both merges (review 2, B1): mergeSummaryStatuses hands back its input untouched when `summaries`
     // is null (always so on the computer's own window), so a dot added before it would be skipped there. A failure the person
     // has not seen is red whatever the chat's own colour is.
     return withFailureDots(withSummaries, unseenFailureIds);
-  }, [sessionAttention, attentionSummary, sessions, windowDirectory, statusData.attentionMap, sessionSummaries, viewedSessions, sessionId, unseenFailureIds]);
+  }, [sessionAttention, attentionSummary, sessions, windowDirectory, statusData.attentionMap, phoneSummaries, unseenFailureIds]));
 
   // Play the 'attention' sound when any session transitions to red (awaiting approval). WHY once per burst on a phone: a reconnect
   // can report many already-waiting sessions at once; see useAttentionSound. The computer's windows are unchanged.
-  useAttentionSound(sessions, sessionStatuses, !!sessionSummaries);
+  useAttentionSound(sessions, sessionStatuses, !!phoneSummaries);
   // Remote attention diffing: tracks the last-seen attentionMap from status:data
   // so we only dispatch ATTENTION_STATE_CHANGED when a session's state actually flips.
   // On desktop, useAttentionClassifier already handles this locally (no-op here because
@@ -1099,41 +1100,9 @@ function AppInner() {
   // was restarted. For anyone who never signs in with ChatGPT this value is
   // `false` on every push forever and nothing below ever runs.
   const hadChatGptUsageRef = useRef(false);
-  // Play the 'ready' sound when any session's isThinking transitions true → false.
-  // Replaces the prior blue-color-transition trigger, which never fired for the
-  // currently-viewed session (blue requires "unseen, not active"). Thinking-false
-  // is the actual "response finished" signal and fires regardless of visibility.
-  const prevThinkingRef = useRef<Map<string, boolean>>(new Map());
-  // Tranche 1: this MUST stay a React effect keyed on [sessionAttention], NOT a
-  // per-dispatch store subscription (mirrors the attention-sound effect above,
-  // deliberately left keyed on [sessionStatuses]). A per-dispatch subscription
-  // observed every INTRA-BATCH isThinking toggle: transcript replay/hydrate
-  // dispatches N turn events inside one rAF flush, and a session with K
-  // completed turns toggles isThinking true→false K times within the batch →
-  // K spurious 'ready' chimes where the old coalesced [chatStateMap] effect
-  // stayed silent (adversarial review finding #1, 2026-07-17). Keying on the
-  // selector coalesces to one post-commit run on the final state, and reading
-  // raw isThinking from the store there is safe (effect body, not render). This
-  // catches every real transition because isThinking→false only happens via
-  // endTurn / process-exit / native-error, each of which also flips the status
-  // triple → sessionAttention identity changes → this effect runs.
-  useEffect(() => {
-    // WHY skipped on a phone with summaries (one-core R5-3): it watches only a few conversations, so this loop would miss the others'
-    // turns ending, and would chime twice for a watched one (this loop AND the summary effect below). One source per screen.
-    if (sessionSummaries) return;
-    const prev = prevThinkingRef.current;
-    const next = new Map<string, boolean>();
-    for (const [id, state] of chatStore.getState()) {
-      const was = prev.get(id);
-      const isThinking = !!state.isThinking;
-      next.set(id, isThinking);
-      // Only fire when we actually observed a true → false transition. Skip if
-      // the session just appeared (was === undefined) to avoid a spurious chime
-      // on reducer init or remote hydrate when isThinking arrives already false.
-      if (was === true && !isThinking) playSound('ready');
-    }
-    prevThinkingRef.current = next;
-  }, [sessionAttention, sessionSummaries]);
+  // The 'ready' sound: the computer says when (card #232, main/reply-attention.ts): once per burst, never for a reply being watched as it
+  // lands, and to one window only.
+  useEffect(() => window.claude.on.attentionChime?.(() => playSound('ready')), []);
 
   // Attention reporter effect: pushes per-session attention state + the
   // derived dot color to main whenever sessionAttention changes. Main
@@ -1190,22 +1159,8 @@ function AppInner() {
     }
   }, [sessionAttention, sessions]);
 
-  // The buddy chat is showing one of this window's sessions: count it as seen, exactly as switching to it here does.
-  // WHY: this window draws the dot every screen shows (main merges each owner's colours), and only its own
-  // viewedSessions could clear blue — so opening a finished reply in the buddy left it blue everywhere
-  // (Destin, 2026-10-30: "clicking into a session never clears blue status dots in the buddy").
-  useEffect(() => {
-    const off = window.claude?.buddy?.onSeenInBuddy?.((sid: string) => {
-      markFailureSeen(sid); // looking at it in the buddy clears its red dot too
-      setViewedSessions((prev) => {
-        if (prev.has(sid)) return prev;
-        const next = new Set(prev);
-        next.add(sid);
-        return next;
-      });
-    });
-    return off;
-  }, []);
+  // The buddy chat is showing one of this window's sessions: its red failure dot was looked at too. (Blue is the computer's to clear.)
+  useEffect(() => window.claude?.buddy?.onSeenInBuddy?.((sid: string) => markFailureSeen(sid)), []);
 
   // Buddy "open main app" → its viewed session; sessionsRef keeps this subscription stable.
   useEffect(() => {
@@ -1425,8 +1380,7 @@ function AppInner() {
         next.delete(id);
         return next;
       });
-      // WHY (R-4): a closed chat's "viewed" mark and a still-pending model switch used to outlive it.
-      setViewedSessions((prev) => withoutSession(prev, id));
+      // WHY (R-4): a still-pending model switch used to outlive its closed chat.
       setPendingModel((prev) => pendingModelAfterClose(prev, id, openSessionIdRef.current));
       markChatClosed(id); // WHY: a reused id (resume) must not bring back an old strip notice (review C2), and a late failure for a closed chat is ignored (review F6)
       dispatch({ type: 'SESSION_REMOVE', sessionId: id });
@@ -2140,7 +2094,6 @@ function AppInner() {
       setNativePermissionModes(new Map());
       setSessionModels(new Map());
       setInitializedSessions(new Set());
-      setViewedSessions(new Set());
       dispatch({ type: 'RESET' });
 
       // Reload session list from the new server
@@ -2174,50 +2127,8 @@ function AppInner() {
     return unsub;
   }, [dispatch]);
 
-  // Mark session as viewed when the user switches to it
-  useEffect(() => {
-    if (sessionId) {
-      markFailureSeen(sessionId); // its red failure dot goes when you open the chat (same moment as its blue one)
-      setViewedSessions((prev) => {
-        if (prev.has(sessionId)) return prev;
-        const next = new Set(prev);
-        next.add(sessionId);
-        return next;
-      });
-    }
-  }, [sessionId]);
-
-  // Clear viewed status when a session starts thinking (user sent a new message).
-  // Tranche 1: store subscription instead of a [chatStateMap] effect — reads
-  // sessionsRef.current (the existing mirror) so it doesn't need `sessions` as a
-  // dep. setViewedSessions is a stable setState, safe from a subscription cb.
-  useEffect(() => {
-    const check = () => {
-      const map = chatStore.getState();
-      const sessions = sessionsRef.current;
-      // Early-exit: skip iteration if no sessions are currently thinking.
-      let anyThinking = false;
-      for (const s of sessions) {
-        const chatState = map.get(s.id);
-        if (chatState?.isThinking) { anyThinking = true; break; }
-      }
-      if (!anyThinking) return;
-
-      for (const s of sessions) {
-        const chatState = map.get(s.id);
-        if (chatState?.isThinking) {
-          setViewedSessions((prev) => {
-            if (!prev.has(s.id)) return prev;
-            const next = new Set(prev);
-            next.delete(s.id);
-            return next;
-          });
-        }
-      }
-    };
-    check();
-    return chatStore.subscribeAll(check);
-  }, [chatStore]);
+  // Its red failure dot goes when you open the chat.
+  useEffect(() => { if (sessionId) markFailureSeen(sessionId); }, [sessionId]);
 
   // Check if remote setup banner is active (show badge on gear icon)
   // Badge shows whenever the blue "Set up remote access" banner would be visible
@@ -2922,7 +2833,7 @@ function AppInner() {
     setNativePermissionModes((prev) => { const n = new Map(prev); n.delete(id); return n; });
     setSessionModels((prev) => { const n = new Map(prev); n.delete(id); return n; });
     setInitializedSessions((prev) => { if (!prev.has(id)) return prev; const n = new Set(prev); n.delete(id); return n; });
-    setViewedSessions((prev) => withoutSession(prev, id)); // WHY (R-4): same two tidy-ups as the session:destroyed handler
+    // WHY (R-4): the same tidy-up as the session:destroyed handler
     setPendingModel((prev) => pendingModelAfterClose(prev, id, openSessionIdRef.current));
     markChatClosed(id); // WHY: a reused id (resume) must not bring back an old strip notice (review C2), and a late failure for a closed chat is ignored (review F6)
     dispatch({ type: 'SESSION_REMOVE', sessionId: id });
@@ -3287,7 +3198,12 @@ function AppInner() {
   const currentSession: any = sessions.find((s) => s.id === sessionId)
     ?? (pastTab && sessionId === pastTab.tabId ? { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider, model: (pastPick?.tabId === pastTab.tabId && pastPick.choice.runtime === 'native' ? pastPick.choice.modelId : undefined) ?? pastTab.chat.lastUsedModel?.modelId } : undefined);
   // The header names the past tab like any chat (its lists leave it out: SessionStrip, HeaderBar lights).
-  const headerSessions = useMemo(() => (pastTab ? [...stripSessions, { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider }] : stripSessions), [stripSessions, pastTab]);
+  const timedSessions = useMessageTimes(stripSessions, sessionSummaries);
+  const headerSessions = useMemo(() => (pastTab ? [...timedSessions, { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider }] : timedSessions), [timedSessions, pastTab]);
+  // The rows of chats open in other windows show their idle time too.
+  const timedDirectory = useMemo(() => (sessionSummaries && windowDirectory?.windows
+    ? { ...windowDirectory, windows: windowDirectory.windows.map((w: any) => (w?.sessions ? { ...w, sessions: withMessageTimes(w.sessions, sessionSummaries, new Map()) } : w)) }
+    : windowDirectory), [windowDirectory, sessionSummaries]);
   const canBypass = currentSession?.skipPermissions ?? false;
   // Native sessions: permission modes are a harness policy (Phase 2), not a
   // PTY shift+tab cycle — hide the badge + cycle affordance for them.
@@ -3491,6 +3407,10 @@ function AppInner() {
   // only by a send; deck Q-5). After a close it is the chat used before the one just closed (deck Q-6), so that one is
   // skipped. No past chats at all keeps the first-time screen; a failed question keeps today's screen as the fallback.
   const phoneLayout = usePhoneLayout();
+  // What this screen has in front, for the computer's "has anybody read this reply?" (card #232). Nothing while a full-screen place
+  // covers the chat, including the phone's own menu and its full-screen games. The terminal shows the same reply, so it counts.
+  const phoneMenuOpen = usePhoneMenuOpen();
+  usePresenceReport(chatCovered || (phoneLayout && (phoneMenuOpen || gameState.panelOpen)) ? null : sessionId);
   // A place opened from Games' tile row (or anywhere) replaces the full-screen Games, as places replace each other.
   // WHY here, not beside the Games layer below: that code runs after the first-run early returns, and a hook there
   // changed the hook count between renders (React error 310).
@@ -3986,7 +3906,7 @@ function AppInner() {
                 defaultStartModel={sessionDefaults.startModel}
                 defaultSkipPermissions={sessionDefaults.skipPermissions}
                 defaultProjectFolder={sessionDefaults.projectFolder}
-                windowDirectory={windowDirectory}
+                windowDirectory={timedDirectory}
                 myWindowId={myWindowId}
               />
             </div>

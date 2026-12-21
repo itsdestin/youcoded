@@ -1327,6 +1327,10 @@ export interface AttentionSummary {
   }>;
 }
 
+/** What a screen says about itself (attention:presence, card #232): which conversation it has in front, whether it is showing at
+ *  all, whether the person just used it, and `hello` when it has just opened or come back and wants the current lights. */
+export interface AttentionPresence { sessionId: string | null; front: boolean; input: boolean; hello?: boolean }
+
 // Payload sent by renderer → main via the attention:report IPC channel.
 // Main aggregates these across all windows and broadcasts an AttentionSummary.
 // The 'clear' variant fires when a session is removed from the renderer.
@@ -1341,6 +1345,8 @@ export type AttentionReport =
 
 export interface AttentionApi {
   report(payload: AttentionReport): void;
+  /** This screen's front conversation and whether the person is using it (card #232). */
+  presence(payload: AttentionPresence): void;
   /**
    * Snapshot of main's cross-window aggregate, pulled once on mount. The
    * matching push (`buddy.onAttentionSummary`) only fires on change, so a

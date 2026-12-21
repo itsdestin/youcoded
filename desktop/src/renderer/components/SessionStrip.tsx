@@ -6,7 +6,7 @@ import { noteSwitchIntent, type SwitchCause } from '../state/switch-marks';
 import { SessionStatusColor, STATUS_LABEL } from './StatusDot';
 import { Button, CloseButton, SectionLabel, Toggle, Tooltip } from './ui';
 import { CARD_LEVEL_1 } from './ui/cardLevels';
-import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery, registerPhoneMenuOpener } from './header/phone-screen-menu';
+import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery, registerPhoneMenuOpener, setPhoneMenuOpen } from './header/phone-screen-menu';
 import { phoneMenuStyle, usePhoneMenuLeaving, usePhoneMenuEntry, usePhoneMenuOpenSwipe, usePhoneMenuSwipe } from './header/phone-session-menu';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { openPastChat, usePastChatContinued, isPastTabId } from '../state/past-chat-reader';
@@ -550,6 +550,7 @@ export default function SessionStrip({
     setShowNewForm(true);
   }, [defaultProjectFolder, defaultSkipPermissions, defaultModel, defaultStartModel, applyModelChoice]);
   useEffect(() => registerPhoneMenuOpener(() => setMenuOpen(true)), []);
+  useEffect(() => { setPhoneMenuOpen(phone && menuOpen); return () => setPhoneMenuOpen(false); }, [phone, menuOpen]);
   if (menuApiRef) menuApiRef.current = { openList: () => setMenuOpen(true), toggleList: () => handleMenuToggle(), openNewSession: () => { openNewForm(); setMenuOpen(true); } };
   // Launch the new session in its own peer window instead of this one.
   // Hidden on platforms without multi-window support (Android / remote-shim).
@@ -2855,7 +2856,7 @@ export default function SessionStrip({
                                   </span>
                                 )}
                                 <PinMark sessionId={s.id} />
-                                <StatusPill color={color} isActive={false} />
+                                <StatusPill color={color} isActive={false} lastMessageAt={s.lastMessageAt} />
                               </span>
                               <span className="flex items-center gap-2 min-w-0">
                                 <span className="flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted">

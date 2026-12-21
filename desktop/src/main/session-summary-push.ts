@@ -3,8 +3,9 @@
 // WHY (2026-10-01 one-core R5-1): today a phone draws a session's dot from that session's OWN events, so it can
 // only be right about sessions whose events it receives. Per-session delivery (R5-3) stops sending an unwatched
 // session's events, so something small about EVERY session has to keep flowing. This is that push. It is sent
-// alongside `attentionMap` (status:data, unchanged). R5-3: a phone draws its strip dots and plays its attention sound from it
-// (renderer/hooks/useSessionSummaries.ts); the computer's own windows keep deriving theirs from the events they receive.
+// alongside `attentionMap` (status:data, unchanged). Every screen reads it
+// (renderer/hooks/useSessionSummaries.ts): a phone draws all its dots from it, and the computer's own windows take "response ready",
+// "still running in the background" and the idle time from it (card #232).
 //
 // Its own message type (`session:summary`) rather than a field on status:data: status:data is deduplicated as one
 // blob, so a working/idle flip inside it would make every status push differ and the existing payload would
@@ -24,7 +25,7 @@ export interface SessionSummaryPushOptions {
   /** Called with a function that runs when a phone connects, so it gets the current summaries at once. */
   onPhoneConnected?(listener: () => void): () => void;
   intervalMs?: number;
-  /** Is a phone connected? An event-driven push is only worth building for someone who reads it (windows still get the timer's). */
+  /** Is a phone connected? It counts as an audience for an event-driven push, beside the windows. */
   hasPhone?(): boolean;
   /** Quiet time before a change is pushed, so a burst of them (a turn ending, its asks closing) leaves as ONE message. */
   debounceMs?: number;
@@ -40,8 +41,17 @@ export interface SessionSummaryPush {
    * no event announces, like the queue length).
    */
   notify(): void;
+  /** Deliver even if nothing changed: a window that just opened or came back has not heard the last one (card #232). */
+  resend(): void;
   stop(): void;
 }
+
+/** What decides "did anything change". WHY the time is softened (card #232): the last message moves with every streamed word, and the
+ *  pill says "Working" then and whole minutes after, so an exact time would make every 10 s tick a message to every screen. */
+const comparable = (payload: SessionSummaryPayload): string => JSON.stringify(payload, function (this: any, key, value) {
+  if (key !== 'lastMessageAt' || typeof value !== 'number') return value;
+  return this.working || this.holding ? undefined : Math.floor(value / 60_000);
+});
 
 export function startSessionSummaryPush(opts: SessionSummaryPushOptions): SessionSummaryPush {
   const empty = JSON.stringify({ summaries: {} });
@@ -51,7 +61,7 @@ export function startSessionSummaryPush(opts: SessionSummaryPushOptions): Sessio
   const push = (force = false): void => {
     if (stopped) return;
     const payload: SessionSummaryPayload = { summaries: opts.records.summaries() };
-    const serialized = JSON.stringify(payload);
+    const serialized = comparable(payload);
     // Nothing to say and nothing said before: stay quiet. A drop from "some" to "none" still sends once.
     if (serialized === empty && lastSent === empty) return;
     if (serialized === lastSent && !force) return;
@@ -65,7 +75,7 @@ export function startSessionSummaryPush(opts: SessionSummaryPushOptions): Sessio
     if (stopped || pending) return;
     pending = setTimeout(() => {
       pending = null;
-      if (!stopped && (opts.hasPhone ? opts.hasPhone() : opts.hasAudience())) push();
+      if (!stopped && (opts.hasAudience() || opts.hasPhone?.())) push();
     }, opts.debounceMs ?? 50);
     pending.unref?.();
   };
@@ -75,6 +85,7 @@ export function startSessionSummaryPush(opts: SessionSummaryPushOptions): Sessio
   return {
     push: () => push(),
     notify,
+    resend: () => push(true),
     stop() { stopped = true; clearInterval(timer); if (pending) clearTimeout(pending); off?.(); },
   };
 }

@@ -55,7 +55,7 @@ export const INTERNAL_CHANNELS: Array<{ channel: string; why: string }> = [
   { channel: 'session:terminal-repaint', why: 'A window asks the computer to redraw its terminal.' },
   { channel: 'ui:action:broadcast', why: 'The computer tells its own windows an action happened.' },
   { channel: 'system:notify-stack-state', why: 'The computer tells its own windows about stacked notices.' },
-  { channel: 'attention:', why: 'Reports that the computer\'s windows send to each other about a chat needing attention.' },
+  { channel: 'attention:', why: 'Reports about a chat needing attention, and which chat each window or phone has in front.' },
   { channel: 'remote:attention-changed', why: 'The computer tells its windows that a chat\'s attention state changed.' },
 ];
 
