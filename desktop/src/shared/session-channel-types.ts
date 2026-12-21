@@ -5,7 +5,7 @@
 // like marketplace-channel-types.ts and sync-channel-types.ts, ChannelTypes extends this so a
 // row is still found by name through ChannelTypes.
 import type {
-  SessionInfo, SessionCreateResult, SessionMetaResult, HistoryMessage, PastSession, ReopenEntry,
+  SessionInfo, SessionCreateResult, SessionMetaResult, PastSession, ReopenEntry,
   TranscriptPageRequest, TranscriptPageResult,
 } from './types';
 import type { CreateSessionOpts } from '../main/session-manager';
@@ -41,8 +41,6 @@ export interface SessionChannelTypes {
   // Browsing and history.
   // includeOpen: also list the chats open right now, marked `open` (a page's chat list; spec 2026-10-16).
   'session:browse': { request: { includeOpen?: boolean } | void; response: PastSession[] };
-  'session:history': { request: { sessionId: string; projectSlug: string; count?: number; all?: boolean }; response: HistoryMessage[] };
-  'transcript:read-meta': { request: { path: string } | string; response: { model: string; contextPercent: number | null } | null };
   'transcript:page': { request: TranscriptPageRequest; response: TranscriptPageResult };
   // The one way a screen is filled (one-core R5-2): see main/session-open.ts for the ask and the answer.
   'session:open': { request: OpenRequest; response: OpenReply };

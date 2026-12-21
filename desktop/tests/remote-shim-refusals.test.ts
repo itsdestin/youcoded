@@ -140,7 +140,6 @@ describe('remote-shim — rejecting failures', () => {
         'engine:set-config',
         'handoff:begin',
         'handoff:cancel',
-        'handoff:create-params',
         'handoff:force',
         'handoff:retry',
         'handoff:saved-copy',

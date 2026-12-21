@@ -27,7 +27,7 @@ import type { AttentionState } from '../state/chat-types';
 import { ANDROID_LOCAL_CAPABILITIES, DESKTOP_WINDOW_CAPABILITIES } from '../../shared/capabilities';
 // A screen whose host keeps no session record and that reads its own terminal — the old Android runtime's shape, kept
 // for an older computer that sends no record (the Android app now runs the desktop backend, 2026-10-14).
-const NO_RECORD_SCREEN = { ...ANDROID_LOCAL_CAPABILITIES, sessionRecord: false, terminalTransport: 'raw-bytes' as const };
+const NO_RECORD_SCREEN = { ...ANDROID_LOCAL_CAPABILITIES, sessionRecord: false };
 
 const { dispatch } = vi.hoisted(() => ({ dispatch: vi.fn() }));
 vi.mock('../state/chat-context', () => ({ useChatDispatch: () => dispatch }));

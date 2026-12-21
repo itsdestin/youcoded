@@ -10,7 +10,7 @@ import { bindSessionOps } from '../src/main/ipc/session';
 
 const FAMILY = /^(models|engine|provider|search|chatgpt|openrouter|claude-code|endpoints):/;
 // Pushes are never entries.
-const PUSHES = new Set<string>([IPC.ENGINE_INSTALL_PROGRESS, IPC.ENGINE_STATUS_CHANGED, IPC.ENGINE_MODELS_CHANGED, IPC.MODELS_DOWNLOAD_PROGRESS]);
+const PUSHES = new Set<string>([IPC.ENGINE_INSTALL_PROGRESS, IPC.ENGINE_STATUS_CHANGED, IPC.MODELS_DOWNLOAD_PROGRESS]);
 const desktopCtx = (runtime: any, extra: any = {}): any => ({ door: 'desktop', runtime, broadcast: () => {}, windowId: 1, ...extra });
 const phoneCtx = (runtime: any, extra: any = {}): any => ({ door: 'remote', runtime, broadcast: () => {}, clientId: 'phone-a', ...extra });
 const call = (name: string, payload: unknown, ctx: any) => findChannel(name)!.handler(payload, ctx);
@@ -21,7 +21,7 @@ afterEach(() => { bindSessionOps(null); vi.restoreAllMocks(); });
 describe('what is in the table and who may call it', () => {
   it('every request name in the contract for these families has an entry; the pushes have none', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
-    const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v) && v !== IPC.ENGINE_MODELS_CHANGED);
+    const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v));
     // 17 models (13 + 4 folder channels, card #333) + 9 engine + 10 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
     // a new one must be decided here.
     expect(names.length).toBe(52);

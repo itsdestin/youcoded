@@ -298,7 +298,7 @@ describe('dev, update and account: every channel is in the table, and phones are
   it('every dev:*, update:* and account:* name in the contract has a table entry (pushes excepted)', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => /^(dev|update|account):/.test(v) && !PUSHES.has(v));
-    expect(names.length).toBe(30); // 9 dev + 10 update + 11 account; a new one must be decided here
+    expect(names.length).toBe(29); // 8 dev + 10 update + 11 account; a new one must be decided here
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
   it('exactly these are open to a phone; everything else answers "not available over remote access"', () => {
@@ -306,7 +306,7 @@ describe('dev, update and account: every channel is in the table, and phones are
     expect(open).toEqual(['account:signed-in', 'account:user', 'update:get-auto-install', 'update:get-beta-channel', 'update:set-auto-install', 'update:set-beta-channel']);
   });
   it('a phone asking for an installer launch or a bug report is refused without the handler running', async () => {
-    for (const type of ['update:launch', 'update:download', 'update:changelog', 'dev:submit-issue', 'dev:log-tail', 'dev:install-workspace', 'dev:open-session-in']) {
+    for (const type of ['update:launch', 'update:download', 'update:changelog', 'dev:submit-issue', 'dev:log-tail', 'dev:setup-workspace', 'dev:open-session-in']) {
       expect((await overRemote(type, {})).answer, type).toEqual({ ok: false, error: `This feature isn't available over remote access yet (${type}).`, unsupported: true });
     }
   });
@@ -339,7 +339,7 @@ describe('skills, marketplace, theme-marketplace and first-run: every channel is
   it('every name in the contract has a table entry', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v));
-    expect(names.length).toBe(53); // 22 skills (apply-output-style removed 2026-12) + 12 marketplace (report-item added 2026-12-12) (get-config/set-config deleted, card #151) + 9 theme-marketplace + 10 first-run; a new one must be decided here
+    expect(names.length).toBe(45); // 15 skills + 11 marketplace + 9 theme-marketplace + 10 first-run; a new one must be decided here
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
   it('exactly these are open to a phone (what a phone could do before, plus the abilities opened on request); everything else is refused', () => {
@@ -350,10 +350,10 @@ describe('skills, marketplace, theme-marketplace and first-run: every channel is
       'marketplace:thumb', 'marketplace:thumb:get',
       // R6-3: the install-count report and the Report button
       'marketplace:install', 'marketplace:report', 'marketplace:report-item',
-      'skills:create-prompt', 'skills:delete-prompt', 'skills:get-chips', 'skills:get-curated-defaults',
-      'skills:get-detail', 'skills:get-favorites', 'skills:get-featured', 'skills:get-integration-info', 'skills:get-override', 'skills:get-share-link',
-      'skills:import-from-link', 'skills:install', 'skills:install-many', 'skills:list', 'skills:list-marketplace', 'skills:publish',
-      'skills:search', 'skills:set-chips', 'skills:set-favorite', 'skills:set-override', 'skills:uninstall',
+      'skills:get-chips', 'skills:get-curated-defaults',
+      'skills:get-favorites', 'skills:get-featured', 'skills:get-share-link',
+      'skills:import-from-link', 'skills:install', 'skills:list', 'skills:list-marketplace', 'skills:publish',
+      'skills:search', 'skills:set-chips', 'skills:set-favorite', 'skills:uninstall',
       // R6-3: the Update button
       'skills:update',
       // R6-1: browsing the theme marketplace; R6-3: install, remove, update, publish (and the state read the Publish sheet needs)

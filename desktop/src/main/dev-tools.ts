@@ -127,18 +127,6 @@ export function buildIssueBody(args: BuildIssueBodyArgs): string {
   ].join('\n');
 }
 
-/**
- * Truncate a log to the last N lines, prepending an omission marker.
- * Used in the URL-prefill fallback path where the full log can't fit
- * under the ~8KB GitHub URL cap.
- */
-export function smartTruncateLog(text: string, keepLines: number): string {
-  const lines = text.split('\n');
-  if (lines.length <= keepLines) return text;
-  const omitted = lines.length - keepLines;
-  return `… (${omitted} earlier lines omitted)\n${lines.slice(-keepLines).join('\n')}`;
-}
-
 const URL_CAP_BYTES = 7500; // leave headroom under GitHub's ~8KB practical cap
 const REPO_ISSUES_BASE = 'https://github.com/itsdestin/youcoded/issues/new';
 
@@ -190,22 +178,6 @@ export function buildPrefillUrl(args: BuildPrefillUrlArgs): string {
   }
 
   return url;
-}
-
-/**
- * Decide whether an existing directory at the target path is the
- * youcoded-dev workspace, a different git repo we shouldn't touch, or
- * not a git repo at all. Caller already ran `git -C <path> remote
- * get-url origin` and passes the trimmed stdout (or '' on error).
- */
-export function classifyExistingWorkspace(
-  remoteUrl: string,
-): 'workspace' | 'wrong-remote' | 'not-git' {
-  if (!remoteUrl.trim()) return 'not-git';
-  // Match itsdestin/youcoded-dev across https/git@/with-or-without .git/trailing-slash.
-  return /[/:]itsdestin\/youcoded-dev(\.git)?\/?$/.test(remoteUrl.trim())
-    ? 'workspace'
-    : 'wrong-remote';
 }
 
 // ---------------------------------------------------------------------------
@@ -667,92 +639,7 @@ export async function submitIssue(args: SubmitArgs): Promise<SubmitResult> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// T9: installWorkspace (clone/update + progress streaming)
-// ---------------------------------------------------------------------------
-
 const WORKSPACE_REPO = 'https://github.com/itsdestin/youcoded-dev';
-
-export interface InstallResult {
-  path: string;
-  alreadyInstalled: boolean;
-}
-
-let installInFlight = false;
-
-/** Test helper — DO NOT call from production code. */
-export function _resetInstallGuard(): void {
-  if (process.env.NODE_ENV !== 'test') {
-    throw new Error('_resetInstallGuard is a test-only helper');
-  }
-  installInFlight = false;
-}
-
-/**
- * Clone-or-update the youcoded-dev workspace at ~/youcoded-dev, then
- * run setup.sh to fetch all sub-repos. Streams progress lines through
- * the supplied callback (which the IPC layer forwards as
- * `dev:install-progress` events to the renderer).
- *
- * Throws if a clone is already in flight (concurrency guard).
- * Throws with a stable message if the target dir exists with a wrong
- * remote — caller maps the message to UI text.
- */
-export async function installWorkspace(
-  onProgress: (line: string) => void,
-): Promise<InstallResult> {
-  if (installInFlight) {
-    throw new Error('Install already in progress');
-  }
-  installInFlight = true;
-  try {
-    const targetPath = path.join(os.homedir(), 'youcoded-dev');
-    const exists = fs.existsSync(targetPath);
-
-    let alreadyInstalled = false;
-
-    if (exists) {
-      const remote = await getGitRemote(targetPath).catch(() => '');
-      const status = classifyExistingWorkspace(remote);
-      if (status === 'wrong-remote' || status === 'not-git') {
-        throw new Error(
-          `${targetPath} already exists but isn't the YouCoded dev workspace. ` +
-            `Move or rename it and try again.`,
-        );
-      }
-      // status === 'workspace' — update path
-      alreadyInstalled = true;
-      onProgress('Found existing workspace, pulling latest…');
-      await runStreamed('git', ['-C', targetPath, 'pull', '--ff-only'], onProgress);
-    } else {
-      onProgress('Cloning workspace…');
-      await runStreamed(
-        'git',
-        ['clone', '--depth', '50', WORKSPACE_REPO, targetPath],
-        onProgress,
-      );
-    }
-
-    onProgress('Cloning sub-repos (this may take a minute)…');
-    await runStreamed('bash', ['setup.sh'], onProgress, { cwd: targetPath });
-
-    return { path: targetPath, alreadyInstalled };
-  } finally {
-    installInFlight = false;
-  }
-}
-
-async function getGitRemote(repoPath: string): Promise<string> {
-  const { command, shell } = resolveCmd('git');
-  return new Promise((resolve, reject) => {
-    execFile(
-      command,
-      ['-C', repoPath, 'remote', 'get-url', 'origin'],
-      { timeout: 5_000, shell },
-      (err, out) => (err ? reject(err) : resolve(String(out || '').trim())),
-    );
-  });
-}
 
 function runStreamed(
   cmd: string,
@@ -836,10 +723,8 @@ export function openDevSessionIn(
 
 // --- Managed development workspace (contract R9/R10) -------------------------
 //
-// Deliberately NOT installWorkspace() above. That one clones into a fixed
-// ~/youcoded-dev, PULLS into it when it recognises the remote, and throws when it
-// does not — all three ruled out by R9 ("an existing development folder is left
-// untouched and the screen explains the new project is separate").
+// An existing development folder is left untouched (R9): setup always makes its
+// own copy and never pulls into a folder it did not create.
 //
 // WHERE it goes, and why not under Projects/: `sync-spaces/managed-roots.ts`
 // turns EVERY directory under ~/YouCoded/Projects into a synced space, and the

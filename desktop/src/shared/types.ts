@@ -1114,14 +1114,6 @@ export interface SkillEntry {
   blocked?: { reason?: string };
 }
 
-export interface SkillDetailView extends SkillEntry {
-  fullDescription?: string;
-  tags?: string[];
-  publishedAt?: string;
-  authorGithub?: string;
-  sourceRegistry?: string;
-}
-
 // Command drawer entry — represents a slash command that can appear
 // in the CommandDrawer's search results. Distinct from SkillEntry
 // because commands may be unclickable (e.g. CC built-ins without a
@@ -1614,12 +1606,6 @@ export interface PastSession {
   created?: number;
   /** Set only by `session:browse` with `includeOpen`: this conversation is open right now (a page's chat list). */
   open?: boolean;
-}
-
-export interface HistoryMessage {
-  role: 'user' | 'assistant';
-  content: string;
-  timestamp: number;
 }
 
 // Decomposition v3 §9.9: what SkillDetail needs to render integration badges.

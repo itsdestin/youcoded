@@ -515,9 +515,7 @@ describe('proxy semantics', () => {
     it('exposes top-level callables as functions, not namespace proxies', async () => {
       const c = shim();
       expect(typeof c.getPlatform).toBe('function');
-      expect(typeof c.getHomePath).toBe('function');
       expect(typeof c.off).toBe('function');
-      expect(typeof c.removeAllListeners).toBe('function');
       // platform.ts:23 calls this after a truthiness guard — it must not throw.
       await expect(c.getPlatform()).resolves.toBe('linux');
       await expect(c.getFavorites()).resolves.toEqual([]);
@@ -585,7 +583,6 @@ describe('proxy semantics', () => {
     it('the top-level callables preload exposes all resolve sensibly', async () => {
       const c = shim();
       await expect(c.getIncognito()).resolves.toBe(false);
-      await expect(c.getHomePath()).resolves.toContain('/');
       expect(() => c.fireRemoteAttentionChanged({})).not.toThrow();
     });
 
@@ -905,13 +902,9 @@ describe('promo fakes', () => {
       const ts = await c.remote.detectTailscale();
       expect(ts).toMatchObject({ installed: true, connected: true });
       expect(ts.url).toMatch(/^https?:\/\//);
-      expect(await c.remote.getClientList()).toEqual([]);
     });
     it('?remote=connected lists one phone', async () => {
       const c = await shim('?remote=connected');
-      const cls = await c.remote.getClientList();
-      expect(cls).toHaveLength(1);
-      expect(cls[0]).toMatchObject({ id: expect.any(String), ip: expect.any(String), connectedAt: expect.any(Number) });
       expect((await c.remote.getConfig()).clientCount).toBe(1);
       expect(await c.remote.getClientCount()).toBe(1);
     });

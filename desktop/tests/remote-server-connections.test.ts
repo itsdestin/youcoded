@@ -308,7 +308,7 @@ describe('RemoteServer — pairing', () => {
       for (const ws of [first, second]) {
         expect(ws.last()).toMatchObject({ type: 'auth:ok', platform: 'desktop', sessionNaming: true, protocolVersion: 1 });
         // A screen watching a computer cannot open the computer's folders or tear a window out; it MAY drive the app's own engine, which runs on the computer.
-        expect(ws.last()!.capabilities).toMatchObject({ nativeWindows: false, openInOs: false, nativeSessions: true, terminalTransport: 'text', terminalScreenRead: false });
+        expect(ws.last()!.capabilities).toMatchObject({ nativeWindows: false, openInOs: false, nativeSessions: true, terminalScreenRead: false });
       }
     });
 

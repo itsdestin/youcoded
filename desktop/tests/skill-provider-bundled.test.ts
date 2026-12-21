@@ -83,15 +83,10 @@ describe('LocalSkillProvider.reconcileBundledPlugins', () => {
     const fetchIndex = vi.spyOn(p as any, 'fetchIndex')
       .mockResolvedValueOnce(BUNDLED_PLUGIN_IDS.filter((id) => id !== 'youcoded-chatsearch').map((id) => entry(id, '1.0.0')))
       .mockResolvedValueOnce(BUNDLED_PLUGIN_IDS.map((id) => entry(id, '1.0.0')));
-    // Review fix (Finding 3): the missing-id refetch now clears only the
-    // index cache (invalidateIndexCache), not the broad invalidateCache —
-    // which also wipes the marketplace's featured-rail and curated-defaults
-    // caches. Assert the narrow method fires once, and the broad one never does.
+    // The missing-id refetch clears only the listing caches.
     const invalidateIndex = vi.spyOn(p, 'invalidateIndexCache').mockResolvedValue();
-    const invalidateBroad = vi.spyOn(p, 'invalidateCache').mockResolvedValue();
     const r = await p.reconcileBundledPlugins();
     expect(invalidateIndex).toHaveBeenCalledTimes(1);
-    expect(invalidateBroad).not.toHaveBeenCalled();
     expect(fetchIndex).toHaveBeenCalledTimes(2);
     expect(r.find((x) => x.id === 'youcoded-chatsearch')?.action).toBe('installed');
   });

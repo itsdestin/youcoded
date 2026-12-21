@@ -1183,7 +1183,6 @@ export function registerIpcHandlers(
   const updateService = getUpdateService();
   const getUpdateStatus = () => updateService.getUpdateStatus();
   updateService.fetchLatestRelease().catch(() => {});
-  const defaultsPrefPath = path.join(os.homedir(), '.claude', 'youcoded-defaults.json');
 
   // WHY async (2026-09-16 smoothness sweep, C5): these three readers feed the
   // 10 s status push, which read 6 files plus 3 per open session synchronously

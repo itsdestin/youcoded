@@ -17,7 +17,7 @@ import { isNewerVersion } from '../shared/version-compare';
 // Main already imports this module (install-reconcile.ts, marketplace-api-handlers.ts).
 import { MARKETPLACE_API_HOST } from '../renderer/state/marketplace-api-client';
 import type {
-  SkillEntry, SkillDetailView, SkillFilters, ChipConfig,
+  SkillEntry, SkillFilters, ChipConfig,
   MetadataOverride,
 } from '../shared/types';
 
@@ -177,28 +177,6 @@ export class LocalSkillProvider {
     return entries;
   }
 
-  async getSkillDetail(id: string): Promise<SkillDetailView> {
-    const index = await this.fetchIndex();
-    const entry = index.find(e => e.id === id);
-    const installed = (await this.getInstalled()).find(s => s.id === id);
-    // Off-switch: the catalog entry has no `blocked`, so carry it over from the installed copy —
-    // the details page swaps its Install/Update buttons for the "turned off" notice on it.
-    const base = entry && installed?.blocked ? { ...entry, blocked: installed.blocked } : (entry || installed);
-    if (!base) throw new Error(`Skill not found: ${id}`);
-
-    // Stats are now served live from the renderer via MarketplaceStatsProvider.
-    // Default to undefined here — callers can layer in live stats from context.
-    const override = this.configStore.getOverride(id);
-
-    return {
-      ...base,
-      ...(override || {}),
-      installs: undefined,
-      rating: undefined,
-      ratingCount: undefined,
-    } as SkillDetailView;
-  }
-
   async search(query: string): Promise<SkillEntry[]> {
     // Search installed skills first (always works offline), then merge marketplace results
     const q = query.toLowerCase();
@@ -276,10 +254,6 @@ export class LocalSkillProvider {
 
   async getChips(): Promise<ChipConfig[]> {
     return this.configStore.getChips();
-  }
-
-  async getOverrides(): Promise<Record<string, MetadataOverride>> {
-    return this.configStore.getOverrides();
   }
 
   // --- Mutations ---
@@ -588,25 +562,6 @@ export class LocalSkillProvider {
     this.configStore.setChips(chips);
   }
 
-  async setOverride(id: string, override: MetadataOverride): Promise<void> {
-    this.configStore.setOverride(id, override);
-    this.installedCache = null;
-    this.onCacheInvalidated();
-  }
-
-  async createPromptSkill(skill: Omit<SkillEntry, 'id'>): Promise<SkillEntry> {
-    const entry = this.configStore.createPromptSkill(skill);
-    this.installedCache = null;
-    this.onCacheInvalidated();
-    return entry;
-  }
-
-  async deletePromptSkill(id: string): Promise<void> {
-    this.configStore.deletePromptSkill(id);
-    this.installedCache = null;
-    this.onCacheInvalidated();
-  }
-
   // --- Sharing ---
 
   /**
@@ -797,23 +752,8 @@ export class LocalSkillProvider {
     }
   }
 
-  // Phase 4: force-refresh cached registry data. Deletes the 24h-TTL JSON
-  // caches so the next fetchIndex/getFeatured call hits the network. Used
-  // right after /feature curation lands — skips the 24h wait.
-  async invalidateCache(): Promise<void> {
-    for (const file of [CATALOG_CACHE, INDEX_CACHE, DEFAULTS_CACHE, FEATURED_CACHE]) {
-      try { if (fs.existsSync(file)) fs.unlinkSync(file); } catch { /* best-effort */ }
-    }
-  }
-
-  // Review fix (Finding 3): reconcileBundledPlugins() previously called the
-  // broad invalidateCache() above to refetch a stale index, which also wipes
-  // the marketplace's featured-rail and curated-defaults caches — unrelated
-  // subsystems with their own 24h TTL. If a bundled id is ever permanently
-  // absent from the index (e.g. its marketplace entry hasn't merged yet),
-  // that ran on every launch, forcing a cold network fetch for the featured
-  // rail and defaults on every launch too. This narrower version clears only
-  // the index cache.
+  // Clears only the listing caches: this can run on every launch, so it must not
+  // force the featured rail and curated defaults to be refetched too.
   async invalidateIndexCache(): Promise<void> {
     // Both listing caches, because fetchIndex reads the catalog FIRST: clearing
     // index.json alone would leave the stale catalog copy answering and the
@@ -949,114 +889,14 @@ export class LocalSkillProvider {
     } catch { /* best-effort cache */ }
   }
 
-  /**
-   * Decomposition v3 §9.9: return integration metadata for a skill id.
-   *
-   * For installed plugins: read plugin.json from disk (most up-to-date).
-   * For non-installed skills: fall back to marketplace entry fields.
-   *
-   * For each optionalIntegrations entry, cross-reference against currently
-   * installed `provides` so the UI can render "Integrates with X (installed)"
-   * vs "Integrates with Y (not installed — install?)".
-   */
-  async getIntegrationInfo(id: string): Promise<{
-    optionalIntegrations: Array<{
-      capability: string;
-      installed: boolean;
-      providerPackageId?: string;
-      whenAvailable?: string;
-      whenUnavailable?: string;
-    }>;
-    provides: Array<{ capability: string; description: string; skill: string }>;
-  }> {
-    // Build a map of capability → providing package by scanning all installed plugin manifests.
-    const providerMap = new Map<string, string>();
-    for (const pluginDir of listInstalledPluginDirs()) {
-      const manifest = this.readPluginManifest(pluginDir);
-      if (!manifest?.provides) continue;
-      for (const cap of Object.keys(manifest.provides)) {
-        if (!providerMap.has(cap)) providerMap.set(cap, manifest.name);
-      }
-    }
-
-    // Try installed manifest first; fall back to marketplace entry fields
-    let rawProvides: Record<string, { description: string; skill: string }> = {};
-    let rawOptional: Record<string, { whenAvailable: string; whenUnavailable: string }> = {};
-    const pluginDir = resolvePluginDir(id);
-    const manifest = pluginDir ? this.readPluginManifest(pluginDir) : null;
-    if (manifest) {
-      rawProvides = manifest.provides ?? {};
-      rawOptional = manifest.optionalIntegrations ?? {};
-    } else {
-      const index = await this.fetchIndex();
-      const entry = index.find(e => e.id === id) as any;
-      if (entry) {
-        rawProvides = entry.provides ?? {};
-        rawOptional = entry.optionalIntegrations ?? {};
-      }
-    }
-
-    return {
-      provides: Object.entries(rawProvides).map(([capability, spec]) => ({
-        capability,
-        description: spec.description,
-        skill: spec.skill,
-      })),
-      optionalIntegrations: Object.entries(rawOptional).map(([capability, spec]) => {
-        const provider = providerMap.get(capability);
-        return {
-          capability,
-          installed: !!provider,
-          providerPackageId: provider,
-          whenAvailable: spec.whenAvailable,
-          whenUnavailable: spec.whenUnavailable,
-        };
-      }),
-    };
-  }
-
-  private readPluginManifest(pluginDir: string): { name: string; provides?: Record<string, { description: string; skill: string }>; optionalIntegrations?: Record<string, { whenAvailable: string; whenUnavailable: string }> } | null {
-    const candidates = [
-      path.join(pluginDir, '.claude-plugin', 'plugin.json'),
-      path.join(pluginDir, 'plugin.json'),
-    ];
-    for (const p of candidates) {
-      try {
-        if (!fs.existsSync(p)) continue;
-        return JSON.parse(fs.readFileSync(p, 'utf8'));
-      } catch { continue; }
-    }
-    return null;
-  }
-
   // WHY applyOutputStyle was removed (2026-12 hygiene): it wrote a file only the archived
   // youcoded-core session-start hook read, and nothing in the app ever called it.
-
-  /**
-   * Decomposition v3 §9.10: bulk install for onboarding "install curated
-   * defaults" button. Runs sequentially (not in parallel) to avoid git lock
-   * contention on the marketplace cache clone. Continues past individual
-   * failures so one broken entry doesn't block the rest.
-   */
-  async installMany(ids: string[]): Promise<Array<{ id: string; status: string; error?: string }>> {
-    const results: Array<{ id: string; status: string; error?: string }> = [];
-    for (const id of ids) {
-      try {
-        const r = await this.install(id);
-        results.push({ id, status: r.status, error: (r as any).error });
-      } catch (e: any) {
-        results.push({ id, status: 'failed', error: e?.message || String(e) });
-      }
-    }
-    return results;
-  }
 
   /**
    * Reconcile every bundled plugin against the marketplace cache: install it
    * if missing, upgrade it if the cached plugin.json version is newer than
    * the installed one, otherwise leave it alone. Runs on every app launch —
-   * unlike the old installMany()-only path, an already-installed bundled
-   * plugin that ships a fix now actually reaches users who already have it.
+   * so a fix shipped in a bundled plugin reaches users who already have it.
    */
   async reconcileBundledPlugins(): Promise<Array<{ id: string; action: 'installed' | 'upgraded' | 'unchanged' | 'skipped-dev' | 'failed'; from?: string; to?: string; error?: string; via?: string }>> {
     type ReconcileAction = 'installed' | 'upgraded' | 'unchanged' | 'skipped-dev' | 'failed';
@@ -1083,7 +923,7 @@ export class LocalSkillProvider {
 
     let index = await this.fetchIndex();
     // Review fix (Finding 3): refetch the index at most once per process,
-    // and invalidate only the index cache — not the broad invalidateCache().
+    // and invalidate only the index cache.
     // A bundled id can be PERMANENTLY missing (its marketplace entry hasn't
     // merged yet), and this method runs once per launch: the old code would
     // re-invalidate every launch and wipe the marketplace's featured-rail and

@@ -168,15 +168,15 @@ describe('remote-shim — saved-key sign-in', () => {
     it('takes the computer\'s protocol version and capabilities from auth:ok, and starts from conservative defaults before it', async () => {
       const claude = () => (globalThis as any).claude;
       expect(claude().protocolVersion).toBe(0);
-      expect(claude().capabilities).toMatchObject({ nativeWindows: false, openInOs: false, nativeSessions: false, terminalTransport: 'text' });
+      expect(claude().capabilities).toMatchObject({ nativeWindows: false, openInOs: false, nativeSessions: false });
       store[KEY] = 'dev-1:secret';
       start();
       latest().open();
       latest().receive({ type: 'auth:ok', deviceId: 'dev-1', platform: 'desktop', protocolVersion: 1,
-        capabilities: { openInOs: true, terminalTransport: 'raw-bytes', liveHandoff: false } });
+        capabilities: { openInOs: true, liveHandoff: false } });
       await Promise.resolve();
       expect(claude().protocolVersion).toBe(1);
-      expect(claude().capabilities).toMatchObject({ openInOs: true, terminalTransport: 'raw-bytes', liveHandoff: false, nativeWindows: false });
+      expect(claude().capabilities).toMatchObject({ openInOs: true, liveHandoff: false, nativeWindows: false });
     });
 
     it('native.supported follows the computer\'s nativeSessions answer: false before it and on an older computer, true from a current one', async () => {
@@ -222,7 +222,7 @@ describe('remote-shim — saved-key sign-in', () => {
       latest().receive({ type: 'auth:ok', deviceId: 'dev-1', platform: 'desktop' });
       await Promise.resolve();
       expect((globalThis as any).claude.protocolVersion).toBe(0);
-      expect((globalThis as any).claude.capabilities).toMatchObject({ nativeWindows: false, openInOs: false, git: false, nativeSessions: false, projectWrites: false, terminalTransport: 'text' });
+      expect((globalThis as any).claude.capabilities).toMatchObject({ nativeWindows: false, openInOs: false, git: false, nativeSessions: false, projectWrites: false });
     });
 
     it('a reconnect to a different host replaces what the first one said', async () => {
@@ -1025,10 +1025,10 @@ describe('remote-shim — overlapping connections', () => {
       expect(isRemoteMode()).toBe(true);              // the fallback has started, nothing has answered yet
       const own = FakeWebSocket.instances.find((w) => w.url.startsWith('ws://localhost:'))!;
       own.open();
-      own.receive({ type: 'auth:ok', platform: 'android', protocolVersion: 1, capabilities: { terminalTransport: 'raw-bytes', terminalScreenRead: true } });
+      own.receive({ type: 'auth:ok', platform: 'android', protocolVersion: 1, capabilities: { terminalScreenRead: true } });
       await settle();
       expect(isRemoteMode()).toBe(false);
-      expect(claude().capabilities).toMatchObject({ terminalTransport: 'raw-bytes', terminalScreenRead: true });
+      expect(claude().capabilities).toMatchObject({ terminalScreenRead: true });
     });
 
     it('keeps its computer through a long outage instead of falling back to its own runtime', async () => {

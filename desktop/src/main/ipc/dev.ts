@@ -7,9 +7,8 @@
 // deliberate later decision, not something a move should quietly grant.)
 import path from 'path';
 import os from 'os';
-import { webContents } from 'electron';
 import { IPC } from '../../shared/backend-contract';
-import { readLogTail, gatherDiagnostics, summarizeIssue, submitIssue, installWorkspace, openDevSessionIn, setupManagedWorkspace, workspaceSetupStatus, clearWorkspaceSetupStatus } from '../dev-tools';
+import { readLogTail, gatherDiagnostics, summarizeIssue, submitIssue, openDevSessionIn, setupManagedWorkspace, workspaceSetupStatus, clearWorkspaceSetupStatus } from '../dev-tools';
 import { readFolders, writeFolders, type SavedFolder } from '../saved-folders';
 import { log } from '../logger';
 import { defineChannel, type MainChannelDef } from './channel-def';
@@ -39,23 +38,6 @@ export const devChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.DEV_SUMMARIZE_ISSUE, kind: 'handle', remoteAllowed: false, handler: (args) => summarizeIssue(args) }),
   // GitHub when signed in, otherwise a prefilled browser URL.
   defineChannel({ name: IPC.DEV_SUBMIT_ISSUE, kind: 'handle', remoteAllowed: false, handler: (args) => submitIssue(args) }),
-  defineChannel({
-    name: IPC.DEV_INSTALL_WORKSPACE, kind: 'handle', desktopOnly: true,
-    // Clone (or update) ~/youcoded-dev, stream progress lines to the CALLING window only.
-    handler: async (_payload, ctx) => {
-      const send = (line: string) => {
-        const target = ctx.windowId === undefined ? undefined : webContents.fromId(ctx.windowId);
-        if (target && !target.isDestroyed()) target.send(IPC.DEV_INSTALL_PROGRESS, line);
-      };
-      try {
-        const result = await installWorkspace(send);
-        registerWorkspaceFolder(result.path, 'post-install');
-        return result;
-      } catch (e: any) {
-        return { error: String(e?.message || e) };
-      }
-    },
-  }),
   // Managed development workspace (contract R9/R10). Setup lives in main on purpose: the screen
   // says "you can close this, setup keeps going", which is only true if closing the dialog cannot
   // cancel it. Registered as a saved project folder, NOT a sync space: a space under

@@ -14,7 +14,7 @@ import { dispatchSlashCommand } from '../src/renderer/state/slash-command-dispat
 import { DESKTOP_WINDOW_CAPABILITIES, ANDROID_LOCAL_CAPABILITIES } from '../src/shared/capabilities';
 // A screen whose host keeps no session record and that reads its own terminal — the old Android runtime's shape, kept
 // for an older computer that sends no record (the Android app now runs the desktop backend, 2026-10-14).
-const NO_RECORD_SCREEN = { ...ANDROID_LOCAL_CAPABILITIES, sessionRecord: false, terminalTransport: 'raw-bytes' as const };
+const NO_RECORD_SCREEN = { ...ANDROID_LOCAL_CAPABILITIES, sessionRecord: false };
 
 const S = 's1';
 function screen() {

@@ -56,7 +56,7 @@ describe('which of the last channels a phone may call: exactly what it could bef
     // traffic-light icon get-id get-directory answer-close open-detached focus-and-switch) + detach:claim-pending + 8 detach/drag
     // + 16 buddy (buddy:mascot-hit joined with the taskbar-icon buddy, 2026-10-02; the buddy rebuild 2026-10-26 removed
     // subscribe/unsubscribe and added toggle-chat-size) + 6 integrations + 12 remote admin + 9 voice (two desktop-only vocabulary channels) + 14 social
-    expect(entries.length).toBe(131);
+    expect(entries.length).toBe(130);
   });
 
   it('exactly these are open to a phone; everything else is refused from the table', () => {
@@ -68,7 +68,7 @@ describe('which of the last channels a phone may call: exactly what it could bef
       'docComments:move', 'docComments:reopen', 'docComments:reply', 'docComments:resolve', 'docComments:unwatch', 'docComments:watch',
       'favorites:get', 'favorites:set', 'game:getIncognito', 'game:setIncognito',
       'platform:get',
-      'remote:detect-tailscale', 'remote:devices:list', 'remote:get-client-count', 'remote:get-client-list', 'remote:get-config', 'remote:status',
+      'remote:detect-tailscale', 'remote:devices:list', 'remote:get-client-count', 'remote:get-config', 'remote:status',
       'theme:list', 'theme:read-file',
       'ui:action',
       'zoom:get', 'zoom:in', 'zoom:out', 'zoom:reset',

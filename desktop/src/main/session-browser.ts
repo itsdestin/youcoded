@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { PastSession, HistoryMessage, SessionFlagName } from '../shared/types';
+import { PastSession, SessionFlagName } from '../shared/types';
 import { isPlaceholderModelId } from '../shared/model-ids';
 // ccProjectSlug drive-normalizes before slugifying, so a store originalPath with
 // a lowercase Windows drive still maps to CC's uppercase-drive project dir.
@@ -100,9 +100,8 @@ export function extractStoreMeta(rec: { flags: Record<string, { value: boolean }
   return { flags, tags, ...(rec.note ? { note: rec.note } : {}) };
 }
 
-// Exported so remote-server.ts can validate client-supplied session ids with
-// the SAME guard loadHistory enforces below — a second hand-copied regex
-// could silently drift.
+// Exported so every place that builds a path from a client-supplied session id
+// uses one guard; a second hand-copied regex could drift.
 export const SAFE_ID_RE = /^[a-zA-Z0-9_-]+$/;
 
 /** Retry an async operation up to `attempts` times with a short delay between tries. */
@@ -404,8 +403,7 @@ export async function readSessionTranscriptMeta(jsonlPath: string, wantTitle: bo
         if (!line.trim() || line.includes('\x00')) continue;
         let parsed: any;
         try { parsed = JSON.parse(line); } catch { continue; }
-        // Same "real conversational prompt" gate as loadHistory: user-type,
-        // has promptId, not meta.
+        // A real conversational prompt: user-type, has promptId, not meta.
         if (parsed.type !== 'user' || parsed.isMeta || !parsed.promptId || !parsed.message) continue;
         const c = parsed.message.content;
         const text = typeof c === 'string'
@@ -844,75 +842,4 @@ export async function listPastSessions(
   result.sort((a, b) => b.lastModified - a.lastModified);
   perfMark('bg:browse:done', { scanId, rows: result.length });
   return result;
-}
-
-/**
- * Loads the last N conversational messages from a session's JSONL file.
- * "Conversational" = user prompts (with promptId, not meta) and assistant
- * end_turn responses (text content only, no tool calls).
- *
- * Uses async I/O with single-pass deduplication (Map overwrite pattern)
- * and null-byte line filtering.
- */
-export async function loadHistory(
-  sessionId: string,
-  projectSlug: string,
-  count: number = 10,
-  all: boolean = false,
-): Promise<HistoryMessage[]> {
-  if (!SAFE_ID_RE.test(projectSlug) || !SAFE_ID_RE.test(sessionId)) return [];
-  const jsonlPath = path.join(PROJECTS_DIR, projectSlug, `${sessionId}.jsonl`);
-
-  let content: string;
-  try {
-    content = await fs.promises.readFile(jsonlPath, 'utf8');
-  } catch {
-    return [];
-  }
-
-  // Filter null-byte corrupted lines (NTFS pre-allocation gaps from process kills)
-  const lines = content.trim().split('\n').filter(line =>
-    line.trim() && !line.includes('\x00')
-  );
-
-  // Single-pass: overwrite Map by UUID (last occurrence wins for dedup)
-  const lastParsedByUuid = new Map<string, any>();
-  for (const line of lines) {
-    try {
-      const parsed = JSON.parse(line);
-      if (parsed.uuid && (parsed.type === 'user' || parsed.type === 'assistant')) {
-        lastParsedByUuid.set(parsed.uuid, parsed);
-      }
-    } catch {}
-  }
-
-  // Extract conversational messages from deduplicated set (preserves insertion order)
-  const messages: HistoryMessage[] = [];
-  for (const parsed of lastParsedByUuid.values()) {
-    const message = parsed.message;
-    if (!message) continue;
-
-    if (parsed.type === 'user') {
-      if (parsed.isMeta) continue;
-      if (!parsed.promptId) continue;
-      const c = message.content;
-      const text = typeof c === 'string'
-        ? c
-        : Array.isArray(c)
-          ? c.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n')
-          : '';
-      if (!text.trim()) continue;
-      messages.push({ role: 'user', content: text.trim(), timestamp: parsed.timestamp || 0 });
-    } else if (parsed.type === 'assistant' && message.stop_reason === 'end_turn') {
-      const c = message.content;
-      const texts = Array.isArray(c)
-        ? c.filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n')
-        : typeof c === 'string' ? c : '';
-      if (!texts.trim()) continue;
-      messages.push({ role: 'assistant', content: texts.trim(), timestamp: parsed.timestamp || 0 });
-    }
-  }
-
-  if (all) return messages;
-  return messages.slice(-count);
 }

@@ -152,7 +152,6 @@ export interface AppChannelTypes {
   'remote:set-config': { request: { enabled?: boolean; keepAwakeHours?: number }; response: Record<string, unknown> };
   'remote:detect-tailscale': { request: void; response: unknown };
   'remote:get-client-count': { request: void; response: number };
-  'remote:get-client-list': { request: void; response: unknown[] };
   'remote:status': { request: void; response: unknown };
   'remote:devices:list': { request: void; response: unknown[] };
   'remote:devices:rename': { request: { deviceId: string; name: string }; response: boolean };

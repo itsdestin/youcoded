@@ -161,12 +161,6 @@ export interface SocketAudience {
   getPtyWatchers?(sessionId: string): number[];
 }
 
-export interface ClientInfo {
-  id: string;
-  ip: string;
-  connectedAt: number;
-}
-
 // WHY (2026-10-01 one-core R3-8): HOST_ADMIN_REFUSAL moved with the admin channels to main/ipc/remote-admin.ts.
 
 export interface RemoteStatus {
@@ -718,15 +712,6 @@ export class RemoteServer {
     return this.lastClientActivityMs;
   }
 
-  /** List all connected remote clients. */
-  getClientList(): ClientInfo[] {
-    return Array.from(this.clients).map(c => ({
-      id: c.id,
-      ip: c.ip,
-      connectedAt: c.connectedAt,
-    }));
-  }
-
   /** Contract R11: every device that has paired, until it is unpaired. */
   getDeviceList(): RemoteDeviceView[] {
     const online = new Set<string>();
@@ -1264,7 +1249,7 @@ export class RemoteServer {
           pageSocketPush: (event) => sendToClient(client, event),
           // WHY: only a page that declared `binary` at sign-in may be handed raw bytes (see respond()).
           acceptsBinary: () => client.binary === true,
-          host: { config: this.config, getClientCount: () => this.getClientCount(), getClientList: () => this.getClientList(), getStatus: () => this.getStatus(), getDeviceList: () => this.getDeviceList() },
+          host: { config: this.config, getClientCount: () => this.getClientCount(), getStatus: () => this.getStatus(), getDeviceList: () => this.getDeviceList() },
         },
         // Every screen: all phones (the sender included), then this computer's windows.
         broadcast: (channel, data) => {

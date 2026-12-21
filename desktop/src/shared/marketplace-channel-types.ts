@@ -5,9 +5,9 @@
 // family per run and passed the 1500-line default; this family's rows live here and ChannelTypes
 // extends them, so a channel's row is still found by name through ChannelTypes.
 import type { ApiResult } from './account-types';
-import type { SkillEntry, SkillDetailView, SkillFilters, ChipConfig, MetadataOverride } from './types';
+import type { SkillEntry, SkillFilters, ChipConfig } from './types';
 import type {
-  InstallResult, SkillUninstallResult, SkillUpdateResult, SkillIntegrationInfo, SkillInstallManyResult,
+  InstallResult, SkillUninstallResult, SkillUpdateResult,
   SkillFeatured, MarketplacePackages, MarketplaceComponentResult, MarketplaceComponentKind,
   ThemeInstallResult, ThemeUninstallResult, ThemeUpdateResult, ThemePublishResult,
 } from './skills-types';
@@ -23,7 +23,6 @@ export interface MarketplaceChannelTypes {
   // except get-featured and update (refused, as before).
   'skills:list': { request: void; response: SkillEntry[] };
   'skills:list-marketplace': { request: SkillFilters | undefined; response: SkillEntry[] };
-  'skills:get-detail': { request: { id: string }; response: SkillDetailView };
   'skills:search': { request: { query: string }; response: SkillEntry[] };
   'skills:install': { request: { id: string }; response: InstallResult };
   'skills:uninstall': { request: { id: string }; response: SkillUninstallResult };
@@ -31,21 +30,14 @@ export interface MarketplaceChannelTypes {
   'skills:set-favorite': { request: { id: string; favorited: boolean }; response: void };
   'skills:get-chips': { request: void; response: ChipConfig[] };
   'skills:set-chips': { request: { chips: ChipConfig[] }; response: void };
-  'skills:get-override': { request: { id: string }; response: MetadataOverride | null };
-  'skills:set-override': { request: { id: string; override: MetadataOverride }; response: void };
-  'skills:create-prompt': { request: Omit<SkillEntry, 'id'>; response: SkillEntry };
-  'skills:delete-prompt': { request: { id: string }; response: void };
   'skills:publish': { request: { id: string }; response: { prUrl: string } };
   'skills:get-share-link': { request: { id: string }; response: string };
   'skills:import-from-link': { request: { encoded: string }; response: SkillEntry };
   'skills:get-curated-defaults': { request: void; response: string[] };
   'skills:get-featured': { request: void; response: SkillFeatured };
-  'skills:get-integration-info': { request: { id: string }; response: SkillIntegrationInfo };
-  'skills:install-many': { request: { ids: string[] }; response: SkillInstallManyResult };
   'skills:update': { request: { id: string }; response: SkillUpdateResult };
-  // marketplace:* — packages, per-entry config, the file viewer and the signed-in write endpoints.
+  // marketplace:* — packages, the file viewer and the signed-in write endpoints.
   'marketplace:get-packages': { request: void; response: MarketplacePackages };
-  'marketplace:invalidate-cache': { request: void; response: void };
   'marketplace:read-component': { request: { pluginId: string; kind: MarketplaceComponentKind; name: string }; response: MarketplaceComponentResult };
   'marketplace:install': { request: { pluginId: string }; response: ApiResult<void> };
   'marketplace:rate': { request: { plugin_id: string; stars: 1 | 2 | 3 | 4 | 5; review_text?: string }; response: ApiResult<{ hidden: boolean }> };
@@ -87,7 +79,6 @@ type C = MarketplaceChannelTypes;
 export interface SkillsBridge {
   list: () => Promise<C['skills:list']['response']>;
   listMarketplace: (filters?: import('./types').SkillFilters) => Promise<C['skills:list-marketplace']['response']>;
-  getDetail: (id: string) => Promise<C['skills:get-detail']['response']>;
   search: (query: string) => Promise<C['skills:search']['response']>;
   install: (id: string) => Promise<C['skills:install']['response']>;
   uninstall: (id: string) => Promise<C['skills:uninstall']['response']>;
@@ -95,23 +86,16 @@ export interface SkillsBridge {
   setFavorite: (id: string, favorited: boolean) => Promise<void>;
   getChips: () => Promise<import('./types').ChipConfig[]>;
   setChips: (chips: import('./types').ChipConfig[]) => Promise<void>;
-  getOverride: (id: string) => Promise<import('./types').MetadataOverride | null>;
-  setOverride: (id: string, override: import('./types').MetadataOverride) => Promise<void>;
-  createPrompt: (skill: C['skills:create-prompt']['request']) => Promise<import('./types').SkillEntry>;
-  deletePrompt: (id: string) => Promise<void>;
   publish: (id: string) => Promise<{ prUrl: string }>;
   getShareLink: (id: string) => Promise<string>;
   importFromLink: (encoded: string) => Promise<import('./types').SkillEntry>;
   getCuratedDefaults: () => Promise<string[]>;
   getFeatured: () => Promise<C['skills:get-featured']['response']>;
-  getIntegrationInfo: (id: string) => Promise<C['skills:get-integration-info']['response']>;
-  installMany: (ids: string[]) => Promise<C['skills:install-many']['response']>;
   update: (id: string) => Promise<C['skills:update']['response']>;
 }
 
 export interface MarketplaceBridge {
   getPackages: () => Promise<C['marketplace:get-packages']['response']>;
-  invalidateCache: () => Promise<void>;
   readComponent: (args: C['marketplace:read-component']['request']) => Promise<C['marketplace:read-component']['response']>;
 }
 

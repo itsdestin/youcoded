@@ -79,7 +79,7 @@ describe('IPC channel consistency', () => {
     const shim = readSource('src', 'renderer', 'remote-shim.ts');
     for (const [name, action] of Object.entries({ HANDOFF_BEGIN: 'begin', HANDOFF_STATUS: 'status',
       HANDOFF_WAIT: 'wait', HANDOFF_RETRY: 'retry', HANDOFF_SAVED_COPY: 'saved-copy', HANDOFF_FORCE: 'force',
-      HANDOFF_CANCEL: 'cancel', HANDOFF_CREATE_PARAMS: 'create-params' })) {
+      HANDOFF_CANCEL: 'cancel' })) {
       const channel = `handoff:${action}`;
       expect(preloadIpc.get(name)).toBe(channel);
       expect(typesIpc.get(name)).toBe(channel);
@@ -428,28 +428,6 @@ describe('session:menu-lock channel parity', () => {
   it('is invoked by remote-shim.ts', () => {
     expect(read('src', 'renderer', 'remote-shim.ts')).toContain(`invoke('${CHANNEL}'`);
   });
-});
-
-// Regression net for pty:raw-bytes. Tier 1 introduced the Android broadcaster;
-// Tier 2 (xterm-in-WebView) added the desktop-side consumer surfaces. Three
-// surfaces must carry identical type strings — drift would silently break the
-// xterm-on-Android renderer. ipc-handlers.ts is intentionally NOT in this list:
-// pty:raw-bytes is a push event from Android via WebSocket, not a request-
-// response handler, and there is no desktop sender (Electron PTY emits
-// pty:output strings instead).
-describe('pty:raw-bytes channel parity', () => {
-  const CHANNEL = 'pty:raw-bytes';
-
-  it('pty:raw-bytes is declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
-    expect(src).toContain(`'${CHANNEL}'`);
-  });
-
-  it('pty:raw-bytes is referenced in remote-shim.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
-    expect(src).toContain(`'${CHANNEL}'`);
-  });
-
 });
 
 // Regression net for the update:changelog IPC channel introduced by the
@@ -1136,7 +1114,7 @@ describe('model memory lifecycle channel parity', () => {
     ['models:memory-check', 'MODELS_MEMORY_CHECK'],
     ['models:load', 'MODELS_LOAD'],
   ];
-  const pushChannels = ['engine:models-changed', 'native:model-state'];
+  const pushChannels = ['native:model-state'];
 
   it('preload exposes every channel (request + push)', () => {
     const src = read('src', 'main', 'preload.ts');
@@ -1151,7 +1129,7 @@ describe('model memory lifecycle channel parity', () => {
   it('every request-response channel is a table entry (main/ipc/engine.ts, models.ts)', () => {
     for (const [ch, konst] of invokeChannels) expectTableEntry(ch.startsWith('engine:') ? 'engine' : 'models', konst, ch);
   });
-  it('the models-changed push still reaches every window and every phone', () => {
+  it('the model-state push still reaches every window and every phone', () => {
     const src = read('src', 'main', 'ipc-handlers.ts');
     // One publish reaches the windows and every phone (publish.ts); the equivalence test pins what each receives.
     expect(src).toContain('publish(sessionId, IPC.NATIVE_MODEL_STATE, full)');

@@ -1,5 +1,5 @@
 // files-channel-types.ts — the request/response rows of the artifacts:*, project:*, git:*, chatsearch:*
-// and pages:* channels, plus fs:read-head, file:upload and get-home-path, that live in the channel table
+// and pages:* channels, plus fs:read-head, file:upload, that live in the channel table
 // (one-core R3-7).
 //
 // WHY a file of its own (2026-09-30 one-core R3-7): backend-contract.ts is at its line budget; like
@@ -118,5 +118,4 @@ export interface FilesChannelTypes {
   'fs:read-head': { request: { filePath: string; maxBytes?: number }; response: Answer<typeof readFileHead> };
   /** Phone only: the attach button hands a file to the computer, which answers where it landed. */
   'file:upload': { request: { name?: string; data: string }; response: { path: string } | { error: string } };
-  'get-home-path': { request: void; response: string };
 }

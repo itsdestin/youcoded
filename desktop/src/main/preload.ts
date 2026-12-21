@@ -40,7 +40,6 @@ const IPC = {
   HANDOFF_SAVED_COPY: 'handoff:saved-copy',
   HANDOFF_FORCE: 'handoff:force',
   HANDOFF_CANCEL: 'handoff:cancel',
-  HANDOFF_CREATE_PARAMS: 'handoff:create-params',
   SESSION_DESTROY: 'session:destroy',
   SESSION_INPUT: 'session:input',
   SESSION_CLAUDE_CONTROL: 'session:claude-control',
@@ -52,7 +51,6 @@ const IPC = {
   SKILLS_LIST: 'skills:list',
   COMMANDS_LIST: 'commands:list',
   SKILLS_LIST_MARKETPLACE: 'skills:list-marketplace',
-  SKILLS_GET_DETAIL: 'skills:get-detail',
   SKILLS_SEARCH: 'skills:search',
   SKILLS_INSTALL: 'skills:install',
   SKILLS_UNINSTALL: 'skills:uninstall',
@@ -60,10 +58,6 @@ const IPC = {
   SKILLS_SET_FAVORITE: 'skills:set-favorite',
   SKILLS_GET_CHIPS: 'skills:get-chips',
   SKILLS_SET_CHIPS: 'skills:set-chips',
-  SKILLS_GET_OVERRIDE: 'skills:get-override',
-  SKILLS_SET_OVERRIDE: 'skills:set-override',
-  SKILLS_CREATE_PROMPT: 'skills:create-prompt',
-  SKILLS_DELETE_PROMPT: 'skills:delete-prompt',
   SKILLS_PUBLISH: 'skills:publish',
   SKILLS_GET_SHARE_LINK: 'skills:get-share-link',
   SKILLS_IMPORT_FROM_LINK: 'skills:import-from-link',
@@ -76,8 +70,6 @@ const IPC = {
   INTEGRATIONS_CONFIGURE: 'integrations:configure',
   INTEGRATIONS_CONNECT: 'integrations:connect',
   PLATFORM_GET: 'platform:get',
-  SKILLS_GET_INTEGRATION_INFO: 'skills:get-integration-info',
-  SKILLS_INSTALL_MANY: 'skills:install-many',
   TERMINAL_READY: 'session:terminal-ready',
   TERMINAL_ACK: 'session:terminal-ack',
   TERMINAL_REPAINT: 'session:terminal-repaint',
@@ -92,7 +84,6 @@ const IPC = {
   DIALOG_OPEN_SOUND: 'dialog:open-sound',
   CLIPBOARD_SAVE_IMAGE: 'clipboard:save-image',
   STATUS_DATA: 'status:data',
-  READ_TRANSCRIPT_META: 'transcript:read-meta',
   OPEN_CHANGELOG: 'shell:open-changelog',
   UPDATE_CHANGELOG: 'update:changelog',
   UPDATE_DOWNLOAD: 'update:download',
@@ -116,7 +107,6 @@ const IPC = {
   REMOTE_SET_CONFIG: 'remote:set-config',
   REMOTE_DETECT_TAILSCALE: 'remote:detect-tailscale',
   REMOTE_GET_CLIENT_COUNT: 'remote:get-client-count',
-  REMOTE_GET_CLIENT_LIST: 'remote:get-client-list',
   REMOTE_STATUS: 'remote:status',
   REMOTE_DEVICES_LIST: 'remote:devices:list',
   REMOTE_DEVICES_RENAME: 'remote:devices:rename',
@@ -129,7 +119,6 @@ const IPC = {
   TRANSCRIPT_EVENT: 'transcript:event',
   TRANSCRIPT_SHRINK: 'transcript:shrink',
   SESSION_BROWSE: 'session:browse',
-  SESSION_HISTORY: 'session:history',
   SESSION_SET_FLAG: 'session:set-flag',
   SESSION_MENU_LOCK: 'session:menu-lock',
   SESSION_META_CHANGED: 'session:meta-changed',
@@ -181,7 +170,6 @@ const IPC = {
   THEME_MARKETPLACE_REFRESH_REGISTRY: 'theme-marketplace:refresh-registry',
   MARKETPLACE_GET_PACKAGES: 'marketplace:get-packages',
   SKILLS_UPDATE: 'skills:update',
-  MARKETPLACE_INVALIDATE_CACHE: 'marketplace:invalidate-cache',
   MARKETPLACE_READ_COMPONENT: 'marketplace:read-component',
   FIRST_RUN_STATE: 'first-run:state',
   FIRST_RUN_RETRY: 'first-run:retry',
@@ -283,11 +271,9 @@ const IPC = {
   DEV_DIAGNOSTICS: 'dev:diagnostics',
   DEV_SUMMARIZE_ISSUE: 'dev:summarize-issue',
   DEV_SUBMIT_ISSUE: 'dev:submit-issue',
-  DEV_INSTALL_WORKSPACE: 'dev:install-workspace',
   DEV_SETUP_WORKSPACE: 'dev:setup-workspace',
   DEV_SETUP_STATUS: 'dev:setup-status',
   DEV_SETUP_CLEAR: 'dev:setup-clear',
-  DEV_INSTALL_PROGRESS: 'dev:install-progress',
   DEV_OPEN_SESSION_IN: 'dev:open-session-in',
   PERFORMANCE_GET_CONFIG: 'performance:get-config',
   PERFORMANCE_SET_CONFIG: 'performance:set-config',
@@ -441,7 +427,6 @@ const IPC = {
   MODELS_SET_DOWNLOAD_FOLDER: 'models:set-download-folder',
   ENDPOINTS_DETECT: 'endpoints:detect',
   ENGINE_MODELS: 'engine:models',
-  ENGINE_MODELS_CHANGED: 'engine:models-changed',
   NATIVE_MODEL_STATE: 'native:model-state',
   AGY_SIDE_UPDATE: 'agy:side-update',
   NATIVE_SHELL_EVENT: 'native:shell-event',
@@ -480,7 +465,6 @@ const IPC = {
   OFFICE_JOURNAL_REQUEST: 'office:journal-request',
   OFFICE_UNSAVED_PROMPT: 'office:unsaved-prompt',
   OFFICE_COMMENTS_REQUEST: 'office:comments-request',
-  PTY_RAW_BYTES: 'pty:raw-bytes',
   MODEL_GET_PREFERENCE: 'model:get-preference',
   MODEL_SET_PREFERENCE: 'model:set-preference',
   APPEARANCE_GET: 'appearance:get',
@@ -577,7 +561,6 @@ const IPC = {
   FAVORITES_SET: 'favorites:set',
   GAME_GET_INCOGNITO: 'game:getIncognito',
   GAME_SET_INCOGNITO: 'game:setIncognito',
-  GET_HOME_PATH: 'get-home-path',
   GIT_CHANGED: 'git:changed',
   GIT_COMMIT: 'git:commit',
   GIT_COMMIT_FILE_DIFF: 'git:commit-file-diff',
@@ -618,7 +601,6 @@ const DESKTOP_WINDOW_CAPABILITIES = {
   git: true,
   themePictures: true,
   themeRigs: true,
-  terminalTransport: 'text',
   terminalScreenRead: true,
   nativeSessions: true,
   chatgptAccount: true,
@@ -1116,7 +1098,6 @@ contextBridge.exposeInMainWorld('claude', {
       // WHY: force is separate from saved-copy consent and names the exact holder shown to the user.
       force: (id: string, consent: boolean, expectedHolderId: string) => ipcRenderer.invoke(IPC.HANDOFF_FORCE, { id, consent, expectedHolderId }) as Promise<import('../shared/types').HandoffAttemptResult>,
       cancel: (id: string) => ipcRenderer.invoke(IPC.HANDOFF_CANCEL, { id }) as Promise<import('../shared/types').HandoffAttemptResult>,
-      setCreateParams: (id: string, create: import('../shared/types').HandoffCreateParams) => ipcRenderer.invoke(IPC.HANDOFF_CREATE_PARAMS, { id, create }) as Promise<import('../shared/types').HandoffAttemptResult>,
     },
     create: (opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native'; model?: string }) =>
       ipcRenderer.invoke(IPC.SESSION_CREATE, opts),
@@ -1175,8 +1156,6 @@ contextBridge.exposeInMainWorld('claude', {
     // includeOpen: also list the chats open right now, marked `open` (a page's chat list; the Resume list leaves them out).
     browse: (opts?: { includeOpen?: boolean }): Promise<any[]> =>
       ipcRenderer.invoke(IPC.SESSION_BROWSE, opts?.includeOpen ? { includeOpen: true } : undefined),
-    loadHistory: (sessionId: string, projectSlug: string, count?: number, all?: boolean): Promise<any[]> =>
-      ipcRenderer.invoke(IPC.SESSION_HISTORY, { sessionId, projectSlug, count: count || 10, all: all || false }),
     switch: (sessionId: string) =>
       ipcRenderer.invoke(IPC.SESSION_SWITCH, { sessionId }),
     // Remote access batch 2 (§2): report this window's selection to main, which
@@ -1234,13 +1213,6 @@ contextBridge.exposeInMainWorld('claude', {
       const handler = (_event: IpcRendererEvent, data: string) => cb(data);
       ipcRenderer.on(channel, handler);
       return () => ipcRenderer.removeListener(channel, handler);
-    },
-    // Shape parity with remote-shim — desktop never fires this push event
-    // (Electron PTY emits pty:output strings instead). The stub keeps the
-    // window.claude.on shape symmetric so an optional-chained call from a
-    // future hook returns a benign no-op unsubscriber rather than crashing.
-    ptyRawBytesForSession: (_sessionId: string, _cb: (data: string) => void) => {
-      return () => {};
     },
     // Remote access batch 2 (§7): the host tells a reconnecting phone to clear its
     // terminal before a full redraw. A desktop terminal is never reset this way —
@@ -1372,7 +1344,6 @@ contextBridge.exposeInMainWorld('claude', {
   skills: {
     list: (): Promise<any[]> => ipcRenderer.invoke(IPC.SKILLS_LIST),
     listMarketplace: (filters?: any): Promise<any[]> => ipcRenderer.invoke(IPC.SKILLS_LIST_MARKETPLACE, filters),
-    getDetail: (id: string): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_GET_DETAIL, { id }),
     search: (query: string): Promise<any[]> => ipcRenderer.invoke(IPC.SKILLS_SEARCH, { query }),
     install: (id: string): Promise<void> => ipcRenderer.invoke(IPC.SKILLS_INSTALL, { id }),
     uninstall: (id: string): Promise<void> => ipcRenderer.invoke(IPC.SKILLS_UNINSTALL, { id }),
@@ -1380,20 +1351,11 @@ contextBridge.exposeInMainWorld('claude', {
     setFavorite: (id: string, favorited: boolean): Promise<void> => ipcRenderer.invoke(IPC.SKILLS_SET_FAVORITE, { id, favorited }),
     getChips: (): Promise<any[]> => ipcRenderer.invoke(IPC.SKILLS_GET_CHIPS),
     setChips: (chips: any[]): Promise<void> => ipcRenderer.invoke(IPC.SKILLS_SET_CHIPS, { chips }),
-    getOverride: (id: string): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_GET_OVERRIDE, { id }),
-    setOverride: (id: string, override: any): Promise<void> => ipcRenderer.invoke(IPC.SKILLS_SET_OVERRIDE, { id, override }),
-    createPrompt: (skill: any): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_CREATE_PROMPT, skill),
-    deletePrompt: (id: string): Promise<void> => ipcRenderer.invoke(IPC.SKILLS_DELETE_PROMPT, { id }),
     publish: (id: string): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_PUBLISH, { id }),
     getShareLink: (id: string): Promise<string> => ipcRenderer.invoke(IPC.SKILLS_GET_SHARE_LINK, { id }),
     importFromLink: (encoded: string): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_IMPORT_FROM_LINK, { encoded }),
     getCuratedDefaults: (): Promise<string[]> => ipcRenderer.invoke(IPC.SKILLS_GET_CURATED_DEFAULTS),
     getFeatured: (): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_GET_FEATURED),
-    // Decomposition v3 §9.9: integration badges for SkillDetail
-    getIntegrationInfo: (id: string): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_GET_INTEGRATION_INFO, { id }),
-    // Decomposition v3 §9.10: onboarding helpers
-    installMany: (ids: string[]): Promise<Array<{ id: string; status: string; error?: string }>> =>
-      ipcRenderer.invoke(IPC.SKILLS_INSTALL_MANY, { ids }),
     // Phase 3b: update an already-installed plugin
     update: (id: string): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_UPDATE, { id }),
   },
@@ -1403,8 +1365,6 @@ contextBridge.exposeInMainWorld('claude', {
   // Phase 3: unified marketplace APIs (packages map, per-entry config)
   marketplace: {
     getPackages: (): Promise<Record<string, any>> => ipcRenderer.invoke(IPC.MARKETPLACE_GET_PACKAGES),
-    // Phase 4 — user-initiated cache bust.
-    invalidateCache: (): Promise<void> => ipcRenderer.invoke(IPC.MARKETPLACE_INVALIDATE_CACHE),
     // In-app file viewer — returns { content, source, path } or { error }.
     readComponent: (args: { pluginId: string; kind: 'skill' | 'command' | 'agent'; name: string }): Promise<any> =>
       ipcRenderer.invoke(IPC.MARKETPLACE_READ_COMPONENT, args),
@@ -1554,8 +1514,6 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.DIALOG_OPEN_FOLDER),
     openSound: (): Promise<string | null> =>
       ipcRenderer.invoke(IPC.DIALOG_OPEN_SOUND),
-    readTranscriptMeta: (transcriptPath: string): Promise<{ model: string; contextPercent: number } | null> =>
-      ipcRenderer.invoke(IPC.READ_TRANSCRIPT_META, { path: transcriptPath }),
     saveClipboardImage: (): Promise<string | null | undefined> =>   // see backend-contract.ts for what each value means
       ipcRenderer.invoke(IPC.CLIPBOARD_SAVE_IMAGE),
   },
@@ -1608,7 +1566,6 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.REMOTE_SET_CONFIG, updates),
     detectTailscale: () => ipcRenderer.invoke(IPC.REMOTE_DETECT_TAILSCALE),
     getClientCount: () => ipcRenderer.invoke(IPC.REMOTE_GET_CLIENT_COUNT),
-    getClientList: () => ipcRenderer.invoke(IPC.REMOTE_GET_CLIENT_LIST),
     getStatus: () => ipcRenderer.invoke(IPC.REMOTE_STATUS),
     onStatus: (cb: (status: unknown) => void) => {
       const listener = (_e: unknown, status: unknown) => cb(status);
@@ -1698,26 +1655,17 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.DEV_SUMMARIZE_ISSUE, args),
     submitIssue: (args: { kind: 'bug' | 'feature'; title: string; summary: string; description: string; log?: string; label: 'bug' | 'enhancement' }) =>
       ipcRenderer.invoke(IPC.DEV_SUBMIT_ISSUE, args),
-    installWorkspace: () =>
-      ipcRenderer.invoke(IPC.DEV_INSTALL_WORKSPACE),
     setupWorkspace: () =>
       ipcRenderer.invoke(IPC.DEV_SETUP_WORKSPACE),
     setupStatus: () =>
       ipcRenderer.invoke(IPC.DEV_SETUP_STATUS),
     clearSetupStatus: () =>
       ipcRenderer.invoke(IPC.DEV_SETUP_CLEAR),
-    onInstallProgress: (cb: (line: string) => void) => {
-      const listener = (_e: unknown, line: string) => cb(line);
-      ipcRenderer.on(IPC.DEV_INSTALL_PROGRESS, listener);
-      return () => ipcRenderer.removeListener(IPC.DEV_INSTALL_PROGRESS, listener);
-    },
     openSessionIn: (args: { cwd: string; initialInput?: string }) =>
       ipcRenderer.invoke(IPC.DEV_OPEN_SESSION_IN, args),
   },
   off: (channel: string, handler: (...args: any[]) => void) =>
     ipcRenderer.removeListener(channel, handler),
-  removeAllListeners: (channel: string) =>
-    ipcRenderer.removeAllListeners(channel),
   sync: {
     getStatus: () => ipcRenderer.invoke(IPC.SYNC_GET_STATUS),
     getConfig: () => ipcRenderer.invoke(IPC.SYNC_GET_CONFIG),
@@ -1817,8 +1765,6 @@ contextBridge.exposeInMainWorld('claude', {
   setFavorites: (favorites: string[]) => ipcRenderer.invoke('favorites:set', favorites),
   getIncognito: () => ipcRenderer.invoke('game:getIncognito'),
   setIncognito: (incognito: boolean) => ipcRenderer.invoke('game:setIncognito', incognito),
-  // Async IPC — renderer must await this (was sendSync before v2.2.0)
-  getHomePath: (): Promise<string> => ipcRenderer.invoke('get-home-path'),
   window: {
     minimize: () => ipcRenderer.invoke(IPC.WINDOW_MINIMIZE),
     maximize: () => ipcRenderer.invoke(IPC.WINDOW_MAXIMIZE),
@@ -2410,11 +2356,6 @@ contextBridge.exposeInMainWorld('claude', {
     },
     // Live per-model residency (state: unloaded|loading|loaded|sleeping).
     models: (): Promise<unknown> => ipcRenderer.invoke(IPC.ENGINE_MODELS),
-    onModelsChanged: (cb: (models: unknown) => void) => {
-      const listener = (_e: unknown, models: unknown) => cb(models);
-      ipcRenderer.on(IPC.ENGINE_MODELS_CHANGED, listener);
-      return () => ipcRenderer.removeListener(IPC.ENGINE_MODELS_CHANGED, listener);
-    },
   },
   // Model manager (Plan C) — curated catalog, HF search, downloads, endpoint
   // detectors, engine backend switch. Download progress pushes return an
