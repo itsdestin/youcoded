@@ -89,14 +89,21 @@ describe('the personal Pages folder over the real services', () => {
     await b.store.setData('personal:todo', { by: 'B' });
     await W.until(async () => { await settle(1); return visible(path.join(a.pages, 'todo')).length === visible(path.join(b.pages, 'todo')).length && visible(path.join(a.pages, 'todo')).length >= 4; }, 'both devices hold the clash copies', 180_000, 500);
     // the pages store folds the data (the newer save wins, as before) and keeps the clashing page.html as a page of its own instead of dropping it
-    const ga = await a.store.get('personal:todo'); const gb = await b.store.get('personal:todo');
-    expect(ga.ok && gb.ok && JSON.stringify(ga.page.data) === '{"by":"B"}' && JSON.stringify(gb.page.data) === '{"by":"B"}').toBe(true);
+    // WHY waited for, not read once (flaky on a loaded machine: 1 of 40 runs): the file-count wait above can be met before B's data file has reached A (or A's folded copy has reached B), so a single read
+    // judged a moment that was still on its way. Both devices must END on B's data (the newer save); the loop reads each round, which is also what folds the data copies.
+    const dataOf = async (x: Side): Promise<string> => { const g = await x.store.get('personal:todo'); return g.ok ? JSON.stringify(g.page.data) : 'unreadable'; };
+    await W.until(async () => { await settle(1); return (await dataOf(a)) === '{"by":"B"}' && (await dataOf(b)) === '{"by":"B"}'; }, 'both devices end on B\'s data (the newer save)', 120_000, 500);
     await W.until(async () => { await settle(1); const la = await a.store.list(); const lb = await b.store.list(); return la.length === 2 && lb.length === 2; }, 'both devices list the page and the kept version', 120_000, 500);
     const todoTexts = (x: Side): string[] => fs.readdirSync(x.pages).filter((f) => f.startsWith('todo')).map((f) => fs.readFileSync(path.join(x.pages, f, 'page.html'), 'utf8')).sort();
     const strays = (x: Side): string[] => fs.readdirSync(x.pages).filter((n) => n.startsWith('todo')).flatMap((f) => visible(path.join(x.pages, f)).filter((n) => n.includes(' (from ')));
     // WHY a read each round (flaky on a loaded machine, 4 of 18 runs): the store folds a clash copy when the page list or a page is READ (the app reads on every change of the folder); a copy that arrives
     // after the last read simply waits for the next one. This test has no folder watcher, so without a read here it judged the folder before the late copy was folded.
-    await W.until(async () => { await settle(1); await a.store.list(); await b.store.list(); return strays(a).length === 0 && strays(b).length === 0 && todoTexts(a).join('|') === todoTexts(b).join('|'); }, 'every clash copy is folded and both devices hold the same pages', 120_000, 500);
+    // WHY every page is OPENED, not only listed: a page's saved data is folded when the page is opened (list() folds only the settings and splits html clashes), so the data clash copy inside the page that a
+    // split made ("todo-from-a") waited for its first open; found by a loaded run that left `data (from A, …).json` there on both devices
+    const readEverything = async (x: Side): Promise<void> => { for (const p of await x.store.list()) await x.store.get(p.id); };
+    const dump = (x: Side): string => JSON.stringify(Object.fromEntries(fs.readdirSync(x.pages).filter((n) => n.startsWith('todo')).map((f) => [f, visible(path.join(x.pages, f))])));
+    try { await W.until(async () => { await settle(1); await readEverything(a); await readEverything(b); return strays(a).length === 0 && strays(b).length === 0 && todoTexts(a).join('|') === todoTexts(b).join('|'); }, 'every clash copy is folded and both devices hold the same pages', 120_000, 500); }
+    catch (e) { throw new Error(`${(e as Error).message}\nA: ${dump(a)}\nB: ${dump(b)}`); }
     expect(todoTexts(a).join('|')).toMatch(/A edit/); expect(todoTexts(a).join('|')).toMatch(/B edit/);
     expect(todoTexts(a)).toEqual(todoTexts(b));
     for (const x of [a, b]) for (const f of fs.readdirSync(x.pages).filter((n) => n.startsWith('todo'))) expect(visible(path.join(x.pages, f)).filter((n) => n.includes(' (from '))).toEqual([]);
