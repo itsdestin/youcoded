@@ -177,6 +177,7 @@ describe('a choice the card does not show cannot be saved', () => {
     expect((await c.store.list()).flatMap((p) => p.rules.map((r) => r.match))).toEqual(['exact']);
     expect(await c.ask(command('curl -L https://github.com/a'))).toBe('ran');
     expect(await c.ask(command('curl -L https://github.com/b'))).toBe('offered');
+    vi.spyOn(os, 'platform').mockReturnValue('linux'); // elsewhere a "this website" answer never applies (grants.ts strictShell)
     const plain = chat(folder());
     await plain.always(command('curl https://github.com/a'), 'wide');
     expect(await plain.ask(command('curl https://github.com/b'))).toBe('ran');

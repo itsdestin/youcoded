@@ -111,7 +111,12 @@ const SECRET_PATH_SAMPLES = [...SECRET_NAME_SAMPLES, '.ssh/id_rsa', '.ssh/config
 const ANYWHERE: NonNullable<WildcardPlaces['anywhere']> = [
   ...[...SENSITIVE_SEGMENTS].map((name) => ({ place: [name] })),
   ...SENSITIVE_SUBPATHS.map((p) => ({ place: pathNames(p) })),
-  ...[...DOTENV_NAMES, ...SENSITIVE_BASENAMES, ...CREDENTIAL_PLACES.names].map((name) => ({ place: [name], last: true, letters: name[0] === '.' ? 0 : 2 })),
+  ...[...DOTENV_NAMES, ...SENSITIVE_BASENAMES, ...CREDENTIAL_PLACES.names].map((name) => ({
+    place: [name], last: true, letters: name[0] === '.' ? 0 : 2,
+    // WHY one more than the ending: in PowerShell `*.json` also fits `.credentials.json`, but it is what people type every day.
+    undotted: name.endsWith('.json') ? 5 : 0,
+  })),
+  { place: ['.claude', '.credentials.json'], last: true }, // where that file really is, even a plain `*.json` counts
   ...CREDENTIAL_PLACES.keyNames.map((name) => ({ place: [name], last: true, letters: 2 })),
   // The app's own files are refused under home whatever folder they are in. WHY most of the name: `*.json` and `*marketplace*` are everyday.
   ...CREDENTIAL_PLACES.appNames.map((name) => ({ place: [name], last: true, letters: Math.ceil(name.replace(/[^a-z0-9]/g, '').length * 0.7) })),

@@ -16,8 +16,9 @@ import { spend } from '../../../shared/work-limit';
 export type Place = readonly string[];
 
 export interface WildcardPlaces {
-  /** Anywhere in the word. `last`: only as its end. `letters`: how many typed letters and digits it takes to count. */
-  anywhere?: ReadonlyArray<{ place: Place; last?: boolean; letters?: number }>;
+  /** Anywhere in the word. `last`: only as its end. `letters`: how many typed letters and digits it takes to count. `undotted`: the same for
+   *  a hidden name when no dot was typed (PowerShell's `*` also fits those). */
+  anywhere?: ReadonlyArray<{ place: Place; last?: boolean; letters?: number; undotted?: number }>;
   /** Full paths, from the top of the disk. No letters needed: the folders above say which file it is. */
   fixed?: readonly Place[];
   /** The same for single files: not for a word that ends in a slash, which only fits folders. */
@@ -107,10 +108,10 @@ export function wildcardPaths(word: Word, base: string | null, home: string, pla
   for (const segs of stars.length === list.length ? [list] : [list, stars]) {
     const folder = /[\\/]$/.test(word.value);
     const wildAt = segs.flatMap((s, i) => (s.wild ? [i] : []));
-    for (const { place, last, letters = 0 } of places.anywhere ?? []) {
+    for (const { place, last, letters = 0, undotted = 0 } of places.anywhere ?? []) {
       if (last && folder) continue;
       const starts = new Set(last ? [segs.length - place.length] : wildAt.flatMap((i) => place.map((_, k) => i - k)));
-      for (const at of starts) if (at >= 0 && at + place.length <= segs.length && fits(segs, at, place, letters)) spell(segs, at, place);
+      for (const at of starts) if (at >= 0 && at + place.length <= segs.length && fits(segs, at, place, dots === 'near-letters' && !segs[at].dot ? Math.max(letters, undotted) : letters)) spell(segs, at, place);
     }
     if (fromTop) for (const place of [...(places.fixed ?? []), ...(folder ? [] : places.files ?? [])]) if (place.length <= segs.length && fits(segs, 0, place, null)) spell(segs, 0, place);
     const end = segs.at(-1);

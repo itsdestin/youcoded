@@ -125,6 +125,8 @@ describe.skipIf(process.platform === 'win32')('a spelling that could name a prot
 
 describe.runIf(process.platform === 'win32')('PowerShell wildcards', () => {
   it.each(['Copy-Item x ~\\.youcode?\\permissions.json', 'del ~/.youcode?/permissions.json'])('%s', (command) => { expect(stop(command)).toMatch(/^protected-config/); });
+  // `*` also fits hidden names there. A plain `*.json` is everyday (below); any more of the name still asks.
+  it.each(['cat *s.json', 'cat *cred*.json', 'cat .*.json', 'cat *.local', 'cat *env', 'cat ~/.claude/*.json', 'cd ~/.claude; cat *.json'])('%s', (command) => { expect(stop(command)).toBe('secret-maybe'); });
 });
 
 // What people type every day. None of these may stop.
