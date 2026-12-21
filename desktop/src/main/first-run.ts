@@ -503,6 +503,7 @@ export class FirstRunManager extends EventEmitter {
   /** Called from IPC when the user chooses OAuth login. */
   async handleOAuthLogin(): Promise<{ url: string | null }> {
     const round = ++this.authRound;
+    this.noteSetupChoice('claude');
     this.updateState({ authMode: 'oauth', statusMessage: 'Waiting for you to log in...', lastError: undefined });
     this.updatePrereq('auth', { status: 'installing' });
     if (await this.stoppedForNoInternet(round)) return { url: null };
@@ -576,6 +577,7 @@ export class FirstRunManager extends EventEmitter {
     if (!oauth || !url) {
       this.stopOAuth = null; // openClaudeLogin already ended the process
       this.updateState({ lastError: NO_LOGIN_LINK_MESSAGE });
+      this.noteSetupFailure('claudenolink');
       this.updatePrereq('auth', { status: 'failed', error: 'No login URL' });
       return { url: null };
     }
@@ -602,6 +604,7 @@ export class FirstRunManager extends EventEmitter {
         // sent the browser back to a phone address nothing listened on any more ("Safari can't open the page").
         returnToApp();
         this.updateState({ authMode: 'none', lastError: 'Login timed out. Try again?' });
+        this.noteSetupFailure('claudetimeout');
         this.updatePrereq('auth', { status: 'failed', error: 'Timed out' });
       }
     }).catch((err: unknown) => {
@@ -613,6 +616,7 @@ export class FirstRunManager extends EventEmitter {
       const detail = err instanceof Error ? err.message : String(err);
       log('ERROR', 'first-run', 'OAuth poll failed', { detail });
       this.updateState({ authMode: 'none', lastError: `Login check failed: ${detail}` });
+      this.noteSetupFailure('claudecheck');
       this.updatePrereq('auth', { status: 'failed', error: detail });
     });
 
@@ -622,6 +626,7 @@ export class FirstRunManager extends EventEmitter {
   /** Called from IPC when the user submits an API key. */
   async handleApiKeySubmit(key: string): Promise<void> {
     this.updateState({ authMode: 'apikey' });
+    this.noteSetupChoice('key');
 
     const result = await submitApiKey(key);
     if (result.success) {
@@ -636,6 +641,7 @@ export class FirstRunManager extends EventEmitter {
       this.updateState({
         lastError: `API key authentication failed: ${result.error}`,
       });
+      this.noteSetupFailure('keyclaude');
       this.updatePrereq('auth', { status: 'failed', error: result.error });
     }
   }
@@ -662,9 +668,10 @@ export class FirstRunManager extends EventEmitter {
    *  re-runs the whole install pass; the key page stays open with the error. */
   async handleNativeApiKey(key: string, service: NativeKeyService, deps: FirstRunNativeDeps): Promise<void> {
     this.updateState({ authMode: 'apikey', lastError: undefined });
+    this.noteSetupChoice('key');
     if (!['anthropic', 'openai', 'google', 'openrouter'].includes(service)) {
       this.updateState({ lastError: 'That kind of key is not supported here.' });
-      this.noteSetupFailure('key');
+      this.noteSetupFailure('keyunsupported');
       return;
     }
     try {
@@ -681,7 +688,8 @@ export class FirstRunManager extends EventEmitter {
         const check = await deps.providers.testConnection(id, key.trim());
         if (check.verdict === 'rejected' || (!check.ok && check.verdict !== 'unchecked')) {
           this.updateState({ lastError: check.message });
-          this.noteSetupFailure('key');
+          // Card #374: refused by the service vs could not be checked at all.
+          this.noteSetupFailure(check.verdict === 'rejected' ? 'keyrejected' : 'keycheckfailed');
           return;
         }
         await deps.providers.setKey(id, key.trim());
@@ -690,7 +698,7 @@ export class FirstRunManager extends EventEmitter {
         const check = await deps.providers.testConnection(id);
         if (!check.ok) {
           this.updateState({ lastError: `Couldn't verify the key: ${check.message}` });
-          this.noteSetupFailure('key');
+          this.noteSetupFailure('keyunverified');
           return;
         }
       }
@@ -700,7 +708,7 @@ export class FirstRunManager extends EventEmitter {
       const detail = err instanceof Error ? err.message : String(err);
       log('ERROR', 'first-run', 'API key setup failed', { service, detail });
       this.updateState({ lastError: `Couldn't save the key: ${detail}` });
-      this.noteSetupFailure('key');
+      this.noteSetupFailure('keysave');
     }
   }
 
@@ -713,6 +721,7 @@ export class FirstRunManager extends EventEmitter {
     const label = /^https?:\/\//i.test(name) ? 'Local endpoint' : name;
     let id: string | null = null;
     let created = false;
+    this.noteSetupChoice('local');
     try {
       const existing = (await deps.providers.list()).find((p) => p.type === 'openai-compatible' && p.baseUrl === url);
       if (existing) id = existing.id;
@@ -720,7 +729,7 @@ export class FirstRunManager extends EventEmitter {
       const check = await deps.providers.testConnection(id);
       if (!check.ok) {
         if (created) await deps.providers.remove(id).catch(() => { /* best effort */ });
-        this.noteSetupFailure('local');
+        this.noteSetupFailure('localnoanswer');
         return { ok: false, message: `Couldn't connect to ${label}: ${check.message}` };
       }
       log('INFO', 'first-run', 'Connected to a local model app', { label });
@@ -729,7 +738,7 @@ export class FirstRunManager extends EventEmitter {
     } catch (err) {
       if (id && created) await deps.providers.remove(id).catch(() => { /* best effort */ });
       const detail = err instanceof Error ? err.message : String(err);
-      this.noteSetupFailure('local');
+      this.noteSetupFailure('localerror');
       return { ok: false, message: `Couldn't connect to ${label}: ${detail}` };
     }
   }
@@ -744,6 +753,7 @@ export class FirstRunManager extends EventEmitter {
   async handleSetupDownloadProgress(p: DownloadProgress, deps: FirstRunNativeDeps): Promise<void> {
     if (this.setupDownloadClaimed || this.state.currentStep !== 'AUTHENTICATE' || p.state !== 'downloading') return;
     this.setupDownloadClaimed = true;
+    this.noteSetupChoice('download');
     let label = p.repo.split('/').pop() ?? p.repo;
     try {
       const curated = (await deps.models.curatedList()).find((m) => m.hfRepo === p.repo);
@@ -769,6 +779,7 @@ export class FirstRunManager extends EventEmitter {
     const round = ++this.authRound;
     // WHY lastError cleared (iPhone sweep F-6): a rejected OpenRouter key's red line stayed on screen after going back and
     // choosing ChatGPT — the other sign-ins already clear it when they start (lines above/below).
+    this.noteSetupChoice('chatgpt');
     this.updateState({ authMode: 'chatgpt', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
     this.updatePrereq('auth', { status: 'installing' });
     if (await this.stoppedForNoInternet(round)) return;
@@ -783,6 +794,7 @@ export class FirstRunManager extends EventEmitter {
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       log('ERROR', 'first-run', 'ChatGPT sign-in could not start', { detail });
+      this.noteSetupFailure('chatgptstart');
       this.updateState({ authMode: 'none', lastError: detail });
       this.updatePrereq('auth', { status: 'failed', error: detail });
       return;
@@ -823,6 +835,7 @@ export class FirstRunManager extends EventEmitter {
       : outcome === 'cancelled' ? 'Cancelled'
       : outcome.error;
     log('WARN', 'first-run', 'ChatGPT sign-in did not complete', { reason });
+    this.noteSetupFailure(outcome === 'timed-out' ? 'chatgpttimeout' : outcome === 'cancelled' ? 'cancelled' : 'chatgpterror');
     this.updateState({ authMode: 'none', lastError });
     this.updatePrereq('auth', { status: 'failed', error: reason });
   }
@@ -833,6 +846,7 @@ export class FirstRunManager extends EventEmitter {
    *  the key. Replaced the "coming in a later update" line (2026-09-18). */
   async handleOpenRouterLogin(auth: OpenRouterSignInAuth): Promise<void> {
     const round = ++this.authRound;
+    this.noteSetupChoice('openrouter');
     this.updateState({ authMode: 'openrouter', statusMessage: 'Waiting for you to sign in…', lastError: undefined });
     if (await this.stoppedForNoInternet(round)) return;
     try {
@@ -841,7 +855,7 @@ export class FirstRunManager extends EventEmitter {
       const detail = err instanceof Error ? err.message : String(err);
       log('ERROR', 'first-run', 'OpenRouter sign-in could not start', { detail });
       this.updateState({ authMode: 'none', lastError: detail });
-      this.noteSetupFailure('openrouter');
+      this.noteSetupFailure('openrouterstart');
       return;
     }
     this.activeSignIn = auth;
@@ -864,7 +878,7 @@ export class FirstRunManager extends EventEmitter {
       : outcome.error;
     log('WARN', 'first-run', 'OpenRouter sign-in did not complete', { reason: lastError });
     this.updateState({ authMode: 'none', lastError });
-    this.noteSetupFailure(outcome === 'cancelled' ? 'cancelled' : 'openrouter');
+    this.noteSetupFailure(outcome === 'timed-out' ? 'openroutertimeout' : outcome === 'cancelled' ? 'cancelled' : 'openroutererror');
   }
 
   /** The wait screen's Cancel: back to the sign-in choices, with no error line. */
@@ -938,6 +952,8 @@ export class FirstRunManager extends EventEmitter {
     this.state.currentStep = step;
     // Setup staircase (analytics deck U-2): sent once per fresh install, ever.
     if (step === 'COMPLETE') noteMilestone('setup_done');
+    // Card #374: reached the sign-in choices (everything before it installed or was skipped).
+    if (step === 'AUTHENTICATE') noteMilestone('setup_signin');
     this.saveState();
     this.emitState();
   }
@@ -956,9 +972,18 @@ export class FirstRunManager extends EventEmitter {
    *  never the error text, which can hold paths, user names or a key. WHY (2026-11-25): only a prerequisite row
    *  flipping to 'failed' used to report, so a rejected key, an OpenRouter sign-in that failed, no internet, a full
    *  disk or a Cancel left the install looking like it simply stopped. Sent at most once per word per device. */
-  // Words used: a prerequisite's name (node, git, claude, auth), disk, internet, key, openrouter, local, cancelled, error.
+  // Words used: a prerequisite's name (node, git, claude, auth), disk, internet, cancelled, error, and (card #374,
+  // which sign-in went wrong and how) claudenolink, claudetimeout, claudecheck, keyclaude, keyunsupported, keyrejected,
+  // keycheckfailed, keyunverified, keysave, localnoanswer, localerror, chatgptstart, chatgpttimeout, chatgpterror,
+  // openrouterstart, openroutertimeout, openroutererror. Letters only: the server takes setup_failed_[a-z]{1,24}.
   private noteSetupFailure(step: string): void {
     noteMilestone(`setup_failed_${step}`);
+  }
+
+  /** Card #374: which way in the person picked on the sign-in screen, by a fixed word (claude, key, local, download,
+   *  chatgpt, openrouter). Sent once per word per device, like the failures, so a second try is not counted twice. */
+  private noteSetupChoice(way: string): void {
+    noteMilestone(`setup_chose_${way}`);
   }
 
   private updatePrereq(

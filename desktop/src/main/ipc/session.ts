@@ -214,6 +214,8 @@ const sessionEntries: MainChannelDef[] = [
       // Stamped only AFTER the session really exists, so a failed start does not move a folder. The call below still runs
       // synchronously (the window must claim the session before the first await).
       const started = boundOps.createSession(ctx.sender ?? null, opts);
+      // Card #374: the first chat that really opens is "assistant ready", the step between setup and a first message.
+      void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteMilestone('setup_ready'); }, () => {});
       if (typeof opts?.cwd === 'string' && opts.cwd && !opts.resumeSessionId) {
         const cwd = opts.cwd;
         void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteFolderUsed(cwd); }, () => {});
