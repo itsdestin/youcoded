@@ -177,13 +177,23 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     }
     // WHY the words are kept when no box took them, for a chat that is moving (run 19 chunk B): the window swaps the chat's tab for a watch tab within a fraction of a second of the move, so the box this answer is for may be gone
     // already and the put-back finds nobody. They wait for the tab that replaced it (state/stranded-text.ts); a refused send in a chat that is NOT moving keeps its existing saved-send recovery.
-    const detail: { sessionId: string; text: string; paths: string[]; restored?: boolean } = { sessionId: currentTabFor(o.sessionId), text: o.originalText ?? o.ptyText, paths: [...o.paths] };
-    window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail }));
-    const movedAway = isGone(o.sessionId) || (error instanceof QueueSendNotice && error.moving);
-    if (!detail.restored && movedAway) keepStranded(detail.sessionId, { text: detail.text, paths: detail.paths, sent: true });
-    // WHY the strip too (run 19 chunk B: the sentence never appeared, even when the words came back): a person whose message did not go because the chat was moving is told, in the chat it was for, in the words every other not-sent message uses
-    else if (detail.restored && movedAway) { raiseNotice(detail.sessionId, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' }); noteNoticed(detail.sessionId); }
+    putWordsBack({ sessionId: o.sessionId, text: o.originalText ?? o.ptyText, paths: o.paths }, isGone(o.sessionId) || (error instanceof QueueSendNotice && error.moving));
   } finally { if(activeSendId)inFlightQueueSends.delete(activeSendId); }
+}
+
+
+/**
+ * The ONE rule for words a refused send hands back (Claude Code chats and assistant chats alike): offer them to the box of the chat's current tab; if no box takes them and the chat moved away (or is moving), keep them for the tab that replaces it.
+ * A move that is happening ("movedAway") also says the usual "not sent, back in the box" sentence on the tab, and remembers it so the replacement says it again. A refusal for any other reason keeps its own sentences and recovery.
+ * WHY one function (rig run 19: the assistant-chat path kept its own copy of this logic and lost the words to a tab that no longer existed): the words end up in a box on the typing device or are recorded once, never neither.
+ */
+export function putWordsBack(w: { sessionId: string; text: string; paths: string[] }, movedAway: boolean): boolean {
+  const detail: { sessionId: string; text: string; paths: string[]; restored?: boolean } = { sessionId: currentTabFor(w.sessionId), text: w.text, paths: [...w.paths] };
+  window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail }));
+  if (!detail.restored && movedAway) keepStranded(detail.sessionId, { text: detail.text, paths: detail.paths, sent: true });
+  // WHY the strip too (run 19 chunk B: the sentence never appeared, even when the words came back): a person whose message did not go because the chat was moving is told, in the chat it was for, in the words every other not-sent message uses
+  else if (detail.restored && movedAway) { raiseNotice(detail.sessionId, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' }); noteNoticed(detail.sessionId); }
+  return !!detail.restored;
 }
 
 function sendToClaudeLegacy(o: OutgoingSend, sendId: string): string {
@@ -232,6 +242,8 @@ export type NativeOutcome =
 export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
   const sendId = o.sendId ?? newSendId();
   if (nativeStartupBlocked(getNativeStartup(o.sessionId))) return { status: 'failed', result: { status: 'failed', reason: 'initializing' }, sendId };
+  // WHY (native chats, same gap as Claude Code chats: a tab the engine has ended while the chat moves has no session to take a message): refused as moving, nothing is written, the caller puts the words back. Same rule as sendViaHostQueue.
+  if (isGone(o.sessionId)) return { status: 'failed', result: { status: 'failed', reason: 'moving' }, sendId };
   if (o.instant && !o.replaceSendId) return sendToNativeNow(o, sendId);
   const replaceOld = () => { if (o.replaceSendId) o.dispatch({ type: 'SEND_DISCARD', sessionId: o.sessionId, sendId: o.replaceSendId }); };
   let result: NativeSendResult | undefined;

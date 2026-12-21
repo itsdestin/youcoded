@@ -44,10 +44,10 @@ import { runNativeSlashAction, routeSlashResult } from '../state/native-slash-ac
 import type { UsageSnapshot } from '../state/chat-types';
 import { sendBlock, pendingInteractionRefusalCopy, waitForMessageBox } from '../state/pty-input-gate';
 import { buildOutgoingMessage } from './outgoing-message';
-import { sendToClaudeCode, sendToNative, retainFailedOutgoing, canDrawSendNow, RESTORE_UNSENT_EVENT, LATE_DELIVERED_EVENT } from '../state/submit-outgoing';
+import { sendToClaudeCode, sendToNative, putWordsBack, retainFailedOutgoing, canDrawSendNow, RESTORE_UNSENT_EVENT, LATE_DELIVERED_EVENT } from '../state/submit-outgoing';
 import { sendClaudeCommand } from '../state/claude-control';
 import { clearRecoveryDraft } from '../state/draft-recovery';
-import { takeStranded, STRANDED_EVENT } from '../state/stranded-text';
+import { takeStranded, STRANDED_EVENT, isGone } from '../state/stranded-text';
 import { raiseNotice } from '../state/raise-notice';
 import { MESSAGE_NOT_SENT_BACK_IN_BOX } from '../utils/notice-words';
 import { readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
@@ -1024,6 +1024,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           const out = await sendToNative({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, sendId: heldSendId });
           if (out.status !== 'failed') return; // sent / queued / unsure: the bubble (or the host's queue strip) says it, and an unsure one says so on itself
           reportSendFailure(sessionId, out.result, (message) => onToast?.(message)); // not-sent / can't-tell go to this chat's strip; held-back keeps its toast
+          // WHY (native chats move between devices too): a refusal for a chat that is moving, or whose tab has ended, hands the words back by the one shared rule (state/submit-outgoing.ts putWordsBack): into the box of the chat's CURRENT tab
+          // (the window may already have swapped this tab for the watch tab, and the retained-bubble recovery below would die with the old tab), kept for the replacement when no box is there yet, with the usual sentence.
+          if (isGone(sessionId) || (out.result?.status === 'failed' && out.result.reason === 'moving')) { putWordsBack({ sessionId, text: effectiveMessage, paths: files.map((f) => f.path) }, true); return; }
           if (activeSessionRef.current !== sessionId || (inputRef.current?.value ?? textRef.current).trim() || attachmentsRef.current.length) {
             retainFailedOutgoing({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map(file => file.path), dispatch }, out);
             return;

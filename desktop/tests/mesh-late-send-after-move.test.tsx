@@ -243,3 +243,52 @@ describe('Enter on the old tab while it lingers (rig F7) and the sentence follow
     await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));
   });
 });
+
+// Assistant ("native") chats move between devices too. Here the REAL message box sends with Enter (its native branch) and the computer's answer is held until the test releases it.
+describe('phase table for assistant (native) chats: in the box with the sentence, or recorded once', () => {
+  let nativeSend: ReturnType<typeof vi.fn>;
+  let release!: (r: unknown) => void;
+  const enter = (words: string) => {
+    nativeSend = vi.fn(() => new Promise((res) => { release = res; }));
+    (window as any).claude.native.send = nativeSend;
+    fireEvent.change(boxEl(), { target: { value: words } });
+    fireEvent.keyDown(boxEl(), { key: 'Enter' });
+  };
+  const answer = async (r: unknown) => { await vi.waitFor(() => expect(release).toBeTypeOf('function')); await act(async () => { release(r); await Promise.resolve(); }); };
+  const NMOVING = { status: 'failed', reason: 'moving', to: 'Desktop' };
+  const swap = () => { act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W')); };
+  const sentence = () => expect(document.body.textContent).toMatch(/wasn.t sent/i);
+  const rows: Array<{ name: string; run: (w: string) => Promise<void>; took: boolean }> = [
+    { name: 'before the hold: taken once', took: true, run: async (w) => { enter(w); await answer({ status: 'sent' }); } },
+    { name: 'held: refused as moving before any swap', took: false, run: async (w) => { enter(w); await answer(NMOVING); } },
+    { name: 'sealed: old tab gone, answer moving, replacement named afterwards', took: false, run: async (w) => { enter(w); act(() => api!.destroyed('X')); await answer(NMOVING); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W')); } },
+    { name: 'session ended: answer after the swap', took: false, run: async (w) => { enter(w); swap(); await answer(NMOVING); } },
+    { name: 'watch tab opened: Enter there is accepted', took: true, run: async (w) => { swap(); enter(w); await answer({ status: 'sent' }); } },
+    { name: 'watch tab opened: Enter there while the new holder is not ready', took: false, run: async (w) => { swap(); enter(w); await answer(NMOVING); } },
+  ];
+  for (const r of rows) {
+    it(r.name, async () => {
+      render(<Harness follow={createHandOverFollow()} />);
+      tab('X');
+      const words = `NATIVE ${r.name.slice(0, 10)}`;
+      await r.run(words);
+      if (r.took) { expect(nativeSend).toHaveBeenCalledTimes(1); await vi.waitFor(() => expect(boxEl().value).toBe('')); }
+      else { await vi.waitFor(() => expect(boxEl().value).toBe(words)); sentence(); }
+    });
+  }
+  it('Enter on the lingering old tab after its session ended: nothing is sent, the words and the sentence reach the new tab', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X');
+    act(() => api!.destroyed('X', undefined, true));
+    nativeSend = vi.fn(); (window as any).claude.native.send = nativeSend;
+    fireEvent.change(boxEl(), { target: { value: 'NATIVE-F7' } });
+    fireEvent.keyDown(boxEl(), { key: 'Enter' });
+    await vi.waitFor(() => expect(boxEl().value).toBe('NATIVE-F7'));
+    expect(nativeSend).not.toHaveBeenCalled();
+    sentence();
+    act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    await vi.waitFor(() => expect(boxEl().value).toBe('NATIVE-F7'));
+    expect(screen.getByTestId('sel')).toHaveTextContent('W');
+    sentence();
+  });
+});
