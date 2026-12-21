@@ -9,8 +9,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { execFile, spawn } from 'child_process';
-import { promisify } from 'util';
+import { execFileViaRunner, execFileBufferViaRunner, runProcess } from '../proc-runner/proc-runner';
 import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES, conflictCopyName, isNeverSyncPath } from './guards';
 import { nextGcCounter } from './gc-policy';
 import { GITHUB_AUTH_ERROR_CODE } from '../github-client';
@@ -24,7 +23,6 @@ const excludeQueues = new Map<string, Promise<void>>();
 import { BACKUP_PUSH_REJECTED_CODE, isBackupBranch } from './backup-lane';
 import type { PushOnlyOptions, PullResult, PushResult, RepairOutcome, SpaceVersion, SyncSpace, SyncTransport } from './types';
 
-const execFileAsync = promisify(execFile);
 
 // ---------------------------------------------------------------------------
 // Credential injection (Phase 2, 2026-07-22 sync-setup overhaul)
@@ -232,6 +230,8 @@ export class GitTransport implements SyncTransport {
   private fetchIdleMs: number;
   private tmpPackStaleMs: number;
   private getAuthToken?: () => Promise<string | null>;
+  /** Told when git refused OUR token (not when there was none): the token source drops what it remembered, so the next call reads it afresh. */
+  private onAuthRejected?: () => void;
   private log: (m: string) => void;
   private unsafeRepoForTests = false;
   /** The hidden repository's folder name inside `.youcoded`. `sync.git` for two-way sync; the GitHub BACKUP uses `backup.git` so it never writes the repository the Mesh's project files keep their own history in. */
@@ -247,7 +247,7 @@ export class GitTransport implements SyncTransport {
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean }) {
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
     this.isSecret = opts.isSecret ?? isNeverSyncPath;
     // TEST-ONLY escape hatch: lets a test plant hooks / fault-injection config in the sync repo.
@@ -270,6 +270,7 @@ export class GitTransport implements SyncTransport {
     // tolerant: null/throw simply means "no app token", and the invocation
     // falls back to the system credential helper unchanged.
     this.getAuthToken = opts.getAuthToken;
+    this.onAuthRejected = opts.onAuthRejected;
     this.maxFileBytes = opts.maxFileBytes ?? MAX_SYNC_FILE_BYTES;
     // Injectable so tests can force a gc after a couple of syncs instead of 50.
     this.gcInterval = opts.gcInterval ?? DEFAULT_GC_INTERVAL;
@@ -363,6 +364,11 @@ export class GitTransport implements SyncTransport {
     walkRefs(path.join(gd, 'refs'), 0);
   }
 
+  /** WHY (card #377): the GitHub sign-in token is remembered for a while so a sync tick does not ask `gh` for it on every call. When git says that token was refused, the remembered copy is dropped so the next call picks up a renewed one. */
+  private noteAuthRejected(r: ExecResult): void {
+    if (r.tokenUsed && r.code !== 0 && classifyGitAuthFailure(r.stderr, true)) { try { this.onAuthRejected?.(); } catch { /* benign: dropping a remembered token must never fail a sync */ } }
+  }
+
   private async git(space: SyncSpace, args: string[]): Promise<ExecResult> {
     // GIT_LITERAL_PATHSPECS: every path we pass is a real file name, never a
     // pattern. Without it a file named ":x" or "f[1].md" is read as pathspec
@@ -380,11 +386,15 @@ export class GitTransport implements SyncTransport {
       // Why maxBuffer 64MB: Node's default is only 1MB and it KILLS the child
       // when output exceeds it — on a big space that silently breaks history()
       // and the name-only file listings this class depends on.
-      const { stdout, stderr } = await execFileAsync('git', inv.args,
+      // WHY through the runner, not execFile (card #377): starting a program inside the main process stands the whole window still for a moment, and a sync tick starts hundreds.
+      // The runner gives back the same result and the same error shape (`code`, `stdout`, `stderr`), so nothing below changes.
+      const { stdout, stderr } = await execFileViaRunner('git', inv.args,
         { cwd: space.root, env: inv.env, timeout: GIT_TIMEOUT, maxBuffer: 64 * 1024 * 1024 });
       return { code: 0, stdout, stderr, tokenUsed: token != null };
     } catch (e: any) {
-      return { code: typeof e.code === 'number' ? e.code : 1, stdout: e.stdout || '', stderr: e.stderr || String(e), tokenUsed: token != null };
+      const r: ExecResult = { code: typeof e.code === 'number' ? e.code : 1, stdout: e.stdout || '', stderr: e.stderr || String(e), tokenUsed: token != null };
+      this.noteAuthRejected(r);
+      return r;
     }
   }
 
@@ -397,30 +407,18 @@ export class GitTransport implements SyncTransport {
     const token = this.getAuthToken ? await this.getAuthToken().catch(() => null) : null;
     const inv = credentialedGitInvocation([...this.safeOverrides, ...DURABLE_WRITES, 'fetch', '--progress', 'origin', 'main'], baseEnv, token);
     const tokenUsed = token != null;
-    return new Promise((resolve) => {
-      let stdout = '';
-      let stderr = '';
-      let stalled = false;
-      let idle: NodeJS.Timeout | undefined;
-      const child = spawn('git', inv.args, { cwd: space.root, env: inv.env, stdio: ['ignore', 'pipe', 'pipe'] });
-      const arm = () => {
-        if (idle) clearTimeout(idle);
-        idle = setTimeout(() => { stalled = true; child.kill('SIGTERM'); }, this.fetchIdleMs);
-      };
-      arm();
-      child.stdout.on('data', (d) => { stdout = (stdout + d).slice(-FETCH_STDERR_KEEP); arm(); });
-      child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-FETCH_STDERR_KEEP); arm(); });
-      const finish = (code: number, extra?: string) => {
-        if (idle) clearTimeout(idle);
-        // Progress lines are rewritten in place with \r; keep only real messages
-        // so classifiers and any surfaced error see what git actually said.
-        const said = stderr.split(/[\r\n]+/).filter((l) => l.trim() && !PROGRESS_LINE.test(l.trim())).join('\n');
-        const note = stalled ? `fetch stopped: no data for ${Math.round(this.fetchIdleMs / 1000)}s` : extra;
-        resolve({ code, stdout, stderr: note ? `${said}\n${note}`.trim() : said, tokenUsed });
-      };
-      child.on('error', (e) => finish(1, String(e)));
-      child.on('close', (code) => finish(stalled ? 1 : (code ?? 1)));
-    });
+    // WHY through the runner: see git(). `idleMs` + `tailBytes` give exactly what this function did by hand: stopped (SIGTERM) only when it goes quiet, and the end of the output kept.
+    const r = await runProcess({ file: 'git', args: inv.args, cwd: space.root, env: inv.env as Record<string, string | undefined>, stdin: 'ignore', idleMs: this.fetchIdleMs, killSignal: 'SIGTERM', tailBytes: FETCH_STDERR_KEEP });
+    const stalled = r.killed === 'idle';
+    const stderrText = r.stderr.toString('utf8');
+    // Progress lines are rewritten in place with \r; keep only real messages
+    // so classifiers and any surfaced error see what git actually said.
+    const said = stderrText.split(/[\r\n]+/).filter((l) => l.trim() && !PROGRESS_LINE.test(l.trim())).join('\n');
+    const extra = r.spawnError ? `Error: ${r.spawnError.message}` : r.lost ? 'fetch stopped: the helper that runs git stopped' : undefined;
+    const note = stalled ? `fetch stopped: no data for ${Math.round(this.fetchIdleMs / 1000)}s` : extra;
+    const result: ExecResult = { code: r.spawnError || r.lost || stalled ? 1 : (r.code ?? 1), stdout: r.stdout.toString('utf8'), stderr: note ? `${said}\n${note}`.trim() : said, tokenUsed };
+    this.noteAuthRejected(result);
+    return result;
   }
 
   /** Delete partial downloads a dead fetch left behind (objects/pack/tmp_*).
@@ -487,11 +485,11 @@ export class GitTransport implements SyncTransport {
   private async showStage(space: SyncSpace, stage: 2 | 3, rel: string): Promise<Buffer> {
     const env = { ...process.env, GIT_DIR: this.gitDir(space), GIT_WORK_TREE: space.root };
     await this.ensureTrusted(space);
-    const { stdout } = await execFileAsync('git', [...this.safeOverrides, 'show', `:${stage}:${rel}`], {
+    const { stdout } = await execFileBufferViaRunner('git', [...this.safeOverrides, 'show', `:${stage}:${rel}`], {
       cwd: space.root, env, timeout: GIT_TIMEOUT,
-      encoding: 'buffer', maxBuffer: this.maxFileBytes + 1024 * 1024,
+      maxBuffer: this.maxFileBytes + 1024 * 1024,
     });
-    return stdout as unknown as Buffer;
+    return stdout;
   }
 
   async init(space: SyncSpace): Promise<void> {

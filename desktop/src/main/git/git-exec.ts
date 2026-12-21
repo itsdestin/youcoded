@@ -2,11 +2,11 @@
 // (sync-spaces/git-transport.ts): that class pins GIT_DIR to the hidden
 // .youcoded/sync.git and must never touch the user's own .git. Here we run
 // plain `git` with cwd only — the repo is whatever the user's project is.
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileViaRunner } from '../proc-runner/proc-runner';
 import { scrubAppOnlyEnv } from '../child-env';
 
-const execFileP = promisify(execFile);
+// WHY the runner (card #377): the git panel asks for status on every file switch; starting each git inside the main process stalls the window
+const execFileP = execFileViaRunner;
 
 const GIT_TIMEOUT_MS = 60_000;
 const MAX_BUFFER = 16 * 1024 * 1024; // large diffs; UnifiedDiff paginates client-side

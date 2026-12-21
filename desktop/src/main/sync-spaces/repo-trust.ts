@@ -14,10 +14,10 @@
 // store) means "not ours" and sync refuses to touch it.
 import fs from 'fs';
 import path from 'path';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileViaRunner } from '../proc-runner/proc-runner';
 
-const execFileAsync = promisify(execFile);
+// WHY the runner (card #377): this runs before the first git call of every sync round whose repository settings changed; see proc-runner.ts
+const execFileAsync = execFileViaRunner;
 
 const SYNC_REPO_UNTRUSTED_ERROR_CODE = 'sync-repo-untrusted';
 

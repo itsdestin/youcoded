@@ -152,6 +152,8 @@ function makeTransport(backup = false): GitTransport {
       try { return (await getGithubClient()?.getToken())?.token ?? null; }
       catch { return null; }
     },
+    // WHY (card #377): the client remembers what `gh` said for ten minutes; git refusing the token is the signal that it may have changed
+    onAuthRejected: () => { try { getGithubClient()?.invalidate?.(); } catch { /* benign: nothing was remembered to drop */ } },
     // Thread the service log into the transport so repair() traces (which tier
     // ran, what it deleted) land in the same main-process log as the rest of
     // sync-spaces. Late-bound on purpose: logFn is reassigned by

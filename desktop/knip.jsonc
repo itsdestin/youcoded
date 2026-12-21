@@ -14,6 +14,8 @@
   "entry": [
     "src/main/preload.ts",
     "src/main/pty-worker.js",
+    // The helper process that starts git and gh for the app: run by path (proc-runner.ts), never imported (card #377).
+    "src/main/proc-runner/helper-entry.ts",
     // The Android app's backend: `node dist/main/headless/headless-main.js` (Android clean rebuild, 2026-10-14).
     // electron-headless.ts is reached through a resolver hook and headless-boot.ts through require(), which
     // knip cannot follow; every file here is an entry.

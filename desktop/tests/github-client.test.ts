@@ -122,6 +122,49 @@ describe('github-client token custody', () => {
     await expect(both.getToken()).resolves.toEqual({ token: SECRET, source: 'app' });
   });
 
+  // WHY these four (card #377): `gh auth token` starts a program; the sync code asks for the token on every git call. What gh said is remembered for ten minutes, a dead token is dropped
+  // the moment git refuses it, and "gh has no token" is never remembered that long (signing in to gh is noticed within the normal minute).
+  describe('what `gh` said is remembered', () => {
+    afterEach(() => { vi.useRealTimers(); });
+    it('asks gh once for ten minutes, however many times the token is read', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const exec = ghExec('gho_gh_cli_token');
+      const c = createGithubClient({ storageDir: tmp, safeStorage: fakeSafeStorage(), execFn: exec });
+      await c.getToken();
+      for (let i = 0; i < 4; i++) { vi.setSystemTime(Date.now() + 2 * 60_000); await c.getToken(); }   // 8 minutes in two-minute steps, each past the one-minute memory
+      expect(exec).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(Date.now() + 3 * 60_000);   // past ten minutes in all
+      await c.getToken();
+      expect(exec).toHaveBeenCalledTimes(2);
+    });
+    it('invalidate() makes the next read ask gh again (git refused the token)', async () => {
+      const exec = ghExec('gho_gh_cli_token');
+      const c = createGithubClient({ storageDir: tmp, safeStorage: fakeSafeStorage(), execFn: exec });
+      await c.getToken(); await c.getToken();
+      expect(exec).toHaveBeenCalledTimes(1);
+      c.invalidate();
+      await c.getToken();
+      expect(exec).toHaveBeenCalledTimes(2);
+    });
+    it('"gh has no token" is asked again after the normal minute, not remembered for ten', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const exec = ghExec(null);
+      const c = createGithubClient({ storageDir: tmp, safeStorage: fakeSafeStorage(), execFn: exec });
+      await c.getToken();
+      vi.setSystemTime(Date.now() + 61_000);
+      await c.getToken();
+      expect(exec).toHaveBeenCalledTimes(2);
+    });
+    it('connecting an app token or signing out drops what gh said', async () => {
+      const exec = ghExec('gho_gh_cli_token');
+      const c = createGithubClient({ storageDir: tmp, safeStorage: fakeSafeStorage(), execFn: exec });
+      await c.getToken();
+      await c.setToken(SECRET); c.clearToken();
+      await c.getToken();
+      expect(exec).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('clearToken removes the stored token (next getToken falls through to gh)', async () => {
     const c = createGithubClient({ storageDir: tmp, safeStorage: fakeSafeStorage(), execFn: ghExec('gho_gh_cli_token') });
     await c.setToken(SECRET);

@@ -11,7 +11,7 @@
 // `git submodule`, `git lfs` and `git merge` are never called by the carrier (a guard in git-run.test.ts reads this folder).
 import os from 'os';
 import path from 'path';
-import { spawn } from 'child_process';
+import { runProcess } from '../../proc-runner/proc-runner';
 import { SAFE_GIT_OVERRIDES } from '../../sync-spaces/git-transport';
 
 /** The first git version with the fixes for CVE-2024-32002 and its sisters (design 5.7, "Symlinks and gitlinks"). */
@@ -124,29 +124,24 @@ export class CarrierGit {
     const timeout = o.timeoutMs ?? this.o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     // WHY a rejected promise and not a throw out of a sync path: callers already await and handle git failures; this one is named so they can tell it from a broken git
     if (!programsAllowed) return Promise.reject(new CarrierProgramsRefused());
-    return new Promise((resolve, reject) => {
-      const child = spawn('git', CarrierGit.fullArgs(args), { cwd: this.o.cwd, env: this.env(o), stdio: ['pipe', 'pipe', 'pipe'] });
-      const out: Buffer[] = []; const err: Buffer[] = [];
-      let size = 0;
-      const MAX = 512 * 1024 * 1024; // output ceiling: a listing of a huge tree is the largest honest answer
-      let killed = false;
+    // WHY through the runner (card #377): this is the call the Mesh makes hundreds of times per sync round; starting each program inside the main process stood the window still for a moment every time.
+    // The limits are the ones this function always had; they are now enforced where the program runs.
+    const MAX = 512 * 1024 * 1024; // output ceiling: a listing of a huge tree is the largest honest answer
+    const r = await runProcess({
+      file: 'git', args: CarrierGit.fullArgs(args), cwd: this.o.cwd, env: this.env(o) as Record<string, string | undefined>, stdin: 'pipe', input: o.input,
+      timeoutMs: timeout, killSignal: 'SIGKILL',
       // WHY the pipes are closed too: a program git started (and that outlived it) can hold them open, and the call must still end
-      const stop = (): void => { killed = true; child.kill('SIGKILL'); child.stdout.destroy(); child.stderr.destroy(); };
-      const timer = setTimeout(stop, timeout);
-      if (o.signal) { if (o.signal.aborted) stop(); else o.signal.addEventListener('abort', stop, { once: true }); }
-      child.stdout.on('data', (d: Buffer) => { size += d.length; if (size > MAX) stop(); else out.push(d); });
-      child.stderr.on('data', (d: Buffer) => { if (err.reduce((n, b) => n + b.length, 0) < 64 * 1024) err.push(d); });
-      child.on('error', (e) => { clearTimeout(timer); reject(e); });
-      child.stdin.on('error', () => { /* git exited before reading its input: its exit code says why */ });
-      child.on('close', (code) => {
-        clearTimeout(timer); o.signal?.removeEventListener('abort', stop);
-        const stderr = Buffer.concat(err).toString('utf8') + (killed ? '\n(stopped: over the time or size limit)' : '');
-        const r = { code: killed ? 124 : (code ?? 1), out: Buffer.concat(out), err: stderr };
-        if (r.code !== 0 && !o.ok) reject(new CarrierGitError(args, r.code, stderr));
-        else resolve(r);
-      });
-      if (o.input !== undefined) child.stdin.end(o.input); else child.stdin.end();
-    });
+      destroyPipes: true,
+      maxStdout: MAX, maxStderr: 64 * 1024, stderrOverflow: 'drop',
+    }, o.signal);
+    if (r.spawnError) throw Object.assign(new Error(r.spawnError.message), { code: r.spawnError.code, errno: r.spawnError.errno });
+    // WHY a failure and not an answer: the program's own result is unknown, and a caller that treats a non-zero exit as an answer (`ok`) must not read this as one
+    if (r.lost) throw new CarrierGitError(args, 1, 'git was not finished: the helper that runs it stopped');
+    const killed = r.killed !== null;
+    const stderr = r.stderr.toString('utf8') + (killed ? '\n(stopped: over the time or size limit)' : '');
+    const res = { code: killed ? 124 : (r.code ?? 1), out: r.stdout, err: stderr };
+    if (res.code !== 0 && !o.ok) throw new CarrierGitError(args, res.code, stderr);
+    return res;
   }
 
   /** Run git; output as text. */

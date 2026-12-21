@@ -5,14 +5,14 @@
 // The git work is here (a bare scratch repository in a temp folder; the person's files and the sync repository are never touched). A failure to reach GitHub is thrown, never answered as "nothing to restore".
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { execFileViaRunner } from '../../proc-runner/proc-runner';
 import { credentialedGitInvocation, SAFE_GIT_OVERRIDES } from '../../sync-spaces/git-transport';
 import { cloudSyncAllowed, isBackupBranch } from '../../sync-spaces/backup-lane';
 import { runRestore } from './lane';
 import type { ImportOptions } from './import';
 
-const run = promisify(execFile);
+// WHY the runner (card #377): a restore starts a dozen git programs; none of them should start inside the main process, which draws the window
+const run = execFileViaRunner;
 interface Tree { label: string; conversationsDir: string }
 
 async function git(gitDir: string, args: string[], token: string | null, env: NodeJS.ProcessEnv = {}): Promise<string> {

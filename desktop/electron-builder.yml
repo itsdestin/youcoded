@@ -158,6 +158,10 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
 asarUnpack:
   - dist/main/pty-worker.js
+  # The process that starts git and gh for the app (proc-runner/proc-runner.ts, card #377). Run by the app's own executable as plain Node, which reads a
+  # real file more surely than one inside app.asar; helper-entry.js loads exec-core.js from beside it, so both are unpacked.
+  - dist/main/proc-runner/helper-entry.js
+  - dist/main/proc-runner/exec-core.js
   # Read's PDF text extraction (main process, src/main/harness/pdf-text.ts)
   # loads pdf.js's legacy ESM build, whose fake-worker path does a dynamic
   # `import('./pdf.worker.mjs')` relative to pdf.mjs and reads its bundled

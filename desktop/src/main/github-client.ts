@@ -39,12 +39,10 @@
 
 import fs from 'fs';
 import path from 'path';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
+import { execFileViaRunner } from './proc-runner/proc-runner';
 import { resolveCommand } from './prerequisite-installer';
 import { detectGh, type FetchLike, type ExecFn } from './github-auth';
 
-const execFileAsync = promisify(execFile);
 
 // ---------------------------------------------------------------------------
 // Typed error code
@@ -107,7 +105,8 @@ export interface GithubClientOpts {
 
 const defaultFetch: FetchLike = (url, init) => fetch(url, init as RequestInit);
 const defaultExec: ExecFn = async (cmd, args, opts) => {
-  const { stdout, stderr } = await execFileAsync(resolveCommand(cmd), args, { encoding: 'utf8', ...opts });
+  // WHY the runner (card #377): `gh` is started for every token read and status check; starting it inside the main process stalled the window (0.72 s inside an 8 s freeze in the installed app's log)
+  const { stdout, stderr } = await execFileViaRunner(resolveCommand(cmd), args, { ...opts });
   return { stdout: String(stdout), stderr: String(stderr) };
 };
 
@@ -142,6 +141,8 @@ export interface GithubClient {
   /** Acquisition order: stored app token → `gh auth token` → null. Cached
    *  briefly — sync calls this once per git invocation. */
   getToken(): Promise<GithubTokenInfo | null>;
+  /** Forget the remembered token (and what `gh` last said) so the next read looks again. Called when git refuses the token. */
+  invalidate(): void;
   status(): Promise<GithubClientStatus>;
   /** Create (or adopt, when it already exists) a private repo; returns its
    *  https clone URL. Replaces `gh repo create/view`. */
@@ -169,6 +170,9 @@ interface StoredTokenFile { v: 1; encrypted: boolean; data: string; login?: stri
 
 const TOKEN_FILE = 'github-token.json';
 const TOKEN_CACHE_MS = 60_000; // sync asks per git call — don't re-read fs / re-exec gh each time
+// WHY a longer memory for what `gh` said (card #377): reading the stored app token is one small file; asking `gh` starts a program, and a sync tick with no app token did that every minute for nothing.
+// A token that stops working is dropped at once by invalidate() (the sync code calls it when git refuses the token), so the longer memory cannot keep a dead token alive; and a sign-out or connect clears it as well.
+const GH_TOKEN_CACHE_MS = 10 * 60_000;
 
 export function createGithubClient(opts: GithubClientOpts): GithubClient {
   const fetchFn = opts.fetchFn ?? defaultFetch;
@@ -177,6 +181,8 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
   const file = path.join(opts.storageDir, TOKEN_FILE);
 
   let cache: { value: GithubTokenInfo | null; at: number } | null = null;
+  // The last answer from `gh` (a token, or null for "gh has none"), kept longer than `cache`: see GH_TOKEN_CACHE_MS.
+  let ghCache: { value: string | null; at: number } | null = null;
   // WHY: bumped whenever the token changes (connect/disconnect). A lookup that
   // started before the bump must not write its stale answer into the cache.
   let cacheGen = 0;
@@ -212,13 +218,26 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
     }
   }
 
+  async function cachedGhToken(): Promise<string | null> {
+    const g = ghCache;
+    if (g && g.value !== null && Date.now() - g.at < GH_TOKEN_CACHE_MS) return g.value;
+    // WHY only a FOUND token is remembered for the long time: "gh has none" is asked again at the normal pace, so signing in to gh is noticed within a minute as before
+    const gen = cacheGen;
+    const t = await ghToken();
+    if (gen === cacheGen) ghCache = t !== null ? { value: t, at: Date.now() } : null;
+    return t;
+  }
+
+  /** Forget everything remembered about the token, so the next read looks again (a git call just said the token was refused). */
+  function invalidate(): void { cache = null; ghCache = null; cacheGen++; }
+
   async function getToken(): Promise<GithubTokenInfo | null> {
     if (cache && Date.now() - cache.at < TOKEN_CACHE_MS) return cache.value;
     const gen = cacheGen;
     const app = await storedToken();
     const value: GithubTokenInfo | null = app
       ? { token: app, source: 'app' }
-      : await ghToken().then((t) => (t ? { token: t, source: 'gh' as const } : null));
+      : await cachedGhToken().then((t) => (t ? { token: t, source: 'gh' as const } : null));
     // WHY: skip caching if connect/disconnect happened while we were looking up,
     // otherwise the old answer would be served for up to a minute.
     if (gen === cacheGen) cache = { value, at: Date.now() };
@@ -237,7 +256,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(payload), { mode: 0o600 });
     fs.renameSync(tmp, file);
-    cache = null;
+    cache = null; ghCache = null;
     cacheGen++;
     if (!canEncrypt) {
       // Explicit degraded policy (never silent): no OS keychain available, so
@@ -249,7 +268,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
 
   function clearToken(): void {
     try { fs.rmSync(file, { force: true }); } catch { /* nothing to clear */ }
-    cache = null;
+    cache = null; ghCache = null;
     cacheGen++;
   }
 
@@ -349,7 +368,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
     throw new Error(`GitHub could not create repository "${name}" (HTTP ${created.status})${detail}`);
   }
 
-  return { setToken, clearToken, getToken, status, createPrivateRepo, api, fetchAuthedLogin };
+  return { setToken, clearToken, getToken, invalidate, status, createPrivateRepo, api, fetchAuthedLogin };
 }
 
 // ---------------------------------------------------------------------------

@@ -46,6 +46,19 @@ async function makeHarness(): Promise<TransportHarness> {
 describeTransportContract('GitTransport', makeHarness);
 
 describe('GitTransport specifics', () => {
+  // WHY (card #377): the GitHub token is remembered for a while; git refusing OUR token is what makes the client look again.
+  it('tells the token source when git refuses the token, and only then', () => {
+    const told = vi.fn();
+    const t = new GitTransport({ deviceName: 'T', onAuthRejected: told });
+    const note = (r: { code: number; stderr: string; tokenUsed: boolean }): void => (t as unknown as { noteAuthRejected(r: unknown): void }).noteAuthRejected({ stdout: '', ...r });
+    note({ code: 128, stderr: "remote: Invalid username or password.\nfatal: Authentication failed for 'https://github.com/x/y.git/'", tokenUsed: true });
+    expect(told).toHaveBeenCalledTimes(1);
+    note({ code: 128, stderr: 'fatal: Authentication failed', tokenUsed: false });   // no token was used: nothing to forget
+    note({ code: 128, stderr: 'fatal: unable to access: Could not resolve host', tokenUsed: true });   // offline is not a refusal
+    note({ code: 0, stderr: 'Authentication failed', tokenUsed: true });
+    expect(told).toHaveBeenCalledTimes(1);
+  });
+
   // WHY: the phone's git has an empty template folder, so `git init` makes no info/ and sync died with ENOENT.
   it('init works when git creates no info/ folder (the phone)', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gt-noinfo-'));
