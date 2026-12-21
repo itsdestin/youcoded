@@ -19,7 +19,7 @@ export interface RequestRecord {
   carriesEarlierThinking: boolean;
   continueNudge: boolean;
   splitNudge: boolean;
-  /** An earlier assistant message was sent back WITH its thinking (the "remember thinking" setting at work). */
+  /** An earlier assistant message was sent back WITH its thinking (reasoning-history.ts at work). */
   replaysReasoning: boolean;
   finishReason: string | null;
   contentChars: number;

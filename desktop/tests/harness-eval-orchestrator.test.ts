@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -16,6 +16,20 @@ const DESKTOP = path.resolve(__dirname, '..');
 const COMPILED_PATHS = path.join(DESKTOP, 'dist/main/harness/eval/paths.js');
 const CLI = path.join(DESKTOP, 'test-engine/harness-eval.mjs');
 const requireCjs = createRequire(import.meta.url);
+
+// WHY every temp folder goes through tmpDir: each helper below (plans, key files, fake dists, fetch
+// stubs, run roots) used to mkdtemp and never remove, so every suite run left ~70 folders in the OS
+// temp dir (over 11,000 found 2026-12-21). One record, one teardown at the end of the file; retries
+// because a CLI child can still be writing when the last test returns (test-suite-hygiene).
+const TEMP_DIRS: string[] = [];
+function tmpDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  TEMP_DIRS.push(dir);
+  return dir;
+}
+afterAll(() => {
+  for (const dir of TEMP_DIRS) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
+});
 
 // EVERY assertion in this file that is not pure parsing SPAWNS A REAL NODE
 // PROCESS — `runCliStubbed` and the bare `execFileSync` calls run
@@ -264,7 +278,7 @@ describe('grader isolation', () => {
 // ---------------------------------------------------------------------------
 
 function writePlan(plan: unknown): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-plan-'));
+  const dir = tmpDir('harness-eval-plan-');
   const file = path.join(dir, 'plan.json');
   fs.writeFileSync(file, JSON.stringify(plan));
   return file;
@@ -276,7 +290,7 @@ function writePlan(plan: unknown): string {
  *  nowhere else — which is also what makes the resolution testable: a loader
  *  that resolved against the cwd would find nothing at all. */
 function writePlanWithFiles(plan: unknown, files: Record<string, string>): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-plan-'));
+  const dir = tmpDir('harness-eval-plan-');
   for (const [rel, content] of Object.entries(files)) {
     const abs = path.join(dir, rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
@@ -1001,7 +1015,7 @@ describe('the credential never arrives in an environment variable', () => {
   beforeAll(ensureBuiltGraders, BUILD_TIMEOUT_MS);
 
   function keyFileWith(contents: string): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-key-'));
+    const dir = tmpDir('harness-eval-key-');
     const file = path.join(dir, 'key');
     fs.writeFileSync(file, contents, { mode: 0o600 });
     return file;
@@ -1336,7 +1350,7 @@ describe('the real CLI, end to end (fetch faked, no key, no spend)', () => {
    *  run-case.js / openrouter-factory.js from the CELL's dist, so this is a
    *  complete stand-in for a paid model run. */
   function fastDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-fast-'));
+    const root = tmpDir('harness-eval-fast-');
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');
     fs.mkdirSync(dir, { recursive: true });
@@ -1357,7 +1371,7 @@ describe('the real CLI, end to end (fetch faked, no key, no spend)', () => {
    *  write this exact string into the fixture as CLAUDE.md (see the
    *  project-instructions suite above, which pins the rest of the chain). */
   function echoingDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-echo-'));
+    const root = tmpDir('harness-eval-echo-');
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');
     fs.mkdirSync(dir, { recursive: true });
@@ -1381,7 +1395,7 @@ describe('the real CLI, end to end (fetch faked, no key, no spend)', () => {
    *  `catalog` seeds real `/api/v1/models` rows for the tests that need a
    *  PRICED model — the judge disclosure quotes the judge's own rate. */
   function fetchStub(usage: (number | null)[], catalog: unknown[] = []): string {
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-stub-')), 'stub.mjs');
+    const file = path.join(tmpDir('harness-eval-stub-'), 'stub.mjs');
     fs.writeFileSync(file, `
 const usage = ${JSON.stringify(usage)};
 const catalog = ${JSON.stringify(catalog)};
@@ -1404,7 +1418,7 @@ globalThis.fetch = async (url) => {
   /** A key file holding an obvious canary. It is never sent anywhere — `fetch`
    *  is stubbed and the fake dist's runCase ignores its model factory. */
   function canaryKeyFile(): string {
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-key-')), 'key');
+    const file = path.join(tmpDir('harness-eval-key-'), 'key');
     fs.writeFileSync(file, 'sk-or-v1-CANARY-NEVER-SENT');
     fs.chmodSync(file, 0o600); // keeps the group-readable warning out of stderr
     return file;
@@ -1416,7 +1430,7 @@ globalThis.fetch = async (url) => {
   // docs/active/investigations/harness-eval-runs/<date>/ for real — see that
   // function's comment for what that cost. One directory for the whole file is
   // enough: it is unique per process, so concurrent suites cannot meet in it.
-  const RUNS_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-runs-'));
+  const RUNS_ROOT = tmpDir('harness-eval-runs-');
 
   function runCliStubbed(stub: string, args: string[]): { status: number | null; stdout: string; stderr: string } {
     const env: NodeJS.ProcessEnv = { ...process.env, YOUCODED_EVAL_RUNS_DIR: RUNS_ROOT };
@@ -1688,7 +1702,7 @@ globalThis.fetch = async (url) => {
    *  GRADED: real metrics, a written answer, and a tool list that makes the
    *  battery's three checks land on three different states. */
   function gradableDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-gradable-'));
+    const root = tmpDir('harness-eval-gradable-');
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');
     fs.mkdirSync(dir, { recursive: true });
@@ -1991,7 +2005,7 @@ describe('a wedged worker is killed and labelled, not left to hang', () => {
    *  reproduces a genuinely wedged model run — a provider that accepts the
    *  connection and never streams — without a network or a key. */
   function hangingDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-hang-'));
+    const root = tmpDir('harness-eval-hang-');
     // Nearest package.json decides CJS-vs-ESM for the .js files below.
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');
