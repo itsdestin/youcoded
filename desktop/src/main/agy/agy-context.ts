@@ -25,7 +25,7 @@ import type { AcpCommand } from './acp-types';
 
 /**
  * Every location the scan reads, in one table, with the agy version it was checked against (bundled `agy-customizations` docs of
- * 1.6.1, which win where they speak, plus antigravity.google/docs/skills.md and cli/commands/context, 2026-12-21). WHY one pinned
+ * 1.6.1, which win where they speak, plus https://antigravity.google/docs/skills.md and https://antigravity.google/docs/cli/commands/context, 2026-12-21). WHY one pinned
  * table: agy updates itself weekly and the doc pages already disagree between versions; a change here must be deliberate (pinned by
  * agy-context.test.ts).
  *  - globalRules: the bundled rules.md names NO every-project file. `~/.gemini/GEMINI.md` is kept because agy's own `/context` page
