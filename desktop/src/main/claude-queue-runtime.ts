@@ -38,7 +38,7 @@ const SEND_NOW_WAITING: Record<QueueInputBlock | 'none', string | undefined> = {
 /** Recent confirmed sends whose transcript identity is republished with every queue snapshot. */
 const BOUND_SENDS = 16;
 /** `seenConversationId`: the conversation the helper last reported, kept even when linking it failed, so the link can be retried. */
-interface Binding { incarnation: string; conversationId?: string; seenConversationId?: string; queueId?: string; ready: Promise<void>; clearId?: string; clearing?: boolean; transitioning?: boolean }
+interface Binding { incarnation: string; conversationId?: string; seenConversationId?: string; queueId?: string; ready: Promise<void>; clearId?: string; observed?: string; clearing?: boolean; transitioning?: boolean }
 /** One lazy instance per runtime. No userData read/staging before final dev profile selection. */
 export class ClaudeQueueRuntime {
  private service?: Promise<{ queue: ClaudeQueue; transport: ClaudeQueueTransport }>;
@@ -245,12 +245,13 @@ export class ClaudeQueueRuntime {
    // the new conversation; only new sends (pauseBypass) and a deliberate Send now go through.
    const ours = source === 'clear' && !!b.clearId && b.clearId === c.clearId;
    if (!ours) {
-    if (b.clearId) return; // our own Clear is mid-flight: its receipt rebinds
+    // Our own Clear is mid-flight: its receipt rebinds. If none confirms it, the change seen here is applied after.
+    if (b.clearId) { b.observed = conversationId; return; }
     await s.queue.beginClear(b.queueId, c.clearId); // throws (stays frozen) only while a delivery is unresolved
    }
    await s.queue.rebindAfterClear(b.queueId, c.clearId, { provider: 'claude', conversationId }, b.incarnation);
    s.transport.rebind(id, { queueId: b.queueId, incarnation: b.incarnation, alias: { provider: 'claude', conversationId }, cwd: this.options.manager.getSession(id)?.cwd ?? '' });
-   b.conversationId = conversationId; b.transitioning = false; b.clearId = undefined;
+   b.conversationId = conversationId; b.transitioning = false; b.clearId = b.observed = undefined;
   });
   b.ready = transition.catch(() => { b.transitioning = true; });
   await transition;
@@ -338,6 +339,7 @@ export class ClaudeQueueRuntime {
      });
      b.ready = cleanup.catch(error => this.note(id, 'Unconfirmed Clear not dropped', error));
      await cleanup;
+     if (b.observed) await this.identityChanged(id,'resume',b.observed).catch(error => this.note(id, 'Conversation change not applied', error));
     }
    }
    return { status: 'rejected', message: 'Unsupported queue operation.' };

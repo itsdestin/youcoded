@@ -186,6 +186,21 @@ describe('instance-owned Claude queue runtime', () => {
   expect(after).toMatchObject({status:'queued'});
   await f.runtime.close();
  });
+ it.each(['startup','resume'].flatMap(source=>[0,12,-1].map(delay=>[source,delay] as const)))('moves to the new conversation when a %s hook lands during an unconfirmed Clear (delay %i)', async (source,delay) => {
+  const f=await fixture();const identity=await f.runtime.action('s',{kind:'identity'});if(identity.status!=='identity')throw Error('identity');
+  let hook: Promise<unknown> = Promise.resolve();
+  f.bridge.executeQueueClear.mockImplementation(async()=>{
+   hook=f.runtime.identityChanged('s',source,'new');hook.catch(()=>{});
+   for(let i=0;i<delay;i++)await Promise.resolve();
+   if(delay<0)await new Promise(r=>setTimeout(r,-delay));
+   return {status:'unknown'} as any;
+  });
+  await f.runtime.action('s',{kind:'clear'});
+  await hook;
+  const after=await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'x',originalText:'x',attachments:[],displayContent:'x'}});
+  expect(after).toMatchObject({status:'queued'});
+  await f.runtime.close();
+ });
  it('links again after a write failed while the chat was being linked', async () => {
   const failed=vi.spyOn(ClaudeQueue.prototype,'abandonClear').mockRejectedValueOnce(Error('disk full'));
   try {
