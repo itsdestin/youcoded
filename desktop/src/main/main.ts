@@ -115,6 +115,7 @@ import { startSocial, destroySocialHandlers } from './social-handlers';
 import { initArcadeOps } from './arcade-handlers';
 import { startVoice, shutdownVoiceHandlers } from './voice/voice-handlers';
 import { shutdownTts } from './voice/tts-handlers';
+import { removeLeftoverKokoro } from './voice/kokoro-cleanup';
 import { BuddyWindowManager } from './buddy-window-manager';
 import { createBuddyTray } from './buddy-tray';
 import { BAR_SIZE, MASCOT_SIZE, CHAT_SIZE } from './buddy-bar-geometry';
@@ -977,7 +978,10 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   // the app.whenReady() block. createAppWindow is synchronous and returns before
   // its loadURL/loadFile promise can settle, so this listener is still attached
   // in the same tick as the load call and cannot miss the event.
-  mainWindow.webContents.once('did-finish-load', () => { perfMark('main:main-window:did-finish-load'); hitchRecorder?.noteMainWindowLoaded(); getUpdateService().onFirstWindowReady(); /* WHY: background update downloads wait 60 s after this so they never compete with startup (#183 T2) */ });
+  mainWindow.webContents.once('did-finish-load', () => { perfMark('main:main-window:did-finish-load'); hitchRecorder?.noteMainWindowLoaded(); getUpdateService().onFirstWindowReady(); /* WHY: background update downloads wait 60 s after this so they never compete with startup (#183 T2) */
+    // WHY after the window and delayed: deleting the old ~104 MB Kokoro voice (dropped 2026-12-21) is housekeeping nobody waits for (performance rules 1 and 14); async fs, failures logged and ignored.
+    const cleanup = setTimeout(() => { void removeLeftoverKokoro(app.getPath('userData'), (m) => console.log(m)); }, 20_000); cleanup.unref?.();
+  });
   // Installer launch check only (scripts/smoke-test.js): report whether the
   // main window actually rendered. Registered here for the same reason as the
   // perf mark above — the main window, not a detached or buddy window.

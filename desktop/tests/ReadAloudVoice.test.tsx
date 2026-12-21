@@ -23,23 +23,22 @@ for (const target of [globalThis, window]) Object.defineProperty(target, 'localS
 Element.prototype.scrollIntoView = () => {};
 
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
-import { BUILTIN_VOICES } from '../src/shared/tts-types';
 import ReadAloudVoice from '../src/renderer/components/assistant-settings/ReadAloudVoice';
 
-type Setup = { mode?: any; owner?: boolean; accounts?: boolean; builtin?: any; basic?: any; defaultTier?: 'basic' | 'device'; builtinVoice?: number | null; ua?: string; speed?: number };
+type Setup = { mode?: any; owner?: boolean; accounts?: boolean; basic?: any; defaultTier?: 'basic' | 'device'; ua?: string; speed?: number };
 const WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130 Safari/537.36';
 function install(o: Setup = {}) {
   const owner = o.owner ?? true;
   Object.defineProperty(navigator, 'userAgent', { value: o.ua ?? WIN, configurable: true });
-  const prefsSet = vi.fn(async (p: any) => ({ readAloud: { mode: o.mode ?? null, makerId: null, voice: null, builtinVoice: o.builtinVoice ?? null, deviceVoice: null, basicVoice: null, speed: o.speed ?? 1.75, ...p } }));
+  const prefsSet = vi.fn(async (p: any) => ({ readAloud: { mode: o.mode ?? null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, speed: o.speed ?? 1.75, ...p } }));
   const accounts = o.accounts ?? true;
-  const status = async () => ({ settings: { mode: null }, builtin: o.builtin === undefined ? { state: 'ready' } : o.builtin, basic: o.basic === undefined ? { state: 'ready' } : o.basic, defaultTier: o.defaultTier ?? 'basic',
+  const status = async () => ({ settings: { mode: null }, basic: o.basic === undefined ? { state: 'ready' } : o.basic, defaultTier: o.defaultTier ?? 'basic',
     cloud: { ready: accounts, makerLabel: 'x', service: 'Google', voice: 'Kore' },
     makers: [{ id: 'gemini-voice', service: 'Google', label: 'Google voice', voices: ['Kore', 'Puck'], defaultVoice: 'Kore', hasAccount: accounts }] });
   localStorage.clear();
   (window as any).claude = {
     capabilities: { mediaOwner: owner },
-    media: owner ? { prefsGet: async () => ({ readAloud: { mode: o.mode ?? null, makerId: null, voice: null, builtinVoice: o.builtinVoice ?? null, deviceVoice: null, basicVoice: null, speed: o.speed ?? 1.75 } }), prefsSet } : {},
+    media: owner ? { prefsGet: async () => ({ readAloud: { mode: o.mode ?? null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, speed: o.speed ?? 1.75 } }), prefsSet } : {},
     tts: { status, speak: vi.fn(async () => ({ ok: true, via: 'cloud', audio: { mime: 'audio/wav', base64: 'AAAA' }, from: 0, to: 0, done: true, voiceLabel: 'Kore' })) },
   };
   return prefsSet;
@@ -57,6 +56,7 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     expect(screen.queryByRole('button', { name: 'Remove voice' })).toBeNull();
     expect(screen.queryByLabelText('Device voice')).toBeNull();
     expect(screen.queryByLabelText('Built-in voice speaker')).toBeNull();
+    expect(screen.queryByText(/Kokoro/)).toBeNull();
   });
   it('has no descriptive grey line under the list, whichever voice is picked', async () => {
     for (const mode of ['basic', 'device', 'builtin'] as const) {
@@ -84,19 +84,17 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     await waitFor(() => expect(engine.status.available).toBe(true));
     await openList();
     const groups = await screen.findAllByRole('group');
-    await waitFor(() => expect(screen.getAllByRole('group').map((g) => g.getAttribute('aria-labelledby') && document.getElementById(g.getAttribute('aria-labelledby')!)!.textContent)).toEqual(['YouCoded basic', 'Windows voices', 'Kokoro']));
-    expect(groups.length).toBe(3);
-    for (const name of ['Bella (woman)', 'Leo (man)', 'Alice (en-US)', 'Bob (en-GB)', 'Sarah (American)', 'George (British)']) {
+    await waitFor(() => expect(screen.getAllByRole('group').map((g) => g.getAttribute('aria-labelledby') && document.getElementById(g.getAttribute('aria-labelledby')!)!.textContent)).toEqual(['YouCoded basic', 'Windows voices']));
+    expect(groups.length).toBe(2);
+    expect(screen.queryByText('Kokoro')).toBeNull();
+    for (const name of ['Bella (woman)', 'Leo (man)', 'Alice (en-US)', 'Bob (en-GB)']) {
       await screen.findByRole('button', { name: `Play a sample of ${name}` });
-      expect(screen.getByRole('option', { name })).toBeTruthy(); // the row says only the voice, never "Kokoro · …"
+      expect(screen.getByRole('option', { name })).toBeTruthy(); // the row says only the voice, never "YouCoded basic · …"
     }
   });
   it('choosing a row saves its engine and voice together', async () => {
     const set = install();
     render(<ReadAloudVoice />);
-    await openList();
-    fireEvent.click(await screen.findByRole('option', { name: 'George (British)' }));
-    await waitFor(() => expect(set).toHaveBeenCalledWith({ mode: 'builtin', builtinVoice: 9 }));
     await openList();
     fireEvent.click(await screen.findByRole('option', { name: 'Leo (man)' }));
     await waitFor(() => expect(set).toHaveBeenCalledWith({ mode: 'basic', basicVoice: '6' }));
@@ -108,8 +106,8 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     const set = install();
     render(<ReadAloudVoice />);
     await openList();
-    fireEvent.click(await screen.findByRole('button', { name: 'Play a sample of Nicole (American)' }));
-    expect(fakeStore.start).toHaveBeenLastCalledWith('read-aloud-sample', 'Hello, this is how I sound.', null, { mode: 'builtin', builtinVoice: 2 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Play a sample of Jasper (man)' }));
+    expect(fakeStore.start).toHaveBeenLastCalledWith('read-aloud-sample', 'Hello, this is how I sound.', null, { mode: 'basic', basicVoice: '0' });
     fireEvent.click(screen.getByRole('button', { name: 'Play a sample of Kiki (woman)' }));
     expect(fakeStore.start).toHaveBeenLastCalledWith('read-aloud-sample', 'Hello, this is how I sound.', null, { mode: 'basic', basicVoice: '7' });
     expect(set).not.toHaveBeenCalled();
@@ -151,25 +149,34 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     expect(screen.getByLabelText('Read-aloud voice', { selector: 'button' }).textContent).toContain('Windows voices');
     expect(set).not.toHaveBeenCalled();
   });
-  it('Kokoro that is not downloaded keeps its rows, with a Download icon and the size on its heading; the chosen voice still gets a Download button under the closed list, and nothing downloads until one is pressed', async () => {
-    install({ mode: 'builtin', builtin: { state: 'needs-download', sizeMb: 104 } });
+  it('the basic voice that is not downloaded keeps its rows, with a Download icon and the size on its heading; the chosen voice still gets a Download button under the closed list, and nothing downloads until one is pressed', async () => {
+    install({ mode: 'basic', basic: { state: 'needs-download', sizeMb: 64 } });
     render(<ReadAloudVoice />);
-    await screen.findByText('Not downloaded yet (about 104 MB).');
+    await screen.findByText('Not downloaded yet (about 64 MB).');
     expect(fakeStore.download).not.toHaveBeenCalled();
     await openList();
-    await screen.findByText('About 104 MB to download');
-    expect(screen.getAllByRole('button', { name: 'Download: Kokoro voices (about 104 MB)', hidden: true }).length).toBe(BUILTIN_VOICES.length);
-    expect(screen.queryByRole('button', { name: 'Play a sample of Sarah (American)' })).toBeNull(); // not downloaded: Download, not Play
+    await screen.findByText('About 64 MB to download');
+    expect(screen.getAllByRole('button', { name: /^Download: YouCoded basic voices/, hidden: true }).length).toBe(8);
+    expect(screen.queryByRole('button', { name: 'Play a sample of Bella (woman)' })).toBeNull(); // not downloaded: Download, not Play
     expect(fakeStore.download).not.toHaveBeenCalled();
   });
   it('pressing Download asks for a sample of the picked voice, which offers the download, then downloads it', async () => {
-    install({ mode: 'builtin', builtin: { state: 'needs-download', sizeMb: 104 } });
+    install({ mode: 'basic', basic: { state: 'needs-download', sizeMb: 64 } });
     fakeStore.start.mockImplementation(async () => { fakeStore.state = { phase: 'offer', key: 'read-aloud-sample', error: null }; });
     render(<ReadAloudVoice />);
     fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
     await waitFor(() => expect(fakeStore.download).toHaveBeenCalled());
-    expect(fakeStore.start).toHaveBeenCalledWith('read-aloud-sample', 'Hello, this is how I sound.', null, { mode: 'builtin', builtinVoice: 3 });
+    expect(fakeStore.start).toHaveBeenCalledWith('read-aloud-sample', 'Hello, this is how I sound.', null, { mode: 'basic', basicVoice: '1' });
     fakeStore.start.mockImplementation(async () => {});
+  });
+  // 2026-12-21: Kokoro was dropped. A saved 'builtin' reads as the basic voice (Bella), through the normal not-downloaded path, never a silent switch to another voice.
+  it("a choice saved as 'builtin' (Kokoro) shows YouCoded basic · Bella, and when that voice is not downloaded says so with its size and a Download button", async () => {
+    install({ mode: 'builtin', basic: { state: 'needs-download', sizeMb: 64 } });
+    render(<ReadAloudVoice />);
+    expect((await screen.findByLabelText('Read-aloud voice', { selector: 'button' })).textContent).toContain('YouCoded basic · Bella (woman)');
+    await screen.findByText('Not downloaded yet (about 64 MB).');
+    expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
+    expect(screen.queryByText(/Kokoro/)).toBeNull();
   });
   it('the basic voice says its own small size before it is downloaded', async () => {
     install({ mode: 'basic', basic: { state: 'needs-download', sizeMb: 64 } });
@@ -179,28 +186,28 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     await screen.findByText('About 64 MB to download');
   });
   it('a voice that cannot run on this computer is shown with its reason and cannot be chosen', async () => {
-    const set = install({ mode: 'device', builtin: { state: 'unavailable', reason: 'The speech engine is missing.' } });
+    const set = install({ mode: 'device', basic: { state: 'unavailable', reason: 'The speech engine is missing.' } });
     render(<ReadAloudVoice />);
     await openList();
-    const row = (await screen.findByText('Sarah (American)')).closest('[role="option"]')!;
+    const row = (await screen.findByText('Bella (woman)')).closest('[role="option"]')!;
     expect(row.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(row);
-    expect(set).not.toHaveBeenCalledWith(expect.objectContaining({ mode: 'builtin' }));
+    expect(set).not.toHaveBeenCalledWith(expect.objectContaining({ mode: 'basic' }));
   });
-  it('the Android app and a phone browser list only the device\'s own voices, and a saved built-in voice says why it cannot run, without switching', async () => {
-    const set = install({ owner: true, builtin: null, basic: null, defaultTier: 'device' });
+  it('the Android app and a phone browser list only the device\'s own voices, and a saved basic voice says why it cannot run, without switching', async () => {
+    const set = install({ owner: true, basic: null, defaultTier: 'device' });
     const { unmount } = render(<ReadAloudVoice />);
     await openList();
     await screen.findByText('Alice (en-US)');
-    expect(screen.queryByText('Kokoro')).toBeNull(); expect(screen.queryByText('YouCoded basic')).toBeNull();
+    expect(screen.queryByText('YouCoded basic')).toBeNull();
     unmount();
-    install({ owner: true, mode: 'builtin', builtin: null, basic: null, defaultTier: 'device' });
+    install({ owner: true, mode: 'basic', basic: null, defaultTier: 'device' });
     render(<ReadAloudVoice />);
     await screen.findByText("The built-in voices need a computer, so they aren't offered on this phone. Choose another voice from the list.");
     expect(set).not.toHaveBeenCalled();
   });
   it('a browser on another device keeps its own choice in itself (not on the computer)', async () => {
-    const set = install({ owner: false, builtin: null, basic: null, defaultTier: 'device' });
+    const set = install({ owner: false, basic: null, defaultTier: 'device' });
     render(<ReadAloudVoice />);
     await openList();
     fireEvent.click(await screen.findByRole('option', { name: 'Bob (en-GB)' }));
@@ -240,7 +247,7 @@ describe('the Cloud voices tab', () => {
     await screen.findByText('No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.');
   });
   it('a browser on another device uses the computer\'s cloud voice', async () => {
-    install({ owner: false, builtin: null, basic: null, defaultTier: 'device' });
+    install({ owner: false, basic: null, defaultTier: 'device' });
     render(<ReadAloudVoice />);
     fireEvent.click(await screen.findByRole('tab', { name: 'Cloud voices' }));
     await screen.findByText('Uses the cloud voice set up on your computer. It costs a little each time.');
@@ -250,22 +257,12 @@ describe('the Cloud voices tab', () => {
 
 describe('review follow-ups (card 267)', () => {
   const push = (st: any) => { fakeStore.state = st; fakeStore.listeners.forEach((l: () => void) => l()); };
-  it('pressing Download on a row of a family that is not on the computer fetches that whole family (and nothing else)', async () => {
-    install({ mode: 'basic', builtin: { state: 'needs-download', sizeMb: 104 } });
-    fakeStore.start.mockImplementation(async () => { push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'builtin', sizeMb: 104 } }); });
-    render(<ReadAloudVoice />);
-    await openList();
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Download: Kokoro voices (about 104 MB)', hidden: true }))[0]);
-    await waitFor(() => expect(fakeStore.download).toHaveBeenCalledTimes(1));
-    expect(fakeStore.start).toHaveBeenCalledWith('read-aloud-sample', expect.anything(), null, { mode: 'builtin', builtinVoice: 3 });
-    fakeStore.start.mockImplementation(async () => {});
-  });
   it('Download for the picked voice never takes over a pending offer for another voice', async () => {
     install({ mode: 'basic', basic: { state: 'needs-download', sizeMb: 64 } });
     fakeStore.start.mockImplementation(async () => { push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'basic', sizeMb: 64 } }); });
     render(<ReadAloudVoice />);
-    // a stale offer for Kokoro is waiting, then the person picks the basic voice
-    push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'builtin', sizeMb: 104 } });
+    // a stale offer (from a sample of the voice the person had pressed Play on) is waiting, then the person picks another row
+    push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'basic', sizeMb: 64 } });
     await openList();
     fireEvent.click(await screen.findByRole('option', { name: 'Leo (man)' }));
     expect(fakeStore.dismissOffer).toHaveBeenCalled();
@@ -286,12 +283,6 @@ describe('review follow-ups (card 267)', () => {
     fakeStore.stop.mockClear();
     fireEvent.click(screen.getByRole('tab', { name: 'Cloud voices' }));
     expect(fakeStore.stop).toHaveBeenCalled();
-  });
-  it('a Linux computer keeps Kokoro for someone who chose it before', async () => {
-    install({ mode: 'builtin', defaultTier: 'basic', builtinVoice: 3 });
-    render(<ReadAloudVoice />);
-    await screen.findByLabelText('Read-aloud voice', { selector: 'button' });
-    expect(screen.getByLabelText('Read-aloud voice', { selector: 'button' }).textContent).toContain('Kokoro · Sarah');
   });
 });
 
@@ -321,7 +312,7 @@ describe('the grouped list: headings, progress, download turning to play, keys',
     fakeStore.start.mockImplementation(async () => {}); fakeStore.download.mockImplementation(async () => {});
   });
   it('keys: arrows step over the headings, Enter chooses, Right Arrow plays, Escape closes', async () => {
-    const set = install({ mode: 'basic', builtinVoice: 3 });
+    const set = install({ mode: 'basic' });
     render(<EscCloseProvider><ReadAloudVoice /></EscCloseProvider>);
     await waitFor(() => expect(engine.status.available).toBe(true));
     const trigger = await screen.findByLabelText('Read-aloud voice', { selector: 'button' });
@@ -347,11 +338,11 @@ describe('the grouped list: headings, progress, download turning to play, keys',
   it('opens scrolled to the chosen voice, and hovering a row never scrolls the list', async () => {
     const calls: Element[] = [];
     Element.prototype.scrollIntoView = function (this: Element) { calls.push(this); };
-    install({ mode: 'builtin', builtinVoice: 9 });
+    install({ mode: 'basic' });
     render(<ReadAloudVoice />);
     await openList();
     await screen.findByRole('listbox');
-    await waitFor(() => expect(calls.map((c) => c.textContent)).toContain('George (British)'));
+    await waitFor(() => expect(calls.map((c) => c.textContent)).toContain('Bella (woman)'));
     const n = calls.length;
     fireEvent.mouseEnter(screen.getByRole('option', { name: 'Leo (man)' }));
     expect(calls.length).toBe(n);
@@ -361,7 +352,7 @@ describe('the grouped list: headings, progress, download turning to play, keys',
 
 describe('talking speed', () => {
   it('is a slider from 0.5x to 3x that starts at 1.75x when nothing was ever saved', async () => {
-    install({ owner: false, builtin: null, basic: null, defaultTier: 'device' });
+    install({ owner: false, basic: null, defaultTier: 'device' });
     render(<ReadAloudVoice />);
     const slider = await screen.findByRole('slider', { name: 'Talking speed' }) as HTMLInputElement;
     expect([slider.min, slider.max, slider.step]).toEqual(['0.5', '3', '0.25']);
@@ -388,7 +379,7 @@ describe('a device with a very long voice list (stress pin, renderer-lists.md)',
     (globalThis as any).IntersectionObserver = class { observe() {} disconnect() {} unobserve() {} };
     engine.status = { available: true, voices: Array.from({ length: 1200 }, (_, i) => ({ id: `v${i}`, name: `Voice ${i}`, lang: 'en-US' })) };
     install({ mode: 'device', defaultTier: 'device' });
-    (window as any).claude.media.prefsGet = async () => ({ readAloud: { mode: 'device', makerId: null, voice: null, builtinVoice: null, deviceVoice: 'v900', basicVoice: null, speed: 1.75 } });
+    (window as any).claude.media.prefsGet = async () => ({ readAloud: { mode: 'device', makerId: null, voice: null, deviceVoice: 'v900', basicVoice: null, speed: 1.75 } });
     render(<ReadAloudVoice />);
     await waitFor(() => expect(screen.getByLabelText('Read-aloud voice', { selector: 'button' }).textContent).toContain('Voice 900'));
     await openList();

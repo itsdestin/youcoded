@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { sentencesOf, speakableFromElement } from '../src/renderer/components/read-aloud/speakable';
-import { createReadAloudStore, type ReadAloudPlayer } from '../src/renderer/components/read-aloud/store';
+import { createReadAloudStore, effectiveTier, type ReadAloudPlayer } from '../src/renderer/components/read-aloud/store';
 import type { TtsBridge, TtsEvent, DeviceTtsEvent, TtsStatus, TtsSpeakResult, ReadAloudSettings, DeviceVoiceStatus } from '../src/shared/tts-types';
 import type { DeviceVoice } from '../src/renderer/components/read-aloud/device-voice';
 
@@ -19,9 +19,9 @@ describe('what is read out of a message', () => {
   });
 });
 
-const prefs = (over: Partial<ReadAloudSettings> = {}): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null, speed: 1, ...over });
+const prefs = (over: Partial<ReadAloudSettings> = {}): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, speed: 1, ...over });
 const status = (over: Partial<TtsStatus> = {}): TtsStatus => ({
-  settings: prefs(), builtin: { state: 'ready' }, basic: { state: 'ready' }, defaultTier: 'basic',
+  settings: prefs(), basic: { state: 'ready' }, defaultTier: 'basic',
   cloud: { ready: false, reason: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.' }, makers: [], ...over,
 });
 
@@ -55,7 +55,7 @@ function setup(st: TtsStatus, speak?: (req: any) => Promise<TtsSpeakResult>, opt
 describe('the read-aloud store', () => {
   beforeEach(() => vi.useRealTimers());
 
-  it('starts reading a message with the built-in voice and shows it as reading', async () => {
+  it('starts reading a message with the basic voice and shows it as reading', async () => {
     const t = setup(status());
     await t.store.start('m1', 'One. Two.');
     expect(t.store.get().phase).toBe('reading');
@@ -63,11 +63,30 @@ describe('the read-aloud store', () => {
     expect(t.bridge.speak).toHaveBeenCalledWith(expect.objectContaining({ sentences: ['One.', 'Two.'], from: 0 }));
   });
 
-  it('asks first when the built-in voice is not downloaded, and reads after the download', async () => {
-    const t = setup(status({ builtin: { state: 'needs-download', sizeMb: 65 } }), undefined, { prefs: { mode: 'builtin' } });
+  // 2026-12-21: Kokoro was dropped. A choice saved as 'builtin' must read as the basic voice with the default speaker (Bella, "1"), never reach the backend as a Kokoro tier.
+  it("a choice saved as 'builtin' (the dropped Kokoro) reads with the basic voice, not as a missing voice", async () => {
+    const t = setup(status(), undefined, { prefs: { mode: 'builtin' as any, builtinVoice: 9 } as any });
+    await t.store.start('m1', 'One.');
+    const sent = (t.bridge.speak as any).mock.calls[0][0];
+    expect(sent.tier).toBe('basic');
+    expect(sent).not.toHaveProperty('builtinVoice');
+  });
+  it("a saved 'builtin' with the basic voice not downloaded gets the normal first-time offer for the basic voice (its size, then Download)", async () => {
+    const t = setup(status({ basic: { state: 'needs-download', sizeMb: 64 } }), undefined, { prefs: { mode: 'builtin' as any } });
     await t.store.start('m1', 'One.');
     expect(t.store.get().phase).toBe('offer');
-    expect(t.store.get().offer).toEqual({ engine: 'builtin', sizeMb: 65 });
+    expect(t.store.get().offer).toEqual({ engine: 'basic', sizeMb: 64 });
+    expect(t.bridge.speak).not.toHaveBeenCalled();
+  });
+  it('the tier a device reads with is never "builtin", whatever was saved', () => {
+    for (const mode of [null, 'device', 'basic', 'cloud', 'builtin'] as any[]) for (const d of ['basic', 'device'] as const) expect(effectiveTier(mode, d)).not.toBe('builtin');
+    expect(effectiveTier('builtin' as any, 'device')).toBe('basic');
+  });
+  it('asks first when the basic voice is not downloaded, and reads after the download', async () => {
+    const t = setup(status({ basic: { state: 'needs-download', sizeMb: 65 } }), undefined, { prefs: { mode: 'basic' } });
+    await t.store.start('m1', 'One.');
+    expect(t.store.get().phase).toBe('offer');
+    expect(t.store.get().offer).toEqual({ engine: 'basic', sizeMb: 65 });
     expect(t.bridge.speak).not.toHaveBeenCalled();
     await t.store.download();
     expect(t.bridge.download).toHaveBeenCalled();
@@ -76,7 +95,7 @@ describe('the read-aloud store', () => {
   });
 
   it('Not now drops the offer and reads nothing', async () => {
-    const t = setup(status({ builtin: { state: 'needs-download', sizeMb: 65 } }));
+    const t = setup(status({ basic: { state: 'needs-download', sizeMb: 65 } }));
     await t.store.start('m1', 'One.');
     t.store.dismissOffer();
     expect(t.store.get().phase).toBe('idle');
@@ -162,10 +181,10 @@ describe('the read-aloud store', () => {
     expect(t.bridge.speak).not.toHaveBeenCalled();
   });
 
-  it('the built-in voice is asked for by name, with the speaker chosen on this device', async () => {
-    const t = setup(status(), undefined, { prefs: { mode: 'builtin', builtinVoice: 9 } });
+  it('the basic voice is asked for by name, with the speaker chosen on this device', async () => {
+    const t = setup(status(), undefined, { prefs: { mode: 'basic', basicVoice: '5' } });
     await t.store.start('m1', 'One.');
-    expect((t.bridge.speak as any).mock.calls[0][0]).toMatchObject({ tier: 'builtin', builtinVoice: 9 });
+    expect((t.bridge.speak as any).mock.calls[0][0]).toMatchObject({ tier: 'basic', basicVoice: '5' });
   });
 
   it('a device that never chose reads with the YouCoded basic voice on a Linux computer, its own voice on any other computer, and its own voice anywhere the built-in voices cannot run', async () => {
@@ -177,17 +196,17 @@ describe('the read-aloud store', () => {
     await onWindows.store.start('m1', 'One.');
     expect(onWindows.bridge.speak).not.toHaveBeenCalled();
     expect(onWindows.device.speak).toHaveBeenCalled();
-    const onPhone = setup(status({ builtin: null, basic: null, defaultTier: 'device' }));
+    const onPhone = setup(status({ basic: null, defaultTier: 'device' }));
     await onPhone.store.start('m1', 'One.');
     expect(onPhone.bridge.speak).not.toHaveBeenCalled();
     expect(onPhone.device.speak).toHaveBeenCalledWith(expect.objectContaining({ sentences: ['One.'], from: 0, voice: null }));
   });
 
-  it('a saved "built-in" on a device that cannot run it (the Android app) says so and never switches to the device voice behind the user\'s back', async () => {
-    const t = setup(status({ builtin: null }), undefined, { prefs: { mode: 'builtin' } });
+  it('a saved basic voice on a device that cannot run it (the Android app) says so and never switches to the device voice behind the user\'s back', async () => {
+    const t = setup(status({ basic: null }), undefined, { prefs: { mode: 'basic' } });
     await t.store.start('m1', 'One.');
     expect(t.store.get().phase).toBe('failed');
-    expect(t.store.get().error).toContain("built-in voice isn't available on this device");
+    expect(t.store.get().error).toContain("basic voice isn't available on this device");
     expect(t.store.get().error).toContain('Settings');
     expect(t.device.speak).not.toHaveBeenCalled();
     expect(t.bridge.speak).not.toHaveBeenCalled();
@@ -203,8 +222,8 @@ describe('the read-aloud store', () => {
     expect(t.bridge.speak).not.toHaveBeenCalled();
   });
 
-  it('a saved "built-in" whose voice cannot run here shows its reason and never switches', async () => {
-    const t = setup(status({ builtin: { state: 'unavailable', reason: 'The speech engine is missing.' } }), undefined, { prefs: { mode: 'builtin' } });
+  it('a saved basic voice whose voice cannot run here shows its reason and never switches', async () => {
+    const t = setup(status({ basic: { state: 'unavailable', reason: 'The speech engine is missing.' } }), undefined, { prefs: { mode: 'basic' } });
     await t.store.start('m1', 'One.');
     expect(t.store.get().error).toContain('The speech engine is missing.');
     expect(t.device.speak).not.toHaveBeenCalled();
@@ -283,7 +302,7 @@ describe('the read-aloud store', () => {
   });
 
   it('hiding the chat a first-time card belongs to takes the card away', async () => {
-    const t = setup(status({ builtin: { state: 'needs-download', sizeMb: 65 } }), undefined, { prefs: { mode: 'builtin' } });
+    const t = setup(status({ basic: { state: 'needs-download', sizeMb: 65 } }), undefined, { prefs: { mode: 'basic' } });
     await t.store.start('m1', 'One.', 's1');
     expect(t.store.get().phase).toBe('offer');
     t.store.onChatHidden('s1');
@@ -309,18 +328,18 @@ describe('the read-aloud store', () => {
   });
 });
 
-describe('a Built-in reading is never ended by the device engine (owner run, Linux without speech voices)', () => {
+describe('a basic-voice reading is never ended by the device engine (owner run, Linux without speech voices)', () => {
   const noVoices: DeviceVoiceStatus = { available: false, reason: 'This device has no voices installed.', voices: [] };
   it('plays with the built-in voice after the first-time download even though the device engine has no voices', async () => {
-    const t = setup(status({ builtin: { state: 'needs-download', sizeMb: 104 } }), undefined, { prefs: { mode: 'builtin' }, device: noVoices });
+    const t = setup(status({ basic: { state: 'needs-download', sizeMb: 104 } }), undefined, { prefs: { mode: 'basic' }, device: noVoices });
     await t.store.start('m1', 'One.');
     await t.store.download();
     expect(t.store.get().phase).toBe('reading');
-    expect(t.bridge.speak).toHaveBeenCalledWith(expect.objectContaining({ tier: 'builtin' }));
+    expect(t.bridge.speak).toHaveBeenCalledWith(expect.objectContaining({ tier: 'basic' }));
     expect(t.device.status).not.toHaveBeenCalled();
   });
   it('ignores a device-engine failure that arrives during a Built-in reading', async () => {
-    const t = setup(status(), undefined, { prefs: { mode: 'builtin' }, device: noVoices });
+    const t = setup(status(), undefined, { prefs: { mode: 'basic' }, device: noVoices });
     await t.store.start('m1', 'One.');
     const id = (t.bridge.speak as any).mock.calls[0][0].readId;
     t.emitDevice({ type: 'device-error', readId: id, message: "This device's voice stopped." });
@@ -328,7 +347,7 @@ describe('a Built-in reading is never ended by the device engine (owner run, Lin
     expect(t.store.get().phase).toBe('reading');
   });
   it('warms the device engine only when the device voice may be the one used (not once a Built-in or Cloud choice is known)', async () => {
-    const t = setup(status(), undefined, { prefs: { mode: 'builtin' }, device: noVoices });
+    const t = setup(status(), undefined, { prefs: { mode: 'basic' }, device: noVoices });
     await t.store.start('m1', 'One.');
     await t.store.start('m2', 'Two.');
     expect(t.device.prime).toHaveBeenCalledTimes(1); // only the very first tap, before the choice is known
@@ -348,15 +367,15 @@ describe('the YouCoded basic voice and voice samples', () => {
     const t = setup(status(), undefined, { prefs: { mode: 'basic', basicVoice: '6' } });
     await t.store.start('m1', 'One.');
     expect((t.bridge.speak as any).mock.calls[0][0]).toMatchObject({ tier: 'basic', basicVoice: '6' });
-    expect((t.bridge.speak as any).mock.calls[0][0]).not.toHaveProperty('builtinVoice');
+    expect((t.bridge.speak as any).mock.calls[0][0]).not.toHaveProperty('builtinVoice'); // the dropped Kokoro speaker is never sent
   });
-  it('asks first when the basic voice is not downloaded, names its small size, and downloads THAT voice (not Kokoro)', async () => {
+  it('asks first when the basic voice is not downloaded, names its small size, and downloads it', async () => {
     const t = setup(status({ basic: { state: 'needs-download', sizeMb: 64 } }), undefined, { prefs: { mode: 'basic' } });
     await t.store.start('m1', 'One.');
     expect(t.store.get().phase).toBe('offer');
     expect(t.store.get().offer).toEqual({ engine: 'basic', sizeMb: 64 });
     await t.store.download();
-    expect(t.bridge.download).toHaveBeenCalledWith('basic');
+    expect(t.bridge.download).toHaveBeenCalledWith();
     expect((t.bridge.speak as any).mock.calls[0][0].tier).toBe('basic');
   });
   it('a saved "basic" on a device that cannot run it says so and never switches voice behind the user\'s back', async () => {
@@ -377,9 +396,9 @@ describe('the YouCoded basic voice and voice samples', () => {
     const t = setup(status());
     await t.store.start('sample', 'Hi.', null, { mode: 'basic', basicVoice: '1' });
     const first = (t.bridge.speak as any).mock.calls[0][0].readId;
-    await t.store.start('sample', 'Hi.', null, { mode: 'builtin', builtinVoice: 3 });
+    await t.store.start('sample', 'Hi.', null, { mode: 'basic', basicVoice: '3' });
     expect(t.bridge.stop).toHaveBeenCalledWith(first);
-    expect((t.bridge.speak as any).mock.calls[1][0]).toMatchObject({ tier: 'builtin', builtinVoice: 3 });
+    expect((t.bridge.speak as any).mock.calls[1][0]).toMatchObject({ tier: 'basic', basicVoice: '3' });
   });
 });
 
@@ -389,12 +408,12 @@ describe('talking speed', () => {
     const t = setup(status(), undefined, { prefs: { mode: 'basic', speed: 1.8 } });
     await t.store.start('m1', 'One.');
     expect((t.bridge.speak as any).mock.calls[0][0]).toMatchObject({ tier: 'basic', speed: 1.8 });
-    await t.store.start('sample', 'Hi.', null, { mode: 'builtin', builtinVoice: 3 });
-    expect((t.bridge.speak as any).mock.calls[1][0]).toMatchObject({ tier: 'builtin', speed: 1.8 });
+    await t.store.start('sample', 'Hi.', null, { mode: 'basic', basicVoice: '3' });
+    expect((t.bridge.speak as any).mock.calls[1][0]).toMatchObject({ tier: 'basic', speed: 1.8 });
     const d = setup(status(), undefined, { prefs: { mode: 'device', speed: 2.5 } });
     await d.store.start('m1', 'One.');
     expect((d.device.speak as any).mock.calls[0][0]).toMatchObject({ speed: 2.5 });
-    const n = setup(status(), undefined, { prefs: { mode: 'builtin' } });
+    const n = setup(status(), undefined, { prefs: { mode: 'basic' } });
     await n.store.start('m1', 'One.');
     expect((n.bridge.speak as any).mock.calls[0][0]).toMatchObject({ speed: 1 });
   });

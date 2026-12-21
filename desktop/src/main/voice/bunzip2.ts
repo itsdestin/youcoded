@@ -1,6 +1,6 @@
 // A bzip2 reader written in this program, so a voice published only as a .tar.bz2 can be installed on every computer.
 //
-// WHY it exists (card 267, read-aloud tiers): the built-in voice (Kokoro) is published as one .tar.bz2 and nowhere else in a form the speech engine
+// WHY it exists (card 267, read-aloud tiers): the basic voice (KittenTTS) is published as one .tar.bz2 and nowhere else in a form the speech engine
 // takes. voice-assets.ts deliberately ships no bzip2 program (Linux `tar` shells out to one most computers lack), so the app un-bzip2s in-process,
 // exactly as it already un-gzips and un-tars the speech runtime. Decoding is the format described in the bzip2 sources (Huffman, move-to-front,
 // run lengths, an inverse Burrows-Wheeler transform, then the first run-length pass).

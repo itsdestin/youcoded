@@ -15,7 +15,7 @@ export interface RemoteTtsDeps {
 export function createRemoteTtsBridge(d: RemoteTtsDeps): TtsBridge {
   return {
     status: () => d.invoke('tts:status'),
-    download: (engine) => d.invoke('tts:download', engine ? { engine } : undefined),
+    download: () => d.invoke('tts:download'),
     speak: (req) => d.invoke('tts:speak', req),
     stop: async (readId) => { await d.invoke('tts:stop', { readId }).catch(() => {}); return { ok: true as const }; },
     ack: () => { /* the phone's page plays what the answers carry; nothing is pushed to it */ },

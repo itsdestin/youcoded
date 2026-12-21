@@ -22,8 +22,8 @@ vi.mock('../src/main/voice/voice-pin', async (importOriginal) => {
 import { unpackTarBz2 } from '../src/main/voice/tar-bz2'; // in-process stand-in for the worker: the app itself never decodes on its main thread (unpack-off-main-thread.test.ts)
 import { VoiceAssets, type VoiceFileSet, type VoiceAssetProgress, type VoiceFetch } from '../src/main/voice/voice-assets';
 import { VOICE_WRAPPERS } from '../src/main/voice/voice-pin';
-import { READ_ALOUD_VOICE_LIMIT_MB, READ_ALOUD_VOICE_DOWNLOAD_MB, BASIC_VOICE_DOWNLOAD_MB } from '../src/shared/tts-types';
-import { TTS_MODEL_BYTES, TTS_MODEL_MB, ttsFileSet, basicFileSet, basicModelDir, BASIC_VOICE_MB, BASIC_MODEL_FILE } from '../src/main/voice/tts-pin';
+import { BASIC_VOICE_DOWNLOAD_MB } from '../src/shared/tts-types';
+import { basicFileSet, basicModelDir, BASIC_VOICE_MB, BASIC_MODEL_FILE } from '../src/main/voice/tts-pin';
 
 const TAR_BIN = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
 let tmp: string; let userData: string; let served: Map<string, Buffer>; let fetched: string[];
@@ -168,7 +168,7 @@ describe('VoiceAssets file sets: shared lock, disk space and removal', () => {
   });
 });
 
-describe('VoiceAssets file sets published as one .tar.bz2 (the Kokoro voice)', () => {
+describe('VoiceAssets file sets published as one .tar.bz2 (a voice archive)', () => {
   let arcSet: VoiceFileSet; let arcBytes: Buffer;
   beforeEach(() => {
     const stage = path.join(tmp, 'stage-voice'); fs.mkdirSync(path.join(stage, 'kv', 'espeak-ng-data'), { recursive: true });
@@ -218,23 +218,7 @@ describe('VoiceAssets file sets published as one .tar.bz2 (the Kokoro voice)', (
   });
 });
 
-describe('the pinned built-in voice (Kokoro)', () => {
-  it('is one fingerprinted archive from the sherpa-onnx release, within the size the first-time card promises', () => {
-    const s = ttsFileSet('/u');
-    expect(s.archive!.url).toBe('https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-en-v0_19.tar.bz2');
-    expect(s.archive!.digest).toEqual({ algo: 'sha256', encoding: 'hex', digest: 'c9f0dd393615805b0bab050c340834d5e684e732aec91c0e860cd30e982c08bd' });
-    expect(s.archive!.bytes).toBe(TTS_MODEL_BYTES);
-    expect(TTS_MODEL_MB).toBe(READ_ALOUD_VOICE_DOWNLOAD_MB); // the sentence the cards show
-    expect(TTS_MODEL_MB).toBe(104);
-    expect(TTS_MODEL_MB).toBeLessThanOrEqual(READ_ALOUD_VOICE_LIMIT_MB);
-    expect(s.archive!.requiredRelPaths).toEqual(expect.arrayContaining(['model.int8.onnx', 'voices.bin', 'tokens.txt', 'LICENSE', 'espeak-ng-data/phontab']));
-  });
-  it('builds its set under <userData>/voice/tts-model, with the archive folder as the voice folder', () => {
-    const s = ttsFileSet('/u');
-    expect(s.rootDir).toBe(path.join('/u', 'voice', 'tts-model'));
-    expect(s.innerDir).toBe('kokoro-int8-en-v0_19');
-    expect(s.files).toEqual([]);
-  });
+describe('voice installs that replace an older set in the same folder', () => {
   it('a leftover Piper install (another set id) is not mistaken for this voice, and is replaced whole when this installs', async () => {
     const assets = new VoiceAssets(userData, fetchStub, unpackTarBz2);
     const old: VoiceFileSet = { ...set, id: 'vits-piper-en_US-ljspeech-medium@34f390d' };
@@ -253,7 +237,7 @@ describe('the pinned built-in voice (Kokoro)', () => {
   });
 });
 
-// 2026-12-21: the YouCoded basic voice is KittenTTS nano v0.8 (fp32), from the same sherpa-onnx release as Kokoro, run by the same runtime. (It was eSpeak NG as WebAssembly until then.)
+// 2026-12-21: the YouCoded basic voice is KittenTTS nano v0.8 (fp32), from the sherpa-onnx release, run by the runtime voice typing also uses. Kokoro, the bigger voice, was dropped the same day. (It was eSpeak NG as WebAssembly until then.)
 describe('the YouCoded basic voice download (KittenTTS)', () => {
   it('pins the exact archive from the sherpa-onnx release, with its sha256 and real size', () => {
     const b = basicFileSet('/u');
@@ -268,12 +252,11 @@ describe('the YouCoded basic voice download (KittenTTS)', () => {
     expect(b.archive!.requiredRelPaths).toEqual(expect.arrayContaining(['model.fp32.onnx', 'voices.bin', 'tokens.txt', 'LICENSE', 'espeak-ng-data/phontab']));
     expect(JSON.stringify(b)).not.toMatch(/npmjs|espeak-ng-emscripten|standalone/);
   });
-  it('the size the cards promise matches the real archive, and is well under the natural voice', () => {
+  it('the size the cards promise matches the real archive', () => {
     expect(BASIC_VOICE_MB).toBe(BASIC_VOICE_DOWNLOAD_MB);
     expect(BASIC_VOICE_MB).toBe(64);
-    expect(BASIC_VOICE_MB).toBeLessThan(TTS_MODEL_MB);
   });
-  it('downloads, unpacks and counts as installed only with the speech runtime (it shares Kokoro\'s), keeping its licence file; an eSpeak-era folder is replaced whole', async () => {
+  it('downloads, unpacks and counts as installed only with the speech runtime (the one voice typing uses), keeping its licence file; an eSpeak-era folder is replaced whole', async () => {
     const assets = new VoiceAssets(userData, fetchStub, unpackTarBz2);
     // A leftover from the eSpeak build: same folder, different set id and layout.
     const old: VoiceFileSet = { ...basicFileSet(userData), id: 'espeak-ng-emscripten-0.3.5@6b0bac048e12', innerDir: 'package', archive: undefined, files: [] };

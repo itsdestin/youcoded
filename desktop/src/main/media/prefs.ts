@@ -3,28 +3,27 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
-import { BUILTIN_VOICES, SPEED_DEFAULT, clampSpeed, parseBasicVoice, type ReadAloudSettings } from '../../shared/tts-types';
+import { SPEED_DEFAULT, clampSpeed, parseBasicVoice, parseTier, type ReadAloudSettings } from '../../shared/tts-types';
 
 type MediaKind = 'picture' | 'sound' | 'video';
 export interface MediaPrefs {
   v: 1;
   lastMaker: Partial<Record<MediaKind, string>>;
   voice: string | null;
-  /** The Read aloud voice (card 267 task 9): never chosen = the device's own default (a computer: the free built-in voice). */
+  /** The Read aloud voice (card 267 task 9): never chosen = the device's own default (a Linux computer: the basic voice; anything else: its own voice). */
   readAloud: ReadAloudSettings;
 }
-const defaultReadAloud = (): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null, speed: SPEED_DEFAULT });
+const defaultReadAloud = (): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, speed: SPEED_DEFAULT });
 const defaults = (): MediaPrefs => ({ v: 1, lastMaker: {}, voice: null, readAloud: defaultReadAloud() });
 function parseReadAloud(j: any): ReadAloudSettings {
   return {
     // WHY anything unknown means "not chosen" (null), never cloud: a surprise value must never silently turn on a paid voice. null = the device's own default
     // (a Linux computer: the basic voice; any other device: its own voice).
     // WHY 'basic' is just one more accepted word: a file saved before it existed has no basicVoice and keeps its mode, voices and cloud choice untouched (no rewrite, no migration step to get wrong).
-    mode: j?.mode === 'cloud' || j?.mode === 'builtin' || j?.mode === 'device' || j?.mode === 'basic' ? j.mode : null,
+    // WHY parseTier: a file saved while Kokoro existed says mode 'builtin'; that engine is gone, so it reads as 'basic' (the file itself is not rewritten).
+    mode: parseTier(j?.mode),
     makerId: typeof j?.makerId === 'string' ? j.makerId : null,
     voice: typeof j?.voice === 'string' ? j.voice : null,
-    // WHY the range check: only the model's eleven speakers exist; a stray number would fail every built-in reading.
-    builtinVoice: Number.isInteger(j?.builtinVoice) && j.builtinVoice >= 0 && j.builtinVoice < BUILTIN_VOICES.length ? j.builtinVoice : null,
     // WHY the list check: only the offered speakers exist in the downloaded model; and WHY the old eSpeak names ('en-us', 'gmw/en'...) land on null (the default voice)
     // instead of failing: a file saved while the basic voice was eSpeak keeps its mode 'basic' and simply reads in the new default voice.
     basicVoice: parseBasicVoice(j?.basicVoice),

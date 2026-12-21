@@ -69,33 +69,31 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/assistant/general', 'dialog'),
   // Card #267 task 9: the Read-aloud voice card beside Session naming, on Built-in and on Cloud.
   { ...settings('settings/assistant/general#read-aloud-voice', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
-  // 2026-12-20 two-tab card: one dropdown, a play button on every row. Linux default (basic voice), Windows default (device voices), Kokoro not downloaded, each with the list open; then phone width.
+  // 2026-12-20 two-tab card: one dropdown, a play button on every row. Linux default (basic voice), Windows default (device voices), the basic voice not downloaded, each with the list open; then phone width.
   { ...settings('settings/assistant/general#read-aloud-voice-open', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
   { ...settings('settings/assistant/general#read-aloud-voice-windows', 'dialog'), params: { readAloudOs: 'windows' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
   { ...settings('settings/assistant/general#read-aloud-voice-windows-open', 'dialog'), params: { readAloudOs: 'windows' }, open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
-  { ...settings('settings/assistant/general#read-aloud-voice-kokoro-offer', 'dialog'), params: { readAloudDemo: 'kokoro-offer' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
-  { ...settings('settings/assistant/general#read-aloud-voice-kokoro-offer-open', 'dialog'), params: { readAloudDemo: 'kokoro-offer' }, open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
+  { ...settings('settings/assistant/general#read-aloud-voice-basic-offer', 'dialog'), params: { readAloudDemo: 'basic-offer' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
+  { ...settings('settings/assistant/general#read-aloud-voice-basic-offer-open', 'dialog'), params: { readAloudDemo: 'basic-offer' }, open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
   { ...settings('settings/assistant/general#read-aloud-voice-cloud', 'dialog'), params: { readAloudDemo: 'cloud' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
   { ...settings('settings/assistant/general#read-aloud-voice-openrouter', 'dialog'), params: { readAloudDemo: 'openrouter' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
-  // Read-aloud tiers (2026-12-13): This device's own voice (with voices, and with none), the Android app (no Built-in tier, says why), and the phone-width card of each tier.
+  // Read-aloud tiers (2026-12-13): This device's own voice (with voices, and with none), the Android app (no basic voice, says why), and the phone-width card of each tier.
   { ...settings('settings/assistant/general#read-aloud-voice-device', 'dialog'), params: { readAloudDemo: 'device' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
   { ...settings('settings/assistant/general#read-aloud-voice-device-novoice', 'dialog'), params: { readAloudDemo: 'novoice' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
   { ...settings('settings/assistant/general#read-aloud-voice-android', 'dialog'), params: { readAloudDemo: 'phone', platform: 'android' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
-  ...(['', '-device', '-cloud', '-android', '-windows', '-kokoro-offer'] as const).map((k) => ({
+  ...(['', '-device', '-cloud', '-android', '-windows', '-basic-offer'] as const).map((k) => ({
     ...settings(`settings/assistant/general#read-aloud-voice${k}-phone`, 'dialog', 'narrow'),
-    params: (k === '-device' ? { readAloudDemo: 'device' } : k === '-cloud' ? { readAloudDemo: 'cloud' } : k === '-android' ? { readAloudDemo: 'phone', platform: 'android' } : k === '-windows' ? { readAloudOs: 'windows' } : k === '-kokoro-offer' ? { readAloudDemo: 'kokoro-offer' } : {}) as Record<string, string>,
+    params: (k === '-device' ? { readAloudDemo: 'device' } : k === '-cloud' ? { readAloudDemo: 'cloud' } : k === '-android' ? { readAloudDemo: 'phone', platform: 'android' } : k === '-windows' ? { readAloudOs: 'windows' } : k === '-basic-offer' ? { readAloudDemo: 'basic-offer' } : {}) as Record<string, string>,
     viewport: PHONE, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }], newIn: 'after' as const,
   })),
   { ...settings('settings/assistant/general#read-aloud-voice-open-phone', 'dialog', 'narrow'), viewport: PHONE, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
   // The approved Read-aloud voice list (deck 2026-12-21: grouped, with the Talking speed slider), open in each state. The mock's `readAloudVoices` says what is on the computer:
-  // none = neither downloadable voice yet; downloading = the basic voice at 42 percent; absent = everything downloaded (a click on a row's Play puts that row mid-sample).
+  // none = the basic voice not downloaded yet; downloading = the basic voice at 42 percent; absent = downloaded (a click on a row's Play puts that row mid-sample).
   ...([['none-open', { readAloudVoices: 'none' }, []], ['downloading-open', { readAloudVoices: 'downloading' }, []],
     ['ready-open-playing', {}, [{ do: 'click' as const, target: { role: 'button', label: 'Play a sample of Bruno (man)' } }]]] as const).map(([st, params, extra]) => ({
     ...settings(`settings/assistant/general#read-aloud-list-${st}`, 'dialog'), params: params as Record<string, string>,
     open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }, 'Read-aloud voice', ...extra], newIn: 'after' as const,
   })),
-  // scrolled down to the Kokoro group: eleven Down Arrows from the chosen voice, as a keyboard user would
-  { ...settings('settings/assistant/general#read-aloud-list-none-open-scrolled', 'dialog'), params: { readAloudVoices: 'none' } as Record<string, string>, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }, 'Read-aloud voice', ...Array.from({ length: 11 }, () => ({ do: 'key' as const, key: 'ArrowDown' }))], newIn: 'after' as const },
   // phone width, list open (nothing downloaded)
   { ...settings('settings/assistant/general#read-aloud-list-none-open-phone', 'dialog', 'narrow'), params: { readAloudVoices: 'none' } as Record<string, string>, viewport: PHONE, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
   // the closed card with the Talking speed slider

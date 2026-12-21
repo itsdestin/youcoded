@@ -107,7 +107,7 @@ export interface VoiceFileSet {
   /** The folder inside rootDir that holds the files (what the engine is pointed at). */
   innerDir: string;
   files: Array<{ rel: string; url: string; digest: DigestPin; bytes: number }>;
-  /** WHY (card 267, Kokoro): a voice that is published only as ONE .tar.bz2. Then `files` is empty, the archive is downloaded and checked against
+  /** WHY (card 267, the basic voice): a voice that is published only as ONE .tar.bz2. Then `files` is empty, the archive is downloaded and checked against
    *  its digest, unpacked in this program (tar-bz2.ts), and `requiredRelPaths` (inside `innerDir`) must all exist afterwards. */
   archive?: { url: string; digest: DigestPin; bytes: number; /** the size once unpacked, for the free-space check */ unpackedBytes: number; requiredRelPaths: string[] };
 }

@@ -75,7 +75,7 @@ export function ReadAloudDemo({ sessionId }: { sessionId: string }) {
     // WHY the workbench check (card 267 task 11): this is a photo helper. In the real app an address that happened to carry the switch must not start a pretend reading.
     if (!isWorkbenchMode()) return;
     const demo = new URLSearchParams(location.search).get('readAloudDemo');
-    if (!demo || ['cloud', 'openrouter', 'removed', 'device', 'novoice', 'phone', 'browser', 'builtin', 'kokoro-offer'].includes(demo)) return; // these only set the settings card's state (tts-mock.ts)
+    if (!demo || ['cloud', 'openrouter', 'removed', 'device', 'novoice', 'phone', 'browser'].includes(demo)) return; // these only set the settings card's state (tts-mock.ts)
     let tries = 0;
     const t = window.setInterval(() => {
       const els = [...document.querySelectorAll<HTMLElement>('[data-read-key]')].filter((e) => (e.innerText || '').length > 120);

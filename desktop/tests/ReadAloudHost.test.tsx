@@ -10,7 +10,7 @@ import { useIsReading } from '../src/renderer/components/read-aloud/ReadAloudChi
 
 beforeEach(() => {
   (window as any).claude = { tts: {
-    status: async () => ({ settings: { mode: null }, builtin: { state: 'needs-download', sizeMb: 65 }, basic: { state: 'needs-download', sizeMb: 13 }, defaultTier: 'basic', cloud: { ready: false, reason: 'x' }, makers: [] }),
+    status: async () => ({ settings: { mode: null }, basic: { state: 'needs-download', sizeMb: 64 }, defaultTier: 'basic', cloud: { ready: false, reason: 'x' }, makers: [] }),
     download: vi.fn(() => new Promise(() => {})), remove: vi.fn(), speak: vi.fn(async () => ({ ok: true, via: 'builtin' })), stop: vi.fn(async () => ({ ok: true })), ack: vi.fn(),
     onEvent: () => () => {},
   } };
@@ -21,7 +21,7 @@ describe('the Read aloud card with several chats mounted', () => {
     render(<><ReadAloudHost sessionId="s1" visible /><ReadAloudHost sessionId="s2" visible={false} /></>);
     await act(async () => { await readAloud().start('k1', 'Hello there.', 's1'); });
     expect(screen.getAllByRole('dialog', { name: 'Read aloud' })).toHaveLength(1);
-    expect(screen.getByText('One-time download, about 13 MB.')).toBeTruthy();
+    expect(screen.getByText('One-time download, about 64 MB.')).toBeTruthy();
     await act(async () => { await readAloud().stop(); });
   });
 

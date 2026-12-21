@@ -1,16 +1,16 @@
 // The Read-aloud voice card (card 267 task 9), beside Session naming in Assistant settings.
 // Final design (owner, decks 2026-12-20 and 2026-12-21): two tabs, "Built-in voices" and "Cloud voices". The Built-in tab is ONE list grouped by voice family (ReadAloudVoiceList):
-// a heading per family (YouCoded basic / Kokoro / the device's own voices) that says "About 64 MB to download" and then "Downloading 42%", and rows that show only the voice's name plus one
+// a heading per family (YouCoded basic / the device's own voices) that says "About 64 MB to download" and then "Downloading 42%", and rows that show only the voice's name plus one
 // small button (Download until the family is on the computer, then Play/Stop a sample of that voice WITHOUT choosing it). Below the list, a line appears ONLY when there is state to
 // show (a voice that cannot run here and why, a sample or download that failed, a chosen voice that is not downloaded yet); there is no descriptive grey line any more.
 // A Talking speed slider (0.5x to 3x, default 1.75x) sits under both tabs because it applies to every voice.
-// Four engines behind one list: this device's own voices (labelled by system), the YouCoded basic voice (KittenTTS: small and quick), Kokoro (natural, ~104 MB), and
-// Cloud (paid) on its own tab. The saved `mode` is still one of device | basic | builtin | cloud, so older saved choices keep meaning what they did.
+// Three engines: this device's own voices (labelled by system) and the YouCoded basic voice (KittenTTS: small and quick) in one list, and Cloud (paid) on its own tab. The saved `mode` is
+// device | basic | cloud; a choice saved as 'builtin' (Kokoro, dropped 2026-12-21) reads as 'basic' (shared/tts-types.ts parseTier).
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, CARD_LEVEL_1, ErrorState, SegmentedTabs, Select, Slider } from '../ui';
 import { ReadAloudVoiceList, type EngineInfo, type VoiceItem } from './ReadAloudVoiceList';
 import { ProgressBar } from '../ui/ProgressBar';
-import { clampSpeed, BASIC_DEFAULT_VOICE, BASIC_VOICES, BASIC_VOICE_DOWNLOAD_MB, BUILTIN_DEFAULT_VOICE, BUILTIN_VOICES, READ_ALOUD_VOICE_DOWNLOAD_MB, type DeviceVoiceStatus, type ReadAloudSettings, type ReadAloudTier, type TtsBuiltinState, type TtsStatus } from '../../../shared/tts-types';
+import { clampSpeed, BASIC_DEFAULT_VOICE, BASIC_VOICES, BASIC_VOICE_DOWNLOAD_MB, type DeviceVoiceStatus, type ReadAloudSettings, type ReadAloudTier, type TtsVoiceState, type TtsStatus } from '../../../shared/tts-types';
 import { getCapabilities } from '../../platform';
 import { readAloudPrefs } from '../read-aloud/prefs';
 import { effectiveTier, useReadAloud } from '../read-aloud/store';
@@ -22,7 +22,7 @@ const SAMPLE_KEY = 'read-aloud-sample';
 const CLOUD_TEXT = 'Uses a more natural voice from a service you have connected. It costs a little each time.';
 // A phone or tablet browser has no cloud settings of its own: it reads with the computer's.
 const CLOUD_TEXT_BORROWED = 'Uses the cloud voice set up on your computer. It costs a little each time.';
-// WHY a one-line reason when a saved choice cannot run here: hiding a choice without saying why reads as a bug (Kokoro and the basic voice need the computer's speech engine,
+// WHY a one-line reason when a saved choice cannot run here: hiding a choice without saying why reads as a bug (the basic voice needs the computer's speech engine,
 // which the phone app does not ship and a browser cannot run).
 const NOT_HERE = {
   phoneApp: "The built-in voices need a computer, so they aren't offered on this phone. Choose another voice from the list.",
@@ -32,15 +32,14 @@ const speedLabel = (v: number) => `${v}x`;
 const PlayMark = () => <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="currentColor" aria-hidden><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" /></svg>;
 
 /** The list's rows are `<engine>:<voice>`; the voice part is the engine's own id ('' = the device's default voice). */
-type Engine = 'device' | 'basic' | 'builtin';
+type Engine = 'device' | 'basic';
 const rowValue = (e: Engine, voice: string) => `${e}:${voice}`;
 const parseRow = (v: string): { engine: Engine; voice: string } => { const i = v.indexOf(':'); return { engine: v.slice(0, i) as Engine, voice: v.slice(i + 1) }; };
 /** The saved fields a row stands for (also what a sample is read with, so what is heard is what choosing it would give). */
 function settingsFor(v: string): Partial<ReadAloudSettings> {
   const { engine, voice } = parseRow(v);
   if (engine === 'device') return { mode: 'device', deviceVoice: voice === '' ? null : voice };
-  if (engine === 'basic') return { mode: 'basic', basicVoice: voice };
-  return { mode: 'builtin', builtinVoice: Number(voice) };
+  return { mode: 'basic', basicVoice: voice };
 }
 
 export default function ReadAloudVoice() {
@@ -53,7 +52,7 @@ export default function ReadAloudVoice() {
   /** Which row's sample was last started, so only that row's button shows Stop. */
   const [playingRow, setPlayingRow] = useState<string | null>(null);
   /** Which engine's download the person started from a row in the open list, so only its rows show the ring. */
-  const [downloadingEngine, setDownloadingEngine] = useState<'basic' | 'builtin' | null>(null);
+  const [downloadingEngine, setDownloadingEngine] = useState<'basic' | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   const mounted = useRef(true);
   const store = readAloud();
@@ -80,14 +79,13 @@ export default function ReadAloudVoice() {
 
   // WHY null (still asking) counts as not usable: the row waits for the engine's answer instead of saving on a list that has not arrived.
   const deviceUsable = !!device?.available;
-  const stateOf = (e: 'builtin' | 'basic'): TtsBuiltinState | null => (e === 'basic' ? status?.basic : status?.builtin) ?? null;
+  const basicState: TtsVoiceState | null = status?.basic ?? null;
   // WHY optimistic: the choice is painted first and the write follows, as Session naming does; a failed write puts the old choice back.
   const save = (patch: Partial<ReadAloudSettings>) => {
     const before = settings; if (!before) return;
     // WHY refuse here as well as greying the row: a choice must never be saved on a stale or empty voice list (owner: no warning or block when there is no voice to use).
     if (patch.mode === 'device' && !deviceUsable) return;
-    if (patch.mode === 'builtin' && stateOf('builtin')?.state === 'unavailable') return;
-    if (patch.mode === 'basic' && stateOf('basic')?.state === 'unavailable') return;
+    if (patch.mode === 'basic' && basicState?.state === 'unavailable') return;
     setSettings({ ...before, ...patch });
     readAloudPrefs.set(patch).then((r) => { if (mounted.current) setSettings(r); })
       .catch(() => { if (mounted.current) { setSettings(before); setError('That choice could not be saved.'); } });
@@ -105,7 +103,7 @@ export default function ReadAloudVoice() {
 
   // ── The list ───────────────────────────────────────────────────────────────────────────────────────────────────
   const deviceName = deviceEngineName();
-  const canRunBuiltin = !!status?.builtin, canRunBasic = !!status?.basic;
+  const canRunBasic = !!status?.basic;
   const sampleActive = reading.key === SAMPLE_KEY && reading.phase === 'reading';
   function playSample(value: string) {
     // Pressing the row that is playing stops it; pressing any other row starts that one (the store stops the first: one reading at a time).
@@ -127,17 +125,17 @@ export default function ReadAloudVoice() {
       for (const v of device.voices) addRow('device', v.id, `${deviceName} · ${v.name} (${v.lang})`);
     }
   };
-  const basicRows = () => { for (const v of BASIC_VOICES) addRow('basic', v.id, `YouCoded basic · ${v.label}`, stateOf('basic')?.state === 'unavailable'); };
-  const builtinRows = () => { for (const v of BUILTIN_VOICES) addRow('builtin', String(v.id), `Kokoro · ${v.label}`, stateOf('builtin')?.state === 'unavailable'); };
-  // WHY the default engine first: the first rows are what most people use, and the list scrolls.
-  if (defaultTier === 'basic') { if (canRunBasic) basicRows(); deviceRows(); if (canRunBuiltin) builtinRows(); }
-  else { deviceRows(); if (canRunBasic) basicRows(); if (canRunBuiltin) builtinRows(); }
+  const basicRows = () => { for (const v of BASIC_VOICES) addRow('basic', v.id, `YouCoded basic · ${v.label}`, basicState?.state === 'unavailable'); };
+  // WHY the default engine first (owner, 2026-12-21): the first rows are what most people use, and the list scrolls. Linux defaults to the basic voice (most Linux machines have no
+  // speech voice installed), so it comes first there; everywhere else the device's own voices come first and the basic voice second.
+  if (defaultTier === 'basic') { if (canRunBasic) basicRows(); deviceRows(); }
+  else { deviceRows(); if (canRunBasic) basicRows(); }
 
   // ── What the list needs to know about each family ───────────────────────────────────────────────────────────────────────────────────────
   const engineInfo = (e: Engine): EngineInfo => {
-    const title = e === 'device' ? deviceName : e === 'basic' ? 'YouCoded basic' : 'Kokoro';
+    const title = e === 'device' ? deviceName : 'YouCoded basic';
     if (e === 'device') return { engine: e, title, state: !device ? 'checking' : device.available ? 'ready' : 'unavailable' };
-    const st = stateOf(e);
+    const st = basicState;
     // WHY the store's live answer wins: while a download the person started is running, the status the page asked for earlier still says "needs download".
     if (sampleHere && downloadingEngine === e && reading.phase === 'downloading') return { engine: e, title, state: 'downloading', percent: reading.percent };
     const failed = sampleHere && downloadingEngine === e && reading.phase === 'offer' && !!reading.downloadFailed;
@@ -146,10 +144,10 @@ export default function ReadAloudVoice() {
     if (st.state === 'downloading') return { engine: e, title, state: 'downloading', percent: st.percent };
     return { engine: e, title, state: 'ready' };
   };
-  const downloadEngine = async (e: 'basic' | 'builtin') => {
+  const downloadEngine = async (e: 'basic') => {
     // WHY the same path as the Download strip: asking for a sample of that engine's default voice gets the store's first-time offer, which download() then answers; the sample plays when it is done.
     setDownloadingEngine(e);
-    const value = e === 'basic' ? rowValue('basic', BASIC_DEFAULT_VOICE) : rowValue('builtin', String(BUILTIN_DEFAULT_VOICE));
+    const value = rowValue('basic', BASIC_DEFAULT_VOICE);
     const cur = store.get();
     if (cur.key === SAMPLE_KEY && cur.phase === 'offer' && cur.offer?.engine === e) await store.download();
     else { if (cur.key === SAMPLE_KEY && cur.phase === 'offer') store.dismissOffer(); setPlayingRow(value); await store.start(SAMPLE_KEY, SAMPLE_TEXT, null, settingsFor(value)); if (store.get().phase === 'offer') await store.download(); }
@@ -157,29 +155,27 @@ export default function ReadAloudVoice() {
   };
 
   const selected: string = tier === 'basic' ? rowValue('basic', settings.basicVoice ?? BASIC_DEFAULT_VOICE)
-    : tier === 'builtin' ? rowValue('builtin', String(settings.builtinVoice ?? BUILTIN_DEFAULT_VOICE))
     : rowValue('device', device?.voices.some((v) => v.id === settings.deviceVoice) ? settings.deviceVoice! : '');
   // WHY the saved voice is kept in the list even when it cannot run here: the trigger must still say what is saved, with its reason below, not a blank.
   if (tier !== 'cloud' && !rows.some((r) => r.value === selected)) {
     const { engine, voice: v } = parseRow(selected);
-    const name = engine === 'builtin' ? `Kokoro · ${BUILTIN_VOICES.find((x) => String(x.id) === v)?.label ?? ''}` : engine === 'basic' ? `YouCoded basic · ${BASIC_VOICES.find((x) => x.id === v)?.label ?? ''}` : `${deviceName} · Default`;
+    const name = engine === 'basic' ? `YouCoded basic · ${BASIC_VOICES.find((x) => x.id === v)?.label ?? ''}` : `${deviceName} · Default`;
     rows.push({ engine, value: selected, label: name, disabled: true });
   }
-  const selectedEngine: Engine = tier === 'basic' ? 'basic' : tier === 'builtin' ? 'builtin' : 'device';
-  const selectedState: TtsBuiltinState | null = selectedEngine === 'device' ? null : stateOf(selectedEngine);
+  const selectedEngine: Engine = tier === 'basic' ? 'basic' : 'device';
+  const selectedState: TtsVoiceState | null = selectedEngine === 'device' ? null : basicState;
 
   // ── The one line under the list ────────────────────────────────────────────────────────────────────────────────
   const sampleHere = reading.key === SAMPLE_KEY;
   const sampleFailed = sampleHere && reading.phase === 'failed' ? reading.error : null;
-  const downloadMb = (e: 'builtin' | 'basic') => (stateOf(e)?.state === 'needs-download' ? (stateOf(e) as { sizeMb: number }).sizeMb : e === 'basic' ? BASIC_VOICE_DOWNLOAD_MB : READ_ALOUD_VOICE_DOWNLOAD_MB);
-  // WHY the sample starts the download (not the pick): choosing a voice must never begin a 100 MB download by surprise. The one-line strip says the size and has a Download
+  const downloadMb = basicState?.state === 'needs-download' ? basicState.sizeMb : BASIC_VOICE_DOWNLOAD_MB;
+  // WHY the sample starts the download (not the pick): choosing a voice must never begin a 64 MB download by surprise. The one-line strip says the size and has a Download
   // button; pressing it asks the store for a sample of the picked voice, which answers with the same first-time offer a real reading would, then downloads and plays it.
   const pendingOffer = sampleHere && reading.phase === 'offer' ? reading.offer : null;
   const downloadSelected = async () => {
     const cur = store.get();
     // WHY the engine check: a sample offer for ANOTHER voice may be waiting (its row's play was pressed); Download here must fetch the voice this line names, never that one.
-    const wanted = selectedEngine === 'basic' ? 'basic' : 'builtin';
-    if (cur.key === SAMPLE_KEY && cur.phase === 'offer' && cur.offer?.engine === wanted) await store.download();
+    if (cur.key === SAMPLE_KEY && cur.phase === 'offer' && cur.offer?.engine === 'basic') await store.download();
     else {
       if (cur.key === SAMPLE_KEY && cur.phase === 'offer') store.dismissOffer();
       setPlayingRow(selected); await store.start(SAMPLE_KEY, SAMPLE_TEXT, null, settingsFor(selected)); if (store.get().phase === 'offer') await store.download(); }
@@ -196,7 +192,7 @@ export default function ReadAloudVoice() {
     // WHY drawn here: pressing play on a row whose voice is not on the computer has no chat to show the first-time card in, so the answer is this line, naming that voice's size.
     line = (
       <div className="flex items-center justify-between gap-3">
-        <p className="text-2xs text-fg-muted min-w-0">{pendingOffer.engine === 'basic' ? 'The YouCoded basic voice' : 'Kokoro'} is not downloaded yet (about {pendingOffer.sizeMb} MB).</p>
+        <p className="text-2xs text-fg-muted min-w-0">The YouCoded basic voice is not downloaded yet (about {pendingOffer.sizeMb} MB).</p>
         <Button variant="primary" size="sm" className="shrink-0" onClick={() => { void store.download().then(() => loadStatus()); }}>Download</Button>
       </div>
     );
@@ -212,7 +208,7 @@ export default function ReadAloudVoice() {
   } else if (selectedState?.state === 'needs-download') {
     line = (
       <div className="flex items-center justify-between gap-3">
-        <p className="text-2xs text-fg-muted min-w-0">Not downloaded yet (about {downloadMb(selectedEngine as 'builtin' | 'basic')} MB).</p>
+        <p className="text-2xs text-fg-muted min-w-0">Not downloaded yet (about {downloadMb} MB).</p>
         <Button variant="primary" size="sm" className="shrink-0" onClick={() => { void downloadSelected(); }}>Download</Button>
       </div>
     );
@@ -224,8 +220,8 @@ export default function ReadAloudVoice() {
   const tab: 'builtin' | 'cloud' = tier === 'cloud' ? 'cloud' : 'builtin';
   // WHY the first usable voice when coming back from Cloud: only one choice is saved, so "Built-in voices" must land on a voice that works, the device's default engine first.
   const backToBuiltin = () => {
-    const usable = (t: 'basic' | 'device' | 'builtin') => t === 'device' ? deviceUsable : t === 'basic' ? !!stateOf('basic') && stateOf('basic')!.state !== 'unavailable' : !!stateOf('builtin') && stateOf('builtin')!.state !== 'unavailable';
-    const pick = ([defaultTier, 'basic', 'device', 'builtin'] as const).find(usable);
+    const usable = (t: 'basic' | 'device') => t === 'device' ? deviceUsable : !!basicState && basicState.state !== 'unavailable';
+    const pick = ([defaultTier, 'basic', 'device'] as const).find(usable);
     if (pick) save({ mode: pick });
   };
 
@@ -257,7 +253,7 @@ export default function ReadAloudVoice() {
           <div className="space-y-2">
             <ReadAloudVoiceList aria-label="Read-aloud voice" value={selected} valueLabel={rows.find((r) => r.value === selected)?.label ?? ''}
               items={rows.map((r): VoiceItem => ({ value: r.value, engine: r.engine, name: r.label.includes(' · ') ? r.label.slice(r.label.indexOf(' · ') + 3) : r.label, disabled: r.disabled }))}
-              engines={(['basic', 'device', 'builtin'] as const).filter((e) => rows.some((r) => r.engine === e)).sort((x, y) => rows.findIndex((r) => r.engine === x) - rows.findIndex((r) => r.engine === y)).map(engineInfo)}
+              engines={(['basic', 'device'] as const).filter((e) => rows.some((r) => r.engine === e)).sort((x, y) => rows.findIndex((r) => r.engine === x) - rows.findIndex((r) => r.engine === y)).map(engineInfo)}
               playingValue={sampleActive ? playingRow : null}
               onChange={(v) => { stopSample(); if (store.get().key === SAMPLE_KEY && store.get().phase === 'offer') store.dismissOffer(); save(settingsFor(v)); }}
               onPlay={playSample} onDownload={(e) => { if (e !== 'device') void downloadEngine(e); }} onOpenChange={(o) => { if (!o) stopSample(); }} />

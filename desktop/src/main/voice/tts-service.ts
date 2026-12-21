@@ -1,11 +1,11 @@
-// The computer's side of the built-in read-aloud voice (card 267 task 9). Owns: whether the voice is on this computer, its one-time
+// The computer's side of the read-aloud basic voice (card 267 task 9). Owns: whether the voice is on this computer, its one-time
 // download, ONE speaking process (tts-worker.ts) started on first use and let go after ten idle minutes, and sending its sound to the window
 // that asked. The sound is for that window alone — never broadcast.
-import { BUILTIN_VOICES, BUILTIN_DEFAULT_VOICE, BASIC_DEFAULT_VOICE, clampSpeed, parseBasicVoice } from '../../shared/tts-types';
-import type { TtsBuiltinState, TtsEvent, TtsSpeakRequest, TtsSpeakResult } from '../../shared/tts-types';
+import { BASIC_DEFAULT_VOICE, clampSpeed, parseBasicVoice } from '../../shared/tts-types';
+import type { TtsVoiceState, TtsEvent, TtsSpeakRequest, TtsSpeakResult } from '../../shared/tts-types';
 import type { VoiceAssetProgress, VoiceFileSet } from './voice-assets';
 import type { TtsWorkerIn, TtsWorkerOut } from './tts-worker';
-import { TTS_AHEAD, TTS_MODEL_MB } from './tts-pin';
+import { TTS_AHEAD } from './tts-pin';
 
 /** One loaded voice is a few hundred MB of memory; ten idle minutes and it goes (same as voice typing's engine). */
 export const TTS_IDLE_UNLOAD_MS = 10 * 60 * 1000;
@@ -15,8 +15,7 @@ const TTS_STUCK_MS = 8_000;
 /** The longest silence, while the page is waiting for sound, before a reading ends with a notice (owner report 2026-12-19: nothing ever arrived and nothing ever said so).
  *  WHY counted from the last sign of life (the speak, the last sound, the page finishing one) and not from the start: a slow machine reading a long reply is slow, not stuck. */
 const TTS_SILENCE_MS = 60_000;
-// WHY a name per voice: with two voices on one card, "the built-in voice" would not say which one went quiet.
-const VOICE_NAME = { kokoro: 'The built-in voice', basic: 'The basic voice' } as const;
+const VOICE_NAME = 'The basic voice';
 
 export interface TtsWorkerHandle {
   send(m: TtsWorkerIn): void;
@@ -26,11 +25,8 @@ export interface TtsWorkerHandle {
 }
 
 export interface TtsServiceDeps {
-  /** Which voice this service is. WHY two services, not one with a switch: Kokoro and the basic voice are separate downloads with separate processes, so one being
-   *  idle, stuck or removed never touches the other. Absent = Kokoro. */
-  kind?: 'kokoro' | 'basic';
-  /** The first-time card's size sentence for this voice's download (MB). Absent = Kokoro's. */
-  sizeMb?: number;
+  /** The first-time card's size sentence for this voice's download (MB). */
+  sizeMb: number;
   fileSet: VoiceFileSet;
   assets: { fileSetInstalled(set: VoiceFileSet): boolean; removeFileSet(set: VoiceFileSet): Promise<void>; installFileSet(set: VoiceFileSet, on: (p: VoiceAssetProgress) => void): Promise<void> };
   spawnWorker(): TtsWorkerHandle;
@@ -54,7 +50,7 @@ export class TtsService {
   private watchdog: ReturnType<typeof setTimeout> | null = null;
   constructor(private readonly d: TtsServiceDeps) {}
 
-  builtinState(): TtsBuiltinState {
+  voiceState(): TtsVoiceState {
     const why = this.d.unsupportedReason();
     if (why) return { state: 'unavailable', reason: why };
     if (this.dl) return this.dl;
@@ -62,7 +58,7 @@ export class TtsService {
     // A few seconds old is fine for a card; `speak` still checks the disk itself, and a finished download clears this.
     const now = Date.now();
     if (!this.installedCache || now - this.installedCache.at > 5000) this.installedCache = { at: now, installed: this.d.assets.fileSetInstalled(this.d.fileSet) };
-    return this.installedCache.installed ? { state: 'ready' } : { state: 'needs-download', sizeMb: this.d.sizeMb ?? TTS_MODEL_MB };
+    return this.installedCache.installed ? { state: 'ready' } : { state: 'needs-download', sizeMb: this.d.sizeMb };
   }
   private installedCache: { at: number; installed: boolean } | null = null;
 
@@ -70,8 +66,8 @@ export class TtsService {
   download(windowId: number): Promise<{ ok: boolean; error?: string }> {
     // WHY every window that asked: a second window pressing Download joins the first, and must see the same progress, not a card stuck at 0.
     this.waiting.add(windowId);
-    if (this.downloading) { this.d.deliver(windowId, { type: 'readiness', state: this.builtinState() }); return this.downloading; }
-    const push = () => { for (const w of this.waiting) if (this.d.isWindowAlive(w)) this.d.deliver(w, { type: 'readiness', state: this.builtinState() }); };
+    if (this.downloading) { this.d.deliver(windowId, { type: 'readiness', state: this.voiceState() }); return this.downloading; }
+    const push = () => { for (const w of this.waiting) if (this.d.isWindowAlive(w)) this.d.deliver(w, { type: 'readiness', state: this.voiceState() }); };
     this.dl = { state: 'downloading', percent: 0 };
     push();
     this.downloading = this.d.assets.installFileSet(this.d.fileSet, (p) => {
@@ -101,15 +97,9 @@ export class TtsService {
     this.armIdle();
     // WHY clamped here too: a phone or an old page can send anything, and a speed outside what the model was made for is garbled or rejected.
     const speed = clampSpeed(req.speed);
-    if (this.d.kind === 'basic') {
-      // WHY the list check: the basic voice's speaker comes from the page as text; only the eight real ones reach the model, and anything else (including the old eSpeak
-      // names a saved choice may still carry) reads in the default voice instead of failing the reading.
-      const sid = Number(parseBasicVoice(req.basicVoice) ?? BASIC_DEFAULT_VOICE);
-      w.send({ type: 'speak', readId: req.readId, sentences: req.sentences, from: req.from, sid, speed });
-      return { ok: true, via: 'builtin' };
-    }
-    // WHY the range check: the page sends the speaker; only the model's eleven are real, and anything else would make the engine fail mid-reading.
-    const sid = Number.isInteger(req.builtinVoice) && req.builtinVoice! >= 0 && req.builtinVoice! < BUILTIN_VOICES.length ? req.builtinVoice! : BUILTIN_DEFAULT_VOICE;
+    // WHY the list check: the basic voice's speaker comes from the page as text; only the eight real ones reach the model, and anything else (including the old eSpeak
+    // names a saved choice may still carry) reads in the default voice instead of failing the reading.
+    const sid = Number(parseBasicVoice(req.basicVoice) ?? BASIC_DEFAULT_VOICE);
     w.send({ type: 'speak', readId: req.readId, sentences: req.sentences, from: req.from, sid, speed });
     return { ok: true, via: 'builtin' };
   }
@@ -146,7 +136,7 @@ export class TtsService {
       this.worker = null; this.outstanding = 0; this.clearWatchdog();
       if (this.idle) clearTimeout(this.idle);
       const r = this.reading; this.reading = null;
-      if (r) this.d.deliver(r.windowId, { type: 'error', readId: r.readId, message: `${VOICE_NAME[this.d.kind ?? 'kokoro']} stopped unexpectedly (exit code ${code ?? 'unknown'}).` });
+      if (r) this.d.deliver(r.windowId, { type: 'error', readId: r.readId, message: `${VOICE_NAME} stopped unexpectedly (exit code ${code ?? 'unknown'}).` });
     });
     return w;
   }
@@ -193,7 +183,7 @@ export class TtsService {
       if (this.reading?.readId !== readId) return;
       const first = this.reading.made === 0;
       this.reading = null;
-      this.d.deliver(windowId, { type: 'error', readId, message: first ? `${VOICE_NAME[this.d.kind ?? 'kokoro']} took too long to start. Try again.` : `${VOICE_NAME[this.d.kind ?? 'kokoro']} stopped responding. Try again.` });
+      this.d.deliver(windowId, { type: 'error', readId, message: first ? `${VOICE_NAME} took too long to start. Try again.` : `${VOICE_NAME} stopped responding. Try again.` });
       this.letGo(); // whatever it is doing is not coming back; the next reading starts a fresh process
     }, TTS_SILENCE_MS);
     (this.watchdog as { unref?: () => void }).unref?.();

@@ -10,7 +10,7 @@ import { ErrorState } from '../ui/states';
 import { readAloud } from './instance';
 import { useReadAloud } from './store';
 import { ReadAloudDemo } from './ReadAloudChip';
-import { READ_ALOUD_VOICE_DOWNLOAD_MB } from '../../../shared/tts-types';
+import { BASIC_VOICE_DOWNLOAD_MB } from '../../../shared/tts-types';
 import { useEscClose } from '../../hooks/use-esc-close';
 
 /** Where to draw the card: just under the message it was asked for, clamped into the window. */
@@ -48,8 +48,8 @@ export function ReadAloudHost({ sessionId, visible }: { sessionId: string; visib
         <>
           <p className="text-xs font-semibold text-fg mb-1.5">Read messages aloud</p>
           <p className="text-2xs text-fg-2 leading-snug">Right-click a message and it is read out loud. The voice runs on this computer, so your messages never leave it.</p>
-          {/* WHY the size now: the voice changed to Kokoro (2026-12-13) and is about 104 MB, over the old unstated "under 100 MB"; the number is pinned to the real archive (tests/tts-assets.test.ts). */}
-          <p className="text-2xs text-fg-muted mt-2">One-time download, about {s.offer?.sizeMb ?? READ_ALOUD_VOICE_DOWNLOAD_MB} MB.</p>
+          {/* WHY the size: the basic voice is about 64 MB; the number is pinned to the real archive (tests/tts-assets.test.ts). */}
+          <p className="text-2xs text-fg-muted mt-2">One-time download, about {s.offer?.sizeMb ?? BASIC_VOICE_DOWNLOAD_MB} MB.</p>
           <div className="flex justify-end gap-2 mt-3">
             <Button variant="secondary" size="sm" onClick={() => store.dismissOffer()}>Not now</Button>
             <Button variant="primary" size="sm" onClick={() => { void store.download(); }}>Download</Button>

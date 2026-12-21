@@ -1,4 +1,4 @@
-// The computer's side of the built-in read-aloud voice (src/main/voice/tts-service.ts): when it is ready, the one-time download,
+// The computer's side of the basic read-aloud voice (src/main/voice/tts-service.ts): when it is ready, the one-time download,
 // the separate speaking process, who gets the audio, and letting go of the process when idle. Fakes only: no sherpa, no network.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { TtsService, TTS_IDLE_UNLOAD_MS, type TtsWorkerHandle } from '../src/main/voice/tts-service';
@@ -8,7 +8,7 @@ import type { VoiceAssetProgress, VoiceFileSet } from '../src/main/voice/voice-a
 afterEach(() => vi.useRealTimers());
 const set = { id: 'v', label: 'the read-aloud voice', rootDir: '/x', innerDir: 'v', files: [] } as VoiceFileSet;
 
-function build(over: { installed?: boolean; platformOk?: boolean; kind?: 'kokoro' | 'basic' } = {}) {
+function build(over: { installed?: boolean; platformOk?: boolean } = {}) {
   let installed = over.installed ?? true;
   let removed = 0;
   const pushed: Array<[number, TtsEvent]> = [];
@@ -17,7 +17,7 @@ function build(over: { installed?: boolean; platformOk?: boolean; kind?: 'kokoro
   let finishInstall: (() => void) | null = null;
   const alive = new Set([1, 2]);
   const svc = new TtsService({
-    kind: over.kind, sizeMb: over.kind === 'basic' ? 64 : undefined,
+    sizeMb: 64,
     fileSet: set,
     assets: {
       fileSetInstalled: () => installed,
@@ -39,22 +39,10 @@ function build(over: { installed?: boolean; platformOk?: boolean; kind?: 'kokoro
 }
 const speak = (over: Record<string, unknown> = {}) => ({ readId: 'r1', sentences: ['One.', 'Two.'], from: 0, ...over });
 
-describe('TtsService speakers', () => {
-  it('passes the chosen built-in speaker to the voice, and falls back to Sarah for anything that is not one of the eleven', async () => {
-    const t = build();
-    await t.svc.speak(1, speak({ builtinVoice: 9 }));
-    expect(t.workers[0].sent[0]).toMatchObject({ sid: 9 });
-    await t.svc.speak(1, speak({ readId: 'r2', builtinVoice: 99 }));
-    expect(t.workers[0].sent[1]).toMatchObject({ sid: 3 });
-    await t.svc.speak(1, speak({ readId: 'r3', builtinVoice: -1 }));
-    expect(t.workers[0].sent[2]).toMatchObject({ sid: 3 });
-  });
-});
-
 describe('TtsService as the YouCoded basic voice', () => {
-  it('passes the chosen speaker as a number (0-7), and reads in Bella (1) for anything not offered, including the old eSpeak names', async () => {
-    const t = build({ kind: 'basic' });
-    await t.svc.speak(1, speak({ basicVoice: '6', builtinVoice: 9 }));
+  it('passes the chosen speaker as a number (0-7), and reads in Bella (1) for anything not offered, including the old eSpeak names and a saved Kokoro speaker number', async () => {
+    const t = build();
+    await t.svc.speak(1, speak({ basicVoice: '6', builtinVoice: 9 }) /* an old Kokoro speaker is ignored */);
     expect(t.workers[0].sent[0]).toMatchObject({ sid: 6 });
     expect(t.workers[0].sent[0]).not.toHaveProperty('voice');
     for (const [i, odd] of ['gmw/en', 'en-us', '../x', '8', ''].entries()) {
@@ -65,11 +53,11 @@ describe('TtsService as the YouCoded basic voice', () => {
     expect(t.workers[0].sent[6]).toMatchObject({ sid: 1 });
   });
   it('tells the first-time card its own (small) download size', () => {
-    expect(build({ kind: 'basic', installed: false }).svc.builtinState()).toEqual({ state: 'needs-download', sizeMb: 64 });
+    expect(build({ installed: false }).svc.voiceState()).toEqual({ state: 'needs-download', sizeMb: 64 });
   });
   it('names itself, not "the built-in voice", when it goes quiet', async () => {
     vi.useFakeTimers();
-    const t = build({ kind: 'basic' });
+    const t = build();
     await t.svc.speak(1, speak());
     await vi.advanceTimersByTimeAsync(61_000);
     const err = t.pushed.find(([, e]) => e.type === 'error')![1] as { message: string };
@@ -81,12 +69,12 @@ describe('TtsService as the YouCoded basic voice', () => {
 describe('TtsService', () => {
   it('says needs-download (with the size) until the voice is on this computer, then ready', () => {
     const t = build({ installed: false });
-    expect(t.svc.builtinState()).toMatchObject({ state: 'needs-download', sizeMb: expect.any(Number) });
-    expect(build().svc.builtinState()).toEqual({ state: 'ready' });
+    expect(t.svc.voiceState()).toMatchObject({ state: 'needs-download', sizeMb: expect.any(Number) });
+    expect(build().svc.voiceState()).toEqual({ state: 'ready' });
   });
 
   it('is unavailable, with the specific reason, on a computer the speech engine is not published for', () => {
-    expect(build({ platformOk: false }).svc.builtinState()).toEqual({ state: 'unavailable', reason: 'Not available on this computer (win32 arm64).' });
+    expect(build({ platformOk: false }).svc.voiceState()).toEqual({ state: 'unavailable', reason: 'Not available on this computer (win32 arm64).' });
   });
 
   it('reading before the download answers "needs download" and starts no process', async () => {
@@ -100,11 +88,11 @@ describe('TtsService', () => {
     const done = t.svc.download(1);
     await vi.waitFor(() => expect(t.progress()).toBeTruthy());
     t.progress()({ phase: 'downloading', receivedBytes: 1, totalBytes: 2, percent: 50 });
-    expect(t.svc.builtinState()).toEqual({ state: 'downloading', percent: 50 });
+    expect(t.svc.voiceState()).toEqual({ state: 'downloading', percent: 50 });
     t.progress()({ phase: 'unpacking' });
-    expect(t.svc.builtinState()).toEqual({ state: 'unpacking' });
+    expect(t.svc.voiceState()).toEqual({ state: 'unpacking' });
     t.finish(); await done;
-    expect(t.svc.builtinState()).toEqual({ state: 'ready' });
+    expect(t.svc.voiceState()).toEqual({ state: 'ready' });
     expect(t.pushed.every(([id]) => id === 1)).toBe(true);
     expect(t.pushed.map(([, e]) => (e as any).state?.state)).toEqual(expect.arrayContaining(['downloading', 'unpacking', 'ready']));
   });
@@ -116,14 +104,14 @@ describe('TtsService', () => {
     t.progress()({ phase: 'error', message: 'Could not download the voice: HTTP 503' });
     (t.svc as any).__fail(new Error('Could not download the voice: HTTP 503'));
     expect(await done).toEqual({ ok: false, error: 'Could not download the voice: HTTP 503' });
-    expect(t.svc.builtinState()).toMatchObject({ state: 'needs-download' });
+    expect(t.svc.voiceState()).toMatchObject({ state: 'needs-download' });
   });
 
   it('forwards speaking to ONE process and sends its sound to the window that asked, nobody else', async () => {
     const t = build();
     expect(await t.svc.speak(1, speak())).toEqual({ ok: true, via: 'builtin' });
     expect(t.workers.length).toBe(1);
-    expect(t.workers[0].sent[0]).toEqual({ type: 'speak', readId: 'r1', sentences: ['One.', 'Two.'], from: 0, sid: 3, speed: 1.75 });
+    expect(t.workers[0].sent[0]).toEqual({ type: 'speak', readId: 'r1', sentences: ['One.', 'Two.'], from: 0, sid: 1, speed: 1.75 });
     const samples = new Float32Array([0.5]);
     t.workers[0].emit({ type: 'chunk', readId: 'r1', seq: 0, sentence: 0, sampleRate: 22050, samples });
     t.workers[0].emit({ type: 'done', readId: 'r1' });
@@ -251,7 +239,7 @@ describe('TtsService: an engine that is stuck', () => {
     const t = build();
     await t.svc.speak(1, speak({ readId: 'r1' }));
     vi.advanceTimersByTime(61 * MIN);
-    expect(t.pushed.filter(([, e]) => e.type === 'error')).toEqual([[1, { type: 'error', readId: 'r1', message: 'The built-in voice took too long to start. Try again.' }]]);
+    expect(t.pushed.filter(([, e]) => e.type === 'error')).toEqual([[1, { type: 'error', readId: 'r1', message: 'The basic voice took too long to start. Try again.' }]]);
     expect(t.workers[0].killed).toBe(true);
     await t.svc.speak(1, speak({ readId: 'r2' }));
     expect(t.workers).toHaveLength(2);
@@ -275,7 +263,7 @@ describe('TtsService: an engine that is stuck', () => {
     for (let n = 0; n < 4; n++) { vi.advanceTimersByTime(50 * MIN); t.workers[0].emit(chunk(n)); t.svc.ack(1, 'r1', n); }
     expect(t.pushed.filter(([, e]) => e.type === 'error')).toEqual([]);
     vi.advanceTimersByTime(61 * MIN);
-    expect(t.pushed.filter(([, e]) => e.type === 'error')).toEqual([[1, { type: 'error', readId: 'r1', message: 'The built-in voice stopped responding. Try again.' }]]);
+    expect(t.pushed.filter(([, e]) => e.type === 'error')).toEqual([[1, { type: 'error', readId: 'r1', message: 'The basic voice stopped responding. Try again.' }]]);
     expect(t.workers[0].killed).toBe(true);
   });
   it('does not count while the page has no room for more sound (the voice is waiting for it, not stuck)', async () => {
@@ -302,19 +290,19 @@ describe('TtsService: an engine that is stuck', () => {
   // Review item 8: the settings card asks for the state on every status call, and each answer was synchronous disk reads on the main thread.
   it('answers the state from a short cache: many status calls read the disk once, and a finished download clears it', async () => {
     const t = build({ installed: false });
-    for (let i = 0; i < 20; i++) t.svc.builtinState();
+    for (let i = 0; i < 20; i++) t.svc.voiceState();
     expect(t.reads.n).toBe(1);
     const d = t.svc.download(1);
     await vi.waitFor(() => expect(t.progress()).toBeTruthy());
     t.finish(); await d;
-    expect(t.svc.builtinState()).toMatchObject({ state: 'ready' });
+    expect(t.svc.voiceState()).toMatchObject({ state: 'ready' });
   });
 });
 
 describe('TtsService talking speed', () => {
-  it('sends the reading\'s speed to the process for both voices: 1.75 when none, held inside 0.5-3', async () => {
-    for (const kind of ['kokoro', 'basic'] as const) {
-      const t = build({ kind });
+  it('sends the reading\'s speed to the process: 1.75 when none, held inside 0.5-3', async () => {
+    {
+      const t = build();
       await t.svc.speak(1, speak({ readId: 'a', speed: 1.5 }));
       await t.svc.speak(1, speak({ readId: 'b' }));
       await t.svc.speak(1, speak({ readId: 'c', speed: 40 }));

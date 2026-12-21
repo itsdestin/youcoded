@@ -1,5 +1,5 @@
 // The Read-aloud voice list (card 267, owner-approved design, deck 2026-12-21): the Built-in tab's ONE dropdown, grouped by voice family.
-//   - A heading per family (YouCoded basic / Kokoro / <this device's> voices). While the family is not on the computer the heading says "About 64 MB to download", then "Downloading 42%".
+//   - A heading per family (YouCoded basic / <this device's> voices). While the family is not on the computer the heading says "About 64 MB to download", then "Downloading 42%".
 //   - A row shows only the voice's name and one small button: a Download icon while the family is not downloaded, a progress ring while it downloads, then Play / Stop.
 //     Pressing Download on ANY row fetches the whole family, and every row of that group turns to Play together (the status is per family, not per row).
 //   - The list keeps what the shared <Select> gave this card: it opens scrolled to the chosen voice, hovering never scrolls it, keys scroll it, a press on a row's button never
@@ -14,7 +14,7 @@ import { POPOVER_Z } from '../overlays/Overlay';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { REVEAL_CHUNK, useChunkedReveal } from '../../hooks/use-chunked-reveal';
 
-export type EngineId = 'device' | 'basic' | 'builtin';
+export type EngineId = 'device' | 'basic';
 /** One family's state as the list needs it. `failed` = the last download did not finish (the icon goes back to Download, and says so). */
 export type EngineInfo = { engine: EngineId; title: string; state: 'ready' | 'needs-download' | 'downloading' | 'unavailable' | 'checking'; sizeMb?: number; percent?: number; failed?: boolean };
 export type VoiceItem = { value: string; engine: EngineId; name: string; disabled?: boolean };

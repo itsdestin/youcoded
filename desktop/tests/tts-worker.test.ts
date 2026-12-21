@@ -73,13 +73,13 @@ describe('TtsWorkerCore', () => {
     expect(sent.filter((m) => m.type === 'done')).toEqual([{ type: 'done', readId: 'r1' }]);
   });
 
-  it('speaks with the speaker the reading asked for, and the default speaker (Sarah, 3) when none was named', async () => {
+  it('speaks with the speaker the reading asked for, and the default speaker (Bella, 1) when none was named', async () => {
     const { core, sids } = setup();
     core.handle({ type: 'speak', readId: 'r1', sentences: ['A.'], from: 0, sid: 9 });
     await core.settled();
     core.handle({ type: 'speak', readId: 'r2', sentences: ['B.'], from: 0 });
     await core.settled();
-    expect(sids).toEqual([9, 3]);
+    expect(sids).toEqual([9, 1]);
   });
 
   it('starts at the sentence it is told to (resuming after Pause)', async () => {
@@ -156,34 +156,24 @@ describe('the built-in voice engine loader', () => {
       constructor(c: unknown) { configs.push(c); }
       generate(r: Record<string, unknown>) { requests.push(r); return { samples: new Float32Array([0.5]) }; }
     }
-    const engine = await createTtsEngine('/nowhere', 'kokoro', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: FakeOfflineTts }));
+    const engine = await createTtsEngine('/nowhere', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: FakeOfflineTts }));
     expect(Array.from(engine.generate('Hello.', 7, 1.5))).toEqual([0.5]);
     expect(requests[0]).toMatchObject({ text: 'Hello.', sid: 7, speed: 1.5, enableExternalBuffer: false });
     expect(engine.sampleRate).toBe(24000);
   });
-  it('loads Kokoro: its model, voices, tokens and speech data, on two threads', async () => {
+  it('loads the YouCoded basic voice (Kitten): its own model file, the same voices/tokens/speech-data names, no other model config, two threads', async () => {
     const configs: any[] = [];
     class FakeOfflineTts { sampleRate = 24000; constructor(c: unknown) { configs.push(c); } generate() { return { samples: new Float32Array(0) }; } }
-    await createTtsEngine('/u', 'kokoro', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: FakeOfflineTts }));
-    const k = configs[0].model.kokoro;
-    expect(k.model).toMatch(/kokoro-int8-en-v0_19[\\/]model\.int8\.onnx$/);
-    expect(k.voices).toMatch(/voices\.bin$/); expect(k.tokens).toMatch(/tokens\.txt$/); expect(k.dataDir).toMatch(/espeak-ng-data$/);
-    expect(configs[0].model.numThreads).toBe(2);
-    expect(configs[0].model.vits).toBeUndefined();
-  });
-  it('loads the YouCoded basic voice (Kitten): its own model file, the same voices/tokens/speech-data names, no Kokoro config, two threads', async () => {
-    const configs: any[] = [];
-    class FakeOfflineTts { sampleRate = 24000; constructor(c: unknown) { configs.push(c); } generate() { return { samples: new Float32Array(0) }; } }
-    await createTtsEngine('/u', 'basic', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: FakeOfflineTts }));
+    await createTtsEngine('/u', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: FakeOfflineTts }));
     const k = configs[0].model.kitten;
     expect(k.model).toMatch(/basic-voice[\\/]kitten-nano-en-v0_8-fp32[\\/]model\.fp32\.onnx$/);
     expect(k.voices).toMatch(/voices\.bin$/); expect(k.tokens).toMatch(/tokens\.txt$/); expect(k.dataDir).toMatch(/espeak-ng-data$/);
-    expect(configs[0].model.kokoro).toBeUndefined();
+    expect(Object.keys(configs[0].model).filter((k) => ['kokoro', 'vits'].includes(k))).toEqual([]);
     expect(configs[0].model.numThreads).toBe(2);
   });
   it('says so in plain words when the model cannot be opened (no silent fallback)', async () => {
     class Broken { constructor() { throw new Error('bad model file'); } }
-    await expect(createTtsEngine('/u', 'basic', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: Broken }))).rejects.toThrow(/basic voice could not be loaded: bad model file/);
+    await expect(createTtsEngine('/u', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: Broken }))).rejects.toThrow(/basic voice could not be loaded: bad model file/);
   });
 });
 

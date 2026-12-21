@@ -9,7 +9,7 @@ import { bunzip2File } from './bunzip2';
 const BLOCK = 512;
 /** WHY a cap: a long-name or extended-header entry is held whole in memory; real ones are a few hundred bytes, so anything larger is a damaged or hostile file. */
 const MAX_META_BYTES = 64 * 1024;
-/** WHY a ceiling on the total: a pinned archive is checked by hash, but a gzip file can still unpack to far more than it weighs; the biggest real one (Kokoro) is ~150 MB, so 1 GiB is a damaged or hostile file and the disk is never filled by it. */
+/** WHY a ceiling on the total: a pinned archive is checked by hash, but a gzip file can still unpack to far more than it weighs; the biggest real one (the basic voice, KittenTTS) unpacks to ~78 MB, so 1 GiB is a damaged or hostile file and the disk is never filled by it. */
 const MAX_UNPACKED_BYTES = 1024 ** 3;
 
 /** Join an archive name onto a folder, refusing any name that would land outside it (a downloaded file never chooses where it writes). */
