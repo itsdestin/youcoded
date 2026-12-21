@@ -3,6 +3,7 @@ import { join, isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { mutateFileUnderLock } from './artifacts/cas-write';
 import type { QueueJournal, QueuePayload, QueueStorage } from '../shared/conversation-queue-types';
+import { log } from './logger';
 
 const id = z.string().min(1).max(256).regex(/^[^\x00-\x1f]+$/);
 const uuid = z.string().uuid();
@@ -89,25 +90,49 @@ export class ClaudeQueueStore implements QueueStorage {
   }
   async load(): Promise<QueueJournal[]> {
     await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const records: QueueJournal[] = []; const entries = await fs.opendir(this.directory);
+    const found: { record: QueueJournal; name: string; modified: number }[] = []; const entries = await fs.opendir(this.directory);
     for await (const entry of entries) {
       if (!entry.name.endsWith('.json')) continue; // lock/temp siblings are not committed journals
-      if (!entry.isFile()) throw Error('Invalid queue store entry');
-      const key = entry.name.slice(0, -5); const raw = await this.read(this.file(key));
-      if (raw === null) throw Error('Queue journal disappeared during restore');
-      const value: unknown = JSON.parse(raw);
-      const retired = retiredJournal.safeParse(value);
-      if (retired.success) {
-        if (retired.data.queueId !== key) throw Error('Retired queue identity mismatch');
-        await fs.unlink(this.file(key)); // interrupted retirement cleanup, never a runnable record
-        continue;
+      try {
+        if (!entry.isFile()) throw Error('Invalid queue store entry');
+        const record = await this.loadOne(entry.name.slice(0, -5));
+        if (record) found.push({ record, name: entry.name, modified: (await fs.stat(join(this.directory, entry.name))).mtimeMs });
+      } catch (e) {
+        // A filesystem error (a locked file) may pass, so the whole start is retried. Unusable content never will:
+        // set that one file aside, kept, or it would disable queued messages for every chat.
+        if ((e as NodeJS.ErrnoException).syscall) throw e;
+        await this.setAside(entry.name, String(e));
       }
+    }
+    // Two files claiming one conversation would stop every queue: one with waiting messages keeps it, then the newest.
+    const records: QueueJournal[] = []; const claimed = new Set<string>();
+    for (const { record, name } of found.sort((a, b) => Number(b.record.items.length > 0) - Number(a.record.items.length > 0) || b.modified - a.modified)) {
+      const keys = record.aliases.map(a => JSON.stringify(a));
+      if (keys.some(k => claimed.has(k))) { await this.setAside(name, 'another queue holds this conversation'); continue; }
+      for (const k of keys) claimed.add(k);
       if (records.length >= ClaudeQueueStore.MAX_QUEUES) throw Error('Queue registry full');
-      const record = validateQueueJournal(value);
-      if (record.queueId !== key) throw Error('Queue file identity mismatch');
       records.push(record);
     }
     return records;
+  }
+  /** Kept on disk, never loaded again. */
+  private async setAside(name: string, why: string): Promise<void> {
+    await fs.rename(join(this.directory, name), join(this.directory, name + '.unreadable'));
+    log('WARN', 'ClaudeQueue', 'Queue file set aside', { file: name, error: why });
+  }
+  private async loadOne(key: string): Promise<QueueJournal | null> {
+    const raw = await this.read(this.file(key));
+    if (raw === null) throw Error('Queue journal disappeared during restore');
+    const value: unknown = JSON.parse(raw);
+    const retired = retiredJournal.safeParse(value);
+    if (retired.success) {
+      if (retired.data.queueId !== key) throw Error('Retired queue identity mismatch');
+      await fs.unlink(this.file(key)); // interrupted retirement cleanup, never a runnable record
+      return null;
+    }
+    const record = validateQueueJournal(value);
+    if (record.queueId !== key) throw Error('Queue file identity mismatch');
+    return record;
   }
   async retire(queueId: string, expectedRevision: number): Promise<void> {
     // WHY CAS marker BEFORE unlink: a crash after the transition is recoverable, and a

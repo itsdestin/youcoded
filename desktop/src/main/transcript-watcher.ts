@@ -975,7 +975,7 @@ export class TranscriptWatcher extends EventEmitter {
       session.watcher.close();
       session.watcher = null;
     }
-    if (!this.sessions.has(session.desktopSessionId)) return; // stopped meanwhile
+    if (this.sessions.get(session.desktopSessionId) !== session) return; // stopped meanwhile
     this.attachFsWatch(session);
   }
 
@@ -1019,6 +1019,13 @@ export class TranscriptWatcher extends EventEmitter {
       clearInterval(this.globalPollTimer);
       this.globalPollTimer = null;
     }
+  }
+
+  /** A new watcher now runs under this desktop id (/clear), so this one's read must not emit into it. A chat
+   *  that merely ended is not superseded: a read in flight still delivers its last lines. */
+  private superseded(session: WatchedSession): boolean {
+    const current = this.sessions.get(session.desktopSessionId);
+    return !!current && current !== session;
   }
 
   private cleanupSession(session: WatchedSession): void {
@@ -1075,6 +1082,7 @@ export class TranscriptWatcher extends EventEmitter {
     } catch {
       return; // File doesn't exist (yet)
     }
+    if (this.superseded(session)) return;
 
     const fileSize = stat.size;
 
@@ -1112,6 +1120,7 @@ export class TranscriptWatcher extends EventEmitter {
     } finally {
       await handle.close();
     }
+    if (this.superseded(session)) return;
 
     // Advance by what was ACTUALLY read, and never decode past it — a short
     // read must not stamp zero-fill from the untouched buffer tail into the

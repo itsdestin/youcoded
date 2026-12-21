@@ -211,41 +211,10 @@ export class NativeHome {
   }
 
   /**
-   * Bounded head-read: parse at most maxBytes from the START of a session
-   * file. Mirrors the CC Resume-Browser precedent (PITFALLS → Resume Browser:
-   * 256KB head) — list/browse only needs the header (line 1) and the first
-   * user-message (near the top), so reading the whole file is wasteful AND
-   * dangerous: a file that exceeds Node's string cap makes readFileSync throw,
-   * which readSessionLines swallows to [] — silently vanishing that session
-   * from the Resume Browser. Reading a bounded head can't hit the cap.
-   *
-   * The last line in the window may be truncated mid-record, so it's DROPPED
-   * (never parse a half-line); unparseable lines are skipped like
-   * readSessionLines does.
+   * Parse at most maxBytes from the START of a session file, off the main thread; [] when there is none.
+   * Bounded because a file over Node's string cap cannot be read whole and would vanish from the Resume list.
+   * A line cut off by the window is dropped.
    */
-  readSessionHead(slug: string, sessionId: string, maxBytes = 262144): unknown[] {
-    const p = this.sessionFilePath(slug, sessionId);
-    let buf: Buffer;
-    let bytesRead: number;
-    let fileSize: number;
-    try {
-      const fd = fs.openSync(p, 'r');
-      try {
-        fileSize = fs.fstatSync(fd).size;
-        buf = Buffer.alloc(Math.min(maxBytes, fileSize));
-        bytesRead = fs.readSync(fd, buf, 0, buf.length, 0);
-      } finally {
-        fs.closeSync(fd);
-      }
-    } catch {
-      return []; // no such session yet — empty transcript, not an error
-    }
-    return parseHead(buf, bytesRead, fileSize);
-  }
-
-  /** readSessionHead with the read off the main thread (2026-09-16 C6): the
-   *  Resume list read 256 KB of every session file ever, synchronously, on
-   *  every open. Same window, same truncated-last-line rule. */
   async readSessionHeadAsync(slug: string, sessionId: string, maxBytes = 262144): Promise<unknown[]> {
     const p = this.sessionFilePath(slug, sessionId);
     let buf: Buffer;

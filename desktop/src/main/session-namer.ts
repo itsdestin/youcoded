@@ -76,6 +76,8 @@ export interface SessionNamerDeps {
   /** Publish an automatic name: live pill, conversation record, remote. Called
    *  only after the ownership record has been written. */
   publish: (sessionId: string, name: string, expectedAutoAt: string, opening: boolean) => Promise<void>;
+  /** False once the chat has closed: its last lines can still arrive after forget(). */
+  isOpen: (sessionId: string) => boolean;
 }
 
 interface SessionState {
@@ -335,6 +337,7 @@ export function createSessionNamer(deps: SessionNamerDeps): SessionNamer {
 
   return {
     noteEvent(ev: TranscriptEvent) {
+      if (!deps.isOpen(ev.sessionId)) return;
       const state = stateFor(ev.sessionId);
 
       if (ev.type === 'user-message') {

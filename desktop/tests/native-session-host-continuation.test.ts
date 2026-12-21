@@ -426,7 +426,7 @@ describe('NativeSessionHost durable continuation', () => {
     await fx.host.create({ sessionId: 'abandoned', cwd, binding: BINDING });
     await turn(fx.host, 'abandoned', 'go');
     // It really did reach disk — that is what makes the exclusion meaningful.
-    const persisted = JSON.stringify(fx.host.getHistory('abandoned'));
+    const persisted = JSON.stringify((await fx.host.getHistoryAsync('abandoned')));
     expect(persisted).toContain('abandoned reasoning');
     await fx.host.destroy('abandoned');
 
@@ -694,7 +694,7 @@ describe('NativeSessionHost durable continuation', () => {
     const fx = makeHost({ home, userData, fetchImpl: scriptedFetch([], replies) });
     await fx.host.create({ sessionId: 'injected', cwd, binding: BINDING });
     await turn(fx.host, 'injected', 'inspect both');
-    expect(JSON.stringify(fx.host.getHistory('injected'))).not.toContain('Always mention the raven.');
+    expect(JSON.stringify((await fx.host.getHistoryAsync('injected')))).not.toContain('Always mention the raven.');
     await fx.host.destroy('injected');
 
     const { body } = await reopenAndSend('injected');
@@ -779,7 +779,7 @@ describe('NativeSessionHost durable continuation', () => {
       contextAndSlots: async () => ({ contextLength: 32_768, totalSlots: null }) });
     await first.host.create({ sessionId: 'fitted', cwd, binding: BINDING });
     await turn(first.host, 'fitted', 'give me a long answer');
-    const longUuid = first.host.getHistory('fitted')!.find((e: any) => e.data?.text?.startsWith('LLL'))!.uuid;
+    const longUuid = (await first.host.getHistoryAsync('fitted'))!.find((e: any) => e.data?.text?.startsWith('LLL'))!.uuid;
     await first.host.destroy('fitted');
 
     const bodies: any[] = [];
@@ -793,7 +793,7 @@ describe('NativeSessionHost durable continuation', () => {
     await fx.host.drain('fitted');
     expect(events.some(e => e.type === 'turn-complete')).toBe(false);
     expect(bodies).toHaveLength(0); // No truncated request was sent.
-    expect(fx.host.getHistory('fitted')!.some((e: any) => e.uuid === longUuid)).toBe(true);
+    expect((await fx.host.getHistoryAsync('fitted'))!.some((e: any) => e.uuid === longUuid)).toBe(true);
     const manifest = JSON.parse(fs.readFileSync(fx.acceptedHistory.manifestPath('fitted'), 'utf8'));
     expect(manifest.eventUuids).toContain(longUuid);
     await fx.host.destroyAll();

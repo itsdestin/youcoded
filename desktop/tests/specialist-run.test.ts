@@ -320,7 +320,7 @@ describe('specialist foreground run', () => {
   // the one behavior every list()-based consumer (Resume Browser via
   // NativeSessionHost.list(), NATIVE_SESSIONS_LIST) inherits for free — see
   // task-8-report.md for the full per-surface sweep this pin backs.
-  it('a completed run leaves only the root visible to store.list()', async () => {
+  it('a completed run leaves only the root visible to the session list', async () => {
     await withParent(TWO_TOOLS_THEN_REPORT);
     const { childId } = await host.spawnSpecialist('root-1', {
       specialist: EXPLORER, prompt: 'find the config loader and report where it lives', workDir: root, parentToolCallId: 'tc-1',
@@ -336,11 +336,11 @@ describe('specialist foreground run', () => {
     // The child file genuinely exists on disk (persistence happened)...
     expect(store.readEvents(childId, root).length).toBeGreaterThan(0);
     // ...but the default (hidden-children) listing shows only the root.
-    const visible = store.list();
+    const visible = await store.listAsync();
     expect(visible.map((r) => r.sessionId)).toEqual(['root-1']);
     // Asking explicitly for children still finds it — this is a default, not
     // a deletion.
-    expect(store.list({ includeChildren: true }).some((r) => r.sessionId === childId)).toBe(true);
+    expect((await store.listAsync({ includeChildren: true })).some((r) => r.sessionId === childId)).toBe(true);
   });
 
   it('a mid-run provider failure rejects with the real reason and still tears the child down', async () => {
@@ -374,7 +374,7 @@ describe('specialist foreground run', () => {
     // parent's stream on the way out.
     expect(events.filter((e) => e.type === 'session-error')).toEqual([]);
     // No leak: the child that failed mid-run is gone from the live map.
-    const childRow = store.list({ includeChildren: true }).find((r) => r.parentSessionId === 'root-1');
+    const childRow = (await store.listAsync({ includeChildren: true })).find((r) => r.parentSessionId === 'root-1');
     expect(childRow).toBeDefined();
     expect((host as any).live.has(childRow!.sessionId)).toBe(false);
     // WHY read the map directly: isSpecialistWriterBusy was removed as dead
@@ -611,7 +611,7 @@ describe('specialist foreground run', () => {
       // The child that createChild minted before recordStart ever ran must
       // still be torn down — the LEAK GUARD (spawnSpecialist's finally) has
       // to cover this path too.
-      const childRow = store.list({ includeChildren: true }).find((r) => r.parentSessionId === 'root-1');
+      const childRow = (await store.listAsync({ includeChildren: true })).find((r) => r.parentSessionId === 'root-1');
       expect(childRow).toBeDefined();
       expect((host as any).live.has(childRow!.sessionId)).toBe(false);
       expect((host as any).childrenOf.get('root-1')?.has(childRow!.sessionId)).toBeFalsy();

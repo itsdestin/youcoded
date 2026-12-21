@@ -175,10 +175,12 @@ interface SessionManagerOptions {
   claudeMessagingSocketDir?: string;
 }
 
-/** WHY: unknown major/minor families keep the existing path until their mod contracts are checked. */
+/** The mod APIs the controls and queue need arrived in 2.1.300. Newer releases are accepted: nothing says they lost them. */
 export function supportsClaudeControlVersion(value: string): boolean {
-  const match = /^2\.1\.(\d+)(?:\s|$)/.exec(value.trim());
-  return !!match && Number.isSafeInteger(Number(match[1])) && Number(match[1]) >= 300;
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:\s|$)/.exec(value.trim());
+  if (!match) return false;
+  const [major, minor, patch] = match.slice(1).map(Number);
+  return major !== 2 ? major > 2 : minor !== 1 ? minor > 1 : patch >= 300;
 }
 
 function detectClaudeMods(): Promise<boolean> {
@@ -186,9 +188,10 @@ function detectClaudeMods(): Promise<boolean> {
   // In the box the control channel (a local web address of this backend) is out of Claude Code's reach, so it is
   // not attached there and the terminal-controls path is used, as on an older Claude Code.
   if (claudeBox()) return Promise.resolve(false);
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     execFile('claude', ['--version'], { timeout: 5000, maxBuffer: 4096, windowsHide: true, encoding: 'utf8' }, (error, stdout) => {
-      resolve(!error && supportsClaudeControlVersion(stdout));
+      // A failed check (a timeout at a busy boot) is not an answer; rejecting keeps it from being cached.
+      if (error) reject(error); else resolve(supportsClaudeControlVersion(stdout));
     });
   });
 }
@@ -531,13 +534,7 @@ export class SessionManager extends EventEmitter {
       this.handoffStops.get(id)?.finish({ status: 'unknown' });
       this.handoffStopping.delete(id);
       log('ERROR', 'SessionManager', 'Worker spawn failed', { sessionId: id, error: String(err) });
-      if (this.sessions.has(id)) {
-        this.sessions.get(id)!.info.status = 'destroyed';
-        this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
-        this.emit('session-exit', id, 1);
-        // WHY (R-4): the registry runs right after the exit event on every exit path
-        this.cleanup.closeSession(id);
-      }
+      this.endSession(id, 1);
     });
 
     // Drain stderr so the pipe buffer doesn't fill up and cause backpressure.
@@ -635,15 +632,9 @@ export class SessionManager extends EventEmitter {
           // WHY: a late PTY-exit frame still proves stop after an ordinary
           // destroy removed the manager entry; its early exit never does.
           this.emit('session-stopped', id);
-          if (!this.sessions.has(id)) return;
-          const exitingSession = this.sessions.get(id)!;
-          exitingSession.info.status = 'destroyed';
           // WHY `stoppedAtExit`: if the process 'exit' event came first, the handoff entry is already gone, but a signal code from the
           // deliberately stopped PTY (e.g. 143) must still read as a clean stop, not as a crash.
-          this.emit('session-exit', id, deliberate || stoppedAtExit ? 0 : msg.exitCode);
-          // WHY (R-4): the registry runs right after the exit event on every exit path
-          this.cleanup.closeSession(id);
-          this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
+          this.endSession(id, deliberate || stoppedAtExit ? 0 : msg.exitCode);
           break;
       }
     });
@@ -680,13 +671,7 @@ export class SessionManager extends EventEmitter {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const decide = () => {
         clearTimeout(timer); channelClosed = null; settling = false;
-        if (!this.sessions.has(id)) return; // the real exit message arrived and was handled
-        const exitingSession = this.sessions.get(id)!;
-        exitingSession.info.status = 'destroyed';
-        this.emit('session-exit', id, deliberateStop ? 0 : 1);
-        // WHY (R-4): the registry runs right after the exit event on every exit path
-        this.cleanup.closeSession(id);
-        this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
+        this.endSession(id, deliberateStop ? 0 : 1); // no-op if the real exit message was already handled
       };
       channelClosed = decide;
       timer = setTimeout(decide, EXIT_SETTLE_MS);
@@ -724,7 +709,8 @@ export class SessionManager extends EventEmitter {
       if (preparingControls) {
         // WHY asynchronous: staging and version discovery must not block every window;
         // createSession still claims ownership synchronously, while input is gated until spawned.
-        this.controlSupport ??= (this.controlOptions.detectClaudeMods ?? detectClaudeMods)().catch(() => false); // benign: unknown support means the terminal-controls path, as before
+        this.controlSupport ??= (this.controlOptions.detectClaudeMods ?? detectClaudeMods)()
+          .catch(() => { this.controlSupport = undefined; return false; }); // benign: terminal controls for this session; the next one asks again
         void this.controlSupport.then(async (supported) => {
           if (!this.sessions.has(id) || workerGone || this.handoffStopping.has(id)) return;
           const attachment = supported ? await this.controlOptions.claudeControls!.prepare(id) : null;
@@ -862,18 +848,25 @@ export class SessionManager extends EventEmitter {
     return { mcpConfigPaths, servers, allowedToolNames, ...(docCommentsServerId ? { docCommentsServerId } : {}) };
   }
 
+  /** The one way a session ends, a no-op for one already gone. It is removed BEFORE 'session-exit',
+   *  so no listener sees it as open; the cleanup registry runs right after the event. */
+  private endSession(id: string, exitCode: number): void {
+    const session = this.sessions.get(id);
+    if (!session) return;
+    session.info.status = 'destroyed';
+    this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
+    this.emit('session-exit', id, exitCode, session.info.provider);
+    this.cleanup.closeSession(id);
+  }
+
   destroySession(id: string): boolean {
     this.handoffStops.get(id)?.finish({ status: 'unknown' });
     this.handoffStopping.delete(id);
     const session = this.sessions.get(id);
     if (!session) return false;
-    session.info.status = 'destroyed';
-    this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
     // Uniform teardown: native sessions (no worker) still emit session-exit so
     // downstream cleanup (window release, remote broadcast) runs identically.
-    this.emit('session-exit', id, 0);
-    // WHY (R-4): the registry runs right after the exit event on every exit path
-    this.cleanup.closeSession(id);
+    this.endSession(id, 0);
     if (session.worker) {
       try {
         session.worker.send({ type: 'kill' });

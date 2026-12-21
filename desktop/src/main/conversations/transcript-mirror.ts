@@ -61,6 +61,62 @@ async function sweepStaleTmp(dir: string, destBase: string): Promise<void> {
 // atomic-tmp-name-per-process depends on it.
 let tmpSeq = 0;
 
+// Does `next` carry on from `old`? Only old's last 64 KB are compared: two devices that each added turns differ
+// there, and this runs after every reply on files of tens of MB.
+const TAIL_BYTES = 64 * 1024;
+async function continues(old: string, next: string): Promise<boolean> {
+  const size = await sizeOf(old);
+  if (size === null) return true; // nothing to lose
+  const length = Math.min(size, TAIL_BYTES);
+  const tail = async (file: string) => {
+    const handle = await fsp.open(file, 'r');
+    try {
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, size - length);
+      return buffer.subarray(0, bytesRead);
+    } finally { await handle.close(); }
+  };
+  const [a, b] = await Promise.all([tail(old), tail(next)]);
+  return a.equals(b);
+}
+
+/** Whether every byte of `part` is at the start of `whole`. Read in chunks; any failure answers false. */
+async function isContained(part: string, whole: string): Promise<boolean> {
+  let a: Awaited<ReturnType<typeof fsp.open>> | undefined, b: typeof a;
+  try {
+    a = await fsp.open(part, 'r'); b = await fsp.open(whole, 'r');
+    const size = (await a.stat()).size;
+    if (size > (await b.stat()).size) return false;
+    const x = Buffer.alloc(TAIL_BYTES), y = Buffer.alloc(TAIL_BYTES);
+    for (let at = 0; at < size; at += TAIL_BYTES) {
+      const n = Math.min(TAIL_BYTES, size - at);
+      if ((await a.read(x, 0, n, at)).bytesRead !== n || (await b.read(y, 0, n, at)).bytesRead !== n) return false;
+      if (!x.subarray(0, n).equals(y.subarray(0, n))) return false;
+    }
+    return true;
+  } catch { return false; } finally { await a?.close(); await b?.close(); }
+}
+
+// Above KEPT_COPIES losing versions of a chat, drop the oldest ones another file already contains. A copy holding
+// something no other file has is never deleted: these are people's messages.
+const KEPT_COPIES = 3;
+async function pruneKeptCopies(dest: string): Promise<void> {
+  try {
+    const dir = path.dirname(dest);
+    const prefix = `${path.basename(dest)}.diverged-`;
+    const left = (await fsp.readdir(dir)).filter((n) => n.startsWith(prefix))
+      .sort((a, b) => Number(a.slice(prefix.length)) - Number(b.slice(prefix.length))).map((n) => path.join(dir, n));
+    for (const copy of [...left]) {
+      if (left.length <= KEPT_COPIES) return;
+      for (const other of [dest, ...left.filter((c) => c !== copy)]) {
+        if (!(await isContained(copy, other))) continue;
+        await fsp.unlink(copy); left.splice(left.indexOf(copy), 1);
+        break;
+      }
+    }
+  } catch { /* best-effort: an extra copy is harmless */ }
+}
+
 // Copy src OVER dest via a unique tmp + rename so a mid-copy crash never leaves
 // a torn (half-written) file for the sync engine to push. rename replaces an
 // existing dest atomically (POSIX rename(2); Windows MoveFileEx REPLACE_EXISTING
@@ -76,11 +132,17 @@ async function copyInto(src: string, dest: string, shouldCommit?: () => boolean)
   await sweepStaleTmp(dir, path.basename(dest));
   const tmp = `${dest}.${process.pid}.${Date.now()}.${tmpSeq++}.tmp`;
   await fsp.copyFile(src, tmp);
-  if (shouldCommit && !shouldCommit()) {
-    try { await fsp.unlink(tmp); } catch { /* best-effort — the stale-tmp sweep would catch it anyway */ }
-    return false;
-  }
+  const diverged = !(await continues(dest, tmp));
+  const discard = async (file: string) => { try { await fsp.unlink(file); } catch { /* best-effort */ } };
+  if (shouldCommit && !shouldCommit()) { await discard(tmp); return false; }
+  // A chat continued on two devices: the longer file wins, so keep the loser beside it. The name must not end
+  // in .jsonl, or it would be listed as another conversation.
+  const kept = diverged ? `${dest}.diverged-${Date.now()}` : null;
+  if (kept) await fsp.copyFile(dest, kept);
+  // Asked again: that copy takes time, and the check must stay right before the rename.
+  if (kept && shouldCommit && !shouldCommit()) { await discard(tmp); await discard(kept); return false; }
   await fsp.rename(tmp, dest);
+  if (kept) await pruneKeptCopies(dest);
   return true;
 }
 

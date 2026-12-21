@@ -506,7 +506,7 @@ export function __clearTranscriptMetaCacheForTests() {
  * Excludes sessions that are currently active (matching activeSessionIds).
  * Uses async I/O with Promise.all for parallelism.
  *
- * `nativeEntries` is NativeSessionHost.list()'s output — passed in
+ * `nativeEntries` is NativeSessionHost.listAsync()'s output — passed in
  * rather than read from disk here so NativeSessionHost stays the one source of
  * truth for what native sessions exist. Native rows join the SAME store-overlay
  * enrichment pass CC rows get below (title/flags/tags/note/device precedence,

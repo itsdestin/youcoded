@@ -103,10 +103,10 @@ describe('the environment a session starts with', () => {
 });
 
 describe('Claude mod version floor', () => {
-  it.each(['2.1.299 (Claude Code)', '2.0.999', '3.0.0', '2.2.0', 'not installed'])('keeps unknown/old family %s on the legacy path', (version) => {
+  it.each(['2.1.299 (Claude Code)', '2.0.999', '1.9.400', 'not installed'])('keeps unknown or too old %s on the legacy path', (version) => {
     expect(sessionManagerModule.supportsClaudeControlVersion?.(version)).toBe(false);
   });
-  it.each(['2.1.300 (Claude Code)', '2.1.302 (Claude Code)'])('recognizes tested-family build %s', (version) => {
+  it.each(['2.1.300 (Claude Code)', '2.1.302 (Claude Code)', '2.2.0 (Claude Code)', '3.0.1'])('accepts %s', (version) => {
     expect(sessionManagerModule.supportsClaudeControlVersion?.(version)).toBe(true);
   });
 });
@@ -196,6 +196,16 @@ describe('Claude direct-control startup', () => {
     receipt(info.id, { kind: 'stop' }, { status: 'accepted', requestId: 'late' });
     expect(targeted).toHaveBeenCalledTimes(1);
     expect(settled).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again after a version check that failed, instead of remembering it for the whole run', async () => {
+    const control = bridge(); control.prepare.mockResolvedValue(null);
+    const detect = vi.fn<() => Promise<boolean>>().mockRejectedValueOnce(new Error('timed out')).mockResolvedValue(true);
+    const manager = new SessionManager({ claudeControls: control, detectClaudeMods: detect }); managers.push(manager);
+    manager.createSession({ name: 'busy boot', cwd: tmpDir, skipPermissions: false });
+    await vi.waitFor(() => expect(mockWorker.send.mock.calls.some(([m]) => m.type === 'spawn')).toBe(true));
+    const next = manager.createSession({ name: 'later', cwd: tmpDir, skipPermissions: false });
+    await vi.waitFor(() => expect(control.prepare).toHaveBeenCalledWith(next.id));
   });
 
   it('leaves an unsupported CLI on the existing path', async () => {
@@ -378,7 +388,7 @@ describe('SessionManager', () => {
     expect(manager.listSessions()).toHaveLength(1);
     // A killed PTY reports a signal code; a deliberate handoff stop is still a clean exit.
     handlers.message({ type: 'exit', exitCode: 129 });
-    expect(exits).toHaveBeenCalledWith(info.id, 0);
+    expect(exits).toHaveBeenCalledWith(info.id, 0, 'claude'); // the provider: the chat is already gone by now
     expect(mockWorker.send).toHaveBeenCalledWith({ type: 'handoff-exit-received' });
     expect(await first).toEqual({ status: 'stopped' });
     expect(stopped).toHaveBeenCalledOnce();
@@ -752,6 +762,17 @@ describe('SessionManager', () => {
       vi.advanceTimersByTime(1000);
       expect(codes).toEqual([1]);
     });
+  });
+
+  it.each(['exit message', 'worker error'])('has already dropped the session when session-exit is heard (%s)', (route) => {
+    const info = manager.createSession({ name: 'gone', cwd: tmpDir, skipPermissions: false });
+    const seen: unknown[] = [];
+    manager.on('session-exit', (id: string) => seen.push(manager.getSession(id)));
+    const last = (ev: string) => mockWorker.on.mock.calls.slice().reverse().find((c: any) => c[0] === ev)![1];
+    if (route === 'exit message') last('message')({ type: 'exit', exitCode: 0 });
+    else last('error')(new Error('spawn failed'));
+    expect(seen).toEqual([undefined]);
+    expect(manager.getSession(info.id)).toBeUndefined();
   });
 
   it('does not emit session-exit after explicit destroy', () => {

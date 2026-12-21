@@ -2158,6 +2158,8 @@ export function registerIpcHandlers(
       const desktopId = event.sessionId; // _desktop_session_id (set by parseHookPayload)
       const claudeId = event.payload?.session_id as string;
       if (!desktopId || !claudeId) return;
+      // Hooks outlive a close (the exit is announced before Claude is dead); mapping one would rebuild the closed chat's watchers.
+      if (!sessionManager.getSession(desktopId)) return;
 
       // Decide whether to (re)map this desktop session to a Claude session id.
       // Not set-once: Claude Code rotates its session id mid-PTY on `/clear`, so
@@ -2292,18 +2294,17 @@ export function registerIpcHandlers(
   // is the proof needed to release a transferred Claude writer's pin.
   sessionManager.on('session-stopped', transferredExit.onStopped);
   // Stop watching when a session is destroyed
-  sessionManager.on('session-exit', (sessionId: string) => {
+  // The provider arrives with the event: the chat is already removed, so it cannot be looked up here.
+  sessionManager.on('session-exit', (sessionId: string, _exitCode: number, provider?: string) => {
     if (nativeStarting.has(sessionId)) nativeExited.add(sessionId);
     teardownSessionWatchers(sessionId);
     // WHY: exit also occurs without SESSION_DESTROY. Coordinate the native
     // append-chain drain with lease release; a failed stop must retain the hold.
     // Native drains its in-process host here; Antigravity has its own teardown just below (AgyManager).
-    const isNative = sessionManager.getSession(sessionId)?.provider === 'native';
     // Antigravity: the same backstop for exits that never went through SESSION_DESTROY (it also closes the `agy acp` child).
     void runtime.agy.destroy(sessionId).catch((e) => log('ERROR', 'IPC', 'antigravity teardown on session-exit failed', { sessionId, error: failureKind(e) }));
     const stop = nativeHost.destroy(sessionId);
-    // WHY: capture provider before the await; SessionManager deletes its entry after emit.
-    void stop.then(() => { if (isNative) handoffAttempts?.ended(sessionId); },
+    void stop.then(() => { if (provider === 'native') handoffAttempts?.ended(sessionId); },
       (e) => log('ERROR', 'IPC', 'native teardown on session-exit failed', { sessionId, error: String(e) }));
     // Task 7: same backstop reasoning as the destroy() call above — this
     // path also covers crashes/takeovers that never went through
