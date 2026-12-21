@@ -4669,6 +4669,29 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
 
   window.__youcodedReleaseAssets = window.__youcodedReleaseAssets || {};
 
+  // Card #365: installer buttons go through our own link, which counts the download (by day, system and campaign;
+  // nothing about the visitor) and sends the browser straight on to the same GitHub file. Updates inside the app
+  // never pass through it. The campaign comes from this page's own address, read the same way site-analytics.mjs
+  // reads it: one bare 6-letter code (youcoded.ai/?k7qm2x), else one utm_source + utm_campaign pair.
+  window.__youcodedDownloadLink = function(fileUrl) {
+    // Not counted, straight to GitHub: the owner's own browser (marked with youcoded.ai/?me, the same mark the visit
+    // counter honours) and any copy of the page that is not the real youcoded.ai home page (previews, tests).
+    try {
+      if (window.localStorage && window.localStorage.getItem('youcoded-analytics-me') === '1') return fileUrl;
+      if (window.self !== window.top || window.location.origin !== 'https://youcoded.ai' || window.location.pathname !== '/') return fileUrl;
+    } catch (e) { return fileUrl; }
+    var q = 'to=' + encodeURIComponent(fileUrl);
+    try {
+      var params = new URL(window.location.href).searchParams, codes = [];
+      params.forEach(function(value, key) { if (value === '' && /^[a-hjkmnp-z2-9]{6}$/.test(key)) codes.push(key); });
+      if (codes.length === 1) q += '&c=' + codes[0];
+      else if (params.getAll('utm_source').length === 1 && params.getAll('utm_campaign').length === 1) {
+        q += '&s=' + encodeURIComponent(params.get('utm_source')) + '&cp=' + encodeURIComponent(params.get('utm_campaign'));
+      }
+    } catch (e) { /* untagged */ }
+    return 'https://api.youcoded.ai/dl?' + q;
+  };
+
   function applyAssets(assets) {
     if (!assets || !assets.length) return;
     Object.keys(matchers).forEach(function(id) {
@@ -4677,7 +4700,7 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
       // The redesign renders each platform twice (hero row + docked pill), so
       // this is querySelectorAll on data-dl rather than the old getElementById.
       document.querySelectorAll('[data-dl="' + id + '"]').forEach(function(el) {
-        el.href = match.browser_download_url;
+        el.href = window.__youcodedDownloadLink(match.browser_download_url);
       });
       window.__youcodedReleaseAssets[id] = {
         url: match.browser_download_url,
@@ -5089,7 +5112,8 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
         // generic /releases list page so the button is never broken.
         var asset = (window.__youcodedReleaseAssets || {})[assetKey];
         if (asset && asset.url) {
-          downloadBtn.href = asset.url;
+          // Card #365: through our counting link; asset.url stays the GitHub file (the Mac note reads its version).
+          downloadBtn.href = window.__youcodedDownloadLink ? window.__youcodedDownloadLink(asset.url) : asset.url;
           var sizeLabel = formatSize(asset.sizeBytes);
           if (sizeLabel) {
             downloadBtn.textContent = label + ' (' + sizeLabel + ')';
@@ -5162,8 +5186,10 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
         // The selected asset and actual href must agree; releases-list fallback is not a file click.
         var key = downloadKeyFor(openPlatformKey);
         var asset = (window.__youcodedReleaseAssets || {})[key];
-        if (asset && asset.url === downloadBtn.href) {
-          siteAnalyticsSignal('download', { key: downloadKeyFor(openPlatformKey), href: downloadBtn.href });
+        var linked = asset && (window.__youcodedDownloadLink ? window.__youcodedDownloadLink(asset.url) : asset.url);
+        if (asset && linked === downloadBtn.href) {
+          // The click counter checks the GitHub file itself, so it gets asset.url, not our link.
+          siteAnalyticsSignal('download', { key: downloadKeyFor(openPlatformKey), href: asset.url });
         }
       }
       downloadBtn.addEventListener('click', function(e) {
