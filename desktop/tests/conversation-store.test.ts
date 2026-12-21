@@ -481,6 +481,33 @@ describe('createConversationStore', () => {
     expect(noHealingLeftovers(dir)).toBe(true);
   });
 
+  it('a healer that lost the race writes nothing from the copies it read before the lock', async () => {
+    stage(tmp, 'claude', 'sess-1 (from A, 2026-07-03).json', recJson());
+    const mkdir = fs.promises.mkdir;
+    let entered!: () => void;
+    let release!: () => void;
+    const reached = new Promise<void>(resolve => { entered = resolve; });
+    const barrier = new Promise<void>(resolve => { release = resolve; });
+    let paused = false;
+    // WHY: hold the first healer after claim validation but before its canonical lock.
+    vi.spyOn(fs.promises, 'mkdir').mockImplementation(async (...args) => {
+      if (!paused && String(args[0]).endsWith('sess-1.json.lock')) {
+        paused = true;
+        entered();
+        await barrier;
+      }
+      return mkdir(...args);
+    });
+    const first = store.get('claude', 'sess-1');
+    await reached;
+    const canonical = path.join(tmp, 'claude', 'sess-1.json');
+    try {
+      expect(await createConversationStore(tmp).get('claude', 'sess-1')).not.toBeNull();
+      fs.unlinkSync(canonical); // a sync delete arriving while the first healer still waits
+    } finally { release(); await first; }
+    expect(fs.existsSync(canonical)).toBe(false);
+  });
+
   // Review fix 5b: a conflict copy that parses to a VALID record with a
   // DIFFERENT id is someone's data (misnamed) — it is left in place, never
   // folded and never deleted.
