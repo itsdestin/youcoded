@@ -25,7 +25,8 @@ const CLOUD_TEXT_BORROWED = 'Uses the cloud voice set up on your computer. It co
 // The ONE grey line under the list: what the picked engine is like.
 const ABOUT = {
   device: 'Free and built into this device. How it sounds depends on the device.',
-  basic: 'Fast and robotic. Works on any computer, even a slow or busy one.',
+  // WHY reworded 2026-12-21: the basic voice is now Kitten (a small AI voice), so "robotic" no longer describes it.
+  basic: 'Quick and clear. Works on most computers, even a slow or busy one.',
   builtin: 'Natural-sounding. Needs a reasonably fast computer.',
 };
 // WHY a one-line reason when a saved choice cannot run here: hiding a choice without saying why reads as a bug (Kokoro and the basic voice need the computer's speech engine,

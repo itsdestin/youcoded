@@ -49,7 +49,7 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
   it('has the two tabs, one dropdown, and none of the old controls', async () => {
     install();
     render(<ReadAloudVoice />);
-    await screen.findByText('Fast and robotic. Works on any computer, even a slow or busy one.');
+    await screen.findByText('Quick and clear. Works on most computers, even a slow or busy one.');
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Built-in voices', 'Cloud voices']);
     expect(screen.queryByRole('button', { name: /^Play a sample$/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Remove voice' })).toBeNull();
@@ -69,7 +69,7 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
   it('lists every voice as its own row, labelled with its engine, each with its own play button', async () => {
     install();
     render(<ReadAloudVoice />);
-    await screen.findByText('Fast and robotic. Works on any computer, even a slow or busy one.');
+    await screen.findByText('Quick and clear. Works on most computers, even a slow or busy one.');
     await waitFor(() => expect(engine.status.available).toBe(true));
     await openList();
     for (const name of ['YouCoded basic · Bella (woman)', 'YouCoded basic · Leo (man)', 'Windows voices · Alice (en-US)', 'Windows voices · Bob (en-GB)', 'Kokoro · Sarah (American)', 'Kokoro · George (British)']) {
@@ -113,7 +113,7 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     engine.status = new Promise(() => {}) as any;
     install();
     render(<ReadAloudVoice />);
-    await screen.findByText('Fast and robotic. Works on any computer, even a slow or busy one.');
+    await screen.findByText('Quick and clear. Works on most computers, even a slow or busy one.');
     await openList();
     await screen.findByText('Windows voices · checking…');
   });
