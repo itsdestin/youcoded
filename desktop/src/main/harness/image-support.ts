@@ -199,11 +199,12 @@ const PRELOAD_CONCURRENCY = 4;
  *  thread that serves every window. A chat with many screenshots froze the app while it reopened. The resume path now
  *  reads them here first, a few at a time, and hands the synchronous rebuild a reader that answers from memory; each
  *  file is read once. A path the preload did not see falls back to the synchronous reader, so the answer never changes. */
-export async function preloadImages(paths: Iterable<string>, limits?: ImageLimits): Promise<(absPath: string) => ImageReadResult> {
+export async function preloadImages(paths: Iterable<string>, limits?: ImageLimits, stopped: () => boolean = () => false): Promise<(absPath: string) => ImageReadResult> {
   const done = new Map<string, ImageReadResult>();
   const queue = [...new Set(paths)].filter((p) => deliverableImageMediaType(p));
   const worker = async () => {
-    for (let p = queue.shift(); p !== undefined; p = queue.shift()) {
+    // `stopped`: the chat was closed while reopening — read nothing more (the caller's check() then abandons the resume).
+    for (let p = queue.shift(); p !== undefined && !stopped(); p = queue.shift()) {
       const mediaType = deliverableImageMediaType(p)!;
       try {
         const st = await fs.promises.stat(p);

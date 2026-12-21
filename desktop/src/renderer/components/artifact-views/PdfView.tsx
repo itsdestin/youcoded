@@ -232,6 +232,8 @@ function PdfPage({ doc, index, scale, fitWidth, scroller }: {
       try { page = await pdf.getPage(index); }
       catch (e) { if (!cancelled) { console.warn(`[pdf] page ${index} failed to load:`, e); setFailed(true); } return; }
       if (cancelled) return;
+      // Resizing clears the canvas: until this draw finishes, nothing is drawn at any zoom (a quick zoom back must redraw).
+      drawnRef.current = '';
       const viewport = page.getViewport({ scale });
       canvas.width = viewport.width;
       canvas.height = viewport.height;

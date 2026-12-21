@@ -4,12 +4,14 @@
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, cleanup } from '@testing-library/react';
+import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 
-const PAGES = 300;
+let PAGES = 300;
 const renders: Array<ReturnType<typeof vi.fn>> = [];
+/** How a draw ends; a test can make draws hang (never finish) to zoom mid-draw. */
+let drawEnds: () => Promise<void> = () => Promise.resolve();
 const page = (n: number) => {
-  const r = vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() }));
+  const r = renders[n] ?? vi.fn(() => ({ promise: drawEnds(), cancel: vi.fn() }));
   renders[n] = r;
   return { pageNumber: n, getViewport: ({ scale }: { scale: number }) => ({ width: 600 * scale, height: 800 * scale }), render: r };
 };
@@ -31,6 +33,8 @@ class NearFirstTwo {
 
 beforeEach(() => {
   observed = 0;
+  PAGES = 300;
+  drawEnds = () => Promise.resolve();
   renders.length = 0;
   (globalThis as any).IntersectionObserver = NearFirstTwo;
   (HTMLCanvasElement.prototype as any).getContext = vi.fn(() => ({}));
@@ -51,5 +55,18 @@ describe('PdfView', () => {
     await new Promise<void>((r) => setTimeout(r, 50));
     const drawn = drawnCount();
     expect(drawn).toBeLessThanOrEqual(2);
+  });
+
+  it('a quick zoom in and back redraws a page whose zoomed draw was cut short', async () => {
+    PAGES = 1;
+    const { PdfView } = await import('../src/renderer/components/artifact-views/PdfView');
+    render(<PdfView {...({ path: 'a.pdf', absolutePath: '/p/a.pdf', content: null, isEditable: false } as any)} />);
+    await vi.waitFor(() => expect(renders[1]?.mock.calls.length).toBe(1));
+    drawEnds = () => new Promise<void>(() => {}); // the zoomed draw never finishes before the zoom back
+    fireEvent.click(await screen.findByRole('button', { name: /zoom in/i }));
+    await vi.waitFor(() => expect(renders[1].mock.calls.length).toBe(2));
+    drawEnds = () => Promise.resolve();
+    fireEvent.click(screen.getByRole('button', { name: /zoom out/i }));
+    await vi.waitFor(() => expect(renders[1].mock.calls.length).toBe(3));
   });
 });
