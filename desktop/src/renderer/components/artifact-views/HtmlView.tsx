@@ -27,7 +27,7 @@ export function HtmlView({ content, absolutePath }: ArtifactViewProps) {
     let cancelled = false;
     setDoc(null);
     if (content === null) return;
-    inlineLocalAssets(content, absolutePath).then((processed) => {
+    inlineLocalAssets(content, absolutePath, () => cancelled).then((processed) => {
       if (!cancelled) setDoc(processed);
     });
     return () => { cancelled = true; };
