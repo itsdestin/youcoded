@@ -9,7 +9,7 @@ import type { SecretStorage } from './recoverable-safe-storage';
 import { ulid } from 'ulid';
 import { SECRET_STORAGE_UNAVAILABLE_MESSAGE, SECRET_DECRYPTION_FAILED_MESSAGE } from './secret-storage-errors';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
-import { parseStoreText, readStoreFile, readStoreFileAsync } from '../store-file';
+import { parseStoreText, readStoreFile, readStoreFileAsync, StoreShapeError } from '../store-file';
 
 const FILE = 'native-secrets.json';
 
@@ -138,6 +138,8 @@ export class SecretsStore {
 
   /** Cheap presence check for UI ("key saved" badge) — never decrypts. */
   has(ref: string | undefined): boolean {
-    return !!ref && !!this.read()[ref];
+    if (!ref) return false;
+    try { return !!this.read()[ref]; }
+    catch (e) { if (e instanceof StoreShapeError) return false; throw e; }
   }
 }

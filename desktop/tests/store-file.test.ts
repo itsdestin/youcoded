@@ -29,27 +29,30 @@ describe('readStoreFile', () => {
       expect(readStoreFile(file)).toBeUndefined();
     }
     expect(copies(file)).toHaveLength(3);
-    expect(copies(file).map((c) => fs.readFileSync(c, 'utf8'))).toContain('{broken 4');
+    const kept = copies(file).map((c) => fs.readFileSync(c, 'utf8'));
+    expect(kept).toContain('{broken 0'); // the first copy is the one likely to hold the real data
+    expect(kept).toContain('{broken 4');
     if (process.platform !== 'win32') expect(fs.statSync(copies(file)[0]).mode & 0o777).toBe(0o600);
     expect(setAsideFiles().filter((s) => s.file === file)).toHaveLength(5);
   });
 
-  it('treats a wrong shape as damaged', () => {
+  it('refuses JSON of an unknown shape, leaving it alone', () => {
     const file = path.join(dir, 's.json');
     fs.writeFileSync(file, '[1]');
-    expect(readStoreFile(file)).toBeUndefined();
-    expect(copies(file)).toHaveLength(1);
+    expect(() => readStoreFile(file)).toThrow();
+    expect(copies(file)).toHaveLength(0);
   });
 });
 
 describe('stores built on it', () => {
-  it('NativeHome keeps a copy of a wrong-shaped providers file before rebuilding it', async () => {
+  it('NativeHome reads a wrong-shaped providers file as empty and will not replace it', async () => {
     const home = new NativeHome(dir);
     await home.writeJson('providers.json', { v: 1, providers: [] });
     const file = path.join(dir, '.youcoded', 'providers.json');
-    fs.writeFileSync(file, '{"providers":"oops"}');
-    await home.mutateJson('providers.json', (cur) => cur ?? { v: 1, providers: [] });
-    expect(fs.readFileSync(copies(file)[0], 'utf8')).toBe('{"providers":"oops"}');
+    fs.writeFileSync(file, '{"providers":"from a newer app"}');
+    expect(home.readJson('providers.json')).toBeNull();
+    await expect(home.mutateJson('providers.json', () => ({ v: 1, providers: [] }))).rejects.toThrow();
+    expect(fs.readFileSync(file, 'utf8')).toBe('{"providers":"from a newer app"}');
   });
 
   it('an unreadable folder list shows empty but refuses to be rewritten', () => {

@@ -9,7 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { mutateFileUnderLock } from './artifacts/cas-write';
-import { isRecord, parseStoreText, readStoreFile } from './store-file';
+import { isRecord, parseStoreText, readStoreFile, StoreShapeError } from './store-file';
 import { transcriptSkipReason } from './conversations/lane-guards';
 
 export interface SessionFileInfo {
@@ -79,12 +79,13 @@ export class NativeHome {
   }
 
   /**
-   * Read a JSON file relative to ~/.youcoded/. Null for a missing or damaged file (a damaged one is
-   * copied aside); any other I/O error throws, so initialize-on-null callers never write over it.
+   * Read a JSON file relative to ~/.youcoded/. Null for a missing, damaged or unknown-shape file
+   * (only a write of the last refuses); any other I/O error throws, so initialize-on-null callers never write over it.
    * Reads never create the directory.
    */
   readJson(rel: string): unknown | null {
-    return readStoreFile(path.join(this.dir, rel), shapeOf(rel)) ?? null;
+    try { return readStoreFile(path.join(this.dir, rel), shapeOf(rel)) ?? null; }
+    catch (e) { if (e instanceof StoreShapeError) return null; throw e; }
   }
 
   async writeJson(rel: string, value: unknown): Promise<void> {

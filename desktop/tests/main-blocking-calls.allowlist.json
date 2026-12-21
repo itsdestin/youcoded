@@ -23,6 +23,9 @@
     {"file": "sync-spaces/space-manager.ts", "fn": "SpaceManager.loadInitial", "call": "fs.readFileSync", "count": 1, "reason": "startup only: the FIRST read of the small sync-spaces.json state file, made once when startSyncSpaces constructs the manager and asks isEnabled(); every later read is served from memory and every write is async"}
   ],
   "user-rare": [
+    {"file": "atomic-write.ts", "fn": "existing", "call": "fs.statSync", "count": 1, "reason": "keeps the mode of the file a settings write replaces; same rare writes as atomicWriteSync"},
+    {"file": "atomic-write.ts", "fn": "existing", "call": "fs.realpathSync", "count": 1, "reason": "writes through a symlinked settings file; same rare writes as atomicWriteSync"},
+    {"file": "store-file.ts", "fn": "keepDamagedCopy", "call": "fs.mkdirSync", "count": 1, "reason": "only when a settings file is damaged: copies it aside once"},
     {"file": "remote-config.ts", "fn": "RemoteConfig.constructor", "call": "fs.existsSync", "count": 1, "reason": "once, at startup, before the settings read"},
     {"file": "atomic-write.ts", "fn": "atomicWriteSync", "call": "fs.mkdirSync", "count": 1, "reason": "the one synchronous settings write, for stores whose callers cannot await; tiny files, written when the person changes something"},
     {"file": "atomic-write.ts", "fn": "atomicWriteSync", "call": "fs.writeFileSync", "count": 1, "reason": "the one synchronous settings write, for stores whose callers cannot await; tiny files, written when the person changes something"},
@@ -30,7 +33,7 @@
     {"file": "atomic-write.ts", "fn": "atomicWriteSync", "call": "fs.renameSync", "count": 1, "reason": "the one synchronous settings write, for stores whose callers cannot await; tiny files, written when the person changes something"},
     {"file": "atomic-write.ts", "fn": "atomicWriteSync", "call": "fs.rmSync", "count": 1, "reason": "the one synchronous settings write, for stores whose callers cannot await; tiny files, written when the person changes something"},
     {"file": "store-file.ts", "fn": "readStoreFile", "call": "fs.readFileSync", "count": 1, "reason": "the one synchronous settings read; tiny files, replaces the per-store reads"},
-    {"file": "store-file.ts", "fn": "keepDamagedCopy", "call": "fs.readFileSync", "count": 2, "reason": "only when a settings file is damaged: copies it aside once"},
+    {"file": "store-file.ts", "fn": "keepDamagedCopy", "call": "fs.readFileSync", "count": 1, "reason": "only when a settings file is damaged: copies it aside once"},
     {"file": "store-file.ts", "fn": "keepDamagedCopy", "call": "fs.readdirSync", "count": 1, "reason": "only when a settings file is damaged: copies it aside once"},
     {"file": "store-file.ts", "fn": "keepDamagedCopy", "call": "fs.writeFileSync", "count": 1, "reason": "only when a settings file is damaged: copies it aside once"},
     {"file": "store-file.ts", "fn": "keepDamagedCopy", "call": "fs.rmSync", "count": 1, "reason": "only when a settings file is damaged: copies it aside once"},

@@ -339,10 +339,11 @@ export async function registerPluginInstall(input: RegisterInstallInput): Promis
  * directory — that's the caller's job (plugin-installer.ts).
  */
 export async function unregisterPluginInstall(id: string): Promise<void> {
-  removePluginFromManifest(id);
   // Turning a plugin off must not stop at a list we may not rewrite: settings still disables it.
-  try { removeInstalledPlugin(id); }
-  catch (e) { log('ERROR', 'claude-code-registry', 'installed_plugins.json left unchanged', { id, error: String(e) }); }
+  for (const remove of [removePluginFromManifest, removeInstalledPlugin]) {
+    try { remove(id); }
+    catch (e) { log('ERROR', 'claude-code-registry', 'a plugin list was left unchanged', { id, error: String(e) }); }
+  }
   await disablePluginInSettings(id);
   notifyRegistryChanged();
 }
