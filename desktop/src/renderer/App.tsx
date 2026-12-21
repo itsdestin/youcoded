@@ -36,7 +36,6 @@ import { addToStoredDraft, moveStoredDraft } from './components/composer-draft-r
 import StatusBar from './components/StatusBar';
 import { MODELS, type ModelAlias } from './components/StatusBar';
 import { modelChipFor, supportsAliasCycling } from './components/model-chip';
-import FolderSwitcher from './components/FolderSwitcher';
 import { isTypingTarget } from './utils/is-typing-target';
 import { isPlaceholderModelId, claudeAliasForModelId } from '../shared/model-ids';
 import { isClaudeCode, hasModelPickerPopup } from '../shared/session-capabilities';
@@ -49,12 +48,11 @@ import StartupNotices from './components/StartupNotices';
 import { DevWindowLabel } from './components/DevWindowLabel';
 
 import ErrorBoundary from './components/ErrorBoundary';
-import { AnchorTip, Button, CARD_LEVEL_1, Dialog, ErrorState, LoadingState, OneJobCard, OneJobText, StatusStrip, Toast, Toggle } from './components/ui';
+import { AnchorTip, Button, CARD_LEVEL_1, Dialog, ErrorState, LoadingState, OneJobCard, OneJobText, StatusStrip, Toast } from './components/ui';
 import ViewToggleHint from './components/ViewToggleHint';
 import { takeoverDialogCopy, HANDOFF_EXPLANATION } from './components/takeover-dialog-copy';
 import { runLeaseTakeoverGate } from './state/resume-lease-gate';
 import { createDrawerFilterStore } from './state/drawer-filter-store';
-import { SkipPermissionsCaption } from './components/SkipPermissionsCaption';
 import { buildSessionCreateArgs } from '../shared/session-create-args';
 import BrowserPanel from './components/browser/BrowserPanel';
 import { useBrowserRightPane } from './hooks/use-browser-right-pane';
@@ -125,7 +123,7 @@ import QuitSessionsPrompt from './components/QuitSessionsPrompt';
 import { fetchReopenList, forgetReopenList, resolveNativeBinding } from './state/welcome-back'; import { isSyncAlarm } from './state/sync-display-state';
 import CloseSessionPrompt, { CLOSE_PROMPT_SUPPRESS_KEY } from './components/CloseSessionPrompt';
 import PreferencesPopup from './components/PreferencesPopup';
-import { useNativeBinding, usePreset, NativeExtras, loadLastBinding, persistLastBinding, defaultRuntime, type Runtime, type Binding } from './components/RuntimeBinding';
+import { loadLastBinding, defaultRuntime, type Runtime } from './components/RuntimeBinding';
 import ModelPicker, { type ModelChoice } from './components/model/ModelPicker';
 import ModelPickerPopup from './components/ModelPickerPopup';
 import type { ModelBinding } from '../shared/provider-types';
@@ -219,8 +217,7 @@ import { triggerTip } from './components/guide/tips';
 // --- First-time warnings: Skip permissions, Full auto, a small model ---
 import { useFocusComposerAfterSwitch } from './hooks/use-focus-composer-after-switch';
 import { useFirstTimeGate } from './components/FirstTimeWarning';
-import { isSmallModel } from './components/first-time-warnings';
-import { SkipPermissionsInfoTooltip } from './components/SkipPermissionsInfoTooltip';
+import { NewSessionFields, useNewSessionForm } from './components/NewSessionForm';
 import type { GuideScreen } from './components/guide/guide-stops';
 
 interface SessionStats {
@@ -734,49 +731,8 @@ function AppInner() {
 
   // Welcome screen "New session" expansion form state
   const [welcomeFormOpen, setWelcomeFormOpen] = useState(false);
-  const [welcomeCwd, setWelcomeCwd] = useState('');
-  const [welcomeModel, setWelcomeModel] = useState('sonnet');
-  // Antigravity's own model FAMILY id for the welcome form (undefined = agy's default; effort is chosen later, in the chat chip). Kept apart from the Claude alias above so neither can ride into the other's create.
-  const [welcomeAgyModel, setWelcomeAgyModel] = useState<string | undefined>(undefined);
-  const [welcomeDangerous, setWelcomeDangerous] = useState(false);
-  // Runtime (Claude Code vs YouCoded native harness) + native binding for the
-  // welcome/app-open new-session form — mirrors the SessionStrip form via the
-  // shared RuntimeBinding hook so the two forms can't drift.
-  // Opens on the install's remembered default (see RuntimeBinding.defaultRuntime):
-  // 'claude' normally, 'native' on an install that signed in with ChatGPT.
-  const [welcomeRuntime, setWelcomeRuntime] = useState<Runtime>(() => defaultRuntime());
-  const [welcomeBinding, setWelcomeBinding] = useState<Binding | null>(() => loadLastBinding());
-  const welcomeNb = useNativeBinding({ active: welcomeFormOpen, runtime: welcomeRuntime, binding: welcomeBinding, setBinding: setWelcomeBinding });
-  // Native harness preset for the welcome form — shared lifecycle hook (see
-  // RuntimeBinding.usePreset). Follows the folder heuristic until the user picks a
-  // card, then latches; re-arms every time the form (re)opens via welcomeFormOpen.
-  const { preset: welcomePreset, setPreset: setWelcomePreset } = usePreset({ active: welcomeFormOpen, cwd: welcomeCwd });
-
-  // Bridge between the unified <ModelPicker> and the welcome form's existing
-  // create-time state (welcomeRuntime / welcomeModel / welcomeBinding). Same
-  // shape as SessionStrip's — the runtime is DERIVED from the model the user
-  // picks, so this form no longer asks "Runtime?" before "Model?". Kept as a
-  // derived value + one setter so the createSession call below is untouched.
-  const welcomeModelChoice: ModelChoice | null = welcomeRuntime === 'antigravity'
-    ? (welcomeAgyModel ? { runtime: 'antigravity', modelId: welcomeAgyModel } : { runtime: 'antigravity' })
-    : welcomeRuntime === 'native'
-      ? (welcomeNb.effectiveBinding
-          ? { runtime: 'native', providerId: welcomeNb.effectiveBinding.providerId, modelId: welcomeNb.effectiveBinding.modelId }
-          : null)
-      : { runtime: 'claude', alias: welcomeModel };
-
-  const applyWelcomeModelChoice = (c: ModelChoice) => {
-    if (c.runtime === 'claude') {
-      setWelcomeRuntime('claude');
-      setWelcomeModel(c.alias);
-    } else if (c.runtime === 'antigravity') {
-      setWelcomeRuntime('antigravity');
-      setWelcomeAgyModel(c.modelId);
-    } else {
-      setWelcomeRuntime('native');
-      welcomeNb.setBinding({ providerId: c.providerId, modelId: c.modelId });
-    }
-  };
+  const welcomeForm = useNewSessionForm({ active: welcomeFormOpen });
+  const { load: loadWelcomeForm, setRuntime: setWelcomeRuntime, setBinding: setWelcomeBinding } = welcomeForm;
 
   // Per-session model state — keyed by sessionId, same pattern as permissionModes.
   // 'unknown' is a display-only sentinel — never a real /model target.
@@ -3650,7 +3606,6 @@ function AppInner() {
   // The session strip and the Resume browser carry their own gates; these
   // three cover the welcome form and the status-bar chip.
   const { gate: gateSkip, dialog: skipWarning } = useFirstTimeGate('skip-permissions');
-  const { gate: gateSmallModel, dialog: smallModelWarning } = useFirstTimeGate('small-model');
   const { gate: gateFullAuto, dialog: fullAutoWarning } = useFirstTimeGate('full-auto');
   const { cycle: cycleAgyMode, gate: gateAgyAuto, dialog: agyAutoWarning } = useAgyModeCycle(sessionId);
 
@@ -3878,13 +3833,7 @@ function AppInner() {
   const openWelcomeForm = useCallback(() => {
     // WHY "No folder" on a phone's first session (Destin, 2026-12-13: "project folder should be pre-filled with 'no
     // folder' on first launch"): a new phone has no project yet, and "Select folder…" was a step before anything else.
-    setWelcomeCwd(sessionDefaults.projectFolder || (phoneFirstSession ? NO_FOLDER_CWD : ''));
-    setWelcomeDangerous(sessionDefaults.skipPermissions || false);
-    setWelcomeModel(sessionDefaults.model || 'sonnet');
-    // The saved default, whatever provider it names. Routed through the
-    // picker's own setter so a ChatGPT or local default moves the engine with
-    // it — setWelcomeModel alone only ever moved the Claude alias (contract R5).
-    if (sessionDefaults.startModel) applyWelcomeModelChoice(sessionDefaults.startModel);
+    loadWelcomeForm({ cwd: sessionDefaults.projectFolder || (phoneFirstSession ? NO_FOLDER_CWD : ''), skipPermissions: sessionDefaults.skipPermissions, model: sessionDefaults.model, startModel: sessionDefaults.startModel });
     // usePreset re-arms the heuristic itself on the welcomeFormOpen false→true
     // edge — no manual touched reset needed here.
     setWelcomeFormOpen(true);
@@ -4148,7 +4097,7 @@ function AppInner() {
   const toggleGamePanel = useCallback(() => gameDispatch({ type: 'TOGGLE_PANEL' }), [gameDispatch]);
   const toggleSettings = useCallback(() => setSettingsOpen(prev => !prev), []);
   // Photo-only build: `shoot` opens these screens by name (shoot-app-screens.ts).
-  useAppScreens({ sessionId, setSettingsOpen, setActiveView, setClosePromptFor, openDrawer: handleOpenDrawer, setModelPickerOpen, setPreferencesOpen, setResumeRequested, setOpenTasksPopupOpen, toggleView: handleToggleView, openSessionFiles: (id) => dispatchArtifact({ type: 'DRAWER_OPENED', sessionId: id }), selectSession: handleSelectSession, gamePanelOpen: gameState.panelOpen, toggleGamePanel, openProjects: () => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }), openPagesView: () => dispatchArtifact({ type: 'PAGE_VIEW_OPENED' }), openPagesLibrary: () => dispatchArtifact({ type: 'PAGES_VIEW_OPENED' }), createPage: () => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' }), themeNewChat: () => setPageCreate(THEME_NEW_CHAT), showTakeover: (phase) => { void askTakeover('Devins laptop', phase); }, openWelcomeForm, showNativeResumeModel: () => { setPendingNativeBinding(null); setPendingNativeResume({ claudeSessionId: 'shoot-native-resume', projectSlug: 'youcoded', projectPath: '/home/destin/youcoded-dev/youcoded' }); }, setQuitPrompt, gateSkip, gateSmallModel, gateFullAuto, gateAgyAuto, setPublishThemeSlug, setShareSkillId, setTourOpen, setResumeNotice, setPendingTab, setHandoffNote });
+  useAppScreens({ sessionId, setSettingsOpen, setActiveView, setClosePromptFor, openDrawer: handleOpenDrawer, setModelPickerOpen, setPreferencesOpen, setResumeRequested, setOpenTasksPopupOpen, toggleView: handleToggleView, openSessionFiles: (id) => dispatchArtifact({ type: 'DRAWER_OPENED', sessionId: id }), selectSession: handleSelectSession, gamePanelOpen: gameState.panelOpen, toggleGamePanel, openProjects: () => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }), openPagesView: () => dispatchArtifact({ type: 'PAGE_VIEW_OPENED' }), openPagesLibrary: () => dispatchArtifact({ type: 'PAGES_VIEW_OPENED' }), createPage: () => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' }), themeNewChat: () => setPageCreate(THEME_NEW_CHAT), showTakeover: (phase) => { void askTakeover('Devins laptop', phase); }, openWelcomeForm, showNativeResumeModel: () => { setPendingNativeBinding(null); setPendingNativeResume({ claudeSessionId: 'shoot-native-resume', projectSlug: 'youcoded', projectPath: '/home/destin/youcoded-dev/youcoded' }); }, setQuitPrompt, gateSkip, gateSmallModel: welcomeForm.gateSmallModel, gateFullAuto, gateAgyAuto, setPublishThemeSlug, setShareSkillId, setTourOpen, setResumeNotice, setPendingTab, setHandoffNote });
   const openResumeBrowser = useCallback(() => setResumeRequested(true), []);
 
   // Still loading first-run check
@@ -4653,76 +4602,11 @@ function AppInner() {
                 )}
                 <div className={phoneFirstSession ? (startingSession ? 'hidden' : 'contents') : 'layer-surface w-full p-3 flex flex-col gap-2'} data-guide-anchor={phoneFirstSession ? undefined : 'new-session-form'}>
                   <ScreenMark name="welcome/new-session" />
-                  <div>
-                    {/* WHY: field caption drops the spaced-caps eyebrow + sentence
-                        case (labels batch, guide: no spaced capitals). */}
-                    <label className="text-xs font-medium text-fg-muted mb-1 block">Project folder</label>
-                    {/* Match SessionStrip: the picker's "Manage projects…"
-                        footer opens Project View (where adding lives). */}
-                    <FolderSwitcher
-                      value={welcomeCwd}
-                      onChange={setWelcomeCwd}
-                      onManageProjects={() => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' })}
-                    />
-                  </div>
-                  {/* ONE model list — the third and last form to drop the
-                      Runtime toggle + provider/model <Select> pair + its own
-                      Claude alias row (SessionStrip and the Resume Browser were
-                      converted first). Runtime is DERIVED from the pick, so the
-                      user answers "which model?" instead of decoding "Runtime"
-                      first. */}
-                  <div>
-                    <label className="text-xs font-medium text-fg-muted mb-1 block">Model</label>
-                    <ModelPicker
-                      value={welcomeModelChoice}
-                      onSelect={applyWelcomeModelChoice}
-                      includeAntigravity
-                      onManageModels={() => { setProvidersAutoOpen(true); setSettingsOpen(true); }}
-                    />
-                  </div>
-                  {/* Native-only extras that are NOT model selection (harness
-                      preset, local-engine memory-fit warning). They appear
-                      because a native model was picked, not because a runtime
-                      was declared. */}
-                  {welcomeRuntime === 'native' && welcomeNb.nativeSupported && (
-                    <NativeExtras nb={welcomeNb} preset={welcomePreset} onPreset={setWelcomePreset} />
-                  )}
-                  {/* Skip permissions is CLAUDE-CODE ONLY — it bypasses the CLI's
-                      permission flow, and a native session has neither a PTY nor
-                      that flow, so on a native runtime the control did nothing.
-                      Same gate as SessionStrip's create form and the Resume
-                      Browser's per-row one. */}
-                  {welcomeRuntime === 'claude' && (
-                    <>
-                      <div className="flex items-center justify-between">
-                        {/* The same (i) explainer the strip form carries — the
-                            welcome form had none (UX tester run 1, U10).
-                            WHY "Skip permissions": sentence case like every other label (Destin, 2026-09-29), and the same words in its aria-label, titles and hints. */}
-                        <label className="text-xs font-medium text-fg-muted inline-flex items-center">
-                          Skip permissions
-                          <SkipPermissionsInfoTooltip />
-                        </label>
-                        {/* Was a hand-rolled 32x18 track with a raw #DD4444 on-state; now
-                            the shared Toggle on the danger tone, so theme packs can restyle
-                            it (changes 15/17). The <label> beside it isn't bound to this
-                            control, so it carries its own aria-label. */}
-                        <Toggle
-                          checked={welcomeDangerous}
-                          // On goes through the first-time warning; off never does.
-                          onChange={(next) => (next ? gateSkip(() => setWelcomeDangerous(true)) : setWelcomeDangerous(false))}
-                          tone="danger"
-                          aria-label="Skip permissions"
-                        />
-                      </div>
-                      {/* Warning text was a raw text-[#DD4444] hex — the THIRD copy of
-                          this same string (ResumeBrowser and SessionStrip have the
-                          others). Change 17 puts it on the destructive token so it
-                          tracks the toggle above it under a community theme. */}
-                      {welcomeDangerous && (
-                        <SkipPermissionsCaption />
-                      )}
-                    </>
-                  )}
+                  <NewSessionFields
+                    form={welcomeForm}
+                    onManageProjects={() => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' })}
+                    onManageModels={() => { setProvidersAutoOpen(true); setSettingsOpen(true); }}
+                  />
                   <div className="flex gap-2">
                     {/* secondary, not ghost: this was the filled-grey family
                         (bg-inset text-fg-dim hover:bg-edge) that decision 60 collapses
@@ -4743,59 +4627,36 @@ function AppInner() {
                         one on the welcome form. Same call: FILLED danger, deliberately
                         identical to "Remove project". See the note in SessionStrip. */}
                     <Button
-                      onClick={() => {
-                        // Native runtime carries a provider/model binding; persist
-                        // the choice so it sticks. The disabled guard already blocks
-                        // a missing binding, but bail defensively.
-                        const binding = welcomeRuntime === 'native' ? welcomeNb.effectiveBinding : null;
-                        if (welcomeRuntime === 'native' && !binding) return;
-                        // The first session on a small model gets the explainer
-                        // first (first-time-warnings.ts); everything below is
-                        // what Create did before, run after Got it.
-                        const row = binding
-                          ? welcomeNb.modelCatalog.find((m) => m.providerId === binding.providerId && m.id === binding.modelId)
-                          : undefined;
-                        const small = welcomeRuntime !== 'antigravity' && isSmallModel({
-                          modelId: binding ? binding.modelId : welcomeModel,
-                          modelLabel: row?.label,
-                          localSizeBytes: (row as { local?: { sizeBytes?: number } } | undefined)?.local?.sizeBytes,
-                        });
-                        const proceed = () => {
-                        if (binding) persistLastBinding(binding);
+                      onClick={() => welcomeForm.create((pick) => {
+                        const { cwd, runtime, agyModel } = welcomeForm;
                         const started = createSession(
-                          welcomeCwd,
-                          // Hidden for native (see the gate above), so a value left
-                          // over from an earlier Claude pick must not ride along.
-                          welcomeRuntime === 'claude' ? welcomeDangerous : false,
-                          welcomeRuntime === 'antigravity' ? welcomeAgyModel : welcomeModel,
-                          welcomeRuntime,
+                          cwd,
+                          pick.skipPermissions,
+                          pick.model,
+                          runtime,
                           undefined, // welcome form has no launch-in-new-window toggle
-                          welcomeRuntime === 'native' ? (welcomeNb.effectiveBinding ?? undefined) : undefined,
-                          welcomeRuntime === 'native' ? welcomePreset : undefined,
+                          pick.binding,
+                          pick.preset,
                         );
                         setWelcomeFormOpen(false);
-                        // Reset to the remembered default, NOT the literal 'claude' --
-                        // otherwise a ChatGPT-only install's default would last one
-                        // session (review R2-3). The saved default then goes back on
-                        // top, or it too would survive exactly one conversation.
+                        // The remembered default, not the literal 'claude': a ChatGPT-only install's default would otherwise
+                        // last one chat. The saved default goes back on top for the same reason.
                         setWelcomeRuntime(defaultRuntime());
-                        if (sessionDefaults.startModel) applyWelcomeModelChoice(sessionDefaults.startModel);
+                        if (sessionDefaults.startModel) welcomeForm.applyModelChoice(sessionDefaults.startModel);
                         // WHY not openWelcomeForm: it starts the form afresh, and Cancel on the Antigravity notice must bring back what was
                         // filled in (the folder and the other fields were never reset). Not over a chat that opened meanwhile.
-                        if (welcomeRuntime === 'antigravity') void started.then((answer) => {
+                        if (runtime === 'antigravity') void started.then((answer) => {
                           if (answer !== 'declined' || sessionsRef.current.length > 0) return;
-                          applyWelcomeModelChoice({ runtime: 'antigravity', modelId: welcomeAgyModel });
+                          welcomeForm.applyModelChoice({ runtime: 'antigravity', modelId: agyModel });
                           setWelcomeFormOpen(true);
                         });
-                        };
-                        if (small) gateSmallModel(proceed); else if (welcomeRuntime === 'antigravity') gateAgyNotice(proceed); else proceed();
-                      }}
-                      disabled={welcomeNb.nativeCreateBlocked}
-                      variant={welcomeDangerous && welcomeRuntime === 'claude' ? 'danger' : 'primary'}
+                      }, gateAgyNotice)}
+                      disabled={welcomeForm.nb.nativeCreateBlocked}
+                      variant={welcomeForm.willSkip ? 'danger' : 'primary'}
                       size="lg"
                       className="flex-1 py-1.5"
                     >
-                      {welcomeDangerous && welcomeRuntime === 'claude' ? 'Create (dangerous)' : firstTimeWelcome ? (phoneFirstSession ? 'Create session' : 'Start session') : 'Create session'}
+                      {welcomeForm.willSkip ? 'Create (dangerous)' : firstTimeWelcome ? (phoneFirstSession ? 'Create session' : 'Start session') : 'Create session'}
                     </Button>
                   </div>
                 </div>
@@ -4991,7 +4852,7 @@ function AppInner() {
       )}
       {/* The first-time warnings the welcome form and the status-bar chip raise. */}
       {skipWarning}
-      {smallModelWarning}
+      {welcomeForm.warnings}
       {fullAutoWarning}
       {agyAutoWarning}
       <AgyNoticeDialog />
