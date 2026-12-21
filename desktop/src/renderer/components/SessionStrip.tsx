@@ -27,7 +27,7 @@ import { nextSlotId, clampFloatLeft, layoutRects, reorderIndices, neighbourOffse
 import { useOneShotWindow } from '../hooks/use-one-shot-window';
 import { useEscClose, useEscCovered } from '../hooks/use-esc-close';
 import { useScrollFade } from '../hooks/useScrollFade';
-import { useSecondsTick } from '../hooks/useSecondsTick';
+import { useClockText } from '../hooks/useSecondsTick';
 import { useArtifactDispatch } from '../state/ArtifactContext';
 import { useTheme } from '../state/theme-context';
 import { isTypingTarget } from '../utils/is-typing-target';
@@ -264,10 +264,10 @@ export function StatusPill({ color, isActive, label, lastMessageAt }: { color: S
   // WHY the clock only while grey (card #232, Destin 2026-12-13: "Idle (10 minutes/hours/days)"): only the
   // idle pill shows a time. The shared clock pauses with the window and in a hidden chat.
   const showAge = color === 'gray' && lastMessageAt != null && label == null;
-  const now = useSecondsTick(showAge);
+  const age = useClockText(showAge, (now) => (showAge ? formatIdleAge(now - lastMessageAt!) : ''));
   // WHY "10m idle", time first in the pill's own text style (Destin, 2026-12-21: "put the m/d in the same style
   // as the idle text but right before. so it reads like 10m idle, 2d idle"), keeping the capital I ("keep capital I in Idle"). Replaces the dot-and-dimmer look.
-  const text = label ?? (showAge ? `${formatIdleAge(now - lastMessageAt!)} ${STATUS_LABEL[color]}` : STATUS_LABEL[color]);
+  const text = label ?? (showAge ? `${age} ${STATUS_LABEL[color]}` : STATUS_LABEL[color]);
   return (
     <span className={`shrink-0 inline-flex items-center gap-1 pl-1 pr-1.5 py-0.25 rounded-full border text-4xs leading-none text-fg-2 ${STATUS_PILL[color]}`}>
       <SessionDot color={color} isActive={isActive} />

@@ -63,11 +63,15 @@ export function usePresenceReport(sessionId: string | null): void {
       listen(visible);
       send(visible, visible);
     };
-    onVisible();
+    // WHY a page that has just loaded is NOT somebody (review F3): it also loads by itself, after a crash, an update or a restart, and
+    // would clear every blue light on it for an empty chair. The person's first move or touch says it.
+    listen(document.visibilityState === 'visible');
+    send(false, true);
     document.addEventListener('visibilitychange', onVisible);
     return () => { document.removeEventListener('visibilitychange', onVisible); listen(false); };
   }, [send]);
 
   // A phone that lost its line is a new screen to the computer: say everything again.
-  useOnRemoteReconnect(() => send(document.visibilityState === 'visible', true));
+  // WHY only with a recent touch: a line that drops and returns by itself all night is nobody reading.
+  useOnRemoteReconnect(() => send(document.visibilityState === 'visible' && Date.now() - lastPing.current < PRESENCE_PING_MS * 2, true));
 }

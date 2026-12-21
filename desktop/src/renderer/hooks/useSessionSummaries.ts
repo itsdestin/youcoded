@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { playSoundOncePerBurst } from '../utils/sound-burst';
 import type { SessionSummary } from '../../shared/session-summary-types';
 
 /**
@@ -70,4 +71,52 @@ export function useMessageTimes<T extends { id: string; lastMessageAt?: number }
     last.current = next;
     return next;
   }, [rows, summaries]);
+}
+
+interface DirectoryLike { windows?: Array<{ sessions?: Array<{ id: string; lastMessageAt?: number }> | null }> | null }
+
+/** The chats open in OTHER windows with their message times, handed back unchanged while nothing in them moved. */
+export function useDirectoryTimes<D extends DirectoryLike | null | undefined>(directory: D, summaries: Record<string, SessionSummary> | null): D {
+  const memos = useRef<Array<Map<string, any>>>([]);
+  const last = useRef<{ from: D; out: D }>({ from: directory, out: directory });
+  return useMemo(() => {
+    if (!summaries || !directory?.windows) return directory;
+    const windows = directory.windows.map((w, i) => (w?.sessions ? { ...w, sessions: withMessageTimes(w.sessions, summaries, (memos.current[i] ??= new Map())) } : w));
+    const had = last.current;
+    const same = had.from === directory && windows.every((w, i) => {
+      const before = had.out?.windows?.[i]?.sessions ?? [];
+      return (w?.sessions ?? []).length === before.length && (w?.sessions ?? []).every((r, j) => r === before[j]);
+    });
+    if (same) return had.out;
+    const out = { ...directory, windows } as D;
+    last.current = { from: directory, out };
+    return out;
+  }, [directory, summaries]);
+}
+
+/**
+ * A phone app newer than the computer it is connected to: that computer never says which replies are unseen, nor when to chime. The phone
+ * then works both out as it did before card #232, for itself: finished while not on its screen, until opened. With a current computer this
+ * hands its input straight back.
+ */
+export function useOlderComputerReady(summaries: Record<string, SessionSummary> | null, activeId: string | null): Record<string, SessionSummary> | null {
+  const [finished, setFinished] = useState<ReadonlySet<string>>(() => new Set());
+  const working = useRef(new Map<string, boolean>());
+  const old = !!summaries && Object.values(summaries).some((s) => s.ready === undefined);
+  useEffect(() => {
+    if (!old || !summaries) return;
+    let ended = false;
+    const next = new Set(finished);
+    for (const [id, s] of Object.entries(summaries)) {
+      if (s.working) next.delete(id);
+      else if (working.current.get(id)) { ended = true; next.add(id); }
+      working.current.set(id, s.working);
+    }
+    if (activeId) next.delete(activeId);
+    if (next.size !== finished.size || [...next].some((id) => !finished.has(id))) setFinished(next);
+    if (ended) playSoundOncePerBurst('ready');
+  }, [old, summaries, activeId, finished]);
+  return useMemo(() => (old && summaries && finished.size
+    ? Object.fromEntries(Object.entries(summaries).map(([id, s]) => [id, finished.has(id) ? { ...s, ready: true } : s]))
+    : summaries), [old, summaries, finished]);
 }

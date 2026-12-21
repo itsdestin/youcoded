@@ -139,6 +139,7 @@ import { rendererGeneration, sendToRenderer } from './renderer-recovery';
 import { SessionLiveFacts } from './session-live';
 import { RunningWorkTracker } from './running-work-tracker';
 import { SessionScreens } from './session-screens';
+import { setAppInputListener } from './social-handlers';
 import { readLastMessageAt } from './last-message-time';
 import { startSessionSummaryPush, SESSION_SUMMARY_CHANNEL } from './session-summary-push';
 import { listProjects } from './artifacts/central-index';
@@ -598,6 +599,7 @@ export function registerIpcHandlers(
   sessionManager.on('session-created', (info) => {
     // A new record, a new epoch (one-core R5-1). Synchronous, so it exists before any of the session's events.
     runtime.records.begin(info.id);
+    if (isClaudeCode(info.provider)) runtime.records.expectStopList(info.id);
     process.nextTick(() => sendForSession(info.id, IPC.SESSION_CREATED, [info]));
   });
   attachStartupDialogLog(sessionManager, hookRelay, log, (id) => sessionManager.markStarted(id)); // desktop.log + SessionInfo.awaitingStart
@@ -1398,6 +1400,9 @@ export function registerIpcHandlers(
     },
   });
   void runtime.replyAttention.start();
+  // Typing or clicking inside a page preview never reaches our own page's listeners; main sees it (social-handlers.ts).
+  // WHY only our own windows: the assistant drives its Browser with the same kind of events, and that is nobody at the computer.
+  setAppInputListener((id) => { if (windowRegistry?.getWindowIds().includes(id)) runtime.replyAttention.noteComputerInput(); });
 
   // Also push immediately on first hook event (session is active)
   let sentInitialStatus = false;

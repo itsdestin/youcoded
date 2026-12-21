@@ -19,9 +19,9 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); delete (window as any).claude; delete (document as any).visibilityState; });
 
 describe('usePresenceReport', () => {
-  it('says hello on opening, and names the new conversation when it changes', () => {
+  it('says hello on opening without claiming anybody is there, and names the new conversation when it changes', () => {
     const { rerender } = renderHook(({ id }) => usePresenceReport(id), { initialProps: { id: 'a' as string | null } });
-    expect(sent).toEqual([{ sessionId: 'a', front: true, input: true, hello: true }]);
+    expect(sent).toEqual([{ sessionId: 'a', front: true, input: false, hello: true }]);
     rerender({ id: null }); // a full-screen page covers the chat
     expect(sent[1]).toEqual({ sessionId: null, front: true, input: false });
   });
@@ -30,7 +30,8 @@ describe('usePresenceReport', () => {
     renderHook(() => usePresenceReport('a'));
     sent = [];
     for (let i = 0; i < 50; i++) window.dispatchEvent(new Event('keydown'));
-    expect(sent).toHaveLength(0); // opening it already counted
+    expect(sent).toHaveLength(1);
+    sent = [];
     vi.setSystemTime(Date.now() + PRESENCE_PING_MS);
     for (let i = 0; i < 50; i++) window.dispatchEvent(new Event('keydown'));
     expect(sent).toEqual([{ sessionId: 'a', front: true, input: true }]);
@@ -60,10 +61,13 @@ describe('usePresenceReport', () => {
     expect(sent[1]).toEqual({ sessionId: 'a', front: true, input: true, hello: true });
   });
 
-  it('says everything again after a phone gets its line back', () => {
+  it('says everything again after a phone gets its line back, claiming somebody only if it was just touched', () => {
     renderHook(() => usePresenceReport('a'));
     sent = [];
     act(() => { window.dispatchEvent(new Event(REMOTE_RECONNECTED_EVENT)); });
-    expect(sent).toEqual([{ sessionId: 'a', front: true, input: true, hello: true }]);
+    expect(sent).toEqual([{ sessionId: 'a', front: true, input: false, hello: true }]);
+    window.dispatchEvent(new Event('keydown'));
+    act(() => { window.dispatchEvent(new Event(REMOTE_RECONNECTED_EVENT)); });
+    expect(sent[2]).toEqual({ sessionId: 'a', front: true, input: true, hello: true });
   });
 });

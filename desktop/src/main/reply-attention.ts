@@ -159,6 +159,9 @@ export class ReplyAttention {
     this.markWatched();
   }
 
+  /** Somebody used one of this computer's windows, seen by main rather than reported by the page. */
+  noteComputerInput(): void { this.computerInputAt = this.now(); this.markWatched(); }
+
   /** The buddy opened, closed or changed conversation. */
   buddyChanged(): void { this.markWatched(); }
   /** The phone app went on or off screen. */

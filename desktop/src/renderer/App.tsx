@@ -103,7 +103,7 @@ import { useRemoteAttentionSync } from './hooks/useRemoteAttentionSync';
 import { useSubmitConfirmation } from './hooks/useSubmitConfirmation';
 import { useSessionAttention, mergePeerSessionStatuses, mergeSummaryStatuses, withFailureDots, useStableStatuses } from './hooks/useSessionAttention';
 import { useAttentionSummary } from './hooks/useAttentionSummary';
-import { useMessageTimes, useSessionSummaries, withMessageTimes } from './hooks/useSessionSummaries';
+import { useDirectoryTimes, useMessageTimes, useOlderComputerReady, useSessionSummaries } from './hooks/useSessionSummaries';
 import { usePresenceReport } from './hooks/usePresenceReport';
 import { useAttentionSound } from './hooks/useAttentionSound';
 import { useRemoteWatch } from './hooks/useRemoteWatch';
@@ -1130,7 +1130,7 @@ function AppInner() {
   // WHY (one-core R5-3): a phone watches only the conversation on its screen and a few it looked at lately, so every other
   // conversation's dot (and the attention sound, which reads the dots) comes from the computer's per-session summary, not from events
   // this screen no longer receives. Null on the computer's own windows, which draw the rest of a dot from the events they get.
-  const phoneSummaries = isRemoteMode() ? sessionSummaries : null;
+  const phoneSummaries = useOlderComputerReady(isRemoteMode() ? sessionSummaries : null, sessionId);
   // A phone learns a session has STARTED from the computer's summary too (one-core sync-fix2): the first-hook event and the "initialized" broadcast reach only a phone that was
   // connected and watching at that moment, and the list/created announcements carry the flag only as of when they were sent.
   useEffect(() => {
@@ -3507,9 +3507,7 @@ function AppInner() {
   const timedSessions = useMessageTimes(stripSessions, sessionSummaries);
   const headerSessions = useMemo(() => (pastTab ? [...timedSessions, { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider }] : timedSessions), [timedSessions, pastTab]);
   // The rows of chats open in other windows show their idle time too.
-  const timedDirectory = useMemo(() => (sessionSummaries && windowDirectory?.windows
-    ? { ...windowDirectory, windows: windowDirectory.windows.map((w: any) => (w?.sessions ? { ...w, sessions: withMessageTimes(w.sessions, sessionSummaries, new Map()) } : w)) }
-    : windowDirectory), [windowDirectory, sessionSummaries]);
+  const timedDirectory = useDirectoryTimes(windowDirectory, sessionSummaries);
   const canBypass = currentSession?.skipPermissions ?? false;
   // Native sessions: permission modes are a harness policy (Phase 2), not a
   // PTY shift+tab cycle — hide the badge + cycle affordance for them.

@@ -94,6 +94,15 @@ describe('a finished reply', () => {
     expect(r.light('a')).toBe('gray');
   });
 
+  it('typing inside a page preview, which only main can see, counts as being there', async () => {
+    const r = await ready();
+    r.watch('a');
+    r.advance(IDLE_AFTER_MS + 1);
+    r.replies.noteComputerInput();
+    r.start('a'); r.end('a');
+    expect(r.light('a')).toBe('gray');
+  });
+
   it('counts a conversation on a second window as watched while the person types in the first', async () => {
     const r = await ready();
     r.watch('b', 2);
@@ -306,7 +315,38 @@ describe('work that is still running', () => {
     r.say('a', 'background-task', { backgroundTask: { taskIds: ['1'], status: 'completed' } });
     expect(r.light('a')).toBe('green');
     r.advance(MIN);
-    expect(r.light('a')).not.toBe('green');
+    expect(r.light('a')).toBe('gray'); // no answer came: nothing new to read, and no second chime
+    expect(r.world.chimes).toBe(1);
+  });
+
+  it('Claude Code: a self-started answer may think for minutes, and chimes at its real end only', async () => {
+    const r = await ready();
+    r.start('a'); r.end('a');
+    r.watch('a'); r.watch(null);
+    r.say('a', 'background-task', { backgroundTask: { taskIds: ['1'], status: 'completed' } });
+    r.say('a', 'assistant-text', { text: 'Let me look' });
+    r.advance(9 * MIN);
+    expect(r.light('a')).toBe('green');
+    expect(r.world.chimes).toBe(1);
+    r.end('a');
+    expect(r.light('a')).toBe('blue');
+    expect(r.world.chimes).toBe(2);
+  });
+
+  it('Claude Code: the very first reply waits for its list too', async () => {
+    const r = await ready();
+    r.records.begin('a'); r.records.expectStopList('a');
+    r.start('a'); r.end('a');
+    expect(r.light('a')).toBe('green');
+    r.records.noteStopRead('a', true);
+    expect(r.light('a')).toBe('blue');
+  });
+
+  it('a reply the person stopped is not a finished one', async () => {
+    const r = await ready();
+    r.start('a'); r.say('a', 'user-interrupt');
+    expect(r.light('a')).toBe('gray');
+    expect(r.world.chimes).toBe(0);
   });
 });
 
@@ -335,6 +375,15 @@ describe('Antigravity, which has no list but reports each task', () => {
     expect(r.light('a')).toBe('green');
     r.advance(1 + READY_GRACE_MS);
     expect(r.light('a')).toBe('blue');
+  });
+
+  it('Stop, or its program failing, lets go of a helper that never reported its end', async () => {
+    const r = await ready();
+    for (const id of ['a', 'b']) { r.records.begin(id); r.records.followOwnTasks(id); r.start(id); receipt(r, id, `h${id}`, 'Task'); }
+    r.say('a', 'user-interrupt');
+    expect(r.light('a')).toBe('gray');
+    r.say('b', 'session-error', { message: 'x' });
+    expect(r.records.summary('b')!.holding).toBe(false);
   });
 
   it('the same receipts in a Claude Code conversation hold nothing: its own list decides', async () => {

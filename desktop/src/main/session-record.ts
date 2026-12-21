@@ -189,9 +189,12 @@ export interface ReplyJudge {
 const COMMAND_HOLD_MS = LONG_RUN_NOTICE_MS[0];
 /** Longest wait, after a Claude Code reply ends, for its own list of running work (normally well under a second; deck row p-ccwait). */
 const STOP_LIST_WAIT_MS = 6_000;
-/** Claude Code answers a finished background task with a turn no message announces. It counts as working from the notice, and this
- *  long after each sign of life, so a turn whose end is never recorded cannot stay green for ever. */
+/** Claude Code answers a finished background task with a turn no message announces. It counts as working for this
+ *  long after the notice, in case no answer comes... */
 const WAKE_QUIET_MS = 60_000;
+/** ...and, once it has begun answering, this long after each sign of life: long thinking is silent, but a turn whose end is never recorded
+ *  must not stay green for ever. */
+const WAKE_TURN_MS = 10 * 60_000;
 /** A reply that ended longer ago than this was read back from an old file, not finished now: no light and no sound for it. */
 const OLD_REPLY_MS = 5 * 60_000;
 /** The answer while a turn runs. One shared object: this is asked on every streamed word. */
@@ -220,8 +223,9 @@ interface ReplyWork {
   /** A finished background task was reported; the next activity belongs to a turn it started. */
   woken: boolean;
   wakeUntil?: number;
-  /** The last turn end was read from an old file. */
-  old: boolean;
+  /** A reply ended that has not been announced yet. WHY it is needed: a notice about a finished task keeps the light green for a moment, and
+   *  when no answer follows, that moment ending is not a new reply (it lit a conversation already read, and chimed). */
+  fresh: boolean;
 }
 
 interface Rec {
@@ -346,6 +350,13 @@ export class SessionRecords {
     if (rec) rec.reply.ownTasks ??= new Map();
   }
 
+  /** A Claude Code conversation: its replies wait for the list of running work, the very first one included. An older version that sends none
+   *  says so at its first stop (noteStopRead). */
+  expectStopList(sessionId: string): void {
+    const rec = this.records.get(sessionId);
+    if (rec) rec.reply.sendsList = true;
+  }
+
   sessionIds(): string[] { return [...this.records.keys()]; }
 
   /** Claude Code's stop hook was read (running-work-tracker.ts): the turn that just ended needs to wait no longer. */
@@ -393,7 +404,7 @@ export class SessionRecords {
     const reported = rec.facts.reportedAttention;
     return {
       working: false, held, settling: waiting || waking, recheckAt,
-      readable: rec.facts.hasHistory && !w.old && rec.asks.size + rec.passwordAsks.size === 0
+      readable: rec.facts.hasHistory && w.fresh && rec.asks.size + rec.passwordAsks.size === 0
         && (!reported || reported === 'ok') && this.attentionOf(rec) === 'ok',
     };
   }
@@ -418,7 +429,11 @@ export class SessionRecords {
   /** After anything that may have moved a summary field: announce it if it did. */
   private announceIfChanged(sessionId: string, rec: Rec): void {
     // WHY first (card #232): the judge may mark this very reply unseen, and the light must go green → blue in ONE push, with no grey between.
-    this.judge?.settle(sessionId, this.replyFacts(rec));
+    if (this.judge) {
+      const facts = this.replyFacts(rec);
+      this.judge.settle(sessionId, facts);
+      if (rec.reply.fresh && !facts.working && !this.judge.isHolding(sessionId)) rec.reply.fresh = false; // announced, or seen as it landed
+    }
     const key = this.summaryKeyOf(sessionId, rec);
     if (key !== rec.summaryKey) {
       rec.summaryKey = key;
@@ -488,7 +503,7 @@ export class SessionRecords {
     if (this.records.has(sessionId)) return true;
     const beganAt = this.now();
     this.records.set(sessionId, {
-      reply: { beganAt, startedAt: beganAt, helpers: new Set(), shells: new Map(), sendsList: false, stopRead: false, woken: false, old: false },
+      reply: { beganAt, startedAt: beganAt, helpers: new Set(), shells: new Map(), sendsList: false, stopRead: false, woken: false, fresh: false },
       epoch: randomBytes(8).toString('hex'),
       headSeq: 0, ring: [], ringBytes: 0, tail: [], tailBytes: 0, pty: { chunks: [], length: 0, base: 0 }, oversize: 0,
       asks: new Map(), passwordAsks: new Set(), prompts: new Map(), promptAt: new Map(), terminalMode: null, compacting: null,
@@ -939,19 +954,19 @@ export class SessionRecords {
     if (typeof terminalTimestamp === 'number') rec.progressAt = Math.max(rec.progressAt, terminalTimestamp);
     rec.reply.wakeUntil = undefined;
     rec.reply.listWaitUntil = undefined;
-    rec.reply.old = typeof terminalTimestamp === 'number' && this.now() - terminalTimestamp > OLD_REPLY_MS;
+    rec.reply.fresh = false; // only a normal end makes it true (turn-complete)
   }
 
   /** A turn began: what the last one was waiting for no longer matters. `at` only when the PERSON started it. */
   private startTurn(rec: Rec, at?: number): void {
     const w = rec.reply;
-    w.stopRead = false; w.woken = false; w.wakeUntil = undefined; w.listWaitUntil = undefined; w.old = false;
+    w.stopRead = false; w.woken = false; w.wakeUntil = undefined; w.listWaitUntil = undefined; w.fresh = false;
     if (at !== undefined) w.startedAt = at;
   }
 
   /** Activity with no turn running: only a finished background task that Claude Code is now answering explains it. */
   private noteActivity(rec: Rec): void {
-    if (!rec.facts.working && rec.reply.woken) rec.reply.wakeUntil = this.now() + WAKE_QUIET_MS;
+    if (!rec.facts.working && rec.reply.woken) rec.reply.wakeUntil = this.now() + WAKE_TURN_MS;
   }
 
   private firstTime(rec: Rec, uuid: unknown): boolean {
@@ -1040,6 +1055,7 @@ export class SessionRecords {
         if (!this.firstTime(rec, ev.uuid)) return;
         this.messageAt(rec, ev.timestamp);
         this.noteActivity(rec);
+        if (!f.working && rec.reply.woken) rec.reply.fresh = true; // it said something new, even if its end is never recorded
         f.hasHistory = true;
         f.attention = 'ok';
         if (typeof d.model === 'string' && d.model && d.model !== '<synthetic>') f.model = d.model;
@@ -1076,6 +1092,7 @@ export class SessionRecords {
       case 'turn-complete':
         if (stamped) return;
         this.endTurn(rec, ev.timestamp);
+        rec.reply.fresh = !(typeof ev.timestamp === 'number' && this.now() - ev.timestamp > OLD_REPLY_MS);
         if (rec.reply.sendsList && !rec.reply.stopRead) rec.reply.listWaitUntil = this.now() + STOP_LIST_WAIT_MS;
         return;
       case 'background-task':
@@ -1087,17 +1104,21 @@ export class SessionRecords {
         // Claude Code answers this with a turn of its own; a task somebody stopped gets no answer.
         if (stamped || asObject(d.backgroundTask).status === 'stopped') return;
         rec.reply.woken = true;
-        if (!f.working) { rec.reply.stopRead = false; this.noteActivity(rec); }
+        if (!f.working) { rec.reply.stopRead = false; rec.reply.wakeUntil = this.now() + WAKE_QUIET_MS; }
         return;
       case 'user-interrupt':
         // WHY: replay of an old marker must not end the next user turn.
         if (stamped || !this.firstTime(rec, ev.uuid)) return;
+        // Stop ends Antigravity's helpers with the turn; a command it left running stays (and has its five minutes).
+        for (const [id, t] of rec.reply.ownTasks ?? []) if (!t.command) rec.reply.ownTasks!.delete(id);
         this.endTurn(rec, ev.timestamp);
         return;
       case 'context-clear':
+        rec.reply.ownTasks?.clear();
         this.endTurn(rec);
         return;
       case 'session-error':
+        rec.reply.ownTasks?.clear(); // WHY: a process that failed sends no end notices, and a helper would hold the light green for ever
         this.endTurn(rec, ev.timestamp);
         f.attention = 'error';
         return;
