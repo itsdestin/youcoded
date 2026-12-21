@@ -69,10 +69,12 @@ function RowControl({ kind, label, percent, onPress, onAccent }: { kind: Control
   if (kind === 'none') return null;
   if (kind === 'progress') {
     // WHY not a button: nothing to press while it downloads; the ring is the answer here and the heading above carries the number.
-    return <span role="progressbar" aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100} aria-label={label} className={`shrink-0 inline-flex items-center ${onAccent ? 'text-on-accent' : 'text-fg-muted'}`}><ProgressRing percent={percent} /></span>;
+    return <span role="progressbar" aria-hidden="true" aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100} aria-label={label} className={`shrink-0 inline-flex items-center ${onAccent ? 'text-on-accent' : 'text-fg-muted'}`}><ProgressRing percent={percent} /></span>;
   }
   return (
-    <button type="button" tabIndex={-1} aria-label={label} aria-pressed={kind === 'stop' ? true : undefined} aria-keyshortcuts="ArrowRight" title={label}
+    // WHY aria-hidden (review 3 F5): children of role="option" are presentational in ARIA, so a live button inside an option is announced inconsistently or skipped by screen readers. The
+    // button stays for mouse and touch; the same action is reachable from the keyboard with Right Arrow and its words are on the option itself (aria-description on VoiceRow), so nothing is lost.
+    <button type="button" tabIndex={-1} aria-hidden="true" aria-label={label} aria-pressed={kind === 'stop' ? true : undefined} title={label}
       // WHY mousedown is stopped: it would move focus off the trigger (and the list's keys), and the row's own click must never see this press.
       onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
       onClick={(e) => { e.stopPropagation(); onPress(); }}
@@ -90,7 +92,7 @@ const VoiceRow = React.memo(function VoiceRow(p: {
   onHover: (key: string) => void; onPick: (key: string) => void; onPress: (key: string) => void;
 }) {
   return (
-    <div id={p.id} role="option" aria-selected={p.selected} aria-disabled={p.disabled || undefined} data-active={p.active} data-key={p.rowKey}
+    <div id={p.id} role="option" aria-selected={p.selected} aria-disabled={p.disabled || undefined} aria-description={p.controlKind === 'none' || p.controlKind === 'progress' ? undefined : `${p.controlLabel}. Press Right Arrow.`} data-active={p.active} data-key={p.rowKey}
       onMouseEnter={() => p.onHover(p.rowKey)} onClick={() => p.onPick(p.rowKey)}
       // The model picker's row: text-xs, py-2, rounded, selected = accent fill with on-accent text, hover = inset. Padding sits on an outer px-1.5 wrapper below so the fill stops short of the panel edge.
       className={`flex items-center gap-2 text-xs rounded-md px-2 py-2 pointer-coarse:min-h-11 cursor-pointer ${p.disabled ? 'text-fg-faint cursor-default' : p.selected ? 'bg-accent text-on-accent font-medium' : `text-fg-2 ${p.active ? 'bg-inset' : ''}`}`}>
@@ -226,7 +228,7 @@ export function ReadAloudVoiceList(p: Props) {
 
   return (
     <>
-      <button ref={triggerRef} type="button" aria-haspopup="listbox" aria-expanded={open} aria-label={p['aria-label']} aria-activedescendant={open && active ? optionId(active) : undefined}
+      <button ref={triggerRef} type="button" aria-haspopup="listbox" aria-expanded={open} aria-controls={open ? `${uid}-listbox` : undefined} aria-label={p['aria-label']} aria-activedescendant={open && active ? optionId(active) : undefined}
         onClick={() => setOpenTold(!open)} onKeyDown={onKeyDown}
         className={fieldClasses('sm', `flex items-center justify-between gap-2 w-full text-left ${FIELD_TRIGGER_STATES}`)}>
         <span className="truncate">{p.valueLabel}</span>
@@ -236,7 +238,7 @@ export function ReadAloudVoiceList(p: Props) {
         // WHY layer-surface + rounded-md and POPOVER_Z: the model picker's panel, so this list is made of the same stuff as the list it should match. The panel is ONE element, not one per row.
         <div ref={panelRef} data-select-portal="" className="layer-surface fixed flex flex-col overflow-hidden rounded-md" onKeyDown={onKeyDown}
           style={{ left: rect.left, top: rect.top, width: rect.width, zIndex: POPOVER_Z, animation: 'dropdown-in 120ms cubic-bezier(0.16, 1, 0.3, 1) both' }}>
-          <div ref={listRef} role="listbox" aria-label={p['aria-label']} aria-description="Press Right Arrow on a voice to hear a sample or download its voices."
+          <div ref={listRef} id={`${uid}-listbox`} role="listbox" aria-label={p['aria-label']} aria-description="Press Right Arrow on a voice to hear a sample or download its voices."
             // overscroll-contain: wheeling past the end must not scroll the Settings panel behind it.
             className="scroll-mask py-1.5 overflow-y-auto overscroll-contain" style={{ maxHeight: 238 }}>
             {groups.map(({ head, voices }) => (

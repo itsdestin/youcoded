@@ -116,11 +116,14 @@ export class TtsService {
 
   async stop(windowId: number, readId: string): Promise<void> {
     if (this.reading?.readId !== readId || this.reading.windowId !== windowId) return;
+    // WHY asked BEFORE the reading is cleared (review 3 F2): with no reading `owes()` is always true, so a healthy voice that was only waiting for the page (3 pieces ahead, page still
+    // playing them, easily >8 s) looked stuck and was killed, costing the next reading a full process start.
+    const owed = this.owes();
     this.reading = null;
     this.clearWatchdog();
     this.worker?.send({ type: 'stop', readId });
     // WHY: Stop cannot interrupt a sound being made; if the process is stuck in one it is let go so the next reading starts clean.
-    this.replaceIfStuck();
+    if (owed) this.replaceIfStuck();
     this.armIdle();
   }
 

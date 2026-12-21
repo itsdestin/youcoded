@@ -88,7 +88,7 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     expect(groups.length).toBe(2);
     expect(screen.queryByText('Kokoro')).toBeNull();
     for (const name of ['Bella (woman)', 'Leo (man)', 'Alice (en-US)', 'Bob (en-GB)']) {
-      await screen.findByRole('button', { name: `Play a sample of ${name}` });
+      await screen.findByLabelText(`Play a sample of ${name}`, { selector: 'button' });
       expect(screen.getByRole('option', { name })).toBeTruthy(); // the row says only the voice, never "YouCoded basic · …"
     }
   });
@@ -106,9 +106,9 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     const set = install();
     render(<ReadAloudVoice />);
     await openList();
-    fireEvent.click(await screen.findByRole('button', { name: 'Play a sample of Jasper (man)' }));
+    fireEvent.click(await screen.findByLabelText('Play a sample of Jasper (man)', { selector: 'button' }));
     expect(fakeStore.start).toHaveBeenLastCalledWith('read-aloud-sample', 'Hello, this is how I sound.', null, { mode: 'basic', basicVoice: '0' });
-    fireEvent.click(screen.getByRole('button', { name: 'Play a sample of Kiki (woman)' }));
+    fireEvent.click(screen.getByLabelText('Play a sample of Kiki (woman)', { selector: 'button' }));
     expect(fakeStore.start).toHaveBeenLastCalledWith('read-aloud-sample', 'Hello, this is how I sound.', null, { mode: 'basic', basicVoice: '7' });
     expect(set).not.toHaveBeenCalled();
   });
@@ -116,10 +116,10 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     install();
     render(<ReadAloudVoice />);
     await openList();
-    fireEvent.click(await screen.findByRole('button', { name: 'Play a sample of Leo (man)' }));
+    fireEvent.click(await screen.findByLabelText('Play a sample of Leo (man)', { selector: 'button' }));
     fakeStore.state = { phase: 'reading', key: 'read-aloud-sample', error: null };
     fakeStore.listeners.forEach((l: () => void) => l());
-    fireEvent.click(await screen.findByRole('button', { name: 'Stop the sample' }));
+    fireEvent.click(await screen.findByLabelText('Stop the sample', { selector: 'button' }));
     expect(fakeStore.stop).toHaveBeenCalled();
   });
   it('draws the list without waiting for the device engine (it can take over a second on Linux)', async () => {
@@ -156,8 +156,8 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     expect(fakeStore.download).not.toHaveBeenCalled();
     await openList();
     await screen.findByText('About 64 MB to download');
-    expect(screen.getAllByRole('button', { name: /^Download: YouCoded basic voices/, hidden: true }).length).toBe(8);
-    expect(screen.queryByRole('button', { name: 'Play a sample of Bella (woman)' })).toBeNull(); // not downloaded: Download, not Play
+    expect(screen.getAllByLabelText(/^Download: YouCoded basic voices/, { selector: 'button' }).length).toBe(8);
+    expect(screen.queryByLabelText('Play a sample of Bella (woman)', { selector: 'button' })).toBeNull(); // not downloaded: Download, not Play
     expect(fakeStore.download).not.toHaveBeenCalled();
   });
   it('pressing Download asks for a sample of the picked voice, which offers the download, then downloads it', async () => {
@@ -294,7 +294,7 @@ describe('the grouped list: headings, progress, download turning to play, keys',
     await openList();
     await screen.findByText('Downloading 42%');
     expect(screen.getAllByRole('progressbar', { hidden: true }).length).toBe(8); // the basic voice's eight rows
-    expect(screen.queryByRole('button', { name: 'Play a sample of Bella (woman)' })).toBeNull();
+    expect(screen.queryByLabelText('Play a sample of Bella (woman)', { selector: 'button' })).toBeNull();
   });
   it('the Download icon turns into Play on EVERY row of the family once it is downloaded', async () => {
     const o: any = { mode: 'basic', basic: { state: 'needs-download', sizeMb: 64 } };
@@ -304,11 +304,11 @@ describe('the grouped list: headings, progress, download turning to play, keys',
     render(<ReadAloudVoice />);
     await openList();
     await screen.findByText('About 64 MB to download');
-    expect(screen.getAllByRole('button', { name: /^Download: YouCoded basic voices/, hidden: true }).length).toBe(8);
-    fireEvent.click(screen.getAllByRole('button', { name: /^Download: YouCoded basic voices/, hidden: true })[3]); // any row's icon, not the first
-    for (const n of ['Jasper (man)', 'Bella (woman)', 'Kiki (woman)']) await screen.findByRole('button', { name: `Play a sample of ${n}`, hidden: true });
+    expect(screen.getAllByLabelText(/^Download: YouCoded basic voices/, { selector: 'button' }).length).toBe(8);
+    fireEvent.click(screen.getAllByLabelText(/^Download: YouCoded basic voices/, { selector: 'button' })[3]); // any row's icon, not the first
+    for (const n of ['Jasper (man)', 'Bella (woman)', 'Kiki (woman)']) await screen.findByLabelText(`Play a sample of ${n}`, { selector: 'button' });
     expect(screen.queryByText('About 64 MB to download')).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Download: YouCoded basic voices/, hidden: true })).toBeNull();
+    expect(screen.queryByLabelText(/^Download: YouCoded basic voices/, { selector: 'button' })).toBeNull();
     fakeStore.start.mockImplementation(async () => {}); fakeStore.download.mockImplementation(async () => {});
   });
   it('keys: arrows step over the headings, Enter chooses, Right Arrow plays, Escape closes', async () => {
@@ -359,12 +359,51 @@ describe('talking speed', () => {
     expect(slider.value).toBe('1.75');
     expect(screen.getByText('1.75x')).toBeTruthy();
   });
-  it('saves the speed the person picks', async () => {
+  const full = (speed: number) => ({ readAloud: { mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, speed } });
+  it('does not save while the thumb moves; it saves once, on release', async () => {
     const set = install({ speed: 1.75 });
     render(<ReadAloudVoice />);
-    fireEvent.change(await screen.findByRole('slider', { name: 'Talking speed' }), { target: { value: '2.5' } });
-    await waitFor(() => expect(set).toHaveBeenCalledWith({ speed: 2.5 }));
-    await screen.findByText('2.5x');
+    const slider = await screen.findByRole('slider', { name: 'Talking speed' });
+    for (const v of ['2', '2.25', '2.5']) fireEvent.change(slider, { target: { value: v } });
+    await screen.findByText('2.5x'); // the number follows the thumb at once
+    expect(set).not.toHaveBeenCalled();
+    fireEvent.pointerUp(slider);
+    await waitFor(() => expect(set).toHaveBeenCalledTimes(1));
+    expect(set).toHaveBeenCalledWith({ speed: 2.5 });
+  });
+  it('saves a keyboard change when the arrow key is let go', async () => {
+    const set = install({ speed: 1.75 });
+    render(<ReadAloudVoice />);
+    const slider = await screen.findByRole('slider', { name: 'Talking speed' });
+    fireEvent.change(slider, { target: { value: '2' } });
+    expect(set).not.toHaveBeenCalled();
+    fireEvent.keyUp(slider, { key: 'ArrowRight' });
+    await waitFor(() => expect(set).toHaveBeenCalledWith({ speed: 2 }));
+  });
+  it('a late reply to an older save does not move the slider back', async () => {
+    install({ speed: 1.75 });
+    const pending: Array<(r: any) => void> = [];
+    (window as any).claude.media.prefsSet = vi.fn(() => new Promise((res) => { pending.push(res); }));
+    render(<ReadAloudVoice />);
+    const slider = await screen.findByRole('slider', { name: 'Talking speed' }) as HTMLInputElement;
+    fireEvent.change(slider, { target: { value: '2' } }); fireEvent.pointerUp(slider);
+    fireEvent.change(slider, { target: { value: '3' } }); fireEvent.pointerUp(slider);
+    pending[1](full(3)); pending[0](full(2)); // the newer answer comes first, the older one last
+    await new Promise((r) => setTimeout(r, 20));
+    expect(slider.value).toBe('3');
+    expect(screen.getAllByText('3x').length).toBeGreaterThan(0);
+  });
+  it('a failed save goes back to the last value that WAS saved, with the plain notice', async () => {
+    install({ speed: 1.75 });
+    let n = 0;
+    (window as any).claude.media.prefsSet = vi.fn(async () => { if (++n === 1) return full(2); throw new Error('file busy'); });
+    render(<ReadAloudVoice />);
+    const slider = await screen.findByRole('slider', { name: 'Talking speed' });
+    fireEvent.change(slider, { target: { value: '2' } }); fireEvent.pointerUp(slider);
+    await waitFor(() => expect(n).toBe(1)); await new Promise((r) => setTimeout(r, 10));
+    fireEvent.change(slider, { target: { value: '3' } }); fireEvent.pointerUp(slider);
+    await screen.findByText('That choice could not be saved.');
+    expect(screen.getByText('2x')).toBeTruthy(); // not 1.75x (the value when the screen opened)
   });
   it('is on the Cloud tab too', async () => {
     install({ mode: 'cloud' });
@@ -389,5 +428,36 @@ describe('a device with a very long voice list (stress pin, renderer-lists.md)',
     expect(drawn).toBeLessThanOrEqual(920); // the chosen row's chunk, never the whole list
     expect(screen.getByRole('option', { name: 'Voice 900 (en-US)' }).getAttribute('aria-selected')).toBe('true');
     delete (globalThis as any).IntersectionObserver;
+  });
+});
+
+describe('download started from a chat (review 3 F3)', () => {
+  it('shows live progress in the list heading and does not start a second download', async () => {
+    install({ basic: { state: 'needs-download', sizeMb: 64 } });
+    const { readAloud } = await import('../src/renderer/components/read-aloud/instance');
+    const store = readAloud();
+    const real = store.get;
+    // WHY a stand-in state: the chat's card owns the store; the list must read the same download.
+    const fake = { ...real(), key: 'chat-msg-1', phase: 'downloading', percent: 42 } as any; // one stable object: the store is read by useSyncExternalStore
+    const spy = vi.spyOn(store, 'get').mockImplementation(() => fake);
+    try {
+      render(<ReadAloudVoice />);
+      await openList();
+      await screen.findByText(/Downloading 42%/);
+    } finally { spy.mockRestore(); }
+  });
+});
+
+describe('voice list accessibility (review 3 F5)', () => {
+  it('the trigger points at the listbox with aria-controls, and the row buttons are hidden from screen readers while the option says the action', async () => {
+    install({ basic: { state: 'ready' } });
+    render(<ReadAloudVoice />);
+    await openList();
+    const trigger = await screen.findByLabelText('Read-aloud voice', { selector: 'button' });
+    const list = await screen.findByRole('listbox');
+    expect(trigger.getAttribute('aria-controls')).toBe(list.id);
+    const btn = await screen.findByLabelText('Play a sample of Jasper (man)', { selector: 'button' });
+    expect(btn.getAttribute('aria-hidden')).toBe('true');
+    expect(btn.closest('[role=option]')!.getAttribute('aria-description')).toMatch(/Play a sample of Jasper \(man\)\. Press Right Arrow/);
   });
 });

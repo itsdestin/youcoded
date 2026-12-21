@@ -277,6 +277,24 @@ describe('TtsService: an engine that is stuck', () => {
     vi.advanceTimersByTime(61 * MIN);
     expect(t.pushed.filter(([, e]) => e.type === 'error')).toHaveLength(1);
   });
+  it('Stop (and a new reading) does not kill a voice that was only waiting for the page for over 8 seconds', async () => {
+    vi.useFakeTimers();
+    const t = build();
+    await t.svc.speak(1, speak({ readId: 'r1' }));
+    for (let n = 0; n < 3; n++) t.workers[0].emit(chunk(n)); // three sounds ahead: the voice now waits for the page
+    vi.advanceTimersByTime(20 * MIN);
+    await t.svc.stop(1, 'r1');
+    expect(t.workers[0].killed).toBe(false);
+  });
+  it('Stop still lets go of a process that owed a sound and made none for over 8 seconds', async () => {
+    vi.useFakeTimers();
+    const t = build();
+    await t.svc.speak(1, speak({ readId: 'r1' }));
+    t.workers[0].emit(chunk(0)); // one sound, two short of the limit: it owes more
+    vi.advanceTimersByTime(9 * MIN);
+    await t.svc.stop(1, 'r1');
+    expect(t.workers[0].killed).toBe(true);
+  });
   it('a new reading does not treat a voice that is only waiting for the page as stuck', async () => {
     vi.useFakeTimers();
     const t = build();

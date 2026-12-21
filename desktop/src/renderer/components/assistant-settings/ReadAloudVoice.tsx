@@ -70,7 +70,7 @@ export default function ReadAloudVoice() {
     // WHY two answers, not one: the device engine can take over a second to list its voices (Linux speech-dispatcher), and the list only needs the
     // saved choice and the backend status. So the card is drawn as soon as those two are in, and the device's voices fill in when they arrive.
     Promise.all([readAloudPrefs.get(), window.claude.tts.status().catch(() => null)]) // benign: a status that cannot be read is shown as unknown
-      .then(([p, s]) => { if (!mounted.current) return; setSettings(p); setStatus(s); })
+      .then(([p, s]) => { if (!mounted.current) return; savedRef.current = p; setSettings(p); setStatus(s); })
       .catch(() => { if (mounted.current) setError('The read-aloud voice settings could not be loaded.'); });
     deviceVoiceEngine().status().then((d) => { if (mounted.current) setDevice(d); })
       .catch(() => { if (mounted.current) setDevice({ available: false, reason: 'This device has no voice the app can use.', voices: [] }); });
@@ -81,14 +81,28 @@ export default function ReadAloudVoice() {
   const deviceUsable = !!device?.available;
   const basicState: TtsVoiceState | null = status?.basic ?? null;
   // WHY optimistic: the choice is painted first and the write follows, as Session naming does; a failed write puts the old choice back.
+  // WHY the last SAVED copy and a write counter (review 3 F1): a reply to an older write must not overwrite what the person has since chosen, and a failed write must go back to
+  // what was really saved, not to whatever the screen showed when that write began.
+  const savedRef = useRef<ReadAloudSettings | null>(null);
+  const writeSeq = useRef(0);
+  const persist = (patch: Partial<ReadAloudSettings>) => {
+    const seq = ++writeSeq.current;
+    readAloudPrefs.set(patch).then((r) => { savedRef.current = r; if (mounted.current && seq === writeSeq.current) setSettings(r); })
+      .catch(() => {
+        if (!mounted.current || seq !== writeSeq.current) return; // a newer write is in flight; its answer settles the screen
+        const saved = savedRef.current;
+        if (saved) setSettings((cur) => (cur ? { ...cur, ...Object.fromEntries(Object.keys(patch).map((k) => [k, saved[k as keyof ReadAloudSettings]])) } : cur));
+        setError('That choice could not be saved.');
+      });
+  };
   const save = (patch: Partial<ReadAloudSettings>) => {
     const before = settings; if (!before) return;
     // WHY refuse here as well as greying the row: a choice must never be saved on a stale or empty voice list (owner: no warning or block when there is no voice to use).
     if (patch.mode === 'device' && !deviceUsable) return;
     if (patch.mode === 'basic' && basicState?.state === 'unavailable') return;
+    if (!savedRef.current) savedRef.current = before;
     setSettings({ ...before, ...patch });
-    readAloudPrefs.set(patch).then((r) => { if (mounted.current) setSettings(r); })
-      .catch(() => { if (mounted.current) { setSettings(before); setError('That choice could not be saved.'); } });
+    persist(patch);
   };
 
   if (error && !settings) return <section className={`${CARD_LEVEL_1} px-3 py-2.5`} aria-label="Read-aloud voice"><ErrorState message={error} onRetry={load} /></section>;
@@ -137,7 +151,9 @@ export default function ReadAloudVoice() {
     if (e === 'device') return { engine: e, title, state: !device ? 'checking' : device.available ? 'ready' : 'unavailable' };
     const st = basicState;
     // WHY the store's live answer wins: while a download the person started is running, the status the page asked for earlier still says "needs download".
-    if (sampleHere && downloadingEngine === e && reading.phase === 'downloading') return { engine: e, title, state: 'downloading', percent: reading.percent };
+    // WHY any reading's download, not just this list's (review 3 F3): the basic voice is the only downloadable engine, so a download running from a chat's first-time card is the same download
+    // and its live percent belongs here too; before, the heading froze at the percent read when Settings opened.
+    if (reading.phase === 'downloading') return { engine: e, title, state: 'downloading', percent: reading.percent };
     const failed = sampleHere && downloadingEngine === e && reading.phase === 'offer' && !!reading.downloadFailed;
     if (!st || st.state === 'unavailable') return { engine: e, title, state: 'unavailable' };
     if (st.state === 'needs-download') return { engine: e, title, state: 'needs-download', sizeMb: st.sizeMb, failed };
@@ -147,6 +163,8 @@ export default function ReadAloudVoice() {
   const downloadEngine = async (e: 'basic') => {
     // WHY the same path as the Download strip: asking for a sample of that engine's default voice gets the store's first-time offer, which download() then answers; the sample plays when it is done.
     setDownloadingEngine(e);
+    // WHY join: a download is already running (from this list or a chat's card); starting a sample would cut that chat's reading, and the progress here already shows the running one.
+    if (store.get().phase === 'downloading') return;
     const value = rowValue('basic', BASIC_DEFAULT_VOICE);
     const cur = store.get();
     if (cur.key === SAMPLE_KEY && cur.phase === 'offer' && cur.offer?.engine === e) await store.download();
@@ -291,7 +309,7 @@ export default function ReadAloudVoice() {
           </div>
         ))}
 
-        {/* Talking speed: outside the tabs because it applies to every voice, built-in and cloud. Saved through the existing `speed` pref (0.5 to 3, default 1.75). */}
+        {/* Talking speed: outside the tabs because it applies to every voice, built-in and cloud. The thumb moves the on-screen number freely and the value is saved ONCE on release (pref writes take a file lock). Saved through the existing `speed` pref (0.5 to 3, default 1.75). */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-3">
             <p className="text-xs font-medium text-fg">Talking speed</p>
@@ -299,7 +317,7 @@ export default function ReadAloudVoice() {
           </div>
           <div className="flex items-center gap-2 text-2xs text-fg-muted tabular-nums">
             <span>0.5x</span>
-            <Slider aria-label="Talking speed" aria-valuetext={speedLabel(settings.speed)} min={0.5} max={3} step={0.25} value={clampSpeed(settings.speed)} onChange={(v) => save({ speed: v })} />
+            <Slider aria-label="Talking speed" aria-valuetext={speedLabel(settings.speed)} min={0.5} max={3} step={0.25} value={clampSpeed(settings.speed)} onChange={(v) => setSettings((cur) => (cur ? { ...cur, speed: v } : cur))} onCommit={(v) => { if (savedRef.current?.speed !== v) persist({ speed: v }); }} />
             <span>3x</span>
           </div>
         </div>

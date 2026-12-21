@@ -46,4 +46,31 @@ describe('removeLeftoverKokoro', () => {
     const logs: string[] = [];
     await expect(removeLeftoverKokoro(userData, (m) => logs.push(m))).resolves.toEqual([]);
   });
+
+  it('a folder left with only the .complete marker (an earlier run removed the kokoro folders) is removed', async () => {
+    put('voice/tts-model/.complete');
+    await removeLeftoverKokoro(userData);
+    expect(fs.existsSync(path.join(userData, 'voice/tts-model'))).toBe(false);
+  });
+
+  it('removes the old eSpeak basic voice (package/espeak-ng.js) and its marker, but never the Kitten install', async () => {
+    put('voice/basic-voice/package/espeak-ng.js'); put('voice/basic-voice/package/espeak-ng.data'); put('voice/basic-voice/.complete');
+    await removeLeftoverKokoro(userData);
+    expect(fs.existsSync(path.join(userData, 'voice/basic-voice'))).toBe(false);
+  });
+
+  it('leaves a Kitten basic voice completely alone, even beside an eSpeak leftover folder', async () => {
+    put('voice/basic-voice/kitten-nano-en-v0_8-fp32/model.fp32.onnx'); put('voice/basic-voice/.complete');
+    await removeLeftoverKokoro(userData);
+    expect(fs.existsSync(path.join(userData, 'voice/basic-voice/kitten-nano-en-v0_8-fp32/model.fp32.onnx'))).toBe(true);
+    expect(fs.existsSync(path.join(userData, 'voice/basic-voice/.complete'))).toBe(true);
+    // a folder named package WITHOUT the eSpeak file is not eSpeak's, so it stays
+    put('voice/basic-voice/package/other.txt');
+    await removeLeftoverKokoro(userData);
+    expect(fs.existsSync(path.join(userData, 'voice/basic-voice/package/other.txt'))).toBe(true);
+    put('voice/basic-voice/package/espeak-ng.js');
+    await removeLeftoverKokoro(userData);
+    expect(fs.existsSync(path.join(userData, 'voice/basic-voice/package'))).toBe(false);
+    expect(fs.existsSync(path.join(userData, 'voice/basic-voice/kitten-nano-en-v0_8-fp32/model.fp32.onnx'))).toBe(true);
+  });
 });
