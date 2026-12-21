@@ -7,6 +7,7 @@ import React from 'react';
 import { render } from '@testing-library/react';
 import { REMOTE_RECONNECTED_EVENT } from '../src/renderer/remote-events';
 import { useProjectWatch } from '../src/renderer/hooks/useProjectWatch';
+import { encodeBinaryFrame } from '../src/shared/binary-frame';
 
 // WHY each section starts with isolateGlobals(): every section below was its own file, so each
 // began with a clean global object and a fresh module graph. The sections install fakes on
@@ -42,7 +43,8 @@ describe('remote-shim — downloads', () => {
     readyState = FakeWebSocket.CONNECTING;
     sent: string[] = [];
     onopen: (() => void) | null = null;
-    onmessage: ((e: { data: string }) => void) | null = null;
+    onmessage: ((e: { data: string | ArrayBuffer }) => void) | null = null;
+    binaryType = 'blob';
     onclose: ((e: { code: number; reason: string }) => void) | null = null;
     onerror: (() => void) | null = null;
     constructor(public url: string) { FakeWebSocket.instances.push(this); }
@@ -50,13 +52,14 @@ describe('remote-shim — downloads', () => {
     close() { this.readyState = 3; }
     open() { this.readyState = FakeWebSocket.OPEN; this.onopen?.(); }
     receive(msg: any) { this.onmessage?.({ data: JSON.stringify(msg) }); }
+    receiveBinary(frame: Uint8Array) { this.onmessage?.({ data: frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength) as ArrayBuffer }); }
     frames(): any[] { return this.sent.map((s) => JSON.parse(s)); }
   }
 
   let shim: typeof import('../src/renderer/remote-shim');
   let clicks: { href: string; download: string }[];
 
-  async function loadShim(storedTarget: string | null) {
+  async function loadShim(storedTarget: string | null, authExtras: Record<string, unknown> = {}) {
     vi.resetModules();
     FakeWebSocket.instances = [];
     (globalThis as any).WebSocket = FakeWebSocket;
@@ -83,7 +86,7 @@ describe('remote-shim — downloads', () => {
     const p = shim.connect('dev-1:secret', true);
     const ws = FakeWebSocket.instances[0];
     ws.open();
-    ws.receive({ type: 'auth:ok', deviceId: 'dev-1', platform: 'desktop' });
+    ws.receive({ type: 'auth:ok', deviceId: 'dev-1', platform: 'desktop', ...authExtras });
     await p;
     return ws;
   }
@@ -127,6 +130,77 @@ describe('remote-shim — downloads', () => {
       ws.receive({ type: 'artifacts:download:response', id: req.id, payload: { ok: false, error: 'busy' } });
       await expect(pending).resolves.toEqual({ ok: false, error: 'busy' });
       expect(clicks).toEqual([]);
+    });
+  });
+
+  // 2026-12-21 phone speed — file bytes as a binary frame, with a base64 fallback for a computer that is older than this page.
+  describe('window.claude.artifacts.readBinary raw over remote', () => {
+    it('says it reads binary frames at sign-in, and reads its answers as ArrayBuffers', async () => {
+      const ws = await loadShim(null, { binaryFrames: true });
+      expect(ws.frames().find((f) => f.type === 'auth').binary).toBe(true);
+      expect(ws.binaryType).toBe('arraybuffer');
+    });
+
+    it('asks for raw when the host said it can, and hands back {ok, bytes, mtimeMs, size} from the binary frame', async () => {
+      const ws = await loadShim(null, { binaryFrames: true });
+      const pending = (window as any).claude.artifacts.readBinary('/p/pic.png', { raw: true });
+      const req = ws.frames().find((f) => f.type === 'artifacts:read-binary');
+      expect(req.payload).toEqual({ absolutePath: '/p/pic.png', raw: true });
+      ws.receiveBinary(encodeBinaryFrame({ type: 'artifacts:read-binary:response', id: req.id, payload: { ok: true, mtimeMs: 5, size: 4 } }, new Uint8Array([137, 80, 78, 71])));
+      const res = await pending;
+      expect(res).toMatchObject({ ok: true, mtimeMs: 5, size: 4 });
+      expect(Array.from(res.bytes)).toEqual([137, 80, 78, 71]);
+      expect(res.base64).toBeUndefined();
+    });
+
+    it('does NOT ask for raw from a host that never said it can (an older computer), and takes its base64 as it always did', async () => {
+      const ws = await loadShim(null);
+      const pending = (window as any).claude.artifacts.readBinary('/p/pic.png', { raw: true });
+      const req = ws.frames().find((f) => f.type === 'artifacts:read-binary');
+      expect(req.payload).toEqual({ absolutePath: '/p/pic.png' });
+      ws.receive({ type: 'artifacts:read-binary:response', id: req.id, payload: { ok: true, base64: 'iVBORw==', mtimeMs: 5, size: 4 } });
+      await expect(pending).resolves.toEqual({ ok: true, base64: 'iVBORw==', mtimeMs: 5, size: 4 });
+    });
+
+    it('without {raw:true} never asks for raw, even from a host that can', async () => {
+      const ws = await loadShim(null, { binaryFrames: true });
+      void (window as any).claude.artifacts.readBinary('/p/pic.png');
+      expect(ws.frames().find((f) => f.type === 'artifacts:read-binary').payload).toEqual({ absolutePath: '/p/pic.png' });
+    });
+
+    it('a refusal comes back as JSON data even when raw was asked for', async () => {
+      const ws = await loadShim(null, { binaryFrames: true });
+      const pending = (window as any).claude.artifacts.readBinary('/p/.env', { raw: true });
+      const req = ws.frames().find((f) => f.type === 'artifacts:read-binary');
+      ws.receive({ type: 'artifacts:read-binary:response', id: req.id, payload: { ok: false, error: 'not-allowed' } });
+      await expect(pending).resolves.toEqual({ ok: false, error: 'not-allowed' });
+    });
+  });
+
+  describe('phone uploads', () => {
+    it('refuses a file over the cap BEFORE reading or encoding it, with the computer\'s own sentence, and sends nothing', async () => {
+      const ws = await loadShim('ws://100.64.0.9:9900/ws');
+      const huge = new File([new Uint8Array(1)], 'movie.mov');
+      Object.defineProperty(huge, 'size', { value: 25 * 1024 * 1024 + 1 });
+      const read = vi.spyOn(huge, 'arrayBuffer');
+      const toast = vi.fn();
+      window.addEventListener('youcoded:notice', toast as any);
+      await expect((window as any).claude.dialog.saveClipboardImage(huge)).resolves.toBeUndefined();
+      expect(read).not.toHaveBeenCalled();
+      expect(toast.mock.calls[0][0].detail.message).toMatch(/over 25 MB/);
+      window.removeEventListener('youcoded:notice', toast as any);
+      expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(false);
+    });
+
+    it('encodes a large file correctly without a per-character loop', async () => {
+      const ws = await loadShim('ws://100.64.0.9:9900/ws');
+      const bytes = new Uint8Array(3 * 1024 * 1024).map((_, i) => (i * 31) & 255);
+      const pending = (window as any).claude.dialog.saveClipboardImage(new File([bytes], 'big.png', { type: 'image/png' }));
+      await vi.waitFor(() => expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(true));
+      const req = ws.frames().find((f) => f.type === 'file:upload');
+      expect(Buffer.from(req.payload.data, 'base64').equals(Buffer.from(bytes))).toBe(true);
+      ws.receive({ type: 'file:upload:response', id: req.id, payload: { path: '/tmp/u/big.png' } });
+      await pending;
     });
   });
 

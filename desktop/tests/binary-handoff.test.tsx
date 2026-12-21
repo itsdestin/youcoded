@@ -61,7 +61,7 @@ describe('a failed binary read', () => {
     expect(screen.getByText('Couldn’t open this PDF.')).toBeInTheDocument();
     fireEvent.click(retry);
     await waitFor(() => expect(readBinary).toHaveBeenCalledTimes(2));
-    expect(readBinary).toHaveBeenLastCalledWith('/root/a.pdf');
+    expect(readBinary).toHaveBeenLastCalledWith('/root/a.pdf', { raw: true });
     delete (window as any).claude;
   });
 
@@ -71,6 +71,22 @@ describe('a failed binary read', () => {
     render(<BinaryContent absolutePath="/root/a.pdf" noun="PDF">{() => <div />}</BinaryContent>);
     expect(await screen.findByText(/outside your project folders/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    delete (window as any).claude;
+  });
+});
+
+describe('viewer bytes from a computer window', () => {
+  it('uses raw bytes as they are, and gives a view into a shared buffer its own exact copy', async () => {
+    const { useArtifactBytes } = await import('../src/renderer/components/artifact-views/useArtifactBytes');
+    const { renderHook, waitFor } = await import('@testing-library/react');
+    const shared = new Uint8Array([9, 9, 1, 2, 3, 9]);
+    const view = shared.subarray(2, 5);
+    (window as any).claude = { artifacts: { readBinary: vi.fn().mockResolvedValue({ ok: true, bytes: view }) } };
+    const { result } = renderHook(() => useArtifactBytes('/root/a.png'));
+    await waitFor(() => expect(result.current.bytes).not.toBeNull());
+    const b = result.current.bytes!;
+    expect(Array.from(b)).toEqual([1, 2, 3]);
+    expect(b.buffer.byteLength).toBe(3); // viewers read .buffer whole
     delete (window as any).claude;
   });
 });

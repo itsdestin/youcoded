@@ -57,6 +57,7 @@ import { monitorEventLoopDelay, createHistogram, type Histogram, type Recordable
 import { RotatingJsonlWriter } from './hitch-log-writer';
 import { validateBatch, appName, type CleanBatch } from './hitch-validate';
 import { startStallProfiler, STALL_PROFILE_MIN_MS } from './stall-profiler';
+import { readSystem, type SysSample } from './hitch-system';
 
 export const HITCH_CHANNEL = 'perf:hitch-batch';
 /** A main-process stall is written at or above this many ms. */
@@ -72,6 +73,13 @@ export function loopResolution(env: NodeJS.ProcessEnv = process.env): number {
 }
 /** A tick-to-tick gap or stall this long (ms) is a suspend/resume, never an app hitch. */
 const SLEEP_GAP_MS = 60_000;
+/** WHY (2026-12-21): a window freeze that spans a sleep is the laptop sleeping, not the app freezing. The owner's log
+ *  recorded the lid-open after a suspend as a 27 s "freeze" (and a 4.6 s one at another wake): the window's long-frame
+ *  entry is under the 60 s plausibility cap, so the window half kept it. Main knows the power events, so any window entry
+ *  whose span comes within this margin of one is dropped (counted in the minute line's rend.slept). */
+const SLEEP_MARGIN_MS = 10_000;
+/** How often the whole-computer reading (hitch-system.ts) is refreshed; a severe hitch carries the latest one. */
+const SYS_EVERY_TICKS = 5;
 const PER_WINDOW_PER_MIN = 30;
 // WHY: small interactions can exhaust the first-30 budget before a multi-second freeze arrives.
 // Keep five additional >=1 s details, never an unlimited severe-event bypass. Mirrored in preload (sandbox).
@@ -136,6 +144,8 @@ export interface RecorderDeps {
   env?: NodeJS.ProcessEnv;
   /** Saves a CPU profile when a stall of STALL_PROFILE_MIN_MS or more ends (stall-profiler.ts). */
   stallProfiler?: { onStall: (endedAtMs: number, ms: number) => Promise<void>; onShortStall?: (endedAtMs: number, ms: number) => void; stop: () => Promise<void> } | null;
+  /** Test seam: the whole-computer reading (hitch-system.ts). */
+  readSystem?: () => Promise<SysSample | null>;
 }
 
 interface WindowState { id: string; minStart: number; minCount: number; severeCount: number; batchStart: number; batchCount: number; swStart: number; swCount: number }
@@ -153,7 +163,14 @@ export class HitchRecorder {
   private nextWindow = 1;
   private tick = 0;
   private timer: ReturnType<typeof setInterval> | undefined;
-  private minuteTally = { frames: 0, framesMs: 0, over: 0, overMs: 0, dropped: 0, rejected: 0, entries: 0, switches: 0, swOver: 0 };
+  private minuteTally = { frames: 0, framesMs: 0, over: 0, overMs: 0, dropped: 0, rejected: 0, entries: 0, switches: 0, swOver: 0, slept: 0 };
+  /** Recent power events (suspend/resume/lock/unlock), newest last, at most 8. */
+  private powerAt: number[] = [];
+  /** The latest whole-computer reading, refreshed every SYS_EVERY_TICKS seconds; attached to severe hitches. */
+  private sys: SysSample | null = null;
+  private sysReading = false;
+  /** This launch's startup line, re-written at the top of a fresh file after a rotation (hitch-log-writer header). */
+  private startupRow: Record<string, unknown> | null = null;
   private stalls = 0;
   private skipTicks = 0;
   private lastTick = 0;
@@ -165,7 +182,11 @@ export class HitchRecorder {
     this.now = d.now ?? Date.now;
     this.res = loopResolution(d.env);
     this.lastTick = this.now();
-    this.writer = d.writer ?? new RotatingJsonlWriter({ dir: join(d.userDataDir, 'perf') });
+    this.writer = d.writer ?? new RotatingJsonlWriter({
+      dir: join(d.userDataDir, 'perf'),
+      // A copy, marked `copy: true` so the reader uses it for the build kind but never counts it as a second launch.
+      header: () => this.rotationHeader(),
+    });
     const mk = d.histogram ?? (() => monitorEventLoopDelay({ resolution: this.res }));
     this.hist = mk();
     this.hist.enable?.();
@@ -209,14 +230,16 @@ export class HitchRecorder {
       const sessions = this.d.getSessionCount();
       const windows = this.d.getWindowCount();
       for (const e of b.entries) {
+        // A freeze spanning a sleep is dropped before the budget, so it cannot crowd out real entries that minute.
+        if (this.nearPowerEvent(e.t, e.d)) { this.minuteTally.slept++; continue; }
         // Independent trust-boundary cap: first 30 of any duration, then only five validated severe details.
         // WHY validate first: a renderer-supplied priority flag or malformed duration cannot buy a reserved slot.
         if (w.minCount < PER_WINDOW_PER_MIN) w.minCount++;
         else if (e.d >= SEVERE_MS && w.severeCount < SEVERE_PER_WINDOW_PER_MIN) w.severeCount++;
         else { this.minuteTally.over++; this.minuteTally.overMs += e.d; continue; }
-        this.minuteTally.entries++;
         const { k, t: et, ...rest } = e;
-        this.line(k, { ...rest, sessions, windows, ...(b.kind !== 'main' ? { window: b.kind } : {}), src: b.mode }, w.id, et);
+        this.minuteTally.entries++;
+        this.line(k, { ...rest, sessions, windows, ...(e.d >= SEVERE_MS && this.sys ? { sys: this.sys } : {}), ...(b.kind !== 'main' ? { window: b.kind } : {}), src: b.mode }, w.id, et);
       }
       // Switch marks: an independent per-window cap, and the excess (this side's AND the window's own) is only COUNTED.
       this.minuteTally.swOver += b.swOver;
@@ -254,14 +277,34 @@ export class HitchRecorder {
     const marks: Record<string, number> = {};
     let n = 0;
     for (const m of this.d.getMarks()) if (n++ < 60) marks[appName(m.name)] = Math.max(0, Math.round(m.t - start));
-    this.line('startup', {
+    const row = {
       // WHY: the lab found a developer build switches sessions ~3x slower than the installed app, and the owner's first
       // recording came from a dev window. A plain yes/no (never a path or version string) lets hitch-report.mjs warn.
       packaged: this.d.isPackaged === true,
       main: marks,
       loadedMs: this.mainLoadedAt ? Math.max(0, Math.round(this.mainLoadedAt - start)) : null,
       renderer: renderer ?? null,
-    }, win);
+    };
+    this.startupRow = { v: this.d.appVersion, launch: this.launch, ...(win ? { win } : {}), kind: 'startup', ...row };
+    this.line('startup', row, win);
+  }
+
+  /** The line a fresh file starts with after a rotation: this launch's startup line, marked as a copy (or null before it exists). */
+  rotationHeader(): Record<string, unknown> | null {
+    return this.startupRow ? { ...this.startupRow, ts: new Date(this.now()).toISOString(), copy: true } : null;
+  }
+
+  /** A window entry spanning [start, start+d] that comes within SLEEP_MARGIN_MS of a power event spans a sleep. */
+  private nearPowerEvent(start: number, d: number): boolean {
+    for (const p of this.powerAt) if (p >= start - SLEEP_MARGIN_MS && p <= start + d + SLEEP_MARGIN_MS) return true;
+    return false;
+  }
+
+  /** Refresh the whole-computer reading without ever blocking (one read in flight at a time). */
+  private refreshSys(): void {
+    if (this.sysReading) return;
+    this.sysReading = true;
+    void (this.d.readSystem ?? (() => readSystem()))().then((s) => { if (s) this.sys = s; }, () => {}).finally(() => { this.sysReading = false; });
   }
 
   /** Fold this second's distribution into the minute histogram, then the caller resets the second's.
@@ -281,7 +324,10 @@ export class HitchRecorder {
 
   /** The computer slept, woke or (un)locked: whatever the monitor holds spans the gap, so discard it and skip the next tick. */
   noteSleep(): void {
-    try { this.hist.reset(); this.minuteHist.reset(); this.skipTicks = 1; this.lastTick = this.now(); } catch { /* ignore */ }
+    try {
+      this.hist.reset(); this.minuteHist.reset(); this.skipTicks = 1; this.lastTick = this.now();
+      this.powerAt.push(this.lastTick); if (this.powerAt.length > 8) this.powerAt.shift();
+    } catch { /* ignore */ }
   }
 
   // ---- once a second ----
@@ -289,6 +335,7 @@ export class HitchRecorder {
     try {
       const h = this.hist;
       const nowMs = this.now();
+      if (this.tick % SYS_EVERY_TICKS === 0) this.refreshSys();
       const gap = nowMs - this.lastTick;
       const timerDelay = this.lastTick ? Math.max(0, gap - 1000) : 0;
       this.lastTick = nowMs;
@@ -316,6 +363,7 @@ export class HitchRecorder {
         this.stalls++;
         this.line('main-stall', {
           ms: Math.round(maxMs), resMs: this.res, sessions: this.d.getSessionCount(), windows: this.d.getWindowCount(),
+          ...(maxMs >= SEVERE_MS && this.sys ? { sys: this.sys } : {}),
           ...(last ? { lastIpc: last.channel, lastIpcAgoMs: Math.round(last.agoMs) } : {}),
         });
         // A long stall also saves the CPU profile that covers it, named with the SAME timestamp as the line above.
@@ -336,7 +384,7 @@ export class HitchRecorder {
       : { p50: 0, p99: 0, max: 0, res: this.res };
     mh.reset();
     const tally = this.minuteTally;
-    this.minuteTally = { frames: 0, framesMs: 0, over: 0, overMs: 0, dropped: 0, rejected: 0, entries: 0, switches: 0, swOver: 0 };
+    this.minuteTally = { frames: 0, framesMs: 0, over: 0, overMs: 0, dropped: 0, rejected: 0, entries: 0, switches: 0, swOver: 0, slept: 0 };
     const stalls = this.stalls;
     this.stalls = 0;
     if (windows < 1) return; // one line per minute only while a window exists
@@ -360,6 +408,7 @@ export class HitchRecorder {
       loop, procs, windows, sessions: this.d.getSessionCount(),
       main: { rss: mb(mem.rss), heapUsed: mb(mem.heapUsed), heapTotal: mb(mem.heapTotal), external: mb(mem.external), arrayBuffers: mb(mem.arrayBuffers) },
       rend: tally, stalls,
+      ...(this.sys ? { sys: this.sys } : {}),
       lost: (this.writer as RotatingJsonlWriter).lost ?? 0,
     });
   }
