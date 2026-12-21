@@ -1,10 +1,12 @@
 // Native session persistence (Phase 0 spec §3): line 1 = header, lines 2+ =
 // transcript events. Streaming deltas are coalesced per partId before hitting
 // disk (one event per part — identical reducer state on replay, ~50x smaller
-// files). 'session-error' is display-only and never persisted (a stale error
-// banner on resume would describe a failure that isn't happening anymore); the
-// streaming-watchdog heartbeats (stall warning + clear — a text-less, partId-less
-// assistant-thinking) are display-only for the same reason.
+// files). 'session-error' IS persisted (only its user-facing fields — see append)
+// so a reopened chat whose last turn failed can show the same error note; the
+// renderer drops it as soon as anything newer follows (chat-reducer HISTORY_PAGE_LOADED).
+// The streaming-watchdog heartbeats (stall warning + clear — a text-less, partId-less
+// assistant-thinking) stay display-only: a replayed stall countdown on a long-since
+// completed turn is meaningless.
 import { looseData, type TranscriptEvent, type EventOf } from '../../shared/types';
 import type { ModelBinding } from '../../shared/provider-types';
 // WHY nativeStoreSlug (NOT the CC mirror): the slug is the FROZEN app-private
@@ -133,8 +135,7 @@ export class SessionStore {
   // KNOWN LIMITATION (deliberate, do not fix here): a part still buffered at
   // process exit is lost unless a turn-boundary event flushed it first.
   // HarnessSession always ends turns with turn-complete / user-interrupt /
-  // session-error — all three flush the open part (session-error flushes even
-  // though its own line is never persisted) — so in practice parts flush every
+  // session-error — all three flush the open part — so in practice parts flush every
   // turn, and a hard crash mid-stream loses at most the one in-flight part.
   private open = new Map<string, { slug: string; event: CoalescedEvent }>();
   // Successful append authority, kept separately from the buffered public event.
@@ -203,13 +204,24 @@ export class SessionStore {
    * the slug is derived here so the CC-compatible encoding stays in one place.
    */
   async append(cwd: string, event: TranscriptEvent): Promise<void> {
-    // Display-only: never persisted (see module comment). But it IS a turn
-    // boundary — flush the open part first, or a turn that ends in a provider
-    // error would strand its partial assistant text in memory (lost on exit).
-    // The user already saw that text live; resume must show it too.
+    // WHY persisted (2026-12-21): this used to be display-only, so a chat that
+    // ended in a provider error reopened looking cut off, with no explanation.
+    // It is a turn boundary too: the generic path below flushes the open part
+    // first, so the partial assistant text the user saw live is saved before it.
+    // WHY a whitelist rebuild: the line on disk carries ONLY what the error note
+    // already shows (message, code, kind, spend) — never any other field the
+    // event might gain (headers, request bodies, keys).
     if (event.type === 'session-error') {
-      await this.flush(event.sessionId);
-      return;
+      const { text, errorCode, errorKind, usage } = event.data ?? ({} as typeof event.data);
+      event = {
+        ...event,
+        data: {
+          text,
+          ...(errorCode ? { errorCode } : {}),
+          ...(errorKind ? { errorKind } : {}),
+          ...(usage ? { usage } : {}),
+        },
+      };
     }
 
     // Manual stall Retry: the attempt that wrote these parts is being abandoned

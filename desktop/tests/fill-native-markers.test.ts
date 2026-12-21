@@ -174,4 +174,32 @@ describe('the buddy and the preview run the same page case', () => {
     st = chatReducer(st, { type: 'HISTORY_PAGE_LOADED', sessionId: SID, events: [hello, clear], cursor: null, hasMore: false });
     expect(screenOf(st)!.timeline).toEqual(['user: hi', 'marker: Conversation cleared']);
   });
+
+  // A saved provider error: reopening the chat must show the same red note as live, and only while it is still the latest thing.
+  describe('a saved provider error', () => {
+    const reopenSession = async (events: TranscriptEvent[]) => {
+      const records = new SessionRecords(); records.begin(SID);
+      const reply = await openSession({ records, knows: () => true, native: () => null, page: async () => ({ events, cursor: null, hasMore: false }) }, { sessionId: SID, fresh: true });
+      const st = { value: newState() };
+      applyOpenReply({ dispatch: (a) => { st.value = chatReducer(st.value, a); }, flush: () => {}, play: (p) => playInto(st, p) }, SID, reply as OpenOk, { acceptPage: true });
+      return st.value.get(SID)!;
+    };
+    const failed = () => e(ev('session-error', { text: 'Your key was rejected.', errorCode: 'openrouter-key-rejected', errorKind: 'account' }));
+
+    it('shows the same error note after reopen when the last turn ended in it', async () => {
+      const s = await reopenSession([e(ev('user-message', { text: 'hi' })), failed()]);
+      expect(s.attentionState).toBe('error');
+      expect(s.errorMessage).toBe('Your key was rejected.');
+      expect(s.errorCode).toBe('openrouter-key-rejected');
+      expect(s.errorKind).toBe('account');
+      expect(s.isThinking).toBe(false);
+    });
+
+    it('shows no stale note when a later turn went on (live clears it the same way)', async () => {
+      const s = await reopenSession([e(ev('user-message', { text: 'hi' })), failed(), e(ev('user-message', { text: 'again' })),
+        e(ev('assistant-text', { text: 'ok', partId: 'p' })), e(ev('turn-complete', { stopReason: 'end_turn' }))]);
+      expect(s.attentionState).toBe('ok');
+      expect(s.errorMessage).toBeNull();
+    });
+  });
 });

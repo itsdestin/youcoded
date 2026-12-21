@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { pageEventToActions } from '../src/renderer/state/transcript-page-actions';
+import { eventToAction } from '../src/renderer/state/transcript-event-actions';
 import type { TranscriptEvent, TranscriptEventType, DataOf, EventOf } from '../src/shared/types';
 import { ev as mkEv, malformedEv } from './helpers/transcript-events';
 
@@ -26,8 +27,15 @@ describe('pageEventToActions', () => {
     // A heartbeat replayed from disk would park or spin a turn that ended hours ago.
     expect(pageEventToActions(ev('assistant-thinking', {}))).toEqual([]);
     expect(pageEventToActions(ev('assistant-thinking', { stallWarning: { retryInMs: 1, willRetry: true } }))).toEqual([]);
-    expect(pageEventToActions(ev('session-error', { text: 'boom' }))).toEqual([]);
     expect(pageEventToActions(ev('replay-complete', { sessionIdle: false }))).toEqual([]);
+  });
+
+  it('replays a saved session-error with the same wording, code and kind as live', () => {
+    const data = { text: 'Key rejected', errorCode: 'openrouter-key-rejected', errorKind: 'account' };
+    const fromPage = pageEventToActions(ev('session-error', data));
+    expect(fromPage).toEqual([expect.objectContaining({ type: 'NATIVE_SESSION_ERROR', message: 'Key rejected',
+      errorCode: 'openrouter-key-rejected', errorKind: 'account' })]);
+    expect(fromPage).toEqual(eventToAction(ev('session-error', data), { live: true }));
   });
 
   it('restores a saved summary boundary even without a pending spinner', () => {

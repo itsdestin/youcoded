@@ -85,6 +85,16 @@ async function throughStore(events: TranscriptEvent[]): Promise<TranscriptEvent[
   }
 }
 
+// A saved session-error (the red error note's record) must never reach the model, and an app version that predates the
+// renderer replay simply ignores it: rebuild skips it like any unknown line.
+describe('a saved session-error in the transcript', () => {
+  it('never enters model history', () => {
+    const base = [ev('user-message', { text: 'hi' }, { uuid: 'u1' }), ev('assistant-text', { text: 'yo', partId: 'p' }, { uuid: 'a1' }), ev('turn-complete', { stopReason: 'end_turn' }, { uuid: 't1' })];
+    const withError = [...base, ev('user-message', { text: 'again' }, { uuid: 'u2' }), ev('session-error', { text: 'boom', errorCode: 'x' }, { uuid: 'e1' })];
+    expect(rebuildHistory(withError)).toEqual(rebuildHistory(withError.filter((x) => x.type !== 'session-error')));
+  });
+});
+
 describe('portable compaction restore', () => {
   const event = <T extends TranscriptEventType>(uuid: string, type: T, data: DataOf<T>): EventOf<T> =>
     ev(type, data, { uuid, sessionId: 's-1', timestamp: 0 });
