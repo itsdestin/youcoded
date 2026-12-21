@@ -173,7 +173,7 @@ These fetch public files. They do not send anything about you beyond what any we
 
 Whatever you connect sends data to that company, under that company's policy:
 
-- **AI providers** you add (Anthropic, OpenAI/ChatGPT, Google, OpenRouter, other endpoints): they receive your prompts and what you attach. If you use Antigravity, YouCoded adds a small plugin to it (not on Windows) that reports progress back to YouCoded on the same computer.
+- **AI providers** you add (Anthropic, OpenAI/ChatGPT, Google, OpenRouter, other endpoints): they receive your prompts and what you attach. If you use Antigravity, YouCoded adds a small plugin to it that reports progress back to YouCoded on the same computer.
 - **Web search** (DuckDuckGo by default, Exa or Tavily if you add a key): your search words.
 - **The built-in browser**: websites you visit see you as any browser would.
 - **Plaid** (banking page), **Google Drive via rclone**, **MCP servers**, **Home Assistant**, and other integrations: each receives what it needs to do the job.

@@ -399,7 +399,9 @@ describe('runAgyPlugin', () => {
     const dir = tempDir();
     dirs.push(dir);
     const log = path.join(dir, 'log');
-    const step = (name: string) => runAgyPlugin(process.execPath, ['-e', `const fs=require('fs');fs.appendFileSync(${JSON.stringify(log)},'${name}+');setImmediate(()=>fs.appendFileSync(${JSON.stringify(log)},'${name}-'))`], process.env, dir, 20_000);
+    // WHY arguments: a path pasted into the script's own text is code built from data (CodeQL js/bad-code-sanitization).
+    const script = "const fs=require('fs');const [,log,name]=process.argv;fs.appendFileSync(log,name+'+');setImmediate(()=>fs.appendFileSync(log,name+'-'))";
+    const step = (name: string) => runAgyPlugin(process.execPath, ['-e', script, log, name], process.env, dir, 20_000);
     await Promise.all([step('a'), step('b'), step('c')]);
     expect(fs.readFileSync(log, 'utf8')).toBe('a+a-b+b-c+c-');
   });
