@@ -1,5 +1,5 @@
 // Registers window.__terminalRegistry so main-process executeJavaScript
-// can call getScreenText for the attention classifier's ~1s buffer reads.
+// can read a session's terminal screen (getScreenText).
 // Must run before any TerminalView mounts (which call registerTerminal).
 import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
 import { withoutSession, pendingModelAfterClose } from './state/closed-session-state';
@@ -908,7 +908,7 @@ function AppInner() {
   // re-subscribing on every reducer tick.
   const artifactStateRef = useRef(artifactState);
   useEffect(() => { artifactStateRef.current = artifactState; }, [artifactState]);
-  // Latest-value ref so transcript-shrink and turn-complete handlers see
+  // Latest-value ref so turn-complete handlers see
   // up-to-date compactionPending state without re-subscribing on every reducer tick.
   // Tranche 1: fed by a store subscription instead of a [chatStateMap] effect,
   // so AppInner no longer re-renders per dispatch just to keep this ref current.

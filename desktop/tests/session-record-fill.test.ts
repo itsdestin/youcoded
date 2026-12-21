@@ -55,8 +55,7 @@ describe('the fill tail', () => {
     r.note(S, 'transcript:event', user(1));
     r.note(S, 'hook:event', { type: 'PermissionRequest', sessionId: S, payload: { _requestId: 'a' }, timestamp: 1 });
     r.note(S, 'native:permission-mode', { sessionId: S, mode: 'ask' });
-    r.note(S, 'transcript:shrink', { sessionId: S });
-    expect(r.fillTail(S).map((t) => t.type)).toEqual(['transcript:event', 'transcript:shrink']);
+    expect(r.fillTail(S).map((t) => t.type)).toEqual(['transcript:event']);
   });
 
   it('stays inside its bounds and, when it trims, starts again at a user message', () => {

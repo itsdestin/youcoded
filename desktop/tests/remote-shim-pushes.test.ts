@@ -22,7 +22,7 @@ class FakeWebSocket {
 const SUBSCRIBERS: Array<[string, string]> = [
   ['hook:replay-complete', 'on.hookReplayComplete'], ['session:created', 'on.sessionCreated'],
   ['session:moved', 'on.sessionMoved'], ['status:data', 'on.statusData'],
-  ['transcript:event', 'on.transcriptEvent'], ['transcript:shrink', 'on.transcriptShrink'],
+  ['transcript:event', 'on.transcriptEvent'],
   ['syncspaces:event', 'syncSpaces.onEvent'], ['github:connect-done', 'github.onConnectDone'],
   ['appearance:sync', 'appearance.onSync'], ['engine:install-progress', 'engine.onInstallProgress'],
   ['engine:status-changed', 'engine.onStatusChanged'], ['models:download-progress', 'models.onDownloadProgress'],

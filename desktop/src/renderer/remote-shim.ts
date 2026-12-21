@@ -882,10 +882,8 @@ function invoke(type: string, payload?: any, opts?: { timeoutMs?: number }): Pro
 // Names/event live in ./remote-unsupported so the UI can import them without
 // dragging this whole module into the desktop bundle (see that file).
 
-// Announce each FEATURE at most once per page load. Deduping by feature rather
-// than by channel matters because some of these are called on a loop —
-// useAttentionClassifier polls terminal:get-screen-text every second — and a
-// toast per poll would be unusable.
+// Announce each FEATURE at most once per page load. Deduping by feature rather than by channel
+// matters because a channel may be asked for repeatedly, and a toast per call would be unusable.
 const announced = new Set<string>();
 
 /**
@@ -1010,10 +1008,8 @@ export function responseOutcome(channel: string, payload: unknown): 'unsupported
 }
 
 function noteUnsupported(channel: string): void {
-  // WHY an unnamed channel says nothing at all: the fallback name IS the channel id, and a
-  // toast reading "terminal:get-screen-text isn't available via remote access yet." tells a
-  // non-developer nothing they can act on — it only says something is broken. The console
-  // warning below still names it for whoever is fixing it.
+  // An unnamed channel says nothing on screen: the fallback name is the channel id, which tells a
+  // non-developer nothing they can act on. The console warning still names it.
   if (!hasFeatureName(channel)) {
     console.warn(`[remote-shim] not available over remote access (unnamed): ${channel}`);
     return;
@@ -1179,7 +1175,7 @@ function handleMessage(data: string | ArrayBuffer, generation: number): void {
 /** Pushes handed to listeners under the same name with the payload untouched. Listed, never pattern-matched,
  *  so a type the host invents reaches nothing. */
 const PLAIN_PUSHES: ReadonlySet<string> = new Set([
-  'hook:replay-complete', 'session:created', 'session:moved', 'status:data', 'transcript:event', 'transcript:shrink',
+  'hook:replay-complete', 'session:created', 'session:moved', 'status:data', 'transcript:event',
   // {ok, login?, error?} only: the GitHub token never travels over the socket.
   'syncspaces:event', 'github:connect-done', 'appearance:sync',
   'engine:install-progress', 'engine:status-changed', 'models:download-progress',
@@ -2375,7 +2371,6 @@ export function installShim(): void {
       sessionLive: (cb: Callback) => { addListener('session:live', cb); return () => removeListener('session:live', cb); },
       uiAction: (cb: Callback) => addListener('ui:action:received', cb),
       transcriptEvent: (cb: (event: import('../shared/types').TranscriptEvent) => void) => addListener('transcript:event', cb),
-      transcriptShrink: (cb: Callback) => addListener('transcript:shrink', cb),
       // Full chat state snapshot received from host on connect (remote browsers only).
     },
     skills: {
@@ -3291,20 +3286,6 @@ export function installShim(): void {
       // unconditionally, and remote clients get their dot colours from
       // status:data's attentionMap instead (see useAttentionSummary).
       getSummary: () => Promise.resolve({ anyNeedsAttention: false, perSession: {} }),
-    },
-    // WHY: useAttentionClassifier calls window.claude.terminal.getScreenText
-    // every 1s on Electron to read the xterm PTY buffer for attention state
-    // classification. A remote or phone page has no xterm of its own, so we route
-    // through the WebSocket invoke helper to the host's terminal:get-screen-text
-    // handler. Response shape is {text: string}; normalize to Promise<string>
-    // with a '' fallback for safety.
-    terminal: {
-      // tailRows rides along for parity with preload (audit W24); whether the host
-      // honours it is the host handler's business.
-      getScreenText: async (sessionId: string, tailRows?: number): Promise<string> => {
-        const response = await invoke('terminal:get-screen-text', { sessionId, tailRows });
-        return response?.text ?? '';
-      },
     },
     // The Browser — mirrors preload.ts. Every channel but `answer` is desktopOnly on the host, which answers { unsupported:true },
     // so a call from here rejects (screens gate on capabilities.assistantBrowser, false here). `answer` works: a phone answers the

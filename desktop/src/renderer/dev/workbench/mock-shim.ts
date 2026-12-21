@@ -203,7 +203,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'on.sessionCreated', 'on.sessionDestroyed', 'on.sessionRenamed',
   'on.sessionMetaChanged',
   'theme.list', 'theme.readFile', 'theme.writeFile', 'theme.onReload',
-  'firstRun.getState', 'terminal.getScreenText',
+  'firstRun.getState',
   // First-run local models (2026-09-14) — real channels, faked so the setup card and
   // the band above the message box can be walked without a machine or a download.
   'firstRun.localSetup', 'firstRun.localDownload',
@@ -2474,16 +2474,6 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   };
 
 
-  // The attention classifier polls this every second while a turn is in flight
-  // and does `raw.split('\n')` (useAttentionClassifier.ts:126,133). The catch-all
-  // `[]` has no .split, so the workbench threw once per second — non-fatal, but
-  // it buries real errors in the console during a design review, which is the
-  // console you are actually reading. An empty STRING is the honest answer:
-  // there is no PTY here, so the screen is blank.
-  const terminal: Ns<'terminal'> = {
-    getScreenText: async () => '',
-  };
-
   // Another routing-shaped gate the `[]` default gets WRONG rather than merely
   // empty: sync-dot-state.ts:38 does `status.spaces.find(...)` behind a
   // `if (!status) return null` guard. `[]` is not null, so it sails past the
@@ -4407,7 +4397,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       saveClipboardImage: async () => '/home/you/uploads/pasted-image.png',
     } } : {}),
     session, providers, permissions, models, engine, defaults, native, detach, tags, on, theme, firstRun,
-    terminal, artifacts, syncSpaces, sync, project, account, social, appearance, specialists, shell,
+    artifacts, syncSpaces, sync, project, account, social, appearance, specialists, shell,
     // WHY only on the buddy chat view (buddy rebuild, 2026-10-25): the buddy draws every dot from main's merged summary, and its
     // review needs each colour on screen. The main window computes its own dots and is left exactly as it was.
     ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'buddy-chat' ? { attention: { getSummary: async () => {

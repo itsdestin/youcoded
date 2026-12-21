@@ -935,7 +935,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       // Dispatch COMPACTION_PENDING NOW so the spinner appears immediately —
       // otherwise the user watches a blank chat for 15-30s with no feedback.
       // Completion is detected via first-turn-complete fallback in App.tsx
-      // (resume creates a new JSONL file, so transcript-shrink never fires).
+      // (resume creates a new JSONL file).
       if (promptTitle === 'Resume Session' && /summar/i.test(label)) {
         dispatch({
           type: 'COMPACTION_PENDING',

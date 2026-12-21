@@ -790,11 +790,8 @@ describe('RemoteServer unhandled channels', () => {
     expect(sent).toHaveLength(0);
   });
 
-  // Regression: useAttentionClassifier polls an unbridged channel (it was
-  // `terminal:get-screen-text`, now a table entry the table refuses) once a second, so an unconditional warn logged a
-  // line per second for the life of the connection. That drowned the log and,
-  // because a write to a closed stdout throws EPIPE, helped crash the main
-  // process outright on 2026-07-20.
+  // A page can ask for a missing channel on a loop; a warning per request floods the log, and a write to a
+  // closed stdout throws EPIPE, which can take the main process down.
   it('warns once per unhandled channel, not once per request', async () => {
     const { RemoteServer } = await import('../src/main/remote-server');
     const server: any = new RemoteServer(mockSessionManager, mockHookRelay, mockConfig);

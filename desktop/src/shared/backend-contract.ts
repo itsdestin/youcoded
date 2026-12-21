@@ -173,7 +173,6 @@ export const IPC = {
   TRANSCRIPT_EVENT: 'transcript:event',
   // JSONL truncation — fired on /clear or /compact rewrite. App uses to
   // detect /compact completion (see slash-command-dispatcher).
-  TRANSCRIPT_SHRINK: 'transcript:shrink',
   // Session browser
   SESSION_BROWSE: 'session:browse',
   // Mark/unmark a session flag (complete, priority, helpful, …)
@@ -894,7 +893,6 @@ export const IPC = {
   SYNC_SETUP_CREATE_REPO: 'sync:setup:create-repo',
   SYNC_SETUP_INSTALL_RCLONE: 'sync:setup:install-rclone',
   SYNC_UPDATE_BACKEND: 'sync:update-backend',
-  TERMINAL_GET_SCREEN_TEXT: 'terminal:get-screen-text',
   WINDOW_FULLSCREEN_CHANGED: 'window:fullscreen-changed',
 } as const;
 
@@ -1156,7 +1154,6 @@ interface BridgeListeners {
   sessionPermissionMode(cb: (sessionId: string, mode: string) => void): BridgeHandler;
   uiAction(cb: (action: any) => void): BridgeHandler;
   transcriptEvent(cb: (event: TranscriptEvent) => void): BridgeHandler;
-  transcriptShrink(cb: (payload: { sessionId: string; oldSize: number; newSize: number }) => void): BridgeHandler;
 }
 
 /** The members of window.claude these types pin. Every other member is
@@ -1221,12 +1218,6 @@ interface ClaudeApi {
     openPath: (filePath: string) => Promise<string>;
     // Card #143 a: chat picture right-click — the computer fetches the picture, then copies or saves it.
     pictureAction: (action: 'copy' | 'save', src: string) => Promise<{ ok: boolean; canceled?: boolean; reason?: string }>;
-  };
-  // Task 9: preload bridge for reading the xterm screen buffer from the main
-  // process (used by useAttentionClassifier and the Android terminal-data parity
-  // refactor). Shape mirrors the handler in preload.ts (commit 0a7594a).
-  terminal: {
-    getScreenText: (sessionId: string, tailRows?: number) => Promise<string>;
   };
   // Shared update results keep both bridges typed against the same protocol.
   update: {

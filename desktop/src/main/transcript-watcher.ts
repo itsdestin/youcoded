@@ -1084,13 +1084,9 @@ export class TranscriptWatcher extends EventEmitter {
     // event until the new writes pass the old offset.
     // Also resets the partial-line buffer so a split UTF-8 sequence from
     // before the truncation doesn't corrupt the new content.
-    // Emits 'transcript-shrink' so App.tsx can detect /compact completion
-    // (the compaction state machine awaits this signal to finalize the marker).
     if (fileSize < session.offset) {
-      const oldOffset = session.offset;
       session.offset = 0;
       session.partialBytes = Buffer.alloc(0);
-      this.emit('transcript-shrink', { sessionId: session.desktopSessionId, oldSize: oldOffset, newSize: fileSize });
       // Don't return — fall through and read from offset 0 if the file has content now
     }
     if (fileSize <= session.offset) return; // No new data

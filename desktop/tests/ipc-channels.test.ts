@@ -318,46 +318,6 @@ describe('social:* channel parity', () => {
   });
 });
 
-// Regression net for terminal:get-screen-text, introduced by the
-// android-terminal-data-parity plan (Task 7/9/10). All four surfaces
-// (preload.ts, remote-shim.ts, ipc-handlers.ts, SessionService.kt) must
-// carry identical type strings — drift would silently break the PTY
-// buffer classifier on one platform.
-describe('terminal:get-screen-text channel parity', () => {
-  const CHANNEL = 'terminal:get-screen-text';
-
-  it('terminal:get-screen-text is declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
-    expect(src).toContain(`'${CHANNEL}'`);
-  });
-
-  it('terminal:get-screen-text is referenced in remote-shim.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
-    expect(src).toContain(`'${CHANNEL}'`);
-  });
-
-  // Audit W24: the classifier asks for a 40-row tail through the second
-  // argument. A bridge that drops it silently reverts to the handler's default
-  // tail (desktop) or the whole screen (Android) with nothing failing.
-  // WHY readSourceFile (Plan B merge, 2026-09-17): master added these two parity
-  // cases with a raw readFileSync; this file routes every read through the
-  // CRLF-normalising reader so a Windows checkout matches the same regex.
-  it('preload.ts forwards the tailRows argument', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
-    expect(src).toMatch(/ipcRenderer\.invoke\('terminal:get-screen-text',\s*\{\s*sessionId,\s*tailRows\s*\}\)/);
-  });
-
-  it('remote-shim.ts forwards the tailRows argument', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
-    expect(src).toMatch(/invoke\('terminal:get-screen-text',\s*\{\s*sessionId,\s*tailRows\s*\}\)/);
-  });
-
-  it('terminal:get-screen-text is served by one channel-table entry (main/ipc/ui.ts)', () => {
-    expectTableEntry('ui', 'TERMINAL_GET_SCREEN_TEXT', CHANNEL);
-  });
-
-});
-
 // Regression net for native:retry (stalled-turn design, 2026-08-16). Five
 // surfaces must carry identical type strings — drift would leave the stalled
 // card's Retry button dead on one platform, and a dead Retry on a red card is

@@ -1025,10 +1025,10 @@ describe('remote-shim — overlapping connections', () => {
       expect(isRemoteMode()).toBe(true);              // the fallback has started, nothing has answered yet
       const own = FakeWebSocket.instances.find((w) => w.url.startsWith('ws://localhost:'))!;
       own.open();
-      own.receive({ type: 'auth:ok', platform: 'android', protocolVersion: 1, capabilities: { terminalScreenRead: true } });
+      own.receive({ type: 'auth:ok', platform: 'android', protocolVersion: 1, capabilities: { } });
       await settle();
       expect(isRemoteMode()).toBe(false);
-      expect(claude().capabilities).toMatchObject({ terminalScreenRead: true });
+      expect(claude().capabilities).toMatchObject({ });
     });
 
     it('keeps its computer through a long outage instead of falling back to its own runtime', async () => {

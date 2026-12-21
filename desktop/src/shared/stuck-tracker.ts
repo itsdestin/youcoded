@@ -1,10 +1,8 @@
 // stuck-tracker.ts — the "may be stuck" decision for ONE running turn of a Claude Code session, as a pure object.
 //
-// WHY (2026-10-01 one-core R5-4b): this was the body of the renderer's useAttentionClassifier hook. The check now runs in the main process
-// (main/session-screens.ts) so a phone is right with no computer window open, while the Android app's own runtime keeps running it in its
-// renderer until the Android rebuild. Both must reach the SAME answer from the same screen, so the decision lives here once and each caller
-// only supplies the screen text and the clock. Timing constants are unchanged from the hook; see attention-classifier.ts for what the screen
-// signals mean and why.
+// The check runs in the main process (main/session-screens.ts), so a phone is right with no computer window open.
+// This holds only the decision; the caller supplies the screen text and the clock. See attention-classifier.ts for
+// what the screen signals mean.
 import { classifyBuffer, type BufferClass, type ClassifierContext } from './attention-classifier';
 
 /** How often the check reads the screen while a turn is running. */

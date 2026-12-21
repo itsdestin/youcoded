@@ -76,7 +76,6 @@ export interface AppChannelTypes {
   /** A window's screen action, relayed to every phone. */
   'ui:action:broadcast': { request: unknown; response: Nothing };
   'system:notify-stack-state': { request: void; response: Nothing };
-  'terminal:get-screen-text': { request: { sessionId: string; tailRows?: number }; response: string };
   'app:restart': { request: void; response: Nothing };
   'performance:get-config': { request: void; response: PerformanceConfigSnapshot };
   'performance:set-config': { request: { preferPowerSaving: boolean }; response: { ok: true } };

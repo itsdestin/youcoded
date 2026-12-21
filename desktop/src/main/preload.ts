@@ -117,7 +117,6 @@ const IPC = {
   UI_ACTION_BROADCAST: 'ui:action:broadcast',
   UI_ACTION_RECEIVED: 'ui:action:received',
   TRANSCRIPT_EVENT: 'transcript:event',
-  TRANSCRIPT_SHRINK: 'transcript:shrink',
   SESSION_BROWSE: 'session:browse',
   SESSION_SET_FLAG: 'session:set-flag',
   SESSION_MENU_LOCK: 'session:menu-lock',
@@ -587,7 +586,6 @@ const IPC = {
   SYNC_SETUP_CREATE_REPO: 'sync:setup:create-repo',
   SYNC_SETUP_INSTALL_RCLONE: 'sync:setup:install-rclone',
   SYNC_UPDATE_BACKEND: 'sync:update-backend',
-  TERMINAL_GET_SCREEN_TEXT: 'terminal:get-screen-text',
   WINDOW_FULLSCREEN_CHANGED: 'window:fullscreen-changed',
 } as const;
 // <<< GENERATED-CHANNELS
@@ -601,7 +599,6 @@ const DESKTOP_WINDOW_CAPABILITIES = {
   git: true,
   themePictures: true,
   themeRigs: true,
-  terminalScreenRead: true,
   nativeSessions: true,
   chatgptAccount: true,
   buddy: true,
@@ -620,7 +617,7 @@ const DESKTOP_WINDOW_CAPABILITIES = {
 // The pushes `session.open`'s answer replays through the live listeners (see session.play below). A list, not "anything", so a
 // confused answer cannot make this window emit a channel it never meant to (an ipcRenderer.emit of an arbitrary name).
 const PLAYABLE_PUSHES = new Set<string>([
-  'transcript:event', 'transcript:shrink', 'hook:event', 'hook:replay-complete', 'specialists:event',
+  'transcript:event', 'hook:event', 'hook:replay-complete', 'specialists:event',
   'native:shell-event', 'native:session-context', 'native:permission-mode', 'native:model-state',
   // One-core R5-4a: the shared lines and live facts, and a Claude Code session's mode as the host read it.
   'session:live', 'session:permission-mode',
@@ -1325,13 +1322,6 @@ contextBridge.exposeInMainWorld('claude', {
     transcriptEvent: (cb: (event: TranscriptEvent) => void) => {
       const handler = (_e: IpcRendererEvent, event: TranscriptEvent) => cb(event);
       ipcRenderer.on(IPC.TRANSCRIPT_EVENT, handler);
-      return handler;
-    },
-    // Fired on JSONL truncation — used to detect /compact completion and
-    // (defensively) catch /clear even if the dispatcher intercept was bypassed.
-    transcriptShrink: (cb: (payload: { sessionId: string; oldSize: number; newSize: number }) => void) => {
-      const handler = (_e: IpcRendererEvent, payload: any) => cb(payload);
-      ipcRenderer.on(IPC.TRANSCRIPT_SHRINK, handler);
       return handler;
     },
   },
@@ -2054,22 +2044,6 @@ contextBridge.exposeInMainWorld('claude', {
     // from the subscriber's mount effect. Lives under `attention` rather than
     // `buddy` because the main window's session switcher reads it too.
     getSummary: (): Promise<AttentionSummary> => ipcRenderer.invoke(IPC.ATTENTION_GET_SUMMARY),
-  },
-  // Exposes the live xterm buffer for a session. Used by useAttentionClassifier
-  // (~1s cadence) so it can read terminal state on both Electron and Android
-  // via the same window.claude.terminal.getScreenText API.
-  // The call chain on desktop is intentionally circuitous:
-  //   renderer → preload contextBridge → ipcMain.handle →
-  //   event.sender.executeJavaScript → window.__terminalRegistry.getScreenText
-  // This round-trip is necessary because contextBridge freezes the exposed
-  // object, so the renderer cannot write back to it. The registry is wired
-  // up in bootstrap/terminal-bridge.ts. Round-trip cost is not perf-sensitive
-  // at ~1s cadence.
-  terminal: {
-    // tailRows: how many buffer rows to serialize (the classifier passes 40 —
-    // audit W24); omitted = the handler's own default.
-    getScreenText: (sessionId: string, tailRows?: number): Promise<string> =>
-      ipcRenderer.invoke('terminal:get-screen-text', { sessionId, tailRows }),
   },
   // The Browser (2026-10-13): computer's own window only (capabilities.assistantBrowser); pictures arrive only for a
   // conversation this window asked to watch. Helpers browserInvoke/browserListen sit above exposeInMainWorld.

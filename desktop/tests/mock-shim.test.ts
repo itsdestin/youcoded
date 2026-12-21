@@ -620,11 +620,6 @@ describe('proxy semantics', () => {
       expect(Array.isArray(state.prerequisites)).toBe(true);
     });
 
-    it('terminal.getScreenText resolves a string, not an array', async () => {
-      const raw = await shim().terminal.getScreenText('wb-1');
-      expect(typeof raw).toBe('string');
-      expect(() => raw.split('\n')).not.toThrow();
-    });
 
     // Fix (final review): SpecialistsSection's "Open folder" button reads
     // shell.openPath's resolved value as an error message whenever it is truthy

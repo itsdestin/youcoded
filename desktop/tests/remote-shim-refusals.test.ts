@@ -475,8 +475,7 @@ describe('remote-shim — unsupported channels', () => {
       expect(() => { for (const _t of themes) { /* iterate */ } }).not.toThrow();
     });
 
-    // The load-bearing one: useAttentionClassifier polls a channel every second.
-    // Announcing per response would put a toast on screen permanently.
+    // A screen may ask on a loop; announcing per response would keep a toast on screen.
     it('announces a feature only once no matter how often it is called', async () => {
       for (let i = 0; i < 5; i++) {
         await callUnsupported(() => (window as any).claude.social.listFriends());

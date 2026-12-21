@@ -598,9 +598,6 @@ export function registerIpcHandlers(
   // extracted to its own file (session-lifecycle.ts) to keep this file under
   // its own line budget; see that file's own header for the full WHY.
   wireDocCommentsSessionLifecycle(sessionManager);
-
-  // WHY (2026-10-01 one-core R3-8): terminal:get-screen-text is a table entry (main/ipc/ui.ts).
-
   // Deps for the resume-time title re-apply (native-resume-title.ts). These are
   // exactly the two calls the title feeder's own onTitle makes — the pill only
   // updates when BOTH fire (sendForSession reaches the owning window's
@@ -1988,12 +1985,6 @@ export function registerIpcHandlers(
     if (p.state === 'done') void engineManager.refreshModels().catch(() => { /* pick-time retry covers it */ });
   });
 
-  // /clear and /compact both truncate or rewrite the JSONL. App.tsx listens
-  // to detect compaction completion (pending → COMPACTION_COMPLETE).
-  transcriptWatcher.on('transcript-shrink', (payload: any) => {
-    publish(payload.sessionId, IPC.TRANSCRIPT_SHRINK, payload);
-  });
-
   // Broadcast session rename to remote WebSocket clients + update SessionInfo
   function broadcastRename(desktopId: string, name: string) {
     const session = sessionManager.getSession(desktopId);
@@ -2164,7 +2155,7 @@ export function registerIpcHandlers(
       // (payload.hook_event_name is CC's raw field, distinct from the
       // normalized event.type which coerces missing names to 'unknown'.)
       // /compact is safe here: it rewrites the SAME transcript file without
-      // rotating the id (the transcript-shrink machinery depends on that), so
+      // rotating the id (the watcher's shrink handling depends on that), so
       // its SessionStart arrives with a matching id and resolves to 'ignore'.
       //
       // `source` (startup|resume|clear|compact) gates the REMAP specifically:
