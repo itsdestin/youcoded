@@ -160,6 +160,40 @@ describe('office commands without the translator', () => {
     expect(from.mock.calls.filter((c) => (c as unknown[])[1] === 'base64')).toEqual([]);
   });
 
+  // ── Raw-bytes hand-over (the 100 MB Editor.bin freeze): bytes work wherever base64 text does ──
+  it('accepts the editor file as raw bytes (Uint8Array or ArrayBuffer), same as base64 text', async () => {
+    const s = await sessionFor(MEMO);
+    const run = createOfficeCommands({ root: ROOT, sessions });
+    const payload = Buffer.from('raw bytes \u0000\u00ff of a document');
+    // A view onto a bigger buffer: only the view's own bytes may land on disk.
+    const big = new Uint8Array(payload.length + 8); big.set(payload, 4);
+    await run(s.token, 'write_editor_bin', { data: big.subarray(4, 4 + payload.length) });
+    expect(await readFile(path.join(s.temp, 'Editor.bin'))).toEqual(payload);
+    await run(s.token, 'write_editor_bin', { data: payload.buffer.slice(payload.byteOffset, payload.byteOffset + payload.length) });
+    expect(await readFile(path.join(s.temp, 'Editor.bin'))).toEqual(payload);
+  });
+
+  it('refuses an oversized editor file sent as bytes, and anything that is neither text nor bytes', async () => {
+    const s = await sessionFor(MEMO);
+    const run = createOfficeCommands({ root: ROOT, sessions, editorBinMaxBytes: 10 });
+    await expect(run(s.token, 'write_editor_bin', { data: new Uint8Array(11) })).rejects.toThrow('This document has grown too large for Office to save.');
+    await expect(run(s.token, 'write_editor_bin', { data: new ArrayBuffer(11) })).rejects.toThrow('This document has grown too large for Office to save.');
+    await expect(run(s.token, 'write_editor_bin', { data: { length: 3 } })).rejects.toThrow();
+    await expect(run(s.token, 'write_editor_bin', { data: 12 })).rejects.toThrow();
+    await expect(readFile(path.join(s.temp, 'Editor.bin'))).rejects.toThrow();
+  });
+
+  it('opens as bytes only when asked, and as base64 text otherwise', async () => {
+    const s = await sessionFor(MEMO);
+    // A stand-in translator: the Editor.bin it writes holds every byte value that base64 text would mangle if mishandled.
+    const run = createOfficeCommands({ root: ROOT, sessions, convert: async (_r: string, _f: string, to: string) => writeFile(to, Buffer.from([0, 1, 2, 127, 128, 254, 255])) });
+    const text = await run(s.token, 'open_file', {});
+    expect(typeof text).toBe('string');
+    const bytes = await run(s.token, 'open_file', { bytes: true });
+    expect(bytes).toBeInstanceOf(Uint8Array);
+    expect(Buffer.from(bytes as Uint8Array)).toEqual(Buffer.from(text as string, 'base64'));
+  });
+
   it("acknowledges the editor's recovery change log without translating or touching the file", async () => {
     const s = await sessionFor(MEMO);
     const original = await readFile(s.path);
@@ -1143,6 +1177,17 @@ describe('a copy from an editor kept across a restore', () => {
     await mkdir(path.dirname(target), { recursive: true });
     await run.saveCopy(s.token, target, bin);
     expect(seen).toEqual([{ 'image1.png': 'kept editor picture', 'picture-0123456789abcdef.png': 'inserted after restore' }]);
+  });
+
+  it('copies an editor kept after a restore from raw bytes just as from text', async () => {
+    const s = await sessionFor(MEMO);
+    const bins: string[] = [];
+    const run = createOfficeCommands({ root: ROOT, sessions, convert: async (r, from, to) => { bins.push((await readFile(from)).toString('utf8')); return fakeDoc(r, from, to); } });
+    await restoredSession(run, s);
+    const target = path.join(dir, 'copies', 'memo (copy).docx');
+    await mkdir(path.dirname(target), { recursive: true });
+    await run.saveCopy(s.token, target, new Uint8Array(Buffer.from('kept editor bytes')));
+    expect(bins).toEqual(['kept editor bytes']);
   });
 
   it('lets go of the put-aside pictures only after a copy already asked for has used them', async () => {

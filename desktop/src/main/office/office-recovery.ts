@@ -225,7 +225,7 @@ export async function recoveryCandidates(s: OfficeSession): Promise<Array<{ id: 
  * the file changed outside Office since its last save here — the editor still recovers the edits
  * (the file as it was is kept by Versions as "When you opened it"), and the strip says so.
  */
-export async function loadRecovery(s: OfficeSession, id: unknown, maxBytes: number): Promise<{ id: string; data: string; name: string; path: string; docType: string; changes: string[]; outsideChange: boolean } | null> {
+export async function loadRecovery(s: OfficeSession, id: unknown, maxBytes: number, asBytes = false): Promise<{ id: string; data: string | Uint8Array; name: string; path: string; docType: string; changes: string[]; outsideChange: boolean } | null> {
   if (!root || id !== keyOf(s.path)) return null;
   const dir = path.join(root, keyOf(s.path));
   if (!(await settled(s.path))) return null;
@@ -246,7 +246,8 @@ export async function loadRecovery(s: OfficeSession, id: unknown, maxBytes: numb
     start: Promise.resolve(), chain: Promise.resolve(), media: new Set(await fsp.readdir(path.join(dir, 'media')).catch(() => [] as string[])),
   });
   return {
-    id: keyOf(s.path), data: (await fsp.readFile(base)).toString('base64'),
+    id: keyOf(s.path), // WHY bytes when asked: same as open_file — the editor start no longer round-trips 140 MB of text.
+    data: await fsp.readFile(base).then((b) => asBytes ? new Uint8Array(b.buffer, b.byteOffset, b.byteLength) : b.toString('base64')),
     // The name only: bridge.js uses the path for the document's name and extension, never to read.
     name: path.basename(s.path), path: path.basename(s.path), docType: j.info.docType, changes: j.list,
     outsideChange: j.info.overChange === true || !!was && !!now && (was.size !== now.size || was.mtimeMs !== now.mtimeMs),
