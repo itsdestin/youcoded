@@ -464,7 +464,8 @@ export function registerIpcHandlers(
     records: runtime.records,
     publishAsk: (id, ask) => liveFacts.mediaAsk(id, ask),
     publishJobs: (id, jobs) => liveFacts.mediaJobs(id, jobs),
-    ownsLastingId: (id) => { const p = sessionManager.getSession(id)?.provider; return p === 'native' || p === 'antigravity'; },
+    // These two resume under the same id, so it is the chat's lasting one; a Claude Code chat's id changes with each launch.
+    ownsLastingId: (id) => { switch (sessionManager.getSession(id)?.provider) { case 'native': case 'antigravity': return true; default: return false; } },
     isClaude: (id) => { const info = sessionManager.getSession(id); return !!info && isClaudeCode(info.provider); }, // positive test: an Antigravity chat is not Claude Code
     log: (level, msg, data) => log(level, 'Media', msg, data as Record<string, unknown> | undefined),
   });

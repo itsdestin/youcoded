@@ -18,7 +18,11 @@ export function isRecordingPath(p: string): boolean {
 export type RecordingDelivery = 'recording' | 'written-copy';
 /** Which way a recording reaches the chat's model. `modelHearsSound` is undefined while nothing says the model takes sound (every chat today): that is the written copy. */
 export function deliveryFor(a: { provider: 'native' | 'claude-code' | string; modelHearsSound: boolean | undefined }): RecordingDelivery {
-  return a.provider === 'native' && a.modelHearsSound === true ? 'recording' : 'written-copy';
+  switch (a.provider) {
+    case 'native': return a.modelHearsSound === true ? 'recording' : 'written-copy';
+    // Claude Code and Antigravity: the app cannot hand their models a sound, so they always get the words.
+    default: return 'written-copy';
+  }
 }
 
 const OPEN = '[Written copy of the attached recording: ';
