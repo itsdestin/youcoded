@@ -130,21 +130,21 @@ describe('NativeHome', () => {
     }
   }, 10_000); // one lock-wait cycle is ~3s; vitest default 5s is too tight for slow CI
 
-  it('readSessionHead returns full parsed lines when the file fits in the window', async () => {
+  it('readSessionHeadAsync returns full parsed lines when the file fits in the window', async () => {
     await home.appendSessionLine('my-slug', 'abc', { v: 1, sessionId: 'abc' });
     await home.appendSessionLine('my-slug', 'abc', { type: 'user-message' });
-    expect(home.readSessionHead('my-slug', 'abc')).toEqual([{ v: 1, sessionId: 'abc' }, { type: 'user-message' }]);
-    expect(home.readSessionHead('my-slug', 'missing')).toEqual([]);
+    expect(await home.readSessionHeadAsync('my-slug', 'abc')).toEqual([{ v: 1, sessionId: 'abc' }, { type: 'user-message' }]);
+    expect(await home.readSessionHeadAsync('my-slug', 'missing')).toEqual([]);
   });
 
   // Bounded head: with a tiny byte cap, the read stops mid-file. The last line
   // in the window may be truncated, so it's DROPPED — only whole records the
   // window fully contains come back (here just line 1, the header).
-  it('readSessionHead drops the truncated trailing record when the read is bounded', async () => {
+  it('readSessionHeadAsync drops the truncated trailing record when the read is bounded', async () => {
     await home.appendSessionLine('my-slug', 'abc', { v: 1, sessionId: 'abc' });
     await home.appendSessionLine('my-slug', 'abc', { type: 'user-message', text: 'a much longer second line that spills past the cap' });
     // Cap just past the first line so line 2 is entered but truncated.
-    const head = home.readSessionHead('my-slug', 'abc', 40);
+    const head = await home.readSessionHeadAsync('my-slug', 'abc', 40);
     expect(head).toEqual([{ v: 1, sessionId: 'abc' }]);
   });
 
@@ -226,10 +226,9 @@ describe('NativeHome', () => {
   });
 });
 
-// 2026-09-16 smoothness sweep, C6: the Resume list reads through async twins
-// of the head read and the listing. They must answer exactly what the sync
-// forms answer — including the truncated-last-line rule and the .jsonl filter.
-describe('async twins of the listing and the bounded head read', () => {
+// The Resume list reads through the async listing, which must answer exactly what the sync one does,
+// including the .jsonl filter.
+describe('async twin of the listing', () => {
   let root: string;
   let home: NativeHome;
   beforeEach(() => {
@@ -237,16 +236,6 @@ describe('async twins of the listing and the bounded head read', () => {
     home = new NativeHome(root);
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
-
-  it('readSessionHeadAsync equals readSessionHead, full and truncated', async () => {
-    await home.appendSessionLine('my-slug', 'abc', { v: 1, sessionId: 'abc' });
-    await home.appendSessionLine('my-slug', 'abc', { type: 'user-message', data: { text: 'a fairly long first message' } });
-    await home.appendSessionLine('my-slug', 'abc', { type: 'assistant-text', data: { text: 'reply' } });
-    expect(await home.readSessionHeadAsync('my-slug', 'abc')).toEqual(home.readSessionHead('my-slug', 'abc'));
-    expect(await home.readSessionHeadAsync('my-slug', 'abc', 40)).toEqual(home.readSessionHead('my-slug', 'abc', 40));
-    expect(await home.readSessionHeadAsync('my-slug', 'abc', 40)).toHaveLength(1); // the cut line is dropped
-    expect(await home.readSessionHeadAsync('my-slug', 'missing')).toEqual([]);
-  });
 
   it('listSessionFilesAsync equals listSessionFiles and skips non-.jsonl siblings', async () => {
     await home.appendSessionLine('slug-a', 's1', { v: 1, sessionId: 's1' });

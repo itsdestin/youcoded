@@ -34,6 +34,16 @@ vi.mock('electron', () => {
   };
 });
 
+// Passthrough: records which chats had their handoff pin released.
+const handoffEnded = vi.hoisted(() => [] as string[]);
+vi.mock('../src/main/conversations/handoff-attempt', async (original) => {
+  const real = await original<typeof import('../src/main/conversations/handoff-attempt')>();
+  return { ...real, createHandoffAttempts: (...args: Parameters<typeof real.createHandoffAttempts>) => {
+    const made = real.createHandoffAttempts(...args);
+    return { ...made, ended: (id: string) => { handoffEnded.push(id); made.ended(id); } };
+  } };
+});
+
 import { registerIpcHandlers } from '../src/main/ipc-handlers';
 import { registerWithRuntime } from './helpers/register-ipc';
 import { findChannel } from '../src/main/ipc/channel-table';
@@ -276,6 +286,27 @@ describe('session:create resumed admission', () => {
         await expect(retry).resolves.toMatchObject({ id: info.id });
         expect(release).toHaveBeenCalledBefore(acquire);
       }
+    } finally { finish(); destroy.mockRestore(); }
+  });
+
+  // A window close destroys the chat without SESSION_DESTROY, and the chat is gone before session-exit is heard.
+  it('releases a closed native chat\'s handoff pin once its writer has stopped', async () => {
+    const { NativeSessionHost } = await import('../src/main/harness/native-session-host');
+    let finish!: () => void;
+    const stop = new Promise<void>((resolve) => { finish = resolve; });
+    const destroy = vi.spyOn(NativeSessionHost.prototype, 'destroy').mockImplementation(() => stop);
+    try {
+      const manager = { getSession: vi.fn(() => undefined), listSessions: vi.fn(() => []), on: vi.fn(), createSession: vi.fn(), destroySession: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn() };
+      registerWithRuntime(registerIpcHandlers, { handle: vi.fn(), on: vi.fn() } as any, manager as any,
+        { webContents: { send: vi.fn() }, isDestroyed: () => false } as any,
+        { configStore: { getPackages: vi.fn(() => ({})) } } as any,
+        undefined as any, undefined, undefined, undefined, undefined,
+        { client: { acquire: vi.fn(), release: vi.fn(async () => {}) }, setHolderTakeover: vi.fn(), requester: {}, syncEnabled: () => true } as any);
+      handoffEnded.length = 0;
+      for (const [, exit] of manager.on.mock.calls.filter((c: any) => c[0] === 'session-exit')) exit('native-closed', 0, 'native');
+      expect(handoffEnded).toEqual([]); // not before the writer has stopped
+      finish();
+      await vi.waitFor(() => expect(handoffEnded).toContain('native-closed'));
     } finally { finish(); destroy.mockRestore(); }
   });
 

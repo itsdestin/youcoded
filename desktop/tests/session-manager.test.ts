@@ -388,7 +388,7 @@ describe('SessionManager', () => {
     expect(manager.listSessions()).toHaveLength(1);
     // A killed PTY reports a signal code; a deliberate handoff stop is still a clean exit.
     handlers.message({ type: 'exit', exitCode: 129 });
-    expect(exits).toHaveBeenCalledWith(info.id, 0);
+    expect(exits).toHaveBeenCalledWith(info.id, 0, 'claude'); // the provider: the chat is already gone by now
     expect(mockWorker.send).toHaveBeenCalledWith({ type: 'handoff-exit-received' });
     expect(await first).toEqual({ status: 'stopped' });
     expect(stopped).toHaveBeenCalledOnce();
