@@ -2,7 +2,7 @@
   "README": [
     "Every base64 conversion (buf.toString('base64'), Buffer.from(x, 'base64'), atob, btoa) in desktop/src/{main,renderer,shared}, per file, with a reason.",
     "Enforced by desktop/tests/whole-file-text.test.ts: a new one fails, and a count that went down must be lowered here (the list only shrinks).",
-    "Why: turning a whole file into text (or back) runs on the engine's or the page's one thread and freezes every window for large files (Files-pane pictures, Office autosave, viewers, 2026-12-21). Send bytes instead: Electron IPC carries a Uint8Array as is (artifacts:read-binary {raw:true}); a worker can decode off the page's thread."
+    "Why: turning a whole file into text (or back) runs on the engine's or the page's one thread. The big cost is on the PAGE: atob/btoa with a letter-by-letter loop froze it for ~11 s at 120 MB. In the engine Buffer's own conversion is fast (measured ~5 ms per 50 MB, 2026-12-21), but it still makes the text a third bigger and hands the page that slow decode. Send bytes instead: Electron IPC carries a Uint8Array as is (artifacts:read-binary {raw:true}); a worker can decode off the page's thread."
   ],
   "files": {
     "main/agy/attachments.ts": { "count": 1, "reason": "Antigravity's ACP image block needs base64; one picture per block, total capped by MAX_IMAGE_BYTES_PER_TURN before anything is read" },
@@ -12,7 +12,7 @@
     "main/harness/wire-adapter.ts": { "count": 1, "reason": "model wire format needs base64; encoded once per picture and cached (performance rule 10)" },
     "main/ipc/files.ts": { "count": 1, "reason": "small file handed to the page; bounded" },
     "main/office/office-commands.ts": { "count": 2, "reason": "Office: base64 only for an older add-on; a new add-on sends and receives bytes" },
-    "main/office/office-recovery.ts": { "count": 1, "reason": "Office recovery copy; to be moved with office-commands" },
+    "main/office/office-recovery.ts": { "count": 1, "reason": "Office recovery copy: base64 only for an older add-on; a new add-on gets bytes" },
     "main/pages/page-fetch.ts": { "count": 2, "reason": "Pages fetch bodies; bounded by the fetch cap" },
     "main/remote-server.ts": { "count": 1, "reason": "fallback for a page that did not declare binary frames (an older phone page); binary pages get bytes" },
     "main/providers/chatgpt-oauth.ts": { "count": 1, "reason": "token encoding (bytes, not files)" },
