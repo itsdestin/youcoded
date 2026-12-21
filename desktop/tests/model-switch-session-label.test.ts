@@ -16,7 +16,7 @@ describe('a model switch updates the session the All Sessions menu reads', () =>
   it('rememberSessionModel writes the chip map AND the session', () => {
     const fn = body('const rememberSessionModel = useCallback(', 400);
     expect(fn).toContain('setSessionModels((prev) => new Map(prev).set(sid, m))');
-    expect(fn).toMatch(/setSessions\(\(prev\) => prev\.map\(\(s\) => \(s\.id === sid \? \{ \.\.\.s, model: m \} : s\)\)\)/);
+    expect(fn).toContain('setSessions((prev) => withSessionModel(prev, sid, m))');
   });
   it('every Claude Code switch goes through it: the shared switch, its revert, and the Model & effort pick', () => {
     expect(body('const switchSessionModel = useCallback(')).toContain('rememberSessionModel(sid, target)');

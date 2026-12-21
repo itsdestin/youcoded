@@ -85,6 +85,8 @@ export interface SessionOps {
   liveFacts?: SessionLiveFacts;
   /** The computer's own copy of each Claude Code terminal (one-core R5-4b): told what is typed and the terminal's size. */
   screens?: SessionScreens;
+  /** Give one window the last status payload (plan limits, updates, announcements): its page has just loaded. */
+  handStatusTo?(windowId: number): void;
   naming: {
     get(): Promise<unknown>;
     set(value: unknown): Promise<unknown>;
@@ -140,10 +142,15 @@ const browseOnce = shareInFlight<Awaited<ReturnType<typeof listPastSessions>>>()
  *  noteFlagChanged / noteSessionNote, which defer the probe to flush time. */
 export async function sessionProviderFor(resolved: string): Promise<SessionProvider> {
   if (ops().nativeHost.isNativeSessionId(resolved)) return 'native';
+  // WHY a live check first: an open Antigravity chat's desktop id IS its record id, and its record may not be written yet (first turn still streaming).
+  if (ops().sessionManager.getSession(resolved)?.provider === 'antigravity') return 'antigravity';
   const store = getConversationStore();
-  if (!store) return 'claude';
-  try { return (await store.get('native', resolved)) ? 'native' : 'claude'; }
-  catch { return 'claude'; }
+  if (!store) return 'claude'; // boot window: the documented fallback above, Claude's bucket is the unprobed one
+  // WHY every store-owned bucket is probed: a stored Antigravity row must not be read as Claude's.
+  for (const bucket of ['native', 'antigravity'] as const) {
+    try { if (await store.get(bucket, resolved)) return bucket; } catch { /* benign: an unreadable bucket just means this record is not there; the probe moves on and 'claude' stays the documented last answer */ }
+  }
+  return 'claude';
 }
 
 /** `<audience key>:<session id>` for each phone just sent a session's terminal alone, so its ordinary open leaves it out (session:open). */
@@ -243,6 +250,8 @@ const sessionEntries: MainChannelDef[] = [
     handler: async (_p, ctx) => {
       const all = await ops().stampProviderTypes(ops().sessionManager.listSessions());
       const registry = ops().windowRegistry;
+      // WHY here: a page asks for the list once it listens, so this is a window's "I have just loaded" (a phone says client:ready and is handed the same).
+      if (ctx.door === 'desktop' && ctx.windowId !== undefined) ops().handStatusTo?.(ctx.windowId);
       // A phone has no window: it sees every session. A window sees its own; a session with no owner yet
       // (started from a phone) belongs to the primary window.
       if (ctx.door === 'remote' || !registry) return all;
@@ -340,7 +349,7 @@ const sessionEntries: MainChannelDef[] = [
   // ── Browsing and history ─────────────────────────────────────────────────────
   defineChannel({
     name: IPC.SESSION_BROWSE, kind: 'handle',
-    handler: (payload) => {
+    handler: (payload, ctx) => {
       const { sessionIdMap, sessionManager, nativeHost } = ops();
       // Collect the conversation ids of the sessions open right now so the Resume list leaves them out.
       // A live session's desktop id is a separate UUID from its Claude transcript id, so it is mapped
@@ -350,6 +359,8 @@ const sessionEntries: MainChannelDef[] = [
       for (const [desktopId, claudeId] of sessionIdMap.entries()) {
         if (sessionManager.getSession(desktopId)) activeIds.add(claudeId);
       }
+      // WHY the open Antigravity chats are left out too: like native, their desktop id IS the conversation id.
+      for (const live of sessionManager.listSessions()) if (live.provider === 'antigravity') activeIds.add(live.id);
       // WHY (2026-09-30 one-core R3-5, review F2): a NATIVE session's desktop id IS its conversation id, but
       // it is entered in the map only after its native start finishes; browsing in that window offered the
       // brand-new conversation as resumable. The old phone lookup excluded every live id; this keeps that for
@@ -371,7 +382,7 @@ const sessionEntries: MainChannelDef[] = [
       if (payload?.includeOpen === true) {
         return browseOnce(`all:${[...activeIds].sort().join(',')}`, async () => {
           const nativeEntries = await nativeHost.listAsync();
-          const rows = await listPastSessions(undefined, nativeEntries);
+          const rows = await listPastSessions(undefined, nativeEntries, undefined, await ctx.runtime?.agy.listSaved());
           return rows.map((r) => (activeIds.has(r.sessionId) ? { ...r, open: true } : r));
         });
       }
@@ -379,7 +390,7 @@ const sessionEntries: MainChannelDef[] = [
         perfMark('bg:browse:native-list:start');
         const nativeEntries = await nativeHost.listAsync();
         perfMark('bg:browse:native-list:done', { native: nativeEntries.length });
-        return listPastSessions(activeIds, nativeEntries);
+        return listPastSessions(activeIds, nativeEntries, undefined, await ctx.runtime?.agy.listSaved());
       });
     },
   }),

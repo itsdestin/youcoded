@@ -1,13 +1,14 @@
 // Which chat does a session's media spending belong to? (card 267, design §5 "Chat key").
-// Native chat → its session id. Claude Code chat → the first Claude conversation id seen for it, kept across /clear by an
+// Native and Antigravity chats → their session id. Claude Code chat → the first Claude conversation id seen for it, kept across /clear by an
 // alias `claudeId → chatKey` that is WRITTEN AND AWAITED before the new id is relied on (a lost alias would let /clear start a second $5).
 // The decision itself is the pure resolveChatKey (ledger.ts); this class only remembers the answer per desktop session.
 import { resolveChatKey, type MediaLedger } from './ledger';
 
 export interface ChatKeysDeps {
   ledger: Pick<MediaLedger, 'aliases' | 'setAlias'>;
-  /** Native sessions have their own id as key; everything else waits for a SessionStart. */
-  isNative: (sessionId: string) => boolean;
+  /** The session id IS the lasting conversation id (native, and Antigravity: a resume reopens the chat under the same id, session-manager.ts), so
+   *  it is the key. Everything else waits for a SessionStart. WHY Antigravity: without a key, cloud Read aloud refused every such chat for good. */
+  ownsLastingId: (sessionId: string) => boolean;
   warn?: (msg: string, data?: unknown) => void;
 }
 
@@ -18,7 +19,7 @@ export class ChatKeys {
 
   /** null = not known yet: a media call must refuse ("a fresh chat before its first SessionStart"). */
   keyOf(sessionId: string): string | null {
-    return this.keys.get(sessionId) ?? (this.deps.isNative(sessionId) ? sessionId : null);
+    return this.keys.get(sessionId) ?? (this.deps.ownsLastingId(sessionId) ? sessionId : null);
   }
 
   /** A Claude Code session is being started (a resume passes the conversation id it resumes). */
@@ -52,11 +53,11 @@ export class ChatKeys {
     return next;
   }
 
-  /** Every session showing this chat (a native chat is its own key). WHY: the poller publishes a job's progress to each window's session. */
+  /** Every session showing this chat (a native or Antigravity chat is its own key). WHY: the poller publishes a job's progress to each window's session. */
   sessionsOf(chatKey: string): string[] {
     const out = new Set<string>();
     for (const [sid, k] of this.keys) if (k === chatKey) out.add(sid);
-    if (this.deps.isNative(chatKey)) out.add(chatKey);
+    if (this.deps.ownsLastingId(chatKey)) out.add(chatKey);
     return [...out];
   }
 

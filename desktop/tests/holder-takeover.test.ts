@@ -171,6 +171,15 @@ describe('createHolderTakeover', () => {
     expect(protect).toHaveBeenCalledWith('c1'); expect(publish).not.toHaveBeenCalled();
     expect(d.leaseClient.release).not.toHaveBeenCalled();
   });
+  it('refuses to hand the lease away under an Antigravity holder — no Escape byte stands in for its stop', async () => {
+    const deps = makeDeps({ liveDesktopIds: ['agy-1'], providers: { 'agy-1': 'antigravity' } });
+    deps.sessionIdMap.set('agy-1', 'claude-agy');
+    await createHolderTakeover(deps as any)('claude-agy', { deviceId: 'dev-b', device: 'Laptop-B' });
+    expect(deps.sessionManager.sendInput).not.toHaveBeenCalled();
+    expect(deps.leaseClient.release).not.toHaveBeenCalled();
+    expect(deps.sessionManager.destroySession).not.toHaveBeenCalled();
+  });
+
   it('runs interrupt -> flush -> release -> pushMoved -> destroy for a live held session', async () => {
     const deps = makeDeps({ liveDesktopIds: ['desktop-1'] });
     // desktop-1 holds claude-abc; a stray other mapping must be ignored.

@@ -894,6 +894,13 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
     expect(sends()).toBe(2);
   });
 
+  it("says whether the first-use notice for Antigravity is still to be accepted", async () => {
+    const { win, tick } = await boot();
+    await tick();
+    const pushed = win.webContents.send.mock.calls.filter((c: any[]) => c[0] === 'status:data').at(-1)![1];
+    expect(pushed.agyNotice).toEqual({ needed: true, plugin: process.platform !== 'win32' });
+  });
+
   it('skips the tick while the window is hidden, then pushes the moment it is focused again', async () => {
     const { win, sends, tick, focus } = await boot();
     await tick();

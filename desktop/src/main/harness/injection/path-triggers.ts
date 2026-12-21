@@ -117,33 +117,47 @@ function expandBraces(glob: string): string[] {
   return [glob];
 }
 
-/** One path segment's glob as a regex: `*` and `?` stay inside the segment,
- *  `[abc]`/`[a-z]`/`[!abc]` are character classes, everything else is literal.
- *  An unclosed `[` is literal, so a stray bracket can never throw. */
-function segmentRegex(seg: string): RegExp {
-  let rx = '';
+/** The characters a `[…]` body allows, or null for a range that runs backwards (`[z-a]`). */
+function setOf(body: string): ((c: string) => boolean) | null {
+  const not = body[0] === '!' || body[0] === '^';
+  const ranges: Array<[string, string]> = [];
+  for (let i = not ? 1 : 0; i < body.length; i++) {
+    const high = body[i + 1] === '-' && i + 2 < body.length ? body[i + 2] : body[i];
+    if (high < body[i]) return null;
+    ranges.push([body[i], high]);
+    if (body[i + 1] === '-' && i + 2 < body.length) i += 2;
+  }
+  return (c) => ranges.some(([low, high]) => c >= low && c <= high) !== not;
+}
+
+/** One path segment's glob as a test: `*` and `?` stay inside the segment,
+ *  `[abc]`/`[a-z]`/`[!abc]` are character sets, everything else is literal.
+ *  An unclosed `[` or a range that runs backwards is literal.
+ *  WHY not a regular expression: a rule file with several `*` in one name (`*a*a*a*b`) could hold the app for minutes on a long file name. */
+function segmentMatcher(seg: string): (name: string) => boolean {
+  const pieces: Array<'*' | ((c: string) => boolean)> = [];
   for (let i = 0; i < seg.length; i++) {
     const c = seg[i];
-    if (c === '*') rx += '[^/]*';
-    else if (c === '?') rx += '[^/]';
-    else if (c === '[') {
-      const close = seg.indexOf(']', i + 2);
-      if (close === -1) { rx += '\\['; continue; }
-      let body = seg.slice(i + 1, close);
-      const negate = body[0] === '!' || body[0] === '^';
-      if (negate) body = body.slice(1);
-      const cls = `[${negate ? '^' : ''}${body.replace(/[\\\]^]/g, '\\$&')}]`;
-      // WHY: an out-of-order range (`[z-a]`) in a rule's `paths:` threw from
-      // new RegExp and broke every tool step that consults triggers; match the
-      // bracket literally instead, like an unclosed one.
-      let compiles = true;
-      try { new RegExp(cls); } catch { compiles = false; }
-      if (!compiles) { rx += '\\['; continue; }
-      rx += cls;
-      i = close;
-    } else rx += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    const close = c === '[' ? seg.indexOf(']', i + 2) : -1;
+    const set = close === -1 ? null : setOf(seg.slice(i + 1, close));
+    if (c === '*') { if (pieces.at(-1) !== '*') pieces.push('*'); }
+    else if (c === '?') pieces.push(() => true);
+    else if (set) { pieces.push(set); i = close; }
+    else pieces.push((x) => x === c);
   }
-  return new RegExp(`^${rx}$`);
+  return (name) => {
+    // The latest `*` takes one more character whenever what follows it does not fit; an earlier one never has to be tried again.
+    let at = 0, star = -1, taken = 0;
+    for (let i = 0; i < name.length;) {
+      const piece = pieces[at];
+      if (piece === '*') { star = at++; taken = i; }
+      else if (piece?.(name[i])) { at++; i++; }
+      else if (star !== -1) { at = star + 1; i = ++taken; }
+      else return false;
+    }
+    if (pieces[at] === '*') at++;
+    return at === pieces.length;
+  };
 }
 
 /** WHY: match path SEGMENTS, not substrings: ** consumes zero or more
@@ -162,7 +176,7 @@ function pathMatchesOne(relPosix: string, glob: string): boolean {
   const pattern = glob.split('/');
   const parts = relPosix.split('/');
   if (pattern.some(p => !p || (p.includes('**') && p !== '**'))) return false;
-  const regexes = pattern.map(p => (p === '**' ? null : segmentRegex(p)));
+  const segments = pattern.map(p => (p === '**' ? null : segmentMatcher(p)));
   const memo = new Map<string, boolean>();
   const visit = (i: number, j: number): boolean => {
     const key = `${i}:${j}`;
@@ -171,7 +185,7 @@ function pathMatchesOne(relPosix: string, glob: string): boolean {
     let yes = false;
     if (i === pattern.length) yes = j === parts.length;
     else if (pattern[i] === '**') yes = visit(i + 1, j) || (j < parts.length && visit(i, j + 1));
-    else if (j < parts.length) yes = regexes[i]!.test(parts[j]) && visit(i + 1, j + 1);
+    else if (j < parts.length) yes = segments[i]!(parts[j]) && visit(i + 1, j + 1);
     memo.set(key, yes);
     return yes;
   };

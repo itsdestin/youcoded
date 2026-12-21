@@ -116,13 +116,13 @@ Notices sent to that email address reach the designated agent.
 
 ## 8. Third-party content and services
 
-The Services work with third-party software and services, including Anthropic's Claude and Claude Code, OpenAI and ChatGPT, OpenRouter and its model providers, GitHub, Cloudflare, Google Drive, and user-configured providers, tools and integrations. **We are not responsible** for them. Their availability, behavior, data handling, retention and terms are governed by them, not us, and your use of them is governed by their terms and privacy policies. Disruptions in third-party services may affect the Services.
+The Services work with third-party software and services, including Anthropic's Claude and Claude Code, OpenAI and ChatGPT, Google's Antigravity, OpenRouter and its model providers, GitHub, Cloudflare, Google Drive, and user-configured providers, tools and integrations. **We are not responsible** for them. Their availability, behavior, data handling, retention and terms are governed by them, not us, and your use of them is governed by their terms and privacy policies. Disruptions in third-party services may affect the Services.
 
 When you choose a cloud model or connected service, you authorize YouCoded to send the content needed for that request to that service. The service may retain or otherwise handle that content under its own policies, and YouCoded cannot control or delete records it holds. Local-model inference does not send an inference request to a cloud model provider. See [PRIVACY.md](./PRIVACY.md) for the data-flow details and the limits of that statement.
 
 On the iPhone app, you connect your own accounts. Depending on your iOS version, that is a ChatGPT sign-in, an OpenRouter key, an Anthropic API key, or Claude Code running inside the app, which signs in through its own screens. Those accounts, keys and any charges belong to you and are between you and that provider. AI tools can send many requests, and charges can add up quickly, so check each provider's pricing and your limits. You are responsible for following each provider's terms, including its minimum age and rules on using your account in other apps, and for keeping your keys safe. Your sign-ins and keys stay on your phone (see [PRIVACY.md](./PRIVACY.md)). We do not provide, resell or pay for any AI service, and a provider can change or end its service without us.
 
-Third-party trademarks (Anthropic, Claude, Claude Code, OpenAI, ChatGPT, OpenRouter, GitHub, etc.) appear only to identify those products. They do not imply affiliation, endorsement or sponsorship.
+Third-party trademarks (Anthropic, Claude, Claude Code, OpenAI, ChatGPT, Google, Antigravity, OpenRouter, GitHub, etc.) appear only to identify those products. They do not imply affiliation, endorsement or sponsorship.
 
 ---
 

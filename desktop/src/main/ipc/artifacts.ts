@@ -198,7 +198,9 @@ export const artifactsChannels: MainChannelDef[] = [
     // WHY (card 267 task 10): a recording sits in the app's own folder, so a phone may read it only for a chat it can see.
     remoteGuard: async (p, ctx) => (await refuseUnseenRecording(p?.absolutePath, ctx, (k) => getMediaSupport()?.chatKeys.sessionsOf(k) ?? [])) ?? undefined,
     // WHY maxBytes only for a phone (2026-10-01 one-core R3-8, R3-7 review): the old desktop handler took no ceiling.
-    handler: ({ absolutePath, maxBytes }, ctx) => readArtifactBytes(absolutePath, { maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote' }),
+    // `raw` (bytes, not base64) for the computer's own windows, and for a phone whose page declared it reads binary frames at sign-in
+    // (remote-server respond() then sends the bytes as one binary frame; any other phone still gets base64 in JSON).
+    handler: ({ absolutePath, maxBytes, raw }, ctx) => readArtifactBytes(absolutePath, { maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote', raw: raw === true && (ctx.door !== 'remote' || ctx.remote?.acceptsBinary?.() === true) }),
   }),
 
   defineChannel({
@@ -314,6 +316,12 @@ export const artifactsChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.ARTIFACTS_APPEND_VERSION, kind: 'handle', remoteAllowed: false,
     handler: async ({ projectRoot, sessionId, args }, ctx) => {
+      // WHY only a path the person tapped: it can name anything (`/dev/zero`), and a row that can never open would stay in the list.
+      // The assistant's own writes and reads were files when it made them. One that is gone is still recorded: the viewer says so.
+      if (args.type === 'read' && args.author === 'user') {
+        const st = await fs.promises.stat(args.absolutePath ?? path.join(projectRoot, args.path)).catch(() => null); // benign: a file that is gone is still recorded (above)
+        if (st && !st.isFile()) return { ok: false as const, error: 'not-a-file' as const };
+      }
       const { project } = await ensureProjectCoalesced(CLAUDE_DIR, projectRoot, sessionId);
       await applyGitTreatmentCoalesced(projectRoot);
       // WHY (sidecar cleanup, 2026-10-22): a project in use gets one idle-time pass a day that ARCHIVES records of

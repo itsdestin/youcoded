@@ -45,6 +45,7 @@ import { handoffChannels } from './handoff';
 import { providerChannels } from './provider';
 import { chatgptChannels } from './chatgpt';
 import { openrouterChannels } from './openrouter';
+import { antigravityChannels } from './antigravity';
 import { claudeCodeChannels } from './claude-code';
 import { searchChannels } from './search';
 import { engineChannels } from './engine';
@@ -104,6 +105,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...providerChannels,
   ...chatgptChannels,
   ...openrouterChannels,
+  ...antigravityChannels,
   ...claudeCodeChannels,
   ...searchChannels,
   ...engineChannels,

@@ -84,8 +84,10 @@ describe('EditorFrame hosting the editor', () => {
     const { fromEditor, sent } = await mountFrame();
     fromEditor({ yc: 'ready' });
     const kinds = sent().map((m) => m.type ?? m.yc);
-    expect(kinds).toEqual(['yc:office-theme', 'yc:office-mode', 'event']);
-    expect(sent()[2]).toEqual({ yc: 'event', name: 'open-file', payload: FILE.name });
+    // The host-features announcement sits before open-file: the editor must know it can use bytes before it opens.
+    expect(kinds).toEqual(['yc:office-theme', 'yc:office-mode', 'event', 'event']);
+    expect(sent()[2]).toMatchObject({ name: 'host-features' });
+    expect(sent()[3]).toEqual({ yc: 'event', name: 'open-file', payload: FILE.name });
   });
 
   it('never tells the editor which folder the file is in', async () => {
@@ -104,6 +106,68 @@ describe('EditorFrame hosting the editor', () => {
     await settle();
     expect(bridge.invoke).toHaveBeenCalledWith('t1', 'open_file', {});
     expect(posted).toHaveBeenCalledWith({ yc: 'rpc-result', id: 5, result: 'DOCY-bytes' }, ORIGIN);
+  });
+
+  // ── Raw-bytes hand-over (the 100 MB Editor.bin freeze) ──
+  it('keeps asking main for text on open when the editor did not say it takes bytes (older add-on)', async () => {
+    const bridge = fakeBridge({ invoke: vi.fn(async () => 'QUJD') });
+    const { fromEditor, posted } = await mountFrame();
+    fromEditor({ yc: 'rpc', id: 5, cmd: 'open_file', args: {} });
+    await settle();
+    expect(bridge.invoke).toHaveBeenCalledWith('t1', 'open_file', {});
+    expect(posted).toHaveBeenCalledWith({ yc: 'rpc-result', id: 5, result: 'QUJD' }, ORIGIN);
+  });
+
+  it('asks main for bytes and hands them to the editor by transfer when the editor says it takes bytes', async () => {
+    const bytes = new Uint8Array([1, 2, 3, 250]);
+    const bridge = fakeBridge({ invoke: vi.fn(async () => bytes) });
+    const { fromEditor, posted } = await mountFrame();
+    fromEditor({ yc: 'rpc', id: 5, cmd: 'open_file', args: {}, bytes: true });
+    await settle();
+    expect(bridge.invoke).toHaveBeenCalledWith('t1', 'open_file', { bytes: true });
+    const call = posted.mock.calls.find((c) => (c[0] as { id?: number }).id === 5)!;
+    expect((call[0] as { result: ArrayBuffer }).result).toBeInstanceOf(ArrayBuffer);
+    expect(new Uint8Array((call[0] as { result: ArrayBuffer }).result)).toEqual(bytes);
+    expect(call[2]).toEqual([(call[0] as { result: ArrayBuffer }).result]);
+  });
+
+  it('hands a recovered document to the editor as bytes the same way', async () => {
+    const bytes = new Uint8Array([9, 8, 7]);
+    fakeBridge({ invoke: vi.fn(async () => ({ id: 'k', data: bytes, changes: ['c'] })) });
+    const { fromEditor, posted } = await mountFrame();
+    fromEditor({ yc: 'rpc', id: 6, cmd: 'recovery_load', args: { id: 'k' }, bytes: true });
+    await settle();
+    const call = posted.mock.calls.find((c) => (c[0] as { id?: number }).id === 6)!;
+    const r = (call[0] as { result: { id: string; changes: string[]; data: ArrayBuffer } }).result;
+    expect(r.id).toBe('k'); expect(r.changes).toEqual(['c']);
+    expect(new Uint8Array(r.data)).toEqual(bytes);
+  });
+
+  it('passes the editor file to main untouched as bytes or text', async () => {
+    const bridge = fakeBridge();
+    const { fromEditor } = await mountFrame();
+    const buf = new Uint8Array([4, 5, 6]).buffer;
+    fromEditor({ yc: 'rpc', id: 7, cmd: 'write_editor_bin', args: { data: buf } });
+    fromEditor({ yc: 'rpc', id: 8, cmd: 'write_editor_bin', args: { data: 'AAEC' } });
+    await settle();
+    expect(bridge.invoke).toHaveBeenCalledWith('t1', 'write_editor_bin', { data: buf });
+    expect(bridge.invoke).toHaveBeenCalledWith('t1', 'write_editor_bin', { data: 'AAEC' });
+  });
+
+  it("does not forward the whole document again with recovery_begin (main only reads its type)", async () => {
+    const bridge = fakeBridge();
+    const { fromEditor } = await mountFrame();
+    fromEditor({ yc: 'rpc', id: 9, cmd: 'recovery_begin', args: { name: 'plan', docType: 'word', data: 'A'.repeat(1000) } });
+    await settle();
+    expect(bridge.invoke).toHaveBeenCalledWith('t1', 'recovery_begin', { name: 'plan', docType: 'word' });
+  });
+
+  it('tells the editor it can use bytes', async () => {
+    fakeBridge();
+    const { fromEditor, posted } = await mountFrame();
+    fromEditor({ yc: 'ready' });
+    await settle();
+    expect(posted).toHaveBeenCalledWith({ yc: 'event', name: 'host-features', payload: { binBytes: true } }, ORIGIN);
   });
 
   it("posts main's refusal back to the editor as that request's error", async () => {

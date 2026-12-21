@@ -39,7 +39,7 @@ async function startRelay(sessions: Sessions): Promise<void> {
   // (system Node), resolved without blocking.
   let nodePath = 'node';
   try { nodePath = await (require('which') as (cmd: string) => Promise<string>)('node'); } catch { /* bare 'node' */ }
-  setBrowserRelayAttachment(await deployBrowserRelay(app.getPath('userData'), nodePath, socketPath, server.token));
+  setBrowserRelayAttachment({ ...await deployBrowserRelay(app.getPath('userData'), nodePath, socketPath, server.token), chatTokens: server });
 }
 
 /** What native sessions get as `services.browser`. Forks nothing until the first call. */

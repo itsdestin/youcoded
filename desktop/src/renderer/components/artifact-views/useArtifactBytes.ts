@@ -43,10 +43,17 @@ export function useArtifactBytes(absolutePath: string): ArtifactBytesResult {
       setState({ bytes: null, loading: false, error: 'unavailable' });
       return;
     }
-    readBinary(absolutePath)
+    // WHY raw (2026-12-21, freeze sweep card #378): a computer window gets the bytes as they are — no base64 encode on
+    // the engine's thread, no character loop on the page's. A phone's bridge ignores the flag and sends base64 as before.
+    readBinary(absolutePath, { raw: true })
       .then((res: any) => {
         if (cancelled) return;
-        if (res?.ok && typeof res.base64 === 'string') {
+        if (res?.ok && res.bytes instanceof Uint8Array) {
+          // Viewers read `bytes.buffer` whole (ImageView, the xlsx/docx parsers), so the view must own its buffer
+          // exactly; a view into a larger shared buffer is copied once.
+          const b: Uint8Array = res.bytes;
+          setState({ bytes: b.byteOffset === 0 && b.byteLength === b.buffer.byteLength ? b : b.slice(), loading: false, error: null });
+        } else if (res?.ok && typeof res.base64 === 'string') {
           setState({ bytes: base64ToBytes(res.base64), loading: false, error: null });
         } else {
           setState({ bytes: null, loading: false, error: res?.error ?? 'read-failed', sizeBytes: res?.sizeBytes });

@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-  deliverableImageMediaType, UNDELIVERABLE_IMAGE_EXTENSIONS, readImageFromDisk,
+  deliverableImageMediaType, UNDELIVERABLE_IMAGE_EXTENSIONS, readImageFromDisk, preloadImages,
   imageDimensions, patchCount, withinImageLimits, imageNote, parseImageNote, IMAGE_PATCH_PX, type ImageNote,
 } from '../src/main/harness/image-support';
 import { IMAGE_LIMITS_OPENAI } from '../src/main/harness/capability-profile';
@@ -38,6 +38,18 @@ describe('image-support', () => {
     expect(UNDELIVERABLE_IMAGE_EXTENSIONS.has('.svg')).toBe(true);
     expect(UNDELIVERABLE_IMAGE_EXTENSIONS.has('.bmp')).toBe(true);
     expect(UNDELIVERABLE_IMAGE_EXTENSIONS.has('.avif')).toBe(true);
+  });
+
+  it('preloadImages reads pictures without the synchronous reader and answers exactly as readImageFromDisk does', async () => {
+    const d = mkTmpDir('yc-preload-');
+    const a = path.join(d, 'a.png'); fs.writeFileSync(a, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const gone = path.join(d, 'gone.png');
+    const read = await preloadImages([a, a, gone]);
+    expect(read(a)).toEqual(readImageFromDisk(a));
+    expect(read(gone)).toEqual({ ok: false, reason: 'missing' });
+    // Answered from what the preload read: the file can vanish and the answer stands (the sync reader would say missing).
+    fs.rmSync(a);
+    expect(read(a)).toMatchObject({ ok: true, mediaType: 'image/png' });
   });
 
   it('readImageFromDisk reads a real file and says why on missing/undeliverable', () => {

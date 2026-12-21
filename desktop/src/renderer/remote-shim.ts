@@ -5,6 +5,8 @@
 
 // Type-only, plus table-error-flag (one tiny value; imported from backend-contract it would pull the whole contract into the Android bundle — WHY 2026-09-30 one-core R3-3).
 import { rememberAttachmentPreview } from './utils/remote-attachment-previews';
+import { decodeBinaryFrame } from '../shared/binary-frame';
+import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE } from '../shared/upload-limits';
 import type { VoiceReadiness } from '../shared/voice-types';
 import { isAndroidAppPage } from './android-page';
 import { isConnectionAllowed, TAILSCALE_ONLY_MESSAGE } from '../shared/cleartext-hosts';
@@ -26,6 +28,7 @@ import { setConnectionMode, platformAfterHandshake } from './platform';
 import { markTerminalLayout } from './device';
 markPage('connection-code'); // this module's code has arrived and run (remote-timings.ts)
 import { announce } from './utils/announce';
+import { openTab } from './utils/open-tab';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
 import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
@@ -182,6 +185,9 @@ function rememberPipelines(url: string): void {
     if (!known.includes(url)) localStorage.setItem(PIPELINED_KEY, JSON.stringify([...known, url].slice(-8)));
   } catch { /* no storage: this connection just waits */ }
 }
+/** WHY (2026-12-21): the host on the CURRENT connection said `binaryFrames` in its sign-in answer, so it can send file bytes as a
+ *  binary frame. Per connection and never remembered: a reconnect to a computer that was downgraded must not keep asking. */
+let hostBinaryFrames = false;
 /** The current socket may send before its sign-in is answered (its computer said `pipelined` last time). */
 let sendBeforeSignIn = false;
 let early: { generation: number; list: Promise<any> | null; opens: Map<string, Promise<any>> } | null = null;
@@ -1098,12 +1104,13 @@ function dispatchEvent(type: string, ...args: any[]): void {
   const set = listeners.get(type);
   if (set) {
     for (const cb of set) {
-      try { cb(...args); } catch (e) { console.error(`[remote-shim] listener error on ${type}:`, e); }
+      // WHY '%s' (CodeQL js/tainted-format-string): `type` comes off the socket; as the format string, a '%' in it would be read as a directive.
+      try { cb(...args); } catch (e) { console.error('[remote-shim] listener error on %s:', type, e); }
     }
   }
 }
 
-function handleMessage(data: string, generation: number): void {
+function handleMessage(data: string | ArrayBuffer, generation: number): void {
   // WHY the stamp: the stale-socket guard used to cover auth:ok only. A late frame from a
   // socket the connect timeout abandoned — or one replaced by a reconnect — was still
   // dispatched into the page as if it came from the current host connection (R2-17).
@@ -1112,7 +1119,10 @@ function handleMessage(data: string, generation: number): void {
   lastFrameAt = Date.now();
   if (computerSlow) setComputerSlow(false); // it answered
   let msg: any;
-  try { msg = JSON.parse(data); } catch { return; }
+  // WHY (2026-12-21): a file read answered as a BINARY frame (shared/binary-frame.ts) arrives as an ArrayBuffer (binaryType is set
+  // where the socket is made); it is turned into the same {type, id, payload} a JSON answer has, with `payload.bytes` a view.
+  if (typeof data !== 'string') { msg = decodeBinaryFrame(data); if (!msg) return; }
+  else { try { msg = JSON.parse(data); } catch { return; } }
 
   if (msg?.type === 'remote:piece') {
     const { id: pieceId, i, n, data: part } = msg.payload ?? {};
@@ -1386,6 +1396,10 @@ function routePush(type: string, payload: any): void {
       // receive the SpecialistsEvent payload verbatim.
       dispatchEvent('specialists:event', payload);
       break;
+    case 'agy:side-update':
+      // Push-only (ipc-handlers.ts agy publishers). window.claude.on.agySideUpdate subscribers get the event verbatim.
+      dispatchEvent('agy:side-update', payload);
+      break;
     case 'native:shell-event':
       // G-1 — push-only (ipc-handlers.ts's nativeHost.on('shell-event', …)
       // forwarder). window.claude.on.shellEvent subscribers get the ShellEvent.
@@ -1441,10 +1455,10 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
     // when one fill never completes (remote-server dropAudience, 2026-10-22). pieces: it puts a large answer back together
     // from `remote:piece` frames, so a slow load never reads as silence (remote-server PIECE_CHARS).
     const authMsg = localBridge && bridgeToken
-      ? { type: 'auth', token: bridgeToken, refillPush: true, pieces: true }
+      ? { type: 'auth', token: bridgeToken, refillPush: true, pieces: true, binary: true }
       : isToken
-        ? { type: 'auth', ...splitCredential(passwordOrToken), readyHandshake: true, refillPush: true, pieces: true }
-        : { type: 'auth', password: passwordOrToken, deviceName: describeThisDevice(), readyHandshake: true, refillPush: true, pieces: true, previousDeviceId: deviceRowFor(getWsUrl()) };
+        ? { type: 'auth', ...splitCredential(passwordOrToken), readyHandshake: true, refillPush: true, pieces: true, binary: true }
+        : { type: 'auth', password: passwordOrToken, deviceName: describeThisDevice(), readyHandshake: true, refillPush: true, pieces: true, binary: true, previousDeviceId: deviceRowFor(getWsUrl()) };
     // A computer that holds early requests gets the list and the conversation with the sign-in, not a round trip later. A browser page
     // was served by the computer it talks to (no target), so it is that computer's own version and always may; the Android app's page
     // is its own build, so it waits until a computer has said so once.
@@ -1465,6 +1479,9 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
     const protocols = firstFrames && firstFrameProtocols(firstFrames);
     const socket = protocols ? new WebSocket(getWsUrl(), protocols) : new WebSocket(getWsUrl());
     ws = socket;
+    // WHY: a WebView's default is Blob, which cannot be read synchronously; ArrayBuffer is what the frame reader takes.
+    socket.binaryType = 'arraybuffer';
+    hostBinaryFrames = false;
     const isCurrent = () => generation === connectionGeneration && ws === socket;
 
     // Track whether the socket ever got to OPEN. Lets onclose tell the difference
@@ -1518,6 +1535,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           authResolved = true;
           markConnection('signed-in');
           if (msg.pipelined === true) rememberPipelines(getWsUrl());
+          hostBinaryFrames = msg.binaryFrames === true;
           // WHY here (one-core R4-1, S7): the host says what this screen can do, before anything announces the connection. An
           // older computer sends nothing and gets the conservative defaults. Replaced on EVERY auth:ok: a reconnect or a
           // switch between the Android app's own runtime and a paired computer takes the new host's answer.
@@ -1610,7 +1628,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           if (naming) naming.available = msg.sessionNaming === true;
           resolve(token);
           // Switch to normal message handling
-          socket.onmessage = (e) => handleMessage(e.data as string, generation);
+          socket.onmessage = (e) => handleMessage(e.data as string | ArrayBuffer, generation);
         } else if (msg.type === 'auth:failed') {
           if (!isCurrent()) return;
           authResolved = true;
@@ -2183,6 +2201,19 @@ async function pickAndUploadFiles(): Promise<string[]> {
   return paths;
 }
 
+/** A File as base64 text, encoded by the browser itself (see uploadFileToDesktop). */
+function fileToBase64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error ?? new Error('read failed'));
+    reader.onload = () => {
+      const url = String(reader.result ?? '');
+      resolve(url.slice(url.indexOf(',') + 1));
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 /**
  * Uploads one browser File to the remote desktop (base64 over the 'file:upload' route) and returns the
  * desktop-side path, or null if it did not arrive (a refusal sentence is announced here).
@@ -2191,10 +2222,13 @@ async function pickAndUploadFiles(): Promise<string[]> {
  */
 async function uploadFileToDesktop(file: File): Promise<string | null> {
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    let binary = '';
-    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-    const base64 = btoa(binary);
+    // WHY the size check FIRST (2026-12-21): the computer refuses anything over the cap anyway, but the old code read the whole
+    // file and built a character string out of it before it found out — seconds of frozen page for a video the computer was
+    // always going to refuse. Same sentence as the computer's.
+    if (file.size > MAX_UPLOAD_BYTES) { announce(UPLOAD_TOO_LARGE_SENTENCE, { durationMs: 5000 }); return null; }
+    // WHY the browser's own encoder (FileReader.readAsDataURL) instead of a per-character loop: it runs natively, off the page's
+    // script thread, and never builds the intermediate string. The "data:…;base64," prefix is cut off.
+    const base64 = await fileToBase64(file);
     const result = await invoke('file:upload', {
       name: file.name,
       data: base64,
@@ -2486,6 +2520,7 @@ export function installShim(): void {
       specialistEvent: (cb: Callback) => { addListener('specialists:event', cb); return () => removeListener('specialists:event', cb); },
       // G-1: background command run records — mirrors preload's on.shellEvent.
       shellEvent: (cb: Callback) => { addListener('native:shell-event', cb); return () => removeListener('native:shell-event', cb); },
+      agySideUpdate: (cb: Callback) => { addListener('agy:side-update', cb); return () => removeListener('agy:side-update', cb); },
       // See remote-shim handleMessage above: the Android app's own runtime and the computer's host both push it.
       sessionPermissionMode: (cb: Callback) => addListener('session:permission-mode', cb),
       // The shared lines and live facts the host's record publishes (one-core R5-4a).
@@ -2704,17 +2739,18 @@ export function installShim(): void {
       // there, and window.open from a promise callback is a no-op (a trap the
       // old restore wizard's browse-url handler hit first, 2026-05) — a
       // link tile in the Deliverables card would be a dead button. The bridge
-      // fires Intent.ACTION_VIEW, which always works. `targetUrl` means we are
-      // a REMOTE browser talking to a desktop server instead, where opening a
-      // tab is both possible and the right behaviour.
+      // fires Intent.ACTION_VIEW, which always works. Everywhere else (a visiting
+      // browser, the Android app showing a computer) the page opens the tab itself.
+      // WHY at once, with nothing asked first: a browser may block a tab that does
+      // not open directly from the tap, and the computer refuses the request anyway.
       openExternal: async (url: string) => {
-        if (!targetUrl) {
+        if (isAndroidLocal()) {
           try {
             await invoke('shell:open-external', { url });
             return;
           } catch { /* fall through — an older host without the handler */ }
         }
-        window.open(url, '_blank');
+        openTab(url);
       },
       // No-op on remote/Android — a browser can't reveal a file in the host's
       // file manager. The artifact panel hides the button on touch anyway.
@@ -2965,8 +3001,11 @@ export function installShim(): void {
         invoke('artifacts:get', { projectRoot, artifactId, full: opts?.full }),
       // Bridged by remote-server.ts since batch 3 (with the phone's smaller
       // preview ceiling — over it the host answers too-large with the size).
-      readBinary: (absolutePath: string) =>
-        invoke('artifacts:read-binary', { absolutePath }),
+      // `opts.raw` (2026-12-21): when the host said at sign-in it can send a binary frame (`binaryFrames`), the bytes come back as a
+      // Uint8Array — {ok, bytes, mtimeMs, size}, like the computer's own windows. A host that did not say so (an older computer)
+      // is never asked and answers {ok, base64, …}, which every caller already accepts; the picture loader decodes it off-thread.
+      readBinary: (absolutePath: string, opts?: { raw?: boolean }) =>
+        invoke('artifacts:read-binary', opts?.raw === true && hostBinaryFrames ? { absolutePath, raw: true } : { absolutePath }),
       // Save a copy to this device (batch 3, §10). The host mints a short-lived
       // link bound to this socket; the link is opened through an <a download>
       // so the browser's own download UI shows progress and the finished file,
@@ -3103,7 +3142,7 @@ export function installShim(): void {
       versions: (filePath: string) => invoke('office:versions', { path: filePath }),
       restore: (filePath: string, versionId: string) => invoke('office:restore', { path: filePath, versionId }),
       onChanged: (cb: (p: { path: string; token: string }) => void) => { const h: Callback = (p: any) => cb(p); addListener('office:changed', h); return () => removeListener('office:changed', h); },
-      saveCopy: (token: string, mode: string, data?: string) => invoke('office:save-copy', { token, mode, data }),
+      saveCopy: (token: string, mode: string, data?: string | Uint8Array | ArrayBuffer) => invoke('office:save-copy', { token, mode, data }),
       // Office Home's row actions (card #143): refused like the rest.
       rename: (filePath: string, newName: string) => invoke('office:rename', { path: filePath, newName }),
       duplicate: (filePath: string) => invoke('office:duplicate', { path: filePath }),
@@ -3539,7 +3578,9 @@ export function installShim(): void {
       continueTurn: (sessionId: string) => fire('native:continue-turn', { sessionId }),
       // Request/response (mirrors preload.ts) — the remote UI needs the same
       // {ok, reason} so a refused compaction explains itself over remote too.
-      compact: (sessionId: string, focus?: string) => invoke('native:compact', { sessionId, focus }),
+      // WHY the long wait, like Claude Code's own /compact: the answer comes when the compaction is DONE, which can take minutes (Antigravity:
+      // up to ten); at the usual 30 s a phone called a working one failed.
+      compact: (sessionId: string, focus?: string) => invoke('native:compact', { sessionId, focus }, { timeoutMs: COMPACT_CONTROL_TIMEOUT_MS }),
       clear: (sessionId: string) => invoke('native:clear', { sessionId }),
       invokeSkill: (sessionId: string, skill: string, args?: string) => invoke('native:invoke-skill', { sessionId, skill, args }),
       setBinding: (sessionId: string, binding: unknown) => invoke('native:set-binding', { sessionId, binding }),
@@ -3592,9 +3633,11 @@ export function installShim(): void {
       remove: (id: string) => invoke('provider:remove', { id }),
       test: (id: string, key?: string) => invoke('provider:test', key === undefined ? { id } : { id, key }),
       setKey: (id: string, key: string) => invoke('provider:set-key', { id, key }),
-      catalog: () => invoke('provider:catalog'),
+      catalog: (opts?: { antigravity?: boolean }) => invoke('provider:catalog', opts),
       services: () => invoke('provider:services'),
       refreshCatalog: () => invoke('provider:refresh-catalog'),
+      agySkillsStatus: () => invoke('provider:agy-skills-status'),
+      refreshAgyUsage: () => invoke('provider:agy-refresh-usage', undefined, { timeoutMs: 2 * 60_000 }), // a phone is answered at once inside the minute (last numbers); otherwise a running or fresh read, up to 30 s
     },
     // WHY a host-derived getter: Android's own backend supports ChatGPT sign-in.
     // Visiting clients must still see the host account; openExternal separately
@@ -3614,6 +3657,18 @@ export function installShim(): void {
       status: () => invoke('openrouter:sign-in-status'),
       signIn: () => invoke('openrouter:sign-in'),
       cancelSignIn: () => invoke('openrouter:cancel-sign-in'),
+    },
+    // Antigravity's own Google sign-in. A visiting phone may read the status (a fresh ask at most once a minute); the verbs answer false: the
+    // page opens on the computer, so its cards say to sign in there. The invokes exist for parity.
+    antigravity: {
+      status: (opts?: { refresh?: boolean }) => invoke('antigravity:status', opts),
+      signIn: () => invoke('antigravity:sign-in'),
+      cancelSignIn: () => invoke('antigravity:cancel-sign-in'),
+      signOut: () => invoke('antigravity:sign-out'),
+      install: (opts?: { noticeAccepted?: boolean }) => invoke('antigravity:install', opts),
+      pluginStatus: () => invoke('antigravity:plugin-status'),
+      installPlugin: () => invoke('antigravity:plugin-install'),
+      removePlugin: () => invoke('antigravity:plugin-remove'),
     },
     // Claude Code's live sign-in (2026-09-09). Real over the wire: remote-server
     // answers from the DESKTOP's probe, which is the machine the session

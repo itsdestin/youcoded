@@ -14,6 +14,7 @@
 // not wait on disk) AND enqueue the append on the per-session chain. A renderer
 // crash losing an unpersisted event is acceptable; a stuttering UI is not.
 import { trackWrite } from './tracked-write';
+import type { Allowance } from '../../shared/work-limit';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import * as path from 'path';
@@ -25,10 +26,10 @@ import type { ModelBinding } from '../../shared/provider-types';
 import { HarnessSession, type ModelFactory, type HarnessSessionOpts, type AcceptedHistorySnapshot } from './harness-session';
 import { helperCutOffNote } from './truncation-recovery';
 import type { AcceptedHistoryStore } from './accepted-history-store';
-import { rebuildHistoryWithOrigins, restorePortableHistory, hasUnpairedToolCalls } from './history-rebuild';
+import { rebuildHistoryWithOrigins, restorePortableHistory, hasUnpairedToolCalls, rebuildImagePaths } from './history-rebuild';
 import { compactionSourceDigest, withLiveCompactionOperation } from './compaction-record';
 import { PAGE_TURNS } from '../transcript-page';
-import { readImageFromDisk } from './image-support';
+import { preloadImages } from './image-support';
 import type { ModelAttachment } from './busy-message-boundary';
 import { SessionStore, validatedDeltaReferences, type NativeSessionListEntry } from './session-store';
 import { PermissionBroker } from './permission-broker';
@@ -2813,7 +2814,7 @@ export class NativeSessionHost extends EventEmitter {
     const inScope = (r: PermissionRule) => (
       scope === undefined ? r.specialist === undefined : (r.specialist === undefined || r.specialist === scope)
     );
-    return async (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean }) => {
+    return async (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }) => {
       const mode = this.modeFor.get(sessionId) ?? 'ask';
       // WHY: disk plus synchronous session memory keep new grants effective before
       // persistence finishes; one scope filter also keeps specialist grants isolated.
@@ -2821,15 +2822,15 @@ export class NativeSessionHost extends EventEmitter {
       // "Commands that never ask": the file-level checks the built-in read-only list needs (tools/readonly-guard.ts).
       // Judged from where the shell really is now (a persisted `cd` may have moved it), not the session root.
       const readOnlyChecks = tool === 'Bash' && subject !== undefined && mode !== 'full-auto'
-        ? await readOnlyChecksFor(subject, where?.shellCwd ?? cwd, getShell().label === 'PowerShell', where?.envChanged === true) : undefined;
+        ? await readOnlyChecksFor(subject, where?.shellCwd ?? cwd, getShell().label === 'PowerShell', where?.envChanged === true, where?.work) : undefined;
       const layers = { presetRules, modeRules: rulesForMode(mode), denyList: DESTRUCTIVE_DENY_LIST, rememberedRules };
       const powershell = getShell().label === 'PowerShell';
-      let decision = decidePermission(tool, subject, layers, { powershell: getShell().label === 'PowerShell', readOnlyChecks, cwd });
+      let decision = decidePermission(tool, subject, layers, { powershell: getShell().label === 'PowerShell', readOnlyChecks, cwd }, where?.work);
       // Q-1: a chain no single rule covers is still allowed when every part is (saved per-part grants, look-only list).
       // WHY here and not in decidePermission: each part's look-only file checks are async and depend on where the part
       // runs (a `cd` earlier in the chain moves the shell), so the host computes them part by part.
       if (decision.action === 'ask' && tool === 'Bash' && subject !== undefined && !powershell) {
-        const parts = splitChain(subject);
+        const parts = splitChain(subject, where?.work);
         if (parts) {
           let dir: string | null = where?.shellCwd ?? cwd; // null once a `cd` we cannot follow has run
           const judged: Array<{ text: string; context: { powershell: boolean; readOnlyChecks?: { pathsOk: boolean; gitOk: boolean }; cwd: string }; free?: boolean }> = [];
@@ -2842,10 +2843,10 @@ export class NativeSessionHost extends EventEmitter {
             }
             if (text.startsWith('cd ') || text === 'cd') dir = null; // a cd that leaves the project: later parts are not "look-only"
             const checks = mode !== 'full-auto' && dir !== null
-              ? await readOnlyChecksFor(text, dir, false, where?.envChanged === true) : undefined;
+              ? await readOnlyChecksFor(text, dir, false, where?.envChanged === true, where?.work) : undefined;
             judged.push({ text, context: { powershell, readOnlyChecks: checks, cwd } });
           }
-          const chain = decideChainParts(judged, layers);
+          const chain = decideChainParts(judged, layers, where?.work);
           if (chain) decision = chain;
         }
       }
@@ -3475,7 +3476,10 @@ export class NativeSessionHost extends EventEmitter {
     this.store.hydrateReferences(sessionId, persisted);
     // WHY the closure: the pixel gate is the SESSION's provider limits, and the
     // reader is the one place every resume path agrees on what is too big.
-    const readImage = (p: string) => readImageFromDisk(p, session.profileSnapshot.imageLimits);
+    // WHY preloaded (2026-12-21, card #378): the rebuild below is synchronous; reading every picture of the chat inside it
+    // froze the engine. preloadImages reads them first without blocking, and answers exactly like readImageFromDisk.
+    const readImage = await preloadImages(rebuildImagePaths(persisted), session.profileSnapshot.imageLimits, () => !current());
+    check();
     // WHY (thinking rule 7): plain-text thinking is rebuilt from the saved chat; the session says
     // whether this route and setting allow it (signed thinking comes back only from the private sidecar).
     const thinking = session.thinkingRebuildMode();

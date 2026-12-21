@@ -14,6 +14,7 @@
 //   announceNoSession()              — the last session went away (ends a switch still in flight).
 //
 // Guard: tests/switch-marks.test.ts.
+import type { SessionProvider } from '../../shared/types';
 export type SwitchCause = 'pill' | 'menu' | 'key' | 'drawer' | 'auto' | 'other';
 
 /** An input older than this is not the cause of THIS switch (e.g. a click on the already-active pill, or a switch deferred behind a dialog). */
@@ -43,9 +44,19 @@ export interface SwitchInfo {
   /** False for a first selection (null -> a session): remembered as visited, but not a switch anyone waited on. */
   record: boolean;
   viewMode: 'chat' | 'terminal';
-  kind: 'claude' | 'native' | 'shell';
+  kind: 'claude' | 'native' | 'shell' | 'antigravity';
   streaming: boolean;
   sessionCount: number;
+}
+
+/** The telemetry kind of a provider. WHY a switch: the old inline ternary sent every provider it did not name to 'claude'. */
+export function switchKindOf(provider: SessionProvider | undefined): SwitchInfo['kind'] {
+  switch (provider) {
+    case 'native': return 'native';
+    case 'shell': return 'shell';
+    case 'antigravity': return 'antigravity';
+    case 'claude': case undefined: return 'claude'; // undefined = a session record that predates the provider field
+  }
 }
 
 /** Called once per change of the active session. */

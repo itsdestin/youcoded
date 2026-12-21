@@ -108,7 +108,7 @@ export async function waitForOpenToolCall(d: Pick<MediaRelayDeps, 'toolNameOf' |
 /** Write the relay script, tool list and config for this app run (startup only). */
 export function deployMediaRelay(baseDir: string, nodePath: string, socketPath: string, token: string): Promise<RelayAttachment> {
   return deployRelay({
-    baseDir, dirName: MEDIA_MCP_DIR, idPrefix: 'youcoded-media', scriptName: 'media-mcp.js', script: MEDIA_RELAY_JS,
+    baseDir, dirName: MEDIA_MCP_DIR, idPrefix: 'youcoded-media', scriptName: 'media-mcp.cjs', script: MEDIA_RELAY_JS,
     envPrefix: 'YOUCODED_MEDIA', nodePath, socketPath, token, tools: mediaToolsAsMcp(), instructions: MEDIA_DOCTRINE,
     toolTimeoutMs: MEDIA_TOOL_TIMEOUT_MS,
   });

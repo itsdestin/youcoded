@@ -19,6 +19,10 @@ export interface WriterOptions {
   /** Queued-but-unwritten bytes beyond which new lines are dropped (counted), so a stuck disk cannot grow memory. */
   maxQueueBytes?: number;
   fs?: Pick<typeof fsp, 'mkdir' | 'stat' | 'rename' | 'open'>;
+  /** A line written FIRST into every fresh file after a rotation (null = nothing). WHY: the startup line (which says
+   *  installed vs developer build) is written once per launch; after a rotation the live file lost it, and the reader
+   *  could no longer say which build the data came from (owner's log, 2026-12-21). */
+  header?: () => object | null;
 }
 
 export class RotatingJsonlWriter {
@@ -30,13 +34,17 @@ export class RotatingJsonlWriter {
   /** Lines lost to a full queue or a failed write — surfaced by the recorder so loss is visible, never silent. */
   lost = 0;
   rotations = 0;
-  private readonly o: Required<Omit<WriterOptions, 'dir'>> & { dir: string };
+  private readonly o: Required<Omit<WriterOptions, 'dir' | 'header'>> & { dir: string; header?: () => object | null };
 
   constructor(options: WriterOptions) {
     this.o = {
       file: 'hitches.jsonl', rotatedFile: 'hitches.1.jsonl', maxBytes: 5 * 1024 * 1024, flushMs: 2000,
       maxQueueBytes: 1024 * 1024, fs: fsp, ...options,
     };
+  }
+
+  private headerLine(): string {
+    try { const h = this.o.header?.(); return h ? JSON.stringify(h) + '\n' : ''; } catch { return ''; }
   }
 
   /** Queue one JSON line. Never throws, never touches the disk (the flush timer does). */
@@ -73,7 +81,7 @@ export class RotatingJsonlWriter {
     const lines = this.queue;
     this.queue = [];
     this.queued = 0;
-    const text = lines.join('');
+    let text = lines.join('');
     const bytes = Buffer.byteLength(text);
     const { fs, dir } = this.o;
     const live = join(dir, this.o.file);
@@ -85,6 +93,8 @@ export class RotatingJsonlWriter {
         // rename replaces an existing hitches.1.jsonl atomically: two files max, never a gap.
         await fs.rename(live, join(dir, this.o.rotatedFile));
         this.rotations++;
+        // The fresh file starts with the header (the launch's startup line), so either file alone says which build it is.
+        text = this.headerLine() + text;
       }
       const handle = await fs.open(live, 'a', 0o600);
       try { await handle.writeFile(text); } finally { await handle.close(); }

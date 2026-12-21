@@ -5,13 +5,13 @@ import { EventEmitter } from 'events';
 vi.mock('../src/main/logger', () => ({ log: vi.fn() }));
 
 // A fake pty worker: the test plays the CLI by emitting its messages.
-const spawned: Array<EventEmitter & { send: ReturnType<typeof vi.fn>; kill: ReturnType<typeof vi.fn>; stderr: EventEmitter; args: string[] }> = [];
+const spawned: Array<EventEmitter & { send: ReturnType<typeof vi.fn>; kill: ReturnType<typeof vi.fn>; stderr: EventEmitter; args: string[]; env?: NodeJS.ProcessEnv }> = [];
 vi.mock('child_process', async (orig) => {
   const real = await orig<typeof import('child_process')>();
   return {
     ...real,
-    spawn: vi.fn((_cmd: string, args: string[]) => {
-      const w = Object.assign(new EventEmitter(), { send: vi.fn(), kill: vi.fn(), stderr: new EventEmitter(), args });
+    spawn: vi.fn((_cmd: string, args: string[], opts?: { env?: NodeJS.ProcessEnv }) => {
+      const w = Object.assign(new EventEmitter(), { send: vi.fn(), kill: vi.fn(), stderr: new EventEmitter(), args, env: opts?.env });
       spawned.push(w);
       return w;
     }),
@@ -38,6 +38,17 @@ describe('the login helper is found without anyone saying "installed app"', () =
 
   it('keeps the plain path when the unpacked copy is missing', () => {
     expect(resolvePtyWorkerPath(asarDir, () => false)).toBe(path.join(asarDir, 'pty-worker.js'));
+  });
+});
+
+describe('the login helper\'s environment', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  it('does not carry the identity or control token of a Claude session the app was started from', () => {
+    spawned.length = 0;
+    for (const name of ['CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'YOUCODED_CC_CONTROL_TOKEN']) vi.stubEnv(name, 'outer');
+    startOAuthLogin();
+    expect(Object.keys(spawned[0].env!).filter((n) => n === 'CLAUDECODE' || n === 'CLAUDE_CODE_SESSION_ID' || n.startsWith('YOUCODED_CC_CONTROL_'))).toEqual([]);
+    expect(spawned[0].env!.PATH).toBe(process.env.PATH);
   });
 });
 

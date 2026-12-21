@@ -31,7 +31,8 @@ export interface MediaSupportDeps {
   publishAsk: (sessionId: string, ask: MediaAskFact | null) => void;
   /** Publishes the media-jobs fact (SessionLiveFacts.mediaJobs): the videos this chat is making. */
   publishJobs: (sessionId: string, jobs: MediaJobFact[]) => void;
-  isNative: (sessionId: string) => boolean;
+  /** Is this session's id also its conversation's lasting id? (chat-keys.ts) */
+  ownsLastingId: (sessionId: string) => boolean;
   isClaude: (sessionId: string) => boolean;
   log: (level: 'INFO' | 'WARN', msg: string, data?: unknown) => void;
   /** The computer's own actions on a file, injected so main/media never imports electron (the real ones are main/media/os-actions.ts). */
@@ -80,7 +81,7 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
   void ledger.init().then(() => jobs.adopt()).catch((e) => d.log('WARN', 'media: spending record not loaded', { error: String(e) }));
   const asks = new MediaAsks({ publish: d.publishAsk });
   // chatKeys is declared below; the publisher above only runs later, from the poller.
-  const chatKeys = new ChatKeys({ ledger, isNative: d.isNative, warn: (m, data) => d.log('WARN', m, data) });
+  const chatKeys = new ChatKeys({ ledger, ownsLastingId: d.ownsLastingId, warn: (m, data) => d.log('WARN', m, data) });
   const prefs = new MediaPrefsStore();
   const runner = new MediaRunner({
     ledger, asks, prefs, chatKeyOf: (id) => chatKeys.keyOf(id), registry: d.registry as any,

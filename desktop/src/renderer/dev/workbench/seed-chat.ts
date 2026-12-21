@@ -19,6 +19,7 @@ import { VIDEO_IDS } from './fixtures/media/media-mock';
 import type { SessionTotals } from '../../state/session-totals';
 import type { ScenarioId } from './scenarios';
 import { RUNS } from './specialist-runs';
+import { AGY_SESSION_CONTEXT } from './fixtures/agy-session-context';
 // Card #143 a: a picture the practice chat can really draw (react-markdown drops data: pictures), for `shoot chat/menu/image`.
 import shootPictureUrl from '../../components/brand/app-icon-192.png';
 
@@ -161,6 +162,11 @@ const STATUSBAR_TOTALS_OVERRIDE: Partial<Record<ScenarioId, { sessionId: string;
     sessionId: 'wb-2',
     totals: { ...NATIVE_TOKENS, costUsd: 0, anyPriced: false, anyUnpriced: true, anyFree: false, linesAdded: 210, linesRemoved: 45, specialistRuns: 0, specialistCostUsd: 0 },
   },
+  // A chat with one edit too large to count: the /usage card's lines total then says so.
+  'usage-large-change': {
+    sessionId: 'wb-2',
+    totals: { ...NATIVE_TOKENS, costUsd: 0, anyPriced: false, anyUnpriced: false, anyFree: true, linesAdded: 210, linesRemoved: 45, specialistRuns: 0, specialistCostUsd: 0, largeChanges: 1 },
+  },
   'statusbar-delegated': {
     sessionId: 'wb-2',
     totals: { ...NATIVE_TOKENS, costUsd: 0.61, anyPriced: true, anyUnpriced: true, anyFree: true, linesAdded: 480, linesRemoved: 96, specialistRuns: 3, specialistCostUsd: 0.61 },
@@ -288,6 +294,17 @@ export function buildHydratePayload(): SerializedChatState {
     // stopped mapping wb-2, which would already have warned loudly — this just
     // avoids compounding that with a second failure.
     if (existing) state.set(override.sessionId, { ...existing, totals: override.totals });
+  }
+
+  // `?agyChat=uncached|cached`: wb-2 is an Antigravity chat (fixtures/sessions.ts) with one turn counted, so /usage shows its numbers
+  // without and with a cache line. Antigravity reports no cache writes.
+  const agyChat = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('agyChat');
+  const agyExisting = agyChat ? state.get('wb-2') : undefined;
+  if (agyExisting) {
+    state.set('wb-2', { ...agyExisting, totals: { ...NATIVE_TOKENS, cacheReadTokens: agyChat === 'cached' ? NATIVE_TOKENS.cacheReadTokens : 0, cacheCreationTokens: 0,
+      costUsd: 0, anyPriced: false, anyUnpriced: false, anyFree: false, linesAdded: 0, linesRemoved: 0, specialistRuns: 0, specialistCostUsd: 0 },
+      // `?agyChat=context`: the record an Antigravity chat publishes, for the chat/session-context#antigravity screens.
+      ...(agyChat === 'context' ? { sessionContext: AGY_SESSION_CONTEXT } : {}) });
   }
 
   // `?contextSize=medium|standard|capped|local|fixed` (card #342): the practice native chat's size

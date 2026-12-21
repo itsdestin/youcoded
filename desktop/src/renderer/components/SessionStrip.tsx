@@ -48,6 +48,7 @@ import type { MenuEntry } from './context-menu/build-menu';
 import { SkipPermissionsCaption } from './SkipPermissionsCaption';
 import { useFirstTimeGate } from './FirstTimeWarning';
 import { isSmallModel } from './first-time-warnings';
+import { gateAgyNotice, type StartAnswer } from '../state/agy-notice';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { PhoneSessionCard, PhoneCardGroup, PhoneSessionDetails, type PhoneCardActions } from './header/phone-session-card';
 
@@ -156,7 +157,7 @@ interface Props {
   sessions: SessionEntry[];
   activeSessionId: string | null;
   onSelectSession: (id: string) => void;
-  onCreateSession: (cwd: string, dangerous: boolean, model: string, provider?: 'claude' | 'native', launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string) => void;
+  onCreateSession: (cwd: string, dangerous: boolean, model: string, provider?: Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string) => void | Promise<StartAnswer>;
   // WHY (2026-09-07): name is optional so the confirm prompt can show a real
   // session name for a "sessions in other windows" row — that session isn't
   // in the `sessions` array App.tsx uses to look names up by id.
@@ -470,6 +471,8 @@ export default function SessionStrip({
   const [newCwd, setNewCwd] = useState('');
   const [dangerous, setDangerous] = useState(false);
   const [newModel, setNewModel] = useState<string>('sonnet');
+  // Antigravity's own model FAMILY id for this form (undefined = agy's default; effort is chosen later, in the chat chip); never mixed with the Claude alias above.
+  const [agyModel, setAgyModel] = useState<string | undefined>(undefined);
   // Runtime (Claude Code vs YouCoded native harness) + native binding. The
   // whole control — Runtime toggle, provider/model picker, and all derivation —
   // now lives in the shared RuntimeBinding module so this form and the welcome/
@@ -498,11 +501,13 @@ export default function SessionStrip({
   // already threads through (runtime / newModel / binding). Kept as a derived
   // value + one setter so the create path below is untouched while the UI is
   // being iterated on.
-  const modelChoice: ModelChoice | null = runtime === 'native'
-    ? (nb.effectiveBinding
-        ? { runtime: 'native', providerId: nb.effectiveBinding.providerId, modelId: nb.effectiveBinding.modelId }
-        : null)
-    : { runtime: 'claude', alias: newModel };
+  const modelChoice: ModelChoice | null = runtime === 'antigravity'
+    ? (agyModel ? { runtime: 'antigravity', modelId: agyModel } : { runtime: 'antigravity' })
+    : runtime === 'native'
+      ? (nb.effectiveBinding
+          ? { runtime: 'native', providerId: nb.effectiveBinding.providerId, modelId: nb.effectiveBinding.modelId }
+          : null)
+      : { runtime: 'claude', alias: newModel };
 
   // useCallback so the create path below can list it as a dependency: every
   // setter it touches is stable, so this identity never changes.
@@ -510,6 +515,9 @@ export default function SessionStrip({
     if (c.runtime === 'claude') {
       setRuntime('claude');
       setNewModel(c.alias);
+    } else if (c.runtime === 'antigravity') {
+      setRuntime('antigravity');
+      setAgyModel(c.modelId);
     } else {
       setRuntime('native');
       setBinding({ providerId: c.providerId, modelId: c.modelId });
@@ -945,12 +953,13 @@ export default function SessionStrip({
       // Persisted inside `proceed`, not before the gate: a cancelled create
       // should leave no trace, and "last used" is a trace.
       if (nativeBinding) persistLastBinding(nativeBinding);
-      onCreateSession(
+      const started = onCreateSession(
         newCwd,
         // Hidden for native (see the gate on the toggle), so a value left over
         // from an earlier Claude pick must not ride along into the create.
-        runtime === 'native' ? false : dangerous,
-        newModel,
+        runtime === 'claude' ? dangerous : false,
+        // '' = agy's own default model (the create drops an empty model)
+        runtime === 'antigravity' ? agyModel ?? '' : newModel,
         runtime,
         launchInNewWindow,
         nativeBinding ?? undefined,
@@ -965,6 +974,15 @@ export default function SessionStrip({
       // ChatGPT-only install's default would last one session (review R2-3).
       setRuntime(defaultRuntime());
       if (defaultStartModel) applyModelChoice(defaultStartModel);
+      // WHY not openNewForm: it starts the form afresh, and Cancel on the Antigravity notice must bring back what was filled in.
+      if (runtime === 'antigravity') {
+        void Promise.resolve(started).then((answer) => {
+          if (answer !== 'declined') return;
+          setNewCwd(newCwd); setDangerous(dangerous); setNewModel(newModel); setLaunchInNewWindow(launchInNewWindow);
+          applyModelChoice({ runtime, modelId: agyModel });
+          setShowNewForm(true); setMenuOpen(true);
+        });
+      }
     };
     // First session on a small model gets the once-only explainer (spec §5).
     // The catalog row supplies the label and, for a local model, the file size
@@ -973,14 +991,16 @@ export default function SessionStrip({
     const row = nativeBinding
       ? nb.modelCatalog.find((m) => m.providerId === nativeBinding.providerId && m.id === nativeBinding.modelId)
       : undefined;
-    const small = isSmallModel({
+    // WHY not for Antigravity: the "small model" explainer is about the picked Claude alias or native model, and an Antigravity create carries neither.
+    const small = runtime !== 'antigravity' && isSmallModel({
       modelId: nativeBinding ? nativeBinding.modelId : newModel,
       modelLabel: row?.label,
       localSizeBytes: (row as { local?: { sizeBytes?: number } } | undefined)?.local?.sizeBytes,
     });
     if (small) gateSmallModel(proceed);
+    else if (runtime === 'antigravity') gateAgyNotice(proceed, { onShow: () => setMenuOpen(false), onSettle: () => setMenuOpen(true) });
     else proceed();
-  }, [newCwd, dangerous, newModel, launchInNewWindow, onCreateSession, defaultSkipPermissions, defaultModel, defaultStartModel, applyModelChoice, runtime, nb.effectiveBinding, nb.modelCatalog, preset, gateSmallModel]);
+  }, [newCwd, dangerous, newModel, agyModel, launchInNewWindow, onCreateSession, defaultSkipPermissions, defaultModel, defaultStartModel, applyModelChoice, runtime, nb.effectiveBinding, nb.modelCatalog, preset, gateSmallModel]);
 
   /* ── Pointer-event drag handlers ───────────────────────── */
 
@@ -2938,6 +2958,7 @@ export default function SessionStrip({
                 <ModelPicker
                   value={modelChoice}
                   onSelect={applyModelChoice}
+                  includeAntigravity
                   onManageModels={() => {
                     setMenuOpen(false);
                     window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
@@ -2957,7 +2978,7 @@ export default function SessionStrip({
                   already gated it per row; this is the create-time half.
                   Gated on the DERIVED runtime, so it appears and disappears as
                   the model choice changes. */}
-              {runtime !== 'native' && (
+              {runtime === 'claude' && (
                 <>
                   <div className="flex items-center justify-between">
                     {/* WHY "Skip permissions": sentence case like every other label (Destin, 2026-09-29), and the same words in its aria-label, titles and hints. */}
@@ -3011,13 +3032,13 @@ export default function SessionStrip({
                   white-on-pink. The non-dangerous branch also gains a real hover
                   (it was hover:bg-accent over bg-accent — inert; change 75). */}
               <Button
-                variant={dangerous && runtime !== 'native' ? 'danger' : 'primary'}
+                variant={dangerous && runtime === 'claude' ? 'danger' : 'primary'}
                 size="lg"
                 onClick={handleCreate}
                 disabled={nb.nativeCreateBlocked}
                 className="w-full py-1.5"
               >
-                {dangerous && runtime !== 'native' ? 'Create (dangerous)' : 'Create session'}
+                {dangerous && runtime === 'claude' ? 'Create (dangerous)' : 'Create session'}
               </Button>
             </div>
           ) : phone ? null : (

@@ -158,6 +158,7 @@ describe('canRetrySubmit', () => {
 });
 
 describe('canPtySend (M1 honest guard)', () => {
+  it('refuses an Antigravity session — it has no PTY to type into', () => expect(canPtySend({ provider: 'antigravity' }, undefined)).toBe(false));
   it('refuses when the session does not exist', () => expect(canPtySend(undefined, undefined)).toBe(false));
   it('refuses native sessions — they have no PTY worker', () =>
     expect(canPtySend({ provider: 'native' }, { attentionState: 'ok' })).toBe(false));

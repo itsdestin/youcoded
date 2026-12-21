@@ -11,7 +11,7 @@ let home: string;
 beforeEach(async () => { home = await fs.mkdtemp(path.join(os.tmpdir(), 'media-keys-')); });
 afterEach(async () => { await fs.rm(home, { recursive: true, force: true }); });
 const ledger = async () => { const l = new MediaLedger({ homeRoot: home, lockWaitMs: 300, pidStartTime: async () => null }); await l.init(); return l; };
-const keys = (l: MediaLedger, native: string[] = []) => new ChatKeys({ ledger: l, isNative: (id) => native.includes(id), warn: () => {} });
+const keys = (l: MediaLedger, native: string[] = []) => new ChatKeys({ ledger: l, ownsLastingId: (id) => native.includes(id), warn: () => {} });
 async function spend(l: MediaLedger, chat: string, usd: number) {
   const r = await l.reserve(chat, usd, 'a'); if (!r.ok) throw new Error('refused');
   await l.markSent(chat, r.chargeId); await l.settle(chat, r.chargeId, usd);
@@ -52,7 +52,7 @@ describe('chat keys', () => {
   });
   it('a missing source aliases only when the new transcript is empty, else warns and does not alias', async () => {
     const l = await ledger(); const warn = vi.fn();
-    const k = new ChatKeys({ ledger: l, isNative: () => false, warn });
+    const k = new ChatKeys({ ledger: l, ownsLastingId: () => false, warn });
     await k.onSessionStart('d1', 'A', 'startup', true);
     await k.onSessionStart('d1', 'B', undefined, true);
     expect(l.aliases().B).toBe('A');
@@ -87,5 +87,20 @@ describe('SessionStart updates for one session run one at a time, in arrival ord
     const slow = async () => { await new Promise((r) => setTimeout(r, 30)); return true; };
     await Promise.all([k.onSessionStart('d1', 'A', 'startup', slow), k.onSessionStart('d1', 'B', 'clear', async () => true)]);
     expect(k.keyOf('d1')).toBe('A'); expect(l.aliases()['B']).toBe('A');
+  });
+});
+
+// Which conversations own their id is decided in ipc-handlers.ts from the provider. An Antigravity chat reopens under the same id
+// (session-manager.ts), so that id is its key: without one, cloud Read aloud refused it for good.
+describe('chats whose session id is their lasting id', () => {
+  it('has a key at once, the same one after the chat is closed and opened again, and is found by it', async () => {
+    const k = keys(await ledger(), ['agy-1']);
+    expect(k.keyOf('agy-1')).toBe('agy-1');
+    k.forget('agy-1');
+    expect(k.keyOf('agy-1')).toBe('agy-1');
+    expect(k.sessionsOf('agy-1')).toEqual(['agy-1']);
+  });
+  it('a chat with neither a lasting id nor a SessionStart still has none', async () => {
+    expect(keys(await ledger()).keyOf('cc-1')).toBeNull();
   });
 });

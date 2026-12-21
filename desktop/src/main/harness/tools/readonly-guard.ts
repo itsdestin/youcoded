@@ -16,11 +16,13 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import type { Allowance } from '../../../shared/work-limit';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { checkPathGuard, canonicalize, realpathNearestSync } from './guards';
 import { isPhoneDeniedPath, isSearchExcludedPath } from './credential-paths';
 import { readOnlyVerdict } from '../../../shared/safe-readonly-commands';
+import { namePiecesMatch, type NamePiece } from '../../../shared/wildcard-match';
 
 const execFileAsync = promisify(execFile);
 
@@ -151,9 +153,10 @@ export async function expandWildcards(globs: string[], here: string): Promise<st
         let names: string[];
         try { names = await fs.promises.readdir(base.abs); } catch { continue; } // not a folder / unreadable: the shell matches nothing here
         // * and ? only; the shell never lets them match a leading dot, and the text rules keep dot-pieces out anyway.
-        const rx = new RegExp('^' + piece.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*').replace(/\?/g, '[^/]') + '$');
+        // WHY not a regular expression: `a*a*a*a*b` against one long file name can take one minutes, with the whole app waiting.
+        const wanted: NamePiece[] = piece.split('').map((c) => (c === '*' ? { star: true } : c === '?' ? { any: true } : { lit: c }));
         for (const name of names) {
-          if (name.startsWith('.') || !rx.test(name)) continue;
+          if (name.startsWith('.') || !namePiecesMatch(wanted, name, true)) continue;
           next.push({ rel: base.rel + name, abs: path.join(base.abs, name) });
           if (next.length + out.length > MAX_WILDCARD_MATCHES) return null;
         }
@@ -346,8 +349,8 @@ async function gitDirsRunNothing(dirs: string[]): Promise<boolean> {
 
 /** The checks the engine's built-in read-only rule needs for one command, or undefined when the line is not on the
  *  list at all (then nothing is worth reading from disk). Full auto never calls this: it already allows everything. */
-export async function readOnlyChecksFor(subject: string, here: string, powershell: boolean, envChanged = false): Promise<{ pathsOk: boolean; gitOk: boolean } | undefined> {
-  const v = readOnlyVerdict(subject, { powershell });
+export async function readOnlyChecksFor(subject: string, here: string, powershell: boolean, envChanged = false, work?: Allowance): Promise<{ pathsOk: boolean; gitOk: boolean } | undefined> {
+  const v = readOnlyVerdict(subject, { powershell }, work);
   if (!v.safe) return undefined;
   // WHY (integration review 2026-11-01): an earlier approved command in this chat can have changed the shell's saved
   // variables (PATH, a git helper…), which changes what a plain `ls` or `git diff` would actually run. The list judges

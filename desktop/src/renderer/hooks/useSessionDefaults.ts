@@ -29,6 +29,9 @@ export interface SessionDefaults {
 
 const INITIAL: SessionDefaults = { skipPermissions: false, model: 'sonnet', projectFolder: '' };
 
+/** Raised in this window when something other than Settings changed the saved defaults (the end of setup). */
+export const SESSION_DEFAULTS_CHANGED_EVENT = 'youcoded:session-defaults-changed';
+
 export function useSessionDefaults(settingsOpen: boolean): SessionDefaults {
   const [defaults, setDefaults] = useState<SessionDefaults>(INITIAL);
   const shownJson = useRef(JSON.stringify(INITIAL));
@@ -49,7 +52,8 @@ export function useSessionDefaults(settingsOpen: boolean): SessionDefaults {
   useOnRemoteReconnect(load);
   useEffect(() => {
     window.addEventListener('focus', load);
-    return () => window.removeEventListener('focus', load);
+    window.addEventListener(SESSION_DEFAULTS_CHANGED_EVENT, load);
+    return () => { window.removeEventListener('focus', load); window.removeEventListener(SESSION_DEFAULTS_CHANGED_EVENT, load); };
   }, [load]);
   return defaults;
 }

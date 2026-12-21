@@ -10,6 +10,8 @@ export interface ScreenNoticeData {
   tone?: 'warn' | 'error';
   /** The screen's own retry, drawn filled and rightmost. Absent = sentence only. */
   retry?: () => void;
+  /** The button's words when it does more than repeat ("Sign in with Google"). Default "Try again". */
+  retryLabel?: string;
 }
 
 export function ScreenNotice({ notice, onDismiss, className }: { notice: ScreenNoticeData; onDismiss?: () => void; className?: string }) {
@@ -19,7 +21,7 @@ export function ScreenNotice({ notice, onDismiss, className }: { notice: ScreenN
       tone={notice.tone ?? 'error'}
       text={notice.text}
       onDismiss={onDismiss}
-      actions={notice.retry ? [{ label: 'Try again', primary: true, onClick: notice.retry }] : undefined}
+      actions={notice.retry ? [{ label: notice.retryLabel ?? 'Try again', primary: true, onClick: notice.retry }] : undefined}
     />
   );
 }

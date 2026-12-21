@@ -306,6 +306,17 @@ export interface RegisterInstallInput {
   category?: string;
 }
 
+// WHY a subscriber list here: integration-installer and plugin-blocklist write these registries directly and never pass through
+// skill-provider, so its cache-invalidated hook misses them. Antigravity's skills sync listens here to stay current.
+const registryListeners = new Set<() => void>();
+export function onPluginRegistryChanged(listener: () => void): () => void {
+  registryListeners.add(listener);
+  return () => { registryListeners.delete(listener); };
+}
+function notifyRegistryChanged(): void {
+  for (const l of registryListeners) { try { l(); } catch { /* benign: a listener must never break an install */ } }
+}
+
 /**
  * Wires a YouCoded-installed plugin into all four Claude Code registries
  * so /reload-plugins (and session start) loads it as a first-class plugin.
@@ -326,6 +337,7 @@ export async function registerPluginInstall(input: RegisterInstallInput): Promis
   });
   writeInstalledPlugin(id, installPath, version || '1.0.0');
   await enablePluginInSettings(id);
+  notifyRegistryChanged();
 }
 
 /**
@@ -336,5 +348,6 @@ export async function unregisterPluginInstall(id: string): Promise<void> {
   removePluginFromManifest(id);
   removeInstalledPlugin(id);
   await disablePluginInSettings(id);
+  notifyRegistryChanged();
 }
 

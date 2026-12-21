@@ -16,6 +16,10 @@ const SEND = 'Submit public ticket';
 const AI = 'Optional AI help';
 const HAND_OVER = 'Let your assistant try to fix it';
 const PHONE = { width: 390, height: 844 };
+// WHY from the Provider box: it is in view at any window size. The rest of the form is below the fold until the page is scrolled,
+// and each provider card added above pushes it further down (the Antigravity card hid "Name", where this scroll used to start).
+const DOWN_TO_FORM = { do: 'scroll' as const, target: { role: 'combobox', label: 'Provider' }, dir: 'down' as const, times: 2 };
+const TO_ADD_FORM = { do: 'scroll' as const, dir: 'down' as const, times: 4 };
 const SMALL = { width: 640, height: 480 };
 const ticket = (state: string, extra: Partial<ScreenEntry>): ScreenEntry => ({ ...settings(`${TICKET}#${state}`, 'dialog', 'ticket'), ...extra });
 const TICKET_STATES: readonly ScreenEntry[] = [
@@ -111,16 +115,18 @@ export const SETTINGS: readonly ScreenEntry[] = [
   // Card #134 batch 2: the web-search options read refused (the block sits at the foot of General).
   { ...settings('settings/assistant/general#search-failed', 'dialog', 'error-state'), params: { fail: 'search.list' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   settings('settings/assistant/cloud', 'dialog'),
+  // WHY a scroll first on the two that are marked by the whole page: shoot scrolls to the page's mark, not the form, and the Antigravity
+  // card's plan bars pushed the Add provider form below the first screenful.
   // Custom providers (2026-10-20): Add provider — empty, searching, a service picked,
   // a typed address, then the rows it closes onto (checked OK, and a refused key).
   { ...settings('settings/assistant/cloud/add-provider', 'dialog'), newIn: 'after' },
   { ...settings('settings/assistant/cloud/add-provider#search', 'dialog'), newIn: 'after', open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }] },
   { ...settings('settings/assistant/cloud/add-provider#picked', 'dialog'), newIn: 'after', open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }] },
   // Round 2: the picked service's Models fold opened (review-1#R-3: models as cards).
-  { ...settings('settings/assistant/cloud/add-provider#models', 'dialog'), newIn: 'after', open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, { do: 'click', target: { role: 'button', labelStarts: '4 supported models' } }] },
+  { ...settings('settings/assistant/cloud/add-provider#models', 'dialog'), newIn: 'after', open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, DOWN_TO_FORM, { do: 'click', target: { role: 'button', labelStarts: '4 supported models' } }] },
   { ...settings('settings/assistant/cloud/add-provider#other', 'dialog'), newIn: 'after', open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'other' }, { do: 'key', key: 'Enter' }] },
-  { ...settings('settings/assistant/cloud/add-provider#added', 'dialog'), newIn: 'after', mark: 'settings/assistant/cloud', open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, { do: 'scroll', target: { role: 'textbox', label: 'Name' }, dir: 'down', times: 2 }, { do: 'type', target: { role: 'textbox', label: 'API key' }, text: 'sk-inception-123' }, { do: 'click', target: { role: 'button', label: 'Add provider' } }] },
-  { ...settings('settings/assistant/cloud/add-provider#refused', 'dialog', 'error-state'), newIn: 'after', mark: 'settings/assistant/cloud', open: [{ do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, { do: 'scroll', target: { role: 'textbox', label: 'Name' }, dir: 'down', times: 2 }, { do: 'type', target: { role: 'textbox', label: 'API key' }, text: 'sk-fake-key' }, { do: 'click', target: { role: 'button', label: 'Add provider' } }] },
+  { ...settings('settings/assistant/cloud/add-provider#added', 'dialog'), newIn: 'after', mark: 'settings/assistant/cloud', open: [TO_ADD_FORM, { do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, DOWN_TO_FORM, { do: 'type', target: { role: 'textbox', label: 'API key' }, text: 'sk-inception-123' }, { do: 'click', target: { role: 'button', label: 'Add provider' } }] },
+  { ...settings('settings/assistant/cloud/add-provider#refused', 'dialog', 'error-state'), newIn: 'after', mark: 'settings/assistant/cloud', open: [TO_ADD_FORM, { do: 'type', target: { role: 'combobox', label: 'Provider' }, text: 'incep' }, { do: 'click', target: { role: 'option', label: 'Inception (api.inceptionlabs.ai)' } }, DOWN_TO_FORM, { do: 'type', target: { role: 'textbox', label: 'API key' }, text: 'sk-fake-key' }, { do: 'click', target: { role: 'button', label: 'Add provider' } }] },
   settings('settings/assistant/local', 'dialog'),
   // Card #134 batch 2: the installed-models read refused — the list says so instead of dropping the group.
   { ...settings('settings/assistant/local#list-failed', 'dialog', 'error-state'), params: { fail: 'models.installed' } },
@@ -136,6 +142,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/local/gemma-terms', 'dialog'), newIn: 'after' as const },
   settings('settings/assistant/local/model-settings', 'dialog'),
   settings('settings/assistant/cloud/claude-code/sign-out', 'dialog'),
+  settings('settings/assistant/cloud/antigravity/sign-out', 'dialog'),
+  { ...settings('settings/assistant/cloud/antigravity/remove-plugin', 'dialog'), newIn: 'after' as const },
   settings('settings/assistant/cloud/openrouter/key', 'dialog'),
   settings('settings/assistant/permissions', 'dialog'),
   // A folder opened and pointed at: the card lights as one (the ST4-2 sweep).
@@ -238,6 +246,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   // the pointer offset that once landed a hover one row off was fixed on 2026-10-06 (a394a871).
   { ...settings('settings/about#fold-hover', 'dialog', 'fold'), open: [{ do: 'hover', target: { role: 'button', label: 'Your account (optional)' } }], sameAs: { name: 'settings/about', why: 'only the pointer highlight differs, a faint tint the look-alike check may not count' } },
   { ...settings('settings/about#stats-open', 'dialog', 'fold'), open: ['Anonymous usage stats'] },
+  // The Antigravity notice, to read again (shown where Antigravity is set up; the workbench's is signed in).
+  { ...settings('settings/about#antigravity-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 4 }, 'Antigravity chats'], newIn: 'after' as const },
   { ...settings('settings/about#licenses-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Open-source libraries'] },
   // Android-only rows (isAndroid() gates AndroidSettings vs. DesktopSettings).
   { ...settings('settings/android/connect-desktop', 'dialog'), params: { platform: 'android' } },
@@ -259,6 +269,16 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/cloud/chatgpt#blocked', 'dialog', 'sign-in', 'error-state'), params: { chatgpt: 'blocked', planUsage: '1' } },
   { ...settings('settings/assistant/cloud/chatgpt#official', 'dialog', 'sign-in'), params: { chatgpt: 'official', planUsage: '1' } },
   { ...settings('settings/assistant/cloud/chatgpt#reauth', 'dialog', 'sign-in'), params: { chatgpt: 'reauth', planUsage: '1' } },
+  { ...settings('settings/assistant/cloud/antigravity', 'dialog'), sameAs: { name: 'settings/assistant/cloud', why: 'the Antigravity card, signed in with its plugin, is already in full view on the Cloud providers page' } },
+  // The card's plan bars (agyUsageFixture in mock-shim): no figures yet, and a group's 5-hour limit used up.
+  { ...settings('settings/assistant/cloud/antigravity#no-usage', 'dialog'), params: { agyUsage: 'none' }, newIn: 'after' as const },
+  { ...settings('settings/assistant/cloud/antigravity#limit-reached', 'dialog'), params: { agyUsage: 'limit' }, newIn: 'after' as const },
+  { ...settings('settings/assistant/cloud/antigravity#plugin-removed', 'dialog'), params: { agyPlugin: 'removed' } },
+  { ...settings('settings/assistant/cloud/antigravity#plugin-waiting', 'dialog'), params: { agyPlugin: 'waiting' } },
+  { ...settings('settings/assistant/cloud/antigravity#signed-out', 'dialog', 'sign-in'), params: { antigravity: 'signed-out' } },
+  { ...settings('settings/assistant/cloud/antigravity#not-installed', 'dialog', 'sign-in'), params: { antigravity: 'not-installed' } },
+  { ...settings('settings/assistant/cloud/antigravity#waiting', 'dialog', 'sign-in'), params: { antigravity: 'signed-out', signIn: 'waiting' }, open: ['Sign in with Google'], newIn: 'after' as const },
+  { ...settings('settings/assistant/cloud/antigravity#failed', 'dialog', 'sign-in', 'error-state'), params: { antigravity: 'signed-out', signIn: 'failed' }, open: ['Sign in with Google'], waitMs: 4_000, newIn: 'after' as const },
   { ...settings('settings/assistant/cloud/openrouter#none', 'dialog', 'sign-in'), params: { openrouter: 'none', planUsage: '1' } },
   { ...settings('settings/assistant/cloud/openrouter#waiting', 'dialog', 'sign-in'), params: { openrouter: 'none', openrouterSignIn: 'waiting', planUsage: '1' } },
   { ...settings('settings/assistant/cloud/openrouter#failed', 'dialog', 'sign-in', 'error-state'), params: { openrouter: 'none', openrouterSignIn: 'failed', planUsage: '1' } },

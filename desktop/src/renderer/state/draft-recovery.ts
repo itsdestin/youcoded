@@ -34,6 +34,14 @@ export function readRecoveryDraft(key: string): RecoveryDraft | null {
   return null;
 }
 
+/** What follows `prefix` in every saved draft's key (this computer's drafts only). */
+export function recoveryDraftIds(prefix: string): string[] {
+  const full = keyFor(prefix);
+  const keys = new Set(pending.keys());
+  try { for (let i = 0; i < window.sessionStorage.length; i++) keys.add(window.sessionStorage.key(i) ?? ''); } catch { /* benign: denied storage holds no drafts, so only what is still in memory counts */ }
+  return [...keys].filter((k) => k.startsWith(full)).map((k) => k.slice(full.length));
+}
+
 export function clearRecoveryDraft(key: string): void {
   try {
     const full = keyFor(key);

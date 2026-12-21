@@ -144,6 +144,8 @@ interface SessionMemo {
   attentionState: AttentionState;
   isThinking: boolean;
   hasTimeline: boolean;
+  /** The media money card (price, spending limit, no maker set up) is waiting. */
+  mediaAsk: boolean;
   /** Not viewed and not active — the only way the arguments reach the colour. */
   unseen: boolean;
   /** Derived by the peer-session branch, whose rules differ (no green/blue). */
@@ -169,13 +171,14 @@ function memoHolds(m: SessionMemo | undefined, c: SessionChatState, unseen: bool
     && m.attentionState === c.attentionState
     && m.isThinking === c.isThinking
     && m.hasTimeline === (c.timeline.length > 0)
+    && m.mediaAsk === !!c.mediaAsk
     && m.unseen === unseen;
 }
 
 function memoOf(c: SessionChatState, unseen: boolean, peer: boolean, info: SessionAttentionInfo): SessionMemo {
   return {
     toolCalls: c.toolCalls, activeTurnToolIds: c.activeTurnToolIds, attentionState: c.attentionState,
-    isThinking: c.isThinking, hasTimeline: c.timeline.length > 0, unseen, peer, info,
+    isThinking: c.isThinking, hasTimeline: c.timeline.length > 0, mediaAsk: !!c.mediaAsk, unseen, peer, info,
   };
 }
 
@@ -239,7 +242,9 @@ export function useSessionAttention(
       // A helper's request counts too, from any turn: a background helper
       // keeps asking after the turn that hired it ended, and those requests
       // used to leave the dot un-red (see helperAsksOf).
-      if (!hasAwaiting) hasAwaiting = hasHelperAsk(chatState.toolCalls);
+      // WHY the money card too (rule R-5: red for anything that stops the work): it is a fact of the conversation, not a tool waiting for
+      // approval, so without this a chat stopped on a price stayed green and silent.
+      if (!hasAwaiting) hasAwaiting = hasHelperAsk(chatState.toolCalls) || !!chatState.mediaAsk;
       // Priority: red (permission prompt OR a state that needs a decision) →
       // amber ("something may be wrong, I don't know") → green (working) →
       // blue (unseen activity) → gray (idle).
@@ -283,7 +288,7 @@ export function useSessionAttention(
         const t = chatState.toolCalls.get(id);
         if (t?.status === 'awaiting-approval') { awaitingApproval = true; break; }
       }
-      if (!awaitingApproval) awaitingApproval = hasHelperAsk(chatState.toolCalls);
+      if (!awaitingApproval) awaitingApproval = hasHelperAsk(chatState.toolCalls) || !!chatState.mediaAsk;
       const status: SessionStatusColor = awaitingApproval ? 'red' : attentionDotColor(chatState.attentionState) ?? 'gray';
       const info = { status, attentionState: chatState.attentionState, awaitingApproval };
       next.set(sid, info);

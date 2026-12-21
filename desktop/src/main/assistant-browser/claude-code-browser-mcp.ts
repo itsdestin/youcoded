@@ -17,7 +17,9 @@
 // Identity: every request carries the app's run token (a secret in the 0600
 // config, never on argv) AND the desktop session id Claude Code inherited
 // (CLAUDE_DESKTOP_SESSION_ID, set by pty-worker.js). Main accepts the call only
-// for a live Claude Code session. A command the session's own Bash runs could
+// for a live Claude Code session. An Antigravity chat never gets the run token:
+// it has its own (issueChatToken), good for that one chat until it closes,
+// because Antigravity keeps what it is given in its saved chats. A command the session's own Bash runs could
 // read both — it is the same session, under the same Browser asks, so it gains
 // nothing a model in that session lacks.
 //
@@ -30,15 +32,18 @@ import type { RunResult } from './browser-tool-runners';
 import {
   RelayCore, buildRelayScript, deployRelay, relaySocketPathFor, type RelayAttachment, type RelayReply,
 } from '../mcp-socket-relay';
+import type { ToolServerConfig } from '../agy/tool-files';
 
 export type { RelayAttachment };
 export const BROWSER_MCP_DIR = 'claude-code-browser-mcp';
 // WHY the script, socket server and deploy moved to ../mcp-socket-relay.ts (card 267 task 5): the media relay is built on the same
 // code. Everything Browser-specific (names, wording, the tool list, how a call runs) is still decided here, unchanged.
+const ENV_PREFIX = 'YOUCODED_BROWSER';
+const ENV_TOKEN = `${ENV_PREFIX}_TOKEN`; // the name deployRelay gives the run token
 const BROWSER_NAMES = { socketTag: 'br', pipeTag: 'browser', label: 'Browser' } as const;
 
 export const BROWSER_RELAY_JS = buildRelayScript({
-  envPrefix: 'YOUCODED_BROWSER',
+  envPrefix: ENV_PREFIX,
   serverName: 'youcoded-browser',
   header: "YouCoded's Browser MCP server (claude-code-browser-mcp.ts).",
   unavailableText: 'The browser is only available inside the YouCoded app.',
@@ -84,8 +89,8 @@ export function deployBrowserRelay(baseDir: string, nodePath: string, socketPath
   // WHY a random server id per run (doc-comments precedent, in deployRelay): the composed tool names mcp__<id>__Browser* can't be
   // pre-declared by a repository's own .mcp.json to borrow this server's pre-approval.
   return deployRelay({
-    baseDir, dirName: BROWSER_MCP_DIR, idPrefix: 'youcoded-browser', scriptName: 'browser-mcp.js', script: BROWSER_RELAY_JS,
-    envPrefix: 'YOUCODED_BROWSER', nodePath, socketPath, token, tools: browserToolsAsMcp(), instructions: BROWSER_MCP_INSTRUCTIONS,
+    baseDir, dirName: BROWSER_MCP_DIR, idPrefix: 'youcoded-browser', scriptName: 'browser-mcp.cjs', script: BROWSER_RELAY_JS,
+    envPrefix: ENV_PREFIX, nodePath, socketPath, token, tools: browserToolsAsMcp(), instructions: BROWSER_MCP_INSTRUCTIONS,
   });
 }
 
@@ -99,3 +104,20 @@ export function setBrowserRelayAttachment(a: RelayAttachment | null): void { att
  *  relay isn't ready (that session starts without the Browser). */
 export function browserRelayAttachment(): RelayAttachment | null { return attachment; }
 
+/** The servers with the Browser's run token replaced by one for this chat alone. Without a way to make one the Browser is left out:
+ *  the run token opens every Claude Code chat's Browser and must never leave Claude Code's own config. */
+export function withOwnBrowserToken(servers: Record<string, ToolServerConfig>, sessionId: string): { servers: Record<string, ToolServerConfig>; release: () => void } {
+  const relay = attachment;
+  const browser = relay && servers[relay.serverId];
+  if (!relay || !browser) return { servers, release: () => undefined };
+  if (!relay.chatTokens) {
+    const { [relay.serverId]: _left, ...rest } = servers;
+    return { servers: rest, release: () => undefined };
+  }
+  const { chatTokens } = relay;
+  const token = chatTokens.issueChatToken(sessionId);
+  return {
+    servers: { ...servers, [relay.serverId]: { ...browser, env: { ...browser.env, [ENV_TOKEN]: token } } },
+    release: () => chatTokens.revokeChatToken(sessionId, token),
+  };
+}

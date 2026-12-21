@@ -1,5 +1,6 @@
 // Pins the contract of the artifacts:* channel entries (main/ipc/artifacts.ts): which are phone-refused, what each door forces on a read, the folder/watch gates, and the save/include/exclude/delete bodies — because the surrounding services are mocked, a regression in this wiring (not in the services) is what fails here.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -150,9 +151,17 @@ describe('what each door forces on a read', () => {
     const c = chan(IPC.ARTIFACTS_READ_BINARY);
     expect(c.remotePayload({ absolutePath: '/x', maxBytes: 1e12 }).maxBytes).toBe(REMOTE_BINARY_PREVIEW_MAX_BYTES);
     await c.handler({ absolutePath: '/x', maxBytes: 7 }, desktopCtx());
-    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: undefined, refusePrivate: false });
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: undefined, refusePrivate: false, raw: false });
     await c.handler({ absolutePath: '/x', maxBytes: 7 }, remoteCtx());
-    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: 7, refusePrivate: true });
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: 7, refusePrivate: true, raw: false });
+  });
+
+  it('read-binary: raw bytes only for the computer\'s own windows, never over the phone\'s JSON bridge', async () => {
+    const c = chan(IPC.ARTIFACTS_READ_BINARY);
+    await c.handler({ absolutePath: '/x', raw: true }, desktopCtx());
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: undefined, refusePrivate: false, raw: true });
+    await c.handler({ absolutePath: '/x', raw: true }, remoteCtx());
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: undefined, refusePrivate: true, raw: false });
   });
 
   it('list-folder and search-content: refusePrivate only for a phone', async () => {
@@ -322,6 +331,32 @@ describe('append-version', () => {
     expect(m.invalidateDiscoveryCache).toHaveBeenCalledWith('/p');
     expect(sendToWindows).toHaveBeenCalledWith(IPC.ARTIFACTS_CHANGED, { projectRoot: '/p', artifactId: 'art-1', kind: 'create', by: 'claude' });
   });
+  // A tapped path can name anything on the computer; what can never be shown must not be left in the chat's file list.
+  it.skipIf(process.platform === 'win32')('a tapped path that is not a regular file is refused and leaves no record', async () => {
+    const dir = mkTemp('yc-append-');
+    execFileSync('mkfifo', [path.join(dir, 'pipe')]);
+    fs.symlinkSync('/dev/zero', path.join(dir, 'device-link'));
+    const tap = (p: object) => chan(IPC.ARTIFACTS_APPEND_VERSION).handler({ projectRoot: dir, sessionId: 's', args: { type: 'read', author: 'user', ...p } }, desktopCtx());
+    for (const absolutePath of ['/dev/zero', path.join(dir, 'pipe'), path.join(dir, 'device-link'), dir]) {
+      expect(await tap({ path: 'x', kind: 'external', absolutePath }), absolutePath).toEqual({ ok: false, error: 'not-a-file' });
+    }
+    expect(await tap({ path: 'pipe', kind: 'internal', absolutePath: null })).toEqual({ ok: false, error: 'not-a-file' });
+    expect(m.ensureProjectCoalesced).not.toHaveBeenCalled();
+    expect(m.appendVersion).not.toHaveBeenCalled();
+    expect(sendToWindows).not.toHaveBeenCalled();
+  });
+
+  it('a tapped ordinary file, and one that is already gone, are recorded as before', async () => {
+    m.appendVersion.mockResolvedValue({ committed: true, deduped: false, artifactId: 'art-1' });
+    const dir = mkTemp('yc-append-');
+    fs.writeFileSync(path.join(dir, 'a.md'), 'x');
+    for (const name of ['a.md', 'gone.md']) {
+      const r = await chan(IPC.ARTIFACTS_APPEND_VERSION).handler({ projectRoot: dir, sessionId: 's', args: { path: name, kind: 'external', absolutePath: path.join(dir, name), type: 'read', author: 'user' } }, desktopCtx());
+      expect(r, name).toMatchObject({ ok: true });
+    }
+    expect(m.appendVersion).toHaveBeenCalledTimes(2);
+  });
+
   it('a deduped (replayed) append announces nothing, and a blank toolUseId is dropped', async () => {
     m.appendVersion.mockResolvedValue({ committed: false, deduped: true, artifactId: 'art-1' });
     const r = await chan(IPC.ARTIFACTS_APPEND_VERSION).handler({ projectRoot: '/p', sessionId: 's', args: { ...args, toolUseId: '' } }, desktopCtx());

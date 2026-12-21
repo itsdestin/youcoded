@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button, ErrorState } from '../ui';
 import { ProviderIcon } from '../ProviderIcon';
 import { deviceNoun, getCapabilities } from '../../platform';
+import type { AgyAccountStatus } from '../../../shared/agy-account-types';
 
 /**
  * The sign-in step, explained (first-run deck L-3, Destin 2026-10-04: "walk the users
@@ -14,7 +15,7 @@ import { deviceNoun, getCapabilities } from '../../platform';
  * and buttons on a second page. The all-open cards (A) and the table (C) were not picked.
  */
 
-export type WayIn = 'claude' | 'chatgpt' | 'openrouter' | 'local' | 'apikey';
+export type WayIn = 'claude' | 'chatgpt' | 'antigravity' | 'openrouter' | 'local' | 'apikey';
 
 type FactKind = 'cost' | 'privacy' | 'good';
 interface Group {
@@ -23,11 +24,23 @@ interface Group {
   badge: string;
   summary: string;
   facts: { kind: FactKind; text: string }[];
-  ways: { id: WayIn; label: string }[];
+  /** `note`: a line under the buttons about this one. */
+  ways: { id: WayIn; label: string; note?: string }[];
   /** A plain sentence under the buttons, for something this device cannot offer. */
   note?: string;
   /** Shown but not pressable: the row's line under the title says why. */
   unavailable?: boolean;
+}
+
+/** Antigravity's button, in the three states its settings card has. Not known yet counts as "not signed in": pressing it finds out. */
+function antigravityWay(state: AgyAccountStatus['state'], installHere: boolean): Group['ways'][number] {
+  if (state === 'signed-in') return { id: 'antigravity', label: 'Use Antigravity', note: 'Signed in with your Google account' };
+  // WHY the same "Log in with" words when it is missing (Destin, walkthrough 2026-12-19: "claude does the same thing and we install after a
+  // user clicks 'log in with'"): the press installs it first, then signs in, as "Log in with Claude" does for a missing Claude Code.
+  // Only where Google has no installer YouCoded can run (installHere false) does the button send the person to Google's page.
+  if (state === 'not-installed') return installHere ? { id: 'antigravity', label: 'Log in with Google Antigravity' } : { id: 'antigravity', label: 'Install Antigravity', note: "Antigravity isn't installed, or can't be run. Install it from Google, then log in here." };
+  // WHY "Google Antigravity" here too (Destin, 2026-12-19): the button keeps one name whether or not Antigravity is installed yet.
+  return { id: 'antigravity', label: 'Log in with Google Antigravity' };
 }
 
 // WHY these words: every fact is something the user can check for themselves, and none
@@ -37,19 +50,24 @@ interface Group {
 // cannot start programs. Since 2026-12-10 an iPhone on iOS 27 runs Claude Code in "the box" (capabilities.claudeCode);
 // on an older iPhone, offering "Log in with Claude" would end in an install that can never succeed, so the button is
 // left out there and one sentence says where a Claude plan does work.
-function groups(chatGpt: boolean, claude: boolean): Group[] {
+function groups(chatGpt: boolean, claude: boolean, agyOffered: AgyAccountStatus['state'] | null, installHere: boolean): Group[] {
+  // WHY Antigravity only alongside Claude (review fix after the merge with master): "no Claude" happens only on an
+  // older iPhone, where Antigravity is never offered (it needs a computer). Making the pair impossible here keeps
+  // the page to the three sentence pairs either side actually wrote and Destin approved, instead of composing a
+  // "ChatGPT or Google" wording nobody has seen if one of those gates ever changes.
+  const antigravity = claude ? agyOffered : null;
   return [
     {
       id: 'plan',
       title: 'A plan you already pay for',
       badge: 'No extra cost',
-      summary: claude ? 'Use your Claude or ChatGPT subscription.' : 'Use your ChatGPT subscription.',
+      summary: !claude ? 'Use your ChatGPT subscription.' : antigravity ? 'Use your Claude, ChatGPT or Google subscription.' : 'Use your Claude or ChatGPT subscription.',
       facts: [
         { kind: 'cost', text: 'Included in your plan. Its usage limits apply.' },
-        { kind: 'privacy', text: claude ? 'Messages go to Anthropic or OpenAI, as in their own apps.' : 'Messages go to OpenAI, as in its own app.' },
+        { kind: 'privacy', text: !claude ? 'Messages go to OpenAI, as in its own app.' : antigravity ? 'Messages go to Anthropic, OpenAI or Google, as in their own apps.' : 'Messages go to Anthropic or OpenAI, as in their own apps.' },
         { kind: 'good', text: 'The strongest models.' },
       ],
-      ways: [...(claude ? [{ id: 'claude' as const, label: 'Log in with Claude' }] : []), ...(chatGpt ? [{ id: 'chatgpt' as const, label: 'Log in with ChatGPT' }] : [])],
+      ways: [...(claude ? [{ id: 'claude' as const, label: 'Log in with Claude' }] : []), ...(chatGpt ? [{ id: 'chatgpt' as const, label: 'Log in with ChatGPT' }] : []), ...(antigravity ? [antigravityWay(antigravity, installHere)] : [])],
       ...(claude ? {} : { note: 'A Claude plan works through Claude Code, which runs on a computer. To use yours here, connect this iPhone to YouCoded on your computer after setup.' }),
     },
     {
@@ -95,6 +113,7 @@ function WayIcon({ id }: { id: WayIn }) {
   // the single-colour marks (OpenAI, OpenRouter) in the page's ink.
   if (id === 'claude') return <span style={{ color: '#D97757' }}><ProviderIcon icon="claude" size={18} /></span>;
   if (id === 'chatgpt') return <ProviderIcon icon="openai" size={18} />;
+  if (id === 'antigravity') return <span style={{ color: 'var(--brand-antigravity)' }}><ProviderIcon icon="antigravity" size={18} /></span>;
   if (id === 'openrouter') return <ProviderIcon icon="openrouter" size={18} />;
   if (id === 'apikey') {
     return (
@@ -138,6 +157,7 @@ function Ways({ ways, onPick, offline, lastWay }: { ways: Group['ways']; onPick:
           <span className="flex-1 text-left">{w.label}</span>
         </Button>
       ))}
+      {ways.map((w) => w.note && <p key={w.id} className="text-sm text-fg-dim">{w.note}</p>)}
     </div>
   );
 }
@@ -157,6 +177,11 @@ function Head({ g, big = false }: { g: Group; big?: boolean }) {
 /** Pick a kind first, then its facts and buttons on a second page. */
 function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; onPick: (w: WayIn) => void; initial: Group['id'] | null; offline?: boolean; lastWay?: WayIn | null }) {
   const [open, setOpen] = useState<Group['id'] | null>(initial);
+  // WHY a wider column with three marks, and on every row: in the two-mark width the third disc covered half of the first two logos, and
+  // widening one row alone would push its words out of line with the others.
+  // WHY w-14 and not w-12 for two marks: two 30px discs, 4px overlapped, are 56px; in 48px both were squeezed into ovals.
+  const column = list.some((x) => x.ways.length > 2) ? 'w-16' : 'w-14';
+  const marks = (x: Group) => `flex ${column} ${x.ways.length > 2 ? '-space-x-2.5' : '-space-x-1'} shrink-0 justify-center text-fg`;
   const g = list.find((x) => x.id === open);
   if (g) {
     return (
@@ -177,7 +202,7 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
         // Its badge stays visible on a narrow screen: it is the row's whole point.
         <div key={x.id} aria-disabled="true" className="brand-card w-full p-5 max-sm:p-3.5 text-left flex items-center gap-4 max-sm:gap-3 select-none">
           {/* WHY dim colours, not a whole-row opacity (review): opacity on top of the dim summary text fell under readable contrast. */}
-          <span className="flex -space-x-1 shrink-0 w-12 justify-center text-fg opacity-50">
+          <span className={`${marks(x)} opacity-50`}>
             {x.ways.map((w) => <span key={w.id} className="brand-way-chip"><WayIcon id={w.id} /></span>)}
           </span>
           <span className="flex-1 min-w-0">
@@ -188,7 +213,7 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
         </div>
       ) : (
         <button key={x.id} type="button" onClick={() => setOpen(x.id)} className="brand-card brand-card--press w-full p-5 max-sm:p-3.5 text-left flex items-center gap-4 max-sm:gap-3">
-          <span className="flex -space-x-1 shrink-0 w-12 justify-center text-fg">
+          <span className={marks(x)}>
             {x.ways.map((w) => <span key={w.id} className="brand-way-chip"><WayIcon id={w.id} /></span>)}
           </span>
           <span className="flex-1 min-w-0">
@@ -204,7 +229,7 @@ function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; on
   );
 }
 
-export function SignInChoices({ chatGpt, onPick, offline, lastWay }: { chatGpt: boolean; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null }) {
+export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = false, onPick, offline, lastWay }: { chatGpt: boolean; /** null = not offered here. */ antigravity: AgyAccountStatus['state'] | null; /** YouCoded installs it itself here (AgyAccountStatus.installHere). */ antigravityInstallHere?: boolean; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null }) {
   // WHY the local-model row cannot be opened on a phone: the phone cannot run a model yet (the old page spun on
   // "Checking this computer…" forever, 2026-11-01 test, #11), so it shows as "Coming soon" instead (2026-11-25).
   // A phone paired to a computer is not 'phone' here, so that case is unchanged.
@@ -215,7 +240,7 @@ export function SignInChoices({ chatGpt, onPick, offline, lastWay }: { chatGpt: 
   // Merged 2026-12-07 (main line + iPhone branch): the main line shows local models on a phone as a "Coming soon"
   // row that cannot be pressed; the iPhone branch drops a group left with no way in at all (the plan row on an
   // iPhone with ChatGPT sign-in switched off). Both hold: the "Coming soon" row stays, an empty pressable row goes.
-  const list = groups(chatGpt, getCapabilities().claudeCode)
+  const list = groups(chatGpt, getCapabilities().claudeCode, antigravity, antigravityInstallHere)
     .map((g): Group => (g.id === 'local' && phone
       ? { ...g, title: 'Free on this phone', badge: 'Coming soon', summary: 'Local models not yet available on mobile', unavailable: true }
       : g))

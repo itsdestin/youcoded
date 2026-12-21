@@ -4,6 +4,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { z } from 'zod';
 import { defineTool, SEARCH_TIMEOUT_MS } from './registry';
+import { fileGlobMatcher, MAX_GLOB_PATTERN } from './file-glob';
+import { cost } from '../../../shared/work-limit';
 import { resolveP, toPosix, shellCwdMissHint, lunaPathRefused } from './guards';
 
 // WHY venv + __pycache__ (2026-12-07 harness review): in a Python project `*.py`
@@ -17,93 +19,14 @@ const RESULT_LIMIT = 2_000;
  *  query; purely a runaway guard. */
 const WALK_CEILING = 50_000;
 
-// Fix (flagged bug): single-pass converter. The multi-pass sketch clobbered its
-// own output — the final `*`→`[^/]*` replace also rewrote the `*` inside the
-// already-substituted `(?:.*/)?` / `.*` tokens, so `**/*.ts` matched NOTHING.
-// Scanning once keeps each token intact.
-//   '**/'  crosses separators and is optional (top-level match)   → (?:.*/)?
-//   '**'   crosses separators                                     → .*
-//   '*'    does not cross separators                              → [^/]*
-//   '?'    single non-separator char                              → [^/]
-//   '{a,b,c}' non-nested brace alternation                        → (?:a|b|c)
-//
-// Fix (2026-08-10 review, item 1 — braces): this converter used to ESCAPE '{'
-// and '}' as literal regex characters, so `**/*.{ts,kt,toml}` compiled to a
-// regex requiring the literal substring ".{ts,kt,toml}" in the path — no real
-// file ever has that, so the tool returned "No files matched." with zero
-// signal that the SYNTAX, not the search, was the problem. Two reviewing
-// models hit this independently; Kimi K3 called it "the only result in the
-// whole battery I'd call misleading." Claude Code supports braces because it
-// shells out to ripgrep, whose globset engine handles them natively — we stay
-// on this hand-rolled converter (rewriting Glob to shell to ripgrep would also
-// mean re-deriving mtime sort, WALK_CEILING, cancellation, and the external-
-// root path rebasing around a child process, none of which brace support
-// needs) and instead expand `{a,b,c}` into a regex alternation ourselves,
-// non-nested only — the same restriction ripgrep's own globset enforced
-// pre-15.0.0, so a plain extension list (the reported bug shape) is fully
-// supported. See
+// The matcher itself is file-glob.ts. WHY brace lists are supported (2026-08-10 review, item 1): `**/*.{ts,kt,toml}` once read `{` as a plain
+// character, so the tool answered "No files matched." with no sign that the SYNTAX was the problem. Non-nested only, the same restriction
+// ripgrep had before 15.0.0; a nested list is refused out loud by `hasNestedBrace` below instead of silently matching nothing. See
 // docs/archive/investigations/2026-08-10-harness-search-tools-prior-art.md item 1.
-//
-// Fix (review-claims-verified.md, "what's actually worth fixing" #8, follow-up
-// pass): the item-1 fix above originally fell back on "a nested construct
-// fails the same loud, honest 'No files matched.'" — that framing was wrong.
-// It is precisely the defect class the original brace finding was about: a
-// syntax failure wearing the costume of an empty result. Kimi K3 called that
-// shape "the only result in the whole battery I'd call misleading."
-// `hasNestedBrace` below runs BEFORE the converter and gives Glob's execute()
-// a chance to refuse with a specific, honest message instead of silently
-// compiling a can't-ever-match regex.
-function fileGlobToRegex(glob: string): RegExp {
-  let rx = '';
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i];
-    if (c === '*') {
-      if (glob[i + 1] === '*') {
-        i++; // consume second '*'
-        if (glob[i + 1] === '/') {
-          i++; // consume '/'
-          rx += '(?:.*/)?';
-        } else {
-          rx += '.*';
-        }
-      } else {
-        rx += '[^/]*';
-      }
-    } else if (c === '?') {
-      rx += '[^/]';
-    } else if (c === '{') {
-      const close = glob.indexOf('}', i + 1);
-      const inner = close === -1 ? '' : glob.slice(i + 1, close);
-      if (close !== -1 && !inner.includes('{')) {
-        // Recurse per alternative through this SAME converter so an
-        // alternative can itself contain '*'/'?' (e.g. "{a*.ts,b.kt}"), then
-        // strip the '^'/'$' anchors the recursive call adds before splicing
-        // into the surrounding alternation group.
-        const alts = inner.split(',').map((part) => fileGlobToRegex(part).source.slice(1, -1));
-        rx += `(?:${alts.join('|')})`;
-        i = close;
-      } else {
-        // No matching '}', or a nested '{' inside (unsupported — matches
-        // ripgrep's own restriction): fall through to the prior literal-
-        // escape behavior rather than guessing at a meaning.
-        rx += '\\{';
-      }
-    // WHY the disable: this is a set of regex metacharacters, not a template.
-    // oxlint's no-template-curly-in-string matches the empty `${}` in it;
-    // ESLint's version needs text between the braces and never did.
-    // eslint-disable-next-line no-template-curly-in-string
-    } else if ('.+^${}()|[]\\'.includes(c)) {
-      rx += '\\' + c;
-    } else {
-      rx += c;
-    }
-  }
-  return new RegExp(`^${rx}$`, 'i');
-}
 
 /** Cheap top-level scan for a nested brace group (e.g. "{a,{b,c}}") — the one
- *  construct fileGlobToRegex above cannot expand. Deliberately NOT a rewrite
- *  of the converter (kept cheap, per the review's explicit ask): just tracks
+ *  construct the matcher cannot expand. Deliberately kept cheap, per the
+ *  review's explicit ask: just tracks
  *  brace-nesting depth and flags depth > 1. Two SEPARATE, non-nested groups in
  *  one pattern (e.g. "{a,b}*.{ts,tsx}") never push depth above 1, so they are
  *  correctly left alone. */
@@ -140,13 +63,13 @@ function widenBarePattern(pattern: string): string {
 // walks into ".github" but still skips ".git" and ".cache" beside it.
 // "Hidden" means a dot-leading name on every platform — the same rule ripgrep
 // and fd use — not the Windows hidden attribute.
-function hiddenAdmitters(pattern: string): RegExp[] {
-  const admitters: RegExp[] = [];
+function hiddenAdmitters(pattern: string): Array<(name: string) => boolean> {
+  const admitters: Array<(name: string) => boolean> = [];
   for (const segment of pattern.split('/')) {
     const namesHidden =
       segment.startsWith('.') ||
       (segment.startsWith('{') && segment.slice(1).split(',').some((alt) => alt.startsWith('.')));
-    if (namesHidden) admitters.push(fileGlobToRegex(segment));
+    if (namesHidden) admitters.push(fileGlobMatcher(segment));
   }
   return admitters;
 }
@@ -185,14 +108,17 @@ export const GlobTool = defineTool({
   permissionSubject: (a) => a.path ?? '.',
   async execute(args, ctx) {
     // Refuse a nested brace group with a specific, honest message BEFORE
-    // handing the pattern to the converter — see the WHY block above
-    // fileGlobToRegex for why a silent "No files matched." here is the exact
-    // defect class the item-1 brace fix was supposed to close.
+    // handing the pattern to the matcher — see the note above hasNestedBrace
+    // for why a silent "No files matched." here is the exact defect class the
+    // item-1 brace fix was supposed to close.
     if (hasNestedBrace(args.pattern)) {
       return {
         text: `Glob rejected: "${args.pattern}" uses a nested brace group (e.g. "{a,{b,c}}"), which this tool does not support. Use a single, non-nested {a,b,c} list instead.`,
         isError: true,
       };
+    }
+    if (args.pattern.length > MAX_GLOB_PATTERN) {
+      return { text: `Glob rejected: the pattern is ${args.pattern.length} characters long and this tool reads up to ${MAX_GLOB_PATTERN}. Use a shorter pattern.`, isError: true };
     }
     const root = resolveP(args.path ?? '.', ctx.cwd);
     if (lunaPathRefused(root)) return { text: 'Glob rejected: path is outside the Luna experiment fixture.', isError: true };
@@ -228,7 +154,8 @@ export const GlobTool = defineTool({
     // G-8: widen a bare pattern first, then derive both the matcher and the
     // list of hidden names it explicitly asks for from the SAME string.
     const pattern = widenBarePattern(args.pattern);
-    const rx = fileGlobToRegex(pattern);
+    const matches = fileGlobMatcher(pattern);
+    let pausedAt = cost.steps;
     const admitHidden = hiddenAdmitters(pattern);
     const hits: Array<{ rel: string; mtime: number }> = [];
     let ceilingHit = false;
@@ -269,13 +196,15 @@ export const GlobTool = defineTool({
         // dot-leading segment of the pattern matches this exact name. Checked
         // BEFORE the SKIP_DIRS list so the two stay independent: SKIP_DIRS is
         // the unconditional never-walk set, this is the opt-in-by-naming rule.
-        if (e.name.startsWith('.') && !admitHidden.some((a) => a.test(e.name))) continue;
+        // WHY: a pattern full of stars costs more per name, and one folder can hold thousands. Let the app answer clicks in between.
+        if (cost.steps - pausedAt > 500_000) { await new Promise((resume) => setImmediate(resume)); pausedAt = cost.steps; }
+        if (e.name.startsWith('.') && !admitHidden.some((admits) => admits(e.name))) continue;
         if (e.isDirectory()) {
           if (!SKIP_DIRS.has(e.name)) await walk(path.join(dir, e.name), rel ? `${rel}/${e.name}` : e.name);
           continue;
         }
         const r = rel ? `${rel}/${e.name}` : e.name;
-        if (rx.test(r)) {
+        if (matches(r)) {
           try {
             hits.push({ rel: r, mtime: (await fs.promises.stat(path.join(dir, e.name))).mtimeMs });
           } catch {

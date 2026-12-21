@@ -131,7 +131,6 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
               // and a Help window that vanished made the click look like it did nothing when the browser opened out of sight.
               onClick={() => { openUrl(KNOWN_ISSUES_URL); }}
             />
-            {/* WHY noopener: a public page, opened the way Development opened it. */}
             <SettingRow
               icon={<ClipboardListIcon />}
               title="Roadmap"

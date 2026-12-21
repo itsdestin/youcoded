@@ -207,7 +207,9 @@ export function canPtySend(
   chat: { attentionState?: string } | undefined,
 ): boolean {
   if (!session) return false;
-  if (session.provider === 'native') return false;
+  // WHY: `native` and `shell` were each named, so Antigravity (no PTY) would have been allowed to write
+  // Claude Code text into a process that does not exist.
+  if (session.provider === 'native' || session.provider === 'antigravity') return false;
   // A shell session HAS a PTY, so this is not "can't" but "must not": every
   // caller of this gate writes Claude Code text (/sync, /config, /model, a
   // skill invocation) and would type — and, with its trailing Enter, RUN — that

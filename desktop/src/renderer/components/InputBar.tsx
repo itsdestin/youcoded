@@ -37,23 +37,29 @@ import BrailleBurst from './BrailleBurst';
 import FlowingKeywordsText from './FlowingKeywords';
 import StopButton from './StopButton';
 import { isTypingTarget } from '../utils/is-typing-target';
+import { SEND_HELD_BACK } from '../utils/notice-words';
 // Central slash-command router. All /-prefixed messages flow through here
 // so interception is consistent between typed input and drawer selection.
 import { dispatchSlashCommand, type ViewMode } from '../state/slash-command-dispatcher';
 import { runNativeSlashAction, routeSlashResult } from '../state/native-slash-actions';
+import { isAgyUsageCard, isAppCommandInAgyChat } from '../state/agy-slash-commands';
 import type { UsageSnapshot } from '../state/chat-types';
 import { sendBlock, pendingInteractionRefusalCopy, waitForMessageBox } from '../state/pty-input-gate';
 import { buildOutgoingMessage } from './outgoing-message';
 import { sendToClaudeCode, sendToNative, retainFailedOutgoing, canDrawSendNow, RESTORE_UNSENT_EVENT } from '../state/submit-outgoing';
 import { sendClaudeCommand } from '../state/claude-control';
+import { AGY_COMMAND_EVENT } from '../state/agy-side-feed';
 import { clearRecoveryDraft } from '../state/draft-recovery';
-import { readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
+import { joinDrafts, readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
 import { optimisticScreen, connected } from '../state/pending-action';
+import { NOT_CONNECTED_DRAFT_KEPT } from '../state/not-connected';
 import { reportSendFailure } from '../state/native-send-copy';
 import { raiseCommandNotHere } from '../state/raise-notice';
 import type { ClaudeAlias } from '../../shared/model-ids';
+import type { SessionProvider } from '../../shared/types';
+import { isClaudeCode } from '../../shared/session-capabilities';
 import { takeCaretAtStart } from './pages/page-prompt-caret';
-import { useStreamingGate, useTurnIsWorking } from '../hooks/useStreamingGate';
+import { useAgyCompacting, useStreamingGate, useTurnIsWorking } from '../hooks/useStreamingGate';
 import { isAndroid } from '../platform';
 import { isImageOnlyClipboard } from './composer-clipboard';
 import { takeFirstMessage, useFirstMessagePending, type HeldMessage } from '../state/past-chat-reader';
@@ -83,8 +89,10 @@ export interface InputBarHandle {
   /** Read the unsent draft before a pending tab is rebound to an admitted writer. */
   readDraft: (sessionId?: string) => string;
   readDraftPayload: (sessionId?: string) => { text: string; attachments: string[] };
-  /** Carry text and attachments to an admitted session without submitting either. */
+  /** Carry text and attachments to an admitted session without submitting either. Joined with what is already in that box. */
   transferDraft: (fromId: string, toId: string) => void;
+  /** Put a message that could not go out back in this chat's box, ahead of anything typed there since; the chat need not be on screen. */
+  returnToDraft: (sessionId: string, text: string, files: string[]) => void;
   /** Replace and focus; caller must check hasDraft() first. `files` (sent-form text then) come back as chips. */
   fillDraft: (text: string, files?: string[]) => void;
 }
@@ -116,7 +124,7 @@ interface Props {
   onSendBlocked?: (retry: () => void, block: NonNullable<ReturnType<typeof sendBlock>>) => void;
   /** A past chat's tab on the phone (state/past-chat-reader.ts): Send draws the bubble here at once and hands the
    *  message to App, which restarts the chat behind it, instead of sending to a session that is not running. */
-  onSendInstead?: (message: HeldMessage) => void;
+  onSendInstead?: (message: HeldMessage) => boolean;
   // /copy needs to read assistant turns from session state to extract blocks
   getSessionState?: (sessionId: string) => import('../state/chat-types').SessionChatState | undefined;
   // Bare /model, /fast, /effort open the unified ModelPickerPopup
@@ -132,7 +140,7 @@ interface Props {
   initialAttachments?: string[];
   /** Runtime backend of the active session. Native sessions have no PTY, so the
    *  send path routes through native:send instead of the PTY paste machinery. */
-  provider?: 'claude' | 'native';
+  provider?: SessionProvider;
   /** A phone's connection state, drawn as a band above the box (ConnectionStrip). Never set on the computer's own window. */
   connection?: Omit<ConnectionStripProps, 'sessionId'>;
 }
@@ -156,6 +164,8 @@ function isImagePath(p: string): boolean {
 function fileNameFromPath(p: string): string {
   return p.replace(/\\/g, '/').split('/').pop() || p;
 }
+
+const chipsFor = (paths: string[]): Attachment[] => paths.map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }));
 
 const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, extraTool, disabled, sendBlocked: externalSendBlocked, minimal, compact, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection }, ref) {
   const startup = useNativeStartup(provider === 'native' ? sessionId : null);
@@ -319,11 +329,14 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const dispatch = useChatDispatch();
   // WHY: a primitive cached selector keeps streaming tokens from redrawing the
   // controlled textarea. An in-flight turn keeps Stop reachable even when stalled.
-  const showStop = useStreamingGate(sessionId);
+  const agyCompacting = useAgyCompacting(sessionId, provider);
+  const replyRunning = useStreamingGate(sessionId);
+  const showStop = replyRunning || agyCompacting;
   // WHY a second gate: `showStop` keeps the button reachable through stalls and
   // permission asks; `stopLive` only animates it while the turn is really working
   // (stop-button-alive questions deck Q-1/Q-2, 2026-09-10). Same cheap selector.
-  const stopLive = useTurnIsWorking(sessionId);
+  const turnWorking = useTurnIsWorking(sessionId);
+  const stopLive = turnWorking || agyCompacting;
 
   // Per-session draft store — keeps input text and attachments separate
   // across sessions so switching away and back preserves your draft.
@@ -421,7 +434,20 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // Ref to always-current send function so the global keydown handler
   // (which only depends on [disabled]) can call it without stale closures
   const sendRef = useRef<(force?: boolean) => void>(() => {});
+  const sendMessageRef = useRef<((message: string, files?: Attachment[], force?: boolean) => boolean) | null>(null);
 
+  /** The unsent draft of any chat: the box itself for the one on screen, else what was saved when it was left. */
+  const draftOf = (id: string): { text: string; attachments: string[] } => {
+    const held = id === sessionId ? { text: inputRef.current?.value ?? text, attachments } : draftsRef.current.get(id);
+    if (held) return { text: held.text, attachments: held.attachments.map((a) => a.path) };
+    const saved = readComposerDraft(`composer:${id}`);
+    return { text: saved?.text ?? '', attachments: saved?.attachments ?? [] };
+  };
+  const putDraft = (id: string, draft: { text: string; attachments: string[] }): void => {
+    if (id === sessionId) { setText(draft.text); setAttachments(chipsFor(draft.attachments)); return; }
+    draftsRef.current.set(id, { text: draft.text, attachments: chipsFor(draft.attachments) });
+    writeComposerDraft(`composer:${id}`, draft);
+  };
   useImperativeHandle(ref, () => ({
     queueDraftSnapshot: () => draftAuthority.current.snapshot(),
     fillQueuedDraftIfCurrent: (before,draftText,paths) => {
@@ -471,17 +497,15 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     transferDraft: (fromId, toId) => {
       // WHY: draft storage is keyed to the visible tab, not the provider's
       // conversation ID. Admission changes that key without sending anything.
-      const draft = fromId === sessionId
-        ? { text: inputRef.current?.value ?? text, attachments }
-        : draftsRef.current.get(fromId);
-      if (draft) {
-        draftsRef.current.set(toId, draft);
-        writeComposerDraft(`composer:${toId}`, { text: draft.text, attachments: draft.attachments.map((a) => a.path) });
-      }
+      const draft = draftOf(fromId);
+      if (draft.text.trim() || draft.attachments.length) putDraft(toId, joinDrafts(draft, draftOf(toId)));
       clearRecoveryDraft(`composer:${fromId}`);
-      movedDraftFromRef.current = fromId;
+      // WHY only for the chat on screen: the mark means "do not save this box under its old id when it is left". Set for a chat that is not
+      // on screen it would wait, and swallow that chat's next draft.
+      if (fromId === sessionId) movedDraftFromRef.current = fromId;
       draftsRef.current.delete(fromId);
     },
+    returnToDraft: (id, words, files) => putDraft(id, joinDrafts({ text: tokenizeComposeRefs(words), attachments: files }, draftOf(id))),
     // Mirrors the initialInput prefill effect above (setText + focus + caret
     // at the end) so an edited queued message gets the same "ready to review/
     // send" placement.
@@ -784,6 +808,21 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     return () => window.removeEventListener('youcoded:compose-send-comments', listener);
   }, [insertRefs]);
 
+  // An Antigravity command chosen in the drawer. WHY here: the message box owns sending (bubble, queue strip, refusal handling) and its draft.
+  // A command that takes arguments only FILLS an empty box (a draft is never overwritten); one that does not is sent now, as `/name` prompt text.
+  useEffect(() => {
+    if (provider !== 'antigravity') return;
+    const listener = (e: Event) => {
+      const d = (e as CustomEvent<{ sessionId: string; text: string; send: boolean }>).detail;
+      if (!d || d.sessionId !== sessionId) return;
+      e.preventDefault(); // WHY: tells a button outside the chat (Build new theme) that a message box took it (run-settings-command.ts)
+      if (d.send) { sendMessageRef.current?.(d.text, [], false); return; } // WHY sendMessage, not the box: a draft in progress is left alone
+      if (!(inputRef.current?.value ?? '').trim() && attachmentsRef.current.length === 0) setText(d.text);
+    };
+    window.addEventListener(AGY_COMMAND_EVENT, listener);
+    return () => window.removeEventListener(AGY_COMMAND_EVENT, listener);
+  }, [provider, sessionId]);
+
   const removeAttachment = useCallback((path: string) => {
     setAttachments((prev) => prev.filter((a) => a.path !== path));
     discardRecording(path); // a recording taken out before it was sent has no other use: its file goes too
@@ -801,9 +840,13 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         const outgoing = buildOutgoingMessage(expandDraftTokens(message), files.map((f) => f.path));
         if (!outgoing) return true;
         const sendId = newSendId();
+        // Refused (an earlier message is still waiting for the chat to open): no bubble, and the words stay in the box.
+        if (!onSendInstead({ words: expandDraftTokens(message), paths: files.map((f) => f.path), sendId })) {
+          onToast?.(SEND_HELD_BACK.initializing);
+          return false;
+        }
         // noTurn: no thinking dots until the restarted chat really sends it (Destin, 2026-12-07).
         dispatch({ type: 'USER_PROMPT', sessionId, content: outgoing.content, timestamp: Date.now(), attachments: files.map((f) => f.path), sendId, noTurn: true });
-        onSendInstead({ words: expandDraftTokens(message), paths: files.map((f) => f.path), sendId });
         return true;
       }
       // WHY read the live gate again: a status push can precede React's next render.
@@ -823,7 +866,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // failure surfaces on the error banner instead of blocking sends.)
       // `force` is the "Send anyway" override (below): the gate already refused
       // once and the user chose to push through, so skip the re-check.
-      if (!force && provider !== 'native') {
+      // WHY isClaudeCode (was: not native): only a Claude PTY has an Ink menu to protect; an Antigravity chat has none and its sends
+      // go out through native:send, so the PTY gate must not read (or block on) a terminal screen it does not have.
+      if (!force && isClaudeCode(provider)) {
         // WHY the screen too (2026-09-29): the chat state only knows what the
         // hook system and the known-title detector reported. A Claude Code
         // pop-up nobody reports (auto-mode setup, compaction and billing
@@ -858,15 +903,19 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // Contract row R2: while the connection is down what you typed stays a draft and
       // waits for you to press Send. It is NOT queued — queueing is what let a message the
       // app had already reported as failed run minutes later, after a reconnect.
-      if (window.claude.session.canSend?.() === false) {
-        onToast?.('Not connected — your message is still here. Send it again when you reconnect.');
+      // WHY Antigravity's usage card is let through: it is drawn from figures the screen has, and nothing is sent (agy-slash-commands.ts).
+      if (window.claude.session.canSend?.() === false && !(provider === 'antigravity' && isAgyUsageCard(message))) {
+        onToast?.(NOT_CONNECTED_DRAFT_KEPT);
         return false;
       }
 
       // Route slash commands through the central dispatcher BEFORE attachment
       // merging so the intercept sees the pristine command text (not "file.txt /clear").
       // The dispatcher decides: fully intercept, forward-and-intercept, or let through.
-      const dispatchResult = dispatchSlashCommand({
+      // WHY skipped for Antigravity: the dispatcher's commands (/compact, /clear, /model ...) drive Claude Code's PTY or YouCoded's own harness. An
+      // Antigravity chat has the agent's OWN commands (the drawer lists them from agy:side-update), which agy runs when it reads `/name args` as the prompt.
+      // The few YouCoded answers itself (the usage card, Compact, Clear) are named in agy-slash-commands.ts.
+      const dispatchResult = provider === 'antigravity' && !isAppCommandInAgyChat(message) ? { handled: false as const } : dispatchSlashCommand({
         raw: message,
         sessionId,
         view: view ?? 'chat',
@@ -874,8 +923,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         dispatch,
         timeline: [], // Day 1: unused; will wire per-session timeline on Day 2 when commands need it
         callbacks: { onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, getSessionState, onOpenModelPicker, onModelSwitchCommand },
-        // Native /clear is durable-first — see deferUiEffectsToRuntime.
-        deferUiEffectsToRuntime: provider === 'native',
+        // Native (and Antigravity) /clear is durable-first — see deferUiEffectsToRuntime.
+        deferUiEffectsToRuntime: provider === 'native' || provider === 'antigravity',
       });
       // routeSlashResult owns the ordering: nativeAction is consulted BEFORE
       // `handled`, because an unrecognized slash command is handled:false — so
@@ -939,7 +988,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // (see the `queued` branch in chat-reducer.ts USER_PROMPT). So the
       // native branch awaits the ack FIRST and dispatches (or toasts) after —
       // it RETURNs before the CC/PTY dispatch and paste machinery below.
-      if (provider === 'native') {
+      if (provider === 'native' || provider === 'antigravity') {
         void (async () => {
           // The host's own send() never rejects, but the invoke() HOP to it can (version skew, or over remote access the WebSocket dropping
           // mid-round-trip: then the host MAY have the message). sendToNative turns every case into one of four answers; see submit-outgoing.ts.
@@ -947,7 +996,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           // "couldn't confirm" — or, new in R5-4b, drawn as a bubble that says "Not sure this was sent" and is checked against the computer's record.)
           // One-core R6-2: on a phone with nothing running, the bubble goes up now, before the computer answers (the composer was already cleared by `send()`).
           const instant = optimisticScreen() && connected() && canDrawSendNow(getSessionState?.(sessionId));
-          const out = await sendToNative({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, sendId: heldSendId });
+          const out = await sendToNative({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, sendId: heldSendId, midTurn: provider === 'antigravity' && !canDrawSendNow(getSessionState?.(sessionId)) });
           if (out.status !== 'failed') return; // sent / queued / unsure: the bubble (or the host's queue strip) says it, and an unsure one says so on itself
           reportSendFailure(sessionId, out.result, (message) => onToast?.(message)); // not-sent / can't-tell go to this chat's strip; held-back keeps its toast
           if (activeSessionRef.current !== sessionId || (inputRef.current?.value ?? textRef.current).trim() || attachmentsRef.current.length) {
@@ -985,12 +1034,19 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // in the box, as any refused send keeps its draft.
     heldSendIdRef.current = held.sendId;
     const ok = sendMessage(held.words, held.paths.map((p) => ({ path: p, name: p.split(/[\\/]/).pop() ?? p } as Attachment)), false);
+    const noSend = heldSendIdRef.current !== undefined; // a real send takes the id over
     heldSendIdRef.current = undefined;
+    // WHY: Compact, Clear and the usage card are carried out, not sent, and draw no message in an open Antigravity chat; the past chat had drawn one.
+    if (ok && noSend && provider === 'antigravity') dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
     if (!ok) {
       dispatch({ type: 'SEND_DISCARD', sessionId, sendId: held.sendId });
-      setText((t) => (t.trim() ? `${t}\n\n${held.words}` : held.words));
+      // Ahead of what was typed since, files included. WHY the refs: this can run in the same commit that switched chats, when the textarea
+      // still shows the other chat's text.
+      const back = joinDrafts({ text: tokenizeComposeRefs(held.words), attachments: held.paths }, { text: textValue.current, attachments: filesValue.current.map((a) => a.path) });
+      setText(back.text);
+      setAttachments(chipsFor(back.attachments));
     }
-  }, [firstPending, disabled, sendBlocked, sessionId, setText, sendMessage, dispatch]);
+  }, [firstPending, disabled, sendBlocked, sessionId, provider, setText, setAttachments, sendMessage, dispatch]);
 
   // Auto-resize textarea to fit content, up to 3 lines then scroll
   const autoResize = useCallback(() => {
@@ -1060,6 +1116,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // Keep sendRef pointing at the latest send so the global keydown handler
   // (which can't depend on send without thrashing the listener) stays current
   useEffect(() => { sendRef.current = send; }, [send]);
+  useEffect(() => { sendMessageRef.current = sendMessage; }, [sendMessage]);
 
   // Leaving a chat counts as your next action there: its "can't do that now" notice is gone when you
   // come back (Destin, K-3: "auto-dismiss ... on next command"). Held-back notices stay (independent review A2).
@@ -1077,7 +1134,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // swallowed by Ink's paste buffer. No renderer-side setTimeout needed.
       // A false return means the connection is down: keep the draft (R2).
       if (window.claude.session.canSend?.() === false) {
-        onToast?.('Not connected — your message is still here. Send it again when you reconnect.');
+        onToast?.(NOT_CONNECTED_DRAFT_KEPT);
         return;
       }
       window.claude.session.sendInput(sessionId, val + '\r');
@@ -1416,7 +1473,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
                   // emptied as if the line had gone through and the words were lost.
                   // Same check, same sentence as the composer's own send path.
                   if (window.claude.session.canSend?.() === false) {
-                    onToast?.('Not connected — your message is still here. Send it again when you reconnect.');
+                    onToast?.(NOT_CONNECTED_DRAFT_KEPT);
                     return;
                   }
                   // Terminal mode: send text + Enter directly to PTY.

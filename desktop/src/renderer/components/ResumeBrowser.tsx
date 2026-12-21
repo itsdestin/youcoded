@@ -13,7 +13,7 @@ import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { useChunkedReveal } from '../hooks/use-chunked-reveal';
 import { onePaneLayout } from '../device';
 import SessionPreviewPane from './SessionPreviewPane';
-import type { ChatsearchProvider } from '../../shared/chatsearch-refs';
+import { previewLaneFor, type ChatsearchProvider } from '../../shared/chatsearch-refs';
 import { ResumeFilterPopover } from './ResumeFilterPopover';
 import {
   applyFilters,
@@ -2070,11 +2070,13 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                 <div className="relative flex-1 min-h-0" onScrollCapture={onPreviewScroll}>
                   {paneIds.map((id) => {
                     const r = sessionsById.get(id);
-                    return r ? (
+                    const lane = r ? previewLaneFor(r.provider) : null;
+                    return r && lane ? (
                       <PreviewLayer
                         key={id}
                         id={id}
-                        provider={r.provider === 'native' ? 'native' : 'claude'}
+                        // WHY previewLaneFor (was: native, else Claude): an Antigravity row previews its own lane; an unknown provider shows no preview.
+                        provider={lane}
                         title={r.name}
                         projectSlug={r.projectSlug || undefined}
                         visible={id === shownId}

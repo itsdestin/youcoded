@@ -26,7 +26,7 @@ beforeEach(async () => {
     ledger, homeDir: home, registry: { rowsOfType: () => [], keyForRow: async () => undefined },
     records: { facts: () => ({ permissionMode: null }), hookPermissionModeOf: () => null },
     os: { open: async (p) => { osCalls.push(['open', p]); return ''; }, reveal: (p) => { osCalls.push(['reveal', p]); }, pickSavePath: async (name) => { osCalls.push(['pick', name]); return savePick; } },
-    publishAsk: (id, ask) => published.push({ id, ask }), publishJobs: (id, jobs) => jobsPublished.push({ id, jobs }), isNative: (id) => id.startsWith('n'), isClaude: () => false, log: () => {},
+    publishAsk: (id, ask) => published.push({ id, ask }), publishJobs: (id, jobs) => jobsPublished.push({ id, jobs }), ownsLastingId: (id) => id.startsWith('n'), isClaude: () => false, log: () => {},
   });
   await ledger.init();
 });

@@ -19,6 +19,7 @@
 
 import { parseHandoffReceipt, type TransferContext } from './handoff-receipt';
 import type { Publication } from './handoff-transcript';
+import { isClaudeCode } from '../../shared/session-capabilities';
 
 export interface HolderTakeoverDeps {
   sessionManager: {
@@ -132,6 +133,7 @@ export function createHolderTakeover(deps: HolderTakeoverDeps):
           for (const { id, evidence } of writers) {
             if (!evidence?.current() || !pin.active()) { deps.protectUnsafe?.(claudeId); return; }
             try {
+              // AGY-SILENT-DEFAULT: evidence.provider is typed claude|native (writer capture refuses others); non-native => Claude Escape.
               if (evidence.provider === 'native') { quiesced.push(id); await deps.quiesceNative(id); }
               else if (!deps.sessionManager.sendInput(id, '\x1b')) throw new Error('interrupt unavailable');
             } catch { deps.protectUnsafe?.(claudeId); return; }
@@ -216,11 +218,16 @@ export function createHolderTakeover(deps: HolderTakeoverDeps):
       //    must not abort the handoff of its siblings).
       for (const desktopId of liveDesktopIds) {
         try {
-          if (deps.getProvider(desktopId) === 'native') {
+          const holderProvider = deps.getProvider(desktopId);
+          if (holderProvider === 'native') {
             quiesced.push(desktopId);
             await deps.quiesceNative(desktopId);
-          } else {
+          } else if (isClaudeCode(holderProvider)) { // claude, or unmapped (legacy: no provider recorded) = the PTY holder
             deps.sessionManager.sendInput(desktopId, '\x1b');
+          } else {
+            // WHY throw instead of `else` = PTY Escape: any other KNOWN provider (Antigravity, shell) has no Claude PTY, so an Escape byte would be a silent no-op and the
+            // lease would be handed away under a live writer. The catch below retains the lease.
+            throw new Error(`no takeover interrupt for provider ${String(holderProvider)}`);
           }
         } catch (e) {
           // WHY: handing the lease away with a live writer is worse than

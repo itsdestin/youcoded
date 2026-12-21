@@ -5,9 +5,13 @@
 // <task-notification> (transcript-watcher.ts taskNotificationEvents). These
 // helpers keep ToolCallState.ccBackground — the work's real state — in step.
 // Split out of chat-reducer.ts, which calls them from three cases.
+import { AGY_UNHEARD } from '../../shared/agy-subagent-words';
 import type { CcBackgroundRun, ToolCallState } from '../../shared/types';
 import type { ChatAction, SessionChatState } from './chat-types';
 import { settleCommands, type BackgroundCommand, type BackgroundCommands } from './background-commands';
+
+/** 'ended' is said of sub-agents only; a command's end is always known. Here to satisfy the types, never to reword one. */
+const commandEnd = (status: Exclude<CcBackgroundRun['status'], 'running'>) => (status === 'ended' ? 'stopped' : status);
 
 /** A launch's command record, carrying the end already read for it (from
  *  ccBackgroundOnLaunch) — a newer history page, or a main-transcript notice read
@@ -16,7 +20,7 @@ import { settleCommands, type BackgroundCommand, type BackgroundCommands } from 
 export function commandWithKnownEnd(cmd: BackgroundCommand, bg: CcBackgroundRun): BackgroundCommand {
   if (bg.status === 'running') return cmd;
   return {
-    ...cmd, status: bg.status, ...(bg.exitCode !== undefined ? { exitCode: bg.exitCode } : {}),
+    ...cmd, status: commandEnd(bg.status), ...(bg.exitCode !== undefined ? { exitCode: bg.exitCode } : {}),
     ...(bg.summary ? { summary: bg.summary } : {}), ...(bg.endedAt ? { endedAt: bg.endedAt } : {}),
   };
 }
@@ -65,7 +69,10 @@ export function stopRunningBackground(
   for (const [id, card] of toolCalls) {
     if (card.ccBackground?.status !== 'running' || !which(id)) continue;
     if (out === toolCalls) out = new Map(toolCalls);
-    out.set(id, { ...card, ccBackground: { ...card.ccBackground, status: 'stopped' } });
+    // WHY not "stopped" for this one: an Antigravity sub-agent nobody ever reported on (its task id is still its own call's) may have finished
+    // long before. Claude Code always names its helper, so none of its cards match.
+    const unheard = card.toolName === 'Agent' && card.ccBackground.taskId === id;
+    out.set(id, { ...card, ccBackground: { ...card.ccBackground, ...(unheard ? { status: 'ended', ending: 'unheard', summary: AGY_UNHEARD } : { status: 'stopped' }) } });
   }
   return out;
 }
@@ -120,7 +127,7 @@ export function applyBackgroundTaskEnd(
   // background-command list (audit C4), so the end settles that and nothing else.
   if (action.parentAgentToolUseId) {
     const backgroundCommands = settleCommands(session.backgroundCommands, matchesCommand, {
-      status: action.status, exitCode: action.exitCode, summary: action.summary, endedAt,
+      status: commandEnd(action.status), exitCode: action.exitCode, summary: action.summary, endedAt,
     });
     return backgroundCommands === session.backgroundCommands ? null : { ...session, backgroundCommands };
   }
@@ -128,6 +135,7 @@ export function applyBackgroundTaskEnd(
     status: action.status,
     ...(action.summary ? { summary: action.summary } : {}),
     ...(action.result ? { result: action.result } : {}),
+    ...(action.ending ? { ending: action.ending } : {}),
     ...(action.exitCode !== undefined ? { exitCode: action.exitCode } : {}),
     ...(endedAt ? { endedAt } : {}),
   };
@@ -174,7 +182,7 @@ export function applyBackgroundTaskEnd(
     }
   }
   const backgroundCommands = settleCommands(session.backgroundCommands, matchesCommand, {
-    status: action.status, exitCode: action.exitCode, summary: action.summary, endedAt,
+    status: commandEnd(action.status), exitCode: action.exitCode, summary: action.summary, endedAt,
   });
   return { ...session, toolCalls, ccBackgroundOutcomes, backgroundCommands };
 }

@@ -8,6 +8,8 @@ import type { AttentionSummary, AttentionReport, PerformanceConfigSnapshot, Reop
 import type { FirstRunState } from '../shared/first-run-types';
 import type { ChatGptAccountStatus } from '../shared/chatgpt-types';
 import type { ClaudeAccountStatus } from '../shared/claude-account-types';
+import type { AgyAccountStatus } from '../shared/agy-account-types';
+import type { AgyReporterResult, AgyReporterStatus } from '../shared/agy-notice';
 import type { PreloadBridge } from '../shared/backend-contract';
 
 // WHY: buddy geometry and pointer offsets are native DIPs, so its CSS pixels
@@ -370,6 +372,8 @@ const IPC = {
   PROVIDER_CATALOG: 'provider:catalog',
   PROVIDER_SERVICES: 'provider:services',
   PROVIDER_REFRESH_CATALOG: 'provider:refresh-catalog',
+  PROVIDER_AGY_SKILLS_STATUS: 'provider:agy-skills-status',
+  PROVIDER_AGY_REFRESH_USAGE: 'provider:agy-refresh-usage',
   CHATGPT_STATUS: 'chatgpt:status',
   CHATGPT_SIGN_IN: 'chatgpt:sign-in',
   CHATGPT_CANCEL_SIGN_IN: 'chatgpt:cancel-sign-in',
@@ -377,6 +381,14 @@ const IPC = {
   OPENROUTER_SIGN_IN_STATUS: 'openrouter:sign-in-status',
   OPENROUTER_SIGN_IN: 'openrouter:sign-in',
   OPENROUTER_CANCEL_SIGN_IN: 'openrouter:cancel-sign-in',
+  ANTIGRAVITY_STATUS: 'antigravity:status',
+  ANTIGRAVITY_SIGN_IN: 'antigravity:sign-in',
+  ANTIGRAVITY_CANCEL_SIGN_IN: 'antigravity:cancel-sign-in',
+  ANTIGRAVITY_SIGN_OUT: 'antigravity:sign-out',
+  ANTIGRAVITY_INSTALL: 'antigravity:install',
+  ANTIGRAVITY_PLUGIN_STATUS: 'antigravity:plugin-status',
+  ANTIGRAVITY_PLUGIN_INSTALL: 'antigravity:plugin-install',
+  ANTIGRAVITY_PLUGIN_REMOVE: 'antigravity:plugin-remove',
   CLAUDE_CODE_STATUS: 'claude-code:status',
   CLAUDE_CODE_INSTALL: 'claude-code:install',
   CLAUDE_CODE_SIGN_IN: 'claude-code:sign-in',
@@ -449,6 +461,7 @@ const IPC = {
   ENGINE_MODELS: 'engine:models',
   ENGINE_MODELS_CHANGED: 'engine:models-changed',
   NATIVE_MODEL_STATE: 'native:model-state',
+  AGY_SIDE_UPDATE: 'agy:side-update',
   NATIVE_SHELL_EVENT: 'native:shell-event',
   MODELS_MEMORY_CHECK: 'models:memory-check',
   MODELS_LOAD: 'models:load',
@@ -648,6 +661,10 @@ const PLAYABLE_PUSHES = new Set<string>([
   'native:shell-event', 'native:session-context', 'native:permission-mode', 'native:model-state',
   // One-core R5-4a: the shared lines and live facts, and a Claude Code session's mode as the host read it.
   'session:live', 'session:permission-mode',
+  // WHY (Antigravity round-2 fault 1): an Antigravity chat's mode, model and context size reach a reloaded or second window ONLY in its fill.
+  // Left off this list, the computer sent them and this window dropped them, so the bar lost the mode (a chat in Auto no longer said so),
+  // the model and the plan limits. tests/preload-session-play.test.ts runs this real file and pins every kept push as playable.
+  'agy:side-update',
 ]);
 
 // ── Hitch recorder, renderer half (2026-10-05) ─────────────────────────────────────────
@@ -731,6 +748,8 @@ export function installHitchRecorder(env: HitchEnv): { mode: string } | null {
     if (t - elsAt > 10_000) { elsAt = t; try { els = d.getElementsByTagName('*').length; } catch { els = 0; } }
     return {
       vis: d.visibilityState, foc: !!d.hasFocus(), vm: d.documentElement?.dataset?.viewMode,
+      // Which right-side pane is open (App.tsx sets <html data-pane>: files / browser / game), so a pane's freezes are not filed under "chat".
+      pane: d.documentElement?.dataset?.pane,
       dlg: !!d.querySelector('[role="dialog"]'), scr: !!d.querySelector('[data-screen-open="true"]'),
       dpr: env.window.devicePixelRatio, els,
     };
@@ -779,7 +798,7 @@ export function installHitchRecorder(env: HitchEnv): { mode: string } | null {
   const SW_CAP_MS = 3000;
   const SW_PER_MIN = 120;
   const SW_CAUSES = ['pill', 'menu', 'key', 'drawer', 'auto', 'other'];
-  const SW_KINDS = ['claude', 'native', 'shell'];
+  const SW_KINDS = ['claude', 'native', 'shell', 'antigravity']; // WHY listed: an unlisted kind is recorded as 'claude'
   const SW_ID_RE = /^[A-Za-z0-9_:.-]{1,100}$/;
   const pnow = (): number => (typeof env.perf.now === 'function' ? env.perf.now() : env.now() - env.perf.timeOrigin);
   const visited = new Set<string>(); // sessions this window has shown (memory only; never written)
@@ -1324,6 +1343,12 @@ contextBridge.exposeInMainWorld('claude', {
       const handler = (_e: IpcRendererEvent, event: any) => cb(event);
       ipcRenderer.on('native:shell-event', handler);
       return () => ipcRenderer.removeListener('native:shell-event', handler);
+    },
+    // An Antigravity chat's side update (usage, commands, mode, plan, abnormal stop). Unsubscribe fn, same as shellEvent.
+    agySideUpdate: (cb: (e: any) => void) => {
+      const handler = (_e: IpcRendererEvent, event: any) => cb(event);
+      ipcRenderer.on('agy:side-update', handler);
+      return () => ipcRenderer.removeListener('agy:side-update', handler);
     },
     // A Claude Code session's permission mode. WHY real now (one-core R5-4a): the computer's main process reads the mode footer off the
     // terminal once and pushes it here (it used to be a no-op on the desktop, where each window scanned its own copy of the bytes);
@@ -2281,9 +2306,11 @@ contextBridge.exposeInMainWorld('claude', {
     // Connect dialog can refuse a bad key before it replaces a working one.
     test: (id: string, key?: string) => ipcRenderer.invoke(IPC.PROVIDER_TEST, { id, key }),
     setKey: (id: string, key: string) => ipcRenderer.invoke(IPC.PROVIDER_SET_KEY, { id, key }),
-    catalog: () => ipcRenderer.invoke(IPC.PROVIDER_CATALOG),
+    catalog: (opts?: { antigravity?: boolean }) => ipcRenderer.invoke(IPC.PROVIDER_CATALOG, opts),
     services: () => ipcRenderer.invoke(IPC.PROVIDER_SERVICES),
     refreshCatalog: () => ipcRenderer.invoke(IPC.PROVIDER_REFRESH_CATALOG),
+    agySkillsStatus: () => ipcRenderer.invoke(IPC.PROVIDER_AGY_SKILLS_STATUS),
+    refreshAgyUsage: () => ipcRenderer.invoke(IPC.PROVIDER_AGY_REFRESH_USAGE),
   },
   // Sign in with ChatGPT (backend design 2026-09-05 §5, §6). The account state
   // machine the Settings card and the first-run wizard read, and its three verbs.
@@ -2315,6 +2342,20 @@ contextBridge.exposeInMainWorld('claude', {
     status: () => unwrapInvokeError(ipcRenderer.invoke(IPC.OPENROUTER_SIGN_IN_STATUS)),
     signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.OPENROUTER_SIGN_IN)),
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.OPENROUTER_CANCEL_SIGN_IN)),
+  },
+  // Antigravity's own Google sign-in (main/agy/account.ts). Its verbs can THROW a sentence for the card, hence unwrapInvokeError.
+  // `refresh: true` asks Antigravity again (it may have been signed in or out outside the app).
+  antigravity: {
+    status: (opts?: { refresh?: boolean }): Promise<AgyAccountStatus> => ipcRenderer.invoke(IPC.ANTIGRAVITY_STATUS, opts),
+    signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_SIGN_IN)),
+    cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_CANCEL_SIGN_IN)),
+    signOut: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_SIGN_OUT)),
+    // Google's own installer (main/agy/install.ts); a failure is answered, never thrown.
+    install: (opts?: { noticeAccepted?: boolean }): Promise<{ success: boolean; error?: string; notice?: 'required'; plugin?: boolean }> => ipcRenderer.invoke(IPC.ANTIGRAVITY_INSTALL, opts),
+    // YouCoded's optional plugin inside Antigravity (main/agy/reporter-plugin.ts).
+    pluginStatus: (): Promise<AgyReporterStatus | null> => ipcRenderer.invoke(IPC.ANTIGRAVITY_PLUGIN_STATUS),
+    installPlugin: (): Promise<AgyReporterResult> => ipcRenderer.invoke(IPC.ANTIGRAVITY_PLUGIN_INSTALL),
+    removePlugin: (): Promise<AgyReporterResult> => ipcRenderer.invoke(IPC.ANTIGRAVITY_PLUGIN_REMOVE),
   },
   // Claude Code's own sign-in, read live from `claude auth status` (2026-09-09).
   // No sign-out verb on purpose: Claude Code owns its login and the app cannot clear it. Sign-in
@@ -2535,8 +2576,9 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke('artifacts:get', { projectRoot, artifactId, full: opts?.full }),
     // Read a file as base64 — binary viewers (xlsx/docx/pdf/image) decode this
     // to bytes (renderer can't fetch a file:// URL from the http/app origin).
-    readBinary: (absolutePath: string) =>
-      ipcRenderer.invoke('artifacts:read-binary', { absolutePath }),
+    // `{ raw: true }`: the bytes themselves (a Uint8Array), not base64 — no encode in main, no decode loop here.
+    readBinary: (absolutePath: string, opts?: { raw?: boolean }) =>
+      ipcRenderer.invoke('artifacts:read-binary', opts?.raw === true ? { absolutePath, raw: true } : { absolutePath }),
     // Save a copy to THIS device — a remote-access channel (batch 3). The
     // desktop answers { ok:false, code:'not-remote' }: a file on this computer
     // is opened or revealed, never downloaded to itself. Declared so the shared
@@ -2720,7 +2762,7 @@ contextBridge.exposeInMainWorld('claude', {
     restore: (p: string, versionId: string) => ipcRenderer.invoke(IPC.OFFICE_RESTORE, { path: p, versionId }),
     // After a restore, the editor holding the token reopens its file (EditorFrame).
     onChanged: (cb: (p: { path: string; token: string }) => void) => officePush(IPC.OFFICE_CHANGED, cb),
-    saveCopy: (token: string, mode: string, data?: string) => ipcRenderer.invoke(IPC.OFFICE_SAVE_COPY, { token, mode, data }),
+    saveCopy: (token: string, mode: string, data?: string | Uint8Array | ArrayBuffer) => ipcRenderer.invoke(IPC.OFFICE_SAVE_COPY, { token, mode, data }),
     // Office Home's row actions (card #143).
     rename: (p: string, newName: string) => ipcRenderer.invoke(IPC.OFFICE_RENAME, { path: p, newName }),
     duplicate: (p: string) => ipcRenderer.invoke(IPC.OFFICE_DUPLICATE, { path: p }),

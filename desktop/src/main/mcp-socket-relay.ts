@@ -17,6 +17,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { randomBytes, timingSafeEqual } from 'crypto';
 import { relistenIfDeleted } from './socket-repair';
+import type { ToolServerConfig } from './agy/tool-files';
 
 /** Requests larger than this are refused (args are small; images flow the other way). */
 const MAX_REQUEST_BYTES = 256 * 1024;
@@ -165,6 +166,10 @@ export interface RelayAttachment {
   configPath: string;
   allowedTools: string[];
   serverId: string;
+  /** What the config file holds (the run token included: never log it). */
+  servers: Record<string, ToolServerConfig>;
+  /** Gives one chat its own token (the relay server). Absent = only Claude Code chats can be served. */
+  chatTokens?: Pick<RelayCore, 'issueChatToken' | 'revokeChatToken'>;
 }
 
 export interface RelayReply { text: string; isError?: boolean; image?: { data: string; mimeType: string } }
@@ -223,12 +228,20 @@ export async function relaySocketPathFor(o: { socketTag: string; pipeTag: string
   return p;
 }
 
+function sameToken(given: unknown, expected: string | undefined): boolean {
+  if (typeof given !== 'string' || !expected) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 export class RelayCore {
   private server: net.Server | null = null;
   // Servers replaced by ensureListening(): kept open until stop() (socket-repair.ts).
   private retired: net.Server[] = [];
   readonly token = randomBytes(24).toString('hex');
   socketPath = '';
+  private readonly chatTokens = new Map<string, string>();
 
   constructor(protected readonly opts: RelayCoreOptions) {}
 
@@ -256,11 +269,16 @@ export class RelayCore {
     this.opts.log?.('WARN', 'relay socket file was missing (something deleted it) — re-created it', { path: this.socketPath });
   }
 
-  private tokenOk(given: unknown): boolean {
-    if (typeof given !== 'string') return false;
-    const a = Buffer.from(given);
-    const b = Buffer.from(this.token);
-    return a.length === b.length && timingSafeEqual(a, b);
+  /** A token for ONE chat that has no run token (Antigravity). A chat opened again gets a new one and the old one stops working.
+   *  WHY only the Browser uses it: a relay that never issues one (media) still serves Claude Code chats alone. */
+  issueChatToken(sessionId: string): string {
+    const token = randomBytes(24).toString('hex');
+    this.chatTokens.set(sessionId, token);
+    return token;
+  }
+  /** The chat closed. WHY the token too: a late close must not end the access of the same chat opened again. */
+  revokeChatToken(sessionId: string, token: string): void {
+    if (this.chatTokens.get(sessionId) === token) this.chatTokens.delete(sessionId);
   }
 
   private onConnection(sock: net.Socket): void {
@@ -285,9 +303,10 @@ export class RelayCore {
       handled = true;
       let req: { token?: unknown; session?: unknown; tool?: unknown; toolUseId?: unknown; args?: unknown };
       try { req = JSON.parse(buf.slice(0, nl)); } catch { reply({ text: 'Unreadable request.', isError: true }); return; }
-      if (!this.tokenOk(req.token)) { reply({ text: 'Not allowed.', isError: true }); return; }
       const sessionId = typeof req.session === 'string' ? req.session : '';
-      if (!sessionId || !this.opts.isClaudeSession(sessionId)) { reply({ text: this.opts.refusedSessionText, isError: true }); return; }
+      const ownToken = sameToken(req.token, this.chatTokens.get(sessionId));
+      if (!ownToken && !sameToken(req.token, this.token)) { reply({ text: 'Not allowed.', isError: true }); return; }
+      if (!sessionId || (!ownToken && !this.opts.isClaudeSession(sessionId))) { reply({ text: this.opts.refusedSessionText, isError: true }); return; }
       const call: RelayCall = {
         sessionId, tool: typeof req.tool === 'string' ? req.tool : '', args: req.args, signal: ac.signal,
         ...(typeof req.toolUseId === 'string' && req.toolUseId ? { toolUseId: req.toolUseId } : {}),
@@ -311,6 +330,7 @@ export interface DeployRelayOptions {
   dirName: string;
   /** Server ids are `<idPrefix>-<8 hex>`: random per run so a repository's own .mcp.json cannot pre-declare the composed tool names. */
   idPrefix: string;
+  /** End it in `.cjs` (see claude-code-mcp.ts: a home folder that declares its JavaScript as modules). */
   scriptName: string;
   script: string;
   envPrefix: string;
@@ -351,5 +371,5 @@ export async function deployRelay(o: DeployRelayOptions): Promise<RelayAttachmen
   };
   await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), { encoding: 'utf8', mode: 0o600 });
   if (os.platform() !== 'win32') await fs.promises.chmod(configPath, 0o600).catch(() => undefined); // benign: tightening the config file mode is best effort; it holds no secret
-  return { configPath, serverId, allowedTools: o.tools.map((t) => `mcp__${serverId}__${t.name}`) };
+  return { configPath, serverId, servers: config.mcpServers, allowedTools: o.tools.map((t) => `mcp__${serverId}__${t.name}`) };
 }

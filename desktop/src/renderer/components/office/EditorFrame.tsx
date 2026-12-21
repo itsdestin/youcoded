@@ -143,7 +143,15 @@ interface EditorFrameProps {
   onSwitchTo?: (copyPath: string, folder: string) => void;
 }
 
-interface RpcMessage { yc: 'rpc'; id: unknown; cmd: string; args?: unknown }
+// `bytes`: the frame can take raw bytes back for open_file / recovery_load (add-on that sets it).
+interface RpcMessage { yc: 'rpc'; id: unknown; cmd: string; args?: unknown; bytes?: boolean }
+// The editor's document bytes: base64 text (older add-ons) or raw bytes (newer; see main's editorBinBytes).
+type BinData = string | Uint8Array | ArrayBuffer;
+const isBytes = (v: unknown): v is Uint8Array | ArrayBuffer => v instanceof Uint8Array || v instanceof ArrayBuffer;
+// WHY a copy only when the view is a window onto a bigger buffer: a transfer hands over the WHOLE
+// buffer, so a partial view would send (or detach) memory that is not the document.
+const wholeBuffer = (v: Uint8Array | ArrayBuffer): ArrayBuffer =>
+  v instanceof ArrayBuffer ? v : v.byteOffset === 0 && v.byteLength === v.buffer.byteLength ? v.buffer as ArrayBuffer : v.slice().buffer as ArrayBuffer;
 // WHY only save_file (fix round 1): save_changes is sdkjs's crash-recovery change log, sent at
 // the START of the editor's own save; counting it as the save let a close settle before the
 // real save_file had even been sent.
@@ -199,8 +207,9 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   // its save_file is answered here, and its bytes (write_editor_bin) are kept here, for "Save a
   // copy…" to hand to main directly. Cleared only by the person: Close without saving, or a copy.
   const keptRef = useRef(false);
-  const keptBinRef = useRef<string | null>(null);
-  const post = (msg: unknown) => { const o = originRef.current; if (o) ref.current?.contentWindow?.postMessage(msg, o); };
+  const keptBinRef = useRef<BinData | null>(null);
+  // `transfer`: buffers handed to the frame without a copy (a 100 MB document must not be cloned).
+  const post = (msg: unknown, transfer?: Transferable[]) => { const o = originRef.current; if (o) { const w = ref.current?.contentWindow; if (transfer) w?.postMessage(msg, o, transfer); else w?.postMessage(msg, o); } };
 
   // ── Autosave (design §4), per document ──
   // WHY refs, not state: they change on every keystroke's "modified" and must never re-render.
@@ -687,7 +696,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       }
       if (m.cmd === 'write_editor_bin') {
         const data = (m.args as { data?: unknown } | undefined)?.data;
-        if (typeof data !== 'string') { post({ yc: 'rpc-result', id: m.id, error: "Office couldn't finish that." }); return true; }
+        if (typeof data !== 'string' && !isBytes(data)) { post({ yc: 'rpc-result', id: m.id, error: "Office couldn't finish that." }); return true; }
         keptBinRef.current = data;
         s.handedOverSeq = s.requestSeq;
         post({ yc: 'rpc-result', id: m.id, result: 'ok' });
@@ -803,11 +812,27 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         // An automatic retry stays quiet: the failure keeps showing until a save lands.
         if (!s.quiet) markSaving(file.path);
       }
-      b.invoke(opened.token, m.cmd, m.args ?? {}).then((result) => {
+      // WHY these three adjustments (the 100 MB document freeze, measured 2026-12-21):
+      //  - open_file / recovery_load: ask main for raw bytes only when the frame said it takes them;
+      //    an older add-on still gets the base64 text it always did.
+      //  - recovery_begin: older add-ons send the whole document again as text (140 MB through two
+      //    process hops) although main only reads the document type from it — drop it here.
+      let sendArgs: unknown = m.args ?? {};
+      const wantsBytes = m.bytes === true && (m.cmd === 'open_file' || m.cmd === 'recovery_load');
+      if (wantsBytes) sendArgs = { ...args, bytes: true };
+      else if (m.cmd === 'recovery_begin' && 'data' in args) { const { data: _drop, ...rest } = args; sendArgs = rest; }
+      b.invoke(opened.token, m.cmd, sendArgs).then((result) => {
         // WHY not main's answer for save_file_as: it names the copy's folder for the note below,
         // and the sealed frame is never told folders; bridge.js only needs it to succeed.
         // Print (finish plan Task 3) likewise: its answer can name the folder a PDF went to.
-        post({ yc: 'rpc-result', id: m.id, result: m.cmd === 'save_file_as' || m.cmd === 'print_document' ? 'ok' : result });
+        const answer = m.cmd === 'save_file_as' || m.cmd === 'print_document' ? 'ok' : result;
+        // Bytes from main (only ever asked for above) go to the frame by transfer, not by copy.
+        const inner = isBytes(answer) ? answer : isBytes((answer as { data?: unknown } | null)?.data) ? (answer as { data: Uint8Array | ArrayBuffer }).data : null;
+        if (wantsBytes && inner) {
+          const buf = wholeBuffer(inner);
+          const out = isBytes(answer) ? buf : { ...(answer as object), data: buf };
+          post({ yc: 'rpc-result', id: m.id, result: out }, [buf]);
+        } else post({ yc: 'rpc-result', id: m.id, result: answer });
         // The Save As is over when its copy is written, or when its dialog was cancelled.
         if (m.cmd === 'save_file_as' || (m.cmd === 'save_dialog' && result === null)) saveAsEnded();
         // Recovered (Task 8): say so once the editor has the changes back. The strip shows it
@@ -896,6 +921,9 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if (d?.yc === 'ready') {
         post({ type: OFFICE_THEME_MESSAGE, theme: editorTheme(opened.origin) });
         post({ type: OFFICE_MODE_MESSAGE, slim });
+        // WHY announced: an add-on that can send and take raw document bytes (no base64 text) waits
+        // for this; older add-ons never listen for it and keep using text.
+        post({ yc: 'event', name: 'host-features', payload: { binBytes: true } });
         // WHY the name, never the path (final review, finding 3): bridge.js uses the payload
         // only for the document's name and extension (the tab title, the Save As filters,
         // recovery's format) — open_file ignores it and main always opens the session's own

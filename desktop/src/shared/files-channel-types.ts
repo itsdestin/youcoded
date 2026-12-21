@@ -50,7 +50,7 @@ export interface FilesChannelTypes {
   'artifacts:list-projects-index': { request: { withCounts?: boolean } | undefined; response: Answer<typeof listProjectsIndex> };
   /** `maxBytes` is set by the phone door's policy, never by a caller. */
   'artifacts:get': { request: { projectRoot: string; artifactId: string; full?: boolean; maxBytes?: number }; response: Answer<typeof ReadService.readArtifactText> };
-  'artifacts:read-binary': { request: { absolutePath: string; maxBytes?: number }; response: Answer<typeof ReadService.readArtifactBytes> };
+  'artifacts:read-binary': { request: { absolutePath: string; maxBytes?: number; raw?: boolean }; response: Answer<typeof ReadService.readArtifactBytes> };
   'artifacts:search-content': { request: { projectRoot: string; query: string }; response: Answer<typeof ReadService.searchArtifactContent> };
   'artifacts:check-existence': { request: { projectRoot: string; artifactIds: string[] }; response: Answer<typeof ReadService.checkArtifactExistence> };
   'artifacts:watch-project': { request: { projectRoot: string }; response: { ok: boolean; error?: string } };
@@ -58,7 +58,7 @@ export interface FilesChannelTypes {
   /** The computer's own windows are never offered a download: they answer { ok:false, code:'not-remote' }. */
   'artifacts:download': { request: { absolutePath: string; projectRoot?: string; artifactId?: string }; response: unknown };
   // ── Artifacts: writes (the computer's windows only; a phone is refused) ──
-  'artifacts:append-version': { request: { projectRoot: string; sessionId: string; args: AppendVersionArgs }; response: { ok: boolean; project: Awaited<ReturnType<typeof ensureProjectCoalesced>>['project'] } };
+  'artifacts:append-version': { request: { projectRoot: string; sessionId: string; args: AppendVersionArgs }; response: { ok: boolean; project: Awaited<ReturnType<typeof ensureProjectCoalesced>>['project'] } | { ok: false; error: 'not-a-file' } };
   'artifacts:rename': { request: { projectRoot: string; artifactId: string; newName: string }; response: Answer<typeof renameArtifact> };
   'artifacts:remove-record': { request: { projectRoot: string; artifactId: string }; response: Answer<typeof removeArtifactRecord> };
   'artifacts:save': {

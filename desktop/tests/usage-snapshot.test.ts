@@ -147,7 +147,7 @@ describe('buildUsageSnapshot — live native display totals', () => {
     const totals = nativeDisplayTotals(session.totals, session.inProgressUsage)!;
     expect(totals.anyUnpriced).toBe(false);
     expect(widgetUnavailableReason('session-cost', { runtime: 'native', hasPricedWork: totals.anyPriced,
-      anyUnpriced: totals.anyUnpriced, runsLocally: totals.anyFree, chatgptWindows: false })).toBeNull();
+      anyUnpriced: totals.anyUnpriced, runsLocally: totals.anyFree, planWindows: false })).toBeNull();
   });
 
   it('keeps free, unpriced and absent progress costs distinct', () => {
@@ -363,5 +363,18 @@ describe('the context window follows the current model, not the last turn', () =
   it('falls back to the last turn’s window when the record has none', () => {
     expect(nativeContextWindow({ ...nativeSession(usage), sessionContext: { contextWindowTokens: null } })).toBe(1_000_000);
     expect(nativeContextWindow(nativeSession(usage))).toBe(1_000_000);
+  });
+});
+
+describe('buildUsageSnapshot — large changes left out of the lines total', () => {
+  const stats = { costUsd: null, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, contextTokens: null, duration: null, apiDuration: null, linesAdded: 40, linesRemoved: 2 };
+  it('says how many, when the total is the app\'s own count (with a reply still running too)', () => {
+    const totals = { ...emptyTotals(), linesAdded: 3, largeChanges: 1 };
+    expect(buildUsageSnapshot({ ...base, isNative: true, session: nativeSession(turn(), totals) })!.largeChangesLeftOut).toBe(1);
+    expect(buildUsageSnapshot({ ...base, isNative: true, session: { ...nativeSession(turn(), totals), inProgressUsage: turn({ inputTokens: 5 }) } })!.largeChangesLeftOut).toBe(1);
+  });
+  it('says nothing when Claude Code counted the lines itself, or when none was left out', () => {
+    expect(buildUsageSnapshot({ ...base, stats, session: nativeSession(turn(), { ...emptyTotals(), largeChanges: 1 }) })!.largeChangesLeftOut).toBeUndefined();
+    expect(buildUsageSnapshot({ ...base, isNative: true, session: nativeSession(turn(), { ...emptyTotals(), linesAdded: 3 }) })!.largeChangesLeftOut).toBeUndefined();
   });
 });

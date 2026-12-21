@@ -3,9 +3,14 @@
 import { Worker } from 'node:worker_threads';
 import path from 'node:path';
 import type { SessionContext, SkillEntry } from '../shared/types';
+import type { AgyDisk, AgyPluginInfo } from './agy/agy-context';
 
-export type DiscoveryJob = { kind: 'skills'; cwd: string } | { kind: 'claude-context'; cwd: string; modelLabel: string | null };
-export type DiscoveryReply = { ok: true; value: SkillEntry[] | SessionContext } | { ok: false; error: string };
+// WHY 'agy-context' here: an Antigravity chat's "what it was given" reads rules files, skills folders and settings the
+// same way Claude's inventory does, so it runs in the same worker rather than on the thread that serves every window.
+export type DiscoveryJob = { kind: 'skills'; cwd: string } | { kind: 'claude-context'; cwd: string; modelLabel: string | null }
+  | { kind: 'agy-context'; cwd: string; home: string; plugins: AgyPluginInfo[] };
+type DiscoveryValue = SkillEntry[] | SessionContext | AgyDisk;
+export type DiscoveryReply = { ok: true; value: DiscoveryValue } | { ok: false; error: string };
 interface DiscoveryWorker {
   on(event: 'message', cb: (reply: DiscoveryReply) => void): unknown;
   on(event: 'error' | 'exit', cb: (...args: any[]) => void): unknown;
@@ -20,17 +25,17 @@ export function createSessionDiscovery(options: { spawn?: (job: DiscoveryJob) =>
   const timeoutMs = options.timeoutMs ?? 30_000;
   const stopTimeoutMs = options.stopTimeoutMs ?? 1000;
   let stopping: DiscoveryWorker | null = null;
-  const pending = new Map<string, Promise<SkillEntry[] | SessionContext>>();
+  const pending = new Map<string, Promise<DiscoveryValue>>();
   let tail: Promise<unknown> = Promise.resolve();
 
-  function run(job: DiscoveryJob): Promise<SkillEntry[] | SessionContext> {
+  function run(job: DiscoveryJob): Promise<DiscoveryValue> {
     const key = JSON.stringify(job);
     const existing = pending.get(key);
     if (existing) return existing;
     // WHY serialize and coalesce: restoring many chats must not create a worker
     // per tab or multiply filesystem pressure. Only simultaneous identical jobs
     // share a result; a later session must see newly installed/edited skills.
-    const task = tail.then(() => new Promise<SkillEntry[] | SessionContext>((resolve, reject) => {
+    const task = tail.then(() => new Promise<DiscoveryValue>((resolve, reject) => {
       if (stopping) { reject(new Error('Session discovery is still stopping a previous worker. Try again in a moment.')); return; }
       let worker: DiscoveryWorker;
       try { worker = spawn(job); } catch (error) { reject(error); return; }
@@ -81,6 +86,7 @@ export function createSessionDiscovery(options: { spawn?: (job: DiscoveryJob) =>
   return {
     skills: (cwd: string) => run({ kind: 'skills', cwd }) as Promise<SkillEntry[]>,
     claudeContext: (cwd: string, modelLabel: string | null) => run({ kind: 'claude-context', cwd, modelLabel }) as Promise<SessionContext>,
+    agyContext: (cwd: string, home: string, plugins: AgyPluginInfo[]) => run({ kind: 'agy-context', cwd, home, plugins }) as Promise<AgyDisk>,
   };
 }
 
