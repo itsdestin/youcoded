@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import { mkdtemp, rm, writeFile, mkdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { ClaudeQueueStore } from '../src/main/claude-queue-store';
 import { ClaudeQueue } from '../src/main/claude-queue';
 
@@ -36,9 +37,9 @@ describe('private Claude queue journal storage', () => {
   });
   it('rejects invalid UTF-8 before JSON parsing and rejects a copied journal under a different UUID', async () => {
     const { root, storage, id } = await fixture(); const file = join(root, 'claude-queues', id + '.json'); const original = await readFile(file);
-    await writeFile(file, Buffer.from([0xc3, 0x28])); await expect(storage.load()).rejects.toThrow();
+    await writeFile(file, Buffer.from([0xc3, 0x28])); expect(await storage.load()).toEqual([]);
     await writeFile(file, original); await writeFile(join(root, 'claude-queues', '11111111-1111-4111-8111-111111111111.json'), original);
-    await expect(storage.load()).rejects.toThrow(/identity/);
+    expect((await storage.load()).map(r => r.queueId)).toEqual([id]); // the copy is set aside, never loaded
   });
   it('CAS retirement rejects stale revisions and actionable data and cannot resurrect an old queue', async () => {
     const { storage, q, id, alias } = await fixture(); const old = (await storage.load())[0];
@@ -100,10 +101,16 @@ describe('private Claude queue journal storage', () => {
     await expect(storage.save({ ...record, revision: record.revision + 1 }, record.revision)).rejects.toThrow(/revision/);
     expect((await storage.load())[0].items).toHaveLength(1);
   });
-  it('refuses malformed, oversized and unknown-version journals without overwriting bytes', async () => {
+  it('sets one unreadable file aside, keeps its bytes and still loads the others', async () => {
+    const { root, storage, id } = await fixture(); const bad = join(root, 'claude-queues', randomUUID() + '.json');
+    await writeFile(bad, '{bad');
+    expect((await storage.load()).map(r => r.queueId)).toEqual([id]);
+    expect(await readFile(bad + '.unreadable', 'utf8')).toBe('{bad');
+  });
+  it('never loads malformed, oversized and unknown-version journals or overwrites their bytes', async () => {
     const { root, storage, id } = await fixture(); const file = join(root, 'claude-queues', id + '.json');
     for (const body of ['{bad', JSON.stringify({ version: 900 }), ' '.repeat(ClaudeQueueStore.MAX_BYTES + 1)]) {
-      await writeFile(file, body); await expect(storage.load()).rejects.toThrow(); expect(await readFile(file, 'utf8')).toBe(body);
+      await writeFile(file, body); expect(await storage.load()).toEqual([]); expect(await readFile(file + '.unreadable', 'utf8')).toBe(body);
     }
   });
   it('rejects path escape IDs, structural extras, duplicate items and invalid statuses', async () => {
@@ -112,13 +119,14 @@ describe('private Claude queue journal storage', () => {
     const record = (await storage.load())[0];
     await expect(storage.save({ ...record, queueId: '../escape' }, record.revision)).rejects.toThrow();
     for (const changed of [{ ...record, unexpected: true }, { ...record, items: [...record.items, ...record.items] }, { ...record, items: [{ ...record.items[0], status: 'go' }] }]) {
-      await writeFile(join(root, 'claude-queues', id + '.json'), JSON.stringify(changed)); await expect(storage.load()).rejects.toThrow();
+      await writeFile(join(root, 'claude-queues', id + '.json'), JSON.stringify(changed)); expect(await storage.load()).toEqual([]);
     }
   });
   it('read errors and blocked storage never become empty runnable queues', async () => {
     const { root } = await fixture(); const blocked = join(root, 'file-not-directory'); await writeFile(blocked, 'x');
     const q = new ClaudeQueue({ storage: new ClaudeQueueStore(blocked) }); await expect(q.restore()).rejects.toThrow();
     const badRoot = await mkdtemp(join(tmpdir(), 'queue-invalid-')); roots.push(badRoot); await mkdir(join(badRoot, 'claude-queues')); await writeFile(join(badRoot, 'claude-queues', 'bad.json'), '{}');
-    await expect(new ClaudeQueue({ storage: new ClaudeQueueStore(badRoot) }).restore()).rejects.toThrow();
+    await new ClaudeQueue({ storage: new ClaudeQueueStore(badRoot) }).restore();
+    expect(await readFile(join(badRoot, 'claude-queues', 'bad.json.unreadable'), 'utf8')).toBe('{}');
   });
 });

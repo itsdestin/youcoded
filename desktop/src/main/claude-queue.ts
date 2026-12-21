@@ -410,6 +410,13 @@ export class ClaudeQueue {
       return { clearId: r.clear.clearId, revoked };
     });
   }
+  /** Give up on a Clear nobody is waiting for. Waiting messages stay paused, so nothing sends by itself. */
+  abandonClear(id: string): Promise<void> {
+    return this.serial(async () => {
+      const previous = this.get(id); if (!this.hasPendingClear(previous)) return;
+      await this.commit({ ...structuredClone(previous), clear: null }, previous.revision);
+    });
+  }
   rebindAfterClear(id: string, clearId: string, alias: QueueAlias, incarnation: string): Promise<void> {
     validAlias(alias); const replacement = structuredClone(alias);
     return this.transition(id, r => {

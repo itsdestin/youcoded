@@ -38,7 +38,7 @@ const SEND_NOW_WAITING: Record<QueueInputBlock | 'none', string | undefined> = {
 /** Recent confirmed sends whose transcript identity is republished with every queue snapshot. */
 const BOUND_SENDS = 16;
 /** `seenConversationId`: the conversation the helper last reported, kept even when linking it failed, so the link can be retried. */
-interface Binding { incarnation: string; conversationId?: string; seenConversationId?: string; queueId?: string; ready: Promise<void>; clearId?: string; transitioning?: boolean }
+interface Binding { incarnation: string; conversationId?: string; seenConversationId?: string; queueId?: string; ready: Promise<void>; clearId?: string; clearing?: boolean; transitioning?: boolean }
 /** One lazy instance per runtime. No userData read/staging before final dev profile selection. */
 export class ClaudeQueueRuntime {
  private service?: Promise<{ queue: ClaudeQueue; transport: ClaudeQueueTransport }>;
@@ -121,6 +121,10 @@ export class ClaudeQueueRuntime {
   // The chat ended while it was being linked (forget() saw no link to close): close this one instead of leaving it live.
   if (this.closed || this.bindings.get(id) !== b) { await queue.close(queueId, b.incarnation); return; }
   b.queueId = queueId; b.conversationId = conversationId; b.transitioning = false;
+  // Left over from before this link: a Clear nothing is running any more, or an edit held by a chat that no longer
+  // exists (its saved token is keyed by that chat id). Either one would refuse sends or the message for good.
+  await queue.abandonClear(queueId);
+  for (const i of queue.snapshot(queueId).items) if (i.checkout && i.checkout.sessionId !== id) await queue.cancelCheckout(queueId, i.checkout);
   transport.bind(id, { queueId, incarnation: b.incarnation, alias, cwd: this.options.manager.getSession(id)?.cwd ?? '' });
   this.publish(id, queue.snapshot(queueId));
  }
@@ -225,6 +229,8 @@ export class ClaudeQueueRuntime {
    const s = await this.get();
    if (b.conversationId === conversationId) return;
    b.transitioning = true;
+   // A Clear left half-done by an earlier failure cannot be begun again; start a fresh one.
+   if (!b.clearing) await s.queue.abandonClear(b.queueId);
    const c = await s.queue.freezeForClear(b.queueId, b.incarnation); await s.transport.revoke(id);
    // WHY rebind on an outside change too (plan "Yes, clear context", /clear or /resume typed in
    // the terminal): staying frozen refused EVERY later send in the session with "Conversation
@@ -309,11 +315,19 @@ export class ClaudeQueueRuntime {
     transport.requestIdle(id); return { status: 'done' };
    }
    if (action.kind === 'clear') {
-    const c = await queue.freezeForClear(root,b.incarnation); b.clearId = c.clearId;
-    await transport.revokeAndWait(id); await queue.beginClear(root,c.clearId);
-    const result = await this.options.bridge.executeQueueClear(id,c.clearId);
-    if (result.status !== 'accepted' || !result.claudeSessionId) return { status: 'unknown', message: 'Clear was not confirmed. Queued messages remain paused.' };
-    await this.identityChanged(id,'clear',result.claudeSessionId); return { status: 'done' };
+    if (b.clearing) return { status: 'rejected', message: 'Clear is already running.' };
+    b.clearing = true;
+    try {
+     const c = await queue.freezeForClear(root,b.incarnation); b.clearId = c.clearId;
+     await transport.revokeAndWait(id); await queue.beginClear(root,c.clearId);
+     const result = await this.options.bridge.executeQueueClear(id,c.clearId);
+     if (result.status !== 'accepted' || !result.claudeSessionId) return { status: 'unknown', message: 'Clear was not confirmed. Queued messages remain paused.' };
+     await this.identityChanged(id,'clear',result.claudeSessionId); return { status: 'done' };
+    } finally {
+     b.clearing = false;
+     // Unconfirmed or failed: drop the freeze, or every later send is refused. Messages stay paused.
+     if (b.clearId) { b.clearId = undefined; await queue.abandonClear(root); }
+    }
    }
    return { status: 'rejected', message: 'Unsupported queue operation.' };
   } catch (error) { this.note(id, 'Queue action refused', error); return { status: 'rejected', message: error instanceof Error ? error.message : 'Queue action could not be confirmed.' }; }
