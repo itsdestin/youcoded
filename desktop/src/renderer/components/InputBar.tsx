@@ -385,6 +385,11 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     writeComposerDraft(`composer:${sessionId}`, { text, attachments: settled(attachments) });
   }, [sessionId, text, attachments]);
 
+  // WHY (rig L: "Your message wasn't sent. It's back in the box." stayed into later tries): the sentence is about words in THIS box. When the box is emptied (the person deleted them, or they were sent) it no longer says anything true.
+  // Only text changes are watched (never the tab change), so a sentence raised for words still on their way into a box is not cleared before they arrive.
+  const sessionForNotice = useRef(sessionId); sessionForNotice.current = sessionId;
+  useEffect(() => { if (!text.trim() && attachments.length === 0) clearChatNotice(sessionForNotice.current, 'send-restored'); }, [text, attachments.length]);
+
   // Prefill support — used by dev:open-session-in (and any other caller that
   // supplies initialInput on a SessionInfo).  We track consumed session IDs in
   // a ref so the fill fires exactly once per session, never on re-renders.

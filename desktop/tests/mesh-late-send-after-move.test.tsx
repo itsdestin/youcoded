@@ -21,7 +21,7 @@ import { chooseAfterDestroyedHere } from '../src/renderer/state/swap-tab';
 
 class NoopResizeObserver { observe() {} unobserve() {} disconnect() {} }
 let queueAction: ReturnType<typeof vi.fn> = vi.fn();
-let api: { create(id: string): void; destroyed(id: string, focus?: string, handingOver?: boolean): void; select(id: string): void; selected(): string | null } | null = null;
+let api: { expire(id: string): void; create(id: string): void; destroyed(id: string, focus?: string, handingOver?: boolean): void; select(id: string): void; selected(): string | null } | null = null;
 
 /** The window's side of the three events, written the way App.tsx wires them (selection on create; the destroyed handler). */
 function Harness({ follow, only }: { follow: HandOverFollow; only?: boolean }) {
@@ -42,6 +42,8 @@ function Harness({ follow, only }: { follow: HandOverFollow; only?: boolean }) {
       setIds((p) => p.filter((x) => x !== id));
       setSel((cur) => chooseAfterDestroyedHere({ destroyedId: id, currentId: cur, remainingIds: idsRef.current.filter((x) => x !== id), focusSessionId: focus ?? null }));
     }, [follow]),
+    // the window's linger timer running out with nobody having named the replacement (App.tsx): the tab made while the old one was kept is taken to be it
+    expire: (id: string) => { const g = follow.expired(id); api!.destroyed(id, g ?? undefined); },
     select: (id: string) => setSel(id),
     selected: () => selRef.current,
   };
@@ -358,5 +360,77 @@ describe('stale saved copies (rig K4, K5): the exact words just sent are what co
     tab('X'); type('TYPED-ONCE');
     act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
     await vi.waitFor(() => expect(boxEl().value).toBe('TYPED-ONCE'));
+  });
+});
+
+describe('rig L11: words put back into the lingering old tab after the swap started are carried when it finally goes', () => {
+  const sentence = () => expect(document.body.textContent).toMatch(/wasn.t sent/i);
+  it('Enter on the lingering tab, refused, then the replacement is named: the words (read live at that moment) are in the new tab', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('L11-WORDS');
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W'));       // swap started, nothing named yet
+    queueAction = vi.fn(); (window as any).claude.session.queue.action = queueAction;
+    fireEvent.change(boxEl(), { target: { value: '' } });
+    sendToClaudeCode({ sessionId: 'X', provider: 'claude', ptyText: 'L11-WORDS', content: 'L11-WORDS', paths: [], dispatch: vi.fn() });
+    await vi.waitFor(() => expect(boxEl().value).toBe('L11-WORDS'));
+    act(() => api!.destroyed('X', 'W'));
+    await vi.waitFor(() => expect(boxEl().value).toBe('L11-WORDS'));
+    expect(screen.getByTestId('sel')).toHaveTextContent('W');
+    sentence();
+  });
+  it('nobody ever names the replacement (the window was not told): when the linger runs out the words go to the tab made meanwhile', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('L11-UNNAMED');
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W'));
+    queueAction = vi.fn(); (window as any).claude.session.queue.action = queueAction;
+    fireEvent.change(boxEl(), { target: { value: '' } });
+    sendToClaudeCode({ sessionId: 'X', provider: 'claude', ptyText: 'L11-UNNAMED', content: 'L11-UNNAMED', paths: [], dispatch: vi.fn() });
+    await vi.waitFor(() => expect(boxEl().value).toBe('L11-UNNAMED'));
+    act(() => api!.expire('X'));
+    await vi.waitFor(() => expect(boxEl().value).toBe('L11-UNNAMED'));
+    expect(screen.getByTestId('sel')).toHaveTextContent('W');
+  });
+});
+
+describe('focus through a move (rig: "the box lost focus to BODY")', () => {
+  it('a blurred box stays as the person left it through the swap (nothing steals focus), and Enter on the page body still sends (the app\'s own type-anywhere rule)', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('BODY-ENTER');
+    boxEl().blur(); expect(document.activeElement).toBe(document.body);
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    expect(document.activeElement).toBe(document.body);              // not pulled into the box by the swap
+    const nativeSend = vi.fn(() => new Promise(() => {})); (window as any).claude.native.send = nativeSend;
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    await vi.waitFor(() => expect(nativeSend).toHaveBeenCalledTimes(1));
+  });
+  it('a focused box keeps focus from the start of the move to the end of the swap (and is the same box element)', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('FOCUSED'); const el = boxEl(); el.focus();
+    for (const step of [() => api!.destroyed('X', undefined, true), () => api!.create('W'), () => api!.destroyed('X', 'W')]) {
+      act(step); expect(boxEl()).toBe(el); expect(document.activeElement).toBe(el);
+    }
+  });
+});
+
+describe('the sentence does not linger (rig L)', () => {
+  it('it goes when the words are cleared from the box', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('GONE-WHEN-CLEARED');
+    const send = pressEnter('X', 'GONE-WHEN-CLEARED');
+    await send.answer(MOVING);
+    await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));
+    type('');
+    await vi.waitFor(() => expect(document.body.textContent).not.toMatch(/wasn.t sent/i));
+  });
+  it('it goes with the old tab when another device later takes the chat and the tab is replaced', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('TAB-OWNER');
+    const send = pressEnter('X', 'TAB-OWNER');
+    await send.answer(MOVING);
+    await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));
+    act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    type('');
+    act(() => api!.destroyed('W')); act(() => api!.create('L')); act(() => api!.destroyed('W', 'L'));
+    expect(document.body.textContent).not.toMatch(/wasn.t sent/i);
   });
 });

@@ -2656,7 +2656,9 @@ export function registerIpcHandlers(
     liveSessionIds: () => sessionManager.listSessions().filter((i) => i.status !== 'destroyed').map((i) => i.id),
     // the one place a session ends BECAUSE the chat moved away: mark it so the end-of-tab event says so (see endedArgs)
     destroySession: async (sid) => { handingOver.add(sid); try { return await destroySession(sid); } finally { setTimeout(() => handingOver.delete(sid), 5000).unref?.(); } },
-    ownerOf: (id) => windowRegistry?.getOwner(id) ?? null,
+    // WHY the fallbacks (rig L11: "handover-session-ended window -1"): a session with no owning window (and nothing watching it) sends its events to the leader window (sendForSession's own rule). The move must name the same window, or nobody tells it which tab replaced the ended one
+    // and the old tab waits out its whole linger (2.7 s) before the words are carried.
+    ownerOf: (id) => windowRegistry?.getOwner(id) ?? windowRegistry?.resolveAudience(id).windowIds[0] ?? windowRegistry?.getLeaderId() ?? (!mainWindow.isDestroyed() ? mainWindow.webContents.id : null) ?? null,
     createSession: (opts) => createSession(null, opts),
     // WHY under the app's own data folder, one folder per chat: a talk-only chat needs a real folder to run in that holds nothing of the person's (never $HOME). The name is a hash, never chat words.
     talkOnlyDir: talkOnlyScratchDir,

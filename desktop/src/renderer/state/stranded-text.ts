@@ -7,6 +7,7 @@
 //   a saved send awaiting an answer -> recovery for an UNKNOWN outcome only; a refusal is definite, so it is cleared the moment the words are back (submit-outgoing.ts)
 // The earlier separate "stranded words" map is gone: it outlived its tab and handed old words to a later box (rig K4, K5).
 import { raiseNotice } from './raise-notice';
+import { clearChatNotice } from './chat-notice-store';
 import { MESSAGE_NOT_SENT_BACK_IN_BOX } from '../utils/notice-words';
 import { readComposerDraft, writeComposerDraft } from '../components/composer-draft-recovery';
 
@@ -47,13 +48,14 @@ export function isGone(id: string): boolean { return ended.has(id) || movedTo.ha
 export function noteNoticed(id: string): void { noticed.set(id, Date.now()); if (noticed.size > LIMIT) noticed.delete(noticed.keys().next().value as string); }
 
 /** A tab that is being shown again (a resumed chat reuses its id): it is no longer gone. */
-export function noteStarted(id: string): void { ended.delete(id); movedTo.delete(id); noticed.delete(id); }
+export function noteStarted(id: string): void { ended.delete(id); movedTo.delete(id); noticed.delete(id); clearChatNotice(id, 'send-restored'); }
 
 /** The tab `id` ended in a hand-over and `to` replaced it: words kept for `id` (before or after this call) belong to `to`. */
 export function noteHandedOver(id: string, to: string): void {
   if (!id || !to || id === to) return;
   movedTo.set(id, to); bound(movedTo);
   const at = noticed.get(id); noticed.delete(id);
+  clearChatNotice(id, 'send-restored'); // the old tab's sentence goes with it (it was about THAT tab's box)
   if (at !== undefined && Date.now() - at < NOTICE_FOLLOWS_MS) raiseNotice(to, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' });
 }
 
