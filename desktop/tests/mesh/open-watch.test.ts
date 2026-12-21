@@ -58,10 +58,10 @@ describe('rig M4: the open refused as "gone" right after a hand-over', () => {
     expect(await openWatchRetrying(async () => (++asks < 3 ? { ok: false as const, reason: 'gone' } : { ok: true as const, sessionId: 'w' }), async () => undefined)).toBe(true);
     expect(asks).toBe(3);
   });
-  it('but a chat that is really gone is believed after a bounded wait (never forever)', async () => {
+  it('but a chat that is really gone is believed after a bounded wait of about 5 asks (never forever)', async () => {
     let asks = 0;
     expect(await openWatchRetrying(async () => { asks++; return { ok: false as const, reason: 'gone' }; }, async () => undefined)).toBe(false);
-    expect(asks).toBe(16);
+    expect(asks).toBe(5);   // about five asks (4 s), not the 30+ it once took
   });
 });
 
@@ -73,5 +73,23 @@ describe('retries are visible in the log (rig: "no log line when the open retrie
     const none: Array<[string, number]> = [];
     await openWatchRetrying(async () => ({ ok: true as const }), async () => undefined, 6, () => false, undefined, (r, n) => none.push([r, n]));
     expect(none).toEqual([]);
+  });
+});
+
+describe('the new watch tab names the old tab it replaces (no guessing in the window)', () => {
+  it('RemoteChats.show announces the tab with replacesTab when it was told which tab ended', async () => {
+    const { watchWorld, settle } = await import('./watch-world');
+    const { AudienceFills } = await import('../../src/main/audience-fill');
+    const { RemoteChats } = await import('../../src/main/mesh-remote-chats');
+    const { IPC } = await import('../../src/shared/backend-contract');
+    const w = await watchWorld(['host', 'watcher']); const host = w.devs.host; const watcher = w.devs.watcher;
+    host.chat.hosted.set('chat-1', 'claim-1');
+    const baseOpen = host.chat.open.bind(host.chat);
+    host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-1' } }; };
+    const sent: Array<{ channel: string; args: unknown[] }> = [];
+    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push({ channel, args }); }, isLocalSession: () => false, defaultWindowId: () => 7 });
+    const showing = rc.show(watcher.watching.client.watch(host.hex, 'chat-1'), { replacesTab: 'old-tab' }); await settle(); await showing;
+    const created = sent.find((s) => s.channel === IPC.SESSION_CREATED)!;
+    expect((created.args[0] as { id: string; replacesTab?: string }).replacesTab).toBe('old-tab');
   });
 });

@@ -1252,10 +1252,10 @@ contextBridge.exposeInMainWorld('claude', {
     // The third argument names the tab that now shows the chat. It comes from the remote shim (the desktop's focus, batch 2 §3) AND from the main process when a chat is
     // taken to another device (the new watch tab) or a watch tab is replaced by this device's own session.
     // WHY passed through (two-computer run 13): this handler used to drop it ("a desktop window never receives it"), so a window that lost a chat to a move never carried the typed text and stayed on the moved chat's tab.
-    sessionDestroyed: (cb: (id: string, exitCode: number, focusSessionId?: string | null, handingOver?: boolean) => void) => {
+    sessionDestroyed: (cb: (id: string, exitCode: number, focusSessionId?: string | null, handingOver?: boolean, movedChat?: string) => void) => {
       // exitCode piped in so the chat reducer can classify this as a clean
       // exit vs. 'session-died'. Default to 0 when absent (older bridges).
-      const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0, focusSessionId?: string | null, handingOver?: boolean) => cb(id, exitCode, focusSessionId, handingOver);
+      const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0, focusSessionId?: string | null, handingOver?: boolean, movedChat?: string) => cb(id, exitCode, focusSessionId, handingOver, movedChat);
       ipcRenderer.on(IPC.SESSION_DESTROYED, handler);
       return handler;
     },

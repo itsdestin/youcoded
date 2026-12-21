@@ -180,6 +180,8 @@ export interface SessionInfo {
    *  running" and open the chat box onto a live dialog (dev-instance finding,
    *  2026-09-24). Absent = started (older hosts). */
   awaitingStart?: boolean;
+  /** A watch tab opened because a chat moved away from THIS window: the id of the old tab it replaces. Named by the main process at creation, the only thing that ties the two tabs (and their message-box words) together (renderer/state/chat-draft.ts). */
+  replacesTab?: string;
 }
 
 // A refused resume creates no session. Keep it distinct from both startup

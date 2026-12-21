@@ -1644,7 +1644,7 @@ export class MeshService {
       openWatch: (chat, windowId, endedSessionId) => {
         const going = this.#openWatching.get(chat); if (going) return going;
         let lastRefusal = 'none';
-        const run = openWatchRetrying(async () => { const r = await activeMeshUi()?.openChat(chat, windowId ?? undefined); if (r && !r.ok) lastRefusal = r.reason; return r; }, () => new Promise((res) => this.#clock.setTimeout(() => res(), 800)), undefined, () => this.#closedForGood, (sid) => { if (windowId !== null && endedSessionId) meshWatcher()?.endedInto?.(windowId, endedSessionId, sid); }, (reason, attempt) => this.o.log('handover-open-retry', { reason, attempt })).then((ok) => { if (!ok) this.o.log('handover-open-refused', { reason: lastRefusal }); return ok; }).finally(() => { this.#openWatching.delete(chat); });   // WHY the reason: run 11 said only "failed"
+        const run = openWatchRetrying(async () => { const r = await activeMeshUi()?.openChat(chat, windowId ?? undefined, endedSessionId); if (r && !r.ok) lastRefusal = r.reason; return r; }, () => new Promise((res) => this.#clock.setTimeout(() => res(), 800)), undefined, () => this.#closedForGood, (sid) => { if (windowId !== null && endedSessionId) meshWatcher()?.endedInto?.(windowId, endedSessionId, sid); }, (reason, attempt) => this.o.log('handover-open-retry', { reason, attempt })).then((ok) => { if (!ok) this.o.log('handover-open-refused', { reason: lastRefusal }); return ok; }).finally(() => { this.#openWatching.delete(chat); });   // WHY the reason: run 11 said only "failed"
         this.#openWatching.set(chat, run); return run;
       },
     });

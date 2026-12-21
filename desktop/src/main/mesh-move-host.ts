@@ -15,7 +15,8 @@ export interface MoveHostDeps {
   /** Ids of every live session on this device (for "is any reply running", mesh/awake.ts). Optional: without it that answer is always no. */
   liveSessionIds?(): string[];
   /** The app's own teardown (the one session:destroy runs). */
-  destroySession(sessionId: string): Promise<boolean>;
+  /** `chat` (when the end is a move away) is told to the window so its old tab can offer to open the chat where it runs now. */
+  destroySession(sessionId: string, chat?: string): Promise<boolean>;
   /** The window that owns a session (null: none, a phone's, or unknown). */
   ownerOf(sessionId: string): number | null;
   /** The app's own session start with no window attached (what a phone's session:create runs): the session belongs to the primary window as a background tab, no focus taken. */
@@ -61,7 +62,7 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       const s = sessionOf(chat);
       if (!s) return { windowId: null };
       const windowId = d.ownerOf(s);
-      await d.destroySession(s);
+      await d.destroySession(s, chat);
       return { windowId, sessionId: s };
     },
     async canStart(a) {

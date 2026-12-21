@@ -19,7 +19,7 @@ import { getNativeStartup } from './native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
 import { reportSendFailure } from './native-send-copy';
 import { raiseNotice } from './raise-notice';
-import { appendDraft, currentTabFor, isGone, noteNoticed } from './stranded-text';
+import { appendDraft, isGone, tabShowing } from './chat-draft';
 import { SEND_HELD_BACK, movingSentence, CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
 import { announce } from '../utils/announce';
 import { onLateDelivered } from './watch-state';
@@ -173,28 +173,28 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     } else {
       // WHY the console: anything that is not one of our own sentences is the computer's or the connection's technical text (A5).
       if (!(error instanceof QueueSendNotice)) console.warn('[queue] send ended unclearly:', error);
-      raiseNotice(o.sessionId, 'warn', 'send-unconfirmed', MESSAGE_UNSURE, { leave: 'resolved' });
+      raiseNotice(tabShowing(o.sessionId), 'warn', 'send-unconfirmed', MESSAGE_UNSURE, { leave: 'resolved' });
     }
-    // WHY one rule (rig f46c8ffa0..2f23180ce): a refusal is DEFINITE (the computer did not take it, or the tab has ended): the exact words just sent go back into the chat's draft (state/stranded-text.ts appendDraft), with the one sentence, and the saved copy of
-    // this send is dropped (it exists for an UNKNOWN outcome; left behind it handed these old words to a later box). An unknown outcome keeps its own notice and the older "refill an empty box" recovery.
-    const definite = isGone(o.sessionId) || (error instanceof QueueSendNotice && (error.moving || !error.strip));
+    // WHY one rule: a refusal is DEFINITE only when THIS send is known not to have been taken: it was refused before the request left (the tab had ended, or the queue was not ready), or the computer's reply said no
+    // (rejected / moving). Then the exact words just sent go back into the chat's one draft (state/chat-draft.ts), with the one sentence, and the saved copy of this send is dropped (it exists for an UNKNOWN outcome).
+    // WHY the tab's state when the reply arrives is NOT consulted (review 2): a send made on a live tab whose answer is "unavailable" or never comes may well have been recorded; that the tab has ended since says nothing
+    // about it, and calling it "back in the box" while the chat holds it would show the words twice. An unknown outcome keeps its own notice and the older "refill an empty box" recovery.
+    const definite = error instanceof QueueSendNotice && (error.moving || !error.strip);
     if (definite) { putWordsBack({ sessionId: o.sessionId, text: o.originalText ?? o.ptyText, paths: o.paths }); if (request) clearPendingQueueSend(o.sessionId, request); }
-    else window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail: { sessionId: currentTabFor(o.sessionId), text: o.originalText ?? o.ptyText, paths: [...o.paths] } }));
+    else window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail: { sessionId: o.sessionId, text: o.originalText ?? o.ptyText, paths: [...o.paths] } }));
   } finally { if(activeSendId)inFlightQueueSends.delete(activeSendId); }
 }
 
 
 /**
- * The ONE rule for words a definitely-refused send hands back (Claude Code chats and assistant chats alike): they are added to the draft of the chat's CURRENT tab (the live box, or that tab's saved copy when no box shows it),
- * never over what is there and never dropped, and the tab says "Your message wasn't sent. It's back in the box." The sentence is remembered for a moment so the tab that REPLACES this one in a move says it too.
- * WHY one function and one store (rig run 19: a second, separate keeping place handed an old message to a later box and dropped the new one when the box was not empty): the words are in a box on the typing device or recorded once, never neither.
+ * The ONE rule for words a definitely-refused send hands back (Claude Code chats and assistant chats alike): they are added to the chat's draft (the live box when it shows it, else its saved copy),
+ * never over what is there and never dropped, and the tab that shows the draft says "Your message wasn't sent. It's back in the box."
+ * WHY one function and one store: the words are in a box on the typing device or recorded once, never neither.
  */
 export function putWordsBack(w: { sessionId: string; text: string; paths: string[] }): void {
-  const tab = currentTabFor(w.sessionId);
-  appendDraft(tab, w.text, w.paths);
-  raiseNotice(tab, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' });
-  // WHY only while the tab can still be replaced (the taker once showed this sentence): once the answer names the replacement the swap is over; noteHandedOver raises it at most once, within a few seconds.
-  if (tab === w.sessionId) noteNoticed(tab);
+  appendDraft(w.sessionId, w.text, w.paths);
+  // the sentence belongs to the tab that shows the draft now (the replacement, once the main process has named one)
+  raiseNotice(tabShowing(w.sessionId), 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' });
 }
 
 function sendToClaudeLegacy(o: OutgoingSend, sendId: string): string {
@@ -383,7 +383,7 @@ export function settleSavedQueueSends(onlySessionId?: string): Promise<void> {
       if (!detail.restored) continue; // the box is busy or not on screen: kept for the next check, never lost
       clearPendingQueueSend(sessionId, request);
       // In THAT chat's strip (the loop knows which one it was for), not a toast over whichever chat is on screen.
-      raiseNotice(sessionId, 'warn', 'send-restored', sure ? LOST_SEND_NOTICE : MESSAGE_UNSURE_BACK_IN_BOX, { leave: 'resolved' });
+      raiseNotice(tabShowing(sessionId), 'warn', 'send-restored', sure ? LOST_SEND_NOTICE : MESSAGE_UNSURE_BACK_IN_BOX, { leave: 'resolved' });
     }
   })().finally(() => { settling = null; });
   return settling;

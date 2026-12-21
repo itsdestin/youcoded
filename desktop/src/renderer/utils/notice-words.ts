@@ -98,6 +98,8 @@ export const movingSentence = (to?: string | null): string => `Moving this chat 
 /** Claude Code's queue is not ready yet (retryable): nothing was sent. */
 export const CHAT_NOT_ANSWERING = "Claude Code isn't answering in this chat yet. Your message wasn't sent.";
 /** The chat refused the message outright: nothing was sent. */
+/** An old tab of a chat that moved to another device, whose new tab never appeared: it can't take messages, and the notice offers to open the chat where it runs now. */
+export const CHAT_MOVED_AWAY = "This chat moved to another device, so it can't take messages here.";
 export const CHAT_COULDNT_TAKE_MESSAGE = "This chat couldn't take your message. Your message wasn't sent.";
 /** Resuming/handing off a chat when this device cannot do a live handoff. */
 export const LIVE_HANDOFF_UNAVAILABLE = 'Live handoff is available from a computer or a remote connection to one.';

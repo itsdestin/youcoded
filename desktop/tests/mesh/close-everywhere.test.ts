@@ -64,9 +64,16 @@ describe('only the person\'s own close travels (the default is: it does not)', (
     const ui = fakeUi(); setActiveMeshUi(ui as never);
     bindMeshHost({ sessionIdForChat: () => 's1', chatIdForSession: () => 'claude-code:c1', instanceOf: () => 'open-A' } as never);
     const destroyed: string[] = [];
-    const host = makeMoveHost({ busy: () => ({ reply: false, waiting: false }), destroySession: async (id: string) => { destroyed.push(id); return true; }, ownerOf: () => 1, createSession: vi.fn(), providerOf: () => null, modelsFor: vi.fn(), claudeSignIn: async () => 'signed-in' } as never);
+    const host = makeMoveHost({ busy: () => ({ reply: false, waiting: false }), destroySession: async (id: string, chat?: string) => { destroyed.push(id); destroyed.push(`chat:${chat}`); return true; }, ownerOf: () => 1, createSession: vi.fn(), providerOf: () => null, modelsFor: vi.fn(), claudeSignIn: async () => 'signed-in' } as never);
     await host.endSession('claude-code:c1');
-    expect(destroyed).toEqual(['s1']);
+    expect(destroyed).toEqual(['s1', 'chat:claude-code:c1']);   // the window is told which chat the ended tab was (so it can offer to open it where it runs)
+    expect(ui.closed).toEqual([]);
+  });
+  it('closing a tab whose session the engine already ended (a leftover old tab of a moved chat) writes no mark: the chat on the device now running it is not closed (review 5)', async () => {
+    const ui = fakeUi(); setActiveMeshUi(ui as never);
+    bindMeshHost({ chatIdForSession: () => null, instanceOf: () => null } as never);   // not live here any more: no chat, no open
+    (await import('../../src/main/ipc/session')).bindSessionOps({ destroySession: async () => false } as never);
+    expect(await closeAs('ended-old-tab', true)).toBe(false);
     expect(ui.closed).toEqual([]);
   });
   it('every caller of session.destroy in the app is known: only the person\'s own close actions pass userClose (a new caller fails here and must choose)', () => {
@@ -76,12 +83,12 @@ describe('only the person\'s own close travels (the default is: it does not)', (
     walk(root);
     // MoveChat appears twice: the move's old copy, and the same offer's "Continue on this device" (local, same reason as WatchChat)
     expect(hits.sort()).toEqual([
-      'App.tsx:local',                              // an abandoned start (pending tab), "Continue here" closing the watched copy, and the project-copy switch closing the restricted tab (and the new tab when its folder-trust question was declined) (a local close: nothing is told to other devices; the same chat is reopened at once)
+      'App.tsx:local',                              // a leftover old tab of a moved chat, closed without telling other devices (closeLeftoverTab); an abandoned start (pending tab), "Continue here" closing the watched copy, and the project-copy switch closing the restricted tab (and the new tab when its folder-trust question was declined) (a local close: nothing is told to other devices; the same chat is reopened at once)
       'components/buddy/BuddyChat.tsx:travels',     // the buddy's X is the person's own close
       'components/mesh/MoveChat.tsx:local',         // a move closing the old copy
       'components/mesh/WatchChat.tsx:local',        // "Continue on this device" (project missing): the engine started the chat HERE, so only this device's watching copy closes. WHY local: it must NOT close the chat on the person's other devices (the host still has it; the person did not close it)
       'hooks/usePhoneSessionActions.ts:travels',    // the session dropdown / tab X / close prompt / a phone
-    ].sort().concat([]).flatMap((x) => (x === 'App.tsx:local' ? ['App.tsx:local', 'App.tsx:local', 'App.tsx:local', 'App.tsx:local'] : x === 'components/mesh/MoveChat.tsx:local' ? [x, x] : [x])).sort());
+    ].sort().concat([]).flatMap((x) => (x === 'App.tsx:local' ? ['App.tsx:local', 'App.tsx:local', 'App.tsx:local', 'App.tsx:local', 'App.tsx:local'] : x === 'components/mesh/MoveChat.tsx:local' ? [x, x] : [x])).sort());
   });
 });
 

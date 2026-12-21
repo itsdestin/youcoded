@@ -16,12 +16,14 @@ import { createHandOverFollow, lingersAtHandOver, type HandOverFollow } from '..
 import { sendToClaudeCode } from '../src/renderer/state/submit-outgoing';
 import { writeComposerDraft } from '../src/renderer/components/composer-draft-recovery';
 import { savePendingQueueSend } from '../src/renderer/state/pending-queue-send';
-import { resetStrandedForTests } from '../src/renderer/state/stranded-text';
+import { resetChatDraftForTests, syncTabs } from '../src/renderer/state/chat-draft';
+import { getChatNotice } from '../src/renderer/state/chat-notice-store';
+import { raiseMovedAway, closeLeftoverTab, MOVED_NOTICE_MS } from '../src/renderer/state/hand-over-follow';
 import { chooseAfterDestroyedHere } from '../src/renderer/state/swap-tab';
 
 class NoopResizeObserver { observe() {} unobserve() {} disconnect() {} }
 let queueAction: ReturnType<typeof vi.fn> = vi.fn();
-let api: { expire(id: string): void; create(id: string): void; destroyed(id: string, focus?: string, handingOver?: boolean): void; select(id: string): void; selected(): string | null } | null = null;
+let api: { create(id: string, replaces?: string): void; destroyed(id: string, focus?: string, handingOver?: boolean): void; select(id: string): void; selected(): string | null } | null = null;
 
 /** The window's side of the three events, written the way App.tsx wires them (selection on create; the destroyed handler). */
 function Harness({ follow, only }: { follow: HandOverFollow; only?: boolean }) {
@@ -31,23 +33,23 @@ function Harness({ follow, only }: { follow: HandOverFollow; only?: boolean }) {
   const selRef = useRef<string | null>('Y'); selRef.current = sel;
   const idsRef = useRef<string[]>(ids); idsRef.current = ids;
   const waitRef = useRef<string | null>(null);
+  React.useEffect(() => { syncTabs(ids); }, [ids]);
   api = {
     // a new session is selected when it is created (App.selectCreatedSession)
-    create: useCallback((id: string) => { const show = follow.created(id, selRef.current); setIds((p) => [...p, id]); if (show) setSel(id); }, [follow]),
+    // `replaces`: the main process names the old tab in the creation itself (SessionInfo.replacesTab)
+    create: useCallback((id: string, replaces?: string) => { const show = follow.created(id, selRef.current, replaces, !!replaces && idsRef.current.includes(replaces)); setIds((p) => [...p, id]); if (show) setSel(id); }, [follow]),
     destroyed: useCallback((id: string, focus?: string, handingOver?: boolean) => {
       // the window's own make-before-break (App.tsx): the first half of a hand-over leaves the old tab on screen
-      if (lingersAtHandOver({ handingOver, replacedBy: focus ?? null, remote: false, known: idsRef.current.includes(id) })) { follow.destroyed({ id, focusId: null, selected: selRef.current, existingIds: idsRef.current, box: box.current, handingOver: true }); return; }
-      const out = follow.destroyed({ id, focusId: focus ?? null, selected: selRef.current, existingIds: idsRef.current, box: box.current });
+      if (lingersAtHandOver({ handingOver, replacedBy: focus ?? null, remote: false, known: idsRef.current.includes(id) })) { follow.destroyed({ id, focusId: null, selected: selRef.current, existingIds: idsRef.current }); return; }
+      const out = follow.destroyed({ id, focusId: focus ?? null, selected: selRef.current, existingIds: idsRef.current });
       if (out.select) setSel(out.select); else if (out.wait) waitRef.current = out.wait;
       setIds((p) => p.filter((x) => x !== id));
       setSel((cur) => chooseAfterDestroyedHere({ destroyedId: id, currentId: cur, remainingIds: idsRef.current.filter((x) => x !== id), focusSessionId: focus ?? null }));
     }, [follow]),
-    // the window's linger timer running out with nobody having named the replacement (App.tsx): the tab made while the old one was kept is taken to be it
-    expire: (id: string) => { const g = follow.expired(id); if (!g && (box.current?.readDraft(id) ?? '').trim() !== '') return; api!.destroyed(id, g ?? undefined); },
     select: (id: string) => setSel(id),
     selected: () => selRef.current,
   };
-  // like App.tsx: with no tab at all the chat area, message box included, is replaced by the empty screen
+  // like App.tsx (which also calls syncTabs with its list after every change): with no tab at all the chat area, message box included, is replaced by the empty screen
   return <ChatProvider><SkillProvider><span data-testid="sel">{sel}</span>{ids.length > 0 && sel ? <InputBar ref={box} sessionId={sel} provider="native" /> : <p>No active session</p>}</SkillProvider></ChatProvider>;
 }
 
@@ -60,7 +62,7 @@ beforeEach(() => {
   (global as any).ResizeObserver = NoopResizeObserver;
   (window as any).claude = { native: { supported: true, send: vi.fn() }, session: { sendInput: vi.fn(), queue: { action: queueAction } }, skills: { list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]), getChips: vi.fn().mockResolvedValue([]), getCuratedDefaults: vi.fn().mockResolvedValue([]) } };
 });
-afterEach(() => { cleanup(); api = null; resetStrandedForTests(); queueAction = vi.fn(); });
+afterEach(() => { cleanup(); api = null; resetChatDraftForTests(); queueAction = vi.fn(); });
 
 
 /** The person presses Enter on tab `id`: the box clears at once (as the real send does), and the computer's answer to the enqueue is held until `release` is called. */
@@ -119,14 +121,16 @@ describe('a message sent as the chat moves away is never lost (run 19 chunk B)',
     tab('W');
     await vi.waitFor(() => expect(boxEl().value).toBe('LATE-MSG-4'));
   });
-  it('the session had ALREADY ended on the computer (no hold any more): the answer is "unavailable", and the words are still in the new tab\'s box', async () => {
+  it('the computer answers "unavailable" (it cannot say whether it took the message): the outcome stays UNKNOWN, never "back in the box" (review 2)', async () => {
     render(<Harness follow={createHandOverFollow()} />);
     tab('X'); type('LATE-MSG-6');
     const send = pressEnter('X', 'LATE-MSG-6');
-    act(() => api!.destroyed('X'));                           // the old tab has ended, the replacement is not named yet
+    act(() => api!.destroyed('X', undefined, true));          // the old tab has ended (and is still listed, marked ended) while the answer was on its way
     await send.answer(GONE);
-    act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
-    await vi.waitFor(() => expect(boxEl().value).toBe('LATE-MSG-6'));
+    act(() => api!.create('W', 'X')); act(() => api!.destroyed('X', 'W'));
+    await vi.waitFor(() => expect(document.body.textContent).toMatch(/can.t tell if your message was sent/i));
+    expect(document.body.textContent).not.toMatch(/wasn.t sent/i);          // the host may well have recorded it
+    expect(getChatNotice('W')?.key).toBe('send-unconfirmed');
   });
   it('a draft the person has since typed in the new tab is never overwritten, and the refused words are added after it (never dropped)', async () => {
     render(<Harness follow={createHandOverFollow()} />);
@@ -200,8 +204,8 @@ describe('make before break: a message box exists at every moment of the swap (r
     check('KEEP-ME');
     type('KEEP-ME MORE');                                     // keystrokes in the gap are not lost
     check('KEEP-ME MORE');
-    act(() => api!.create('W'));                              // step 2: the watch tab appears
-    check('KEEP-ME MORE');
+    act(() => api!.create('W', 'X'));                         // step 2: the watch tab appears, named in its creation as the old tab's replacement
+    check('KEEP-ME MORE');                                     // (it is NOT selected: the old tab stays on screen until the swap)
     act(() => api!.destroyed('X', 'W'));                      // step 3: the old tab is named as replaced
     await vi.waitFor(() => expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe('KEEP-ME MORE'));
     expect(screen.getByTestId('sel')).toHaveTextContent('W');
@@ -228,7 +232,7 @@ describe('Enter on the old tab while it lingers (rig F7) and the sentence follow
     expect(queueAction.mock.calls.filter((c: any[]) => c[1]?.kind === 'enqueue')).toHaveLength(0);
     expect(sendInput).not.toHaveBeenCalled();                  // no terminal write to a session that is gone
     await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));
-    act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    act(() => api!.create('W', 'X')); act(() => api!.destroyed('X', 'W'));
     await vi.waitFor(() => expect(boxEl().value).toBe('F7-WORDS'));      // and in the new tab's box
     expect(screen.getByTestId('sel')).toHaveTextContent('W');
     await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));   // the sentence is on the NEW tab too
@@ -287,7 +291,7 @@ describe('phase table for assistant (native) chats: in the box with the sentence
     await vi.waitFor(() => expect(boxEl().value).toBe('NATIVE-F7'));
     expect(nativeSend).not.toHaveBeenCalled();
     sentence();
-    act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    act(() => api!.create('W', 'X')); act(() => api!.destroyed('X', 'W'));
     await vi.waitFor(() => expect(boxEl().value).toBe('NATIVE-F7'));
     expect(screen.getByTestId('sel')).toHaveTextContent('W');
     sentence();
@@ -358,17 +362,17 @@ describe('stale saved copies (rig K4, K5): the exact words just sent are what co
   it('typed words with nothing sent are carried exactly once to the new tab', async () => {
     render(<Harness follow={createHandOverFollow()} only />);
     tab('X'); type('TYPED-ONCE');
-    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W', 'X')); act(() => api!.destroyed('X', 'W'));
     await vi.waitFor(() => expect(boxEl().value).toBe('TYPED-ONCE'));
   });
 });
 
-describe('rig L11: words put back into the lingering old tab after the swap started are carried when it finally goes', () => {
+describe('rig L11: words put back into the lingering old tab after the swap started are in the new tab', () => {
   const sentence = () => expect(document.body.textContent).toMatch(/wasn.t sent/i);
-  it('Enter on the lingering tab, refused, then the replacement is named: the words (read live at that moment) are in the new tab', async () => {
+  it('Enter on the lingering tab, refused, then the replacement is named: the words (the one shared draft) are in the new tab, with the sentence', async () => {
     render(<Harness follow={createHandOverFollow()} only />);
     tab('X'); type('L11-WORDS');
-    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W'));       // swap started, nothing named yet
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W', 'X'));       // swap started, new tab named in its creation
     queueAction = vi.fn(); (window as any).claude.session.queue.action = queueAction;
     fireEvent.change(boxEl(), { target: { value: '' } });
     sendToClaudeCode({ sessionId: 'X', provider: 'claude', ptyText: 'L11-WORDS', content: 'L11-WORDS', paths: [], dispatch: vi.fn() });
@@ -378,17 +382,14 @@ describe('rig L11: words put back into the lingering old tab after the swap star
     expect(screen.getByTestId('sel')).toHaveTextContent('W');
     sentence();
   });
-  it('nobody ever names the replacement (the window was not told): when the linger runs out the words go to the tab made meanwhile', async () => {
+  it('a refusal that arrives AFTER the swap lands in the one draft and the sentence shows on the new tab (no tab guessing)', async () => {
     render(<Harness follow={createHandOverFollow()} only />);
-    tab('X'); type('L11-UNNAMED');
-    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W'));
-    queueAction = vi.fn(); (window as any).claude.session.queue.action = queueAction;
-    fireEvent.change(boxEl(), { target: { value: '' } });
-    sendToClaudeCode({ sessionId: 'X', provider: 'claude', ptyText: 'L11-UNNAMED', content: 'L11-UNNAMED', paths: [], dispatch: vi.fn() });
-    await vi.waitFor(() => expect(boxEl().value).toBe('L11-UNNAMED'));
-    act(() => api!.expire('X'));
-    await vi.waitFor(() => expect(boxEl().value).toBe('L11-UNNAMED'));
-    expect(screen.getByTestId('sel')).toHaveTextContent('W');
+    tab('X'); type('L11-LATE');
+    const send = pressEnter('X', 'L11-LATE');
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W', 'X')); act(() => api!.destroyed('X', 'W'));
+    await send.answer(MOVING);
+    await vi.waitFor(() => expect(boxEl().value).toBe('L11-LATE'));
+    sentence();
   });
 });
 
@@ -397,7 +398,7 @@ describe('focus through a move (rig: "the box lost focus to BODY")', () => {
     render(<Harness follow={createHandOverFollow()} only />);
     tab('X'); type('BODY-ENTER');
     boxEl().blur(); expect(document.activeElement).toBe(document.body);
-    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W', 'X')); act(() => api!.destroyed('X', 'W'));
     expect(document.activeElement).toBe(document.body);              // not pulled into the box by the swap
     const nativeSend = vi.fn(() => new Promise(() => {})); (window as any).claude.native.send = nativeSend;
     fireEvent.keyDown(document.body, { key: 'Enter' });
@@ -435,15 +436,16 @@ describe('the sentence does not linger (rig L)', () => {
   });
 });
 
-describe('rig M4: the watch tab could not be opened at all (refused "gone")', () => {
-  it('no replacement ever appears and words are in the box: the old tab stays, with its words, instead of an empty window', async () => {
-    render(<Harness follow={createHandOverFollow()} only />);
+describe('rig M4: the watch tab could not be opened at all (refused "gone"): no replacement is ever named, none is guessed', () => {
+  it('the old tab stays, with its words, instead of an empty window; a tab created meanwhile for something else is NOT taken for its replacement', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
     tab('X'); type('M4-WORDS');
-    act(() => api!.destroyed('X', undefined, true));          // the session ended; the open will be refused
-    act(() => api!.expire('X'));                              // the wait ran out and nothing was created
+    act(() => api!.destroyed('X', undefined, true));          // the session ended; the open will be refused, nothing names a replacement
+    act(() => api!.create('N'));                              // an unrelated tab appears meanwhile
+    tab('X');
+    expect(boxEl().value).toBe('M4-WORDS');                   // N's box did not take the words
+    tab('N'); expect(boxEl().value).toBe('');
     expect(document.querySelector('textarea')).not.toBeNull();
-    expect(boxEl().value).toBe('M4-WORDS');
-    expect(document.body.textContent).not.toMatch(/No active session/);
   });
   it('the words of a refused Enter in that situation are in the box that stays, with the sentence', async () => {
     render(<Harness follow={createHandOverFollow()} only />);
@@ -453,40 +455,124 @@ describe('rig M4: the watch tab could not be opened at all (refused "gone")', ()
     fireEvent.change(boxEl(), { target: { value: '' } });
     sendToClaudeCode({ sessionId: 'X', provider: 'claude', ptyText: 'M4-ENTER', content: 'M4-ENTER', paths: [], dispatch: vi.fn() });
     await vi.waitFor(() => expect(boxEl().value).toBe('M4-ENTER'));
-    act(() => api!.expire('X'));
     expect(boxEl().value).toBe('M4-ENTER');
     expect(document.body.textContent).toMatch(/wasn.t sent/i);
   });
-  it('the replacement is named later: the staying tab is replaced and its words are carried', async () => {
+  it('the replacement is named later: the staying tab is replaced and its words come along', async () => {
     render(<Harness follow={createHandOverFollow()} only />);
     tab('X'); type('M4-LATER');
-    act(() => api!.destroyed('X', undefined, true)); act(() => api!.expire('X'));
+    act(() => api!.destroyed('X', undefined, true));
     act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
     await vi.waitFor(() => expect(boxEl().value).toBe('M4-LATER'));
     expect(screen.getByTestId('sel')).toHaveTextContent('W');
   });
-  it('nothing in the box and no replacement: the tab goes (an empty dead tab is not worth keeping)', () => {
-    render(<Harness follow={createHandOverFollow()} only />);
+  it('unrelated new tabs stay selectable while an old tab waits: a person who chose another chat is not pulled back, and a new tab is shown as usual (review 4)', () => {
+    render(<Harness follow={createHandOverFollow()} />);
     tab('X');
-    act(() => api!.destroyed('X', undefined, true)); act(() => api!.expire('X'));
-    expect(document.querySelector('textarea')).toBeNull();
+    act(() => api!.destroyed('X', undefined, true));          // X waits to be named
+    act(() => api!.create('N'));                              // unrelated tab: selected on creation as always
+    expect(screen.getByTestId('sel')).toHaveTextContent('N');
+    tab('Y'); expect(screen.getByTestId('sel')).toHaveTextContent('Y');
+  });
+  it('the old tab says it cannot send here and offers to open the chat where it runs now; the offer is the one action', () => {
+    const open = vi.fn();
+    raiseMovedAway('X', 'claude-code:c1', open);
+    const n = getChatNotice('X')!;
+    expect(n.text).toBe("This chat moved to another device, so it can't take messages here.");
+    expect(n.actions).toHaveLength(1);
+    n.actions![0].onClick();
+    expect(open).toHaveBeenCalledWith('X', 'claude-code:c1');
+    raiseMovedAway('Z', undefined, open);                      // chat not known: the sentence alone, no button that cannot work
+    expect(getChatNotice('Z')!.actions).toBeUndefined();
+    expect(MOVED_NOTICE_MS).toBeGreaterThan(0);
   });
 });
 
-describe('rig N7: words typed as the tab swap happens are not lost', () => {
-  it('typing lands in the old box in the same instant the replacement is named: the words (and the carried ones) are in the new tab, once', async () => {
+describe('closing a leftover old tab (review 5)', () => {
+  it('a tab the engine ended is closed WITHOUT telling the person\'s other devices, and removed here', () => {
+    const destroy = vi.fn(); const removeLocally = vi.fn();
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X');
+    act(() => api!.destroyed('X', undefined, true));          // the engine ended it
+    expect(closeLeftoverTab('X', { destroy, removeLocally })).toBe(true);
+    expect(destroy).toHaveBeenCalledWith('X');                 // one argument: never { userClose: true }
+    expect(removeLocally).toHaveBeenCalledWith('X');
+  });
+  it('a live tab is not handled here (its X is the person closing the chat, as before)', () => {
+    const destroy = vi.fn(); const removeLocally = vi.fn();
+    expect(closeLeftoverTab('LIVE', { destroy, removeLocally })).toBe(false);
+    expect(destroy).not.toHaveBeenCalled(); expect(removeLocally).not.toHaveBeenCalled();
+  });
+});
+
+describe('rig N7: words typed as the tab swap happens are not lost, and deleted words stay deleted', () => {
+  it('typing lands in the same instant the replacement is named: the words are in the new tab, once', async () => {
     render(<Harness follow={createHandOverFollow()} only />);
     tab('X'); type('BASE');
-    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W'));
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W', 'X'));
     act(() => { api!.destroyed('X', 'W'); fireEvent.change(boxEl(), { target: { value: 'BASE plus more' } }); });
     await vi.waitFor(() => expect(boxEl().value).toBe('BASE plus more'));
     expect(screen.getByTestId('sel')).toHaveTextContent('W');
   });
-  it('the box was empty at the carry and the person types in the same instant: the new words arrive', async () => {
+  it('the box was empty at the swap and the person types in the same instant: the new words arrive', async () => {
     render(<Harness follow={createHandOverFollow()} only />);
     tab('X');
-    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W'));
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W', 'X'));
     act(() => { api!.destroyed('X', 'W'); fireEvent.change(boxEl(), { target: { value: 'ONLY-NEW' } }); });
     await vi.waitFor(() => expect(boxEl().value).toBe('ONLY-NEW'));
+  });
+  it('words DELETED while the swap happens stay deleted (the old "longer text wins" merge brought them back)', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('A LONG DRAFT THE PERSON THEN DELETES');
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W', 'X'));
+    act(() => { type('A'); api!.destroyed('X', 'W'); });         // deleted down to one letter as the replacement is named
+    await vi.waitFor(() => expect(screen.getByTestId('sel')).toHaveTextContent('W'));
+    expect(boxEl().value).toBe('A');
+    act(() => { type(''); });
+    expect(boxEl().value).toBe('');
+  });
+});
+
+describe('words are never shown in another chat (review: no wrong-chat carry)', () => {
+  it('the old tab\'s words go only to the tab the main process NAMED; an unrelated tab opened in between gets nothing', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('ONLY-FOR-THE-MOVED-CHAT');
+    act(() => api!.destroyed('X', undefined, true));
+    act(() => api!.create('N'));                                // unrelated, not named
+    act(() => api!.create('W', 'X')); act(() => api!.destroyed('X', 'W'));
+    tab('N'); expect(boxEl().value).toBe('');
+    tab('W'); expect(boxEl().value).toBe('ONLY-FOR-THE-MOVED-CHAT');
+  });
+  it('a refusal for the old tab, answered while the person is on ANOTHER chat, waits in the moved chat\'s draft and not in the chat on screen', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('NOT-FOR-Y');
+    const send = pressEnter('X', 'NOT-FOR-Y');
+    tab('Y');
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W', 'X')); act(() => api!.destroyed('X', 'W'));
+    await send.answer(MOVING);
+    expect(screen.getByTestId('sel')).toHaveTextContent('Y'); expect(boxEl().value).toBe('');
+    tab('W'); await vi.waitFor(() => expect(boxEl().value).toBe('NOT-FOR-Y'));
+  });
+});
+
+describe('a tab that is added again is never refused (review 6)', () => {
+  it('an "ended" mark left on an id is cleared when the id is ADDED to the tab list by any path (hydrate, adopt, restore, remote open: none runs the sessionCreated handler)', async () => {
+    const { noteEnded, isGone } = await import('../src/renderer/state/chat-draft');
+    noteEnded('Q'); expect(isGone('Q')).toBe(true);
+    syncTabs(['A']); syncTabs(['A', 'Q']);                     // Q appears in the list
+    expect(isGone('Q')).toBe(false);
+  });
+  it('and a single-device resume under that id is then NOT refused: the send reaches the queue', async () => {
+    const { noteEnded } = await import('../src/renderer/state/chat-draft');
+    noteEnded('Q'); syncTabs([]); syncTabs(['Q']);
+    queueAction = vi.fn(async (_s: string, a: { kind: string }) => (a.kind === 'identity' ? { status: 'identity', identity: { queueId: 'root', sendEpoch: 'epoch' } } : { status: 'queued' }));
+    (window as any).claude.session.queue.action = queueAction;
+    sendToClaudeCode({ sessionId: 'Q', provider: 'claude', ptyText: 'BACK', content: 'BACK', paths: [], dispatch: vi.fn() });
+    await vi.waitFor(() => expect(queueAction.mock.calls.some((c: any[]) => c[1]?.kind === 'enqueue')).toBe(true));
+  });
+  it('a tab that stays listed while ended is still refused (the mark is only for tabs the engine ended)', async () => {
+    const { noteEnded, isGone } = await import('../src/renderer/state/chat-draft');
+    syncTabs(['Z']); noteEnded('Z'); syncTabs(['Z']);
+    expect(isGone('Z')).toBe(true);
   });
 });

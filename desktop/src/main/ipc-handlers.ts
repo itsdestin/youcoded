@@ -397,8 +397,9 @@ export function registerIpcHandlers(
   // its answer is out; `hold` is told each recipient and may take the delivery.
   // WHY (two-computer run 19, last losses: Enter at 0.1 s and typing at 0.15 s vanished): a chat handed to another device ends its tab, and the new watch tab appears about 0.05-0.15 s later. In that gap a window whose only tab it was had NO
   // message box at all. The window is told, on the end-of-tab event itself, that this end is a hand-over (fourth value), so it keeps the old tab on screen until the new one is named (make before break, renderer/App.tsx).
-  const handingOver = new Set<string>();
-  const endedArgs = (sessionId: string, exitCode: number): unknown[] => handingOver.has(sessionId) ? [sessionId, exitCode, null, true] : [sessionId, exitCode];
+  // WHY the chat id rides along (fifth value): if the replacement tab is never named, the old tab stays and offers to open the chat where it runs now; it needs the chat's id for that.
+  const handingOver = new Map<string, string>();
+  const endedArgs = (sessionId: string, exitCode: number): unknown[] => handingOver.has(sessionId) ? [sessionId, exitCode, null, true, handingOver.get(sessionId)] : [sessionId, exitCode];
   const sendForSession = (sessionId: string, channel: string, args: any[], hold?: (windowId: number, deliver: () => void) => boolean) => {
     // WHY the registry answers this (one-core R5-1): windows and phones are both registry members, one audience question.
     const audience = windowRegistry?.resolveAudience(sessionId);
@@ -2655,7 +2656,7 @@ export function registerIpcHandlers(
     busy: (id) => runtime?.records.busy(id) ?? { reply: false, waiting: false },
     liveSessionIds: () => sessionManager.listSessions().filter((i) => i.status !== 'destroyed').map((i) => i.id),
     // the one place a session ends BECAUSE the chat moved away: mark it so the end-of-tab event says so (see endedArgs)
-    destroySession: async (sid) => { handingOver.add(sid); try { return await destroySession(sid); } finally { setTimeout(() => handingOver.delete(sid), 5000).unref?.(); } },
+    destroySession: async (sid, chat) => { handingOver.set(sid, chat ?? ''); try { return await destroySession(sid); } finally { setTimeout(() => handingOver.delete(sid), 5000).unref?.(); } },
     // WHY the fallbacks (rig L11: "handover-session-ended window -1"): a session with no owning window (and nothing watching it) sends its events to the leader window (sendForSession's own rule). The move must name the same window, or nobody tells it which tab replaced the ended one
     // and the old tab waits out its whole linger (2.7 s) before the words are carried.
     ownerOf: (id) => windowRegistry?.getOwner(id) ?? windowRegistry?.resolveAudience(id).windowIds[0] ?? windowRegistry?.getLeaderId() ?? (!mainWindow.isDestroyed() ? mainWindow.webContents.id : null) ?? null,

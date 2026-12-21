@@ -150,7 +150,7 @@ export class RemoteChats {
    * Show a chat that runs on another device in a window: waits for the host's first fill, then announces the chat to the window as an ordinary new session. Fails by name
    * when the host will not serve it (not hosted, gone, too old, unreachable) and closes the proxy so nothing keeps listening.
    */
-  async show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native' } = {}): Promise<ShowResult> {
+  async show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native'; replacesTab?: string } = {}): Promise<ShowResult> {
     const windowId = o.windowId ?? this.#d.defaultWindowId();
     if (windowId == null) { proxy.close(); return { ok: false, reason: 'no-window' }; }
     const filled = await new Promise<{ reply: Extract<OpenReply, { ok: true }> } | { reason: string }>((resolve) => {
@@ -170,6 +170,8 @@ export class RemoteChats {
     const info: SessionInfo = {
       id: sessionId, name: o.name ?? 'Chat on another device', cwd: o.cwd ?? '', permissionMode: 'normal' as SessionInfo['permissionMode'], skipPermissions: false,
       status: 'active', createdAt: Date.now(), provider: o.provider ?? 'claude',
+      // WHY named here (not guessed later by the window): the tab this one replaces is known only to the main process; the window links the two tabs' message boxes from this, in the same step that shows the new tab
+      ...(o.replacesTab ? { replacesTab: o.replacesTab } : {}),
     };
     const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: true, asks: new Set(), unconfirmed: new Map(), following: null, status: null, off: () => undefined };
     this.trackFill(e, filled.reply);

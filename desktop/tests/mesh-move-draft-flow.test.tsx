@@ -11,6 +11,7 @@ import { SkillProvider } from '../src/renderer/state/skill-context';
 import InputBar, { type InputBarHandle } from '../src/renderer/components/InputBar';
 import { createHandOverFollow, type HandOverFollow } from '../src/renderer/state/hand-over-follow';
 import { chooseAfterDestroyedHere } from '../src/renderer/state/swap-tab';
+import { resetChatDraftForTests } from '../src/renderer/state/chat-draft';
 
 class NoopResizeObserver { observe() {} unobserve() {} disconnect() {} }
 let api: { create(id: string): void; destroyed(id: string, focus?: string): void; select(id: string): void; selected(): string | null } | null = null;
@@ -27,7 +28,7 @@ function Harness({ follow }: { follow: HandOverFollow }) {
     // a new session is selected when it is created (App.selectCreatedSession)
     create: useCallback((id: string) => { follow.created(id, selRef.current); setIds((p) => [...p, id]); setSel(id); }, [follow]),
     destroyed: useCallback((id: string, focus?: string) => {
-      const out = follow.destroyed({ id, focusId: focus ?? null, selected: selRef.current, existingIds: idsRef.current, box: box.current });
+      const out = follow.destroyed({ id, focusId: focus ?? null, selected: selRef.current, existingIds: idsRef.current });
       if (out.select) setSel(out.select); else if (out.wait) waitRef.current = out.wait;
       setIds((p) => p.filter((x) => x !== id));
       setSel((cur) => chooseAfterDestroyedHere({ destroyedId: id, currentId: cur, remainingIds: idsRef.current.filter((x) => x !== id), focusSessionId: focus ?? null }));
@@ -46,7 +47,7 @@ beforeEach(() => {
   (global as any).ResizeObserver = NoopResizeObserver;
   (window as any).claude = { native: { supported: true, send: vi.fn() }, session: { sendInput: vi.fn() }, skills: { list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]), getChips: vi.fn().mockResolvedValue([]), getCuratedDefaults: vi.fn().mockResolvedValue([]) } };
 });
-afterEach(() => { cleanup(); api = null; });
+afterEach(() => { cleanup(); api = null; resetChatDraftForTests(); });
 
 describe('the window that lost a chat to a move (engine events from the run logs)', () => {
   it('on a DIFFERENT chat: stays there, and the typed text of the old tab is waiting in the new tab', () => {

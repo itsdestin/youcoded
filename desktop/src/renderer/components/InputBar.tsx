@@ -47,7 +47,7 @@ import { buildOutgoingMessage } from './outgoing-message';
 import { sendToClaudeCode, sendToNative, putWordsBack, retainFailedOutgoing, canDrawSendNow, RESTORE_UNSENT_EVENT, LATE_DELIVERED_EVENT } from '../state/submit-outgoing';
 import { sendClaudeCommand } from '../state/claude-control';
 import { clearRecoveryDraft } from '../state/draft-recovery';
-import { registerComposer, mergeWords, isGone, isReplacementOf } from '../state/stranded-text';
+import { registerComposer, mergeWords, draftKeyOf } from '../state/chat-draft';
 import { raiseNotice } from '../state/raise-notice';
 import { MESSAGE_NOT_SENT_BACK_IN_BOX } from '../utils/notice-words';
 import { readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
@@ -178,9 +178,11 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   draftAuthority.current.session(sessionId);
   // WHY: crash recovery and queue checkout share the same synchronous draft authority;
   // restored text/files must block a late edit response just like newly typed input.
-  const [text, setTextState] = useState(() => readComposerDraft(`composer:${sessionId}`)?.text ?? '');
+  // WHY the draft KEY, not the tab id (state/chat-draft.ts): a chat's tabs share one draft, so the words are stored and read under the key.
+  const draftKey = draftKeyOf(sessionId);
+  const [text, setTextState] = useState(() => readComposerDraft(`composer:${draftKey}`)?.text ?? '');
   const [attachments, setAttachmentsState] = useState<Attachment[]>(() =>
-    (readComposerDraft(`composer:${sessionId}`)?.attachments ?? []).map((path) =>
+    (readComposerDraft(`composer:${draftKey}`)?.attachments ?? []).map((path) =>
       ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })));
   const textValue = useRef(text); const filesValue = useRef<Attachment[]>(attachments);
   const initialDraftAuthority = useRef(false);
@@ -342,52 +344,63 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const activeSessionRef = useRef(sessionId);
   activeSessionRef.current = sessionId;
   const prevSessionRef = useRef<string>(sessionId);
+  const prevKeyRef = useRef<string>(draftKey);
   const skipDraftSaveRef = useRef(false);
   const movedDraftFromRef = useRef<string | null>(null);
   useEffect(() => {
     const prev = prevSessionRef.current;
+    const prevKey = prevKeyRef.current;
     draftStorageSession.current=null;
-    if (prev === sessionId) {
+    if (prev === sessionId && prevKey === draftKey) {
       const transfer=readQueueTransferDraft(sessionId);const pending=pendingQueueSend(sessionId);
       const recovered=transfer??(pending?{text:pending.payload.originalText,files:pending.payload.attachments}:undefined);
       if(recovered&&draftAuthority.current.snapshot().empty){setText(tokenizeComposeRefs(recovered.text));setAttachments(recovered.files.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)})));}
       draftStorageSession.current=sessionId;return;
     }
-    // Save outgoing session's draft (read DOM directly to avoid stale closure)
-    const outgoingText = inputRef.current?.value ?? text;
-    if (movedDraftFromRef.current === prev) {
-      movedDraftFromRef.current = null;
-    } else if (outgoingText || attachments.length > 0) {
-      draftsRef.current.set(prev, { text: outgoingText, attachments });
-      writeComposerDraft(`composer:${prev}`, { text: outgoingText, attachments: settled(attachments) });
+    // WHY nothing is saved, loaded or merged when only the TAB changes (the chat moved to another device and the window swaps its old tab for the new one): both tabs are views of ONE draft (state/chat-draft.ts), so the box keeps exactly
+    // what the person sees. This replaces the swap-time "carry" and the "longer text wins" merge, which brought back text the person had deleted during the swap.
+    if (prevKey === draftKey) {
+      const live = inputRef.current?.value ?? textValue.current;
+      setText(live); setAttachments(filesValue.current);   // (the queue's draft authority restarts on a new tab id; tell it what the box holds)
+      draftStorageSession.current=sessionId;prevSessionRef.current = sessionId;
+      return;
+    }
+    if (prev !== sessionId) {
+      // Save outgoing session's draft (read DOM directly to avoid stale closure)
+      const outgoingText = inputRef.current?.value ?? text;
+      if (movedDraftFromRef.current === prev) {
+        movedDraftFromRef.current = null;
+      } else if (outgoingText || attachments.length > 0) {
+        draftsRef.current.set(prevKey, { text: outgoingText, attachments });
+        writeComposerDraft(`composer:${prevKey}`, { text: outgoingText, attachments: settled(attachments) });
+      } else {
+        draftsRef.current.delete(prevKey);
+        clearRecoveryDraft(`composer:${prevKey}`);
+      }
     } else {
-      draftsRef.current.delete(prev);
-      clearRecoveryDraft(`composer:${prev}`);
+      // the SAME tab was given a shared draft after it was shown (state/chat-draft.ts shareDraft already folded its own words into it): show that draft
+      draftsRef.current.delete(prevKey);
     }
     // WHY: this commit still holds the outgoing state. Do not journal it under the incoming id.
     skipDraftSaveRef.current = true;
     const transfer=readQueueTransferDraft(sessionId);const pending=pendingQueueSend(sessionId);
-    const saved = readComposerDraft(`composer:${sessionId}`);
+    const saved = readComposerDraft(`composer:${draftKey}`);
     const recovered=transfer??(pending?{text:pending.payload.originalText,files:pending.payload.attachments}:undefined);
-    const restored = draftsRef.current.get(sessionId) ?? (saved ? {
+    const restored = draftsRef.current.get(draftKey) ?? (saved ? {
       text: saved.text, attachments: (saved.attachments ?? []).map((path) =>
         ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })),
     } : recovered ? {text:tokenizeComposeRefs(recovered.text),attachments:recovered.files.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)}))} : undefined);
-    // WHY (rig N7: words typed a moment after the tab swap began were nowhere): the carry reads the old tab's box when the replacement is NAMED, but typing can still land in the old box between that and this switch. This runs as the box leaves the old tab; if
-    // the tab it goes to REPLACES the old one, whatever the old box holds now (read from the box itself, just above) comes along: the longer of what was carried and what is in the box, never both.
-    let nextText = restored?.text ?? '';
-    if (isReplacementOf(prev, sessionId) && outgoingText.trim()) nextText = !nextText.trim() ? outgoingText : outgoingText.includes(nextText) ? outgoingText : mergeWords(nextText, outgoingText);
-    setText(nextText);
+    setText(restored?.text ?? '');
     setAttachments(restored?.attachments ?? []);
-    draftStorageSession.current=sessionId;prevSessionRef.current = sessionId;
+    draftStorageSession.current=sessionId;prevSessionRef.current = sessionId;prevKeyRef.current = draftKey;
   // ESLint needs `--` before the reason; without it the whole trailing phrase is
   // parsed as part of the rule name and the directive silently does nothing.
-  }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps -- intentionally reads text/attachments from refs
+  }, [sessionId, draftKey]); // eslint-disable-line react-hooks/exhaustive-deps -- intentionally reads text/attachments from refs
 
   useEffect(() => {
     if (skipDraftSaveRef.current) { skipDraftSaveRef.current = false; return; }
-    writeComposerDraft(`composer:${sessionId}`, { text, attachments: settled(attachments) });
-  }, [sessionId, text, attachments]);
+    writeComposerDraft(`composer:${draftKey}`, { text, attachments: settled(attachments) });
+  }, [draftKey, text, attachments]);
 
   // WHY (rig L: "Your message wasn't sent. It's back in the box." stayed into later tries): the sentence is about words in THIS box. When the box is emptied (the person deleted them, or they were sent) it no longer says anything true.
   // Only text changes are watched (never the tab change), so a sentence raised for words still on their way into a box is not cleared before they arrive.
@@ -404,7 +417,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     if ((!initialInput?.trim() && !initialAttachments?.length) || consumedPrefillIds.current.has(sessionId)) return;
     consumedPrefillIds.current.add(sessionId);
     // WHY: an old startup prefill must not replace newer unsent text recovered after a crash.
-    if (readComposerDraft(`composer:${sessionId}`)) return;
+    if (readComposerDraft(`composer:${draftKey}`)) return;
     // Bound the set to prevent unbounded growth over long app lifetimes.
     // Oldest entries can't be re-triggered because their session IDs are
     // no longer active in the session list.
@@ -458,7 +471,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       return true;
     },
     clear: () => {
-      clearRecoveryDraft(`composer:${sessionId}`);
+      clearRecoveryDraft(`composer:${draftKey}`);
       setText('');
       setAttachments([]);
       if (inputRef.current) inputRef.current.style.height = 'auto';
@@ -481,13 +494,14 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       if (active && active !== document.body && active !== el && !active.closest('[data-session-strip]')) return;
       el.focus({ preventScroll: true });
     },
-    readDraft: (id = sessionId) => id === sessionId ? (inputRef.current?.value ?? text) : (draftsRef.current.get(id)?.text ?? ''),
-    hasUnsettledAttachments: (id = sessionId) => (id === sessionId ? attachments : draftsRef.current.get(id)?.attachments ?? []).some((a) => !!a.upload),
+    // (ids go through their draft key: a tab that shares the shown tab's draft IS the box in front of the person)
+    readDraft: (id = sessionId) => draftKeyOf(id) === draftKey ? (inputRef.current?.value ?? text) : (draftsRef.current.get(draftKeyOf(id))?.text ?? ''),
+    hasUnsettledAttachments: (id = sessionId) => (draftKeyOf(id) === draftKey ? attachments : draftsRef.current.get(draftKeyOf(id))?.attachments ?? []).some((a) => !!a.upload),
     readDraftPayload: (id = sessionId) => {
-      if (id === sessionId) return { text: inputRef.current?.value ?? text, attachments: settled(attachments) };
+      if (draftKeyOf(id) === draftKey) return { text: inputRef.current?.value ?? text, attachments: settled(attachments) };
       // WHY the saved copy as the fallback (run 19: words typed in a chat's tab vanished when a move swapped the tab): this box keeps other tabs' drafts in memory only while it stays mounted. When the window unmounts and
       // remounts the box during the swap, that memory is new and empty, but every change of a draft is also saved under its tab's id, and that copy survives.
-      const draft = draftsRef.current.get(id) ?? savedDraftOf(id);
+      const draft = draftsRef.current.get(draftKeyOf(id)) ?? savedDraftOf(draftKeyOf(id));
       return { text: draft?.text ?? '', attachments: settled(draft?.attachments ?? []) };
     },
     transferDraft: (fromId, toId) => {
@@ -690,21 +704,22 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     return () => window.removeEventListener('buddy:attach-file', listener);
   }, [addFiles]);
 
-  // WHY (run 19, one source of truth): a refused send hands its words to the draft of the chat's CURRENT tab through here (state/stranded-text.ts appendDraft). For the tab on screen they go into the live box (added after what is there, never over it);
-  // for another tab, into that tab's remembered draft and its saved copy, which this box reads when it shows that tab.
+  // WHY (one draft per chat, state/chat-draft.ts): a refused send hands its words to the chat's draft through here. If this box shows that draft they go into the live box (added after what is there, never over it);
+  // otherwise into the draft's remembered copy and saved copy, which this box reads when it shows it.
+  const draftKeyRef = useRef(draftKey); draftKeyRef.current = draftKey;
   useEffect(() => registerComposer({
-    append: (tab, words, paths) => {
+    append: (key, words, paths) => {
       const shown = tokenizeComposeRefs(words);
       const mk = (ps: string[]) => ps.map(path => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }));
-      if (tab === activeSessionRef.current) {
+      if (key === draftKeyRef.current) {
         setText((cur) => mergeWords(cur, shown));
         if (paths.length) setAttachments((cur) => [...cur, ...mk(paths.filter(p => !cur.some(a => a.path === p)))]);
         return;
       }
-      const have = draftsRef.current.get(tab) ?? savedDraftOf(tab);
+      const have = draftsRef.current.get(key) ?? savedDraftOf(key);
       const merged = { text: mergeWords(have?.text ?? '', shown), attachments: [...(have?.attachments ?? []), ...mk(paths.filter(p => !(have?.attachments ?? []).some(a => a.path === p)))] };
-      draftsRef.current.set(tab, merged);
-      writeComposerDraft(`composer:${tab}`, { text: merged.text, attachments: settled(merged.attachments) });
+      draftsRef.current.set(key, merged);
+      writeComposerDraft(`composer:${key}`, { text: merged.text, attachments: settled(merged.attachments) });
     },
   }), [setText, setAttachments]);
 
@@ -713,7 +728,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   useEffect(() => {
     const listener = (e: Event) => {
       const d = (e as CustomEvent<{ sessionId?: string; text?: string; paths?: string[]; restored?: boolean }>).detail;
-      if ((!d?.text && !d?.paths?.length) || d.sessionId !== sessionId || d.sessionId !== draftAuthority.current.snapshot().sessionId || !draftAuthority.current.snapshot().empty) return;
+      if ((!d?.text && !d?.paths?.length) || !d.sessionId || draftKeyOf(d.sessionId) !== draftKeyOf(sessionId) || sessionId !== draftAuthority.current.snapshot().sessionId || !draftAuthority.current.snapshot().empty) return;
       // Restored text carries sent-form reference markers; show them as chips again, not raw marker text.
       setText(tokenizeComposeRefs(d.text ?? ''));
       if(d.paths)setAttachments(d.paths.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)})));
@@ -730,11 +745,12 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       const d = (e as CustomEvent<{ sessionId?: string; text?: string }>).detail;
       if (!d?.text || !d.sessionId) return;
       const words = tokenizeComposeRefs(d.text);
-      if (d.sessionId !== sessionId) {
+      if (draftKeyOf(d.sessionId) !== draftKeyOf(sessionId)) {
         // the chat is not on screen: its SAVED draft (kept while it is away, and on disk) must not keep words that were delivered, or they could be sent again by accident. Only if it still holds exactly those words.
-        const kept = draftsRef.current.get(d.sessionId);
-        if (kept && kept.text === words) { draftsRef.current.delete(d.sessionId); }
-        if (readComposerDraft(`composer:${d.sessionId}`)?.text === words) { writeComposerDraft(`composer:${d.sessionId}`, { text: '', attachments: [] }); clearRecoveryDraft(`composer:${d.sessionId}`); }
+        const key = draftKeyOf(d.sessionId);
+        const kept = draftsRef.current.get(key);
+        if (kept && kept.text === words) { draftsRef.current.delete(key); }
+        if (readComposerDraft(`composer:${key}`)?.text === words) { writeComposerDraft(`composer:${key}`, { text: '', attachments: [] }); clearRecoveryDraft(`composer:${key}`); }
         return;
       }
       if (words !== (inputRef.current?.value ?? textRef.current)) return;
@@ -1037,9 +1053,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           const out = await sendToNative({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant, sendId: heldSendId });
           if (out.status !== 'failed') return; // sent / queued / unsure: the bubble (or the host's queue strip) says it, and an unsure one says so on itself
           reportSendFailure(sessionId, out.result, (message) => onToast?.(message)); // not-sent / can't-tell go to this chat's strip; held-back keeps its toast
-          // WHY (native chats move between devices too): a refusal for a chat that is moving, or whose tab has ended, hands the words back by the one shared rule (state/submit-outgoing.ts putWordsBack): into the box of the chat's CURRENT tab
-          // (the window may already have swapped this tab for the watch tab, and the retained-bubble recovery below would die with the old tab), kept for the replacement when no box is there yet, with the usual sentence.
-          if (isGone(sessionId) || (out.result?.status === 'failed' && out.result.reason === 'moving')) { putWordsBack({ sessionId, text: effectiveMessage, paths: files.map((f) => f.path) }); return; }
+          // WHY (native chats move between devices too): a DEFINITE refusal (the host said the chat is moving, or the send was refused before it left because the tab had ended) hands the words back by the one shared rule
+          // (state/submit-outgoing.ts putWordsBack): into the chat's one draft, with the usual sentence. Nothing else counts: what the tab's state is when the answer arrives says nothing about what happened to THIS send (review 2).
+          if (out.result?.status === 'failed' && out.result.reason === 'moving') { putWordsBack({ sessionId, text: effectiveMessage, paths: files.map((f) => f.path) }); return; }
           if (activeSessionRef.current !== sessionId || (inputRef.current?.value ?? textRef.current).trim() || attachmentsRef.current.length) {
             retainFailedOutgoing({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map(file => file.path), dispatch }, out);
             return;
@@ -1141,12 +1157,12 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     if (voicePhaseRef.current !== 'idle') void voiceCancelRef.current();
     setText('');
     setAttachments([]);
-    draftsRef.current.delete(sessionId); // Clear stored draft after sending
-    clearRecoveryDraft(`composer:${sessionId}`);
+    draftsRef.current.delete(draftKey); // Clear stored draft after sending
+    clearRecoveryDraft(`composer:${draftKey}`);
     onCloseDrawer?.();
     // Reset height after clearing
     if (inputRef.current) inputRef.current.style.height = 'auto';
-  }, [text, attachments, sendMessage, sendBlocked, onCloseDrawer, sessionId]);
+  }, [text, attachments, sendMessage, sendBlocked, onCloseDrawer, sessionId, draftKey]);
 
   // Keep sendRef pointing at the latest send so the global keydown handler
   // (which can't depend on send without thrashing the listener) stays current
@@ -1174,7 +1190,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // A chat another device runs has no terminal here: the words stay in the box with a plain sentence instead of going to nothing.
       if (isWatchedChat(sessionId)) { onToast?.(watchedNoticeText()); return; }
       window.claude.session.sendInput(sessionId, val + '\r');
-      clearRecoveryDraft(`composer:${sessionId}`);
+      clearRecoveryDraft(`composer:${draftKey}`);
       setText('');
       if (inputRef.current) {
         inputRef.current.value = '';
@@ -1522,7 +1538,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
                   const val = inputRef.current?.value ?? text;
                   if (isWatchedChat(sessionId)) { onToast?.(watchedNoticeText()); return; }
                   window.claude.session.sendInput(sessionId, val + '\r');
-                  clearRecoveryDraft(`composer:${sessionId}`);
+                  clearRecoveryDraft(`composer:${draftKey}`);
                   setText('');
                   if (inputRef.current) {
                     inputRef.current.value = '';
