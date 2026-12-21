@@ -158,6 +158,19 @@ describe('pins', () => {
 });
 
 describe('data', () => {
+  it('keeps a copy of damaged data before saving over it, and will not serve unreadable data as none', async () => {
+    const dir = await writePage(personal, 'notes');
+    await fs.writeFile(path.join(dir, 'data.json'), '{"data":');
+    expect(await store.setData('personal:notes', 2)).toEqual({ ok: true });
+    const copy = (await fs.readdir(dir)).find((n) => n.startsWith('data.json.damaged-'))!;
+    expect(await fs.readFile(path.join(dir, copy), 'utf8')).toBe('{"data":');
+    await fs.rm(path.join(dir, 'data.json'));
+    await fs.mkdir(path.join(dir, 'data.json'));
+    const loaded = await store.get('personal:notes');
+    expect(loaded.ok).toBe(false);
+    expect(await store.setData('personal:notes', 3)).toMatchObject({ ok: false });
+  });
+
   it('writes an envelope with savedAt, refuses over the cap and for an unknown page, and leaves the html stamp alone', async () => {
     const dir = await writePage(personal, 'notes');
     const before = (await store.list())[0].htmlStamp;

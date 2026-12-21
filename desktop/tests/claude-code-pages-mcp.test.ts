@@ -125,11 +125,20 @@ describe('the page-data tools', () => {
     expect(dataOf(personal, 'money')).toEqual({ accounts: [{ id: 'm1', balance: 1 }] });
   });
 
-  it('refuses a page it cannot find, and anything over 1 MB', async () => {
+  it('leaves a damaged data file as it is', async () => {
+    page(personal, 'money', 'Money', {});
+    const file = path.join(personal, 'money', 'data.json');
+    writeFileSync(file, '{"data":');
+    const r = await start([personal]).call('UpdatePageData', { page: 'money', changes: [{ op: 'set', path: ['x'], value: 1 }] });
+    expect(r.isError).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe('{"data":');
+  });
+
+  it('refuses a page it cannot find, and anything over the size cap', async () => {
     page(personal, 'money', 'Money', {});
     const { call } = start([personal]);
     expect((await call('UpdatePageData', { page: '../../etc', changes: [{ op: 'set', path: ['x'], value: 1 }] })).isError).toBe(true);
-    const big = await call('UpdatePageData', { page: 'money', changes: [{ op: 'set', path: ['blob'], value: 'x'.repeat(1_100_000) }] });
-    expect(big.text).toContain('more than 1 MB');
+    const big = await call('UpdatePageData', { page: 'money', changes: [{ op: 'set', path: ['blob'], value: 'x'.repeat(16_100_000) }] });
+    expect(big.text).toContain('more than 16 MB');
   });
 });

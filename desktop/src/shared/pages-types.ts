@@ -450,9 +450,11 @@ export interface PageDocument extends PageSummary {
   data: unknown | null;
 }
 
-/** Largest `data.json` the host will write, checked in the renderer before
- *  posting and in main before writing (design review F4). */
-export const MAX_PAGE_DATA_BYTES = 1_000_000;
+/** Largest `data.json` the host will write, checked in the renderer before posting and in main
+ *  before writing. Kept well under the 50 MB remote message and sync file limits, and under
+ *  the 32 MB a slow remote device may have waiting before it is disconnected. */
+export const MAX_PAGE_DATA_BYTES = 16_000_000;
+export const PAGE_DATA_TOO_BIG = 'A page can keep at most 16 MB of saved data.';
 
 /** Why a page could not be shown. Specific and accurate when known
  *  (docs/error-message-standards.md); the host never invents a cause. */
@@ -494,13 +496,15 @@ export type PageVideoCall = PageSocketCall & { video: string };
 export type PageVideoStartResult = { ok: true; video: string } | { ok: false; message: string };
 export const PAGE_VIDEO_CHANNELS = { start: 'pages:video-start', stop: 'pages:video-stop', ping: 'pages:video-ping' } as const;
 
+export type PageSaveResult = { ok: true } | { ok: false; message: string; final?: boolean };
+
 export interface PagesBridge {
   list: () => Promise<PageSummary[]>;
   get: (id: string) => Promise<{ ok: true; page: PageDocument } | { ok: false; failure: PageLoadFailure }>;
   setPinned: (id: string, pinned: boolean) => Promise<PageSummary[]>;
   /** Writes the page's own data beside it (`data.json`, later save wins).
-   *  Refused over MAX_PAGE_DATA_BYTES or for an unknown page. */
-  setData: (id: string, data: unknown) => Promise<{ ok: true } | { ok: false; message: string }>;
+   *  Refused over MAX_PAGE_DATA_BYTES or for an unknown page; `final` means retrying cannot help. */
+  setData: (id: string, data: unknown) => Promise<PageSaveResult>;
   /** Fires with the fresh list whenever a page is added, rewritten, renamed,
    *  pinned or removed — on this device or arriving by sync. Returns the
    *  unsubscribe. */

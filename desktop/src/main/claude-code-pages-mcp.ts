@@ -36,7 +36,7 @@ var fsp = fs.promises;
 var path = require('path');
 
 var PROTOCOL_FALLBACK = '2025-06-18';
-var MAX_BYTES = 1000000;           // pages-types.ts MAX_PAGE_DATA_BYTES
+var MAX_BYTES = 16000000;          // pages-types.ts MAX_PAGE_DATA_BYTES
 var LONG_TEXT = 600;               // longer strings are summarised when read (logos, pictures)
 var LOCK_RETRY_MS = 10, LOCK_MAX_WAIT_MS = 3000, LOCK_STALE_MS = 30000; // cas-write.ts
 var ROOTS = [];
@@ -272,13 +272,13 @@ function callTool(id, params) {
       if (!p) return text(id, 'No page called "' + String(a.page) + '". Use ListPages to see them.', true);
       var target = path.join(p.dir, 'data.json'), said = [], problem = null;
       return mutateUnderLock(target, function (onDisk) {
-        var env = null; try { env = onDisk ? JSON.parse(onDisk) : null; } catch (e) { env = null; }
+        var env = null; try { env = onDisk ? JSON.parse(onDisk) : null; } catch (e) { problem = 'its saved data file is damaged'; return null; }
         // One change failing leaves the file exactly as it was: all of them, or none.
         var data = JSON.parse(JSON.stringify(env && typeof env === 'object' && 'data' in env && env.data !== null ? env.data : {}));
         try { a.changes.forEach(function (c) { said.push(apply(data, c)); }); }
         catch (e) { problem = messageOf(e); return null; }
         var body = JSON.stringify({ savedAt: new Date().toISOString(), data: data });
-        if (Buffer.byteLength(body, 'utf8') > MAX_BYTES) { problem = 'that would make the page keep more than 1 MB'; return null; }
+        if (Buffer.byteLength(body, 'utf8') > MAX_BYTES) { problem = 'that would make the page keep more than 16 MB'; return null; }
         return body;
       }).then(function (r) {
         if (problem) return text(id, 'Nothing was changed on ' + p.name + ': ' + problem + '.', true);
