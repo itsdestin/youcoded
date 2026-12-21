@@ -395,6 +395,10 @@ export function registerIpcHandlers(
   // remote-created sessions during Phase 1).
   // WHY `hold` (one-core R5-2): a window that is being filled with this session (session-open.ts) keeps what it would receive until
   // its answer is out; `hold` is told each recipient and may take the delivery.
+  // WHY (two-computer run 19, last losses: Enter at 0.1 s and typing at 0.15 s vanished): a chat handed to another device ends its tab, and the new watch tab appears about 0.05-0.15 s later. In that gap a window whose only tab it was had NO
+  // message box at all. The window is told, on the end-of-tab event itself, that this end is a hand-over (fourth value), so it keeps the old tab on screen until the new one is named (make before break, renderer/App.tsx).
+  const handingOver = new Set<string>();
+  const endedArgs = (sessionId: string, exitCode: number): unknown[] => handingOver.has(sessionId) ? [sessionId, exitCode, null, true] : [sessionId, exitCode];
   const sendForSession = (sessionId: string, channel: string, args: any[], hold?: (windowId: number, deliver: () => void) => boolean) => {
     // WHY the registry answers this (one-core R5-1): windows and phones are both registry members, one audience question.
     const audience = windowRegistry?.resolveAudience(sessionId);
@@ -1030,7 +1034,7 @@ export function registerIpcHandlers(
     if (result) {
       // Explicit user-initiated destroy → treat as clean exit (0). The
       // reducer no-ops clean exits unless a turn was in flight.
-      sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, 0]);
+      sendForSession(sessionId, IPC.SESSION_DESTROYED, endedArgs(sessionId, 0));
       windowRegistry?.endSession(sessionId); // the session is over: windows' AND phones' interest ends (R5-3)
       // Welcome back (design §2): this is the session's own X — untrack it so
       // it is NOT offered back next launch. Deliberately NOT in
@@ -1162,7 +1166,7 @@ export function registerIpcHandlers(
       if (sessionManager.isShuttingDown() && /Unknown queue/.test(String(error))) log('INFO','ClaudeQueue','Queue already closed during shutdown (expected)',{sessionId});
       else log('WARN','ClaudeQueue','Queue close failed',{error:String(error)});
     });
-    sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode]);
+    sendForSession(sessionId, IPC.SESSION_DESTROYED, endedArgs(sessionId, exitCode));
     runtime.records.drop(sessionId); // the session is over: its record goes with it (one-core R5-1)
     liveFacts.forget(sessionId);
     screens.forget(sessionId);
@@ -2650,7 +2654,8 @@ export function registerIpcHandlers(
   bindMoveHost(makeMoveHost({
     busy: (id) => runtime?.records.busy(id) ?? { reply: false, waiting: false },
     liveSessionIds: () => sessionManager.listSessions().filter((i) => i.status !== 'destroyed').map((i) => i.id),
-    destroySession,
+    // the one place a session ends BECAUSE the chat moved away: mark it so the end-of-tab event says so (see endedArgs)
+    destroySession: async (sid) => { handingOver.add(sid); try { return await destroySession(sid); } finally { setTimeout(() => handingOver.delete(sid), 5000).unref?.(); } },
     ownerOf: (id) => windowRegistry?.getOwner(id) ?? null,
     createSession: (opts) => createSession(null, opts),
     // WHY under the app's own data folder, one folder per chat: a talk-only chat needs a real folder to run in that holds nothing of the person's (never $HOME). The name is a hash, never chat words.

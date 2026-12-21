@@ -61,7 +61,7 @@ import {
   remotePlaceHost, remotePlaceStorages, readRemotePlace, writeRemotePlace, choosePlaceOnHydrate, chooseAfterDestroyed,
 } from './state/remote-place'; // (two lines joined to stay inside this file's line budget)
 import { carryDraft, chooseAfterDestroyedHere } from './state/swap-tab';
-import { createHandOverFollow, tabNamedByDestroy } from './state/hand-over-follow';
+import { createHandOverFollow, tabNamedByDestroy, lingersAtHandOver, HAND_OVER_LINGER_MS } from './state/hand-over-follow';
 import { setOwnedTabs } from './state/owned-tabs';
 import { keepDraftForReplace, planStashDelivery } from './components/mesh/project-copy-switch';
 import { writeComposerDraft } from './components/composer-draft-recovery';
@@ -1368,7 +1368,8 @@ function AppInner() {
       if (info.provider === 'native') seedNativeMode(info.id, setNativePermissionModes);
     });
 
-    const destroyedHandler = window.claude.on.sessionDestroyed((id: string, exitCode: number = 0, focusSessionId?: string | null) => {
+    const lingering = new Map<string, ReturnType<typeof setTimeout>>(); // old tabs of chats handed to another device, kept until the new tab is named
+    const onDestroyed = (id: string, exitCode: number = 0, focusSessionId?: string | null, handingOver?: boolean, lingerOver?: boolean): void => {
       // WHY (two-computer run 10): a chat that moved away from this window ends its old tab first and opens the new watch tab after; the end-of-tab event then arrives a second time, naming the new tab. The old tab is already gone: only its typed-but-unsent text is carried over (never overwriting, never sent).
       // The same follow rules as below (state/hand-over-follow.ts): this early return used to skip them, which is why run 12's draft never showed and the window was left on the moved chat.
       // WHY the third value is only a hand-over here on a computer's own window: for a remote client (phone, web) it is the DESKTOP's focused tab (batch 2 §3), nothing to do with a moved chat;
@@ -1379,6 +1380,15 @@ function AppInner() {
         if (out.select) setSessionId(out.select); else if (out.wait) showWhenItAppearsRef.current = out.wait;
         return;
       }
+      // WHY make-before-break (two-computer run 19: Enter at 0.1 s and typing at 0.15 s were lost; the window had NO message box for about 0.1 s): when a chat is handed to another device its tab ends first and the watch tab appears a moment later.
+      // If that was the window's only tab, the whole chat area (message box included) is replaced by the empty screen in between, so keystrokes and Enter go nowhere. The main process now says the end IS a hand-over; the old tab then stays on
+      // screen, box and all, until the new tab is named (the second event, which removes it exactly as before) or 2.5 s pass. Words typed or sent in that moment are refused as "moving" (back in the box) or carried by the normal rules.
+      if (lingersAtHandOver({ handingOver, replacedBy, lingerOver, remote: isRemoteMode(), known: sessionsRef.current.some((x) => x.id === id) })) {
+        handOverRef.current.destroyed({ id, focusId: null, selected: sessionIdRef.current, existingIds: sessionsRef.current.map((s) => s.id), box: inputBarRef.current, handingOver: true });
+        if (!lingering.has(id)) lingering.set(id, setTimeout(() => { lingering.delete(id); if (sessionsRef.current.some((x) => x.id === id)) onDestroyed(id, 0, null, false, true); }, HAND_OVER_LINGER_MS));
+        return;
+      }
+      { const t = lingering.get(id); if (t) { clearTimeout(t); lingering.delete(id); } }
       forgetNativeStartup(id);
       // WHY (Mesh move that waits for a reply to end): a tab that is gone (closed here or on another device) must not still be moved or continued by a timer that was set before it closed, or the chat the person just closed comes back.
       cancelPendingMove(id);
@@ -1463,7 +1473,8 @@ function AppInner() {
         return next;
       });
       confirmPending(`close:${id}`);
-    });
+    };
+    const destroyedHandler = window.claude.on.sessionDestroyed(onDestroyed);
 
     // Specialists 1c: the host's delegation feed — a hire's ledger record
     // changed (status/steps/stale/model/notes). Lands on the launching Task
@@ -1801,6 +1812,7 @@ function AppInner() {
       transcriptBatcher.dispose();
       window.claude.off('session:created', createdHandler);
       window.claude.off('session:destroyed', destroyedHandler);
+      for (const t of lingering.values()) clearTimeout(t);
       window.claude.off('hook:event', hookHandler);
       // Task 10 fix: specialistHandler IS the unsubscribe function
       // (on.specialistEvent's return type), not a listener reference — the

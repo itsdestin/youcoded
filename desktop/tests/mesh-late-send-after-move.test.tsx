@@ -12,27 +12,29 @@ import { queueBrowserStorage } from './helpers/queue-browser-storage';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { SkillProvider } from '../src/renderer/state/skill-context';
 import InputBar, { type InputBarHandle } from '../src/renderer/components/InputBar';
-import { createHandOverFollow, type HandOverFollow } from '../src/renderer/state/hand-over-follow';
+import { createHandOverFollow, lingersAtHandOver, type HandOverFollow } from '../src/renderer/state/hand-over-follow';
 import { sendToClaudeCode } from '../src/renderer/state/submit-outgoing';
 import { resetStrandedForTests } from '../src/renderer/state/stranded-text';
 import { chooseAfterDestroyedHere } from '../src/renderer/state/swap-tab';
 
 class NoopResizeObserver { observe() {} unobserve() {} disconnect() {} }
 let queueAction: ReturnType<typeof vi.fn> = vi.fn();
-let api: { create(id: string): void; destroyed(id: string, focus?: string): void; select(id: string): void; selected(): string | null } | null = null;
+let api: { create(id: string): void; destroyed(id: string, focus?: string, handingOver?: boolean): void; select(id: string): void; selected(): string | null } | null = null;
 
 /** The window's side of the three events, written the way App.tsx wires them (selection on create; the destroyed handler). */
-function Harness({ follow }: { follow: HandOverFollow }) {
+function Harness({ follow, only }: { follow: HandOverFollow; only?: boolean }) {
   const box = useRef<InputBarHandle>(null);
-  const [ids, setIds] = useState<string[]>(['X', 'Y']);
+  const [ids, setIds] = useState<string[]>(only ? ['X'] : ['X', 'Y']);
   const [sel, setSel] = useState<string | null>('Y');
   const selRef = useRef<string | null>('Y'); selRef.current = sel;
   const idsRef = useRef<string[]>(ids); idsRef.current = ids;
   const waitRef = useRef<string | null>(null);
   api = {
     // a new session is selected when it is created (App.selectCreatedSession)
-    create: useCallback((id: string) => { follow.created(id, selRef.current); setIds((p) => [...p, id]); setSel(id); }, [follow]),
-    destroyed: useCallback((id: string, focus?: string) => {
+    create: useCallback((id: string) => { const show = follow.created(id, selRef.current); setIds((p) => [...p, id]); if (show) setSel(id); }, [follow]),
+    destroyed: useCallback((id: string, focus?: string, handingOver?: boolean) => {
+      // the window's own make-before-break (App.tsx): the first half of a hand-over leaves the old tab on screen
+      if (lingersAtHandOver({ handingOver, replacedBy: focus ?? null, remote: false, known: idsRef.current.includes(id) })) { follow.destroyed({ id, focusId: null, selected: selRef.current, existingIds: idsRef.current, box: box.current, handingOver: true }); return; }
       const out = follow.destroyed({ id, focusId: focus ?? null, selected: selRef.current, existingIds: idsRef.current, box: box.current });
       if (out.select) setSel(out.select); else if (out.wait) waitRef.current = out.wait;
       setIds((p) => p.filter((x) => x !== id));
@@ -41,7 +43,8 @@ function Harness({ follow }: { follow: HandOverFollow }) {
     select: (id: string) => setSel(id),
     selected: () => selRef.current,
   };
-  return <ChatProvider><SkillProvider><span data-testid="sel">{sel}</span><InputBar ref={box} sessionId={sel ?? 'none'} provider="native" /></SkillProvider></ChatProvider>;
+  // like App.tsx: with no tab at all the chat area, message box included, is replaced by the empty screen
+  return <ChatProvider><SkillProvider><span data-testid="sel">{sel}</span>{ids.length > 0 && sel ? <InputBar ref={box} sessionId={sel} provider="native" /> : <p>No active session</p>}</SkillProvider></ChatProvider>;
 }
 
 const boxEl = () => screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
@@ -182,4 +185,31 @@ describe('the "not sent, back in the box" sentence actually shows (run 19: it ne
       await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));
     });
   }
+});
+
+describe('make before break: a message box exists at every moment of the swap (run 19: no box for ~0.1 s)', () => {
+  // The window's ONLY tab is handed to another device: end (flagged as a hand-over), then the watch tab appears, then it is named. After each step a box must exist with the typed words and the same focus.
+  it('the only tab: a box, its words and its focus survive every step; typing in between reaches the new tab', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('KEEP-ME');
+    boxEl().focus();
+    const check = (words: string) => { const el = document.querySelector('textarea') as HTMLTextAreaElement | null; expect(el).not.toBeNull(); expect(el!.value).toBe(words); expect(document.activeElement).toBe(el); };
+    check('KEEP-ME');
+    act(() => api!.destroyed('X', undefined, true));          // step 1: the old tab ends, flagged as a hand-over
+    check('KEEP-ME');
+    type('KEEP-ME MORE');                                     // keystrokes in the gap are not lost
+    check('KEEP-ME MORE');
+    act(() => api!.create('W'));                              // step 2: the watch tab appears
+    check('KEEP-ME MORE');
+    act(() => api!.destroyed('X', 'W'));                      // step 3: the old tab is named as replaced
+    await vi.waitFor(() => expect((document.querySelector('textarea') as HTMLTextAreaElement).value).toBe('KEEP-ME MORE'));
+    expect(screen.getByTestId('sel')).toHaveTextContent('W');
+    expect(document.querySelector('textarea')).not.toBeNull();
+  });
+  it('without the flag (a tab closed by hand) the empty screen still shows at once', () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X');
+    act(() => api!.destroyed('X'));
+    expect(document.querySelector('textarea')).toBeNull();
+  });
 });
