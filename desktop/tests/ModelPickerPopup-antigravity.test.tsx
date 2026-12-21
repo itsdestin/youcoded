@@ -30,9 +30,12 @@ function mount(switchModel: ReturnType<typeof vi.fn>, props: Record<string, unkn
     models: { onDownloadProgress: () => () => {} },
   };
   const onClose = vi.fn(); const onNativeModelChanged = vi.fn(); const sendPtyCommand = vi.fn(() => true); const onSelectModel = vi.fn();
-  render(<ModelPickerPopup open onClose={onClose} sessionId="agy-1" currentModel={null} onSelectModel={onSelectModel} sendPtyCommand={sendPtyCommand}
-    provider="antigravity" onNativeModelChanged={onNativeModelChanged} {...props} />);
-  return { onClose, onNativeModelChanged, sendPtyCommand, onSelectModel };
+  const el = (p: Record<string, unknown>) => <ModelPickerPopup open onClose={onClose} sessionId="agy-1" currentModel={null} onSelectModel={onSelectModel} sendPtyCommand={sendPtyCommand}
+    provider="antigravity" onNativeModelChanged={onNativeModelChanged} {...p} />;
+  const { rerender } = render(el(props));
+  // Re-render with changed props (close, reopen, another chat), keeping the same mounted popup as the app does.
+  const update = (more: Record<string, unknown>) => rerender(el({ ...props, ...more }));
+  return { onClose, onNativeModelChanged, sendPtyCommand, onSelectModel, update };
 }
 
 describe('the model popup for an Antigravity chat', () => {
@@ -136,6 +139,61 @@ describe("the Effort control in an Antigravity chat's popup", () => {
     mount(switchModel);
     fireEvent.click(within(await screen.findByLabelText('Effort')).getByRole('tab', { name: 'Extra' }));
     expect(await screen.findByText(/invalid value "xhigh"/)).toBeInTheDocument();
+  });
+  // The same row as a built-in chat's (master's Effort row): snug tabs that fit, the inside-a-box hover/press step.
+  it("is master's Effort row: snug tabs that fit side by side, with the nested hover and press step", async () => {
+    applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });
+    mount(vi.fn());
+    const group = await screen.findByLabelText('Effort');
+    for (const t of within(group).getAllByRole('tab')) expect(t.className).toMatch(/\bflex-auto\b/);
+    expect(within(group).getByRole('tab', { name: 'Low' }).className).toMatch(/\bon-inset-control\b/);
+    expect(group.parentElement?.className ?? '').not.toMatch(/overflow-x-auto/);
+  });
+  it('a picked level shows at once, before agy confirms, then follows agy\'s own report', async () => {
+    let answer!: (r: unknown) => void;
+    const switchModel = vi.fn(() => new Promise((r) => { answer = r; }));
+    applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });
+    mount(switchModel);
+    const group = await screen.findByLabelText('Effort');
+    fireEvent.click(within(group).getByRole('tab', { name: 'Extra' }));
+    expect(within(group).getByRole('tab', { name: 'Extra' })).toHaveAttribute('aria-selected', 'true');
+    await act(async () => { answer({ status: 'switched' }); });
+    act(() => applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'xhigh') }));
+    expect(within(screen.getByLabelText('Effort')).getByRole('tab', { name: 'Extra' })).toHaveAttribute('aria-selected', 'true');
+    // agy later moves the level itself (another device, a reopen): the row follows agy, the old pick is gone.
+    act(() => applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'low') }));
+    expect(within(screen.getByLabelText('Effort')).getByRole('tab', { name: 'Low' })).toHaveAttribute('aria-selected', 'true');
+  });
+  it('a level picked just before closing is still shown on reopen, until agy reports', async () => {
+    const switchModel = vi.fn(() => new Promise(() => {})); // agy has not answered yet
+    applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });
+    const { update } = mount(switchModel);
+    fireEvent.click(within(await screen.findByLabelText('Effort')).getByRole('tab', { name: 'Low' }));
+    update({ open: false });
+    expect(screen.queryByLabelText('Effort')).toBeNull();
+    update({ open: true });
+    expect(within(await screen.findByLabelText('Effort')).getByRole('tab', { name: 'Low' })).toHaveAttribute('aria-selected', 'true');
+  });
+  it('a refused level puts the row back on the level agy runs', async () => {
+    const switchModel = vi.fn().mockResolvedValue({ status: 'failed', reason: 'error', detail: 'nope' });
+    applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });
+    mount(switchModel);
+    fireEvent.click(within(await screen.findByLabelText('Effort')).getByRole('tab', { name: 'Extra' }));
+    expect(await screen.findByText('nope')).toBeInTheDocument();
+    expect(within(screen.getByLabelText('Effort')).getByRole('tab', { name: 'High' })).toHaveAttribute('aria-selected', 'true');
+  });
+  it("an answer that lands after the popup moved to another chat is dropped (no error on the new chat, no stray pick)", async () => {
+    let answer!: (r: unknown) => void;
+    const switchModel = vi.fn(() => new Promise((r) => { answer = r; }));
+    applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });
+    applyAgySideUpdate({ sessionId: 'agy-2', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'medium') });
+    const { update } = mount(switchModel);
+    fireEvent.click(within(await screen.findByLabelText('Effort')).getByRole('tab', { name: 'Extra' }));
+    update({ sessionId: 'agy-2' });
+    await waitFor(() => expect(within(screen.getByLabelText('Effort')).getByRole('tab', { name: 'Medium' })).toHaveAttribute('aria-selected', 'true'));
+    await act(async () => { answer({ status: 'failed', reason: 'error', detail: 'late refusal for agy-1' }); });
+    expect(screen.queryByText(/late refusal/)).toBeNull();
+    expect(within(screen.getByLabelText('Effort')).getByRole('tab', { name: 'Medium' })).toHaveAttribute('aria-selected', 'true');
   });
   it("the levels follow agy's next update after a family switch (carbon drops Extra)", async () => {
     applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });

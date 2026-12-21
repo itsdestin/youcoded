@@ -132,6 +132,13 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   const applyChoiceRef = useRef<(c: ModelChoice) => Promise<void>>(async () => {});
   const onPickModel = useCallback((c: ModelChoice) => { void applyChoiceRef.current(c); }, []);
   useEffect(() => { setPickedEffort(null); }, [nativeEffort?.chosen, sessionId]);
+  // Antigravity's Effort row, the same way (master's row, 2026-12-19): the level just picked shows at once and gives way
+  // to agy's own report (agy:side-update) when it lands, or when the chat or its family changes. A refusal puts it back.
+  const [pickedAgyLevel, setPickedAgyLevel] = useState<string | null>(null);
+  useEffect(() => { setPickedAgyLevel(null); }, [agySide.config?.level?.value, agySide.config?.family.id, sessionId]);
+  // WHY a ref of the chat on screen: an answer to a level picked for one chat must not land on another (master's "late answers dropped").
+  const liveSessionRef = useRef(sessionId);
+  liveSessionRef.current = sessionId;
   // Enabling fast mode is a paid action (API billing, not Pro/Max subscription) —
   // gate behind an explicit confirmation popup so it can't be flipped accidentally.
   const [fastConfirmOpen, setFastConfirmOpen] = useState(false);
@@ -199,8 +206,9 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   // the fetch effect below any more: that one now also re-runs when a download
   // lands, and re-running it here would erase whatever the user had typed in the
   // search box at that moment.
+  // WHY agy too: its error line (a refused family or level) would otherwise still show on the next open.
   useEffect(() => {
-    if (!open || !isNative) return;
+    if (!open || (!isNative && !isAgy)) return;
     setNativeSearch('');
     setNativeError(null);
     setNativeSwapping(false);
@@ -481,14 +489,22 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
 
   /** Set agy's thinking level through the same channel as the family (binding.effort; main routes it to thought_level). Allowed mid-turn. */
   const applyAgyEffort = async (level: string) => {
-    if (!sessionId || level === agyLevel) return;
+    if (!sessionId || level === (pickedAgyLevel ?? agyLevel)) return;
     // WHY (review fix): an unopened chat has nothing running to tell (switchModel on its placeholder id failed with an error); keep it instead.
     if (onPickEffortForLater) { onPickEffortForLater(level); return; }
+    const sid = sessionId;
     setNativeError(null);
-    const done: NativeSwitchResult = await window.claude.native.switchModel(sessionId, { providerId: 'antigravity', modelId: '', effort: level }, false)
+    setPickedAgyLevel(level);
+    const done: NativeSwitchResult = await window.claude.native.switchModel(sid, { providerId: 'antigravity', modelId: '', effort: level }, false)
       .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: err?.message ?? String(err) }));
-    // Stay open on success: the segmented control moves with agy's own update. A refusal shows agy's own words under the list.
-    if (done.status !== 'switched') setNativeError(done.status === 'failed' ? done.detail ?? 'Antigravity could not change the effort.' : 'Antigravity could not change the effort.');
+    // The popup moved to another chat meanwhile: this answer is not about the chat on screen (its own pick was reset with the switch).
+    if (liveSessionRef.current !== sid) return;
+    // Stay open on success: the row already shows the pick, and agy's own update confirms it. Closing the menu before the answer keeps the
+    // pick (the popup stays mounted while closed), so a reopen shows it until agy's report lands. A refusal puts the row back and shows agy's words.
+    if (done.status !== 'switched') {
+      setPickedAgyLevel((cur) => (cur === level ? null : cur));
+      setNativeError(done.status === 'failed' ? done.detail ?? 'Antigravity could not change the effort.' : 'Antigravity could not change the effort.');
+    }
   };
 
   /** What the picker should show as the session's current model.
@@ -592,10 +608,12 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
               <div className="px-3 pt-1 pb-3">
                 <div className="space-y-1.5">
                   <span className="block text-xs font-medium text-fg">Effort</span>
+                  {/* WHY snug, like the built-in chats' row: each tab as wide as its word, so the family's whole level list fits without scrolling. */}
                   <SegmentedTabs
                     variant="nested"
+                    snug
                     aria-label="Effort"
-                    value={agyLevel ?? ''}
+                    value={pickedAgyLevel ?? agyLevel ?? ''}
                     onChange={(id) => { void applyAgyEffort(id); }}
                     tabs={agyLevels.map((l) => ({ id: l.value, label: l.name }))}
                   />
