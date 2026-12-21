@@ -1421,7 +1421,7 @@ export class HarnessSession extends EventEmitter {
     // other writer is guarded on `lastInputTokens > 0`. A usage-silent provider
     // — the local servers this estimate exists for — never sets it, so latching
     // an estimate here would make it permanent AND monotonically shrinking (this
-    // method can only subtract). `planCompaction` reads it through the turn loop
+    // method can only subtract). The turn loop's compaction planning reads it
     // and only re-estimates when handed 0, so a frozen sub-trigger number would
     // stop compaction firing for the rest of the session. The accessor already
     // falls back to this same estimate, so leaving the field null costs nothing.
@@ -2321,7 +2321,7 @@ export class HarnessSession extends EventEmitter {
    *  threshold-driven one.
    *
    *  Differences from maybeCompact, all deliberate:
-   *   - No `planCompaction` trigger check and no MIN_SUMMARIZE_SPAN thrash guard.
+   *   - No automatic trigger check and no MIN_SUMMARIZE_SPAN thrash guard.
    *     Those exist to stop the AUTOMATIC path burning model calls on its own
    *     initiative; when the user explicitly asks, "you're not full enough yet"
    *     would be the app second-guessing an explicit instruction.
@@ -2916,9 +2916,7 @@ export class HarnessSession extends EventEmitter {
      *  Reports only what whole STEPS reported: the in-flight step's own usage is
      *  deliberately not awaited on the interrupt path (consumeStep returns zeros
      *  rather than risk a promise that never settles), and the already-summed
-     *  prior steps are what this recovers. The provider-cost self-check is
-     *  untouched — an abandoned turn still enters neither side of it, so the
-     *  comparison stays honest.
+     *  prior steps are what this recovers.
      *
      *  Returns NO key at all when nothing was measured: a fabricated zero would
      *  read as "we checked and this turn was free" (docs/error-message-standards). */

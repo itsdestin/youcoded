@@ -84,8 +84,6 @@ export function isFreePricing(pricing: ModelPricing | null | undefined): boolean
  *      (openRouterCostExtractor below), and `prompt_tokens_details` is by
  *      definition a breakdown of `prompt_tokens` — the same relationship
  *      `cached_tokens` already has to it.
- *  Were a third provider ever to report them as extras, the per-turn AND
- *  per-session provider-cost comparison below is the net that catches it.
  *
  *  The clamps make the arithmetic total-safe against a malformed report: both
  *  the amount SUBTRACTED from the prompt and the amount CHARGED at the cache

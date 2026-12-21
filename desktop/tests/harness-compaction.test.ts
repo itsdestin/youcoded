@@ -407,7 +407,7 @@ describe('driver compaction', () => {
 
   it('I3 thrash guard: a keep-dominated history summarizes AT MOST once per turn (not once per step)', async () => {
     // Recent turns alone exceed the trigger (usage 3500 > 4096*0.75), so
-    // planCompaction says "summarize" every step — but the CONDENSABLE span (the
+    // compaction is due every step — but the CONDENSABLE span (the
     // few small messages before the last-2-turn boundary) is trivial. Without the
     // guard that would fire a summary model-call + a dead compact-summary EVERY
     // step (~one per step); the guard caps it at one (here: zero) per turn.
