@@ -155,7 +155,7 @@ Modules: `snapshot-retention.ts`, `sync-spaces/gc-policy.ts`.
 
 - **`~/.claude/.sync-warnings.json` is authoritative** — a typed `SyncWarning[]` consumed by SyncPanel, StatusBar chips, gear red dot. The legacy string-code `~/.claude/.sync-warnings` is still written by bash `statusline.sh` for the terminal statusline only.
 - **Two writers, non-overlapping codes.** `runHealthCheck()` generates `OFFLINE`, `PERSONAL_NOT_CONFIGURED`, `PERSONAL_STALE` (and clears the legacy `SKILLS_UNROUTED`/`PROJECTS_UNSYNCED`, which nothing generates any more). Push methods own per-backend codes (`CONFIG_MISSING`, `AUTH_EXPIRED`, `QUOTA_EXCEEDED`, `NETWORK`, `RCLONE_MISSING`, `UNKNOWN`) + a `backendId`. Health-check merge replaces only its own codes each run — a push-path code must never appear in `runHealthCheck`.
-- **`.sync-error-<backendId>` is retired** — deleted on startup by `cleanupStaleBackendErrorFiles()`; all per-backend error state lives in `.sync-warnings.json` keyed by `backendId`. Don't reintroduce.
+- **`.sync-error-<backendId>` is retired** — all per-backend error state lives in `.sync-warnings.json` keyed by `backendId`. Don't reintroduce.
 - **Push-failure warnings are non-dismissible** — `dismissWarning()` enforces `dismissible: false` server-side (silencing "Google Drive isn't connected" risks data loss). No force-dismiss path.
 - **Remove a backend → clear its warnings** — `removeBackend()` calls `clearWarningsByBackend(id)`; skipping leaves a phantom warning with no way to dismiss.
 - **Classifier stderr patterns are rclone-version-sensitive** (`sync-error-classifier.ts`). Major rclone bumps can silently drop patterns to `UNKNOWN`; `sync-error-classifier.test.ts` is the source of truth for which stderr each code matches.
