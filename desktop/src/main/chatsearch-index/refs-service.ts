@@ -15,6 +15,7 @@ import { buildLocalProjectResolver } from '../conversations/service';
 import { getManagedRoots } from '../sync-spaces/service';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
 import { NativeHome } from '../native-home';
+import { AGY_LANE_DIR } from '../agy/store';
 import type {
   ChatsearchProvider, ChatsearchReadRequest, ChatsearchReadResponse, ResolvedConversation,
 } from '../../shared/chatsearch-refs';
@@ -27,11 +28,19 @@ const NATIVE_SESSIONS = () => path.join(new NativeHome().root, 'sessions');
 // an unchanged file. Bounded inside readTranscriptSlice.
 const sliceCache = new Map<string, SliceCacheEntry>();
 
-const transcriptPathForSlug = (provider: ChatsearchProvider, slug: string, id: string) =>
-  path.join(provider === 'native' ? NATIVE_SESSIONS() : CLAUDE_PROJECTS(), slug, `${id}.jsonl`);
+const AGY_SESSIONS = () => path.join(new NativeHome().root, AGY_LANE_DIR);
+// WHY a switch: each provider has exactly one root; nothing falls through to Claude's.
+function rootFor(provider: ChatsearchProvider): string {
+  switch (provider) {
+    case 'native': return NATIVE_SESSIONS();
+    case 'antigravity': return AGY_SESSIONS();
+    case 'claude': return CLAUDE_PROJECTS();
+  }
+}
+const transcriptPathForSlug = (provider: ChatsearchProvider, slug: string, id: string) => path.join(rootFor(provider), slug, `${id}.jsonl`);
 
 function localTranscriptPath(provider: ChatsearchProvider, localPath: string, id: string): string {
-  return transcriptPathForSlug(provider, provider === 'native' ? nativeStoreSlug(localPath) : ccProjectSlug(localPath), id);
+  return transcriptPathForSlug(provider, provider === 'claude' ? ccProjectSlug(localPath) : nativeStoreSlug(localPath), id);
 }
 
 // A slug is one folder name. Anything that could step out of the root — a
@@ -85,7 +94,7 @@ async function readMetaCached(dir: string, provider: ChatsearchProvider): Promis
 // the time this runs (transcript-reader.ts), so it cannot escape the root. The
 // scan is one existence check per project folder and only ever runs on a miss.
 async function findLocalTranscript(provider: ChatsearchProvider, id: string): Promise<string | null> {
-  const root = provider === 'native' ? NATIVE_SESSIONS() : CLAUDE_PROJECTS();
+  const root = rootFor(provider);
   let slugs: string[];
   try { slugs = await fs.promises.readdir(root); } catch { return null; }
   const hits = await Promise.all(slugs.map(async (slug) => {
@@ -107,13 +116,13 @@ export async function resolveConversations(shortIds: unknown): Promise<{ ok: tru
       resolveLocal,
       // WHY async access (2026-10-22 freeze hunt): one blocking stat per resolved card on the main thread.
       transcriptExistsLocally: (p, local, id) => fs.promises.access(localTranscriptPath(p, local, id)).then(() => true, () => false),
-      slugFor: (p, local) => (p === 'native' ? nativeStoreSlug(local) : ccProjectSlug(local)),
+      slugFor: (p, local) => (p === 'claude' ? ccProjectSlug(local) : nativeStoreSlug(local)),
     }),
   };
 }
 
 export async function readConversation(req: ChatsearchReadRequest): Promise<ChatsearchReadResponse> {
-  if (!req || (req.provider !== 'claude' && req.provider !== 'native') || typeof req.id !== 'string') {
+  if (!req || (req.provider !== 'claude' && req.provider !== 'native' && req.provider !== 'antigravity') || typeof req.id !== 'string') {
     return { ok: false, error: 'Bad request' };
   }
   const dir = chatsearchDir(os.homedir());
@@ -124,6 +133,7 @@ export async function readConversation(req: ChatsearchReadRequest): Promise<Chat
   const roots = [
     CLAUDE_PROJECTS(),
     NATIVE_SESSIONS(),
+    AGY_SESSIONS(),
     ...(personalRoot ? [path.join(personalRoot, 'Conversations')] : []),
   ];
   // Fast path: a Resume list row already knows its project folder, so the

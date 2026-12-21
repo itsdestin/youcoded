@@ -564,6 +564,8 @@ export const IPC = {
   PROVIDER_CATALOG: 'provider:catalog',
   PROVIDER_SERVICES: 'provider:services',
   PROVIDER_REFRESH_CATALOG: 'provider:refresh-catalog',
+  PROVIDER_AGY_SKILLS_STATUS: 'provider:agy-skills-status', // what the last Antigravity skills import brought across, and what it could not
+  PROVIDER_AGY_REFRESH_USAGE: 'provider:agy-refresh-usage', // ask for newer Antigravity plan limits (answered with them; status:data carries them too, as agyUsage)
   // ---- Sign in with ChatGPT (design 2026-09-04, backend design 2026-09-05 §5) ----
   // status → ChatGptAccountStatus (shared/chatgpt-types.ts); the three verbs →
   // boolean, or a THROWN sentence the card renders verbatim. Kill switch
@@ -578,6 +580,20 @@ export const IPC = {
   OPENROUTER_SIGN_IN_STATUS: 'openrouter:sign-in-status',
   OPENROUTER_SIGN_IN: 'openrouter:sign-in',
   OPENROUTER_CANCEL_SIGN_IN: 'openrouter:cancel-sign-in',
+  // ---- Antigravity's own Google sign-in (main/agy/account.ts) ----
+  // status ({refresh?: true} asks Antigravity again) → AgyAccountStatus; the three verbs → boolean, or a THROWN sentence for the screen.
+  // sign-in answers true once Antigravity was asked to open the browser; its end is read from status, like the other providers.
+  ANTIGRAVITY_STATUS: 'antigravity:status',
+  ANTIGRAVITY_SIGN_IN: 'antigravity:sign-in',
+  ANTIGRAVITY_CANCEL_SIGN_IN: 'antigravity:cancel-sign-in',
+  ANTIGRAVITY_SIGN_OUT: 'antigravity:sign-out',
+  // Runs Google's own Antigravity installer on this computer (main/agy/install.ts; where Google ships an installer: Linux, macOS, Windows). Payload {noticeAccepted?: true} = the
+  // first-use notice was just accepted on this screen. → { success, error? (the installer's own words), notice?: 'required', plugin? }.
+  ANTIGRAVITY_INSTALL: 'antigravity:install',
+  // YouCoded's optional plugin inside Antigravity (main/agy/reporter-plugin.ts): status → AgyReporterStatus or null; the verbs → AgyReporterResult.
+  ANTIGRAVITY_PLUGIN_STATUS: 'antigravity:plugin-status',
+  ANTIGRAVITY_PLUGIN_INSTALL: 'antigravity:plugin-install',
+  ANTIGRAVITY_PLUGIN_REMOVE: 'antigravity:plugin-remove',
   // ---- Claude Code's own sign-in, read LIVE (2026-09-09) ----
   // → ClaudeAccountStatus (shared/claude-account-types.ts). Payload
   // `{refresh?: true}` drops the cache first. There is no sign-OUT verb on purpose:
@@ -713,6 +729,7 @@ export const IPC = {
   ENGINE_MODELS: 'engine:models',                 // invoke → EngineModel[] with live state
   ENGINE_MODELS_CHANGED: 'engine:models-changed', // push → EngineModel[] on any state change
   NATIVE_MODEL_STATE: 'native:model-state',       // push → per-session bound-model state
+  AGY_SIDE_UPDATE: 'agy:side-update',             // push → one Antigravity side update (usage, commands, mode, plan…)
   NATIVE_SHELL_EVENT: 'native:shell-event',       // push → one background command's run record changed (G-1)
   MODELS_MEMORY_CHECK: 'models:memory-check',     // invoke(modelId) → MemoryVerdict
   MODELS_LOAD: 'models:load',                     // invoke(modelId) → true ([Reload Model])
@@ -1076,7 +1093,7 @@ interface SessionBridge {
     cancel(id: string): Promise<HandoffAttemptResult>;
     setCreateParams(id: string, create: HandoffCreateParams): Promise<HandoffAttemptResult>;
   };
-  create(opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native'; model?: string; binding?: { providerId: string; modelId: string } }): Promise<any>;
+  create(opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native' | 'antigravity'; model?: string; binding?: { providerId: string; modelId: string }; agyNoticeAccepted?: boolean; effort?: string }): Promise<any>;
   /** The ONE way a conversation is filled (one-core R5-2; main/session-open.ts has the ask and the answer). Resolves to the answer, or to
    *  undefined when this bridge has no host record to fill from (the Android app on its own runtime). */
   open(req: { sessionId: string; claudeSessionId?: string; projectSlug?: string; fresh?: boolean }): Promise<import('./session-open-types').OpenReply | undefined>;
@@ -1156,6 +1173,8 @@ interface BridgeListeners {
   tagsChanged(cb: (payload: any) => void): () => void;
   specialistEvent(cb: (e: SpecialistsEvent) => void): () => void;
   shellEvent(cb: (e: ShellEvent) => void): () => void;
+  /** An Antigravity chat's side update (shared/agy-side-update.ts): everything its stream carries that is not a transcript line. */
+  agySideUpdate(cb: (e: import('./agy-side-update').AgySideUpdateEvent) => void): () => void;
   sessionPermissionMode(cb: (sessionId: string, mode: string) => void): BridgeHandler;
   uiAction(cb: (action: any) => void): BridgeHandler;
   transcriptEvent(cb: (event: TranscriptEvent) => void): BridgeHandler;
@@ -1488,7 +1507,7 @@ interface ClaudeApi {
     setBinding: (sessionId: string, binding: { providerId: string; modelId: string }) => Promise<boolean>;
     // U11: switch only if the chat fits the chosen model; otherwise
     // 'needs-summary' (nothing changed) until called with summarize=true.
-    switchModel: (sessionId: string, binding: { providerId: string; modelId: string }, summarize?: boolean) => Promise<import('./types').NativeSwitchResult>;
+    switchModel: (sessionId: string, binding: { providerId: string; modelId: string; /** Antigravity only: set the thinking level (modelId ''). */ effort?: string; /** Antigravity only: set its mode (modelId ''). */ mode?: string }, summarize?: boolean) => Promise<import('./types').NativeSwitchResult>;
     /** Card #342: change one chat's size from the Context popup. */
     setContextSize: (sessionId: string, mode: import('./context-preferences').ContextMode, summarize?: boolean) => Promise<import('./types').NativeContextSizeResult>;
     setEffort: (sessionId: string, effort: import('./reasoning-types').ChatEffort) => Promise<import('./types').NativeEffortResult>;
@@ -1526,11 +1545,16 @@ interface ClaudeApi {
      *  where the provider can tell a refused key from an unreachable one. */
     test: (id: string, key?: string) => Promise<{ ok: boolean; message: string; verdict?: 'verified' | 'rejected' | 'unchecked' }>;
     setKey: (id: string, key: string) => Promise<boolean>;
-    catalog: () => Promise<any[]>;
+    /** `antigravity`: the caller is showing Antigravity's models, so it may be asked for newer ones. Without it only the saved list is read. */
+    catalog: (opts?: { antigravity?: boolean }) => Promise<any[]>;
     /** The services Add provider can search (models.dev, cached). */
     services: () => Promise<import('./provider-types').ServiceEntry[]>;
     /** "Check for new models": re-download every model list now. */
     refreshCatalog: () => Promise<{ added: number; failed: string[] }>;
+    /** The last import of the user's Claude skills into Antigravity: what arrived and what did not convert. Null before any Antigravity chat. Reads saved state; runs nothing. */
+    agySkillsStatus: () => Promise<import('./agy-skills-status').AgySkillsStatus | null>;
+    /** Ask for newer Antigravity plan limits: answers with them when they are in (up to a minute), null when none came. status:data carries them too. */
+    refreshAgyUsage: () => Promise<import('./agy-usage').AgyUsage | null>;
   };
   // Remembered "Always allow" rules (M5 2a). Keyed by PROJECT SLUG, not
   // cwd — permissions.json never stored the cwd, and the slug is lossy.

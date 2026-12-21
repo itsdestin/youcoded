@@ -26,6 +26,8 @@ export interface StatusPushGateOptions {
   build: () => Promise<unknown>;
   /** Sends a payload to every window and phone. */
   deliver: (data: any) => void;
+  /** Sends a payload to one window. */
+  deliverTo?: (windowId: number, data: any) => void;
   mainWindow: BrowserWindow;
   windowRegistry?: WindowRegistryLike;
   remoteServer?: RemoteServerLike | null;
@@ -35,6 +37,11 @@ export interface StatusPushGateOptions {
 export interface StatusPushGate {
   /** Build now and deliver unless identical to the last delivery. */
   push(): void;
+  /**
+   * A window's page has just loaded: hand it the last payload. WHY: the same payload is never sent twice, so a page that was reloaded
+   * (same window, empty screen) stayed without limits, announcements and update news until some number happened to change.
+   */
+  handTo(windowId: number): void;
   /** Can anyone see a status bar right now? */
   hasAudience(): boolean;
   stop(): void;
@@ -48,6 +55,7 @@ const windowIsVisible = (win: BrowserWindow | null): boolean =>
 export function startStatusPushGate(opts: StatusPushGateOptions): StatusPushGate {
   const { mainWindow, windowRegistry, remoteServer } = opts;
   let lastSent = '';
+  let lastData: unknown = null;
   let lastWindows = '';
   let skipped = false;
   let stopped = false;
@@ -70,6 +78,7 @@ export function startStatusPushGate(opts: StatusPushGateOptions): StatusPushGate
       const windows = windowRegistry ? windowRegistry.getWindowIds().join(',') : '';
       if (serialized === lastSent && windows === lastWindows) return;
       lastSent = serialized;
+      lastData = data;
       lastWindows = windows;
       opts.deliver(data);
     }).catch((e) => { console.warn('[status-push] could not build status data:', e instanceof Error ? e.message : e); });
@@ -97,6 +106,7 @@ export function startStatusPushGate(opts: StatusPushGateOptions): StatusPushGate
 
   return {
     push,
+    handTo(windowId) { if (lastData === null) push(); else opts.deliverTo?.(windowId, lastData); },
     hasAudience,
     stop() {
       stopped = true;

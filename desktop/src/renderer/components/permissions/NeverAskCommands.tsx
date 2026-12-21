@@ -12,13 +12,15 @@ import { READONLY_COMMAND_GROUPS } from '../../../shared/safe-readonly-commands'
 // Siblings: the "Permission modes" card and the (i) explainer's "Things it always
 // asks about", which this section reads like. The list comes from the same module the
 // engine decides with, so this page cannot promise something the engine does not do.
-export function NeverAskCommands() {
+/** `agySetUp`: Antigravity is set up here, so its chats exist and the last sentence is about something the reader has. */
+export function NeverAskCommands({ agySetUp = false }: { agySetUp?: boolean } = {}) {
   return (
     <div>
       <SectionLabel className="mb-2">Commands that never ask</SectionLabel>
       <FoldRow
         title="Look-only commands"
-        description="Used in Ask first and Auto edit. Checking things never interrupts you."
+        // WHY the last sentence: YouCoded does not apply this list to Antigravity chats; Antigravity itself decides, and asked for `git status -b`.
+        description={`Used in Ask first and Auto edit. Checking things never interrupts you.${agySetUp ? " Antigravity chats ask by Antigravity's own rules." : ''}`}
       >
         <div className="space-y-2.5">
           <p className="text-2xs text-fg-2 leading-relaxed">

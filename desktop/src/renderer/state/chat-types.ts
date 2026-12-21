@@ -160,6 +160,8 @@ export interface UsageSnapshot {
   apiDuration: number | null;
   linesAdded: number | null;
   linesRemoved: number | null;
+  /** Edits too large to count, left out of the two numbers above; only when those are the app's own count. Absent = none. */
+  largeChangesLeftOut?: number;
   /** Utilization of the Claude SUBSCRIPTION, as a PERCENT (0-100) — the unit
    *  the cache file uses (~/.claude/.usage-cache.json → "utilization": 42) and
    *  the unit the status bar prints. NOT a 0-1 ratio. */
@@ -174,8 +176,9 @@ export interface UsageSnapshot {
   otherWindows?: Array<{ utilization: number; resets_at: string; minutes: number }>;
   /** Whose windows the four fields above are: the Claude subscription (the
    *  default, and the only plan before 2026-09-04) or the ChatGPT plan a
-   *  native session is bound to. The card names the plan in its scope line. */
-  subscriptionPlan?: 'claude' | 'chatgpt';
+   *  native session is bound to, or the Antigravity plan's limits for the chat's
+   *  group of models. The card names the plan in its scope line. */
+  subscriptionPlan?: 'claude' | 'chatgpt' | 'antigravity';
 
   // --- Native (YouCoded-runtime) sessions (spec §10) ---
   // A native session runs no Claude Code statusline, so the fields above are
@@ -297,11 +300,15 @@ export type TimelineEntry =
   // "Couldn't compact / clear this conversation" card (waiting-notice T4). DATA ONLY: the words and the Try again button are drawn
   // by the renderer from `op`, so the entry holds nothing that cannot be serialised. `detail` is the computer's own reason, shown only
   // folded under "Details". On screen only: it is never written to the record and never copied between screens (serializeChatState).
-  | { kind: 'control-failure'; id: string; op: ControlFailureOp; why?: ControlFailureWhy; detail?: string };
+  | { kind: 'control-failure'; id: string; op: ControlFailureOp; why?: ControlFailureWhy; detail?: string; clearsBefore?: string[] };
 
 export type ControlFailureOp = 'compact' | 'clear';
-/** The two compact failures with their own approved sentence; anything else is the plain "Couldn't …" line. */
-export type ControlFailureWhy = 'summary-failed' | 'interrupted';
+/** The two compact failures with their own approved sentence, and `unanswered` (a clear whose answer never came, so nobody can say
+ *  whether it worked); anything else is the plain "Couldn't …" line. */
+export type ControlFailureWhy = 'summary-failed' | 'interrupted' | 'unanswered';
+/** The "Conversation cleared" lines a screen holds. */
+export const clearMarkerIds = (timeline: readonly TimelineEntry[]): string[] =>
+  timeline.flatMap((e) => (e.kind === 'system-marker' && e.marker.variant === 'clear' ? [e.marker.id] : []));
 
 export interface SessionChatState {
   timeline: TimelineEntry[];
@@ -592,7 +599,8 @@ export type ChatAction =
   /** A session is about to be filled from a fresh page (main/session-open.ts): start it over, keeping rows this screen queued. */
   | { type: 'SESSION_FILL_RESET'; sessionId: string }
   /** /compact or /clear failed after it ran: draw the failure card in this chat (replaces an earlier card for the same op). */
-  | { type: 'CONTROL_FAILURE_CARD'; sessionId: string; op: ControlFailureOp; why?: ControlFailureWhy; detail?: string }
+  /** `clearsBefore` (with `unanswered`): the clear lines already there when it was asked for; any other one that arrives is its answer. */
+  | { type: 'CONTROL_FAILURE_CARD'; sessionId: string; op: ControlFailureOp; why?: ControlFailureWhy; detail?: string; clearsBefore?: string[] }
   /** The card's job is over (Try again worked): take it out. */
   | { type: 'CONTROL_FAILURE_CLEARED'; sessionId: string; op: ControlFailureOp }
   /** The computer's record says a turn is in flight and the page-filled copy does not show it. Only turns the indicator on. */
@@ -681,6 +689,26 @@ export type ChatAction =
       model: string;
     }
   | {
+      // Antigravity (slice 2b): one quiet system note in the existing divider-note shape (SystemMarker): the plan, or "context restored".
+      // A note with the same markerId is REPLACED in place (the plan updates as agy revises it), never repeated.
+      type: 'AGY_NOTE';
+      sessionId: string;
+      markerId: string;
+      timestamp: number;
+      label: string;
+    }
+  | {
+      // Antigravity (slice 2b): a message sent while a turn is running waits in the existing queue strip, drawn from THIS screen (renderer-local,
+      // like the legacy native FIFO rows: no sendEpoch). The recorded user line removes it by content (TRANSCRIPT_USER_MESSAGE) and the bubble
+      // lands where the transcript puts it; a refused send removes it with QUEUED_MESSAGE_REMOVED.
+      type: 'QUEUED_MESSAGE_ADDED';
+      sessionId: string;
+      queueId: string;
+      content: string;
+      timestamp: number;
+      attachments?: string[];
+    }
+  | {
       // Task 12 (replaces QUEUED_PROMPT_CANCELED): removes a queuedMessages
       // entry by queueId. Dispatched from the strip's Cancel/Edit handlers on
       // BOTH outcomes of native:queue-remove — true (the id was found and
@@ -692,6 +720,24 @@ export type ChatAction =
       type: 'QUEUED_MESSAGE_REMOVED';
       sessionId: string;
       queueId: string;
+    }
+  | {
+      // Antigravity: the send's answer came back 'delivered' for a message that waited in the strip. If its recorded line has not already removed the
+      // row (and drawn the bubble), the row becomes the pending bubble now, so a delivered message is NEVER left without a bubble; if the line did
+      // arrive first, the row is already gone and this does nothing.
+      type: 'QUEUED_MESSAGE_SETTLED';
+      sessionId: string;
+      queueId: string;
+      sendId: string;
+      content: string;
+      timestamp: number;
+      attachments?: string[];
+    }
+  | {
+      // Antigravity: main stamped this user line at send time and agy then refused the message (`message-undelivered`): take that bubble back.
+      type: 'USER_LINE_RETRACTED';
+      sessionId: string;
+      uuid: string;
     }
   /** The host's `session:live workflow`: a running workflow's progress (state/workflow-progress-fact.ts). */
   | { type: 'WORKFLOW_PROGRESS'; sessionId: string; toolUseId: string; progress: import('../../shared/workflow-plan').WorkflowProgress }
@@ -1070,6 +1116,7 @@ export type ChatAction =
       status: Exclude<import('../../shared/types').CcBackgroundRun['status'], 'running'>;
       summary?: string;
       result?: string;
+      ending?: import('../../shared/types').CcBackgroundRun['ending'];
       parentAgentToolUseId?: string;
     }
   | {
@@ -1172,6 +1219,13 @@ export type ChatAction =
       type: 'SHOW_USAGE_CARD';
       sessionId: string;
       snapshot: UsageSnapshot;
+    }
+  // The limits an Antigravity card asked for when it opened have arrived: they replace the ones it was drawn with. That one card only.
+  | {
+      type: 'USAGE_CARD_LIMITS';
+      sessionId: string;
+      entryId: string;
+      limits: Pick<UsageSnapshot, 'fiveHourUtilization' | 'fiveHourResetsAt' | 'sevenDayUtilization' | 'sevenDayResetsAt'>;
     }
   // /clear wipes the visible timeline and inserts a thin divider. Claude Code's
   // own context reset is handled separately by forwarding /clear to the PTY.

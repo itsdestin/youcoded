@@ -1535,6 +1535,12 @@ describe('Glob', () => {
     expect(r.text).toBe('No files matched.');
   });
 
+  it('says so when a pattern is too long to read, instead of answering that nothing matched', async () => {
+    const r = await GlobTool.execute({ pattern: `*${'a'.repeat(5_000)}` }, ctx);
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('5001 characters');
+  });
+
   // Ledger G-8 (2026-08-26 native-tools investigation, §6/§8): a bare "*.ts"
   // used to match ONLY files sitting directly in the search root, because the
   // hand-rolled matcher anchors the pattern to the root-relative path. Every

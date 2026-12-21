@@ -176,6 +176,25 @@ describe('remote-shim — send queue', () => {
       } finally { vi.useRealTimers(); }
     });
 
+    it('a phone waits for a compaction as long as it may take, instead of calling it failed after 30 seconds', async () => {
+      const connectPromise = shim.connect('pw', false);
+      const ws = FakeWebSocket.instances[0];
+      shim.installShim();
+      ws.open(); ws.receive({ type: 'auth:ok', token: 'tok', platform: 'browser' });
+      await connectPromise;
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const answer = (window as any).claude.native.compact('s');
+        const failed = vi.fn();
+        answer.catch(failed);
+        await vi.advanceTimersByTimeAsync(11 * 60_000);
+        expect(failed).not.toHaveBeenCalled();
+        const asked = ws.sent.map((raw) => JSON.parse(raw)).find((m) => m.type === 'native:compact');
+        ws.receive({ type: 'native:compact:response', id: asked.id, payload: { ok: true } });
+        await expect(answer).resolves.toEqual({ ok: true });
+      } finally { vi.useRealTimers(); }
+    });
+
     it('refuses every offline queue action instead of buffering a stale epoch/send/edit token on reconnect', async () => {
       const connectPromise=shim.connect('pw',false);const ws=FakeWebSocket.instances[0];shim.installShim();
       vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});

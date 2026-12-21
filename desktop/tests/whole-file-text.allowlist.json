@@ -5,6 +5,7 @@
     "Why: turning a whole file into text (or back) runs on the engine's or the page's one thread and freezes every window for large files (Files-pane pictures, Office autosave, viewers, 2026-12-21). Send bytes instead: Electron IPC carries a Uint8Array as is (artifacts:read-binary {raw:true}); a worker can decode off the page's thread."
   ],
   "files": {
+    "main/agy/attachments.ts": { "count": 1, "reason": "Antigravity's ACP image block needs base64; one picture per block, total capped by MAX_IMAGE_BYTES_PER_TURN before anything is read" },
     "main/artifacts/read-service.ts": { "count": 1, "reason": "readArtifactBytes: base64 only for a phone's JSON bridge; computer windows ask for raw bytes" },
     "main/assistant-browser/claude-code-browser-mcp.ts": { "count": 1, "reason": "browser screenshot for the model (bounded, one picture; measured under 1 ms, 2026-12-21)" },
     "main/github-client.ts": { "count": 4, "reason": "GitHub contents API speaks base64 (small files)" },

@@ -14,6 +14,8 @@
 // Modelled on how Claude Code (each part must be allowed) and Codex (a line with
 // substitutions or redirects is judged whole, never split) treat the same problem.
 
+import { spend, withinLimit, type Allowance } from './work-limit';
+
 /** Most parts a chain may have before it is judged whole (a long chain is not an everyday command). */
 const MAX_CHAIN_PARTS = 8;
 
@@ -22,9 +24,14 @@ const MAX_CHAIN_PARTS = 8;
 const HARMLESS_REDIRECT = /^(?:2>&1|1>\/dev\/null|2>\/dev\/null|>\/dev\/null)(?=[\s;|&]|$)/;
 
 /** Split a command line into its parts, or null when it is not a plain chain of at least two parts. */
-export function splitChain(command: string): string[] | null {
+export const splitChain = (command: string, work?: Allowance): string[] | null => withinLimit(() => cutChain(command), () => null, work);
+
+function cutChain(command: string): string[] | null {
+  spend(2 * command.length);
   const parts: string[] = [];
   let current = '';
+  // WHY kept apart: asking the text itself copies all of it each time, which for a long command took longer than every other check.
+  let spaced = false;
   let i = 0;
   const n = command.length;
   const push = (): boolean => {
@@ -34,6 +41,7 @@ export function splitChain(command: string): string[] | null {
     if (text === '') return false; // empty command around an operator: `; ls`, `ls &&`
     parts.push(text);
     current = '';
+    spaced = false;
     return true;
   };
   while (i < n) {
@@ -43,7 +51,7 @@ export function splitChain(command: string): string[] | null {
       if (close === -1) return null;
       const body = command.slice(i, close + 1);
       if (/[\n\r]/.test(body)) return null;
-      current += body; i = close + 1; continue;
+      current += body; spaced = false; i = close + 1; continue;
     }
     if (c === '"') {
       let j = i + 1;
@@ -53,7 +61,7 @@ export function splitChain(command: string): string[] | null {
         j++;
       }
       if (j >= n) return null;
-      current += command.slice(i, j + 1); i = j + 1; continue;
+      current += command.slice(i, j + 1); spaced = false; i = j + 1; continue;
     }
     // Operators.
     if (c === ';') { if (command[i + 1] === ';') return null; if (!push()) return null; i++; continue; }
@@ -79,8 +87,8 @@ export function splitChain(command: string): string[] | null {
     if (code < 0x20 || code === 0x7f || (code >= 0x200b && code <= 0x200f) || (code >= 0x202a && code <= 0x202e)
       || (code >= 0x2066 && code <= 0x2069) || code === 0xfeff) return null;
     // WHY: collapse unquoted whitespace here (not after the fact) so quoted text is left untouched.
-    if (/\s/.test(c)) { if (!current.endsWith(' ')) current += ' '; i++; continue; }
-    current += c; i++;
+    if (/\s/.test(c)) { if (!spaced) current += ' '; spaced = true; i++; continue; }
+    current += c; spaced = false; i++;
   }
   if (!push()) return null;
   if (parts.length < 2 || parts.length > MAX_CHAIN_PARTS) return null;

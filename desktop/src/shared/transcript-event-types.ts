@@ -85,7 +85,7 @@ interface CompactionRecord {
 }
 
 /** A `background-task` event's payload: which task(s) ended and how. `taskIds` is a list because Claude Code reports several orphaned commands in one notice on resume. */
-interface BackgroundTaskEnd { taskIds: string[]; status: Exclude<CcBackgroundRun['status'], 'running'>; summary?: string; result?: string; /** A Bash command's exit code, read from the notice's summary text ("…failed with exit code 144") — Claude Code writes it nowhere else. */ exitCode?: number }
+interface BackgroundTaskEnd { taskIds: string[]; status: Exclude<CcBackgroundRun['status'], 'running'>; summary?: string; result?: string; ending?: CcBackgroundRun['ending']; /** A Bash command's exit code, read from the notice's summary text ("…failed with exit code 144") — Claude Code writes it nowhere else. */ exitCode?: number }
 
 /** One coalesced-part UUID/range witness (see `assistant-text`.deltaReferences). */
 interface DeltaRef { eventUuid: string; start: number; end: number }

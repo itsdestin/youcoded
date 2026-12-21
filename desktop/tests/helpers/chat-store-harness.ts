@@ -29,6 +29,7 @@ function createStoreHandle(): ChatStore {
     subscribeSession: (id: string, cb: () => void) => requireReal().subscribeSession(id, cb),
     subscribeAll: (cb: () => void) => requireReal().subscribeAll(cb),
     dispatch: (action: ChatAction) => requireReal().dispatch(action),
+    dispatchMany: (actions: ChatAction[]) => requireReal().dispatchMany(actions),
     // Internal bind point — not part of the ChatStore interface real callers
     // see, only used by Capture below.
     __bind: (r: ChatStore) => { real = r; },

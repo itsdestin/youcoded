@@ -308,6 +308,17 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
     expect(onToast).toHaveBeenCalledWith('Conversation is compacting. Wait for it to finish, then send your message.');
   });
 
+  it('a message Antigravity refused for want of a sign-in is back in the box with its picture and file, and the notice says why', async () => {
+    (window as any).claude.native.send.mockResolvedValue({ status: 'failed', reason: 'signed-out' });
+    writeRecoveryDraft('composer:agy-1', { text: 'look at these', attachments: ['/tmp/cat.png', '/tmp/notes.txt'] });
+    const onToast = vi.fn();
+    render(<ChatProvider><SkillProvider><InputBar sessionId="agy-1" provider="antigravity" onToast={onToast} /></SkillProvider></ChatProvider>);
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    await waitFor(() => expect(onToast).toHaveBeenCalledWith("Antigravity says you are not signed in. Your message wasn't sent. It's still in the box."));
+    expect(screen.getByPlaceholderText('Message your assistant...')).toHaveValue('look at these');
+    for (const name of ['cat.png', 'notes.txt']) expect(screen.getByRole('button', { name: `Remove ${name}` })).toBeInTheDocument();
+  });
+
   // A past chat continued on the phone (state/past-chat-reader.ts): the first message waits until the restarted
   // chat's box is ready, then goes out through the box's own send, exactly once, reusing the bubble's send id.
   it('sends a message held from a past chat once the restarted chat is ready, under the bubble already drawn', async () => {
@@ -333,7 +344,7 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
   // Destin, 2026-12-07: "the transition from resumable to active should feel pretty much seamless". On a past
   // chat's tab, Send draws the bubble at once and hands the message over; nothing is sent to a session.
   it('on a past chat, Send draws the bubble and hands the message over instead of sending', async () => {
-    const onSendInstead = vi.fn();
+    const onSendInstead = vi.fn(() => true) as any;
     let store!: ReturnType<typeof useChatStore>;
     function CaptureStore() {
       store = useChatStore();

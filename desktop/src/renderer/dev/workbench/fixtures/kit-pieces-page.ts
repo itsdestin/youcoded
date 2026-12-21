@@ -164,19 +164,25 @@ const KIT_PIECES_HTML = `<!doctype html>
     window.addEventListener('load', function () {
       var demoSel = document.getElementById(saved.demoMenu);
       demoSel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-      // WHY keep asking for focus until it lands (2026-10-22, shoot --check "frame never took focus" under heavy
-      // load): the page runs in its own browser process, and the press's single focus() call can arrive before
-      // the browser has finished attaching that process to the app window - then it is silently dropped. The
-      // list still opens, but focus stays on the app, so Escape closes the whole page instead of the list.
-      // Measured with the app's tab slowed down 8x: ~5 in 6 runs ended with the list open and focus lost; a
-      // second focus() a moment later always landed and kept the list open. So repeat it (cheap, workbench
-      // only) until the select really has focus, giving up after 30 s.
+      // WHY the page ASKS the app for the keyboard (2026-12-18, the \`#menu-open\` flake's cause, reproduced): Chrome refuses
+      // focus() inside this sandboxed frame until the app gives the frame the focus, and a focus the app gives BEFORE this
+      // document has replaced the frame's first blank one is lost: the app still sees its frame focused, while in here the
+      // keyboard sits on the body and every focus() is refused, for good. Only this page knows when it can take the keyboard,
+      // so it asks (yc-workbench-frame-wants-keyboard) whenever it does not hold it, and the app gives it then (mock-shim.ts).
+      // It asks only while it lacks it, so the app never pulls the focus away from a list that already has it.
+      // WHY the mark needs the list open too: \`:focus\` and document.hasFocus() depend on which browser window is in front,
+      // activeElement does not, so the screen's readiness check (screens/pages.ts) reads this mark. Workbench only; 30 s.
       var tries = 0;
-      (function ensureFocus() {
-        if (document.activeElement === demoSel && document.hasFocus()) return;
-        if (++tries > 300) return;
-        try { demoSel.focus(); } catch (e) {}
-        setTimeout(ensureFocus, 100);
+      (function toMenu() {
+        if (document.activeElement !== demoSel) demoSel.focus();
+        var has = document.activeElement === demoSel;
+        // A list a lost focus closed (kit dropdown closes on blur) opens again, as a second press would.
+        if (has && !document.querySelector('.yc-menu[role="listbox"]')) demoSel.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        has = has && document.activeElement === demoSel && !!document.querySelector('.yc-menu[role="listbox"]');
+        demoSel.toggleAttribute('data-has-keyboard', has);
+        try { parent.postMessage({ type: has ? 'yc-workbench-frame-keyboard' : 'yc-workbench-frame-wants-keyboard' }, '*'); } catch (e) {}
+        // WHY stop once it holds: from here the list is a person's — an Escape that closes it must not see it reopened.
+        if (!has && ++tries < 300) setTimeout(toMenu, 100);
       })();
       // WHY say it out loud (2026-12-19): the app cannot see inside this frame, and the screenshot tool focuses the frame itself,
       // so "the frame has focus" did not prove the list was open: under load Escape came first and closed the page.

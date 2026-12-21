@@ -14,6 +14,8 @@ import type { SyncWarning } from '../../main/sync-state';
 import { deriveWarningSeverity } from '../state/sync-display-state';
 import { type WidgetId, type SessionRuntime, type RelevanceContext, nativeDisplayTotals, widgetApplies, widgetUnavailableReason } from '../state/status-widgets';
 import { FastIcon } from './Icons';
+import { useAgySide, agyContextLeft, agyModeWords } from '../state/agy-side-store';
+import { agyChipWords } from './model-chip';
 import UpdatePanel from './UpdatePanel';
 import ContextPopup from './ContextPopup';
 import type { AutoCompactState } from '../../shared/claude-control-types';
@@ -25,7 +27,7 @@ import SpecialistsChip from './SpecialistsChip';
 import WorkflowChip from './WorkflowChip';
 import BackgroundCommandsChip from './BackgroundCommandsChip';
 import { CARD_LEVEL_1, CARD_LEVEL_2, CheckboxMark, Dialog, FoldRow, RowStatus, SectionLabel, SettingRow, Toggle, Tooltip } from './ui';
-import { resolveModelBrand, type ProviderIconKey } from './provider-brand';
+import { ANTIGRAVITY_BRAND, resolveModelBrand, type ProviderIconKey } from './provider-brand';
 import { ProviderIcon } from './ProviderIcon';
 import type { SessionTotals } from '../state/session-totals';
 import { selectCacheReuse, selectReuseDisplay } from '../state/cache-reuse';
@@ -54,8 +56,9 @@ interface SessionStats {
 
 interface StatusData {
   usage: {
-    five_hour?: { utilization: number; resets_at: string };
-    seven_day?: { utilization: number; resets_at: string };
+    /** `utilization` null = the plan named this limit without a number (Antigravity only): drawn as Unknown. */
+    five_hour?: { utilization: number | null; resets_at: string };
+    seven_day?: { utilization: number | null; resets_at: string };
     /** Plan windows of any other length, with their length in minutes (a free
      *  ChatGPT plan has one 30-day window and nothing else — W-2 = a). */
     other?: Array<{ utilization: number; resets_at: string; minutes: number }>;
@@ -114,7 +117,7 @@ const MODEL_DISPLAY: Record<ModelAlias | 'unknown', { label: string; color: stri
  */
 export type ModelChip =
   | { kind: 'alias'; alias: ModelAlias }
-  | { kind: 'native'; label: string; modelId: string }
+  | { kind: 'native'; label: string; modelId: string; /** Antigravity's model: never branded from its id */ neutral?: true }
   | { kind: 'unknown' };
 
 /** MODEL_DISPLAY row for the two Claude Code chip states. */
@@ -297,6 +300,8 @@ function contextDot(pct: number): string {
 // UK/EU machine while the chip beside it said "6:43pm". Chip output unchanged.
 
 function format5hReset(iso: string): string {
+  // WHY: an unreadable date does not throw, it prints "12:NaNam". Antigravity gives no reset time at all for a limit nobody has used yet.
+  if (Number.isNaN(Date.parse(iso))) return '';
   try {
     const d = new Date(iso);
     return `Resets @ ${formatTime12(d)}`;
@@ -306,6 +311,7 @@ function format5hReset(iso: string): string {
 }
 
 function format7dReset(iso: string): string {
+  if (Number.isNaN(Date.parse(iso))) return '';
   try {
     const d = new Date(iso);
     return `Resets ${formatDayLong(d)} @ ${formatTime12(d)}`;
@@ -334,7 +340,7 @@ function formatWindowReset(minutes: number, iso: string): string {
  *  5h and 7d chips have always had, lifted into one function so the odd-length
  *  windows (W-2 = a) draw the same way without a third copy. */
 function UsageChip({ label, utilization, reset, onClick, title }: {
-  label: string; utilization: number; reset: string; onClick: () => void; title: string;
+  label: string; utilization: number | null; reset: string; onClick: () => void; title: string;
 }) {
   return (
     <Tooltip text={title}>
@@ -343,7 +349,7 @@ function UsageChip({ label, utilization, reset, onClick, title }: {
       className="flex items-center gap-1 sm:gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:bg-inset transition-colors"
     >
       <span>{label}:</span>
-      <span><RowStatus dotClassName={utilizationDot(utilization)}>{utilization}%</RowStatus></span>
+      <span>{utilization === null ? 'Unknown' : <RowStatus dotClassName={utilizationDot(utilization)}>{utilization}%</RowStatus>}</span>
       <span className="text-fg-muted hidden sm:inline">{reset}</span>
     </button>
     </Tooltip>
@@ -432,8 +438,9 @@ interface Props {
   /** Whose windows `statusData.usage` holds. 'chatgpt' (a native session bound
    *  to a Sign-in-with-ChatGPT provider, 2026-09-04) un-hides the two usage
    *  chips that are otherwise Claude-Code-only and points them at Model
-   *  Providers instead of claude.ai. Absent → 'claude'. */
-  usagePlan?: 'claude' | 'chatgpt';
+   *  Providers instead of claude.ai. 'antigravity' does the same for an Antigravity
+   *  chat (the limits of its model's group), and opens the usage card. Absent → 'claude'. */
+  usagePlan?: 'claude' | 'chatgpt' | 'antigravity';
   /** The session's runtime. Gates the two Claude-subscription chips and the
    *  Fast toggle — see status-widgets.ts. Absent → treated as 'claude', so a
    *  caller that hasn't been wired yet hides nothing (spec §11). */
@@ -981,21 +988,28 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   // Runtime gate (spec §3, Rule 2): a widget that belongs to the OTHER runtime
   // never renders here, whatever the user's saved on/off choice says. The choice
   // itself is untouched and returns the moment they switch back.
+  // WHY the default is named: App always passes the session's own runtime; a missing one is the legacy Claude Code bar (a pending tab), never another provider.
   const runtime: SessionRuntime = provider ?? 'claude';
+  // Antigravity's own facts (agy:side-update): live context size and its mode in its own words. Nothing is derived beyond what agy sent.
+  const agySide = useAgySide(runtime === 'antigravity' ? sessionId ?? null : null);
+  const agyContextPct = runtime === 'antigravity' ? agyContextLeft(agySide) : null;
   // A ChatGPT-plan session HAS rolling windows, so the two chips the runtime
   // gate reserves for Claude Code apply again — fed with the ChatGPT windows
   // App put in `usage` for exactly this session.
-  const chatgptWindows = usagePlan === 'chatgpt';
+  // An Antigravity chat has its own pair too: the gate, the Customize menu and the chips treat both plans alike.
+  const planWindows = usagePlan === 'chatgpt' || usagePlan === 'antigravity';
   // Locked (Always On) widgets ignore the saved choice, so anyone who hid the
   // announcement before it became always-on sees it again.
   const show = (id: WidgetId) => (LOCKED_WIDGETS.has(id) || visible.has(id))
-    && (widgetApplies(id, runtime) || (chatgptWindows && (id === 'usage-5h' || id === 'usage-7d')));
+    && (widgetApplies(id, runtime) || (planWindows && (id === 'usage-5h' || id === 'usage-7d')));
   // Where a usage chip goes when clicked: the Claude account page, or — for a
-  // ChatGPT plan — the Model Providers row that shows the plan and its windows.
-  const openUsage = () => chatgptWindows
+  // ChatGPT or Antigravity plan — the Cloud providers page, whose card shows the plan and its windows.
+  // WHY Antigravity joined ChatGPT here (Destin, 19 Dec): its chip used to post the /usage card into the chat; he picked the account card
+  // instead, which now draws the same bars. Typing /usage still posts the card.
+  const openUsage = () => planWindows
     ? window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))
     : void Promise.resolve(window.claude.shell.openExternal('https://claude.ai/settings/usage')).catch((e) => announceFailed('open the browser', e));
-  const usageTitle = chatgptWindows ? 'Your ChatGPT plan — click to open Model Providers' : 'View usage on claude.ai';
+  const usageTitle = usagePlan === 'antigravity' ? 'Your Antigravity plan — click to open Model Providers' : planWindows ? 'Your ChatGPT plan — click to open Model Providers' : 'View usage on claude.ai';
   const ss = sessionStats; // shorthand
 
   // Native-runtime chips (Task 12). Non-null only for native sessions that have
@@ -1115,9 +1129,14 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         // shows an error state. The full id goes in the title because the label
         // is a best-effort prettification (and CSS-truncated when long).
         (() => {
-          const nStyle = nativeChipStyle(model.modelId, modelProviderType);
+          // WHY the Antigravity mark and colour for the neutral chip: every Antigravity chip is Antigravity's, whichever family it runs (never the Claude Code mark).
+          const nStyle = model.neutral
+            ? { color: ANTIGRAVITY_BRAND.color, borderColor: `color-mix(in srgb, ${ANTIGRAVITY_BRAND.color} 35%, transparent)`, icon: ANTIGRAVITY_BRAND.icon as ProviderIconKey | undefined }
+            : nativeChipStyle(model.modelId, modelProviderType);
+          // WHY only for the neutral (Antigravity) chip: its words are agy's own report from the side store, never derived from SessionInfo.model.
+          const agyWords = model.neutral ? agyChipWords(agySide.config) : undefined;
           return (
-            <Tooltip text={`${model.modelId} — click to change model`}>
+            <Tooltip text={model.neutral ? 'Click to change model and effort' : `${model.modelId} — click to change model`}>
             <button
               onClick={onOpenModelPicker} data-model-chip=""
               className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors ${compact ? 'max-w-32' : 'max-w-[14rem]'} truncate`}
@@ -1127,12 +1146,20 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
                   and won't shrink below its content, so `truncate` alone would let
                   a long GGUF name blow past the button's max-w instead of eliding. */}
               {nStyle.icon && <ProviderIcon icon={nStyle.icon} className="flex-shrink-0" />}
-              <span className="truncate min-w-0">{model.label}</span>
+              <span className="truncate min-w-0">{agyWords?.name ?? model.label}</span>
+              {/* Antigravity's effort, like Claude's "High effort": agy's own level word (agyWords, from the side store). Compact row: the name alone. */}
+              {agyWords?.effort && !compact && (
+                <>
+                  <span className="opacity-40 flex-shrink-0">|</span>
+                  <span className="flex-shrink-0">{agyWords.effort}</span>
+                </>
+              )}
               {/* "<model> | <level> effort", as for Claude Code, but ONLY for a model that has a thinking
                   choice (levels or an Off switch): a model with none must not claim a level it cannot take.
                   The level is what is actually sent (the host clamps a saved one the model cannot take).
-                  Compact row: the model name alone, as for Claude Code. */}
-              {nativeEffort && (nativeEffort.levels.length > 0 || nativeEffort.canTurnOff) && !compact && (
+                  Compact row: the model name alone, as for Claude Code.
+                  WHY `!model.neutral`: an Antigravity chat's level is agy's own (above); the built-in host's record never speaks for it. */}
+              {!model.neutral && nativeEffort && (nativeEffort.levels.length > 0 || nativeEffort.canTurnOff) && !compact && (
                 <>
                   <span className="opacity-40 flex-shrink-0">|</span>
                   <span className="flex-shrink-0">{nativeEffortLabel(nativeEffort.chosen)}</span>
@@ -1185,8 +1212,30 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         </Tooltip>
       )}
 
+      {/* Antigravity's own mode, in its own words (decision Q-5): the chip's place and look, cycling the modes it reports, in its order.
+          The tooltip is its own description and nothing more: what each mode really asks about is Antigravity's judgement, not ours to promise. */}
+      {runtime === 'antigravity' && agySide.modeId && (() => {
+        const mode = agySide.config?.modes?.find((m) => m.value === agySide.modeId);
+        const canCycle = !!onCyclePermission && (agySide.config?.modes?.length ?? 0) > 1;
+        return (
+          <Tooltip text={`${mode?.description ?? "Antigravity's mode for this chat"}${canCycle ? ' Click to change mode (Shift+Tab)' : ''}`}>
+            <button
+              onClick={canCycle ? onCyclePermission : undefined} aria-disabled={!canCycle || undefined} aria-busy={agySide.modePending || undefined}
+              className={`px-1.5 py-0.5 rounded-sm border border-edge-dim bg-panel text-fg-2 ${canCycle ? 'cursor-pointer hover:brightness-125' : 'cursor-default'} transition-colors${agySide.modePending ? ' opacity-60' : ''}`}
+            >{mode?.name ?? agyModeWords(agySide.modeId)}</button>
+          </Tooltip>
+        );
+      })()}
+      {/* WHY: Antigravity applies Auto chosen during a reply only from the next message (v160-auto-midturn), so for the rest of the reply it may
+          still ask; the host sends the note only for such a mode. Plain muted words beside the chip, like the bar's other quiet readouts; gone when the reply ends (host 'mode-later'). */}
+      {runtime === 'antigravity' && agySide.modeLater && (
+        <span className="text-fg-muted whitespace-nowrap">
+          {`${agySide.config?.modes?.find((m) => m.value === agySide.modeLater)?.name ?? agyModeWords(agySide.modeLater)} starts with your next message`}
+        </span>
+      )}
+
       {/* Permission mode chip — always second */}
-      {permissionMode && (
+      {permissionMode && runtime !== 'antigravity' && (
         <Tooltip text={permissionMode === 'unknown'
           ? "YouCoded couldn't confirm this session's permission mode — click to set one explicitly"
           : 'Click to cycle permission mode (Shift+Tab)'}>
@@ -1236,7 +1285,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
       )}
 
       {/* Specialists (1c) — hidden when the conversation has no helpers. */}
-      <SpecialistsChip sessionId={sessionId} compact={compact} />
+      <SpecialistsChip sessionId={sessionId} compact={compact} runtime={runtime} />
       {/* A Claude Code workflow's own chip, beside the helpers' (deck cc-workflows-messaging A-5); hidden with none. */}
       <WorkflowChip sessionId={sessionId} />
 
@@ -1271,22 +1320,26 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
           Renders as a percentage or as "used / window" per the contextDisplay pref;
           the aria-label always states the percentage so the accessible name stays
           stable and meaningful regardless of the visual mode. */}
-      {show('context') && contextPercent != null && (() => {
+      {/* Antigravity feeds this same chip: agy reports the live context size (used / window), not per-turn tokens, so that is the only number shown for it,
+          and no percentage is invented before agy has said a window. */}
+      {show('context') && (contextPercent ?? agyContextPct) != null && (() => {
+        const ctxPct = (contextPercent ?? agyContextPct)!;
         const pill = formatContextPill(
-          contextPercent,
-          sessionStats?.contextUsedTokens ?? derivedUsedTokens(contextPercent, sessionStats?.contextTokens),
-          sessionStats?.contextTokens,
+          ctxPct,
+          // WHY both: Antigravity's own used / window when it is the source; a Claude Code chat's own used count (master), derived only when missing.
+          agyContextPct != null && contextPercent == null ? agySide.usage!.used! : sessionStats?.contextUsedTokens ?? derivedUsedTokens(ctxPct, sessionStats?.contextTokens),
+          agyContextPct != null && contextPercent == null ? agySide.usage!.size! : sessionStats?.contextTokens,
           contextDisplay,
         );
         return (
           <button
             onClick={() => setContextPopupOpen(true)}
             aria-haspopup="dialog"
-            aria-label={`Context: ${contextPercent}% remaining. Click to manage context.`}
+            aria-label={`Context: ${ctxPct}% remaining. Click to manage context.`}
             className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors"
           >
             <span>Context:</span>
-            <span><RowStatus dotClassName={contextDot(contextPercent)}>{pill.value}</RowStatus></span>
+            <span><RowStatus dotClassName={contextDot(ctxPct)}>{pill.value}</RowStatus></span>
             {pill.suffix && <span>{pill.suffix}</span>}
           </button>
         );
@@ -1632,7 +1685,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         if (!added && !removed) return null;
         const title = ss?.linesAdded != null
           ? `Lines added: ${added ?? 0} | Lines removed: ${removed ?? 0}`
-          : `${SCOPE_NOTE} Counts edits made through the model's editing tools; edits made by shell commands are not counted.`;
+          : `${SCOPE_NOTE} Counts edits made through the model's editing tools; edits made by shell commands are not counted.${
+            // The same note as the /usage card's: an edit too large to compare is in neither number.
+            nativeTotals?.largeChanges ? ` ${nativeTotals.largeChanges === 1 ? '1 large change is' : `${nativeTotals.largeChanges} large changes are`} not counted either.` : ''}`;
         return (
           <Tooltip text={title}>
           <span
@@ -1797,7 +1852,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         toggle={toggle}
         // anyUnpriced rides along because the bar draws a "Cost: not listed"
         // chip for it — the menu has to offer the row whenever the chip is up.
-        relevance={{ runtime, hasPricedWork: displayTotals?.anyPriced ?? true, anyUnpriced: displayTotals?.anyUnpriced ?? false, runsLocally: displayTotals?.anyFree ?? false, chatgptWindows }}
+        relevance={{ runtime, hasPricedWork: displayTotals?.anyPriced ?? true, anyUnpriced: displayTotals?.anyUnpriced ?? false, runsLocally: displayTotals?.anyFree ?? false, planWindows }}
       />
 
       {/* Announcement popup — the whole message, since the chip truncates it.
@@ -1829,14 +1884,16 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         open={contextPopupOpen}
         onClose={() => setContextPopupOpen(false)}
         sessionId={sessionId ?? null}
-        contextPercent={contextPercent ?? nativeChips?.contextPct ?? null}
+        contextPercent={contextPercent ?? nativeChips?.contextPct ?? agyContextPct}
         // Card #342: the ring needs both numbers. The used count is derived (approximate, like
-        // the chip) only when Claude Code's own count is missing.
-        usedTokens={contextPercent != null ? sessionStats?.contextUsedTokens ?? derivedUsedTokens(contextPercent, sessionStats?.contextTokens) : nativeChips?.contextUsedTokens ?? null}
-        windowTokens={sessionStats?.contextTokens ?? nativeContextLength ?? null}
-        provider={provider === 'native' ? 'native' : 'claude'}
-        autoCompact={provider === 'native' ? null : sessionStats?.autoCompact ?? null}
-        contextSize={provider === 'native' ? nativeContextSize ?? null : null}
+        // the chip) only when Claude Code's own count is missing; Antigravity says its own.
+        usedTokens={contextPercent != null ? sessionStats?.contextUsedTokens ?? derivedUsedTokens(contextPercent, sessionStats?.contextTokens) : nativeChips?.contextUsedTokens ?? agySide.usage?.used ?? null}
+        windowTokens={sessionStats?.contextTokens ?? nativeContextLength ?? agySide.usage?.size ?? null}
+        // WHY the runtime, not a native/else-Claude pair: the popup words who sets the size per provider (ContextPopup).
+        provider={runtime}
+        // WHY Claude Code only: auto-compact is Claude Code's setting (master); Antigravity and native chats have none.
+        autoCompact={runtime === 'claude' ? sessionStats?.autoCompact ?? null : null}
+        contextSize={runtime === 'native' ? nativeContextSize ?? null : null}
         onDispatch={onDispatch ?? (() => {})}
       />
     </div>

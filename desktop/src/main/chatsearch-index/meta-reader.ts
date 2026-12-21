@@ -13,7 +13,7 @@ import { metaPath } from './index-store';
 import type { ChatsearchMetaEntry, ChatsearchMetaFile } from './index-format';
 import type { ResolvedConversation, ChatsearchProvider } from '../../shared/chatsearch-refs';
 
-const PROVIDERS: ChatsearchProvider[] = ['claude', 'native'];
+const PROVIDERS: ChatsearchProvider[] = ['claude', 'native', 'antigravity'];
 // An id and nothing else. The CLI prints hex prefixes, so anything carrying a
 // slash, a dot or a letter past `f` is not a short id and must not be used to
 // go looking through a directory.

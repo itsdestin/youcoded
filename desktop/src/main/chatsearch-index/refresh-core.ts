@@ -8,7 +8,7 @@ import { acquireBuildLock, atomicWriteFileSync, chatsearchDir, metaPath, refresh
 
 interface LaneInput {
   provider: string;
-  lane: 'claude' | 'native';
+  lane: 'claude' | 'native' | 'antigravity';
   records: ConversationRecord[];
   resolveTranscriptPath: (rec: ConversationRecord) => string;
 }
@@ -20,7 +20,7 @@ interface RefreshInput {
 }
 
 // WHY lstat, never stat: agree with index-store's never-follow-symlinks gate.
-function fileExistsOnDisk(p: string): boolean {
+export function fileExistsOnDisk(p: string): boolean {
   try { return fs.lstatSync(p).size >= 0; } catch { return false; }
 }
 

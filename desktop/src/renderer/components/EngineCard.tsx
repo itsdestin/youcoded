@@ -26,6 +26,7 @@ import type { BackendOption, EnginePrereqs, EngineSpeedSettings } from '../../sh
 import { plainMessage } from '../utils/ipc-error';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { formatGb, formatMbWhole } from '../../shared/format-bytes';
+import { startedHere } from '../state/screen-place'; // a chat started here counts as going to it (screen-place.ts)
 
 interface EngineStatusView {
   installed: boolean;
@@ -175,7 +176,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
     // busy also disables the button — without it a double-click opens two
     // terminals, and the second one steals focus from the first.
     setBusy(true); setTerminalError(null);
-    try { await window.claude.engine.runInTerminal(command); }
+    try { await startedHere(window.claude.engine.runInTerminal(command)); }
     // The real reason, not a guess — the terminal failing to open is the only
     // thing the user can act on here (Copy is right beside this button).
     // Electron wraps every rejected invoke as "Error invoking remote method

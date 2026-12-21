@@ -55,7 +55,7 @@ export interface HelperView {
   /** How a settled helper ended — the chip's counts and icon read this, so a
    *  failure is never summarised as "finished" (audit B4). 'completed' while
    *  the helper is still going or asking; the group says that. */
-  outcome: 'completed' | 'failed' | 'stopped';
+  outcome: 'completed' | 'failed' | 'stopped' | 'ended';
   /** True when this helper's Task card is not loaded yet (an older history page
    *  has not been fetched) — the row exists only as a parked run record (audit
    *  B6), so "show in chat" has nowhere to go. */
@@ -90,6 +90,8 @@ export interface SpecialistSummary {
   finished: number;
   failed: number;
   stopped: number;
+  /** Over, and nobody said how (Antigravity). */
+  ended: number;
   /** The word this session's helpers are called, singular. Destin (2026-09-05):
    *  a Claude Code session says "subagents" because that is what Claude Code
    *  itself calls them everywhere else in its own output; the app's native
@@ -99,7 +101,7 @@ export interface SpecialistSummary {
   noun: 'specialist' | 'subagent';
 }
 
-const EMPTY: SpecialistSummary = { helpers: [], needsYou: 0, working: 0, finished: 0, failed: 0, stopped: 0, noun: 'specialist' };
+const EMPTY: SpecialistSummary = { helpers: [], needsYou: 0, working: 0, finished: 0, failed: 0, stopped: 0, ended: 0, noun: 'specialist' };
 
 function asText(v: unknown): string {
   return typeof v === 'string' ? v : '';
@@ -130,12 +132,12 @@ export function ccRunFromCard(
   if (tool.toolName !== 'Agent') return undefined;
   if (tool.status === 'awaiting-approval' || tool.preparing) return undefined;
 
-  const agentType = asText(tool.input.subagent_type) || tool.agentType || 'general-purpose';
+  const agentType = asText(tool.input.subagent_type) || tool.agentType || (tool.input.subagent_type === '' ? '' : 'general-purpose'); // '' = said to have no kind (Antigravity)
   const description = asText(tool.input.description);
   // The description is the only per-launch text, so it is the NAME here — two
   // `general-purpose` helpers are otherwise indistinguishable in the list. The
   // type still shows, as `agentTypeLabel`, on the line underneath.
-  const title = description || agentType;
+  const title = description || agentType || 'Sub-agent';
 
   // Earliest stamped segment = when this helper actually started working. CC
   // stamps every segment it routes (chat-reducer applySubagentEvent), but a
@@ -167,7 +169,8 @@ export function ccRunFromCard(
         : bg === 'running' ? 'running'
           : bg === 'failed' ? 'failed'
             : bg === 'stopped' ? 'interrupted'
-              : 'completed';
+              : bg === 'ended' ? 'ended'
+                : 'completed';
 
   return {
     run: {
@@ -192,7 +195,7 @@ export function ccRunFromCard(
       endedAt: status === 'running' || elapsedUnknown ? undefined : lastAt,
       steps: steps || undefined,
     },
-    agentTypeLabel: agentType,
+    agentTypeLabel: agentType || undefined,
     elapsedUnknown,
   };
 }
@@ -201,6 +204,7 @@ export function ccRunFromCard(
  *  "completed" run (the popup's own pill reads it the same way). */
 export function helperOutcome(run: SpecialistRunView, tool: ToolCallState): HelperView['outcome'] {
   if (run.status === 'interrupted') return 'stopped';
+  if (run.status === 'ended') return 'ended';
   if (run.status === 'failed' || liveReport(tool)?.status === 'failed') return 'failed';
   return 'completed';
 }
@@ -277,7 +281,8 @@ export function useSpecialistSummary(sessionId: string | undefined): SpecialistS
         asks.map(a => a.requestId ?? a.passwordAsk?.requestId).join('+'),
         tool.status, tool.response?.length ?? '', tool.specialistReport ? tool.specialistReport.status + tool.specialistReport.text.length : '',
         // A1: a CC helper's state changes with ONLY this record (receipt → notice), nothing else on the card.
-        tool.ccBackground?.status ?? '', tool.ccBackground?.waiting ? 'w' : '', item?.startedAt ?? '',
+        // Both sides' parts (merge): this branch's `ending` (Antigravity's "ended") and master's waiting flag and start time.
+        `${tool.ccBackground?.status ?? ''}${tool.ccBackground?.ending ?? ''}`, tool.ccBackground?.waiting ? 'w' : '', item?.startedAt ?? '',
       ].join(':'));
     }
     // B6 (audit): a run whose card is not loaded (an older history page, or a
@@ -327,6 +332,7 @@ export function useSpecialistSummary(sessionId: string | undefined): SpecialistS
       finished: helpers.filter(h => h.group === 'finished' && h.outcome === 'completed').length,
       failed: helpers.filter(h => h.group === 'finished' && h.outcome === 'failed').length,
       stopped: helpers.filter(h => h.group === 'finished' && h.outcome === 'stopped').length,
+      ended: helpers.filter(h => h.group === 'finished' && h.outcome === 'ended').length,
       noun: helpers.some(h => h.kind === 'native') ? 'specialist' : 'subagent',
     };
     cache.current = { key, value };

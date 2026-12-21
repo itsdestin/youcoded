@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { readOnlyVerdict } from '../src/shared/safe-readonly-commands';
 import { readOnlyChecksFor, expandWildcards } from '../src/main/harness/tools/readonly-guard';
+import { cost } from '../src/shared/work-limit';
 
 const safe = (c: string) => readOnlyVerdict(c).safe;
 
@@ -84,6 +85,12 @@ describe('wildcards are expanded and every match is judged (names that look like
     expect((await expandWildcards(['*/*.ts'], root))!.sort()).toEqual(['src/x.ts', 'src/y.ts']);
     expect((await expandWildcards(['?.md'], root))).toEqual(['c.md']);
     expect((await expandWildcards(['*.zzz'], root))).toEqual([]);
+  });
+  it('an emoji in the name is matched, and many stars against one long name cost one pass', async () => {
+    touch('😀a.ts'); touch(`${'a'.repeat(100)}.ts`);
+    expect(await expandWildcards(['😀*.ts'], root)).toEqual(['😀a.ts']);
+    const steps = async (stars: number) => { const before = cost.steps; expect(await expandWildcards([`${'*a'.repeat(stars)}b`], root)).toEqual([]); return cost.steps - before; };
+    expect(await steps(40)).toBeLessThanOrEqual(2.2 * await steps(20));
   });
   it('an ordinary look runs quietly', async () => {
     touch('a.ts'); touch('b.ts');

@@ -1,0 +1,71 @@
+name: Antigravity install check
+
+# WHY: YouCoded installs Antigravity (Google's `agy` CLI) itself on Windows, macOS and Linux. This runs YouCoded's REAL install code
+# (desktop/src/main/agy/install.ts, AgyManager) against Google's REAL installer on a real computer of each kind, and the reporter
+# plugin's hook command as Antigravity runs it. No sign-in and no credentials: Google's installer needs neither, and the test points
+# HOME (and on Windows USERPROFILE / LOCALAPPDATA) at its own sandbox. desktop/tests/agy-install-real.test.ts says what is checked.
+on:
+  push:
+    branches: [agy-ci/r4-install, session/agy-provider-mapping]
+    paths:
+      - 'desktop/src/main/agy/install.ts'
+      - 'desktop/src/main/agy/kill-tree.ts'
+      - 'desktop/src/main/agy/manager.ts'
+      - 'desktop/src/main/agy/reporter-plugin.ts'
+      - 'desktop/tests/agy-install-real.test.ts'
+      - 'desktop/tests/agy-install.test.ts'
+      - '.github/workflows/agy-install-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci
+      # WHY: Electron 44 fetches its program on first use, not at install; the hook check runs it as the app's own runtime.
+      - name: Fetch Electron's program
+        run: node -e "console.log(require('electron'))"
+      - name: Fake-installer tests (the same code, on this system)
+        run: npx vitest run tests/agy-install.test.ts tests/agy-reporter-plugin.test.ts
+      # WHY: a failure must read as a sentence (docs/agy-dependencies.md check 2). Google's installer script still downloads; only its
+      # download server (named in install.sh / install.ps1) is pointed at nowhere, then put back.
+      - name: Real installer with its download server blocked
+        if: success() || failure()
+        shell: bash
+        env:
+          AGY_REAL_FAILURE: '1'
+        run: |
+          host=antigravity-cli-auto-updater-974169037036.us-central1.run.app
+          if [ "$RUNNER_OS" = Windows ]; then hosts=/c/Windows/System32/drivers/etc/hosts; else hosts=/etc/hosts; fi
+          cp "$hosts" "$RUNNER_TEMP/hosts.bak"
+          if [ "$RUNNER_OS" = Windows ]; then printf '\r\n0.0.0.0 %s\r\n' "$host" >> "$hosts"; ipconfig //flushdns >/dev/null; else echo "0.0.0.0 $host" | sudo tee -a "$hosts" >/dev/null; fi
+          if [ "$RUNNER_OS" = macOS ]; then sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder || true; fi
+          status=0
+          npx vitest run tests/agy-install-real.test.ts --reporter=verbose --testTimeout=720000 || status=$?
+          if [ "$RUNNER_OS" = Windows ]; then cp "$RUNNER_TEMP/hosts.bak" "$hosts"; ipconfig //flushdns >/dev/null; else sudo cp "$RUNNER_TEMP/hosts.bak" "$hosts"; fi
+          if [ "$RUNNER_OS" = macOS ]; then sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder || true; fi
+          exit $status
+      - name: Real install with Google's installer, and the reporter hook
+        # WHY even when the fake-installer step failed: each says something the other cannot.
+        if: success() || failure()
+        env:
+          AGY_REAL_INSTALL: '1'
+        run: npx vitest run tests/agy-install-real.test.ts --reporter=verbose --testTimeout=720000

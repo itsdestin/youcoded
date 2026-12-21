@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import AboutPopup from '../src/renderer/components/AboutPopup';
+import { noteAgyNotice, resetAgyNotice } from '../src/renderer/state/agy-notice';
+import { agyNoticeWords } from '../src/shared/agy-notice';
 
 // WHY: the selected one-line header must not silently lose version/build data; the
 // version lives in the body's last card, under Licenses (Destin, nothing-bare#NB-2).
@@ -92,4 +94,35 @@ it('shows no failure box when the setting read is "unsupported here" (remote), a
   await Promise.resolve(); await Promise.resolve();
   expect(screen.queryByText(/Couldn't load/)).toBeNull();
   expect(screen.queryByRole('switch', { name: 'Share anonymous usage stats' })).toBeNull();
+});
+
+describe('rereading the Antigravity notice', () => {
+  const tick = () => act(async () => { await new Promise((resolve) => { setImmediate(resolve); }); });
+  const about = async (state: string) => {
+    resetAgyNotice();
+    noteAgyNotice({ needed: false, plugin: true });
+    const status = vi.fn(async () => ({ state }));
+    (window as any).claude = { analytics: { getOptIn: vi.fn().mockResolvedValue(false) }, shell: { openExternal: vi.fn() }, antigravity: { status } };
+    render(<AboutPopup open onClose={() => {}} platform="desktop" version="1.3.1" />);
+    await tick();
+    return status;
+  };
+
+  it('an "Antigravity chats" entry opens the notice\'s own words and Google\'s terms, where Antigravity is set up', async () => {
+    await about('signed-in');
+    fireEvent.click(screen.getByRole('button', { name: 'Antigravity chats' }));
+    for (const words of agyNoticeWords(true)) expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Google's terms/i })).toBeInTheDocument();
+  });
+
+  it('is not there for someone without Antigravity', async () => {
+    await about('signed-out');
+    expect(screen.queryByRole('button', { name: 'Antigravity chats' })).toBeNull();
+  });
+
+  it('asks only what is already known, never starting Antigravity to check', async () => {
+    const status = await about('signed-in');
+    expect(status).toHaveBeenCalled();
+    for (const call of status.mock.calls as unknown[][]) expect((call[0] as { refresh?: boolean } | undefined)?.refresh).not.toBe(true);
+  });
 });

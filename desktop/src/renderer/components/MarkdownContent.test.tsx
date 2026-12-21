@@ -1011,7 +1011,35 @@ describe('MarkdownContent while a reply streams in', { timeout: CPU_BOUND_WALL_L
     describe('a bubble that mounts in the middle of an open fence', () => {
       const row = (i: number) => (i % 10 === 9 ? '' : `  const value${i} = compute(${i}); // step ${i}`);
       const mount = (n: number) => `Intro paragraph.\n\n- a list before it\n\n\`\`\`ts\n${lines(n, row)}\n`;
-      const more = tokenDeltas(lines(120, (i) => row(i + 1000)) + '\n');
+      // WHY word-sized steps only in two windows, a line per step between them: these tests used to
+      // stream all 120 lines word by word — 1,405 full rerenders, ~15 s of CPU alone for the first,
+      // five times the heaviest test `budgetCpuPerTest` was sized for — and a loaded `verify.sh
+      // --full` (load 135) pushed it to 35 s and over the budget with nothing regressed. Per-step cost
+      // was measured flat across the run (it is the bounded tail, not the fence), so the volume
+      // measured nothing. What they guard is that a word costs the same once the fence is 100 lines
+      // longer: so words stream through WINDOW lines just after the mount (fence ~100 lines) and
+      // through the same WINDOW lines GROW lines later (fence ~200), both at the same place in the
+      // 20-line chunk cycle so their costs are comparable; the lines between arrive whole, still
+      // counted and bounded.
+      const WINDOW = 10;
+      const GROW = 100;
+      const windowed = (line: (i: number) => string) => {
+        const early = tokenDeltas(lines(WINDOW, line) + '\n');
+        const middle = Array.from({ length: GROW - WINDOW }, (_, k) => `${line(WINDOW + k)}\n`);
+        const late = tokenDeltas(lines(WINDOW, (i) => line(GROW + i)) + '\n');
+        return { deltas: [...early, ...middle, ...late], lateFrom: early.length + middle.length, earlyTo: early.length };
+      };
+      // WHY a same-run comparison of COUNTED work (characters parsed + drawn), never CPU time: it
+      // does not move with machine load. A word typed GROW lines further into the fence costs what
+      // one typed just after the mount did; per-word work that grew with the fence (100 → 200 lines)
+      // would roughly double it. costs[0] is skipped: the first update may split the message once.
+      const expectSameCostLater = (costs: number[], w: { lateFrom: number; earlyTo: number }) => {
+        expect(GROW % OPEN_FENCE_CHUNK_LINES, 'windows must sit at the same chunk phase').toBe(0);
+        const earlyMax = Math.max(...costs.slice(1, w.earlyTo));
+        const lateMax = Math.max(...costs.slice(w.lateFrom));
+        expect(lateMax, `a word at ~${100 + GROW} fence lines cost ${lateMax} chars vs ${earlyMax} at ~100`).toBeLessThanOrEqual(earlyMax * 1.1);
+      };
+      const more = windowed((i) => row(i + 1000));
 
       it('keeps per-word work bounded and the page equal to the whole message', () => {
         const live = render(<Bubble md={mount(100)} incremental />);
@@ -1022,24 +1050,25 @@ describe('MarkdownContent while a reply streams in', { timeout: CPU_BOUND_WALL_L
         // container until cleanup. A new key still mounts a fresh, non-incremental
         // Bubble at every checkpoint, so no reference-render state can leak forward.
         const whole = render(<></>);
-        more.forEach((d, i) => {
+        more.deltas.forEach((d, i) => {
           md += d;
           splitterParsed.chars = 0;
           markdownRenders.length = 0;
           live.rerender(<Bubble md={md} incremental />);
           costs.push(splitterParsed.chars + markdownRenders.reduce((n, x) => n + x.length, 0));
           expect(live.container.querySelector('pre')).toBe(pre);
-          if (i % 25 === 0 || i === more.length - 1) {
+          if (i % 25 === 0 || i === more.deltas.length - 1) {
             whole.rerender(<Bubble key={i} md={md} />);
             expect(canonical(live.container), `after word ${i}`).toBe(canonical(whole.container));
           }
         });
         // After the first update (which may split the message once), a word costs the prefix
-        // plus a tail of under two chunks — not the fence, which by now is 220 lines.
+        // plus a tail of under two chunks — not the fence, which by now is 210 lines.
         const lineLen = row(1).length + 1;
         const bound = mount(0).length + 2 * OPEN_FENCE_CHUNK_LINES * lineLen + 400;
         for (const c of costs.slice(1)) expect(c).toBeLessThanOrEqual(2 * bound);
         expect(Math.max(...costs.slice(1))).toBeLessThan(md.length / 2);
+        expectSameCostLater(costs, more);
         // The reply ends: one piece again, same block.
         live.rerender(<Bubble md={md} incremental live={false} />);
         expect(live.container.querySelector('pre')).toBe(pre);
@@ -1058,7 +1087,8 @@ describe('MarkdownContent while a reply streams in', { timeout: CPU_BOUND_WALL_L
         const pre = live.container.querySelector('pre')!;
         let md = base;
         const costs: number[] = [];
-        tokenDeltas(lines(120, (i) => rowNb(i + 1000)) + '\n').forEach((d, i, all) => {
+        const moreNb = windowed((i) => rowNb(i + 1000));
+        moreNb.deltas.forEach((d, i, all) => {
           md += d;
           markdownRenders.length = 0;
           splitterParsed.chars = 0;
@@ -1070,6 +1100,7 @@ describe('MarkdownContent while a reply streams in', { timeout: CPU_BOUND_WALL_L
         const lineLen = rowNb(1).length + 1;
         expect(Math.max(...costs.slice(1))).toBeLessThanOrEqual(4 * (2 * OPEN_FENCE_CHUNK_LINES * lineLen + 400));
         expect(Math.max(...costs.slice(1))).toBeLessThan(md.length / 3);
+        expectSameCostLater(costs, moreNb);
         live.rerender(<Bubble md={md} incremental live={false} />);
         expect(live.container.querySelector('pre')).toBe(pre);
         live.unmount();

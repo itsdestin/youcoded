@@ -1,10 +1,12 @@
 import { guardDirtyEditor } from './artifact-views/dirty-editor-guard';
+import type { StartAnswer } from '../state/agy-notice';
 import BrowserHeaderButton from './browser/BrowserHeaderButton';
 import React, { useRef, useLayoutEffect, useEffect, useState } from 'react';
 import { GamepadIcon } from './Icons';
 import SessionStrip from './SessionStrip';
 import type { SessionStatusColor } from './StatusDot';
 import type { SessionProvider } from '../../shared/types';
+import { isClaudeCode } from '../../shared/session-capabilities';
 import { getCapabilities, isAndroid, isRemoteMode } from '../platform';
 import { fingerSized } from '../device';   // device.ts: touch screen or narrow window
 // Artifact drawer trigger — reads session artifact count for the badge.
@@ -240,7 +242,7 @@ interface Props {
   // Passed straight through to SessionStrip — the trailing `preset?` (native
   // harness preset id) must be in the type or a forwarding drift goes unnoticed
   // (bivariance lets a shorter signature compile). Matches SessionStrip's prop.
-  onCreateSession: (cwd: string, dangerous: boolean, model: string, provider?: 'claude' | 'native', launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string) => void;
+  onCreateSession: (cwd: string, dangerous: boolean, model: string, provider?: import('./RuntimeBinding').Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string) => void | Promise<StartAnswer>;
   onCloseSession: (id: string, name?: string) => void;
   viewMode: 'chat' | 'terminal';
   onToggleView: (mode: 'chat' | 'terminal') => void;
@@ -459,9 +461,12 @@ export default React.memo(function HeaderBar({
   // image: it is nothing BUT a terminal, and switching it to chat would show an
   // empty chat pane, so it has no toggle either.
   const activeSessionProvider = sessions.find(s => s.id === activeSessionId)?.provider;
+  // WHY isClaudeCode (was: not native and not shell): the toggle shows a PTY's terminal, and only Claude Code has one a person
+  // may look at — Antigravity has no PTY, so an `!==` list would have drawn it an empty terminal. Still hidden for
+  // 'native' and 'shell', as master's deny-list did.
+  const showToggle = isClaudeCode(activeSessionProvider);
   // WHY not on an inactive chat (Destin, 2026-12-11: "we need to hide the terminal icon in unresumed claude sessions,
   // as it doesnt work until the session is resumed"): there is no terminal until the chat is continued.
-  const showToggle = activeSessionProvider !== 'native' && activeSessionProvider !== 'shell';
   const inactiveChat = isPastTabId(activeSessionId);
 
   // Measure whether the header has room for the toggle labels. The labels

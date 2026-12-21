@@ -78,6 +78,15 @@ describe('remote-shim — saved-key sign-in', () => {
 
     const start = () => shim.startSavedKeySignIn((e) => events.push(e));
 
+    it('a visiting browser opens an outside link at once, inside the click, without asking the computer first', () => {
+      const open = vi.fn();
+      (globalThis as any).open = open;
+      try {
+        void (globalThis as any).claude.shell.openExternal('https://example.com');
+        expect(open).toHaveBeenCalledWith('https://example.com', '_blank', 'noopener,noreferrer');
+      } finally { delete (globalThis as any).open; }
+    });
+
     it('does nothing without a saved key', () => {
       expect(start()).toBe(false);
       expect(FakeWebSocket.instances).toHaveLength(0);

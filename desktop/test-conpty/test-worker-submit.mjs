@@ -21,6 +21,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import url from 'node:url';
+import { cleanEnv } from './cc-capture-lib.mjs';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -53,7 +54,8 @@ async function runOneTest(name, opts) {
   // Trace dir — gated by YOUCODED_PTY_TRACE so the new instrumentation runs.
   const workerScript = path.join(__dirname, '..', 'src', 'main', 'pty-worker.js');
   const worker = fork(workerScript, [], {
-    env: { ...process.env, YOUCODED_PTY_TRACE: '1' },
+    // WHY: the worker passes its environment on; run from a Claude session, the spawned claude would think it is nested.
+    env: { ...cleanEnv(), YOUCODED_PTY_TRACE: '1' },
     silent: true,
   });
 

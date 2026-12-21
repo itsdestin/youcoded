@@ -74,6 +74,9 @@ function stageHookScripts({ stamp, srcDir = HOOK_SRC_DIR, stableDir = stableHook
     // The copy loop above only adds and overwrites, so remove the copy earlier
     // app versions staged here; no token-reading code should be left on disk.
     try { fs.rmSync(path.join(stableDir, 'usage-fetch.js'), { force: true }); } catch { /* best effort */ }
+    // WHY: the scripts are CommonJS `.js` files. A package.json with "type": "module" in the person's home folder would make node
+    // read them as modules and every hook, permission cards included, would fail; the nearest package.json wins, so ours settles it.
+    fs.writeFileSync(path.join(stableDir, 'package.json'), '{"type":"commonjs"}\n', 'utf8');
     // Trust the stable dir only if the critical script actually landed; stamp
     // it only then, so a half-failed copy is retried next launch.
     if (fs.existsSync(path.join(stableDir, 'relay.js'))) {

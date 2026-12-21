@@ -1,3 +1,4 @@
+import type { SessionProvider } from '../../shared/types';
 import { KeepGoingRow } from './KeepGoingRow';
 import { announceFailed } from '../utils/announce';
 import { useModelProviderType } from '../hooks/use-provider-type';
@@ -53,6 +54,7 @@ import { useSessionPreviewListener } from '../hooks/useSessionPreviewListener';
 import { helperAsksOf } from '../utils/specialist-cards';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { useBrowserExpanded } from '../state/browser-store';
+import { summariseAndContinue } from '../state/native-slash-actions';
 import { HistoryTopMarker, useHeldFlag } from './HistoryTopMarker';
 import ErrorBoundary from './ErrorBoundary';
 
@@ -97,7 +99,7 @@ interface Props {
   gamePane?: React.ReactNode;
   /** Runtime backend — forwarded to useAttentionClassifier so it
    *  short-circuits for sessions without a PTY (native harness). */
-  provider?: 'claude' | 'native';
+  provider?: SessionProvider;
   /** Opens Settings → Model Providers. Threaded to the AttentionBanner so a
    *  provider-config error bubble (missing/disabled key) can jump the user
    *  straight to the fix. App owns Settings open-state, so it passes this down. */
@@ -1391,7 +1393,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                       : state.attentionState === 'error' && provider === 'native'
                         ? () => window.claude.native.continueTurn(sessionId)
                         : undefined}
-                    onSummarise={provider === 'native' ? () => { void window.claude.native.compact(sessionId).then((r: any) => { if (r?.ok) window.claude.native.continueTurn(sessionId); }); } : undefined}
+                    onSummarise={provider === 'native' ? () => { void summariseAndContinue(sessionId); } : undefined}
                     // Stop is ESC: the existing interrupt path, which already
                     // ends the turn cleanly and flushes the partial text to disk.
                     onStop={state.attentionState === 'stalled'
@@ -1434,9 +1436,11 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           <QueuedMessagesStrip
             ref={queuedStripRef}
             queuedMessages={state.queuedMessages}
-            onCancel={onCancelQueued ? (queueId) => onCancelQueued(sessionId, queueId) : undefined}
-            onEdit={onEditQueued ? (queueId, text) => onEditQueued(sessionId, queueId, text) : undefined}
-            onSendNow={onSendQueuedNow ? (queueId) => onSendQueuedNow(sessionId, queueId) : undefined}
+            // WHY none of the three for Antigravity: its rows live on this screen only and agy has no queue to cancel, edit or jump (a steer is already
+            // with the agent), so the strip stays a visual that says "waiting" until the recorded line takes the row away.
+            onCancel={onCancelQueued && provider !== 'antigravity' ? (queueId) => onCancelQueued(sessionId, queueId) : undefined}
+            onEdit={onEditQueued && provider !== 'antigravity' ? (queueId, text) => onEditQueued(sessionId, queueId, text) : undefined}
+            onSendNow={onSendQueuedNow && provider !== 'antigravity' ? (queueId) => onSendQueuedNow(sessionId, queueId) : undefined}
           />
           {/* WHY mount the actual model floater in the chat column: when Files or
               Games opens, outer-root centering would span the drawer as well. */}

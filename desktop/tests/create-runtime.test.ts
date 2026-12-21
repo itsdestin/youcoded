@@ -142,12 +142,44 @@ describe('createRuntime with a temp folder and a fake platform', () => {
     } finally { discovery.mockRestore(); }
   });
 
+  it('routes an Antigravity chat’s context scan through the off-thread service (without it, no chat would get its record)', async () => {
+    const { sessionDiscovery } = await import('../src/main/session-discovery');
+    const disk = { projectFiles: [], globalFiles: [], skills: [], mcpServers: [], hookFiles: [] };
+    const discovery = vi.spyOn(sessionDiscovery, 'agyContext').mockResolvedValue(disk);
+    try {
+      const scan = (runtime.agy as any).deps.context?.scan;
+      expect(typeof scan).toBe('function');
+      expect(await scan('/work/app', '/home/me', [])).toBe(disk);
+      expect(discovery).toHaveBeenCalledWith('/work/app', '/home/me', []);
+    } finally { discovery.mockRestore(); }
+  });
+
   it('keeps API keys through the platform it was given, in the folder it was given', async () => {
     const ref = await runtime.secretsStore.set('sk-fake-key');
     expect(encrypted).toContain('sk-fake-key');
     expect(await runtime.secretsStore.get(ref)).toBe('sk-fake-key');
     expect(fs.existsSync(path.join(userData, 'native-secrets.json'))).toBe(true);
     expect(fs.readFileSync(path.join(userData, 'native-secrets.json'), 'utf8')).not.toContain('sk-fake-key');
+  });
+
+  it("keeps everything it saves about Antigravity in the app's own folder, never loose in the person's home", async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-runtime-home-'));
+    vi.stubEnv('HOME', home); vi.stubEnv('USERPROFILE', home);
+    const local = await build();
+    try {
+      const { deps } = local.agy as any;
+      (local.agy as any).observe('ready');
+      await deps.modelCache.record({ sessionId: 'x', configOptions: [{ id: 'model', currentValue: 'm', options: [{ value: 'm', name: 'M' }] }] });
+      await deps.orphanGroups.record(process.pid);
+      const own = path.join(home, '.youcoded');
+      await vi.waitFor(() => expect(fs.existsSync(path.join(own, 'agy-last-state.json'))).toBe(true));
+      expect(fs.readdirSync(own)).toEqual(expect.arrayContaining(['agy-models.json', ...(process.platform === 'win32' ? [] : ['antigravity-groups'])]));
+      expect(fs.readdirSync(home).filter((name) => /agy|antigravity/.test(name))).toEqual([]);
+    } finally {
+      await local.cleanup();
+      vi.unstubAllEnvs();
+      fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+    }
   });
 
   it('publishes the naming mode file under the given folder', () => {

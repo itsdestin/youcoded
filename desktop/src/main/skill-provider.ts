@@ -111,7 +111,9 @@ export class LocalSkillProvider {
   // youcoded-skills.json packages map and marketplace IPC can read it
   public configStore = new SkillConfigStore();
   private installedCache: SkillEntry[] | null = null;
-  private onCacheInvalidated?: () => void;
+  // A list, not one slot: the command drawer and Antigravity's skills sync both listen.
+  private cacheInvalidatedListeners: Array<() => void> = [];
+  private onCacheInvalidated = (): void => { for (const l of this.cacheInvalidatedListeners) { try { l(); } catch { /* benign: one listener must not stop the rest */ } } };
   // Review fix (Finding 3): guards the "a bundled id is missing from the
   // index" refetch in reconcileBundledPlugins() so it can fire at most once
   // per process. Without it, a bundled id that's PERMANENTLY missing (its
@@ -122,10 +124,10 @@ export class LocalSkillProvider {
   private bundledIndexRefetchDone = false;
   // Plugin off-switch (plugin-blocklist.ts). A change drops the cached Library list.
   private offSwitch = new PluginOffSwitch(BLOCKLIST_URL, path.join(CACHE_DIR, 'blocked-plugins.json'), this.configStore,
-    () => { this.installedCache = null; this.onCacheInvalidated?.(); });
+    () => { this.installedCache = null; this.onCacheInvalidated(); });
 
-  setCacheInvalidationListener(cb: () => void): void {
-    this.onCacheInvalidated = cb;
+  addCacheInvalidationListener(cb: () => void): void {
+    this.cacheInvalidatedListeners.push(cb);
   }
 
   constructor() {
@@ -326,7 +328,7 @@ export class LocalSkillProvider {
         components: [],
       });
       this.installedCache = null;
-      this.onCacheInvalidated?.();
+      this.onCacheInvalidated();
       return { status: 'installed', type: 'prompt' };
     }
 
@@ -379,7 +381,7 @@ export class LocalSkillProvider {
         }],
       });
       this.installedCache = null;
-      this.onCacheInvalidated?.();
+      this.onCacheInvalidated();
       // Also reconcile hooks — the newly-installed plugin may declare
       // required hooks that need to land in settings.json before the user's
       // next Claude session starts.
@@ -421,7 +423,7 @@ export class LocalSkillProvider {
       if (!written) return { ok: false, error: `${id} is not installed as a prompt` };
       this.configStore.updatePackageVersion(id, entry.version || '1.0.0');
       this.installedCache = null;
-      this.onCacheInvalidated?.();
+      this.onCacheInvalidated();
       return { ok: true, newVersion: entry.version };
     }
 
@@ -516,7 +518,7 @@ export class LocalSkillProvider {
       const landedCommit = result.status === 'installed' ? result.commit : gitUpgradeCommit;
       this.configStore.updatePackageVersion(id, newVersion || '1.0.0', landedCommit);
       this.installedCache = null;
-      this.onCacheInvalidated?.();
+      this.onCacheInvalidated();
 
       // WHY no config check here: the old "required settings missing" result had no reader (no screen ever showed it)
       // and no registry entry declares a settings schema, so it was removed with the unused get/set-config channels.
@@ -559,7 +561,7 @@ export class LocalSkillProvider {
       // true (Claude Code may already have let go of it) and never says "fully" about files that are all still there.
       if (outcome && outcome.ok === false && outcome.reason === 'delete-failed') {
         this.installedCache = null;
-        this.onCacheInvalidated?.();
+        this.onCacheInvalidated();
         const where = outcome.unregistered ? 'Claude Code no longer loads it, but ' : '';
         return { type: 'plugin', failed: `${where}its folder could not be deleted${outcome.detail ? ` (${outcome.detail})` : ''}. Try again to finish removing it`, reload: outcome.unregistered };
       }
@@ -567,14 +569,14 @@ export class LocalSkillProvider {
       await fs.promises.rm(turnedOffDir(pluginId), { recursive: true, force: true }).catch(() => {});
       this.configStore.removePluginInstall(pluginId);
       this.installedCache = null;
-      this.onCacheInvalidated?.();
+      this.onCacheInvalidated();
       return { type: 'plugin' };
     }
 
     // Fallback: treat as a user-authored prompt skill.
     this.configStore.deletePromptSkill(id);
     this.installedCache = null;
-    this.onCacheInvalidated?.();
+    this.onCacheInvalidated();
     return { type: 'prompt' };
   }
 
@@ -589,20 +591,20 @@ export class LocalSkillProvider {
   async setOverride(id: string, override: MetadataOverride): Promise<void> {
     this.configStore.setOverride(id, override);
     this.installedCache = null;
-    this.onCacheInvalidated?.();
+    this.onCacheInvalidated();
   }
 
   async createPromptSkill(skill: Omit<SkillEntry, 'id'>): Promise<SkillEntry> {
     const entry = this.configStore.createPromptSkill(skill);
     this.installedCache = null;
-    this.onCacheInvalidated?.();
+    this.onCacheInvalidated();
     return entry;
   }
 
   async deletePromptSkill(id: string): Promise<void> {
     this.configStore.deletePromptSkill(id);
     this.installedCache = null;
-    this.onCacheInvalidated?.();
+    this.onCacheInvalidated();
   }
 
   // --- Sharing ---
@@ -1199,7 +1201,7 @@ export class LocalSkillProvider {
           components: [{ type: 'plugin', path: installDir }],
         });
         this.installedCache = null;
-        this.onCacheInvalidated?.();
+        this.onCacheInvalidated();
         out.push({ id, action: 'installed', to: version });
         continue;
       }
@@ -1244,7 +1246,7 @@ export class LocalSkillProvider {
       const landed = readPluginVersion(installDir) ?? available;
       if (landed) this.configStore.updatePackageVersion(id, landed);
       this.installedCache = null;
-      this.onCacheInvalidated?.();
+      this.onCacheInvalidated();
       out.push({ id, action: 'upgraded', from: installed ?? undefined, to: available ?? undefined });
     }
     return out;

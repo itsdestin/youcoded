@@ -47,7 +47,7 @@ function SectionHeader({ title, info }: { title: string; info: { label: string; 
 // same muted grey · one action on the right · optional plan bars underneath.
 // No green "connected" text and no "Default engine" badge — the status line
 // says the state in words and the plan bars say how much is left.
-function ProviderRow({ title, info, status, detail, notice, action, account, children, screen }: {
+export function ProviderRow({ title, info, status, detail, notice, action, account, children, screen }: {
   title: string;
   /** The `shoot` name of this card (photo-only build): marks it so a picture of the
    *  page scrolls to this card instead of whatever sits at the top. */
@@ -149,7 +149,7 @@ function endsLabel(iso: string): string | null {
  * way — the same words and buttons as the chat's card (SignInNotices.tsx), so
  * Settings and the chat always agree. Null when there is nothing to say.
  */
-function signInNotice(provider: SignInProvider, phase: ReturnType<typeof useSignInPhase>['phase'], expired: boolean, canSignIn: boolean, expiredText: string): ProviderNotice {
+export function signInNotice(provider: SignInProvider, phase: ReturnType<typeof useSignInPhase>['phase'], expired: boolean, canSignIn: boolean, expiredText: string): ProviderNotice {
   const again = () => void startSignIn(provider);
   // While the browser is open the card's own status line says so (Waiting for the browser…) and
   // Cancel takes the top-right button — the same as the ChatGPT card always did. Not a notice:

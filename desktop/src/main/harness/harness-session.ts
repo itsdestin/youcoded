@@ -63,10 +63,10 @@ import type { NativeTool, ServedRead, ToolContext, ToolResultPayload, ToolServic
 import { canonicalize, checkPathGuard, workspaceMatchFor } from './tools/guards';
 import { outsideCommentsVerdict } from './tools/doc-comments-tools';
 import { syncBrowserTools } from './tools/browser';
-import { destructiveRmVerdict } from './tools/rm-target';
-import { secretPathVerdict } from './tools/bash-secret-paths';
+import { judgeCommand } from './tools/command-judgement';
+import type { Allowance } from '../../shared/work-limit';
 import { protectedConfigStop } from './tools/protected-config-bash';
-import { adminCommandVerdict, refuseMessage, visibleSudoLines } from './tools/admin-command';
+import { refuseMessage, visibleSudoLines } from './tools/admin-command';
 import * as os from 'os';
 import { readImageFromDisk, MAX_IMAGES_PER_TURN, MAX_IMAGE_BYTES_PER_TURN, MAX_ATTACHMENT_BYTES, imageNote, withEdgeCap } from './image-support';
 import { collapseOversizedImageParts, collapseLargestImageParts, fitHistoryToImageLimits, fitHistoryToImageLimitsSync, userAttachmentParts } from './image-history';
@@ -306,7 +306,7 @@ export interface HarnessSessionOpts {
   takeReadyBusyMessage?: () => ({ id: string; text: string; attachments: string[]; modelAttachments?: ModelAttachment[]; restore?: () => void } | undefined);
   /** Pure permission decision for (tool, subject) — the configured layers
    *  (preset/mode/deny-list/remembered). Absent → every gated tool asks. */
-  decide?: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean }) => Promise<PermissionDecision>;
+  decide?: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }) => Promise<PermissionDecision>;
   /** Raise an interactive permission ask (broker.ask bound to this session).
    *  Also the surface for the max_steps / doom_loop budget asks. */
   askUser?: (req: AskRequest) => Promise<AskDecision>;
@@ -4763,7 +4763,8 @@ export class HarnessSession extends EventEmitter {
     // These are friction, not a sandbox; the parsers read visible shell syntax.
     const bashCtx = { cwd: this.opts.cwd, shellCwd: this.shellCwd ?? undefined, home: os.homedir() };
     const isBash = call.toolName === 'Bash' && typeof subject === 'string';
-    const adminVerdict = isBash ? adminCommandVerdict(subject) : null;
+    const judged = isBash ? judgeCommand(subject, bashCtx) : null;
+    const adminVerdict = judged?.admin;
     if (adminVerdict?.kind === 'refuse') {
       // Denied below every rule, same as a deny-list hit — never logs the
       // command, only which of the four words tripped it.
@@ -4776,7 +4777,7 @@ export class HarnessSession extends EventEmitter {
     // 4. Re-read configured rules (including mode-scoped admin consent) on every call.
     const decidedBase: PermissionDecision = externalAsk
       ? { action: 'ask', denyListed: false }
-      : await permissionCallback(() => this.opts.decide?.(call.toolName, subject, { shellCwd: this.shellCwd ?? undefined, envChanged: this.shellEnv !== null && Object.keys(this.shellEnv).length > 0 }) ?? Promise.resolve<PermissionDecision>({ action: 'ask', denyListed: false }));
+      : await permissionCallback(() => this.opts.decide?.(call.toolName, subject, { shellCwd: this.shellCwd ?? undefined, envChanged: this.shellEnv !== null && Object.keys(this.shellEnv).length > 0, work: judged?.work }) ?? Promise.resolve<PermissionDecision>({ action: 'ask', denyListed: false }));
     // Ask first, websites: a site already approved in this chat (here, or by the parent
     // chat for a helper) turns the first-visit ask into an allow. Only an ASK is
     // softened: a deny rule the person set for the site still denies.
@@ -4785,11 +4786,8 @@ export class HarnessSession extends EventEmitter {
     const configuredBase: PermissionDecision = siteApproved && decidedBase.action === 'ask' && !decidedBase.denyListed
       ? { action: 'allow', denyListed: false } : decidedBase;
     let skipUpfrontAdminPassword = isAdmin && (this.adminCommandsAllowed || configuredBase.passwordlessAdminAllowed === true);
-    const configured = isAdmin ? applyAdminApproval(configuredBase, subject!, skipUpfrontAdminPassword) : configuredBase;
-    const checkOtherFloors = isBash && (!isAdmin || skipUpfrontAdminPassword);
-    const rmFloor = checkOtherFloors ? destructiveRmVerdict(subject!, bashCtx) : null;
-    const secretFloor = checkOtherFloors && !rmFloor ? secretPathVerdict(subject!, bashCtx) : null;
-    const floorStop: FloorStop | undefined = isAdmin && !skipUpfrontAdminPassword ? 'admin' : (rmFloor?.kind ?? secretFloor?.kind ?? protectedConfigStop(call.toolName, subject, this.opts.cwd, isBash, this.shellCwd ?? undefined)); // saved permissions/hooks always ask (tools/protected-config.ts)
+    const configured = isAdmin ? applyAdminApproval(configuredBase, subject!, skipUpfrontAdminPassword, judged?.work) : configuredBase;
+    const floorStop: FloorStop | undefined = isAdmin && !skipUpfrontAdminPassword ? 'admin' : (judged ? judged.floor : protectedConfigStop(call.toolName, subject, this.opts.cwd, false)); // saved permissions/hooks always ask (tools/protected-config.ts)
     if (floorStop) log('INFO', 'HarnessSession', 'a floor below the permission rules forced an ask', { sessionId: this.opts.sessionId, floor: floorStop });
     // denyListed: true so Full auto shows its stop band (worded per floorStop —
     // deny-list-copy.ts) like any deny-list stop, instead of silently running.

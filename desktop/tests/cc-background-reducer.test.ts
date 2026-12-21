@@ -104,6 +104,20 @@ describe('A7 / C3: a conversation shown with no live Claude Code process', () =>
     expect(card(s, 'toolu_B').ccBackground?.status).toBe('stopped');
     expect(cmds(s)[0].status).toBe('stopped');
   });
+  // An Antigravity launch carries its own call id until a report names the sub-agent; with no reports at all it keeps it.
+  it.each([
+    ['an Antigravity sub-agent nobody reported on: only over, as when the app sees the turn end', 'Agent', 'toolu_B', { status: 'ended', ending: 'unheard', summary: 'Its steps and results are not shown here.' }],
+    ['an Antigravity sub-agent that was reported on', 'Agent', 'child-1', { status: 'stopped' }],
+    ['an Antigravity background command', 'Bash', 'toolu_B', { status: 'stopped' }],
+  ])('%s', (_name, toolName, taskId, expected) => {
+    const events: TranscriptEvent[] = [
+      { type: 'tool-use', sessionId: S, uuid: 'u1', timestamp: 1, data: { toolUseId: 'toolu_B', toolName, toolInput: { command: 'x' } } },
+      { type: 'tool-result', sessionId: S, uuid: 'u2', timestamp: 2, data: { toolUseId: 'toolu_B', toolResult: '', isError: false, backgroundTaskId: taskId } },
+    ];
+    const s = d(init(), { type: 'HISTORY_PAGE_LOADED', sessionId: S, events, cursor: null, hasMore: false, reconcileBackground: true } as ChatAction);
+    expect(card(s, 'toolu_B').ccBackground).toEqual({ taskId, ...expected });
+  });
+
   it('leaves a live session’s running work alone (no flag)', () => {
     const s = d(init(), { type: 'HISTORY_PAGE_LOADED', sessionId: S, events: older(), cursor: null, hasMore: false } as ChatAction);
     expect(card(s, 'toolu_B').ccBackground?.status).toBe('running');

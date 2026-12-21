@@ -1,5 +1,6 @@
 import { claudeBox } from './claude-box';
 import { spawn, execFile, ChildProcess } from 'child_process';
+import type { ToolServerConfig } from './agy/tool-files';
 import type { ClaudeControlBridge } from './claude-control-bridge';
 import type { QueueWorkerCommand } from './claude-queue-transport';
 import type { ClaudeControlRequest, ClaudeControlResult } from '../shared/claude-control-types';
@@ -9,9 +10,11 @@ import path from 'path';
 import os from 'os';
 import { app } from 'electron';
 import { SessionInfo, SessionProvider } from '../shared/types';
+import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/session-capabilities';
 import type { ModelBinding } from '../shared/provider-types';
 import { EventEmitter } from 'events';
 import { log } from './logger';
+import { withoutInheritedSession } from './inherited-session-env';
 import { SessionCleanup, type CleanupFn } from './session-cleanup';
 import { NEW_SESSION } from '../shared/session-title';
 import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaultMode, refreshProjectDefaultMode } from './claude-start-mode';
@@ -23,6 +26,18 @@ import { deployClaudeCodePagesMcp, personalPagesRoot } from './claude-code-pages
 // Optional — which may not be installed; fall back to bare command name
 let whichSync: ((cmd: string) => string) | null = null;
 try { const w = require('which'); whichSync = w.sync; } catch { /* noop */ }
+
+/** What attachAppTools set up for one chat. `servers` holds the chat's secrets: never log it, never send it to a window. */
+export interface AppToolAttachment {
+  /** For Claude Code: the config files. */
+  mcpConfigPaths: string[];
+  /** For Antigravity: what those files hold. WHY not read back from them: the link tool's file is shared and rewritten as each chat opens. */
+  servers: Record<string, ToolServerConfig>;
+  /** Tools that never need a permission card, as Claude Code names them (`mcp__<server>__<tool>`). */
+  allowedToolNames: string[];
+  /** This chat's own document-comments server name; absent when that server could not be set up. */
+  docCommentsServerId?: string;
+}
 
 export interface CreateSessionOpts {
   name: string;
@@ -46,6 +61,11 @@ export interface CreateSessionOpts {
   /** Optional text to prefill into the input bar after the session is selected.
    *  Forwarded into SessionInfo so the renderer can pick it up on session-created. */
   initialInput?: string;
+  /** provider='antigravity' only: the person accepted the first-use notice on the screen that asks for this chat (agy/manager.ts requireNotice).
+   *  WHY it rides on the start: every door that may start a chat can then accept it, and an acceptance cannot get lost on the way. */
+  agyNoticeAccepted?: boolean;
+  /** provider='antigravity' resume only: the thinking level chosen on the unopened chat's chip (AgyManager.resume applies and saves it). */
+  effort?: string;
   /** provider='shell' only: proof that this session was built by
    *  prepareRunInTerminal() and its command was therefore validated. A module
    *  -private Symbol, so it cannot be forged from a JSON payload or written by
@@ -277,7 +297,15 @@ export class SessionManager extends EventEmitter {
     // name gets the same default the New session button sends; a real name is
     // kept exactly as given.
     if (typeof opts.name !== 'string' || opts.name.trim() === '') opts = { ...opts, name: NEW_SESSION };
-    const provider: SessionProvider = opts.provider || 'claude';
+    // WHY providerOrLegacyClaude, not `|| 'claude'`: an ABSENT provider is a legacy caller and
+    // means Claude Code, but a present-and-unknown string used to pass straight through to the
+    // Claude PTY arm below and launch `claude` for it. Now it throws here.
+    const provider: SessionProvider = providerOrLegacyClaude(opts.provider);
+    // WHY refuse by capability: a provider whose `launchable` is false fails loudly here; it must never
+    // fall through to the Claude worker below (see docs/archive/plans/2026-12-14-agy-session-provider-build.md).
+    if (!PROVIDER_CAPS[provider].launchable) {
+      throw new Error(`SessionManager: the ${provider} provider cannot start a session yet.`);
+    }
     // Resolve CWD: fall back to home directory if empty or nonexistent.
     const cwdExists = !!opts.cwd && fs.existsSync(opts.cwd);
     // Diagnostic (2026-07-12): a RESUME whose cwd was provided but doesn't exist
@@ -335,6 +363,33 @@ export class SessionManager extends EventEmitter {
       return nativeInfo;
     }
 
+    // Antigravity branch (slice 2a-ii): like native, NO PTY worker. The record is minted here; ipc-handlers then starts the
+    // `agy acp` chat through AgyManager (SessionManager stays PTY-focused and never imports the ACP host).
+    // WHY the resumed id IS the session id (as native does): our transcript lane is keyed by it, so history, search and the Resume row
+    // keep one identity across restarts. AgyManager.resume then finds the header, re-attaches (or re-seeds) agy.
+    if (provider === 'antigravity') {
+      const agyInfo: SessionInfo = {
+        id: opts.resumeSessionId || randomUUID(),
+        name: opts.name,
+        cwd: resolvedCwd,
+        permissionMode: 'normal',
+        skipPermissions: false,
+        status: 'active',
+        createdAt: Date.now(),
+        provider: 'antigravity',
+        ...(opts.model ? { model: opts.model } : {}),
+        ...(opts.initialInput !== undefined ? { initialInput: opts.initialInput } : {}),
+      };
+      this.sessions.set(agyInfo.id, { info: agyInfo });
+      this.emit('session-created', agyInfo);
+      return agyInfo;
+    }
+
+    // WHY explicit: everything below spawns a PTY child. Only Claude Code and the plain terminal
+    // own one; a provider added later must add its own arm above instead of inheriting this one.
+    if (provider !== 'claude' && provider !== 'shell') {
+      throw new Error(`SessionManager: no PTY launch path for provider ${provider}.`);
+    }
     const id = randomUUID();
 
     // A shell session is the plain terminal: the user's own shell, no args, and
@@ -395,70 +450,10 @@ export class SessionManager extends EventEmitter {
       // path and tool name are pushed FIRST so session-manager.test.ts's own
       // "first --mcp-config/--allowedTools value" assertions keep working
       // unchanged.
-      const mcpConfigPaths: string[] = [];
-      const allowedToolNames: string[] = [];
-      // Give this session YouCoded's SendUserLink tool (claude-code-mcp.ts) —
-      // Claude Code has no link deliverable of its own. Best-effort: if the
-      // deploy throws (read-only userData, disk full) the session still starts,
-      // just without the link tool. Pushing a --mcp-config path that does not
-      // exist would instead be a hard startup failure for the whole session.
-      try {
-        const link = deployClaudeCodeLinkMcp(app.getPath('userData'), nodePath);
-        mcpConfigPaths.push(link.configPath);
-        allowedToolNames.push(...link.args.slice(link.args.indexOf('--allowedTools') + 1));
-      } catch (err) {
-        log('WARN', 'SessionManager', 'SendUserLink MCP deploy failed — this session starts without the link tool', { error: String(err) });
-      }
-      // Give this session the six document-comment tools (doc-comments build
-      // design §5, §9, T9a/T9b) — `ReadFileComments` alone is pre-approved
-      // (a read never mutates anything); the five mutation tools are
-      // deliberately NOT allow-listed here (§5.2a's Word/Excel-vs-plain-text
-      // split can't be expressed as a tool-name allow-list — see
-      // claude-code-doc-comments-mcp.ts's own header for the real mechanism,
-      // main.ts's permission-auto-approve wiring). `resolvedCwd` becomes the
-      // ONE trusted project root every tool call on this surface is
-      // contained to — never a value the model can influence.
-      try {
-        const docComments = deployClaudeCodeDocCommentsMcp(app.getPath('userData'), nodePath, resolvedCwd);
-        mcpConfigPaths.push(docComments.configPath);
-        allowedToolNames.push(...docComments.allowedTools);
-        // A PRIVATE event, never forwarded to the renderer/IPC (unlike
-        // 'session-created', which ipc-handlers.ts sends verbatim to the
-        // owning window) — `token` is this session's own request-
-        // authentication secret (adversarial review 2026-09-27, finding #1)
-        // and must never reach anywhere a renderer-side script (a malicious
-        // skill's injected UI, or just ordinary DevTools) could read it back
-        // and forge a pending-mutation request with it. `serverId` (finding
-        // #2) is likewise session-private: it is the exact string
-        // `shouldAutoApproveDocComment` needs to recognize THIS session's
-        // own MCP tool calls, and leaking it would only help something try
-        // to impersonate this session's server, never help the user. Both
-        // listeners live in ipc-handlers.ts (the queue) and main.ts (the
-        // permission check) — see each file's own comment at its listener.
-        // `deployDir` (T9c/T20 review, finding #3) lets ipc-handlers.ts
-        // delete this session's own deploy directory on session-exit —
-        // never sent to the renderer either, though it carries no secret of
-        // its own (a plain filesystem path).
-        this.emit('doc-comments-mcp-attached', id, resolvedCwd, docComments.token, docComments.serverId, docComments.deployDir);
-      } catch (err) {
-        log('WARN', 'SessionManager', 'doc-comments MCP deploy failed — this session starts without comment tools', { error: String(err) });
-      }
-      // Page data (finance dashboard): read any page's saved data freely; a change asks with the normal
-      // permission card, because UpdatePageData is deliberately left off --allowedTools. Best-effort, like the others.
-      try {
-        const pages = deployClaudeCodePagesMcp(app.getPath('userData'), nodePath, [personalPagesRoot() ?? '', resolvedCwd ? path.join(resolvedCwd, 'Pages') : '']);
-        if (pages) { mcpConfigPaths.push(pages.configPath); allowedToolNames.push(...pages.allowedTools); }
-      } catch (err) {
-        log('WARN', 'SessionManager', 'pages MCP deploy failed — this session starts without page-data tools', { error: String(err) });
-      }
-      // The Browser (2026-10-13): the relay was deployed once at startup
-      // (claude-code-browser-mcp.ts, async — no file write here). All seven
-      // tools are pre-approved: the Browser asks the person with its own card,
-      // the same rules native sessions get. Null until startup finished.
-      const browserRelay = browserRelayAttachment();
-      if (browserRelay) { mcpConfigPaths.push(browserRelay.configPath); allowedToolNames.push(...browserRelay.allowedTools); }
+      const { mcpConfigPaths, allowedToolNames } = this.attachAppTools(id, resolvedCwd, nodePath);
       // WHY not in the box (yet): each of these helpers is started by Claude Code with this backend's own Node and
       // talks back to the backend over a local socket; neither exists inside the box until a tunnel is built for them.
+      // (Master's box gating, applied to this branch's attachAppTools refactor.)
       if (mcpConfigPaths.length && !box) args.push('--mcp-config', ...mcpConfigPaths);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);
       // The docx/xlsx pending-mutation queue's main-process half (T9b) is
@@ -487,6 +482,8 @@ export class SessionManager extends EventEmitter {
     // A box session's worker is a thread of the app running this same pty-worker.js (ios/runtime/box/); it looks
     // like the worker program to everything below.
     const worker = box ? box.startWorker(id) as ChildProcess : spawn(nodePath, [workerPath], {
+      // WHY: the worker hands its own environment to the program, so another session's identity is taken out here.
+      env: withoutInheritedSession(process.env),
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });
@@ -788,6 +785,83 @@ export class SessionManager extends EventEmitter {
     return promise;
   }
 
+  /**
+   * Set up YouCoded's own tools (links, document comments, Pages, the Browser) for ONE chat: writes each tool server's config and
+   * returns where they are, plus the tools that need no permission card. Each is best-effort: one that fails is logged and left out.
+   * WHY one method: Claude Code gets the result as command-line flags (createSession below) and Antigravity over its own protocol
+   * (agy/app-tools.ts), so both chats get the same tools, the same per-chat secret and the same comment queue, from one place.
+   */
+  attachAppTools(id: string, resolvedCwd: string, nodePath: string): AppToolAttachment {
+    let docCommentsServerId: string | undefined;
+    const mcpConfigPaths: string[] = [];
+    const allowedToolNames: string[] = [];
+    const servers: Record<string, ToolServerConfig> = {};
+    // Give this session YouCoded's SendUserLink tool (claude-code-mcp.ts) —
+    // Claude Code has no link deliverable of its own. Best-effort: if the
+    // deploy throws (read-only userData, disk full) the session still starts,
+    // just without the link tool. Pushing a --mcp-config path that does not
+    // exist would instead be a hard startup failure for the whole session.
+    try {
+      const link = deployClaudeCodeLinkMcp(app.getPath('userData'), nodePath);
+      mcpConfigPaths.push(link.configPath);
+      Object.assign(servers, link.servers);
+      allowedToolNames.push(...link.args.slice(link.args.indexOf('--allowedTools') + 1));
+    } catch (err) {
+      log('WARN', 'SessionManager', 'SendUserLink MCP deploy failed — this session starts without the link tool', { error: String(err) });
+    }
+    // Give this session the six document-comment tools (doc-comments build
+    // design §5, §9, T9a/T9b) — `ReadFileComments` alone is pre-approved
+    // (a read never mutates anything); the five mutation tools are
+    // deliberately NOT allow-listed here (§5.2a's Word/Excel-vs-plain-text
+    // split can't be expressed as a tool-name allow-list — see
+    // claude-code-doc-comments-mcp.ts's own header for the real mechanism,
+    // main.ts's permission-auto-approve wiring). `resolvedCwd` becomes the
+    // ONE trusted project root every tool call on this surface is
+    // contained to — never a value the model can influence.
+    try {
+      const docComments = deployClaudeCodeDocCommentsMcp(app.getPath('userData'), nodePath, resolvedCwd);
+      mcpConfigPaths.push(docComments.configPath);
+      Object.assign(servers, docComments.servers);
+      allowedToolNames.push(...docComments.allowedTools);
+      // A PRIVATE event, never forwarded to the renderer/IPC (unlike
+      // 'session-created', which ipc-handlers.ts sends verbatim to the
+      // owning window) — `token` is this session's own request-
+      // authentication secret (adversarial review 2026-09-27, finding #1)
+      // and must never reach anywhere a renderer-side script (a malicious
+      // skill's injected UI, or just ordinary DevTools) could read it back
+      // and forge a pending-mutation request with it. `serverId` (finding
+      // #2) is likewise session-private: it is the exact string
+      // `shouldAutoApproveDocComment` needs to recognize THIS session's
+      // own MCP tool calls, and leaking it would only help something try
+      // to impersonate this session's server, never help the user. Both
+      // listeners live in ipc-handlers.ts (the queue) and main.ts (the
+      // permission check) — see each file's own comment at its listener.
+      // `deployDir` (T9c/T20 review, finding #3) lets ipc-handlers.ts
+      // delete this session's own deploy directory on session-exit —
+      // never sent to the renderer either, though it carries no secret of
+      // its own (a plain filesystem path).
+      docCommentsServerId = docComments.serverId;
+      this.emit('doc-comments-mcp-attached', id, resolvedCwd, docComments.token, docComments.serverId, docComments.deployDir);
+    } catch (err) {
+      log('WARN', 'SessionManager', 'doc-comments MCP deploy failed — this session starts without comment tools', { error: String(err) });
+    }
+    // Page data (finance dashboard): read any page's saved data freely; a change asks with the normal
+    // permission card, because UpdatePageData is deliberately left off --allowedTools. Best-effort, like the others.
+    try {
+      const pages = deployClaudeCodePagesMcp(app.getPath('userData'), nodePath, [personalPagesRoot() ?? '', resolvedCwd ? path.join(resolvedCwd, 'Pages') : '']);
+      if (pages) { mcpConfigPaths.push(pages.configPath); Object.assign(servers, pages.servers); allowedToolNames.push(...pages.allowedTools); }
+    } catch (err) {
+      log('WARN', 'SessionManager', 'pages MCP deploy failed — this session starts without page-data tools', { error: String(err) });
+    }
+    // The Browser (2026-10-13): the relay was deployed once at startup
+    // (claude-code-browser-mcp.ts, async — no file write here). All seven
+    // tools are pre-approved: the Browser asks the person with its own card,
+    // the same rules native sessions get. Null until startup finished.
+    const browserRelay = browserRelayAttachment();
+    if (browserRelay) { mcpConfigPaths.push(browserRelay.configPath); Object.assign(servers, browserRelay.servers); allowedToolNames.push(...browserRelay.allowedTools); }
+    return { mcpConfigPaths, servers, allowedToolNames, ...(docCommentsServerId ? { docCommentsServerId } : {}) };
+  }
+
   destroySession(id: string): boolean {
     this.handoffStops.get(id)?.finish({ status: 'unknown' });
     this.handoffStopping.delete(id);
@@ -945,7 +1019,8 @@ export class SessionManager extends EventEmitter {
         // Only Claude Code understands /reload-plugins. A shell session has a
         // real PTY, so without this guard the literal text "/reload-plugins"
         // plus an Enter would be typed into — and RUN by — the user's shell.
-        if (s.status === 'active' && s.provider !== 'shell') this.sendReloadWhenClear(s.id, 0);
+        // WHY isClaudeCode: /reload-plugins is Claude Code text; `!== 'shell'` also admitted every other provider.
+        if (s.status === 'active' && isClaudeCode(s.provider)) this.sendReloadWhenClear(s.id, 0);
       }
     }, delayMs);
   }

@@ -307,6 +307,13 @@ describe('ContextPopup — Claude Code\'s auto-compact size', () => {
     expect(tabs()).toBeUndefined();
     expect(screen.getByText(note)).toBeInTheDocument();
   });
+  // WHY: auto-compact is Claude Code's own setting; an Antigravity chat decides its window itself, and keeps saying so even if a value reached it.
+  it('an Antigravity chat shows no auto-compact switch and says Antigravity sets its size', () => {
+    cc({ provider: 'antigravity', autoCompact: { ...AUTO, enabled: false } });
+    expect(tabs()).toBeUndefined();
+    expect(screen.getByText('Set by Antigravity')).toBeInTheDocument();
+    expect(screen.queryByText('Auto-compact is off in Claude Code')).toBeNull();
+  });
   it('asks Claude Code for the size at once when the chat fits it', async () => {
     const control = stubControl({ status: 'accepted', requestId: 'r' });
     cc();
