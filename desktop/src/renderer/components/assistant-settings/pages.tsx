@@ -364,7 +364,7 @@ function GeneralPage(ctx: PageContext) {
       {/* Round 1, P-10 note: web search lives here. Round 2, R2-1: as one card
           holding the Tavily and Exa rows, not a bare heading over loose cards.
           Only where the native runtime is (the search keys are its). */}
-      {(window as any).claude?.native?.supported === true && <SearchProvidersBlock card />}
+      {(window as any).claude?.native?.supported === true && <SearchProvidersBlock />}
     </div>
   );
 }
@@ -404,7 +404,7 @@ export const PAGES: PageDef[] = [
     hiddenOnPhone: true,
     info: LOCAL_MODELS_INFO,
     icon: <Icon><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></Icon>,
-    render: () => <LocalModelsBlock withHeader={false} />,
+    render: () => <LocalModelsBlock />,
   },
   {
     id: 'permissions',

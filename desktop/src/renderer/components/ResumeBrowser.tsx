@@ -440,7 +440,6 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   useScreenOpen('chat/resume/preview', () => { const first = filteredRef.current[0]; if (first) handleSelectRef.current?.(first); }, undefined, !welcomeBack);
   const filteredRef = useRef<PastSession[]>([]);
   const handleSelectRef = useRef<((s: PastSession) => void) | null>(null);
-  const [previewSheetOpen, setPreviewSheetOpen] = useState(false); // the Resume options sheet
   // The header clone's own tags/note sheet (see renderSessionRow).
   const [cloneOrganizeId, setCloneOrganizeId] = useState<string | null>(null);
   // ── One arrival, not three ──────────────────────────────────────────────
@@ -1210,7 +1209,6 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     // controls live in the transcript pane, so the card itself never expands.
     if (previewOn) {
       setPreviewId(s.sessionId);
-      setPreviewSheetOpen(false);
       setCloneOrganizeId(null);
       setOrganizeId(null);
       warmPane(s.sessionId);

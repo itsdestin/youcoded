@@ -27,21 +27,6 @@ import { useScreenOpen, ScreenMark } from '../shoot-mode';
 // them. The file keeps its name so the ChatGPT sign-in branch, which reshapes
 // these cards, merges without a rename conflict.
 
-// Shared header for each section: bold name + an (i) explainer.
-function SectionHeader({ title, info }: { title: string; info: { label: string; body: React.ReactNode } }) {
-  return (
-    <div className="flex items-center gap-1.5 mb-2.5">
-      {/* K1: was the app's only text-sm/font-semibold section header, which read
-          as a second dialog title rather than a section label.
-          WHY SectionLabel (fix batch 1, 2026-09-24): design guide "Headings" →
-          Small label — normal case, no letter-spacing, replacing the old
-          hand-typed uppercase/tracking-wider eyebrow. */}
-      <SectionLabel>{title}</SectionLabel>
-      <AnchorTip label={info.label} title={title}>{info.body}</AnchorTip>
-    </div>
-  );
-}
-
 // One row shape for every provider (review 2026-09-05, P-1 "all providers
 // formatted similarly with neutral treatment"): name · one status line in the
 // same muted grey · one action on the right · optional plan bars underneath.
@@ -1031,15 +1016,10 @@ export const LOCAL_MODELS_INFO = {
   ),
 };
 
-// `withHeader`: the page that hosts this block already names it in its title
-// line (with the same (i)), so the eyebrow is dropped there.
-export function LocalModelsBlock({ withHeader = true }: { withHeader?: boolean } = {}) {
+export function LocalModelsBlock() {
   return (
     <section>
-      {withHeader && <SectionHeader title="Local models" info={LOCAL_MODELS_INFO} />}
-
-      {/* Embedded: no standalone header (this section supplies it). */}
-      <LocalModelsSection embedded />
+      <LocalModelsSection />
       {/* Custom endpoints on this computer — Ollama, LM Studio — file here,
           not under the OpenRouter card (Destin, 2026-09-05). */}
       <div className="mt-2">
@@ -1084,7 +1064,7 @@ export const WEB_SEARCH_INFO = {
   ),
 };
 
-export function SearchProvidersBlock({ withHeader = true, card = false }: { withHeader?: boolean; card?: boolean } = {}) {
+export function SearchProvidersBlock() {
   const [rows, setRows] = useState<Array<{ id: SearchBackendId; label: string; hasKey: boolean }>>([]);
   // Which backend's key input is open (only one at a time).
   const [editing, setEditing] = useState<SearchBackendId | null>(null);
@@ -1151,34 +1131,28 @@ export function SearchProvidersBlock({ withHeader = true, card = false }: { with
     }
   };
 
-  // `card` (round 2, R2-1: "websearch should not be a bare header, but a card
-  // that contains the tavily/exa cards. tight spacing on it") — the whole block
-  // becomes one card on Assistant settings → General, with its name and (i)
-  // inside it and the two backend rows one surface deeper. Everywhere else the
-  // block keeps the bare-section shape the Model Providers popup gave it.
+  // One card holding the name, the (i) and the two backend rows one surface deeper.
   return (
-    <section className={card ? `${CARD_LEVEL_1} px-3 py-2.5` : undefined}>
-      {card ? (
-        <div className="flex items-center gap-1.5">
-          <p className="text-xs text-fg font-medium">Web search</p>
-          <AnchorTip label={WEB_SEARCH_INFO.label} title="Web search">{WEB_SEARCH_INFO.body}</AnchorTip>
-        </div>
-      ) : withHeader && <SectionHeader title="Web search" info={WEB_SEARCH_INFO} />}
+    <section className={`${CARD_LEVEL_1} px-3 py-2.5`}>
+      <div className="flex items-center gap-1.5">
+        <p className="text-xs text-fg font-medium">Web search</p>
+        <AnchorTip label={WEB_SEARCH_INFO.label} title="Web search">{WEB_SEARCH_INFO.body}</AnchorTip>
+      </div>
 
-      <p className={`text-3xs text-fg-muted leading-relaxed ${card ? 'mb-1.5' : 'mb-2.5'}`}>
+      <p className="text-3xs text-fg-muted leading-relaxed mb-1.5">
         Web search works for free with no setup. Add an optional key to make it faster and more reliable.
       </p>
 
       {loadError && (
-        <ErrorState variant="inline" className={card ? 'mb-1.5' : 'mb-2'} message={`Couldn't load the search options: ${loadError}`} onRetry={() => { void refresh(); }} />
+        <ErrorState variant="inline" className="mb-1.5" message={`Couldn't load the search options: ${loadError}`} onRetry={() => { void refresh(); }} />
       )}
-      <div className={card ? 'space-y-1.5' : 'space-y-2'}>
+      <div className="space-y-1.5">
         {rows.map((row) => {
           const meta = SEARCH_BACKEND_META[row.id];
           const isEditing = editing === row.id;
           const note = testMsg[row.id];
           return (
-            <div key={row.id} className={card ? `${CARD_LEVEL_2} px-2.5 py-2` : `${CARD_LEVEL_1} px-3 py-2.5`}>
+            <div key={row.id} className={`${CARD_LEVEL_2} px-2.5 py-2`}>
               <div className="flex items-center gap-3">
                 <div className="flex-1 min-w-0">
                   <p className="text-xs text-fg font-medium">{row.label}</p>
