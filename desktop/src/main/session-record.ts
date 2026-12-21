@@ -35,6 +35,7 @@ import { isSendId, type SendOutcome } from '../shared/send-outcome-types';
 
 /** How long a taken send counts as "on its way into a turn" when no line of it has been recorded yet. */
 const SEND_IN_FLIGHT_MS = 10_000;
+let orderTick = 0;
 export const RING_MAX_EVENTS = 2000;
 export const RING_MAX_BYTES = 2 * 1024 * 1024;
 /** The fill tail's bounds: merged entries are few, so the byte bound is what matters. */
@@ -232,6 +233,14 @@ interface Rec {
   /** When the computer last took (or began to take) a send for this session, and when a turn last ended: a send newer than the last turn end is on its way into a turn that no fact says is running yet. */
   lastSendAt: number;
   lastTurnEndAt: number;
+  /** WHY two more fields (run 19, the 0.1 s lost message): `lastSendAt > lastTurnEndAt` reads "no send in flight" whenever the PREVIOUS turn's end line is folded after the new send (the transcript lags the terminal by a few hundred ms), and a send
+   *  typed straight into the terminal never set `lastSendAt` at all. Input taken is compared with the last USER LINE recorded instead: input newer than the last user line is on its way into Claude and not recorded yet. */
+  inputTakenAt: number;
+  /** Order numbers, not clock readings: an input and a user line in the same millisecond must still order correctly. */
+  inputTick: number;
+  userTick: number;
+  /** Sends whose entry check has passed and whose answer has not come yet (a queued send does its disk work after the check): a move looking now must see them. */
+  sending: number;
 }
 
 const asObject = (v: unknown): Record<string, any> => (v && typeof v === 'object' ? (v as Record<string, any>) : {});
@@ -378,7 +387,7 @@ export class SessionRecords {
         working: false, attention: 'ok', reportedAttention: null, hasHistory: false,
         lastActivityAt: this.now(), permissionMode: null, model: null, modelState: null,
       },
-      progressAt: 0, seen: new Set(), summaryKey: '', needKey: '', sends: new Set(), uncertainSends: new Set(), sendsLetGo: false, lastSendAt: 0, lastTurnEndAt: 0,
+      progressAt: 0, seen: new Set(), summaryKey: '', needKey: '', sends: new Set(), uncertainSends: new Set(), sendsLetGo: false, lastSendAt: 0, lastTurnEndAt: 0, inputTakenAt: 0, inputTick: 0, userTick: 0, sending: 0,
     });
     // A session appearing is a summary change (the strip learns it exists as "idle, no history").
     this.announceIfChanged(sessionId, this.records.get(sessionId)!);
@@ -586,7 +595,7 @@ export class SessionRecords {
     const rec = this.records.get(sessionId);
     if (!rec) return;
     rec.uncertainSends.delete(sendId);
-    rec.lastSendAt = Date.now();
+    rec.lastSendAt = Date.now(); rec.inputTakenAt = rec.lastSendAt; rec.inputTick = ++orderTick;
     rec.sends.add(sendId);
     if (rec.sends.size > SENDS_MAX) {
       const oldest = rec.sends.values().next().value;
@@ -595,13 +604,30 @@ export class SessionRecords {
     }
   }
 
+  /** Text was typed (with Enter) straight into this session's terminal and the write was accepted: it is on its way into Claude and no user line shows it yet. Never sends anything. */
+  noteInputTaken(sessionId: string): void {
+    const rec = this.records.get(sessionId); if (!rec) return;
+    rec.inputTakenAt = Date.now(); rec.inputTick = ++orderTick;
+  }
+
+  /**
+   * A send has passed its entry check and is being taken (a queued send still does its disk work and answers later). Returns the call that says it is over. WHY (run 19): a move that looked at "is anything on its way in" in
+   * that gap saw nothing, wrote its seal and ended the session; the message was then accepted by a session that no longer existed.
+   */
+  beginSend(sessionId: string): () => void {
+    const rec = this.records.get(sessionId); if (!rec) return () => undefined;
+    rec.sending++;
+    let over = false;
+    return () => { if (over) return; over = true; rec.sending = Math.max(0, rec.sending - 1); };
+  }
+
   /** WHY: a direct send may have entered Claude even when its acknowledgment never arrives. */
   noteSendPending(sessionId: string, sendId: unknown): boolean {
     if (!isSendId(sendId)) return false;
     const rec = this.records.get(sessionId);
     if (!rec || rec.sends.has(sendId) || rec.uncertainSends.has(sendId)) return false;
     rec.uncertainSends.add(sendId);
-    rec.lastSendAt = Date.now();
+    rec.lastSendAt = Date.now(); rec.inputTakenAt = rec.lastSendAt; rec.inputTick = ++orderTick;
     if (rec.uncertainSends.size > SENDS_MAX) {
       const oldest = rec.uncertainSends.values().next().value;
       if (oldest !== undefined) rec.uncertainSends.delete(oldest);
@@ -774,7 +800,9 @@ export class SessionRecords {
     // WHY an open permission question, password question or pop-up counts as a reply still running: the person has not answered it, and a move now would lose it (it lives only in this device's session). Usually `working` is
     // already true then (the turn has not ended), but a question kept open after its turn, or a pop-up between turns, must hold the move too: a waiting move, never a lost prompt.
     const asking = rec.asks.size + rec.passwordAsks.size + rec.prompts.size > 0;
-    return { reply: rec.facts.working || inFlight || asking, waiting: (this.facts(sessionId)?.queued.length ?? 0) > 0 };
+    // WHY not tied to turn ends: input newer than the last user line recorded is on its way into Claude, whatever the turns around it did
+    const inputOnItsWay = rec.inputTick > rec.userTick && now - rec.inputTakenAt < SEND_IN_FLIGHT_MS;
+    return { reply: rec.facts.working || inFlight || inputOnItsWay || rec.sending > 0 || asking, waiting: (this.facts(sessionId)?.queued.length ?? 0) > 0 };
   }
 
   facts(sessionId: string): SessionFacts | null {
@@ -891,6 +919,7 @@ export class SessionRecords {
         // WHY attachedFiles counts as a message: a picture sent with no words is text '' plus its files (claude-queue-wire.ts),
         // and it starts a turn like any other message — skipping it left the conversation reading "not working" while Claude replied.
         if ((!d.text && !(Array.isArray(d.attachedFiles) && d.attachedFiles.length)) || stamped || !this.firstTime(rec, ev.uuid)) return;
+        rec.userTick = ++orderTick;   // the line the input was waiting for is recorded
         f.hasHistory = true;
         if (d.slashCommand) return; // a slash command starts no turn (reducer)
         f.working = true;
@@ -899,6 +928,7 @@ export class SessionRecords {
         return;
       case 'skill-invoked':
         if (!this.firstTime(rec, ev.uuid)) return;
+        rec.userTick = ++orderTick;
         f.hasHistory = true; f.working = true; f.attention = 'ok';
         f.turnUserUuid = typeof ev.uuid === 'string' ? ev.uuid : undefined;
         return;

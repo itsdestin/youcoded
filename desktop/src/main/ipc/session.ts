@@ -463,7 +463,7 @@ const sessionEntries: MainChannelDef[] = [
         // A submitted line (Enter) is a sent message: the setup staircase's last step (deck U-2).
         // One in-memory check after the first time — this runs at typing speed.
         // A bare answer to a terminal prompt (Enter, a menu number, y/n) is not a message.
-        if (typeof text === 'string' && text.includes('\r') && !/^\s*(\d{1,2}|y|n|yes|no)?\s*$/i.test(text)) noteMilestone('first_message');
+        if (typeof text === 'string' && text.includes('\r') && !/^\s*(\d{1,2}|y|n|yes|no)?\s*$/i.test(text)) { noteMilestone('first_message'); ctx.runtime?.records?.noteInputTaken?.(sessionId); /* WHY (run 19): taken but not yet a user line: a move must wait for it */ }
         o.screens?.noteInput(sessionId, text);
         // The write was accepted, so the computer "received" this send: a phone that lost its connection right after can learn that (R5-4b).
         if (sendId !== undefined) ctx.runtime?.records.noteSend(sessionId, sendId);

@@ -21,6 +21,10 @@ export const queueChannels = [defineChannel({ name: IPC.SESSION_QUEUE_ACTION, ki
  const watching = remoteChats(); if (watching?.owns(sessionId)) return watching.queueAction(sessionId, action as ConversationQueueAction);
  // A chat being moved to another device takes no NEW message (mesh/move-chat.ts hold); retryable, the text stays in the box. WHY clear, send-now and remove too: each changes what the old session does next (send-now would start a reply) while the move is deciding.
  if (action.kind === 'enqueue' || action.kind === 'clear' || action.kind === 'send-now' || action.kind === 'remove') { const held = meshMoveHold(sessionId); if (held) return { status: 'rejected', message: `Moving this chat to ${held}. Try again in a moment.`, retryable: true, heldFor: held }; }
+ // WHY registered HERE, before the first wait (run 19, the 0.1 s lost message): the hold check above passed, but a queued send does its disk work and is only counted as taken when that finishes. A move asking "is anything on its way in" in
+ // between saw nothing, sealed, and ended the session; the message was then accepted by a session that no longer existed. Now the move sees it and waits.
+ const sendOver = action.kind === 'enqueue' || action.kind === 'send-now' ? ctx.runtime?.records?.beginSend?.(sessionId) : undefined;
+ try {
  const ops = await sessionOpsWhenReady(ctx);
  // WHY (reviewer item 2): a talk-only chat has no way to start a new Claude Code conversation (/clear, or a queued /clear or /resume line). Rejected, so the screen's own "did not go through" notice answers.
  const typed = action.kind === 'enqueue' ? action.payload.originalText : action.kind === 'clear' ? '/clear' : null;
@@ -33,5 +37,6 @@ export const queueChannels = [defineChannel({ name: IPC.SESSION_QUEUE_ACTION, ki
   }
   return { status: 'unavailable' };
  }
- return ops.queueAction ? ops.queueAction(sessionId,action as ConversationQueueAction) : { status: 'unavailable' };
+ return ops.queueAction ? await ops.queueAction(sessionId,action as ConversationQueueAction) : { status: 'unavailable' };
+ } finally { sendOver?.(); }
 } })];

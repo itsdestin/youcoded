@@ -58,3 +58,38 @@ describe('busy()', () => {
     expect(p.busy(S).reply).toBe(false);
   });
 });
+
+// run 19, the 0.1 s lost message: three ways input that Claude had not yet recorded read as "nothing on its way in", so a move sealed and ended the session under it
+describe('busy() sees input that is on its way in but not recorded yet (run 19)', () => {
+  it('input typed straight into the terminal counts until its user line is recorded', () => {
+    const r = new SessionRecords(); r.begin(S);
+    r.noteInputTaken(S);
+    expect(r.busy(S).reply).toBe(true);
+    r.note(S, 'transcript:event', user(1));
+    expect(r.busy(S).reply).toBe(true);                             // the turn it started is running
+    r.note(S, 'transcript:event', done(2));
+    expect(r.busy(S).reply).toBe(false);
+  });
+  it('a send taken just after a reply ended still counts when the PREVIOUS turn\'s end is folded AFTER it (the transcript lags the terminal)', () => {
+    const r = new SessionRecords(); r.begin(S);
+    r.note(S, 'transcript:event', user(1));
+    r.noteSend(S, 'send-late');                                     // the person sends right as the reply finishes
+    r.note(S, 'transcript:event', done(2));                         // the old turn's end line arrives late
+    expect(r.busy(S).reply).toBe(true);                             // before: false, because the turn end looked newer than the send
+    r.note(S, 'transcript:event', { ...user(3), data: { text: 'late' } });
+    r.note(S, 'transcript:event', done(4));
+    expect(r.busy(S).reply).toBe(false);
+  });
+  it('a queued send that passed its entry check but has not answered yet counts, and stops counting when it is over (even when it fails)', () => {
+    const r = new SessionRecords(); r.begin(S);
+    const over = r.beginSend(S);
+    expect(r.busy(S).reply).toBe(true);
+    over(); over();                                                 // ending twice is harmless
+    expect(r.busy(S).reply).toBe(false);
+  });
+  it('input that never produces a line does not hold a move for ever', () => {
+    const r = new SessionRecords(); r.begin(S);
+    r.noteInputTaken(S);
+    expect(r.busy(S, Date.now() + 60_000).reply).toBe(false);
+  });
+});
