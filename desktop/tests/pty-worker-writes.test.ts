@@ -20,6 +20,9 @@
 // trip — test-suite-hygiene.md: shared setup lives in tests/helpers/).
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { loadWorker, drain } from './helpers/pty-worker-harness';
+import fs from 'node:fs';
+import path from 'node:path';
+import { INHERITED_SESSION_NAMES } from '../src/main/inherited-session-env';
 
 describe('Claude Code specialist model launch default', () => {
   it('defaults subagents to Sonnet instead of inheriting an expensive conversation model', () => {
@@ -51,8 +54,19 @@ describe('Claude control environment isolation', () => {
     expect(spawnedEnv.YOUCODED_CC_CONTROL_URL).toBe('http://127.0.0.1:1234');
     expect(spawnedEnv.PATH).not.toBe('untrusted-path');
   });
-  // An INHERITED bridge never reaches the worker: the two places that start it remove it (pinned in session-manager.test.ts and
-  // claude-login-start.test.ts). What is left to the worker is not to admit one for a shell.
+  // An INHERITED bridge or session identity is removed by the two places that start a computer worker (pinned in session-manager.test.ts
+  // and claude-login-start.test.ts). The worker removes them too, because a box (iPhone) worker is started with no environment of its own.
+  it('takes out another session’s identity and control pair even when its starter did not (a box worker)', () => {
+    const outer = Object.fromEntries([...INHERITED_SESSION_NAMES, 'YOUCODED_CC_CONTROL_URL', 'YOUCODED_CC_CONTROL_TOKEN', 'claudecode'].map((n) => [n, 'outer']));
+    const { spawnedEnv } = loadWorker(undefined, { ...outer, SSH_AUTH_SOCK: '/run/agent' });
+    expect(Object.keys(outer).filter((n) => n in spawnedEnv)).toEqual([]);
+    expect(spawnedEnv.SSH_AUTH_SOCK).toBe('/run/agent');
+  });
+  it('keeps the same list as inherited-session-env.ts', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'pty-worker.js'), 'utf8');
+    const list = JSON.parse(src.match(/const INHERITED_SESSION = (\[[^\]]*\]);/)![1].replace(/'/g, '"'));
+    expect(list).toEqual([...INHERITED_SESSION_NAMES]);
+  });
   it('does not give a shell the control bridge', () => {
     const { spawnedEnv } = loadWorker(undefined, {}, process.platform, { sessionId: '', controlEnv: inherited });
     expect(spawnedEnv.YOUCODED_CC_CONTROL_TOKEN).toBeUndefined();

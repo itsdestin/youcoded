@@ -519,10 +519,16 @@ process.on('message', (msg) => {
       }
       const shell = resolveCommand(msg.command);
       const args = msg.args || [];
-      // WHY this process's environment is passed on as it is: whoever starts this worker already took out what belongs to another
-      // session (CLAUDECODE, CLAUDE_CODE_SESSION_ID, an inherited control token...; inherited-session-env.ts says which and why).
-      // The rule lives there because Antigravity chats, which never come through this file, need the same one.
+      // WHY taken out here as well (final review M9): the computer's two starters already remove what belongs to another session
+      // (inherited-session-env.ts says which and why; Antigravity needs the same rule and never comes through this file), but a box
+      // (iPhone) worker is a thread started with no environment of its own, so this is the one place that covers it. The list must
+      // match inherited-session-env.ts (pinned in pty-worker-writes.test.ts); this file runs as a plain script and cannot import it.
+      const INHERITED_SESSION = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_EFFORT'];
       const childEnv = { ...process.env };
+      for (const key of Object.keys(childEnv)) {
+        const upper = key.toUpperCase();
+        if (INHERITED_SESSION.includes(upper) || upper.startsWith('YOUCODED_CC_CONTROL_')) delete childEnv[key];
+      }
       // WHY: only this parent-issued pair is admitted.
       if (msg.sessionId && msg.controlEnv) {
         for (const key of ['YOUCODED_CC_CONTROL_URL', 'YOUCODED_CC_CONTROL_TOKEN']) {

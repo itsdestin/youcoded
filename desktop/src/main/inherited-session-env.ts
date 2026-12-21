@@ -7,9 +7,11 @@
 // and so on. Passing those down makes the spawned `claude` believe it is a NESTED session, and nested interactive CC writes no
 // top-level transcript to ~/.claude/projects/<slug>/<id>.jsonl. The TranscriptWatcher then has nothing to read, so chat view stays
 // permanently empty although the terminal shows output normally and hooks still fire. See docs/pty-io.md → Launch environment.
-const SESSION_IDENTITY = new Set([
+/** The names themselves (pty-worker.js keeps a copy; a test keeps the two the same). */
+export const INHERITED_SESSION_NAMES = [
   'CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_EFFORT',
-]);
+] as const;
+const SESSION_IDENTITY = new Set<string>(INHERITED_SESSION_NAMES);
 // WHY: an app started from another Claude session must never hand on that session's control capability (URL and token).
 // pty-worker.js adds this session's own pair afterwards.
 const CONTROL_PREFIX = 'YOUCODED_CC_CONTROL_';

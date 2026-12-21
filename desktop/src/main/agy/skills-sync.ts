@@ -264,10 +264,24 @@ export class AgySkillsSync {
         return { ran: true, reason: 'failed', error: 'YouCoded could not save its own record, so nothing was imported.' };
       }
     }
-    take(await this.agyCommand(agy, ['plugin', 'import', 'claude', ...(useForce ? ['--force'] : [])]), 'import claude');
+    // WHY (final review M5): --force re-copies over whatever agy already has under a name. A name agy already had that YouCoded's record
+    // does not hold is the person's own (imported or made by hand), and must not be overwritten: the bulk import then runs without
+    // --force (agy skips names it already has), and YouCoded's own plugins are re-copied one by one instead.
+    const oursBefore = new Set([...(state?.ours ?? []), ...claimed]);
+    const theirs = (p: EnabledPlugin) => [p.name, ...(p.manifestName ? [p.manifestName] : [])].some((n) => !!before?.has(n) && !oursBefore.has(n));
+    const leftAlone = useForce ? enabled.filter(theirs).map((p) => p.name) : [];
+    if (leftAlone.length) this.opts.log?.('antigravity skills sync left plugins it did not add', { count: leftAlone.length });
+    const bulkForce = useForce && !enabled.some((p) => p.standardLayout && theirs(p));
+    take(await this.agyCommand(agy, ['plugin', 'import', 'claude', ...(bulkForce ? ['--force'] : [])]), 'import claude');
+    if (useForce && !bulkForce) {
+      for (const plugin of enabled.filter((p) => p.standardLayout && p.installPath && oursBefore.has(p.manifestName ?? p.name) && !theirs(p))) {
+        take(await this.agyCommand(agy, ['plugin', 'import', plugin.installPath!, '--force']), plugin.name);
+      }
+    }
     for (const plugin of enabled.filter((p) => !p.standardLayout && p.installPath)) {
       // WHY skipped, not failed: with no manifest there is nothing to import, and retrying cannot change that.
       if (!plugin.rootManifest) { skippedBy.set(plugin.name, 'It has no plugin.json, so Antigravity cannot import it.'); continue; }
+      if (useForce && theirs(plugin)) continue; // the person's own, noted above
       const staged = await this.importStaged(agy, plugin, useForce);
       if ('skip' in staged) skippedBy.set(plugin.name, staged.skip); else take(staged, plugin.name);
     }

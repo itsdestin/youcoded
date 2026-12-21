@@ -171,6 +171,62 @@ describe('AgyStore', () => {
     expect(await store.locate('junk')).toBeNull();
   });
 
+  it('finding one chat by id opens only that chat’s file, never every saved chat (a Claude Code history page asks here first)', async () => {
+    const store = fresh();
+    for (const id of ['a', 'b', 'c', 'd']) await store.create(header(id, id === 'd' ? '/other/proj' : '/work/proj'));
+    const open = vi.spyOn(fs.promises, 'open');
+    try {
+      expect((await store.locate('d'))?.cwd).toBe('/other/proj');
+      // One try per project folder, and the only file that exists and was opened is d's.
+      expect(open.mock.calls.map((c) => path.basename(String(c[0])))).toEqual(['d.jsonl', 'd.jsonl']);
+      expect(open.mock.calls.filter((c) => fs.existsSync(String(c[0]))).map((c) => String(c[0]))).toEqual([store.pathFor('/other/proj', 'd')]);
+      open.mockClear();
+      expect(await store.locate('claude-chat-id')).toBeNull();
+      expect(open.mock.calls.filter((c) => fs.existsSync(String(c[0])))).toEqual([]); // nothing that exists was opened
+      expect(await store.locate('../a')).toBeNull();
+    } finally { open.mockRestore(); }
+  });
+
+  it('a full disk is reported to the caller, and leaves no unhandled rejection behind', async () => {
+    const store = fresh();
+    await store.create(header('a'));
+    await store.append('/work/proj', ev('assistant-text', { partId: 'p1', text: 'half a reply' }));
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason); };
+    process.on('unhandledRejection', onUnhandled);
+    const full = Object.assign(new Error('no space left on device'), { code: 'ENOSPC' });
+    const write = vi.spyOn(fs.promises, 'appendFile').mockRejectedValue(full);
+    try {
+      // The open part's flush and this event's own write both fail.
+      await expect(store.append('/work/proj', ev('turn-complete', {}))).rejects.toMatchObject({ code: 'ENOSPC' });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).toEqual([]);
+    } finally { write.mockRestore(); process.off('unhandledRejection', onUnhandled); }
+  });
+
+  it('a header change or a retract keeps a line another copy of the app appended meanwhile', async () => {
+    for (const change of ['header', 'retract'] as const) {
+      const store = fresh();
+      await store.create(header('a'));
+      const mine = ev('user-message', { text: 'mine' });
+      await store.append('/work/proj', mine);
+      const file = store.pathFor('/work/proj', 'a');
+      const realRead = fs.promises.readFile;
+      // The other copy appends right after this copy read the file, before it renames its rewrite over it.
+      const read = vi.spyOn(fs.promises, 'readFile').mockImplementationOnce(async (...args: Parameters<typeof fs.promises.readFile>) => {
+        const raw = await realRead(...args);
+        fs.appendFileSync(file, JSON.stringify(ev('user-message', { text: 'from the other copy' })) + '\n');
+        return raw;
+      });
+      try {
+        if (change === 'header') expect(await store.updateHeader('/work/proj', 'a', { title: 'T' })).toBe(true);
+        else expect(await store.retract('/work/proj', 'a', mine.uuid)).toBe(true);
+      } finally { read.mockRestore(); }
+      const texts = (await store.readEvents('/work/proj', 'a')).map((e) => (e.data as { text?: string }).text);
+      expect(texts).toEqual(change === 'header' ? ['mine', 'from the other copy'] : ['from the other copy']);
+    }
+  });
+
   it('an existing chat keeps its header when create is called again', async () => {
     const store = fresh();
     await store.create(header('a'));

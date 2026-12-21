@@ -114,6 +114,31 @@ describe('AgySkillsSync', () => {
     fs.writeFileSync(mf, JSON.stringify(m));
   };
 
+  it('a forced import never copies over a plugin the person put in Antigravity themselves; YouCoded’s own still update', async () => {
+    const r = rig({ alpha: 'standard', beta: 'standard', gamma: 'root' });
+    // The person already has their own beta and gamma in Antigravity before YouCoded ever synced.
+    handImport(r, 'beta', new Date(Date.now() - 60_000));
+    handImport(r, 'gamma', new Date(Date.now() - 60_000));
+    const theirs = () => r.manifest().filter((e) => e.name === 'beta' || e.name === 'gamma').map((e) => (e as { importedAt?: string }).importedAt);
+    const before = theirs();
+    await r.sync.sync();
+    expect(r.calls()).toContain('plugin import claude'); // no --force: agy skips the names it already has
+    expect(r.calls().some((c) => c.includes('agy-import-staging'))).toBe(false); // gamma (theirs) is not staged over
+    expect(state(r).ours).toEqual(['alpha']);
+    expect(theirs()).toEqual(before);
+    // Claude's alpha changes: the next forced sync re-copies alpha alone, and still leaves theirs.
+    const file = path.join(r.claudeDir, 'plugins', 'marketplaces', 'youcoded', 'plugins', 'alpha', 'skills', 's1', 'SKILL.md');
+    fs.appendFileSync(file, 'an edit\n');
+    const t = new Date(Date.now() + 5000);
+    fs.utimesSync(file, t, t);
+    const at = r.calls().length;
+    await r.sync.sync();
+    const calls = r.calls().slice(at);
+    expect(calls).toContain('plugin import claude');
+    expect(calls.filter((c) => c.endsWith('--force'))).toEqual([`plugin import ${path.join(r.claudeDir, 'plugins', 'marketplaces', 'youcoded', 'plugins', 'alpha')} --force`]);
+    expect(theirs()).toEqual(before);
+  });
+
   it('a plugin the person imported by hand before YouCoded ever synced stays when Claude stops enabling it', async () => {
     const r = rig({ alpha: 'standard', beta: 'standard' });
     handImport(r, 'beta');
@@ -521,6 +546,8 @@ describe('Windows shell quoting', () => {
     expect(cmd.args).toEqual(['plugin', 'import', `"${spaced}"`, '--force']);
     expect(planSpawn('x"y', ['a b'], 'win32').args).toEqual(['a b']); // not a shim: untouched
     expect(planSpawn('C:\\a\\agy.cmd', ['say "hi"'], 'win32').args).toEqual(['"say ""hi"""']);
+    // A `%` stays literal: written outside the quotes and escaped, so cmd never reads %NAME% in a folder name as a variable.
+    expect(planSpawn('C:\\a\\agy.cmd', ['C:\\Users\\100%USERNAME%\\x'], 'win32').args).toEqual(['"C:\\Users\\100"^%"USERNAME"^%"\\x"']);
     const posix = planSpawn('/usr/bin/agy', ['plugin', '/tmp/a b'], 'linux');
     expect(posix).toEqual({ file: '/usr/bin/agy', args: ['plugin', '/tmp/a b'], shell: false });
   });

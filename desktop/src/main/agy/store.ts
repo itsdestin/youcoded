@@ -41,6 +41,28 @@ type HeaderPatch = Partial<Pick<AgySessionHeader, 'acpSessionId' | 'model' | 'ef
 export interface AgyStoreEntry extends AgySessionHeader { mtimeMs: number; sizeBytes: number; path: string }
 
 /** Display-only events are never written (a stale error banner on resume would describe a failure that is over). */
+/**
+ * Replace a lane file with `next`, built from `read`. WHY the re-read (final review M2): the per-file queue only orders writes inside
+ * this app, and a second copy of the app (the installed one and a dev copy share ~/.youcoded) may append to the same chat between the
+ * read and the rename; those lines would be lost. Lines added since are carried over onto the new content. A change that is not a
+ * plain append (the other copy rewrote the file too) is left to the last writer, as before. The window left is the one between the
+ * last read and the rename.
+ */
+async function rewriteKeepingAppends(file: string, read: string, next: string): Promise<void> {
+  let seen = read;
+  let content = next;
+  for (let i = 0; i < 3; i++) {
+    let now: string;
+    try { now = await fs.promises.readFile(file, 'utf8'); } catch { break; /* benign: gone meanwhile; the write below recreates it */ }
+    if (now === seen || !now.startsWith(seen)) break;
+    const added = now.slice(seen.length);
+    // WHY a newline first when needed: `next` may end without one (a retract keeps the file's own ending).
+    content += (content === '' || content.endsWith('\n') ? '' : '\n') + added;
+    seen = now;
+  }
+  await atomicWrite(file, content, { mode: 0o600 });
+}
+
 function isDisplayOnly(event: TranscriptEvent): boolean {
   if (event.type === 'session-error') return true;
   return event.type === 'assistant-thinking' && !event.data?.text && !event.data?.partId;
@@ -144,6 +166,8 @@ export class AgyStore {
     // WHY both enqueues happen synchronously: chaining the event behind flush()'s promise lets a later call's flush slip its part in first.
     const flushed = this.flush(cwd, event.sessionId);
     const written = this.enqueue(file, async () => { await this.payOwed(file, event.sessionId); await this.appendLine(file, event); });
+    // WHY `written` may be left unawaited when `flushed` fails (a full disk): enqueue's map copy already observes every write's
+    // rejection, so none goes unhandled; the caller gets the first failure and logs it (pinned in agy-store.test.ts).
     return flushed.then(() => written);
   }
 
@@ -185,7 +209,7 @@ export class AgyStore {
       const owed = this.owed.get(file);
       if (owed) lines.splice(owed.above ?? lines.length, 0, JSON.stringify(owed.line));
       if (line) lines.push(JSON.stringify(line));
-      await atomicWrite(file, [JSON.stringify({ ...header, ...owed?.patch, ...patch }), ...lines].map((l) => `${l}\n`).join(''), { mode: 0o600 });
+      await rewriteKeepingAppends(file, raw, [JSON.stringify({ ...header, ...owed?.patch, ...patch }), ...lines].map((l) => `${l}\n`).join(''));
       this.owed.delete(file);
       return true;
     } catch (error) {
@@ -213,7 +237,7 @@ export class AgyStore {
       const lines = raw.split('\n');
       const kept = lines.filter((l) => { try { return (JSON.parse(l) as { uuid?: unknown }).uuid !== uuid; } catch { return true; } });
       if (kept.length === lines.length) return false;
-      await atomicWrite(file, kept.join('\n'), { mode: 0o600 });
+      await rewriteKeepingAppends(file, raw, kept.join('\n'));
       return true;
     });
   }
@@ -239,7 +263,19 @@ export class AgyStore {
 
   /** Find a chat by id alone (callers such as the Resume click know the id, not always the folder). Null when no such chat. */
   async locate(sessionId: string): Promise<AgyStoreEntry | null> {
-    return (await this.list()).find((e) => e.sessionId === sessionId) ?? null;
+    // WHY by file name, not list(): every Claude Code history page asks here first (ipc-handlers transcriptPage), and list() opens
+    // every saved Antigravity chat. A chat's file is named after its id, so only one file per project folder is tried, and only
+    // a file that exists is opened. WHY the id check: the id becomes a file name.
+    if (!/^[A-Za-z0-9._-]+$/.test(sessionId) || sessionId.startsWith('.')) return null;
+    let slugs: string[];
+    try { slugs = await fs.promises.readdir(this.dir); } catch { return null; }
+    let best: AgyStoreEntry | null = null;
+    for (const slug of slugs) {
+      const entry = await this.entryFor(path.join(this.dir, slug, `${sessionId}.jsonl`), sessionId);
+      // The newest wins, as list() orders them.
+      if (entry && (!best || entry.mtimeMs > best.mtimeMs)) best = entry;
+    }
+    return best;
   }
 
   /** Every chat with a valid header, newest first. Reads only line 1 of each file (a bounded head read). */

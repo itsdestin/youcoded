@@ -17,12 +17,21 @@ export type AgyRunner = (program: string, args: string[], env: NodeJS.ProcessEnv
 const quoteForCmd = (word: string): string => `"${word.replace(/"/g, '""')}"`;
 
 /**
+ * The same for an argument, with every `%` kept literal. WHY (final review M8): cmd expands %NAME% even inside double quotes, so a
+ * folder such as "C:\Users\100%USERPROFILE%" would be mangled. Each `%` is written outside the quotes, escaped: `"a"^%"b"`. cmd's
+ * variable pass then sees a name ending in `^`, which no variable has, so it leaves the text alone; its next pass removes the `^`; the
+ * program gets `a%b` once the quoted pieces are joined (Windows' usual argument rules). The `.cmd` shim's own `%*` does not expand
+ * what it substitutes, and finds no `^` left.
+ */
+const quoteArgForCmd = (word: string): string => quoteForCmd(word).replace(/%/g, '"^%"');
+
+/**
  * What to hand to spawn. WHY quoting only when a shell runs a `.cmd`/`.bat` shim: Node then JOINS the arguments with spaces into one
  * command line, so a staging path under "C:\Users\Some One\" would split in two. Without the shell, spawn passes each argument whole.
  */
 export function planSpawn(program: string, args: string[], platform: NodeJS.Platform): { file: string; args: string[]; shell: boolean } {
   if (!shouldUseShell(program, platform)) return { file: program, args, shell: false };
-  return { file: quoteForCmd(program), args: args.map((a) => (/[\s"&|<>^%()]/.test(a) ? quoteForCmd(a) : a)), shell: true };
+  return { file: quoteForCmd(program), args: args.map((a) => (/[\s"&|<>^%()]/.test(a) ? quoteArgForCmd(a) : a)), shell: true };
 }
 
 const MAX_OUTPUT = 1024 * 1024;

@@ -1591,6 +1591,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   const sameAddress = sameEndpoint;
   let refreshes = 0;
   const providers: Ns<'providers'> = {
+    // WHY its own answer (final review M11): the catch-all answers [], which is not this channel's shape (a status, or null when no
+    // import has run). Nothing draws it yet; null is what a computer that never imported into Antigravity answers.
+    agySkillsStatus: async () => null,
     // The ChatGPT row is keyless: `ready` IS "signed in", derived here so the
     // picker, the Settings row and the runtime selector never disagree.
     list: async () => store.getState().providers.map((p) => {

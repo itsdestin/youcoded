@@ -96,12 +96,19 @@ async function stoppedWorking(choice: ModelChoice): Promise<boolean> {
   if ('providerId' in choice) {
     const providers = await Promise.resolve().then(() => api()?.providers?.list?.()).catch(() => null /* benign: not known */);
     // WHY the provider first: that answer is on this computer; the model list can be slow.
-    if (Array.isArray(providers) && providers.length && !providers.some((p) => p?.id === choice.providerId && p.ready)) return true;
+    // WHY only a provider that is gone, not one listed but not ready (final review M6): not ready can be passing (a key being checked,
+    // the internet back in a moment), and erasing the person's saved default over it cannot be undone by the moment passing.
+    if (Array.isArray(providers) && providers.length) {
+      const listed = providers.find((p) => p?.id === choice.providerId);
+      if (!listed) return true;
+      if (!listed.ready) return false;
+    }
     const models = choice.modelId ? await modelsOf(choice.providerId) : [];
     return models.length > 0 && !models.includes(choice.modelId);
   }
   if (choice.runtime !== 'antigravity') return false; // Claude Code is what setup just found
   // WHY asked afresh: nothing asks Antigravity at launch, and here it is the person's own saved choice.
   const state = (await api()?.antigravity?.status?.({ refresh: true }))?.state;
-  return state === 'signed-out' || state === 'not-installed';
+  // WHY not signed-out (final review M6): that passes when the person signs in again, and their saved choice should still be there.
+  return state === 'not-installed';
 }
