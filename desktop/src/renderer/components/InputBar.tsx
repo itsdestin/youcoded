@@ -47,7 +47,7 @@ import { buildOutgoingMessage } from './outgoing-message';
 import { sendToClaudeCode, sendToNative, putWordsBack, retainFailedOutgoing, canDrawSendNow, RESTORE_UNSENT_EVENT, LATE_DELIVERED_EVENT } from '../state/submit-outgoing';
 import { sendClaudeCommand } from '../state/claude-control';
 import { clearRecoveryDraft } from '../state/draft-recovery';
-import { takeStranded, STRANDED_EVENT, isGone } from '../state/stranded-text';
+import { registerComposer, mergeWords, isGone } from '../state/stranded-text';
 import { raiseNotice } from '../state/raise-notice';
 import { MESSAGE_NOT_SENT_BACK_IN_BOX } from '../utils/notice-words';
 import { readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
@@ -681,19 +681,23 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     return () => window.removeEventListener('buddy:attach-file', listener);
   }, [addFiles]);
 
-  // WHY (run 19 chunk B): words a refused send gave back for a tab that ended in a move wait for the tab that replaced it. This box takes them when it shows that tab and is empty (never over a draft), and says the usual sentence.
-  useEffect(() => {
-    const take = () => {
-      if (!draftAuthority.current.snapshot().empty) return;
-      const s = takeStranded(sessionId); if (!s) return;
-      setText(tokenizeComposeRefs(s.text));
-      if (s.paths.length) setAttachments(s.paths.map(path => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })));
-      if (s.sent) raiseNotice(sessionId, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' });
-    };
-    take();
-    window.addEventListener(STRANDED_EVENT, take);
-    return () => window.removeEventListener(STRANDED_EVENT, take);
-  }, [sessionId]);
+  // WHY (run 19, one source of truth): a refused send hands its words to the draft of the chat's CURRENT tab through here (state/stranded-text.ts appendDraft). For the tab on screen they go into the live box (added after what is there, never over it);
+  // for another tab, into that tab's remembered draft and its saved copy, which this box reads when it shows that tab.
+  useEffect(() => registerComposer({
+    append: (tab, words, paths) => {
+      const shown = tokenizeComposeRefs(words);
+      const mk = (ps: string[]) => ps.map(path => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }));
+      if (tab === activeSessionRef.current) {
+        setText((cur) => mergeWords(cur, shown));
+        if (paths.length) setAttachments((cur) => [...cur, ...mk(paths.filter(p => !cur.some(a => a.path === p)))]);
+        return;
+      }
+      const have = draftsRef.current.get(tab) ?? savedDraftOf(tab);
+      const merged = { text: mergeWords(have?.text ?? '', shown), attachments: [...(have?.attachments ?? []), ...mk(paths.filter(p => !(have?.attachments ?? []).some(a => a.path === p)))] };
+      draftsRef.current.set(tab, merged);
+      writeComposerDraft(`composer:${tab}`, { text: merged.text, attachments: settled(merged.attachments) });
+    },
+  }), [setText, setAttachments]);
 
   // "Discard" on an unsent message puts its words back here, but ONLY into an empty box: a draft the person has since typed is never overwritten.
   // No focus() on purpose: on a phone that would pop the keyboard up over a button press that was meant to get rid of something.
@@ -1026,7 +1030,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           reportSendFailure(sessionId, out.result, (message) => onToast?.(message)); // not-sent / can't-tell go to this chat's strip; held-back keeps its toast
           // WHY (native chats move between devices too): a refusal for a chat that is moving, or whose tab has ended, hands the words back by the one shared rule (state/submit-outgoing.ts putWordsBack): into the box of the chat's CURRENT tab
           // (the window may already have swapped this tab for the watch tab, and the retained-bubble recovery below would die with the old tab), kept for the replacement when no box is there yet, with the usual sentence.
-          if (isGone(sessionId) || (out.result?.status === 'failed' && out.result.reason === 'moving')) { putWordsBack({ sessionId, text: effectiveMessage, paths: files.map((f) => f.path) }, true); return; }
+          if (isGone(sessionId) || (out.result?.status === 'failed' && out.result.reason === 'moving')) { putWordsBack({ sessionId, text: effectiveMessage, paths: files.map((f) => f.path) }); return; }
           if (activeSessionRef.current !== sessionId || (inputRef.current?.value ?? textRef.current).trim() || attachmentsRef.current.length) {
             retainFailedOutgoing({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map(file => file.path), dispatch }, out);
             return;

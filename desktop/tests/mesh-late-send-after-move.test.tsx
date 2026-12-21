@@ -14,6 +14,8 @@ import { SkillProvider } from '../src/renderer/state/skill-context';
 import InputBar, { type InputBarHandle } from '../src/renderer/components/InputBar';
 import { createHandOverFollow, lingersAtHandOver, type HandOverFollow } from '../src/renderer/state/hand-over-follow';
 import { sendToClaudeCode } from '../src/renderer/state/submit-outgoing';
+import { writeComposerDraft } from '../src/renderer/components/composer-draft-recovery';
+import { savePendingQueueSend } from '../src/renderer/state/pending-queue-send';
 import { resetStrandedForTests } from '../src/renderer/state/stranded-text';
 import { chooseAfterDestroyedHere } from '../src/renderer/state/swap-tab';
 
@@ -124,17 +126,14 @@ describe('a message sent as the chat moves away is never lost (run 19 chunk B)',
     act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
     await vi.waitFor(() => expect(boxEl().value).toBe('LATE-MSG-6'));
   });
-  it('a draft the person has since typed in the new tab is never overwritten, and the words stay for when the box is empty', async () => {
+  it('a draft the person has since typed in the new tab is never overwritten, and the refused words are added after it (never dropped)', async () => {
     render(<Harness follow={createHandOverFollow()} />);
     tab('X'); type('LATE-MSG-5');
     const send = pressEnter('X', 'LATE-MSG-5');
     act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
     type('NEW-DRAFT');
     await send.answer(MOVING);
-    expect(boxEl().value).toBe('NEW-DRAFT');
-    type('');
-    tab('Y'); tab('W');
-    await vi.waitFor(() => expect(boxEl().value).toBe('LATE-MSG-5'));
+    await vi.waitFor(() => expect(boxEl().value).toBe('NEW-DRAFT\nLATE-MSG-5'));
   });
 });
 
@@ -315,5 +314,49 @@ describe('the sentence shows only where it was typed (rig f46c8ffa0)', () => {
     act(() => api!.destroyed('W')); act(() => api!.create('L')); act(() => api!.destroyed('W', 'L'));
     expect(screen.getByTestId('sel')).toHaveTextContent('L');
     expect(document.body.textContent).not.toMatch(/wasn.t sent/i);
+  });
+});
+
+// Rig K4/K5: old words were left in a saved place (a saved send, a saved draft) and came back instead of, or in front of, the words just sent. The words just sent must always win and an old copy must never come back by itself.
+describe('stale saved copies (rig K4, K5): the exact words just sent are what comes back, once', () => {
+  const staleSend = (sid: string) => savePendingQueueSend(sid, { kind: 'enqueue', queueId: 'root', payload: { sendEpoch: 'epoch', sendId: 'stale-send', originalText: 'STALE-K4', attachments: [], displayContent: 'STALE-K4' } } as any);
+  for (const [name, hold] of [['answer before the swap', true], ['answer after the swap', false]] as const) {
+    it(`a saved send from an earlier refusal exists: ${name}`, async () => {
+      staleSend('X');
+      render(<Harness follow={createHandOverFollow()} />);
+      tab('X'); type('FRESH-K5');
+      const send = pressEnter('X', 'FRESH-K5');
+      if (!hold) { act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W')); }
+      await send.answer(MOVING);
+      await vi.waitFor(() => expect(boxEl().value).toContain('FRESH-K5'));
+      expect(boxEl().value.match(/FRESH-K5/g)).toHaveLength(1);       // once
+      await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));
+      if (hold) { act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W')); }
+      await vi.waitFor(() => expect(boxEl().value).toContain('FRESH-K5'));
+      expect(boxEl().value).not.toContain('STALE-K4');                // the old send never came back by itself
+    });
+  }
+  it('the box already holds other words when the refusal arrives: the sent words are added, not dropped', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('FRESH-K5');
+    const send = pressEnter('X', 'FRESH-K5');
+    type('OTHER-WORDS');
+    await send.answer({ status: 'rejected', message: 'no', retryable: false });   // a refusal that is not a move
+    await vi.waitFor(() => expect(boxEl().value).toBe('OTHER-WORDS\nFRESH-K5'));
+    await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));
+  });
+  it('a stale saved draft of the OLD tab does not come back after the swap when the box was cleared', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('TYPED-THEN-CLEARED');
+    type('');
+    writeComposerDraft('composer:W', { text: '', attachments: [] });
+    act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    expect(boxEl().value).toBe('');
+  });
+  it('typed words with nothing sent are carried exactly once to the new tab', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('TYPED-ONCE');
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    await vi.waitFor(() => expect(boxEl().value).toBe('TYPED-ONCE'));
   });
 });
