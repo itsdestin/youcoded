@@ -241,7 +241,7 @@ async function postEvent(p: string, body: unknown): Promise<boolean> {
 // ── Setup milestones ───────────────────────────────────────────────────────
 // In memory so the hot paths that note them (every chat send, every setup
 // step) cost one Map read; the file is touched only when a NEW one appears.
-// WHY the same list as the server's (wecoded-marketplace app/routes.ts): a name the server refuses is retried every day.
+// WHY the same list as the server's (wecoded-marketplace worker/src/app/routes.ts): a name the server refuses is retried every day.
 const MILESTONE_RE = /^(first_open|setup_signin|setup_done|setup_ready|first_message|setup_chose_[a-z]{1,24}|setup_failed_[a-z]{1,24})$/;
 let known: Record<string, boolean> | null = null; // null until the first daily run loads it
 const pendingBeforeLoad = new Set<string>();
