@@ -29,7 +29,7 @@ beforeAll(async () => {
   document.head.innerHTML = /<head>([\s\S]*?)<\/head>/.exec(html)![1];
   document.body.innerHTML = /<body>([\s\S]*?)<script>/.exec(html)![1];
   (window as unknown as { youcoded: unknown }).youcoded = {
-    devices: { ha: 'http://100.99.234.114:8123' }, data: {},
+    devices: { ha: 'http://100.64.0.50:8123' }, data: {},
     save: () => undefined, onRefresh: () => undefined, onData: () => undefined,
     fetch: async (url: string, opts: Omit<PageFetchRequest, 'url'> = {}) => {
       const req = { url, ...opts } as PageFetchRequest;
@@ -92,7 +92,7 @@ describe('a Nest camera card', () => {
     await vi.waitFor(() => expect(living().querySelector('video')).toBeTruthy());
     const clipFetch = fetched.filter((r) => r.as === 'video');
     expect(clipFetch).toHaveLength(1);
-    expect(clipFetch[0].url).toMatch(/^http:\/\/100\.99\.234\.114:8123\/api\/nest\/event_media\//);
+    expect(clipFetch[0].url).toMatch(/^http:\/\/100\.64\.0\.50:8123\/api\/nest\/event_media\//);
     const video = living().querySelector('video')!;
     // It plays in the picture area under the header, above the list (not below it).
     const stage = video.closest('.cam-view')!;

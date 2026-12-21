@@ -7,8 +7,8 @@ export function createRemoteAccessPreview(raw: string): RemoteAccessPreview {
   // two are the failure with a reason and the failure without one, which are different
   // screens on purpose — the second must not invent the first's cause.
   const CHECKS: Record<string, RemoteAccessView['check']> = {
-    checked: { listening: true, address: 'http://100.82.14.7:9900', reason: null },
-    'checked-failed': { listening: false, address: null, reason: 'listen EADDRINUSE: address already in use 100.82.14.7:9900' },
+    checked: { listening: true, address: 'http://100.64.0.70:9900', reason: null },
+    'checked-failed': { listening: false, address: null, reason: 'listen EADDRINUSE: address already in use 100.64.0.70:9900' },
     'checked-silent': { listening: false, address: null, reason: null },
   };
   let view: RemoteAccessView = {

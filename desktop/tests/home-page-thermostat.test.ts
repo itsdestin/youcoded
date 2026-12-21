@@ -18,7 +18,7 @@ beforeAll(async () => {
   document.body.innerHTML = /<body>([\s\S]*?)<script>/.exec(html)![1];
   const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
   (window as unknown as { youcoded: unknown }).youcoded = {
-    devices: { ha: 'http://100.99.234.114:8123' }, data: {}, save: () => undefined, onRefresh: () => undefined, onData: () => undefined,
+    devices: { ha: 'http://100.64.0.50:8123' }, data: {}, save: () => undefined, onRefresh: () => undefined, onData: () => undefined,
     fetch: async (url: string, opts: Omit<PageFetchRequest, 'url'> = {}) => {
       const req = { url, ...opts } as PageFetchRequest;
       if (url.includes('/api/services/')) calls.push({ path: new URL(url).pathname, body: JSON.parse(String(opts.body ?? '{}')) });

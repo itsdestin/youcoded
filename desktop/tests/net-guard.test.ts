@@ -40,8 +40,8 @@ describe('isNeverDialIp', () => {
     'fe80::1', 'FE80::1%eth0', 'febf::1', 'fd00:ec2::254', 'fd00:0ec2::254', 'FD00:EC2:0:0:0:0:0:254', 'ff02::fb',
   ])('%s is never dialled', (ip) => expect(isNeverDialIp(ip)).toBe(true));
   it.each([
-    '192.168.4.9', '10.0.0.5', '172.16.0.2', '100.100.100.201', '8.8.8.8', '223.255.255.255',
-    '::ffff:192.168.4.9', '::ffff:c0a8:409', '0:0:0:0:0:ffff:c0a8:409', 'fd12:3456::9', 'fd00:ec3::254', 'fec0::1', '2001:db8::1',
+    '192.168.0.60', '10.0.0.5', '172.16.0.2', '100.100.100.201', '8.8.8.8', '223.255.255.255',
+    '::ffff:192.168.0.60', '::ffff:c0a8:409', '0:0:0:0:0:ffff:c0a8:409', 'fd12:3456::9', 'fd00:ec3::254', 'fec0::1', '2001:db8::1',
     'camera.local', '127.1', '',                       // names and non-literals are not this function's business
   ])('%s is allowed', (ip) => expect(isNeverDialIp(ip)).toBe(false));
 });
@@ -60,7 +60,7 @@ describe('assertHomeHttpUrl: other spellings of an outside address stay refused'
   ])('refuses %s', async (u) => {
     await expect(assertHomeHttpUrl(u, none)).rejects.toBeInstanceOf(NetGuardError);
   });
-  it.each(['http://0xc0.0xa8.4.9/', 'http://3232236553/', 'http://0300.0250.4.9/'])('still accepts %s (192.168.4.9 spelled another way)', async (u) => {
+  it.each(['http://0xc0.0xa8.4.9/', 'http://3232236553/', 'http://0300.0250.4.9/'])('still accepts %s (192.168.0.60 spelled another way)', async (u) => {
     await expect(assertHomeHttpUrl(u, none)).resolves.toBeInstanceOf(URL);
   });
 });

@@ -1,4 +1,4 @@
-// The "Computer" card (Destin, 2026-10-05: "lets pull the pc in. in destin's room"). One card per computer, built from TWO Home Assistant
+// The "Computer" card (Destin, 2026-10-05: "lets pull the pc in. in the study"). One card per computer, built from TWO Home Assistant
 // things that are not linked to each other: a ping sensor ("Desktop PC": on = the computer answers) and a wake-on-LAN button
 // ("Wake Desktop PC": pressing it sends the wake signal). They are paired by NAME inside one room: a button whose name contains a sensor's
 // name belongs to that sensor. The sensor is the card; its button is folded into it and never drawn as a card of its own (pcHidden).

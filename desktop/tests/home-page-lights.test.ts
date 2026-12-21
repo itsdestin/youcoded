@@ -12,7 +12,7 @@ afterEach(() => { unmount(); vi.useRealTimers(); });
 const text = (e: Element | null) => (e?.textContent ?? '').replace(/\s+/g, ' ').trim();
 // WHY one room is open in every test: the harness waits for a light card (data-eid) to know the page has drawn; cards start closed otherwise.
 const DATA = { view: 'lights', startOpen: ['kitchen'] };
-const OPEN = { view: 'lights', startOpen: ['destins_room'] };
+const OPEN = { view: 'lights', startOpen: ['study'] };
 const cards = () => qa('.lt-cell').map((c) => c.getAttribute('data-eid'));
 const bar = (id: string) => q(`[data-eid="${id}"] .lr[data-bright]`) as HTMLInputElement;
 const input = (el: HTMLElement) => el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -20,16 +20,16 @@ const input = (el: HTMLElement) => el.dispatchEvent(new Event('input', { bubbles
 it('one card per room titled "<Room> Lights", each starting closed, with the All button, fold arrow and (where there are scenes) the scenes button', async () => {
   await mount({ data: DATA, fetchHook: noCameraPicture });
   const titles = qa('.lt > .tile.all .name').map((n) => text(n.firstChild as Element));
-  expect(titles).toEqual(["Destin's Room Lights", 'Living Room Lights', 'Kitchen Lights']);
+  expect(titles).toEqual(["Study Lights", 'Living Room Lights', 'Kitchen Lights']);
   expect(qa('.lt-grid')).toHaveLength(1); // only the Kitchen (opened for the harness); the others start closed
-  expect(q('[data-lt="destins_room"]').classList.contains('is-open')).toBe(false);
-  const room = q('[data-lt="destins_room"]');
-  expect(room.querySelector('[data-room="destins_room"]')).toBeTruthy();
+  expect(q('[data-lt="study"]').classList.contains('is-open')).toBe(false);
+  const room = q('[data-lt="study"]');
+  expect(room.querySelector('[data-room="study"]')).toBeTruthy();
   expect(room.querySelector('.scn')).toBeTruthy();
-  expect(room.querySelector('[data-gbright="destins_room"]')).toBeTruthy();
-  q('[data-fold="destins_room"]').click(); await frame();
+  expect(room.querySelector('[data-gbright="study"]')).toBeTruthy();
+  q('[data-fold="study"]').click(); await frame();
   expect(qa('.lt-grid')).toHaveLength(2);
-  expect(q('[data-fold="destins_room"]').getAttribute('aria-expanded')).toBe('true');
+  expect(q('[data-fold="study"]').getAttribute('aria-expanded')).toBe('true');
 });
 
 it('each light is a tall card: bulb, name, percent and colour dot on top, a bar along the bottom; the TV backlight (not responding) has none', async () => {
@@ -70,7 +70,7 @@ it('the thick bar dims through the page\'s slider target model (held where relea
   expect(Number(bar('light.desk_backlight').value)).toBe(70); // the house agrees, no rubber-band
   expect(text(q('[data-eid="light.desk_backlight"] .name'))).toContain('70%');
   // the room bar is the average of the lights that are on: (255 + 70% + 200) / 3 -> 77%
-  expect(Number((q('[data-gbright="destins_room"]') as HTMLInputElement).value)).toBe(Math.round((255 + Math.round(70 * 2.55) + 200) / 3 / 2.55));
+  expect(Number((q('[data-gbright="study"]') as HTMLInputElement).value)).toBe(Math.round((255 + Math.round(70 * 2.55) + 200) / 3 / 2.55));
 });
 
 it('the colour dot opens a floating panel that closes on Escape and on a click outside; a second dot replaces the first', async () => {
@@ -92,7 +92,7 @@ it('the colour dot opens a floating panel that closes on Escape and on a click o
 });
 
 it('unreachable lights go last in their card, even when Edit put one first', async () => {
-  await mount({ data: { ...OPEN, order: { 'r:destins_room': ['light.tv_backlight', 'light.hue_play_1', 'light.overhead_light'] } }, fetchHook: noCameraPicture });
+  await mount({ data: { ...OPEN, order: { 'r:study': ['light.tv_backlight', 'light.hue_play_1', 'light.overhead_light'] } }, fetchHook: noCameraPicture });
   expect(cards().at(-1)).toBe('light.tv_backlight');
   expect(cards().slice(0, 3)).toEqual(['light.hue_play_1', 'light.overhead_light', 'light.desk_backlight']);
 });
@@ -101,24 +101,24 @@ it('a room where no light answers goes after every working room, dimmed', async 
   fakeHomeAssistantSet('light.living_room_lamp', { state: 'unavailable' });
   fakeHomeAssistantSet('light.living_room_ceiling', { state: 'unavailable' });
   await mount({ data: DATA, fetchHook: noCameraPicture });
-  expect(qa('.lt').map((r) => r.getAttribute('data-lt'))).toEqual(['destins_room', 'kitchen', 'living_room']);
+  expect(qa('.lt').map((r) => r.getAttribute('data-lt'))).toEqual(['study', 'kitchen', 'living_room']);
   expect(q('[data-lt="living_room"]').classList.contains('dead')).toBe(true);
   expect(q('[data-lt="kitchen"]').classList.contains('dead')).toBe(false);
 });
 
 it('the Home tab keeps its own lights cards', async () => {
-  await mount({ data: { startOpen: ['destins_room'] }, fetchHook: noCameraPicture });
+  await mount({ data: { startOpen: ['study'] }, fetchHook: noCameraPicture });
   expect(qa('.lt')).toHaveLength(0);
   expect(qa('.lights')).not.toHaveLength(0);
 });
 
 it('never draws a Hue room (a light whose members are that room\'s lights) as a light of its own, on either tab', async () => {
-  // WHY: the real house's light.destin_s_room lists its 9 lights; drawn, it was a tile for the whole room inside the room's card.
+  // WHY: the real house's light.study lists its 9 lights; drawn, it was a tile for the whole room inside the room's card.
   await mount({ data: OPEN, fetchHook: noCameraPicture });
-  expect(cards()).not.toContain('light.destins_room_hue');
+  expect(cards()).not.toContain('light.study_hue');
   expect(cards()).toContain('light.overhead_light');
-  expect(q('[data-lt="destins_room"] .tile.all .sub').textContent).not.toMatch(/4 of|of 4/); // the group is not counted as a light
+  expect(q('[data-lt="study"] .tile.all .sub').textContent).not.toMatch(/4 of|of 4/); // the group is not counted as a light
   unmount();
-  await mount({ data: { startOpen: ['destins_room'] }, fetchHook: noCameraPicture });
-  expect(document.querySelector('[data-eid="light.destins_room_hue"]')).toBeNull();
+  await mount({ data: { startOpen: ['study'] }, fetchHook: noCameraPicture });
+  expect(document.querySelector('[data-eid="light.study_hue"]')).toBeNull();
 });

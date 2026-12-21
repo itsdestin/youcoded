@@ -126,9 +126,9 @@ describe('paired device store', () => {
   it('a name the owner gave the row survives signing in again', async () => {
     const store = mk();
     const phone = store.pair('Chrome on Android');
-    store.rename(phone.deviceId, "Destin's Pixel");
+    store.rename(phone.deviceId, "Alex's Pixel");
     store.pairAgain(phone.deviceId);
-    expect(store.list().map((d) => d.name)).toEqual(["Destin's Pixel"]);
+    expect(store.list().map((d) => d.name)).toEqual(["Alex's Pixel"]);
   });
 
   it('never exposes the hash to the panel', async () => {

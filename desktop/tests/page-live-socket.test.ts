@@ -19,12 +19,12 @@ import type { PageConnection, PageSocketEvent } from '../src/shared/pages-types'
 
 const KEY = 'ha-long-lived-token-value';
 const HELLO = '{"type":"auth","access_token":"{{key}}"}';
-const URL_HA = 'http://192.168.4.54:8123/api/websocket';
+const URL_HA = 'http://192.168.0.50:8123/api/websocket';
 
 type Dev = Extract<PageConnection, { kind: 'device' }>;
 function device(over: Record<string, unknown> = {}): Dev {
   const [c] = parseConnections([{
-    id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.4.54:8123', access: 'full',
+    id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.0.50:8123', access: 'full',
     socketHello: HELLO, socketReady: 'auth_ok', socketAuthFailed: 'auth_invalid', socketDeny: ['config/core'], ...over,
   }]);
   return c as Dev;
@@ -310,7 +310,7 @@ describe('who may use a socket, and how many', () => {
   });
 
   it('refuses an open outright when the page is not approved', async () => {
-    const r = rig(async () => refused('not-approved', 'This page has not been allowed to reach 192.168.4.54 yet.'));
+    const r = rig(async () => refused('not-approved', 'This page has not been allowed to reach 192.168.0.50 yet.'));
     const res = await r.sockets.open(r.owner(), { ...call, url: URL_HA });
     expect(res).toMatchObject({ ok: false, message: expect.stringContaining('not been allowed') });
     expect(r.sockets.count).toBe(0);
@@ -668,9 +668,9 @@ describe('reconnecting', () => {
   it('closes a first attempt that fails before it opens (refused, unreachable) with a plain reason; a socket that has worked is retried', async () => {
     const r = rig();
     await opened(r);
-    r.wss[0].emit('error', Object.assign(new Error('connect ECONNREFUSED 192.168.4.54:8123'), { code: 'ECONNREFUSED' }));
+    r.wss[0].emit('error', Object.assign(new Error('connect ECONNREFUSED 192.168.0.50:8123'), { code: 'ECONNREFUSED' }));
     expect(r.sockets.count).toBe(0);
-    expect(lastState(r)).toMatchObject({ state: 'closed', why: expect.stringContaining('Lost the connection to 192.168.4.54') });
+    expect(lastState(r)).toMatchObject({ state: 'closed', why: expect.stringContaining('Lost the connection to 192.168.0.50') });
 
     const r2 = rig();
     await opened(r2);
@@ -683,7 +683,7 @@ describe('reconnecting', () => {
 
   it('asks the whole chain again on every reconnect and stops when the answer is no', async () => {
     let n = 0;
-    const r = rig(async () => (++n === 1 ? okAccess() : refused('not-approved', 'This page has not been allowed to reach 192.168.4.54 yet.')));
+    const r = rig(async () => (++n === 1 ? okAccess() : refused('not-approved', 'This page has not been allowed to reach 192.168.0.50 yet.')));
     await opened(r);
     r.wss[0].accept(); r.wss[0].drop();
     await tick(1000);

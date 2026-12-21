@@ -9,8 +9,8 @@ import { mount, unmount, q, qa, frame, tick, push, pointer } from './home-page-h
 import { fakeHomeAssistantCalls, fakeHomeAssistantSet } from '../src/renderer/dev/workbench/fixtures/fake-home-assistant';
 
 afterEach(() => { unmount(); vi.useRealTimers(); });
-const TV = 'media_player.destins_room_google_tv';
-const BAR = 'media_player.destins_room';
+const TV = 'media_player.study_google_tv';
+const BAR = 'media_player.study';
 const LR = 'media_player.living_room_speaker';
 const ROAM = 'media_player.roam_2';
 const DATA = { view: 'media' };
@@ -30,19 +30,19 @@ describe('the Media tab: order and layout', () => {
   it('playing and paused devices are wide cards (playing first), the rest a Not Playing shelf: idle, off, not responding last and dimmed', async () => {
     await mount({ data: DATA });
     // The TV is playing, the speaker is paused. WHY the four newer TVs are wide too (basic controls): a TV with no remote but controls stays a wide card, so its volume, play and stop have a place.
-    expect(wideNames()).toEqual(['Destin\'s Room TV', 'Media Room TV', 'Grandma\'s Room TV', 'Family Room Samsung TV', 'Guest Room Streamer', 'Living Room speaker']);
+    expect(wideNames()).toEqual(['Study TV', 'Media Room TV', 'Guest Bedroom TV', 'Family Room Samsung TV', 'Guest Room Streamer', 'Living Room speaker']);
     expect(card(TV).classList.contains('st-playing')).toBe(true);
     expect(card(LR).classList.contains('st-paused')).toBe(true);
-    expect(shelfNames()).toEqual(['Roam 2', 'Destin\'s Samsung TV', 'Move 2']); // idle, off, not responding
+    expect(shelfNames()).toEqual(['Roam 2', 'Study Samsung TV', 'Move 2']); // idle, off, not responding
     expect(card('media_player.move_2').classList.contains('st-gone')).toBe(true);
     expect(text(q('.mv-shelfh'))).toContain('Not Playing');
   });
 
   it('the device name is the title and the room is the small line (only when the name does not already say it)', async () => {
     await mount({ data: DATA });
-    expect(text(card(TV).querySelector('.mv-name'))).toBe('Destin\'s Room TV');
+    expect(text(card(TV).querySelector('.mv-name'))).toBe('Study TV');
     expect(card(TV).querySelector('.mv-room')).toBeNull(); // the name says the room already
-    expect(text(card('media_player.roam_2').querySelector('.mv-room'))).toBe('Destin\'s Bathroom');
+    expect(text(card('media_player.roam_2').querySelector('.mv-room'))).toBe('Bathroom');
     expect(text(card(LR).querySelector('.mv-song'))).toBe('Clair de Lune — Debussy'); // the song is the quiet line
   });
 
@@ -64,8 +64,8 @@ describe('the Media tab: order and layout', () => {
     expect(card(TV).classList.contains('mv-wide')).toBe(true);
     expect(card(TV).classList.contains('st-on')).toBe(true);
     expect(card(TV).querySelector('.mv-b .eq')).toBeNull(); // "On" claims nothing is playing: no moving bars
-    expect(card('media_player.destins_room_tv').classList.contains('mv-sq')).toBe(true);
-    expect(card('media_player.destins_room_tv').querySelector('.mv-act')!.getAttribute('data-toggle')).toBe('media_player.destins_room_tv');
+    expect(card('media_player.study_samsung_tv').classList.contains('mv-sq')).toBe(true);
+    expect(card('media_player.study_samsung_tv').querySelector('.mv-act')!.getAttribute('data-toggle')).toBe('media_player.study_samsung_tv');
   });
 });
 
@@ -75,7 +75,7 @@ describe('a TV and its soundbar are one card', () => {
     expect(qa(`[data-eid="${BAR}"]`)).toHaveLength(0);
     const box = card(TV).querySelector('.mv-np')!;
     expect(card(TV).querySelector('.mv-tog')).toBeNull(); // the separate soundbar box is gone
-    expect(text(box.querySelector('.mv-vlbl'))).toBe('Destin\'s Room'); // the soundbar's real name, by a small speaker icon
+    expect(text(box.querySelector('.mv-vlbl'))).toBe('Study'); // the soundbar's real name, by a small speaker icon
     expect(box.querySelector('.mv-vlbl svg')).toBeTruthy();
     expect(box.querySelectorAll(`.vlr[data-vol="${BAR}"]`)).toHaveLength(1);
     expect(qa(`[data-vol="${BAR}"]`)).toHaveLength(1); // not drawn twice on the page
@@ -96,7 +96,7 @@ describe('a TV and its soundbar are one card', () => {
   });
 
   it('the remote opens inside the same card: the pad opens in the now-playing box, below the volume', async () => {
-    await mount({ data: { view: 'media', remote: ['remote.destins_room_tv_remote'] } });
+    await mount({ data: { view: 'media', remote: ['remote.study_tv_remote'] } });
     const c = card(TV), np = c.querySelector('.mv-np')!, pad = np.querySelector('.rpad')!;
     expect(pad.getAttribute('data-open')).toBe('1');
     expect(np.querySelector('.rchips')).toBeTruthy();

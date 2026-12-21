@@ -15,7 +15,7 @@ import type { PageConnection, PageFetchRequest } from '../src/shared/pages-types
 
 const KEY = 'ha-long-lived-token-value';
 const HELLO = '{"type":"auth","access_token":"{{key}}"}';
-const DEVICE = '192.168.4.54:8123';
+const DEVICE = '192.168.0.50:8123';
 
 function device(over: Record<string, unknown> = {}): PageConnection {
   const [c] = parseConnections([{ id: 'ha', kind: 'device', service: 'Home Assistant', address: DEVICE, access: 'full', socketHello: HELLO, ...over }]);
@@ -139,7 +139,7 @@ describe('only the allowed device, only at its address', () => {
   });
 
   it('refuses another port on the same box', async () => {
-    const r = await performPageSocket(ask([], 1, 'http://192.168.4.54:8124/api/websocket'), ctx([device()]));
+    const r = await performPageSocket(ask([], 1, 'http://192.168.0.50:8124/api/websocket'), ctx([device()]));
     expect(r).toMatchObject({ ok: false, reason: 'not-approved' });
   });
 

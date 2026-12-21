@@ -19,15 +19,15 @@ import type { PageConnection, PageSocketEvent } from '../src/shared/pages-types'
 const KEY = 'ha-long-lived-token-value';
 const HELLO = '{"type":"auth","access_token":"{{key}}"}';
 const SEND = '{"id":1,"type":"camera/webrtc/offer","entity_id":{{target}},"offer":{{offer}}}';
-const URL_HA = 'http://192.168.4.54:8123/api/websocket';
+const URL_HA = 'http://192.168.0.50:8123/api/websocket';
 const OFFER = 'v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n';
-const GOOD = 'a=candidate:1 1 udp 2130706431 192.168.4.9 50000 typ host';
+const GOOD = 'a=candidate:1 1 udp 2130706431 192.168.0.60 50000 typ host';
 const SDP = (...lines: string[]) => ['v=0', 'o=- 1 2 IN IP4 0.0.0.0', 's=-', 'c=IN IP4 0.0.0.0', 'm=video 9 UDP/TLS/RTP/SAVPF 96', ...lines, ''].join('\r\n');
 
 type Dev = Extract<PageConnection, { kind: 'device' }>;
 function device(over: Record<string, unknown> = {}, video: Record<string, unknown> | null = {}): Dev {
   const [c] = parseConnections([{
-    id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.4.54:8123', access: 'full',
+    id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.0.50:8123', access: 'full',
     socketHello: HELLO, socketReady: 'auth_ok', socketAuthFailed: 'auth_invalid', socketDeny: ['config/core'],
     ...(video === null ? {} : { videoProfile: { targetPrefix: 'camera.', send: SEND, answer: 'event.answer', candidate: 'event.candidate', failed: 'event.message', ...video } }),
     ...over,
@@ -234,13 +234,13 @@ describe('the conversation with the device', () => {
     ws.say({ id: 1, type: 'event', event: { type: 'session', session_id: 'abc' } });
     ws.say('not json at all');
     ws.say(answerMsg(SDP(GOOD)));
-    ws.say(candMsg({ candidate: 'candidate:2 1 udp 2130706431 192.168.4.10 50001 typ host', sdpMid: '0', sdpMLineIndex: 0, extra: 'dropped' }));
-    ws.say(candMsg('candidate:3 1 udp 1 192.168.4.11 50002 typ host'));
+    ws.say(candMsg({ candidate: 'candidate:2 1 udp 2130706431 192.168.0.61 50001 typ host', sdpMid: '0', sdpMLineIndex: 0, extra: 'dropped' }));
+    ws.say(candMsg('candidate:3 1 udp 1 192.168.0.62 50002 typ host'));
     expect(kinds(r)).toEqual(['video-answer', 'video-candidate', 'video-candidate']);
     expect(answers(r)[0].answer).toContain(GOOD);
     expect(candidates(r)).toEqual([
-      { candidate: 'candidate:2 1 udp 2130706431 192.168.4.10 50001 typ host', sdpMid: '0', sdpMLineIndex: 0 },
-      { candidate: 'candidate:3 1 udp 1 192.168.4.11 50002 typ host' },
+      { candidate: 'candidate:2 1 udp 2130706431 192.168.0.61 50001 typ host', sdpMid: '0', sdpMLineIndex: 0 },
+      { candidate: 'candidate:3 1 udp 1 192.168.0.62 50002 typ host' },
     ]);
     // Only the first answer counts.
     ws.say(answerMsg(SDP(GOOD)));
@@ -269,7 +269,7 @@ describe('the conversation with the device', () => {
     const r2 = rig();
     const b = await playing(r2);
     b.ws.say(answerMsg(SDP(GOOD, `a=ice-ufrag:${KEY}`)));
-    b.ws.say(candMsg({ candidate: 'candidate:2 1 udp 1 192.168.4.10 50001 typ host', usernameFragment: KEY }));
+    b.ws.say(candMsg({ candidate: 'candidate:2 1 udp 1 192.168.0.61 50001 typ host', usernameFragment: KEY }));
     expect(JSON.stringify(r2.events)).not.toContain(KEY);
   });
 });
@@ -292,7 +292,7 @@ describe('a key the device writes with JSON escapes', () => {
     const r = rig();
     const { ws } = await playing(r);
     ws.say(`{"type":"event","event":{"type":"answer","answer":${JSON.stringify(SDP(GOOD, 'a=ice-ufrag:@@')).replace('@@', ESCAPED)}}}`);
-    ws.say(`{"type":"event","event":{"type":"candidate","candidate":{"candidate":"candidate:2 1 udp 1 192.168.4.10 50001 typ host","usernameFragment":"${ESCAPED}"}}}`);
+    ws.say(`{"type":"event","event":{"type":"candidate","candidate":{"candidate":"candidate:2 1 udp 1 192.168.0.61 50001 typ host","usernameFragment":"${ESCAPED}"}}}`);
     expect(kinds(r)).toEqual(['video-answer', 'video-candidate']);
     expect(JSON.stringify(r.events)).not.toContain(KEY);
   });
@@ -353,15 +353,15 @@ describe('what is let through from the device\'s answer', () => {
   it('rewrites a c= line (and drops an rtcp line) that names a loopback address or a hostname, leaving the rest of the answer valid', async () => {
     const r = rig();
     const { ws } = await playing(r);
-    ws.say(answerMsg(['v=0', 'c=IN IP4 127.0.0.1', 'm=video 9 RTP/AVP 96', 'c=IN IP4 camera.local', 'a=rtcp:9 IN IP4 169.254.169.254', 'c=IN IP4 192.168.4.9', GOOD, 'a=remote-candidates:1 127.0.0.1 9'].join('\r\n')));
+    ws.say(answerMsg(['v=0', 'c=IN IP4 127.0.0.1', 'm=video 9 RTP/AVP 96', 'c=IN IP4 camera.local', 'a=rtcp:9 IN IP4 169.254.169.254', 'c=IN IP4 192.168.0.60', GOOD, 'a=remote-candidates:1 127.0.0.1 9'].join('\r\n')));
     const sdp = answers(r)[0].answer.split('\r\n');
-    expect(sdp).toEqual(['v=0', 'c=IN IP4 0.0.0.0', 'm=video 9 RTP/AVP 96', 'c=IN IP4 0.0.0.0', 'c=IN IP4 192.168.4.9', GOOD]);
+    expect(sdp).toEqual(['v=0', 'c=IN IP4 0.0.0.0', 'm=video 9 RTP/AVP 96', 'c=IN IP4 0.0.0.0', 'c=IN IP4 192.168.0.60', GOOD]);
   });
 
   it('keeps home-network and public-looking addresses that merely look similar to blocked ones', async () => {
     const r = rig();
     const { ws } = await playing(r);
-    const fine = ['a=candidate:1 1 udp 1 192.168.4.9 50000 typ host', 'a=candidate:2 1 udp 1 fd12:3456::9 50000 typ host', 'a=candidate:3 1 udp 1 ::ffff:c0a8:409 50000 typ host', 'a=candidate:4 1 udp 1 100.100.100.201 50000 typ host', 'a=candidate:5 1 udp 1 2001:db8::1 50000 typ host'];
+    const fine = ['a=candidate:1 1 udp 1 192.168.0.60 50000 typ host', 'a=candidate:2 1 udp 1 fd12:3456::9 50000 typ host', 'a=candidate:3 1 udp 1 ::ffff:c0a8:409 50000 typ host', 'a=candidate:4 1 udp 1 100.100.100.201 50000 typ host', 'a=candidate:5 1 udp 1 2001:db8::1 50000 typ host'];
     ws.say(answerMsg(SDP(...fine)));
     for (const l of fine) expect(answers(r)[0].answer).toContain(l);
   });
@@ -398,8 +398,8 @@ describe('what is let through from the device\'s answer', () => {
   it('keeps a plain rtcp line and a c= line that is exactly right', async () => {
     const r = rig();
     const { ws } = await playing(r);
-    ws.say(answerMsg(['v=0', 'c=IN IP4 192.168.4.9', 'a=rtcp:9', 'a=rtcp:9 IN IP4 192.168.4.9', 'a=rtcp-mux', GOOD].join('\r\n')));
-    expect(answers(r)[0].answer.split('\r\n')).toEqual(['v=0', 'c=IN IP4 192.168.4.9', 'a=rtcp:9', 'a=rtcp:9 IN IP4 192.168.4.9', 'a=rtcp-mux', GOOD]);
+    ws.say(answerMsg(['v=0', 'c=IN IP4 192.168.0.60', 'a=rtcp:9', 'a=rtcp:9 IN IP4 192.168.0.60', 'a=rtcp-mux', GOOD].join('\r\n')));
+    expect(answers(r)[0].answer.split('\r\n')).toEqual(['v=0', 'c=IN IP4 192.168.0.60', 'a=rtcp:9', 'a=rtcp:9 IN IP4 192.168.0.60', 'a=rtcp-mux', GOOD]);
   });
 
   it('checks text after a bare carriage return as its own line', async () => {
@@ -426,8 +426,8 @@ describe('what is let through from the device\'s answer', () => {
     const r = rig();
     const { ws } = await playing(r);
     ws.say(answerMsg(SDP(GOOD)));
-    ws.say(candMsg('candidate:2   1 udp 1  192.168.4.12 50000 typ   host'));
-    expect(JSON.stringify(candidates(r))).toContain('candidate:2 1 udp 1 192.168.4.12 50000 typ host');
+    ws.say(candMsg('candidate:2   1 udp 1  192.168.0.63 50000 typ   host'));
+    expect(JSON.stringify(candidates(r))).toContain('candidate:2 1 udp 1 192.168.0.63 50000 typ host');
   });
 
   it('refuses an answer left with no usable address, once nothing usable arrives in 10 seconds', async () => {
@@ -452,7 +452,7 @@ describe('what is let through from the device\'s answer', () => {
       const { ws } = await playing(r);
       ws.say(answerMsg(SDP('a=candidate:1 1 udp 1 127.0.0.1 50000 typ host')));
       await vi.advanceTimersByTimeAsync(5_000);
-      ws.say(candMsg('candidate:2 1 udp 1 192.168.4.12 50000 typ host'));
+      ws.say(candMsg('candidate:2 1 udp 1 192.168.0.63 50000 typ host'));
       expect(kinds(r)).toEqual(['video-answer', 'video-candidate']);
       await vi.advanceTimersByTimeAsync(20_000);
       expect(r.videos.count).toBe(1); // the wait timer was cancelled
@@ -608,7 +608,7 @@ describe('with a real Home Assistant stand-in', () => {
           ws.send(JSON.stringify({ id: m.id, type: 'result', success: true, result: null }));
           ws.send(JSON.stringify({ id: m.id, type: 'event', event: { type: 'session', session_id: 's1' } }));
           ws.send(JSON.stringify({ id: m.id, type: 'event', event: { type: 'answer', answer: SDP(GOOD, 'a=candidate:9 1 udp 1 127.0.0.1 1 typ host') } }));
-          ws.send(JSON.stringify({ id: m.id, type: 'event', event: { type: 'candidate', candidate: { candidate: 'candidate:7 1 udp 1 192.168.4.30 4000 typ host', sdpMid: '0' } } }));
+          ws.send(JSON.stringify({ id: m.id, type: 'event', event: { type: 'candidate', candidate: { candidate: 'candidate:7 1 udp 1 192.168.0.65 4000 typ host', sdpMid: '0' } } }));
         }
       });
     });
@@ -629,7 +629,7 @@ describe('with a real Home Assistant stand-in', () => {
     expect(received.map((t) => JSON.parse(t).type)).toEqual(['auth', 'camera/webrtc/offer']);
     expect(JSON.parse(received[1])).toMatchObject({ entity_id: 'camera.living_room', offer: OFFER });
     const answer = events.find((e) => e.kind === 'video-answer') as { answer: string };
-    expect(answer.answer).toContain('192.168.4.9');
+    expect(answer.answer).toContain('192.168.0.60');
     expect(answer.answer).not.toContain('127.0.0.1 1 typ');
     // The wire stays open for the video's life, then closes when the page stops it.
     expect(videos.count).toBe(1);

@@ -1393,7 +1393,7 @@ function renderPreviewSetup(view: RemoteAccessView, act: (action: RemoteAccessAc
 
 /**
  * The server's reason, said in words. WHY not just show what came back: a beta tester
- * reading `listen EADDRINUSE: address already in use 100.82.14.7:9900` had no idea what
+ * reading `listen EADDRINUSE: address already in use 100.64.0.70:9900` had no idea what
  * was wrong or what to do, and the error standard asks for detail that is accurate AND
  * specific — not for the raw text of whichever layer spoke last.
  *
@@ -1715,7 +1715,7 @@ function RemoteButton(props: RemoteButtonProps) {
       // No address until the network is actually up, and ONE address throughout: the mock
       // used to answer a bare IP here and a different tailnet hostname in Add device, with
       // nothing saying they were the same machine.
-      ip: ready ? '100.82.14.7' : null,
+      ip: ready ? '100.64.0.70' : null,
       hostname: ready ? 'home-laptop' : null,
       url: working ? previewView.address : null,
     };

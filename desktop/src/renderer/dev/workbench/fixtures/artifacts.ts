@@ -355,7 +355,7 @@ export function projects(): CentralIndexProject[] {
       lastSession: null,
       contentTypes: [],
       stats: { artifactCount: 0 },
-      description: 'Grandma’s cards, scanned and typed up.',
+      description: 'Family recipe cards, scanned and typed up.',
     },
   ];
 }

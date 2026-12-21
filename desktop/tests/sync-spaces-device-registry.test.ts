@@ -229,13 +229,13 @@ describe('device registry store — removal', () => {
     // pins the base to `dev-1.json` here. Deleting dev-1 must take its copy but
     // leave dev-2's identically-shaped copy alone.
     write('dev-1.json', E({ id: 'dev-1' }));
-    write("dev-1 (from Destin's PC (Home), 2026-07-03).json", E({ id: 'dev-1', name: 'Renamed' }));
+    write("dev-1 (from Alex's PC (Home), 2026-07-03).json", E({ id: 'dev-1', name: 'Renamed' }));
     write('dev-2.json', E({ id: 'dev-2', name: 'Keep Me' }));
-    write("dev-2 (from Destin's PC (Home), 2026-07-03).json", E({ id: 'dev-2', name: 'Keep Me Too' }));
+    write("dev-2 (from Alex's PC (Home), 2026-07-03).json", E({ id: 'dev-2', name: 'Keep Me Too' }));
     await removeDevice(personal, 'dev-1');
     expect(readDevices(personal).map(d => d.id)).toEqual(['dev-2']);
-    expect(fs.existsSync(path.join(dir(), "dev-1 (from Destin's PC (Home), 2026-07-03).json"))).toBe(false);
-    expect(fs.existsSync(path.join(dir(), "dev-2 (from Destin's PC (Home), 2026-07-03).json"))).toBe(true);
+    expect(fs.existsSync(path.join(dir(), "dev-1 (from Alex's PC (Home), 2026-07-03).json"))).toBe(false);
+    expect(fs.existsSync(path.join(dir(), "dev-2 (from Alex's PC (Home), 2026-07-03).json"))).toBe(true);
   });
 });
 

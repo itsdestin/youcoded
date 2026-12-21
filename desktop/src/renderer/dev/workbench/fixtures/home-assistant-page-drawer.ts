@@ -143,7 +143,7 @@ export const HOME_DRAWER_CSS = `
        with matching left/right margins. app tray should fill remaining space"): the right column is exactly --rc wide and the pad,
        the volume row and the key row are each sized to it; the drawer takes everything else. The keys keep their slot grid (the
        open/close swap animates by slot), only the gap is worked out so five keys span the column. The soundbar's name and icon
-       are dropped here: "remove the destins room soundbar line/icon". */
+       are dropped here: "remove the the study soundbar line/icon". */
     /* WHY 252 and the closed gap (Destin, 2026-10-05: "smaller circle. buttons in expanded view should match spacing from closed
        view"), then: "make button/volume width in expanded wide card same as remote card in home tab" — the Home tab's
        keys are 44 px with 8 px gaps (home-assistant-page-tv.ts), 252 px, and the volume matches that width; the circle is smaller. */

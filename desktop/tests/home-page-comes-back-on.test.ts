@@ -9,7 +9,7 @@ import { mount, unmount, q, tick, noCameraPicture } from './home-page-harness';
 import { fakeHomeAssistantReportDelay } from '../src/renderer/dev/workbench/fixtures/fake-home-assistant';
 
 afterEach(() => { unmount(); vi.useRealTimers(); });
-const DATA = { startOpen: ['living_room', 'destins_room', 'kitchen', 'upstairs', 'media_room'] };
+const DATA = { startOpen: ['living_room', 'study', 'kitchen', 'upstairs', 'media_room'] };
 const text = (s: string) => (q(s).textContent ?? '').replace(/\s+/g, ' ').trim();
 // Samples the screen every 100 ms for ms, returning what `read` saw each time.
 async function watch<T>(ms: number, read: () => T): Promise<T[]> {
@@ -47,11 +47,11 @@ it('a light flicked off and on again quickly (the late "off" arrives after the "
 it('a room All button: every light and the room bar come back at their old levels and the bar does not move', async () => {
   fakeHomeAssistantReportDelay(1000);
   await mount({ data: DATA, fetchHook: noCameraPicture });
-  const room = () => (q('[data-gbright="destins_room"]') as HTMLInputElement).value;
+  const room = () => (q('[data-gbright="study"]') as HTMLInputElement).value;
   const lights = () => ['overhead_light', 'desk_backlight', 'hue_play_1'].map((n) => (q(`[data-eid="light.${n}"] [data-bright]`) as HTMLInputElement).value).join();
   const before = `${room()} ${lights()}`;
-  press('[data-room="destins_room"]'); await tick(2000); // all off
-  press('[data-room="destins_room"]');
+  press('[data-room="study"]'); await tick(2000); // all off
+  press('[data-room="study"]');
   const seen = await watch(2500, () => `${room()} ${lights()}`);
   expect(new Set(seen)).toEqual(new Set([before]));
 });
@@ -117,9 +117,9 @@ it('a level the device DOES report wins over the remembered one', async () => {
 
 it('the Lights tab: a tall card and the room bar keep their levels when a light comes back on', async () => {
   fakeHomeAssistantReportDelay(1000);
-  await mount({ data: { view: 'lights', startOpen: ['destins_room'] }, fetchHook: noCameraPicture });
+  await mount({ data: { view: 'lights', startOpen: ['study'] }, fetchHook: noCameraPicture });
   const CARD = '[data-eid="light.desk_backlight"]';
-  const read = () => `${text(`${CARD} .sub`)} ${(q(`${CARD} [data-bright]`) as HTMLInputElement).value} ${(q('[data-gbright="destins_room"]') as HTMLInputElement).value}`;
+  const read = () => `${text(`${CARD} .sub`)} ${(q(`${CARD} [data-bright]`) as HTMLInputElement).value} ${(q('[data-gbright="study"]') as HTMLInputElement).value}`;
   const before = read();
   expect(before).toMatch(/^40% /);
   press(`${CARD} [data-toggle]`); await tick(2000);
@@ -131,7 +131,7 @@ it('the Lights tab: a tall card and the room bar keep their levels when a light 
 it('a TV with a remote: the old Cast title does not reappear after a power cycle (pin: it was already hidden)', async () => {
   fakeHomeAssistantReportDelay(1000);
   await mount({ data: DATA, fetchHook: noCameraPicture });
-  const TV = '[data-eid="media_player.destins_room_google_tv"]';
+  const TV = '[data-eid="media_player.study_google_tv"]';
   expect(text(TV)).toContain('Lofi beats');
   press(`${TV} [data-toggle]`); await tick(2000); // off
   expect(text(TV)).not.toContain('Lofi beats');

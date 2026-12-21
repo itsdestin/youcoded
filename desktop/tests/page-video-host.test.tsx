@@ -189,14 +189,14 @@ describe('starting a video', () => {
     const r = rig();
     r.hub.handleFrameMessage(START);
     await flush();
-    r.push({ socket: 'lv1', kind: 'video-candidate', candidate: '{"candidate":"candidate:1 1 udp 1 192.168.4.9 5 typ host"}' });
+    r.push({ socket: 'lv1', kind: 'video-candidate', candidate: '{"candidate":"candidate:1 1 udp 1 192.168.0.60 5 typ host"}' });
     r.push({ socket: 'lv1', kind: 'video-candidate', candidate: 'not json' });
     expect(r.peers[0].candidates).toEqual([]);
     r.push({ socket: 'lv1', kind: 'video-answer', answer: 'v=0 answer' });
     await flush();
     expect(r.peers[0].remote).toEqual([{ type: 'answer', sdp: 'v=0 answer' }]);
-    expect(r.peers[0].candidates).toEqual([{ candidate: 'candidate:1 1 udp 1 192.168.4.9 5 typ host' }]);
-    r.push({ socket: 'lv1', kind: 'video-candidate', candidate: '{"candidate":"candidate:2 1 udp 1 192.168.4.10 5 typ host"}' });
+    expect(r.peers[0].candidates).toEqual([{ candidate: 'candidate:1 1 udp 1 192.168.0.60 5 typ host' }]);
+    r.push({ socket: 'lv1', kind: 'video-candidate', candidate: '{"candidate":"candidate:2 1 udp 1 192.168.0.61 5 typ host"}' });
     await flush();
     expect(r.peers[0].candidates).toHaveLength(2);
     r.hub.dispose();

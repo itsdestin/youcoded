@@ -911,7 +911,7 @@ describe('RemoteServer — a phone\'s live page sockets', () => {
     close() { this.readyState = 3; this.emit('close'); }
     ping() {}
   }
-  const HOME = { id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.4.54:8123', access: 'full', socketHello: '{"type":"auth","access_token":"{{key}}"}' };
+  const HOME = { id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.0.50:8123', access: 'full', socketHello: '{"type":"auth","access_token":"{{key}}"}' };
   let root: string;
   let service: ReturnType<typeof import('../src/main/pages/pages-service').initPagesService>;
 
@@ -946,7 +946,7 @@ describe('RemoteServer — a phone\'s live page sockets', () => {
     server.addClient(ws, 'phone-a', '100.64.0.2');
     const client = [...server.clients].find((c: any) => c.ws === ws);
     client.phase = 'live';
-    await server.handleMessage(client, JSON.stringify({ type: 'pages:socket-open', id: 'r1', payload: { page: 'personal:home', frame: 'f', url: 'http://192.168.4.54:8123/api/websocket' } }));
+    await server.handleMessage(client, JSON.stringify({ type: 'pages:socket-open', id: 'r1', payload: { page: 'personal:home', frame: 'f', url: 'http://192.168.0.50:8123/api/websocket' } }));
     expect(ws.frames.find((f) => f.id === 'r1')?.payload).toMatchObject({ ok: true });
     return { server, ws };
   }
