@@ -18,7 +18,7 @@ const when = new Date(2026, 11, 13, 14, 5, 9);
 
 const KEY = 'chat-1111';
 const dirOf = async (key = KEY) => path.join(await fs.realpath(home), '.youcoded', 'recordings', key);
-const save = (over: Record<string, unknown> = {}) => saveRecording({ chatKey: KEY, homeDir: home, wavBase64: wav(2), now: () => when, ...over } as any);
+const save = (over: Record<string, unknown> = {}) => saveRecording({ chatKey: KEY, homeDir: home, wav: wav(2), now: () => when, ...over } as any);
 
 // Owner, 2026-12-19: recordings live in the app's own folder, hidden from the project, deleted with the chat.
 describe('saveRecording', () => {
@@ -42,23 +42,23 @@ describe('saveRecording', () => {
     expect(b.name).toBe('Recording 2026-12-13 14.05.09 (2).wav'); expect(b.path).not.toBe(a.path);
   });
   it('refuses what is not a 16 kHz mono 16-bit WAV, nothing is written', async () => {
-    const r = await save({ wavBase64: Buffer.from('not a wav at all, just text '.repeat(5)).toString('base64') });
+    const r = await save({ wav: Buffer.from('not a wav at all, just text '.repeat(5)).toString('base64') });
     expect(r).toEqual({ ok: false, error: 'That is not a recording the app made.' });
     await expect(fs.stat(recordingsRoot(home))).rejects.toThrow();
   });
   it('saves the bytes a computer window sends as they are, under the same checks', async () => {
     const bytes = new Uint8Array(Buffer.from(wav(2), 'base64'));
-    const r = await save({ wavBase64: undefined, wav: bytes });
+    const r = await save({ wav: bytes });
     if (!r.ok) throw new Error();
     expect((await fs.readFile(r.path)).equals(Buffer.from(bytes))).toBe(true);
-    expect(await save({ wavBase64: undefined, wav: new Uint8Array(MAX_RECORDING_BYTES + 1) })).toMatchObject({ ok: false });
-    expect(await save({ wavBase64: undefined, wav: new Uint8Array(200) })).toMatchObject({ ok: false });
-    expect(await save({ wavBase64: undefined })).toMatchObject({ ok: false });
+    expect(await save({ wav: new Uint8Array(MAX_RECORDING_BYTES + 1) })).toMatchObject({ ok: false });
+    expect(await save({ wav: new Uint8Array(200) })).toMatchObject({ ok: false });
+    expect(await save({ wav: undefined })).toMatchObject({ ok: false });
   });
   it('refuses one over the size cap and one that is empty', async () => {
     const big = Buffer.alloc(MAX_RECORDING_BYTES + 2); Buffer.from(slicesToWav([])).copy(big);
-    expect(await save({ wavBase64: big.toString('base64') })).toMatchObject({ ok: false });
-    expect(await save({ wavBase64: wav(0) })).toMatchObject({ ok: false });
+    expect(await save({ wav: big.toString('base64') })).toMatchObject({ ok: false });
+    expect(await save({ wav: wav(0) })).toMatchObject({ ok: false });
   });
   it('says so when the chat is not known', async () => {
     expect(await save({ chatKey: undefined })).toEqual({ ok: false, error: 'This chat is not open on this computer.' });

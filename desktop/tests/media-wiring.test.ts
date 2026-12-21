@@ -109,9 +109,9 @@ describe('the phone policy for the media channels (Destin: paired phones and rem
     const { serveRemoteChannel } = await import('../src/main/ipc/channel-table');
     const def = mediaChannels.find((c) => c.name === 'recording:save')!;
     expect(def.remoteAllowed).toBe(false);
-    const refused: any = await serveRemoteChannel(def, { sessionId: 's', wavBase64: '' }, { door: 'remote' } as any);
+    const refused: any = await serveRemoteChannel(def, { sessionId: 's', wav: '' }, { door: 'remote' } as any);
     expect(refused.payload).toMatchObject({ ok: false, unsupported: true });
-    const own: any = await serveRemoteChannel(def, { sessionId: 's', wavBase64: '' }, { door: 'remote', remote: { sessionCwd: () => undefined } } as any, { owner: true });
+    const own: any = await serveRemoteChannel(def, { sessionId: 's', wav: '' }, { door: 'remote', remote: { sessionCwd: () => undefined } } as any, { owner: true });
     expect(own.payload).toEqual({ ok: false, error: 'This chat is not open on this computer.' });
   });
   it('the phone door tells media:read to apply the smaller 10 MB ceiling', async () => {

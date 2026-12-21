@@ -3537,7 +3537,7 @@ export function installShim(): void {
       clearUnconfirmed: (sessionId: string, chargeId: string) => invoke('media:clear-unconfirmed', { sessionId, chargeId }),
       stopVideo: (sessionId: string, mediaId: string) => invoke('media:stop-video', { sessionId, mediaId }),
       // Recordings (task 10): only the Android app's OWN backend takes them; a paired phone or a browser is refused by the host and never shows the menu item.
-      saveRecording: async (sessionId: string, wav: Uint8Array) => invoke('recording:save', { sessionId, wavBase64: await wavToText(wav) }),
+      saveRecording: (sessionId: string, bytes: Uint8Array) => wavToText(bytes).then((wav) => invoke('recording:save', { sessionId, wav })),
       deleteRecording: (sessionId: string, path: string) => invoke('recording:delete', { sessionId, path }),
       get recordingAvailable() { return hasAndroidHost() && targetUrl === null; },
       prefsGet: () => invoke('media:prefs-get'),

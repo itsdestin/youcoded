@@ -166,9 +166,9 @@ export interface MediaChannelTypes {
   'media:save-as': { request: { sessionId: string; mediaId: string }; response: MediaFileActionResult };
   /** Stop on a video being made: the chat stops watching it; the charge becomes "may have been charged" (nothing can be recalled from the service). */
   'media:stop-video': { request: { sessionId: string; mediaId: string }; response: MediaFileActionResult };
-  /** Saves a recording (a 16 kHz mono 16-bit WAV) in the app's own folder: `wav` from a computer window, `wavBase64` from the Android app's page, whose socket carries text. Computer and the Android app only: a paired phone has no
+  /** Saves a recording (a 16 kHz mono 16-bit WAV) in the app's own folder: bytes from a computer window, base64 text from the Android app's page, whose socket carries text. Computer and the Android app only: a paired phone has no
    *  microphone on this computer's behalf, so it is refused there and the menu item is not drawn. */
-  'recording:save': { request: { sessionId: string; wav?: Uint8Array; wavBase64?: string }; response: RecordingSaveResult };
+  'recording:save': { request: { sessionId: string; wav: Uint8Array | string }; response: RecordingSaveResult };
   /** Removes a recording the composer made and then took out of the message box (only the recorder's own file in this chat's folder). Same policy as recording:save. */
   'recording:delete': { request: { sessionId: string; path: string }; response: { ok: boolean } };
   /** Removes a "may have been charged" charge from this chat's total. */
