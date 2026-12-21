@@ -114,11 +114,9 @@ and two report sites. Changing the scale means changing all four together.
 
 ## Purity boundaries
 
-`report.ts`, `estimate.ts`, `matrix.ts` and `appendReview` are pure — no filesystem, no
-network, no clock. That is what makes "never disturbs another model's review" and "renders
-`never ran` differently from `passed`" testable at all; the CLI does all reading and
-writing, and passes in the clock. Guard: `harness-review-runner.test.ts` → "leaves every
-existing review byte-identical".
+`report.ts`, `estimate.ts` and `matrix.ts` are pure — no filesystem, no
+network, no clock. That is what makes "renders `never ran` differently from `passed`"
+testable at all; the CLI does all reading and writing, and passes in the clock.
 
 Corollary for the CLI: **every exit path that has results must write both the report and
 the summary.** An earlier version wrote them only on the paths that returned normally, so
