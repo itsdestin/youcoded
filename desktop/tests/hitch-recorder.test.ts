@@ -34,6 +34,7 @@ function setup(over: Partial<RecorderDeps> = {}) {
     env: { YOUCODED_HITCH_LOOP_MS: '20' },
     writer: { append: (r: any) => lines.push(r), flush: async () => {} },
     histogram: () => hist, minuteHistogram: () => createHistogram(),
+    readSystem: async () => null, // never read the real /proc in tests
     ...over,
   });
   const send = (batch: unknown, id = 1) => ipc.emit(HITCH_CHANNEL, { sender: { id } }, batch);
@@ -376,6 +377,57 @@ describe('suspend / resume', () => {
     const { lines, hist, rec } = setup();
     hist.set(90_000); rec.onSecond();
     expect(lines).toHaveLength(0);
+  });
+});
+
+describe('sleep, startup copy, whole-computer reading and panes (2026-12-21 owner log)', () => {
+  it('drops a window freeze that spans a suspend/resume, and counts it', () => {
+    const { lines, send, rec, setClock } = setup();
+    // The owner's case: a 27 s long frame ending 5 s after the lid opened (resume).
+    setClock(NOW + 22_000); rec.noteSleep();
+    setClock(NOW + 32_000);
+    send(batch([{ ...frame(27_060), t: NOW }]));
+    expect(lines.filter((l) => l.kind === 'frame')).toEqual([]);
+    rec.onMinute();
+    expect(lines.find((l) => l.kind === 'minute').rend.slept).toBe(1);
+  });
+
+  it('keeps a freeze well away from any power event', () => {
+    const { lines, send, rec, setClock } = setup();
+    setClock(NOW - 60_000); rec.noteSleep();
+    setClock(NOW + 5_000);
+    send(batch([frame(400)]));
+    expect(lines.filter((l) => l.kind === 'frame')).toHaveLength(1);
+  });
+
+  it('offers the startup line as the header of a rotated file, marked as a copy', () => {
+    const { send, rec } = setup({ isPackaged: true });
+    expect(rec.rotationHeader()).toBeNull(); // nothing to copy before the startup line exists
+    rec.noteMainWindowLoaded();
+    send(batch([], { startup: { marks: {}, fcp: 1 } }));
+    expect(rec.rotationHeader()).toMatchObject({ kind: 'startup', packaged: true, copy: true, launch: rec.launch, v: '9.9.9' });
+  });
+
+  it('attaches the latest whole-computer reading to severe hitches and the minute line, not to small ones', async () => {
+    const sys = { load: 9.5, cores: 16, memFreeMB: 1200, swapMB: 300, psi: { cpu: 40, mem: 2, io: 1 } };
+    const { lines, send, rec, hist } = setup({ readSystem: async () => sys });
+    rec.onSecond(); await new Promise((r) => setTimeout(r, 0)); // tick 0 refreshes the reading
+    send(batch([frame(300), frame(1500)]));
+    const frames = lines.filter((l) => l.kind === 'frame');
+    expect(frames[0].sys).toBeUndefined();
+    expect(frames[1].sys).toEqual(sys);
+    hist.set(1600); rec.onSecond();
+    expect(lines.find((l) => l.kind === 'main-stall').sys).toEqual(sys);
+    rec.onMinute();
+    expect(lines.find((l) => l.kind === 'minute').sys).toEqual(sys);
+  });
+
+  it('keeps a known pane name in the context and drops anything else', () => {
+    const { lines, send } = setup();
+    send(batch([{ ...frame(), ctx: { vm: 'chat', pane: 'files' } }, { ...frame(), ctx: { vm: 'chat', pane: '/home/x/secret' } }]));
+    const f = lines.filter((l) => l.kind === 'frame');
+    expect(f[0].ctx.pane).toBe('files');
+    expect(f[1].ctx.pane).toBeUndefined();
   });
 });
 

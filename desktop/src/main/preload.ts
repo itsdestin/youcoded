@@ -712,6 +712,8 @@ export function installHitchRecorder(env: HitchEnv): { mode: string } | null {
     if (t - elsAt > 10_000) { elsAt = t; try { els = d.getElementsByTagName('*').length; } catch { els = 0; } }
     return {
       vis: d.visibilityState, foc: !!d.hasFocus(), vm: d.documentElement?.dataset?.viewMode,
+      // Which right-side pane is open (App.tsx sets <html data-pane>: files / browser / game), so a pane's freezes are not filed under "chat".
+      pane: d.documentElement?.dataset?.pane,
       dlg: !!d.querySelector('[role="dialog"]'), scr: !!d.querySelector('[data-screen-open="true"]'),
       dpr: env.window.devicePixelRatio, els,
     };
