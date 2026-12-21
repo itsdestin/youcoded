@@ -3,26 +3,14 @@ import path from 'path';
 import os from 'os';
 import chokidar, { type FSWatcher } from 'chokidar';
 import { BrowserWindow } from 'electron';
-import { migrateBarJsonFiles } from './theme-migration';
 
 const THEMES_DIR = path.join(os.homedir(), '.claude', 'wecoded-themes');
 const WATCHED_EXTS = new Set(['.json', '.svg', '.png', '.jpg', '.jpeg', '.webp', '.css']);
 
-/** Ensures themes dir exists and migrates any bare JSON files to folder format. */
-function ensureAndMigrate(): void {
-  if (!fs.existsSync(THEMES_DIR)) {
-    fs.mkdirSync(THEMES_DIR, { recursive: true });
-  }
-  const count = migrateBarJsonFiles(THEMES_DIR);
-  if (count > 0) {
-    console.log(`[theme-watcher] Migrated ${count} bare JSON theme(s) to folder format`);
-  }
-}
-
 /** Watches ~/.claude/wecoded-themes/ for changes.
  *  Sends theme:reload to the renderer when a manifest.json or asset changes. */
 export function startThemeWatcher(): () => void {
-  ensureAndMigrate();
+  fs.mkdirSync(THEMES_DIR, { recursive: true });
 
   // WHY: buddy/tear-off providers cache themes too, and appearance sync reaches
   // all windows. Refresh the same consumers, including windows opened later.

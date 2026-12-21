@@ -11,7 +11,6 @@ vi.mock('os', async (orig) => {
 });
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }));
 vi.mock('chokidar', () => ({ default: { watch: () => ({ on: vi.fn(), close: vi.fn() }) } }));
-vi.mock('../src/main/theme-migration', () => ({ migrateBarJsonFiles: () => 0 }));
 
 it('lists good themes even when one entry is a dangling symlink', async () => {
   home.dir = fs.mkdtempSync(path.join(os.tmpdir(), 'theme-list-'));
@@ -19,7 +18,9 @@ it('lists good themes even when one entry is a dangling symlink', async () => {
   fs.mkdirSync(path.join(themes, 'good'), { recursive: true });
   fs.writeFileSync(path.join(themes, 'good', 'manifest.json'), '{}');
   fs.symlinkSync(path.join(home.dir, 'missing'), path.join(themes, 'broken'));
+  fs.writeFileSync(path.join(themes, 'flat.json'), '{}'); // the pre-folder theme shape: not listed, not moved
   const { listUserThemes } = await import('../src/main/theme-watcher');
   expect(listUserThemes()).toEqual(['good']);
+  expect(fs.readFileSync(path.join(themes, 'flat.json'), 'utf8')).toBe('{}');
   fs.rmSync(home.dir, { recursive: true, force: true });
 });

@@ -3,7 +3,6 @@ import path from 'path';
 const mocks = vi.hoisted(() => ({ handlers: new Map<string, (...args: any[]) => void>(), windows: [] as any[] }));
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => mocks.windows } }));
 vi.mock('chokidar', () => ({ default: { watch: () => ({ on: (event: string, cb: (...args: any[]) => void) => mocks.handlers.set(event, cb), close: vi.fn() }) } }));
-vi.mock('../src/main/theme-migration', () => ({ migrateBarJsonFiles: () => 0 }));
 import { startThemeWatcher, THEMES_DIR } from '../src/main/theme-watcher';
 afterEach(() => vi.useRealTimers());
 it.each(['add', 'change', 'unlink', 'unlinkDir'])('notifies every living theme consumer on %s', event => {
