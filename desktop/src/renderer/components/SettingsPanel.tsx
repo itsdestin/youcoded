@@ -1285,7 +1285,7 @@ export function BuddyButton() {
 
 /**
  * The server's reason, said in words. WHY not just show what came back: a beta tester
- * reading `listen EADDRINUSE: address already in use 100.82.14.7:9900` had no idea what
+ * reading `listen EADDRINUSE: address already in use 100.64.0.70:9900` had no idea what
  * was wrong or what to do, and the error standard asks for detail that is accurate AND
  * specific — not for the raw text of whichever layer spoke last.
  *

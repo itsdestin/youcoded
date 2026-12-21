@@ -21,7 +21,7 @@ afterEach(() => {
   Object.defineProperty(document, 'hidden', { configurable: true, get: () => false });
 });
 const LAMP = 'light.living_room_lamp';
-const SOUNDBAR = 'media_player.destins_room';
+const SOUNDBAR = 'media_player.study';
 const lampButton = () => q(`[data-eid="${LAMP}"] [data-toggle]`);
 const volume = (id = SOUNDBAR) => Number(q(`[data-vol="${id}"]`).getAttribute('value') ?? (q(`[data-vol="${id}"]`) as HTMLInputElement).value);
 const volButton = (svc: string) => q(`[data-eid="${SOUNDBAR}"] [data-svc="${svc}"]`);

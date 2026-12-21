@@ -3000,7 +3000,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
 
   // Shapes: SettingsPanel.tsx RemoteConfig / TailscaleInfo / ClientInfo.
   const remoteClients = remoteSwitch === 'connected'
-    ? [{ id: 'c-phone', ip: '100.92.14.9', connectedAt: Date.now() - 600_000 }] : [];
+    ? [{ id: 'c-phone', ip: '100.64.0.74', connectedAt: Date.now() - 600_000 }] : [];
   let remoteConfig = { enabled: true, port: 7842, hasPassword: true, keepAwakeHours: 4, clientCount: remoteClients.length };
   // Ns<'remote'> (Partial<Window['claude']['remote']>) rejects this literal: the real
   // setConfig/setPassword resolve to void, but the mock returns the updated config so
@@ -3043,7 +3043,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     getConfig: async () => remoteConfig,
     setConfig: async (updates: Partial<typeof remoteConfig>) => { remoteConfig = { ...remoteConfig, ...updates }; return remoteConfig; },
     setPassword: async () => { remoteConfig = { ...remoteConfig, hasPassword: true }; return remoteConfig; },
-    detectTailscale: async () => ({ installed: true, connected: true, ip: '100.92.14.3', hostname: 'destin-laptop', url: 'http://destin-laptop:7842' }),
+    detectTailscale: async () => ({ installed: true, connected: true, ip: '100.64.0.75', hostname: 'demo-laptop', url: 'http://demo-laptop:7842' }),
     getClientCount: async () => remoteClients.length,
     getClientList: async () => remoteClients,
     getStatus: async () => ({ state: 'listening', port: 7842, clientCount: remoteClients.length }),
@@ -4640,14 +4640,14 @@ function createPagesMock(scenario: string): PagesBridge {
   // rest folded, two favourites starred. `?pagesHome=edit`: the same page in
   // Edit mode (home-page-v2 round 4).
   const homeView = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('pagesHome') : null;
-  // `?pagesHome=remote`: Destin's Room with its TV's remote open (round 5).
+  // `?pagesHome=remote`: Study with its TV's remote open (round 5).
   // Round 4: `?pagesHome=view-lights|view-media|view-climate|view-problems`
   // opens on that chip's page; `settings` opens the gear's panel.
   // `camera-limited` is the Cameras tab with Google refusing every live start (the page's back-off, fake-camera.ts).
   const chipView = homeView && homeView.startsWith('view-') ? homeView.slice(5) : homeView === 'camera-limited' ? 'cameras' : homeView === 'lights-colour' ? 'lights' : homeView && /^thermo-\d+-climate/.test(homeView) ? 'climate' : null;
   // `chips-pills|chips-sentence|chips-tiles`: the main page in that chip style.
   const chipStyle = homeView && homeView.startsWith('chips-') ? homeView.slice(6) : null;
-  // `group`: Destin's Room soundbar with its Sonos tick list open (round 5).
+  // `group`: Study soundbar with its Sonos tick list open (round 5).
   // `device`: the Floor lamp's pop-up open (round 5); `view-activity` is the
   // Activity tab, through the same switch as the other pills.
   // `camera`: only the cameras, so the camera card (recent events, Watch live)
@@ -4655,7 +4655,7 @@ function createPagesMock(scenario: string): PagesBridge {
   // `camera-events`: the same, with cameras whose events have no recording (fake-home-assistant.ts `fakeHomeAssistantCameraEvents`).
   const onlyCameras = homeView === 'camera' || homeView === 'camera-events';
   // `remote`: the Home page with the TV's remote open and nothing else in the way (every other device hidden), so the card is the whole picture.
-  const tvOnly = fakeHomeAssistantIds().filter((id) => id !== 'media_player.destins_room_google_tv' && id !== 'remote.destins_room_tv_remote');
+  const tvOnly = fakeHomeAssistantIds().filter((id) => id !== 'media_player.study_google_tv' && id !== 'remote.study_tv_remote');
   // `v-<task>-<key>`: one redesign option (fixtures/home-variants/), on the
   // connected page, starting from the option's own saved data if it has any.
   const variant = homeView && homeView.startsWith('v-') ? findHomeVariant(homeView.slice(2)) : null;
@@ -4685,10 +4685,10 @@ function createPagesMock(scenario: string): PagesBridge {
         const still = (h: string) => wide(shooting ? h.replace('<body>', '<body><script>window.__feelOff = true;</script>') : h);
         return variant ? { html: withHomeVariant(p.html, variant) } /* WHY not still(): redesign options carry their own motion switches, and a motion-only option must keep looking different from its 'before' */ : shooting || homeView === 'remote-wide' ? { html: still(p.html) } : {};
       })(),
-      connections: (p.connections ?? []).map((c) => (c.kind === 'device' ? { ...c, address: site ? 'home.demo.invalid:8123' : '100.99.234.114:8123', approved: true, savedKey: true } : c)),
+      connections: (p.connections ?? []).map((c) => (c.kind === 'device' ? { ...c, address: site ? 'home.demo.invalid:8123' : '100.64.0.50:8123', approved: true, savedKey: true } : c)),
       refresh: { at: new Date().toISOString(), failed: false },
-      data: variant?.data ? variant.data : thermo && !thermo[2] ? { hidden: fakeHomeAssistantIds().filter((id) => id !== 'climate.thermostat'), startOpen: ['upstairs'] } : onlyCameras ? { hidden: fakeHomeAssistantIds().filter((id) => !id.startsWith('camera.')), startOpen: [] } : homeView === 'group' ? { groupOpen: ['media_player.destins_room'] } : homeView === 'device' ? { dlg: 'light.living_room_lamp' } : chipStyle ? { chipStyle, startOpen: ['destins_room'] } : chipView ? { view: chipView, startScenes: ['destins_room'], ...(chipView === 'lights' ? { startOpen: ['destins_room'] } : {}), ...(homeView === 'lights-colour' ? { startPalettes: ['light.desk_backlight'] } : {}) } : homeView === 'settings' ? { settingsOpen: true } : homeView === 'remote' ? { remote: ['remote.destins_room_tv_remote'], startOpen: ['destins_room'], hidden: tvOnly } : homeView === 'remote-media' ? { view: 'media', remote: ['remote.destins_room_tv_remote'] } : homeView === 'remote-wide' ? { view: 'media', remote: ['remote.destins_room_tv_remote'], hidden: tvOnly } : homeView === 'media-group' ? { view: 'media' } : {
-        startOpen: ['destins_room'], startPalettes: ['light.desk_backlight'],
+      data: variant?.data ? variant.data : thermo && !thermo[2] ? { hidden: fakeHomeAssistantIds().filter((id) => id !== 'climate.thermostat'), startOpen: ['upstairs'] } : onlyCameras ? { hidden: fakeHomeAssistantIds().filter((id) => !id.startsWith('camera.')), startOpen: [] } : homeView === 'group' ? { groupOpen: ['media_player.study'] } : homeView === 'device' ? { dlg: 'light.living_room_lamp' } : chipStyle ? { chipStyle, startOpen: ['study'] } : chipView ? { view: chipView, startScenes: ['study'], ...(chipView === 'lights' ? { startOpen: ['study'] } : {}), ...(homeView === 'lights-colour' ? { startPalettes: ['light.desk_backlight'] } : {}) } : homeView === 'settings' ? { settingsOpen: true } : homeView === 'remote' ? { remote: ['remote.study_tv_remote'], startOpen: ['study'], hidden: tvOnly } : homeView === 'remote-media' ? { view: 'media', remote: ['remote.study_tv_remote'] } : homeView === 'remote-wide' ? { view: 'media', remote: ['remote.study_tv_remote'], hidden: tvOnly } : homeView === 'media-group' ? { view: 'media' } : {
+        startOpen: ['study'], startPalettes: ['light.desk_backlight'],
         fav: ['light.living_room_lamp', 'climate.thermostat'],
         ...(homeView === 'edit' ? { editing: true } : {}),
       },

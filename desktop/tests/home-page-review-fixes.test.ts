@@ -64,7 +64,7 @@ describe('F14: the latest check wins', () => {
 
 describe('F15: an open colour picker', () => {
   it('is not reset by a drawing while it has focus', async () => {
-    const m = await mount({ data: { startOpen: ['destins_room'], startPalettes: ['light.desk_backlight'] }, fetchHook: noCameraPicture });
+    const m = await mount({ data: { startOpen: ['study'], startPalettes: ['light.desk_backlight'] }, fetchHook: noCameraPicture });
     const id = 'light.desk_backlight';
     const picker = () => document.querySelector<HTMLInputElement>(`[data-any="${id}"]`)!;
     picker().focus();

@@ -55,6 +55,12 @@ jobs:
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: git worktree add --detach "$RUNNER_TEMP/app" "$RELEASE_TAG"
+      - name: Use the made-up sample home in 1.3.6
+        # 1.3.6 was released before its sample home was made up; every later release has it.
+        if: steps.release.outputs.tag == 'v1.3.6'
+        run: |
+          set -o pipefail
+          git diff --binary 202eda32b^ 202eda32b -- desktop/src/renderer | git -C "$RUNNER_TEMP/app" apply --3way
       - name: Install the release's app dependencies
         working-directory: ${{ runner.temp }}/app/desktop
         env:

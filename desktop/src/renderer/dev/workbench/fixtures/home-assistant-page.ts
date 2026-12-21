@@ -189,7 +189,7 @@ function homeAssistantPageHtml(): string {
     });
   }
 
-  // WHY: a Hue room is also a light of its own (light.destin_s_room lists its 9 lights). Drawn, it was a tile for the
+  // WHY: a Hue room is also a light of its own (light.study lists its 9 lights). Drawn, it was a tile for the
   // whole room inside the room's own card. A group whose lights are all already in that room is dropped; the room's All
   // button and bar already do its job. A group reaching into other rooms stays.
   function dropRoomGroups(list) {
@@ -309,14 +309,14 @@ ${HOME_ICONS_JS}
     return APPS.filter(function (a) { return String(pkg).toLowerCase().indexOf(a.pkg) >= 0; })[0] || null;
   }
   // Which remote belongs to this TV tile: one in the same room named the
-  // TV's name plus "remote" ("Destin's Room TV remote" → "Destin's Room
+  // TV's name plus "remote" ("Study TV remote" → "Study
   // TV"), else the room's only remote when the room has one working TV.
   function remoteFor(it, room) {
     if (!room || !isTv(it)) return null;
     var remotes = room.items.filter(function (x) { return domain(x.id) === 'remote'; });
     if (!remotes.length) return null;
     // The whole name must match once "remote" is taken off: a prefix match
-    // gave the soundbar "Destin's Room" the remote of "Destin's Room TV".
+    // gave the soundbar "Study" the remote of "Study TV".
     var base = function (n) { return n.toLowerCase().replace(/\\s*remote\\s*$/, '').trim(); };
     var byName = remotes.filter(function (r) { return base(r.name) === it.name.toLowerCase().trim(); })[0];
     if (byName) return byName;

@@ -37,7 +37,7 @@ describe('the approval screen', () => {
   });
 
   it('tells the person when a home device page asks for a live connection or camera video, and only then', () => {
-    const base = { id: 'ha', kind: 'device' as const, service: 'Home Assistant', address: '192.168.4.54:8123', access: 'full' as const, needsKey: true, approved: false };
+    const base = { id: 'ha', kind: 'device' as const, service: 'Home Assistant', address: '192.168.0.50:8123', access: 'full' as const, needsKey: true, approved: false };
     const vp = { targetPrefix: 'camera.', send: '{"offer":{{offer}}}', answer: 'a', candidate: 'c', failed: 'f' };
     const { unmount } = render(<PageApproval page={page([{ ...base, socketHello: '{"type":"auth","access_token":"{{key}}"}', socketReady: 'auth_ok', videoProfile: vp }])} onNotNow={() => {}} />);
     expect(screen.getByText('Keeps a live connection open for instant updates.')).toBeInTheDocument();
@@ -57,7 +57,7 @@ describe('the approval screen', () => {
     const { container } = render(<FieldError as="div" size="2xs">x</FieldError>);
     const shared = (container.firstChild as HTMLElement).className;
     cleanup();
-    render(<PageApproval page={page([{ id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.4.54:8123', access: 'full', needsKey: false, approved: false }])} onNotNow={() => {}} />);
+    render(<PageApproval page={page([{ id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.0.50:8123', access: 'full', needsKey: false, approved: false }])} onNotNow={() => {}} />);
     expect(screen.queryByRole('alert')).toBeNull();
     fireEvent.change(document.querySelector('[data-device-address-field] input') as HTMLInputElement, { target: { value: 'localhost:8123' } });
     const alert = screen.getByRole('alert');

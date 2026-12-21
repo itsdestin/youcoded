@@ -43,7 +43,7 @@ beforeAll(async () => {
   document.head.innerHTML = /<head>([\s\S]*?)<\/head>/.exec(html)![1];
   document.body.innerHTML = /<body>([\s\S]*?)<script>/.exec(html)![1];
   (window as unknown as { youcoded: unknown }).youcoded = {
-    devices: { ha: 'http://100.99.234.114:8123' }, data: { startOpen: ['living_room'] },
+    devices: { ha: 'http://100.64.0.50:8123' }, data: { startOpen: ['living_room'] },
     save: () => undefined, onRefresh: () => undefined, onData: () => undefined,
     fetch: async (url: string, opts: Omit<PageFetchRequest, 'url'> = {}) => {
       const req = { url, ...opts } as PageFetchRequest;
@@ -85,7 +85,7 @@ afterAll(() => { vi.useRealTimers(); });
 describe('instant updates', () => {
   it('opens the live connection to the device on load, and waits for Home Assistant to accept the key before saying anything', async () => {
     expect(sockets).toHaveLength(1);
-    expect(sockets[0].url).toBe('http://100.99.234.114:8123/api/websocket');
+    expect(sockets[0].url).toBe('http://100.64.0.50:8123/api/websocket');
     sockets[0].open(false); // open, but no "logged in" yet
     await flush();
     expect(sockets[0].sent).toEqual([]);
@@ -97,14 +97,14 @@ describe('instant updates', () => {
     await flush();
     const subs = subscribes(sockets[0]);
     expect(subs).toHaveLength(1);
-    expect(subs[0].entity_ids).toEqual(expect.arrayContaining(['light.living_room_lamp', 'remote.destins_room_tv_remote', 'camera.doorbell', 'climate.thermostat']));
+    expect(subs[0].entity_ids).toEqual(expect.arrayContaining(['light.living_room_lamp', 'remote.study_tv_remote', 'camera.doorbell', 'climate.thermostat']));
   });
 
   it('puts a pushed change on the card with no new template request', async () => {
     expect(lampOn()).toBe(true);
     const before = roomsRequests;
     // The house changes on its own (someone presses the switch on the wall).
-    fakeHomeAssistantFetch({ url: 'http://100.99.234.114:8123/api/services/light/turn_off', method: 'POST', body: JSON.stringify({ entity_id: 'light.living_room_lamp' }) });
+    fakeHomeAssistantFetch({ url: 'http://100.64.0.50:8123/api/services/light/turn_off', method: 'POST', body: JSON.stringify({ entity_id: 'light.living_room_lamp' }) });
     await frame();
     expect(lampOn()).toBe(false);
     expect(roomsRequests).toBe(before);
@@ -112,7 +112,7 @@ describe('instant updates', () => {
 
   it('lets a press the person just made win over a push that has not caught up', async () => {
     // Turn it on again (the house, directly), then press it OFF while the house is slow to answer.
-    fakeHomeAssistantFetch({ url: 'http://100.99.234.114:8123/api/services/light/turn_on', method: 'POST', body: JSON.stringify({ entity_id: 'light.living_room_lamp' }) });
+    fakeHomeAssistantFetch({ url: 'http://100.64.0.50:8123/api/services/light/turn_on', method: 'POST', body: JSON.stringify({ entity_id: 'light.living_room_lamp' }) });
     await frame();
     expect(lampOn()).toBe(true);
     let release!: () => void;

@@ -15,10 +15,10 @@ import type { LiveWsLike } from '../src/main/pages/page-live-socket';
 import type { PageSocketEvent } from '../src/shared/pages-types';
 
 const KEY = 'ha-long-lived-token-value';
-const HOME = { id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.4.54:8123', access: 'full', socketHello: '{"type":"auth","access_token":"{{key}}"}', socketReady: 'auth_ok' };
+const HOME = { id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.0.50:8123', access: 'full', socketHello: '{"type":"auth","access_token":"{{key}}"}', socketReady: 'auth_ok' };
 const WEATHER = { id: 'weather', kind: 'key', service: 'OpenWeather', address: 'api.openweathermap.org', access: 'lookup', keyIn: 'query', keyParam: 'appid' };
 const PAGE = 'personal:home';
-const URL_HA = 'http://192.168.4.54:8123/api/websocket';
+const URL_HA = 'http://192.168.0.50:8123/api/websocket';
 
 class FakeWs extends EventEmitter {
   sent: string[] = [];
@@ -109,7 +109,7 @@ describe('a live socket and the approvals it stands on', () => {
     await openLive();
     await service.deleteSavedKey('OpenWeather', 'api.openweathermap.org');
     expect(service.sockets.count).toBe(1); // a different key
-    await service.deleteSavedKey('Home Assistant', '192.168.4.54:8123');
+    await service.deleteSavedKey('Home Assistant', '192.168.0.50:8123');
     expect(service.sockets.count).toBe(0);
     expect(closedReason()).toMatchObject({ why: expect.stringContaining('key') });
   });
@@ -198,7 +198,7 @@ describe('camera video and the approvals it stands on', () => {
     await service.approve(PAGE, { ha: KEY, weather: 'w-key-12345' }, { remote: false });
     const r = await ask();
     expect(r.ok).toBe(true);
-    expect(urls).toEqual(['ws://192.168.4.54:8123/api/websocket']);
+    expect(urls).toEqual(['ws://192.168.0.50:8123/api/websocket']);
     wss[0].emit('open');
     expect(JSON.parse(wss[0].sent[0])).toEqual({ type: 'auth', access_token: KEY });
   });
@@ -214,7 +214,7 @@ describe('camera video and the approvals it stands on', () => {
     expect(wss[0].terminated).toBe(true);
     await service.approve(PAGE, { ha: KEY }, { remote: false });
     await ask();
-    await service.deleteSavedKey('Home Assistant', '192.168.4.54:8123');
+    await service.deleteSavedKey('Home Assistant', '192.168.0.50:8123');
     expect(service.videos.count).toBe(0);
     await service.approve(PAGE, { ha: KEY }, { remote: false });
     await ask();

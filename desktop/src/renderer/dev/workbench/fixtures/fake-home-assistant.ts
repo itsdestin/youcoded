@@ -32,20 +32,20 @@ const GROUPING = 524288;
 function seed(): Array<{ id: string; name: string; items: Thing[] }> {
   const dim = ['brightness'];
   return [
-    { id: 'destins_room', name: "Destin's Room", items: [
+    { id: 'study', name: "Study", items: [
       { id: 'light.overhead_light', name: 'Overhead light', state: 'on', brightness: 255, modes: ['color_temp'], k: 3000 },
       { id: 'light.desk_backlight', name: 'Desk backlight', state: 'on', brightness: 102, modes: ['color_temp', 'xy'], rgb: [50, 110, 255] },
       { id: 'light.hue_play_1', name: 'Hue Play 1', state: 'on', brightness: 200, modes: ['color_temp', 'xy'], rgb: [150, 80, 255] },
       { id: 'light.tv_backlight', name: 'TV backlight', state: 'unavailable', modes: dim },
-      // The Hue room itself, as the real house has it (light.destin_s_room lists its lights): the page must never draw it.
-      { id: 'light.destins_room_hue', name: "Destin's Room", state: 'on', brightness: 200, modes: ['color_temp', 'xy'], members: ['light.overhead_light', 'light.desk_backlight', 'light.hue_play_1', 'light.tv_backlight'] },
-      { id: 'media_player.destins_room_tv', name: "Destin's Samsung TV", state: 'off', features: 4 | 128 | 256, vol: 0.2, model: 'QN65Q80CAFXZA', dc: 'tv' },
+      // The Hue room itself, as the real house has it (light.study lists its lights): the page must never draw it.
+      { id: 'light.study_hue', name: "Study", state: 'on', brightness: 200, modes: ['color_temp', 'xy'], members: ['light.overhead_light', 'light.desk_backlight', 'light.hue_play_1', 'light.tv_backlight'] },
+      { id: 'media_player.study_samsung_tv', name: "Study Samsung TV", state: 'off', features: 4 | 128 | 256, vol: 0.2, model: 'QN65Q80CAFXZA', dc: 'tv' },
       // Named like the room, as the real Sonos Beam is: it must never get the
       // TV's remote (round 5 testing).
-      { id: 'media_player.destins_room', name: "Destin's Room", state: 'playing', vol: 0.35, title: 'TV', model: 'Sonos Beam', source: 'TV', features: 4 | 8 | 1 | 16 | 32 | GROUPING, group: ['media_player.destins_room'] },
+      { id: 'media_player.study', name: "Study", state: 'playing', vol: 0.35, title: 'TV', model: 'Sonos Beam', source: 'TV', features: 4 | 8 | 1 | 16 | 32 | GROUPING, group: ['media_player.study'] },
       // A Google TV paired for remote control: its Cast tile, and the remote.
-      { id: 'media_player.destins_room_google_tv', name: "Destin's Room TV", state: 'playing', features: 4, vol: 0.4, title: 'Lofi beats to relax to', model: 'Google TV Streamer', dc: 'tv' },
-      { id: 'remote.destins_room_tv_remote', name: "Destin's Room TV remote", state: 'on', activity: 'com.google.android.youtube.tv' },
+      { id: 'media_player.study_google_tv', name: "Study TV", state: 'playing', features: 4, vol: 0.4, title: 'Lofi beats to relax to', model: 'Google TV Streamer', dc: 'tv' },
+      { id: 'remote.study_tv_remote', name: "Study TV remote", state: 'on', activity: 'com.google.android.youtube.tv' },
       // His desktop PC, as the real house has it: TWO unlinked things from two integrations. A ping sensor (on = it answers) and a
       // wake-on-LAN button (its state is when it was last pressed). The page folds them into one Computer card.
       { id: 'binary_sensor.desktop_pc', name: 'Desktop PC', state: 'off', dc: 'connectivity' },
@@ -63,7 +63,7 @@ function seed(): Array<{ id: string; name: string; items: Thing[] }> {
     ] },
     // Two more Sonos speakers to group with (round 5, Sonos grouping): the
     // Roam 2 awake, the Move 2 asleep, as battery speakers often are.
-    { id: 'destins_bathroom', name: "Destin's Bathroom", items: [
+    { id: 'bathroom', name: "Bathroom", items: [
       { id: 'media_player.roam_2', name: 'Roam 2', state: 'idle', vol: 0.25, model: 'Roam 2', features: 4 | 8 | 1 | 16 | 32 | GROUPING, group: ['media_player.roam_2'] },
     ] },
     { id: 'patio', name: 'Patio', items: [
@@ -76,9 +76,9 @@ function seed(): Array<{ id: string; name: string; items: Thing[] }> {
     { id: 'media_room', name: 'Media Room', items: [
       { id: 'media_player.media_room_tv', name: 'Media Room TV', state: 'idle', features: 1 | 4 | 8 | 128 | 256 | 512 | 4096 | 16384, vol: 0.3, model: 'Chromecast with Google TV', dc: 'tv' },
     ] },
-    // A Cast TV that cannot be turned up or muted from here (like Grandma's room).
-    { id: 'grandmas_room', name: "Grandma's Room", items: [
-      { id: 'media_player.grandmas_room_tv', name: "Grandma's Room TV", state: 'idle', features: 1 | 2 | 128 | 256 | 4096 | 16384, model: 'Google TV Streamer' }, // like the real one: no device_class
+    // A Cast TV that cannot be turned up or muted from here (like the guest bedroom).
+    { id: 'guest_bedroom', name: "Guest Bedroom", items: [
+      { id: 'media_player.guest_bedroom_tv', name: "Guest Bedroom TV", state: 'idle', features: 1 | 2 | 128 | 256 | 4096 | 16384, model: 'Google TV Streamer' }, // like the real one: no device_class
     ] },
     // A DLNA-style renderer (a Samsung TV while it is on): seek, volume, mute, skip, input, no power control.
     { id: 'family_room', name: 'Family Room', items: [
@@ -133,7 +133,7 @@ const SCENE_INFO: Record<string, { b: number; dyn: boolean }> = {
   'Sunset Glow': { b: 166, dyn: true }, Galaxy: { b: 115, dyn: true }, 'Malibu pink': { b: 204, dyn: true },
 };
 ROOMS[0].scenes = ['Tokyo', 'Relax', 'Read', 'Concentrate', 'Energize', 'Nightlight', 'TV Time', 'Sunset Glow', 'Galaxy', 'Malibu pink']
-  .map((n, i) => ({ id: `scene.destins_room_${n.toLowerCase().replace(/ /g, '_')}`, name: `Destin's Room ${n}`, last: ago(i === 6 ? 1 : 30 + i), ...SCENE_INFO[n] }));
+  .map((n, i) => ({ id: `scene.study_${n.toLowerCase().replace(/ /g, '_')}`, name: `Study ${n}`, last: ago(i === 6 ? 1 : 30 + i), ...SCENE_INFO[n] }));
 ROOMS[1].scenes = ['Relax', 'Read', 'Bright'].map((n, i) => ({ id: `scene.living_room_${n.toLowerCase()}`, name: `Living Room ${n}`, last: ago(40 + i) }));
 // A fresh house for each test: everything above is copied once, and this puts it back
 // (tests/home-page-harness.ts calls it after every test, so what one test leaves behind never reaches the next).
@@ -228,11 +228,11 @@ const ok = (body: string): PageFetchResult => ({ ok: true, status: 200, headers:
 
 /** Answers a request to the pretend Home Assistant, or null when the request
  *  is not for it (the workbench's usual "no network" answer then applies). */
-const USER_DESTIN = 'user_destin';
+const USER_RESIDENT = 'user_resident';
 type LogEntry = { entity_id: string; name: string; state: string; when: string; context_user_id?: string; context_entity_id?: string; context_entity_id_name?: string; context_event_type?: string };
 function logbook(): LogEntry[] {
   const at = (minAgo: number) => new Date(Date.now() - minAgo * 60000).toISOString();
-  const you = { context_user_id: USER_DESTIN, context_event_type: 'call_service' };
+  const you = { context_user_id: USER_RESIDENT, context_event_type: 'call_service' };
   const auto = { context_entity_id: 'automation.lights_out', context_entity_id_name: 'Lights out at 8', context_event_type: 'automation_triggered' };
   const rows: Array<[number, string, string, string, object?]> = [
     [1500, 'light.living_room_lamp', 'Floor lamp', 'on'],
@@ -245,10 +245,10 @@ function logbook(): LogEntry[] {
     [130, 'scene.living_room_relax', 'Living Room Relax', at(130), you],
     [120, 'light.living_room_lamp', 'Floor lamp', 'on', you],
     [60, 'light.living_room_lamp', 'Floor lamp', 'off'],
-    [70, 'remote.destins_room_tv_remote', "Destin's Room TV remote", 'on', you],
-    [69, 'media_player.destins_room_google_tv', "Destin's Room TV", 'idle'],
-    [69, 'media_player.destins_room_google_tv', "Destin's Room TV", 'playing'],
-    [68, 'media_player.destins_room_google_tv', "Destin's Room TV", 'playing'],
+    [70, 'remote.study_tv_remote', "Study TV remote", 'on', you],
+    [69, 'media_player.study_google_tv', "Study TV", 'idle'],
+    [69, 'media_player.study_google_tv', "Study TV", 'playing'],
+    [68, 'media_player.study_google_tv', "Study TV", 'playing'],
     [45, 'light.overhead_light', 'Overhead light', 'on'],
     [12, 'light.living_room_lamp', 'Floor lamp', 'on'],
   ];
@@ -308,9 +308,9 @@ export function fakeHomeAssistantFetch(req: PageFetchRequest): PageFetchResult |
     if ((req.body ?? '').includes('EXTRAS')) {
       return ok(JSON.stringify({
         weather: { state: 'clear-night', temp: 77, unit: '°F', humidity: 58 },
-        low: [{ id: 'sensor.destin_s_light_switch_battery', name: "Destin's light switch battery", level: 1, device: 'dev_switch', room: "Destin's Room" },
-          { id: 'sensor.bathroom_button_battery', name: 'Bathroom button battery', level: 15, device: 'dev_button', room: "Grandma's Bathroom" }],
-        people: [{ user: USER_DESTIN, name: 'Destin' }],
+        low: [{ id: 'sensor.study_light_switch_battery', name: "Study light switch battery", level: 1, device: 'dev_switch', room: "Study" },
+          { id: 'sensor.bathroom_button_battery', name: 'Bathroom button battery', level: 15, device: 'dev_button', room: "Guest Bathroom" }],
+        people: [{ user: USER_RESIDENT, name: 'Demo resident' }],
       }));
     }
     // WHY (review F14): only the two known templates are answered; a future third one gets a refusal, not the rooms list by accident.
@@ -410,7 +410,7 @@ export function fakeHomeAssistantFetch(req: PageFetchRequest): PageFetchResult |
       // brightness or volume change), and the live push carries it.
       if (t.state !== stateBefore) {
         t.since = new Date().toISOString();
-        journal.push({ entity_id: id, name: t.name, state: t.state, when: t.since, context_user_id: USER_DESTIN, context_event_type: 'call_service' });
+        journal.push({ entity_id: id, name: t.name, state: t.state, when: t.since, context_user_id: USER_RESIDENT, context_event_type: 'call_service' });
       }
       // A thermostat's hvac_action follows the set point, as a real one does: cooling only while the room is warmer than the
       // target, heating only while it is cooler, otherwise idle (U11: the fake used to say "cooling" at 74 for a 75 target).
@@ -597,13 +597,13 @@ function answerOne(raw: string): string | null {
     case 'config_entries/get': return reply(id, [
       { entry_id: 'entry_hue', domain: 'hue', title: 'Hue Bridge', state: 'loaded', disabled_by: null },
       nestSignedIn
-        ? { entry_id: 'entry_nest', domain: 'nest', title: 'Gasparac Household', state: 'loaded', disabled_by: null }
-        : { entry_id: 'entry_nest', domain: 'nest', title: 'Gasparac Household', state: 'setup_error', reason: 'the sign-in expired', disabled_by: null },
+        ? { entry_id: 'entry_nest', domain: 'nest', title: 'Demo Household', state: 'loaded', disabled_by: null }
+        : { entry_id: 'entry_nest', domain: 'nest', title: 'Demo Household', state: 'setup_error', reason: 'the sign-in expired', disabled_by: null },
       { entry_id: 'entry_cast', domain: 'cast', title: 'Google Cast', state: 'loaded', disabled_by: null },
       { entry_id: 'entry_sonos', domain: 'sonos', title: 'Sonos', state: 'loaded', disabled_by: null },
     ]);
     case 'config_entries/flow/progress': return reply(id, nestSignedIn ? [] : [
-      { flow_id: 'flow_nest', handler: 'nest', step_id: 'reauth_confirm', context: { source: 'reauth', entry_id: 'entry_nest', title_placeholders: { name: 'Gasparac Household' } } },
+      { flow_id: 'flow_nest', handler: 'nest', step_id: 'reauth_confirm', context: { source: 'reauth', entry_id: 'entry_nest', title_placeholders: { name: 'Demo Household' } } },
     ]);
     case 'repairs/list_issues': return reply(id, { issues: [] });
     // Recorded Nest events (spec 2026-10-04, Part 3), the way Home Assistant's

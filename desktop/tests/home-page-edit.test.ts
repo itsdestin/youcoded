@@ -132,12 +132,12 @@ describe('every old Edit ability', () => {
 
   it('a TV has its sound choice in settings; details and Open in Home Assistant are there too', async () => {
     await mount({ data: EDIT, fetchHook: noCameraPicture });
-    open('media_player.destins_room_tv');
+    open('media_player.study_samsung_tv');
     const sound = q('select[data-sound]') as HTMLSelectElement;
     sound.value = 'none'; sound.dispatchEvent(new Event('change', { bubbles: true }));
     expect((q('select[data-sound]') as HTMLSelectElement).value).toBe('none');
-    expect(row('media_player.destins_room_tv').querySelector('[data-dev]')).toBeTruthy();
-    expect(row('media_player.destins_room_tv').querySelector('a[href*="/config/devices/device/"]')).toBeTruthy();
+    expect(row('media_player.study_samsung_tv').querySelector('[data-dev]')).toBeTruthy();
+    expect(row('media_player.study_samsung_tv').querySelector('a[href*="/config/devices/device/"]')).toBeTruthy();
     q('[data-dev]').click(); // Details opens the device's pop-up
     expect(document.querySelector('.dlg')).toBeTruthy();
   });
@@ -316,7 +316,7 @@ describe('without a mouse', () => {
   const focusable = (el: Element | null) => !!el && ['BUTTON', 'A', 'SELECT', 'INPUT'].includes(el.tagName) && !(el as HTMLElement).hasAttribute('disabled') && (el as HTMLElement).tabIndex >= 0;
   it('every row action is a real control Tab can reach, and nothing needs the dots', async () => {
     await mount({ data: EDIT, fetchHook: noCameraPicture });
-    const r = 'media_player.destins_room_tv';
+    const r = 'media_player.study_samsung_tv';
     open(r);
     const el = row(r);
     for (const sel of ['[data-act="fav"]', '[data-act="hide"]', '[data-act="edopen"]', '[data-rn]', '[data-act="rename-save"]', 'select[data-move]', 'select[data-sound]', '[data-act="up"]', '[data-act="down"]', '[data-dev]', 'a[href*="/config/devices/device/"]']) {

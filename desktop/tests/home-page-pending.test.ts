@@ -10,7 +10,7 @@ afterEach(() => { unmount(); vi.useRealTimers(); });
 const card = (id: string) => q(`[data-eid="${id}"]`);
 const sw = (id: string) => card(id).querySelector('[data-toggle]')!.getAttribute('aria-pressed') === 'true';
 const note = (id: string) => card(id).querySelector<HTMLElement>('.pend');
-const OPEN = { startOpen: ['kitchen', 'living_room', 'destins_room'] };
+const OPEN = { startOpen: ['kitchen', 'living_room', 'study'] };
 const refuse = (what: string) => (req: { url: string }) => { noCameraPicture(req); return req.url.includes(what) ? { ok: false, status: 500, headers: {}, body: '' } : undefined; };
 
 describe('a press the house does not take', () => {
@@ -76,7 +76,7 @@ describe('guesses held until the house agrees', () => {
   it('keeps a speaker tick while another update for that speaker lands', async () => {
     let release!: () => void; const gate = new Promise<void>((r) => { release = r; });
     const m = await mount({ fetchHook: async (req) => { noCameraPicture(req); if (req.url.includes('/services/media_player/join')) await gate; return undefined; } });
-    const lead = 'media_player.destins_room', mem = 'media_player.roam_2';
+    const lead = 'media_player.study', mem = 'media_player.roam_2';
     q(`[data-group="${lead}"]`).click();
     const tickOn = () => q(`[data-join="${lead}"][data-member="${mem}"]`).getAttribute('aria-pressed');
     q(`[data-join="${lead}"][data-member="${mem}"]`).click();

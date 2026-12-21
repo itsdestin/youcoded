@@ -2,13 +2,14 @@
 // mock-shim.ts — the UI Workbench's fake backend — in the parts that need a
 // browser window: scenarios read off the URL (engine states) and the voice fake's
 // window timers (mock contract). Everything else is in mock-shim.test.ts (node).
+import { seedSitePages, siteHomeAnswer } from '../src/renderer/dev/workbench/fixtures/site-pages';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { join } from 'node:path';
 import { createStore } from '../src/renderer/dev/workbench/mock-store';
 import { createMockShim, setLatency, HAND_WRITTEN, createVoiceMock } from '../src/renderer/dev/workbench/mock-shim';
 import { SCENARIO_IDS, type ScenarioId } from '../src/renderer/dev/workbench/scenarios';
 import { MOCK_ONLY } from '../src/renderer/dev/workbench/mock-only';
-import { fakeHomeAssistantReset } from '../src/renderer/dev/workbench/fixtures/fake-home-assistant';
+import { fakeHomeAssistantFetch, fakeHomeAssistantReset, fakeHomeAssistantSocket } from '../src/renderer/dev/workbench/fixtures/fake-home-assistant';
 import type { VoiceEvent } from '../src/shared/voice-types';
 import { readSource } from './helpers/guard-scope';
 
@@ -84,7 +85,7 @@ describe('site pages', () => {
       return result.ok ? JSON.parse(result.body) : [];
     };
     const rooms = await read();
-    expect(rooms.find((r: any) => r.id === 'destins_room').name).toBe('Study');
+    expect(rooms.find((r: any) => r.id === 'study').name).toBe('Study');
     expect(rooms.flatMap((r: any) => r.items).some((t: any) => t.id.startsWith('camera.'))).toBe(false);
     expect(JSON.stringify(rooms.map((r: any) => [r.name, r.items.map((t: any) => t.name), r.scenes?.map((s: any) => s.name)]))).not.toMatch(/Destin|Grandma/i);
     const toggle = pages.fetch('page-home', { url: 'http://home.demo.invalid:8123/api/services/light/turn_on', method: 'POST', body: JSON.stringify({ entity_id: 'light.kitchen_pendants' }) });
@@ -113,6 +114,15 @@ describe('site pages', () => {
     expect(outbound).not.toHaveBeenCalled();
   });
 
+  it('serves a public demo with no person name and no private address', () => {
+    const base = 'http://home.demo.invalid:8123';
+    const get = (path: string, body?: string) => siteHomeAnswer(fakeHomeAssistantFetch({ url: base + path, method: body ? 'POST' : 'GET', body } as any)!);
+    const settings = siteHomeAnswer(fakeHomeAssistantSocket({ url: `${base}/api/websocket`, socket: { send: ['config_entries/get', 'config_entries/flow/progress'].map((type, id) => JSON.stringify({ id, type })), until: 9 } } as any)!);
+    const served = JSON.stringify([seedSitePages().map(({ html: _html, ...page }) => page), get('/api/template', 'namespace(rooms=[])'), get('/api/template', 'EXTRAS'), get('/api/logbook/2000-01-01T00:00:00Z'), settings]);
+    expect(served).not.toMatch(/destin|grandma|\b(100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])|192\.168|10\.\d+)\.\d+\.\d+/i);
+    expect(served).not.toMatch(/\b(?!Demo )[A-Z][a-z]+ Household/);
+  });
+
   it('keeps Finance edits in memory and resets without changing default fixtures', async () => {
     const pages = pagesFor();
     const finance = await pages.get('page-money');
@@ -120,7 +130,7 @@ describe('site pages', () => {
     if (!finance.ok) return;
     const data = finance.page.data as any;
     expect(data.accounts[0]).toMatchObject({ institution: 'Demo Community Bank', name: 'Everyday checking' });
-    expect(JSON.stringify(data)).not.toMatch(/Capital One|American Express|Robinhood|Synchrony|Wells Fargo|Earnest|MOHELA|Destin/);
+    expect(data.accounts.filter((a: any) => !a.institution.startsWith('Demo '))).toEqual([]);
     await pages.setData('page-money', { ...data, settings: { ...data.settings, warnPct: 45 } });
     const edited = await pages.get('page-money');
     expect(edited.ok && (edited.page.data as any).settings.warnPct).toBe(45);
@@ -129,7 +139,7 @@ describe('site pages', () => {
     const normal = pagesFor('default');
     const money = await normal.get('page-money'), home = await normal.get('page-home');
     expect(money.ok && money.page.name).toBe('Money');
-    expect(money.ok && (money.page.data as any).accounts[0].institution).toBe('Capital One');
+    expect(money.ok && (money.page.data as any).accounts[0].institution).toBe('Demo Community Bank');
     expect(home.ok && home.page.connections?.[0].approved).toBe(false);
     expect((await normal.list()).filter((p) => p.pinned).map((p) => p.id)).toEqual(['page-money', 'page-analytics', 'page-paint']);
   });

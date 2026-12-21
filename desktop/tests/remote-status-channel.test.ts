@@ -26,7 +26,7 @@ describe('the indicator reports the listener, not the setting', () => {
     // Interpolated in the panel; matched here without writing a template expression of our
     // own, which the lint rule bans in a plain string.
     // plainReason() wraps it: the raw text is kept, after a sentence a person can act on.
-    // A tester shown `listen EADDRINUSE: address already in use 100.82.14.7:9900` had no
+    // A tester shown `listen EADDRINUSE: address already in use 100.64.0.70:9900` had no
     // idea what was wrong or what to do about it.
     expect(panel).toMatch(/Not running: .\{plainReason\(status\.reason\)\}/);
     // WHY no `export` in the pin (2026-09-17): plainReason is file-local now (knip's

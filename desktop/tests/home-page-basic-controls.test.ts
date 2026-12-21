@@ -8,11 +8,11 @@ import { fakeHomeAssistantCalls, fakeHomeAssistantSet } from '../src/renderer/de
 
 afterEach(() => { unmount(); vi.useRealTimers(); });
 const CAST = 'media_player.media_room_tv'; // Cast TV, no remote: pause volume_set mute turn_on turn_off stop play
-const NOVOL = 'media_player.grandmas_room_tv'; // Cast TV with no volume and no mute
+const NOVOL = 'media_player.guest_bedroom_tv'; // Cast TV with no volume and no mute
 const DLNA = 'media_player.family_room_samsung_tv'; // Samsung-style: seek volume mute prev next source stop, no power
 const ATV = 'media_player.guest_room_streamer'; // Android TV player: volume steps only
-const PAIRED = 'media_player.destins_room_google_tv';
-const HOME = { startOpen: ['media_room', 'grandmas_room', 'family_room', 'guest_room', 'destins_room'] };
+const PAIRED = 'media_player.study_google_tv';
+const HOME = { startOpen: ['media_room', 'guest_bedroom', 'family_room', 'guest_room', 'study'] };
 const PAGES = ['home', 'media'] as const;
 const dataFor = (page: (typeof PAGES)[number]) => (page === 'home' ? HOME : { view: 'media' });
 const card = (id: string) => q(`[data-eid="${id}"]`);
@@ -113,7 +113,7 @@ for (const page of PAGES) describe(`basic controls on the ${page === 'home' ? 'H
   it('the pairing hint shows on a Cast / Google TV with no remote, never on a Samsung, an Android TV box or a TV that has its remote', async () => {
     await mount({ data: dataFor(page) });
     expect(card(CAST).textContent).toContain(NOTE);
-    expect(card(NOVOL).textContent).toContain(NOTE); // a Google TV Streamer seen only through Cast, like Grandma's Room TV
+    expect(card(NOVOL).textContent).toContain(NOTE); // a Google TV Streamer seen only through Cast, like Guest Bedroom TV
     expect(card(DLNA).textContent).not.toContain('Pair this TV');
     expect(card(ATV).textContent).not.toContain('Pair this TV');
     expect(card(PAIRED).textContent).not.toContain('Pair this TV');

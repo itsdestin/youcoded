@@ -54,7 +54,7 @@ describe('SettingsPanel — remote access panel', () => {
       const [showAddDevice, setShowAddDevice] = React.useState(false);
       return <RemoteButton
         config={{ enabled: true, port: 9900, hasPassword: true, keepAwakeHours: 4, clientCount: clients.length }}
-        tailscale={{ installed: true, connected: true, state: 'running', ip: '100.82.14.7', hostname: 'home-laptop', url: address }}
+        tailscale={{ installed: true, connected: true, state: 'running', ip: '100.64.0.70', hostname: 'home-laptop', url: address }}
         status={{ state: 'listening', port: 9900, clientCount: clients.length }}
         clients={clients} loading={false} hasActiveSession={false}
         newPassword={newPassword} onSetNewPassword={setNewPassword} passwordStatus="idle"
@@ -150,7 +150,7 @@ describe('SettingsPanel — remote setup flow', () => {
 
   const noop = () => {};
   const ts = (over: Partial<TailscaleInfo> = {}): TailscaleInfo =>
-    ({ installed: true, connected: true, state: 'running', ip: '100.82.14.7', hostname: 'home-laptop', url: 'http://100.82.14.7:9900', ...over });
+    ({ installed: true, connected: true, state: 'running', ip: '100.64.0.70', hostname: 'home-laptop', url: 'http://100.64.0.70:9900', ...over });
 
   /**
    * Contract row R5: the panel opens saying what is missing, with one button that moves you
@@ -217,15 +217,15 @@ describe('SettingsPanel — remote setup flow', () => {
       render(<>{renderSetupProgress('checked', '', { listening: false, address: null, reason: null, ...over }, noop, noop, noop, noop)}</>);
 
     it('reports the listener and says no device has been tried', () => {
-      checked({ listening: true, address: 'http://100.82.14.7:9900' });
-      expect(screen.getByText(/listening at http:\/\/100\.82\.14\.7:9900/)).toBeTruthy();
+      checked({ listening: true, address: 'http://100.64.0.70:9900' });
+      expect(screen.getByText(/listening at http:\/\/100\.64\.0\.70:9900/)).toBeTruthy();
       // Contract row R1: a device is not pretended to be tested. Nothing in this flow has
       // contacted the phone, so nothing here may imply the phone works.
       expect(screen.getByText(/No device has connected yet/)).toBeTruthy();
     });
 
     it('repeats the reason the server gave, with a retry', () => {
-      checked({ listening: false, reason: 'listen EADDRINUSE: address already in use 100.82.14.7:9900' });
+      checked({ listening: false, reason: 'listen EADDRINUSE: address already in use 100.64.0.70:9900' });
       expect(screen.getByText(/EADDRINUSE/)).toBeTruthy();
     });
 

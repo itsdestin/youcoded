@@ -12,7 +12,7 @@ import type { PageFetchRequest } from '../src/shared/pages-types';
 const calls: Array<{ path: string; body: Record<string, unknown> }> = [];
 const $$ = (sel: string) => Array.from(document.querySelectorAll<HTMLButtonElement>(sel));
 const groupBar = (id: string) => document.querySelector<HTMLButtonElement>(`[data-group="${id}"]`)!;
-const item = (member: string) => document.querySelector<HTMLButtonElement>(`[data-join="media_player.destins_room"][data-member="${member}"]`);
+const item = (member: string) => document.querySelector<HTMLButtonElement>(`[data-join="media_player.study"][data-member="${member}"]`);
 
 // WHY: the page's own "ask again 400 ms later" timers are real, so one could still be pending when the file ends; it
 // then ran after jsdom was torn down ("window is not defined", an unhandled error under a loaded full run). Every
@@ -35,7 +35,7 @@ beforeAll(async () => {
   document.body.innerHTML = body;
   const script = /<script>([\s\S]*?)<\/script>/.exec(html)![1];
   (window as unknown as { youcoded: unknown }).youcoded = {
-    devices: { ha: 'http://100.99.234.114:8123' },
+    devices: { ha: 'http://100.64.0.50:8123' },
     data: {},
     save: () => undefined,
     onRefresh: () => undefined,
@@ -53,14 +53,14 @@ afterAll(() => { for (const id of pageTimers) clearTimeout(id); pageTimers.clear
 
 describe('Sonos grouping on the Home page', () => {
   it('gives a groupable speaker a Group bar, closed until pressed', () => {
-    const bar = groupBar('media_player.destins_room');
+    const bar = groupBar('media_player.study');
     expect(bar).toBeTruthy();
     expect(bar.getAttribute('aria-expanded')).toBe('false');
     expect(item('media_player.roam_2')).toBeNull();
   });
 
   it('lists the other speakers, with an asleep one shown but not tickable', async () => {
-    groupBar('media_player.destins_room').click();
+    groupBar('media_player.study').click();
     expect(item('media_player.roam_2')!.disabled).toBe(false);
     expect(item('media_player.roam_2')!.getAttribute('aria-pressed')).toBe('false');
     expect(item('media_player.move_2')!.disabled).toBe(true);
@@ -72,12 +72,12 @@ describe('Sonos grouping on the Home page', () => {
   it('ticking a speaker joins it to the group and says so on both cards', async () => {
     item('media_player.roam_2')!.click();
     expect(item('media_player.roam_2')!.getAttribute('aria-pressed')).toBe('true');
-    expect(calls.at(-1)).toEqual({ path: '/api/services/media_player/join', body: { entity_id: 'media_player.destins_room', group_members: ['media_player.roam_2'] } });
+    expect(calls.at(-1)).toEqual({ path: '/api/services/media_player/join', body: { entity_id: 'media_player.study', group_members: ['media_player.roam_2'] } });
     // After Home Assistant's next answer, the tick and both labels hold.
-    await vi.waitFor(() => expect(groupBar('media_player.roam_2').textContent).toContain("Playing with Destin's Room"));
+    await vi.waitFor(() => expect(groupBar('media_player.roam_2').textContent).toContain("Playing with Study"));
     expect(item('media_player.roam_2')!.getAttribute('aria-pressed')).toBe('true');
-    expect(groupBar('media_player.destins_room').textContent).toContain('Playing with Roam 2');
-    expect(groupBar('media_player.roam_2').textContent).toContain("Playing with Destin's Room");
+    expect(groupBar('media_player.study').textContent).toContain('Playing with Roam 2');
+    expect(groupBar('media_player.roam_2').textContent).toContain("Playing with Study");
   });
 
   it('unticking takes it back out', async () => {
@@ -85,8 +85,8 @@ describe('Sonos grouping on the Home page', () => {
     expect(calls.at(-1)).toEqual({ path: '/api/services/media_player/unjoin', body: { entity_id: 'media_player.roam_2' } });
     await vi.waitFor(() => expect(groupBar('media_player.roam_2').textContent).not.toContain('Playing with'));
     expect(item('media_player.roam_2')!.getAttribute('aria-pressed')).toBe('false');
-    expect(groupBar('media_player.destins_room').textContent).toContain('Group');
-    expect(groupBar('media_player.destins_room').textContent).not.toContain('Playing with');
+    expect(groupBar('media_player.study').textContent).toContain('Group');
+    expect(groupBar('media_player.study').textContent).not.toContain('Playing with');
     expect($$('[data-group]').length).toBe(2);
   });
 });
