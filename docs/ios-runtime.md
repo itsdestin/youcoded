@@ -91,7 +91,7 @@ pinned in `ios/runtime/package.json`). Older iPhones keep "Needs a computer". **
 - **Desk test (no phone needed):** `ios/runtime/box/desk/rig.mjs` (header says how to run it), 18 checks.
 - **Not built yet:** the helpers Claude Code starts for the app (links, pages, document comments), the control
   channel, cross-session messaging, running while the app is in the background, measured memory limits.
-- **Open before any public release:** the Linux inside the box is GPL-2.0 (`ios/build-resources.sh` notes it).
+- **Source for the open-source parts (2026-12-21):** the Linux inside the box is GPL-2.0 (kernel and BusyBox, in unkernel's `unkernel.wasm`; Alpine's ~19 packages in the image, GPL-2.0 for apk-tools, baselayout, pax-utils and more). Every TestFlight build's `source` job (`ios-testflight.yml`, after the upload, never blocking it) runs `ios/source-bundle/build.mjs` and attaches the exact source to the prerelease `ios-source-<version>-<build>`: the kernel.org tree at the commit unkernel names, unkernel's tag tarball (patches, kernel settings, build scripts), and per copyleft Alpine package the aports recipe plus upstream source, checked against the recipe's sha512; plus Pyodide (MPL-2.0). The About screen links that release; the licence texts and a written offer ship in the app (`ios/runtime/box/licenses/`). Keep each release at least three years. A new unkernel or Alpine pin needs nothing extra, the script follows `pins.env` and the lockfile. No LGPL is shipped (`node-liblzma` is never bundled). Guard: `ios-source-bundle.test.ts`, `ios-release-workflows.test.ts`.
 - **The box's tools are downloaded on first use, not shipped (2026-12-14):** bash, git, curl, Node, npm and Python add 38 packages (mostly GPL-2.0-only, some GPL-3.0-or-later) to the image's 22. Baking them into the app would make us distribute them and widen the open licence question above (GPL-3.0 and Apple's terms in particular), so they stay a first-run download from Alpine's own mirror. Measured on the desk engine: fetching them beside Claude Code's download was SLOWER than one after the other (73 s against 43 s), so the setup card counts the tools install instead ("14 of 38"). Ask a lawyer before this changes.
 
 ## When iOS moves the app's data folder
@@ -291,6 +291,11 @@ cd /tmp/ios-backend && HOME=/tmp/h YOUCODED_USER_DATA=/tmp/u YOUCODED_HOST_OS=io
   first build of each version, usually within a day. The App Store is sent by hand.
 - **Two copies from one source.** "Our copy" carries the cable test tools (`ios/YouCoded/DevCable.swift`,
   `YOUCODED_IOS_TOOLS=1`) and is only ever built by the cable workflow; TestFlight only ever gets the public copy.
+- **Two key holders (since 2026-12-21).** GitHub environment `macos-signing` holds the publishing Apple key (Admin) and
+  allows only master and `v*` tags (TestFlight, outside testers). `ios-test-builds` holds a separate Developer-role key
+  (it signs a test copy, cannot upload) plus the test phone's ID and the cable passphrase, and allows work branches and
+  master: only `ios-cable.yml` uses it. GitHub never shows a saved key again, so a new key means a new one from Apple.
+  **Guard:** `desktop/tests/ios-release-workflows.test.ts`.
 - **The cable copy:** `.github/workflows/ios-cable.yml` ("Run workflow") builds our copy, and the
   workspace's `youcoded-dev/scripts/ios-cable/` (README there) installs it over a USB cable and drives the screen. Two rules
   paid for: the app answers only while it is on screen (`ask.sh` says NO ANSWER otherwise, never a stale reply),

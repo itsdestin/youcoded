@@ -3357,6 +3357,17 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
         // `viewOnly.contextUsedOverride` here would read as a consistency fix and
         // would silently roll the context gauge backwards.
         contextUsedOverride: session.contextUsedOverride,
+        // WHY (2026-12-21): a saved provider error. When this is the FIRST page of a
+        // reopened chat (nothing on screen yet, no live error, no running turn) and the
+        // scratch replay ended still in 'error' (no later event cleared it, as live
+        // would), carry the red note over so the chat is not left looking cut off.
+        // An older page (scroll-up) never qualifies: the session already holds newer
+        // state, and `...session` above keeps it.
+        ...(viewOnly.attentionState === 'error' && session.timeline.length === 0
+          && session.attentionState === 'ok' && !session.isThinking
+          ? { attentionState: 'error' as const, errorMessage: viewOnly.errorMessage,
+              errorCode: viewOnly.errorCode, errorKind: viewOnly.errorKind }
+          : {}),
         history: { cursor: action.cursor, hasMore: action.hasMore, loading: false },
       });
       return next;

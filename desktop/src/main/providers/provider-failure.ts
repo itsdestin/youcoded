@@ -235,8 +235,8 @@ export function classifyFailure(error: unknown): ProviderFailure {
 }
 
 /** Sort a turn-ending failure and leave one line in ~/.claude/desktop.log.
- *  WHY (2026-10-21): `session-error` is display-only — never written to the
- *  transcript — so a reported "stuck conversation" left no trace to diagnose; the
+ *  WHY (2026-10-21): `session-error` was display-only then (it is now saved with the
+ *  transcript, 2026-12-21) — so a reported "stuck conversation" left no trace to diagnose; the
  *  session that fixed it found the conversation only by elimination. Kind, code
  *  and HTTP status only: never the message, which can quote the conversation. */
 export function logTurnFailure(sessionId: string, error: unknown): ProviderFailure {
