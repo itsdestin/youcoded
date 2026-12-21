@@ -1,7 +1,7 @@
 // AgySkillsSync: an Antigravity chat has the same enabled skills as the user's Claude Code chats.
 // Mechanism = Google's own importer, `agy plugin import claude` (plus `agy plugin import <dir>` for plugins whose layout the
 // importer cannot see, and `agy plugin uninstall` for removals — the importer never removes). Measured facts:
-// docs/active/investigations/2026-12-13-agy-session-provider/05-answers-and-phase0.md §9.
+// docs/archive/investigations/2026-12-13-agy-session-provider/05-answers-and-phase0.md §9.
 //
 // WHY it runs only for people who use Antigravity: nothing here spawns agy, and nothing creates ~/.gemini, until an Antigravity
 // chat has started once (the state file exists). Claude-only users never reach this code with a reason to run it.

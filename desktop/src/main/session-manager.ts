@@ -302,7 +302,7 @@ export class SessionManager extends EventEmitter {
     // Claude PTY arm below and launch `claude` for it. Now it throws here.
     const provider: SessionProvider = providerOrLegacyClaude(opts.provider);
     // WHY refuse by capability: a provider whose `launchable` is false fails loudly here; it must never
-    // fall through to the Claude worker below (see docs/active/plans/2026-12-14-agy-session-provider-build.md).
+    // fall through to the Claude worker below (see docs/archive/plans/2026-12-14-agy-session-provider-build.md).
     if (!PROVIDER_CAPS[provider].launchable) {
       throw new Error(`SessionManager: the ${provider} provider cannot start a session yet.`);
     }

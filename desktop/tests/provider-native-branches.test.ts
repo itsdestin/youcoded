@@ -3,7 +3,7 @@
  *
  * WHY: the sessions that existed first were claude and native, so dozens of sites were written "native, else Claude".
  * Adding Antigravity (and any later provider) made every such `else` silently take Claude's path. The census in
- * docs/active/investigations/2026-12-13-agy-session-provider/04-provider-branch-census.md lists them; each one was
+ * docs/archive/investigations/2026-12-13-agy-session-provider/04-provider-branch-census.md lists them; each one was
  * either rewritten (isClaudeCode / capsOf / an exhaustive switch) or marked `AGY-SILENT-DEFAULT` with the reason.
  *
  * HOW: every comparison of anything with the literal 'native' in src/ (tests excluded) is counted per file. A file

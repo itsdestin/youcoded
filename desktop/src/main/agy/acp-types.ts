@@ -1,5 +1,5 @@
 // Typed shapes of the Agent Client Protocol traffic `agy acp` speaks, limited to what the recordings in
-// docs/active/investigations/2026-12-13-agy-session-provider/phase0-recordings/ show and the ACP spec names.
+// docs/archive/investigations/2026-12-13-agy-session-provider/phase0-recordings/ show and the ACP spec names.
 // WHY hand-written and permissive: agy releases weekly and we cannot pin it. Every field the recordings
 // did not prove is optional, and unions keep an `unknown` arm so a new update kind is carried, not crashed on.
 
