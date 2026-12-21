@@ -3,6 +3,7 @@
 // Must run before any TerminalView mounts (which call registerTerminal).
 import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
 import { withoutSession, pendingModelAfterClose } from './state/closed-session-state';
+import { nativeModelChangedHandler, withSessionModel } from './state/session-model-update';
 import { useModelModes } from './hooks/useModelModes';
 import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard';
 import './bootstrap/terminal-bridge';
@@ -2439,7 +2440,7 @@ function AppInner() {
   // from. Writing only the first left the menu on the old model (UX tester, 2026-09-26).
   const rememberSessionModel = useCallback((sid: string, m: ModelAlias) => {
     setSessionModels((prev) => new Map(prev).set(sid, m));
-    setSessions((prev) => prev.map((s) => (s.id === sid ? { ...s, model: m } : s)));
+    setSessions((prev) => withSessionModel(prev, sid, m));
   }, []);
 
   // Shared core for any "switch THIS session to model X" flow — Shift+Space
@@ -5145,10 +5146,8 @@ function AppInner() {
         // source; setBinding is in-memory, so we must update it here).
         currentModelId={currentSession?.provider === 'native' || currentSession?.provider === 'antigravity' ? currentSession?.model : undefined}
         // WHY the chat comes from the popup: a switch can answer after the user moved to another chat, and the model belongs to the
-        // chat it was switched in, never whichever chat is on screen by then.
-        onNativeModelChanged={(modelId, switchedSid) => {
-          setSessions((prev) => prev.map((s) => (s.id === switchedSid ? { ...s, model: modelId } : s)));
-        }}
+        // chat it was switched in, never whichever chat is on screen by then (session-model-update.ts).
+        onNativeModelChanged={nativeModelChangedHandler(setSessions)}
         // U11 Summarize and switch: the chat's usual compacting card. The switch
         // call's answer ends it (awaitsResult), never the 3-minute watchdog.
         onNativeSummaryPending={(sid, pending, operationId) => dispatch(pending

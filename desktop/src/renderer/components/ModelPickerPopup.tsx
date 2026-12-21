@@ -141,6 +141,10 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   // WHY a ref of the chat on screen: an answer to a level picked for one chat must not land on another (master's "late answers dropped").
   const liveSessionRef = useRef(sessionId);
   liveSessionRef.current = sessionId;
+  /** Whether the popup moved to another chat since a request for `sid` was sent. WHY one helper for every arm (Antigravity family and
+   *  level, built-in switch, Summarize and switch): a late answer is about the chat it was asked for, so it must never close, or show its
+   *  error or question under, the popup of the chat now on screen. Only a success is still reported, for the chat it was made in. */
+  const movedAway = (sid: string) => liveSessionRef.current !== sid;
   // Enabling fast mode is a paid action (API billing, not Pro/Max subscription) —
   // gate behind an explicit confirmation popup so it can't be flipped accidentally.
   const [fastConfirmOpen, setFastConfirmOpen] = useState(false);
@@ -307,7 +311,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
       // WHY dropped, as the Effort row's answers are: the popup moved to another chat meanwhile, so a failure sentence here would sit under
       // the other chat's list. A success is still told to the app, naming the chat it was switched in (so the model lands there, never on
       // the chat now on screen), but the popup, now the other chat's, is left open.
-      if (liveSessionRef.current !== sid) { if (done.status === 'switched') onNativeModelChanged?.(c.modelId, sid); return; }
+      if (movedAway(sid)) { if (done.status === 'switched') onNativeModelChanged?.(c.modelId, sid); return; }
       if (done.status === 'switched') { onNativeModelChanged?.(c.modelId, sid); onClose(); return; }
       setPickerEpoch((n) => n + 1); // the shared picker folded its list on the pick; reopen it under the message
       // Never close on failure: closing reads as "changed", and it did not. Agy's own words ride in `detail`.
@@ -324,6 +328,8 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     // switched; the answer is a question for the user instead.
     const result = await requestSwitch(c, false, switchSid);
     setNativeSwapping(false);
+    // The same guard as the Antigravity arm: moved to another chat, so no close, no error line, no "summarize first?" question here.
+    if (movedAway(switchSid)) { if (result.status === 'switched') onNativeModelChanged?.(c.modelId, switchSid); return; }
     if (result.status !== 'switched') setPickerEpoch((n) => n + 1);
     if (result.status === 'needs-summary') {
       setSwitchPrompt({ choice: c, state: { kind: 'ask' } });
@@ -372,10 +378,13 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
       // moment too late: the pill must name the model the chat is really on.
       setSwitchPrompt(null);
       onNativeModelChanged?.(prompt.choice.modelId, sid);
-      onClose();
+      // Moved to another chat meanwhile: the popup is that chat's now, so it stays open.
+      if (!movedAway(sid)) onClose();
       return;
     }
     if (switchAbandoned.current) return;
+    // Moved to another chat meanwhile: this chat's failure is not shown under the other chat's popup (its compacting card already ended).
+    if (movedAway(sid)) { setSwitchPrompt(null); return; }
     const message = result.status === 'needs-summary'
       ? switchFailureMessage('cannot-fit', labelFor(currentModelId ?? nativeBinding?.modelId), labelFor(prompt.choice.modelId))
       : switchFailureMessage(result.reason, labelFor(currentModelId ?? nativeBinding?.modelId), labelFor(prompt.choice.modelId), result.detail);
@@ -507,7 +516,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     const done: NativeSwitchResult = await window.claude.native.switchModel(sid, { providerId: 'antigravity', modelId: '', effort: level }, false)
       .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: err?.message ?? String(err) }));
     // The popup moved to another chat meanwhile: this answer is not about the chat on screen (its own pick was reset with the switch).
-    if (liveSessionRef.current !== sid) return;
+    if (movedAway(sid)) return;
     // Stay open on success: agy's own update (sent before this answer, host.setEffort) already shows the level. Closing the menu before the
     // answer keeps the pick (the popup stays mounted while closed), so a reopen shows it until the answer lands. A refusal puts the row back
     // and shows agy's words.

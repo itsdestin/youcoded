@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 import React from 'react';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, screen, waitFor, within, act } from '@testing-library/react';
@@ -10,6 +8,7 @@ import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 import { hasModelPickerPopup } from '../src/shared/session-capabilities';
 import { modelChipFor } from '../src/renderer/components/model-chip';
 import { applyAgySideUpdate, resetAgySideForTests } from '../src/renderer/state/agy-side-store';
+import { nativeModelChangedHandler } from '../src/renderer/state/session-model-update';
 
 // The in-chat model popup for an Antigravity chat: agy's own model list only, switching live through native:switch-model.
 afterEach(() => { cleanup(); resetAgySideForTests(); delete (window as any).claude; });
@@ -229,10 +228,34 @@ describe("the Effort control in an Antigravity chat's popup", () => {
     expect(onNativeModelChanged).toHaveBeenCalledWith('claude-opus-5-5', 'agy-1');
     expect(onClose).not.toHaveBeenCalled(); // the popup is the other chat's now
   });
-  it('the app sets a switched model on the chat named in the answer, not on the chat on screen', () => {
-    const app = readFileSync(join(__dirname, '../src/renderer/App.tsx'), 'utf8');
-    const handler = app.slice(app.indexOf('onNativeModelChanged={'), app.indexOf('onNativeSummaryPending={'));
-    expect(handler).toMatch(/\(modelId, (\w+)\) => \{[\s\S]*s\.id === \1 \?/);
+  it('the app’s handler writes a late switched model onto the chat it was made in, not the chat on screen', async () => {
+    // The real popup wired to the app's own handler over a real session list: switch in agy-1, move to agy-2, then the answer lands.
+    let answer!: (r: unknown) => void;
+    const switchModel = vi.fn(() => new Promise((r) => { answer = r; }));
+    applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });
+    (window as any).claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      modes: { get: vi.fn().mockResolvedValue({ fast: false, effort: 'auto' }), set: vi.fn() },
+      providers: { list: vi.fn().mockResolvedValue([]), catalog: vi.fn().mockResolvedValue(CATALOG) },
+      native: { switchModel, sessionsList: vi.fn().mockResolvedValue([]) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    type Row = { id: string; model: string };
+    let seen: Row[] = [];
+    let moveTo!: (id: string) => void;
+    function Harness() {
+      const [sessions, setSessions] = React.useState<Row[]>([{ id: 'agy-1', model: 'gemini-4-neon' }, { id: 'agy-2', model: 'gemini-4-neon' }]);
+      const [onScreen, setOnScreen] = React.useState('agy-1');
+      seen = sessions; moveTo = setOnScreen;
+      return <ModelPickerPopup open onClose={() => {}} sessionId={onScreen} currentModel={null} onSelectModel={() => {}} sendPtyCommand={() => true}
+        provider="antigravity" currentModelId={sessions.find((s) => s.id === onScreen)?.model} onNativeModelChanged={nativeModelChangedHandler(setSessions)} />;
+    }
+    render(<Harness />);
+    fireEvent.click(await screen.findByText('Claude Opus 5.5'));
+    await waitFor(() => expect(switchModel).toHaveBeenCalled());
+    act(() => moveTo('agy-2'));
+    await act(async () => { answer({ status: 'switched' }); });
+    expect(seen).toEqual([{ id: 'agy-1', model: 'claude-opus-5-5' }, { id: 'agy-2', model: 'gemini-4-neon' }]);
   });
   it("the levels follow agy's next update after a family switch (carbon drops Extra)", async () => {
     applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });
