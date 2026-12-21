@@ -10,10 +10,14 @@ let installed: MediaSupport | null = null;
 export function installMediaSupport(s: MediaSupport | null): void { installed = s; }
 export function getMediaSupport(): MediaSupport | null { return installed; }
 
-export function mediaToolService(): NonNullable<ToolServices['media']> {
+function mediaToolService(): NonNullable<ToolServices['media']> {
   return {
     run: async (req) => installed
       ? installed.runner.run(req)
       : { text: 'Making pictures is not ready yet. Try again in a moment.', isError: true },
   };
 }
+
+/** What a chat's tools get, by host. WHY nothing on the iPhone: making is not offered there yet (capabilities.ts IOS_LOCAL_CAPABILITIES says
+ *  so), but the assistant was still handed the tool, so it could offer a paid picture the app says it cannot make. */
+export function mediaServiceFor(os: 'android' | 'ios' | null): Pick<ToolServices, 'media'> { return os === 'ios' ? {} : { media: mediaToolService() }; }

@@ -9,7 +9,7 @@ import * as path from 'path';
 import { createMediaSupport, MEDIA_READ_REMOTE_MAX_BYTES, type MediaSupport } from '../src/main/media/wiring';
 import { MediaLedger } from '../src/main/media/ledger';
 import { syncMediaTools, mediaTools } from '../src/main/harness/tools/media';
-import { mediaToolService, installMediaSupport } from '../src/main/media/service';
+import { mediaServiceFor, installMediaSupport } from '../src/main/media/service';
 import { sharedDoctrine } from '../src/main/harness/prompts/shared-doctrine';
 import { SessionLiveFacts } from '../src/main/session-live';
 import { SessionRecords } from '../src/main/session-record';
@@ -175,9 +175,9 @@ describe('the native tool', () => {
     expect((await mediaTools()[0].execute({ prompt: 'x' } as any, { ...ctx, services: {} })).isError).toBe(true);
   });
   it('the lazy service answers "not ready" until the runner is installed', async () => {
-    expect((await mediaToolService().run({ sessionId: 's', tool: 'make_picture', args: {}, cwd: '/' })).isError).toBe(true);
+    expect((await mediaServiceFor(null).media!.run({ sessionId: 's', tool: 'make_picture', args: {}, cwd: '/' })).isError).toBe(true);
     installMediaSupport(support);
-    const r = await mediaToolService().run({ sessionId: 's', tool: 'make_picture', args: { prompt: 'x' }, cwd: home });
+    const r = await mediaServiceFor(null).media!.run({ sessionId: 's', tool: 'make_picture', args: { prompt: 'x' }, cwd: home });
     expect(r.text).toMatch(/not ready|not available|Not done/i); // reached the real runner (no chat key for "s")
     expect(r.text).not.toMatch(/not ready yet\. Try again in a moment\./);
   });

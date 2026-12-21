@@ -67,7 +67,8 @@ import { SessionRecords } from './session-record';
 import { setOutsideCommentsModeLookup } from './cc-outside-comments';
 import { setBrowserModeLookup } from './assistant-browser/browser-client';
 import { AudienceFills } from './audience-fill';
-import { mediaToolService } from './media/service';
+import { mediaServiceFor } from './media/service';
+import { hostOs } from './headless/host-bridge';
 import { AgyManager } from './agy/manager';
 import { AgySkillsSync } from './agy/skills-sync';
 import { AgyUsageReader } from './agy/usage';
@@ -462,7 +463,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       ...(deps.browser ? { browser: deps.browser } : {}),
       // Media making (card 267): its presence attaches make_picture (syncMediaTools). The real runner is installed later by
       // registerIpcHandlers (it owns the session-live publisher); until then a call answers "not ready".
-      media: mediaToolService(),
+      ...mediaServiceFor(hostOs()),
       // The Read tool shrinks an over-limit picture before it promises it to the model.
       images: imagePreparer,
       // Task 14 fix pass: same shape as the context/slots (~2295) and
