@@ -239,8 +239,6 @@ export interface ChatGptAuthDeps {
    *  built-in-but-off replacement (YOUCODED_CHATGPT_ROUTE=official). */
   route?: ChatGptRoute;
   fetch?: typeof fetch;
-  /** Experiment-only pre-dispatch reservation; no request data crosses this boundary. */
-  beforeModelRequest?: () => Promise<void>;
   listen?: ListenFn;
   isEncryptionAvailable?: () => boolean | Promise<boolean>;
   now?: () => number;
@@ -414,7 +412,6 @@ export class ChatGptAuth {
   private readonly openExternal: (url: string) => Promise<void>;
   private readonly onSignedIn?: () => void;
   private readonly realFetch: typeof fetch;
-  private readonly beforeModelRequest?: () => Promise<void>;
   private readonly listen: ListenFn;
   private readonly isEncryptionAvailable?: () => boolean | Promise<boolean>;
   private readonly now: () => number;
@@ -487,7 +484,6 @@ export class ChatGptAuth {
     this.openExternal = deps.openExternal;
     this.onSignedIn = deps.onSignedIn;
     this.realFetch = deps.fetch ?? ((input, init) => fetch(input, init));
-    this.beforeModelRequest = deps.beforeModelRequest;
     this.listen = deps.listen ?? ((port, host, handler) => defaultListen(port, host, handler, this.log));
     this.isEncryptionAvailable = deps.isEncryptionAvailable;
     this.now = deps.now ?? (() => Date.now());
@@ -1194,9 +1190,6 @@ export class ChatGptAuth {
       // The account header is the Codex endpoint's; the official one addresses
       // the account through the token alone.
       if (this.route === 'codex') headers.set('chatgpt-account-id', credentials.accountId);
-      // WHY: reserve on each actual send, including the invisible 401 resend;
-      // refusal must happen before diagnostics or the network sees this attempt.
-      await this.beforeModelRequest?.();
       // WHY: only actual sends count, including the wrapper's invisible 401 resend.
       // Credentials never cross the observer boundary; the outgoing body is untouched.
       const attempt = context?.diagnostics?.dispatch(context, init?.body, parent ?? null);

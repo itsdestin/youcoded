@@ -515,7 +515,6 @@
     "execute": 1
   },
   "main/harness/tools/guards.ts": {
-    "lunaFixturePathAllowed": 1,
     "realpathNearestSync": 1
   },
   "main/harness/tools/net-guard.ts": {

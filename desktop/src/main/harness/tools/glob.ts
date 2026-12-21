@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { defineTool, SEARCH_TIMEOUT_MS } from './registry';
 import { fileGlobMatcher, MAX_GLOB_PATTERN } from './file-glob';
 import { cost } from '../../../shared/work-limit';
-import { resolveP, toPosix, shellCwdMissHint, lunaPathRefused } from './guards';
+import { resolveP, toPosix, shellCwdMissHint } from './guards';
 
 // WHY venv + __pycache__ (2026-12-07 harness review): in a Python project `*.py`
 // walked a virtual environment's thousands of installed-library files, which
@@ -121,7 +121,6 @@ export const GlobTool = defineTool({
       return { text: `Glob rejected: the pattern is ${args.pattern.length} characters long and this tool reads up to ${MAX_GLOB_PATTERN}. Use a shorter pattern.`, isError: true };
     }
     const root = resolveP(args.path ?? '.', ctx.cwd);
-    if (lunaPathRefused(root)) return { text: 'Glob rejected: path is outside the Luna experiment fixture.', isError: true };
     // Fix (two independent 2026-08 harness reviews, Grok 4.5 + Qwen 3.8 Max —
     // see guards.ts's WHY block above shellCwdMissHint): a missing search root
     // used to fall silently through walk()'s per-directory try/catch below and

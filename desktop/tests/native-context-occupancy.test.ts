@@ -187,7 +187,7 @@ describe('occupancy after a history rewrite outside a turn', () => {
   // prompt-token count": its other writer is guarded on `lastInputTokens > 0`,
   // so a usage-silent provider never sets it. Latching an estimate here would
   // make it permanent and, since this method can only subtract, monotonically
-  // shrinking — and `planCompaction` reads it through the turn loop, only
+  // shrinking — and compaction planning reads it, only
   // re-estimating when handed 0. A frozen sub-trigger number would stop
   // compaction firing for the rest of the session.
   it('leaves an UNMEASURED session unmeasured — a rewrite must not latch an estimate', () => {
