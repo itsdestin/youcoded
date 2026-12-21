@@ -24,6 +24,7 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
+import { parseStoreText } from '../store-file';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
 import type { SecretsStore } from '../providers/secrets-store';
 import type { PageHome } from '../../shared/pages-types';
@@ -111,9 +112,8 @@ export class PageConnectionsStore {
   // ── Reading ──────────────────────────────────────────────────────────────
 
   /** Throws ConnectionsUnreadableError when the file names a version we do not
-   *  understand. Unparseable JSON reads as EMPTY instead: the worst that costs
-   *  is being asked to approve again, whereas guessing at half a record could
-   *  hand a page a grant nobody gave it. */
+   *  understand. A damaged file is copied aside and reads as EMPTY: the person approves again,
+   *  whereas guessing at half a record could hand a page a grant nobody gave it. */
   async read(): Promise<ConnectionsSnapshot> {
     let raw: string;
     try { raw = await fs.readFile(this.file, 'utf8'); }
@@ -121,7 +121,7 @@ export class PageConnectionsStore {
       if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return { pages: {}, keys: {} };
       throw e;
     }
-    return parseFile(raw);
+    return parseFile(this.file, raw);
   }
 
   /** The approvals recorded for one page, or {} when it has none. */
@@ -244,8 +244,8 @@ export class PageConnectionsStore {
     let refused: string | null = null;
     const ok = await mutateFileUnderLock(this.file, (onDisk) => {
       let cur: ConnectionsFile;
-      try { cur = onDisk === null ? { version: VERSION, pages: {}, keys: {} } : toFile(parseFile(onDisk)); }
-      catch (e) { refused = e instanceof ConnectionsUnreadableError ? e.message : UNKNOWN_VERSION_MESSAGE; return null; }
+      try { cur = onDisk === null ? { version: VERSION, pages: {}, keys: {} } : toFile(parseFile(this.file, onDisk)); }
+      catch (e) { if (!(e instanceof ConnectionsUnreadableError)) throw e; refused = e.message; return null; }
       return mutate(cur) ? JSON.stringify(cur, null, 2) : null;
     });
     if (refused) throw new ConnectionsUnreadableError(refused);
@@ -258,10 +258,9 @@ function toFile(snapshot: ConnectionsSnapshot): ConnectionsFile {
 }
 
 /** One parser, shared by read() and mutate(), so their tolerance cannot drift. */
-function parseFile(raw: string): ConnectionsSnapshot {
-  let parsed: unknown;
-  try { parsed = JSON.parse(raw); } catch { return { pages: {}, keys: {} }; }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { pages: {}, keys: {} };
+function parseFile(file: string, raw: string): ConnectionsSnapshot {
+  const parsed = parseStoreText(file, raw);
+  if (!parsed) return { pages: {}, keys: {} };
   const o = parsed as Partial<ConnectionsFile>;
   // finding 10: a version we do not know refuses EVERYTHING with a plain
   // sentence. Reading the parts that happen to look familiar would be exactly

@@ -8,7 +8,10 @@
 // shim tells the page side the truth — each live socket reports 'closed'.
 import type { PageSocketEvent, PagesBridge } from '../shared/pages-types';
 
-type Invoke = (type: string, payload?: any) => Promise<any>;
+type Invoke = (type: string, payload?: any, opts?: { timeoutMs?: number }) => Promise<any>;
+/** WHY so long: a save that "timed out" while still uploading would be sent again on top of itself.
+ *  A dropped connection still fails it at once. */
+const SAVE_TIMEOUT = { timeoutMs: 10 * 60_000 };
 type Listen = (channel: string, cb: (...args: any[]) => void) => (...args: any[]) => void;
 type Unlisten = (channel: string, cb: (...args: any[]) => void) => void;
 
@@ -21,7 +24,7 @@ export function createRemotePagesBridge(invoke: Invoke, addListener: Listen, rem
     list: () => invoke('pages:list'),
     get: (id: string) => invoke('pages:get', { id }),
     setPinned: (id: string, pinned: boolean) => invoke('pages:set-pinned', { id, pinned }),
-    setData: (id: string, data: unknown) => invoke('pages:set-data', { id, data }),
+    setData: (id: string, data: unknown, edit?: unknown) => invoke('pages:set-data', { id, data, edit }, SAVE_TIMEOUT),
     onChanged: (cb: (pages: any[]) => void) => {
       const handler = addListener('pages:changed', (pages: any) => cb(pages));
       return () => removeListener('pages:changed', handler);

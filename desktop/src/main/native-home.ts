@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { mutateFileUnderLock } from './artifacts/cas-write';
+import { isRecord, parseStoreText, readStoreFile, StoreShapeError } from './store-file';
 import { transcriptSkipReason } from './conversations/lane-guards';
 
 export interface SessionFileInfo {
@@ -23,6 +24,16 @@ export interface SessionFileInfo {
 // up to 3s for the lock (cas-write LOCK_MAX_WAIT_MS), so five attempts ride out
 // ~15s of contention before giving up loudly.
 const LOCK_MAX_RETRIES = 5;
+
+const absentOr = (v: unknown, ok: (x: unknown) => boolean) => v === undefined || v === null || ok(v);
+// What makes a file usable. Anything else is damaged: copied aside, then rebuilt.
+const SHAPES: Record<string, (v: unknown) => boolean> = {
+  'providers.json': (v) => isRecord(v) && absentOr(v.providers, Array.isArray),
+  'mcp.json': (v) => isRecord(v) && absentOr(v.servers, Array.isArray),
+  'permissions.json': (v) => isRecord(v) && absentOr(v.projects, isRecord),
+  'config.json': isRecord,
+};
+const shapeOf = (rel: string) => SHAPES[rel] ?? ((v: unknown) => typeof v === 'object' && v !== null);
 
 /** One JSON value per non-blank line; an unparseable line is skipped
  *  PERMANENTLY (a crash-torn record stays torn on disk; appendSessionLine's
@@ -68,30 +79,13 @@ export class NativeHome {
   }
 
   /**
-   * Read a JSON file relative to ~/.youcoded/. Returns null for a missing or
-   * unparseable file — reads NEVER create the directory (lazy-creation
-   * invariant: ~/.youcoded/ only materializes on the first write).
+   * Read a JSON file relative to ~/.youcoded/. Null for a missing, damaged or unknown-shape file
+   * (only a write of the last refuses); any other I/O error throws, so initialize-on-null callers never write over it.
+   * Reads never create the directory.
    */
   readJson(rel: string): unknown | null {
-    const p = path.join(this.dir, rel);
-    let raw: string;
-    try {
-      raw = fs.readFileSync(p, 'utf8');
-    } catch (e: any) {
-      // ONLY a missing file reads as null. Any other I/O error (EACCES, EIO,
-      // EISDIR…) must RETHROW: a transient error that read as "file absent"
-      // would let an initialize-on-null caller clobber real data on its next
-      // write. Same rethrow-non-ENOENT precedent as central-index.ts readIndex.
-      if (e?.code === 'ENOENT') return null;
-      throw e;
-    }
-    try {
-      return JSON.parse(raw);
-    } catch {
-      // Corrupt JSON reads as "nothing here yet" — the file exists but holds
-      // no usable value, so callers rebuild it (mutateJson does the same).
-      return null;
-    }
+    try { return readStoreFile(path.join(this.dir, rel), shapeOf(rel)) ?? null; }
+    catch (e) { if (e instanceof StoreShapeError) return null; throw e; }
   }
 
   async writeJson(rel: string, value: unknown): Promise<void> {
@@ -124,18 +118,8 @@ export class NativeHome {
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       // mutateFileUnderLock mkdirs the target's parent itself, so the directory
       // is created lazily here on first WRITE — never on read.
-      const ok = await mutateFileUnderLock(p, (onDisk) => {
-        let current: unknown | null = null;
-        if (onDisk !== null) {
-          try {
-            current = JSON.parse(onDisk);
-          } catch {
-            // Corrupt file on disk: treat as absent so the mutate can rebuild it.
-            current = null;
-          }
-        }
-        return JSON.stringify(mutate(current), null, 2);
-      });
+      const ok = await mutateFileUnderLock(p, (onDisk) =>
+        JSON.stringify(mutate(parseStoreText(p, onDisk, shapeOf(rel)) ?? null), null, 2));
       if (ok) return;
     }
     throw new Error(

@@ -12,7 +12,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { readFolders, writeFolders, homeIsAppPrivate, withoutPrivateHome, pathKey, type SavedFolder } from './saved-folders';
+import { readFoldersForUpdate, writeFolders, homeIsAppPrivate, withoutPrivateHome, pathKey, type SavedFolder } from './saved-folders';
 import { folderUsage, noteProjectUsed } from './folder-usage';
 import { getManagedRoots, isRemovedProject } from './sync-spaces/service';
 import { PROJECT_DESCRIPTION_MAX } from '../shared/artifacts/types';
@@ -42,11 +42,14 @@ export function isRemovedFromLists(folderPath: string, saved: SavedFolder[]): bo
 
 /** Saved folders (seeded with Home on first use), then every synced project not already saved. */
 export function listPickerFolders(file?: string): PickerFolder[] {
-  let folders = readFolders(file);
-  if (folders.length === 0 && !homeIsAppPrivate()) {
-    folders = [{ path: os.homedir(), nickname: 'Home', addedAt: Date.now() }];
-    writeFolders(folders, file);
-  }
+  let folders: SavedFolder[] = [];
+  try {
+    folders = readFoldersForUpdate(file);
+    if (folders.length === 0 && !homeIsAppPrivate()) {
+      folders = [{ path: os.homedir(), nickname: 'Home', addedAt: Date.now() }];
+      writeFolders(folders, file);
+    }
+  } catch { /* benign: unreadable right now, so list only the synced projects and write nothing */ }
   // The phone never lists its app-private home (saved-folders.ts → homeIsAppPrivate).
   folders = withoutPrivateHome(folders);
   // A synced project removed on any device leaves this list too (backlog row 10) — saved
@@ -94,7 +97,7 @@ export function listPickerFolders(file?: string): PickerFolder[] {
 export function noteFolderUsed(folderPath: unknown, file?: string): void {
   try {
     if (typeof folderPath !== 'string' || !folderPath) return;
-    const folders = readFolders(file);
+    const folders = readFoldersForUpdate(file);
     const entry = folders.find((f) => keyOf(f.path) === keyOf(folderPath));
     if (entry) {
       entry.lastUsedAt = Date.now();
@@ -111,7 +114,7 @@ export function noteFolderUsed(folderPath: unknown, file?: string): void {
 }
 
 export function addFolder(folderPath: string, nickname: string | undefined, file?: string): SavedFolder {
-  const folders = readFolders(file);
+  const folders = readFoldersForUpdate(file);
   const normalized = path.resolve(folderPath);
   // WHY pathKey (not ===): on Windows/macOS /Users/me/Docs and /Users/me/docs are the same folder,
   // so adding the other spelling must find the saved entry instead of making a second one.
@@ -130,7 +133,7 @@ export function addFolder(folderPath: string, nickname: string | undefined, file
 }
 
 export function removeFolder(folderPath: string, file?: string): boolean {
-  const folders = readFolders(file);
+  const folders = readFoldersForUpdate(file);
   // Case-insensitive on Windows/macOS via pathKey: Project View passes the project's CANONICAL
   // path (lowercase drive, c:\…) while the store holds the path.resolve form (C:\…).
   const samePath = (a: string, b: string) => pathKey(a) === pathKey(b);
@@ -142,7 +145,7 @@ export function removeFolder(folderPath: string, file?: string): boolean {
 }
 
 export function renameFolder(folderPath: string, nickname: string, file?: string): boolean {
-  const folders = readFolders(file);
+  const folders = readFoldersForUpdate(file);
   const normalized = path.resolve(folderPath);
   // WHY pathKey: same case-blind match as add/remove, so the other casing still finds the entry.
   const entry = folders.find((f) => pathKey(f.path) === pathKey(normalized));
@@ -153,7 +156,7 @@ export function renameFolder(folderPath: string, nickname: string, file?: string
 }
 
 export function setFolderDescription(folderPath: string, description: string, file?: string): boolean {
-  const folders = readFolders(file);
+  const folders = readFoldersForUpdate(file);
   const normalized = path.resolve(folderPath);
   // WHY pathKey: same case-blind match as add/remove, so the other casing still finds the entry.
   const entry = folders.find((f) => pathKey(f.path) === pathKey(normalized));

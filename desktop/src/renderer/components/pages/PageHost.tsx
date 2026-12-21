@@ -46,18 +46,20 @@ import { useDismissTop, useEscClose } from '../../hooks/use-esc-close';
 import { useNarrowViewport } from '../../hooks/use-narrow-viewport';
 import { onePaneLayout } from '../../device';
 import { isWorkbenchDocument, workbenchScreenFrame } from '../../workbench-mode';
-import { Button, LoadingState, ErrorState, SectionLabel, Tooltip } from '../ui';
+import { Button, Callout, LoadingState, ErrorState, SectionLabel, Tooltip } from '../ui';
 import { ON_INSET_CONTROL } from '../header/control-states';
 import { ScreenBand } from '../ScreenBand';
 import type { PageDocument, PageFetchRequest, PageFetchResult, PageHome, PageLoadFailure, PageProgramResult, PageSummary, PagesBridge, PlaidRequest, PlaidResult } from '../../../shared/pages-types';
-import { MAX_PAGE_DATA_BYTES, MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, MAX_PINNED_PAGES, OFFICE_PAGE_ID, PAGE_CHATS_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
+import { MAX_PAGE_PROGRAM_INPUT, MAX_PAGE_SESSION_PROMPT, MAX_PINNED_PAGES, OFFICE_PAGE_ID, PAGE_CHATS_REFUSED, PAGE_PROGRAM_REFUSED, PAGE_SESSION_HIDDEN_CHARS, PAGE_SESSION_REFUSED } from '../../../shared/pages-types';
 import { OfficeView } from '../office/OfficeView';
 import { HOME_TAB, officeDocFor, previewOfficeComments, previewOfficeTabs, revealInline, selectTab, useOfficeTabs } from '../office/office-store';
 import { OfficeAlerts } from '../office/OfficeAlerts';
 import { PageGlyph, PagesIcon, PinGlyph } from './page-icons';
+import { copyText } from '../context-menu/clipboard';
 import { PagesEmptyCard } from './PagesEmptyCard';
 import type { PageStartSessionRequest } from './PageCreateDialog';
 import { usePages, setPagePinned, refreshPages } from './use-pages';
+import { discardPageSave, flushPageSave, queuePageSave, retryPageSave, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded, type SaveProblem } from './page-saves';
 import { usePageSockets } from './use-page-sockets';
 import { PAGE_EDGES_MESSAGE, PAGE_KIT_CSS } from './page-kit';
 import { PageApproval, needsApproval } from './page-connections';
@@ -246,14 +248,6 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // The data the page in the frame is known to hold, so an outside change can
   // be told apart from the echo of the page's own save (see the onData effect).
   const frameDataRef = useRef<string>('null');
-  // True while the page's own save is waiting to be written (the 500 ms
-  // debounce, then the write itself). WHY: any pages broadcast in that window
-  // — a page's request updating its "Updated now" stamp is enough — re-read
-  // the file from disk, found the OLD data, saw it differ from the frame's,
-  // and posted it in: the Home page's remote flickered closed and open again
-  // (round 4 testing). Disk is stale until the save lands, so nothing is
-  // posted in until then.
-  const savingRef = useRef(false);
   // Read by the frame's message handler without re-registering it (which would
   // flush a pending save): the page document the gate also reads, and App's
   // latest start-session callback.
@@ -288,12 +282,15 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     bridge.get(pageId).then((r) => {
       if (cancelled) return;
       if (r.ok) {
-        try { frameDataRef.current = JSON.stringify(r.page.data ?? null); } catch { frameDataRef.current = 'null'; }
+        // Data still waiting to be saved is newer than the file.
+        const unsaved = unsavedPageData(pageId);
+        const data = unsaved ? unsaved.data : r.page.data;
+        try { frameDataRef.current = JSON.stringify(data ?? null); } catch { frameDataRef.current = 'null'; }
         // Read at this moment (not a dependency): the page is born see-through or not.
         const seeNow = paneIsGlass();
         // The policy the document carries is built from THIS page's connections
         // (design §6), so a page that reaches nothing gets the tightest one.
-        setLoad({ state: 'ready', page: r.page, doc: prepareHostedDocument(r.page.html, readThemeCss(document.documentElement, seeNow), PAGE_KIT_CSS, r.page.data, r.page.connections ?? [], seeNow) });
+        setLoad({ state: 'ready', page: r.page, doc: prepareHostedDocument(r.page.html, readThemeCss(document.documentElement, seeNow), PAGE_KIT_CSS, data, r.page.connections ?? [], seeNow) });
       } else setLoad({ state: 'failed', failure: r.failure });
     }, () => {
       if (!cancelled) setLoad({ state: 'failed', failure: { kind: 'unreadable', message: 'The page could not be read.' } });
@@ -306,25 +303,13 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // use the same sandbox), so a type-only filter would let a previewed file
   // write page data — the check is e.source (review F4), and an answer goes
   // back to that same window and nowhere else.
-  //   · save  — debounced so a page that saves on every keystroke writes once
-  //             per pause; last write wins.
+  //   · save  — queued in page-saves, which debounces, retries and keeps what
+  //             is not yet on disk.
   //   · fetch — forwarded to pages.fetch, which is where the approvals are
   //             checked. The renderer never holds the credential (design §4),
   //             and only the four known fields are passed on.
   useEffect(() => {
     if (load.state !== 'ready' || pageId === null) return;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-    let pending: unknown = undefined;
-    const flush = () => {
-      timer = null;
-      if (pending === undefined) return;
-      const data = pending; pending = undefined;
-      const write = pagesBridge()?.setData(pageId, data);
-      if (!write) { savingRef.current = false; return; }
-      // A newer save arriving while this one is written keeps the flag up.
-      write.then(() => { if (timer === null && pending === undefined) savingRef.current = false; },
-        () => { if (timer === null && pending === undefined) savingRef.current = false; });
-    };
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frameRef.current?.contentWindow) return;
       const d = e.data as { type?: unknown; data?: unknown; id?: unknown; url?: unknown; method?: unknown; headers?: unknown; body?: unknown; as?: unknown; socket?: unknown; request?: unknown; top?: unknown; bottom?: unknown } | null;
@@ -477,16 +462,14 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       if (d.type !== PAGE_DATA_SET_MESSAGE) return;
       let json = '';
       try { json = JSON.stringify(d.data ?? null); } catch { return; }
-      if (json.length > MAX_PAGE_DATA_BYTES) return; // main refuses it too; no point posting
       frameDataRef.current = json;
-      savingRef.current = true;
-      pending = d.data ?? null;
-      if (timer === null) timer = setTimeout(flush, 500);
+      queuePageSave(pageId, loadedPageRef.current?.name ?? pageId, d.data ?? null, json);
     };
     window.addEventListener('message', onMessage);
-    return () => { window.removeEventListener('message', onMessage); if (timer !== null) { clearTimeout(timer); flush(); } };
+    return () => { window.removeEventListener('message', onMessage); flushPageSave(pageId); };
   }, [load.state, pageId, dismissTop]);
 
+  const supersededSaves = usePageSaveSuperseded();
   // A page's data can change under it — the same page open in another window,
   // or a sync arrival — and `youcoded.onData` is the page's way of hearing
   // about it. Any pages:changed broadcast means a file under Pages/ moved, so
@@ -495,13 +478,14 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // nothing and cannot loop.
   useEffect(() => {
     if (load.state !== 'ready' || pageId === null) return;
-    // The page's own save has not landed: disk is older than the frame.
-    if (savingRef.current) return;
+    // The page's own save has not landed: disk is older than the frame. WHY it matters: any
+    // pages broadcast would otherwise post the old data back in over what is on screen.
+    if (unsavedPageData(pageId)) return;
     const bridge = pagesBridge();
     if (!bridge) return;
     let cancelled = false;
     bridge.get(pageId).then((r) => {
-      if (cancelled || !r.ok || savingRef.current) return;
+      if (cancelled || !r.ok || unsavedPageData(pageId)) return;
       let json = '';
       try { json = JSON.stringify(r.page.data ?? null); } catch { return; }
       if (json === frameDataRef.current) return;
@@ -509,7 +493,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       frameRef.current?.contentWindow?.postMessage({ type: PAGE_DATA_MESSAGE, data: r.page.data ?? null }, '*');
     }, () => { /* the next broadcast tries again */ });
     return () => { cancelled = true; };
-  }, [pages, load.state, pageId]);
+  }, [pages, load.state, pageId, supersededSaves]);
 
   // Live theme: watch the host document and post the fresh tokens in.
   useEffect(() => {
@@ -527,6 +511,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // Named loadedPage, not loaded: `loaded` is the list store's "has the list
   // arrived" flag (first-run landing, merged from master 2026-09-23).
   const loadedPage = load.state === 'ready' ? load.page : null;
+  // The open page's problem first; one from a page since closed or deleted still shows.
+  const saveProblems = usePageSaveProblems();
+  const saveProblem = saveProblems.find((p) => p.pageId === pageId) ?? saveProblems[0];
   const awaitingApproval = needsApproval(loadedPage ?? summary);
   // "Closing the page stops it running" (the approved program card): a page with an approved program line
   // asks the app to stop what it started whenever its frame goes away — closed, switched to another page, or
@@ -724,6 +711,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
             </div>
           )}
           {open && <>
+          {saveProblem && <PageSaveNotice problem={saveProblem} />}
           {/* Photo-only marks: the view once its list has loaded, or the page once it is ready. */}
           {load.state === 'idle' && loaded && !failed && !isOffice && !listOnTop && <ScreenMark name="pages" />}
           {load.state === 'ready' && pageId && <ScreenMark name={`pages/${pageFocus ? 'focus' : 'page'}/${pageId}`} />}
@@ -768,6 +756,24 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       </div>
     </div>
     </>
+  );
+}
+
+/** Data that is not on disk yet: still retrying, or (final) held until copied or discarded. */
+function PageSaveNotice({ problem }: { problem: SaveProblem }) {
+  const text = `Latest changes to “${problem.name}” are not saved. ${problem.message}`;
+  const copy = { label: 'Copy unsaved data', onClick: () => { void copyText(JSON.stringify(unsavedPageData(problem.pageId)?.data ?? null)); } };
+  return (
+    <div className="absolute inset-x-0 top-0 z-10 p-3">
+      {problem.final ? (
+        <Callout tone="danger" role="alert" actions={<>
+          <Button variant="secondary" size="sm" onClick={() => discardPageSave(problem.pageId)}>Discard</Button>
+          <Button variant="primary" size="sm" onClick={copy.onClick}>{copy.label}</Button>
+        </>}>{text}</Callout>
+      ) : (
+        <ErrorState message={`${text} Still trying.`} onRetry={() => retryPageSave(problem.pageId)} moreActions={[copy]} />
+      )}
+    </div>
   );
 }
 

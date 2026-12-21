@@ -15,6 +15,7 @@ import { sendToClient, clientOwnerKey, type RemotePagesClient } from '../src/mai
 import { findChannel, serveRemoteChannel } from '../src/main/ipc/channel-table';
 import { LIVE_LIMITS, type LiveWsLike } from '../src/main/pages/page-live-socket';
 import { createRemotePagesBridge } from '../src/renderer/remote-pages-bridge';
+import { MESSAGE_KIND } from '../src/renderer/remote-shim';
 import type { PageSocketEvent } from '../src/shared/pages-types';
 
 const KEY = 'ha-long-lived-token-value';
@@ -148,6 +149,13 @@ describe('the remote shim\'s live sockets', () => {
     expect(heard).toEqual([{ socket: (a as any).socket, kind: 'state', state: 'closed', why: 'Lost the connection to your computer.' }]);
     r.connectionLost();
     expect(heard).toHaveLength(1); // told once
+  });
+
+  it('gives a page save long enough to upload, so it is never sent again on top of itself', async () => {
+    const { r, invoke } = rig();
+    await r.bridge.setData('p', 1, { ageMs: 0 });
+    expect(invoke).toHaveBeenCalledWith('pages:set-data', { id: 'p', data: 1, edit: { ageMs: 0 } }, { timeoutMs: 600_000 });
+    expect(MESSAGE_KIND['pages:set-data']).toBe('user-action');
   });
 
   it('forgets a socket the page closed, and passes pushed events to listeners', async () => {

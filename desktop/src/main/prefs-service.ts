@@ -14,7 +14,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { PERMISSION_OVERRIDES_DEFAULT } from '../shared/types';
-import { atomicWrite } from './atomic-write';
+import { atomicWrite, atomicWriteSync } from './atomic-write';
+import { readStoreFile, readStoreFileAsync } from './store-file';
 
 // ─── Session defaults (~/.claude/youcoded-defaults.json) ─────────────────────
 
@@ -112,10 +113,8 @@ export function writeDefaults(updates: Record<string, any>, file = defaultsFileP
 
 async function writeDefaultsNow(updates: Record<string, any>, file: string): Promise<Record<string, any> | null> {
   try {
-    let current: Record<string, any> = defaultsInitial();
-    try {
-      current = withOverrideDefaults(JSON.parse(await fs.promises.readFile(file, 'utf-8')));
-    } catch { /* no file yet, or unreadable: start from the built-in defaults */ }
+    const saved = await readStoreFileAsync(file); // unreadable throws, so nothing is written
+    const current: Record<string, any> = saved ? withOverrideDefaults(saved) : defaultsInitial();
     const merged = { ...current, ...updates };
     if (updates && updates.permissionOverrides) {
       merged.permissionOverrides = { ...current.permissionOverrides, ...updates.permissionOverrides };
@@ -141,13 +140,15 @@ function gamePrefsFilePath(): string {
 }
 
 function readGamePrefs(file: string): Record<string, any> {
-  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+  try { return readStoreFile(file) ?? {}; }
   catch { return {}; }
 }
 
-function writeGamePrefs(data: Record<string, any>, file: string): boolean {
-  try { fs.writeFileSync(file, JSON.stringify(data, null, 2)); return true; }
-  catch { return false; }
+function updateGamePrefs(key: string, value: unknown, file: string): boolean {
+  try {
+    atomicWriteSync(file, JSON.stringify({ ...readStoreFile(file), [key]: value }, null, 2));
+    return true;
+  } catch { return false; }
 }
 
 export function getFavorites(file = gamePrefsFilePath()): unknown[] {
@@ -155,9 +156,7 @@ export function getFavorites(file = gamePrefsFilePath()): unknown[] {
 }
 
 export function setFavorites(favorites: unknown, file = gamePrefsFilePath()): boolean {
-  const data = readGamePrefs(file);
-  data.favorites = favorites;
-  return writeGamePrefs(data, file);
+  return updateGamePrefs('favorites', favorites, file);
 }
 
 export function getIncognito(file = gamePrefsFilePath()): boolean {
@@ -165,7 +164,5 @@ export function getIncognito(file = gamePrefsFilePath()): boolean {
 }
 
 export function setIncognito(incognito: unknown, file = gamePrefsFilePath()): boolean {
-  const data = readGamePrefs(file);
-  data.incognito = incognito;
-  return writeGamePrefs(data, file);
+  return updateGamePrefs('incognito', incognito, file);
 }

@@ -26,6 +26,7 @@ import os from 'os';
 import { execFile } from 'child_process';
 import { acquireOwnedLock, pidExists, type LockHandle } from './owned-lock';
 import { atomicWrite as atomicWriteAsync } from './atomic-write';
+import { readStoreFile } from './store-file';
 import { promisify } from 'util';
 import {
   type BackendInstance,
@@ -348,7 +349,9 @@ export class SyncService extends EventEmitter {
    * on first read if storage_backends array is missing.
    */
   private getBackendInstances(): BackendInstance[] {
-    const config = this.readJson(this.configPath) || {};
+    let config: any;
+    try { config = readStoreFile(this.configPath) ?? {}; }
+    catch { return []; } // never migrate over a file we could not read
     if (config.storage_backends && Array.isArray(config.storage_backends)) {
       return config.storage_backends;
     }
@@ -1256,7 +1259,7 @@ export class SyncService extends EventEmitter {
       const detected = probeBackends ? await this.autoDetectBackend() : null;
       if (detected) {
         try {
-          const config = this.readJson(this.configPath) || {};
+          const config = readStoreFile(this.configPath) ?? {}; // throws rather than replace it
           config.PERSONAL_SYNC_BACKEND = detected;
           this.atomicWrite(this.configPath, JSON.stringify(config, null, 2));
           this.logBackup('INFO', `Auto-detected sync backend: ${detected}`, 'sync.health');

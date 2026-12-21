@@ -1,6 +1,8 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { atomicWriteSync } from './atomic-write';
+import { readStoreFile } from './store-file';
 
 // Persisted alongside youcoded-remote.json and youcoded-favorites.json in
 // ~/.claude/ so it survives app reinstalls. This file is the single source of
@@ -53,13 +55,9 @@ export function loadConfigSync(): PerformanceConfig {
 // unknown keys so future app versions don't lose data they wrote. Creates the
 // directory and file if they don't exist yet.
 export function writeConfig(next: { preferPowerSaving: boolean }): void {
-  // Read current raw first so we can merge rather than overwrite.
-  const current = loadConfigSync();
-  const merged = { ...current.raw, preferPowerSaving: next.preferPowerSaving };
-  const dir = path.dirname(configPath);
-  // recursive:true is a no-op if the directory already exists.
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(configPath, JSON.stringify(merged, null, 2), 'utf8');
+  // Merge over what is on disk; an unreadable file throws rather than being replaced.
+  const merged = { ...readStoreFile(configPath), preferPowerSaving: next.preferPowerSaving };
+  atomicWriteSync(configPath, JSON.stringify(merged, null, 2));
 }
 
 // ---------------------------------------------------------------------------

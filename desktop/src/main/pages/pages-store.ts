@@ -15,20 +15,34 @@
 // it; page.html has none, so the sync policy stands: the checked-out file wins
 // and the copy is removed. All folding and writing goes through
 // mutateFileUnderLock, like the naming store.
+import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
+import { isRecord, keepDamagedCopy, parseStoreText, StoreShapeError } from '../store-file';
 import { fingerprint, parseConnections, withApprovedAddress } from './page-connections';
 import { approvalKey, savedKeyId, type ConnectionsSnapshot, type PageConnectionsStore, hashHtml } from './connections-store';
 import { hashProgramFileCached } from './page-program';
 import { parsePageCustomIcon } from '../../shared/page-custom-icon';
 import type {
   PageConnection, PageConnectionStatus, PageDocument, PageHome, PageIcon,
-  PageLoadFailure, PageRefreshState, PageSummary,
+  PageEdit, PageLoadFailure, PageRefreshState, PageSaveResult, PageSummary,
 } from '../../shared/pages-types';
-import { MAX_PAGE_DATA_BYTES, MAX_PINNED_PAGES, OFFICE_PAGE_ID, OFFICE_PAGE_SUMMARY } from '../../shared/pages-types';
+import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG, MAX_PINNED_PAGES, OFFICE_PAGE_ID, OFFICE_PAGE_SUMMARY } from '../../shared/pages-types';
 
 export const PAGES_DIR = 'Pages';
+const SAVE_ATTEMPTS = 3;
+const isDataEnvelope = (v: unknown): v is Record<string, unknown> => isRecord(v) && 'data' in v;
+const anyShape = () => true;
+/** A file is from a device whose clock may run fast: a stamp this far ahead is not believed. */
+const CLOCK_SLACK_MS = 60_000;
+
+/** Is what is on disk later than `time`? Data written without a `savedAt` is dated by the file. */
+async function newerThan(file: string, savedAt: unknown, time: number): Promise<boolean> {
+  let stamp = typeof savedAt === 'string' ? Date.parse(savedAt) : NaN;
+  if (Number.isNaN(stamp)) stamp = (await fs.stat(file)).mtimeMs;
+  return stamp > time && stamp <= Date.now() + CLOCK_SLACK_MS;
+}
 const PINS_DIR = '.pins';
 const ICONS: ReadonlySet<string> = new Set(['page', 'timer', 'notes', 'paint', 'chart', 'calendar', 'list', 'game', 'money']);
 // "<base> (from <device>, <date>).<ext>" — the transport's conflict-copy shape
@@ -285,7 +299,10 @@ export class PagesStore {
     const summaries = await this.list();
     const summary = summaries.find((s) => s.id === id);
     if (!summary) return { ok: false, failure: { kind: 'missing', message: 'This page is no longer in your library.' } };
-    const data = await this.readData(loc.dir);
+    let data: unknown;
+    // Not "no data": a page given nothing would save over what is there.
+    try { data = await this.readData(loc.dir); }
+    catch { return { ok: false, failure: { kind: 'unreadable', message: 'The page’s saved data could not be read.' } }; }
     return { ok: true, page: { ...summary, html, data } };
   }
 
@@ -298,27 +315,61 @@ export class PagesStore {
 
   private async readData(dir: string): Promise<unknown | null> {
     await this.foldJsonCopies(dir, 'data.json', 'savedAt');
+    const file = path.join(dir, 'data.json');
     let raw: string;
-    try { raw = await fs.readFile(path.join(dir, 'data.json'), 'utf8'); } catch { return null; }
-    try {
-      const env = JSON.parse(raw) as { savedAt?: unknown; data?: unknown };
-      return env && typeof env === 'object' && 'data' in env ? env.data ?? null : null;
-    } catch { return null; }
+    try { raw = await fs.readFile(file, 'utf8'); }
+    catch (e) { if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return null; throw e; }
+    const value = this.parsePageFile(file, raw, anyShape);
+    return isDataEnvelope(value) ? value.data ?? null : null;
   }
 
-  async setData(id: string, data: unknown): Promise<{ ok: true } | { ok: false; message: string }> {
-    const loc = await this.locate(id);
-    if (!loc) return { ok: false, message: 'This page is no longer in your library.' };
+  /** Copies of damaged page files stay out of Pages/, which is synced and may be a project's repository. */
+  private parsePageFile(file: string, raw: string | null, isShape?: (v: unknown) => boolean): any {
+    return parseStoreText(file, raw, isShape, this.copyDir(file));
+  }
+
+  private copyDir(file: string): string {
+    const where = createHash('sha256').update(path.dirname(file)).digest('hex').slice(0, 16);
+    return path.join(this.deps.localFallbackDir(), 'damaged-page-data', where);
+  }
+
+  /** data.json about to be replaced: anything but the app's own envelope is copied first. */
+  private replacingData(file: string, raw: string | null): any {
+    const value = this.parsePageFile(file, raw, anyShape);
+    if (value !== undefined && !isDataEnvelope(value)) keepDamagedCopy(file, raw!, this.copyDir(file));
+    return value;
+  }
+
+  async setData(id: string, data: unknown, edit?: PageEdit): Promise<PageSaveResult> {
+    // Not final: a page being rewritten can be briefly unlisted.
+    const gone: PageSaveResult = { ok: false, message: 'This page is no longer in your library.', gone: true };
+    const savedAt = new Date(Date.now() - Math.max(0, edit?.ageMs ?? 0)).toISOString();
     let body: string;
-    try { body = JSON.stringify({ savedAt: new Date().toISOString(), data }); }
-    catch { return { ok: false, message: 'The page tried to save something that is not plain data.' }; }
-    if (Buffer.byteLength(body, 'utf8') > MAX_PAGE_DATA_BYTES) {
-      return { ok: false, message: 'The page tried to save more than 1 MB; that is more than a page may keep.' };
+    try { body = JSON.stringify({ savedAt, data }); }
+    catch { return { ok: false, message: 'The page tried to save something that is not plain data.', final: true }; }
+    if (Buffer.byteLength(body, 'utf8') > MAX_PAGE_DATA_BYTES) return { ok: false, message: PAGE_DATA_TOO_BIG, final: true };
+    try {
+      const loc = await this.locate(id);
+      // The second check keeps a save from re-creating the folder of a deleted page.
+      if (!loc || !await pathExists(path.join(loc.dir, 'page.html'))) return gone;
+      const target = path.join(loc.dir, 'data.json');
+      // Retried here too: this outlives a window that closes mid-save.
+      for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt++) {
+        this.deps.noteOwnWrite?.(target);
+        let superseded = false;
+        const ok = await mutateFileUnderLock(target, async (onDisk) => {
+          const disk = this.replacingData(target, onDisk);
+          superseded = !!edit && disk !== undefined && !(edit.after && disk?.savedAt === edit.after)
+            && await newerThan(target, disk?.savedAt, Date.parse(savedAt));
+          return superseded ? null : body;
+        });
+        if (superseded) return { ok: false, superseded: true, message: 'This page was changed somewhere else since this edit.' };
+        if (ok) return { ok: true, savedAt };
+      }
+      return { ok: false, message: 'The page data file is busy.' };
+    } catch (e) {
+      return { ok: false, message: `The page data file could not be written (${(e as NodeJS.ErrnoException)?.code ?? 'unknown error'}).` };
     }
-    const target = path.join(loc.dir, 'data.json');
-    this.deps.noteOwnWrite?.(target);
-    const ok = await mutateFileUnderLock(target, () => body);
-    return ok ? { ok: true } : { ok: false, message: 'The page data file is busy; try again in a moment.' };
   }
 
   // ── Pins (per device) ────────────────────────────────────────────────────
@@ -345,8 +396,8 @@ export class PagesStore {
       const target = this.pinsPath();
       this.deps.noteOwnWrite?.(target);
       await mutateFileUnderLock(target, (onDisk) => {
-        let cur: string[] = [];
-        try { const j = onDisk ? JSON.parse(onDisk) as { pinned?: unknown } : {}; cur = Array.isArray(j.pinned) ? j.pinned.filter((x): x is string => typeof x === 'string') : []; } catch { cur = []; }
+        const saved = this.parsePageFile(target, onDisk, (v) => isRecord(v) && Array.isArray(v.pinned));
+        const cur: string[] = saved?.pinned.filter((x: unknown): x is string => typeof x === 'string') ?? [];
         const set = new Set(cur);
         if (pinned) {
           if (set.has(id)) return null;
@@ -370,6 +421,7 @@ export class PagesStore {
     const copies = await this.conflictCopies(dir, base);
     if (copies.length === 0) return;
     const canonical = path.join(dir, base);
+    let unknown = false;
     const folded = await mutateFileUnderLock(canonical, (onDisk) => {
       let best: { text: string; stamp: number; file: string | null } = { text: onDisk ?? '', stamp: stampOf(onDisk, stampField), file: null };
       for (const c of copies) {
@@ -377,13 +429,24 @@ export class PagesStore {
         const s = stampOf(text, stampField);
         if (s > best.stamp) best = { text, stamp: s, file: c.file };
       }
+      if (onDisk !== null) {
+        // A canonical file about to lose to a copy is kept first if it is not the app's own; a
+        // manifest of an unknown shape is left alone.
+        try {
+          if (base !== 'data.json') this.parsePageFile(canonical, onDisk);
+          else if (best.file === null) return null;
+          else this.replacingData(canonical, onDisk);
+        }
+        catch (e) { if (e instanceof StoreShapeError) { unknown = true; return null; } throw e; }
+      }
       // Return null when the canonical file already holds the winner.
       return best.file === null ? null : best.text;
     });
     // WHY: false means the lock timed out and nothing was written, so a copy with
     // the newer save has not been folded in yet. Keep the copies and retry next read.
-    if (!folded) return;
-    for (const c of copies) await fs.rm(c.file, { force: true }).catch(() => {});
+    if (!folded || unknown) return;
+    // A damaged conflict copy is left where it is.
+    for (const c of copies) if (stampOf(c.text, stampField) >= 0) await fs.rm(c.file, { force: true }).catch(() => {});
   }
 
   /** page.html has no stamp: the sync policy stands (remote wins), so our

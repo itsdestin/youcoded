@@ -28,6 +28,27 @@ async function renameOverTarget(from: string, to: string): Promise<void> {
   }
 }
 
+// Renaming over the path itself would turn a symlinked settings file into a plain one, and a new
+// temp file has the default mode, so both are taken from the file being replaced.
+function existing(target: string, mode?: number): { target: string; mode?: number } {
+  try {
+    const kept = fs.statSync(target).mode & 0o777;
+    return { target: fs.realpathSync(target), mode: mode ?? kept };
+  } catch {
+    return { target, mode }; // benign: no file yet, so there is nothing to keep
+  }
+}
+
+// The async writer's form: it runs on busy paths, so it must not block.
+async function existingAsync(target: string, mode?: number): Promise<{ target: string; mode?: number }> {
+  try {
+    const kept = (await fs.promises.stat(target)).mode & 0o777;
+    return { target: await fs.promises.realpath(target), mode: mode ?? kept };
+  } catch {
+    return { target, mode }; // benign: no file yet, so there is nothing to keep
+  }
+}
+
 /** Atomic write via temp file + rename (same directory, so the same filesystem). Creates the folder.
  *  A failed write removes its temp file and rethrows.
  *
@@ -36,15 +57,31 @@ async function renameOverTarget(from: string, to: string): Promise<void> {
  *  then REPLACED a private file (~/.claude.json, which holds decrypted MCP keys) with a
  *  world-readable one. The mode is also applied explicitly after the write, because the process
  *  umask can only remove bits at creation, and some filesystems ignore the creation mode. */
-export async function atomicWrite(target: string, content: string, opts?: { mode?: number }): Promise<void> {
+export async function atomicWrite(path_: string, content: string, opts?: { mode?: number }): Promise<void> {
+  const { target, mode } = await existingAsync(path_, opts?.mode);
   const tmpPath = `${target}.tmp.${process.pid}.${atomicWriteSeq++}`;
   await fs.promises.mkdir(path.dirname(target), { recursive: true });
   try {
-    await fs.promises.writeFile(tmpPath, content, opts?.mode !== undefined ? { encoding: 'utf8', mode: opts.mode } : 'utf8');
-    if (opts?.mode !== undefined && process.platform !== 'win32') await fs.promises.chmod(tmpPath, opts.mode);
+    await fs.promises.writeFile(tmpPath, content, mode !== undefined ? { encoding: 'utf8', mode } : 'utf8');
+    if (mode !== undefined && process.platform !== 'win32') await fs.promises.chmod(tmpPath, mode);
     await renameOverTarget(tmpPath, target);
   } catch (err) {
     await fs.promises.rm(tmpPath, { force: true }).catch(() => {});
+    throw err;
+  }
+}
+
+/** atomicWrite for callers that must stay synchronous. */
+export function atomicWriteSync(path_: string, content: string, opts?: { mode?: number }): void {
+  const { target, mode } = existing(path_, opts?.mode);
+  const tmpPath = `${target}.tmp.${process.pid}.${atomicWriteSeq++}`;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  try {
+    fs.writeFileSync(tmpPath, content, mode !== undefined ? { encoding: 'utf8', mode } : 'utf8');
+    if (mode !== undefined && process.platform !== 'win32') fs.chmodSync(tmpPath, mode);
+    fs.renameSync(tmpPath, target);
+  } catch (err) {
+    fs.rmSync(tmpPath, { force: true });
     throw err;
   }
 }

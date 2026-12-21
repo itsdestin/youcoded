@@ -3,11 +3,12 @@
 // import flow rewrites an entry's path when a folder is MOVED into
 // ~/YouCoded/Projects/) can share one reader/writer instead of duplicating the
 // file format. The file is a bare JSON array of SavedFolder.
-import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
 import type { SavedFolder } from '../shared/prefs-types';
+import { atomicWriteSync } from './atomic-write';
+import { readStoreFile } from './store-file';
 export type { SavedFolder };
 
 /** True on the phone (the only host started headless). WHY (card #213, Destin 2026-11-08): there,
@@ -28,34 +29,20 @@ function foldersFilePath(): string {
   return path.join(os.homedir(), '.claude', 'youcoded-folders.json');
 }
 
+/** For display: an unreadable list shows as empty. */
 export function readFolders(file: string = foldersFilePath()): SavedFolder[] {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf-8'));
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  try { return readFoldersForUpdate(file); } catch { return []; }
 }
 
+/** For anything that writes the list back: throws if it cannot be read right now. */
+export function readFoldersForUpdate(file: string = foldersFilePath()): SavedFolder[] {
+  return readStoreFile<SavedFolder[]>(file, Array.isArray) ?? [];
+}
+
+// Atomic, because the dev instance and the built app share ~/.claude. There is no lock: two
+// writers at once can still lose one change.
 export function writeFolders(folders: SavedFolder[], file: string = foldersFilePath()): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  // Temp-file + rename: the import flow widened this store's writers, and the
-  // dev instance and built app share ~/.claude. rename is atomic, so a
-  // concurrent reader (readFolders) never sees a half-written file. The tmp
-  // name is unique per writer (pid + time) — a fixed `.tmp` would let two
-  // concurrent processes interleave writes to the SAME tmp path.
-  // NOTE: the store is best-effort read-modify-write (no file lock like
-  // central-index's mutateFileUnderLock) — deliberate given the low write
-  // rate, not an oversight.
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(folders, null, 2));
-  try {
-    fs.renameSync(tmp, file);
-  } catch (e) {
-    // Don't leave the orphaned tmp behind on a failed rename.
-    try { fs.rmSync(tmp, { force: true }); } catch { /* best-effort */ }
-    throw e;
-  }
+  atomicWriteSync(file, JSON.stringify(folders, null, 2));
 }
 
 /** The ONE way to compare two folder paths for "same folder".
@@ -78,7 +65,7 @@ function samePath(a: string, b: string): boolean {
  *  false when no entry matched — callers treat that as fine (the folder may
  *  never have been saved; the managed-projects merge will list it anyway). */
 export function updateFolderPath(oldPath: string, newPath: string, file: string = foldersFilePath()): boolean {
-  const folders = readFolders(file);
+  const folders = readFoldersForUpdate(file);
   const entry = folders.find(f => samePath(f.path, oldPath));
   if (!entry) return false;
   entry.path = path.resolve(newPath);
