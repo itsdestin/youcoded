@@ -1157,7 +1157,11 @@ export function registerIpcHandlers(
   // so the reducer can distinguish clean shutdowns from 'session-died' cases.
   sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
     startAfter.delete(sessionId); resumedWithOwnModes.delete(sessionId);
-    void claudeQueues?.forget(sessionId).catch(error => log('WARN','ClaudeQueue','Queue close failed',{error:String(error)}));
+    void claudeQueues?.forget(sessionId).catch(error => {
+      // WHY (shutdown noise): quitting closes every queue first, so each session's own tidy-up then finds its queue already gone ("Unknown queue"): the job is done, not failed
+      if (sessionManager.isShuttingDown() && /Unknown queue/.test(String(error))) log('INFO','ClaudeQueue','Queue already closed during shutdown (expected)',{sessionId});
+      else log('WARN','ClaudeQueue','Queue close failed',{error:String(error)});
+    });
     sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode]);
     runtime.records.drop(sessionId); // the session is over: its record goes with it (one-core R5-1)
     liveFacts.forget(sessionId);

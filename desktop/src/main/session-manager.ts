@@ -176,6 +176,12 @@ export function supportsClaudeControlVersion(value: string): boolean {
   return !!match && Number.isSafeInteger(Number(match[1])) && Number(match[1]) >= 300;
 }
 
+/** A write to a pipe the other end has closed (EPIPE, or its twin ERR_STREAM_DESTROYED). */
+function isClosedPipe(err: unknown): boolean {
+  const e = err as { code?: unknown; message?: unknown } | null;
+  return e?.code === 'EPIPE' || e?.code === 'ERR_STREAM_DESTROYED' || /EPIPE/.test(String(e?.message ?? ''));
+}
+
 function detectClaudeMods(): Promise<boolean> {
   if (process.env.YOUCODED_CC_MODS === '0') return Promise.resolve(false);
   return new Promise((resolve) => {
@@ -216,6 +222,7 @@ export type HandoffStopResult = { status: 'stopped' } | { status: 'unknown' };
 const EXIT_SETTLE_MS = 500;
 
 export class SessionManager extends EventEmitter {
+  #quitting = false;
   private sessions = new Map<string, ManagedSession>();
   private handoffStops = new Map<string, { worker: ChildProcess; promise: Promise<HandoffStopResult>; finish: (result: HandoffStopResult) => void }>();
   private handoffStopping = new Set<string>();
@@ -572,7 +579,10 @@ export class SessionManager extends EventEmitter {
       workerGone = true;
       this.handoffStops.get(id)?.finish({ status: 'unknown' });
       this.handoffStopping.delete(id);
-      log('ERROR', 'SessionManager', 'Worker spawn failed', { sessionId: id, error: String(err) });
+      // WHY (shutdown noise): destroyAll() closes each worker's pipe on purpose, and a write to it then fails with EPIPE. That is the app quitting, not a spawn failure, so it is one quiet line;
+      // the same error at any other time (or any other error while quitting) is still an ERROR.
+      if (this.#quitting && isClosedPipe(err)) log('INFO', 'SessionManager', 'Worker pipe closed during shutdown (expected)', { sessionId: id });
+      else log('ERROR', 'SessionManager', 'Worker spawn failed', { sessionId: id, error: String(err) });
       if (this.sessions.has(id)) {
         this.sessions.get(id)!.info.status = 'destroyed';
         this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
@@ -1075,7 +1085,11 @@ export class SessionManager extends EventEmitter {
     return this.sessions.get(id)?.resumedConversation;
   }
 
+  /** True once the app has started quitting (destroyAll ran): closing pipes and queues that are already gone is then expected. */
+  isShuttingDown(): boolean { return this.#quitting; }
+
   destroyAll(): void {
+    this.#quitting = true;
     for (const [id] of this.sessions) {
       this.destroySession(id);
     }

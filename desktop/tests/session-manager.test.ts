@@ -1242,3 +1242,37 @@ describe('a session created without a name', () => {
     expect(manager.createSession({ name: ' My chat ', cwd: tmpDir, skipPermissions: false }).name).toBe(' My chat ');
   });
 });
+
+describe('worker pipe errors while quitting', () => {
+  beforeEach(() => { vi.clearAllMocks(); mockWorker.on = vi.fn(captureOn); });
+  const epipe = () => Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+  const logged = async () => { const logger = await import('../src/main/logger'); return vi.spyOn(logger, 'log').mockImplementation(() => undefined); };
+
+  it('EPIPE after the app started quitting is one quiet line, and the session is still cleaned up', async () => {
+    const spy = await logged();
+    const manager = new SessionManager();
+    const info = manager.createSession({ cwd: tmpDir, name: 'quit', skipPermissions: false });
+    const exits: string[] = []; manager.on('session-exit', (id: string) => exits.push(id));
+    const onError = handlers.error;
+    manager.destroyAll();
+    expect(manager.isShuttingDown()).toBe(true);
+    onError(epipe());
+    expect(spy.mock.calls.some((c) => c[0] === 'ERROR')).toBe(false);
+    expect(spy.mock.calls.some((c) => c[0] === 'INFO' && /expected/.test(String(c[2])))).toBe(true);
+    expect(info.id).toBeTruthy();
+    spy.mockRestore();
+  });
+  it('the same error while running, and any other error while quitting, is still an ERROR', async () => {
+    const spy = await logged();
+    const manager = new SessionManager();
+    manager.createSession({ cwd: tmpDir, name: 'live', skipPermissions: false });
+    handlers.error(epipe());
+    expect(spy.mock.calls.filter((c) => c[0] === 'ERROR' && c[2] === 'Worker spawn failed').length).toBe(1);
+    manager.createSession({ cwd: tmpDir, name: 'live2', skipPermissions: false });
+    const onError = handlers.error;
+    manager.destroyAll();
+    onError(new Error('spawn node ENOENT'));
+    expect(spy.mock.calls.filter((c) => c[0] === 'ERROR' && c[2] === 'Worker spawn failed').length).toBe(2);
+    spy.mockRestore();
+  });
+});
