@@ -190,6 +190,31 @@ describe('data', () => {
     expect(gone).not.toHaveProperty('final');
   });
 
+  it('does not let a disk stamp from a fast clock swallow edits', async () => {
+    const dir = await writePage(personal, 'notes');
+    const ahead = new Date(Date.now() + 3_600_000).toISOString();
+    await fs.writeFile(path.join(dir, 'data.json'), JSON.stringify({ savedAt: ahead, data: 'synced' }));
+    expect(await store.setData('personal:notes', 'mine', { ageMs: 0 })).toMatchObject({ ok: true });
+    const stamped = await store.setData('personal:notes', 'again', { ageMs: -3_600_000 });
+    expect(stamped.ok && Date.parse(stamped.savedAt!)).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('opens data with no `data` key as empty, and keeps a copy before replacing it', async () => {
+    const dir = await writePage(personal, 'notes');
+    await fs.writeFile(path.join(dir, 'data.json'), '{"items":[1]}');
+    const loaded = await store.get('personal:notes');
+    expect(loaded.ok && loaded.page.data).toBeNull();
+    expect(await store.setData('personal:notes', 2, { ageMs: 0 })).toMatchObject({ ok: true });
+    const kept = (await fs.readdir(path.join(root, 'local'), { recursive: true })).find((n) => n.includes('data.json.damaged-'))!;
+    expect(await fs.readFile(path.join(root, 'local', kept), 'utf8')).toBe('{"items":[1]}');
+  });
+
+  it('dates data that carries no savedAt by the file, so an older pending edit does not replace it', async () => {
+    const dir = await writePage(personal, 'notes');
+    await fs.writeFile(path.join(dir, 'data.json'), '{"data":"by hand"}');
+    expect(await store.setData('personal:notes', 'old edit', { ageMs: 60_000 })).toMatchObject({ ok: false, superseded: true });
+  });
+
   it('writes an envelope with savedAt, refuses over the cap and for an unknown page, and leaves the html stamp alone', async () => {
     const dir = await writePage(personal, 'notes');
     const before = (await store.list())[0].htmlStamp;

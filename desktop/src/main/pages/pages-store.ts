@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
-import { isRecord, parseStoreText, StoreShapeError } from '../store-file';
+import { isRecord, keepDamagedCopy, parseStoreText, StoreShapeError } from '../store-file';
 import { fingerprint, parseConnections, withApprovedAddress } from './page-connections';
 import { approvalKey, savedKeyId, type ConnectionsSnapshot, type PageConnectionsStore, hashHtml } from './connections-store';
 import { hashProgramFileCached } from './page-program';
@@ -32,7 +32,17 @@ import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG, MAX_PINNED_PAGES, OFFICE_PAGE_I
 
 export const PAGES_DIR = 'Pages';
 const SAVE_ATTEMPTS = 3;
-const isDataEnvelope = (v: unknown) => isRecord(v) && 'data' in v;
+const isDataEnvelope = (v: unknown): v is Record<string, unknown> => isRecord(v) && 'data' in v;
+const anyShape = () => true;
+/** A file is from a device whose clock may run fast: a stamp this far ahead is not believed. */
+const CLOCK_SLACK_MS = 60_000;
+
+/** Is what is on disk later than `time`? Data written without a `savedAt` is dated by the file. */
+async function newerThan(file: string, savedAt: unknown, time: number): Promise<boolean> {
+  let stamp = typeof savedAt === 'string' ? Date.parse(savedAt) : NaN;
+  if (Number.isNaN(stamp)) stamp = (await fs.stat(file)).mtimeMs;
+  return stamp > time && stamp <= Date.now() + CLOCK_SLACK_MS;
+}
 const PINS_DIR = '.pins';
 const ICONS: ReadonlySet<string> = new Set(['page', 'timer', 'notes', 'paint', 'chart', 'calendar', 'list', 'game', 'money']);
 // "<base> (from <device>, <date>).<ext>" — the transport's conflict-copy shape
@@ -309,19 +319,31 @@ export class PagesStore {
     let raw: string;
     try { raw = await fs.readFile(file, 'utf8'); }
     catch (e) { if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return null; throw e; }
-    return this.parsePageFile(file, raw, isDataEnvelope)?.data ?? null;
+    const value = this.parsePageFile(file, raw, anyShape);
+    return isDataEnvelope(value) ? value.data ?? null : null;
   }
 
   /** Copies of damaged page files stay out of Pages/, which is synced and may be a project's repository. */
   private parsePageFile(file: string, raw: string | null, isShape?: (v: unknown) => boolean): any {
+    return parseStoreText(file, raw, isShape, this.copyDir(file));
+  }
+
+  private copyDir(file: string): string {
     const where = createHash('sha256').update(path.dirname(file)).digest('hex').slice(0, 16);
-    return parseStoreText(file, raw, isShape, path.join(this.deps.localFallbackDir(), 'damaged-page-data', where));
+    return path.join(this.deps.localFallbackDir(), 'damaged-page-data', where);
+  }
+
+  /** data.json about to be replaced: anything but the app's own envelope is copied first. */
+  private replacingData(file: string, raw: string | null): any {
+    const value = this.parsePageFile(file, raw, anyShape);
+    if (value !== undefined && !isDataEnvelope(value)) keepDamagedCopy(file, raw!, this.copyDir(file));
+    return value;
   }
 
   async setData(id: string, data: unknown, edit?: PageEdit): Promise<PageSaveResult> {
     // Not final: a page being rewritten can be briefly unlisted.
     const gone: PageSaveResult = { ok: false, message: 'This page is no longer in your library.', gone: true };
-    const savedAt = new Date(Date.now() - (edit?.ageMs ?? 0)).toISOString();
+    const savedAt = new Date(Date.now() - Math.max(0, edit?.ageMs ?? 0)).toISOString();
     let body: string;
     try { body = JSON.stringify({ savedAt, data }); }
     catch { return { ok: false, message: 'The page tried to save something that is not plain data.', final: true }; }
@@ -335,10 +357,10 @@ export class PagesStore {
       for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt++) {
         this.deps.noteOwnWrite?.(target);
         let superseded = false;
-        const ok = await mutateFileUnderLock(target, (onDisk) => {
-          // Also keeps a copy of a damaged file before it is replaced.
-          const disk = this.parsePageFile(target, onDisk, isDataEnvelope);
-          superseded = !!edit && !!disk && disk.savedAt !== edit.after && Date.parse(disk.savedAt) > Date.parse(savedAt);
+        const ok = await mutateFileUnderLock(target, async (onDisk) => {
+          const disk = this.replacingData(target, onDisk);
+          superseded = !!edit && disk !== undefined && !(edit.after && disk?.savedAt === edit.after)
+            && await newerThan(target, disk?.savedAt, Date.parse(savedAt));
           return superseded ? null : body;
         });
         if (superseded) return { ok: false, superseded: true, message: 'This page was changed somewhere else since this edit.' };
@@ -402,15 +424,20 @@ export class PagesStore {
     let unknown = false;
     const folded = await mutateFileUnderLock(canonical, (onDisk) => {
       let best: { text: string; stamp: number; file: string | null } = { text: onDisk ?? '', stamp: stampOf(onDisk, stampField), file: null };
-      if (onDisk !== null) {
-        // A damaged canonical file is about to lose to a copy; data of an unknown shape is left alone.
-        try { this.parsePageFile(canonical, onDisk, base === 'data.json' ? isDataEnvelope : undefined); }
-        catch (e) { if (e instanceof StoreShapeError) { unknown = true; return null; } throw e; }
-      }
       for (const c of copies) {
         const text = c.text;
         const s = stampOf(text, stampField);
         if (s > best.stamp) best = { text, stamp: s, file: c.file };
+      }
+      if (onDisk !== null) {
+        // A canonical file about to lose to a copy is kept first if it is not the app's own; a
+        // manifest of an unknown shape is left alone.
+        try {
+          if (base !== 'data.json') this.parsePageFile(canonical, onDisk);
+          else if (best.file === null) return null;
+          else this.replacingData(canonical, onDisk);
+        }
+        catch (e) { if (e instanceof StoreShapeError) { unknown = true; return null; } throw e; }
       }
       // Return null when the canonical file already holds the winner.
       return best.file === null ? null : best.text;

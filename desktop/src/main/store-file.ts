@@ -61,7 +61,7 @@ export async function readStoreFileAsync<T = any>(file: string, isShape?: (v: un
 
 // Owner-only copies (some of these files hold keys), one per distinct content. The first is
 // never pruned: it is the one most likely to hold the real data.
-function keepDamagedCopy(file: string, raw: string | Buffer, dir: string): void {
+export function keepDamagedCopy(file: string, raw: string | Buffer, dir: string): void {
   const prefix = `${path.basename(file)}.damaged-`;
   const bytes = Buffer.from(raw);
   fs.mkdirSync(dir, { recursive: true });

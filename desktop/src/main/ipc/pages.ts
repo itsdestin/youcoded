@@ -72,7 +72,7 @@ export const pagesChannels: MainChannelDef[] = [
     handler: async (p) => {
       const svc = getPagesService();
       const e = p?.edit as { ageMs?: unknown; after?: unknown } | undefined;
-      const edit = typeof e?.ageMs === 'number' && e.ageMs >= 0 ? { ageMs: e.ageMs, ...(typeof e.after === 'string' ? { after: e.after } : {}) } : undefined;
+      const edit = typeof e?.ageMs === 'number' ? { ageMs: e.ageMs, ...(typeof e.after === 'string' ? { after: e.after } : {}) } : undefined;
       return svc ? svc.store.setData(str(p?.id), p?.data, edit) : { ok: false, message: NOT_AVAILABLE };
     },
   }),
