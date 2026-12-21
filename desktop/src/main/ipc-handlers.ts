@@ -1771,6 +1771,8 @@ export function registerIpcHandlers(
       publish(sessionId, IPC.AGY_SIDE_UPDATE, pushed);
     },
     usage: () => statusPush.push(), // newer limits show at once, not on the next 10 s tick
+    // "What the assistant was given": the same push the other engines use, so the session record keeps it for phones and windows opened later.
+    context: (sessionId, context) => publish(sessionId, IPC.NATIVE_SESSION_CONTEXT, { sessionId, context }),
   });
 
   // Task 8 — the ledger's own write is the ONLY thing that fires

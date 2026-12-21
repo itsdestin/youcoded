@@ -2376,6 +2376,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
         ? { path: id, text: '# Workspace\n\n…\n\n[Outlined to fit]', full: '# Workspace\n\nAlways check your work.', truncated: true }
         : kind === 'project' && id === '/workspace/repo/CLAUDE.md'
           ? { path: id, text: '# Project\n\nFollow the task.', full: '# Project\n\nFollow the task.', truncated: false }
+          // An Antigravity chat's files (fixtures/agy-session-context.ts): whole, as Antigravity's panel never shows a cut.
+          : (kind === 'project' || kind === 'user') && /\/(GEMINI|AGENTS)\.md$/.test(id ?? '')
+            ? { path: id!, text: `# ${id!.split('/').slice(-2).join('/')}\n\n- Answer briefly.\n- Ask before deleting anything.`, full: `# ${id!.split('/').slice(-2).join('/')}\n\n- Answer briefly.\n- Ask before deleting anything.`, truncated: false }
           : kind === 'project' ? CONTEXT_TEXT.project
         : kind === 'user' ? CONTEXT_TEXT.user
           : CONTEXT_TEXT.skills[id ?? ''];

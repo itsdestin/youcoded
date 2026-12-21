@@ -17,6 +17,7 @@ import { loadFixture } from './fixture-loader';
 import type { SessionTotals } from '../../state/session-totals';
 import type { ScenarioId } from './scenarios';
 import { RUNS } from './specialist-runs';
+import { AGY_SESSION_CONTEXT } from './fixtures/agy-session-context';
 // Card #143 a: a picture the practice chat can really draw (react-markdown drops data: pictures), for `shoot chat/menu/image`.
 import shootPictureUrl from '../../components/brand/app-icon-192.png';
 
@@ -268,7 +269,9 @@ export function buildHydratePayload(): SerializedChatState {
   const agyExisting = agyChat ? state.get('wb-2') : undefined;
   if (agyExisting) {
     state.set('wb-2', { ...agyExisting, totals: { ...NATIVE_TOKENS, cacheReadTokens: agyChat === 'cached' ? NATIVE_TOKENS.cacheReadTokens : 0, cacheCreationTokens: 0,
-      costUsd: 0, anyPriced: false, anyUnpriced: false, anyFree: false, linesAdded: 0, linesRemoved: 0, specialistRuns: 0, specialistCostUsd: 0 } });
+      costUsd: 0, anyPriced: false, anyUnpriced: false, anyFree: false, linesAdded: 0, linesRemoved: 0, specialistRuns: 0, specialistCostUsd: 0 },
+      // `?agyChat=context`: the record an Antigravity chat publishes, for the chat/session-context#antigravity screens.
+      ...(agyChat === 'context' ? { sessionContext: AGY_SESSION_CONTEXT } : {}) });
   }
 
   // `?contextSize=medium|standard|capped|local|fixed` (card #342): the practice native chat's size

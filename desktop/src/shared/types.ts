@@ -810,9 +810,12 @@ export interface SessionContext {
    *  or whether Claude Code shortened anything — so those are absent rather than
    *  guessed, and the panel says which is which. Never present one as the other.
    *
+   *  'antigravity' — Google's Antigravity CLI runs the chat (main/agy/agy-context.ts). The same rule as Claude Code: what agy reports
+   *  over ACP and what its documented files hold are named; its prompt, built-in tools and memory are its own and are absent.
+   *
    *  Absent on a record written before this field existed; the panel treats that
    *  as 'youcoded', which is what every such record was. */
-  assembledBy?: 'youcoded' | 'claude-code';
+  assembledBy?: 'youcoded' | 'claude-code' | 'antigravity';
   /** The model this session is bound to, e.g. "qwen2.5-coder:14b". */
   modelLabel?: string | null;
   /** The model's context window in tokens, when known. */
@@ -863,6 +866,22 @@ export interface SessionContext {
   tools?: string[] | null;
   /** MCP servers dropped at session start to fit the tools budget. */
   droppedMcpServers?: string[] | null;
+
+  // ── Antigravity only (assembledBy 'antigravity'). All optional: older records and the other engines never carry them. ──
+  /** Every-project instruction files. WHY a list beside `userInstructions`: Antigravity can read several (its own folder's and each
+   *  enabled plugin's rules), and `userInstructions` holds one. `plugin` names the plugin a file came from. */
+  globalInstructionFiles?: Array<{ path: string; truncated: boolean; note?: string | null; plugin?: string }>;
+  /** What the engine itself reported: effort, mode, plan name and its own version, each in its own words. */
+  engineFacts?: { effort?: string; mode?: string; plan?: string; version?: string };
+  /** Commands and skills the engine offers that no scanned folder holds (its built-in ones), name and one-liner as it sent them. */
+  engineCommands?: Array<{ name: string; description?: string }>;
+  /** Tool servers (add-ons) this chat was started with. Their tools are the engine's to list, so only the server is named.
+   *  `youcoded` = the app's own, passed by us; `settings` = the engine's settings file; `plugin` = brought by `plugin`. */
+  toolServers?: Array<{ name: string; source: 'youcoded' | 'settings' | 'plugin'; plugin?: string; enabled: boolean }>;
+  /** The engine's plugins, as its own list command printed them. Absent = that list could not be had (not "no plugins"). */
+  plugins?: Array<{ name: string; enabled: boolean; skills: string[]; rules: string[]; mcpServers: string[]; hooks: string[] }>;
+  /** Hooks files and the hooks each holds: commands the engine runs at points in a chat, which may add to what the model sees. */
+  hookFiles?: Array<{ path: string; scope: 'global' | 'project'; hooks: Array<{ name: string; enabled: boolean; events: string[] }> }>;
 }
 
 /** One file's text, fetched when the user opens its row in the panel.

@@ -96,6 +96,25 @@ async function insideSkillsRoot(realFile: string, cwd: string | undefined): Prom
   return false;
 }
 
+/**
+ * One row of an Antigravity chat's panel, read whole (agy's 24 KB cut is not shown; agy-context.ts says why). `file` comes from the chat's
+ * own record, never the request. A phone still gets the same protections every phone read has: the deny list on the real path, a
+ * regular file, a sane size. WHY no skills-folder check for a phone: that check exists because a phone names a skill by id and the
+ * computer had to place it; here the computer's own scan placed it, in the folders agy documents.
+ */
+async function readAgyContextFile(file: string | null, phone: boolean): Promise<{ path: string; text: string; full: string; truncated: false } | { error: string }> {
+  if (!file) return { error: 'not-found' };
+  if (phone && await isPhoneDeniedFile(file)) return { error: KEPT_ON_COMPUTER };
+  try {
+    const real = await fs.promises.realpath(file);
+    const st = await fs.promises.stat(real);
+    if (!st.isFile()) return { error: 'unreadable' };
+    if (phone && st.size > PHONE_CONTEXT_MAX_BYTES) return { error: 'too-large' };
+    const text = await fs.promises.readFile(real, 'utf8');
+    return { path: file, text, full: text, truncated: false };
+  } catch { return { error: 'unreadable' }; }
+}
+
 /** The guard for the context-preference channels. NOT the only reader of the YOUCODED_NATIVE=0 kill switch:
  *  preload.ts (three places), remote-server.ts and create-runtime.ts (ChatGPT) also read their switches (corrected 2026-12 hygiene; the old comment said "the one place").
  *  WHY it still guards only the context-preference channels: that is all the switch has ever refused in
@@ -319,6 +338,10 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.NATIVE_SESSION_CONTEXT_TEXT, kind: 'handle',
     handler: async ({ sessionId, kind, id }, ctx) => {
+      // WHY first, on every door (computer, Android app, phone): an Antigravity chat's rows are files its own record names
+      // (agy/agy-context.ts). Claude's lookup below would open CLAUDE.md or ~/.claude instead, and the assistant host knows nothing of it.
+      const agyFile = ctx.runtime?.agy?.contextFile?.(sessionId, kind, id);
+      if (agyFile !== undefined) return readAgyContextFile(agyFile, ctx.door === 'remote' || !ctx.desktop);
       const host = ctx.runtime?.nativeHost;
       if (ctx.door === 'remote' || !ctx.desktop) {
         // WHY these three and no others (R6-3; Destin, 2026-10-01: a skill's own file may show on a phone, under the same protections): a

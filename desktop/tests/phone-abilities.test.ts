@@ -407,3 +407,38 @@ describe('Antigravity from a phone: it may read the sign-in status and refresh t
     expect(a.reporterPlugin.remove).not.toHaveBeenCalled();
   });
 });
+
+describe('an Antigravity chat’s rows, read for a phone and the computer from the chat’s own record', () => {
+  const made: string[] = [];
+  const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-ctx-')); made.push(d); return d; };
+  afterEach(() => { for (const d of made.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
+  // WHY a native host that throws: an Antigravity chat must never fall into the native host's (or Claude's) lookup.
+  const nativeHost = new Proxy({}, { get: (_t, name) => { throw new Error(`the native host must not be touched: ${String(name)}`); } });
+  const agyFor = (files: Record<string, string>) => ({ contextFile: vi.fn((sessionId: string, _kind: string, id?: string) => (sessionId === 'agy-1' ? files[id ?? ''] ?? null : undefined)) });
+  const ask = (ctx: any, id?: string, kind = 'project') => phone('native:session-context-text', { sessionId: 'agy-1', kind, id }, ctx);
+
+  it('a file the record names is read whole, the same on both doors', async () => {
+    const dir = tmp();
+    const file = path.join(dir, 'GEMINI.md');
+    fs.writeFileSync(file, 'answer briefly');
+    const runtime = { nativeHost, agy: agyFor({ [file]: file }) };
+    const out: any = await ask(phoneCtx({ runtime, remote: { sessionCwd: () => dir } }), file);
+    expect(out.payload).toEqual({ path: file, text: 'answer briefly', full: 'answer briefly', truncated: false });
+    const desk = await findChannel('native:session-context-text')!.handler({ sessionId: 'agy-1', kind: 'project', id: file }, { door: 'desktop', runtime, broadcast: vi.fn(), desktop: { sessionManager: { getSession: () => ({ cwd: dir }) } } } as any);
+    expect(desk).toEqual(out.payload);
+  });
+
+  it('a path the record does not name is not read, and a named file that is really a link to a key stays on the computer', async () => {
+    const dir = tmp();
+    const key = path.join(tmp(), 'id_rsa');
+    fs.writeFileSync(key, '-----BEGIN PRIVATE KEY-----');
+    const link = path.join(dir, 'AGENTS.md');
+    fs.symlinkSync(key, link);
+    const runtime = { nativeHost, agy: agyFor({ [link]: link }) };
+    const ctx = phoneCtx({ runtime, remote: { sessionCwd: () => dir } });
+    expect(((await ask(ctx, key)) as any).payload).toEqual({ error: 'not-found' });
+    const linked: any = await ask(ctx, link);
+    expect(JSON.stringify(linked)).not.toContain('PRIVATE KEY');
+    expect(linked.payload).toEqual({ error: 'kept-on-computer' });
+  });
+});

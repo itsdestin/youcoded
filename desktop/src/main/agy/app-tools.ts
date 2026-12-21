@@ -64,6 +64,12 @@ export class AgyAppTools {
     }
   }
 
+  /** The names of this chat's own tool servers as a person reads them (the per-chat ending dropped), for "What the assistant was given". */
+  shownServers(sessionId: string): string[] {
+    const plain = [...(this.chats.get(sessionId)?.tools.shownNames.values() ?? [])].map((p) => p.replace(/-[0-9a-f]{8}$/, ''));
+    return [...new Set(plain)];
+  }
+
   /** Null = not one of this chat's own tools. `external` = the card about a file outside the project. */
   judge(sessionId: string, ask: AgyPermissionAsk): { action: 'allow' } | { action: 'ask'; external: boolean } | null {
     const chat = this.chats.get(sessionId);

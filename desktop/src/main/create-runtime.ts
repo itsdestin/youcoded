@@ -733,7 +733,9 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   const agyReports = new AgyReportChannel(undefined, undefined, (message, data) => log('WARN', 'AGY', message, data));
   const agyReporter = new AgyReporterPlugin({ resolveAgy: async () => agyForSkills?.findAgy() ?? null, youcodedDir: nativeHome.root, homeDir: os.homedir(), log: (message, data) => log('WARN', 'AGY', message, data) });
   // WHY only the store is given the home folder: it adds `.youcoded` itself. Every other file goes straight into nativeHome.root, which is that folder.
-  const agy = new AgyManager({ accountLocked: deps.agyAccountLocked, dataDir: userDataDir, usage: agyUsage, skills: skillsSync, reporter: { plugin: agyReporter, channel: agyReports }, store: new AgyStore(path.dirname(nativeHome.root)), modelCache: new AgyModelCache(path.join(nativeHome.root, AGY_MODELS_FILE)), lastStateFile: path.join(nativeHome.root, AGY_LAST_STATE_FILE), orphanGroups: new AgyOrphanGroups(path.join(nativeHome.root, AGY_GROUPS_DIR)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) } });
+  const agy = new AgyManager({ accountLocked: deps.agyAccountLocked, dataDir: userDataDir, usage: agyUsage, skills: skillsSync, reporter: { plugin: agyReporter, channel: agyReports }, store: new AgyStore(path.dirname(nativeHome.root)), modelCache: new AgyModelCache(path.join(nativeHome.root, AGY_MODELS_FILE)), lastStateFile: path.join(nativeHome.root, AGY_LAST_STATE_FILE), orphanGroups: new AgyOrphanGroups(path.join(nativeHome.root, AGY_GROUPS_DIR)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) },
+    // "What the assistant was given": the disk half is read in the discovery worker, never on the thread that serves every window.
+    context: { scan: (cwd, home, plugins) => sessionDiscovery.agyContext(cwd, home, plugins) } });
 
   agyForSkills = agy;
 

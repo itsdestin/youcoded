@@ -180,6 +180,8 @@ export class AgyHost {
   private arrivingStep: string | null = null;
   /** A mode chosen while this reply ran that agy applies only from the next message (Auto); the chip says so until the reply ends. */
   private modeLater: string | null = null;
+  /** agy's own version, as its last `initialize` answer gave it. */
+  private version: string | undefined;
 
   constructor(private readonly options: AgyHostOptions) {
     this.translator = this.newTranslator();
@@ -187,6 +189,8 @@ export class AgyHost {
   }
 
   get currentState(): AgyHostState { return this.state; }
+  /** The version agy reported when this chat's process started; undefined when it named none. */
+  get agentVersion(): string | undefined { return this.version; }
   /** agy's own id for the conversation, for the caller to persist and later pass to `resume`. */
   get agySessionId(): string | null { return this.acpSessionId; }
   /** agy's own name for the current model family ("Gemini 4 Neon"); undefined until agy has said. The plan's limits are grouped by this name. */
@@ -280,7 +284,9 @@ export class AgyHost {
     this.client = client;
     this.stale = false; // a new process reads the sign-in as it is now
     try {
-      await client.initialize();
+      // WHY kept: "What the assistant was given" names the Antigravity version that ran the chat (agentInfo, recorded from 1.5.30 on).
+      const init = await client.initialize();
+      if (typeof init?.agentInfo?.version === 'string' && init.agentInfo.version) this.version = init.agentInfo.version;
     } catch (error) {
       await this.discard(client);
       throw error;

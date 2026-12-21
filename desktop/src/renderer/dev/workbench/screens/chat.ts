@@ -199,6 +199,11 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/session-context#claude-code-global', 'dialog'), session: 'wb-1', open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }], newIn: 'after' },
   { ...chat('chat/session-context#skill-open-hover', 'dialog', 'fold'), open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }, 'theme-builder Build, preview and publish a community theme', { do: 'hover', target: { role: 'button', label: 'theme-builder Build, preview and publish a community theme' } }] },
   { ...chat('chat/session-context#ancestors', 'dialog'), session: 'wb-2', params: { contextChain: '1' } },
+  // An Antigravity chat (the third engine): Overview, Global and Project, fed the record main publishes for one (fixtures/agy-session-context.ts).
+  { ...chat('chat/session-context#antigravity', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, newIn: 'after' as const },
+  { ...chat('chat/session-context#antigravity-global', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }], newIn: 'after' as const },
+  { ...chat('chat/session-context#antigravity-global-lower', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }, { do: 'scroll', dir: 'down', times: 4 }], newIn: 'after' as const },
+  { ...chat('chat/session-context#antigravity-project', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Project context' } }], newIn: 'after' as const },
   chat('chat/quit-sessions', 'dialog'),
   // Restart to update with chats open (#183 Q-busy): the same prompt, in restart words.
   { ...chat('chat/quit-sessions#update', 'dialog'), params: { quitReason: 'update' } },

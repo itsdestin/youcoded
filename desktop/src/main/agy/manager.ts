@@ -33,7 +33,9 @@ import type { AgyStore, AgyStoreEntry } from './store';
 import type { AgyOrphanGroups } from './orphan-groups';
 import type { AgyUsageReader } from './usage';
 import { agyGroupFor, agyLimitMessage, pruneAgyUsage, type AgyUsage } from '../../shared/agy-usage';
-import type { HookEvent, TranscriptEvent } from '../../shared/types';
+import type { HookEvent, SessionContext, TranscriptEvent } from '../../shared/types';
+import { AgyContextKeeper, planOf, type AgyContextDeps } from './context-keeper';
+import { listAgyPlugins } from './plugin-list';
 
 /**
  * Why a chat could not start. `auth-required` ONLY when agy's own ACP answer said so (JSON-RPC -32000); a spawn or
@@ -74,6 +76,8 @@ export interface AgyPublishers {
   compaction?(sessionId: string, phase: AgyCompactionPhase): void;
   /** The plan's limits changed (usageForStatus has the new ones). App-wide, not per chat. */
   usage?(): void;
+  /** "What the assistant was given" for one chat, whenever what it would show changed (context-keeper.ts). */
+  context?(sessionId: string, context: SessionContext): void;
 }
 
 /** Accepting, checking, installing and removing the reporter plugin, for the app's notice and settings. */
@@ -110,6 +114,9 @@ export interface AgyManagerDeps {
   usage?: AgyUsageReader;
   /** The plugin that reports on sub-agents and web searches, and the channel it reports on. Absent = chats run without it (unit tests). */
   reporter?: { plugin: Pick<AgyReporterPlugin, 'beforeChat'> & AgyReporterControls; channel: Pick<AgyReportChannel, 'open'> };
+  /** "What the assistant was given": the disk scan (the app runs it in the discovery worker) and, optionally, how agy's plugin list is
+   *  read (default: `agy plugin list --json`) and the home agy runs with. Absent = no record is made (unit tests of unrelated behaviour). */
+  context?: Pick<AgyContextDeps, 'scan'> & Partial<Pick<AgyContextDeps, 'listPlugins' | 'home'>>;
   /** Clock for status stamps and the probe's retry gap (tests). */
   now?: () => number;
   log?: AgyPermissionDeps['log'];
@@ -158,12 +165,20 @@ export class AgyManager {
   private readonly opening = new Map<string, { closed: boolean }>();
   // WHY a swappable sink: output before the door binds is dropped, never thrown (a chat cannot exist before create() is called by that door).
   private publish: AgyPublishers;
+  /** Each chat's "What the assistant was given" record. WHY in the manager: it sees every side update and every start of each chat. */
+  private readonly contexts: AgyContextKeeper | null;
 
   constructor(private readonly deps: AgyManagerDeps) {
     this.lastState = deps.lastStateFile ? new AgyLastState(deps.lastStateFile, deps.log) : null;
     this.publish = deps.publish ?? { transcript: () => undefined, hook: () => undefined, side: () => undefined };
     if (deps.usage) deps.usage.onChange = () => this.publish.usage?.();
     this.appTools = new AgyAppTools({ dataDir: deps.dataDir, log: deps.log });
+    const ctx = deps.context;
+    this.contexts = ctx ? new AgyContextKeeper({
+      scan: ctx.scan, ...(ctx.home ? { home: ctx.home } : {}),
+      // WHY the chats' own `agy`: the list must come from the very program that runs them.
+      listPlugins: ctx.listPlugins ?? (async () => { const agy = await this.findAgy(); return agy ? listAgyPlugins(agy) : null; }),
+    }, (sessionId, context) => this.publish.context?.(sessionId, context), deps.log) : null;
     this.permissions = new AgyPermissions({
       appTools: this.appTools,
       answer: (sessionId, requestId, answer) => this.hosts.get(sessionId)?.respondPermission(requestId, answer === 'cancelled' ? 'cancelled' : answer.optionId) ?? false,
@@ -391,12 +406,14 @@ export class AgyManager {
     } catch (error) {
       this.hosts.delete(sessionId);
       this.cwds.delete(sessionId);
+      this.contexts?.forget(sessionId);
       await this.appTools.forget(sessionId);
       await host.destroy();
       throw this.createError(error);
     }
     if (this.hosts.get(sessionId) !== host) throw new AgyCreateError('start-failed', 'This Antigravity chat was closed while it was starting.');
     await this.persistHeader(sessionId, opts, host.agySessionId);
+    this.describeContext(sessionId, opts.cwd, host);
     return { agySessionId: host.agySessionId };
   }
 
@@ -438,10 +455,11 @@ export class AgyManager {
       const tookModel = !!opts.modelId && host.familyId === opts.modelId;
       const tookEffort = !!opts.effort && host.levelId === opts.effort;
       if (tookModel || tookEffort) await this.saveChoice(sessionId, host, { ...(tookModel ? { model: opts.modelId } : {}), ...(tookEffort ? { effort: opts.effort } : {}) });
+      this.describeContext(sessionId, saved.cwd, host);
       return { agySessionId: host.agySessionId, via, cwd: saved.cwd };
     } catch (error) {
       // WHY namedBy too: it was set before the attempt (a title agy sends while the chat opens must not rename it); a failed open keeps nothing.
-      if (this.hosts.get(sessionId) === host) { this.hosts.delete(sessionId); this.cwds.delete(sessionId); this.namedBy.delete(sessionId); await this.appTools.forget(sessionId); }
+      if (this.hosts.get(sessionId) === host) { this.hosts.delete(sessionId); this.cwds.delete(sessionId); this.namedBy.delete(sessionId); this.contexts?.forget(sessionId); await this.appTools.forget(sessionId); }
       await host.destroy();
       throw this.createError(error);
     }
@@ -458,12 +476,15 @@ export class AgyManager {
    * reads back is what was shown. A write failure is logged, never thrown: the chat must keep working.
    */
   private makeHost(sessionId: string, opts: AgyCreateOptions, tools: AgyChatTools, hadMessages = false): AgyHost {
+    this.contexts?.reset(sessionId);
     const host: AgyHost = new AgyHost({
       // WHY looked up at each start of agy, not once for the chat: an open chat whose agy was reinstalled elsewhere goes on with the new one.
       sessionId, cwd: opts.cwd, agyPath: () => this.resolveAgy(), tools, hadMessages, ...(opts.modelId ? { modelId: opts.modelId } : {}), ...(opts.effort ? { effort: opts.effort } : {}), ...(opts.mode ? { modeId: opts.mode } : {}),
       onModeChange: (mode) => { void this.saving('mode', this.deps.store?.updateHeader(opts.cwd, sessionId, { mode }), sessionId); },
       onTranscriptEvent: (event) => { this.persistEvent(sessionId, opts.cwd, event, host); this.publish.transcript(sessionId, event); },
       onSideUpdate: (update) => {
+        // WHY every update passes the keeper: the model, effort, mode, window and offered commands are part of what the chat was given.
+        this.contexts?.noteSide(sessionId, update as Parameters<AgyContextKeeper['noteSide']>[1]);
         if (update.kind === 'title') {
           if (!this.takesTitle(sessionId, host.agySessionId)) return;
           void this.saving('title', this.deps.store?.updateHeader(opts.cwd, sessionId, { title: update.title }), sessionId);
@@ -490,7 +511,10 @@ export class AgyManager {
       onAskExpired: (requestId) => this.permissions.expire(requestId),
       onQuestion: (ask) => this.questions.onAsk(sessionId, ask),
       // WHY not from an outdated process: the sign-in changed while it was starting, so its answer is about the one before.
-      onSetup: (setup, via) => { if (!host.outdated) this.onSetup(setup, via); },
+      onSetup: (setup, via) => {
+        this.contexts?.noteEngine(sessionId, { version: host.agentVersion, plan: planOf(setup) });
+        if (!host.outdated) this.onSetup(setup, via);
+      },
       onDrift: (what, data) => this.deps.log?.(`antigravity: ${what}`, { sessionId, ...data }),
       ...(this.deps.reporter ? { openReports: (onReport) => this.deps.reporter!.channel.open(onReport) } : {}),
       // WHY: a crash restart that finds agy has lost the conversation reseeds from our saved copy, like a resume after an app restart.
@@ -502,6 +526,19 @@ export class AgyManager {
       ...this.deps.hostOptions?.(sessionId),
     });
     return host;
+  }
+
+  /** Scan what this chat started with and publish its record (not awaited: the chat is already open; the record follows). */
+  private describeContext(sessionId: string, cwd: string, host: AgyHost): void {
+    void this.contexts?.describe(sessionId, cwd, this.appTools.shownServers(sessionId), () => this.hosts.get(sessionId) === host);
+  }
+
+  /**
+   * The file behind one row of an open chat's "What the assistant was given" panel. undefined = not an open Antigravity chat (the caller
+   * answers as for any other chat); null = this chat's record names no such row. The path always comes from our own scan, never the caller.
+   */
+  contextFile(sessionId: string, kind: 'project' | 'user' | 'skill', id: string | undefined): string | null | undefined {
+    return this.hosts.has(sessionId) ? this.contexts?.file(sessionId, kind, id) : undefined;
   }
 
   /** The plan's limits as last read (every model group), for the status feed; windows past their reset are left out. Null when there are none. */
@@ -796,6 +833,7 @@ export class AgyManager {
     const host = this.hosts.get(sessionId);
     if (!host) return;
     this.hosts.delete(sessionId);
+    this.contexts?.forget(sessionId);
     // WHY: a read waiting for its minute would otherwise start agy after the last chat has closed.
     if (this.hosts.size === 0) this.deps.usage?.stopWaiting();
     // WHY started now and awaited below: the secrets stop working at once; only removing the file takes time.
