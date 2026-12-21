@@ -19,10 +19,8 @@ export const uploadDir = (): string => path.join(os.tmpdir(), UPLOAD_DIR_NAME);
  * 50 MB frame limit with room to spare, and stops one tap from putting a video's worth of data in the computer's
  * temp folder and in memory at once.
  */
-export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
-
-/** The phone-facing sentence when a file is over the cap. */
-export const UPLOAD_TOO_LARGE_SENTENCE = 'That file is over 25 MB, the most a phone can send to the computer. Attach a smaller one.';
+// WHY re-exported from shared/ (2026-12-21): the phone's page checks the same number before it reads the file.
+export { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE } from '../shared/upload-limits';
 
 /**
  * The most the whole upload folder may hold. WHY (2026-10-01 one-core R3-SEC review): the per-file cap alone let a phone fill
