@@ -79,10 +79,15 @@ export function factsFromOpenRouter(raw: unknown, _modelId: string): ReasoningFa
   // WHY (independent review, 2026-12-21): a model that does not think unless asked (OpenRouter says so with
   // default_enabled:false; for Claude before 5 Anthropic says so even where the row is silent) is OFF by default.
   // A new chat then sends nothing and the picker shows Off, instead of quietly switching thinking on and paying for it.
-  const claude = _modelId.startsWith('anthropic/');
-  if (!mandatory && (raw.default_enabled === false || (claude && !claudeThinksByDefault(_modelId)))) {
+  // Strip OpenRouter's alias prefix (~anthropic/...) so an alias is read as the Claude it names.
+  const id = _modelId.replace(/^~/, '');
+  // A ":thinking" variant thinks on OpenRouter's side whatever is sent, so it is never "off by default" (second review).
+  const claude = id.startsWith('anthropic/') && !/:thinking/.test(id);
+  if (!mandatory && (raw.default_enabled === false || (claude && !claudeThinksByDefault(id)))) {
     facts.defaultsOff = true;
-    facts.canTurnOff = true; // off is simply "send nothing" (wire.ts), so every such model can be off
+    // For Claude, off is simply "send nothing" (wire.ts), so it can always be off. Any other model keeps the catalog's
+    // own rule ("none" listed), because its off is sent as effort "none" (second review).
+    if (claude) facts.canTurnOff = true;
     // Older Claude rows list no levels (Opus 4.5, 4.1, Sonnet 4.5): OpenRouter turns reasoning.effort into a thinking
     // budget for them, so the three classic levels are offered, like the same models with an Anthropic key.
     if (claude && levels.length === 0) { facts.levels = ['low', 'medium', 'high']; facts.control = 'effort'; }

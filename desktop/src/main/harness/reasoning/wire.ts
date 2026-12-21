@@ -174,7 +174,7 @@ function google(facts: ReasoningFacts, plan: Plan, max: number | undefined): Rea
 // The old openai-compatible client renamed `textVerbosity`; this plug-in does not, and would have sent an unknown key.
 const CLAUDE_THINKING_TEXT = { reasoning: { enabled: true } } as const;
 function openrouter(facts: ReasoningFacts, plan: Plan, modelId: string): ReasoningProviderOptions {
-  if (modelId.startsWith('anthropic/')) {
+  if (modelId.replace(/^~/, '').startsWith('anthropic/')) {
     // WHY (independent review, 2026-12-21): a Claude that is off by default (4.x) must not be switched on by a new
     // chat, and "off" for it is sending nothing, exactly what OpenRouter does by default.
     if (facts.defaultsOff && (plan.kind === 'auto' || plan.kind === 'off')) return {};

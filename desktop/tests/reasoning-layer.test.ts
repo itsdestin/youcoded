@@ -240,6 +240,12 @@ describe('what each provider is sent', () => {
     expect(haiku45).toMatchObject({ levels: ['low', 'medium', 'high'], control: 'effort', canTurnOff: true, defaultsOff: true });
     expect(send({ facts: haiku45, provider: 'openrouter', modelId: 'anthropic/claude-haiku-4.5', effort: 'auto' })).toEqual({});
     expect(send({ facts: haiku45, provider: 'openrouter', modelId: 'anthropic/claude-haiku-4.5', effort: 'medium' })).toEqual({ openrouter: { reasoning: { effort: 'medium' } } });
+    // A non-Claude row that is off by default keeps the catalog's own off rule: its off is sent as effort "none".
+    expect(factsFromOpenRouter({ mandatory: false, default_enabled: false, supported_efforts: ['high', 'low'] }, 'z/thinker')!).toMatchObject({ defaultsOff: true, canTurnOff: false });
+    // A ":thinking" variant thinks on OpenRouter's side whatever is sent, so it is not shown as off by default.
+    expect(factsFromOpenRouter({ mandatory: false }, 'anthropic/claude-3.7-sonnet:thinking')!.defaultsOff).toBeUndefined();
+    // An alias (~anthropic/...) is read as the Claude it names.
+    expect(factsFromOpenRouter({ mandatory: false }, '~anthropic/claude-haiku-4.5')!.defaultsOff).toBe(true);
     // Claude 5 on OpenRouter is unchanged: a new chat asks for the thinking text.
     const opus5 = factsFromOpenRouter({ mandatory: false, default_enabled: true, supported_efforts: ['high', 'low', 'none'], default_effort: 'high' }, 'anthropic/claude-opus-5')!;
     expect(send({ facts: opus5, provider: 'openrouter', modelId: 'anthropic/claude-opus-5', effort: 'auto' })).toEqual({ openrouter: { reasoning: { enabled: true } } });
@@ -361,7 +367,7 @@ describe('the session sends the options and shows summaries', () => {
     await session.send('third');
     expect(seen[2].anthropic.effort).toBe('high');
   });
-  it('a budget-steered Claude whose reply cap was cut to the window\'s room gives up the budget\'s share, so the total still fits', async () => {
+  it('a budget-steered Claude gives up the budget\'s share of the reply cap when cap + budget would overflow the window\'s room', async () => {
     const { HarnessSession } = await import('../src/main/harness/harness-session');
     const { ASSISTANT_PRESET } = await import('../src/shared/harness-manifest');
     const { EMPTY_SKILL_CATALOG } = await import('./helpers/harness-fakes');
@@ -370,8 +376,9 @@ describe('the session sends the options and shows summaries', () => {
     const plans: any[] = [];
     const real = compaction.planContextBudget;
     const spy = vi.spyOn(compaction, 'planContextBudget').mockImplementation((i: any) => {
-      // A late, nearly full chat: the room left (6,000) is smaller than the configured cap.
-      const p = { ...real(i), replyCap: Math.min(real(i).replyCap, 6_000) }; plans.push(p); return p;
+      // A late chat whose room left is MORE than the reply cap but LESS than cap + budget (the case comparing caps missed).
+      const p0 = real(i);
+      const p = { ...p0, contextLength: i.estimatedInput + p0.margin + p0.replyCap + 1_000 }; plans.push({ ...p, input: i }); return p;
     });
     const seen: any[] = [];
     const parts: any[] = [
@@ -388,10 +395,10 @@ describe('the session sends the options and shows summaries', () => {
     await session.send('hi');
     spy.mockRestore();
     const plan = plans.find((p) => p.replyCap > 0)!;
-    expect(plan.replyCap).toBeLessThan(plan.maxTokens); // the room, not the configured cap, set this request's size
+    const room = plan.contextLength - plan.input.estimatedInput - plan.margin;
     const budget = seen[0].providerOptions.anthropic.thinking.budgetTokens;
-    expect(budget).toBeGreaterThan(0);
-    expect(seen[0].maxOutputTokens + budget).toBe(plan.replyCap);
+    expect(budget).toBeGreaterThan(1_000);
+    expect(seen[0].maxOutputTokens + budget).toBe(room);
   });
 });
 

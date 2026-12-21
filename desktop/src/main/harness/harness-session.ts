@@ -4016,6 +4016,9 @@ export class HarnessSession extends EventEmitter {
     // summary failed. Normal requests preserve the accepted prefix intact.
     let fittedHistory = this.legacyReopenFit && this.summaryInputCannotFit && this.failedCompactionRevision === this.capture.revision
       ? this.fitToContext(this.history) : this.history;
+    // Kept by name: the Anthropic budget check below measures the window's room with the same figure.
+    const estimatedInput = requestOccupancy({ history: fittedHistory, identity: this.requestSizingIdentity(),
+        revision: this.capture.revision, fixedCost: this.requestFixedCost(), anchor: this.usageAnchor }).tokens;
     const requestPlan = planContextBudget({ assumedWindow: this.profile.assumedContextWindow, contextLength: this.opts.contextLength ?? null,
       fixedCost: this.requestFixedCost(), summaryOverhead: Math.ceil(summarizePrompt().length / APPROX_CHARS_PER_TOKEN),
       // WHY the override: a recovery retry asks for a bigger cap for THIS request only; planContextBudget
@@ -4025,8 +4028,7 @@ export class HarnessSession extends EventEmitter {
       // WHY: the pre-request gate uses the provider's measured prefix when it
       // still matches this history. The sent reply cap must use that SAME
       // occupancy, not a lower chars/4 estimate that promises extra output.
-      estimatedInput: requestOccupancy({ history: fittedHistory, identity: this.requestSizingIdentity(),
-        revision: this.capture.revision, fixedCost: this.requestFixedCost(), anchor: this.usageAnchor }).tokens });
+      estimatedInput });
     // WHY a typed error (fault 5): it must reach the user as the same 'too-long' card (with Summarise)
     // as the engine's own refusal. The automatic summary was already tried by maybeCompact before this
     // request unless that exact history had already failed (failedCompactionRevision fence).
@@ -4104,12 +4106,17 @@ export class HarnessSession extends EventEmitter {
     const reasoningOptions = await this.reasoningPolicy.optionsFor({ model, maxOutputTokens: streamArgs.maxOutputTokens, stepEffortOverride: stepOverride });
     if (Object.keys(reasoningOptions).length > 0) streamArgs.providerOptions = reasoningOptions;
     // WHY (independent review, 2026-12-21): for a budget-steered Claude the Anthropic SDK sends max_tokens = reply cap +
-    // thinking budget. When the cap was already cut to the room the window has left, that sum overflows the window and
-    // Anthropic refuses the request. Then the reply cap gives up the budget's share, so the total is exactly the room
-    // (budgetFor keeps the budget to at most half the cap and leaves the answer at least 1,024 tokens).
+    // thinking budget. When that sum is more than the room the window has left, Anthropic refuses the request. Then the
+    // reply cap gives up the budget's share, so the total is exactly the room. The room is the window minus the input
+    // (planContextBudget's own sum), and never more than a figure the provider itself gave on an earlier refusal
+    // (turnCapOverride: that figure is for max_tokens INCLUDING the budget). Second review: comparing the caps missed both
+    // the retry after such a refusal and a room between the cap and cap + budget.
+    // Never below half the cap: budgetFor keeps the budget to at most half of it, and the cap is never above the room.
     const anthropicBudget = (reasoningOptions as any)?.anthropic?.thinking?.budgetTokens;
-    if (typeof anthropicBudget === 'number' && typeof streamArgs.maxOutputTokens === 'number' && requestPlan.replyCap < requestPlan.maxTokens)
-      streamArgs.maxOutputTokens = Math.max(1, streamArgs.maxOutputTokens - anthropicBudget);
+    if (typeof anthropicBudget === 'number' && typeof streamArgs.maxOutputTokens === 'number') {
+      const room = Math.min(requestPlan.contextLength - estimatedInput - requestPlan.margin, this.turnCapOverride ?? Infinity);
+      if (streamArgs.maxOutputTokens + anthropicBudget > room) streamArgs.maxOutputTokens = Math.max(1, room - anthropicBudget);
+    }
     // WHY no fallback "off" (review F5): with no facts about the model nothing says it CAN turn thinking off, and
     // Claude Opus 5.5 / Fable answer 400 to it. An unknown model's retry only gets the bigger cap (see recoverTruncation).
     const result = ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages) });  // WHY: base64 once per image, not per step in the SDK; streamArgs.messages stays Buffers for the anchor/token checks
