@@ -913,7 +913,12 @@ export default function ModelPicker({
       // fill, sized to the space between those margins, so it covers the
       // favourite star's column too instead of stopping at the name button.
       <div key={e.key} className={`group/model flex items-center ${flat ? '' : 'px-2'}`}>
-        <div className={`flex-1 min-w-0 flex items-center gap-1 rounded-md ${selected ? (flat ? 'bg-accent/15' : 'bg-accent') : ''}`}>
+        {/* WHY the hover lives on this fill box, not the name button (Destin,
+            2026-12-21: hover "should more closely mirror the selected model's
+            effect (shade includes the region with the favorite star, different
+            border rounding)"): the selected fill is this box — star column
+            included, rounded-md — so hover now shades the same box. */}
+        <div className={`flex-1 min-w-0 flex items-center gap-1 rounded-md transition-colors ${selected ? (flat ? 'bg-accent/15' : 'bg-accent') : e.unavailable ? '' : 'hover:bg-inset'}`}>
           <Tooltip text={e.unavailable ? `${e.label} · ${e.sourceLabel} — ${e.unavailable}` : ''}>
           <button
             type="button"
@@ -926,7 +931,7 @@ export default function ModelPicker({
             className={`flex-1 min-w-0 text-left text-xs rounded px-2 py-2 transition-colors flex items-center gap-2 ${
               e.unavailable
                 ? 'text-fg-faint cursor-default'
-                : selected ? (flat ? 'text-fg font-medium' : 'text-on-accent font-medium') : 'text-fg-2 hover:bg-inset'
+                : selected ? (flat ? 'text-fg font-medium' : 'text-on-accent font-medium') : 'text-fg-2'
             }`}
           >
             {/* The company mark. A fixed-width box whether or not a mark resolves,
@@ -1150,12 +1155,13 @@ export default function ModelPicker({
                       can be cleared without a separate button. */}
                   {onClear && (
                     <div className="group/model flex items-center px-2">
-                      <div className={`flex-1 min-w-0 flex items-center gap-1 rounded ${!value ? 'bg-accent' : ''}`}>
+                      {/* Same hover box as the model rows above (see row()). */}
+                      <div className={`flex-1 min-w-0 flex items-center gap-1 rounded-md transition-colors ${!value ? 'bg-accent' : 'hover:bg-inset'}`}>
                         <button
                           type="button"
                           onClick={() => { onClear(); setOpen(false); setFilterOpen(false); }}
                           aria-pressed={!value}
-                          className={`flex-1 min-w-0 text-left text-xs rounded px-2 py-2 transition-colors flex items-center gap-2 ${!value ? 'text-on-accent font-medium' : 'text-fg-2 hover:bg-inset'}`}
+                          className={`flex-1 min-w-0 text-left text-xs rounded px-2 py-2 transition-colors flex items-center gap-2 ${!value ? 'text-on-accent font-medium' : 'text-fg-2'}`}
                         >
                           <span className="w-3.25 shrink-0" />
                           <span className="truncate block min-w-0">{clearLabel}</span>
@@ -1246,6 +1252,24 @@ export default function ModelPicker({
                   ))}
                 </>
               )}
+              {/* WHY inside the scroll area now (Destin, 2026-12-21: "manage models
+                  and providers should be the last row in the scrollable list instead
+                  of being fixed where it is at the bottom"): it scrolls with the
+                  models as their final row. While more rows are still to be drawn
+                  it waits below them, so it is always the true last row.
+                  ui-model-picker#MP-1 shaped it as a row: same shape, its icon in
+                  the brand-mark column so the words line up with the model names. */}
+              {onManageModels && flat && !hasMore && (
+                <button
+                  type="button"
+                  onClick={() => { setOpen(false); onManageModels(); }}
+                  className="w-full text-left text-xs rounded-md px-2 py-2 flex items-center gap-2 text-fg-muted hover:bg-inset hover:text-fg transition-colors"
+                >
+                  <span className="w-3.25 shrink-0 inline-flex items-center justify-center"><ModelIcon className="w-3 h-3" /></span>
+                  {/* review-1#R-7: it opens providers too, so it says so. */}
+                  Manage models and providers…
+                </button>
+              )}
             </div>
 
             {/* "Manage models…" — the project picker's footer, one surface over
@@ -1254,21 +1278,6 @@ export default function ModelPicker({
                 that does. A flex sibling of the scroll area (not inside it) so
                 it stays pinned as the list scrolls. Omitted when the host has
                 nowhere to send the user. */}
-            {onManageModels && flat && (
-              // WHY a row that closes the list (ui-model-picker#MP-1: "i don't
-              // like how manage models is separate from the actual models"): it
-              // reads as the list's last entry — same shape, its icon in the
-              // brand-mark column so the words line up with the model names.
-              <button
-                type="button"
-                onClick={() => { setOpen(false); onManageModels(); }}
-                className="w-full text-left text-xs rounded-md px-2 py-2 flex items-center gap-2 text-fg-muted hover:bg-inset hover:text-fg transition-colors"
-              >
-                <span className="w-3.25 shrink-0 inline-flex items-center justify-center"><ModelIcon className="w-3 h-3" /></span>
-                {/* review-1#R-7: it opens providers too, so it says so. */}
-                Manage models and providers…
-              </button>
-            )}
             {onManageModels && !flat && (
               <div className="border-t border-edge shrink-0">
                 <button

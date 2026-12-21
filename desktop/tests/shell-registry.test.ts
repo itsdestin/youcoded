@@ -576,15 +576,20 @@ import { ShellSidecar, readPersistedShells, type PersistedShellRun } from '../sr
 describe.skipIf(!posix)('ShellRegistry record fidelity and restart recovery', () => {
   let dir: string; let home: NativeHome; const CWD = '/work/proj'; const SID = 'sess-1';
   const regs: ShellRegistry[] = [];
+  const sidecars: ShellSidecar[] = [];
   const mk = (id = SID) => {
     const sidecar = new ShellSidecar(home, CWD, id, 20);
     const r = new ShellRegistry(`t-${path.basename(dir)}-${id}`, { sidecar });
-    regs.push(r);
+    regs.push(r); sidecars.push(sidecar);
     return { r, sidecar };
   };
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'shell-persist-')); home = new NativeHome(dir); });
   afterEach(async () => {
     for (const r of regs.splice(0)) await r.killAll('app-quit', { graceMs: 0 });
+    // WHY flush before removing (GitHub run 50756775820: ENOTEMPTY on .youcoded/sessions): stopping a command writes its
+    // final record through the sidecar, which lands a moment later, inside the folder being deleted. Waiting for every
+    // sidecar's pending write first means nothing is still writing when the folder goes.
+    for (const s of sidecars.splice(0)) await s.flush();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
   });
 
@@ -654,6 +659,8 @@ describe.skipIf(!posix)('ShellRegistry record fidelity and restart recovery', ()
     expect(killed.ok).toBe(true);
     expect(alive(pid)).toBe(false);
     expect(after.restoredViews()[0]).toMatchObject({ status: 'stopped', stopReason: 'user' });
+    // The forgotten first registry still sees its child exit and records it; wait for that so teardown can flush it.
+    await res.run.exited;
   });
 
   it('a command that is gone is "ended, exit code unknown", never "stopped when the app quit" (D2)', async () => {

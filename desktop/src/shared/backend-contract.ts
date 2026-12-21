@@ -532,6 +532,8 @@ export const IPC = {
   // U11: fit-checked switch from the model picker (NativeSwitchResult).
   NATIVE_SWITCH_MODEL: 'native:switch-model',
   NATIVE_SET_CONTEXT_SIZE: 'native:set-context-size',
+  // The model picker's Effort row for a built-in chat: how hard the model thinks, saved per chat.
+  NATIVE_SET_EFFORT: 'native:set-effort',
   NATIVE_SET_PERMISSION_MODE: 'native:set-permission-mode',
   // Read the session's current native permission mode. Seeds the StatusBar chip
   // on create/resume so a fresh Coder session shows AUTO EDIT (not the default ASK).
@@ -1489,6 +1491,7 @@ interface ClaudeApi {
     switchModel: (sessionId: string, binding: { providerId: string; modelId: string }, summarize?: boolean) => Promise<import('./types').NativeSwitchResult>;
     /** Card #342: change one chat's size from the Context popup. */
     setContextSize: (sessionId: string, mode: import('./context-preferences').ContextMode, summarize?: boolean) => Promise<import('./types').NativeContextSizeResult>;
+    setEffort: (sessionId: string, effort: import('./reasoning-types').ChatEffort) => Promise<import('./types').NativeEffortResult>;
     // Per-session native permission mode (StatusBar chip, Task 13). Returns
     // the APPLIED mode — authoritative; the chip renders the return value.
     setPermissionMode: (sessionId: string, mode: 'ask' | 'auto-edit' | 'full-auto') => Promise<'ask' | 'auto-edit' | 'full-auto'>;

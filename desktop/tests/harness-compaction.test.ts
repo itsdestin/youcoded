@@ -13,10 +13,10 @@ import { COMPACTION_PROMPT } from '../src/main/harness/prompts/compaction';
 import { FAKE_SUMMARY, SHORT_FAKE_SUMMARY } from './helpers/harness-fakes';
 
 it('compaction prompt carries handoff structure, provenance rules, and active Goal across notices', () => {
-  expect(COMPACTION_PROMPT).toContain('## Goal');
-  expect(COMPACTION_PROMPT).toContain('## User decisions');
+  expect(COMPACTION_PROMPT).toContain('## Objective');
+  expect(COMPACTION_PROMPT).toContain('## Decisions');
   expect(COMPACTION_PROMPT).toContain('direct user choices or explicit approvals');
-  expect(COMPACTION_PROMPT).toContain('older user request in Goal');
+  expect(COMPACTION_PROMPT).toContain('older user request in Objective');
   expect(COMPACTION_PROMPT).toContain('up to 3 short exact quotations');
 });
 

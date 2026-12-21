@@ -201,6 +201,17 @@ export const nativeChannels: MainChannelDef[] = [
       } catch (err: any) { return { status: 'failed' as const, reason: 'error' as const, detail: err?.message ?? String(err) }; }
     },
   }),
+  // The model picker's Effort row: how hard the model thinks in ONE chat, remembered for that chat.
+  // An unknown value is refused by the host, so only a level, "off" or "auto" is ever stored.
+  defineChannel({
+    name: IPC.NATIVE_SET_EFFORT, kind: 'handle',
+    handler: async ({ sessionId, effort }, ctx) => {
+      try {
+        if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
+        return await ctx.runtime.nativeHost.setEffort(sessionId, effort);
+      } catch (err: any) { return { status: 'failed' as const, reason: 'error' as const, detail: err?.message ?? String(err) }; }
+    },
+  }),
   defineChannel({
     name: IPC.NATIVE_SET_BINDING, kind: 'handle',
     handler: async ({ sessionId, binding }, ctx) => {
@@ -224,6 +235,7 @@ export const nativeChannels: MainChannelDef[] = [
     handler: ({ patch }, ctx) => requireNativeEnabled(ctx).contextSettings.update(patch),
   }),
   defineChannel({ name: IPC.NATIVE_GET_STEP_GUARD, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.read() : null }),
+  // Default ON when there is no runtime to ask.
   defineChannel({ name: IPC.NATIVE_SET_STEP_GUARD, kind: 'handle', handler: ({ value }, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.update(value) : null }),
 
   // ── Reading what is there ───────────────────────────────────────────────────

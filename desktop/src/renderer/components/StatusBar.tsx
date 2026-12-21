@@ -1,4 +1,5 @@
 import { gitChipLabel } from '../state/git-chip-label';
+import { nativeEffortLabel } from './native-effort-label';
 import { announceFailed } from '../utils/announce';
 import { versionPillTooltip } from './version-pill-tooltip';
 import { useState, useCallback, useEffect, useSyncExternalStore, memo, type ReactNode } from 'react';
@@ -477,6 +478,8 @@ interface Props {
   nativeContextOverride?: number | null;
   /** Card #342: how a native chat's size is decided, for the Context popup's size switch. */
   nativeContextSize?: SessionContext['contextSize'];
+  /** A built-in chat's thinking choices (the host's session record); drives the "<level> effort" part of the model chip. */
+  nativeEffort?: SessionContext['effort'];
   /** Completed turns carrying usage, saturating at 2 (any provider). Lets the
    *  reuse chip say "New" on a session's first turn instead of a red 0%, which
    *  is the same number meaning two very different things. Absent → treated as
@@ -942,7 +945,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   permissionMode, onCyclePermission, permissionPending, fast, effort, modesUnread, onOpenModelPicker,
   sessionId, sessionName, onDispatch,
   openTasksCounts, onOpenOpenTasks,
-  nativeUsage, nativeContextLength, nativeContextOverride, nativeContextSize, turnsWithUsage, nativeTotals,
+  nativeUsage, nativeContextLength, nativeContextOverride, nativeContextSize, nativeEffort, turnsWithUsage, nativeTotals,
 }: Props) {
   const { usage, updateStatus, contextPercent, gitBranch, sessionStats, syncWarnings } = statusData;
 
@@ -1120,13 +1123,21 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
               className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors ${compact ? 'max-w-32' : 'max-w-[14rem]'} truncate`}
               style={{ color: nStyle.color, borderColor: nStyle.borderColor }}
             >
-              {/* No effort segment: /effort and MAX_EFFORT_MODELS are Claude Code
-                  concepts the native harness doesn't implement.
-                  min-w-0 is load-bearing: a flex child defaults to min-width:auto
+              {/* min-w-0 is load-bearing: a flex child defaults to min-width:auto
                   and won't shrink below its content, so `truncate` alone would let
                   a long GGUF name blow past the button's max-w instead of eliding. */}
               {nStyle.icon && <ProviderIcon icon={nStyle.icon} className="flex-shrink-0" />}
               <span className="truncate min-w-0">{model.label}</span>
+              {/* "<model> | <level> effort", as for Claude Code, but ONLY for a model that has a thinking
+                  choice (levels or an Off switch): a model with none must not claim a level it cannot take.
+                  The level is what is actually sent (the host clamps a saved one the model cannot take).
+                  Compact row: the model name alone, as for Claude Code. */}
+              {nativeEffort && (nativeEffort.levels.length > 0 || nativeEffort.canTurnOff) && !compact && (
+                <>
+                  <span className="opacity-40 flex-shrink-0">|</span>
+                  <span className="flex-shrink-0">{nativeEffortLabel(nativeEffort.chosen)}</span>
+                </>
+              )}
             </button>
             </Tooltip>
           );

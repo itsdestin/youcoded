@@ -125,6 +125,12 @@ export interface AssistantTurn {
  *  predicate: a minted turn the gates drop, or a droppable turn that mints,
  *  is exactly the divergence that shipped the empty_response footer as dead
  *  code once (PR #324 review). */
+/** Endings where the task is not done and the chat offers Keep going (the same row as the step limit):
+ *  the step limit, a reply cut off at its length limit, thinking that used the whole allowance, an empty reply. */
+export function canKeepGoing(reason: string | null | undefined): boolean {
+  return reason === 'max_steps' || reason === 'max_tokens' || reason === 'thinking_exhausted' || reason === 'empty_response';
+}
+
 export function abnormalStopReason(reason: string | null | undefined): boolean {
   return !!reason && reason !== 'end_turn';
 }

@@ -13,6 +13,8 @@ import { DEFAULT_CONTEXT_PREFERENCES, type ContextMode, type ContextPreferences 
 import { cloudContextLength } from './cloud-context';
 import { normalizeEndpoint } from '../../shared/endpoint-address';
 import { isLocalEndpoint } from '../../shared/provider-types';
+import { factsFromOpenRouter, factsFromModelsDev, factsForLocalModel } from '../harness/reasoning/facts';
+import type { ReasoningFacts } from '../../shared/reasoning-types';
 
 const CACHE_FILE = 'provider-catalog-cache.json';
 const TTL_MS = 24 * 60 * 60 * 1000; // 24h, marketplace-cache precedent
@@ -47,8 +49,10 @@ function needsNetwork(providers: ProviderStatus[]): boolean {
 }
 
 /** One OpenRouter-shaped row → CatalogModel, or null when malformed. Shared with a custom
- *  endpoint's own /models, which many servers answer in the same shape. */
-function openrouterRow(row: unknown, providerId: string): CatalogModel | null {
+ *  endpoint's own /models, which many servers answer in the same shape.
+ *  WHY exported (2026-12-18): the paid reasoning check (harness/eval/reasoning-live.ts) must read a catalog row
+ *  exactly the way the app does (reasoning facts, output maximum, prices), so it calls this instead of a copy. */
+export function openrouterRow(row: unknown, providerId: string): CatalogModel | null {
   if (!isObj(row) || typeof row.id !== 'string') return null; // skip malformed
   const m: CatalogModel = {
     id: row.id,
@@ -59,6 +63,10 @@ function openrouterRow(row: unknown, providerId: string): CatalogModel | null {
   const maxOut = isObj(row.top_provider) ? row.top_provider.max_completion_tokens : undefined;
   if (typeof maxOut === 'number' && maxOut > 0) m.maxOutputTokens = maxOut;
   if (Array.isArray(row.supported_parameters)) m.supportsTools = row.supported_parameters.includes('tools');
+  // Thinking facts (plan §1a): OpenRouter's `reasoning` object carries the levels, the default and
+  // "mandatory"; they used to be discarded and no row ever set supportsReasoning.
+  const reasoning = factsFromOpenRouter(row.reasoning, row.id);
+  if (reasoning) { m.supportsReasoning = true; m.reasoning = reasoning; }
   // Vision support: OpenRouter is a TRANSPORT (one endpoint serves vision and
   // text-only models), so unlike the direct-key providers this is the one
   // catalog source that can actually answer "does THIS model accept images"
@@ -267,7 +275,7 @@ export class ModelCatalog {
 
 
   /** models.dev api.json rows for one provider key → CatalogModel. */
-  private modelsdevModels(payload: any, key: string, providerId: string): CatalogModel[] {
+  private modelsdevModels(payload: any, key: string, providerId: string, kind: 'anthropic' | 'openai' | 'google' | 'openai-compatible'): CatalogModel[] {
     const models = isObj(payload) && isObj(payload[key]) && isObj(payload[key].models)
       ? payload[key].models : null;
     if (!models) return [];
@@ -283,6 +291,9 @@ export class ModelCatalog {
       if (isObj(row.limit) && typeof row.limit.output === 'number' && row.limit.output > 0) m.maxOutputTokens = row.limit.output;
       if (typeof row.tool_call === 'boolean') m.supportsTools = row.tool_call;
       if (typeof row.reasoning === 'boolean') m.supportsReasoning = row.reasoning;
+      // Levels, off-switch and token range, kept instead of the yes/no flag alone (plan §1a).
+      const reasoning = factsFromModelsDev(row, kind, id);
+      if (reasoning) m.reasoning = reasoning;
       // models.dev cost is already USD per 1M tokens — no scaling.
       if (isObj(row.cost) && typeof row.cost.input === 'number' && typeof row.cost.output === 'number') {
         m.pricing = { in: row.cost.input, out: row.cost.output };
@@ -290,6 +301,15 @@ export class ModelCatalog {
         // rate the source actually published.
         if (typeof row.cost.cache_read === 'number') m.pricing.cacheRead = row.cost.cache_read;
         if (typeof row.cost.cache_write === 'number') m.pricing.cacheWrite = row.cost.cache_write;
+        // WHY (plan §5): models.dev publishes the long-prompt rate as cost.context_over_200k (opencode
+        // https://github.com/sst/opencode/blob/dev/packages/schema/src/config/provider.ts); the status bar prices a request over 200k tokens at it. Same never-guess rule: only published fields.
+        const long = row.cost.context_over_200k;
+        if (isObj(long) && typeof long.input === 'number' && typeof long.output === 'number') {
+          const tier: NonNullable<NonNullable<CatalogModel['pricing']>['tiers']>[number] = { aboveTokens: 200_000, in: long.input, out: long.output };
+          if (typeof long.cache_read === 'number') tier.cacheRead = long.cache_read;
+          if (typeof long.cache_write === 'number') tier.cacheWrite = long.cache_write;
+          m.pricing.tiers = [tier];
+        }
       }
       out.push(m);
     }
@@ -386,7 +406,7 @@ export class ModelCatalog {
       if (p.type === 'openrouter') {
         out.push(...this.openrouterModels(cache.openrouter, p.id));
       } else if (MODELSDEV_KEY[p.type]) {
-        out.push(...this.modelsdevModels(cache.modelsdev, MODELSDEV_KEY[p.type], p.id));
+        out.push(...this.modelsdevModels(cache.modelsdev, MODELSDEV_KEY[p.type], p.id, p.type as 'anthropic' | 'openai' | 'google'));
       } else if (p.type === 'local-engine' && this.localModels) {
         // Plan B: rows come from the engine manager (GET /models when the
         // engine runs, cache scan when stopped). Failure degrades to "no
@@ -408,7 +428,7 @@ export class ModelCatalog {
       } else if (p.type === 'openai-compatible') {
         // Matched by address to a models.dev provider first.
         const key = this.modelsdevKeyForAddress(cache.modelsdev, p.baseUrl);
-        if (key) out.push(...this.modelsdevModels(cache.modelsdev, key, p.id));
+        if (key) out.push(...this.modelsdevModels(cache.modelsdev, key, p.id, 'openai-compatible'));
         // Otherwise the endpoint's own list (Ollama, LM Studio, a proxy, a service models.dev lacks).
         // A local address is asked too: that is the user's own computer, not the internet.
         else out.push(...(await this.endpointModels(p, { cacheOnly: opts?.cacheOnly })).rows);
@@ -509,10 +529,10 @@ export class ModelCatalog {
       let rows: CatalogModel[] = [];
       let source: ProviderModelInfo['source'] = 'catalog';
       if (p.type === 'openrouter') { if (cache) rows = this.openrouterModels(cache.openrouter, p.id); }
-      else if (MODELSDEV_KEY[p.type]) { if (cache) rows = this.modelsdevModels(cache.modelsdev, MODELSDEV_KEY[p.type], p.id); }
+      else if (MODELSDEV_KEY[p.type]) { if (cache) rows = this.modelsdevModels(cache.modelsdev, MODELSDEV_KEY[p.type], p.id, p.type as 'anthropic' | 'openai' | 'google'); }
       else if (p.type === 'openai-compatible') {
         const key = cache ? this.modelsdevKeyForAddress(cache.modelsdev, p.baseUrl) : null;
-        if (key && cache) rows = this.modelsdevModels(cache.modelsdev, key, p.id);
+        if (key && cache) rows = this.modelsdevModels(cache.modelsdev, key, p.id, 'openai-compatible');
         else {
           const base = p.baseUrl ? normalizeEndpoint(p.baseUrl) : null;
           // Any cached list for this provider and address, whichever key fingerprint it was asked with
@@ -525,6 +545,16 @@ export class ModelCatalog {
       if (rows.length > 0) out.set(p.id, { count: rows.length, source });
     }
     return out;
+  }
+
+  /** What the catalog says about how this model thinks (levels, default, off-switch), or null when it
+   *  does not say. A local model has no catalog row for this, so it is answered from its family name
+   *  (harness/reasoning/facts.ts). Same cache rule as the other lookups: `cacheOnly` never waits on the network. */
+  async reasoningFactsFor(binding: ModelBinding, providers: ProviderStatus[], opts?: { cacheOnly?: boolean }): Promise<ReasoningFacts | null> {
+    const p = providers.find((x) => x.id === binding.providerId);
+    if (p?.type === 'local-engine') return factsForLocalModel(binding.modelId) ?? null;
+    const hit = (await this.get(p ? [p] : providers, opts)).find((m) => m.providerId === binding.providerId && m.id === binding.modelId);
+    return hit?.reasoning ?? null;
   }
 
   /** The catalog's published per-reply output maximum for this binding, or null
