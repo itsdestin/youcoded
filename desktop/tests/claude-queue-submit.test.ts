@@ -143,7 +143,8 @@ describe('host queued Claude submission',()=>{
     sendToClaudeCode({sessionId:'s',provider:'claude',ptyText:'stuck',content:'stuck',paths:[],dispatch,drawNow:true});
     await vi.advanceTimersByTimeAsync(12000);
     await vi.waitFor(()=>expect(announce).toHaveBeenCalledWith("Claude Code isn't answering in this chat yet. Your message wasn't sent."));
-    expect(restored).toHaveBeenCalledTimes(1);expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({type:'SEND_DISCARD'}));
+    // WHY not the restore event any more: a definite refusal puts the words into the chat's one draft (state/chat-draft.ts; no box is mounted here, so its saved copy) with the 'back in the box' sentence; the event is only for an UNKNOWN outcome
+    expect(restored).not.toHaveBeenCalled();expect((await import('../src/renderer/components/composer-draft-recovery')).readComposerDraft('composer:s')?.text).toBe('stuck');expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({type:'SEND_DISCARD'}));
     expect(action.mock.calls.length).toBeGreaterThan(5);expect(action.mock.calls.every(([,a]:any)=>a.kind==='identity')).toBe(true);
    }finally{window.removeEventListener(RESTORE_UNSENT_EVENT,restored);}
   }finally{vi.useRealTimers();}
