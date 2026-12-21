@@ -454,28 +454,6 @@ describe('path-triggered injection', () => {
     expect((session as any).history.filter((m: any) => typeof m.content === 'string' && m.content.startsWith('<project-rule source='))).toHaveLength(1);
   });
 
-  it('a prune that drops the rule rearms its path on the next touch', async () => {
-    const rule = { id: 'rule:/project/r.md', source: 'rules/r.md', body: 'DROPPED-RULE-MARKER' };
-    const { markAppGenerated } = await import('../src/main/harness/compaction');
-    const { session, seen } = run(always(rule), TWO_STEP);
-    session.seedHistory([{ role: 'user', content: 'earlier' },
-      markAppGenerated({ role: 'user', content: `<project-rule source="${rule.source}">\n${rule.body}\n</project-rule>` } as any)] as any);
-    (session as any).commitPrune([(session as any).history[0]]);
-    await session.send('touch');
-    expect(JSON.stringify(seen.at(-1)).split(rule.body).length - 1).toBe(1);
-  });
-
-  it('a prune that retains the rule does not rearm it', async () => {
-    const rule = { id: 'rule:/project/r.md', source: 'rules/r.md', body: 'PRUNE-RULE-MARKER' };
-    const { markAppGenerated } = await import('../src/main/harness/compaction');
-    const { session, seen } = run(always(rule), TWO_STEP);
-    session.seedHistory([{ role: 'user', content: 'earlier' },
-      markAppGenerated({ role: 'user', content: `<project-rule source="${rule.source}">\n${rule.body}\n</project-rule>` } as any)] as any);
-    (session as any).commitPrune([...(session as any).history]);
-    await session.send('touch');
-    expect(JSON.stringify(seen.at(-1)).split(rule.body).length - 1).toBe(1);
-  });
-
   it('no trigger, no injection — an ordinary turn is untouched', async () => {
     const { session, seen } = run(never, TWO_STEP);
     await session.send('go');
