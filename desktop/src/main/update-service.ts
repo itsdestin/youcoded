@@ -60,8 +60,11 @@ function createUpdateService() {
     // newest STABLE release and omits pre-releases entirely. A stable install
     // must keep seeing exactly that — it is what stops ordinary users being
     // pulled onto beta software. Only the beta channel pays for the listing.
+    // WHY 100, not 20 (2026-12-21): every iPhone TestFlight build now adds an `ios-source-*` release (the GPL
+    // source bundle) with no installers, so a run of iPhone builds could push the newest desktop beta out of a
+    // short page. 100 is GitHub's page maximum.
     return updateSettings.resolve(app.getVersion())
-      ? { url: 'https://api.github.com/repos/itsdestin/youcoded/releases?per_page=20', listing: true }
+      ? { url: 'https://api.github.com/repos/itsdestin/youcoded/releases?per_page=100', listing: true }
       : { url: 'https://api.github.com/repos/itsdestin/youcoded/releases/latest', listing: false };
   }
 
