@@ -66,6 +66,9 @@ jobs:
         run: npm run build:site
       - name: Put the demo in the site
         run: rsync -a --delete "$RUNNER_TEMP/app/docs/site/" docs/site/
+      - name: Keep real home details out of the demo
+        # Releases up to 1.3.6 carry them in the demo's sample home; later ones have nothing to replace.
+        run: node docs/tools/scrub-demo.mjs docs/site/assets
       - name: Shoot the demo's stills
         run: node docs/tools/embed-stills.mjs docs
       - name: Reuse the release's app dependencies

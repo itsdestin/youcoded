@@ -119,7 +119,8 @@ describe('site pages', () => {
     const get = (path: string, body?: string) => siteHomeAnswer(fakeHomeAssistantFetch({ url: base + path, method: body ? 'POST' : 'GET', body } as any)!);
     const settings = siteHomeAnswer(fakeHomeAssistantSocket({ url: `${base}/api/websocket`, socket: { send: ['config_entries/get', 'config_entries/flow/progress'].map((type, id) => JSON.stringify({ id, type })), until: 9 } } as any)!);
     const served = JSON.stringify([seedSitePages().map(({ html: _html, ...page }) => page), get('/api/template', 'namespace(rooms=[])'), get('/api/template', 'EXTRAS'), get('/api/logbook/2000-01-01T00:00:00Z'), settings]);
-    expect(served).not.toMatch(/destin|grandma|gasparac|\b(100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])|192\.168|10\.\d+)\.\d+\.\d+/i);
+    expect(served).not.toMatch(/destin|grandma|\b(100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])|192\.168|10\.\d+)\.\d+\.\d+/i);
+    expect(served).not.toMatch(/\b(?!Demo )[A-Z][a-z]+ Household/);
   });
 
   it('keeps Finance edits in memory and resets without changing default fixtures', async () => {
