@@ -195,7 +195,8 @@ export const artifactsChannels: MainChannelDef[] = [
     remoteOnError: readFailure,
     remotePayload: (p) => ({ ...p, maxBytes: REMOTE_BINARY_PREVIEW_MAX_BYTES }),
     // WHY maxBytes only for a phone (2026-10-01 one-core R3-8, R3-7 review): the old desktop handler took no ceiling.
-    handler: ({ absolutePath, maxBytes }, ctx) => readArtifactBytes(absolutePath, { maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote' }),
+    // `raw` (bytes, not base64) only for the computer's own windows: a phone's JSON bridge cannot carry bytes.
+    handler: ({ absolutePath, maxBytes, raw }, ctx) => readArtifactBytes(absolutePath, { maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote', raw: ctx.door !== 'remote' && raw === true }),
   }),
 
   defineChannel({

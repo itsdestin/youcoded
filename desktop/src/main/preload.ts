@@ -2489,8 +2489,9 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke('artifacts:get', { projectRoot, artifactId, full: opts?.full }),
     // Read a file as base64 — binary viewers (xlsx/docx/pdf/image) decode this
     // to bytes (renderer can't fetch a file:// URL from the http/app origin).
-    readBinary: (absolutePath: string) =>
-      ipcRenderer.invoke('artifacts:read-binary', { absolutePath }),
+    // `{ raw: true }`: the bytes themselves (a Uint8Array), not base64 — no encode in main, no decode loop here.
+    readBinary: (absolutePath: string, opts?: { raw?: boolean }) =>
+      ipcRenderer.invoke('artifacts:read-binary', opts?.raw === true ? { absolutePath, raw: true } : { absolutePath }),
     // Save a copy to THIS device — a remote-access channel (batch 3). The
     // desktop answers { ok:false, code:'not-remote' }: a file on this computer
     // is opened or revealed, never downloaded to itself. Declared so the shared

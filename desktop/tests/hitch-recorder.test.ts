@@ -380,7 +380,7 @@ describe('suspend / resume', () => {
   });
 });
 
-describe('sleep, startup copy, whole-computer reading and panes (2026-12-21 owner log)', () => {
+describe('sleep, startup copy, whole-computer reading and panes', () => {
   it('drops a window freeze that spans a suspend/resume, and counts it', () => {
     const { lines, send, rec, setClock } = setup();
     // The owner's case: a 27 s long frame ending 5 s after the lid opened (resume).

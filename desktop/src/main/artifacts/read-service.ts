@@ -692,7 +692,7 @@ export async function authorizeBytesRead(absolutePath: unknown): Promise<BytesAu
  * bytes come through the bridge — which on remote-access setups is reachable
  * from a phone, hence the authorization above.
  */
-export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling) {
+export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling & { raw?: boolean }) {
   try {
     const auth = await authorizeBytesRead(absolutePath);
     if (!auth.ok) return auth;
@@ -705,6 +705,10 @@ export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeilin
     const st = await fs.promises.stat(auth.realPath);
     if (st.size > limit) return tooLarge(st.size, limit);
     const buf = await fs.promises.readFile(auth.realPath);
+    // WHY raw (2026-12-21): base64 of a multi-MB picture is a synchronous encode on this (the engine's) thread, and the
+    // window then decodes it with a character loop. Electron's bridge carries bytes as-is, so a computer window that asks
+    // for `raw` gets them with neither step. A phone's bridge is JSON, so it always gets base64 (the door never sets raw).
+    if (opts?.raw) return { ok: true, bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) };
     return { ok: true, base64: buf.toString('base64') };
   } catch (e: any) {
     return { ok: false, error: e?.code === 'ENOENT' ? 'orphan' : String(e?.message ?? e) };

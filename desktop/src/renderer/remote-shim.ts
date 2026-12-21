@@ -2964,7 +2964,8 @@ export function installShim(): void {
         invoke('artifacts:get', { projectRoot, artifactId, full: opts?.full }),
       // Bridged by remote-server.ts since batch 3 (with the phone's smaller
       // preview ceiling — over it the host answers too-large with the size).
-      readBinary: (absolutePath: string) =>
+      // `opts.raw` is accepted for the shared shape and ignored: this bridge is JSON, so the answer is always base64.
+      readBinary: (absolutePath: string, _opts?: { raw?: boolean }) =>
         invoke('artifacts:read-binary', { absolutePath }),
       // Save a copy to this device (batch 3, §10). The host mints a short-lived
       // link bound to this socket; the link is opened through an <a download>

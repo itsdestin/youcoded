@@ -110,7 +110,7 @@ carries a version (`<ID> v2`) so a phone that ran an older repair runs the newer
 An iPhone app may not start any other program, but it may carry its own command interpreter (a-Shell is on the store).
 So the assistant's `Bash` tool, on an iPhone, runs **just-bash** (Apache-2.0; a bash written in JavaScript with ~80
 commands) with **just-git** (MIT) as its `git`. Design and the three rounds of testing behind it:
-`youcoded-dev/docs/active/specs/2026-11-26-iphone-in-app-command-line.md`.
+`youcoded-dev/docs/archive/specs/2026-11-26-iphone-in-app-command-line.md`.
 
 **Where it lives.** Everything that imports the two packages is in `ios/runtime/shell/`; they are `devDependencies` of
 `ios/runtime/package.json` only. Desktop and Android never see them (`desktop/package.json` is untouched).
