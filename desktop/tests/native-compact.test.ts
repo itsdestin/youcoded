@@ -507,7 +507,7 @@ describe('native /compact focus propagation', () => {
     let finish!: (result: { ok: true }) => void;
     const compactNow = vi.fn(() => new Promise<{ ok: true }>(resolve => { finish = resolve; }));
     const entry = { inFlight: false, queue: [], session: { compactNow } };
-    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, emit: vi.fn(), live: new Map([['s', entry]]), publishAcceptedHistory: vi.fn(), runTurns: vi.fn(async () => {}), pendingDeliveryParents: new Set(), pendingHostNotices: new Map() };
+    const fake = { entryReady: (NativeSessionHost.prototype as any).entryReady, startTurns: (NativeSessionHost.prototype as any).startTurns, emit: vi.fn(), live: new Map([['s', entry]]), publishAcceptedHistory: vi.fn(), runTurns: vi.fn(async () => {}), pendingDeliveryParents: new Set(), pendingHostNotices: new Map() };
     const pending = NativeSessionHost.prototype.compact.call(fake as any, 's');
     expect(NativeSessionHost.prototype.send.call(fake as any, 's', 'a new message')).toEqual({ status: 'failed', reason: 'compacting' });
     expect(await NativeSessionHost.prototype.compact.call(fake as any, 's')).toEqual({ ok: false, reason: 'turn-in-flight' });
