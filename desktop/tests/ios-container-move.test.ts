@@ -21,7 +21,8 @@ beforeEach(() => {
 });
 afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
 
-describe('moveContainerPaths', () => {
+// WHY not on Windows: the repair only ever runs on an iPhone, and reads its `/` paths.
+describe.skipIf(process.platform === 'win32')('moveContainerPaths', () => {
   it('points saved add-on paths at the folder the app lives in now', () => {
     write('.claude/plugins/installed_plugins.json', { plugins: { 'a@youcoded': [{ installPath: at(OLD, 'Documents/.claude/plugins/marketplaces/youcoded/plugins/a') }], 'b@youcoded': [{ installPath: at(NEW, 'Documents/.claude/plugins/marketplaces/youcoded/plugins/b') }] } });
     write('.claude/youcoded-skills.json', { packages: { a: { components: [{ type: 'plugin', path: at(OLD, 'Documents/x') }] } } });

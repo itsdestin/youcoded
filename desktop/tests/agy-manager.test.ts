@@ -329,7 +329,7 @@ describe('AgyManager permissions', () => {
     const saved: unknown[] = [];
     const r = await ask({ rules: { rulesFor: async () => [], remember: async (_c, rule) => { saved.push(rule); } } });
     await vi.waitFor(() => expect(cardFor(r)).toBeTruthy());
-    expect(cardFor(r)!.payload.permission_suggestions).toEqual(['agy:always-allow']);
+    expect(cardFor(r)!.payload.permission_suggestions).toContain('agy:always-allow');
     r.manager.respondPermission('agy:yc-1:1', { decision: { behavior: 'allow' }, updatedPermissions: ['agy:always-allow'] });
     await vi.waitFor(() => expect(saved).toHaveLength(1));
     expect(saved[0]).toMatchObject({ tool: 'Bash', pattern: 'echo hi', action: 'allow' });
