@@ -291,6 +291,11 @@ cd /tmp/ios-backend && HOME=/tmp/h YOUCODED_USER_DATA=/tmp/u YOUCODED_HOST_OS=io
   first build of each version, usually within a day. The App Store is sent by hand.
 - **Two copies from one source.** "Our copy" carries the cable test tools (`ios/YouCoded/DevCable.swift`,
   `YOUCODED_IOS_TOOLS=1`) and is only ever built by the cable workflow; TestFlight only ever gets the public copy.
+- **Two key holders (since 2026-12-21).** GitHub environment `macos-signing` holds the publishing Apple key (Admin) and
+  allows only master and `v*` tags (TestFlight, outside testers). `ios-test-builds` holds a separate Developer-role key
+  (it signs a test copy, cannot upload) plus the test phone's ID and the cable passphrase, and allows work branches and
+  master: only `ios-cable.yml` uses it. GitHub never shows a saved key again, so a new key means a new one from Apple.
+  **Guard:** `desktop/tests/ios-release-workflows.test.ts`.
 - **The cable copy:** `.github/workflows/ios-cable.yml` ("Run workflow") builds our copy, and the
   workspace's `scripts/ios-cable/` (README there) installs it over a USB cable and drives the screen. Two rules
   paid for: the app answers only while it is on screen (`ask.sh` says NO ANSWER otherwise, never a stale reply),

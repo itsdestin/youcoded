@@ -5,11 +5,15 @@ name: iPhone cable copy
 # what would let development run without him; every TestFlight build needed his hands on the phone).
 #
 # A build is requested with "Run workflow", or by scripts/ios-cable/ship.sh (workspace repo), from any branch the
-# `macos-signing` environment allows. The finished app is kept as a workflow
+# `ios-test-builds` environment allows (work branches and master). The finished app is kept as a workflow
 # file for 3 days, ENCRYPTED: this repository is public, anyone signed in to GitHub can download its workflow
 # files, and the app carries the test iPhone's hardware ID inside its signing profile.
 #
-# What this needs in the `macos-signing` environment, beyond what ios-testflight.yml documents:
+# WHY its own environment, `ios-test-builds`, not `macos-signing` (Destin, 2026-12-21): work branches hold unfinished
+# and AI-written code, so they get a separate Apple key with the Developer role, which can sign a test copy but cannot
+# upload to TestFlight. The publishing key stays in `macos-signing`, open only to master and v* tags.
+# What this needs in the `ios-test-builds` environment (APPLE_TEAM_ID, APPLE_API_ISSUER and APPLE_IOS_API_KEY_ID as
+# variables, APPLE_IOS_API_KEY_BASE64 as a secret, as ios-testflight.yml documents, but for the Developer key), plus:
 #   IOS_TEST_DEVICE_UDID  (secret)    the test iPhone's hardware ID. WHY a secret: GitHub prints every plain variable a
 #                                     step is given, and these logs are public (found 2026-12-16).
 #   IOS_CABLE_PASSPHRASE  (secret)    the phrase the app file is encrypted with; the laptop holds the same phrase
@@ -34,7 +38,7 @@ jobs:
     name: Build and sign a cable copy
     runs-on: macos-15
     timeout-minutes: 60
-    environment: macos-signing
+    environment: ios-test-builds
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       # OUR copy, with the cable test tools (ios/YouCoded/DevCable.swift). A build for outside testers or the
@@ -80,7 +84,7 @@ jobs:
         run: |
           set -euo pipefail
           for k in APPLE_API_KEY_BASE64 APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_TEAM_ID IOS_TEST_DEVICE_UDID IOS_CABLE_PASSPHRASE; do
-            [ -n "${!k:-}" ] || { echo "$k is missing from the macos-signing environment" >&2; exit 1; }
+            [ -n "${!k:-}" ] || { echo "$k is missing from the ios-test-builds environment" >&2; exit 1; }
           done
           KEY="$RUNNER_TEMP/youcoded-apple-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.p8"
           trap 'rm -f "$KEY"' EXIT

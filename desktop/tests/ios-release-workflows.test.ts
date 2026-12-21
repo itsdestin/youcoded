@@ -32,6 +32,13 @@ describe('iPhone builds', () => {
     for (const name of ['desktop-release', 'android-release']) expect(text(name)).not.toMatch(/ios-(testflight|beta|ci)/);
   });
 
+  it('test builds sign with their own key holder; only releases reach the publishing key', () => {
+    // A work branch's test build must never reach the key that uploads to TestFlight (Destin, 2026-12-21).
+    expect(workflow('ios-cable').jobs.build.environment).toBe('ios-test-builds');
+    expect(workflow('ios-testflight').jobs.upload.environment).toBe('macos-signing');
+    expect(text('ios-cable')).not.toMatch(/environment:\s*macos-signing/);
+  });
+
   it('nothing is tied to a working branch', () => {
     for (const name of ['ios-testflight', 'ios-beta', 'ios-cable', 'ios-ci']) expect(text(name), name).not.toMatch(/session\//);
   });
