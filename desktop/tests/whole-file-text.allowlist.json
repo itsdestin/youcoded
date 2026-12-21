@@ -13,6 +13,7 @@
     "main/office/office-commands.ts": { "count": 3, "reason": "Office editor bytes; to be moved to bytes with the add-on (card #378)" },
     "main/office/office-recovery.ts": { "count": 1, "reason": "Office recovery copy; to be moved with office-commands" },
     "main/pages/page-fetch.ts": { "count": 2, "reason": "Pages fetch bodies; bounded by the fetch cap" },
+    "main/remote-server.ts": { "count": 1, "reason": "fallback for a page that did not declare binary frames (an older phone page); binary pages get bytes" },
     "main/providers/chatgpt-oauth.ts": { "count": 1, "reason": "token encoding (bytes, not files)" },
     "main/providers/keychain-operation.ts": { "count": 2, "reason": "secret encoding (bytes, not files)" },
     "main/providers/recoverable-safe-storage.ts": { "count": 2, "reason": "secret encoding (bytes, not files)" },
@@ -25,7 +26,6 @@
     "renderer/components/thumbnails/image-thumb.worker.ts": { "count": 1, "reason": "decode in a worker, off the page's thread" },
     "renderer/components/thumbnails/image-thumbs.ts": { "count": 1, "reason": "fallback only when no worker can start" },
     "renderer/hooks/usePtyRawBytes.ts": { "count": 1, "reason": "terminal byte stream chunks (small, streamed)" },
-    "renderer/remote-shim.ts": { "count": 1, "reason": "phone uploads over the JSON bridge" },
     "shared/first-frames.ts": { "count": 2, "reason": "tiny inline first-frame data" }
   }
 }
