@@ -463,16 +463,15 @@ describe('NativeSessionHost', () => {
     await waitForTurnComplete(host, 1);
     await host.drain('s-1');   // wait for the append chain to settle
     expect(seen.map((e) => e.type)).toContain('turn-complete');
-    const history = host.getHistory('s-1');
+    const history = await host.getHistoryAsync('s-1');
     expect(history).not.toBeNull();
     expect(history!.map((e) => e.type)).toEqual(['user-message', 'assistant-text', 'turn-complete']);
     expect(looseData(history![1]).text).toBe('Hi there');   // coalesced on disk
-    // 2026-09-16 C2: the IPC handlers read through the async twins, which must
-    // answer exactly what the sync forms do; isLive answers the tear-off's
+    // One page holds everything this short chat has, up to the cursor; isLive answers the tear-off's
     // boolean without reading anything.
     expect(await host.getHistoryAsync('s-1')).toEqual(history);
-    expect(await host.getHistoryPageAsync('s-1', null)).toEqual(host.getHistoryPage('s-1', null));
-    expect(await host.getHistoryPageAsync('s-1', 2)).toEqual(host.getHistoryPage('s-1', 2));
+    expect(await host.getHistoryPageAsync('s-1', null)).toEqual({ events: history, nextIndex: null, hasMore: false });
+    expect(await host.getHistoryPageAsync('s-1', 2)).toEqual({ events: history!.slice(0, 2), nextIndex: null, hasMore: false });
     expect(host.isLive('s-1')).toBe(true);
     expect(host.isLive('nope')).toBe(false);
     expect(await host.getHistoryAsync('nope')).toBeNull();
@@ -533,12 +532,12 @@ describe('NativeSessionHost', () => {
     const host2 = new NativeSessionHost(new SessionStore(new NativeHome(root)), factory, NO_CONTEXT, async () => null, async () => null);
     const resumed = await host2.resume('s-1', root);
     expect(resumed).toBe(true);
-    expect(host2.getHistory('s-1')!.length).toBe(3);
+    expect((await host2.getHistoryAsync('s-1'))!.length).toBe(3);
     host2.send('s-1', 'again');
     await waitForTurnComplete(host2, 1);
     await host2.drain('s-1');
     // Two full turns now on disk: 2 × (user-message, assistant-text, turn-complete).
-    expect(host2.getHistory('s-1')!.length).toBe(6);
+    expect((await host2.getHistoryAsync('s-1'))!.length).toBe(6);
     await host2.destroyAll();
   });
 
@@ -589,7 +588,7 @@ describe('NativeSessionHost', () => {
       expect(await host2.resume('s-1', root)).toBe(true);
       expect(locked).toBeLessThan(0);                     // the lock really was hit
     } finally { asyncSpy.mockRestore(); syncSpy.mockRestore(); syncBuiltinESMExports(); }
-    try { expect(host2.getHistory('s-1')!.length).toBe(3); }   // with its memory, not an empty one
+    try { expect((await host2.getHistoryAsync('s-1'))!.length).toBe(3); }   // with its memory, not an empty one
     finally { await host2.destroyAll(); }
   });
 
@@ -644,7 +643,7 @@ describe('NativeSessionHost', () => {
 
   it('list() surfaces sessions for the Resume Browser with provider tag', async () => {
     await host.create({ sessionId: 's-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
-    const rows = host.list();
+    const rows = await host.listAsync();
     expect(rows[0]).toMatchObject({ sessionId: 's-1', provider: 'native' });
   });
 
@@ -668,8 +667,8 @@ describe('NativeSessionHost', () => {
     expect(host.isIdle('s-ct')).toBe(true);
   });
 
-  it('getHistory returns null for unknown/non-native sessions (replay falls through to CC)', () => {
-    expect(host.getHistory('nope')).toBeNull();
+  it('getHistory returns null for unknown/non-native sessions (replay falls through to CC)', async () => {
+    expect(await host.getHistoryAsync('nope')).toBeNull();
   });
 
   // M1: send() is now synchronous and returns a NativeSendResult (not a
@@ -688,12 +687,12 @@ describe('NativeSessionHost', () => {
     expect(host.send('s-warmup', 'keep as a draft')).toEqual({ status: 'failed', reason: 'initializing' });
     await creating; await host.drain('s-warmup');
     expect(host.queuedMessagesFor('s-warmup')).toEqual([]);
-    expect(host.getHistory('s-warmup')).toEqual([]);
+    expect(await host.getHistoryAsync('s-warmup')).toEqual([]);
     expect(host.send('s-warmup', 'keep as a draft')).toEqual({ status: 'sent' });
     await waitForTurnComplete(host, 1);
     await (host as any).live.get('s-warmup').running;
     await host.drain('s-warmup');
-    const typed = host.getHistory('s-warmup')!.filter(e => e.type === 'user-message');
+    const typed = (await host.getHistoryAsync('s-warmup'))!.filter(e => e.type === 'user-message');
     expect(typed).toHaveLength(1);
     expect(typed[0].data.text).toBe('keep as a draft');
   });
@@ -703,7 +702,7 @@ describe('NativeSessionHost', () => {
     expect(host.send('s-warmup2', 'first').status).toBe('failed');
     expect(host.send('s-warmup2', 'second').status).toBe('failed');
     await creating; await host.drain('s-warmup2');
-    expect(host.getHistory('s-warmup2')).toEqual([]);
+    expect(await host.getHistoryAsync('s-warmup2')).toEqual([]);
     expect(host.queuedMessagesFor('s-warmup2')).toEqual([]);
   });
 
@@ -730,7 +729,7 @@ describe('NativeSessionHost', () => {
     expect(host.removeQueued('s-warmup4', 'unaccepted')).toBe(false);
     expect(host.sendQueuedNow('s-warmup4', 'unaccepted')).toBe(false);
     await creating; await host.drain('s-warmup4');
-    expect(host.getHistory('s-warmup4')!.filter(e => e.type === 'user-message')).toHaveLength(0);
+    expect((await host.getHistoryAsync('s-warmup4'))!.filter(e => e.type === 'user-message')).toHaveLength(0);
     await host.destroy('s-warmup4');
   });
 
@@ -836,7 +835,7 @@ describe('NativeSessionHost', () => {
     await waitForTurnComplete(failHost, 1);
     await failHost.drain('s-f');
     expect(threw).toBe(true);
-    const types = failHost.getHistory('s-f')!.map((e) => e.type);
+    const types = (await failHost.getHistoryAsync('s-f'))!.map((e) => e.type);
     expect(types).toContain('user-message');   // persisted before the failure
     expect(types).toContain('turn-complete');  // chain kept going after the failure
     await failHost.destroyAll();
@@ -3235,7 +3234,7 @@ describe('NativeSessionHost', () => {
     it('children are hidden from the Resume Browser list', async () => {
       const { h } = await withParent();
       await h.createChild('root-1', { specialist: EXPLORER, prompt: 'p', workDir: root, parentToolCallId: 'tc-1' });
-      expect(h.list().map((r) => r.sessionId)).toEqual(['root-1']);
+      expect((await h.listAsync()).map((r) => r.sessionId)).toEqual(['root-1']);
       await h.destroyAll();
     });
 
@@ -3733,7 +3732,7 @@ describe('NativeSessionHost', () => {
       expect(report).toContain('Hi there');
 
       // The persisted record still names it as this parent's child.
-      const childRow = store.list({ includeChildren: true }).find((r) => r.parentSessionId === 'root-1');
+      const childRow = (await store.listAsync({ includeChildren: true })).find((r) => r.parentSessionId === 'root-1');
       expect(childRow?.sessionId).toBe(childId);
 
       // No live child entry survives the run — the leak guard's whole point.
@@ -3742,10 +3741,10 @@ describe('NativeSessionHost', () => {
       // De-registered from the parent's live children set too (destroy() does
       // this; a leaked child would still show up here).
       expect((h as any).childrenOf.get('root-1')?.has(childId)).toBeFalsy();
-      // store.list() still carries the REAL persisted record (the child did
+      // the session list still carries the REAL persisted record (the child did
       // genuinely exist for a moment) but exactly once — no duplicate, no
       // dangling live-only phantom with no matching header.
-      expect(store.list({ includeChildren: true }).filter((r) => r.sessionId === childId)).toHaveLength(1);
+      expect((await store.listAsync({ includeChildren: true })).filter((r) => r.sessionId === childId)).toHaveLength(1);
 
       // The child's model ref did NOT leak: destroying the parent (its only
       // remaining user of 'm') now fully releases the model. Before this fix,
@@ -6187,7 +6186,7 @@ describe('NativeSessionHost', () => {
       const resumed = await h2.resume('root-1', root);
       expect(resumed).toBe(true);
 
-      const events = h2.getHistory('root-1')!;
+      const events = (await h2.getHistoryAsync('root-1'))!;
       const taskIdx = events.findIndex((e) => e.type === 'tool-use' && e.data.toolName === 'Task');
       expect(taskIdx).toBeGreaterThanOrEqual(0);
       // Immediately after — not just "somewhere after".
@@ -6229,7 +6228,7 @@ describe('NativeSessionHost', () => {
 
       // The child's own persisted assistant-text event, straight off disk —
       // this is the source of truth the replay must match, not a guess.
-      const childHeader = store.list({ includeChildren: true }).find((r) => r.parentSessionId === 'root-1')!;
+      const childHeader = (await store.listAsync({ includeChildren: true })).find((r) => r.parentSessionId === 'root-1')!;
       const childOwnEvents = store.readEvents(childHeader.sessionId, root);
       const originalText = childOwnEvents.find((e) => e.type === 'assistant-text')!;
       expect(originalText.data.partId).toBeTruthy(); // sanity: the fixture really does carry one
@@ -6239,7 +6238,7 @@ describe('NativeSessionHost', () => {
       const h2 = bootHost(home, store);
       await h2.resume('root-1', root);
 
-      const events = h2.getHistory('root-1')!;
+      const events = (await h2.getHistoryAsync('root-1'))!;
       const replayedText = events.find((e) => e.type === 'assistant-text' && e.data.agentId === childHeader.sessionId)!;
       expect(looseData(replayedText).partId).toBe(looseData(originalText).partId);
 

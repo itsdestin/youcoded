@@ -41,19 +41,14 @@ describe('SessionStore', () => {
   it('normalizes malformed stepGuard on every header read path', async () => {
     await store.create({ ...HEADER, stepGuard: 'bad' as any });
     expect(store.readHeader('s-1', HEADER.cwd)).toEqual(HEADER);
-    expect(store.list()).toEqual([expect.objectContaining({ sessionId: 's-1' })]);
-    expect(store.list()[0]).not.toHaveProperty('stepGuard');
+    expect(await store.listAsync()).toEqual([expect.objectContaining({ sessionId: 's-1' })]);
+    expect((await store.listAsync())[0]).not.toHaveProperty('stepGuard');
   });
 
-  // 2026-09-16 smoothness sweep, C6: the Resume list reads through listAsync,
-  // whose rows and order must match list() exactly — a derived title, a
-  // hidden specialist child, and the includeChildren opt-in included.
-  it('listAsync answers exactly what list answers', async () => {
+  it('lists a derived title and hides a specialist child unless asked for', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, { type: 'user-message', sessionId: 's-1', uuid: 'u1', timestamp: 1, data: { text: 'first prompt becomes the title' } } as any);
     await store.create({ ...HEADER, sessionId: 's-2', title: 'Explicit', sessionKind: 'specialist', parentSessionId: 's-1' } as any);
-    expect(await store.listAsync()).toEqual(store.list());
-    expect(await store.listAsync({ includeChildren: true })).toEqual(store.list({ includeChildren: true }));
     expect((await store.listAsync()).map((r) => r.sessionId)).toEqual(['s-1']);
     expect((await store.listAsync({ includeChildren: true })).map((r) => r.sessionId).sort()).toEqual(['s-1', 's-2']);
     expect((await store.listAsync())[0].title).toBe('first prompt becomes the title');
@@ -377,7 +372,7 @@ describe('SessionStore', () => {
   it('list surfaces sessions with header metadata for the Resume Browser', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('user-message', { text: 'hi' }, 'u1') as any);
-    const list = store.list();
+    const list = await store.listAsync();
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ sessionId: 's-1', cwd: 'C:/Users/x/proj', harnessId: 'chat' });
   });
@@ -385,30 +380,30 @@ describe('SessionStore', () => {
   it('shortens path tokens in the raw 60-character excerpt but preserves header title precedence', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('user-message', { text: 'Please inspect src/components/SessionBrowser.tsx before continuing' }, 'u1') as any);
-    expect(store.list()[0].title).toBe('Please inspect SessionBrowser.tsx before continuing');
+    expect((await store.listAsync())[0].title).toBe('Please inspect SessionBrowser.tsx before continuing');
 
     const long = 'x'.repeat(48) + ' src/components/SessionBrowser.tsx';
     await store.create({ ...HEADER, sessionId: 's-2' });
     await store.append(HEADER.cwd, { ...ev('user-message', { text: long }, 'u2'), sessionId: 's-2' } as any);
-    const excerpt = store.list().find((row) => row.sessionId === 's-2')!.title!;
+    const excerpt = (await store.listAsync()).find((row) => row.sessionId === 's-2')!.title!;
     expect(excerpt).toBe((long.replace('src/components/SessionBrowser.tsx', 'SessionBrowser.tsx')).slice(0, 60));
     expect(excerpt).toHaveLength(60);
 
     await store.create({ ...HEADER, sessionId: 's-3', title: 'Header wins' });
     await store.append(HEADER.cwd, { ...ev('user-message', { text: 'src/internal.ts' }, 'u3'), sessionId: 's-3' } as any);
-    expect(store.list().find((row) => row.sessionId === 's-3')!.title).toBe('Header wins');
+    expect((await store.listAsync()).find((row) => row.sessionId === 's-3')!.title).toBe('Header wins');
   });
 
   it('derives a title from the first user message when the header has none', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('user-message', { text: 'explain quantum tunneling to me' }, 'u1') as any);
-    expect(store.list()[0].title).toBe('explain quantum tunneling to me');
+    expect((await store.listAsync())[0].title).toBe('explain quantum tunneling to me');
   });
 
   it('openingTitle gives one session the same name its Resume row shows', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('user-message', { text: 'explain quantum tunneling to me' }, 'u1') as any);
-    expect(await store.openingTitle('s-1', HEADER.cwd)).toBe(store.list()[0].title);
+    expect(await store.openingTitle('s-1', HEADER.cwd)).toBe((await store.listAsync())[0].title);
     expect(await store.openingTitle('no-such-session', HEADER.cwd)).toBeUndefined();
   });
 
@@ -559,9 +554,9 @@ describe('SessionStore', () => {
     it('list() hides specialist children by default and includes them on request', async () => {
       await store.create({ ...HEADER, sessionId: 'root-1' });
       await store.create(CHILD);
-      const defaults = await store.list();
+      const defaults = await store.listAsync();
       expect(defaults.map(e => e.sessionId)).toEqual(['root-1']);
-      const all = await store.list({ includeChildren: true });
+      const all = await store.listAsync({ includeChildren: true });
       expect(all.map(e => e.sessionId).sort()).toEqual(['child-1', 'root-1']);
     });
     it('a v1 header WITHOUT the new fields still validates (no migration)', async () => {

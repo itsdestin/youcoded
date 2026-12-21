@@ -183,6 +183,6 @@ describe('what the assistant was given', () => {
     fs.mkdirSync(path.join(dir, 'CLAUDE.md'));
     fs.mkdirSync(path.join(dir, '.git'));
     await host.create({ sessionId: 's-broken', cwd: dir, binding: { providerId: 'openrouter', modelId: 'm' } });
-    expect(host.getHistory('s-broken')).not.toBeNull();
+    expect(await host.getHistoryAsync('s-broken')).not.toBeNull();
   });
 });

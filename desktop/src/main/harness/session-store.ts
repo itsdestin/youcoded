@@ -120,7 +120,7 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) 
 }
 
 /** Newest activity first — mtime moves on every append, which is exactly
- *  "last active" for a single-writer JSONL file. Shared by list/listAsync. */
+ *  "last active" for a single-writer JSONL file. Used by listAsync. */
 function sortNewestFirst(rows: NativeSessionListEntry[]): NativeSessionListEntry[] {
   rows.sort((a, b) => b.mtimeMs - a.mtimeMs);
   return rows;
@@ -476,34 +476,7 @@ export class SessionStore {
     return out;
   }
 
-  /**
-   * Every persisted session with header metadata, newest first (Resume Browser).
-   * `options.includeChildren` (default false) controls whether specialist
-   * child sessions are included: by default they're hidden from the Resume
-   * Browser (a child is a normal session file marked by parentage, spec
-   * 2026-08-11 §1), so callers must opt in with `{ includeChildren: true }`
-   * to see them.
-   * WHY bounded head-read (mirrors CC's Resume Browser, 256KB head): we need
-   * only the header (line 1) and the first user-message (near the top), so a
-   * full read is wasteful — and worse, a file exceeding Node's string cap
-   * makes a full read throw, which reads back as [] and would silently drop
-   * the session from the list. The tradeoff: a derived title is unavailable if
-   * the first user-message somehow sits past 256KB of transcript, which no real
-   * session does. readEvents (replay) still reads all lines — it genuinely
-   * needs them.
-   */
-  list(options?: { includeChildren?: boolean }): NativeSessionListEntry[] {
-    const includeChildren = options?.includeChildren ?? false;
-    const out: NativeSessionListEntry[] = [];
-    for (const file of this.home.listSessionFiles()) {
-      const entry = this.listEntry(file, this.home.readSessionHead(file.slug, file.sessionId), includeChildren);
-      if (entry) out.push(entry);
-    }
-    return sortNewestFirst(out);
-  }
-
-  /** list() with every read off the main thread (2026-09-16 C6) — the form
-   *  the Resume Browser and the remote list use. Same rows, same order. */
+  /** Every listable native session, newest first, read off the main thread: the Resume Browser and the remote list. */
   async listAsync(options?: { includeChildren?: boolean }): Promise<NativeSessionListEntry[]> {
     const includeChildren = options?.includeChildren ?? false;
     const files = await this.home.listSessionFilesAsync();
@@ -552,7 +525,7 @@ export class SessionStore {
   }
 
   /** One Resume row from a session file's bounded head, or null when the file
-   *  is not a listable native session. Shared by list() and listAsync(). */
+   *  is not a listable native session. Used by listAsync(). */
   private listEntry(file: { slug: string; sessionId: string; mtimeMs: number; sizeBytes: number }, lines: unknown[], includeChildren: boolean): NativeSessionListEntry | null {
     const header = this.validateHeader(lines[0], file.sessionId);
     if (!header) return null; // torn/foreign file — not a native session we can resume
