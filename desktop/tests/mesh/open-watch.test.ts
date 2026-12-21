@@ -51,3 +51,16 @@ describe('the end-of-tab event of the old tab names the new tab', () => {
     expect(sent).toEqual([{ w: 3, channel: IPC.SESSION_HANDED_OVER, args: ['old-tab', 'watch-1'] }]);
   });
 });
+
+describe('rig M4: the open refused as "gone" right after a hand-over', () => {
+  it('waits for the new device to start its session: gone twice, then it opens', async () => {
+    let asks = 0;
+    expect(await openWatchRetrying(async () => (++asks < 3 ? { ok: false as const, reason: 'gone' } : { ok: true as const, sessionId: 'w' }), async () => undefined)).toBe(true);
+    expect(asks).toBe(3);
+  });
+  it('but a chat that is really gone is believed after a bounded wait (never forever)', async () => {
+    let asks = 0;
+    expect(await openWatchRetrying(async () => { asks++; return { ok: false as const, reason: 'gone' }; }, async () => undefined)).toBe(false);
+    expect(asks).toBe(16);
+  });
+});

@@ -43,7 +43,7 @@ function Harness({ follow, only }: { follow: HandOverFollow; only?: boolean }) {
       setSel((cur) => chooseAfterDestroyedHere({ destroyedId: id, currentId: cur, remainingIds: idsRef.current.filter((x) => x !== id), focusSessionId: focus ?? null }));
     }, [follow]),
     // the window's linger timer running out with nobody having named the replacement (App.tsx): the tab made while the old one was kept is taken to be it
-    expire: (id: string) => { const g = follow.expired(id); api!.destroyed(id, g ?? undefined); },
+    expire: (id: string) => { const g = follow.expired(id); if (!g && (box.current?.readDraft(id) ?? '').trim() !== '') return; api!.destroyed(id, g ?? undefined); },
     select: (id: string) => setSel(id),
     selected: () => selRef.current,
   };
@@ -432,5 +432,43 @@ describe('the sentence does not linger (rig L)', () => {
     type('');
     act(() => api!.destroyed('W')); act(() => api!.create('L')); act(() => api!.destroyed('W', 'L'));
     expect(document.body.textContent).not.toMatch(/wasn.t sent/i);
+  });
+});
+
+describe('rig M4: the watch tab could not be opened at all (refused "gone")', () => {
+  it('no replacement ever appears and words are in the box: the old tab stays, with its words, instead of an empty window', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('M4-WORDS');
+    act(() => api!.destroyed('X', undefined, true));          // the session ended; the open will be refused
+    act(() => api!.expire('X'));                              // the wait ran out and nothing was created
+    expect(document.querySelector('textarea')).not.toBeNull();
+    expect(boxEl().value).toBe('M4-WORDS');
+    expect(document.body.textContent).not.toMatch(/No active session/);
+  });
+  it('the words of a refused Enter in that situation are in the box that stays, with the sentence', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('M4-ENTER');
+    act(() => api!.destroyed('X', undefined, true));
+    queueAction = vi.fn(); (window as any).claude.session.queue.action = queueAction;
+    fireEvent.change(boxEl(), { target: { value: '' } });
+    sendToClaudeCode({ sessionId: 'X', provider: 'claude', ptyText: 'M4-ENTER', content: 'M4-ENTER', paths: [], dispatch: vi.fn() });
+    await vi.waitFor(() => expect(boxEl().value).toBe('M4-ENTER'));
+    act(() => api!.expire('X'));
+    expect(boxEl().value).toBe('M4-ENTER');
+    expect(document.body.textContent).toMatch(/wasn.t sent/i);
+  });
+  it('the replacement is named later: the staying tab is replaced and its words are carried', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('M4-LATER');
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.expire('X'));
+    act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    await vi.waitFor(() => expect(boxEl().value).toBe('M4-LATER'));
+    expect(screen.getByTestId('sel')).toHaveTextContent('W');
+  });
+  it('nothing in the box and no replacement: the tab goes (an empty dead tab is not worth keeping)', () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X');
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.expire('X'));
+    expect(document.querySelector('textarea')).toBeNull();
   });
 });

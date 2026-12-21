@@ -1387,7 +1387,13 @@ function AppInner() {
       // screen, box and all, until the new tab is named (the second event, which removes it exactly as before) or 2.5 s pass. Words typed or sent in that moment are refused as "moving" (back in the box) or carried by the normal rules.
       if (lingersAtHandOver({ handingOver, replacedBy, lingerOver, remote: isRemoteMode(), known: sessionsRef.current.some((x) => x.id === id) })) {
         handOverRef.current.destroyed({ id, focusId: null, selected: sessionIdRef.current, existingIds: sessionsRef.current.map((s) => s.id), box: inputBarRef.current, handingOver: true });
-        if (!lingering.has(id)) lingering.set(id, setTimeout(() => { lingering.delete(id); if (sessionsRef.current.some((x) => x.id === id)) onDestroyed(id, 0, handOverRef.current.expired(id), false, true); }, HAND_OVER_LINGER_MS));
+        if (!lingering.has(id)) lingering.set(id, setTimeout(() => { lingering.delete(id); if (!sessionsRef.current.some((x) => x.id === id)) return;
+          const replacement = handOverRef.current.expired(id);
+          // WHY (rig M4: the watch tab could not be opened, the old tab went, the window showed "No active session" and the typed words went with it): with no replacement and words still in the box, the old tab STAYS (a dead tab with the words is better than no tab and no words).
+          // It goes the usual way if the replacement is named later (the second event) or the person closes it.
+          if (!replacement && (inputBarRef.current?.readDraft?.(id) ?? '').trim() !== '') return;
+          onDestroyed(id, 0, replacement, false, true);
+        }, HAND_OVER_LINGER_MS));
         return;
       }
       { const t = lingering.get(id); if (t) { clearTimeout(t); lingering.delete(id); } }
