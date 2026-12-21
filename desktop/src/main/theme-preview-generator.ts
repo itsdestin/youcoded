@@ -1,6 +1,7 @@
 import { BrowserWindow } from 'electron';
 import path from 'path';
 import fs from 'fs';
+import { imageToPng } from './png-encode';
 // WHY (audit F10): the preview page is built from a theme's own stylesheet; run it through the same filter the app uses.
 import { sanitizeCSS } from '../renderer/themes/theme-validator';
 
@@ -98,7 +99,7 @@ export async function generateThemePreview(
     // does by default for BrowserWindow with show:false + paintWhenInitiallyHidden.
     const image = await win.webContents.capturePage();
     const size = image.getSize();
-    const pngBuffer = image.toPNG();
+    const pngBuffer = await imageToPng(image);
     log('captured', { pngBytes: pngBuffer.length, w: size.width, h: size.height, empty: image.isEmpty() });
 
     // Validate: a zero-byte or tiny PNG means capture fired before paint.

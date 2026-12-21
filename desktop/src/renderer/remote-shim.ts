@@ -2893,11 +2893,12 @@ export function installShim(): void {
       force: () => invoke('sync:force', undefined, { timeoutMs: 10 * 60_000 }),
       getLog: (lines?: number) => invoke('sync:get-log', { lines }),
       dismissWarning: (warning: string) => invoke('sync:dismiss-warning', { warning }),
+      startFresh: () => invoke('sync:start-fresh'),
       // V2: Per-instance backend management
       addBackend: (instance: any) => invoke('sync:add-backend', instance),
       removeBackend: (id: string) => invoke('sync:remove-backend', { id }),
       updateBackend: (id: string, updates: any) => invoke('sync:update-backend', { id, updates }),
-      pushBackend: (id: string) => invoke('sync:push-backend', { id }),
+      pushBackend: (id: string) => invoke('sync:push-backend', { id }, { timeoutMs: 10 * 60_000 }), // WHY 10 min like force (backup fixes 2026-11-18): "Upload now" now copies conversations and project files too; the 30 s default reported a false failure mid-copy
       openFolder: (id: string) => invoke('sync:open-folder', { id }),
       // Guided setup wizard
       setup: {
@@ -2907,7 +2908,7 @@ export function installShim(): void {
         // OAuth waits on the user completing sign-in in a browser tab; Android
         // side has a 180s rclone wait, gh device flow can poll longer — give a
         // 4 min ceiling so the shim doesn't cut the kotlin timeout short.
-        authGdrive: () => invoke('sync:setup:auth-gdrive', undefined, { timeoutMs: 4 * 60_000 }),
+        authGdrive: (existingRemote?: string) => invoke('sync:setup:auth-gdrive', existingRemote ? { existingRemote } : undefined, { timeoutMs: 4 * 60_000 }),
         authGithub: () => invoke('sync:setup:auth-github', undefined, { timeoutMs: 4 * 60_000 }),
         createRepo: (repoName: string) => invoke('sync:setup:create-repo', { repoName }),
       },
