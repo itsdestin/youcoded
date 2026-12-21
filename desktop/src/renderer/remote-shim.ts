@@ -1102,7 +1102,8 @@ function dispatchEvent(type: string, ...args: any[]): void {
   const set = listeners.get(type);
   if (set) {
     for (const cb of set) {
-      try { cb(...args); } catch (e) { console.error(`[remote-shim] listener error on ${type}:`, e); }
+      // WHY '%s' (CodeQL js/tainted-format-string): `type` comes off the socket; as the format string, a '%' in it would be read as a directive.
+      try { cb(...args); } catch (e) { console.error('[remote-shim] listener error on %s:', type, e); }
     }
   }
 }
