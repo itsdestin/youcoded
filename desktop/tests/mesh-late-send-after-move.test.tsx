@@ -213,3 +213,33 @@ describe('make before break: a message box exists at every moment of the swap (r
     expect(document.querySelector('textarea')).toBeNull();
   });
 });
+
+describe('Enter on the old tab while it lingers (rig F7) and the sentence follows the tab (rig F1, F3, F6)', () => {
+  it('Enter after the old tab\'s session ended and before the watch tab is named: nothing is sent, the words stay in the box and travel to the new tab with the sentence', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('F7-WORDS');
+    act(() => api!.destroyed('X', undefined, true));           // the session ended; the old tab lingers
+    const sendInput = (window as any).claude.session.sendInput as ReturnType<typeof vi.fn>;
+    queueAction = vi.fn(); (window as any).claude.session.queue.action = queueAction;
+    fireEvent.change(boxEl(), { target: { value: '' } });       // the box clears as a real send does
+    sendToClaudeCode({ sessionId: 'X', provider: 'claude', ptyText: 'F7-WORDS', content: 'F7-WORDS', paths: [], dispatch: vi.fn() });
+    await vi.waitFor(() => expect(boxEl().value).toBe('F7-WORDS'));      // back in the lingering tab's box
+    expect(queueAction.mock.calls.filter((c: any[]) => c[1]?.kind === 'enqueue')).toHaveLength(0);
+    expect(sendInput).not.toHaveBeenCalled();                  // no terminal write to a session that is gone
+    await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));
+    act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    await vi.waitFor(() => expect(boxEl().value).toBe('F7-WORDS'));      // and in the new tab's box
+    expect(screen.getByTestId('sel')).toHaveTextContent('W');
+    await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));   // the sentence is on the NEW tab too
+  });
+  it('a refusal answered while the old tab is still on screen: its sentence is still showing after the swap', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('FOLLOW-SENTENCE');
+    const send = pressEnter('X', 'FOLLOW-SENTENCE');
+    await send.answer(MOVING);
+    await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));
+    act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    await vi.waitFor(() => expect(boxEl().value).toBe('FOLLOW-SENTENCE'));
+    await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));
+  });
+});

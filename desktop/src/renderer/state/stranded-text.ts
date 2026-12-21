@@ -5,6 +5,9 @@
 // ended), the old tab's box no longer exists, and the put-back event found no listener: the words were in no box, no bubble, no transcript and no log.
 // This module keeps such words until the tab that replaced the old one is on screen with an empty box, and the box takes them (never over a draft), saying the usual "back in the box" sentence.
 // Nothing here sends anything.
+import { raiseNotice } from './raise-notice';
+import { MESSAGE_NOT_SENT_BACK_IN_BOX } from '../utils/notice-words';
+
 export interface StrandedText { text: string; paths: string[]; /** true: a send the computer refused (the person is told it is back in the box); false: a draft that was only being typed (nothing to say) */ sent?: boolean }
 /** Fired when words were kept or moved to another tab, so a box that is already showing that tab can take them. */
 export const STRANDED_EVENT = 'youcoded:stranded-text';
@@ -12,6 +15,7 @@ export const STRANDED_EVENT = 'youcoded:stranded-text';
 const movedTo = new Map<string, string>();      // a tab that ended in a hand-over -> the tab that replaced it
 const ended = new Set<string>();                 // tabs the engine has ended (a hand-over names their replacement a moment later)
 const kept = new Map<string, StrandedText>();   // tab -> words waiting for it (two for one tab are joined, never one over the other)
+const noticed = new Set<string>();            // tabs that were told "not sent, back in the box" and may still be replaced: the sentence follows them
 const LIMIT = 50;
 const bound = <T,>(m: Map<string, T>): void => { if (m.size > LIMIT) m.delete(m.keys().next().value as string); };
 const ping = (): void => { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(STRANDED_EVENT)); };
@@ -22,10 +26,17 @@ export function noteEnded(id: string): void { if (id) { ended.add(id); if (ended
 /** True when the tab `id` is known to be gone (ended, or replaced by another tab). */
 export function isGone(id: string): boolean { return ended.has(id) || movedTo.has(id); }
 
+/** WHY (run 19, rig 715dde35f: the sentence showed in only 1 of 4 returns): a refusal that arrives while the old tab is still on screen puts its sentence on THAT tab, and the tab is then replaced by the watch tab, taking the sentence with it. Remembering it lets the replacement say it again. */
+export function noteNoticed(id: string): void { noticed.add(id); if (noticed.size > LIMIT) noticed.delete(noticed.values().next().value as string); }
+
+/** A tab that is being shown again (a resumed chat reuses its id): it is no longer gone. */
+export function noteStarted(id: string): void { ended.delete(id); movedTo.delete(id); noticed.delete(id); }
+
 /** The tab `id` ended in a hand-over and `to` replaced it: words kept for `id` (before or after this call) belong to `to`. */
 export function noteHandedOver(id: string, to: string): void {
   if (!id || !to || id === to) return;
   movedTo.set(id, to); bound(movedTo);
+  if (noticed.delete(id)) raiseNotice(to, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' });
   const waiting = kept.get(id);
   if (waiting) { kept.delete(id); keep(to, waiting); }
 }
@@ -52,4 +63,4 @@ export function takeStranded(id: string): StrandedText | null {
 }
 
 /** Test seam: forget everything. */
-export function resetStrandedForTests(): void { movedTo.clear(); kept.clear(); ended.clear(); }
+export function resetStrandedForTests(): void { movedTo.clear(); kept.clear(); ended.clear(); noticed.clear(); }

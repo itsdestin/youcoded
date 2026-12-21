@@ -19,7 +19,7 @@ import { getNativeStartup } from './native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
 import { reportSendFailure } from './native-send-copy';
 import { raiseNotice } from './raise-notice';
-import { keep as keepStranded, currentTabFor, isGone } from './stranded-text';
+import { keep as keepStranded, currentTabFor, isGone, noteNoticed } from './stranded-text';
 import { SEND_HELD_BACK, movingSentence, CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
 import { announce } from '../utils/announce';
 import { onLateDelivered } from './watch-state';
@@ -116,6 +116,9 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
   try {
     // The same draft resumes its saved send (same sendId: the queue cannot take it twice). A different draft is never held
     // back by an older unconfirmed one any more; that one is settled by asking the queue once this send is on its way.
+    // WHY (run 19, rig F7: Enter on the old tab after its session had ended, before the watch tab was named, lost the words): a tab the engine has ended has no session to take a message. The ordinary "no queue, use the terminal" fallback below would write to a session
+    // that no longer exists, and the bubble would say sent. It is refused like any send in a chat that is moving: the words go back in the box (they follow the tab to its replacement) with the usual sentence.
+    if (isGone(o.sessionId)) throw new QueueSendNotice(CHAT_COULDNT_TAKE_MESSAGE, false, true);
     let request=pendingQueueSend(o.sessionId,o.originalText??o.ptyText,o.paths,inFlightQueueSends);
     // WHY draw now (Destin, 2026-10-22: "the message should appear when i send it"): before the queue, the terminal path drew
     // the bubble at Send; the queue path drew nothing until Claude Code recorded the line. Only an idle conversation gets one
@@ -179,7 +182,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     const movedAway = isGone(o.sessionId) || (error instanceof QueueSendNotice && error.moving);
     if (!detail.restored && movedAway) keepStranded(detail.sessionId, { text: detail.text, paths: detail.paths, sent: true });
     // WHY the strip too (run 19 chunk B: the sentence never appeared, even when the words came back): a person whose message did not go because the chat was moving is told, in the chat it was for, in the words every other not-sent message uses
-    else if (detail.restored && movedAway) raiseNotice(detail.sessionId, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' });
+    else if (detail.restored && movedAway) { raiseNotice(detail.sessionId, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' }); noteNoticed(detail.sessionId); }
   } finally { if(activeSendId)inFlightQueueSends.delete(activeSendId); }
 }
 

@@ -61,6 +61,7 @@ import {
   remotePlaceHost, remotePlaceStorages, readRemotePlace, writeRemotePlace, choosePlaceOnHydrate, chooseAfterDestroyed,
 } from './state/remote-place'; // (two lines joined to stay inside this file's line budget)
 import { carryDraft, chooseAfterDestroyedHere } from './state/swap-tab';
+import { noteStarted } from './state/stranded-text';
 import { createHandOverFollow, tabNamedByDestroy, lingersAtHandOver, HAND_OVER_LINGER_MS } from './state/hand-over-follow';
 import { setOwnedTabs } from './state/owned-tabs';
 import { keepDraftForReplace, planStashDelivery } from './components/mesh/project-copy-switch';
@@ -1300,6 +1301,7 @@ function AppInner() {
 
   useEffect(() => {
     const createdHandler = window.claude.on.sessionCreated((info) => {
+      noteStarted(info.id); // a resumed chat can reuse an id that an earlier end marked as gone (state/stranded-text.ts)
       adoptPastRef.current(info);
       const waiting = pendingRef.current?.active;
       // Exact conversation match only: another conversation opened meanwhile must appear at once.
