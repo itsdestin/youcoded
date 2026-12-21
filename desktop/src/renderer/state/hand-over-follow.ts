@@ -6,6 +6,7 @@
 //  * the new tab comes to the front ONLY if the old tab was the one on screen. A person looking at a different chat is put back on it: the window's own "select every new tab" had moved them, and the text just waits in the new tab.
 // WHY here and not inside App.tsx: App is far too big to drive in a test; the real message box and these rules are driven together in tests/mesh-move-draft-flow.test.tsx.
 import { carryDraft } from './swap-tab';
+import { noteEnded, noteHandedOver } from './stranded-text';
 
 type Box = Parameters<typeof carryDraft>[0];
 export interface HandOverFollow {
@@ -25,11 +26,14 @@ export function createHandOverFollow(): HandOverFollow {
     destroyed(i) {
       if (!i.focusId) {
         // the first event: the old tab ends. Noted while it is still known whether it was on screen.
+        noteEnded(i.id);
         if (i.selected === i.id) { wasOnScreen.add(i.id); bounded(wasOnScreen); }
         return { select: null, wait: null };
       }
       const onScreen = wasOnScreen.delete(i.id) || i.selected === i.id;
       carryDraft(i.box, i.id, i.focusId);
+      // WHY (run 19 chunk B): a refused send may still hand its words back for the OLD tab after this point; from now on they belong to the new tab
+      noteHandedOver(i.id, i.focusId);
       const prev = before.get(i.focusId) ?? null;
       before.delete(i.focusId);
       if (onScreen) return i.existingIds.includes(i.focusId) ? { select: i.focusId, wait: null } : { select: null, wait: i.focusId };
