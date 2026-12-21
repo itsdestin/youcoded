@@ -8,12 +8,26 @@
 // unit test must run it without React. One function, two consumers — they can
 // never disagree about what a call is.
 import type { ToolCallState, TranscriptPageResult } from './types';
+import { isSessionProvider, PROVIDER_CAPS } from './session-capabilities';
 
-export type ChatsearchProvider = 'claude' | 'native';
+export type ChatsearchProvider = 'claude' | 'native' | 'antigravity';
+
+/**
+ * The preview lane for a past-conversation row's provider. WHY named arms, null otherwise (was: native, else Claude): an Antigravity row
+ * must read its own lane, and a provider this build does not know must show no preview rather than another provider's transcript.
+ * An absent provider is a legacy Claude Code row (the only provider that existed then).
+ */
+export function previewLaneFor(provider: string | undefined | null): ChatsearchProvider | null {
+  // WHY the caps table: the lanes that own their store (native, antigravity) read their own lane; a provider the table does not know gets no lane.
+  if (isSessionProvider(provider) && provider !== 'shell' && PROVIDER_CAPS[provider].ownsStore) return provider as ChatsearchProvider;
+  return provider === undefined || provider === null || provider === 'claude' ? 'claude' : null;
+}
 
 /** Lane names are developer jargon; users see these. */
 export function providerLabel(p: string): string {
-  return p === 'native' ? 'YouCoded assistant' : 'Claude Code';
+  // WHY explicit: an Antigravity chat must never be labelled Claude Code. "Antigravity" is the product's own name (wording beyond it is slice 2b's deck).
+  if (p === 'native') return 'YouCoded assistant';
+  return p === 'antigravity' ? 'Antigravity' : 'Claude Code';
 }
 
 /** Every sentence this feature shows. Rendered in the workbench at the gate. */

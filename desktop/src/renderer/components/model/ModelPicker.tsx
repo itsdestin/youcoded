@@ -49,7 +49,7 @@ import { matchesQuery } from '../../../shared/text-match';
 // consolidation 2026-09-18).
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useScrollFade } from '../../hooks/useScrollFade';
-import { resolveModelBrand, type ProviderIconKey } from '../provider-brand';
+import { ANTIGRAVITY_BRAND, resolveModelBrand, type ProviderIconKey } from '../provider-brand';
 import { ProviderIcon } from '../ProviderIcon';
 import { nativeChoiceNeedsApiKey, unavailableReason, useClaudeStatus, type CatalogRow, type ProviderRow } from './availability';
 
@@ -57,7 +57,9 @@ import { getCapabilities } from '../../platform';
 
 export type ModelChoice =
   | { runtime: 'claude'; alias: string }
-  | { runtime: 'native'; providerId: string; modelId: string };
+  | { runtime: 'native'; providerId: string; modelId: string }
+  // Antigravity (agy): `modelId` is agy's own model FAMILY id ('gemini-4-neon'; the thinking level is a separate choice made in the chat chip); missing = agy's default.
+  | { runtime: 'antigravity'; modelId?: string };
 
 /** Labels for the shared alias list. The ALIASES are canonical in
  *  shared/model-ids.ts (StatusBar derives from the same place); only the
@@ -68,6 +70,9 @@ const CLAUDE_LABELS: Record<ClaudeAlias, string> = {
 const CLAUDE_MODELS = CLAUDE_ALIASES.map((alias) => ({ alias, label: CLAUDE_LABELS[alias] }));
 
 const CLAUDE_SOURCE = 'claude';
+const ANTIGRAVITY_SOURCE = 'antigravity';
+/** The provider name the list shows beside an Antigravity model. */
+const ANTIGRAVITY_SOURCE_LABEL = 'Google';
 
 /** How much brand COLOUR the list carries. The company mark is always drawn in
  *  full colour at every level — the variable is how far the colour spreads into
@@ -118,11 +123,15 @@ function brandForEntry(e: Entry): { icon?: ProviderIconKey; color: string } | nu
   if (e.choice.runtime === 'claude') {
     return { icon: 'claudecode', color: 'var(--brand-claude)' };
   }
+  // WHY one Antigravity mark for every row: a 'claude-opus-5-5' family inside Antigravity is an Antigravity row (as a Claude Code row is Claude Code's),
+  // never the Claude Code mark.
+  if (e.choice.runtime === 'antigravity') return { icon: ANTIGRAVITY_BRAND.icon, color: ANTIGRAVITY_BRAND.color };
   const brand = resolveModelBrand(e.choice.modelId, e.providerType);
   return brand ? { icon: brand.icon, color: brand.color } : null;
 }
 
 function choiceKey(c: ModelChoice): string {
+  if (c.runtime === 'antigravity') return `antigravity:${c.modelId ?? 'default'}`;
   return c.runtime === 'claude' ? `claude:${c.alias}` : `${c.providerId}:${c.modelId}`;
 }
 
@@ -155,6 +164,7 @@ function choiceKey(c: ModelChoice): string {
 const BAND_CLAUDE = 1;
 const BAND_PLAN = 2;
 const BAND_RECOMMENDED = 3;
+const BAND_ANTIGRAVITY = 4;
 
 /** The band a catalog row belongs to (plus the wildcard row's plan membership),
  *  or undefined for ordinary catalogue rows — including one a connected
@@ -273,6 +283,7 @@ export default function ModelPicker({
   value,
   onSelect,
   includeClaude = true,
+  includeAntigravity = false,
   includeNative: includeNativeWanted = true,
   runsOn = 'this-screen',
   onManageModels,
@@ -306,6 +317,9 @@ export default function ModelPicker({
    *  which is the create-time case. */
   includeClaude?: boolean;
   includeNative?: boolean;
+  /** Offer the one "Antigravity" row (a chat run by Antigravity's own agent, through the person's Gemini subscription). Default false: only the
+   *  create-time forms pass it - a resume cannot move a conversation onto another agent, and the model/naming/specialist pickers pick models. */
+  includeAntigravity?: boolean;
   /** WHERE the chosen model will run. 'this-screen' (the default: new-session forms, the default-model row) = the app's own
    *  engine on THIS screen, so native models are hidden on a screen that cannot run it. 'host' = the choice is saved or
    *  executed by the computer (naming model, specialist tiers, switching or resuming a native conversation that lives on the
@@ -576,7 +590,8 @@ export default function ModelPicker({
     // real), so the error replaces the list only when nothing has loaded.
     Promise.all([
       window.claude.providers.list(),
-      window.claude.providers.catalog(),
+      // WHY told: only a picker someone has open, or one already standing on an Antigravity model, is worth starting Antigravity for.
+      window.claude.providers.catalog(includeAntigravity && (open || value?.runtime === 'antigravity') ? { antigravity: true } : undefined),
     ]).then(([list, cat]: [any, any]) => {
       if (cancelled) return;
       settled = true;
@@ -721,8 +736,22 @@ export default function ModelPicker({
         });
       }
     }
+    if (includeAntigravity) {
+      // One row per model FAMILY agy itself named (never per level: effort is chosen in the chat, Destin 2026-12-14), its own name verbatim, in its own order (they arrive after the other catalog rows). While
+      // no list is known (the one-time fetch is running, or an older backend) the single stand-in row means agy's default.
+      // WHY `unavailable` only from an observed state (availability.ts): unknown is never greyed, so nothing is invented here.
+      const agyRows = catalog.filter((c) => c.providerId === 'antigravity');
+      for (const m of agyRows.length ? agyRows : [{ id: '', providerId: 'antigravity', label: 'Antigravity' } as CatalogRow]) {
+        const choice: ModelChoice = m.id ? { runtime: 'antigravity', modelId: m.id } : { runtime: 'antigravity' };
+        out.push({
+          key: choiceKey(choice), label: m.label, choice,
+          sourceId: ANTIGRAVITY_SOURCE, sourceLabel: ANTIGRAVITY_SOURCE_LABEL, local: false, band: BAND_ANTIGRAVITY,
+          unavailable: unavailableReason(choice, data) ?? undefined,
+        });
+      }
+    }
     return out;
-  }, [providers, catalog, includeClaude, includeNative, claudeStatus]);
+  }, [providers, catalog, includeClaude, includeNative, includeAntigravity, claudeStatus]);
 
   /** Nothing on this install can actually start a conversation. Drives the
    *  "You have not set up any model providers." block (P-3). */
@@ -867,11 +896,27 @@ export default function ModelPicker({
 
   const currentLabel = useMemo(() => {
     if (!value) return emptyLabel;
+    // WHY: no model chosen means Antigravity's own default, which its list marks `current`; name that model ("Gemini 4 Neon · Google")
+    // rather than the bare "Antigravity" the new-chat form and Settings showed.
+    if (value.runtime === 'antigravity' && !value.modelId) {
+      const own = catalog.find((m) => m.providerId === 'antigravity' && m.agy?.current);
+      // WHY the list's own entry: its provider name is the one the list shows beside that model.
+      const listed = own && entries.find((e) => e.key === choiceKey({ runtime: 'antigravity', modelId: own.id }));
+      if (listed) return `${listed.label} · ${listed.sourceLabel}`;
+      // WHY: where Antigravity is not offered (signed out) the saved list still names its default model.
+      if (own) return `${own.label} · ${ANTIGRAVITY_SOURCE_LABEL}`;
+    }
     const hit = entries.find((e) => e.key === choiceKey(value));
     if (hit) return `${hit.label} · ${hit.sourceLabel}`;
     // A binding whose catalog row hasn't loaded (or a typed freeform id) still
     // needs a truthful label rather than falling back to "Choose a model…".
     if (value.runtime === 'claude') return value.alias;
+    // WHY the catalog's name, never the id: the raw id ("gemini-4-neon") is agy's, the row's label is the name agy shows people. The catalog
+    // carries agy's saved list even where Antigravity is not offered (signed out); with no list known at all, "Antigravity" is still true.
+    if (value.runtime === 'antigravity') {
+      const known = value.modelId ? catalog.find((m) => m.providerId === 'antigravity' && m.id === value.modelId) : undefined;
+      return known ? `${known.label} · ${ANTIGRAVITY_SOURCE_LABEL}` : 'Antigravity';
+    }
     // A saved native model this screen does not list (hidden on a phone) still shows its friendly name when the catalogue knows it.
     const row = catalog.find((m) => m.id === value.modelId && m.providerId === value.providerId);
     const prov = providers.find((p) => p.id === value.providerId);
@@ -887,6 +932,7 @@ export default function ModelPicker({
   const currentBrand = useMemo(() => {
     if (!value) return null;
     if (value.runtime === 'claude') return { icon: 'claudecode' as ProviderIconKey, color: 'var(--brand-claude)' };
+    if (value.runtime === 'antigravity') return { icon: ANTIGRAVITY_BRAND.icon as ProviderIconKey, color: ANTIGRAVITY_BRAND.color };
     const providerType = providers.find((p) => p.id === value.providerId)?.type;
     const b = resolveModelBrand(value.modelId, providerType);
     return b ? { icon: b.icon, color: b.color } : null;
@@ -1358,6 +1404,16 @@ export default function ModelPicker({
                   return n;
                 })}
               >Claude Code</Chip>
+            )}
+            {includeAntigravity && (
+              <Chip
+                active={sources.has(ANTIGRAVITY_SOURCE)}
+                onClick={() => setSources((prev) => {
+                  const n = new Set(prev);
+                  if (n.has(ANTIGRAVITY_SOURCE)) n.delete(ANTIGRAVITY_SOURCE); else n.add(ANTIGRAVITY_SOURCE);
+                  return n;
+                })}
+              >Antigravity</Chip>
             )}
             {listedProviders.map((p) => (
               <Chip

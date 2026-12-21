@@ -56,6 +56,8 @@ export const INTERNAL_CHANNELS: Array<{ channel: string; why: string }> = [
   { channel: 'ui:action:broadcast', why: 'The computer tells its own windows an action happened.' },
   { channel: 'system:notify-stack-state', why: 'The computer tells its own windows about stacked notices.' },
   { channel: 'attention:', why: 'Reports about a chat needing attention, and which chat each window or phone has in front.' },
+  { channel: 'provider:agy-skills-status', why: 'The computer\'s own window reads which skills the last Antigravity import brought across; nothing draws it yet, and a phone is answered "nothing".' },
+  { channel: 'provider:agy-refresh-usage', why: 'A window asks for newer Antigravity plan limits when the usage card opens. A phone is answered too: inside the minute with the last numbers at once, and the newer ones follow in the status push.' },
   { channel: 'remote:attention-changed', why: 'The computer tells its windows that a chat\'s attention state changed.' },
 ];
 
@@ -76,6 +78,9 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'openrouter-sign-in', name: 'Sign in with OpenRouter', group: 'Accounts and sign-in',
     channels: ['openrouter:'], apis: [], capability: 'openExternal', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: true,
     note: 'Same reason as ChatGPT: the sign-in opens the device\'s own browser.' },
+  { id: 'antigravity-sign-in', name: 'Sign in to Antigravity, or sign it out', group: 'Accounts and sign-in',
+    channels: ['antigravity:'], apis: ['antigravity'], capability: 'openExternal', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
+    note: 'The Google page opens on the computer running YouCoded. Antigravity does not run on the phone app yet, so that cell is a judgement.' },
   { id: 'claude-code-setup', name: 'Install and sign in to Claude Code', group: 'Accounts and sign-in',
     channels: ['claude-code:'], apis: ['claudeCode'], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'The phone app\'s cell has not been tried on a phone.' },

@@ -38,6 +38,7 @@ import { bindBuddy } from './ipc/buddy';
 import { registerIpcHandlers, cachedBuddyHelperStatus, refreshBuddyHelperStatus, setBuddyHelperLostHandler } from './ipc-handlers';
 import { RemoteServer } from './remote-server';
 import { createRuntime, type NativeRuntime } from './create-runtime';
+import { agyAccountLocked } from './agy/account';
 import { createElectronPlatform, sendSyncEventToWindows } from './electron-platform';
 import { RemoteConfig } from './remote-config';
 import { LocalSkillProvider } from './skill-provider';
@@ -364,7 +365,7 @@ const commandProvider = new CommandProvider(
 
 // When skills change (plugin install/uninstall), invalidate the command
 // cache so skill-name dedup re-evaluates.
-skillProvider.setCacheInvalidationListener(() => commandProvider.invalidateCache());
+skillProvider.addCacheInvalidationListener(() => commandProvider.invalidateCache());
 // WHY (2026-10-01 one-core R5-2): the remote snapshot provider that used to be passed here (a copy of every window's chat
 // state, requestMergedChatSnapshot) is gone: a phone fills each session from the computer's record through `session:open`.
 // WHY (2026-09-29 one-core R1): built once in createWindow, read by RemoteServer through an accessor
@@ -1081,7 +1082,10 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   });
 
   // One-core R1: the runtime is built where registerIpcHandlers used to build it inline; both doors get this one.
-  nativeRuntime = createRuntime({ userDataDir: app.getPath('userData'), appVersion: app.getVersion(), platform, chatgptAuth, sessionManager, browser: browserToolService() });
+  nativeRuntime = createRuntime({ userDataDir: app.getPath('userData'), appVersion: app.getVersion(), platform, chatgptAuth, sessionManager, browser: browserToolService(),
+    agyAccountLocked: agyAccountLocked(app.isPackaged, process.env) });
+  // Slice 4: a skills change keeps Antigravity's copy current (no-op until an Antigravity chat has ever started).
+  { const runtimeForSkills = nativeRuntime; skillProvider.addCacheInvalidationListener(() => runtimeForSkills.agy.noteSkillsChanged()); }
   const ipcWiring = registerIpcHandlers(ipcMain, sessionManager, mainWindow, skillProvider, commandProvider, hookRelay, remoteConfig, remoteServer, windowRegistry,
     { client: leaseClient, setHolderTakeover: (fn) => { holderTakeoverRef.fn = fn; }, requester,
       deviceId: deviceIdentity.id, machineId: machineIdentity?.id ?? '' },
@@ -1123,7 +1127,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
             // nudge — and the old Claude-only check would have locked out a
             // ChatGPT-only install (every launch), an install running on an
             // OpenRouter key, and anyone whose `claude` CLI broke. Order is
-            // load-bearing: the two LOCAL reads first, the `claude auth status`
+            // load-bearing: the LOCAL reads first, the `claude auth status`
             // spawn last, so a signed-in ChatGPT account never pays for it.
             // chatgptAuth is read directly (not via the registry row) so the
             // kill switch, which removes the row, cannot lock anyone out either.
@@ -1131,6 +1135,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
             const usable = await setupIsUsable({
               isSignedIn: () => chatgptAuth!.isSignedIn(),
               hasUsableProvider,
+              antigravitySignedInLastTime: () => nativeRuntime!.agy.signedInLastTime(),
               detectAuth,
             });
             if (usable) return { currentStep: 'COMPLETE' };

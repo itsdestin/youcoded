@@ -104,6 +104,7 @@
 // `mcpServers` key, never from this script's self-reported name) — only the
 // config's key needs to be the random value, so the embedded script itself
 // stays a single, unparameterized `String.raw` constant.
+import type { ToolServerConfig } from './agy/tool-files';
 import fs from 'fs';
 import path from 'path';
 import { randomBytes } from 'crypto';
@@ -751,6 +752,8 @@ var COMMENT_SELECTOR_SCHEMA = {
 var PATH_PROP = { type: 'string', description: 'Absolute or workspace-relative path of the commented file.' };
 var COMMENT_ID_PROP = { type: 'string', description: 'The comment id — from a prior ReadFileComments call, or a reference the user handed you.' };
 
+// WHY no tool here may carry a read-only label (annotations.readOnlyHint), ReadFileComments included: Antigravity's Auto mode runs a
+// tool labelled that way without asking YouCoded, and our check for a file outside the project would be skipped with the question.
 var TOOLS = [
   {
     name: 'ReadFileComments',
@@ -984,6 +987,8 @@ function jsStringEscape(text: string): string {
 export interface DocCommentsMcpDeployment {
   serverPath: string;
   configPath: string;
+  /** The same servers as the config file holds, for a caller that does not pass a file (Antigravity). Holds secrets where the file does: never log it. */
+  servers: Record<string, ToolServerConfig>;
   /** The tool name(s) safe to pre-approve unconditionally — just
    *  `ReadFileComments`; the five mutation tools are deliberately absent (see
    *  this file's own header). */
@@ -1118,7 +1123,8 @@ export function deployClaudeCodeDocCommentsMcp(
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dir, 0o700);
 
-  const serverPath = path.join(dir, 'doc-comments-mcp.js');
+  // WHY `.cjs`: see claude-code-mcp.ts (a home folder that declares its JavaScript as modules).
+  const serverPath = path.join(dir, 'doc-comments-mcp.cjs');
   fs.writeFileSync(serverPath, DOC_COMMENTS_SERVER_JS, 'utf8');
 
   const configPath = path.join(dir, 'mcp-config.json');
@@ -1141,5 +1147,5 @@ export function deployClaudeCodeDocCommentsMcp(
   // Card #207: nothing is pre-allowed any more. A pre-allowed read never reached the app, so a
   // read of a file outside the project could not ask first; cc-outside-comments.ts now answers an
   // in-project read "allow" at once instead, so in-project reads still never show a card.
-  return { serverPath, configPath, allowedTools: [], serverId, token, deployDir: dir };
+  return { serverPath, configPath, servers: config.mcpServers, allowedTools: [], serverId, token, deployDir: dir };
 }

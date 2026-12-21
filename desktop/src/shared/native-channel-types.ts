@@ -35,7 +35,7 @@ export interface NativeChannelTypes {
   'native:invoke-skill': { request: { sessionId: string; skill: string; args?: string }; response: NativeActionResult };
   // Models and modes.
   'native:set-binding': { request: { sessionId: string; binding: ModelBinding }; response: boolean };
-  'native:switch-model': { request: { sessionId: string; binding: ModelBinding; summarize?: boolean }; response: NativeSwitchResult };
+  'native:switch-model': { request: { sessionId: string; binding: ModelBinding & { /** Antigravity only: the thinking level to set (modelId is then ''). */ effort?: string; /** Antigravity only: the Antigravity mode to set (modelId is then ''). */ mode?: string }; summarize?: boolean }; response: NativeSwitchResult };
   // Card #342: the Context popup's per-chat size.
   'native:set-context-size': { request: { sessionId: string; mode: ContextMode; summarize?: boolean }; response: NativeContextSizeResult };
   'native:set-effort': { request: { sessionId: string; effort: ChatEffort }; response: NativeEffortResult };

@@ -29,6 +29,8 @@
 // path floor, and — for git — a look at the repo's own settings), see
 // main/harness/tools/readonly-guard.ts.
 
+import { spend, withinLimit, type Allowance } from './work-limit';
+
 export interface ReadOnlyVerdict {
   /** True only when the whole line is made of listed read-only commands. */
   safe: boolean;
@@ -668,7 +670,11 @@ function segmentCheck(words: string[]): { ok: boolean; git: boolean } {
 }
 
 /** Is this whole command line made only of listed read-only commands? Pure; no file access. */
-export function readOnlyVerdict(command: string, opts?: { powershell?: boolean }): ReadOnlyVerdict {
+export const readOnlyVerdict = (command: string, opts?: { powershell?: boolean }, work?: Allowance): ReadOnlyVerdict =>
+  withinLimit(() => judgeReadOnly(command, opts), () => NOT_SAFE, work);
+
+function judgeReadOnly(command: string, opts?: { powershell?: boolean }): ReadOnlyVerdict {
+  spend(command.length);
   // PowerShell reads the same characters differently (backtick escapes, $(…), aliases): never trusted.
   if (opts?.powershell) return NOT_SAFE;
   const segments = lex(command);

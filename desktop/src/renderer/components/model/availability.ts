@@ -28,7 +28,15 @@ export interface ProviderRow {
   hasKey?: boolean;
 }
 
-export interface CatalogRow { id: string; providerId: string; label: string }
+/** `agy` rides only on Antigravity's own rows (main/agy/catalog-rows.ts): what main OBSERVED about agy, never a guess. */
+export interface CatalogRow { id: string; providerId: string; label: string; agy?: { status?: string; current?: boolean; placeholder?: boolean; probing?: boolean; levels?: Array<{ value: string; name: string }>; defaultLevel?: string } }
+
+/** The words on a greyed Antigravity row. Only a DEFINITE observation greys anything: `unknown` (or no answer) never does. */
+function agyUnavailableReason(status: string | undefined): string | null {
+  if (status === 'signed-out') return 'Sign in to use';
+  if (status === 'not-installed') return 'Antigravity not installed';
+  return null;
+}
 
 export interface AvailabilityData {
   providers: ProviderRow[];
@@ -83,6 +91,18 @@ export function unavailableReason(choice: ModelChoice | null | undefined, d: Ava
     // missing binary cannot be reported as "Sign in to use" — signing in is not
     // the fix for that one.
     return claudeUnavailableReason(d.claudeStatus);
+  }
+  // WHY only observed states: main reports `signed-out` (agy's own -32000 answer) or `not-installed` (no runnable agy) on Antigravity's
+  // catalog rows; anything else, including no answer, stays pickable and the create explains a failure (agy-error-copy.ts).
+  if (choice.runtime === 'antigravity') {
+    const rows = d.catalog.filter((c) => c.providerId === 'antigravity');
+    const status = agyUnavailableReason(rows[0]?.agy?.status);
+    if (status) return status;
+    // WHY only against a KNOWN list: while none is cached the catalog carries one stand-in row (placeholder), and a model we cannot
+    // check is not a missing model. A saved chat on a model agy has since dropped is reported, as for a retired Claude alias.
+    const known = rows.length > 0 && !rows.some((c) => c.agy?.placeholder);
+    if (choice.modelId && known && !rows.some((c) => c.id === choice.modelId)) return 'No longer available';
+    return null;
   }
   const p = d.providers.find((x) => x.id === choice.providerId);
   if (!p) return 'No longer set up';

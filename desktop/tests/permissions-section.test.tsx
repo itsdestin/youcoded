@@ -27,7 +27,7 @@
 // turns the single-match getByRole queries below into ambiguous-match failures.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
 import PermissionsSection from '../src/renderer/components/PermissionsSection';
 import { CROSS_PROJECT_SLUG } from '../src/shared/permission-types';
 import { PERMISSIONS_EXPLAINER_SECTIONS } from '../src/renderer/components/permissions/permissions-explainer';
@@ -81,6 +81,30 @@ describe('PermissionsSection — the overview', () => {
     fireEvent.click(header);
     expect(header.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByText('cmd-0')).toBeTruthy();
+  });
+
+  it('lists what Antigravity chats may do apart from native ones, under the same folder\'s name and path', async () => {
+    list.mockResolvedValue([
+      { slug: '-a', cwd: '/home/d/alpha', rules: commands(1) },
+      { slug: 'agy', cwd: 'antigravity:0123456789abcdef:/home/d/alpha', rules: commands(2) },
+    ]);
+    render(<PermissionsSection />);
+    fireEvent.click(await screen.findByRole('button', { name: /^alpha \(Antigravity\)/ }));
+    expect(screen.getByRole('button', { name: /^alpha(?! \()/ })).toBeTruthy();
+    expect(document.body.textContent).not.toContain('0123456789abcdef');
+  });
+
+  // WHY (2026-12-17): a saved bare shell is no longer honoured in either kind of chat, and its row must say so in Antigravity's list too.
+  it('says on an Antigravity row for a bare shell that it is no longer used, and on no other row', async () => {
+    list.mockResolvedValue([{ slug: 'agy', cwd: 'antigravity:0123456789abcdef:/home/d/alpha', rules: [
+      { tool: 'Bash', pattern: 'bash', action: 'allow', match: 'exact' }, { tool: 'Bash', pattern: 'npm test', action: 'allow', match: 'exact' },
+    ] }]);
+    render(<PermissionsSection />);
+    fireEvent.click(await screen.findByRole('button', { name: /^alpha \(Antigravity\)/ }));
+    const note = 'No longer used. This runs whatever it is given, so it now asks each time.';
+    const rowOf = (subject: string) => screen.getByText(subject).closest('li') ?? screen.getByText(subject).parentElement!.parentElement!;
+    expect(rowOf('bash').textContent).toContain(note);
+    expect(rowOf('npm test').textContent).not.toContain(note);
   });
 
   it('starts every folder collapsed, however small the list', async () => {
@@ -274,6 +298,33 @@ describe('PermissionsSection — the modes block is reference content', () => {
     for (const label of ['Ask first', 'Auto edit']) {
       const other = screen.getByText(label).closest('p')!.parentElement as HTMLElement;
       expect(other.querySelectorAll('li')).toHaveLength(0);
+    }
+  });
+
+  // Antigravity's Auto is its own mode: in agy 1.6.0 it deleted a folder and pushed without a card (second real test).
+  // Antigravity decides itself whether a look-only command asks (it asked for `git status -b`); YouCoded's list is not applied there.
+  // Both are said only where Antigravity is set up: for everyone else they are about chats they cannot have.
+  const AUTO_NOTE = 'In an Antigravity chat, Auto is Antigravity\'s own mode: it decides what to run without asking you, these included.';
+  const LOOK_NOTE = 'Antigravity chats ask by Antigravity\'s own rules.';
+  it('with Antigravity set up, says under Full auto that its Auto asks about none of these, and that look-only commands follow its rules', async () => {
+    (window as any).claude.antigravity = { status: vi.fn(async () => ({ state: 'signed-in' })) };
+    list.mockResolvedValue([]);
+    render(<PermissionsSection />);
+    const fullAuto = await screen.findByText('Full auto');
+    const modeBlock = fullAuto.closest('p')!.parentElement as HTMLElement;
+    await vi.waitFor(() => expect(modeBlock.textContent).toContain(AUTO_NOTE));
+    expect(document.body.textContent).toContain(LOOK_NOTE);
+  });
+
+  it('says nothing about Antigravity where it is not set up', async () => {
+    for (const antigravity of [undefined, { status: vi.fn(async () => ({ state: 'not-installed' })) }, { status: vi.fn(async () => ({ state: 'signed-out' })) }]) {
+      (window as any).claude.antigravity = antigravity;
+      list.mockResolvedValue([]);
+      const view = render(<PermissionsSection />);
+      await screen.findByText('Full auto');
+      await act(async () => { await Promise.resolve(); }); // settle: the status answer has arrived
+      expect(document.body.textContent).not.toContain('Antigravity');
+      view.unmount();
     }
   });
 });

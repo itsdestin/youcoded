@@ -348,10 +348,11 @@ function unpersistedEnvCulprits(command: string): string[] {
   const culprits: string[] = [];
   const exportRe = /\bexport\s+([A-Za-z_][A-Za-z0-9_]*)=/g;
   let m: RegExpExecArray | null;
+  // WHY collected once: looking through the whole command again for each name took seconds with thousands of exports.
+  const used = new Set([...command.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].map((found) => found[1]));
   while ((m = exportRe.exec(command))) {
     const name = m[1];
-    const usedElsewhere = new RegExp(`\\$\\{?${name}\\b`).test(command);
-    if (!usedElsewhere) culprits.push(`export ${name}`);
+    if (!used.has(name)) culprits.push(`export ${name}`);
   }
   const statements = command
     .split(/\n|;|&&|\|\|/)

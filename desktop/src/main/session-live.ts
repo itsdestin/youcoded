@@ -347,13 +347,13 @@ export class SessionLiveFacts {
 
   /** WHY: preserve the native host's identity/time rather than mint a second
    * operation while forwarding its lifecycle to all screens. Arrow keeps this bound. */
-  readonly noteNativeCompaction = (event: { sessionId: string; phase: 'start' | 'end'; id: string; startedAt?: number; outcome?: 'cancelled' | 'failed' }): void => {
-    if (event.phase === 'start') this.compactStarted(event.sessionId, event.id, event.startedAt);
+  readonly noteNativeCompaction = (event: { sessionId: string; phase: 'start' | 'end'; id: string; startedAt?: number; outcome?: 'cancelled' | 'failed'; ownerEnds?: boolean }): void => {
+    if (event.phase === 'start') this.compactStarted(event.sessionId, event.id, event.startedAt, event.ownerEnds);
     else this.compactEnded(event.sessionId, event.outcome ?? 'failed', event.id);
   };
 
   /** The host (native) or this file (Claude Code) began a compaction: draw the spinner everywhere, and watch that it ends. */
-  compactStarted(sessionId: string, id: string = this.nextId('compact'), startedAt: number = this.now()): void {
+  compactStarted(sessionId: string, id: string = this.nextId('compact'), startedAt: number = this.now(), ownerEnds = false): void {
     const previous = this.lastCompactStart.get(sessionId);
     if (previous?.id === id) return; // Duplicate starts do not restart clocks or watchdogs.
     // WHY: a second CC request has not replaced the command already running.
@@ -362,7 +362,9 @@ export class SessionLiveFacts {
     const operation = { id, startedAt };
     this.lastCompactStart.set(sessionId, operation);
     this.live(sessionId, { kind: 'compact-start', ...operation });
-    this.armWatchdog(sessionId);
+    // WHY no watchdog with `ownerEnds` (Antigravity): agy is silent until a compaction is done, so quiet says nothing about it. Its host reports
+    // every end (done, stopped, refused, agy gone) and has its own ten-minute limit (agy/host.ts COMPACT_LIMIT_MS).
+    if (ownerEnds) this.disarm(sessionId); else this.armWatchdog(sessionId);
   }
 
   /** A compaction ended with no summary line to say so (stopped, refused, failed): the spinner goes. */

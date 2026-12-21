@@ -2,6 +2,7 @@ import { browserToolOf } from '../../shared/browser-types';
 import { ToolCallState } from '../../shared/types';
 import { toolOutcome } from './tool-outcome';
 import { isSessionMessage } from '../components/management-labels';
+import { appToolOf } from './app-tool-words';
 
 // Plain-language headline for a collapsed tool group (2+ tool calls sharing
 // one bubble). Replaces the raw "N tools (Bash, Write) — all complete" line
@@ -14,6 +15,9 @@ interface KindPhrasing {
   done: (count: number) => string;
   /** At least one item in this bucket is still running — gerund. */
   active: (count: number) => string;
+  /** Every item in this bucket failed or was refused. WHY (Destin, after-walkthrough Q-shared-words): a refused new file read "Created a
+   *  file". Only the kinds whose done words claim a change to the person's files have it; the rest keep their words and the "— N failed". */
+  notDone?: (count: number) => string;
 }
 
 // Q4a: name the outside service when we already show a friendly name for it
@@ -31,6 +35,8 @@ function titleCaseServer(slug: string): string {
   return slug.replace(/[-_]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+const OWN_FILES = 'Looked in its own files';
+
 const KIND_TABLE: Record<string, KindPhrasing> = {
   Bash: {
     done: (n) => (n === 1 ? 'ran a command' : `ran ${n} commands`),
@@ -40,13 +46,24 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     done: (n) => (n === 1 ? 'read a file' : `read ${n} files`),
     active: (n) => (n === 1 ? 'reading a file' : `reading ${n} files`),
   },
+  // Antigravity reading its own tool descriptions and screenshots (main/agy/acp-translator.ts OWN_FILES_TOOL). No count: it is not work on
+  // the person's files.
+  [OWN_FILES]: { done: () => 'looked in its own files', active: () => 'looking in its own files' },
   Write: {
     done: (n) => (n === 1 ? 'created a file' : `created ${n} files`),
     active: (n) => (n === 1 ? 'creating a file' : `creating ${n} files`),
+    notDone: (n) => (n === 1 ? "didn't create a file" : `didn't create ${n} files`),
+  },
+  // A write that is allowed to replace what is there (callKindKey): whether it did is not known, so neither "created" nor "replaced".
+  'write-over': {
+    done: (n) => (n === 1 ? 'wrote a file' : `wrote ${n} files`),
+    active: (n) => (n === 1 ? 'writing a file' : `writing ${n} files`),
+    notDone: (n) => (n === 1 ? "didn't write a file" : `didn't write ${n} files`),
   },
   Edit: {
     done: (n) => (n === 1 ? 'edited a file' : `edited ${n} files`),
     active: (n) => (n === 1 ? 'editing a file' : `editing ${n} files`),
+    notDone: (n) => (n === 1 ? "didn't edit a file" : `didn't edit ${n} files`),
   },
   Grep: {
     done: (n) => (n === 1 ? 'searched the code' : `ran ${n} code searches`),
@@ -155,6 +172,15 @@ const KIND_TABLE: Record<string, KindPhrasing> = {
     done: (n) => (n === 1 ? 'used the browser' : `used the browser ${n} times`),
     active: (n) => (n === 1 ? 'using the browser' : `using the browser ${n} times`),
   },
+  // YouCoded's own tools (utils/app-tool-words.ts): never "Youcoded Doc Comments 4cd5f4f7", in any chat type.
+  comments: {
+    done: (n) => (n === 1 ? 'worked on comments' : `worked on comments ${n} times`),
+    active: () => 'working on comments',
+  },
+  pages: {
+    done: (n) => (n === 1 ? 'used your pages' : `used your pages ${n} times`),
+    active: () => 'using your pages',
+  },
 };
 
 function mcpPhrasing(server: string): KindPhrasing {
@@ -177,8 +203,19 @@ function kindKey(toolName: string): string {
   if (toolName === 'SendMessage') return 'helper-message';
   if (toolName === 'max_steps' || toolName === 'doom_loop') return 'checkin';
   if (browserToolOf(toolName)) return 'browser';
+  const own = appToolOf(toolName);
+  if (own) return own.kind;
   if (toolName.startsWith('mcp__')) return `mcp:${toolName.slice(5).split('__')[0] || ''}`;
   return toolName;
+}
+
+/**
+ * Was this write sent with permission to replace the file, or to add to its end? Either way the file may already be there, so it is not
+ * called "created". Only Antigravity says so up front (main/agy/tool-shapes.ts).
+ */
+export function mayReplaceFile(input: Record<string, unknown> | undefined): boolean {
+  const others = input?.otherArguments as Record<string, unknown> | undefined;
+  return others?.Overwrite === true || others?.Append === true;
 }
 
 /** A CALL's bucket: the native Task tool is a hire only when it names no `task_id` and
@@ -188,6 +225,7 @@ function kindKey(toolName: string): string {
 function callKindKey(t: Pick<ToolCallState, 'toolName' | 'input' | 'response' | 'status'>): string {
   // A message to another of Claude's sessions is not a note to a sub-agent (management-labels.ts).
   if (isSessionMessage(t)) return 'session-message';
+  if (t.toolName === 'Write' && mayReplaceFile(t.input)) return 'write-over';
   if (t.toolName !== 'Task') return kindKey(t.toolName);
   const input = t.input ?? {};
   if (input.list === true && !input.task_id) return 'specialist-check';
@@ -200,6 +238,8 @@ function callKindKey(t: Pick<ToolCallState, 'toolName' | 'input' | 'response' | 
 
 function phrasingFor(toolName: string, key = kindKey(toolName)): KindPhrasing {
   if (browserToolOf(toolName)) return KIND_TABLE.browser;
+  const own = appToolOf(toolName);
+  if (own) return KIND_TABLE[own.kind];
   if (toolName.startsWith('mcp__')) return mcpPhrasing(toolName.slice(5).split('__')[0] || '');
   return (
     KIND_TABLE[key] ??
@@ -226,9 +266,9 @@ function capitalize(s: string): string {
  * command) into the card's detail line rather than baking it into the label,
  * matching how the group headline names the action, not the argument.
  */
-export function toolActionLabel(toolName: string, active: boolean): string {
+export function toolActionLabel(toolName: string, active: boolean, failed = false): string {
   const phrasing = phrasingFor(toolName);
-  return capitalize(active ? phrasing.active(1) : phrasing.done(1));
+  return capitalize(active ? phrasing.active(1) : failed && phrasing.notDone ? phrasing.notDone(1) : phrasing.done(1));
 }
 
 // Running / done / failed all come from toolOutcome (utils/tool-outcome.ts), the
@@ -264,6 +304,10 @@ export function buildToolGroupHeadline(tools: ToolCallState[]): string {
     buckets.get(key)!.push(t);
   }
 
+  // WHY last: only two kinds are named, and these reads come first, before the work they are for.
+  const own = order.indexOf(OWN_FILES);
+  if (own >= 0) order.push(...order.splice(own, 1));
+
   if (tools.some(isRunning)) {
     const activeKinds = order.filter((k) => buckets.get(k)!.some(isRunning));
     const activePhrase = activeKinds.map((k) => {
@@ -284,7 +328,11 @@ export function buildToolGroupHeadline(tools: ToolCallState[]): string {
   const restKinds = order.slice(2);
   const namedPhrase = namedKinds.map((k) => {
     const items = buckets.get(k)!;
-    return phrasingFor(items[0].toolName, k).done(items.length);
+    const phrasing = phrasingFor(items[0].toolName, k);
+    if (!phrasing.notDone) return phrasing.done(items.length);
+    // A file kind counts only what went through; all of them refused or failed says so (the "— N failed" suffix still counts them).
+    const through = items.filter((t) => toolOutcome(t) !== 'failed').length;
+    return through ? phrasing.done(through) : phrasing.notDone(items.length);
   });
   const lead = capitalize(joinWithAnd(namedPhrase)) || 'Did some work';
   return restKinds.length > 0 ? `${lead} (+${restKinds.length} more)` : lead;

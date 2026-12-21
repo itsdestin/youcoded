@@ -1,4 +1,6 @@
 import { setBrowserAskListener } from './ipc/browser';
+import { withOwnBrowserToken } from './assistant-browser/claude-code-browser-mcp';
+import type { AgySideUpdateEvent } from '../shared/agy-side-update';
 import { checkNamingModel } from './naming-model-check';
 import { app, IpcMain, BrowserWindow, powerSaveBlocker, webContents } from 'electron';
 import fs from 'fs';
@@ -49,6 +51,8 @@ import { registerDesktopChannels } from './ipc/channel-table';
 import { bindSkillsDeps } from './ipc/skills';
 import { bindSyncSpacesDeps } from './ipc/sync-spaces';
 import { createPeerTitleCache, loadPeerTitles } from './peer-sessions';
+import { AgyCreateError, shouldTearDownAfterFailedStart } from './agy/manager';
+import { formatAgyError } from '../shared/agy-errors';
 import { bindSessionOps, sessionProviderFor, findTranscriptSlug } from './ipc/session';
 import { subscribeClaudeControlReceipts } from './claude-control-receipts';
 import { wireClaudeQueues } from './claude-queue-wiring';
@@ -68,6 +72,7 @@ import type { WelcomeBackStore, WelcomeBackProvider } from './welcome-back-store
 // HarnessSession.send(), which hard-throws on re-entrancy).
 import type { ModelBinding } from '../shared/provider-types';
 import { reapplyStoredTitle, type ResumeTitleDeps } from './native-resume-title';
+import { isRealSessionName, NEW_SESSION } from '../shared/session-title';
 import { EngineManager } from './engine/engine-manager';
 // Faster-engine prerequisites (2026-09-05 §A5) — a pure-ish read of this
 // machine, so it needs no manager instance.
@@ -127,6 +132,7 @@ import { PROJECT_DESCRIPTION_MAX } from '../shared/artifacts/types';
 import { setPermissionOverridesSink } from './prefs-service';
 import { withResumeModel } from './conversations/resume-model';
 import type { SessionInfo } from '../shared/types';
+import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/session-capabilities';
 import { ARTIFACT_IPC } from './artifacts/ipc-channels';
 import { createPublish } from './publish';
 import { rendererGeneration, sendToRenderer } from './renderer-recovery';
@@ -179,6 +185,7 @@ import { createTransferredExitGate } from './conversations/handoff-exit';
 import { hubLeaseRequest, syncSpacesSyncNowAwaited } from './sync-spaces/service';
 import type { RequesterTakeoverType } from './conversations/takeover';
 import { createTerminalOutputRouter } from './terminal-output-router';
+import { failureKind } from './agy/helpers';
 
 // Max age for clipboard paste images (1 hour)
 
@@ -441,14 +448,15 @@ export function registerIpcHandlers(
     currentMode: (id) => sessionManager.getSession(id)?.permissionMode,
     onModeRead: (id, mode) => { const info = sessionManager.getSession(id); if (info) info.permissionMode = mode; }, // WHY: see session-live.ts onModeRead
     // A Claude Code session: not native (its host says these things itself) and not a plain shell.
-    isClaude: (id) => { const p = sessionManager.getSession(id)?.provider; return p !== 'native' && p !== 'shell' && !!sessionManager.getSession(id); },
+    isClaude: (id) => { const info = sessionManager.getSession(id); return !!info && isClaudeCode(info.provider); }, // WHY positive test: `!== native && !== shell` counted every new provider (Antigravity) as Claude Code and gave it a PTY screen reader
   });
 
   // What each Claude Code conversation has running in the background, from its own hooks: the status-bar chips read it.
   const runningWork = new RunningWorkTracker({
     publish: (id, work) => liveFacts.runningWork(id, work),
     onStopRead: (id, hasList) => runtime.records.noteStopRead(id, hasList),
-    isClaude: (id) => { const p = sessionManager.getSession(id)?.provider; return p !== 'native' && p !== 'shell' && !!sessionManager.getSession(id); },
+    // WHY isClaudeCode (merge): master wrote `!== native && !== shell`, which would count an Antigravity chat as Claude Code.
+    isClaude: (id) => { const info = sessionManager.getSession(id); return !!info && isClaudeCode(info.provider); },
   });
 
   // "3d Idle" on a chat reopened today: its last message's time is only in its file (last-message-time.ts). Never delays the resume.
@@ -465,7 +473,7 @@ export function registerIpcHandlers(
   const screens = new SessionScreens({
     records: runtime.records,
     live: liveFacts,
-    isClaude: (id) => { const p = sessionManager.getSession(id)?.provider; return p !== 'native' && p !== 'shell' && !!sessionManager.getSession(id); },
+    isClaude: (id) => { const info = sessionManager.getSession(id); return !!info && isClaudeCode(info.provider); }, // WHY positive test: `!== native && !== shell` counted every new provider (Antigravity) as Claude Code and gave it a PTY screen reader
     size: (id) => sessionManager.getPtySize(id),
     onAttention: (id, state) => { onMainAttention?.(id, state); }, // Host readings fill the same tray/badge cache even with no window.
     onQueueInputReady: id => claudeQueues?.wake(id),
@@ -626,6 +634,8 @@ export function registerIpcHandlers(
     getOpeningTitle: (sessionId) => nativeHost.openingTitle(sessionId),
   };
 
+  // WHY the code goes in the message: the screen switches on the code (shared/agy-errors.ts), and it survives the invoke and the phone's socket.
+  const codedAgyError = (e: unknown): unknown => (e instanceof AgyCreateError ? new Error(formatAgyError(e.code, e.message, e.detail)) : e);
   const leasesEnabled = () => leaseWiring?.syncEnabled?.() ?? isSyncSpacesEnabled();
   // Session CRUD. The same operation serves Electron and the remote socket;
   // admission happens before createSession can spawn a writer on either path.
@@ -654,7 +664,20 @@ export function registerIpcHandlers(
     // Code and Terminal sessions run through it (the PTY worker). Usually the
     // Claude sign-in already installed it; this is the safety net for anyone
     // who reaches one of these sessions another way. Native chats skip it.
-    if (opts.provider !== 'native') {
+    // WHY refuse here, before any Node/prerequisite work: createSession would throw anyway, but the
+    // not-yet-launchable provider must fail with its own message, not Node-install prompts.
+    if (!PROVIDER_CAPS[providerOrLegacyClaude(opts.provider)].launchable) {
+      throw new Error(`The ${opts.provider} provider cannot start a session yet.`);
+    }
+    // WHY before anything else of the start: the refusal must leave no tab behind, and nothing may be installed or sent before the person accepted.
+    if (opts.provider === 'antigravity') {
+      await runtime.agy.requireNotice(opts.agyNoticeAccepted === true).catch((e) => { throw codedAgyError(e); });
+      // WHY at once: a window that opens or reloads is handed the last status (session:list); one built before this answer would ask the person again.
+      if (opts.agyNoticeAccepted === true) statusPush.push();
+      checkWindow();
+    }
+    // AGY-SILENT-DEFAULT: non-native => Node/Claude prerequisites; the `launchable` refusal just above stops every provider that is not claude/native/shell.
+    if (providerOrLegacyClaude(opts.provider) !== 'native') {
       const refusal = await nodeRefusal('for this kind of session');
       if (refusal) throw new Error(refusal);
       checkWindow();
@@ -709,6 +732,51 @@ export function registerIpcHandlers(
       }
       try { windowRegistry.assignSession(info.id, targetId); }
       catch (e) { log('WARN', 'IPC', 'assignSession failed', { error: String(e) }); }
+    }
+    // Antigravity chats have no PTY worker either: start `agy acp` through AgyManager now that createSession minted the SessionInfo.
+    // A resume re-attaches through AgyManager.resume (saved header -> session/resume -> session/load -> re-seed); a fresh chat creates.
+    if (info.provider === 'antigravity') {
+      try {
+        // WHY announced before the first event: noteTranscriptEvent needs the cwd to build the record's project and transcript path.
+        if (opts.resumeSessionId) {
+          // WHY opts.effort (review fix): a level chosen on the unopened chat's chip is applied as the chat reopens, as its family is.
+          const resumed = await runtime.agy.resume(info.id, { ...(info.model ? { modelId: info.model } : {}), ...(opts.effort ? { effort: opts.effort } : {}) });
+          info.cwd = resumed.cwd; // the saved chat's own folder wins over whatever the Resume row passed
+        } else await runtime.agy.create(info.id, { cwd: info.cwd, ...(info.model ? { modelId: info.model } : {}) });
+        noteSessionStarted(info.id, info.cwd, 'antigravity');
+        sessionIdMap.set(info.id, info.id);
+        runtime.records.followOwnTasks(info.id);
+        if (opts.resumeSessionId) void runtime.agy.transcriptPathFor(info.id).then((file) => { if (file) seedLastMessageTime(info.id, file); }).catch(() => { /* benign: the idle time then counts from the reopening */ });
+        checkWindow();
+        // The screen opened this chat as "Resuming…" and Antigravity names a conversation only once, so the saved name is put back here, as for the
+        // other providers: the list's own name first (it holds one the person typed), then our saved copy's, then the opening words.
+        // WHY the last resort: a chat nobody has named or written in would otherwise say "Resuming…" for good.
+        if (opts.resumeSessionId) void (async () => {
+          const saved = await runtime.agy.savedName(info.id).catch((): { title?: string; opening?: string } => ({}) /* benign: an unreadable copy has no name to give; the chat then reads "New Session" */);
+          const listed = (await getConversationStore()?.get('antigravity', info.id).catch(() => null /* benign: our own saved copy answers instead */))?.title;
+          // WHY the live name is asked again: Antigravity may have named the chat while the saved names were being read.
+          const unnamed = () => !isRealSessionName(sessionManager.getSession(info.id)?.name);
+          const applied = await reapplyStoredTitle({
+            getStoredTitle: async () => (isRealSessionName(listed) ? listed : saved.title),
+            onTitle: resumeTitleDeps.onTitle,
+            getOpeningTitle: async () => (unnamed() ? saved.opening : undefined),
+          }, info.id);
+          if (!applied && unnamed()) resumeTitleDeps.onTitle(info.id, NEW_SESSION, { provisional: true });
+        })();
+      } catch (e) {
+        // WHY teardown on any failure (incl. a window closing mid-start): a record with no process must not linger as a dead tab.
+        // WHY not for "already open": a duplicate create/resume reuses the live chat's id, so this teardown would kill the healthy chat.
+        if (shouldTearDownAfterFailedStart(e)) {
+          // WHY (as native's F2): a reopen that failed is not open, or Welcome back would offer it at every launch and fail again.
+          if (opts.resumeSessionId) untrackWelcomeBack(info.id);
+          await runtime.agy.destroy(info.id);
+          sessionManager.destroySession(info.id);
+          windowRegistry?.endSession(info.id);
+        }
+        log('ERROR', 'IPC', 'antigravity session start failed', { sessionId: info.id, error: failureKind(e) });
+        throw codedAgyError(e);
+      }
+      return info;
     }
     // Native sessions have no PTY worker — start (or resume) their HarnessSession
     // in the host now that createSession has minted the SessionInfo. The native
@@ -935,6 +1003,8 @@ export function registerIpcHandlers(
     // Idempotent + no-op for non-native ids: flushes/tears down the native
     // HarnessSession if this id is live, otherwise returns immediately.
     await nativeHost.destroy(sessionId);
+    // Idempotent + no-op for ids that are not Antigravity chats: ends the `agy acp` child and expires its open permission cards.
+    await runtime.agy.destroy(sessionId);
     await resumeAdmission.waitForStop(conversationId);
     // WHY: an earlier direct destroy may have left this Claude writer unproven.
     // A later IPC destroy cannot clear its protection without PTY-exit proof.
@@ -1278,7 +1348,7 @@ export function registerIpcHandlers(
     // null when signed out, never polled, or under the kill switch.
     const chatgptUsage = chatgptForUi?.usageForStatus() ?? null;
 
-    return { usage, announcement, updateStatus, syncWarnings, lastSyncEpoch, syncInProgress, lastSyncByDevice, backupMeta, contextMap, gitBranchMap, sessionStatsMap, attentionMap, chatgptUsage };
+    return { usage, announcement, updateStatus, syncWarnings, lastSyncEpoch, syncInProgress, lastSyncByDevice, backupMeta, contextMap, gitBranchMap, sessionStatsMap, attentionMap, chatgptUsage, agyUsage: runtime?.agy.usageForStatus() ?? null, agyNotice: await runtime?.agy.notice() ?? null }; // agyUsage: every model group's limits; each chat's screen picks its own. agyNotice: must the first-use notice be accepted
   }
 
   // Single-flight: an attention change that lands while the 10 s build is in
@@ -1297,6 +1367,7 @@ export function registerIpcHandlers(
     build: buildStatusDataShared,
     // Feed full status data to remote server for browser clients (single polling source)
     deliver: (data) => { send(IPC.STATUS_DATA, data); if (remoteServer) remoteServer.broadcastStatusData(data); },
+    deliverTo: (windowId, data) => { const wc = webContents.fromId(windowId); if (wc && !wc.isDestroyed()) wc.send(IPC.STATUS_DATA, data); },
     mainWindow, windowRegistry, remoteServer,
   });
   const offAutoCompact = autoCompactSizes.onChange(() => statusPush.push()); // a new size shows at once, not on the next 10 s tick
@@ -1421,6 +1492,7 @@ export function registerIpcHandlers(
     dispose: async (info: SessionInfo) => {
       // WHY: destroySession only requests a PTY kill; cancellation must wait
       // for the worker's proven exit before relinquishing lease authority.
+      // AGY-SILENT-DEFAULT: non-claude => native host teardown; handoff attempts begin() only claude/native, so no other provider reaches this.
       if (info.provider === 'claude') {
         if ((await sessionManager.stopSessionForHandoff(info.id)).status !== 'stopped')
           throw new Error('Canceled writer stop is unproven.');
@@ -1496,6 +1568,7 @@ export function registerIpcHandlers(
         if (!info || sessionIdMap.get(desktopId) !== conversationId ||
             (info.provider !== 'claude' && info.provider !== 'native')) return null;
         const provider = info.provider;
+        // AGY-SILENT-DEFAULT: the refusal above admits claude/native only, so these `=== 'native'` picks cannot see another provider; revisit with slice 2.
         const native = provider === 'native' ? nativeHost.captureHandoffWriter(desktopId) : null;
         const watched = provider === 'claude' ? transcriptWatcher.pageSourceFor(desktopId) : null;
         const source = provider === 'native' ? native?.transcriptPath : watched?.jsonlPath;
@@ -1689,6 +1762,51 @@ export function registerIpcHandlers(
     publish(event.sessionId, IPC.HOOK_EVENT, event);
   });
 
+  // Antigravity output leaves through the SAME channels as native's: transcript events on transcript:event, permission cards on
+  // hook:event (same shape as the native broker's); side updates on agy:side-update (title excepted, see below).
+  // YouCoded's own tools for an Antigravity chat come from the same set-up Claude Code chats use (SessionManager.attachAppTools).
+  runtime.agy.bindAppTools(async (sessionId, cwd) => {
+    let nodePath = 'node';
+    try { nodePath = await (require('which') as (cmd: string) => Promise<string>)('node'); } catch { /* benign: bare 'node' is found through PATH */ }
+    // WHY checked right before the set-up, with no await between: attaching starts this chat's comment queue, and only the chat's own
+    // exit stops it. A chat closed while we looked for Node has already exited, so its queue would run until the app quits.
+    if (!sessionManager.getSession(sessionId)) return null;
+    const tools = sessionManager.attachAppTools(sessionId, cwd, nodePath);
+    return { ...tools, ...withOwnBrowserToken(tools.servers, sessionId) };
+  });
+  void runtime.agy.sweepToolFiles();
+  runtime.agy.bindPublishers({
+    transcript: (sessionId, event) => {
+      publish(sessionId, IPC.TRANSCRIPT_EVENT, event);
+      // WHY the conversation record is fed from this one line, like native's: it is what makes the chat a Conversation Store row (Resume list,
+      // search metadata, sync). The desktop id IS the record id (identity-mapped, like native), so no id lookup is needed.
+      noteTranscriptEvent(sessionId, event, 'antigravity');
+      // Welcome back: a chat with a message in it comes back after "Resume on Next Launch". Its own id is the conversation id (identity-mapped).
+      if (event.type === 'user-message') trackWelcomeBack(sessionId, sessionId, 'antigravity');
+      // The "Conversation cleared" line comes from the computer's record on every screen, exactly as for the built-in assistant above.
+      if (event.type === 'context-clear') liveFacts.nativeCleared(sessionId, event.uuid, event.timestamp);
+    },
+    compaction: (sessionId, phase) => liveFacts.noteNativeCompaction({ sessionId, ...phase, ownerEnds: true }),
+    hook: (event) => publish(event.sessionId, IPC.HOOK_EVENT, event),
+    side: (sessionId, update) => {
+      // The title goes through the SAME automatic-title path as native/Claude names (ownership check, sidecar write, then paint).
+      // WHY under the CHAT's id, never agy's own conversation id: the chat's record is kept under the chat's id (the transcript line above), and a
+      // title saved under any other id makes a second, empty conversation in the Resume list that also syncs to the person's other devices.
+      if (update.kind === 'title') {
+        if (update.title.trim()) {
+          void runtime.applyAutomaticTitle(sessionId, sessionId, 'antigravity', update.title.trim())
+            .catch((e) => log('WARN', 'IPC', 'antigravity title could not be applied', { sessionId, error: failureKind(e) }));
+        }
+        return;
+      }
+      const pushed: AgySideUpdateEvent = { sessionId, update };
+      publish(sessionId, IPC.AGY_SIDE_UPDATE, pushed);
+    },
+    usage: () => statusPush.push(), // newer limits show at once, not on the next 10 s tick
+    // "What the assistant was given": the same push the other engines use, so the session record keeps it for phones and windows opened later.
+    context: (sessionId, context) => publish(sessionId, IPC.NATIVE_SESSION_CONTEXT, { sessionId, context }),
+  });
+
   // Task 8 — the ledger's own write is the ONLY thing that fires
   // this (see the 'specialists-event' emit in NativeSessionHost's
   // constructor, next to DelegationLedger's construction): one mutate, one
@@ -1746,6 +1864,15 @@ export function registerIpcHandlers(
         hasMore: nativePage.hasMore,
         reconcileInterrupted: shouldReconcileNativePage({ nativeIdle: idleBeforeRead && nativeHost.isIdle(sessionId), olderPage: !!beforeCursor }),
       };
+    }
+
+    // Antigravity chats page over THEIR OWN lane file (AgyStore: native-format lines), never Claude's projects folder.
+    // WHY the id check comes first: an id with no lane file falls through to the Claude lookup below, which finds nothing for it either.
+    const agyFile = SAFE_ID_RE.test(sessionId) ? await runtime.agy.transcriptPathFor(sessionId) : null;
+    if (agyFile) {
+      const page = await readTranscriptPage({ jsonlPath: agyFile, sessionId, endOffset: beforeCursor ? beforeCursor.offset : null, format: 'native' });
+      // WHY idle-gated like native: reconcileInterrupted tells the screen to close tool cards the file never finished; a tool running right now is real.
+      return { ...page, reconcileInterrupted: shouldReconcileNativePage({ nativeIdle: !runtime.agy.isRunning(sessionId), olderPage: !!beforeCursor }) };
     }
 
     let source: ResolvedPageSource | null = transcriptWatcher.pageSourceFor(sessionId);
@@ -2202,7 +2329,10 @@ export function registerIpcHandlers(
     teardownSessionWatchers(sessionId);
     // WHY: exit also occurs without SESSION_DESTROY. Coordinate the native
     // append-chain drain with lease release; a failed stop must retain the hold.
+    // Native drains its in-process host here; Antigravity has its own teardown just below (AgyManager).
     const isNative = sessionManager.getSession(sessionId)?.provider === 'native';
+    // Antigravity: the same backstop for exits that never went through SESSION_DESTROY (it also closes the `agy acp` child).
+    void runtime.agy.destroy(sessionId).catch((e) => log('ERROR', 'IPC', 'antigravity teardown on session-exit failed', { sessionId, error: failureKind(e) }));
     const stop = nativeHost.destroy(sessionId);
     // WHY: capture provider before the await; SessionManager deletes its entry after emit.
     void stop.then(() => { if (isNative) handoffAttempts?.ended(sessionId); },
@@ -2551,7 +2681,7 @@ export function registerIpcHandlers(
     sessionManager, sessionIdMap, nativeHost, stampProviderTypes, windowRegistry, welcomeBackStore,
     createSession: (sender, opts) => createSession(sender ? { sender } : null, opts),
     queueAction: claudeQueues ? (id,action) => claudeQueues!.action(id,action) : undefined,
-    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage, canWriteStoreRecord, publish, liveFacts, screens,
+    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage, canWriteStoreRecord, publish, liveFacts, screens, handStatusTo: statusPush.handTo,
     naming: { get: namingGet, set: namingSet, title: namingTitle, rename: namingRename },
   });
   // WHY (2026-09-29 one-core R2, filled by R3): the channel table's desktop half. Every family moved

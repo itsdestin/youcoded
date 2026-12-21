@@ -12,11 +12,13 @@
  * row has, and it only works if it is rare and true.
  */
 import React from 'react';
-import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { act, render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import AssistantSettingsRow from '../src/renderer/components/assistant-settings/AssistantSettings';
-import { startSummary } from '../src/renderer/components/assistant-settings/pages';
+import { startChoice, startSummary } from '../src/renderer/components/assistant-settings/pages';
+import { queueBrowserStorage } from './helpers/queue-browser-storage';
+import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 
 const DEFAULTS = { skipPermissions: false, model: 'sonnet', projectFolder: '' };
 
@@ -105,6 +107,9 @@ describe('Assistant settings — the attention dot', () => {
  * The picker knows the words it displayed; they are stored at pick time.
  */
 describe('Assistant settings — the row summary', () => {
+  // WHY a stand-in: Node 26's own localStorage hides jsdom's here (helpers/queue-browser-storage.ts).
+  beforeEach(() => { vi.stubGlobal('localStorage', queueBrowserStorage()); });
+  afterEach(() => { vi.unstubAllGlobals(); });
   it('names a Claude default from its local labels', () => {
     expect(startSummary({ skipPermissions: false, model: 'opus[1m]', projectFolder: '' }))
       .toBe('Claude Code · Opus');
@@ -118,10 +123,149 @@ describe('Assistant settings — the row summary', () => {
     })).toBe('ChatGPT · GPT-5.6');
   });
 
+  // Someone who set up with Antigravity has no saved default model; their new chats start in Antigravity, not Claude Code's Sonnet.
+  it('names Antigravity when setup chose it and no default model was saved', () => {
+    localStorage.setItem('youcoded-runtime-default', 'antigravity');
+    try {
+      expect(startChoice(DEFAULTS)).toEqual({ runtime: 'antigravity' });
+      expect(startSummary(DEFAULTS)).toBe('Antigravity');
+    } finally { localStorage.removeItem('youcoded-runtime-default'); }
+  });
+
+  it('names the Antigravity model chosen, as the other providers\' rows do', () => {
+    expect(startSummary({
+      ...DEFAULTS,
+      startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' },
+      startModelLabel: { provider: 'Google', model: 'Gemini 4 Carbon' },
+    })).toBe('Antigravity · Gemini 4 Carbon');
+  });
+
+  it('a saved default model still wins over the assistant setup chose', () => {
+    localStorage.setItem('youcoded-runtime-default', 'antigravity');
+    try {
+      expect(startSummary({ ...DEFAULTS, startModel: { runtime: 'claude', alias: 'opus[1m]' } })).toBe('Claude Code · Opus');
+    } finally { localStorage.removeItem('youcoded-runtime-default'); }
+  });
+
   it('falls back to the raw id only for a default saved by an older build', () => {
     expect(startSummary({
       skipPermissions: false, model: 'sonnet', projectFolder: '',
       startModel: { runtime: 'native', providerId: 'p1', modelId: 'gpt-5.6-2026-04-01' },
     })).toBe('gpt-5.6-2026-04-01');
+  });
+});
+
+/**
+ * Settings > General's default-model picker. Where Antigravity is set up its models are offered, as in the new-chat forms, so the default it
+ * names can be chosen again; elsewhere they are not.
+ */
+describe('Assistant settings — the default model offers Antigravity where it is set up', () => {
+  beforeEach(() => { vi.stubGlobal('localStorage', queueBrowserStorage()); });
+  afterEach(() => { cleanup(); delete (window as any).claude; vi.unstubAllGlobals(); });
+  const agyRows = [
+    { id: 'gemini-4-neon', providerId: 'antigravity', label: 'Gemini 4 Neon', agy: { status: 'ready', levels: [], current: true } },
+    { id: 'gemini-4-carbon', providerId: 'antigravity', label: 'Gemini 4 Carbon', agy: { status: 'ready', levels: [] } },
+  ];
+  async function openSettings(status: (o?: { refresh?: boolean }) => Promise<unknown>, opts: {
+    defaults?: Record<string, unknown>; onDefaultsChange?: (d: unknown) => void; savedList?: boolean;
+  } = {}) {
+    const asked = vi.fn(status);
+    stub({
+      native: { supported: false },
+      // WHY savedList: the real catalog always carries the saved Antigravity list; only a screen showing Antigravity may ask agy for a new one.
+      providers: { list: async () => [], catalog: async (o?: { antigravity?: boolean }) => (o?.antigravity || opts.savedList ? agyRows : []) },
+      antigravity: { status: asked },
+    });
+    render(<AssistantSettingsRow defaults={{ ...DEFAULTS, ...opts.defaults } as any} onDefaultsChange={opts.onDefaultsChange ?? (() => {})} />);
+    fireEvent.click(screen.getByRole('button', { name: /Assistant settings/ }));
+    await screen.findByText('Default model');
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    await act(async () => { await Promise.resolve(); }); // settle: the status answer has arrived
+    return asked;
+  }
+  async function openPicker(state: string) {
+    await openSettings(async () => ({ state }));
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+  }
+
+  it('lists Antigravity\'s models when it is signed in here', async () => {
+    await openPicker('signed-in');
+    expect(await screen.findByRole('button', { name: /^Gemini 4 Carbon/ })).toBeInTheDocument();
+  });
+
+  it('right after a launch, offers Antigravity\'s models from what was true last time, while it asks again', async () => {
+    const asked = await openSettings((o) => (o?.refresh ? new Promise(() => {}) : Promise.resolve({ state: 'unknown', signedInLastTime: true })));
+    expect(asked).toHaveBeenCalledWith({ refresh: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    expect(await screen.findByRole('button', { name: /^Gemini 4 Carbon/ })).toBeInTheDocument();
+  });
+
+  it('signed out, names a saved Antigravity default by its name, never its id', async () => {
+    await openSettings(async () => ({ state: 'signed-out' }), { savedList: true, defaults: { startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' } } });
+    const button = screen.getByRole('button', { name: 'Model' });
+    await waitFor(() => expect(button.textContent).toContain('Gemini 4 Carbon · Google'));
+    expect(button.textContent).not.toContain('gemini-4-carbon');
+  });
+
+  it('signed out, names the model an Antigravity default with no model chosen starts on, from the saved list', async () => {
+    await openSettings(async () => ({ state: 'signed-out' }), { savedList: true, defaults: { startModel: { runtime: 'antigravity' } } });
+    const button = screen.getByRole('button', { name: 'Model' });
+    await waitFor(() => expect(button.textContent).toContain('Gemini 4 Neon · Google'));
+  });
+
+  it('with no list of Antigravity models known, says Antigravity rather than the id', async () => {
+    await openSettings(async () => ({ state: 'signed-out' }), { defaults: { startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' } } });
+    const button = screen.getByRole('button', { name: 'Model' });
+    expect(button.textContent).toContain('Antigravity');
+    expect(button.textContent).not.toContain('gemini-4-carbon');
+  });
+
+  it('keeps the name of an Antigravity model picked here, so the row can name it', async () => {
+    const onDefaultsChange = vi.fn();
+    await openSettings(async () => ({ state: 'signed-in' }), { onDefaultsChange });
+    fireEvent.click(screen.getByRole('button', { name: 'Model' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Gemini 4 Carbon/ }));
+    expect(onDefaultsChange).toHaveBeenCalledWith(expect.objectContaining({
+      startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' },
+      startModelLabel: { provider: 'Google', model: 'Gemini 4 Carbon' },
+    }));
+  });
+
+  // WHY (2026-12-17, combining round 2): the same model name can come from Antigravity and from a cloud provider; each pick must save its own
+  // provider, and the closed picker must name the one saved, not the other.
+  it('beside a cloud provider and Claude, each model with the same name keeps its own provider when picked', async () => {
+    const onDefaultsChange = vi.fn();
+    const asked = vi.fn(async () => ({ state: 'signed-in' }));
+    const cloud = { id: 'or-1', type: 'openrouter', label: 'OpenRouter', enabled: true, builtIn: true, hasKey: true, ready: true };
+    const cloudRow = { id: 'google/gemini-4-carbon', providerId: 'or-1', label: 'Gemini 4 Carbon' };
+    stub({
+      capabilities: DESKTOP_WINDOW_CAPABILITIES, // a desktop window runs cloud models itself, so the picker lists them
+      native: { supported: true },
+      providers: { list: async () => [cloud], catalog: async () => [cloudRow, ...agyRows] },
+      antigravity: { status: asked },
+    });
+    const view = render(<AssistantSettingsRow defaults={{ ...DEFAULTS, startModel: { runtime: 'antigravity', modelId: 'gemini-4-carbon' } } as any} onDefaultsChange={onDefaultsChange} />);
+    fireEvent.click(screen.getByRole('button', { name: /Assistant settings/ }));
+    await screen.findByText('Default model');
+    const button = screen.getByRole('button', { name: 'Model' });
+    await waitFor(() => expect(button.textContent).toContain('Gemini 4 Carbon · Google'));
+    fireEvent.click(button);
+    expect((await screen.findAllByRole('button', { name: /Sonnet/ })).length).toBeGreaterThan(0);
+    fireEvent.change(await screen.findByLabelText('Search all models'), { target: { value: 'Carbon' } }); // a cloud model outside the recommended set
+    await waitFor(() => expect(screen.getAllByRole('button', { name: /^Gemini 4 Carbon/ })).toHaveLength(2));
+    const [agyPick, cloudPick] = ['Google', 'OpenRouter'].map((source) => screen.getAllByRole('button', { name: /^Gemini 4 Carbon/ }).find((b) => b.textContent!.includes(source))!);
+    expect(agyPick).toBeTruthy(); expect(cloudPick).toBeTruthy();
+    fireEvent.click(cloudPick);
+    expect(onDefaultsChange).toHaveBeenLastCalledWith(expect.objectContaining({
+      startModel: expect.objectContaining({ runtime: 'native', providerId: 'or-1', modelId: 'google/gemini-4-carbon' }),
+      startModelLabel: expect.objectContaining({ model: 'Gemini 4 Carbon' }),
+    }));
+    view.unmount();
+  });
+
+  it('lists none when Antigravity is not set up', async () => {
+    await openPicker('not-installed');
+    await screen.findAllByRole('button', { name: /Sonnet/ });
+    expect(screen.queryByRole('button', { name: /^Gemini 4 Carbon/ })).toBeNull();
   });
 });

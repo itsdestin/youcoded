@@ -26,6 +26,8 @@ export function createConversationQueueActions(o: Options) {
  // sees one plain sentence, in the strip of the chat the queued message belongs to (not whichever chat is open when the answer lands).
  // WHY the native branches use it too (review F4): the same failure must read the same way in both kinds of chat, and show in the chat the message belongs to.
  const failure = (sid: string, e: unknown) => { console.warn('[queue-action] not confirmed:', e); raiseNotice(sid,'warn','queue-action-unconfirmed',QUEUE_ACTION_UNSURE); };
+ // WHY no Antigravity arm: its waiting rows are renderer-local with no Cancel / Edit / Send now (ChatView withholds the three callbacks), so nothing here is reached for it;
+ // main/ipc/queue.ts also answers 'unavailable' for any provider whose caps say supportsQueue false.
  return {
   cancel: async (sid: string,id: string) => {
    if(o.provider(sid)==='native'){const ok=await window.claude.native.queueRemove(sid,id);o.dispatch({type:'QUEUED_MESSAGE_REMOVED',sessionId:sid,queueId:id});if(!ok)failure(sid,'native queueRemove: already sending');return;}

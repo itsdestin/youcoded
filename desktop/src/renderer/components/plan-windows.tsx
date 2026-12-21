@@ -6,7 +6,8 @@
 import React from 'react';
 import { ProgressBar } from './ui';
 
-export interface PlanWindow { utilization: number; resets_at: string }
+/** `utilization` null = the plan named the limit without a number: the row says Unknown and draws no bar, because an empty bar would read as unused. */
+export interface PlanWindow { utilization: number | null; resets_at: string }
 /** A window that is neither 5 hours nor 7 days long, tagged with its length. */
 export interface OtherPlanWindow extends PlanWindow { minutes: number }
 export interface PlanUsage {
@@ -94,11 +95,11 @@ function WindowRow({ label, win }: { label: string; win: PlanWindow }) {
   return (
     <div>
       <div className="flex justify-between text-xs mb-1">
-        <span className="text-fg-muted">{label} · {formatResetsAt(win.resets_at)}</span>
+        <span className="text-fg-muted">{/* No dangling dot when the plan gave no reset time (an untouched Antigravity limit). */}{[label, formatResetsAt(win.resets_at)].filter(Boolean).join(' · ')}</span>
         {/* The bar under it carries the colour; the number is the text colour (small-fixes-3#SF3-10). */}
-        <span className="tabular-nums text-fg-2">{Math.round(win.utilization)}%</span>
+        <span className="tabular-nums text-fg-2">{win.utilization === null ? 'Unknown' : `${Math.round(win.utilization)}%`}</span>
       </div>
-      <ProgressBar percent={win.utilization} color={color} className="w-full" aria-label={label} />
+      {win.utilization !== null && <ProgressBar percent={win.utilization} color={color} className="w-full" aria-label={label} />}
     </div>
   );
 }

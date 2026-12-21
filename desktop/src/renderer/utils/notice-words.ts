@@ -42,6 +42,7 @@ export const STOP_OFFLINE = "Stop wasn't sent: you're offline. Press it again on
 
 // ---- Phone: permission mode, closing a chat, switching model ----
 export const MODE_UNCHANGED = "The permission mode didn't change. Try again.";
+export const MODE_NOT_RUNNING = "This session isn't running, so the mode can't be changed. Send a message to start it again.";
 export const closeUnconfirmed = (label: string): string => `Couldn't close ${label} on your computer, so it's back in the list.`;
 export const modelSwitchFailed = (model: string): string => `Couldn't switch to ${model}.`;
 export const modelSwitchFailedAgain = (model: string): string => `Couldn't switch to ${model} again.`;
@@ -61,7 +62,10 @@ export const NOT_AN_INSTALLED_SKILL = "That isn't an installed skill, and it isn
 /** The words on the in-chat card. A reason we recognise gets its own sentence; otherwise the plain line, and the computer's reason (if any) sits under Details. */
 const COMPACT_SUMMARY_FAILED = 'The model couldn’t write a usable summary, so the conversation was left intact. Try again later.';
 const COMPACT_INTERRUPTED = 'Compaction stopped. The conversation was left as it was.';
-export const controlFailureWords = (op: 'compact' | 'clear', why?: 'summary-failed' | 'interrupted'): string =>
+/** WHY no "connection lost": the same is true when the connection held and the computer was too slow to answer. */
+const CLEAR_UNANSWERED = "Your computer didn't answer, so this conversation may or may not have been cleared.";
+export const controlFailureWords = (op: 'compact' | 'clear', why?: 'summary-failed' | 'interrupted' | 'unanswered'): string =>
+  why === 'unanswered' ? CLEAR_UNANSWERED :
   why === 'summary-failed' ? COMPACT_SUMMARY_FAILED : why === 'interrupted' ? COMPACT_INTERRUPTED : `Couldn't ${op} this conversation.`;
 
 // ---- A skill that could not run ----
@@ -79,6 +83,8 @@ export const SKILL_UNREADABLE_MARK = "Its instructions can't be read. Reinstall 
 export const skillWhichOne = (skill: string): string => `Two skills are called /${skill}. Which one did you mean?`;
 
 // ---- Sentences that used to sit beside the code that raised them (moved here with NO wording change, review consolidation) ----
+/** The chat refused the message outright: nothing was sent. */
+export const CHAT_COULDNT_TAKE_MESSAGE = "This chat couldn't take your message. Your message wasn't sent.";
 /** A send the app knows was refused for a stated reason: held back, the words stay. The keys ARE the reasons that count as "held back" (native-send-copy). */
 export const SEND_HELD_BACK = {
   compacting: 'Conversation is compacting. Wait for it to finish, then send your message.',
@@ -87,13 +93,21 @@ export const SEND_HELD_BACK = {
   initializing: 'This conversation is not ready to send yet. Your message is still here.',
   starting: 'Starting up — the model is still loading, and ten messages are already waiting.',
   'not-live': 'This session is no longer running. Start or resume it to send messages.',
+  'picture-too-large': `A picture is too large to send. ${MESSAGE_NOT_SENT}`,
+  'picture-unreadable': `A picture couldn't be read. ${MESSAGE_NOT_SENT}`,
+  'pictures-too-large': `These pictures are too large to send together. ${MESSAGE_NOT_SENT}`,
+  refused: CHAT_COULDNT_TAKE_MESSAGE,
+  'card-waiting': 'Antigravity is waiting for your answer on a card. Answer it first, then send your message.',
+  'signed-out': `Antigravity says you are not signed in. ${MESSAGE_NOT_SENT}`,
 } as const;
+/** The same sentence with the picture's own name, so you know which of several to remove. WHY a function as the replacement: a `$` in a file name is not a pattern. */
+export const aboutPicture = (words: string, file: string): string => words.replace(/^A picture/, () => file);
 /** Claude Code's queue is not ready yet (retryable): nothing was sent. */
 export const CHAT_NOT_ANSWERING = "Claude Code isn't answering in this chat yet. Your message wasn't sent.";
-/** The chat refused the message outright: nothing was sent. */
-export const CHAT_COULDNT_TAKE_MESSAGE = "This chat couldn't take your message. Your message wasn't sent.";
 /** Resuming/handing off a chat when this device cannot do a live handoff. */
 export const LIVE_HANDOFF_UNAVAILABLE = 'Live handoff is available from a computer or a remote connection to one.';
+/** An Antigravity chat opened on another device cannot be taken over here (cross-device Antigravity is a later slice). */
+export const AGY_HANDOFF_UNAVAILABLE = "A conversation with Antigravity can't be taken over from another device yet.";
 export const HANDOFF_TAKEOVER_FAILED = "Couldn't take over from your other computer. Close the conversation there, then try again.";
 /** R-fyi (approved row W-asked/fyi): a command ran but its attachments were not part of it. Short floating notice. */
 export const attachmentsLeftOut = (command: string): string => `Attachments were left out of ${command}.`;

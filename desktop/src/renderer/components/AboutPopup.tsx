@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { useEscClose } from '../hooks/use-esc-close';
 import { isUnsupportedHere } from '../utils/ipc-error';
@@ -6,6 +6,10 @@ import { useSaveNotice } from '../hooks/useSaveNotice';
 import { Toggle } from './settings-toggle';
 import { Button, CARD_LEVEL_1, Dialog, FoldRow, SectionLabel, SettingRow, ErrorState } from './ui';
 import { formatVersionLine } from '../../shared/version-line';
+import { useAgySetUp } from '../hooks/useAgySetUp';
+import { getAgyNotice, subscribeAgyNotice } from '../state/agy-notice';
+import { agyNoticeWords } from '../../shared/agy-notice';
+import { AgyTermsLink } from './AgyTermsLink';
 import { phoneOs } from '../android-page';
 import { iosSourceUrl } from '../../shared/ios-source';
 
@@ -133,6 +137,24 @@ function AnalyticsOptInToggle() {
   );
 }
 
+/**
+ * The Antigravity first-use notice, to read again (Destin, after-walkthrough Q-notice-where: "in the about tab somewhere"). The same words
+ * and link as the notice itself, the Settings card's (i) and the chat's Context popup; only where Antigravity is set up on this computer.
+ */
+function AgyNoticeFold() {
+  const setUp = useAgySetUp({ fresh: false });
+  const plugin = useSyncExternalStore(subscribeAgyNotice, getAgyNotice).plugin;
+  if (!setUp) return null;
+  return (
+    <FoldRow title="Antigravity chats">
+      <div className="space-y-1.5">
+        {agyNoticeWords(plugin).map((words) => <p key={words} className="text-2xs text-fg-dim leading-relaxed">{words}</p>)}
+        <p className="text-2xs text-fg-dim leading-relaxed"><AgyTermsLink /></p>
+      </div>
+    </FoldRow>
+  );
+}
+
 export default function AboutPopup({ open, onClose, platform, version, build, channel }: AboutPopupProps) {
 
   // Escape-to-close, matching PreferencesPopup/ModelPickerPopup convention.
@@ -199,6 +221,7 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
                 </div>
               </FoldRow>
               <AnalyticsOptInToggle />
+              <AgyNoticeFold />
               {platform === 'desktop' ? (
                 <FoldRow title="Remote access and games">
                   <div className="space-y-1.5">

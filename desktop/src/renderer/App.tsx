@@ -3,24 +3,28 @@
 // Must run before any TerminalView mounts (which call registerTerminal).
 import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
 import { pendingModelAfterClose } from './state/closed-session-state';
+import { nativeModelChangedHandler, withSessionModel } from './state/session-model-update';
 import { useModelModes } from './hooks/useModelModes';
 import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard';
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { applyCloseChoices } from './state/close-prompt-writes';
-import { claimFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, pastResumeModel, type PastChat, type HeldMessage } from './state/past-chat-reader';
+import { claimFirstMessage, hasFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, takeSavedMessages, useTabsWithWaitingMessage, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, pastResumeModel, pastPickFits, type PastChat, type HeldMessage } from './state/past-chat-reader';
 import { holdHistoryUntilPage } from './state/session-fill';
+import { countTyping, movedOn, placeNow, wasStartedHere, type ScreenPlace } from './state/screen-place';
+import { sendWaitingOffScreen } from './state/waiting-send';
 import { reopenPhoneMenu, openPhoneMenuSoon, closePhoneMenuNow, usePhoneMenuOpen } from './components/header/phone-screen-menu';
 import { registerPhoneNav } from './components/header/phone-tabs';
 import { usePhoneLayout } from './hooks/use-phone-layout';
 import { PhonePlaceFoot, usePhonePlaceSwipe } from './components/header/phone-place-nav';
 import WallpaperBackdrop from './components/WallpaperBackdrop';
 import { PhoneFirstSessionFrame, phoneNoChatYet, setPhoneNoChatYet } from './components/header/phone-first-session';
-import { announceSwitch, announceNoSession, noteSwitchIntent } from './state/switch-marks';
+import { announceSwitch, announceNoSession, noteSwitchIntent, switchKindOf } from './state/switch-marks';
 import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
 import { raiseNotice, raiseCommandNotHere, OPEN_MARKETPLACE_EVENT } from './state/raise-notice';
-import { HANDOFF_TAKEOVER_FAILED, LIVE_HANDOFF_UNAVAILABLE, SKILL_CANT_START_NATIVE } from './utils/notice-words';
+import { HANDOFF_TAKEOVER_FAILED, AGY_HANDOFF_UNAVAILABLE, LIVE_HANDOFF_UNAVAILABLE, SKILL_CANT_START_NATIVE } from './utils/notice-words';
 import { sendClaudeCommand, stopClaudeTurn } from './state/claude-control';
+import { stopTurn, turnWatchOf } from './state/phone-actions';
 import { createConversationQueueActions } from './state/conversation-queue-actions';
 import { SessionTerminal } from './components/SessionTerminal';
 import ChatView from './components/ChatView';
@@ -28,12 +32,14 @@ import PendingHandoffView from './components/PendingHandoffView';
 import { PendingHandoff, type PendingTab } from './state/pending-handoff';
 import HeaderBar, { BareHeaderBar } from './components/HeaderBar';
 import InputBar, { type InputBarHandle } from './components/InputBar';
+import { addToStoredDraft, moveStoredDraft } from './components/composer-draft-recovery';
 import StatusBar from './components/StatusBar';
 import { MODELS, type ModelAlias } from './components/StatusBar';
 import { modelChipFor, supportsAliasCycling } from './components/model-chip';
 import FolderSwitcher from './components/FolderSwitcher';
 import { isTypingTarget } from './utils/is-typing-target';
 import { isPlaceholderModelId, claudeAliasForModelId } from '../shared/model-ids';
+import { isClaudeCode, hasModelPickerPopup } from '../shared/session-capabilities';
 import { useChatViewHandlers } from './hooks/use-chatview-handlers';
 import { useOpenSessionFromHost } from './hooks/use-open-session-from-host';
 import { useAppScreens } from './shoot-app-screens';
@@ -73,7 +79,8 @@ import { useSessionDefaults } from './hooks/useSessionDefaults';
 import { showFirstRunWelcome, phoneShowsNewChatScreen } from './first-run-screen';
 // Central slash-command router — also used by the drawer so drawer-initiated
 // slash commands behave the same as typed ones (otherwise drawer bypasses InputBar's intercept).
-import { dispatchSlashCommand, type DispatcherCallbacks, type DispatcherResult } from './state/slash-command-dispatcher';
+import { isAgyUsageCard } from './state/agy-slash-commands';
+import { dispatchSlashCommand, runsWithoutConnection, type DispatcherCallbacks, type DispatcherResult } from './state/slash-command-dispatcher';
 import { useStatusBarData, useStatusBarDispatch } from './hooks/useStatusBarProps';
 import { runNativeSlashAction, routeSlashResult } from './state/native-slash-actions';
 import { GameProvider, useGameState, useGameDispatch } from './state/game-context';
@@ -150,7 +157,19 @@ import { showRoutineToast } from './state/floating-notices';
 import type { ScreenNoticeData } from './components/ScreenNotice';
 import { modelSwitchFailed, modelSwitchFailedAgain } from './utils/notice-words';
 import { BugReportPopup } from './components/development/BugReportPopup';
+import { AgyStartError } from './components/AgyStartError';
+import { handleAgySideUpdate, AGY_COMMAND_EVENT } from './state/agy-side-feed';
+import { runSettingsCommand } from './state/run-settings-command';
+import { agyContextLeft, forgetAgySide, getAgySide } from './state/agy-side-store';
+import { agyGroupFor, type AgyUsage } from '../shared/agy-usage';
+import { noteAgyUsage } from './state/agy-usage-held';
+import { agyErrorCopy } from './utils/agy-error-copy';
+import { reportAgyFailure } from './state/agy-sign-in-retry';
+import { useAgyModeCycle } from './hooks/useAgyModeCycle';
+import { AgyNoticeDeclined, createWithAgyNotice, gateAgyNotice, noteAgyNotice, type StartAnswer } from './state/agy-notice';
+import { AgyNoticeDialog } from './components/AgyNoticeDialog';
 import { reconcilePending, confirmPending } from './state/pending-action';
+import { refusedWhileDisconnected } from './state/not-connected';
 import { usePhoneSessionActions } from './hooks/usePhoneSessionActions';
 import { useTakeoverPrompts } from './hooks/use-takeover-prompts';
 import { forgetNativeStartup } from './state/native-startup-store';
@@ -225,6 +244,8 @@ interface StatusDataState {
    *  pushed beside Claude's on status:data. Shown only for a session bound to
    *  a 'chatgpt' provider — see the StatusBar props below. */
   chatgptUsage: any;
+  /** The Antigravity plan's limits, one entry per model group (shared/agy-usage.ts). */
+  agyUsage: AgyUsage | null;
   announcement: any;
   updateStatus: any;
   model: string | null;
@@ -343,16 +364,60 @@ function AppInner() {
   const pastOnScreen = !!pastTab && sessionId === pastTab.tabId && !pastTab.resuming;
   const pastPickRef = useRef(pastPick);
   pastPickRef.current = pastPick;
+  // The Effort level picked on an unopened Antigravity chat's chip. WHY (review fix; was: sent to the placeholder tab,
+  // which has no running chat, so it failed with an error): held here like the model pick above, shown on the control,
+  // and applied when the chat is continued (pastResumeModel -> AgyManager.resume, which also saves it).
+  const [pastAgyEffort, setPastAgyEffort] = useState<{ tabId: string; level: string } | null>(null);
+  const pastAgyEffortRef = useRef(pastAgyEffort);
+  pastAgyEffortRef.current = pastAgyEffort;
+  // WHY cleared when the past tab ends or changes (re-review R1): the tab id is the same each time a chat is opened unopened
+  // (pastTabId), so a pick left here would come back on a later open of that chat, be applied again, and (Antigravity saves
+  // it) overwrite a choice made live in between. A pick applies to the one continue it was made for. Its readers take it
+  // before this runs: sendFromPastTab at Send, adoptPast before the tab is cleared, and Try again holds its own copy.
+  // A continue that fails keeps the tab, so the pick stays for the next Send.
+  const pastTabKey = pastTab?.tabId;
+  const prevPastTabKeyRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (pastPickRef.current && pastPickRef.current.tabId !== pastTabKey) setPastPick(null);
+    if (pastAgyEffortRef.current && pastAgyEffortRef.current.tabId !== pastTabKey) setPastAgyEffort(null);
+    // WHY the chip's value too (re-review RR2-1): a Claude pick also writes the chip's model under the tab id
+    // (onPickForLater). Left behind, a later unopened open of a chat whose last model is unknown would show that pick on
+    // the chip while the continue uses the chat's own model. The next open sets it again from the chat (pastAsk effect).
+    const prev = prevPastTabKeyRef.current;
+    prevPastTabKeyRef.current = pastTabKey;
+    if (prev && prev !== pastTabKey) setSessionModels((m) => { if (!m.has(prev)) return m; const n = new Map(m); n.delete(prev); return n; });
+  }, [pastTabKey]);
   // The phone's open-on-last-chat (see phoneLayout below): the chat closed last, skipped when picking the one to show
   // next, and past chats whose read failed, never retried in a loop.
   const lastClosedRef = useRef<{ id: string; name?: string } | null>(null);
   const pastSkipRef = useRef(new Set<string>());
   const phoneLayoutRef = useRef(false);
   pastTabRef.current = pastTab;
-  const adoptPastRef = useRef<(info: any) => void>(() => {});
+  const adoptPastRef = useRef<(info: any, conversation: string) => void>(() => {});
+  // Conversations with a reopening under way (handleResumeSession), from the request until its answer.
+  // With where the person was when they asked (screen-place.ts).
+  const reopeningRef = useRef(new Map<string, ScreenPlace>());
+  // The session announced for a reopening that is not answered yet, by session id. WHY not settled by the announcement: Antigravity and built-in
+  // chats are announced BEFORE they start, and taken away again when that fails. `shown`: it took the screen at once ("Resuming…"). It does not
+  // when the person moved on, nor when its own past chat is on screen with a message just sent: that chat keeps its timeline until the answer.
+  const unansweredRef = useRef(new Map<string, { conversation: string; shown: boolean }>());
+  /** Did the person go elsewhere since they asked for this reopening? `sessionTab`: the tab it opens in. */
+  const leftSince = (from: ScreenPlace, conversation: string, sessionTab: string): boolean => movedOn(from, openSessionIdRef.current,
+    [sessionTab, pastTabId(conversation)], (id) => isPastTabId(id) || sessionsRef.current.some((s) => s.id === id));
+  /** The app itself changed the screen, for a chat that opened: whoever had not moved on still has not. WHY not "was on the screen it left":
+   *  two can open in one moment, before the first is drawn. WHY the typing too: what they typed until now was in that chat's own tab. */
+  const screenMoved = (to: string): void => { for (const [conversation, place] of reopeningRef.current) if (!leftSince(place, conversation, conversation)) Object.assign(place, placeNow(to)); };
+  // Conversations whose waiting message came back from a reload, and the open chat it went to (null: not open yet).
+  const recoveredRef = useRef<Map<string, string | null> | null>(null);
   // Sessions that took a past tab's timeline over: no "Initializing session..." cover over their history.
   const [quietStarts, setQuietStarts] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
+  // WHY one writer for "show this chat's terminal" outside handleToggleView: an Antigravity chat has no terminal pane, so these programmatic
+  // requests (a card's open-terminal event, a refused send, Preferences > Advanced) would otherwise store 'terminal' for it and show an empty pane.
+  const showTerminalView = useCallback((sid: string) => {
+    if (sessionsRef.current.find((x) => x.id === sid)?.provider === 'antigravity') return;
+    setViewModes((prev) => new Map(prev).set(sid, 'terminal'));
+  }, []);
   // The focused conversation, readable from mount-once effects (the
   // deliverable auto-open rule needs it without re-subscribing per switch).
   const focusedSessionIdRef = useRef<string | null>(null);
@@ -379,7 +444,7 @@ function AppInner() {
   const isLeader = myWindowId != null && leaderWindowId === myWindowId;
   const [viewModes, setViewModes] = useState<Map<string, ViewMode>>(new Map());
   const [statusData, setStatusData] = useState<StatusDataState>({
-    usage: null, chatgptUsage: null, announcement: null, updateStatus: null,
+    usage: null, chatgptUsage: null, agyUsage: null, announcement: null, updateStatus: null,
     model: null, contextMap: {}, gitBranchMap: {}, sessionStatsMap: {},
     attentionMap: {},
     syncWarnings: [],
@@ -419,6 +484,16 @@ function AppInner() {
   const [drawerFilterStore] = useState(createDrawerFilterStore);
   const setDrawerFilter = drawerFilterStore.set;
   const inputBarRef = useRef<InputBarHandle>(null);
+  // Unsent words, put in a chat's box or moved to another's, whichever chat is on screen. WHY the stored copy as well: a terminal tab has no
+  // message box, and each box starts from its stored copy.
+  const returnWords = useCallback((id: string, m: Pick<HeldMessage, 'words' | 'paths'>): void => {
+    if (inputBarRef.current) inputBarRef.current.returnToDraft(id, m.words, m.paths);
+    else addToStoredDraft(id, { text: m.words, attachments: m.paths });
+  }, []);
+  const moveWords = useCallback((from: string, to: string): void => {
+    if (inputBarRef.current) inputBarRef.current.transferDraft(from, to);
+    else moveStoredDraft(from, to);
+  }, []);
   const [pendingTab, setPendingTab] = useState<PendingTab | null>(null);
   const pendingAdmitRef = useRef<(tabId: string, info: any, detach: boolean) => void>(() => {});
   const pendingRef = useRef<PendingHandoff | null>(null);
@@ -470,10 +545,11 @@ function AppInner() {
   useEffect(() => () => { sessionEpochRef.current++; }, []);
   const mayAutoSelect = () => !isRemoteMode() || placeDecidedRef.current;
   // WHY: replies and pushes must share recovery/transfer selection policy, including reused writers.
+  const mayTakeScreen = useCallback(() => (!isRemoteMode() || placeDecidedRef.current) && !pendingRef.current?.active, []);
   const selectCreatedSession = useCallback((id: string, recovering = recoveryBatchRef.current) => {
-    if ((!isRemoteMode() || placeDecidedRef.current) && !pendingRef.current?.active)
+    if (mayTakeScreen())
       setSessionId((current) => recovering ? current ?? id : id);
-  }, []);
+  }, [mayTakeScreen]);
   // Batch 2 (§3): before the computer's list arrives, the no-conversation screen says it is
   // catching up instead of offering New session — a tap there created a stray conversation.
   const remoteCatchingUp = isRemoteMode() && (conversationStatus === 'restoring' || conversationStatus === 'reconnecting');
@@ -567,7 +643,17 @@ function AppInner() {
   // Preferences popup state — opened by /config in chat view or from SettingsPanel
   const [preferencesOpen, setPreferencesOpen] = useState(false);
   // Model/effort/fast picker — opened by bare /model, /fast, /effort (and future status-bar chip clicks)
-  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [modelPickerOpen, setModelPickerOpenRaw] = useState(false);
+  // WHY a guarded setter (not only the `open=` guard at the popup): the popup hid itself for an Antigravity chat but this flag stayed true, so
+  // switching to a Claude/native tab popped it open and useModelModes kept fetching meanwhile. The current chat's provider is read from a ref
+  // (set once currentSession exists, below) so the setter stays stable for the hooks that capture it.
+  const modelPickerProviderRef = useRef<string | undefined>(undefined);
+  const setModelPickerOpen = useCallback((open: React.SetStateAction<boolean>) => {
+    setModelPickerOpenRaw((prev) => {
+      const next = typeof open === 'function' ? open(prev) : open;
+      return next && !hasModelPickerPopup(modelPickerProviderRef.current) ? prev : next; // `true` is ignored when this chat has no such popup
+    });
+  }, []);
   // Open tasks popup — opened by the OpenTasksChip in the StatusBar
   const [openTasksPopupOpen, setOpenTasksPopupOpen] = useState(false);
   // SINGLE useSessionTasks instance for the whole page. The chip (in StatusBar)
@@ -640,7 +726,9 @@ function AppInner() {
   // The wizard handing off is the ONE moment that owes a tour and arms tips —
   // an install that was already set up never sees either uninvited (deck
   // 2026-09-10, Q-11: fresh installs only). See guide-state.ts.
-  const handleFirstRunComplete = useCallback(() => { armGuideForFreshInstall(); setIsFirstRun(false); }, []);
+  // WHY the runtime and model are read again: this component was already mounted during setup, so its new-chat form still held the default from before
+  // setup chose one, and an install set up on Antigravity or ChatGPT opened its first chat on Claude Code.
+  const handleFirstRunComplete = useCallback(() => { armGuideForFreshInstall(); setWelcomeRuntime(defaultRuntime()); setWelcomeBinding(loadLastBinding()); setIsFirstRun(false); }, []);
   const [tourOpen, setTourOpen] = useState(false);
   useEffect(() => { if (isFirstRun === false && isGuidePending()) setTourOpen(true); }, [isFirstRun]);
 
@@ -648,6 +736,8 @@ function AppInner() {
   const [welcomeFormOpen, setWelcomeFormOpen] = useState(false);
   const [welcomeCwd, setWelcomeCwd] = useState('');
   const [welcomeModel, setWelcomeModel] = useState('sonnet');
+  // Antigravity's own model FAMILY id for the welcome form (undefined = agy's default; effort is chosen later, in the chat chip). Kept apart from the Claude alias above so neither can ride into the other's create.
+  const [welcomeAgyModel, setWelcomeAgyModel] = useState<string | undefined>(undefined);
   const [welcomeDangerous, setWelcomeDangerous] = useState(false);
   // Runtime (Claude Code vs YouCoded native harness) + native binding for the
   // welcome/app-open new-session form — mirrors the SessionStrip form via the
@@ -667,16 +757,21 @@ function AppInner() {
   // shape as SessionStrip's — the runtime is DERIVED from the model the user
   // picks, so this form no longer asks "Runtime?" before "Model?". Kept as a
   // derived value + one setter so the createSession call below is untouched.
-  const welcomeModelChoice: ModelChoice | null = welcomeRuntime === 'native'
-    ? (welcomeNb.effectiveBinding
-        ? { runtime: 'native', providerId: welcomeNb.effectiveBinding.providerId, modelId: welcomeNb.effectiveBinding.modelId }
-        : null)
-    : { runtime: 'claude', alias: welcomeModel };
+  const welcomeModelChoice: ModelChoice | null = welcomeRuntime === 'antigravity'
+    ? (welcomeAgyModel ? { runtime: 'antigravity', modelId: welcomeAgyModel } : { runtime: 'antigravity' })
+    : welcomeRuntime === 'native'
+      ? (welcomeNb.effectiveBinding
+          ? { runtime: 'native', providerId: welcomeNb.effectiveBinding.providerId, modelId: welcomeNb.effectiveBinding.modelId }
+          : null)
+      : { runtime: 'claude', alias: welcomeModel };
 
   const applyWelcomeModelChoice = (c: ModelChoice) => {
     if (c.runtime === 'claude') {
       setWelcomeRuntime('claude');
       setWelcomeModel(c.alias);
+    } else if (c.runtime === 'antigravity') {
+      setWelcomeRuntime('antigravity');
+      setWelcomeAgyModel(c.modelId);
     } else {
       setWelcomeRuntime('native');
       welcomeNb.setBinding({ providerId: c.providerId, modelId: c.modelId });
@@ -828,15 +923,15 @@ function AppInner() {
   useEffect(() => {
     const open = (e: Event) => {
       const sid = (e as CustomEvent<{ sessionId?: string }>).detail?.sessionId;
-      if (typeof sid === 'string' && sid) setViewModes((prev) => new Map(prev).set(sid, 'terminal'));
+      if (typeof sid === 'string' && sid) showTerminalView(sid);
     };
     window.addEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
     return () => window.removeEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
-  }, []);
+  }, [showTerminalView]);
 
   // Refused sends and their toast (pending cards, then the live screen).
   const { showBlockedSend, notifyIfPtyBlocked } = useBlockedSend({ chatState: chatStateMapRef,
-    openTerminal: (sid) => setViewModes((prev) => new Map(prev).set(sid, 'terminal')) });
+    openTerminal: showTerminalView });
     // WHY no floating notice for a chat not on screen (Destin, wording pass): held back waits in the strip of ITS chat.
 
   // Guarded PTY send for command-shaped writes triggered by UI actions
@@ -1255,12 +1350,24 @@ function AppInner() {
 
   useEffect(() => {
     const createdHandler = window.claude.on.sessionCreated((info) => {
-      adoptPastRef.current(info);
+      const conversation = info.resumeSessionId ?? info.id;
+      const asked = reopeningRef.current.get(conversation);
+      const onItsPastChat = openSessionIdRef.current === pastTabId(conversation);
+      // WHY the batch check: while Welcome back reopens several chats, an announcement never changes a screen that shows one (selectCreatedSession);
+      // a chat the person asked for meanwhile takes it on its answer.
+      const batchHoldsScreen = recoveryBatchRef.current && openSessionIdRef.current !== null;
+      const shown = !asked || (mayTakeScreen() && !batchHoldsScreen && !leftSince(asked, conversation, info.id) && !(onItsPastChat && hasFirstMessage(conversation)));
+      if (asked) unansweredRef.current.set(info.id, { conversation, shown });
+      // The words left in its past chat come along with the screen; a refusal takes them back (destroyedHandler).
+      if (asked && shown) { moveWords(pastTabId(conversation), info.id); screenMoved(info.id); }
+      const mine = !asked && wasStartedHere(info.id); // WHY not for a reopening: it would use up the mark of a new chat still starting
       const waiting = pendingRef.current?.active;
       // Exact conversation match only: another conversation opened meanwhile must appear at once.
       if (waiting?.phase === 'waiting' && (info.resumeSessionId ?? info.id) === waiting.conversationId)
         deferredCreatedRef.current.set(info.id, info);
       else {
+        // A chat nobody started here takes the screen by itself. A replayed announcement, or one that may not take the screen, changes nothing.
+        if (!asked && !mine && mayTakeScreen() && !batchHoldsScreen && !sessionsRef.current.some((s) => s.id === info.id)) screenMoved(info.id);
         // WHY here, not inside the updater below: updaters run at the next
         // render and must be pure, so a dispatch in there landed AFTER a
         // resume's first page (which then had no chat state to land in) and
@@ -1275,7 +1382,7 @@ function AppInner() {
         // Only auto-focus genuinely new sessions (not replayed ones) — and on a remote
         // client not before its place is decided: the restore sends every session as
         // session:created ahead of the hydrate.
-        selectCreatedSession(info.id, recovering);
+        if (shown) selectCreatedSession(info.id, recovering);
         return [...prev, info];
       });
       }
@@ -1325,6 +1432,16 @@ function AppInner() {
 
     const destroyedHandler = window.claude.on.sessionDestroyed((id: string, exitCode: number = 0, focusSessionId?: string | null) => {
       forgetNativeStartup(id);
+      const refused = unansweredRef.current.get(id);
+      unansweredRef.current.delete(id);
+      if (refused?.shown) {
+        // It had the screen while it was starting: what was typed there goes back to the past chat, which returns if it is still open.
+        const past = pastTabRef.current;
+        if (past?.chat.sessionId === refused.conversation && openSessionIdRef.current === id) setSessionId(past.tabId);
+        moveWords(id, pastTabId(refused.conversation));
+      }
+      // WHY: after a reload nobody hears the answer to the reopening, so a chat that was listed may still be refused. Its words go back to the past chat.
+      for (const [conversation, at] of recoveredRef.current ?? []) if (at === id) { recoveredRef.current!.set(conversation, null); moveWords(id, pastTabId(conversation)); }
       // Plan 2b Moved Gate: this session was TAKEN OVER, not closed. Keep its pill
       // (so clicking it hits the gate), skip the "session died" banner
       // (SESSION_PROCESS_EXITED), and DON'T wipe chat state (SESSION_REMOVE) — the
@@ -1345,6 +1462,7 @@ function AppInner() {
       // current SessionChatState to decide whether this warrants a 'session-died'
       // banner (in-flight tools OR nonzero exit). SESSION_REMOVE below wipes it.
       dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: id, exitCode });
+      forgetAgySide(id); // WHY: a resumed Antigravity chat reuses this id and must not show this one's commands/mode/usage
       setSessions((prev) => {
         const remaining = prev.filter((s) => s.id !== id);
         // Auto-switch to another session when closing the active one
@@ -1417,6 +1535,12 @@ function AppInner() {
     const shellHandler = window.claude.on.shellEvent((event) => {
       flushTranscriptActions();
       dispatch({ type: 'SHELL_RUN_CHANGED', sessionId: event.sessionId, run: event.run });
+    });
+
+    // Antigravity side updates (usage, commands, mode, plan, context-restored). WHY flush first: a note dispatches immediately, its transcript lines may not have.
+    const agySideOff = window.claude.on.agySideUpdate?.((event) => {
+      flushTranscriptActions();
+      handleAgySideUpdate(event, dispatch);
     });
 
     const hookHandler = window.claude.on.hookEvent((event) => {
@@ -1523,6 +1647,8 @@ function AppInner() {
       const json = JSON.stringify(data);
       if (json === lastStatusJsonRef.current) return;
       lastStatusJsonRef.current = json;
+      noteAgyNotice(data.agyNotice);
+      noteAgyUsage(data.agyUsage); // WHY here: main sends status only when it changes, so a Settings card opened later reads the held copy
       const chatgptUsage = pruneExpiredUsage(data.chatgptUsage);
       // Signed in or signed out since the last push → the list of providers and
       // models has changed, so anything showing "which plan is this session on"
@@ -1538,6 +1664,7 @@ function AppInner() {
         // A window past its reset time is stale, not current — see pruneExpiredUsage.
         usage: pruneExpiredUsage(data.usage),
         chatgptUsage,
+        agyUsage: data.agyUsage ?? null,
         announcement: data.announcement,
         updateStatus: data.updateStatus,
         syncWarnings: Array.isArray(data.syncWarnings) ? data.syncWarnings : [],
@@ -1738,6 +1865,7 @@ function AppInner() {
       // it silently unsubscribed nothing and the feed kept running per mount.
       specialistHandler();
       shellHandler();
+      agySideOff?.();
       window.claude.off('session:renamed', renamedHandler);
       if (movedHandler) window.claude.off('session:moved', movedHandler);
       window.claude.off('status:data', statusHandler);
@@ -1874,8 +2002,26 @@ function AppInner() {
     // WHY: session:created may precede the attempt's admitted reply. Its
     // unlocated first page must not consume the receiver's one locator read.
     // A phone fills only what it watches (useRemoteWatch fills the one on screen when it is chosen); every other conversation is not sent to it.
-    if (!pendingRef.current?.active && !isRemoteMode()) for (const s of sessions) if (!String(s.id).startsWith('pending-handoff:')) void loadFirstPage(s.id);
+    if (!pendingRef.current?.active && !isRemoteMode()) for (const s of sessions) if (!String(s.id).startsWith('pending-handoff:') && unansweredRef.current.get(s.id)?.shown !== false) void loadFirstPage(s.id);
   }, [sessions, sessionListLoaded, loadFirstPage, firstPages]);
+
+  // A window that reloaded while a past chat was reopening: the message that was waiting goes back ahead of that chat's unsent draft, and when
+  // the chat turns out to be open (now, or announced a moment later) both move into its box. Never sent: only the person does that now.
+  useEffect(() => {
+    if (!sessionListLoaded) return;
+    if (!recoveredRef.current) {
+      const saved = takeSavedMessages();
+      for (const m of saved) returnWords(pastTabId(m.conversationId), m);
+      recoveredRef.current = new Map(saved.map((m) => [m.conversationId, null]));
+    }
+    for (const s of sessions) {
+      const conversation = s.resumeSessionId ?? s.id;
+      if (reopeningRef.current.has(conversation) || pastTabRef.current?.chat.sessionId === conversation) continue;
+      if (recoveredRef.current.get(conversation) !== null) continue; // not one of them, or moved already
+      recoveredRef.current.set(conversation, s.id);
+      moveWords(pastTabId(conversation), s.id);
+    }
+  }, [sessions, sessionListLoaded, moveWords, returnWords]);
 
   useEffect(() => {
     window.claude.session.list().then((list: any[]) => {
@@ -2213,7 +2359,7 @@ function AppInner() {
   // from. Writing only the first left the menu on the old model (UX tester, 2026-09-26).
   const rememberSessionModel = useCallback((sid: string, m: ModelAlias) => {
     setSessionModels((prev) => new Map(prev).set(sid, m));
-    setSessions((prev) => prev.map((s) => (s.id === sid ? { ...s, model: m } : s)));
+    setSessions((prev) => withSessionModel(prev, sid, m));
   }, []);
 
   // Shared core for any "switch THIS session to model X" flow — Shift+Space
@@ -2429,6 +2575,24 @@ function AppInner() {
       // info.providerType is what the session itself says it is billed to; the
       // model-id lookup is only the fallback (see hooks/use-provider-type.ts).
       const onChatGpt = info?.provider === 'native' && resolveProviderType(info.model, info.providerType) === 'chatgpt';
+      // An Antigravity chat: its own plan's limits for its model's group, and its own context reading. The card shows what is known now, so it
+      // never waits; opening it also asks for newer limits, and this card takes them when they arrive.
+      if (info?.provider === 'antigravity') {
+        const side = getAgySide(sid);
+        const family = side.config?.family.name;
+        const snapshot = buildUsageSnapshot({
+          sessionId: sid, now: Date.now(), stats: null, contextPercent: agyContextLeft(side),
+          usage: agyGroupFor(statusData.agyUsage, family), subscriptionPlan: 'antigravity', isNative: false, session: chatStateMapRef.current.get(sid),
+        });
+        void window.claude.providers?.refreshAgyUsage?.().then((newer) => {
+          const group = agyGroupFor(newer, family);
+          if (group && snapshot) dispatch({ type: 'USAGE_CARD_LIMITS', sessionId: sid, entryId: snapshot.entryId, limits: {
+            fiveHourUtilization: group.five_hour?.utilization ?? null, fiveHourResetsAt: group.five_hour?.resets_at ?? null,
+            sevenDayUtilization: group.seven_day?.utilization ?? null, sevenDayResetsAt: group.seven_day?.resets_at ?? null,
+          } });
+        }).catch(() => { /* benign: the card keeps the numbers it has; they also refresh after every turn */ });
+        return snapshot;
+      }
       return buildUsageSnapshot({
         sessionId: sid,
         now: Date.now(),
@@ -2443,6 +2607,13 @@ function AppInner() {
     [statusData],
   );
 
+  // Something chosen from the command and skill list that would be sent, while disconnected. WHY before the list empties the message box: what
+  // was typed stays there, so the notice that says so is true, and no bubble is drawn for something that never went out.
+  const listPressRefused = useCallback((): boolean => {
+    const draft = inputBarRef.current?.readDraftPayload();
+    return refusedWhileDisconnected(!!draft && (draft.text.trim() !== '' || draft.attachments.length > 0));
+  }, []);
+
   const handleSelectCommand = useCallback(
     (entry: CommandEntry) => {
       // Defensive: disabled cards should never fire onClick in the UI, but if
@@ -2452,8 +2623,21 @@ function AppInner() {
       if (!sessionId) return;
       setDrawerOpen(false);
       setDrawerFilter(undefined);
+      const isAgy = sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'antigravity';
+      const hint = isAgy ? (entry as CommandEntry & { inputHint?: string }).inputHint : undefined;
+      // An Antigravity command with a hint only fills the box; every other one there is sent, even those YouCoded would answer by itself elsewhere.
+      // WHY the usage card is asked first in an Antigravity chat: it never needs the connection; its snapshot is not read here, because
+      // reading one also asks for newer limits.
+      const offlineOk = isAgy ? isAgyUsageCard(entry.name) : runsWithoutConnection(entry.name, () => getUsageSnapshot(sessionId) !== null);
+      if (!hint && !offlineOk && listPressRefused()) return;
       inputBarRef.current?.clear();
 
+      // Antigravity: the agent's own command, run by sending `/name args` as the prompt text (agy reads it). A command that takes arguments puts
+      // `/name ` in the message box for the person to finish; one without runs now. Never interpreted by YouCoded.
+      if (isAgy) {
+        window.dispatchEvent(new CustomEvent(AGY_COMMAND_EVENT, { detail: { sessionId, text: hint ? `${entry.name} ` : entry.name, send: !hint } }));
+        return;
+      }
       if (entry.source === 'youcoded') {
         const currentView = viewModes.get(sessionId) || 'chat';
         const result = dispatchSlashCommand({
@@ -2496,7 +2680,7 @@ function AppInner() {
         timestamp: Date.now(),
       });
     },
-    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, handleModelSwitchCommand],
+    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, handleModelSwitchCommand, listPressRefused],
   );
 
   const handleSelectSkill = useCallback(
@@ -2508,6 +2692,7 @@ function AppInner() {
       if (!sessionId) return;
       setDrawerOpen(false);
       setDrawerFilter(undefined);
+      if (!runsWithoutConnection(skill.prompt, () => getUsageSnapshot(sessionId) !== null) && listPressRefused()) return;
       inputBarRef.current?.clear();
 
       // If the skill's prompt is a slash command, route it through the dispatcher
@@ -2559,11 +2744,11 @@ function AppInner() {
         timestamp: Date.now(),
       });
     },
-    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, handleModelSwitchCommand],
+    [sessionId, dispatch, viewModes, getUsageSnapshot, guardedPtySend, handleModelSwitchCommand, listPressRefused],
   );
 
   /** Adopt the create ANSWER ahead of queued announcements, respecting recovery/transfer selection. */
-  const adoptCreatedSession = useCallback((info: any, recovering = false) => {
+  const adoptCreatedSession = useCallback((info: any, recovering = false, takeScreen = true) => {
     placeDecidedRef.current = true;
     dispatch({ type: 'SESSION_INIT', sessionId: info.id });
     setSessions((prev) => (prev.some((s) => s.id === info.id) ? prev : [...prev, info]));
@@ -2575,18 +2760,28 @@ function AppInner() {
     if (info.provider && info.provider !== 'claude') {
       setInitializedSessions((prev) => (prev.has(info.id) ? prev : new Set(prev).add(info.id)));
     }
-    selectCreatedSession(info.id, recovering);
+    if (takeScreen) selectCreatedSession(info.id, recovering);
   }, [dispatch, selectCreatedSession]);
 
   // WHY (Destin, 2026-12-07: "the transition from resumable to active should feel pretty much seamless"): the
   // restarted session takes the past tab's timeline over as it stands — history and the bubble just sent —
   // instead of opening empty and refilling. Its refill then waits for a page to replace it with in one render
-  // (holdHistoryUntilPage), and no "Initializing session..." cover goes over it. Called from the announcement
-  // and from the create reply (a reused writer sends no announcement); the first call wins.
-  adoptPastRef.current = (info: any) => {
+  // (holdHistoryUntilPage), and no "Initializing session..." cover goes over it. Called from the create reply
+  // ONLY: an announcement is not proof that the chat opened (unansweredRef).
+  adoptPastRef.current = (info: any, conversation: string) => {
+    // Words typed there and not sent. WHY by id and not through the tab: the person may have looked at another chat meanwhile, which closes it.
+    moveWords(pastTabId(conversation), info.id);
     const t = pastTabRef.current;
-    if (!t?.resuming || (info?.resumeSessionId ?? info?.id) !== t.chat.sessionId) return;
+    if (!t?.resuming || conversation !== t.chat.sessionId) return;
     pastTabRef.current = null;
+    // WHY: shown since the announcement, the new session has a screen of its own, with anything sent there; the past tab just goes. A message
+    // sent from the past tab keeps it the one to carry over, bubble and all.
+    if (unansweredRef.current.get(info.id)?.shown && !hasFirstMessage(conversation)) {
+      dispatch({ type: 'SESSION_REMOVE', sessionId: t.tabId });
+      setPastTab(null);
+      setSessionId((id) => (id === t.tabId ? info.id : id));
+      return;
+    }
     dispatch({ type: 'SESSION_STATE_MOVE', from: t.tabId, to: info.id });
     // The restarted chat keeps the model the past tab showed until Claude Code reports its own, so the chip never
     // flashes a red "Model unknown" in between (Destin, 2026-12-07).
@@ -2689,44 +2884,56 @@ function AppInner() {
     reopenPhoneMenu();
   }, []));
 
-  // The past tab's first Send: its bubble is already up (InputBar); restart the chat behind it.
-  const sendFromPastTab = useCallback((m: HeldMessage) => {
+  // The past tab's first Send (its bubble goes up when this answers true): restart the chat behind it.
+  const sendFromPastTab = useCallback((m: HeldMessage): boolean => {
     const t = pastTabRef.current;
-    if (!t || t.resuming) return;
+    // One message waits at a time; another stays in the box, which goes to the new chat as a draft.
+    if (!t || hasFirstMessage(t.chat.sessionId)) return false;
+    // A reopening from its notice is already under way: this message goes out once that chat is open.
+    if (t.resuming) { holdFirstMessage(t.chat.sessionId, m); return true; }
     const c = t.chat;
     holdFirstMessage(c.sessionId, m);
     const next = { ...t, resuming: true };
     pastTabRef.current = next;
     setPastTab(next);
+    // WHY both sides' logic (merge with master): this branch moved the give-back to the one end of every reopening
+    // (handleResumeSession), so this returns at once; master added continuing on the model picked on the chip, else
+    // the chat's own last model (pastResumeModel). A built-in chat with no usable model still gets its picker there.
     const picked = pastPickRef.current?.tabId === t.tabId ? pastPickRef.current.choice : null;
+    const agyEffort = pastAgyEffortRef.current?.tabId === t.tabId ? pastAgyEffortRef.current.level : undefined;
     void (async () => {
       // The model to continue on: the one picked on the chip, else the chat's own last model. A built-in chat needs
       // that model set up on THIS device (resolveNativeBinding); only when it is not does the app still ask.
       let resolved: ModelBinding | null = null;
       if (c.provider === 'native' && picked?.runtime !== 'native') {
-        const [providers, catalog] = await Promise.all([window.claude.providers.list(), window.claude.providers.catalog()]).catch(() => [[], []] as [any[], any[]]);
+        // WHY inside .then (merge): a host without the providers bridge throws synchronously, which would skip the
+        // reopening entirely and strand the held message; this way it falls through to the model picker instead.
+        const [providers, catalog] = await Promise.resolve().then(() => Promise.all([window.claude.providers.list(), window.claude.providers.catalog()])).catch(() => [[], []] as [any[], any[]]);
         resolved = resolveNativeBinding(c.lastUsedModel, providers as any[], catalog as any[]);
       }
-      const { resumeModel, binding, ask: asked } = pastResumeModel(c.provider, picked, resolved);
-      const ok = await handleResumeRef.current?.(c.sessionId, c.projectSlug, c.projectPath, resumeModel, undefined, undefined, c.provider, binding, c.name);
-      // WHY (code review F2): with no usable model a built-in chat answers false because its model picker opened (the
-      // message waits for that pick, or comes back when it is cancelled). Any other false is a declined takeover or
-      // a failed restart: the words go back in the box.
-      if (!ok && !asked) giveBackPastMessageRef.current(c.sessionId);
-    })();
+      const { resumeModel, binding } = pastResumeModel(c.provider, picked, resolved, agyEffort);
+      // Whatever happens next is handled where every reopening ends (handleResumeSession).
+      await handleResumeRef.current?.(c.sessionId, c.projectSlug, c.projectPath, resumeModel, undefined, undefined, c.provider, binding, c.name);
+    })().catch(() => {
+      // WHY (review fix): a throw before handleResumeSession reaches its one end (bad saved model data, a synchronous
+      // failure while building the reopening) would skip its give-back and leave the message stuck in its bubble.
+      // Same as a reopening that did not happen: clear the claim, bubble down, words back in the box.
+      reopeningRef.current.delete(c.sessionId);
+      giveBackPastMessageRef.current(c.sessionId);
+    });
+    return true;
   }, []);
-  // The continue did not happen: the bubble comes down and the words go back in the box, on the same past tab.
+  // The continue did not happen: the bubble comes down and the words go back in the past chat's box, on screen or not.
   const giveBackPastMessageRef = useRef<(conversationId: string) => void>(() => {});
   giveBackPastMessageRef.current = (conversationId: string) => {
     const m = releaseFirstMessage(conversationId);
+    if (m) returnWords(pastTabId(conversationId), m);
     const t = pastTabRef.current;
     if (!t || t.chat.sessionId !== conversationId) return;
     const back = { ...t, resuming: false };
     pastTabRef.current = back;
     setPastTab(back);
-    if (!m) return;
-    dispatch({ type: 'SEND_DISCARD', sessionId: t.tabId, sendId: m.sendId });
-    if (sessionId === t.tabId) inputBarRef.current?.fillDraft(m.words, m.paths);
+    if (m) dispatch({ type: 'SEND_DISCARD', sessionId: t.tabId, sendId: m.sendId });
   };
 
   // WHY: a pending tab is renderer-only until the backend returns an admitted
@@ -2765,11 +2972,12 @@ function AppInner() {
     return () => setGlobalShortcutsBlocked(false);
   }, [artifactState.pageViewOpen, artifactState.pagesViewOpen, settingsOpen, pageCreate]);
 
-  const createSession = useCallback(async (cwd: string, dangerous: boolean, sessionModel?: string, provider?: 'claude' | 'native', launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string, initialInput?: string) => {
+  const createSession = useCallback(async (cwd: string, dangerous: boolean, sessionModel?: string, provider?: Runtime, launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string, initialInput?: string): Promise<StartAnswer> => {
     const epoch = sessionEpochRef.current;
     // Use the explicitly chosen model; fall back to the current session's model.
     // realModelAlias guards against sending the literal 'unknown' sentinel to CC.
-    const m = sessionModel || realModelAlias(currentModel);
+    // WHY no fallback for Antigravity: the open tab's model is a Claude alias or a native id; agy's model is its own id, and none means agy's default.
+    const m = provider === 'antigravity' ? sessionModel : sessionModel || realModelAlias(currentModel);
     // The projects tip's moment: the fifth session ever started (tips.ts).
     if (bumpCounter('sessions-started') === 5) triggerTip('projects');
     // A session started while the tour's form stop is up moves the tour on.
@@ -2781,13 +2989,16 @@ function AppInner() {
     // The screen changes on the tap, not when the computer answers.
     setStartingSession(true);
     setStartFailed(null);
-    startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset];
+    const startArgs: typeof startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset];
+    startArgsRef.current = startArgs;
     let info: any;
     try {
-      info = await (window.claude.session.create as any)(buildSessionCreateArgs({
+      info = await createWithAgyNotice(buildSessionCreateArgs({
         name: 'New Session',
         cwd,
-        runtime: provider === 'native' ? 'native' : 'claude',
+        // WHY the three named arms (was: native, else Claude): an Antigravity create must never take the Claude path. An absent provider is the
+        // form's own default, which is Claude Code.
+        runtime: provider === 'native' ? 'native' : provider === 'antigravity' ? 'antigravity' : 'claude',
         model: m,
         skipPermissions: dangerous,
         binding,
@@ -2798,7 +3009,16 @@ function AppInner() {
       if (epoch !== sessionEpochRef.current) return;
       // Never a silent return to the empty screen — that is the "it just reset" Destin saw.
       setStartingSession(false);
-      setStartFailed(err?.message ? String(err.message) : '');
+      if (err instanceof AgyNoticeDeclined) return 'declined'; // the person's own Cancel: no chat, no error, and the form that asked comes back
+      // WHY the notice instead of setStartFailed when other chats are open: the in-place AgyStartError is drawn only on the empty screen, so
+      // setting it here would leave a stale error that appears when the LAST chat is later closed. An Antigravity start failure (not installed,
+      // signed out ...) must still not vanish silently behind a chat that is already open.
+      const agy = agyErrorCopy(err?.message);
+      const otherChatsOpen = !!agy && sessionsRef.current.length > 0;
+      // WHY startArgs and not whatever startArgsRef holds by now: another chat may have been started while this one was still starting, and
+      // "again" must mean the chat that failed.
+      if (!otherChatsOpen) { startArgsRef.current = startArgs; setStartFailed(err?.message ? String(err.message) : ''); }
+      if (agy && otherChatsOpen) reportAgyFailure({ copy: agy, retry: () => { setStartFailed(null); void (createSession as any)(...startArgs!); } });
       return;
     }
     if (epoch !== sessionEpochRef.current) return;
@@ -2836,6 +3056,9 @@ function AppInner() {
     // WHY (R-4): the same tidy-up as the session:destroyed handler
     setPendingModel((prev) => pendingModelAfterClose(prev, id, openSessionIdRef.current));
     markChatClosed(id); // WHY: a reused id (resume) must not bring back an old strip notice (review C2), and a late failure for a closed chat is ignored (review F6)
+    // WHY here too: this is the path for a phone's confirmed close, the Moved Gate's Exit/Resume and a conversation that ended while the screen
+    // was away - none of them runs the session:destroyed handler, and a resumed Antigravity chat reuses its id.
+    forgetAgySide(id);
     dispatch({ type: 'SESSION_REMOVE', sessionId: id });
     // WHY: drop the gone session's file-pane entries too (they were never freed).
     dispatchArtifact({ type: 'SESSION_REMOVED', sessionId: id });
@@ -2863,13 +3086,13 @@ function AppInner() {
   const [handoffNote, setHandoffNote] = useState<{ tabId: string; text: string } | null>(null);
   const resumeScreenOpenRef = useRef(false);
   const handleResumeRef = useRef<((...a: any[]) => Promise<boolean>) | null>(null);
-  const raiseResumeNotice = useCallback((text: string, o: { tone?: 'warn' | 'error'; retry?: () => void; stay?: boolean; durationMs?: number } = {}) => {
-    if (resumeScreenOpenRef.current) { setResumeNotice({ text, tone: o.tone, retry: o.retry }); return; }
-    if (o.stay) announce(text, { action: o.retry ? { label: 'Try again', onClick: o.retry } : undefined, untilClosed: true });
+  const raiseResumeNotice = useCallback((text: string, o: { tone?: 'warn' | 'error'; retry?: () => void; retryLabel?: string; stay?: boolean; durationMs?: number } = {}) => {
+    if (resumeScreenOpenRef.current) { setResumeNotice({ text, tone: o.tone, retry: o.retry, retryLabel: o.retryLabel }); return; }
+    if (o.stay) announce(text, { action: o.retry ? { label: o.retryLabel ?? 'Try again', onClick: o.retry } : undefined, untilClosed: true });
     else showRoutineToast({ message: text, durationMs: o.durationMs });
   }, []);
   // True only for an acknowledged launch; aborted/failed/stale/model-picker replies keep modal/row UI open.
-  const handleResumeSession = useCallback(async (claudeSessionId: string, projectSlug: string, projectPath: string, resumeModel?: string, resumeDangerous?: boolean, launchInNewWindow?: boolean, provider?: string, nativeBinding?: ModelBinding, savedName?: string, recovering = false): Promise<boolean> => {
+  const handleResumeSession = useCallback(async (claudeSessionId: string, projectSlug: string, projectPath: string, resumeModel?: string, resumeDangerous?: boolean, launchInNewWindow?: boolean, provider?: string, nativeBinding?: ModelBinding & { effort?: string }, savedName?: string, recovering = false, askedAt?: ScreenPlace): Promise<boolean> => {
     const cwd = projectPath;
 
     // Native-harness resume. Task 6 / Destin's ruling: NEVER auto-launch a
@@ -2883,7 +3106,14 @@ function AppInner() {
       return false; // no claim or handoff while the model picker is open
     }
     const epoch = sessionEpochRef.current;
-    const resume = (args: ReturnType<typeof buildSessionCreateArgs>) => runLeaseTakeoverGate({
+    // askedAt: a sign-in carries this on, and was pressed there. Only that sign-in hands it over, so any other click is a click of its own.
+    const askedFrom = askedAt ?? placeNow(openSessionIdRef.current);
+    reopeningRef.current.set(claudeSessionId, askedFrom);
+    // A past chat on screen is the one being reopened: it stays until the answer, and the new session takes its place (adoptPast).
+    if (pastTabRef.current?.chat.sessionId === claudeSessionId && !pastTabRef.current.resuming) {
+      const next = { ...pastTabRef.current, resuming: true }; pastTabRef.current = next; setPastTab(next);
+    }
+    const resume = (args: ReturnType<typeof buildSessionCreateArgs<'claude' | 'native' | 'antigravity'>>) => runLeaseTakeoverGate({
       claudeSessionId,
       askTakeover: (...args) => epoch === sessionEpochRef.current ? askTakeover(...args) : Promise.resolve(false),
       onHandoff: async () => {
@@ -2901,18 +3131,24 @@ function AppInner() {
           raiseResumeNotice('Finish the current conversation transfer, then try reopening this one again.', { tone: 'warn', durationMs: 8000 });
           return;
         }
-        const started = attempt.begin(claudeSessionId, provider === 'native' ? 'native' : 'claude', {
-          ...args, resumeSessionId: claudeSessionId,
+        // WHY refused here (was: native, else Claude): a live handoff admits only Claude Code and native conversations; an Antigravity chat must
+        // never be handed off as a Claude one. Slice 5 (Mesh) decides cross-device Antigravity.
+        if (args.provider === 'antigravity') { raiseResumeNotice(AGY_HANDOFF_UNAVAILABLE, { tone: 'warn' }); return; }
+        const started = attempt.begin(claudeSessionId, args.provider, {
+          ...args, provider: args.provider, resumeSessionId: claudeSessionId,
         }, projectSlug, savedName, launchInNewWindow);
         const tab = attempt.active as PendingTab | null;
         if (tab) {
           // WHY the reader's words go into the box here, unsent (code review F1, 2026-12-07): this tab is a
           // placeholder that gets a new id once the other device lets go, and only its draft moves across, so
           // a held auto-send would be lost. Taking a chat over is a deliberate step; the person sends it then.
-          const readerWords = releaseFirstMessage(claudeSessionId)?.words;
+          // Its unsent draft first, then the held message ahead of it: the order they were written in.
+          const waiting = releaseFirstMessage(claudeSessionId);
+          moveWords(pastTabId(claudeSessionId), tab.tabId);
+          if (waiting) returnWords(tab.tabId, waiting);
           // The past tab this came from (if any) goes, bubble and all: its words wait in this tab's box instead.
           if (pastTabRef.current?.chat.sessionId === claudeSessionId) dropPastTabRef.current();
-          setSessions((prev) => [...prev, { id: tab.tabId, name: tab.name, cwd: tab.cwd, provider: tab.provider, ...(readerWords ? { initialInput: readerWords } : {}) }]);
+          setSessions((prev) => [...prev, { id: tab.tabId, name: tab.name, cwd: tab.cwd, provider: tab.provider }]);
           setSessionId(tab.tabId);
           placeDecidedRef.current = true;
           setViewModes((prev) => new Map(prev).set(tab.tabId, 'chat'));
@@ -2935,23 +3171,50 @@ function AppInner() {
       },
       onWarn: (message) => raiseResumeNotice(message, { tone: 'warn', durationMs: 8000 }), // handoff-unconfirmed
       // WHY: creation and its claim are one backend operation, shared with remote.
-      open: () => epoch === sessionEpochRef.current ? window.claude.session.create(args) : Promise.reject(new Error('Stale session request')),
+      open: () => epoch === sessionEpochRef.current ? createWithAgyNotice(args) : Promise.reject(new Error('Stale session request')),
     }).then((info) => {
       if (epoch !== sessionEpochRef.current) return null;
       // WHY adopt on both doors: late created pushes must dedup even after recovery ends;
       // reused writers emit no announcement. Only this operation's reply decides its selection.
-      if (info) adoptPastRef.current(info);
-      if (info) adoptCreatedSession(info, recovering);
+      const takeScreen = !!info && !leftSince(askedFrom, claudeSessionId, info.id);
+      if (info && takeScreen) screenMoved(info.id);
+      if (info) adoptPastRef.current(info, claudeSessionId);
+      if (info) adoptCreatedSession(info, recovering, takeScreen);
       // A message sent from a past chat's tab on the phone goes out through this chat's box once it is ready (state/past-chat-reader.ts).
       if (info) claimFirstMessage(claudeSessionId, info.id);
+      // "Try again" on the notice can open a built-in chat while its model picker is still up; the picker has nothing left to ask.
+      if (info) setPendingNativeResume((p) => (p?.claudeSessionId === claudeSessionId ? null : p));
       return info;
-    }).catch(() => {
+    }).catch((err: unknown) => {
       if (epoch !== sessionEpochRef.current) return null;
+      if (err instanceof AgyNoticeDeclined) return null; // the person's own Cancel: nothing opened, the words go back where they were (below)
+      // WHY the coded copy first: an Antigravity resume failure names its code (not-installed, auth-required, no-saved-chat ...); the sentence says
+      // only what that code proves. Anything else keeps the generic words.
+      const agy = agyErrorCopy(err instanceof Error ? err.message : String(err ?? ''));
       // WHY stays + Try again (deck row resume-failed): a failed resume is something to act on, so it stays until closed, and
       // Try again runs the very same resume again (same conversation, model, window and name).
-      raiseResumeNotice("Couldn't resume this conversation.", { tone: 'error', stay: true,
-        retry: () => { void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering); } });
+      const again = (at?: ScreenPlace) => {
+        if (reopeningRef.current.has(claudeSessionId)) return; // already reopening: that one is enough, and carries its message
+        void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering, at);
+      };
+      // An Antigravity failure picks its own button: sign in (then this same resume), try again, or none (no-saved-chat can never succeed).
+      if (agy) reportAgyFailure({ copy: agy, retry: () => again(), pressed: () => { const at = placeNow(openSessionIdRef.current); return () => again(at); }, onScreen: (text, action) => {
+        if (!resumeScreenOpenRef.current) return false;
+        raiseResumeNotice(text, { tone: 'error', stay: true, ...(action ? { retry: action.onClick, retryLabel: action.label } : {}) });
+        return true;
+      } }, claudeSessionId);
+      else raiseResumeNotice("Couldn't resume this conversation.", { tone: 'error', stay: true, retry: () => again() });
       return null;
+    }).then((info) => {
+      // The ONE end of every reopening, whatever was reopened and from where. Not opened: the past chat has its words back.
+      reopeningRef.current.delete(claudeSessionId);
+      if (!info) giveBackPastMessageRef.current(claudeSessionId);
+      // A session announced on the way and still running (the answer was lost) is an ordinary chat from here on.
+      for (const [id, { conversation }] of [...unansweredRef.current]) if (conversation === claudeSessionId) {
+        unansweredRef.current.delete(id);
+        if (!info) void loadFirstPage(id);
+      }
+      return info;
     });
     if (provider === 'native') {
       const nativeSession = await resume(buildSessionCreateArgs({
@@ -2982,6 +3245,32 @@ function AppInner() {
       return true;
     }
 
+    // Antigravity resume: no PTY, no model pick (the agent is Antigravity's own), no Claude flags. Main re-attaches through AgyManager (resume,
+    // load, then re-seed from our saved copy) and answers with a coded error (shared/agy-errors.ts) that `resume` below turns into the notice.
+    if (provider === 'antigravity') {
+      // WHY before, not after: the resumed chat reuses its saved id, so anything still held under it belongs to an earlier open of it. Doing
+      // it after would also wipe the commands/mode main pushes while the chat is being re-attached.
+      // Not when that chat is already open here: resume then just returns the live one (`reused`) and its state is current.
+      if (!sessionsRef.current.some((x) => x.id === claudeSessionId)) forgetAgySide(claudeSessionId);
+      const agySession = await resume(buildSessionCreateArgs({
+        name: RESUMING_NATIVE, // WHY: a placeholder main's title feeder recognises, so the chat is still auto-titled
+        cwd,
+        runtime: 'antigravity',
+        resumeSessionId: claudeSessionId,
+        // WHY (review fix): a family picked on the unopened chat's chip arrives as an 'antigravity' binding (pastResumeModel)
+        // and goes to main as the chat's model (AgyManager.resume uses it over the saved one). Never `resumeModel`: the
+        // Resume list fills that with a Claude alias even for an Antigravity row. The level picked there rides the same way.
+        ...(nativeBinding?.providerId === 'antigravity' && nativeBinding.modelId ? { model: nativeBinding.modelId } : {}),
+        ...(nativeBinding?.providerId === 'antigravity' && nativeBinding.effort ? { effort: nativeBinding.effort } : {}),
+      }));
+      if (!agySession) return false;
+      if (launchInNewWindow && !agySession.reused) {
+        (window as any).claude?.detach?.openDetached?.({ sessionId: agySession.id });
+      }
+      void loadFirstPage(agySession.id);
+      return true;
+    }
+
     // Only a model picked in a resume form is sent; with none, main reopens the conversation on its own (resume-model.ts).
     // WHY: guessing here (the open tab's model, else Sonnet) reopened Opus conversations on Sonnet.
     const m = resumeModel || undefined;
@@ -3007,7 +3296,7 @@ function AppInner() {
     // pass the locator the page handler can resolve the file from.
     void loadFirstPage(newSession.id, { claudeSessionId, projectSlug });
     return true;
-  }, [askTakeover, loadFirstPage, adoptCreatedSession, raiseResumeNotice]);
+  }, [askTakeover, loadFirstPage, adoptCreatedSession, raiseResumeNotice, moveWords, returnWords]);
   handleResumeRef.current = handleResumeSession;
 
   // Cards deep in the chat tree ask for a resume by event — the same
@@ -3082,7 +3371,7 @@ function AppInner() {
     const provider = sessions.find((s: any) => s.id === sessionId)?.provider;
     announceSwitch({
       sessionId, record: prev !== null, viewMode: currentViewMode,
-      kind: provider === 'native' ? 'native' : provider === 'shell' ? 'shell' : 'claude',
+      kind: switchKindOf(provider),
       streaming: !!chatStore.getState().get(sessionId)?.isThinking,
       sessionCount: sessions.length,
     });
@@ -3101,7 +3390,10 @@ function AppInner() {
       if (!sessionId) return;
       // A shell session is terminal-only. The header hides its toggle, but Ctrl+`
       // still lands here, so refuse rather than trust the callers.
-      if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'shell' || pendingRef.current?.active?.tabId === sessionId) return;
+      // WHY Antigravity only (not hasNoPty): an Antigravity chat has no terminal pane at all (an xterm mounted for nothing), while a native chat's
+      // terminal view has always been reachable with Ctrl+` (SessionTerminal mounts it on first show). The header hides both toggles.
+      const toggled = sessionsRef.current.find((x) => x.id === sessionId)?.provider;
+      if (toggled === 'shell' || toggled === 'antigravity' || pendingRef.current?.active?.tabId === sessionId) return;
       setViewModes((prev) => new Map(prev).set(sessionId, mode));
       // Batch 2 (§5): no broadcast. This screen's switch is this screen's own —
       // the Android-only `switch-view` broadcast moved the desktop and every
@@ -3156,12 +3448,21 @@ function AppInner() {
       // Native sessions have no PTY — interrupt the in-process harness stream
       // directly. (native.interrupt is the provider-side equivalent of the ESC
       // byte; a raw \x1b would go nowhere.)
-      if (s.provider === 'native') {
-        window.claude.native.interrupt(s.activeSessionId);
-        return;
+      // WHY a switch (was: native → interrupt, EVERYTHING ELSE → a Claude Escape): an Antigravity chat stops through
+      // `session/cancel` (slice 2), and a shell has no assistant turn — neither may be sent Claude's Escape.
+      switch (s.provider) {
+        case 'native': window.claude.native.interrupt(s.activeSessionId); return;
+        // WHY: Stop and popup dismissal keep the CLI's native Escape behavior, including running-tool cancellation.
+        case 'claude': case undefined: stopClaudeTurn(s.activeSessionId); return;
+        case 'shell': return; // the terminal view already forwards Escape to the shell itself
+        // WHY the Stop button's own function: agy can take seconds to act, and the button then shows that Stop was heard. No watch
+        // in an idle chat: there is nothing to show or to say about it.
+        case 'antigravity': {
+          const turn = turnWatchOf(chatStore, s.activeSessionId, s.provider);
+          stopTurn({ sessionId: s.activeSessionId, provider: s.provider, turn: turn.running() ? turn : null });
+          return;
+        }
       }
-      // WHY: Stop and popup dismissal keep the CLI's native Escape behavior, including running-tool cancellation.
-      stopClaudeTurn(s.activeSessionId);
     };
     // Bubble phase on purpose — EscCloseProvider owns capture phase, and we
     // need to read e.defaultPrevented AFTER capture-phase overlay handlers run.
@@ -3195,8 +3496,13 @@ function AppInner() {
   }, []);
 
   // A past chat's tab stands in as the current chat for the screen around it (its folder, provider, name).
+  // WHY the antigravity pick too (review fix): the chip and picker read `model`, so a family picked on an unopened
+  // Antigravity chat shows at once, as a built-in pick does; it is then used when the chat is continued.
   const currentSession: any = sessions.find((s) => s.id === sessionId)
-    ?? (pastTab && sessionId === pastTab.tabId ? { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider, model: (pastPick?.tabId === pastTab.tabId && pastPick.choice.runtime === 'native' ? pastPick.choice.modelId : undefined) ?? pastTab.chat.lastUsedModel?.modelId } : undefined);
+    ?? (pastTab && sessionId === pastTab.tabId ? { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider, model: (pastPick?.tabId === pastTab.tabId && (pastPick.choice.runtime === 'native' || pastPick.choice.runtime === 'antigravity') ? pastPick.choice.modelId : undefined) ?? pastTab.chat.lastUsedModel?.modelId } : undefined);
+  modelPickerProviderRef.current = currentSession?.provider;
+  // A request made for one chat never carries over to another (a switch to a Claude tab must not open what an Antigravity chat could not).
+  useEffect(() => { setModelPickerOpenRaw(false); }, [sessionId]);
   // The header names the past tab like any chat (its lists leave it out: SessionStrip, HeaderBar lights).
   const timedSessions = useMessageTimes(stripSessions, sessionSummaries);
   const headerSessions = useMemo(() => (pastTab ? [...timedSessions, { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider }] : timedSessions), [timedSessions, pastTab]);
@@ -3278,6 +3584,7 @@ function AppInner() {
   const { gate: gateSkip, dialog: skipWarning } = useFirstTimeGate('skip-permissions');
   const { gate: gateSmallModel, dialog: smallModelWarning } = useFirstTimeGate('small-model');
   const { gate: gateFullAuto, dialog: fullAutoWarning } = useFirstTimeGate('full-auto');
+  const { cycle: cycleAgyMode, gate: gateAgyAuto, dialog: agyAutoWarning } = useAgyModeCycle(sessionId);
 
   const cycleNativePermission = useCallback(async () => {
     if (!sessionId) return;
@@ -3331,6 +3638,11 @@ function AppInner() {
     // the guard that makes pty-input-gate's "exactly once, at creation, and
     // never again" true.
     if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'shell') return;
+    // Antigravity's modes are its own and are set through its process, not a terminal key (state/agy-mode.ts).
+    if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'antigravity') { cycleAgyMode(sessionId); return; }
+    // WHY isClaudeCode: only Claude Code cycles modes by Shift+Tab into a PTY. A native chat has no PTY; without
+    // this the optimistic mode state is written and \x1b[Z is sent to a session with nothing to read it.
+    if (!isClaudeCode(sessionsRef.current.find((x) => x.id === sessionId)?.provider)) return;
     // An unreported Claude Code pop-up has the keyboard (review F5): Shift+Tab
     // would go to it, and the optimistic chip would show a mode never applied.
     // Hook-reported cards keep today's behaviour, so only the screen verdict.
@@ -3358,7 +3670,7 @@ function AppInner() {
     // same warning the form's toggle shows.
     if (next === 'bypass') { gateSkip(apply); return; }
     apply();
-  }, [sessionId, canBypass, currentPermissionMode, currentModel, gateSkip, cycleClaudeNow, showBlockedSend]);
+  }, [sessionId, canBypass, currentPermissionMode, currentModel, gateSkip, cycleClaudeNow, cycleAgyMode, showBlockedSend]);
   cyclePermissionRef.current = cyclePermission;
 
   useEffect(() => {
@@ -3570,6 +3882,16 @@ function AppInner() {
     ? { ids: welcomeBackIds, onResumeMany: welcomeBackResumeMany, onDone: welcomeBackDone }
     : undefined), [welcomeBackIds, welcomeBackResumeMany, welcomeBackDone]);
   resumeScreenOpenRef.current = resumeRequested || !!welcomeBackMode;
+  useEffect(() => countTyping(() => resumeScreenOpenRef.current), []);
+  // A past chat's waiting message, for a chat that opened without taking the screen. The one on screen sends its own (InputBar).
+  const waitingTabs = useTabsWithWaitingMessage();
+  useEffect(() => {
+    for (const tabId of waitingTabs.split('\n')) {
+      const s = sessions.find((x) => x.id === tabId);
+      if (!s || tabId === sessionId || !initializedSessions.has(tabId)) continue;
+      sendWaitingOffScreen({ tabId, provider: s.provider, session: chatStateMapRef.current.get(tabId), dispatch, toast: (m) => setToast(m), giveBack: (m) => returnWords(tabId, m) });
+    }
+  }, [waitingTabs, sessions, sessionId, initializedSessions, dispatch, returnWords]);
   // A notice belongs to the screen it was raised on: closing the list takes it away (the next open starts clean).
   useEffect(() => { if (!resumeRequested && !welcomeBackMode) setResumeNotice(null); }, [resumeRequested, welcomeBackMode]);
 
@@ -3703,16 +4025,16 @@ function AppInner() {
   const slashCallbacks = useMemo<DispatcherCallbacks>(() => ({
     onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStateMapRef.current.get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand,
   }), [getUsageSnapshot, handleModelSwitchCommand]);
-  const statusBarData = useStatusBarData(statusData, sessionId, onChatGptPlan);
+  const statusBarData = useStatusBarData(statusData, sessionId, onChatGptPlan, currentSession?.provider === 'antigravity');
   const handleStatusDispatch = useStatusBarDispatch({ sessionId, view: currentViewMode, provider: currentSession?.provider, dispatch, chatStateMapRef, runSlashResult, callbacks: slashCallbacks });
   // Open settings panel with sync popup auto-opened
   const handleOpenSync = useCallback(() => { setSyncAutoOpen(true); setSettingsOpen(true); }, []);
   // Send first, guarded — a refused send must not leave a stale pending "/sync"
-  // bubble in the timeline. Hidden for native sessions — no PTY to send to.
-  const handleRunSync = useMemo(() => (!pendingPromptActive && sessionId && !isNativeSession) ? () => {
+  // bubble in the timeline. Hidden for every provider but Claude Code (isClaudeCode, not `!== 'native'`): native and Antigravity have no PTY to send to.
+  const handleRunSync = useMemo(() => (!pendingPromptActive && sessionId && isClaudeCode(currentSession?.provider)) ? () => {
     if (!guardedPtySend(sessionId, '/sync\r')) return;
     dispatch({ type: 'USER_PROMPT', sessionId, content: '/sync', timestamp: Date.now() });
-  } : undefined, [pendingPromptActive, sessionId, isNativeSession, guardedPtySend, dispatch]);
+  } : undefined, [pendingPromptActive, sessionId, currentSession?.provider, guardedPtySend, dispatch]);
   const openModelPicker = useCallback(() => setModelPickerOpen(true), []);
   const openOpenTasksPopup = useCallback(() => setOpenTasksPopupOpen(true), []);
   const openTasksCounts = useMemo(() => sessionId ? { running: openTasks.counts.running, pending: openTasks.counts.pending } : undefined, [sessionId, openTasks.counts.running, openTasks.counts.pending]);
@@ -3762,7 +4084,7 @@ function AppInner() {
   const toggleGamePanel = useCallback(() => gameDispatch({ type: 'TOGGLE_PANEL' }), [gameDispatch]);
   const toggleSettings = useCallback(() => setSettingsOpen(prev => !prev), []);
   // Photo-only build: `shoot` opens these screens by name (shoot-app-screens.ts).
-  useAppScreens({ sessionId, setSettingsOpen, setActiveView, setClosePromptFor, openDrawer: handleOpenDrawer, setModelPickerOpen, setPreferencesOpen, setResumeRequested, setOpenTasksPopupOpen, toggleView: handleToggleView, openSessionFiles: (id) => dispatchArtifact({ type: 'DRAWER_OPENED', sessionId: id }), selectSession: handleSelectSession, gamePanelOpen: gameState.panelOpen, toggleGamePanel, openProjects: () => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }), openPagesView: () => dispatchArtifact({ type: 'PAGE_VIEW_OPENED' }), openPagesLibrary: () => dispatchArtifact({ type: 'PAGES_VIEW_OPENED' }), createPage: () => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' }), themeNewChat: () => setPageCreate(THEME_NEW_CHAT), showTakeover: (phase) => { void askTakeover('Devins laptop', phase); }, openWelcomeForm, showNativeResumeModel: () => { setPendingNativeBinding(null); setPendingNativeResume({ claudeSessionId: 'shoot-native-resume', projectSlug: 'youcoded', projectPath: '/home/destin/youcoded-dev/youcoded' }); }, setQuitPrompt, gateSkip, gateSmallModel, gateFullAuto, setPublishThemeSlug, setShareSkillId, setTourOpen, setResumeNotice, setPendingTab, setHandoffNote });
+  useAppScreens({ sessionId, setSettingsOpen, setActiveView, setClosePromptFor, openDrawer: handleOpenDrawer, setModelPickerOpen, setPreferencesOpen, setResumeRequested, setOpenTasksPopupOpen, toggleView: handleToggleView, openSessionFiles: (id) => dispatchArtifact({ type: 'DRAWER_OPENED', sessionId: id }), selectSession: handleSelectSession, gamePanelOpen: gameState.panelOpen, toggleGamePanel, openProjects: () => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }), openPagesView: () => dispatchArtifact({ type: 'PAGE_VIEW_OPENED' }), openPagesLibrary: () => dispatchArtifact({ type: 'PAGES_VIEW_OPENED' }), createPage: () => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' }), themeNewChat: () => setPageCreate(THEME_NEW_CHAT), showTakeover: (phase) => { void askTakeover('Devins laptop', phase); }, openWelcomeForm, showNativeResumeModel: () => { setPendingNativeBinding(null); setPendingNativeResume({ claudeSessionId: 'shoot-native-resume', projectSlug: 'youcoded', projectPath: '/home/destin/youcoded-dev/youcoded' }); }, setQuitPrompt, gateSkip, gateSmallModel, gateFullAuto, gateAgyAuto, setPublishThemeSlug, setShareSkillId, setTourOpen, setResumeNotice, setPendingTab, setHandoffNote });
   const openResumeBrowser = useCallback(() => setResumeRequested(true), []);
 
   // Still loading first-run check
@@ -3989,7 +4311,7 @@ function AppInner() {
                   olderPage={pastOlderPage}
                   visible={pastTab.tabId === sessionId}
                   sessionActive={pastTab.tabId === sessionId}
-                  provider={pastTab.chat.provider as "claude" | "native" | undefined} cwd={pastTab.chat.projectPath}
+                  provider={pastTab.chat.provider as SessionProvider | undefined} cwd={pastTab.chat.projectPath}
                   gamePane={pastTab.tabId === sessionId ? activeSidePane : null}
                   onOpenProviderSettings={chatViewHandlers.openProviderSettings}
                   onSwitchProviders={chatViewHandlers.switchProviders}
@@ -4068,6 +4390,7 @@ function AppInner() {
                   onSelect={handleSelectSkill}
                   onSelectCommand={handleSelectCommand}
                   provider={currentSession?.provider}
+                  sessionId={sessionId}
                   onClose={handleCloseDrawer}
                   onOpenManager={() => openMarketplace('installed')}
                   onOpenMarketplace={() => openMarketplace()}
@@ -4097,7 +4420,7 @@ function AppInner() {
                   // choice (it presses Esc into Claude Code first — which on a
                   // live permission or plan menu DECLINES it).
                   if (sessionId) showBlockedSend(sessionId, block, retry);
-                }} getSessionState={(sid) => chatStateMapRef.current.get(sid)} onOpenModelPicker={openModelPicker} onModelSwitchCommand={handleModelSwitchCommand} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as 'claude' | 'native' | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
+                }} getSessionState={(sid) => chatStateMapRef.current.get(sid)} onOpenModelPicker={openModelPicker} onModelSwitchCommand={handleModelSwitchCommand} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as SessionProvider | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
                 <StatusBar
                   statusData={statusBarData}
                   onOpenSync={handleOpenSync}
@@ -4109,9 +4432,12 @@ function AppInner() {
                   // picker acts on a running chat, and this one is not running yet.
                   model={isPendingTab || (isPastTabId(sessionId) && modelChip?.kind === 'unknown') ? undefined : modelChip}
                   modelProviderType={activeProviderType}
-                  usagePlan={onChatGptPlan ? 'chatgpt' : 'claude'}
-                  provider={isNativeSession ? 'native' : 'claude'}
-                  permissionMode={isPendingTab || isPastTabId(sessionId) ? undefined : isNativeSession ? currentNativeMode : currentPermissionMode}
+                  usagePlan={currentSession?.provider === 'antigravity' ? 'antigravity' : onChatGptPlan ? 'chatgpt' : 'claude'}
+                  // WHY three named runtimes (was: native, else Claude): an Antigravity bar gets its own chips (context, mode) and never Claude's subscription chips.
+                  // A shell session has no status bar of its own here, so the remaining arm is the legacy Claude Code bar.
+                  provider={currentSession?.provider === 'antigravity' ? 'antigravity' : isNativeSession ? 'native' : 'claude'}
+                  // WHY none for Antigravity: its mode is shown in agy's own words by the bar itself (agy:side-update); YouCoded's Claude/native cycle is not its mode. Its chip still calls onCyclePermission.
+                  permissionMode={isPendingTab || isPastTabId(sessionId) || currentSession?.provider === 'antigravity' ? undefined : isNativeSession ? currentNativeMode : currentPermissionMode}
                   onCyclePermission={isNativeSession ? cycleNativePermission : cyclePermission}
                   permissionPending={!!sessionId && modePending.has(`mode:${sessionId}`)}
                   fast={fastMode}
@@ -4188,6 +4514,16 @@ function AppInner() {
               /* The wait between the tap and the session existing. The Initializing screen
                  takes over the moment it does; on a phone this covers the round trip. */
               <StatusStrip tone="busy" detail="Opening the folder and starting the assistant.">Starting your session…</StatusStrip>
+            ) : startFailed !== null && agyErrorCopy(startFailed) ? (
+              // WHY a branch of its own: an Antigravity start failure carries a stable code (shared/agy-errors.ts); its copy says only what the code proves.
+              <AgyStartError
+                copy={agyErrorCopy(startFailed)!}
+                onRetry={() => {
+                  const args = startArgsRef.current;
+                  setStartFailed(null);
+                  if (args) void (createSession as any)(...args);
+                }}
+              />
             ) : startFailed !== null ? (
               <ErrorState
                 variant="inline"
@@ -4276,6 +4612,7 @@ function AppInner() {
                     <ModelPicker
                       value={welcomeModelChoice}
                       onSelect={applyWelcomeModelChoice}
+                      includeAntigravity
                       onManageModels={() => { setProvidersAutoOpen(true); setSettingsOpen(true); }}
                     />
                   </div>
@@ -4291,7 +4628,7 @@ function AppInner() {
                       that flow, so on a native runtime the control did nothing.
                       Same gate as SessionStrip's create form and the Resume
                       Browser's per-row one. */}
-                  {welcomeRuntime !== 'native' && (
+                  {welcomeRuntime === 'claude' && (
                     <>
                       <div className="flex items-center justify-between">
                         {/* The same (i) explainer the strip form carries — the
@@ -4354,19 +4691,19 @@ function AppInner() {
                         const row = binding
                           ? welcomeNb.modelCatalog.find((m) => m.providerId === binding.providerId && m.id === binding.modelId)
                           : undefined;
-                        const small = isSmallModel({
+                        const small = welcomeRuntime !== 'antigravity' && isSmallModel({
                           modelId: binding ? binding.modelId : welcomeModel,
                           modelLabel: row?.label,
                           localSizeBytes: (row as { local?: { sizeBytes?: number } } | undefined)?.local?.sizeBytes,
                         });
                         const proceed = () => {
                         if (binding) persistLastBinding(binding);
-                        createSession(
+                        const started = createSession(
                           welcomeCwd,
                           // Hidden for native (see the gate above), so a value left
                           // over from an earlier Claude pick must not ride along.
-                          welcomeRuntime === 'native' ? false : welcomeDangerous,
-                          welcomeModel,
+                          welcomeRuntime === 'claude' ? welcomeDangerous : false,
+                          welcomeRuntime === 'antigravity' ? welcomeAgyModel : welcomeModel,
                           welcomeRuntime,
                           undefined, // welcome form has no launch-in-new-window toggle
                           welcomeRuntime === 'native' ? (welcomeNb.effectiveBinding ?? undefined) : undefined,
@@ -4379,15 +4716,22 @@ function AppInner() {
                         // top, or it too would survive exactly one conversation.
                         setWelcomeRuntime(defaultRuntime());
                         if (sessionDefaults.startModel) applyWelcomeModelChoice(sessionDefaults.startModel);
+                        // WHY not openWelcomeForm: it starts the form afresh, and Cancel on the Antigravity notice must bring back what was
+                        // filled in (the folder and the other fields were never reset). Not over a chat that opened meanwhile.
+                        if (welcomeRuntime === 'antigravity') void started.then((answer) => {
+                          if (answer !== 'declined' || sessionsRef.current.length > 0) return;
+                          applyWelcomeModelChoice({ runtime: 'antigravity', modelId: welcomeAgyModel });
+                          setWelcomeFormOpen(true);
+                        });
                         };
-                        if (small) gateSmallModel(proceed); else proceed();
+                        if (small) gateSmallModel(proceed); else if (welcomeRuntime === 'antigravity') gateAgyNotice(proceed); else proceed();
                       }}
                       disabled={welcomeNb.nativeCreateBlocked}
-                      variant={welcomeDangerous && welcomeRuntime !== 'native' ? 'danger' : 'primary'}
+                      variant={welcomeDangerous && welcomeRuntime === 'claude' ? 'danger' : 'primary'}
                       size="lg"
                       className="flex-1 py-1.5"
                     >
-                      {welcomeDangerous && welcomeRuntime !== 'native' ? 'Create (dangerous)' : firstTimeWelcome ? (phoneFirstSession ? 'Create session' : 'Start session') : 'Create session'}
+                      {welcomeDangerous && welcomeRuntime === 'claude' ? 'Create (dangerous)' : firstTimeWelcome ? (phoneFirstSession ? 'Create session' : 'Start session') : 'Create session'}
                     </Button>
                   </div>
                 </div>
@@ -4532,22 +4876,25 @@ function AppInner() {
             if (command.startsWith('/theme-builder')) { setPageCreate(THEME_NEW_CHAT); return; }
             setToast('Open a conversation first, then try again.'); return;
           }
-          const result = dispatchSlashCommand({
-            raw: command,
+          // WHY a module: an Antigravity chat runs it as if typed in its message box; the others as before (run-settings-command.ts).
+          runSettingsCommand(command, {
             sessionId,
-            view: viewModes.get(sessionId) || 'chat',
-            files: [],
-            dispatch,
-            timeline: [],
-            callbacks: { onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStateMapRef.current.get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand },
-            deferUiEffectsToRuntime: sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'native',
+            provider: sessionsRef.current.find((x) => x.id === sessionId)?.provider,
+            runThroughDispatcher: (raw) => runSlashResult(sessionId, dispatchSlashCommand({
+              raw,
+              sessionId,
+              view: viewModes.get(sessionId) || 'chat',
+              files: [],
+              dispatch,
+              timeline: [],
+              callbacks: { onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStateMapRef.current.get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand },
+              deferUiEffectsToRuntime: sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'native',
+            })),
+            sendToTerminal: (text) => guardedPtySend(sessionId, text),
+            notHere: (cmd) => commandNotHere(sessionId, cmd),
+            // WHY: in an Antigravity chat the command goes through its message box; when that is not on screen nothing was sent, so say so.
+            notSent: (cmd) => setToast(`${cmd} wasn't sent: this chat's message box isn't on screen. Open the chat and try again.`),
           });
-          if (runSlashResult(sessionId, result)) return;
-          // Claude Code fallback: not a dispatcher command, so hand the raw text
-          // to the PTY the way this button always did.
-          if (!guardedPtySend(sessionId, `${command} \r`)) {
-            commandNotHere(sessionId, command);
-          }
         }}
         hasActiveSession={!!sessionId}
         // Task 10: Settings → Specialists needs the active session's cwd to
@@ -4582,6 +4929,8 @@ function AppInner() {
       {skipWarning}
       {smallModelWarning}
       {fullAutoWarning}
+      {agyAutoWarning}
+      <AgyNoticeDialog />
       {quitPrompt && (
         <QuitSessionsPrompt
           count={quitPrompt.sessions}
@@ -4657,7 +5006,7 @@ function AppInner() {
         // native TUI. The user sees the full config menu rendered in xterm.
         onOpenAdvanced={() => {
           if (!sessionId) return;
-          setViewModes((prev) => new Map(prev).set(sessionId, 'terminal'));
+          showTerminalView(sessionId);
           // Small delay so the view switch happens before input lands.
           // pty-worker will auto-split "/config\r" into "/config" + 600ms + "\r"
           // to avoid Ink's paste timer swallowing Enter. Guarded: with a prompt
@@ -4668,7 +5017,9 @@ function AppInner() {
         // PTY. A native session has no PTY; a shell session has one, but it is
         // the user's shell — /config there is just a wrong command typed at
         // their prompt. Both hide the button.
-        showAdvanced={currentSession?.provider !== 'native' && currentSession?.provider !== 'shell'}
+        // WHY the antigravity clause: /config is Claude Code's own screen typed into a PTY; the old two-clause test admitted Antigravity.
+        // The first two clauses stay verbatim because scripts/ast-grep/rules/shell-session-no-claude-ui.yml pins that text.
+        showAdvanced={isClaudeCode(currentSession?.provider)}
       />
       <ModelPickerPopup
         // A shell session has no model, so it must never open the picker — the
@@ -4677,7 +5028,8 @@ function AppInner() {
         // points (the composer and the status bar) are already gone for a shell
         // session; this closes the third — a /model typed into a command list
         // while Settings is open.
-        open={modelPickerOpen && !isShellSession}
+        // Antigravity gets the popup too, but it shows only agy's own model list (ModelPickerPopup branches on the provider).
+        open={modelPickerOpen && hasModelPickerPopup(currentSession?.provider)}
         onClose={() => setModelPickerOpen(false)}
         sessionId={sessionId}
         // The popup only knows real ModelAlias values (highlights the active
@@ -4706,19 +5058,24 @@ function AppInner() {
         // the chat is continued (pastPick) instead of switching a running assistant, and the chip shows it at once.
         onPickForLater={pastOnScreen ? (c) => {
           const t = pastTabRef.current; if (!t) return;
-          if ((c.runtime === 'native') !== (t.chat.provider === 'native')) return;
+          // WHY three-way (merge): master compared native vs not; with Antigravity a Claude pick must not land on an Antigravity chat either.
+          if (!pastPickFits(t.chat.provider, c)) return;
           setPastPick({ tabId: t.tabId, choice: c });
           if (c.runtime === 'claude') { const alias = matchModelAlias(c.alias); if (alias !== 'unknown') setSessionModels((m) => new Map(m).set(t.tabId, alias)); }
         } : undefined}
+        // Effort on an unopened Antigravity chat: kept for when it is continued, like the model pick (pastAgyEffort).
+        onPickEffortForLater={pastOnScreen && pastTab?.chat.provider === 'antigravity' ? (level) => {
+          const t = pastTabRef.current; if (t) setPastAgyEffort({ tabId: t.tabId, level });
+        } : undefined}
+        agyEffortForLater={pastOnScreen && pastAgyEffort?.tabId === pastTab?.tabId ? pastAgyEffort?.level : undefined}
         provider={currentSession?.provider}
         // Native model picker — the live bound modelId + a refresh callback so
         // the header reflects a mid-session swap (SessionInfo.model is the pill's
         // source; setBinding is in-memory, so we must update it here).
-        currentModelId={currentSession?.provider === 'native' ? currentSession?.model : undefined}
-        onNativeModelChanged={(modelId) => {
-          if (!sessionId) return;
-          setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, model: modelId } : s)));
-        }}
+        currentModelId={currentSession?.provider === 'native' || currentSession?.provider === 'antigravity' ? currentSession?.model : undefined}
+        // WHY the chat comes from the popup: a switch can answer after the user moved to another chat, and the model belongs to the
+        // chat it was switched in, never whichever chat is on screen by then (session-model-update.ts).
+        onNativeModelChanged={nativeModelChangedHandler(setSessions)}
         // U11 Summarize and switch: the chat's usual compacting card. The switch
         // call's answer ends it (awaitsResult), never the 3-minute watchdog.
         onNativeSummaryPending={(sid, pending, operationId) => dispatch(pending

@@ -443,6 +443,28 @@ describe('artifacts:resolve-path over remote', () => {
     expect((resolveSpy().mock.calls[0][2] as any)?.nearSession).toMatchObject({ sessionId: 'sess-1' });
   });
 
+  it('an Antigravity panel’s Open: its project rules files open on a phone as on the computer; a file outside the folder gets Claude Code’s answer', async () => {
+    // WHY here: the panel's Open button goes through this one channel on every door (useOpenFilepath), the same as Claude Code's rows.
+    fs.writeFileSync(path.join(root, 'GEMINI.md'), '# rules\n');
+    fs.mkdirSync(path.join(root, '.agents', 'rules'), { recursive: true });
+    fs.writeFileSync(path.join(root, '.agents', 'rules', 'style.md'), '---\ntrigger: always_on\n---\n');
+    for (const rel of ['GEMINI.md', '.agents/rules/style.md']) {
+      const abs = path.join(root, rel);
+      const remote = await overRemote('artifacts:resolve-path', { projectRoot: root, path: abs });
+      expect(remote, rel).toMatchObject({ ok: true, artifact: { path: rel } });
+      expect(remote, rel).toEqual(await overIpc('artifacts:resolve-path', { projectRoot: root, path: abs }));
+    }
+    // ~/.gemini/GEMINI.md and ~/.claude/CLAUDE.md sit outside the chat's folder alike, and a phone is answered the same for both.
+    fs.mkdirSync(path.join(outside, '.gemini'), { recursive: true });
+    fs.mkdirSync(path.join(outside, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(outside, '.gemini', 'GEMINI.md'), 'g');
+    fs.writeFileSync(path.join(outside, '.claude', 'CLAUDE.md'), 'c');
+    const agyGlobal = await overRemote('artifacts:resolve-path', { projectRoot: root, path: path.join(outside, '.gemini', 'GEMINI.md') });
+    const claudeGlobal = await overRemote('artifacts:resolve-path', { projectRoot: root, path: path.join(outside, '.claude', 'CLAUDE.md') });
+    expect(agyGlobal).toMatchObject({ ok: false });
+    expect(agyGlobal).toEqual(claudeGlobal);
+  });
+
   it('a malformed payload answers bad-request, and the lookup never runs', async () => {
     resolveSpy().mockClear();
     expect(await overRemote('artifacts:resolve-path', { projectRoot: root })).toEqual({ ok: false, error: 'bad-request' });

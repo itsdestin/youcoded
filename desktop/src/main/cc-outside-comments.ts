@@ -61,7 +61,8 @@ export function setOutsideCommentsModeLookup(lookup: (sessionId: string) => stri
   modeOf = lookup;
 }
 
-function forgetCommentAsk(requestId: string): void {
+/** Exported for Antigravity chats, whose asks end without passing through the hook relay (agy/app-tools.ts). */
+export function forgetCommentAsk(requestId: string): void {
   openAsks.delete(requestId);
 }
 

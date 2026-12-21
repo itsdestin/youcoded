@@ -9,6 +9,8 @@ const SRC = join(__dirname, '..', 'src', 'renderer');
 // path -> reason. Only places that ARE the bridge fallback.
 const ALLOWED: Record<string, string> = {
   'src/renderer/open-url.ts': 'the helper: last-resort fallback when no bridge exists',
+  // WHY: open-url.ts's fallback calls openTab, the one place a tab is opened from code (outside-links-no-opener.test.ts).
+  'src/renderer/utils/open-tab.ts': 'the tab opener behind that fallback; adds noopener,noreferrer',
   'src/renderer/remote-shim.ts': 'openExternal on a REMOTE browser, where a new tab is correct',
 };
 

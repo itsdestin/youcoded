@@ -9,6 +9,7 @@ import { isPlaceholderModelId } from '../shared/model-ids';
 // NOT ccProjectSlug — see harness/session-store.ts's slug-divergence comment).
 // Both live on slug-encoding.ts; ipc-handlers.ts imports from there too.
 import { ccProjectSlug, nativeStoreSlug, CC_SLUG_MAX } from './slug-encoding';
+import { AGY_LANE_DIR, type AgyStoreEntry } from './agy/store';
 import type { NativeSessionListEntry } from './harness/session-store';
 import { r1CwdForDir } from './transcript-cwd';
 import { perfMark } from './perf-marks';
@@ -34,6 +35,11 @@ const exists = (p: string) => fs.promises.access(p).then(() => true, () => false
  *  probe listPastSessions uses to decide notSyncedYet for a native row. */
 function nativeJsonlPath(cwd: string, sessionId: string): string {
   return path.join(NATIVE_SESSIONS_DIR, nativeStoreSlug(cwd), `${sessionId}.jsonl`);
+}
+
+/** The same probe for an Antigravity chat: its own lane (agy/store.ts), a sibling of native's `sessions/`. */
+function agyJsonlPath(cwd: string, sessionId: string): string {
+  return path.join(os.homedir(), '.youcoded', AGY_LANE_DIR, nativeStoreSlug(cwd), `${sessionId}.jsonl`);
 }
 
 /** Read per-session metadata from conversation-index.json: the user-set flag
@@ -514,6 +520,8 @@ export async function listPastSessions(
   // Injectable ONLY so subagent-exclusion.test.ts can point the scan at a temp
   // tree. Production callers pass nothing and get the real projects folder.
   projectsDir: string = PROJECTS_DIR,
+  // Antigravity chats from AgyStore.list(): rows come from OUR lane so they list offline, even with no store record yet.
+  agyEntries?: AgyStoreEntry[],
 ): Promise<PastSession[]> {
   // WHY the marks: the first Resume open after launch can sit on a spinner for
   // a long time on a big history; these split its time into the transcript
@@ -682,6 +690,19 @@ export async function listPastSessions(
     });
   }
 
+  for (const entry of agyEntries ?? []) {
+    if (activeSessionIds?.has(entry.sessionId)) continue;
+    deduped.set(entry.sessionId, {
+      sessionId: entry.sessionId,
+      name: entry.title ?? 'Untitled',
+      projectSlug: path.basename(path.dirname(entry.path)),
+      projectPath: entry.cwd,
+      lastModified: entry.mtimeMs,
+      size: entry.sizeBytes,
+      provider: 'antigravity',
+    });
+  }
+
   const result = Array.from(deduped.values());
 
   // Store union (Phase 2a): the Conversation Store is the canonical record;
@@ -705,7 +726,7 @@ export async function listPastSessions(
     const { getConversationStore, buildLocalProjectResolver } = await import('./conversations/service');
     const store = getConversationStore();
     if (store) {
-      const records = [...await store.list('claude'), ...await store.list('native')];
+      const records = [...await store.list('claude'), ...await store.list('native'), ...await store.list('antigravity')];
       // Resolve a store record's project the SAME way the materialize sweep does
       // (originalPath → managed-by-name → saved-by-basename). Built ONCE per
       // browse. Load-bearing for CROSS-DEVICE / CROSS-OS resume: a session made
@@ -726,7 +747,11 @@ export async function listPastSessions(
         // native turn loop) against the transcript the live session is
         // actively appending to.
         if (activeSessionIds?.has(rec.id)) continue;
+        // WHY three explicit lanes: each provider's transcript lives in its own folder with its own slug rule; nothing defaults to Claude's.
         const isNative = rec.provider === 'native';
+        const isAgy = rec.provider === 'antigravity';
+        const laneSlug = (cwd: string) => (isNative || isAgy ? nativeStoreSlug(cwd) : ccProjectSlug(cwd));
+        const laneExists = (cwd: string) => exists(isAgy ? agyJsonlPath(cwd, rec.id) : isNative ? nativeJsonlPath(cwd, rec.id) : path.join(PROJECTS_DIR, ccProjectSlug(cwd), `${rec.id}.jsonl`));
         const legacy = deduped.get(rec.id);
         // Store flags are { value, updatedAt }; extractStoreMeta keeps the ON
         // reserved flags, turns `tag:<id>` keys into tags[], and passes the note.
@@ -766,15 +791,19 @@ export async function listPastSessions(
           // slug convention, deliberately diverging from ccProjectSlug — see
           // harness/session-store.ts).
           const storeLocal = await resolveLocal(rec);
-          if (isNative) {
-            if (storeLocal && await exists(nativeJsonlPath(storeLocal, rec.id))) {
+          if (isNative || isAgy) {
+            if (storeLocal && await laneExists(storeLocal)) {
               legacy.projectPath = storeLocal;
               legacy.projectSlug = nativeStoreSlug(storeLocal);
             }
-          } else if (storeLocal && await exists(path.join(PROJECTS_DIR, ccProjectSlug(storeLocal), `${rec.id}.jsonl`))) {
+          } else if (storeLocal && await laneExists(storeLocal)) {
             legacy.projectPath = storeLocal;
             legacy.projectSlug = ccProjectSlug(storeLocal);
           }
+        } else if (isAgy && !await laneExists(rec.originalPath)) {
+          // WHY no row: an Antigravity chat is never copied between computers, so without its file here it belongs to another one and could
+          // never be opened. WHY asked of the file, not of the list of local chats: Project View calls this without that list.
+          continue;
         } else {
           // Store-only conversation: resolve its project locally. Resume needs
           // BOTH the project folder AND a materialized transcript on this
@@ -786,14 +815,12 @@ export async function listPastSessions(
           // for native (see nativeJsonlPath).
           const localPath = await resolveLocal(rec);
           const transcriptHere = localPath
-            ? (isNative
-                ? await exists(nativeJsonlPath(localPath, rec.id))
-                : await exists(path.join(PROJECTS_DIR, ccProjectSlug(localPath), `${rec.id}.jsonl`)))
+            ? await laneExists(localPath)
             : false;
           result.push({
             sessionId: rec.id,
             name: rec.title || 'Untitled',
-            projectSlug: localPath ? (isNative ? nativeStoreSlug(localPath) : ccProjectSlug(localPath)) : '',
+            projectSlug: localPath ? laneSlug(localPath) : '',
             projectPath: localPath ?? rec.originalPath,
             lastModified: Date.parse(rec.lastActive) || 0,
             size: 0,

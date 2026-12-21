@@ -43,6 +43,8 @@ export function sessions(): SessionInfo[] {
       // Claude Opus on the user's own Anthropic key, so the sorted error cards name
       // the provider and offer its billing page as they would for real.
       ...(anthropicErrorReview() ? { model: 'claude-opus-5-5', providerType: 'anthropic' } : {}),
+      // `?agyChat=…`: the same chat as an Antigravity one (seed-chat.ts gives it its token counts).
+      ...(typeof location !== 'undefined' && new URLSearchParams(location.search).has('agyChat') ? { provider: 'antigravity' as const, harnessId: undefined, model: undefined } : {}),
     },
     // --- Mockup: brand-color showcase sessions (native) ---
     {

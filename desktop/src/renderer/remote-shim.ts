@@ -28,6 +28,7 @@ import { setConnectionMode, platformAfterHandshake } from './platform';
 import { markTerminalLayout } from './device';
 markPage('connection-code'); // this module's code has arrived and run (remote-timings.ts)
 import { announce } from './utils/announce';
+import { openTab } from './utils/open-tab';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
 import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
@@ -1398,6 +1399,10 @@ function routePush(type: string, payload: any): void {
       // receive the SpecialistsEvent payload verbatim.
       dispatchEvent('specialists:event', payload);
       break;
+    case 'agy:side-update':
+      // Push-only (ipc-handlers.ts agy publishers). window.claude.on.agySideUpdate subscribers get the event verbatim.
+      dispatchEvent('agy:side-update', payload);
+      break;
     case 'native:shell-event':
       // G-1 — push-only (ipc-handlers.ts's nativeHost.on('shell-event', …)
       // forwarder). window.claude.on.shellEvent subscribers get the ShellEvent.
@@ -2522,6 +2527,7 @@ export function installShim(): void {
       specialistEvent: (cb: Callback) => { addListener('specialists:event', cb); return () => removeListener('specialists:event', cb); },
       // G-1: background command run records — mirrors preload's on.shellEvent.
       shellEvent: (cb: Callback) => { addListener('native:shell-event', cb); return () => removeListener('native:shell-event', cb); },
+      agySideUpdate: (cb: Callback) => { addListener('agy:side-update', cb); return () => removeListener('agy:side-update', cb); },
       // See remote-shim handleMessage above: the Android app's own runtime and the computer's host both push it.
       sessionPermissionMode: (cb: Callback) => addListener('session:permission-mode', cb),
       // The shared lines and live facts the host's record publishes (one-core R5-4a).
@@ -2740,17 +2746,18 @@ export function installShim(): void {
       // there, and window.open from a promise callback is a no-op (a trap the
       // old restore wizard's browse-url handler hit first, 2026-05) — a
       // link tile in the Deliverables card would be a dead button. The bridge
-      // fires Intent.ACTION_VIEW, which always works. `targetUrl` means we are
-      // a REMOTE browser talking to a desktop server instead, where opening a
-      // tab is both possible and the right behaviour.
+      // fires Intent.ACTION_VIEW, which always works. Everywhere else (a visiting
+      // browser, the Android app showing a computer) the page opens the tab itself.
+      // WHY at once, with nothing asked first: a browser may block a tab that does
+      // not open directly from the tap, and the computer refuses the request anyway.
       openExternal: async (url: string) => {
-        if (!targetUrl) {
+        if (isAndroidLocal()) {
           try {
             await invoke('shell:open-external', { url });
             return;
           } catch { /* fall through — an older host without the handler */ }
         }
-        window.open(url, '_blank');
+        openTab(url);
       },
       // No-op on remote/Android — a browser can't reveal a file in the host's
       // file manager. The artifact panel hides the button on touch anyway.
@@ -3559,7 +3566,9 @@ export function installShim(): void {
       continueTurn: (sessionId: string) => fire('native:continue-turn', { sessionId }),
       // Request/response (mirrors preload.ts) — the remote UI needs the same
       // {ok, reason} so a refused compaction explains itself over remote too.
-      compact: (sessionId: string, focus?: string) => invoke('native:compact', { sessionId, focus }),
+      // WHY the long wait, like Claude Code's own /compact: the answer comes when the compaction is DONE, which can take minutes (Antigravity:
+      // up to ten); at the usual 30 s a phone called a working one failed.
+      compact: (sessionId: string, focus?: string) => invoke('native:compact', { sessionId, focus }, { timeoutMs: COMPACT_CONTROL_TIMEOUT_MS }),
       clear: (sessionId: string) => invoke('native:clear', { sessionId }),
       invokeSkill: (sessionId: string, skill: string, args?: string) => invoke('native:invoke-skill', { sessionId, skill, args }),
       setBinding: (sessionId: string, binding: unknown) => invoke('native:set-binding', { sessionId, binding }),
@@ -3612,9 +3621,11 @@ export function installShim(): void {
       remove: (id: string) => invoke('provider:remove', { id }),
       test: (id: string, key?: string) => invoke('provider:test', key === undefined ? { id } : { id, key }),
       setKey: (id: string, key: string) => invoke('provider:set-key', { id, key }),
-      catalog: () => invoke('provider:catalog'),
+      catalog: (opts?: { antigravity?: boolean }) => invoke('provider:catalog', opts),
       services: () => invoke('provider:services'),
       refreshCatalog: () => invoke('provider:refresh-catalog'),
+      agySkillsStatus: () => invoke('provider:agy-skills-status'),
+      refreshAgyUsage: () => invoke('provider:agy-refresh-usage', undefined, { timeoutMs: 2 * 60_000 }), // a phone is answered at once inside the minute (last numbers); otherwise a running or fresh read, up to 30 s
     },
     // WHY a host-derived getter: Android's own backend supports ChatGPT sign-in.
     // Visiting clients must still see the host account; openExternal separately
@@ -3634,6 +3645,18 @@ export function installShim(): void {
       status: () => invoke('openrouter:sign-in-status'),
       signIn: () => invoke('openrouter:sign-in'),
       cancelSignIn: () => invoke('openrouter:cancel-sign-in'),
+    },
+    // Antigravity's own Google sign-in. A visiting phone may read the status (a fresh ask at most once a minute); the verbs answer false: the
+    // page opens on the computer, so its cards say to sign in there. The invokes exist for parity.
+    antigravity: {
+      status: (opts?: { refresh?: boolean }) => invoke('antigravity:status', opts),
+      signIn: () => invoke('antigravity:sign-in'),
+      cancelSignIn: () => invoke('antigravity:cancel-sign-in'),
+      signOut: () => invoke('antigravity:sign-out'),
+      install: (opts?: { noticeAccepted?: boolean }) => invoke('antigravity:install', opts),
+      pluginStatus: () => invoke('antigravity:plugin-status'),
+      installPlugin: () => invoke('antigravity:plugin-install'),
+      removePlugin: () => invoke('antigravity:plugin-remove'),
     },
     // Claude Code's live sign-in (2026-09-09). Real over the wire: remote-server
     // answers from the DESKTOP's probe, which is the machine the session

@@ -6,6 +6,7 @@ import type { Plugin, PluggableList } from 'unified';
 import type { Root, Element, RootContent } from 'hast';
 import { visitParents } from 'unist-util-visit-parents';
 import { rehypeLinkTokens } from './rehype-link-tokens';
+import { rehypeFileLinks } from './rehype-file-links';
 import { Button } from './ui';
 import { FilepathToken } from './FilepathToken';
 import { BareFileCode } from './BareFileCode';
@@ -233,6 +234,7 @@ const rehypePluginsWithFilepaths: PluggableList = [
   rehypeHighlightShared,
   rehypeMarkBlockCode,
   [rehypeLinkTokens, { filepaths: true }],
+  rehypeFileLinks, // `file://` links, only here: a click needs a session to resolve against
 ];
 const rehypePluginsPreview: PluggableList = [
   [rehypeSafeDisclosures, { disclosures: false }],

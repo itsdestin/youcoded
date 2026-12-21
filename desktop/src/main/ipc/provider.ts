@@ -17,7 +17,15 @@ import { IPC } from '../../shared/backend-contract';
 import { detectEndpoints } from '../models/endpoint-detectors';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import type { NativeRuntime } from '../create-runtime';
-import type { ProviderStatus } from '../../shared/provider-types';
+import type { CatalogModel, ProviderStatus } from '../../shared/provider-types';
+import { agyCatalogRows, type AgyCatalogRow } from '../agy/catalog-rows';
+
+/** Antigravity's rows (see agy/catalog-rows.ts). An agy that cannot answer adds the stand-in row and never breaks the catalog.
+ *  WHY `shown`: this list is also read at launch and by screens that never offer Antigravity; only one that does may start agy to ask it. */
+async function agyRows(runtime: Pick<NativeRuntime, 'agy'>, shown: boolean): Promise<AgyCatalogRow[]> {
+  const { data, probing } = await (shown ? runtime.agy.modelsNow() : runtime.agy.savedModels()).catch(() => ({ data: null, probing: false }));
+  return agyCatalogRows(data, runtime.agy.status(), probing);
+}
 
 /** Types whose cards show a model count (ChatGPT and the local engine have their own cards). */
 const COUNTED = new Set(['openrouter', 'anthropic', 'openai', 'google', 'openai-compatible']);
@@ -76,7 +84,27 @@ export const providerChannels: MainChannelDef[] = [
   }),
   defineChannel({
     name: IPC.PROVIDER_CATALOG, kind: 'handle',
-    handler: async (_p, ctx) => ctx.runtime ? ctx.runtime.modelCatalog.get(await ctx.runtime.providerRegistry.list()) : [],
+    handler: async (opts, ctx) => {
+      if (!ctx.runtime) return [];
+      const rows: Array<CatalogModel | AgyCatalogRow> = await ctx.runtime.modelCatalog.get(await ctx.runtime.providerRegistry.list());
+      // WHY appended here and not in ModelCatalog.get(): that list also feeds the native assistant's model search, which cannot run an agy model.
+      // WHY a copy: the catalog's own array is cached and shared; never push into it.
+      return [...rows, ...await agyRows(ctx.runtime, opts?.antigravity === true)];
+    },
+  }),
+  // What the last Antigravity skills import brought across and could not convert (state file only; never starts agy or an import).
+  // desktopOnly: the state describes THIS computer's Antigravity, like the engine and sign-in rows a phone does not own.
+  defineChannel({
+    name: IPC.PROVIDER_AGY_SKILLS_STATUS, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: null },
+    handler: (_p, ctx) => ctx.runtime ? ctx.runtime.agy.skillsStatus() : null,
+  }),
+  // The usage card opened in an Antigravity chat. Answers when the reading is in (null: none came); the card is already on screen by then.
+  // Open to a phone (Destin, Antigravity after-walkthrough Q-phone-status 2026-12-18, "both"): it reads, and the reader asks Antigravity at most
+  // once a minute whoever asks (usage.ts), so a phone's card shows the same limits as the computer's. WHY a phone does not wait out the minute:
+  // it is answered with the last numbers at once, like its status feed, and the newer ones follow through that feed (manager.ts refreshUsage).
+  defineChannel({
+    name: IPC.PROVIDER_AGY_REFRESH_USAGE, kind: 'handle',
+    handler: (_p, ctx) => ctx.runtime ? ctx.runtime.agy.refreshUsage({ waitForMinute: ctx.door !== 'remote' }) : null,
   }),
   // The providers Add provider can search (models.dev, cached). Empty before the runtime exists.
   defineChannel({ name: IPC.PROVIDER_SERVICES, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.modelCatalog.services() : [] }),

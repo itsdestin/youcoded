@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import { execFileSync } from 'child_process';
 import { GitTransport } from '../src/main/sync-spaces/git-transport';
+import { PERSONAL_KEPT_HERE } from '../src/main/sync-spaces/guards';
 import type { SyncSpace } from '../src/main/sync-spaces/types';
 import { describeTransportContract, TransportHarness } from './sync-transport-contract';
 
@@ -68,6 +69,154 @@ describe('GitTransport specifics', () => {
       if (before === undefined) delete process.env.GIT_TEMPLATE_DIR; else process.env.GIT_TEMPLATE_DIR = before;
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  // WHY: Antigravity chats stay on their own computer in v1 (PROVIDER_CAPS.syncsTranscript), and so do their records (title, folder, tags,
+  // note): another computer could show nothing for them. Other providers' records go as before.
+  it('the Personal space keeps Antigravity chat records on this computer and sends the others', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gt-local-'));
+    try {
+      const bare = path.join(tmp, 'remote.git');
+      execFileSync('git', ['init', '--bare', '--initial-branch=main', bare]);
+      const transport = new GitTransport({ deviceName: 'TestDevice' });
+      const space: SyncSpace = { id: 'personal', kind: 'personal', root: path.join(tmp, 'Personal') };
+      for (const provider of ['antigravity', 'claude', 'native']) {
+        for (const folder of ['Conversations', 'ConversationNames']) {
+          fs.mkdirSync(path.join(space.root, folder, provider), { recursive: true });
+          fs.writeFileSync(path.join(space.root, folder, provider, 'a.json'), '{"title":"x"}');
+        }
+      }
+      await transport.init(space);
+      await transport.setRemote(space, bare);
+      await transport.push(space, 'sync');
+      const sent = execFileSync('git', ['--git-dir', bare, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' }).trim().split('\n');
+      // WHY names too (Destin, Antigravity after-walkthrough 2026-12-18, on "their name, tags and folder still travel": "i dont like"):
+      // nothing of an Antigravity chat leaves the computer through sync.
+      expect(sent.sort()).toEqual(['ConversationNames/claude/a.json', 'ConversationNames/native/a.json', 'Conversations/claude/a.json', 'Conversations/native/a.json']);
+      // A project space is not the Personal space: nothing of this applies there.
+      const project: SyncSpace = { id: 'project:p', kind: 'project', root: path.join(tmp, 'Project') };
+      fs.mkdirSync(project.root);
+      await transport.init(project);
+      expect(fs.readFileSync(path.join((transport as any).gitDir(project), 'info', 'exclude'), 'utf8')).not.toContain('antigravity');
+    } finally { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+  });
+
+  it('the Personal space still syncs when no provider keeps its chats on this computer', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gt-nokept-'));
+    // WHY emptied in place: git-transport reads this same list; an empty one is what a build would have if every provider synced its chats.
+    const kept = PERSONAL_KEPT_HERE.splice(0);
+    try {
+      const bare = path.join(tmp, 'remote.git');
+      execFileSync('git', ['init', '--bare', '--initial-branch=main', bare]);
+      const tree = () => execFileSync('git', ['--git-dir', bare, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
+      const device = async (name: string) => {
+        const transport = new GitTransport({ deviceName: name });
+        const space: SyncSpace = { id: 'personal', kind: 'personal', root: path.join(tmp, name) };
+        fs.mkdirSync(space.root, { recursive: true });
+        await transport.init(space);
+        await transport.setRemote(space, bare);
+        return { transport, space };
+      };
+      const a = await device('A');
+      fs.mkdirSync(path.join(a.space.root, 'Conversations', 'claude'), { recursive: true });
+      fs.writeFileSync(path.join(a.space.root, 'Conversations', 'claude', 'a.json'), '{"title":"x"}');
+      await a.transport.push(a.space, 'sync');
+      expect(tree()).toEqual(['Conversations/claude/a.json']);
+      const b = await device('B');
+      await b.transport.pull(b.space);
+      expect(fs.readFileSync(path.join(b.space.root, 'Conversations', 'claude', 'a.json'), 'utf8')).toBe('{"title":"x"}');
+      fs.writeFileSync(path.join(b.space.root, 'note.md'), 'hi');
+      await b.transport.push(b.space, 'sync');
+      expect(tree()).toEqual(['Conversations/claude/a.json', 'note.md']);
+    } finally {
+      PERSONAL_KEPT_HERE.push(...kept);
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    }
+  });
+
+  // An earlier build sent Antigravity records and names before they were kept here. Ignoring a folder does not take back what git already
+  // tracks, so they are taken out of the sync copy, while every computer keeps its own files on disk.
+  describe('Antigravity leftovers an earlier build already sent', () => {
+    const tree = (bare: string) => execFileSync('git', ['--git-dir', bare, 'ls-tree', '-r', '--name-only', 'main'], { encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
+    /** A computer on a build from before the records were kept here sends these files: plain git, as that build's sync did. */
+    const oldBuildSends = (transport: GitTransport, space: SyncSpace, rels: string[]) => {
+      const git = (...args: string[]) => execFileSync('git', ['--git-dir', (transport as any).gitDir(space), '--work-tree', space.root, ...args], { encoding: 'utf8' });
+      git('add', '-f', '--', ...rels);
+      git('commit', '-q', '-m', 'old build');
+      git('push', '-q', 'origin', 'main');
+    };
+    const write = (root: string, rel: string, text: string) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), text); };
+    const setup = async () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gt-left-'));
+      const bare = path.join(tmp, 'remote.git');
+      execFileSync('git', ['init', '--bare', '--initial-branch=main', bare]);
+      const device = async (name: string) => {
+        const transport = new GitTransport({ deviceName: name });
+        const space: SyncSpace = { id: 'personal', kind: 'personal', root: path.join(tmp, name) };
+        fs.mkdirSync(space.root);
+        await transport.init(space);
+        await transport.setRemote(space, bare);
+        return { transport, space };
+      };
+      return { tmp, bare, device };
+    };
+
+    it('are taken out of the sync copy on the next sync, and stay on this computer', async () => {
+      const { tmp, bare, device } = await setup();
+      try {
+        const a = await device('Laptop');
+        write(a.space.root, 'Conversations/antigravity/c1.json', 'record');
+        write(a.space.root, 'ConversationNames/antigravity/c1.json', 'name');
+        write(a.space.root, 'Conversations/claude/c2.json', 'claude record');
+        oldBuildSends(a.transport, a.space, ['Conversations', 'ConversationNames']);
+        expect(tree(bare)).toContain('Conversations/antigravity/c1.json');
+        await a.transport.push(a.space, 'sync'); // the first sync on the new build
+        expect(tree(bare)).toEqual(['Conversations/claude/c2.json']);
+        expect(fs.readFileSync(path.join(a.space.root, 'Conversations/antigravity/c1.json'), 'utf8')).toBe('record');
+        expect(fs.readFileSync(path.join(a.space.root, 'ConversationNames/antigravity/c1.json'), 'utf8')).toBe('name');
+      } finally { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+    });
+
+    it('another computer cleaning them up never deletes the first computer\'s own files', async () => {
+      const { tmp, bare, device } = await setup();
+      try {
+        const a = await device('Laptop');
+        const b = await device('Desktop');
+        write(a.space.root, 'Conversations/antigravity/c1.json', 'laptop record');
+        oldBuildSends(a.transport, a.space, ['Conversations']);
+        await b.transport.pull(b.space); // the desktop got a copy of the laptop's record
+        expect(fs.existsSync(path.join(b.space.root, 'Conversations/antigravity/c1.json'))).toBe(true);
+        // Both are updated; the desktop syncs first and takes the record out of the sync copy.
+        await b.transport.push(b.space, 'sync');
+        expect(tree(bare)).toEqual([]);
+        // The laptop then syncs: its own record is untouched, and nothing comes back.
+        write(a.space.root, 'Conversations/antigravity/c1.json', 'laptop record, renamed');
+        await a.transport.pull(a.space);
+        await a.transport.push(a.space, 'sync');
+        expect(fs.readFileSync(path.join(a.space.root, 'Conversations/antigravity/c1.json'), 'utf8')).toBe('laptop record, renamed');
+        expect(tree(bare)).toEqual([]);
+        expect(fs.readdirSync(path.join(a.space.root, 'Conversations/antigravity'))).toEqual(['c1.json']); // no "(from …)" copy
+      } finally { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+    });
+
+    it('a change from a computer still on the old build is not taken back into the sync copy, and keeps this computer\'s copy as it was', async () => {
+      const { tmp, bare, device } = await setup();
+      try {
+        const a = await device('Laptop');
+        const b = await device('Desktop');
+        write(a.space.root, 'Conversations/antigravity/c1.json', 'v1');
+        oldBuildSends(a.transport, a.space, ['Conversations']);
+        await b.transport.pull(b.space); // the desktop (already updated) got v1 and has not sent anything since
+        // The laptop, still on the old build, changes its record and sends it first.
+        write(a.space.root, 'Conversations/antigravity/c1.json', 'v2');
+        oldBuildSends(a.transport, a.space, ['Conversations']);
+        await b.transport.pull(b.space);
+        await b.transport.push(b.space, 'sync');
+        expect(tree(bare)).toEqual([]);
+        expect(fs.readFileSync(path.join(b.space.root, 'Conversations/antigravity/c1.json'), 'utf8')).toBe('v1');
+        expect(fs.readdirSync(path.join(b.space.root, 'Conversations/antigravity'))).toEqual(['c1.json']);
+      } finally { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
+    });
   });
 
   it('oversize files are excluded from sync and reported', async () => {

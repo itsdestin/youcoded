@@ -2,7 +2,7 @@
 // Switch marks, page half: what the page tells the hitch recorder, and the places it must be told from.
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { announceNoSession, announceSwitch, noteSwitchIntent, noteTerminalShown, resetSwitchMarks } from '../src/renderer/state/switch-marks';
+import { announceNoSession, announceSwitch, noteSwitchIntent, noteTerminalShown, resetSwitchMarks, switchKindOf } from '../src/renderer/state/switch-marks';
 
 const heard: Array<{ name: string; d: any }> = [];
 beforeEach(() => {
@@ -108,5 +108,15 @@ describe('where the page must say it (pinned by source scan)', () => {
   });
   it('the terminal reports its show to the switch marks', () => {
     expect(src('../src/renderer/components/TerminalView.tsx')).toMatch(/noteTerminalShown\(owed,/);
+  });
+});
+
+describe('switchKindOf', () => {
+  it('names every provider as itself and never reports a non-Claude provider as claude', () => {
+    expect(switchKindOf('native')).toBe('native');
+    expect(switchKindOf('shell')).toBe('shell');
+    expect(switchKindOf('antigravity')).toBe('antigravity');
+    expect(switchKindOf('claude')).toBe('claude');
+    expect(switchKindOf(undefined)).toBe('claude'); // a record that predates the provider field
   });
 });

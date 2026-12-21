@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import FolderSwitcher from '../FolderSwitcher';
 import { Button, FieldError, Toggle } from '../ui';
 import { SkipPermissionsCaption } from '../SkipPermissionsCaption';
@@ -7,7 +7,10 @@ import {
   NativeExtras, defaultRuntime, loadLastBinding, persistLastBinding, useNativeBinding, usePreset,
   type Binding, type Runtime,
 } from '../RuntimeBinding';
+import { AgyNoticeDeclined, createWithAgyNotice } from '../../state/agy-notice';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
+import { AgyStartError } from '../AgyStartError';
+import { agyErrorCopy } from '../../utils/agy-error-copy';
 
 interface Props {
   /** Invoked with the new session id after session.create resolves. `info` is
@@ -57,6 +60,8 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
   const [cwd, setCwd] = useState('');
   const [dangerous, setDangerous] = useState(false);
   const [model, setModel] = useState<string>('sonnet');
+  // Antigravity's own model id (undefined = its default). Apart from the Claude alias, so neither can ride into the other's create.
+  const [agyModel, setAgyModel] = useState<string | undefined>(undefined);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -71,7 +76,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
   // Same bridge the welcome form uses: the picker speaks ModelChoice, the create
   // call speaks runtime + alias-or-binding. Derived, not stored, so there is
   // only ever one answer to "what will this launch".
-  const modelChoice: ModelChoice | null = runtime === 'native'
+  const modelChoice: ModelChoice | null = runtime === 'antigravity' ? { runtime: 'antigravity', ...(agyModel ? { modelId: agyModel } : {}) } : runtime === 'native'
     ? (nb.effectiveBinding
         ? { runtime: 'native', providerId: nb.effectiveBinding.providerId, modelId: nb.effectiveBinding.modelId }
         : null)
@@ -81,6 +86,9 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
     if (c.runtime === 'claude') {
       setRuntime('claude');
       setModel(c.alias);
+    } else if (c.runtime === 'antigravity') {
+      setRuntime('antigravity');
+      setAgyModel(c.modelId);
     } else {
       setRuntime('native');
       nb.setBinding({ providerId: c.providerId, modelId: c.modelId });
@@ -116,6 +124,23 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /** The chat this form asks for as it stands now. */
+  const request = buildSessionCreateArgs({
+    name: 'New Session',
+    cwd,
+    runtime,
+    model: runtime === 'antigravity' ? agyModel : model,
+    skipPermissions: dangerous,
+    binding: nb.effectiveBinding,
+    preset,
+    initialInput,
+  });
+  const requestKey = JSON.stringify(request);
+  const askedFor = useRef<string | null>(null);
+  /** What the form asks for now; null once it is closed. For a start that waits on the notice about Antigravity. */
+  const asksFor = useRef<string | null>(null);
+  useEffect(() => { asksFor.current = requestKey; return () => { asksFor.current = null; }; }, [requestKey]);
+
   const submit = useCallback(async () => {
     if (creating) return;
     if (!cwd) {
@@ -125,18 +150,10 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
     if (runtime === 'native' && !nb.effectiveBinding) return; // guarded by `disabled` too
     setCreating(true);
     setError(null);
+    askedFor.current = requestKey;
     try {
       if (runtime === 'native' && nb.effectiveBinding) persistLastBinding(nb.effectiveBinding);
-      const info = await (window.claude.session.create as any)(buildSessionCreateArgs({
-        name: 'New Session',
-        cwd,
-        runtime,
-        model,
-        skipPermissions: dangerous,
-        binding: nb.effectiveBinding,
-        preset,
-        initialInput,
-      }));
+      const info = await createWithAgyNotice(request, () => asksFor.current === requestKey);
       if (info?.id) onCreated(info.id, info);
       else {
         // The create never acked. Non-committal per docs/error-message-standards.md
@@ -145,15 +162,23 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
         setCreating(false);
       }
     } catch (e: any) {
-      setError(e?.message ?? 'Could not start a session.');
+      if (!(e instanceof AgyNoticeDeclined)) setError(e?.message ?? 'Could not start a session.');
       setCreating(false);
     }
-  }, [creating, cwd, dangerous, model, runtime, nb.effectiveBinding, preset, onCreated, initialInput]);
+    // WHY requestKey and not request: request is a new object on every render; the key changes only when what it asks for does.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [creating, cwd, runtime, nb.effectiveBinding, requestKey, onCreated]);
+
+  // WHY not submit() straight away: nobody presses anything here, so it may only start the chat that Create was pressed for. Anything picked
+  // while the browser page was open makes it a different chat: the notice goes, and the form waits for Create.
+  const signedIn = () => { if (requestKey === askedFor.current) void submit(); else setError(null); };
 
   // Skip permissions is CLAUDE-CODE ONLY — it bypasses the CLI's permission
   // flow, and a native session has neither a PTY nor that flow. Same gate as
   // the welcome form, SessionStrip's form and the Resume Browser's per-row one.
-  const showSkipPermissions = runtime !== 'native';
+  // WHY ===: Antigravity has no such switch either.
+  const showSkipPermissions = runtime === 'claude';
+  const agyError = agyErrorCopy(error);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -173,7 +198,7 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
         <label className="text-xs font-medium text-fg-muted mb-1 block">
           Model
         </label>
-        <ModelPicker value={modelChoice} onSelect={applyModelChoice} />
+        <ModelPicker value={modelChoice} onSelect={applyModelChoice} includeAntigravity />
       </div>
       {/* Native-only extras that are NOT model selection (harness preset,
           local-engine memory-fit warning). They appear because a native model
@@ -225,7 +250,9 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
           a short error line is the small tinted box, the danger notice in miniature). The way to
           try again is the Create session button just above, so it carries no button of its own.
           Same piece BuddyResumeList already uses for its warning. */}
-      {error && <FieldError as="p">{error}</FieldError>}
+      {/* WHY not FieldError for Antigravity's own failures: they arrive as a code, and this is the notice every other form shows for it, with
+          the sign-in in it. */}
+      {error && (agyError ? <AgyStartError copy={agyError} onRetry={() => { void submit(); }} onSignedIn={signedIn} /> : <FieldError as="p">{error}</FieldError>)}
     </div>
   );
 }

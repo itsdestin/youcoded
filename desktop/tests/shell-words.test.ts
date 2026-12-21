@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import { fileURLToPath } from 'url';
-import { tokenize, splitHeredocs, inlineShellScript, inlineInterpreterScript, type Word } from '../src/main/harness/tools/shell-words';
+import { tokenize, splitHeredocs, inlineShellScript, inlineInterpreterScript, type Word } from '../src/shared/shell-words';
 import { destructiveRmReason } from '../src/main/harness/tools/rm-target';
 import { secretPathIn } from '../src/main/harness/tools/bash-secret-paths';
 

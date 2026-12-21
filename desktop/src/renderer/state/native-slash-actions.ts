@@ -14,10 +14,12 @@
 // itself.
 import type React from 'react';
 import { getCapabilities } from '../platform';
+import { isClaudeCode } from '../../shared/session-capabilities';
 import type { ChatAction } from './chat-types';
 import type { NativeSlashAction, DispatcherResult } from './slash-command-dispatcher';
-import type { SessionChatState } from './chat-types';
+import { clearMarkerIds, type SessionChatState } from './chat-types';
 import { clearChatNotice } from './chat-notice-store';
+import { refusedWhileDisconnected } from './not-connected';
 import { raiseBusy, raiseNotice, raiseNotRunning, raiseWhichSkill, browseSkillsAction } from './raise-notice';
 import { busyWith, notRunning, NOTHING_TO_COMPACT, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed } from '../utils/notice-words';
 
@@ -57,10 +59,12 @@ export async function runNativeSlashAction(
   if (action.kind !== 'compact') return false;
 
   const hostOwned = getCapabilities().sessionRecord;
+  let unknown = false;
   let result: { ok: true } | { ok: false; reason: string; detail?: string };
   try {
     result = await window.claude.native.compact(sessionId, action.focus);
   } catch (err: any) {
+    unknown = !!err?.outcomeUnknown;
     // Surface the REAL error text rather than inventing a cause.
     result = { ok: false, reason: 'error', detail: err?.message ?? String(err) };
   }
@@ -87,6 +91,9 @@ export async function runNativeSlashAction(
       afterContextTokens: null,
       aborted: true,
     });
+  // WHY no failure card: the connection dropped (a phone was locked) and the computer may well still be compacting. Its record ends the
+  // working card either way once the phone is back; on an older computer, without a record, the line above says it may have failed.
+  if (unknown) return false;
 
   // Can't-do-now refusals: the chat's strip, with the words shared by every notice that means the same thing.
   if (result.reason === 'turn-in-flight') { raiseBusy(sessionId, 'compact-busy', busyWith('compact'), { getSession, stop: () => stopTurn(sessionId) }); return false; }
@@ -118,9 +125,18 @@ export async function runNativeSlashAction(
  */
 async function runNativeClear({ sessionId, dispatch, getSession }: Omit<NativeActionDeps, 'compactionOperationId'>): Promise<boolean> {
   let result: { ok: true } | { ok: false; reason: string; detail?: string };
+  const clears = () => clearMarkerIds(getSession?.(sessionId)?.timeline ?? []);
+  const clearsBefore = clears();
   try {
     result = await window.claude.native.clear(sessionId);
   } catch (err: any) {
+    // WHY not "Couldn't clear": the request went out and only its answer is missing. The "Conversation cleared" line tells; if it is
+    // not here yet, the card says nobody knows and goes when the line arrives (chat-reducer.ts CLEAR_TIMELINE).
+    if (err?.outcomeUnknown) {
+      if (clears().some((id) => !clearsBefore.includes(id))) return true;
+      dispatch({ type: 'CONTROL_FAILURE_CARD', sessionId, op: 'clear', why: 'unanswered', clearsBefore });
+      return false;
+    }
     result = { ok: false, reason: 'error', detail: err?.message ?? String(err) };
   }
 
@@ -130,6 +146,13 @@ async function runNativeClear({ sessionId, dispatch, getSession }: Omit<NativeAc
   if (result.reason === 'not-live') { raiseNotRunning(sessionId, 'clear-not-live', notRunning('clear'), getSession); return false; }
   dispatch({ type: 'CONTROL_FAILURE_CARD', sessionId, op: 'clear', ...(result.detail ? { detail: result.detail } : {}) });
   return false;
+}
+
+/** "Summarise and continue" on the too-long card: compact, then run the model again on what is left. */
+export async function summariseAndContinue(sessionId: string): Promise<void> {
+  if (refusedWhileDisconnected()) return;
+  const result = await window.claude.native.compact(sessionId) as { ok?: boolean } | undefined;
+  if (result?.ok) window.claude.native.continueTurn(sessionId);
 }
 
 /** More buttons than this would not fit the strip; past it the sentence naming the choices is shown instead. */
@@ -214,16 +237,19 @@ export type SlashRoute =
   | { via: 'passthrough' };
 
 export function routeSlashResult(provider: string | undefined, result: DispatcherResult): SlashRoute {
-  // Anything not explicitly native is treated as Claude Code. Routing to a
-  // harness a session may not have would strand the input entirely.
+  // Only native (and an absent provider = Claude Code) are routed by name. WHY: `anything not
+  // native is Claude Code` used to send every other provider's command text to a PTY it does not have.
   const isNative = provider === 'native';
   // A shell session is neither: it has a PTY, but the thing on the other end is
   // the user's shell, not Claude Code. It is grouped with native here so a
   // command's PTY text is REPORTED as unavailable rather than typed into it.
-  const noClaudeCode = isNative || provider === 'shell';
+  const noClaudeCode = isNative || !isClaudeCode(provider); // shell, antigravity and any future provider have no Claude Code PTY
 
   // BEFORE the `handled` check on purpose — see the WHY above.
   if (isNative && result.nativeAction) return { via: 'native', action: result.nativeAction };
+  // An Antigravity chat's Compact and Clear use the same two channels (main sends them to agy). WHY only these two: any other `/name` is
+  // agy's own command or skill and must reach it as typed, never YouCoded's skill runner.
+  if (provider === 'antigravity' && (result.nativeAction?.kind === 'compact' || result.nativeAction?.kind === 'clear')) return { via: 'native', action: result.nativeAction };
   if (!result.handled) return { via: 'passthrough' };
   if (result.alsoSendToPty) {
     // A native session has no PTY, and this command has no harness equivalent

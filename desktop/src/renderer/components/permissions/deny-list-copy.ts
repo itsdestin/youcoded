@@ -8,6 +8,7 @@
 // own family grouping is safe to walk front-to-back.
 import { DESTRUCTIVE_DENY_LIST } from '../../../shared/permission-types';
 import { ruleMatches } from '../../../shared/subject-glob';
+import { withinLimit } from '../../../shared/work-limit';
 import type { FloorStop } from '../../../shared/types';
 
 type DenyFamily = 'deleting' | 'pushing' | 'undoing' | 'admin' | 'formatting';
@@ -67,6 +68,7 @@ const FLOOR_NOTES: Record<FloorStop, string> = {
   // password card follows the Yes, so the note says so rather than surprising.
   admin: "Always asks: this runs with full control of your computer. You'll type your password next",
   'protected-config': "Always asks: this changes a file that controls what the assistant is allowed to do",
+  'runs-unread': "Always asks: this runs something that can't be checked first, such as a download",
   'protected-config-check': "Always asks: this might change a file that controls what the assistant is allowed to do, and it can't be confirmed as read-only",
 };
 
@@ -81,6 +83,8 @@ const FLOOR_COPY: Record<FloorStop, { header: string; subline: string }> = {
   'protected-config': { header: 'Stopped before changing safety settings', subline: `${SUBLINE_BASE} — this changes a file that controls what the assistant is allowed to do.` },
   // WHY a separate card (2026-12-13): the old one claimed a change for every command that merely MENTIONED such a file.
   // This one is for the case where the check cannot tell (a script, an unknown program, input piped to xargs).
+  // WHY its own line (2026-12-17): `curl … | bash` was said to "might change" a settings file, which is not what stopped it.
+  'runs-unread': { header: 'Stopped to check a command', subline: `${SUBLINE_BASE} — this runs something that can't be checked first, such as a download.` },
   'protected-config-check': { header: 'Stopped to check a command', subline: `${SUBLINE_BASE} — this might change a file that controls what the assistant is allowed to do, and it can't be confirmed as read-only.` },
 };
 
@@ -96,7 +100,11 @@ export function adminStopCopy(): { header: string; subline: string } {
   return { header: HEADERS.admin, subline: `This always asks — ${CLAUSES.admin}` };
 }
 
-export function fullAutoStopCopy(command: string | undefined, floorStop?: FloorStop): { header: string; subline: string } {
+// WHY one limit for the whole list: its rules then share one reading of the command, instead of each reading it again.
+export const fullAutoStopCopy = (command: string | undefined, floorStop?: FloorStop): { header: string; subline: string } =>
+  withinLimit(() => stopCopy(command, floorStop), () => stopCopy(undefined, floorStop));
+
+function stopCopy(command: string | undefined, floorStop?: FloorStop): { header: string; subline: string } {
   if (command) {
     for (const rule of DESTRUCTIVE_DENY_LIST) {
       // ruleMatches, not subjectMatches: the engine decides through it, and its

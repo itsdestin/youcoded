@@ -1160,6 +1160,56 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       return next;
     }
 
+    case 'AGY_NOTE': {
+      const session = next.get(action.sessionId);
+      if (!session) return state;
+      // WHY only below the last "Conversation cleared" line: a plan written after a Clear is a new one; editing the note above the line would
+      // change what was said before it and show nothing where the person is reading. Its id then carries the time, so the two stay apart.
+      const cleared = session.timeline.reduce((last, e, i) => (e.kind === 'system-marker' && e.marker.id.startsWith('clear-') ? i : last), -1);
+      const isNote = (id: string) => id === action.markerId || id.startsWith(`${action.markerId}@`);
+      const at = session.timeline.findIndex((e, i) => i > cleared && e.kind === 'system-marker' && isNote(e.marker.id));
+      const entry = at >= 0 ? session.timeline[at] : undefined;
+      const id = entry?.kind === 'system-marker' ? entry.marker.id : cleared >= 0 ? `${action.markerId}@${action.timestamp}` : action.markerId;
+      const marker = { id, timestamp: action.timestamp, label: action.label, variant: 'info' as const };
+      if (at >= 0) {
+        if ((session.timeline[at] as { marker: { label: string } }).marker.label === action.label) return state;
+        const timeline = [...session.timeline];
+        timeline[at] = { kind: 'system-marker', marker };
+        next.set(action.sessionId, { ...session, timeline });
+        return next;
+      }
+      next.set(action.sessionId, { ...session, ...appendSystemMarker(session, marker) });
+      return next;
+    }
+
+    case 'QUEUED_MESSAGE_ADDED': {
+      const session = next.get(action.sessionId);
+      if (!session) return state;
+      if (session.queuedMessages.some((q) => q.queueId === action.queueId)) return state; // one row per send
+      next.set(action.sessionId, { ...session, queuedMessages: [...session.queuedMessages,
+        { queueId: action.queueId, content: action.content, timestamp: action.timestamp, status: 'waiting', ...(action.attachments?.length ? { attachments: action.attachments } : {}) }] });
+      return next;
+    }
+
+    case 'QUEUED_MESSAGE_SETTLED': {
+      const session = next.get(action.sessionId);
+      if (!session) return state;
+      const idx = session.queuedMessages.findIndex((q) => q.queueId === action.queueId);
+      if (idx === -1) return state; // the recorded line already took the row and drew the bubble
+      const without = { ...session, queuedMessages: [...session.queuedMessages.slice(0, idx), ...session.queuedMessages.slice(idx + 1)] };
+      next.set(action.sessionId, localUserMessage(without, { type: 'USER_PROMPT', sessionId: action.sessionId, content: action.content, timestamp: action.timestamp, attachments: action.attachments, sendId: action.sendId }, nextMessageId()));
+      return next;
+    }
+
+    case 'USER_LINE_RETRACTED': {
+      const session = next.get(action.sessionId);
+      if (!session) return state;
+      const idx = session.timeline.findIndex((e) => e.kind === 'user' && e.uuid === action.uuid);
+      if (idx === -1) return state;
+      next.set(action.sessionId, { ...session, timeline: [...session.timeline.slice(0, idx), ...session.timeline.slice(idx + 1)], ...spinnerWithNoTurn(session) });
+      return next;
+    }
+
     // Task 12 (replaces QUEUED_PROMPT_CANCELED): removes a queuedMessages
     // entry by queueId. Dispatched by the strip's Cancel/Edit handlers on
     // BOTH native:queue-remove outcomes (see App.tsx) — success (the row is
@@ -2160,8 +2210,9 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
             ...(patch ? { structuredPatch: patch } : {}),
             ...(bg ? { ccBackground: bg } : {}),
             // The receipt names the helper; the card knows it before the
-            // helper's first line binds (and even if it never does).
-            ...(bg && existing.toolName === 'Agent' && !existing.agentId ? { agentId: action.backgroundTaskId } : {}),
+            // helper's first line binds (and even if it never does). An Antigravity call that
+            // cannot name its helper yet carries its own id, which is nobody's name.
+            ...(bg && existing.toolName === 'Agent' && !existing.agentId && action.backgroundTaskId !== action.toolUseId ? { agentId: action.backgroundTaskId } : {}),
           });
           if (action.resumedTaskId) toolCalls = reopenResumedHelper(session, toolCalls, action.toolUseId, action.resumedTaskId);
           // The background-command list (Bash / Monitor only — helpers have the Subagents chip).
@@ -2565,6 +2616,7 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
             floorStop: action.floorStop,
             permissionMode: action.permissionMode,
             chainsHonoured: action.chainsHonoured,
+            askedBy: { childId: action.specialist.childId, agentType: action.specialist.agentType, title: action.specialist.title },
           };
           const target = inputIdx >= 0 ? inputIdx : nameIdx;
           if (target >= 0) {
@@ -3385,6 +3437,16 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       return next;
     }
 
+    case 'USAGE_CARD_LIMITS': {
+      const session = next.get(action.sessionId);
+      if (!session?.timeline.some((e) => e.kind === 'usage-card' && e.snapshot.entryId === action.entryId)) return state;
+      next.set(action.sessionId, {
+        ...session,
+        timeline: session.timeline.map((e) => (e.kind === 'usage-card' && e.snapshot.entryId === action.entryId ? { ...e, snapshot: { ...e.snapshot, ...action.limits } } : e)),
+      });
+      return next;
+    }
+
     // /compact — inserts spinner card + sets pending flag. Claude Code does the
     // actual summarization via API; we detect completion via transcript shrink
     // OR next turn-complete (see COMPACTION_COMPLETE). Keep existing timeline —
@@ -3514,7 +3576,7 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       next.set(action.sessionId, {
         ...session,
         timeline: appendAbovePending(session.timeline.filter((e) => e.kind !== 'control-failure' || e.id !== id),
-          { kind: 'control-failure', id, op: action.op, ...(action.why ? { why: action.why } : {}), ...(action.detail ? { detail: action.detail } : {}) }),
+          { kind: 'control-failure', id, op: action.op, ...(action.why ? { why: action.why } : {}), ...(action.detail ? { detail: action.detail } : {}), ...(action.clearsBefore ? { clearsBefore: action.clearsBefore } : {}) }),
       });
       return next;
     }
@@ -3574,7 +3636,10 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
         // nothing is destroyed, so a clear the runtime later refuses costs a
         // stray marker rather than a conversation.
         // WHY no marker without an id (sync-fix6): a live native `context-clear` only resets the turn here; the record's `clear` line draws the divider.
-        timeline: id === undefined ? session.timeline : appendAbovePending(session.timeline,
+        // WHY the filter: this line is the answer a clear with a lost connection was waiting for. A line the screen already had is not
+        // (a reconnect may start the chat over and play it again).
+        timeline: id === undefined ? session.timeline : appendAbovePending(
+          session.timeline.filter((e) => e.kind !== 'control-failure' || e.why !== 'unanswered' || e.clearsBefore?.includes(id)),
           { kind: 'system-marker', marker: { id, timestamp: action.timestamp, label: 'Conversation cleared', variant: 'clear' } }),
       });
       return next;

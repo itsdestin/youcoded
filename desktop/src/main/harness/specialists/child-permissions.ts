@@ -6,6 +6,7 @@
 // could not, and usually much less. Pure function over an injected parentDecide,
 // mirroring permission-engine.ts's style (no I/O, no state, testable alone).
 import type { PermissionDecision } from '../../../shared/permission-types';
+import type { Allowance } from '../../../shared/work-limit';
 
 /** Tools that can CHANGE something, for the read-only charter check.
  *
@@ -38,7 +39,7 @@ export interface ChildPermissionInputs {
   /** The parent session's decide() — the full configured stack (preset rules,
    *  the parent's live permission mode, the destructive deny-list, remembered
    *  "Always allow" rules). Built against the PARENT's session id and cwd. */
-  parentDecide: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean }) => Promise<PermissionDecision>;
+  parentDecide: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }) => Promise<PermissionDecision>;
   charter: 'read-only' | 'read-write';
   allowedTools: string[];
   /** True when the user approved this specialist's launch (the Task-tool ask IS
@@ -75,7 +76,7 @@ export interface ChildPermissionInputs {
  */
 export function buildChildDecide(i: ChildPermissionInputs): ChildPermissionInputs['parentDecide'] {
   const allowed = new Set(i.allowedTools);
-  return async (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean }): Promise<PermissionDecision> => {
+  return async (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }): Promise<PermissionDecision> => {
     // 1. Outside the definition's toolset. Named, not silent: the refusal lists
     //    what this specialist DOES have so the model's next step is obvious
     //    (same reasoning as SkillNotFound naming the installed skills).

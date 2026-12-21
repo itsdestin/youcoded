@@ -310,6 +310,40 @@ describe('work that is still running', () => {
   });
 });
 
+describe('Antigravity, which has no list but reports each task', () => {
+  const receipt = (r: Awaited<ReturnType<typeof ready>>, id: string, task: string, toolName: string) =>
+    r.say(id, 'tool-result', { toolUseId: `call-${task}`, toolName, toolResult: '', isError: false, backgroundTaskId: task });
+  const over = (r: Awaited<ReturnType<typeof ready>>, id: string, task: string) => r.say(id, 'background-task', { backgroundTask: { taskIds: [task], status: 'completed' } });
+
+  it('a helper left running keeps the light green until its end notice, then it turns blue and chimes', async () => {
+    const r = await ready();
+    r.records.begin('a'); r.records.followOwnTasks('a');
+    r.start('a'); receipt(r, 'a', 'h1', 'Task'); r.end('a');
+    r.advance(20 * MIN);
+    expect(r.light('a')).toBe('green');
+    over(r, 'a', 'h1');
+    r.advance(READY_GRACE_MS);
+    expect(r.lights.a).toEqual(['gray', 'green', 'blue']);
+    expect(r.world.chimes).toBe(1);
+  });
+
+  it('a command left running holds five minutes at most', async () => {
+    const r = await ready();
+    r.records.begin('a'); r.records.followOwnTasks('a');
+    r.start('a'); receipt(r, 'a', 'c1', 'Bash'); r.end('a');
+    r.advance(5 * MIN - 1);
+    expect(r.light('a')).toBe('green');
+    r.advance(1 + READY_GRACE_MS);
+    expect(r.light('a')).toBe('blue');
+  });
+
+  it('the same receipts in a Claude Code conversation hold nothing: its own list decides', async () => {
+    const r = await ready();
+    r.start('a'); receipt(r, 'a', 'h1', 'Task'); r.end('a');
+    expect(r.light('a')).toBe('blue');
+  });
+});
+
 describe('the saved record', () => {
   it('brings back an unseen reply after a restart, under the conversation and not the session id', async () => {
     const first = await ready({ conversationOf: () => 'conv' });

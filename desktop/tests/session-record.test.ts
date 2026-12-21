@@ -304,9 +304,9 @@ describe('live facts and the summary', () => {
 });
 
 describe('what is carried', () => {
-  it('lists the eleven session-scoped pushes', () => {
+  it('lists the twelve session-scoped pushes', () => {
     expect([...SESSION_SCOPED_PUSHES].sort()).toEqual([
-      'hook:event', 'native:model-state', 'native:permission-mode', 'native:session-context', 'native:shell-event',
+      'agy:side-update', 'hook:event', 'native:model-state', 'native:permission-mode', 'native:session-context', 'native:shell-event',
       'session:live', 'session:meta-changed', 'session:permission-mode', 'specialists:event', 'transcript:event', 'transcript:shrink',
     ]);
   });

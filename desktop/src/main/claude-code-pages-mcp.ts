@@ -19,6 +19,7 @@
 // redraws in place.
 //
 // Desktop only: Pages do not run on Android yet.
+import type { ToolServerConfig } from './agy/tool-files';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -332,7 +333,7 @@ export function setPersonalPagesRoot(fn: () => string | null): void { personalPa
 /** The Personal space's Pages/ folder, or null before sync spaces are set up. */
 export function personalPagesRoot(): string | null { try { return personalPagesProvider(); } catch { return null; } }
 
-export interface PagesMcpDeployment { serverPath: string; configPath: string; allowedTools: string[] }
+export interface PagesMcpDeployment { serverPath: string; configPath: string; /** What the config file holds. */ servers: Record<string, ToolServerConfig>; allowedTools: string[] }
 
 /** Configs from an earlier run of the app are swept once per process; a crash
  *  would otherwise leave one behind per session. */
@@ -353,10 +354,11 @@ export function deployClaudeCodePagesMcp(baseDir: string, nodePath: string, root
     try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ }
   }
   fs.mkdirSync(dir, { recursive: true });
-  const serverPath = path.join(dir, 'pages-mcp.js');
+  // WHY `.cjs`: see claude-code-mcp.ts (a home folder that declares its JavaScript as modules).
+  const serverPath = path.join(dir, 'pages-mcp.cjs');
   fs.writeFileSync(serverPath, PAGES_SERVER_JS, 'utf8');
   const configPath = path.join(dir, `mcp-config-${randomBytes(4).toString('hex')}.json`);
   const config = { mcpServers: { [PAGES_MCP_SERVER_ID]: { type: 'stdio', command: nodePath, args: [serverPath], env: { [ROOTS_ENV]: JSON.stringify(clean) } } } };
   fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
-  return { serverPath, configPath, allowedTools: [...PAGES_MCP_READ_TOOLS] };
+  return { serverPath, configPath, servers: config.mcpServers, allowedTools: [...PAGES_MCP_READ_TOOLS] };
 }

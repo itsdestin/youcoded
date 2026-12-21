@@ -67,4 +67,12 @@ describe('buildSessionCreateArgs', () => {
     // and is one refactor away from not being.
     expect(buildSessionCreateArgs({ name: 'n', cwd: '/p', runtime: 'claude' }).skipPermissions).toBe(false);
   });
+
+  // Review fix (task 40): the level picked on an unopened Antigravity chat rides to its resume; the other engines never carry one.
+  it('carries an effort only for Antigravity', () => {
+    expect(buildSessionCreateArgs({ name: 'n', cwd: '/p', runtime: 'antigravity', resumeSessionId: 'r', effort: 'low' }).effort).toBe('low');
+    expect('effort' in buildSessionCreateArgs({ name: 'n', cwd: '/p', runtime: 'antigravity' })).toBe(false);
+    expect('effort' in buildSessionCreateArgs({ name: 'n', cwd: '/p', runtime: 'claude', effort: 'low' })).toBe(false);
+    expect('effort' in buildSessionCreateArgs({ name: 'n', cwd: '/p', runtime: 'native', binding: { providerId: 'p', modelId: 'm' }, effort: 'low' })).toBe(false);
+  });
 });

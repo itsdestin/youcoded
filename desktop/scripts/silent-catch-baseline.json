@@ -601,8 +601,7 @@
     "handler": 1
   },
   "main/ipc/native.ts": {
-    "insideSkillsRoot": 1,
-    "handler": 1
+    "insideSkillsRoot": 1
   },
   "main/ipc/provider.ts": {
     "providerListWithCounts": 1
@@ -1231,9 +1230,6 @@
   },
   "renderer/components/EngineCard.tsx": {
     "copyCommand": 1
-  },
-  "renderer/components/FirstRunView.tsx": {
-    "FirstRunView": 1
   },
   "renderer/components/FolderSwitcher.tsx": {
     "FolderSwitcher": 1

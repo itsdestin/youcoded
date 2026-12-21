@@ -79,6 +79,21 @@ export function useStreamingGate(sessionId: string): boolean {
   return useSyncExternalStore(subscribe, getSnapshot);
 }
 
+/**
+ * An Antigravity chat is compacting. WHY the Stop button also shows then: the compaction is a turn of agy's that can take minutes, the chat
+ * refuses messages meanwhile, and a phone has no Escape key. Only Antigravity: the other chat types' compaction is unchanged.
+ */
+export function isAgyCompacting(session: Pick<SessionChatState, 'compactionPending'>, provider: string | undefined): boolean {
+  return provider === 'antigravity' && !!session.compactionPending;
+}
+
+export function useAgyCompacting(sessionId: string, provider: string | undefined): boolean {
+  const store = useChatStore();
+  const getSnapshot = useCallback(() => isAgyCompacting(store.getSession(sessionId), provider), [store, sessionId, provider]);
+  const subscribe = useCallback((cb: () => void) => store.subscribeSession(sessionId, cb), [store, sessionId]);
+  return useSyncExternalStore(subscribe, getSnapshot);
+}
+
 // Whether the in-flight turn is actually WORKING, as opposed to merely not over.
 // Drives the stop button's motion, never its visibility (questions deck
 // stop-button-alive-questions, 2026-09-10): motion says "busy", so it must stop

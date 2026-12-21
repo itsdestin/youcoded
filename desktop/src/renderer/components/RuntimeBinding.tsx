@@ -79,7 +79,8 @@ export function usePreset({ active, cwd }: { active: boolean; cwd: string }): {
 // can hide ITS OWN Claude-alias model selector when the native runtime is chosen
 // (that selector's styling differs per form, so it stays form-local).
 
-export type Runtime = 'claude' | 'native';
+// WHY three: 'antigravity' is a chat run by Antigravity's own agent (no PTY, no YouCoded harness); the form carries no binding for it.
+export type Runtime = 'claude' | 'native' | 'antigravity';
 export interface Binding { providerId: string; modelId: string }
 
 interface ProviderRow { id: string; type: string; label: string; ready: boolean }
@@ -100,6 +101,11 @@ export function loadLastBinding(): Binding | null {
 // Persist the effective binding on a successful native create (both forms call this).
 export function persistLastBinding(binding: Binding): void {
   try { localStorage.setItem('youcoded-last-binding', JSON.stringify(binding)); } catch { /* storage full/blocked — non-fatal */ }
+}
+
+/** The remembered model can no longer start. */
+export function forgetLastBinding(): void {
+  try { localStorage.removeItem('youcoded-last-binding'); } catch { /* benign: storage blocked, so nothing was remembered either */ }
 }
 
 // Native runtime is gated on the screen's `nativeSessions` capability — with a single
@@ -148,15 +154,16 @@ function isNativeSupported(): boolean {
 export function defaultRuntime(): Runtime {
   if (!getCapabilities().claudeCode) return 'native';
   try {
-    if (localStorage.getItem('youcoded-runtime-default') === 'native') return 'native';
+    const saved = localStorage.getItem('youcoded-runtime-default');
+    if (saved === 'native' || saved === 'antigravity') return saved;
   } catch { /* storage blocked -- fall through to the base state */ }
   return 'claude';
 }
 
 // The ONLY writer of the runtime-default key (the ast-grep rule
 // runtime-default-key-single-owner pins that). The
-// first-run completion path calls it with 'native' when setup finished through
-// ChatGPT; nothing else should decide the install-wide default.
+// first-run completion path (remember-setup-choice.ts) calls it with the assistant setup ended on;
+// nothing else should decide the install-wide default.
 export function persistRuntimeDefault(runtime: Runtime): void {
   try { localStorage.setItem('youcoded-runtime-default', runtime); } catch { /* storage full/blocked -- non-fatal */ }
 }
@@ -270,7 +277,8 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
   // providerId guard) so a stale id on a still-ready provider whose catalog no
   // longer lists it can't create a session bound to a model the <select> can't
   // display. Freeform ids pass through as typed.
-  const selectedModelId = !binding
+  // An empty modelId = setup chose the provider before its models were known: again a starting point, so that provider's first model.
+  const selectedModelId = !binding?.modelId
     ? (providerModels[0]?.id ?? '')
     : ((binding.providerId === selectedProviderId && binding.modelId
         && (needsFreeformModel || providerModels.some((m) => m.id === binding.modelId)))

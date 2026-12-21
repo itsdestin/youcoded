@@ -21,6 +21,7 @@
 // needs no packaging step and no asar unpacking — the app writes it out, and
 // the plain node process Claude Code spawns reads it from a real directory.
 // Android runs this same code (there is no second copy; claude-code-mcp.test.ts says so).
+import type { ToolServerConfig } from './agy/tool-files';
 import fs from 'fs';
 import path from 'path';
 import { CLAUDE_CODE_LINK_TOOL, CLAUDE_CODE_MCP_SERVER_ID } from '../shared/send-user-link';
@@ -218,6 +219,8 @@ export interface ClaudeCodeMcpDeployment {
   serverPath: string;
   /** The --mcp-config file naming that server. */
   configPath: string;
+  /** The same servers as the config file holds, for a caller that does not pass a file (Antigravity). Holds secrets where the file does: never log it. */
+  servers: Record<string, ToolServerConfig>;
   /** The exact CLI flags to append when spawning `claude`. */
   args: string[];
 }
@@ -241,8 +244,10 @@ export function deployClaudeCodeLinkMcp(baseDir: string, nodePath: string): Clau
   const dir = path.join(baseDir, CLAUDE_CODE_MCP_DIR);
   fs.mkdirSync(dir, { recursive: true });
 
-  const serverPath = path.join(dir, 'send-user-link-mcp.js');
-  fs.writeFileSync(serverPath, LINK_SERVER_JS, 'utf8');
+  // WHY `.cjs` (the Pages, comments and Browser servers too): a `package.json` with "type": "module" in any folder above, such as the
+  // person's home folder, makes node read every `.js` below it as a module. Those three use `require`, so they could not start and the
+  // chat silently had no such tools. This one uses none and did start; it is named alike so there is one rule.
+  const serverPath = path.join(dir, 'send-user-link-mcp.cjs');
 
   const configPath = path.join(dir, 'mcp-config.json');
   const config = {
@@ -250,10 +255,20 @@ export function deployClaudeCodeLinkMcp(baseDir: string, nodePath: string): Clau
       [CLAUDE_CODE_MCP_SERVER_ID]: { type: 'stdio', command: nodePath, args: [serverPath] },
     },
   };
-  fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf8');
+  // WHY written beside and then moved over: every chat rewrites these two shared files, and another chat's server may be reading them at
+  // that moment; written in place it could read half a file.
+  for (const [file, content] of [[serverPath, LINK_SERVER_JS], [configPath, JSON.stringify(config, null, 2)]]) {
+    const fresh = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(fresh, content, 'utf8');
+    try { fs.renameSync(fresh, file); } catch {
+      // Windows refuses to replace a file another program has open: write it in place, as before.
+      fs.rmSync(fresh, { force: true });
+      fs.writeFileSync(file, content, 'utf8');
+    }
+  }
 
   // A FILE path, not inline JSON: --mcp-config accepts either, but these args
   // reach node-pty, which re-joins them into a single command line on Windows.
   // A path carries no quotes or braces that have to survive that; JSON does.
-  return { serverPath, configPath, args: ['--mcp-config', configPath, '--allowedTools', CLAUDE_CODE_LINK_TOOL] };
+  return { serverPath, configPath, servers: config.mcpServers, args: ['--mcp-config', configPath, '--allowedTools', CLAUDE_CODE_LINK_TOOL] };
 }

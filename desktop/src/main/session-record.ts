@@ -57,6 +57,9 @@ const SEEN_UUIDS_MAX = 512;
 const SENDS_MAX = 500;
 /** Workflows whose latest progress a session's record keeps for a late screen (deck C-6: two at once is rare). */
 const WORKFLOWS_KEPT = 8;
+/** The `agy:side-update` kinds that stay true until the next one: a screen that opens later is handed the last of each (a command list, a context size,
+ *  the model). The others are one moment's news (a note in the chat). `config` first: once it names a mode, the older `mode` message says nothing. */
+const AGY_LASTING = ['config', 'mode', 'usage', 'commands', 'mode-later'] as const;
 /** Ids of sessions that ended, so a late event cannot resurrect a dead session's record. */
 const TOMBSTONES_MAX = 256;
 
@@ -65,7 +68,7 @@ const TOMBSTONES_MAX = 256;
 export const SESSION_SCOPED_PUSHES = [
   'transcript:event', 'transcript:shrink', 'hook:event', 'specialists:event',
   'native:shell-event', 'native:session-context', 'native:permission-mode', 'native:model-state',
-  'session:meta-changed',
+  'agy:side-update', 'session:meta-changed',
   // One-core R5-4a: the shared lines and live facts (queue, model, dividers, compaction spinner, prompt cards), and the permission mode a
   // Claude Code session's host now reads from its terminal.
   'session:live', 'session:permission-mode',
@@ -205,6 +208,9 @@ interface ReplyWork {
   helpers: Set<string>;
   /** Native background commands running now that the assistant has not been reminded about. */
   shells: Map<string, number>;
+  /** Antigravity's running helpers and commands, by task id: it has no list, only a receipt and an end notice for each. Set only for an
+   *  Antigravity conversation. WHY not Claude Code too: it writes no end notice for a command somebody stopped, so that one would hold for ever. */
+  ownTasks?: Map<string, { command: boolean; startedAt: number }>;
   /** This Claude Code sends its list of running work when it stops. */
   sendsList: boolean;
   /** ...and that list has been read for the current turn. */
@@ -262,6 +268,8 @@ interface Rec {
   /** The "Started with …" record as last published (native:session-context). WHY: a Claude Code session has no host to ask, so a fill
    *  (whose SESSION_FILL_RESET clears the screen's copy) could only get it back from here — without this the banner vanished on open. */
   sessionContext?: unknown;
+  /** The last word of each lasting fact an Antigravity chat reports (its side updates), by kind: see AGY_LASTING. */
+  agySide: Map<string, Record<string, unknown>>;
   /** A native model reached 'loaded' at some point. WHY (sync-fix3 review): the screen's Reload button needs it, and a screen that opens late never saw that state. */
   modelEverLoaded: boolean;
   facts: Omit<SessionFacts, 'awaitingCount' | 'queued'>;
@@ -332,6 +340,12 @@ export class SessionRecords {
     if (rec) this.announceIfChanged(sessionId, rec);
   }
 
+  /** An Antigravity conversation: its own receipts and end notices say what still runs (ReplyWork.ownTasks). */
+  followOwnTasks(sessionId: string): void {
+    const rec = this.records.get(sessionId);
+    if (rec) rec.reply.ownTasks ??= new Map();
+  }
+
   sessionIds(): string[] { return [...this.records.keys()]; }
 
   /** Claude Code's stop hook was read (running-work-tracker.ts): the turn that just ended needs to wait no longer. */
@@ -367,6 +381,8 @@ export class SessionRecords {
     let recheckAt: number | undefined;
     const until = (at: number): boolean => { if (at <= now) return false; recheckAt = Math.min(recheckAt ?? at, at); return true; };
     if (!held) for (const startedAt of w.shells.values()) if (startedAt >= w.startedAt) { held = true; break; }
+    // The same five minutes for a command as Claude Code's: nothing would end a preview server's hold here either.
+    for (const t of w.ownTasks?.values() ?? []) if (!t.command || (t.startedAt >= w.startedAt && until(t.startedAt + COMMAND_HOLD_MS))) held = true;
     const items = (rec.runningWork as RunningWork | undefined)?.items ?? [];
     for (const item of items) {
       if (item.kind === 'agent' || item.kind === 'workflow') held = true;
@@ -476,7 +492,7 @@ export class SessionRecords {
       epoch: randomBytes(8).toString('hex'),
       headSeq: 0, ring: [], ringBytes: 0, tail: [], tailBytes: 0, pty: { chunks: [], length: 0, base: 0 }, oversize: 0,
       asks: new Map(), passwordAsks: new Set(), prompts: new Map(), promptAt: new Map(), terminalMode: null, compacting: null,
-      runningTools: new Set(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, browserAsk: null, modelEverLoaded: false,
+      runningTools: new Set(), agySide: new Map(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, browserAsk: null, modelEverLoaded: false,
       facts: {
         working: false, attention: 'ok', reportedAttention: null, hasHistory: false,
         lastActivityAt: this.now(), permissionMode: null, model: null, modelState: null,
@@ -830,6 +846,9 @@ export class SessionRecords {
     const out: Array<{ type: string; payload: unknown }> = [];
     if (rec.sessionContext) out.push({ type: 'native:session-context', payload: { sessionId, context: rec.sessionContext } });
     if (rec.facts.model) out.push({ type: 'session:live', payload: { sessionId, kind: 'model', model: rec.facts.model } });
+    // Antigravity says its model, level, mode, context size and commands only when they change; a window or phone that opens later needs the last word (WHY the mode
+    // matters most: without it the screen could not show that this chat is in Auto). It never becomes `permissionMode`: see agy-model-types.ts.
+    for (const kind of AGY_LASTING) { const update = rec.agySide.get(kind); if (update) out.push({ type: 'agy:side-update', payload: { sessionId, update } }); }
     if (rec.nativeStartup) out.push({ type: 'session:live', payload: { sessionId, kind: 'native-startup', state: rec.nativeStartup } });
     if (rec.terminalMode) out.push({ type: 'session:permission-mode', payload: { sessionId, mode: rec.terminalMode } });
     // A native session's local-model state (sync-fix3): the host pushes it only when it CHANGES, so a screen that opens later (a phone, a second
@@ -949,6 +968,7 @@ export class SessionRecords {
 
   private fold(rec: Rec, type: string, payload: unknown): void {
     const f = rec.facts;
+    if (type === 'agy:side-update') { this.foldAgySide(rec, asObject(asObject(payload).update)); return; }
     if (type === 'native:session-context') { rec.sessionContext = asObject(payload).context ?? null; return; }
     if (type === 'native:permission-mode') {
       const mode = asObject(payload).mode;
@@ -1046,7 +1066,11 @@ export class SessionRecords {
         // A started tool is "running" until its result lands (the reducer's tool status), which switches the stuck check off (R5-4b).
         if (typeof d.toolUseId === 'string' && d.toolUseId) {
           if (ev.type === 'tool-use') { if (rec.runningTools.size < OPEN_ASKS_MAX) rec.runningTools.add(d.toolUseId); }
-          else rec.runningTools.delete(d.toolUseId);
+          else {
+            rec.runningTools.delete(d.toolUseId);
+            const task = d.backgroundTaskId ?? d.resumedTaskId;
+            if (rec.reply.ownTasks && typeof task === 'string' && task && rec.reply.ownTasks.size < OPEN_ASKS_MAX) rec.reply.ownTasks.set(task, { command: d.toolName === 'Bash', startedAt: this.now() });
+          }
         }
         return;
       case 'turn-complete':
@@ -1055,6 +1079,11 @@ export class SessionRecords {
         if (rec.reply.sendsList && !rec.reply.stopRead) rec.reply.listWaitUntil = this.now() + STOP_LIST_WAIT_MS;
         return;
       case 'background-task':
+        if (rec.reply.ownTasks) {
+          const ids = asObject(d.backgroundTask).taskIds;
+          if (!stamped && Array.isArray(ids)) for (const id of ids) rec.reply.ownTasks.delete(id as string);
+          return; // nothing on record shows Antigravity starting a turn by itself, so there is no answer to wait for
+        }
         // Claude Code answers this with a turn of its own; a task somebody stopped gets no answer.
         if (stamped || asObject(d.backgroundTask).status === 'stopped') return;
         rec.reply.woken = true;
@@ -1083,6 +1112,24 @@ export class SessionRecords {
       default:
         return;
     }
+  }
+
+  private foldAgySide(rec: Rec, update: Record<string, any>): void {
+    if (update.kind === 'message-undelivered') {
+      // WHY: agy turned the message down after its line was published. The screens that are open took it back; a screen that opens later
+      // is filled from this tail, and must not show as sent something the assistant never got.
+      rec.tail = rec.tail.filter((t) => {
+        const e = asObject(t.payload);
+        const gone = t.type === 'transcript:event' && e.type === 'user-message' && e.uuid === update.uuid;
+        if (gone) rec.tailBytes -= t.bytes;
+        return !gone;
+      });
+      return;
+    }
+    if (!(AGY_LASTING as readonly string[]).includes(update.kind)) return;
+    // WHY merged for `usage`: agy may send only one of its two numbers, and the screen keeps the other (agy-side-store.ts).
+    const known = Object.fromEntries(Object.entries(update).filter(([, v]) => v !== undefined));
+    rec.agySide.set(update.kind, update.kind === 'usage' ? { ...rec.agySide.get('usage'), ...known } : update);
   }
 
   /** The shared lines and live facts (R5-4a). Only what a screen that opens LATER still needs is kept; a divider is just a numbered event. */

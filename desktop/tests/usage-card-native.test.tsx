@@ -344,3 +344,20 @@ describe('UsageCard context row — remaining, not used', () => {
     });
   });
 });
+
+describe('UsageCard lines-changed total', () => {
+  it('says beside the total when a large change was left out, and nothing when none was', () => {
+    const { container, unmount } = render(<UsageCard snapshot={{ ...nativeSnapshot, largeChangesLeftOut: 1 }} />);
+    expect(container).toHaveTextContent('lines changed · 1 large change not counted');
+    unmount();
+    const two = render(<UsageCard snapshot={{ ...nativeSnapshot, largeChangesLeftOut: 2 }} />);
+    expect(two.container).toHaveTextContent('2 large changes not counted');
+    two.unmount();
+    expect(render(<UsageCard snapshot={nativeSnapshot} />).container).not.toHaveTextContent('not counted');
+  });
+
+  it('shows the total with the note when the only edit was large', () => {
+    const { container } = render(<UsageCard snapshot={{ ...nativeSnapshot, linesAdded: null, linesRemoved: null, largeChangesLeftOut: 1 }} />);
+    expect(container).toHaveTextContent('lines changed · 1 large change not counted');
+  });
+});

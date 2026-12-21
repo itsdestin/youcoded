@@ -42,7 +42,9 @@ function emptyState(): WelcomeBackState {
   return { version: 1, open: {}, offer: [] };
 }
 
-const VALID_PROVIDERS: readonly WelcomeBackProvider[] = ['claude', 'native'];
+// WHY Antigravity too (round-2 fault 3): the close dialog offered "Resume on Next Launch?" for Antigravity chats, then this list dropped them,
+// so nothing came back. Reopening one goes through the same path as the Resume list (its first-use notice and sign-in included).
+const VALID_PROVIDERS: readonly WelcomeBackProvider[] = ['claude', 'native', 'antigravity'];
 
 function asEntry(value: unknown): WelcomeBackEntry | null {
   const e = value as Partial<WelcomeBackEntry> | null;

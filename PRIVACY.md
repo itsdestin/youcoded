@@ -10,8 +10,8 @@ If anything here does not match what the app actually does, the app is wrong and
 
 ## 1. The short version
 
-- **YouCoded does not receive your conversations.** What you type to an AI goes straight from your device to the AI company you chose (Anthropic through Claude Code, or OpenRouter, OpenAI, Google, or another service you set up). YouCoded's servers never see it.
-- **The AI companies have their own rules.** They may keep, review or log what you send under their own terms. We cannot see or delete it.
+- **YouCoded does not receive your conversations.** What you type to an AI goes straight from your device to the AI company you chose (Anthropic through Claude Code, Google through Antigravity, or OpenRouter, OpenAI, Google, or another service you set up). YouCoded's servers never see it.
+- **The AI companies have their own rules.** They may keep, review or log what you send under their own terms. We cannot see or delete it. Under Google's terms, people working for Google may read your Antigravity chats, so don't share confidential information in them.
 - **Local models stay on your device.** If a model runs entirely on your computer, nothing is sent to a cloud AI company.
 - **Your passwords and keys stay on your device.** Your AI sign-ins and API keys are stored on your device. (One exception, explained in 3.2: when you sign in to a YouCoded account, GitHub briefly hands our server a sign-in code for your public profile. We keep only your name, avatar and ID, never the code or your password.)
 - **Everything is optional except a few quiet background checks.** Without a YouCoded account, the only things YouCoded's own servers learn about you are a once-a-day "this version of the app is being used" count (you can turn it off), and ordinary requests to read the marketplace list.
@@ -26,7 +26,7 @@ YouCoded's servers do **not** receive:
 
 - What you type to an AI, or what the AI answers.
 - The contents of your files, projects, journal, encyclopedia or notes.
-- Your Claude, ChatGPT or other AI sign-in tokens, your API keys, or your passwords.
+- Your Claude, ChatGPT, Antigravity or other AI sign-in tokens, your API keys, or your passwords.
 - Your email address or real name. (We receive your GitHub username and the display name and avatar on your GitHub profile if you sign in. If your GitHub profile shows your real name, we receive that.)
 - Which plugins you run or which themes you wear. (If you are signed in, we do learn which plugins you have **installed** and which themes you **liked**. See 3.3.)
 
@@ -149,7 +149,7 @@ When you turn on sync or backup, copies of your data go to places **you** own:
 
 Sync and backup are not available in the iPhone app.
 
-YouCoded's servers are not a destination. But please remember: your **conversations are part of the Personal space**, so once sync is on they sit in your private GitHub repository and become subject to GitHub's terms and your GitHub account's security. Keep your GitHub account protected. The sign-in the app stores to do this (a GitHub token with permission to read and write your repositories) stays on your device.
+YouCoded's servers are not a destination. But please remember: your **conversations are part of the Personal space**, so once sync is on they sit in your private GitHub repository and become subject to GitHub's terms and your GitHub account's security. Keep your GitHub account protected. Antigravity chats are the exception: in this version they stay on the computer where you had them, and neither the chats nor their names sync. The sign-in the app stores to do this (a GitHub token with permission to read and write your repositories) stays on your device.
 
 ### 3.8 Bug reports and feedback (only when you send one)
 
@@ -167,13 +167,13 @@ These fetch public files. They do not send anything about you beyond what any we
 - **Announcements and changelog.** An announcement file is fetched from GitHub at launch and hourly while the app runs, and the changelog when you open it.
 - **Marketplace, themes, integrations, model lists, search settings.** Public lists and files from `raw.githubusercontent.com` and `api.youcoded.ai` (marketplace), plus public model lists from `models.dev` and OpenRouter.
 - **Theme fonts.** If a theme uses a Google web font in the document editors, the app downloads the font from Google Fonts.
-- **Setup downloads.** First-run setup downloads Claude Code (from claude.ai), Node.js (nodejs.org), and the GitHub command line tool and Git for Windows (from GitHub). The Android app carries Claude Code and the programs it needs inside the app and downloads none of them at setup. The iPhone app runs Claude Code inside a small Linux system that is part of the app; the first time that starts, it downloads Claude Code (from claude.ai) and a few standard programs such as Git and Python (from Alpine Linux's public package servers). Voice input and local-AI models are downloaded from Hugging Face, npm and GitHub, only if you choose them.
+- **Setup downloads.** First-run setup downloads Claude Code (from claude.ai), Node.js (nodejs.org), and the GitHub command line tool and Git for Windows (from GitHub). Setup also offers Antigravity, which comes from Google. The Android app carries Claude Code and the programs it needs inside the app and downloads none of them at setup. The iPhone app runs Claude Code inside a small Linux system that is part of the app; the first time that starts, it downloads Claude Code (from claude.ai) and a few standard programs such as Git and Python (from Alpine Linux's public package servers). Voice input and local-AI models are downloaded from Hugging Face, npm and GitHub, only if you choose them.
 
 ### 3.10 Features you choose that talk to other companies
 
 Whatever you connect sends data to that company, under that company's policy:
 
-- **AI providers** you add (Anthropic, OpenAI/ChatGPT, Google, OpenRouter, other endpoints): they receive your prompts and what you attach.
+- **AI providers** you add (Anthropic, OpenAI/ChatGPT, Google, OpenRouter, other endpoints): they receive your prompts and what you attach. If you use Antigravity, YouCoded adds a small plugin to it that reports progress back to YouCoded on the same computer.
 - **Web search** (DuckDuckGo by default, Exa or Tavily if you add a key): your search words.
 - **The built-in browser**: websites you visit see you as any browser would.
 - **Plaid** (banking page), **Google Drive via rclone**, **MCP servers**, **Home Assistant**, and other integrations: each receives what it needs to do the job.
@@ -205,7 +205,7 @@ Each has its own policy for what it does with the data it receives:
 
 - **Cloudflare** hosts YouCoded's server, database, the live connections (online status, sync signals), the daily count store, the safety check on reviews, and the game rooms. It sees every request, including your internet address, and keeps request logs. Cloudflare keeps YouCoded's server logs for 3 days. [Cloudflare's privacy policy](https://www.cloudflare.com/privacypolicy/).
 - **GitHub** hosts the app's source code and releases, the marketplace and theme lists, and the sign-in; and it holds your private sync repositories and any bug report you send. [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
-- **Anthropic**, **OpenAI**, **Google**, **OpenRouter** (and the models behind it) and other AI providers you choose receive your prompts. [Anthropic](https://www.anthropic.com/privacy), [OpenAI](https://openai.com/consumer-privacy/), [OpenRouter data collection](https://openrouter.ai/docs/guides/privacy/data-collection).
+- **Anthropic**, **OpenAI**, **Google**, **OpenRouter** (and the models behind it) and other AI providers you choose receive your prompts. [Anthropic](https://www.anthropic.com/privacy), [OpenAI](https://openai.com/consumer-privacy/), [Google Antigravity terms](https://antigravity.google/terms), [OpenRouter data collection](https://openrouter.ai/docs/guides/privacy/data-collection).
 - **Google (Drive, Fonts)**, **Apple (iCloud)** if you choose them.
 - **Hugging Face, npm, Node.js**: download sources for optional components.
 - **Exa, Tavily, DuckDuckGo, Plaid** and any MCP servers or integrations you connect.
