@@ -2075,7 +2075,7 @@ async function runShutdown(): Promise<void> {
   // A second before-quit listener would run on only two of the three routes and
   // leave a 1.14 GB speech process behind on the third.
   try { shutdownVoiceHandlers(); } catch {}
-  try { shutdownTts(); } catch {} // the read-aloud voice's own process (card 267 task 9)
+  try { shutdownTts(); } catch {} // benign: quitting; the read-aloud voice process (card 267 task 9) also ends with the app
   const sessionsStopped = shutdownStep('sessions', () => sessionManager.destroyAll());
   const hooksStopped = shutdownStep('hooks', () => hookRelay.stop());
   const remoteStopped = shutdownStep('remote', () => remoteServer.stop());

@@ -191,7 +191,7 @@ export class VoiceAssets {
     if (running) return running;
     const p = (async () => {
       // WHY wait for voice typing's own install: both unpack the runtime into one folder, and each deletes the other's scratch.
-      await this.inFlight?.catch(() => {});
+      await this.inFlight?.catch(() => {}); // benign: waiting for the earlier install to settle; its own caller already got its error
       await this.runInstallFileSet(set, onProgress);
     })().finally(() => this.fileSetInFlight.delete(set.id));
     this.fileSetInFlight.set(set.id, p);

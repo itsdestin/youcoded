@@ -43,7 +43,7 @@ export async function downloadToFile(
     }
     if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
       const next = new URL(res.headers.get('location')!, current).toString();
-      await res.body?.cancel().catch(() => {});
+      await res.body?.cancel().catch(() => {}); // benign: closing a body we are done with
       if (hop === MAX_HOPS) throw fail('The video link redirected too many times, so it was not downloaded.', `Stopped after ${MAX_HOPS} redirects`, key);
       current = next; continue;
     }
@@ -51,12 +51,12 @@ export async function downloadToFile(
   }
   const r = res!;
   if (r.status < 200 || r.status >= 300 || !r.body) {
-    let text = ''; try { text = await r.text(); } catch { /* the status is what matters */ }
+    let text = ''; try { text = await r.text(); } catch { /* benign: the status is what matters */ }
     throw new MediaProviderError('unknown', `The video could not be downloaded (HTTP ${r.status}).`, describeFailure(r.status, text, tryJson(text), key));
   }
   const type = (r.headers.get('content-type') ?? '').toLowerCase();
   if (!type.startsWith('video/')) {
-    await r.body.cancel().catch(() => {});
+    await r.body.cancel().catch(() => {}); // benign: closing a body we are done with
     throw fail('The download was not a video.', `HTTP ${r.status}; content-type: ${type || 'none'}`, key);
   }
   const part = `${dest}.part`;
@@ -70,7 +70,7 @@ export async function downloadToFile(
     if (bytes === 0) throw fail('The video download was empty.', `HTTP ${r.status}; content-type: ${type}; 0 bytes`, key);
     await rename(part, dest);
   } catch (e) {
-    await rm(part, { force: true }).catch(() => {});
+    await rm(part, { force: true }).catch(() => {}); // benign: deleting a half-written file; a leftover is harmless
     if ((e as Error)?.name === 'AbortError') throw new MediaAbortError(true);
     if (e instanceof MediaProviderError) throw e;
     throw fail('The video download was interrupted.', `${(e as Error)?.name ?? 'Error'}: ${(e as Error)?.message ?? e}`, key);

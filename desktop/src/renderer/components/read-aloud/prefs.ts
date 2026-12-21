@@ -32,7 +32,7 @@ export const readAloudPrefs = {
   async set(patch: Partial<ReadAloudSettings>): Promise<ReadAloudSettings> {
     if (readAloudPrefs.ownsBackendPrefs()) return (await window.claude.media.prefsSet(patch)).readAloud;
     const next = { ...readLocal(), ...patch };
-    try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* private mode: the choice lasts until the page closes */ }
+    try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* benign: private mode: the choice lasts until the page closes */ }
     return next;
   },
 };

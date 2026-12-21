@@ -139,7 +139,7 @@ export class CloudReadAloud {
   }
   private async releaseUnused(readId: string, r: Reading) {
     this.clear(readId, r);
-    await this.d.ledger.release(r.chatKey, r.chargeId).catch(() => {});
+    await this.d.ledger.release(r.chatKey, r.chargeId).catch(() => {}); // benign: releasing a charge hold; the ledger repairs an unreleased hold on its next check
   }
 
   /** Steps 0, 2, 3: find the account, estimate, reserve against the limit (the limit card shows if it would pass). */
@@ -172,7 +172,7 @@ export class CloudReadAloud {
     }
     // WHY written before the request leaves: a crash after this point is "may have been charged", never a lost charge.
     try { await this.d.ledger.markSent(chatKey, chargeId); }
-    catch (e) { await this.d.ledger.release(chatKey, chargeId).catch(() => {}); return { ok: false, error: `Not read: ${(e as Error)?.message ?? String(e)}. Nothing was charged.`, kind: 'failed' }; }
+    catch (e) { await this.d.ledger.release(chatKey, chargeId).catch(() => {}); return { ok: false, error: `Not read: ${(e as Error)?.message ?? String(e)}. Nothing was charged.`, kind: 'failed' }; } // benign: releasing a charge hold; the ledger repairs an unreleased hold on its next check, and the real error is returned
     const r: Reading = { chatKey, chargeId, rowId: pick.row.id, maker: pick.maker, voice: pick.voice, key: pick.key, spentUsd: 0, reservedUsd: offer.est.usd, nextFrom: req.from, inFlight: false, ended: false, timer: null, sentences };
     this.readings.set(req.readId, r);
     return r;

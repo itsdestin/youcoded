@@ -168,7 +168,7 @@ export class TtsService {
     // WHY not while the page has no room: the voice is then waiting for the page, not stuck.
     if (!this.worker || this.outstanding === 0 || !this.owes() || Date.now() - this.lifeAt <= TTS_STUCK_MS) return;
     const w = this.worker; this.worker = null; this.outstanding = 0;
-    try { w.kill(); } catch { /* already gone */ }
+    try { w.kill(); } catch { /* benign: already gone */ }
   }
   /** Does the voice owe the page a sound? Not while the page already holds as many as the voice may run ahead (it is waiting for the page then). */
   private owes(): boolean { const r = this.reading; return !r || r.made - r.played < TTS_AHEAD; }
@@ -202,6 +202,6 @@ export class TtsService {
     if (this.idle) clearTimeout(this.idle);
     this.idle = null;
     const w = this.worker; this.worker = null; this.reading = null; this.outstanding = 0; this.clearWatchdog();
-    try { w?.kill(); } catch { /* already gone */ }
+    try { w?.kill(); } catch { /* benign: already gone */ }
   }
 }

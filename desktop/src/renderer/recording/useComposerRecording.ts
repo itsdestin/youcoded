@@ -46,7 +46,7 @@ export function useComposerRecording(o: {
   const discardRecording = useCallback((path: string) => {
     if (!made.current.delete(path)) return;
     copies.current.delete(path);
-    void (window as any).claude?.media?.deleteRecording?.(live.current.sessionId, path)?.catch?.(() => {});
+    void (window as any).claude?.media?.deleteRecording?.(live.current.sessionId, path)?.catch?.(() => {}); // benign: deleting an unused recording file; a leftover is harmless
   }, []);
   /** The message with the written copy of every attached recording after it (only for the chats that are not sent the sound itself). */
   const withWrittenCopies = useCallback((text: string, files: readonly Attachment[]): string => {

@@ -96,7 +96,7 @@ export class MediaJobs {
     this.now = d.now ?? Date.now;
     this.base = d.baseDelayMs ?? BASE_DELAY_MS; this.max = d.maxDelayMs ?? MAX_DELAY_MS; this.deadline = d.deadlineMs ?? DEADLINE_MS;
   }
-  private log(level: 'INFO' | 'WARN', msg: string, data?: unknown) { try { this.d.log?.(level, msg, data); } catch { /* logging must not matter */ } }
+  private log(level: 'INFO' | 'WARN', msg: string, data?: unknown) { try { this.d.log?.(level, msg, data); } catch { /* benign: logging must not matter */ } }
 
   /** Before the paid request: a row with no job id. WHY: a crash between "paid" and "recorded" then leaves a row the next app can write off honestly. */
   async reserve(row: VideoJobRow): Promise<void> {
@@ -104,7 +104,7 @@ export class MediaJobs {
   }
 
   /** The paid request failed: the provisional row is no longer needed. */
-  async discard(chatKey: string, id: string): Promise<void> { await this.d.ledger.removeJob(chatKey, id).catch(() => {}); }
+  async discard(chatKey: string, id: string): Promise<void> { await this.d.ledger.removeJob(chatKey, id).catch(() => {}); } // benign: removing a finished job row; a leftover row is cleaned on the next start
 
   /** The service accepted the job: record it in the ledger FIRST (a crash right after is then adopted, not lost), then watch it. */
   async start(row: VideoJobRow): Promise<void> {
@@ -118,7 +118,7 @@ export class MediaJobs {
     for (const row of got) {
       // WHY: a crash between "settled" and "job removed" leaves a job whose money is already decided; polling it again would pay for nothing.
       const charge = this.d.ledger.view(row.chatKey).charges.find((c) => c.id === row.chargeId);
-      if (!charge || charge.state !== 'sent') { await this.d.ledger.removeJob(row.chatKey, row.id).catch(() => {}); continue; }
+      if (!charge || charge.state !== 'sent') { await this.d.ledger.removeJob(row.chatKey, row.id).catch(() => {}); continue; } // benign: removing an unusable job row; a leftover row is cleaned on the next start
       this.register(row);
     }
     return got.length;
@@ -297,7 +297,7 @@ export class MediaJobs {
         if (!got.ok) throw new MediaAbortError(true);
       } finally { clearTimeout(watch); }
     } catch (e) {
-      if (file) await fs.rm(file, { force: true }).catch(() => {});
+      if (file) await fs.rm(file, { force: true }).catch(() => {}); // benign: deleting a half-written file; a leftover is harmless
       if (j.stopped || this.disposed) return;
       j.downloadTries++;
       this.log('WARN', 'media: video download failed', { id: row.id, tries: j.downloadTries, error: String((e as Error)?.message ?? e) });
@@ -307,7 +307,7 @@ export class MediaJobs {
       return await this.end(j, { state: 'failed', reason: 'download' }, { jobState: 'failed' });
     }
     // WHY re-checked: Stop may have been pressed while the last bytes arrived; the person asked for it to stop, so the half-finished file goes.
-    if (j.stopped) { await fs.rm(file, { force: true }).catch(() => {}); return; }
+    if (j.stopped) { await fs.rm(file, { force: true }).catch(() => {}); return; } // benign: deleting a half-written file; a leftover is harmless
     j.saved = { file, name, cost, costComputed: r.costComputed ?? false, madeAt, recorded: false, settled: false, tries: 0 };
     return await this.finishSaved(j);
   }
@@ -323,7 +323,7 @@ export class MediaJobs {
     try {
       if (!s.recorded) {
         // The label is best effort: a missing label keeps the video (design §7).
-        await this.d.writeLabel(s.file, 'mp4', { maker: row.maker, madeAt: s.madeAt }).catch(() => undefined);
+        await this.d.writeLabel(s.file, 'mp4', { maker: row.maker, madeAt: s.madeAt }).catch(() => undefined); // benign: the mp4 label is a nicety; the video is already saved
         const real = await fs.realpath(s.file);
         const rec = { path: real, kind: 'video', chatKey: row.chatKey, name: s.name, maker: row.maker, costUsd: s.cost, costComputed: s.costComputed, madeAt: s.madeAt, mime: 'video/mp4', durationSec: row.durationSec };
         await this.d.ledger.recordFile(row.id, rec);
@@ -355,7 +355,7 @@ export class MediaJobs {
     const { row } = j;
     const rec = { path: '', kind: 'video', chatKey: row.chatKey, name: `${row.stem}.mp4`, maker: row.maker, madeAt: new Date(this.now()).toISOString(), durationSec: row.durationSec, jobReason: fact.reason, ...extras };
     const recorded = await this.d.ledger.recordFile(row.id, rec).then(() => true, (e) => { this.log('WARN', 'media: could not record a video that did not arrive', { error: String(e) }); return false; });
-    await this.d.ledger.removeJob(row.chatKey, row.id).catch(() => {});
+    await this.d.ledger.removeJob(row.chatKey, row.id).catch(() => {}); // benign: removing a finished job row; a leftover row is cleaned on the next start
     this.jobs.delete(row.id);
     // WHY dropped only once recorded: the file record is what the card reads afterwards; if it could not be written the fact is all there is.
     if (recorded) this.dropFact(row.chatKey, row.id); else this.setFact(row.chatKey, { mediaId: row.id, ...fact });

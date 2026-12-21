@@ -48,14 +48,14 @@ function blobUrl(mime: string, data: { bytes?: Uint8Array; base64?: string }): {
 async function load(sessionId: string, mediaId: string, entry: () => Entry | undefined): Promise<MediaLoad> {
   const b = bridge();
   if (!b) return { state: 'gone' };
-  const info = await b.info(sessionId, mediaId).catch(() => null);
+  const info = await b.info(sessionId, mediaId).catch(() => null); // benign: a null answer is drawn as the "not on this computer" box
   // "no such file" = made on another computer, another chat's id or never recorded: the box says it is not here (never a broken picture).
   if (!info || !info.ok) return { state: 'gone' };
   const e = entry(); if (e) { e.info = info.info; e.onInfo.forEach((cb) => cb(info.info)); } // lets a mounted row reserve the height before the bytes arrive
   if (!info.info.onThisComputer) return { state: 'ready', media: { info: info.info, missing: 'not-here' } };
   // Named, never read: an oversized sound costs nothing to show as "too large".
   if (info.info.mime?.startsWith('audio/') && (info.info.sizeBytes ?? 0) > MAX_AUDIO_BYTES) return { state: 'ready', media: { info: info.info, missing: 'too-large' } };
-  const read = await b.read(sessionId, mediaId).catch(() => null);
+  const read = await b.read(sessionId, mediaId).catch(() => null); // benign: a null answer is drawn as the "not on this computer" box
   if (!read || !read.ok) {
     return { state: 'ready', media: { info: info.info, missing: read && /too large/i.test(read.error) ? 'too-large' : 'not-here' } };
   }

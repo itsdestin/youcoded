@@ -25,10 +25,10 @@ export const canClearUnconfirmed = (): boolean => typeof bridge().clearUnconfirm
 export const canCopyMadePicture = (): boolean => canCopyImageHere();
 
 export async function openMedia(sessionId: string, mediaId: string): Promise<boolean> {
-  return !!(await bridge().openFile?.(sessionId, mediaId).catch(() => null))?.ok;
+  return !!(await bridge().openFile?.(sessionId, mediaId).catch(() => null))?.ok; // benign: the caller shows the person its own "could not open" notice when this returns false
 }
 export async function revealMedia(sessionId: string, mediaId: string): Promise<boolean> {
-  return !!(await bridge().revealFile?.(sessionId, mediaId).catch(() => null))?.ok;
+  return !!(await bridge().revealFile?.(sessionId, mediaId).catch(() => null))?.ok; // benign: the caller shows the person its own notice when this returns false
 }
 export function copyMadePicture(src: string): Promise<boolean> { return copyImageFromPage(src); }
 
@@ -38,7 +38,7 @@ export async function saveMadePicture(sessionId: string, mediaId: string, src: s
   if (onComputer()) {
     const save = bridge().saveAs;
     if (typeof save !== 'function') return false;
-    const r = await save(sessionId, mediaId).catch(() => null);
+    const r = await save(sessionId, mediaId).catch(() => null); // benign: a null answer is handled just below
     return !!r && (r.ok || !!(r as { canceled?: boolean }).canceled);
   }
   try {
@@ -50,11 +50,11 @@ export async function saveMadePicture(sessionId: string, mediaId: string, src: s
 }
 /** 'gone' = main says there is no such charge: it was already cleared (another window, or the phone), which is what the person wanted. */
 export async function clearUnconfirmedCharge(sessionId: string, chargeId: string): Promise<'cleared' | 'gone' | 'failed'> {
-  const r = await bridge().clearUnconfirmed?.(sessionId, chargeId).catch(() => null) as { ok?: boolean; error?: string } | null | undefined;
+  const r = await bridge().clearUnconfirmed?.(sessionId, chargeId).catch(() => null) as { ok?: boolean; error?: string } | null | undefined; // benign: a null answer is handled just below
   if (r?.ok) return 'cleared';
   return r?.error === 'no such charge' ? 'gone' : 'failed';
 }
 /** Stop on a video being made: the app stops watching it and the charge becomes "may have been charged". Allowed on a phone too (it only changes what the app does). */
 export async function stopVideo(sessionId: string, mediaId: string): Promise<boolean> {
-  return !!(await bridge().stopVideo?.(sessionId, mediaId).catch(() => null))?.ok;
+  return !!(await bridge().stopVideo?.(sessionId, mediaId).catch(() => null))?.ok; // benign: the caller shows the person its own notice when this returns false
 }

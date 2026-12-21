@@ -36,7 +36,7 @@ export async function writeLabel(filePath: string, kind: LabelKind, info: LabelI
     tmpPath = null;
     return { labelled: true };
   } catch (e) {
-    if (tmpPath) await fs.unlink(tmpPath).catch(() => {});
+    if (tmpPath) await fs.unlink(tmpPath).catch(() => {}); // benign: deleting a temp file; a leftover is harmless
     return { labelled: false, reason: e instanceof LabelError ? e.message : `could not write the label: ${(e as Error).message}` };
   }
 }

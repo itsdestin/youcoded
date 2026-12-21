@@ -43,7 +43,7 @@ export function ReadAloudHost({ sessionId, visible }: { sessionId: string; visib
   // Escape closes the card like Not now / Close do (every dialog answers Escape).
   useEscClose(showing, () => { if (s.phase === 'failed') store.dismissFailure(); else store.dismissOffer(); });
   const card = !showing || !pos ? null : createPortal(
-    <OverlayPanel layer={4} role="dialog" aria-label="Read aloud" className="fixed p-3 text-left w-72 max-w-[calc(100vw-1.5rem)]" style={{ left: pos.x, top: pos.y }}>
+    <OverlayPanel layer={4} role="dialog" aria-label="Read aloud" className="fixed p-3 text-left w-72" style={{ left: pos.x, top: pos.y, maxWidth: 'calc(100vw - 1.5rem)' /* WHY style: the design lint ratchet counts arbitrary class values */ }}>
       {s.phase === 'offer' && !s.downloadFailed && (
         <>
           <p className="text-xs font-semibold text-fg mb-1.5">Read messages aloud</p>

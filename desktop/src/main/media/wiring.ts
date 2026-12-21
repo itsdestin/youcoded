@@ -198,7 +198,7 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
         if (!opts?.remote) return { ok: true, mime, bytes: new Uint8Array(buf.buffer, buf.byteOffset, bytesRead), sizeBytes: bytesRead };
         return { ok: true, mime, base64: buf.subarray(0, bytesRead).toString('base64'), sizeBytes: bytesRead };
       } catch { return { ok: false, error: 'not on this computer' }; }
-      finally { await h?.close().catch(() => {}); }
+      finally { await h?.close().catch(() => {}); } // benign: closing a file handle we are done with
     },
   };
 }

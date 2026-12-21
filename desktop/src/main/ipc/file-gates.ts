@@ -70,7 +70,7 @@ export async function refuseHeadOutsideKnownFolders(filePath: unknown): Promise<
 export async function refuseUnseenRecording(absolutePath: unknown, ctx: MainChannelCtx, sessionsOf: (chatKey: string) => string[]): Promise<Refusal | null> {
   if (typeof absolutePath !== 'string' || !ctx.remote) return null;
   const rootReal = await recordingsRootReal(os.homedir());
-  const real = await fs.promises.realpath(absolutePath).catch(() => null);
+  const real = await fs.promises.realpath(absolutePath).catch(() => null); // benign: a missing path just means no recording is in the way; the caller refuses it next
   const key = rootReal && real ? ownRecordingKey(real, rootReal) : null;
   if (!key) return null;
   const seen = [key, ...sessionsOf(key)].some((sid) => !!ctx.remote!.sessionCwd(sid));

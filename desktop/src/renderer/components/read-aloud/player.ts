@@ -25,7 +25,7 @@ export function createWebPlayer(): ReadAloudPlayer {
   return {
     async schedule(b, onEnd) {
       const c = context();
-      if (c.state === 'suspended' && !paused) void c.resume().catch(() => {});
+      if (c.state === 'suspended' && !paused) void c.resume().catch(() => {}); // benign: resuming an audio context the browser refuses is harmless; the next tap resumes it
       const buf = await toBuffer(c, b);
       const src = c.createBufferSource();
       src.buffer = buf;
@@ -36,15 +36,15 @@ export function createWebPlayer(): ReadAloudPlayer {
       live.add(src);
       src.onended = () => { live.delete(src); onEnd(); };
     },
-    pause() { paused = true; void ctx?.suspend().catch(() => {}); },
-    resume() { paused = false; void ctx?.resume().catch(() => {}); },
+    pause() { paused = true; void ctx?.suspend().catch(() => {}); }, // benign: pausing an audio context that is already closed is harmless
+    resume() { paused = false; void ctx?.resume().catch(() => {}); }, // benign: resuming an audio context that is already closed is harmless
     stop() {
       paused = false;
       // onended must not fire the store's callbacks for a reading that was stopped: the store ignores them by readId, and closing drops the rest.
-      for (const s of live) { s.onended = null; try { s.stop(); } catch { /* already ended */ } }
+      for (const s of live) { s.onended = null; try { s.stop(); } catch { /* benign: already ended */ } }
       live.clear();
       const old = ctx; ctx = null; nextAt = 0;
-      void old?.close().catch(() => {});
+      void old?.close().catch(() => {}); // benign: closing an old audio context; it may already be closed
     },
   };
 }

@@ -225,7 +225,7 @@ export class MediaLedger {
   private run<T>(fn: (s: LedgerFile) => { write: boolean; result: T } | Promise<{ write: boolean; result: T }>, requireLoaded = true): Promise<T> {
     // Chain onto the previous call (whether it succeeded or failed); async, so main never blocks.
     const next = this.queue.then(() => this.runLocked(fn, requireLoaded), () => this.runLocked(fn, requireLoaded));
-    this.queue = next.catch(() => undefined);
+    this.queue = next.catch(() => undefined); // benign: the failure is reported to the caller of this step; the queue only needs to keep going
     return next;
   }
 
@@ -242,7 +242,7 @@ export class MediaLedger {
       if (state === null && (raw !== null || await fs.access(bak).then(() => true, () => false))) {
         // Corrupt (or vanished) main file: the last good copy is the .bak.
         let b: string | null = null;
-        try { b = await fs.readFile(bak, 'utf8'); } catch { /* none */ }
+        try { b = await fs.readFile(bak, 'utf8'); } catch { /* benign: none */ }
         state = b === null ? null : tryParse(b, now);
         fromBak = state !== null;
         if (state === null) throw new Error('The spending ledger is unreadable and has no good backup; refusing paid calls rather than guessing.');

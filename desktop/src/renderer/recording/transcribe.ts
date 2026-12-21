@@ -49,7 +49,7 @@ export async function transcribeSlices(bridge: TranscribeBridge, slices: readonl
     }
     await bridge.stop().catch((e) => settle({ ok: false, reason: 'failed', detail: String((e as Error)?.message ?? e) }));
     const out = await Promise.race([answer, deadline]);
-    if (!out.ok) await bridge.cancel().catch(() => {});
+    if (!out.ok) await bridge.cancel().catch(() => {}); // benign: cancelling the engine after a failure is best effort
     return out;
   } finally {
     clearTimeout(timer); off();

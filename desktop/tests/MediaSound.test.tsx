@@ -15,7 +15,7 @@ import { formatMediaLine } from '../src/shared/media-outcome';
 import type { ToolCallState } from '../src/shared/types';
 
 const platform = vi.hoisted(() => ({ openInOs: true }));
-vi.mock('../src/renderer/platform', () => ({ getCapabilities: () => ({ openInOs: platform.openInOs }), isAndroid: () => false, isRemoteMode: () => false }));
+vi.mock('../src/renderer/platform', () => ({ getCapabilities: () => ({ openInOs: platform.openInOs }), isAndroid: () => false, isRemoteMode: () => false, getPlatform: () => 'desktop' }));
 const narrow = vi.hoisted(() => ({ on: false }));
 vi.mock('../src/renderer/hooks/use-narrow-viewport', () => ({ useNarrowViewport: () => narrow.on }));
 

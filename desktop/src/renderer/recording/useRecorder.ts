@@ -112,7 +112,7 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
     setBoth('saving'); setLevel(0);
     const cap = capture.current; capture.current = null;
     // finish(), not close(): the last words still in the browser's pipeline come out first (the same fix voice typing has).
-    try { await cap?.finish(); } catch { /* already gone */ }
+    try { await cap?.finish(); } catch { /* benign: already gone */ }
     const mine = epoch.current;
     const where = pinned.current;
     let taken: ArrayBuffer[] | null = slices.current; slices.current = [];
@@ -125,13 +125,13 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
       const saved = await bridge!.saveRecording(where, await toBase64(wav));
       if (!saved.ok) { problem('save', saved.error); return; }
       // Called off or moved to another chat while it was saving: the file is not wanted any more, and the other chat must not receive it.
-      if (epoch.current !== mine) { void bridge!.deleteRecording(where, saved.path).catch(() => {}); return; }
+      if (epoch.current !== mine) { void bridge!.deleteRecording(where, saved.path).catch(() => {}); return; } // benign: deleting a recording nobody wants any more; a leftover is harmless
       rememberRecording(saved.path, wav);
       let writtenCopy: string | undefined;
       if (taken) {
         const w = await d.current.transcribe(taken).catch((e): Written => ({ ok: false, reason: 'failed', detail: String(e?.message ?? e) }));
         taken = null;
-        if (epoch.current !== mine) { void bridge!.deleteRecording(where, saved.path).catch(() => {}); return; }
+        if (epoch.current !== mine) { void bridge!.deleteRecording(where, saved.path).catch(() => {}); return; } // benign: deleting a recording nobody wants any more; a leftover is harmless
         if (w.ok) writtenCopy = w.text.trim() || undefined; else problem('no-written-copy', w.reason);
       }
       attach({ path: saved.path, name: saved.name, durationSec: saved.durationSec, ...(writtenCopy ? { writtenCopy } : {}) });

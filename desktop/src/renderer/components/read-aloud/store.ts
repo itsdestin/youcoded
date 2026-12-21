@@ -223,7 +223,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       pending = null;
       player.stop(); reset();
       set({ ...IDLE });
-      if (id) await (route === 'device' ? device.stop(id) : bridge.stop(id)).catch(() => {});
+      if (id) await (route === 'device' ? device.stop(id) : bridge.stop(id)).catch(() => {}); // benign: stopping is best effort; the reading is already over on this screen
     },
 
     /** A chat was hidden or closed: whatever belongs to it (a reading, its first-time card, its download card, a failure notice) goes. One reading, one card, in one chat. */

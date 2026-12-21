@@ -34,7 +34,7 @@ export class ChatKeys {
     // WHY a per-session promise chain: two SessionStart events close together must update the key and write aliases one at a time, in the
     // order they arrived; a failure in one must not stop the next.
     const run = async () => {
-      const empty = typeof transcriptEmpty === 'function' ? await transcriptEmpty().catch(() => true) : transcriptEmpty;
+      const empty = typeof transcriptEmpty === 'function' ? await transcriptEmpty().catch(() => true) : transcriptEmpty; // benign: if the transcript cannot be read the chat is treated as empty, which is the safe key choice
       const r = resolveChatKey({
         event: 'session-start', claudeId, source, currentKey: this.keys.get(sessionId) ?? null,
         aliases: this.deps.ledger.aliases(), transcriptEmpty: empty,
@@ -46,7 +46,7 @@ export class ChatKeys {
     };
     const prev = this.chains.get(sessionId) ?? Promise.resolve();
     const next = prev.then(run, run);
-    const tail = next.catch(() => {});
+    const tail = next.catch(() => {}); // benign: a failed earlier step already reported itself; this only keeps the queue moving
     this.chains.set(sessionId, tail);
     void tail.then(() => { if (this.chains.get(sessionId) === tail) this.chains.delete(sessionId); });
     return next;

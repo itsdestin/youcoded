@@ -91,7 +91,7 @@ export async function unpackTarBz2(archive: string, destDir: string): Promise<{ 
   try {
     for await (const chunk of bunzip2File(archive)) await feed(chunk);
     if (current) throw new Error(`${label} is truncated: a file in it ends before its stated size.`);
-  } finally { if (current) await (current as { fh: fsp.FileHandle }).fh.close().catch(() => {}); }
+  } finally { if (current) await (current as { fh: fsp.FileHandle }).fh.close().catch(() => {}); } // benign: closing a file handle on the way out
   if (files === 0) throw new Error(`${label} contained no files.`);
   return { files };
 }

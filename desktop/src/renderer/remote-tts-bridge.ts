@@ -17,7 +17,7 @@ export function createRemoteTtsBridge(d: RemoteTtsDeps): TtsBridge {
     status: () => d.invoke('tts:status'),
     download: () => d.invoke('tts:download'),
     speak: (req) => d.invoke('tts:speak', req),
-    stop: async (readId) => { await d.invoke('tts:stop', { readId }).catch(() => {}); return { ok: true as const }; },
+    stop: async (readId) => { await d.invoke('tts:stop', { readId }).catch(() => {}); return { ok: true as const }; }, // benign: stopping is best effort; the page already considers the reading over
     ack: () => { /* the phone's page plays what the answers carry; nothing is pushed to it */ },
     onEvent: (cb) => {
       const handler = (payload: DeviceTtsEvent | TtsEvent) => cb(payload);

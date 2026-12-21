@@ -62,14 +62,14 @@ export default function ReadAloudVoice() {
   // WHY one stop for every way out: the list closing, a row chosen, the tab switching and the cloud sample starting must all end a sample that is playing (owner: playing another interrupts the first).
   const stopSample = () => { audio.current?.pause(); if (store.get().key === SAMPLE_KEY && store.get().phase === 'reading') void store.stop(); };
 
-  const loadStatus = () => window.claude.tts.status().then((s) => { if (mounted.current) setStatus(s); }).catch(() => {});
+  const loadStatus = () => window.claude.tts.status().then((s) => { if (mounted.current) setStatus(s); }).catch(() => {}); // benign: a status that cannot be read leaves the card as it was
   const load = () => {
     setError(null);
     // WHY the guard: a page whose bridge lacks the voice calls (an older shim, a test) shows no card instead of crashing Settings.
     if (!window.claude.tts) return;
     // WHY two answers, not one: the device engine can take over a second to list its voices (Linux speech-dispatcher), and the list only needs the
     // saved choice and the backend status. So the card is drawn as soon as those two are in, and the device's voices fill in when they arrive.
-    Promise.all([readAloudPrefs.get(), window.claude.tts.status().catch(() => null)])
+    Promise.all([readAloudPrefs.get(), window.claude.tts.status().catch(() => null)]) // benign: a status that cannot be read is shown as unknown
       .then(([p, s]) => { if (!mounted.current) return; setSettings(p); setStatus(s); })
       .catch(() => { if (mounted.current) setError('The read-aloud voice settings could not be loaded.'); });
     deviceVoiceEngine().status().then((d) => { if (mounted.current) setDevice(d); })

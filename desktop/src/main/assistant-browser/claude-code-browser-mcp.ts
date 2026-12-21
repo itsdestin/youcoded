@@ -71,7 +71,7 @@ export class BrowserRelayServer extends RelayCore {
         const r = await o.callTool(c.sessionId, c.tool, c.args, { signal: c.signal, vision: true });
         let image: { data: string; mimeType: string } | undefined;
         if (r.imagePath) {
-          try { image = { data: (await fs.promises.readFile(r.imagePath)).toString('base64'), mimeType: 'image/jpeg' }; } catch { /* reported below */ }
+          try { image = { data: (await fs.promises.readFile(r.imagePath)).toString('base64'), mimeType: 'image/jpeg' }; } catch { /* reported below */ } // benign: the failure is reported to Claude on the next line (no image attached)
         }
         return { text: r.text, ...(r.isError ? { isError: true } : {}), ...(image ? { image } : {}) };
       },

@@ -108,7 +108,7 @@ export class MediaRunner {
   /** Chats this PROCESS has bounced in Full Auto. WHY: a bounce stored by an earlier run proves nothing about messages since the restart. */
   private readonly bouncedHere = new Set<string>();
   constructor(private readonly d: MediaRunnerDeps) {}
-  private log(level: 'INFO' | 'WARN', msg: string, data?: unknown) { try { this.d.log?.(level, msg, data); } catch { /* logging must not matter */ } }
+  private log(level: 'INFO' | 'WARN', msg: string, data?: unknown) { try { this.d.log?.(level, msg, data); } catch { /* benign: logging must not matter */ } }
 
   /** Loads the spending record once. Calls refuse until it has loaded (design §5 "Reads"); a failure is retried by the next call. */
   private ensureReady(): Promise<void> {
@@ -195,7 +195,7 @@ export class MediaRunner {
     if ('result' in reserved) return reserved.result;
     offer = reserved.offer; const chargeId = reserved.chargeId;
     const ledger = this.d.ledger;
-    await this.d.prefs.update({ lastMaker: { picture: offer.maker.id } }).catch(() => {});
+    await this.d.prefs.update({ lastMaker: { picture: offer.maker.id } }).catch(() => {}); // benign: remembering the last-used maker is a nicety
 
     // 5. the paid request
     const key = await this.d.registry.keyForRow(offer.row.id);
@@ -295,7 +295,7 @@ export class MediaRunner {
     const reserved = await this.approveAndReserve(req, chatKey, held, skipCard, offers, offer, args.prompt, 'video', `${args.aspect === '9:16' ? 'tall' : 'wide'}, ${offer.durationSec} seconds`);
     if ('result' in reserved) return reserved.result;
     offer = reserved.offer; const chargeId = reserved.chargeId;
-    await this.d.prefs.update({ lastMaker: { video: offer.maker.id } }).catch(() => {});
+    await this.d.prefs.update({ lastMaker: { video: offer.maker.id } }).catch(() => {}); // benign: remembering the last-used maker is a nicety
 
     const key = await this.d.registry.keyForRow(offer.row.id);
     if (!key) { await this.safeRelease(chatKey, chargeId); return err(`Not done: no saved key was found for the ${offer.row.label} account. Nothing was charged.`); }
@@ -318,7 +318,7 @@ export class MediaRunner {
     // WHY discard on failure: run() releases the held charge, but the provisional job row is owned by this live process and would otherwise
     // read as a video "being made" for this chat until the app restarts.
     try { await this.d.ledger.markSent(chatKey, chargeId); }
-    catch (e) { await this.d.jobs.discard(chatKey, mediaId).catch(() => {}); throw e; }
+    catch (e) { await this.d.jobs.discard(chatKey, mediaId).catch(() => {}); throw e; } // benign: the original error is rethrown on this line; discarding the job row is best effort
     held.chargeId = null;
     let job: VideoJob;
     try {
@@ -366,7 +366,7 @@ export class MediaRunner {
     const reserved = await this.approveAndReserve(req, chatKey, held, skipCard, offers, offer, args.text, 'sound', `voice ${offer.voice}`);
     if ('result' in reserved) return reserved.result;
     offer = reserved.offer; const chargeId = reserved.chargeId;
-    await this.d.prefs.update({ lastMaker: { sound: offer.maker.id } }).catch(() => {});
+    await this.d.prefs.update({ lastMaker: { sound: offer.maker.id } }).catch(() => {}); // benign: remembering the last-used maker is a nicety
 
     const key = await this.d.registry.keyForRow(offer.row.id);
     if (!key) { await this.safeRelease(chatKey, chargeId); return err(`Not done: no saved key was found for the ${offer.row.label} account. Nothing was charged.`); }

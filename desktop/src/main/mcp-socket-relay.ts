@@ -203,9 +203,9 @@ async function sweepDeadSockets(dir: string): Promise<void> {
       if (pid === process.pid) continue;
       let alive = true;
       try { process.kill(pid, 0); } catch (e) { alive = (e as NodeJS.ErrnoException).code === 'EPERM'; }
-      if (!alive) await fs.promises.rm(path.join(dir, f), { force: true }).catch(() => undefined);
+      if (!alive) await fs.promises.rm(path.join(dir, f), { force: true }).catch(() => undefined); // benign: sweeping stale sockets is housekeeping; a leftover file is harmless
     }
-  } catch { /* best effort */ }
+  } catch { /* best effort */ } // benign: sweeping stale sockets is housekeeping
 }
 
 /** A short, private socket path (Unix) or a per-process pipe name (Windows). */
@@ -240,7 +240,7 @@ export class RelayCore {
       this.server!.once('error', reject);
       this.server!.listen(this.socketPath, () => resolve());
     });
-    if (platform !== 'win32') await fs.promises.chmod(this.socketPath, 0o600).catch(() => undefined);
+    if (platform !== 'win32') await fs.promises.chmod(this.socketPath, 0o600).catch(() => undefined); // benign: tightening the socket mode is best effort; the random token is the real lock
     return this.socketPath;
   }
 
@@ -301,7 +301,7 @@ export class RelayCore {
     this.server = null;
     if (s) await new Promise<void>((r) => s.close(() => r()));
     for (const r of this.retired.splice(0)) r.close();
-    if ((this.opts.platform ?? process.platform) !== 'win32' && this.socketPath) await fs.promises.rm(this.socketPath, { force: true }).catch(() => undefined);
+    if ((this.opts.platform ?? process.platform) !== 'win32' && this.socketPath) await fs.promises.rm(this.socketPath, { force: true }).catch(() => undefined); // benign: removing the socket file at shutdown; it may already be gone
   }
 }
 
@@ -329,7 +329,7 @@ export interface DeployRelayOptions {
 /** Write the relay script, tool list and config for this app run. Async (startup only: the session-start path may not block on files). */
 export async function deployRelay(o: DeployRelayOptions): Promise<RelayAttachment> {
   const root = path.join(o.baseDir, o.dirName);
-  await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+  await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined); // benign: removing an old deploy folder; leftovers are swept next start
   const serverId = `${o.idPrefix}-${randomBytes(4).toString('hex')}`;
   const dir = path.join(root, serverId);
   await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
@@ -350,6 +350,6 @@ export async function deployRelay(o: DeployRelayOptions): Promise<RelayAttachmen
     },
   };
   await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), { encoding: 'utf8', mode: 0o600 });
-  if (os.platform() !== 'win32') await fs.promises.chmod(configPath, 0o600).catch(() => undefined);
+  if (os.platform() !== 'win32') await fs.promises.chmod(configPath, 0o600).catch(() => undefined); // benign: tightening the config file mode is best effort; it holds no secret
   return { configPath, serverId, allowedTools: o.tools.map((t) => `mcp__${serverId}__${t.name}`) };
 }

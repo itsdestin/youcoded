@@ -31,7 +31,7 @@ async function startRelay(sessions: Sessions, records: Records): Promise<void> {
   relay = server;
   sessions.on('session-created', () => { void server.ensureListening(); });
   let nodePath = 'node';
-  try { nodePath = await (require('which') as (cmd: string) => Promise<string>)('node'); } catch { /* bare 'node' */ }
+  try { nodePath = await (require('which') as (cmd: string) => Promise<string>)('node'); } catch { /* benign: bare 'node' */ }
   const att = await deployMediaRelay(app.getPath('userData'), nodePath, socketPath, server.token);
   server.serverId = att.serverId;
   setMediaRelayAttachment(att);

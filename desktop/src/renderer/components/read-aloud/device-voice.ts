@@ -128,14 +128,14 @@ export function createWebDeviceVoice(opts: { waitMs?: number } = {}): DeviceVoic
 function createHostDeviceVoice(): DeviceVoice {
   return {
     async status() {
-      const h: { available?: boolean; reason?: string; voices?: DeviceVoiceStatus['voices'] } | undefined = await invokeAndroidHost('speech:status').catch(() => undefined);
+      const h: { available?: boolean; reason?: string; voices?: DeviceVoiceStatus['voices'] } | undefined = await invokeAndroidHost('speech:status').catch(() => undefined); // benign: no answer is reported just below as "no voice the app can use"
       if (!h?.available) return { available: false, reason: h?.reason ?? 'This device has no voice the app can use.', voices: [] };
       return { available: true, voices: Array.isArray(h.voices) ? h.voices : [] };
     },
     speak: (req) => // WHY `rate` is always sent: PhoneVoice.kt applies it with setSpeechRate before each reading, so a reading with the default speed also undoes the previous one's.
     invokeAndroidHost('speech:speak', { readId: req.readId, sentences: req.sentences, from: req.from, voice: req.voice, rate: clampSpeed(req.speed) })
       .then(() => ({ ok: true as const }), (e: Error) => ({ ok: false as const, error: e.message })),
-    stop: async (readId) => { await invokeAndroidHost('speech:stop', { readId }).catch(() => {}); },
+    stop: async (readId) => { await invokeAndroidHost('speech:stop', { readId }).catch(() => {}); }, // benign: stopping is best effort; the page already considers the reading over
     prime() { /* the app's engine needs no tap */ },
     onEvent: () => () => {},
   };

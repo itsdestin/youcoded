@@ -13,7 +13,7 @@ import { buildContextMenu } from '../src/renderer/components/context-menu/build-
 import type { ToolCallState } from '../src/shared/types';
 
 const platform = vi.hoisted(() => ({ openInOs: true }));
-vi.mock('../src/renderer/platform', () => ({ getCapabilities: () => ({ openInOs: platform.openInOs }), isAndroid: () => false, isRemoteMode: () => false }));
+vi.mock('../src/renderer/platform', () => ({ getCapabilities: () => ({ openInOs: platform.openInOs }), isAndroid: () => false, isRemoteMode: () => false, getPlatform: () => 'desktop' }));
 
 const tool = (over: Partial<ToolCallState>): ToolCallState => ({ toolUseId: 't1', toolName: 'make_picture', input: {}, status: 'complete', ...over });
 const okInfo = { ok: true, info: { mediaId: 'm_a1b2c3d4e5f60718', kind: 'picture', name: 'valley-sunset.png', maker: 'Google Nano Banana 2.1', costUsd: 0.03, width: 1024, height: 640, mime: 'image/png', onThisComputer: true, sizeBytes: 10 } };

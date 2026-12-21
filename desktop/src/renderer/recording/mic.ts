@@ -25,7 +25,7 @@ export const openRecordingMic: OpenMic = async (onChunk, onLost) => {
   if (isWorkbenchDocument()) return fakeMic(onChunk);
   if (hasAndroidHost()) {
     // WHY here and not in voice-capture: only a recording needs the page's own microphone on a phone (voice typing there uses Android's recogniser).
-    const answer = await invokeAndroidHost('recording:ensure-mic').catch(() => null) as { granted?: boolean } | null;
+    const answer = await invokeAndroidHost('recording:ensure-mic').catch(() => null) as { granted?: boolean } | null; // benign: no answer is treated as permission not granted just below
     if (!answer?.granted) throw Object.assign(new Error('Microphone permission was not given.'), { name: 'NotAllowedError' });
   }
   return openCapture(onChunk, onLost);

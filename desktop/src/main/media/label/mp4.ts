@@ -72,7 +72,7 @@ export async function appendMp4Label(
       }
     } catch (e) {
       // WHY: a half-written box would corrupt the video; cut back to the original length.
-      await fh.truncate(original).catch(() => {});
+      await fh.truncate(original).catch(() => {}); // benign: restoring the original length is best effort after a failed label write
       throw e;
     }
     return true;

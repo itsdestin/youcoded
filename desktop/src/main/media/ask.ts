@@ -163,7 +163,7 @@ export class MediaAsks {
         }
       }
     }
-    try { e.spec.onAnswered?.(out); } catch { /* a bookkeeping hook must not lose the answer */ }
+    try { e.spec.onAnswered?.(out); } catch { /* benign: a bookkeeping hook must not lose the answer */ }
     this.finish(sessionId, e, out);
     return { ok: true };
   }

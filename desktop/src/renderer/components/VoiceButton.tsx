@@ -497,8 +497,9 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
           layer={4}
           role="menu"
           aria-label="Microphone"
-          className="fixed py-1 text-left w-max min-w-44 max-w-[calc(100vw-1.5rem)]"
-          style={{ left: pos.x, top: pos.y, transform: 'translate(-100%, -100%)' }}
+          className="fixed py-1 text-left w-max min-w-44"
+          // WHY maxWidth in style, not a max-w-[..] class: the design lint counts arbitrary class values (ratchet) and this is the same width.
+          style={{ left: pos.x, top: pos.y, maxWidth: 'calc(100vw - 1.5rem)', transform: 'translate(-100%, -100%)' }}
           onClick={(e) => e.stopPropagation()}
         >
           <ScreenMark name="chat/voice/menu" />

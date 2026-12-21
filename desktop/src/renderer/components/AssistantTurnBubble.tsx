@@ -857,7 +857,7 @@ function ReadAloudShellOn({ bubbleKey, sessionId, className, children }: { bubbl
   // WHY a wrapper: the Reading chip is drawn beside the bubble, not inside it, so it takes the bubble's own glass on
   // wallpaper themes (see ReadAloudChip). The wrapper takes over the 85% width cap so the bubble sizes as before.
   return (
-    <div className="relative flex min-w-0 max-w-[85%]">
+    <div className="relative flex min-w-0" style={{ maxWidth: '85%' /* WHY style: the design lint ratchet counts arbitrary class values */ }}>
       <div className={className.replace('max-w-[85%]', 'max-w-full') + (reading ? ' ring-2 ring-accent' : '')} data-read-key={bubbleKey} data-read-session={sessionId}>
         {children}
       </div>

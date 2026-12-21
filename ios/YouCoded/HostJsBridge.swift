@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 import WebKit
 
@@ -29,6 +30,8 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
         "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
         "android:tailscale-status", "android:open-tailscale",
         "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel",
+        // Card 267 (merged with master 2026-12-21): the same list the Android app declares, so one page serves both phones.
+        "recording:ensure-mic", "speech:status", "speech:speak", "speech:stop",
     ]
 
     weak var ui: UI?
@@ -153,6 +156,23 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
             reply(id, ["ok": true])
         case "voice:cancel":
             voice?.cancel()
+            reply(id, ["ok": true])
+
+        // Recordings (card 267 task 10): the page records with its own microphone; it only needs the phone's microphone permission first.
+        // WHY the microphone alone and not VoiceRecognizer.requestPermissions: that one also asks for speech recognition, which a recording does not use.
+        case "recording:ensure-mic":
+            AVAudioSession.sharedInstance().requestRecordPermission { [weak self] granted in
+                self?.reply(id, ["granted": granted])
+            }
+
+        // Read aloud with the phone's own voice (docs/android-runtime.md, "Device voice host contract").
+        // WHY it answers "not available" for now: the AVSpeechSynthesizer engine is not built into this app yet. Saying so plainly lets the page offer the
+        // computer or cloud voice instead of failing in the middle of a reading. Replace these three answers when the engine lands.
+        case "speech:status":
+            reply(id, ["available": false, "reason": "This phone's own voice is not built into the iPhone app yet.", "voices": [[String: Any]]()])
+        case "speech:speak":
+            reply(id, nil, error: "This phone's own voice is not built into the iPhone app yet.")
+        case "speech:stop":
             reply(id, ["ok": true])
 
         default:

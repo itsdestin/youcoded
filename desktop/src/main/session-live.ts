@@ -197,7 +197,7 @@ export class SessionLiveFacts {
     this.stopTargets.delete(requestId);
     this.live(sessionId, { kind: 'stop-confirmed', id: requestId, userUuid, at: this.now() });
     // WHY: Stop must also withdraw a media card the chat was waiting on (card 267 §4); a Claude Code turn has no signal main can abort.
-    try { this.deps.onStopConfirmed?.(sessionId); } catch { /* bookkeeping must not break Stop */ }
+    try { this.deps.onStopConfirmed?.(sessionId); } catch { /* benign: bookkeeping must not break Stop */ }
   }
 
   directCommandFinished(sessionId: string, request: ClaudeControlRequest, result: ClaudeControlResult): void {

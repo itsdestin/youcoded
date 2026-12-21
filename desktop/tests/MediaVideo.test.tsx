@@ -14,7 +14,7 @@ import { formatMediaLine } from '../src/shared/media-outcome';
 import type { ToolCallState } from '../src/shared/types';
 
 const platform = vi.hoisted(() => ({ openInOs: true }));
-vi.mock('../src/renderer/platform', () => ({ getCapabilities: () => ({ openInOs: platform.openInOs }), isAndroid: () => false, isRemoteMode: () => false }));
+vi.mock('../src/renderer/platform', () => ({ getCapabilities: () => ({ openInOs: platform.openInOs }), isAndroid: () => false, isRemoteMode: () => false, getPlatform: () => 'desktop' }));
 
 const MID = 'm_a1b2c3d4e5f60718';
 const CH = 'ch_0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9';

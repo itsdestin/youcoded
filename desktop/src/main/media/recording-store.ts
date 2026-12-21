@@ -30,7 +30,7 @@ export function ownRecordingKey(real: string, rootReal: string): string | null {
 }
 export const isOwnRecordingFile = (real: string, rootReal: string): boolean => ownRecordingKey(real, rootReal) !== null;
 /** The real path of the recordings area, or null when it does not exist yet. */
-export async function recordingsRootReal(homeDir: string): Promise<string | null> { return fs.realpath(recordingsRoot(homeDir)).catch(() => null); }
+export async function recordingsRootReal(homeDir: string): Promise<string | null> { return fs.realpath(recordingsRoot(homeDir)).catch(() => null); } // benign: no recordings folder yet means nothing is there
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
