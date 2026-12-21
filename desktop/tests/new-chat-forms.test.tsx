@@ -127,3 +127,26 @@ describe("a saved provider model, with Skip permissions saved on (it must not re
   it('welcome screen', async () => { expect(await welcomeRequest(nativeSaved)).toEqual(native); });
   it('buddy and Pages', async () => { expect(await buddyRequest(nativeSaved)).toEqual(native); });
 });
+
+describe('the buddy and Pages form asks first, like the other forms', () => {
+  it('turning Skip permissions on waits for the first-time warning, and Cancel leaves it off', async () => {
+    bridge();
+    render(<BuddyNewSessionForm onCreated={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Skip permissions' }));
+    await screen.findByRole('button', { name: 'Turn it on' });
+    // The warning's Cancel; the form has one of its own.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cancel' }).at(-1)!);
+    expect(screen.getByRole('switch', { name: 'Skip permissions' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('button', { name: 'About skip permissions' })).toBeTruthy();
+  });
+
+  it('a small model shows the explainer before the chat is created', async () => {
+    const sessionCreate = bridge({ model: 'qwen3-4b' });
+    render(<BuddyNewSessionForm onCreated={vi.fn()} onCancel={vi.fn()} />);
+    await waitFor(() => expect(screen.getByText(/^p$/)).toBeTruthy());
+    await pressCreate();
+    expect(sessionCreate).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Got it' }));
+    await waitFor(() => expect(sessionCreate).toHaveBeenCalledOnce());
+  });
+});
