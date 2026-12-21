@@ -750,6 +750,30 @@ describe('organizing', () => {
       expect(screen.queryByRole('button', { name: /Priority/ })).not.toBeInTheDocument();
     });
 
+    // A note that arrives from another device is announced like a local one (session:meta-changed with the chat and its note). The list row keeps it (a row shows its note only in Session details), so an open Session details box changes at once and a reopened one shows it too.
+    it('shows a note announced for the chat in an open Session details box, and again when it is reopened', async () => {
+      let announce: (sid: string, meta: { note?: string }) => void = () => {};
+      (window as any).claude.on = { sessionMetaChanged: (cb: typeof announce) => { announce = cb; return () => {}; } };
+      (window as any).claude.session.browse = vi.fn().mockResolvedValue([row({ note: 'old note' })]);
+      mount();
+      fireEvent.click(await screen.findByRole('button', { name: /Organize CC Chat/ }));
+      let dialog = await screen.findByRole('dialog', { name: 'Session details' });
+      expect(within(dialog).getByText(/old note/)).toBeInTheDocument();
+      act(() => announce('cc-1', { note: 'note from the laptop' }));
+      expect(await within(dialog).findByText(/note from the laptop/)).toBeInTheDocument();
+      expect(within(dialog).queryByText(/old note/)).toBeNull();
+      // another chat's note changes nothing here
+      act(() => announce('other', { note: 'not for this chat' }));
+      expect(within(dialog).queryByText(/not for this chat/)).toBeNull();
+      // the list row itself holds the new note: close the box, change it while closed, open it again
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Close Session details' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session details' })).toBeNull());
+      act(() => announce('cc-1', { note: 'a newer note' }));
+      fireEvent.click(await screen.findByRole('button', { name: /Organize CC Chat/ }));
+      dialog = await screen.findByRole('dialog', { name: 'Session details' });
+      expect(within(dialog).getByText(/a newer note/)).toBeInTheDocument();
+    });
+
     // resume-sheet-4 (2026-10-04): the tag icon opens Session details as a popup over
     // Resume — named for the conversation — instead of a sheet inside the card.
     it('opens Session details as a popup named for the conversation, and closes it again', async () => {
