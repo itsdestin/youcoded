@@ -3,7 +3,7 @@
 //   node ios/source-bundle/build.mjs --out <dir> --version 1.4.0 --build 57 --repo-sha <sha> [--repo-url <url>]
 //
 // Run by the `source` job of .github/workflows/ios-testflight.yml; the files it leaves in <dir> are attached to the
-// GitHub release `ios-source-<version>-<build>`. Needs network, node 20+, tar, bash. `fsck.erofs` (erofs-utils) is optional.
+// GitHub release `ios-source-<version>-<build>`. Needs network, node 20+, tar, bash. `fsck.erofs` (erofs-utils) reads the shipped image; --require-image makes failing to read it fatal.
 // WHY a script and not workflow YAML: the package list, recipe parsing and README are logic a test can check
 // (lib.mjs, desktop/tests/ios-source-bundle.test.ts); the YAML only runs this and uploads.
 // Every download is verified (a pinned checksum, the npm lockfile's integrity, the recipe's sha512 or the commit inside the
@@ -16,8 +16,8 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import {
-  commitOfGitArchive, diffPackageSets, expandPins, groupOrigins, MAX_ASSET_BYTES, oversizedAssets, parseApkbuildSources,
-  parseApkDb, parseEnvFile, parsePkginfo, parseShellPins, renderReadme,
+  commitOfGitArchive, expandPins, groupOrigins, MAX_ASSET_BYTES, oversizedAssets, parseApkbuildSources,
+  parseApkDb, parseEnvFile, parsePkginfo, parseShellPins, reconcilePackages, renderReadme,
 } from './lib.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -123,26 +123,31 @@ const recipe = [];
   for (const [u, s, f] of adds) recipe.push(parsePkginfo(tarOut(await verified(u, s, f), '.PKGINFO').toString('utf8')));
 }
 // (b) from the image itself, when erofs-utils is here. The image is what ships, so it wins when it can be read.
+// WHY --require-image (release builds): quietly falling back to the recipe would publish a list that was never checked
+// against what is actually inside the app, and the run would stay green.
+const REQUIRE_IMAGE = process.argv.includes('--require-image');
 let packages = recipe; let packageSource = 'recipe';
 {
   const img = await verified(pins.UNKERNEL_ALPINE_URL, pins.UNKERNEL_ALPINE_SHA256, 'alpine.erofs');
   const dir = path.join(TMP, 'erofs'); fs.mkdirSync(dir);
-  const r = spawnSync('fsck.erofs', [`--extract=${dir}`, img], { encoding: 'utf8' });
   const db = path.join(dir, 'lib/apk/db/installed');
+  // Plain first; sudo second, because extracting the files' owners can fail for a normal user.
+  let r = spawnSync('fsck.erofs', [`--extract=${dir}`, img], { encoding: 'utf8' });
+  if ((r.status !== 0 || !fs.existsSync(db)) && REQUIRE_IMAGE) r = spawnSync('sudo', ['-n', 'fsck.erofs', `--extract=${dir}`, img], { encoding: 'utf8' });
   if (r.status === 0 && fs.existsSync(db)) {
-    const fromImage = parseApkDb(fs.readFileSync(db, 'utf8'));
-    const d = diffPackageSets(fromImage, recipe);
-    if (d.onlyInFirst.length || d.onlyInSecond.length) {
+    const rec = reconcilePackages(parseApkDb(fs.readFileSync(db, 'utf8')), recipe);
+    if (rec.disagreement) {
+      const d = rec.disagreement;
       console.log(`::warning::the Alpine image and its build recipe disagree: only in image ${d.onlyInFirst.join(', ') || '-'}; only in recipe ${d.onlyInSecond.join(', ') || '-'}`);
       notes.push(`The image and its build recipe disagree (only in the image: ${d.onlyInFirst.join(', ') || 'none'}; only in the recipe: ${d.onlyInSecond.join(', ') || 'none'}). This list follows the image.`);
     }
-    packages = fromImage; packageSource = 'image';
+    packages = rec.packages; packageSource = 'image';
+  } else if (REQUIRE_IMAGE) {
+    throw new Error(`could not read the Alpine image with fsck.erofs (${r.error?.message || (r.stderr || "").trim() || `exit ${r.status}`}); the package list would be unverified. Fix the erofs-utils install and re-run this job.`);
   } else {
     console.log('::warning::could not read the Alpine image (fsck.erofs missing or failed); the package list comes from its build recipe');
   }
 }
-// The busybox that runs first is busybox-static (in the base initramfs, not in the Alpine image's own database).
-if (packageSource === 'image') for (const p of recipe) if (!packages.some((q) => q.name === p.name && q.version === p.version) && p.name === 'busybox-static') packages.push(p);
 
 // --- each copyleft origin: Alpine's recipe folder + the upstream source it names -----------------------------------
 const groups = groupOrigins(packages);
@@ -159,7 +164,8 @@ for (const g of groups) {
   }
   if (!dir) throw new Error(`no aports recipe for ${g.origin} at ${g.commit}`);
   // Alpine's own tool reads an APKBUILD by running it as shell; do the same, with output ignored.
-  const sh = execFileSync('bash', ['-c', 'set +e; cd "$1"; . ./APKBUILD >/dev/null 2>&1; printf "%s-r%s\\n@@@\\n%s\\n@@@\\n%s" "$pkgver" "$pkgrel" "$source" "$sha512sums"', 'bash', dir], { encoding: 'utf8' });
+  // WHY a bare environment: the recipe is shell code fetched from the internet, so it must not see GH_TOKEN or any other credential.
+  const sh = execFileSync('bash', ['-c', 'set +e; cd "$1"; . ./APKBUILD >/dev/null 2>&1; printf "%s-r%s\\n@@@\\n%s\\n@@@\\n%s" "$pkgver" "$pkgrel" "$source" "$sha512sums"', 'bash', dir], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: TMP } });
   const [ver, src, sums] = sh.split('\n@@@\n');
   if (!g.packages.some((p) => p.version === ver)) throw new Error(`${g.origin}: the recipe at ${g.commit} is version ${ver}, the image has ${g.packages.map((p) => p.version).join(', ')}`);
   const dist = path.join(dir, 'upstream-source'); fs.mkdirSync(dist);

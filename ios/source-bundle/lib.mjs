@@ -113,6 +113,17 @@ export function diffPackageSets(a, b) {
   return { onlyInFirst: [...ka].filter((k) => !kb.has(k)).sort(), onlyInSecond: [...kb].filter((k) => !ka.has(k)).sort() };
 }
 
+/** Image package list + recipe package list → the list to publish and whether they truly disagree.
+ *  WHY busybox-static is set aside: it is the busybox in the base initramfs, never in the Alpine image's own apk database, so
+ *  the image can never contain it. Comparing it would report a disagreement on every build; it is added to the list instead. */
+export function reconcilePackages(fromImage, recipe) {
+  const BASE_ONLY = 'busybox-static';
+  const d = diffPackageSets(fromImage, recipe.filter((p) => p.name !== BASE_ONLY));
+  const packages = [...fromImage, ...recipe.filter((p) => p.name === BASE_ONLY && !fromImage.some((q) => q.name === p.name && q.version === p.version))];
+  const disagree = d.onlyInFirst.length > 0 || d.onlyInSecond.length > 0;
+  return { packages, disagreement: disagree ? d : null };
+}
+
 /** An APKBUILD's `source` and `sha512sums` (already expanded by the shell) → what to download and what to check it against.
  *  Entries with "://" are upstream downloads (`name::url` renames the file); the rest are files of the aports folder. */
 export function parseApkbuildSources(sourceText, sumsText) {

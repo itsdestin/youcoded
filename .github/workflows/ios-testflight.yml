@@ -169,27 +169,34 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
         with:
           node-version: 22
-      # Lets the script read the package list out of the Alpine image itself. Optional: without it the script rebuilds the
-      # list from the image's recipe and says so in the README.
+      # Lets the script read the package list out of the Alpine image itself. Required: the script is run with
+      # --require-image, so a list that was never checked against the real image fails the job instead of going out green.
       - name: Install erofs-utils
-        continue-on-error: true
         run: sudo apt-get update && sudo apt-get install -y erofs-utils
       - name: Gather the source
         run: |
           set -euo pipefail
           [ -n "$VERSION" ] || { echo "the upload job gave no version" >&2; exit 1; }
-          node ios/source-bundle/build.mjs --out "$RUNNER_TEMP/source" --version "$VERSION" --build "$BUILD" --repo-sha "$GITHUB_SHA" --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          node ios/source-bundle/build.mjs --out "$RUNNER_TEMP/source" --version "$VERSION" --build "$BUILD" --require-image --repo-sha "$GITHUB_SHA" --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+      # WHY a draft until the last step: scripts/release-watch.mjs raises an urgent alarm for any file changed on a PUBLISHED release
+      # more than 6 hours after it went out. A late "re-run failed jobs" would do exactly that, so files only ever go onto a
+      # draft, which nobody can see, and publishing is the final step. A release that is already published was finished by an
+      # earlier run, so a re-run leaves it alone.
       - name: Attach it to the release ios-source-<version>-<build>
         run: |
           set -euo pipefail
           TAG="ios-source-$VERSION-$BUILD"
           cd "$RUNNER_TEMP/source"
           if gh release view "$TAG" >/dev/null 2>&1; then
+            if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = "false" ]; then
+              echo "$TAG is already published; nothing to do."; exit 0
+            fi
             gh release upload "$TAG" ./* --clobber
           else
-            gh release create "$TAG" ./* --target "$GITHUB_SHA" --prerelease --latest=false \
+            gh release create "$TAG" ./* --draft --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "iPhone $VERSION (build $BUILD): source for the open-source parts" --notes-file README.md
           fi
+          gh release edit "$TAG" --draft=false --prerelease --latest=false
           echo "Source bundle: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Say loudly that the source is missing
         if: failure()

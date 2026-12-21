@@ -108,7 +108,9 @@ jobs:
             .then(async (r) => {
               if (!r.ok) { console.error("Apple refused to list the team's iPhones: HTTP " + r.status); process.exit(1); }
               const list = await r.json();
-              if (list.data.some((d) => d.attributes.udid === process.env.IOS_TEST_DEVICE_UDID)) return console.log("Test iPhone already registered.");
+              // WHY normalised: Apple may print the ID with or without its hyphen and in either case; a plain === miss would fall through to a 403 registration attempt. Never printed.
+              const norm = (u) => String(u ?? "").replace(/-/g, "").toLowerCase();
+              if (list.data.some((d) => norm(d.attributes.udid) === norm(process.env.IOS_TEST_DEVICE_UDID))) return console.log("Test iPhone already registered.");
             return fetch("https://api.appstoreconnect.apple.com/v1/devices", {
               method: "POST",
               headers: { ...auth, "content-type": "application/json" },

@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   commitOfGitArchive, copyleftFamilies, diffPackageSets, expandPins, groupOrigins, MAX_ASSET_BYTES, oversizedAssets,
-  parseApkbuildSources, parseApkDb, parseEnvFile, parsePkginfo, parseShellPins, renderReadme, sourceTag,
+  parseApkbuildSources, parseApkDb, parseEnvFile, parsePkginfo, parseShellPins, reconcilePackages, renderReadme, sourceTag,
 } from '../../ios/source-bundle/lib.mjs';
 import { iosSourceTag } from '../src/shared/ios-source';
 
@@ -62,6 +62,21 @@ describe('reading the image', () => {
   it('shows what differs between the image and its recipe', () => {
     const a = parseApkDb(DB); const b = a.slice(1);
     expect(diffPackageSets(a, b)).toEqual({ onlyInFirst: ['busybox-1.37.0-r31'], onlyInSecond: [] });
+  });
+});
+
+describe('image versus recipe', () => {
+  const image = parseApkDb(DB);
+  const bbStatic = { name: 'busybox-static', version: '1.37.0-r32', origin: 'busybox', license: 'GPL-2.0-only', commit: 'b52c', url: '' };
+  it('busybox-static is never in the image, so it alone is no disagreement, and it is still listed', () => {
+    const r = reconcilePackages(image, [...image, bbStatic]);
+    expect(r.disagreement).toBeNull();
+    expect(r.packages.map((p: any) => p.name)).toContain('busybox-static');
+  });
+  it('a real extra package on either side is reported', () => {
+    const extra = { ...bbStatic, name: 'curl', version: '8.0-r0' };
+    expect(reconcilePackages(image, [...image, bbStatic, extra]).disagreement).toEqual({ onlyInFirst: [], onlyInSecond: ['curl-8.0-r0'] });
+    expect(reconcilePackages([...image, extra], [...image, bbStatic]).disagreement).toEqual({ onlyInFirst: ['curl-8.0-r0'], onlyInSecond: [] });
   });
 });
 

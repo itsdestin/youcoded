@@ -80,4 +80,32 @@ describe('iPhone builds', () => {
     expect(iosSourceTag('1.4.0', '57')).toBe('ios-source-1.4.0-57');
     expect(readSource(join(root, 'desktop', 'src', 'renderer', 'components', 'AboutPopup.tsx'))).toContain('iosSourceUrl(version, build)');
   });
+
+  // Fresh-review fixes, 2026-12-21.
+  it('the source release stays a draft until its files are on it, and the image must be readable', () => {
+    const src = workflow('ios-testflight').jobs.source;
+    const runs = src.steps.map((s: any) => s.run ?? '').join('\n');
+    // release-watch flags files changed >6 h after PUBLISH; a late re-run must only ever touch a draft.
+    expect(runs).toMatch(/gh release create[^\n]*--draft/);
+    expect(runs).toContain('gh release edit "$TAG" --draft=false');
+    expect(runs.indexOf('gh release upload')).toBeLessThan(runs.indexOf('--draft=false'));
+    expect(runs).toContain('isDraft'); // an already-published release is left alone
+    // A package list never checked against the real image must fail, not go out green.
+    expect(runs).toContain('--require-image');
+    const erofs = src.steps.find((s: any) => /erofs-utils/.test(s.run ?? ''));
+    expect(erofs['continue-on-error']).toBeUndefined();
+    const script = readSource(join(root, 'ios', 'source-bundle', 'build.mjs'));
+    expect(script).toContain("'sudo', ['-n', 'fsck.erofs'");
+    expect(script).toMatch(/if \(REQUIRE_IMAGE|else if \(REQUIRE_IMAGE\)/);
+  });
+
+  it('the recipe is run without credentials', () => {
+    expect(readSource(join(root, 'ios', 'source-bundle', 'build.mjs'))).toMatch(/env: \{ PATH: process\.env\.PATH, HOME: TMP \}/);
+  });
+
+  it('the cable build compares the test iPhone\'s ID normalised and never prints it', () => {
+    const cable = text('ios-cable');
+    expect(cable).toContain('norm(d.attributes.udid) === norm(process.env.IOS_TEST_DEVICE_UDID)');
+    expect(cable).toContain('.replace(/-/g, "").toLowerCase()');
+  });
 });
