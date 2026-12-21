@@ -742,6 +742,8 @@ interface WatchedSession {
   // could corrupt the carry buffer via stale offsets. See readNewLines.
   reading: boolean;
   rerunQueued: boolean;
+  // A read already past an await must not emit: after /clear a new watcher runs under the same desktop id.
+  stopped: boolean;
   // Perf: rotating two-Set dedup. `has` checks both; `add` writes to recent.
   // When recent exceeds DEDUP_CAP, we rotate (discard old, promote recent to
   // old, start a fresh recent). Replaces the old "build an array, slice it,
@@ -832,6 +834,7 @@ export class TranscriptWatcher extends EventEmitter {
       partialBytes: Buffer.alloc(0),
       reading: false,
       rerunQueued: false,
+      stopped: false,
       turnUsage: emptyTurnUsageTally(),
       seenUuidsRecent: new Set(),
       seenUuidsOld: new Set(),
@@ -975,7 +978,7 @@ export class TranscriptWatcher extends EventEmitter {
       session.watcher.close();
       session.watcher = null;
     }
-    if (!this.sessions.has(session.desktopSessionId)) return; // stopped meanwhile
+    if (session.stopped) return; // stopped meanwhile
     this.attachFsWatch(session);
   }
 
@@ -1022,6 +1025,7 @@ export class TranscriptWatcher extends EventEmitter {
   }
 
   private cleanupSession(session: WatchedSession): void {
+    session.stopped = true;
     if (session.watcher) {
       session.watcher.close();
       session.watcher = null;
@@ -1075,6 +1079,7 @@ export class TranscriptWatcher extends EventEmitter {
     } catch {
       return; // File doesn't exist (yet)
     }
+    if (session.stopped) return;
 
     const fileSize = stat.size;
 
@@ -1112,6 +1117,7 @@ export class TranscriptWatcher extends EventEmitter {
     } finally {
       await handle.close();
     }
+    if (session.stopped) return;
 
     // Advance by what was ACTUALLY read, and never decode past it — a short
     // read must not stamp zero-fill from the untouched buffer tail into the

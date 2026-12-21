@@ -770,6 +770,18 @@ describe('TranscriptWatcher read integrity', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it('emits nothing from a read that was still in flight when the session was stopped', async () => {
+    const jsonlPath = setupSession('desktop-stop', 'claude-stop');
+    await new Promise((r) => setTimeout(r, 200)); // the initial read of the empty file
+    const events: TranscriptEvent[] = [];
+    watcher.on('transcript-event', (ev: TranscriptEvent) => events.push(ev));
+    fs.appendFileSync(jsonlPath, userLine('uuid-old', 'from the old conversation') + '\n');
+    watcher.readNewLinesForSession('desktop-stop');
+    watcher.stopWatching('desktop-stop');
+    await wait(200); // settle (negative assertion)
+    expect(events).toEqual([]);
+  });
+
   it('does not double-emit when two reads are triggered concurrently', async () => {
     const jsonlPath = setupSession('desktop-race', 'claude-race');
     // Let the startWatching initial read settle on the empty file.
