@@ -616,20 +616,6 @@ export const BashTool = defineTool({
     // up-front password rather than leave it to survive past its own call
     // — a cheap no-op unless askUpFront actually ran for this toolCallId.
     const wipeAdminUpfront = () => ctx.adminPasswordService?.wipeUpfront(ctx.toolCallId ?? 'unknown');
-    let launch = shell;
-    if (process.env.YOUCODED_LUNA_EXPERIMENT === '1') {
-      const script = process.env.LUNA_SHELL_JAIL_SCRIPT;
-      const root = process.env.LUNA_FIXTURE_ROOT;
-      // WHY: a model-controlled persisted shell env must not swap the trusted
-      // fixture root or bypass the same wrapper in background execution.
-      if (process.platform !== 'linux' || !script || !path.isAbsolute(script) || !root || !path.isAbsolute(root)) {
-        wipeAdminUpfront();
-        return { text: 'Luna experiment shell isolation is unavailable.', isError: true };
-      }
-      spawnEnv.LUNA_FIXTURE_ROOT = root;
-      spawnEnv.LUNA_SHELL_JAIL_SCRIPT = script;
-      launch = { cmd: '/usr/bin/node', args: [script, '-c'], label: shell.label };
-    }
     // Warn at the moment of the mistake (17/17 harness reviews, more commonly
     // requested than persistence itself): computed once, up front, since it
     // depends only on the command text and whether persistence is actually
@@ -653,7 +639,7 @@ export const BashTool = defineTool({
       }
       const started = ctx.shells.start({
         toolUseId: ctx.toolCallId ?? 'unknown', command: args.command, description: args.description, cwd: startCwd,
-        shellCmd: launch.cmd, shellArgs: launch.args, env: spawnEnv,
+        shellCmd: shell.cmd, shellArgs: shell.args, env: spawnEnv,
       });
       if (!started.ok) {
         wipeAdminUpfront(); // nothing was spawned — ShellRegistry never got a chance to
@@ -688,7 +674,7 @@ export const BashTool = defineTool({
         // plain spawn put it in ours, and child.kill() then reached only the
         // outer bash — a `node` it had launched lived on as an orphan.
         // windowsHide is set inside spawnDetached.
-        child = spawnDetached(launch.cmd, [...launch.args, probe ? withCwdProbe(args.command, captureEnv) : args.command], {
+        child = spawnDetached(shell.cmd, [...shell.args, probe ? withCwdProbe(args.command, captureEnv) : args.command], {
           cwd: startCwd,
           // Ask tools to emit plain output rather than stripping it after the fact
           // where possible — cleaner, and it keeps byte counts honest.
