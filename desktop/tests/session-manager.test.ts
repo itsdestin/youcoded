@@ -764,6 +764,17 @@ describe('SessionManager', () => {
     });
   });
 
+  it.each(['exit message', 'worker error'])('has already dropped the session when session-exit is heard (%s)', (route) => {
+    const info = manager.createSession({ name: 'gone', cwd: tmpDir, skipPermissions: false });
+    const seen: unknown[] = [];
+    manager.on('session-exit', (id: string) => seen.push(manager.getSession(id)));
+    const last = (ev: string) => mockWorker.on.mock.calls.slice().reverse().find((c: any) => c[0] === ev)![1];
+    if (route === 'exit message') last('message')({ type: 'exit', exitCode: 0 });
+    else last('error')(new Error('spawn failed'));
+    expect(seen).toEqual([undefined]);
+    expect(manager.getSession(info.id)).toBeUndefined();
+  });
+
   it('does not emit session-exit after explicit destroy', () => {
     manager.createSession({ name: 'test', cwd: tmpDir, skipPermissions: false });
 

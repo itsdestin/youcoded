@@ -534,13 +534,7 @@ export class SessionManager extends EventEmitter {
       this.handoffStops.get(id)?.finish({ status: 'unknown' });
       this.handoffStopping.delete(id);
       log('ERROR', 'SessionManager', 'Worker spawn failed', { sessionId: id, error: String(err) });
-      if (this.sessions.has(id)) {
-        this.sessions.get(id)!.info.status = 'destroyed';
-        this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
-        this.emit('session-exit', id, 1);
-        // WHY (R-4): the registry runs right after the exit event on every exit path
-        this.cleanup.closeSession(id);
-      }
+      this.endSession(id, 1);
     });
 
     // Drain stderr so the pipe buffer doesn't fill up and cause backpressure.
@@ -638,15 +632,9 @@ export class SessionManager extends EventEmitter {
           // WHY: a late PTY-exit frame still proves stop after an ordinary
           // destroy removed the manager entry; its early exit never does.
           this.emit('session-stopped', id);
-          if (!this.sessions.has(id)) return;
-          const exitingSession = this.sessions.get(id)!;
-          exitingSession.info.status = 'destroyed';
           // WHY `stoppedAtExit`: if the process 'exit' event came first, the handoff entry is already gone, but a signal code from the
           // deliberately stopped PTY (e.g. 143) must still read as a clean stop, not as a crash.
-          this.emit('session-exit', id, deliberate || stoppedAtExit ? 0 : msg.exitCode);
-          // WHY (R-4): the registry runs right after the exit event on every exit path
-          this.cleanup.closeSession(id);
-          this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
+          this.endSession(id, deliberate || stoppedAtExit ? 0 : msg.exitCode);
           break;
       }
     });
@@ -683,13 +671,7 @@ export class SessionManager extends EventEmitter {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const decide = () => {
         clearTimeout(timer); channelClosed = null; settling = false;
-        if (!this.sessions.has(id)) return; // the real exit message arrived and was handled
-        const exitingSession = this.sessions.get(id)!;
-        exitingSession.info.status = 'destroyed';
-        this.emit('session-exit', id, deliberateStop ? 0 : 1);
-        // WHY (R-4): the registry runs right after the exit event on every exit path
-        this.cleanup.closeSession(id);
-        this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
+        this.endSession(id, deliberateStop ? 0 : 1); // no-op if the real exit message was already handled
       };
       channelClosed = decide;
       timer = setTimeout(decide, EXIT_SETTLE_MS);
@@ -866,18 +848,25 @@ export class SessionManager extends EventEmitter {
     return { mcpConfigPaths, servers, allowedToolNames, ...(docCommentsServerId ? { docCommentsServerId } : {}) };
   }
 
+  /** The one way a session ends, a no-op for one already gone. It is removed BEFORE 'session-exit',
+   *  so no listener sees it as open; the cleanup registry runs right after the event. */
+  private endSession(id: string, exitCode: number): void {
+    const session = this.sessions.get(id);
+    if (!session) return;
+    session.info.status = 'destroyed';
+    this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
+    this.emit('session-exit', id, exitCode);
+    this.cleanup.closeSession(id);
+  }
+
   destroySession(id: string): boolean {
     this.handoffStops.get(id)?.finish({ status: 'unknown' });
     this.handoffStopping.delete(id);
     const session = this.sessions.get(id);
     if (!session) return false;
-    session.info.status = 'destroyed';
-    this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
     // Uniform teardown: native sessions (no worker) still emit session-exit so
     // downstream cleanup (window release, remote broadcast) runs identically.
-    this.emit('session-exit', id, 0);
-    // WHY (R-4): the registry runs right after the exit event on every exit path
-    this.cleanup.closeSession(id);
+    this.endSession(id, 0);
     if (session.worker) {
       try {
         session.worker.send({ type: 'kill' });
