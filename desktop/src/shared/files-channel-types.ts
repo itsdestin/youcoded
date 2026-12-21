@@ -95,7 +95,7 @@ export interface FilesChannelTypes {
   'pages:list': { request: void; response: PagesAnswer<'listAndWatch'> };
   'pages:get': { request: { id: string }; response: unknown };
   'pages:set-pinned': { request: { id: string; pinned: boolean }; response: unknown };
-  'pages:set-data': { request: { id: string; data: unknown }; response: unknown };
+  'pages:set-data': { request: { id: string; data: unknown; edit?: unknown }; response: unknown };
   'pages:approve': { request: { id: string; keys: Record<string, string>; addresses?: Record<string, string> }; response: PagesAnswer<'approve'> | { ok: false; message: string } };
   'pages:remove-connection': { request: { id: string; connectionId: string }; response: PagesAnswer<'removeConnection'> };
   'pages:refresh': { request: { id: string }; response: PagesAnswer<'refresh'> };

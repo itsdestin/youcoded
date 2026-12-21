@@ -15,17 +15,18 @@
 // it; page.html has none, so the sync policy stands: the checked-out file wins
 // and the copy is removed. All folding and writing goes through
 // mutateFileUnderLock, like the naming store.
+import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
-import { isRecord, parseStoreText } from '../store-file';
+import { isRecord, parseStoreText, StoreShapeError } from '../store-file';
 import { fingerprint, parseConnections, withApprovedAddress } from './page-connections';
 import { approvalKey, savedKeyId, type ConnectionsSnapshot, type PageConnectionsStore, hashHtml } from './connections-store';
 import { hashProgramFileCached } from './page-program';
 import { parsePageCustomIcon } from '../../shared/page-custom-icon';
 import type {
   PageConnection, PageConnectionStatus, PageDocument, PageHome, PageIcon,
-  PageLoadFailure, PageRefreshState, PageSaveResult, PageSummary,
+  PageEdit, PageLoadFailure, PageRefreshState, PageSaveResult, PageSummary,
 } from '../../shared/pages-types';
 import { MAX_PAGE_DATA_BYTES, PAGE_DATA_TOO_BIG, MAX_PINNED_PAGES, OFFICE_PAGE_ID, OFFICE_PAGE_SUMMARY } from '../../shared/pages-types';
 
@@ -308,13 +309,21 @@ export class PagesStore {
     let raw: string;
     try { raw = await fs.readFile(file, 'utf8'); }
     catch (e) { if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return null; throw e; }
-    return parseStoreText(file, raw, isDataEnvelope)?.data ?? null;
+    return this.parsePageFile(file, raw, isDataEnvelope)?.data ?? null;
   }
 
-  async setData(id: string, data: unknown): Promise<PageSaveResult> {
-    const gone: PageSaveResult = { ok: false, message: 'This page is no longer in your library.', final: true };
+  /** Copies of damaged page files stay out of Pages/, which is synced and may be a project's repository. */
+  private parsePageFile(file: string, raw: string | null, isShape?: (v: unknown) => boolean): any {
+    const where = createHash('sha256').update(path.dirname(file)).digest('hex').slice(0, 16);
+    return parseStoreText(file, raw, isShape, path.join(this.deps.localFallbackDir(), 'damaged-page-data', where));
+  }
+
+  async setData(id: string, data: unknown, edit?: PageEdit): Promise<PageSaveResult> {
+    // Not final: a page being rewritten can be briefly unlisted.
+    const gone: PageSaveResult = { ok: false, message: 'This page is no longer in your library.', gone: true };
+    const savedAt = new Date(Date.now() - (edit?.ageMs ?? 0)).toISOString();
     let body: string;
-    try { body = JSON.stringify({ savedAt: new Date().toISOString(), data }); }
+    try { body = JSON.stringify({ savedAt, data }); }
     catch { return { ok: false, message: 'The page tried to save something that is not plain data.', final: true }; }
     if (Buffer.byteLength(body, 'utf8') > MAX_PAGE_DATA_BYTES) return { ok: false, message: PAGE_DATA_TOO_BIG, final: true };
     try {
@@ -325,11 +334,15 @@ export class PagesStore {
       // Retried here too: this outlives a window that closes mid-save.
       for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt++) {
         this.deps.noteOwnWrite?.(target);
+        let superseded = false;
         const ok = await mutateFileUnderLock(target, (onDisk) => {
-          parseStoreText(target, onDisk, isDataEnvelope); // keeps a copy of a damaged file before it is replaced
-          return body;
+          // Also keeps a copy of a damaged file before it is replaced.
+          const disk = this.parsePageFile(target, onDisk, isDataEnvelope);
+          superseded = !!edit && !!disk && disk.savedAt !== edit.after && Date.parse(disk.savedAt) > Date.parse(savedAt);
+          return superseded ? null : body;
         });
-        if (ok) return { ok: true };
+        if (superseded) return { ok: false, superseded: true, message: 'This page was changed somewhere else since this edit.' };
+        if (ok) return { ok: true, savedAt };
       }
       return { ok: false, message: 'The page data file is busy.' };
     } catch (e) {
@@ -361,7 +374,7 @@ export class PagesStore {
       const target = this.pinsPath();
       this.deps.noteOwnWrite?.(target);
       await mutateFileUnderLock(target, (onDisk) => {
-        const saved = parseStoreText(target, onDisk, (v) => isRecord(v) && Array.isArray(v.pinned));
+        const saved = this.parsePageFile(target, onDisk, (v) => isRecord(v) && Array.isArray(v.pinned));
         const cur: string[] = saved?.pinned.filter((x: unknown): x is string => typeof x === 'string') ?? [];
         const set = new Set(cur);
         if (pinned) {
@@ -386,10 +399,14 @@ export class PagesStore {
     const copies = await this.conflictCopies(dir, base);
     if (copies.length === 0) return;
     const canonical = path.join(dir, base);
+    let unknown = false;
     const folded = await mutateFileUnderLock(canonical, (onDisk) => {
       let best: { text: string; stamp: number; file: string | null } = { text: onDisk ?? '', stamp: stampOf(onDisk, stampField), file: null };
-      // A damaged canonical file is about to lose to a copy.
-      if (onDisk !== null && best.stamp < 0) parseStoreText(canonical, onDisk);
+      if (onDisk !== null) {
+        // A damaged canonical file is about to lose to a copy; data of an unknown shape is left alone.
+        try { this.parsePageFile(canonical, onDisk, base === 'data.json' ? isDataEnvelope : undefined); }
+        catch (e) { if (e instanceof StoreShapeError) { unknown = true; return null; } throw e; }
+      }
       for (const c of copies) {
         const text = c.text;
         const s = stampOf(text, stampField);
@@ -400,7 +417,7 @@ export class PagesStore {
     });
     // WHY: false means the lock timed out and nothing was written, so a copy with
     // the newer save has not been folded in yet. Keep the copies and retry next read.
-    if (!folded) return;
+    if (!folded || unknown) return;
     // A damaged conflict copy is left where it is.
     for (const c of copies) if (stampOf(c.text, stampField) >= 0) await fs.rm(c.file, { force: true }).catch(() => {});
   }

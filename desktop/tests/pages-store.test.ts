@@ -161,9 +161,11 @@ describe('data', () => {
   it('keeps a copy of damaged data before saving over it, and will not serve unreadable data as none', async () => {
     const dir = await writePage(personal, 'notes');
     await fs.writeFile(path.join(dir, 'data.json'), '{"data":');
-    expect(await store.setData('personal:notes', 2)).toEqual({ ok: true });
-    const copy = (await fs.readdir(dir)).find((n) => n.startsWith('data.json.damaged-'))!;
-    expect(await fs.readFile(path.join(dir, copy), 'utf8')).toBe('{"data":');
+    expect(await store.setData('personal:notes', 2)).toMatchObject({ ok: true });
+    // Never beside the file: Pages/ is synced and may be a project's repository.
+    expect((await fs.readdir(dir)).filter((n) => n.includes('damaged'))).toEqual([]);
+    const kept = (await fs.readdir(path.join(root, 'local'), { recursive: true })).find((n) => n.includes('data.json.damaged-'))!;
+    expect(await fs.readFile(path.join(root, 'local', kept), 'utf8')).toBe('{"data":');
     await fs.rm(path.join(dir, 'data.json'));
     await fs.mkdir(path.join(dir, 'data.json'));
     const loaded = await store.get('personal:notes');
@@ -171,11 +173,28 @@ describe('data', () => {
     expect(await store.setData('personal:notes', 3)).toMatchObject({ ok: false });
   });
 
+  it('lets the latest edit win, and never gives up on a page it cannot find once', async () => {
+    const dir = await writePage(personal, 'notes');
+    const first = await store.setData('personal:notes', 'mine', { ageMs: 0 });
+    expect(first).toMatchObject({ ok: true });
+    const newer = JSON.stringify({ savedAt: new Date(Date.now() + 1000).toISOString(), data: 'theirs' });
+    await fs.writeFile(path.join(dir, 'data.json'), newer);
+    expect(await store.setData('personal:notes', 'old edit', { ageMs: 60_000 })).toMatchObject({ ok: false, superseded: true });
+    expect(await fs.readFile(path.join(dir, 'data.json'), 'utf8')).toBe(newer);
+    // A write this caller made itself is not somebody else's newer edit.
+    const savedAt = JSON.parse(newer).savedAt;
+    expect(await store.setData('personal:notes', 'next', { ageMs: 60_000, after: savedAt })).toMatchObject({ ok: true });
+    await fs.rm(path.join(dir, 'page.html'));
+    const gone = await store.setData('personal:notes', 1);
+    expect(gone).toMatchObject({ ok: false, gone: true });
+    expect(gone).not.toHaveProperty('final');
+  });
+
   it('writes an envelope with savedAt, refuses over the cap and for an unknown page, and leaves the html stamp alone', async () => {
     const dir = await writePage(personal, 'notes');
     const before = (await store.list())[0].htmlStamp;
     const ok = await store.setData('personal:notes', { a: 1 });
-    expect(ok).toEqual({ ok: true });
+    expect(ok).toMatchObject({ ok: true });
     const env = JSON.parse(await fs.readFile(path.join(dir, 'data.json'), 'utf8'));
     expect(env.data).toEqual({ a: 1 });
     expect(Date.parse(env.savedAt)).toBeGreaterThan(0);

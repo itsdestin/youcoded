@@ -71,7 +71,9 @@ export const pagesChannels: MainChannelDef[] = [
     remoteOnError: (e) => ({ ok: false, message: msg(e) }),
     handler: async (p) => {
       const svc = getPagesService();
-      return svc ? svc.store.setData(str(p?.id), p?.data) : { ok: false, message: NOT_AVAILABLE };
+      const e = p?.edit as { ageMs?: unknown; after?: unknown } | undefined;
+      const edit = typeof e?.ageMs === 'number' && e.ageMs >= 0 ? { ageMs: e.ageMs, ...(typeof e.after === 'string' ? { after: e.after } : {}) } : undefined;
+      return svc ? svc.store.setData(str(p?.id), p?.data, edit) : { ok: false, message: NOT_AVAILABLE };
     },
   }),
   // `remote` is the whole of "no keys on the phone": the door that took the call says who is asking, never the payload.

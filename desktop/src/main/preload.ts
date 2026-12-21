@@ -2595,7 +2595,7 @@ contextBridge.exposeInMainWorld('claude', {
     list: () => ipcRenderer.invoke(IPC.PAGES_LIST),
     get: (id: string) => ipcRenderer.invoke(IPC.PAGES_GET, { id }),
     setPinned: (id: string, pinned: boolean) => ipcRenderer.invoke(IPC.PAGES_SET_PINNED, { id, pinned }),
-    setData: (id: string, data: unknown) => ipcRenderer.invoke(IPC.PAGES_SET_DATA, { id, data }),
+    setData: (id: string, data: unknown, edit?: unknown) => ipcRenderer.invoke(IPC.PAGES_SET_DATA, { id, data, edit }),
     onChanged: (cb: (pages: any[]) => void) => {
       const handler = (_e: any, pages: any[]) => cb(pages);
       ipcRenderer.on(IPC.PAGES_CHANGED, handler);

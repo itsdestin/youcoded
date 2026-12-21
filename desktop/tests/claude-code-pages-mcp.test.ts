@@ -138,7 +138,7 @@ describe('the page-data tools', () => {
     page(personal, 'money', 'Money', {});
     const { call } = start([personal]);
     expect((await call('UpdatePageData', { page: '../../etc', changes: [{ op: 'set', path: ['x'], value: 1 }] })).isError).toBe(true);
-    const big = await call('UpdatePageData', { page: 'money', changes: [{ op: 'set', path: ['blob'], value: 'x'.repeat(16_100_000) }] });
-    expect(big.text).toContain('more than 16 MB');
+    const big = await call('UpdatePageData', { page: 'money', changes: [{ op: 'set', path: ['blob'], value: 'x'.repeat(5_100_000) }] });
+    expect(big.text).toContain('more than 5 MB');
   });
 });

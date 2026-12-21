@@ -59,7 +59,7 @@ import { copyText } from '../context-menu/clipboard';
 import { PagesEmptyCard } from './PagesEmptyCard';
 import type { PageStartSessionRequest } from './PageCreateDialog';
 import { usePages, setPagePinned, refreshPages } from './use-pages';
-import { discardPageSave, flushPageSave, queuePageSave, retryPageSave, unsavedPageData, usePageSaveProblems, type SaveProblem } from './page-saves';
+import { discardPageSave, flushPageSave, queuePageSave, retryPageSave, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded, type SaveProblem } from './page-saves';
 import { usePageSockets } from './use-page-sockets';
 import { PAGE_EDGES_MESSAGE, PAGE_KIT_CSS } from './page-kit';
 import { PageApproval, needsApproval } from './page-connections';
@@ -469,6 +469,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
     return () => { window.removeEventListener('message', onMessage); flushPageSave(pageId); };
   }, [load.state, pageId, dismissTop]);
 
+  const supersededSaves = usePageSaveSuperseded();
   // A page's data can change under it — the same page open in another window,
   // or a sync arrival — and `youcoded.onData` is the page's way of hearing
   // about it. Any pages:changed broadcast means a file under Pages/ moved, so
@@ -492,7 +493,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
       frameRef.current?.contentWindow?.postMessage({ type: PAGE_DATA_MESSAGE, data: r.page.data ?? null }, '*');
     }, () => { /* the next broadcast tries again */ });
     return () => { cancelled = true; };
-  }, [pages, load.state, pageId]);
+  }, [pages, load.state, pageId, supersededSaves]);
 
   // Live theme: watch the host document and post the fresh tokens in.
   useEffect(() => {

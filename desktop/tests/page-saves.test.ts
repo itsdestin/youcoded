@@ -3,7 +3,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { discardPageSave, flushPageSave, queuePageSave, unsavedPageData, usePageSaveProblems } from '../src/renderer/components/pages/page-saves';
+import { discardPageSave, flushPageSave, queuePageSave, unsavedPageData, usePageSaveProblems, usePageSaveSuperseded } from '../src/renderer/components/pages/page-saves';
 
 const setData = vi.fn();
 const queue = (data: unknown) => queuePageSave('p', 'Page', data, JSON.stringify(data));
@@ -44,9 +44,52 @@ describe('page saves', () => {
   });
 
   it('does not send data over the cap', async () => {
-    queue('x'.repeat(16_000_001));
+    queue('x'.repeat(5_000_001));
     await vi.advanceTimersByTimeAsync(1_000);
     expect(setData).not.toHaveBeenCalled();
     expect(unsavedPageData('p')).not.toBeNull();
+  });
+
+  it('never sends oversized data after an earlier small save succeeds', async () => {
+    let answer!: (r: unknown) => void;
+    setData.mockReturnValueOnce(new Promise((r) => { answer = r; }));
+    queue(1);
+    await vi.advanceTimersByTimeAsync(600);
+    queue('x'.repeat(5_000_001));
+    await act(async () => { answer({ ok: true }); await vi.advanceTimersByTimeAsync(5_000); });
+    expect(setData).toHaveBeenCalledTimes(1);
+    expect(unsavedPageData('p')).not.toBeNull();
+  });
+
+  it('keeps one write in flight until the window is closing', async () => {
+    setData.mockReturnValue(new Promise(() => {}));
+    queue(1);
+    flushPageSave('p');
+    queue(2);
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('online'));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(setData).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends how old the edit is, and drops it when something newer is on disk', async () => {
+    setData.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ ok: false, message: 'newer', superseded: true });
+    const { result } = renderHook(() => usePageSaveSuperseded());
+    queue(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(setData.mock.calls[1][2].ageMs).toBeGreaterThanOrEqual(1_000);
+    expect(unsavedPageData('p')).toBeNull();
+    expect(result.current).toBe(1);
+  });
+
+  it('gives up on a missing page only after several looks', async () => {
+    setData.mockResolvedValue({ ok: false, message: 'gone', gone: true });
+    const { result } = renderHook(() => usePageSaveProblems());
+    await act(async () => { queue(1); await vi.advanceTimersByTimeAsync(600); });
+    expect(result.current).toEqual([]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(300_000); });
+    expect(result.current).toMatchObject([{ final: true }]);
+    expect(setData.mock.calls.length).toBeLessThan(6);
   });
 });
