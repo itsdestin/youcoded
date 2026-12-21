@@ -19,6 +19,7 @@ import { getNativeStartup } from './native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
 import { reportSendFailure } from './native-send-copy';
 import { raiseNotice } from './raise-notice';
+import { keep as keepStranded, currentTabFor, isGone } from './stranded-text';
 import { SEND_HELD_BACK, movingSentence, CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
 import { announce } from '../utils/announce';
 import { onLateDelivered } from './watch-state';
@@ -149,7 +150,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     // watching another device's chat: a plain, specific reason when the engine gave one (too long, a file it will not take); never a generic cause invented
     // a move in progress says its own sentence (the same words a send to an assistant chat gets), with the device's name
     const heldFor = (result as { heldFor?: string }).heldFor;
-    if (heldFor) throw new QueueSendNotice(movingSentence(heldFor), false);
+    if (heldFor) throw new QueueSendNotice(movingSentence(heldFor), false, true);
     const why = (result as { notSent?: { reason?: string } }).notSent?.reason;
     const watchedSentence = why === 'too-big' ? SEND_HELD_BACK['too-big'] : why === 'attachment-refused' || why === 'mention-refused' ? SEND_HELD_BACK['not-allowed'] : undefined;
     throw result.status === 'rejected'
@@ -171,7 +172,11 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
       if (!(error instanceof QueueSendNotice)) console.warn('[queue] send ended unclearly:', error);
       raiseNotice(o.sessionId, 'warn', 'send-unconfirmed', MESSAGE_UNSURE, { leave: 'resolved' });
     }
-    window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT,{detail:{sessionId:o.sessionId,text:o.originalText ?? o.ptyText,paths:[...o.paths]}}));
+    // WHY the words are kept when no box took them, for a chat that is moving (run 19 chunk B): the window swaps the chat's tab for a watch tab within a fraction of a second of the move, so the box this answer is for may be gone
+    // already and the put-back finds nobody. They wait for the tab that replaced it (state/stranded-text.ts); a refused send in a chat that is NOT moving keeps its existing saved-send recovery.
+    const detail: { sessionId: string; text: string; paths: string[]; restored?: boolean } = { sessionId: currentTabFor(o.sessionId), text: o.originalText ?? o.ptyText, paths: [...o.paths] };
+    window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail }));
+    if (!detail.restored && (isGone(o.sessionId) || (error instanceof QueueSendNotice && error.moving))) keepStranded(detail.sessionId, { text: detail.text, paths: detail.paths });
   } finally { if(activeSendId)inFlightQueueSends.delete(activeSendId); }
 }
 
@@ -322,7 +327,7 @@ export const LOST_SEND_NOTICE = MESSAGE_NOT_SENT_BACK_IN_BOX;
  * refusals (chat not answering yet / chat couldn't take it) keep their floating notice, they are held-back notices.
  */
 class QueueSendNotice extends Error {
-  constructor(message: string, readonly strip: boolean) { super(message); }
+  constructor(message: string, readonly strip: boolean, readonly moving = false) { super(message); }
 }
 
 let settling: Promise<void> | null = null;

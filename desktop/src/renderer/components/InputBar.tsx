@@ -47,6 +47,9 @@ import { buildOutgoingMessage } from './outgoing-message';
 import { sendToClaudeCode, sendToNative, retainFailedOutgoing, canDrawSendNow, RESTORE_UNSENT_EVENT, LATE_DELIVERED_EVENT } from '../state/submit-outgoing';
 import { sendClaudeCommand } from '../state/claude-control';
 import { clearRecoveryDraft } from '../state/draft-recovery';
+import { takeStranded, STRANDED_EVENT } from '../state/stranded-text';
+import { raiseNotice } from '../state/raise-notice';
+import { MESSAGE_NOT_SENT_BACK_IN_BOX } from '../utils/notice-words';
 import { readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
 import { optimisticScreen, connected } from '../state/pending-action';
 import { reportSendFailure } from '../state/native-send-copy';
@@ -671,6 +674,20 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     window.addEventListener('buddy:attach-file', listener);
     return () => window.removeEventListener('buddy:attach-file', listener);
   }, [addFiles]);
+
+  // WHY (run 19 chunk B): words a refused send gave back for a tab that ended in a move wait for the tab that replaced it. This box takes them when it shows that tab and is empty (never over a draft), and says the usual sentence.
+  useEffect(() => {
+    const take = () => {
+      if (!draftAuthority.current.snapshot().empty) return;
+      const s = takeStranded(sessionId); if (!s) return;
+      setText(tokenizeComposeRefs(s.text));
+      if (s.paths.length) setAttachments(s.paths.map(path => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })));
+      raiseNotice(sessionId, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' });
+    };
+    take();
+    window.addEventListener(STRANDED_EVENT, take);
+    return () => window.removeEventListener(STRANDED_EVENT, take);
+  }, [sessionId]);
 
   // "Discard" on an unsent message puts its words back here, but ONLY into an empty box: a draft the person has since typed is never overwritten.
   // No focus() on purpose: on a phone that would pop the keyboard up over a button press that was meant to get rid of something.

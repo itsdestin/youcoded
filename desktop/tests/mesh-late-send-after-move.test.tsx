@@ -1,0 +1,136 @@
+// @vitest-environment jsdom
+// Two-computer run 19, chunk B: five late messages vanished. The person pressed Enter on the device that runs a chat just as the other device pressed "Continue here"; the box cleared, the computer answered
+// "Moving this chat to <device>" a moment AFTER the window had already swapped the chat's tab for a watch tab, and the put-back of the words found no box. Here the REAL send code, message box and tab-follow rules run together.
+// The words must end up in the box of the tab that replaced the old one (never over a draft), in every order of "the answer arrives" against the tab swap.
+// WHY this drives the REAL message box (InputBar, with its own per-tab draft store) and the REAL tab-follow rules through the event sequence the engine sends on the losing device,
+// taken from the run logs: the old tab ends -> `session:destroyed [old, 0]`; the new watch tab is created (and the window selects it); then `session:destroyed [old, 0, new]`. A harness holds the tab list and the selected tab as App does.
+import '@testing-library/jest-dom/vitest';
+import React, { useCallback, useRef, useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { queueBrowserStorage } from './helpers/queue-browser-storage';
+import { ChatProvider } from '../src/renderer/state/chat-context';
+import { SkillProvider } from '../src/renderer/state/skill-context';
+import InputBar, { type InputBarHandle } from '../src/renderer/components/InputBar';
+import { createHandOverFollow, type HandOverFollow } from '../src/renderer/state/hand-over-follow';
+import { sendToClaudeCode } from '../src/renderer/state/submit-outgoing';
+import { resetStrandedForTests } from '../src/renderer/state/stranded-text';
+import { chooseAfterDestroyedHere } from '../src/renderer/state/swap-tab';
+
+class NoopResizeObserver { observe() {} unobserve() {} disconnect() {} }
+let queueAction: ReturnType<typeof vi.fn> = vi.fn();
+let api: { create(id: string): void; destroyed(id: string, focus?: string): void; select(id: string): void; selected(): string | null } | null = null;
+
+/** The window's side of the three events, written the way App.tsx wires them (selection on create; the destroyed handler). */
+function Harness({ follow }: { follow: HandOverFollow }) {
+  const box = useRef<InputBarHandle>(null);
+  const [ids, setIds] = useState<string[]>(['X', 'Y']);
+  const [sel, setSel] = useState<string | null>('Y');
+  const selRef = useRef<string | null>('Y'); selRef.current = sel;
+  const idsRef = useRef<string[]>(ids); idsRef.current = ids;
+  const waitRef = useRef<string | null>(null);
+  api = {
+    // a new session is selected when it is created (App.selectCreatedSession)
+    create: useCallback((id: string) => { follow.created(id, selRef.current); setIds((p) => [...p, id]); setSel(id); }, [follow]),
+    destroyed: useCallback((id: string, focus?: string) => {
+      const out = follow.destroyed({ id, focusId: focus ?? null, selected: selRef.current, existingIds: idsRef.current, box: box.current });
+      if (out.select) setSel(out.select); else if (out.wait) waitRef.current = out.wait;
+      setIds((p) => p.filter((x) => x !== id));
+      setSel((cur) => chooseAfterDestroyedHere({ destroyedId: id, currentId: cur, remainingIds: idsRef.current.filter((x) => x !== id), focusSessionId: focus ?? null }));
+    }, [follow]),
+    select: (id: string) => setSel(id),
+    selected: () => selRef.current,
+  };
+  return <ChatProvider><SkillProvider><span data-testid="sel">{sel}</span><InputBar ref={box} sessionId={sel ?? 'none'} provider="native" /></SkillProvider></ChatProvider>;
+}
+
+const boxEl = () => screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+const tab = (id: string) => act(() => { api!.select(id); });
+const type = (text: string) => fireEvent.change(boxEl(), { target: { value: text } });
+
+beforeEach(() => {
+  Object.defineProperty(window, 'localStorage', { value: queueBrowserStorage(), configurable: true });
+  (global as any).ResizeObserver = NoopResizeObserver;
+  (window as any).claude = { native: { supported: true, send: vi.fn() }, session: { sendInput: vi.fn(), queue: { action: queueAction } }, skills: { list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]), getChips: vi.fn().mockResolvedValue([]), getCuratedDefaults: vi.fn().mockResolvedValue([]) } };
+});
+afterEach(() => { cleanup(); api = null; resetStrandedForTests(); });
+
+
+/** The person presses Enter on tab `id`: the box clears at once (as the real send does), and the computer's answer to the enqueue is held until `release` is called. */
+function pressEnter(id: string, words: string) {
+  let release!: (reply: unknown) => void;
+  queueAction = vi.fn(async (_sid: string, a: { kind: string }) => {
+    if (a.kind === 'identity') return { status: 'identity', identity: { queueId: 'root', sendEpoch: 'epoch' } };
+    return new Promise((res) => { release = res; });
+  });
+  (window as any).claude.session.queue.action = queueAction;
+  fireEvent.change(boxEl(), { target: { value: '' } });
+  sendToClaudeCode({ sessionId: id, provider: 'claude', ptyText: words, content: words, paths: [], dispatch: vi.fn() });
+  return { answer: async (reply: unknown) => { await vi.waitFor(() => expect(release).toBeTypeOf('function')); await act(async () => { release(reply); await Promise.resolve(); }); } };
+}
+const GONE = { status: 'unavailable' };   // what the computer answers for a session that has already ended
+const MOVING = { status: 'rejected', message: 'Moving this chat to Desktop. Try again in a moment.', retryable: true, heldFor: 'Desktop' };
+
+describe('a message sent as the chat moves away is never lost (run 19 chunk B)', () => {
+  it('the answer arrives AFTER the tab swap (the five lost messages): the words are in the new tab\'s box', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('LATE-MSG-1');
+    const send = pressEnter('X', 'LATE-MSG-1');
+    act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    expect(screen.getByTestId('sel')).toHaveTextContent('W');
+    expect(boxEl().value).toBe('');                       // the answer has not come yet
+    await send.answer(MOVING);
+    await vi.waitFor(() => expect(boxEl().value).toBe('LATE-MSG-1'));
+  });
+  it('the answer arrives between the old tab ending and the new tab being named: still in the new tab', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('LATE-MSG-2');
+    const send = pressEnter('X', 'LATE-MSG-2');
+    act(() => api!.destroyed('X')); act(() => api!.create('W'));
+    await send.answer(MOVING);                              // nobody knows yet which tab replaces X
+    act(() => api!.destroyed('X', 'W'));
+    await vi.waitFor(() => expect(boxEl().value).toBe('LATE-MSG-2'));
+  });
+  it('the answer arrives BEFORE the swap: the words are back in the old box and travel with it', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('LATE-MSG-3');
+    const send = pressEnter('X', 'LATE-MSG-3');
+    await send.answer(MOVING);
+    await vi.waitFor(() => expect(boxEl().value).toBe('LATE-MSG-3'));
+    act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    expect(boxEl().value).toBe('LATE-MSG-3');
+  });
+  it('the person is on a DIFFERENT chat when the answer comes: nothing is forced on them, and the words wait in the moved chat\'s box', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('LATE-MSG-4');
+    const send = pressEnter('X', 'LATE-MSG-4');
+    tab('Y');
+    act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    await send.answer(MOVING);
+    expect(screen.getByTestId('sel')).toHaveTextContent('Y');
+    expect(boxEl().value).toBe('');
+    tab('W');
+    await vi.waitFor(() => expect(boxEl().value).toBe('LATE-MSG-4'));
+  });
+  it('the session had ALREADY ended on the computer (no hold any more): the answer is "unavailable", and the words are still in the new tab\'s box', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('LATE-MSG-6');
+    const send = pressEnter('X', 'LATE-MSG-6');
+    act(() => api!.destroyed('X'));                           // the old tab has ended, the replacement is not named yet
+    await send.answer(GONE);
+    act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    await vi.waitFor(() => expect(boxEl().value).toBe('LATE-MSG-6'));
+  });
+  it('a draft the person has since typed in the new tab is never overwritten, and the words stay for when the box is empty', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('LATE-MSG-5');
+    const send = pressEnter('X', 'LATE-MSG-5');
+    act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    type('NEW-DRAFT');
+    await send.answer(MOVING);
+    expect(boxEl().value).toBe('NEW-DRAFT');
+    type('');
+    tab('Y'); tab('W');
+    await vi.waitFor(() => expect(boxEl().value).toBe('LATE-MSG-5'));
+  });
+});

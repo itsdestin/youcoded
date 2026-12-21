@@ -50,6 +50,20 @@ describe('every entry that feeds the session of a chat being moved away refuses 
     def.handler({ sessionId: 's1', text: '\x1b' } as never, {} as never);     // a lone Escape (a stop) still goes through
     expect(sendInput).toHaveBeenCalledWith('s1', '\x1b');
   });
+  // two-computer run 19, chunk B: a late message pressed as the move starts. Answered loudly in both states, never as accepted; the renderer then gives the words back (tests/mesh-late-send-after-move.test.tsx).
+  it('a queued send is refused with "retryable" and the device name while held, and once the session has ended it is answered as not taken, never as queued', async () => {
+    const enqueue = { kind: 'enqueue', queueId: '11111111-1111-4111-8111-111111111111', payload: { sendEpoch: '22222222-2222-4222-8222-222222222222', sendId: 'send-1', originalText: 'LATE-MSG', attachments: [], displayContent: 'LATE-MSG' } };
+    const queueAction = vi.fn(async () => ({ status: 'unavailable' }));
+    bindSessionOps({ sessionManager: { sendInput, isControlReady: () => false, getSession: () => undefined }, liveFacts: undefined, queueAction } as never);
+    bindMeshHost({ chatIdForSession: () => 'claude-code:abc', sessionIdForChat: () => null } as never);
+    setActiveMeshUi({ sendHeld: () => 'Desktop' } as never);
+    const def = findChannel('session:queue-action')!; const ctx = { runtime: {}, door: 'desktop' } as never;
+    expect(await def.handler({ sessionId: 's1', action: enqueue } as never, ctx)).toMatchObject({ status: 'rejected', retryable: true, heldFor: 'Desktop' });
+    expect(queueAction).not.toHaveBeenCalled();
+    // the move has finished and the old session is gone: the hold is let go and nothing is running to take the message
+    setActiveMeshUi({ sendHeld: () => null } as never);
+    expect(await def.handler({ sessionId: 's1', action: enqueue } as never, ctx)).toMatchObject({ status: 'unavailable' });
+  });
   it('Stop is never held, and with no hold everything is as it was', async () => {
     hold(true); const h = nativeHost();
     await call('native:interrupt', { sessionId: 's1' }, h);
