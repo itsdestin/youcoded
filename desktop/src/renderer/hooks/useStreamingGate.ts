@@ -18,8 +18,8 @@ import type { AttentionState, SessionChatState } from '../state/chat-types';
 // DELIBERATE BEHAVIOUR CHANGE FOR CLAUDE CODE, and the only one on this branch
 // (F2, 2026-08-16). 'stuck' has TWO producers and the state alone cannot tell
 // them apart: the native stall warning (harness heartbeat → reducer) and the
-// PTY buffer classifier, which flags a Claude Code session whose spinner has
-// stopped rotating (useAttentionClassifier.ts). Under master a stuck CC
+// computer's screen reading (main/session-screens.ts), which flags a Claude Code session whose
+// spinner has stopped rotating. Under master a stuck CC
 // session HID the Stop button; it now keeps it. That is intentional, not
 // collateral: it is the same defect the native fix addresses — a phone or
 // tablet user with no ESC key had no way to stop a stuck CC turn either. It is
