@@ -10,7 +10,7 @@ import { rememberedRulesFor } from '../harness/harness-session';
 import { agyRuleScope, fromSubAgent, grantTargetOf, singledOut, strictShell, type GrantTarget } from './grants';
 import type { Allowance } from '../../shared/work-limit';
 import { DESTRUCTIVE_DENY_LIST, type PermissionRule } from '../../shared/permission-types';
-import { agyGrantOptions } from '../../shared/agy-grant-options';
+import { AGY_NO_SITE_CHOICE, agyGrantOptions } from '../../shared/agy-grant-options';
 import type { GrantScope } from '../../shared/bash-grant-shapes';
 import type { FloorStop, HookEvent } from '../../shared/types';
 import type { AgyPermissionAsk } from './host';
@@ -147,7 +147,7 @@ export class AgyPermissions {
   /** The rules one of the card's choices stands for. WHY commands go through agyGrantOptions: only a choice the card drew may be saved. */
   private rulesOf({ toolName, subject }: GrantTarget, width: GrantScope, cwd: string | undefined): PermissionRule[] {
     if (toolName !== 'Bash' || subject === undefined) return rememberedRulesFor(toolName, subject, width, cwd);
-    const options = agyGrantOptions(subject);
+    const options = agyGrantOptions(subject, !strictShell());
     const picked = options.find((o) => o.scope === width) ?? options[0]; // a width that was not offered falls back to the narrowest
     return picked ? [picked.rule] : [];
   }
@@ -161,7 +161,7 @@ export class AgyPermissions {
         ...(open.ask.specialist ? { specialist: open.ask.specialist } : {}), // the card then nests under the sub-agent that asks
         ...(open.floorStop ? { floorStop: open.floorStop } : {}),
         // WHY the CC-style suggestion: ToolCard offers "Always allow" for a CC ask that carries one, with no renderer change.
-        ...(open.grant ? { permission_suggestions: [AGY_ALWAYS_ALLOW_SUGGESTION] } : {}),
+        ...(open.grant ? { permission_suggestions: [AGY_ALWAYS_ALLOW_SUGGESTION, ...(strictShell() ? [AGY_NO_SITE_CHOICE] : [])] } : {}),
       },
     };
   }

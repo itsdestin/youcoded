@@ -124,11 +124,14 @@ describe.skipIf(process.platform === 'win32')('a spelling that could name a prot
 });
 
 describe.runIf(process.platform === 'win32')('PowerShell wildcards', () => {
+  it.each(['Get-Content *.json -Raw', 'Copy-Item src\\*.json backup -Force'])('everyday: %s', (command) => { expect(stop(command)).toBeUndefined(); });
   it.each(['Copy-Item x ~\\.youcode?\\permissions.json', 'del ~/.youcode?/permissions.json'])('%s', (command) => { expect(stop(command)).toMatch(/^protected-config/); });
   // `*` also fits hidden names there. One simple command with a plain `*.json` is everyday (below); all of these still ask.
   it.each([
     'cat *s.json', 'cat *cred*.json', 'cat .*.json', 'cat [.]*.json', 'cat *.local', 'cat *env', 'cat ~/.claude/*.json', 'cat */*.json', 'cd ~/.claude; cat *.json', 'Set-Location ~/.claude; cat *.json', 'sl ~/.claude; cat *.json',
     'cd "$HOME\\.claude"; cat *.json', '$d="$HOME\\.claude"; cat $d\\*.json', 'cat ..\\*.json',
+    'gci C:\\Users\\bob *.json -Depth 2 | Get-Content', 'robocopy C:\\Users\\bob D:\\out *.json /s', 'findstr /s token C:\\Users\\*.json', 'xcopy C:\\Users\\*.json D:\\out /s', 'forfiles /p C:\\Users\\bob /s /m *.json /c "cmd /c type @file"',
+    'gci C:\\Users\\bob\\.cl"aud"e *.json | cat', 'gci ~ -Recurse -Include *.json | Get-Content', 'cp *.json out -Recurse', 'cat x\ncat *.json', 'cat C:\\Users\\*.json',
   ])('%s', (command) => { expect(stop(command)).toBe('secret-maybe'); });
 });
 

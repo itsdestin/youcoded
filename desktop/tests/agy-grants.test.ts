@@ -7,6 +7,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { AgyPermissions, type AgyPermissionDeps } from '../src/main/agy/permissions';
 import { agyRuleScope, grantTargetOf, singledOut } from '../src/main/agy/grants';
 import { mayTouchAgySettings, MAX_LOOKUPS, MAX_READ, MAX_STEPS, newWork } from '../src/main/agy/settings-words';
+import { AGY_NO_SITE_CHOICE, agyGrantOptions } from '../src/shared/agy-grant-options';
 import { agyScopeFolder } from '../src/shared/agy-rule-scope';
 import { PermissionStore } from '../src/main/harness/permission-store';
 import { NativeHome } from '../src/main/native-home';
@@ -177,10 +178,21 @@ describe('a choice the card does not show cannot be saved', () => {
     expect((await c.store.list()).flatMap((p) => p.rules.map((r) => r.match))).toEqual(['exact']);
     expect(await c.ask(command('curl -L https://github.com/a'))).toBe('ran');
     expect(await c.ask(command('curl -L https://github.com/b'))).toBe('offered');
-    vi.spyOn(os, 'platform').mockReturnValue('linux'); // elsewhere a "this website" answer never applies (grants.ts strictShell)
+    vi.spyOn(os, 'platform').mockReturnValue('linux'); // elsewhere the choice is not offered (next test)
     const plain = chat(folder());
     await plain.always(command('curl https://github.com/a'), 'wide');
     expect(await plain.ask(command('curl https://github.com/b'))).toBe('ran');
+  });
+
+  it.each(['darwin', 'win32'] as const)('%s: "this website only" is neither on the card nor saved, because it would never apply there', async (platform) => {
+    vi.spyOn(os, 'platform').mockReturnValue(platform);
+    const c = chat(folder());
+    const { card, requestId } = await c.raise(command('curl https://github.com/a'));
+    expect(card!.payload.permission_suggestions).toEqual(['agy:always-allow', AGY_NO_SITE_CHOICE]);
+    expect(agyGrantOptions('curl https://github.com/a', false).map((o) => o.scope)).toEqual(['exact']);
+    await c.decide(requestId, 'wide'); // an older page may still send it
+    expect((await c.store.list()).flatMap((p) => p.rules.map((r) => r.match))).toEqual(['exact']);
+    expect(await c.ask(command('curl https://github.com/a'))).toBe('ran');
   });
 });
 

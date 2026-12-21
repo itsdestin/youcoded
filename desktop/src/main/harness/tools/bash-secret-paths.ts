@@ -117,9 +117,10 @@ const ANYWHERE: NonNullable<WildcardPlaces['anywhere']> = [
   ...CREDENTIAL_PLACES.appNames.map((name) => ({ place: [name], last: true, letters: Math.ceil(name.replace(/[^a-z0-9]/g, '').length * 0.7) })),
 ];
 /** WHY (2026-12-21): PowerShell's `*` also fits hidden names, so a plain `*.json` could be `.credentials.json`, and `cp *.json backup/` asked
- *  every time. That file lives in `.claude`. The question is dropped only for one simple command that cannot be reading there: no second
- *  command, variable, home folder, `..`, or option that searches folders (`-Filter`, `-Include`, `-Recurse`, `-s`). Anything else still asks. */
-const mayReadElsewhere = (command: string): boolean => /claude|[;&\n\r$`~]|\.\.|(?:^|\s)-[fires]/i.test(command);
+ *  every time. That file lives in `.claude`. WHY a list of what is fine and not of what is risky: two reviews each found more ways to reach
+ *  that folder (`-Depth`, `/s`, a variable). So: one of these programs, then only relative names, 'quoted text', -Raw or -Force. */
+const EVERYDAY_JSON = /^[ \t]*(?:cat|type|gc|get-content|cp|copy|copy-item|jq)(?:[ \t]+(?:'[^']*'|-raw|-force|[\w.*][\w.*\\/-]*))+[ \t]*$/i;
+const readsNearby = (command: string): boolean => EVERYDAY_JSON.test(command) && !/claude|\.\./i.test(command);
 const plainJson = (word: Word): boolean => /(?:^|[\\/])\*\.json$/i.test(word.value) && word.glob.filter(Boolean).length === 1;
 const strayCredentials = (p: string): boolean => /(?:^|[\\/])\.credentials\.json$/i.test(p) && !/[\\/]\.claude[\\/][^\\/]*$/i.test(p);
 const CHANGE_DIR = new Set(['cd', 'pushd', 'popd', 'chdir']);
@@ -201,7 +202,7 @@ function judgeSecrets(command: string, ctx: SecretPathContext): SecretHit | null
     fixed: onTheWayTo(places.fixed ?? []),
   };
   const dotglob = /dotglob|GLOBIGNORE/.test(command);
-  const everydayJson = win && !mayReadElsewhere(command);
+  const everydayJson = win && readsNearby(command);
   const wildWords = new Map<string, boolean>();
   /** A word with a wildcard (`.env*`, `~/.ss?/id_rsa`): could the shell turn it into a secret file? Each plain path it could stand for is
    *  judged like a typed one (wildcard-path.ts). */
