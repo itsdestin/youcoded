@@ -170,6 +170,34 @@ describe('instance-owned Claude queue runtime', () => {
   expect((await f.runtime.action('s',{kind:'clear'})).status).toBe('unknown'); // can be asked again
   await f.runtime.close();
  });
+ // The clear hook can still be rebinding the queue when the unconfirmed answer arrives, at any point of the rebind.
+ it.each([0,1,2,3,5,8,12,20,40,-1,-2,-4])('keeps accepting sends when the clear hook is still running as Clear comes back unconfirmed (delay %i)', async (delay) => {
+  const f=await fixture();const identity=await f.runtime.action('s',{kind:'identity'});if(identity.status!=='identity')throw Error('identity');
+  let hook: Promise<unknown> = Promise.resolve();
+  f.bridge.executeQueueClear.mockImplementation(async()=>{
+   hook=f.runtime.identityChanged('s','clear','new');hook.catch(()=>{});
+   for(let i=0;i<delay;i++)await Promise.resolve();
+   if(delay<0)await new Promise(r=>setTimeout(r,-delay));
+   return {status:'unknown'} as any;
+  });
+  await f.runtime.action('s',{kind:'clear'});
+  await hook;
+  const after=await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'x',originalText:'x',attachments:[],displayContent:'x'}});
+  expect(after).toMatchObject({status:'queued'});
+  await f.runtime.close();
+ });
+ it('links again after a write failed while the chat was being linked', async () => {
+  const failed=vi.spyOn(ClaudeQueue.prototype,'abandonClear').mockRejectedValueOnce(Error('disk full'));
+  try {
+   const f=await fixture();f.safe();const identity=await f.runtime.action('s',{kind:'identity'});if(identity.status!=='identity')throw Error('identity');
+   await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'x',originalText:'x',attachments:[],displayContent:'x'}});
+   const transport=f.bridge.attachQueueTransport.mock.lastCall![0] as ClaudeQueueTransport;
+   await transport.poll('s','inc');
+   void transport.offer('s','inc',{boundaryId:'idle',boundarySeq:1,conversationId:'conversation',turnId:null,kind:'idle',expiresAt:Date.now()+15000});
+   expect((await transport.poll('s','inc')).kind).toBe('stage'); // the message is really delivered, not only listed
+   await f.runtime.close();
+  } finally { failed.mockRestore(); }
+ });
  it('after a restart, drops a half-done Clear and an edit held by a chat that is gone', async () => {
   const f=await fixture();const identity=await f.runtime.action('s',{kind:'identity'});if(identity.status!=='identity')throw Error('identity');
   await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'kept',originalText:'kept',attachments:[],displayContent:'kept'}});

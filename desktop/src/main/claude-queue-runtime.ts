@@ -123,8 +123,14 @@ export class ClaudeQueueRuntime {
   b.queueId = queueId; b.conversationId = conversationId; b.transitioning = false;
   // Left over from before this link: a Clear nothing is running any more, or an edit held by a chat that no longer
   // exists (its saved token is keyed by that chat id). Either one would refuse sends or the message for good.
-  await queue.abandonClear(queueId);
-  for (const i of queue.snapshot(queueId).items) if (i.checkout && i.checkout.sessionId !== id) await queue.cancelCheckout(queueId, i.checkout);
+  try {
+   await queue.abandonClear(queueId);
+   for (const i of queue.snapshot(queueId).items) if (i.checkout && i.checkout.sessionId !== id) await queue.cancelCheckout(queueId, i.checkout);
+  } catch (error) {
+   b.queueId = b.conversationId = undefined; // not linked: the next send or state report links again
+   throw error;
+  }
+  if (this.bindings.get(id) !== b) return; // closed during the cleanup; forget() already let the queue go
   transport.bind(id, { queueId, incarnation: b.incarnation, alias, cwd: this.options.manager.getSession(id)?.cwd ?? '' });
   this.publish(id, queue.snapshot(queueId));
  }
@@ -324,9 +330,14 @@ export class ClaudeQueueRuntime {
      if (result.status !== 'accepted' || !result.claudeSessionId) return { status: 'unknown', message: 'Clear was not confirmed. Queued messages remain paused.' };
      await this.identityChanged(id,'clear',result.claudeSessionId); return { status: 'done' };
     } finally {
-     b.clearing = false;
-     // Unconfirmed or failed: drop the freeze, or every later send is refused. Messages stay paused.
-     if (b.clearId) { b.clearId = undefined; await queue.abandonClear(root); }
+     // Unconfirmed or failed: drop the freeze, or every later send is refused. Messages stay paused. On b.ready,
+     // because the clear hook may still be rebinding there, and it needs the pending Clear to finish.
+     const cleanup = b.ready.then(async () => {
+      b.clearing = false; // not sooner: a rebind still queued ahead must not drop this Clear itself
+      if (b.clearId) { b.clearId = undefined; await queue.abandonClear(root); }
+     });
+     b.ready = cleanup.catch(error => this.note(id, 'Unconfirmed Clear not dropped', error));
+     await cleanup;
     }
    }
    return { status: 'rejected', message: 'Unsupported queue operation.' };
