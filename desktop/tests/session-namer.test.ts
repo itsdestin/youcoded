@@ -19,6 +19,7 @@ function harness(over: Partial<SessionNamerDeps> = {}, prefs: NamingPreferences 
   const deps: SessionNamerDeps = {
     settings: () => settings.current,
     identify: () => IDENT,
+    isOpen: () => true,
     readNaming: async () => record,
     mutateNaming: async (_p, _i, fn) => { record = fn(record); return record; },
     getBinding: () => ({ providerId: 'p1', modelId: 'm1' }),
@@ -71,6 +72,23 @@ describe('write-to-publication interleavings', () => {
   });
 });
 
+describe('a line that arrives after its chat closed', () => {
+  it('starts no naming call and remembers nothing', async () => {
+    let open = true;
+    const h = harness({ isOpen: () => open });
+    open = false;
+    h.namer.forget(SID);
+    h.namer.noteEvent(userMessage('a late opening line'));
+    h.namer.noteEvent(turnComplete());
+    await settle();
+    expect([h.published, h.generated, h.record.replies]).toEqual([[], [], 0]);
+    open = true; // the same id reopened starts from nothing
+    h.namer.noteEvent(userMessage('help me fix the chat scroll'));
+    await settle();
+    expect(h.published).toEqual(['Fix the chat scroll']);
+  });
+});
+
 describe('the opening message', () => {
   it.each(['basic', 'ai'] as const)('publishes a Basic name before completion in %s mode without counting a reply', async (mode) => {
     const h = harness({}, { mode, model: null });
@@ -117,7 +135,7 @@ describe('the opening message', () => {
     const h = harness();
     // Both instances race the same ownership record and lock-backed mutation.
     const second = createSessionNamer({
-      settings: () => h.settings.current, identify: () => IDENT,
+      settings: () => h.settings.current, identify: () => IDENT, isOpen: () => true,
       readNaming: async () => h.record,
       mutateNaming: async (_p, _i, fn) => { h.record = fn(h.record); return h.record; },
       getBinding: () => null, generate: async () => '', currentName: () => '',
