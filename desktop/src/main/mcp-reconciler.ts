@@ -464,9 +464,8 @@ export function reconcileMcp(): Promise<ReconcileMcpResult> {
  * WHY (plugin off-switch, 2026-11-05): the manifest scan is additive-only, so a plugin's connected
  * tools stayed in ~/.claude.json after Uninstall — and one that is an online service (`type: http`)
  * or an `npx` command would keep being started by Claude Code with the plugin gone. An entry goes
- * only when it is STRUCTURALLY IDENTICAL to what we wrote for this plugin (current or older token
- * expansion, either platform's command), the same "untouched" test the repair path above uses, so
- * an entry the person edited or one that merely shares a name is left alone.
+ * only when it is STRUCTURALLY IDENTICAL to what we wrote for this plugin (either platform's
+ * command), so an entry the person edited or one that merely shares a name is left alone.
  */
 export function removeManifestEntries(
   servers: Record<string, unknown>,
