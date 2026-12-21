@@ -1,6 +1,6 @@
 // "What the assistant was given" — the backend behind the line above every
 // conversation and the panel behind it. Design:
-// docs/active/specs/2026-09-10-session-context-backend-design.md (workspace).
+// docs/archive/specs/2026-09-10-session-context-backend-design.md (workspace).
 //
 // The three things these tests exist to hold:
 //  1. EVERY chat gets the record, including one where nothing was left out

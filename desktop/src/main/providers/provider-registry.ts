@@ -10,13 +10,10 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { bindOpenAIContinuationModel } from '../harness/openai-continuation';
 import { ChatGptRequestDiagnostics } from './chatgpt-request-diagnostics';
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { openRouterCostExtractor, localTimingsExtractor, compatibleCacheExtractor } from '../harness/pricing';
+import { localTimingsExtractor, compatibleCacheExtractor } from '../harness/pricing';
+import { reasoningFieldFor, renameReasoningContentField } from '../harness/reasoning-history';
 import { withPrefillProgress, type PrefillProgress } from './prefill-progress';
-import { createAnthropic } from '@ai-sdk/anthropic';
-import { createOpenAI } from '@ai-sdk/openai';
-import { createGoogleGenerativeAI } from '@ai-sdk/google';
-import { wrapLanguageModel, type LanguageModel } from 'ai';
+import type { LanguageModel } from 'ai';
 import type { ProviderConfig, ProviderStatus, ModelBinding } from '../../shared/provider-types';
 import type { LocalEngineHook } from '../engine/engine-manager';
 import { slotField } from '../engine/slot-pins';
@@ -26,6 +23,7 @@ import type { ChatGptAuth } from './chatgpt-auth';
 import { CHATGPT_CODEX_BASE_URL, CHATGPT_OFFICIAL_BASE_URL, CHATGPT_SIGN_IN_REQUIRED_MESSAGE } from './chatgpt-oauth';
 import { chatGptMiddleware } from './chatgpt-model';
 import { promptCacheMiddleware, type PromptCacheProvider } from './prompt-cache';
+import { anthropicBodyFixup } from '../harness/reasoning/wire';
 import { openRouterTurnFetch, type OpenRouterHealth } from './openrouter-health';
 
 const FILE = 'providers.json';
@@ -312,8 +310,8 @@ export class ProviderRegistry {
     return (await this.secrets.get(p.secretRef)) ?? undefined;
   }
 
-  /** THE factory (spec §2.2). Throws plain-language errors — they surface in the UI error banner.
-   *  `opts.serialToolCalls` (spec §4.2) is honored ONLY on the local-engine branch —
+  /** THE factory. Throws plain-language errors — they surface in the UI error banner.
+   *  `opts.serialToolCalls` is honored ONLY on the local-engine branch —
    *  cloud providers handle parallel tool calls fine and ignore it.
    *  `opts.cacheKey` (the harness session id) is honored on four branches:
    *  chatgpt (the endpoint's prompt_cache_key), anthropic (cache_control
@@ -323,6 +321,13 @@ export class ProviderRegistry {
     binding: ModelBinding,
     opts?: { serialToolCalls?: boolean; onPrefillProgress?: (p: PrefillProgress) => void; cacheKey?: string; helper?: boolean },
   ): Promise<LanguageModel> {
+    // WHY (launch speed, 2026-12-01): the AI SDK and the four provider packages were loaded at every
+    // app start (~80 ms on a PC, more on the phone). This method is already async and runs when a
+    // chat (or the namer) first needs a model, so they load here on first use and are kept.
+    // The names match the old top-of-file imports so the code below is unchanged.
+    const [{ createOpenAICompatible }, { createAnthropic }, { createOpenAI }, { createGoogleGenerativeAI }, { wrapLanguageModel }] = await Promise.all([
+      import('@ai-sdk/openai-compatible'), import('@ai-sdk/anthropic'), import('@ai-sdk/openai'), import('@ai-sdk/google'), import('ai'),
+    ]);
     // WHY wrap only with a cacheKey: the registry's structural tests reach the
     // inner SDK model's `config` (metadataExtractor, transformRequestBody) on
     // the unwrapped handle, and the one caller without a key — session naming —
@@ -394,7 +399,7 @@ export class ProviderRegistry {
           // is how a local step learns whether its prefix stayed still — see
           // cache-usage.ts.
           metadataExtractor: localTimingsExtractor,
-          // Serial-only for small local models (spec §4.2): llama-server honors
+          // Serial-only for small local models: llama-server honors
           // parallel_tool_calls:false; --jinja already grammar-constrains the args.
           // NEVER a top-level json_schema — that would force JSON on every reply.
           // Only attach the hook when serialToolCalls is requested so unconstrained
@@ -429,44 +434,25 @@ export class ProviderRegistry {
         if (!apiKey) throw new Error('OpenRouter needs an API key — add one in Assistant settings → Cloud providers.');
         const health = this.health;
         const ref = p.secretRef;
-        return cached('openrouter', createOpenAICompatible({
-          name: 'openrouter',
+        // WHY the official plug-in (plan §0/§1d, 2026-12-18): it reads and replays OpenRouter's
+        // `reasoning_details` WITH their signatures, so Claude and Gemini thinking survives a tool loop through
+        // OpenRouter; the generic OpenAI-compatible client could not. It also reports the dollar cost, the
+        // serving company and cache writes itself, so the hand-written metadata extractor is gone from this
+        // route (pricing.ts reads the plug-in's `openrouter.usage.cost` / `openrouter.provider`; cache writes
+        // arrive in the SDK's own usage). Request headers are unchanged.
+        const { createOpenRouter } = await import('@openrouter/ai-sdk-provider');
+        return cached('openrouter', createOpenRouter({
           baseURL: p.baseUrl ?? OPENROUTER_BASE_URL,
           apiKey,
           headers: OPENROUTER_HEADERS,
-          // Connection-trust §3.1 write point 4: a refused request marks the
-          // saved key rejected, so Settings stops saying Connected, and ends
-          // the turn with a plain sentence the chat card can act on. Here —
-          // not where the turn's error is emitted — because only here are the
-          // key's pointer and the real status both known, and specialist
-          // sessions' requests pass through here too.
+          // Connection-trust §3.1 write point 4: a refused request marks the saved key rejected, so Settings
+          // stops saying Connected, and ends the turn with a plain sentence the chat card can act on. Here —
+          // not where the turn's error is emitted — because only here are the key's pointer and the real
+          // status both known, and specialist sessions' requests pass through here too.
           ...(health && ref ? { fetch: openRouterTurnFetch(fetch, () => health.recordTurnRejection(ref, apiKey)) } : {}),
-          // NO `includeUsage: true` here, unlike the local-engine and generic
-          // openai-compatible branches (where it stays necessary). The SDK
-          // compiles that flag to `stream_options: { include_usage: true }` —
-          // the exact parameter the comment below quotes OpenRouter calling
-          // deprecated and inert. Harmless on the wire, but it made this branch
-          // argue both sides of its own claim. OpenRouter includes full usage
-          // details on every response without being asked; the captured request
-          // body is pinned in provider-cost-check.test.ts.
-          // Lets the harness check its own arithmetic: OpenRouter reports the
-          // real, authoritative dollar figure it charged for each request, and
-          // `costForUsage` only ever computed an estimate from a rate card.
-          // Reads `usage.cost` off the raw wire response — a field the AI SDK's
-          // own stream parts do not model, so without this hook it is gone by
-          // the time a chunk reaches us. Attached ONLY here: no other provider
-          // reports a cost, and pricing.ts is emphatic that a provider which
-          // reports nothing must read as nothing, never as $0.
-          //
-          // NOT paired with a `usage: { include: true }` request body, which the
-          // plan expected. OpenRouter's own Usage Accounting docs (fetched
-          // 2026-08-27) say that parameter "and `stream_options: {include_usage:
-          // true}` are deprecated and have no effect. Full usage details are now
-          // always included automatically in every response." Sending a
-          // documented no-op would be code that claims to do something it does
-          // not. If OpenRouter ever stops volunteering the field, the metadata
-          // simply comes back absent — which is already the handled case.
-          metadataExtractor: openRouterCostExtractor,
+          // NO usage flag: OpenRouter includes full usage details (cost, cache writes) on every response
+          // without being asked (its Usage Accounting docs, fetched 2026-08-27). The plug-in's default
+          // "compatible" mode sends no stream_options, exactly as the previous client did.
         })(binding.modelId));
       }
       case 'openai-compatible': {
@@ -480,12 +466,23 @@ export class ProviderRegistry {
         // metadataExtractor: DeepSeek-shaped endpoints report cache hits outside
         // the field the SDK reads (pricing.ts compatibleCacheExtractor), so
         // without it their reuse counted as 0 and was billed at the input rate.
-        return createOpenAICompatible({ name: p.label, baseURL: p.baseUrl, apiKey, includeUsage: true, metadataExtractor: compatibleCacheExtractor })(binding.modelId);
+        // WHY the rename (thinking rule 5): the client writes earlier thinking into `reasoning_content`; models
+        // that read `reasoning` (gpt-oss, Cerebras, or whatever the catalog's `interleaved` names) get it there.
+        const field = reasoningFieldFor({ providerType: 'openai-compatible', providerId: p.id, modelId: binding.modelId });
+        return createOpenAICompatible({ name: p.label, baseURL: p.baseUrl, apiKey, includeUsage: true, metadataExtractor: compatibleCacheExtractor,
+          ...(field === 'reasoning' ? { transformRequestBody: renameReasoningContentField } : {}) })(binding.modelId);
       }
       case 'anthropic': {
         const apiKey = await this.keyFor(p);
         if (!apiKey) throw new Error(`${p.label} needs an API key — add one in Assistant settings → Cloud providers.`);
-        return cached('anthropic', createAnthropic({ apiKey })(binding.modelId));
+        // Sonnet 5.5's "off" is `thinking:{type:"between_tools"}`, which the SDK's option schema lacks: the SDK is asked
+        // for `disabled` and the body is corrected here (reasoning/wire.ts anthropicBodyFixup). Other models pass untouched.
+        return cached('anthropic', createAnthropic({
+          apiKey,
+          fetch: (async (input: any, init?: any) => (typeof init?.body === 'string'
+            ? fetch(input, { ...init, body: anthropicBodyFixup(init.body, binding.modelId) })
+            : fetch(input, init))) as typeof fetch,
+        })(binding.modelId));
       }
       case 'openai': {
         const apiKey = await this.keyFor(p);

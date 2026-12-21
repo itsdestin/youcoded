@@ -1,7 +1,7 @@
 // session-open.ts — the ONE way a screen is filled (one-core R5-2, seam S5).
 //
 // WHY (2026-10-01 one-core R5-2): a phone, a torn-off window and a reconnecting phone each caught up through different
-// machinery — a snapshot of one window's chat state (chat-snapshot.ts), a page plus a live-state replay
+// machinery — a snapshot of one window's chat state (the old chat-snapshot module, since deleted), a page plus a live-state replay
 // (claimPending / replayLiveState / transcript:replay-from-start), and a 10,000-event hook replay — and the three could
 // disagree about the same session. This replaces all of them. A screen asks `session:open` for one session and is
 // answered from the computer's record of it (session-record.ts):

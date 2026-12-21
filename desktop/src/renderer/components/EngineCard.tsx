@@ -15,7 +15,7 @@
 // a leading "›" text toggle, which Destin rejected in round 1). Advanced holds
 // the two speed switches, the context length, the optional engine builds and
 // the folder.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnchorTip, Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, ErrorState, FieldError, FoldRow, Pill, SettingRow, TextInput, Toggle } from './ui';
 import { BugReportPopup } from './development/BugReportPopup';
 import type { ReportContext } from './development/ReportDesign';
@@ -26,6 +26,7 @@ import type { BackendOption, EnginePrereqs, EngineSpeedSettings } from '../../sh
 import { plainMessage } from '../utils/ipc-error';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { formatGb, formatMbWhole } from '../../shared/format-bytes';
+import { startedHere } from '../state/screen-place'; // a chat started here counts as going to it (screen-place.ts)
 
 interface EngineStatusView {
   installed: boolean;
@@ -104,14 +105,28 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
   // (error-message-standards "Every error state offers an action").
   const [error, setError] = useState<{ message: string; retry: () => void } | null>(null);
 
+  // WHY (overnight bug hunt): the first status() call had no failure handler, so one rejected
+  // call (e.g. a phone over remote with a transient socket error) left the card blank forever —
+  // no message, no retry, and an unhandled-rejection log. Now the failure is kept here and drawn
+  // as the app's red notice box with Try again (error-message-standards).
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadAlive = useRef(true);
+  const loadStatus = () => {
+    setLoadError(null);
+    window.claude.engine.status().then(
+      (s: any) => { if (loadAlive.current) setStatus(s); },
+      (e: unknown) => { if (loadAlive.current) setLoadError(plainMessage(e)); },
+    );
+  };
+
   useEffect(() => {
-    // Fetch once, then keep live via the two push subscriptions. `alive` guards
+    // Fetch once, then keep live via the two push subscriptions. `loadAlive` guards
     // the async status() resolve against an unmount before it lands.
-    let alive = true;
-    void window.claude.engine.status().then((s: any) => { if (alive) setStatus(s); });
+    loadAlive.current = true;
+    loadStatus();
     const offP = window.claude.engine.onInstallProgress((p: any) => setProgress(p));
     const offS = window.claude.engine.onStatusChanged((s: any) => setStatus(s));
-    return () => { alive = false; offP(); offS(); };
+    return () => { loadAlive.current = false; offP(); offS(); };
   }, []);
 
   // Context-length knob draft (Plan C, showDetails). Re-syncs whenever the
@@ -161,7 +176,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
     // busy also disables the button — without it a double-click opens two
     // terminals, and the second one steals focus from the first.
     setBusy(true); setTerminalError(null);
-    try { await window.claude.engine.runInTerminal(command); }
+    try { await startedHere(window.claude.engine.runInTerminal(command)); }
     // The real reason, not a guess — the terminal failing to open is the only
     // thing the user can act on here (Copy is right beside this button).
     // Electron wraps every rejected invoke as "Error invoking remote method
@@ -227,7 +242,14 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
     catch { /* clipboard blocked — the command is still on screen to select */ }
   };
 
-  if (!status) return null;
+  if (!status) {
+    // The first check failed: show why and let the user re-run it. No message is invented —
+    // the real failure text goes under Details.
+    if (loadError !== null) {
+      return <ErrorState mode="recoverable" variant="inline" message="Couldn't load the engine status." details={loadError} onRetry={loadStatus} />;
+    }
+    return null;
+  }
 
   // A pin bump does NOT upgrade anyone on its own: EngineAcquisition.installed()
   // falls back to whatever complete install it finds, so an existing b-number
@@ -576,7 +598,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                     <AnchorTip label="About speculative decoding" title="Speculative decoding" widthClass="w-72">
                       {/* WHY "models that include their own guesser" (2026-11-09): MTP
                           (model-presets.ts MTP_ENTRIES) now speeds up ordinary replies on
-                          dense models whose file has the heads, so "other replies are
+                          any model whose file has the heads, so "other replies are
                           unchanged" stopped being true. */}
                       The engine guesses several words ahead, then checks the guesses in
                       one go. Replies that repeat earlier text — a file being edited, a
@@ -603,8 +625,8 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                     Compress context memory
                     <AnchorTip label="About context memory compression" title="Compress context memory" widthClass="w-72">
                       Long conversations are kept in memory while a model works. Storing that
-                      memory at 8 bits instead of 16 halves what it takes and speeds up long
-                      conversations, with no quality change most people can measure.
+                      memory at 8 bits instead of 16 halves what it takes, so a bigger model or
+                      a longer chat can fit. Long chats run somewhat slower with it on.
                     </AnchorTip>
                   </span>
                 )}
@@ -647,7 +669,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                     disabled={busy}
                     onChange={(e) => setCtxDraft(e.target.value === '' ? null : Number(e.target.value))}
                     onBlur={() => void commitContext()}
-                    onKeyDown={(e) => { if (e.key === 'Enter') void commitContext(); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void commitContext(); }}
                     className="w-24"
                   />
                 )}

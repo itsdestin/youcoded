@@ -1,4 +1,4 @@
-// Permission composition for a specialist child (plan 1a, spec §5). A child's
+// Permission composition for a specialist child. A child's
 // decide() is the PARENT's decide() with two caps stacked on top of it — the
 // definition's tool allowlist and its charter — plus the launch envelope.
 //
@@ -6,6 +6,7 @@
 // could not, and usually much less. Pure function over an injected parentDecide,
 // mirroring permission-engine.ts's style (no I/O, no state, testable alone).
 import type { PermissionDecision } from '../../../shared/permission-types';
+import type { Allowance } from '../../../shared/work-limit';
 
 /** Tools that can CHANGE something, for the read-only charter check.
  *
@@ -38,7 +39,7 @@ export interface ChildPermissionInputs {
   /** The parent session's decide() — the full configured stack (preset rules,
    *  the parent's live permission mode, the destructive deny-list, remembered
    *  "Always allow" rules). Built against the PARENT's session id and cwd. */
-  parentDecide: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean }) => Promise<PermissionDecision>;
+  parentDecide: (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }) => Promise<PermissionDecision>;
   charter: 'read-only' | 'read-write';
   allowedTools: string[];
   /** True when the user approved this specialist's launch (the Task-tool ask IS
@@ -47,12 +48,12 @@ export interface ChildPermissionInputs {
    *  in-charter tool the parent would ASK about passes through as 'ask' (step 7
    *  below), which childAskRouter then routes to the parent's card too — it is
    *  no longer an effective refusal as it was under plan 1a's deny-everything
-   *  child-ask-policy.ts, just a real ask with a real (if delayed) answer. */
+   *  child-ask-policy.ts (since replaced), just a real ask with a real (if delayed) answer. */
   envelopeGranted: boolean;
 }
 
 /**
- * Compose the child's decide(). Order is strictest-first (spec §5):
+ * Compose the child's decide(). Order is strictest-first:
  *   1. tool not in the definition's allowlist → deny, naming what IS available
  *   2. write tool under a read-only charter  → deny, naming the charter
  *   3. parent says deny                      → pass that deny through unchanged
@@ -75,7 +76,7 @@ export interface ChildPermissionInputs {
  */
 export function buildChildDecide(i: ChildPermissionInputs): ChildPermissionInputs['parentDecide'] {
   const allowed = new Set(i.allowedTools);
-  return async (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean }): Promise<PermissionDecision> => {
+  return async (tool: string, subject: string | undefined, where?: { shellCwd?: string; envChanged?: boolean; work?: Allowance }): Promise<PermissionDecision> => {
     // 1. Outside the definition's toolset. Named, not silent: the refusal lists
     //    what this specialist DOES have so the model's next step is obvious
     //    (same reasoning as SkillNotFound naming the installed skills).
@@ -103,7 +104,7 @@ export function buildChildDecide(i: ChildPermissionInputs): ChildPermissionInput
     if (parent.action === 'deny') return parent;
     // 4. Parent allow → allow.
     if (parent.action === 'allow') return parent;
-    // The destructive deny-list ALWAYS cuts through the envelope (spec §5): approving
+    // The destructive deny-list ALWAYS cuts through the envelope: approving
     // a specialist's LAUNCH is consent for its charter of work, not for `rm -rf` /
     // `git push` / `sudo`. Plan 1a had no user to ask, so this hard-denied with a
     // typed message; plan 1b Task 8 gives specialists a real path to the parent's

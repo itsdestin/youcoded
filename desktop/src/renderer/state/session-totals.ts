@@ -45,6 +45,9 @@ export interface SessionTotals {
   anyFree: boolean;
   linesAdded: number;
   linesRemoved: number;
+  /** Edits too large to compare (a hunk marked `tooLarge`, main/agy/changed-lines.ts): their lines are in neither count above, so the
+   *  total says it left them out (Destin, after-walkthrough Q-large). Absent = none; optional so saved totals from before still read. */
+  largeChanges?: number;
   /** Specialist runs folded in above. Lets a tooltip say "including 3 specialists". */
   specialistRuns: number;
   /** Of costUsd, how much was spent by specialist runs rather than by this
@@ -157,7 +160,8 @@ export function mergeTotals(into: SessionTotals, from: SessionTotals): SessionTo
   if (from.inputTokens === 0 && from.outputTokens === 0 && from.cacheReadTokens === 0
     && from.cacheCreationTokens === 0 && from.costUsd === 0 && from.linesAdded === 0
     && from.linesRemoved === 0 && from.specialistRuns === 0 && from.specialistCostUsd === 0
-    && !from.anyPriced && !from.anyUnpriced && !from.anyFree) return into;
+    && !from.largeChanges && !from.anyPriced && !from.anyUnpriced && !from.anyFree) return into;
+  const largeChanges = (into.largeChanges ?? 0) + (from.largeChanges ?? 0);
   return {
     inputTokens: into.inputTokens + from.inputTokens,
     outputTokens: into.outputTokens + from.outputTokens,
@@ -171,6 +175,7 @@ export function mergeTotals(into: SessionTotals, from: SessionTotals): SessionTo
     linesRemoved: into.linesRemoved + from.linesRemoved,
     specialistRuns: into.specialistRuns + from.specialistRuns,
     specialistCostUsd: into.specialistCostUsd + from.specialistCostUsd,
+    ...(largeChanges ? { largeChanges } : {}),
   };
 }
 
@@ -201,13 +206,15 @@ export function addPatchLines(t: SessionTotals, hunks: StructuredPatchHunk[] | u
   if (!hunks?.length) return t;
   let added = 0;
   let removed = 0;
+  let large = 0;
   for (const h of hunks) {
+    if (h?.tooLarge) large++;
     if (!Array.isArray(h?.lines)) continue;
     for (const line of h.lines) {
       if (line.startsWith('+')) added++;
       else if (line.startsWith('-')) removed++;
     }
   }
-  if (!added && !removed) return t;
-  return { ...t, linesAdded: t.linesAdded + added, linesRemoved: t.linesRemoved + removed };
+  if (!added && !removed && !large) return t;
+  return { ...t, linesAdded: t.linesAdded + added, linesRemoved: t.linesRemoved + removed, ...(large ? { largeChanges: (t.largeChanges ?? 0) + large } : {}) };
 }

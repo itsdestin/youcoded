@@ -207,7 +207,7 @@ function PersonBox({ name, pill, sub, right, error, onClick, children }: {
         ? <button type="button" onClick={onClick} className="w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label={`${name} — details`}>{line}</button>
         : line}
       {children}
-      {/* WHY FieldError (guide: no red/coloured body text for messages) */}
+      {/* FieldError: the design guide's error line */}
       {error && <FieldError as="p" size="2xs">{error}</FieldError>}
     </li>
   );

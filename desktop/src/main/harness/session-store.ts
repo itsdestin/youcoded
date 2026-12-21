@@ -1,10 +1,12 @@
 // Native session persistence (Phase 0 spec §3): line 1 = header, lines 2+ =
 // transcript events. Streaming deltas are coalesced per partId before hitting
 // disk (one event per part — identical reducer state on replay, ~50x smaller
-// files). 'session-error' is display-only and never persisted (a stale error
-// banner on resume would describe a failure that isn't happening anymore); the
-// streaming-watchdog heartbeats (stall warning + clear — a text-less, partId-less
-// assistant-thinking) are display-only for the same reason.
+// files). 'session-error' IS persisted (only its user-facing fields — see append)
+// so a reopened chat whose last turn failed can show the same error note; the
+// renderer drops it as soon as anything newer follows (chat-reducer HISTORY_PAGE_LOADED).
+// The streaming-watchdog heartbeats (stall warning + clear — a text-less, partId-less
+// assistant-thinking) stay display-only: a replayed stall countdown on a long-since
+// completed turn is meaningless.
 import { looseData, type TranscriptEvent, type EventOf } from '../../shared/types';
 import type { ModelBinding } from '../../shared/provider-types';
 // WHY nativeStoreSlug (NOT the CC mirror): the slug is the FROZEN app-private
@@ -68,7 +70,7 @@ function isCoalesced(event: TranscriptEvent): event is CoalescedEvent {
 }
 
 // Resume Browser fallback title length — native sessions have no CC
-// auto-title hook, so the first user message stands in (spec §2.6).
+// auto-title hook, so the first user message stands in.
 const DERIVED_TITLE_MAX = 60;
 
 export interface PersistedEventReference {
@@ -124,6 +126,9 @@ function sortNewestFirst(rows: NativeSessionListEntry[]): NativeSessionListEntry
   return rows;
 }
 
+/** Longest error message kept on disk (characters, ellipsis included). */
+const SAVED_ERROR_TEXT_MAX = 2000;
+
 export class SessionStore {
   // One open (still-streaming) part per session, buffered until flushed by a
   // different partId, a non-delta event, or a turn boundary. The slug is
@@ -133,8 +138,7 @@ export class SessionStore {
   // KNOWN LIMITATION (deliberate, do not fix here): a part still buffered at
   // process exit is lost unless a turn-boundary event flushed it first.
   // HarnessSession always ends turns with turn-complete / user-interrupt /
-  // session-error — all three flush the open part (session-error flushes even
-  // though its own line is never persisted) — so in practice parts flush every
+  // session-error — all three flush the open part — so in practice parts flush every
   // turn, and a hard crash mid-stream loses at most the one in-flight part.
   private open = new Map<string, { slug: string; event: CoalescedEvent }>();
   // Successful append authority, kept separately from the buffered public event.
@@ -203,13 +207,28 @@ export class SessionStore {
    * the slug is derived here so the CC-compatible encoding stays in one place.
    */
   async append(cwd: string, event: TranscriptEvent): Promise<void> {
-    // Display-only: never persisted (see module comment). But it IS a turn
-    // boundary — flush the open part first, or a turn that ends in a provider
-    // error would strand its partial assistant text in memory (lost on exit).
-    // The user already saw that text live; resume must show it too.
+    // WHY persisted (2026-12-21): this used to be display-only, so a chat that
+    // ended in a provider error reopened looking cut off, with no explanation.
+    // It is a turn boundary too: the generic path below flushes the open part
+    // first, so the partial assistant text the user saw live is saved before it.
+    // WHY a whitelist rebuild: the line on disk carries ONLY what the error note
+    // already shows (message, code, kind, spend) — never any other field the
+    // event might gain (headers, request bodies, keys).
     if (event.type === 'session-error') {
-      await this.flush(event.sessionId);
-      return;
+      const { text, errorCode, errorKind, usage } = event.data ?? ({} as typeof event.data);
+      // WHY a cap: a provider can answer with a huge body; the red note never needs it all
+      // and it must not bloat the saved chat. Cut with an ellipsis so the cut is visible.
+      const capped = typeof text === 'string' && text.length > SAVED_ERROR_TEXT_MAX
+        ? text.slice(0, SAVED_ERROR_TEXT_MAX - 1) + '…' : text;
+      event = {
+        ...event,
+        data: {
+          text: capped,
+          ...(errorCode ? { errorCode } : {}),
+          ...(errorKind ? { errorKind } : {}),
+          ...(usage ? { usage } : {}),
+        },
+      };
     }
 
     // Manual stall Retry: the attempt that wrote these parts is being abandoned
@@ -341,7 +360,18 @@ export class SessionStore {
     // Delete BEFORE the async write so a re-entrant append during the await
     // can't double-flush the same part.
     this.open.delete(sessionId);
-    await this.home.appendSessionLine(open.slug, sessionId, open.event);
+    try {
+      await this.home.appendSessionLine(open.slug, sessionId, open.event);
+    } catch (error) {
+      // WHY: a brief disk/lock error used to throw the streamed text away for
+      // good while the save barrier still said "all saved". Put the part back
+      // (unless a newer part has since opened) so a later flush retries it,
+      // and mark the session failed so nothing claims the history is saved.
+      // A retry that half-wrote a line is harmless: reads dedup by uuid.
+      if (!this.open.has(sessionId)) this.open.set(sessionId, open);
+      this.failed.add(sessionId);
+      throw error;
+    }
   }
 
   /**
@@ -357,6 +387,11 @@ export class SessionStore {
       // and failure flags have no remaining reader. Resume hydrates from disk.
       this.references.delete(sessionId);
       this.failed.delete(sessionId);
+      // WHY: flush() puts a part back after a failed write so a later flush can
+      // retry. A destroyed session has no later flush, so a failed final write
+      // must not leave its part in the map (it would make quit-time flushAll
+      // throw and skip other sessions' parts).
+      this.open.delete(sessionId);
     }
   }
 
@@ -525,7 +560,7 @@ export class SessionStore {
     // session file, hidden from the default list unless asked for. Guard on
     // BOTH fields — a future writer setting only one must not leak a child.
     if (!includeChildren && (header.sessionKind === 'specialist' || header.parentSessionId)) return null;
-    // Title precedence (spec §2.6): explicit header title, else derive from
+    // Title precedence: explicit header title, else derive from
     // the FIRST user-message event — native sessions have no CC auto-title
     // hook, so the opening prompt is the best available label.
     let title = header.title;

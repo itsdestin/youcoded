@@ -6,7 +6,7 @@ import os from 'os';
 import path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { DEFAULT_IGNORES, isIgnoredPath } from './guards';
+import { DEFAULT_IGNORES, PERSONAL_KEPT_HERE, isIgnoredPath, isPersonalKeptHere } from './guards';
 import type { SyncSpace } from './types';
 import { extractStderr } from '../sync-error-classifier';
 
@@ -30,6 +30,14 @@ export function foldersToPrune(names: string[], now: Date, keepDays: number): st
 
 async function rootExists(root: string): Promise<boolean> {
   try { return (await fs.promises.stat(root)).isDirectory(); } catch { return false; }
+}
+
+/** rclone's `--exclude` arguments for one space: what sync never sends, plus, for the Personal space, the folders that stay on this computer
+ *  (anchored with a leading "/" so only the space's own top folders match). WHY: those chats do not leave the computer through sync, and this
+ *  copies the synced spaces to a cloud drive (Destin, Antigravity after-walkthrough 2026-12-18). */
+export function backupExcludes(space: SyncSpace): string[] {
+  const kept = space.kind === 'personal' ? PERSONAL_KEPT_HERE.map((d) => `/${d}`) : [];
+  return [...DEFAULT_IGNORES, ...kept].flatMap(p => ['--exclude', p.endsWith('/') ? `${p}**` : p]);
 }
 
 // ---- job ----
@@ -182,7 +190,7 @@ export class DailyBackup {
   private async copySpace(space: SyncSpace, target: BackupTarget, dated: string): Promise<void> {
     if (target.type === 'drive') {
       const dest = `${target.base}/Backup/spaces/${dated}/${space.id.replace(':', '-')}`;
-      const excludes = DEFAULT_IGNORES.flatMap(p => ['--exclude', p.endsWith('/') ? `${p}**` : p]);
+      const excludes = backupExcludes(space);
       // --update: devices share today's folder; an older copy never replaces a newer one.
       await execFileAsync('rclone', ['copy', '--update', space.root, dest, ...excludes], { timeout: RCLONE_TIMEOUT });
     } else {
@@ -198,10 +206,16 @@ export class DailyBackup {
         // Backups scrub exactly what sync scrubs (DEFAULT_IGNORES) — secrets
         // like *.pem / id_rsa* must not land in iCloud any more than in a repo.
         filter: async (src, dst) => {
-          if (isIgnoredPath(path.relative(space.root, src))) return false;
+          // WHY: folder-only patterns ('build/') must not drop a plain file of
+          // that name, so look at what src is before matching.
+          let srcStat: fs.Stats | null = null;
+          try { srcStat = await fs.promises.stat(src); } catch { /* benign: unreadable entry is treated as a folder, as before */ }
+          const rel = path.relative(space.root, src);
+          if (isIgnoredPath(rel, srcStat ? srcStat.isDirectory() : true)) return false;
+          if (space.kind === 'personal' && isPersonalKeptHere(rel)) return false; // stays on this computer (backupExcludes)
           // Same rule as Drive's --update: devices share today's folder.
           try {
-            const [from, to] = await Promise.all([fs.promises.stat(src), fs.promises.stat(dst)]);
+            const [from, to] = await Promise.all([srcStat ?? fs.promises.stat(src), fs.promises.stat(dst)]);
             return !(from.isFile() && to.isFile() && to.mtimeMs > from.mtimeMs);
           } catch { return true; }
         },

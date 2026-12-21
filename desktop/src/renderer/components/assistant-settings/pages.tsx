@@ -11,13 +11,17 @@ import {
   ClaudeCodeBlock, ChatGptBlock, OpenRouterBlock, LocalModelsBlock, SearchProvidersBlock,
   LOCAL_MODELS_INFO,
 } from '../ModelProvidersPopup';
+import { AntigravityBlock } from '../AntigravityBlock';
+import { useAgySetUp } from '../../hooks/useAgySetUp';
 import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissionsSection';
+import SessionMessagesSection from './SessionMessagesSection';
 import FolderSwitcher from '../FolderSwitcher';
 import SessionNaming from './SessionNaming';
 import SavedContextSettings from './SavedContextSettings';
 import { ErrorState, FieldError, FieldRow, SettingRow, Toggle, TypeableSelect } from '../ui';
 import BrowserSettings, { BROWSER_INFO } from '../browser/BrowserSettings';
 import { GlobeIcon } from '../Icons';
+import { defaultRuntime, loadLastBinding } from '../RuntimeBinding';
 
 // The pages of Assistant settings. Five, in one flat list (review round 1,
 // 2026-09-05 — P-5 note: one "Cloud providers" page for the three sign-in /
@@ -93,10 +97,21 @@ const Icon = ({ children }: { children: React.ReactNode }) => (
 
 const CLAUDE_LABELS: Record<string, string> = { haiku: 'Haiku', sonnet: 'Sonnet', 'opus[1m]': 'Opus', fable: 'Fable' };
 
-/** The default model. `startModel` when set (any provider); else the Claude
- *  alias every install has carried since 1.0. */
+/** The default model. `startModel` when set (any provider); else what the new-session forms will really open on:
+ *  the install's remembered engine and model when it is the app's own engine, otherwise the Claude alias every install
+ *  has carried since 1.0. */
 export function startChoice(defaults: AssistantDefaults): ModelChoice {
   if (defaults.startModel) return defaults.startModel;
+  // WHY: with no saved default model a new chat opens on the assistant setup chose (defaultRuntime). Someone who set up with
+  // Antigravity got "Sonnet · Claude Code — sign in to use" here, which was untrue for them: their chats start on Antigravity's own default.
+  if (defaultRuntime() === 'antigravity') return { runtime: 'antigravity' };
+  // WHY (2026-12-12 iPhone sweep): an install set up through an API key or ChatGPT remembers "the app's own engine"
+  // (RuntimeBinding.defaultRuntime) and its last model, and the new-session form opens on those — but this row said
+  // "Claude Code · Sonnet", so the form seemed to pick DeepSeek on its own. Same two reads the form makes.
+  if (defaultRuntime() === 'native') {
+    const last = loadLastBinding();
+    if (last) return { runtime: 'native', providerId: last.providerId, modelId: last.modelId };
+  }
   // `model` is an alias ('sonnet') on every real install; a full id
   // ('claude-sonnet-4-6', the workbench fixture) is folded to its alias so the
   // picker can show the row it means instead of the raw id.
@@ -111,6 +126,8 @@ export function startChoice(defaults: AssistantDefaults): ModelChoice {
 export function startSummary(defaults: AssistantDefaults, labels?: Map<string, { provider: string; model: string }>): string {
   const c = startChoice(defaults);
   if (c.runtime === 'claude') return `Claude Code · ${CLAUDE_LABELS[c.alias] ?? 'Sonnet'}`;
+  // WHY the stored name: like a native pick, an Antigravity model chosen here carries the words the picker showed, so the row names it.
+  if (c.runtime === 'antigravity') return c.modelId && defaults.startModelLabel ? `Antigravity · ${defaults.startModelLabel.model}` : 'Antigravity';
   // Stored at pick time first, then a caller-supplied map, then the raw id as a
   // last resort — which now only happens for a default saved by an older build.
   const stored = defaults.startModelLabel;
@@ -253,6 +270,8 @@ function GeneralPage(ctx: PageContext) {
   // starts with nothing chosen; THIS is the one place that says the default is
   // being ignored, so there is a single place to look rather than two.
   const avail = useAvailabilityData();
+  // WHY: where Antigravity is set up its models are offered here as in the new-chat forms, so a default that names one can be chosen again.
+  const agySetUp = useAgySetUp();
   const defaultReason = avail.loaded ? unavailableReason(startChoice(defaults), avail) : null;
   // Close-session prompt suppression — reads/writes localStorage directly since
   // this is a UI preference, not a session default backed by sessionDefaults.
@@ -279,6 +298,7 @@ function GeneralPage(ctx: PageContext) {
         >
           <ModelPicker
             value={startChoice(defaults)}
+            includeAntigravity={agySetUp}
             // Card-levels trial: this trigger sits on the level-1 `bg-inset/50`
             // FieldRow card, not an opaque `bg-inset` one — opt out of the
             // picker's usual bg-well deepening so it matches every other
@@ -286,7 +306,8 @@ function GeneralPage(ctx: PageContext) {
             triggerClassName=""
             onSelect={(choice, label) => onDefaultsChange({
               startModel: choice,
-              startModelLabel: choice.runtime === 'native' ? label : undefined,
+              // WHY Antigravity too: its summary names the model from these words (startSummary).
+              startModelLabel: choice.runtime === 'native' || choice.runtime === 'antigravity' ? label : undefined,
               // Keep the legacy alias in step for a Claude pick, so everything
               // that still reads `model` (session create, the status bar) agrees.
               ...(choice.runtime === 'claude' ? { model: choice.alias } : {}),
@@ -371,6 +392,7 @@ export const PAGES: PageDef[] = [
       <div className="space-y-2" data-guide-anchor="providers">
         <ClaudeCodeBlock onOpenClaudePreferences={ctx.onOpenClaudePreferences} onCloseParent={ctx.onClosePanel} />
         <ChatGptBlock />
+        <AntigravityBlock />
         <OpenRouterBlock />
       </div>
     ),
@@ -402,6 +424,8 @@ export const PAGES: PageDef[] = [
     render: (ctx) => (
       <div className="space-y-4">
         <SkipPermissionsSection defaults={ctx.defaults} onDefaultsChange={ctx.onDefaultsChange} />
+        {/* Messages from your other Claude Code sessions (deck cc-workflows-messaging A-9). */}
+        <SessionMessagesSection />
         <PermissionsSection />
       </div>
     ),

@@ -1,5 +1,5 @@
 // Main-process store for document comments — T1 of the doc-comments build
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §1.5). Owns:
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §1.5). Owns:
 // resolving a (path, projectRoot) pair to its one-sidecar-per-file location
 // (§1.3/§1.4), refusing anything that resolves outside the project (§1.5,
 // review 2 F1's corrected, full-path-realpath containment check) — a file
@@ -474,8 +474,8 @@ export async function addComment(args: {
  *  the count minted "-r3" a second time — two replies with one id, so
  *  editing the new reply changed the old one and deleting it removed both.
  *  `max(…, replies.length)` keeps ids from a sidecar with foreign-shaped
- *  reply ids from ever colliding either. Mirrored in the MCP script,
- *  DocCommentsStore.kt and the workbench mock. */
+ *  reply ids from ever colliding either. Mirrored in the MCP script
+ *  and the workbench mock. */
 function nextReplyId(comment: { id: string; replies: { id: string }[] }): string {
   const prefix = `${comment.id}-r`;
   let max = 0;

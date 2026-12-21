@@ -7,7 +7,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll, afterAll } from 'vitest';
 import { render, cleanup, fireEvent, act, screen, waitFor } from '@testing-library/react';
-import { SizeLine, LocalModelRow, setModelSettingsPollMs } from '../src/renderer/components/LocalModelsSection';
+import { SizeLine, FitPill, LocalModelRow, setModelSettingsPollMs } from '../src/renderer/components/LocalModelsSection';
 import type { DownloadProgress, FitEstimate, InstalledLocalModel, StoredModelSettings } from '../src/shared/model-manager-types';
 
 // ── The row ─────────────────────────────────────────────────────────────────
@@ -388,6 +388,39 @@ describe('fields main computes', () => {
       openBubble();
       expect(screen.getByText('includes 1.7 GB for a 32k context')).toBeTruthy();
       expect(screen.queryByText(/up to/)).toBeNull();
+    });
+  });
+
+  describe('the fit pill bubble', () => {
+    const GB10 = 1_000_000_000;
+    const memory = {
+      needBytes: 95 * GB10, gpuBytes: 124 * GB10, gpuIsShared: true, freeNowBytes: 88 * GB10,
+      loadedBytes: 0, roomBytes: 88 * GB10, totalBytes: 130 * GB10,
+      why: 'It needs 95.0 GB and only 88.0 GB is free right now. Closing other apps frees more.',
+    };
+    const openPill = () => fireEvent.pointerEnter(screen.getByLabelText(/^Why: /), { pointerType: 'mouse' });
+
+    it('shows what the model needs against what the computer has, and main’s reason', () => {
+      render(<FitPill fit={quantWith({ memory, advice: ADVICE }).fit} />);
+      openPill();
+      expect(screen.getByText('This model needs')).toBeTruthy();
+      expect(screen.getByText('95.0 GB')).toBeTruthy();
+      expect(screen.getByText('Graphics chip can borrow')).toBeTruthy();
+      // The room the sentence quotes (smaller than the chip's figure) has its own row.
+      expect(screen.getByText('Room for this model now')).toBeTruthy();
+      expect(screen.getByText('124.0 GB')).toBeTruthy();
+      expect(screen.getByText('Free right now')).toBeTruthy();
+      expect(screen.getAllByText('88.0 GB')).toHaveLength(2);
+      expect(screen.getByText(memory.why)).toBeTruthy();
+      expect(screen.getByText(ADVICE)).toBeTruthy();
+      // Nothing loaded → no "held by models" row inventing a zero to worry about.
+      expect(screen.queryByText(/already loaded/)).toBeNull();
+    });
+
+    it('is a plain pill with no bubble when main sent no memory figures', () => {
+      render(<FitPill fit={quantWith({}).fit} />);
+      expect(screen.getByText('Will be tight — close other apps first')).toBeTruthy();
+      expect(screen.queryByLabelText(/^Why: /)).toBeNull();
     });
   });
 

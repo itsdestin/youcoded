@@ -5,13 +5,28 @@
 import http from 'http';
 import type { Duplex } from 'stream';
 
-/** One HTTP request, passed through to Vite; a dead dev server answers 502. */
+// WHY (CodeQL #34, request forgery): new URL(path, base) lets the path override the host — '//evil.com/x' and
+// '/\\evil.com' (WHATWG treats backslash as slash) both resolve to evil.com, which would turn this dev door into a
+// proxy to any host. Only a path that starts with exactly one '/' is accepted, so the target is always Vite's own origin.
+export function isSafeProxyPath(path: string | undefined): path is string {
+  return typeof path === 'string' && path.startsWith('/') && path[1] !== '/' && path[1] !== '\\';
+}
+
+/** Request options aimed at Vite's own host and port; the incoming request supplies only the path. WHY: the host can
+ *  then never come from the request at all, whatever the path looks like (and CodeQL can see that). */
+function viteTarget(viteUrl: string, path: string, method: string | undefined, headers: http.IncomingHttpHeaders): http.RequestOptions {
+  const base = new URL(viteUrl);
+  return { protocol: base.protocol, hostname: base.hostname, port: base.port, path, method, headers };
+}
+
+/** One HTTP request, passed through to Vite; a dead dev server answers 502, an unsafe path 400. */
 export function proxyHttpToVite(req: http.IncomingMessage, res: http.ServerResponse, viteUrl: string): void {
-  const url = new URL(req.url || '/', viteUrl);
-  const proxyReq = http.request(url, {
-    method: req.method,
-    headers: req.headers,
-  }, (proxyRes) => {
+  if (!isSafeProxyPath(req.url)) {
+    res.writeHead(400);
+    res.end('Bad request path');
+    return;
+  }
+  const proxyReq = http.request(viteTarget(viteUrl, req.url, req.method, req.headers), (proxyRes) => {
     res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
     proxyRes.pipe(res);
   });
@@ -26,12 +41,9 @@ export function proxyHttpToVite(req: http.IncomingMessage, res: http.ServerRespo
 export function proxyUpgradesToVite(server: http.Server, viteDevUrl: string): void {
   server.on('upgrade', (req: http.IncomingMessage, socket: Duplex, _head: Buffer) => {
     if (req.url === '/ws') return; // handled by the door's WebSocketServer
-    // Use http:// URL — WebSocket upgrade is an HTTP request with Upgrade header
-    const proxyUrl = new URL(req.url || '/', viteDevUrl);
-    const proxyReq = http.request(proxyUrl, {
-      method: 'GET',
-      headers: req.headers,
-    });
+    if (!isSafeProxyPath(req.url)) { socket.destroy(); return; } // WHY: same host-override guard as above
+    // WebSocket upgrade is an HTTP request with an Upgrade header
+    const proxyReq = http.request(viteTarget(viteDevUrl, req.url, 'GET', req.headers));
     proxyReq.on('upgrade', (proxyRes, proxySocket, proxyHead) => {
       socket.write(
         `HTTP/1.1 101 Switching Protocols\r\n` +

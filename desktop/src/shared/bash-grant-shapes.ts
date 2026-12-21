@@ -5,9 +5,11 @@
 // derivations would eventually disagree, and the disagreement would be a grant
 // that is wider than the sentence describing it — the exact failure this item
 // exists to fix. Same reasoning as subject-glob.ts's own header.
+import { runsWhatComesIn } from './shell-words';
 import { DESTRUCTIVE_DENY_LIST, sameRule } from './permission-types';
 import type { PermissionRule } from './permission-types';
 import { grantAdmitsHostile, ruleMatches } from './subject-glob';
+import { spend, withinLimit } from './work-limit';
 import { EXACT_ONLY_REASON, riskyVariant, safeFamilyOf, type SafeFamily } from './bash-risky-variants';
 import { splitChain, plainCdTarget } from './bash-chain';
 import { downloadHostPattern, downloadHostVerdict } from './download-host';
@@ -414,6 +416,7 @@ function scriptRunScope(tokens: string[]): { pattern: string; label: string; lim
 export function bashNoGrantNote(command: string): string | null {
   const tokens = tokenize(command);
   if (tokens.length === 0) return null;
+  if (runsWhatComesIn(command)) return 'Nothing to remember here — this runs any text it is given, so next time it could do something else.';
   const shape = COMMAND_SHAPES.find((s) => s.key === shapeKey(tokens));
   return shape && !shape.rememberable(tokens) ? shape.noGrantNote : null;
 }
@@ -422,7 +425,10 @@ export function bashNoGrantNote(command: string): string | null {
  *
  *  An EMPTY array means no "Always allow" may be offered at all — the caller must
  *  suppress the button, not fall back to something. */
-export function bashGrantOptions(command: string, opts: { chains?: boolean } = {}): GrantOption[] {
+export const bashGrantOptions = (command: string, opts: { chains?: boolean } = {}): GrantOption[] => withinLimit(() => grantOptions(command, opts), () => []);
+
+function grantOptions(command: string, opts: { chains?: boolean }): GrantOption[] {
+  spend(command.length);
   const tokens = tokenize(command);
   if (tokens.length === 0) return [];
 
@@ -433,7 +439,7 @@ export function bashGrantOptions(command: string, opts: { chains?: boolean } = {
   if (chain) return chainGrantOptions(command, opts.chains === false ? [] : chain);
 
   const shape = COMMAND_SHAPES.find((s) => s.key === shapeKey(tokens));
-  if (shape && !shape.rememberable(tokens)) return [];
+  if ((shape && !shape.rememberable(tokens)) || runsWhatComesIn(command)) return [];
 
   // The command is stored VERBATIM — never trimmed. permissionSubject hands the
   // engine args.command unchanged, so a trimmed pattern would differ from the

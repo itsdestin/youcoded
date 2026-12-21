@@ -5,6 +5,8 @@
 
 // Type-only, plus table-error-flag (one tiny value; imported from backend-contract it would pull the whole contract into the Android bundle — WHY 2026-09-30 one-core R3-3).
 import { rememberAttachmentPreview } from './utils/remote-attachment-previews';
+import { decodeBinaryFrame } from '../shared/binary-frame';
+import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE } from '../shared/upload-limits';
 import type { VoiceReadiness } from '../shared/voice-types';
 import { isAndroidAppPage } from './android-page';
 import { isConnectionAllowed, TAILSCALE_ONLY_MESSAGE } from '../shared/cleartext-hosts';
@@ -16,6 +18,7 @@ import { TABLE_ERROR_FLAG } from '../shared/table-error-flag';
 import { REMOTE_UNSUPPORTED_EVENT, hasFeatureName, remoteFeatureName, remoteUnsupportedMessage, saidInPlace } from './remote-unsupported';
 import { REMOTE_RECONNECTED_EVENT, REMOTE_REFRESH_EVENT, OUTCOME_UNKNOWN_EVENT } from './remote-events';
 import { FILL_PROTOCOL_VERSION } from '../shared/fill-protocol';
+import { COMPACT_CONTROL_TIMEOUT_MS } from '../shared/claude-control-types';
 import { CLOSE_REPLACED, CLOSE_DEVICE_EXPIRED } from '../shared/remote-close-codes';
 import { firstFrameProtocols, TOOK_FRAMES_PROTOCOL } from '../shared/first-frames';
 import { markPage, startConnection, markConnection, markWake, takeReport } from './remote-timings';
@@ -25,6 +28,7 @@ import { setConnectionMode, platformAfterHandshake } from './platform';
 import { markTerminalLayout } from './device';
 markPage('connection-code'); // this module's code has arrived and run (remote-timings.ts)
 import { announce } from './utils/announce';
+import { openTab } from './utils/open-tab';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
 import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
@@ -81,6 +85,14 @@ let connectionGeneration = 0;
 let hasConnectedBefore = false;
 /** Set from auth:ok, so an id names the device it came from. */
 let myDeviceId = '';
+// WHY: messageId and connectionGeneration restart at 0 on every page load, so a reloaded phone
+// page re-sent ids like "<device>:1:5" that the host still remembered as answered (it keeps them
+// 10 minutes) and then hid a real failure reply. A random per-page tag makes every page's ids unique.
+const pageNonce = Math.random().toString(36).slice(2, 10);
+/** Builds a request id; the first ':' part stays the device id, which the host reads. */
+export function makeRequestId(generation: number): string {
+  return `${myDeviceId || 'anon'}:${generation}:${++messageId}:${pageNonce}`;
+}
 const pending = new Map<string, PendingRequest>();
 const listeners = new Map<string, Set<Callback>>();
 let connectionState: RemoteConnectionState = 'disconnected';
@@ -172,6 +184,9 @@ function rememberPipelines(url: string): void {
     if (!known.includes(url)) localStorage.setItem(PIPELINED_KEY, JSON.stringify([...known, url].slice(-8)));
   } catch { /* no storage: this connection just waits */ }
 }
+/** WHY (2026-12-21): the host on the CURRENT connection said `binaryFrames` in its sign-in answer, so it can send file bytes as a
+ *  binary frame. Per connection and never remembered: a reconnect to a computer that was downgraded must not keep asking. */
+let hostBinaryFrames = false;
 /** The current socket may send before its sign-in is answered (its computer said `pipelined` last time). */
 let sendBeforeSignIn = false;
 let early: { generation: number; list: Promise<any> | null; opens: Map<string, Promise<any>> } | null = null;
@@ -253,7 +268,19 @@ function setConversationPhase(phase: ConversationPhase): void {
   // conversations running on the phone): the strip describes a copy of a COMPUTER's conversation. On the phone's own
   // backend there is no copy — the app loads conversations the way a desktop window does and never reports a fill
   // round, so the 10 s no-report timer turned every connect into "may be out of date".
-  if (isAndroidLocal()) return;
+  if (isAndroidLocal()) {
+    // WHY one narrow exception (iPhone lifecycle fix): when the phone's OWN backend drops (the phone slept, the backend restarted)
+    // the page now keeps retrying, and the person must be able to see that instead of a chat that looks fine and swallows Send.
+    // Only "reconnecting" and the all-clear that ends it pass: none of the computer-copy phases (restoring/incomplete) apply here.
+    if (phase === 'reconnecting') {
+      conversationPhase = 'reconnecting';
+      dispatchEvent('remote:conversation-status', { phase, slow: false });
+    } else if (conversationPhase === 'reconnecting') {
+      conversationPhase = null;
+      dispatchEvent('remote:conversation-status', { phase: 'complete', slow: false });
+    }
+    return;
+  }
   conversationPhase = phase;
   dispatchEvent('remote:conversation-status', { phase, slow: computerSlow });
 }
@@ -472,6 +499,10 @@ const MAX_QUEUE = 256;
 /** How long a request waits for an answer, and therefore how long a queued message can
  *  still have somebody waiting on it. The two must be the same number. */
 const REQUEST_TIMEOUT_MS = 30_000;
+/** WHY (iPhone sweep): a skill or theme install downloads and unpacks files and can take over 30 s on a phone, so the
+ *  page gave up with a raw "Request skills:install timed out" while the install kept running. Installs wait this long. */
+export const INSTALL_TIMEOUT_MS = 5 * 60_000;
+const INSTALL = { timeoutMs: INSTALL_TIMEOUT_MS };
 /**
  * Queued while the socket is down, with the time each was queued.
  *
@@ -683,8 +714,8 @@ function openAsDownload(url: string, name: string): void {
   const a = document.createElement('a');
   a.href = url;
   // The attribute is honoured same-origin (the phone browser); cross-origin
-  // (the Android app's file:// page) the host's Content-Disposition does the
-  // same job, and WebViewHost.kt routes /download/ to the download manager.
+  // (the Android app's own page) the host's Content-Disposition does the
+  // same job, and the app's WebViewUrlRouter.kt routes /download/ to the download manager.
   a.setAttribute('download', name);
   a.rel = 'noopener';
   a.style.display = 'none';
@@ -817,7 +848,7 @@ async function unwrapRemote(p: Promise<any>): Promise<void> {
 function invoke(type: string, payload?: any, opts?: { timeoutMs?: number }): Promise<any> {
   const timeoutMs = opts?.timeoutMs ?? REQUEST_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
-    const id = `${myDeviceId || 'anon'}:${connectionGeneration}:${++messageId}`;
+    const id = makeRequestId(connectionGeneration);
     const timeout = setTimeout(() => {
       const entry = pending.get(id);
       if (!entry) return;
@@ -946,6 +977,8 @@ export const REJECT_ON_NOT_OK: ReadonlySet<string> = new Set([
   // refused save — a context length under the floor, an engine option the
   // binary does not know — has to reach the dialog's error line.
   'models:settings', 'models:set-settings', 'models:add-vision',
+  // Card #333: the three folder writes answer { ok:false } on a phone; it must reach the screen's error line.
+  'models:add-folder', 'models:remove-folder', 'models:set-download-folder',
   'native:get-step-guard', 'native:set-step-guard',
   'native:get-context-preferences', 'native:set-context-preferences',
   // Document comments watch/unwatch (T3, design §1.6): new channels with no
@@ -1070,12 +1103,13 @@ function dispatchEvent(type: string, ...args: any[]): void {
   const set = listeners.get(type);
   if (set) {
     for (const cb of set) {
-      try { cb(...args); } catch (e) { console.error(`[remote-shim] listener error on ${type}:`, e); }
+      // WHY '%s' (CodeQL js/tainted-format-string): `type` comes off the socket; as the format string, a '%' in it would be read as a directive.
+      try { cb(...args); } catch (e) { console.error('[remote-shim] listener error on %s:', type, e); }
     }
   }
 }
 
-function handleMessage(data: string, generation: number): void {
+function handleMessage(data: string | ArrayBuffer, generation: number): void {
   // WHY the stamp: the stale-socket guard used to cover auth:ok only. A late frame from a
   // socket the connect timeout abandoned — or one replaced by a reconnect — was still
   // dispatched into the page as if it came from the current host connection (R2-17).
@@ -1084,7 +1118,10 @@ function handleMessage(data: string, generation: number): void {
   lastFrameAt = Date.now();
   if (computerSlow) setComputerSlow(false); // it answered
   let msg: any;
-  try { msg = JSON.parse(data); } catch { return; }
+  // WHY (2026-12-21): a file read answered as a BINARY frame (shared/binary-frame.ts) arrives as an ArrayBuffer (binaryType is set
+  // where the socket is made); it is turned into the same {type, id, payload} a JSON answer has, with `payload.bytes` a view.
+  if (typeof data !== 'string') { msg = decodeBinaryFrame(data); if (!msg) return; }
+  else { try { msg = JSON.parse(data); } catch { return; } }
 
   if (msg?.type === 'remote:piece') {
     const { id: pieceId, i, n, data: part } = msg.payload ?? {};
@@ -1358,6 +1395,10 @@ function routePush(type: string, payload: any): void {
       // receive the SpecialistsEvent payload verbatim.
       dispatchEvent('specialists:event', payload);
       break;
+    case 'agy:side-update':
+      // Push-only (ipc-handlers.ts agy publishers). window.claude.on.agySideUpdate subscribers get the event verbatim.
+      dispatchEvent('agy:side-update', payload);
+      break;
     case 'native:shell-event':
       // G-1 — push-only (ipc-handlers.ts's nativeHost.on('shell-event', …)
       // forwarder). window.claude.on.shellEvent subscribers get the ShellEvent.
@@ -1413,10 +1454,10 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
     // when one fill never completes (remote-server dropAudience, 2026-10-22). pieces: it puts a large answer back together
     // from `remote:piece` frames, so a slow load never reads as silence (remote-server PIECE_CHARS).
     const authMsg = localBridge && bridgeToken
-      ? { type: 'auth', token: bridgeToken, refillPush: true, pieces: true }
+      ? { type: 'auth', token: bridgeToken, refillPush: true, pieces: true, binary: true }
       : isToken
-        ? { type: 'auth', ...splitCredential(passwordOrToken), readyHandshake: true, refillPush: true, pieces: true }
-        : { type: 'auth', password: passwordOrToken, deviceName: describeThisDevice(), readyHandshake: true, refillPush: true, pieces: true, previousDeviceId: deviceRowFor(getWsUrl()) };
+        ? { type: 'auth', ...splitCredential(passwordOrToken), readyHandshake: true, refillPush: true, pieces: true, binary: true }
+        : { type: 'auth', password: passwordOrToken, deviceName: describeThisDevice(), readyHandshake: true, refillPush: true, pieces: true, binary: true, previousDeviceId: deviceRowFor(getWsUrl()) };
     // A computer that holds early requests gets the list and the conversation with the sign-in, not a round trip later. A browser page
     // was served by the computer it talks to (no target), so it is that computer's own version and always may; the Android app's page
     // is its own build, so it waits until a computer has said so once.
@@ -1437,6 +1478,9 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
     const protocols = firstFrames && firstFrameProtocols(firstFrames);
     const socket = protocols ? new WebSocket(getWsUrl(), protocols) : new WebSocket(getWsUrl());
     ws = socket;
+    // WHY: a WebView's default is Blob, which cannot be read synchronously; ArrayBuffer is what the frame reader takes.
+    socket.binaryType = 'arraybuffer';
+    hostBinaryFrames = false;
     const isCurrent = () => generation === connectionGeneration && ws === socket;
 
     // Track whether the socket ever got to OPEN. Lets onclose tell the difference
@@ -1490,6 +1534,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           authResolved = true;
           markConnection('signed-in');
           if (msg.pipelined === true) rememberPipelines(getWsUrl());
+          hostBinaryFrames = msg.binaryFrames === true;
           // WHY here (one-core R4-1, S7): the host says what this screen can do, before anything announces the connection. An
           // older computer sends nothing and gets the conservative defaults. Replaced on EVERY auth:ok: a reconnect or a
           // switch between the Android app's own runtime and a paired computer takes the new host's answer.
@@ -1582,7 +1627,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           if (naming) naming.available = msg.sessionNaming === true;
           resolve(token);
           // Switch to normal message handling
-          socket.onmessage = (e) => handleMessage(e.data as string, generation);
+          socket.onmessage = (e) => handleMessage(e.data as string | ArrayBuffer, generation);
         } else if (msg.type === 'auth:failed') {
           if (!isCurrent()) return;
           authResolved = true;
@@ -1822,8 +1867,14 @@ let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
  * and a connection that cannot answer it is replaced at once rather than waited on.
  */
 export function checkConnectionAfterWake(awayMs = 0): void {
-  // The Android app's own bridge is on the same device; the first sign-in has its own screen.
-  if (isAndroidLocal() || takenOver) return;
+  // The phone's own backend has no saved key or computer to ask: when its connection is down, start over now instead of waiting
+  // out the backoff (the phone slept; iOS freezes timers). A live connection is left alone.
+  // WHY (iPhone lifecycle fix, backend F-2): this used to return for the phone's own backend, so wake/online never recovered it.
+  if (isAndroidLocal()) {
+    if (connectionState === 'disconnected' && hasConnectedBefore) retryLocalBridgeNow();
+    return;
+  }
+  if (takenOver) return;
   markWake();
   if (!hasConnectedBefore) {
     // Still on the sign-in screen, trying the saved key: the network coming back is the moment to
@@ -1868,7 +1919,7 @@ function probeConnection(timeoutMs: number, why: string): void {
   wakeCheckInFlight = true;
   const generation = connectionGeneration;
   const framesAtSend = framesReceived;
-  const id = `${myDeviceId || 'anon'}:${generation}:${++messageId}`;
+  const id = makeRequestId(generation);
   const settle = () => { clearTimeout(timeout); clearTimeout(slowTimer); pending.delete(id); wakeCheckInFlight = false; };
   // Still no answer after a few seconds: say so, without touching the connection.
   const slowTimer = setTimeout(() => {
@@ -1957,23 +2008,27 @@ function reconnectNow(token: string): void {
  * time. Needed because the bridge server may not be listening yet when the
  * WebView first loads (race between onCreate and WebView render).
  */
-const MAX_LOCAL_RETRIES = 5;
+// WHY no retry limit any more (iPhone lifecycle fix, backend F-2): after 5 tries (~16 s) the page gave up for good, so a phone
+// that slept longer than that stayed silently dead until force-quit. It now keeps trying, slowly, and wake/online retry at once.
+const MAX_LOCAL_RETRY_DELAY_MS = 15_000;
 let localRetryCount = 0;
 let localRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
+/** Try the phone's own backend again right now, dropping any backoff (wake, back online). */
+export function retryLocalBridgeNow(): void {
+  if (localRetryTimer) { clearTimeout(localRetryTimer); localRetryTimer = null; }
+  localRetryCount = 0;
+  connect('android-local', false).catch(() => retryLocalBridge());
+}
+
 export function retryLocalBridge(): void {
   if (localRetryTimer) return;
-  if (localRetryCount >= MAX_LOCAL_RETRIES) {
-    console.error('[remote-shim] local bridge retry limit reached');
-    localRetryCount = 0;
-    return;
-  }
 
-  // Backoff: 500ms, 1s, 2s, 4s, 8s
-  const delay = 500 * Math.pow(2, localRetryCount);
+  // Backoff: 500ms, 1s, 2s, 4s, 8s, then every 15 s
+  const delay = Math.min(500 * Math.pow(2, localRetryCount), MAX_LOCAL_RETRY_DELAY_MS);
   localRetryTimer = setTimeout(async () => {
     localRetryTimer = null;
-    localRetryCount++;
+    localRetryCount = Math.min(localRetryCount + 1, 10);
     try {
       await connect('android-local', false);
       localRetryCount = 0; // Reset on success
@@ -2145,6 +2200,19 @@ async function pickAndUploadFiles(): Promise<string[]> {
   return paths;
 }
 
+/** A File as base64 text, encoded by the browser itself (see uploadFileToDesktop). */
+function fileToBase64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error ?? new Error('read failed'));
+    reader.onload = () => {
+      const url = String(reader.result ?? '');
+      resolve(url.slice(url.indexOf(',') + 1));
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 /**
  * Uploads one browser File to the remote desktop (base64 over the 'file:upload' route) and returns the
  * desktop-side path, or null if it did not arrive (a refusal sentence is announced here).
@@ -2153,10 +2221,13 @@ async function pickAndUploadFiles(): Promise<string[]> {
  */
 async function uploadFileToDesktop(file: File): Promise<string | null> {
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    let binary = '';
-    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-    const base64 = btoa(binary);
+    // WHY the size check FIRST (2026-12-21): the computer refuses anything over the cap anyway, but the old code read the whole
+    // file and built a character string out of it before it found out — seconds of frozen page for a video the computer was
+    // always going to refuse. Same sentence as the computer's.
+    if (file.size > MAX_UPLOAD_BYTES) { announce(UPLOAD_TOO_LARGE_SENTENCE, { durationMs: 5000 }); return null; }
+    // WHY the browser's own encoder (FileReader.readAsDataURL) instead of a per-character loop: it runs natively, off the page's
+    // script thread, and never builds the intermediate string. The "data:…;base64," prefix is cut off.
+    const base64 = await fileToBase64(file);
     const result = await invoke('file:upload', {
       name: file.name,
       data: base64,
@@ -2164,7 +2235,7 @@ async function uploadFileToDesktop(file: File): Promise<string | null> {
     });
     // WHY (2026-10-01 one-core R3-SEC): a refusal (file over the size cap) now comes back as a sentence; show it instead of dropping the file silently.
     if (result?.path) { rememberAttachmentPreview(result.path, file); /* card #194: the browser's own copy, for the card's picture */ return result.path; }
-    if (typeof result?.error === 'string') announce(result.error, 5000);
+    if (typeof result?.error === 'string') announce(result.error, { durationMs: 5000 });
   } catch (err) {
     console.error('Failed to upload file:', file.name, err);
   }
@@ -2290,6 +2361,8 @@ export function installShim(): void {
         ptyEarly.delete(sessionId);
         return invoke('session:unwatch', { sessionId });
       },
+      peerTitles: () => invoke('session:peer-titles') as Promise<Record<string, string>>,
+      stopWorkflow: (sessionId: string, name?: string) => invoke('session:workflow-stop', { sessionId, name }),
       // Hand a list of pushes (an open's `before` / `after`) to the same listeners a live push reaches.
       play: (pushes: Array<{ type: string; payload: unknown }>) => playPushes(pushes),
       // The host asks a PHONE to fill again by closing its connection (the reconnect fills everything), so this never fires here.
@@ -2343,7 +2416,11 @@ export function installShim(): void {
       } },
       control: (sessionId: string, request: import('../shared/claude-control-types').ClaudeControlRequest) => {
         if (request.kind === 'send-text') noteSendEpoch(sessionId, request.sendId);
-        return invoke('session:claude-control', { sessionId, request });
+        // WHY: the computer answers /compact only when the summary is written (often over a minute), so the ordinary 30 s
+        // limit made a phone report "can't tell" for a compaction that worked. Wait out the computer's own backstop, plus room
+        // for the minute it may sit before Claude Code picks it up.
+        const compact = request.kind === 'command' && request.command === 'compact';
+        return invoke('session:claude-control', { sessionId, request }, compact ? { timeoutMs: COMPACT_CONTROL_TIMEOUT_MS + 2 * 60_000 } : undefined);
       },
       // WHY a no-op (2026-10-14, Android clean rebuild): only the old Kotlin runtime needed the page to read its terminal for it;
       // every host now runs the desktop backend, which reads the terminal itself (session-screens.ts).
@@ -2442,6 +2519,7 @@ export function installShim(): void {
       specialistEvent: (cb: Callback) => { addListener('specialists:event', cb); return () => removeListener('specialists:event', cb); },
       // G-1: background command run records — mirrors preload's on.shellEvent.
       shellEvent: (cb: Callback) => { addListener('native:shell-event', cb); return () => removeListener('native:shell-event', cb); },
+      agySideUpdate: (cb: Callback) => { addListener('agy:side-update', cb); return () => removeListener('agy:side-update', cb); },
       // See remote-shim handleMessage above: the Android app's own runtime and the computer's host both push it.
       sessionPermissionMode: (cb: Callback) => addListener('session:permission-mode', cb),
       // The shared lines and live facts the host's record publishes (one-core R5-4a).
@@ -2459,7 +2537,7 @@ export function installShim(): void {
       listMarketplace: (filters?: any) => invoke('skills:list-marketplace', filters),
       getDetail: (id: string) => invoke('skills:get-detail', { id }),
       search: (query: string) => invoke('skills:search', { query }),
-      install: (id: string) => invoke('skills:install', { id }),
+      install: (id: string) => invoke('skills:install', { id }, INSTALL),
       uninstall: (id: string) => invoke('skills:uninstall', { id }),
       getFavorites: () => invoke('skills:get-favorites'),
       setFavorite: (id: string, favorited: boolean) => invoke('skills:set-favorite', { id, favorited }),
@@ -2477,10 +2555,9 @@ export function installShim(): void {
       // Decomposition v3 §9.9: shim parity for integration badges
       getIntegrationInfo: (id: string) => invoke('skills:get-integration-info', { id }),
       // Decomposition v3 §9.10: shim parity for onboarding helpers
-      installMany: (ids: string[]) => invoke('skills:install-many', { ids }),
-      applyOutputStyle: (styleId: string) => invoke('skills:apply-output-style', { styleId }),
+      installMany: (ids: string[]) => invoke('skills:install-many', { ids }, INSTALL),
       // Phase 3b: update a plugin (re-installs at the same path)
-      update: (id: string) => invoke('skills:update', { id }),
+      update: (id: string) => invoke('skills:update', { id }, INSTALL),
     },
     commands: {
       list: () => invoke('commands:list'),
@@ -2513,9 +2590,8 @@ export function installShim(): void {
       readComponent: (args: { pluginId: string; kind: 'skill' | 'command' | 'agent'; name: string }) =>
         invoke('marketplace:read-component', args),
     },
-    // YouCoded account (device-code OAuth) — same shape as preload.ts. Android
-    // handlers live in SessionService.kt (Task 4). The shim wraps args in objects
-    // (Kotlin reads with optString); start/poll/updateProfile/setHandle/deleteAccount
+    // YouCoded account (device-code OAuth) — same shape as preload.ts. The
+    // phone runs the same main-process handlers. The shim wraps args in objects; start/poll/updateProfile/setHandle/deleteAccount
     // return ApiResult. signedIn is a pure local read; user may lazily heal via
     // /auth/me; signOut best-effort revokes server-side. No ApiResult wrapper on those.
     account: {
@@ -2573,7 +2649,7 @@ export function installShim(): void {
     // Marketplace write endpoints — same shape as preload.ts.
     marketplaceApi: {
       install: (pluginId: string): Promise<ApiResult<unknown>> =>
-        invoke('marketplace:install', { pluginId }),
+        invoke('marketplace:install', { pluginId }, INSTALL),
       // WHY: pass input flat so Android handler reaches payload.plugin_id directly,
       // not payload.input.plugin_id — consistent with all other shim call sites.
       rate: (input: { plugin_id: string; stars: 1 | 2 | 3 | 4 | 5; review_text?: string }): Promise<ApiResult<unknown>> =>
@@ -2596,6 +2672,8 @@ export function installShim(): void {
       // WHY: pass input flat — same rationale as rate above.
       report: (input: { rating_user_id: string; rating_plugin_id: string; reason?: string }): Promise<ApiResult<unknown>> =>
         invoke('marketplace:report', input),
+      reportItem: (input: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }): Promise<ApiResult<unknown>> =>
+        invoke('marketplace:report-item', input),
     },
     // Phase 3: theme namespace (stub + marketplace endpoints) so the unified
     // Marketplace modal can reach theme install/uninstall/update on Android.
@@ -2615,9 +2693,9 @@ export function installShim(): void {
       marketplace: {
         list: (filters?: any) => invoke('theme-marketplace:list', filters),
         detail: (slug: string) => invoke('theme-marketplace:detail', { slug }),
-        install: (slug: string) => invoke('theme-marketplace:install', { slug }),
+        install: (slug: string) => invoke('theme-marketplace:install', { slug }, INSTALL),
         uninstall: (slug: string) => invoke('theme-marketplace:uninstall', { slug }),
-        update: (slug: string) => invoke('theme-marketplace:update', { slug }),
+        update: (slug: string) => invoke('theme-marketplace:update', { slug }, INSTALL),
         publish: (slug: string) => invoke('theme-marketplace:publish', { slug }),
         generatePreview: (slug: string) => invoke('theme-marketplace:generate-preview', { slug }),
         // Publish-lifecycle: read-side APIs work on Android (registry fetch + gh PR lookup)
@@ -2652,24 +2730,26 @@ export function installShim(): void {
       // handler. On Android, WebViewHost.shouldOverrideUrlLoading intercepts
       // the non-file:// URL and launches an Intent.ACTION_VIEW — same net
       // effect as Electron's shell.openExternal.
+      // WHY the bridge: window.open is dropped by the iPhone shell (only <a> links open there), so this was a dead button.
       openChangelog: async () => {
-        window.open('https://github.com/itsdestin/youcoded/blob/master/CHANGELOG.md', '_blank');
+        await (window as any).claude.shell.openExternal('https://github.com/itsdestin/youcoded/blob/master/CHANGELOG.md');
       },
       // On the ANDROID host, go through the bridge: React runs under file://
       // there, and window.open from a promise callback is a no-op (a trap the
       // old restore wizard's browse-url handler hit first, 2026-05) — a
       // link tile in the Deliverables card would be a dead button. The bridge
-      // fires Intent.ACTION_VIEW, which always works. `targetUrl` means we are
-      // a REMOTE browser talking to a desktop server instead, where opening a
-      // tab is both possible and the right behaviour.
+      // fires Intent.ACTION_VIEW, which always works. Everywhere else (a visiting
+      // browser, the Android app showing a computer) the page opens the tab itself.
+      // WHY at once, with nothing asked first: a browser may block a tab that does
+      // not open directly from the tap, and the computer refuses the request anyway.
       openExternal: async (url: string) => {
-        if (!targetUrl) {
+        if (isAndroidLocal()) {
           try {
             await invoke('shell:open-external', { url });
             return;
           } catch { /* fall through — an older host without the handler */ }
         }
-        window.open(url, '_blank');
+        openTab(url);
       },
       // No-op on remote/Android — a browser can't reveal a file in the host's
       // file manager. The artifact panel hides the button on touch anyway.
@@ -2704,7 +2784,7 @@ export function installShim(): void {
       // instead of stubbing. Android has no in-app updater and no branch for
       // them, so it answers `{ok:false, unsupported:true}`; the About toggle is
       // desktop-gated and never calls them there.
-      getBetaChannel: (): Promise<{ betaChannel: boolean | null; effective: boolean }> =>
+      getBetaChannel: (): Promise<{ betaChannel: boolean | null; effective: boolean; unsupported?: true }> =>
         invoke('update:get-beta-channel'),
       setBetaChannel: (enabled: boolean): Promise<{ betaChannel: boolean | null; effective: boolean }> =>
         invoke('update:set-beta-channel', { enabled }),
@@ -2921,8 +3001,11 @@ export function installShim(): void {
         invoke('artifacts:get', { projectRoot, artifactId, full: opts?.full }),
       // Bridged by remote-server.ts since batch 3 (with the phone's smaller
       // preview ceiling — over it the host answers too-large with the size).
-      readBinary: (absolutePath: string) =>
-        invoke('artifacts:read-binary', { absolutePath }),
+      // `opts.raw` (2026-12-21): when the host said at sign-in it can send a binary frame (`binaryFrames`), the bytes come back as a
+      // Uint8Array — {ok, bytes, mtimeMs, size}, like the computer's own windows. A host that did not say so (an older computer)
+      // is never asked and answers {ok, base64, …}, which every caller already accepts; the picture loader decodes it off-thread.
+      readBinary: (absolutePath: string, opts?: { raw?: boolean }) =>
+        invoke('artifacts:read-binary', opts?.raw === true && hostBinaryFrames ? { absolutePath, raw: true } : { absolutePath }),
       // Save a copy to this device (batch 3, §10). The host mints a short-lived
       // link bound to this socket; the link is opened through an <a download>
       // so the browser's own download UI shows progress and the finished file,
@@ -3036,7 +3119,7 @@ export function installShim(): void {
         invoke('git:commit-file-diff', { projectRoot, sha, relPath, prevPath }),
       stage: (projectRoot: string, relPath: string) => invoke('git:stage', { projectRoot, relPath }),
       unstage: (projectRoot: string, relPath: string) => invoke('git:unstage', { projectRoot, relPath }),
-      commit: (projectRoot: string, message: string) => invoke('git:commit', { projectRoot, message }),
+      commit: (projectRoot: string, message: string, relPath?: string) => invoke('git:commit', { projectRoot, message, relPath }),
       discard: (projectRoot: string, relPath: string) => invoke('git:discard', { projectRoot, relPath }),
       watch: (projectRoot: string) => invoke('git:watch', { projectRoot }),
       unwatch: (projectRoot: string) => invoke('git:unwatch', { projectRoot }),
@@ -3059,7 +3142,7 @@ export function installShim(): void {
       versions: (filePath: string) => invoke('office:versions', { path: filePath }),
       restore: (filePath: string, versionId: string) => invoke('office:restore', { path: filePath, versionId }),
       onChanged: (cb: (p: { path: string; token: string }) => void) => { const h: Callback = (p: any) => cb(p); addListener('office:changed', h); return () => removeListener('office:changed', h); },
-      saveCopy: (token: string, mode: string, data?: string) => invoke('office:save-copy', { token, mode, data }),
+      saveCopy: (token: string, mode: string, data?: string | Uint8Array | ArrayBuffer) => invoke('office:save-copy', { token, mode, data }),
       // Office Home's row actions (card #143): refused like the rest.
       rename: (filePath: string, newName: string) => invoke('office:rename', { path: filePath, newName }),
       duplicate: (filePath: string) => invoke('office:duplicate', { path: filePath }),
@@ -3236,8 +3319,6 @@ export function installShim(): void {
     // the socket, and they work the same whether the socket points at the phone's backend or a paired computer.
     // A plain browser tab has no app: it keeps the answers it always had.
     android: {
-      getTier: () => hasAndroidHost() ? invokeAndroidHost('android:get-tier') : Promise.resolve('CORE'),
-      setTier: (tier: string) => hasAndroidHost() ? invokeAndroidHost('android:set-tier', { tier }) : Promise.resolve(),
       getAbout: () => hasAndroidHost() ? invokeAndroidHost('android:get-about') : Promise.resolve({ version: '', build: '' }),
       getPairedDevices: () => hasAndroidHost() ? invokeAndroidHost('android:get-paired-devices') : Promise.resolve([]),
       savePairedDevice: (device: { name: string; host: string; port: number; password: string }) =>
@@ -3402,14 +3483,13 @@ export function installShim(): void {
     },
     // WHY: useAttentionClassifier calls window.claude.terminal.getScreenText
     // every 1s on Electron to read the xterm PTY buffer for attention state
-    // classification. On Android the PTY buffer lives in Kotlin (TerminalView /
-    // ScreenBufferTracker), so we route through the existing WebSocket invoke
-    // helper to the terminal:get-screen-text handler added in SessionService.kt
-    // (Task 7). Response shape is {text: string}; normalize to Promise<string>
+    // classification. A remote or phone page has no xterm of its own, so we route
+    // through the WebSocket invoke helper to the host's terminal:get-screen-text
+    // handler. Response shape is {text: string}; normalize to Promise<string>
     // with a '' fallback for safety.
     terminal: {
-      // tailRows rides along for parity with preload (audit W24); the Kotlin
-      // handler reads the visible screen and ignores it today.
+      // tailRows rides along for parity with preload (audit W24); whether the host
+      // honours it is the host handler's business.
       getScreenText: async (sessionId: string, tailRows?: number): Promise<string> => {
         const response = await invoke('terminal:get-screen-text', { sessionId, tailRows });
         return response?.text ?? '';
@@ -3450,6 +3530,10 @@ export function installShim(): void {
       get: () => invoke('performance:get-config'),
       set: (preferPowerSaving: boolean) =>
         invoke('performance:set-config', { preferPowerSaving }),
+      // WHY a fixed answer, not invoke: a phone or remote browser draws with its own graphics chip, and the host's
+      // answer is about the host's screen. The Reduce visual effects offer never shows here (deck D-4).
+      drawing: async (_opts?: { claim?: boolean }) => ({ withoutGpu: false, claimed: false }),
+      onDrawingChanged: (_cb: (state: { withoutGpu: boolean }) => void) => () => {},
     },
     // WHY: named 'app:restart' (not 'performance:restart') so any future
     // restart-required setting can reuse this single generic channel.
@@ -3474,11 +3558,15 @@ export function installShim(): void {
       continueTurn: (sessionId: string) => fire('native:continue-turn', { sessionId }),
       // Request/response (mirrors preload.ts) — the remote UI needs the same
       // {ok, reason} so a refused compaction explains itself over remote too.
-      compact: (sessionId: string, focus?: string) => invoke('native:compact', { sessionId, focus }),
+      // WHY the long wait, like Claude Code's own /compact: the answer comes when the compaction is DONE, which can take minutes (Antigravity:
+      // up to ten); at the usual 30 s a phone called a working one failed.
+      compact: (sessionId: string, focus?: string) => invoke('native:compact', { sessionId, focus }, { timeoutMs: COMPACT_CONTROL_TIMEOUT_MS }),
       clear: (sessionId: string) => invoke('native:clear', { sessionId }),
       invokeSkill: (sessionId: string, skill: string, args?: string) => invoke('native:invoke-skill', { sessionId, skill, args }),
       setBinding: (sessionId: string, binding: unknown) => invoke('native:set-binding', { sessionId, binding }),
       switchModel: (sessionId: string, binding: unknown, summarize?: boolean) => invoke('native:switch-model', { sessionId, binding, summarize }),
+      setContextSize: (sessionId: string, mode: unknown, summarize?: boolean) => invoke('native:set-context-size', { sessionId, mode, summarize }),
+      setEffort: (sessionId: string, effort: unknown) => invoke('native:set-effort', { sessionId, effort }),
       setPermissionMode: (sessionId: string, mode: string) => invoke('native:set-permission-mode', { sessionId, mode }),
       getPermissionMode: (sessionId: string) => invoke('native:get-permission-mode', { sessionId }),
       getContextPreferences: () => invoke('native:get-context-preferences'),
@@ -3525,9 +3613,11 @@ export function installShim(): void {
       remove: (id: string) => invoke('provider:remove', { id }),
       test: (id: string, key?: string) => invoke('provider:test', key === undefined ? { id } : { id, key }),
       setKey: (id: string, key: string) => invoke('provider:set-key', { id, key }),
-      catalog: () => invoke('provider:catalog'),
+      catalog: (opts?: { antigravity?: boolean }) => invoke('provider:catalog', opts),
       services: () => invoke('provider:services'),
       refreshCatalog: () => invoke('provider:refresh-catalog'),
+      agySkillsStatus: () => invoke('provider:agy-skills-status'),
+      refreshAgyUsage: () => invoke('provider:agy-refresh-usage', undefined, { timeoutMs: 2 * 60_000 }), // a phone is answered at once inside the minute (last numbers); otherwise a running or fresh read, up to 30 s
     },
     // WHY a host-derived getter: Android's own backend supports ChatGPT sign-in.
     // Visiting clients must still see the host account; openExternal separately
@@ -3547,6 +3637,18 @@ export function installShim(): void {
       status: () => invoke('openrouter:sign-in-status'),
       signIn: () => invoke('openrouter:sign-in'),
       cancelSignIn: () => invoke('openrouter:cancel-sign-in'),
+    },
+    // Antigravity's own Google sign-in. A visiting phone may read the status (a fresh ask at most once a minute); the verbs answer false: the
+    // page opens on the computer, so its cards say to sign in there. The invokes exist for parity.
+    antigravity: {
+      status: (opts?: { refresh?: boolean }) => invoke('antigravity:status', opts),
+      signIn: () => invoke('antigravity:sign-in'),
+      cancelSignIn: () => invoke('antigravity:cancel-sign-in'),
+      signOut: () => invoke('antigravity:sign-out'),
+      install: (opts?: { noticeAccepted?: boolean }) => invoke('antigravity:install', opts),
+      pluginStatus: () => invoke('antigravity:plugin-status'),
+      installPlugin: () => invoke('antigravity:plugin-install'),
+      removePlugin: () => invoke('antigravity:plugin-remove'),
     },
     // Claude Code's live sign-in (2026-09-09). Real over the wire: remote-server
     // answers from the DESKTOP's probe, which is the machine the session
@@ -3662,7 +3764,7 @@ export function installShim(): void {
       quants: (repo: string) => invoke('models:quants', { repo }),
       download: (repo: string, quant: unknown) => invoke('models:download', { repo, quant }),
       downloadCancel: (downloadId: string) => invoke('models:download-cancel', { downloadId }),
-      delete: (id: string) => invoke('models:delete', { id }),
+      delete: (id: string, shownFiles?: string[]) => invoke('models:delete', { id, shownFiles }),
       installed: () => invoke('models:installed'),
       resume: (modelId: string) => invoke('models:resume', { modelId }),
       // Per-model settings + vision (2026-09-05). Object payloads, matching how
@@ -3673,6 +3775,10 @@ export function installShim(): void {
       settings: (modelId: string) => invoke('models:settings', { modelId }),
       setSettings: (modelId: string, patch: unknown) => invoke('models:set-settings', { modelId, patch }),
       addVision: (modelId: string) => invoke('models:add-vision', { modelId }) as Promise<{ downloadId: string }>,
+      folders: (probe?: boolean) => invoke('models:folders', { probe }),
+      addFolder: (path: string) => invoke('models:add-folder', { path }),
+      removeFolder: (path: string) => invoke('models:remove-folder', { path }),
+      setDownloadFolder: (path: string | null) => invoke('models:set-download-folder', { path }),
       detectEndpoints: () => invoke('endpoints:detect'),
       setBackend: (backend: string) => invoke('engine:set-backend', { backend }),
       memoryCheck: (modelId: string) => invoke('models:memory-check', { modelId }),

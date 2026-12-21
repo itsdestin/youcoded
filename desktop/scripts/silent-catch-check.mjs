@@ -94,13 +94,27 @@ function walk(dir, out = []) {
   return out;
 }
 
+// Superset test of what scanSource can report: (1) a catch clause whose braces hold only whitespace/comments,
+// or (2) `.catch(` given a function (arrow/function, optional async, at most one param) whose body is empty
+// or one of the empty values. A file that fails this has no finding; a file that passes is parsed in full, so
+// over-matching is harmless and only an under-match could hide a swallow (pinned by the real-tree test).
+const C = String.raw`(?:\s|/\*[\s\S]*?\*/|//[^\n]*\n)*`;
+const MAY_HOLD_SWALLOW = new RegExp(
+  String.raw`\bcatch\b\s*(?:\([^\n]*?\))?\s*\{${C}\}` +
+  String.raw`|\.catch\s*(?:\?\.)?\s*(?:<[^>]*>)?\s*\(${C}(?:async\b${C})?(?:function\b[^(]*\([^\n]*?\)\s*(?:\:[^{]*)?\{${C}\}|(?:\([^\n]*?\)|[\w$]+)\s*(?:\:[^=]*)?=>${C}(?:\{${C}\}|\(+${C}(?:null\b|undefined\b|false\b|true\b|\[${C}\]|void\b)|null\b|undefined\b|false\b|true\b|\[${C}\]|void\b))`
+);
+
 /** { 'renderer/x.tsx': { fnName: count } } for a source folder. */
 export function scanDir(srcDir) {
   const result = Object.create(null);
   for (const file of walk(srcDir)) {
     const rel = path.relative(srcDir, file).split(path.sep).join('/');
     if (rel in EXEMPT_FILES) continue;
-    for (const f of scanSource(fs.readFileSync(file, 'utf8'), file)) {
+    const text = fs.readFileSync(file, 'utf8');
+    // WHY: a cheap text test (on every platform the parse is the cost) skips the full TypeScript parse for
+    // files that cannot hold a finding. Keeps the test inside its timeout on a loaded machine; same findings.
+    if (!MAY_HOLD_SWALLOW.test(text)) continue;
+    for (const f of scanSource(text, file)) {
       // WHY a null-prototype map: a method named "constructor" or "toString" must not collide with Object's own.
       (result[rel] ??= Object.create(null));
       result[rel][f.fn] = (result[rel][f.fn] ?? 0) + 1;

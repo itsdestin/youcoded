@@ -1,4 +1,4 @@
-// Design: docs/active/specs/2026-09-24-welcome-back-design.md §1, §6.
+// Design: docs/archive/specs/2026-09-24-welcome-back-design.md §1, §6.
 // An in-memory fake fs (never real disk) lets these assert on the exact
 // write sequence — including that every write really does go through a
 // temp file + rename, not a direct overwrite.
@@ -85,6 +85,14 @@ describe('createWelcomeBackStore', () => {
     const store = createWelcomeBackStore(FILE, fs);
     await store.ready;
     expect(store.offerIds()).toEqual(['good-1']);
+  });
+
+  it('keeps an Antigravity chat on the list to offer, as it keeps Claude Code and built-in ones', async () => {
+    const seeded = { version: 1, open: { 'desktop-1': { conversationId: 'agy-1', provider: 'antigravity' } }, offer: [{ conversationId: 'agy-2', provider: 'antigravity' }] };
+    const { fs } = createFakeFs(JSON.stringify(seeded));
+    const store = createWelcomeBackStore(FILE, fs);
+    await store.ready;
+    expect(store.offerIds()).toEqual(['agy-2']);
   });
 
   describe('track / remap / untrack', () => {

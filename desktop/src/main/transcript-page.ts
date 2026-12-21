@@ -122,7 +122,10 @@ async function readLines(handle: fs.promises.FileHandle, readFrom: number, end: 
  */
 export async function readTranscriptPage(args: PageArgs): Promise<TranscriptPageResult> {
   const { jsonlPath, sessionId } = args;
+  // WHY a named default + refusal: only an ABSENT format means Claude Code's JSONL (the live chat's own pager);
+  // a present value that is neither reader (e.g. an Antigravity lane over the wire) must not be parsed as Claude's.
   const format = args.format ?? 'claude';
+  if (format !== 'claude' && format !== 'native') throw new Error(`Unsupported transcript format: ${String(format)}`);
   const empty: TranscriptPageResult = { events: [], cursor: null, hasMore: false };
 
   // WHY fs.promises (B1): this was `async` with no `await` — openSync/fstatSync
@@ -188,7 +191,12 @@ export async function readTranscriptPage(args: PageArgs): Promise<TranscriptPage
     // would otherwise re-run this accounting on them.
     const pageUsage = emptyTurnUsageTally();
     for (const { offset, text } of lines) {
-      if (offset < startByte) continue;
+      if (offset < startByte) {
+        // WHY read these two kinds above the page: a message queued while Claude Code compacted is recorded BETWEEN the boundary
+        // and its summary, and a page can start on it. Without the boundary the summary in this page would draw no divider.
+        if (format === 'claude' && /"subtype":"compact_boundary"|"isCompactSummary":true/.test(text)) parseTranscriptLine(text.trim(), sessionId, pageUsage, 'recorded');
+        continue;
+      }
       const line = text.trim();
       if (!line) continue;
       // WHY 'recorded': a page is history; stamping it with the read time showed every

@@ -1040,7 +1040,7 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                 value={renameDraft}
                 onChange={(e) => { setRenameDraft(e.target.value); if (renameError) setRenameError(null); }}
                 onBlur={() => commitRename(false)}
-                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); commitRename(true); } }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); commitRename(true); } }}
                 className="bg-canvas text-fg text-sm-tight font-semibold px-2 py-1 w-[150px] outline-none"
               />
               <span className="text-xs text-fg-muted font-mono px-2">{extOf(fileName)}</span>
@@ -1259,7 +1259,9 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
                   {pillError}
                 </div>
               )}
-              <div ref={contentRef} className="flex-1 min-h-0 overflow-hidden artifact-content-pane">
+              <div ref={contentRef} className="flex-1 min-h-0 overflow-hidden artifact-content-pane"
+                // WHY: keep the text being typed (and the bottom lines of the editor) above the on-screen keyboard.
+                style={editState.editing ? { paddingBottom: 'var(--kb-offset, 0px)' } : undefined}>
                 <ActiveArtifactView
                   ref={editRef}
                   findBarOpen={findOpen}
@@ -1322,7 +1324,10 @@ export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, proj
               {active && (
                 <div
                   inert={!(editState.editing || !showList)}
-                  className={`absolute inset-x-0 bottom-9 z-20 pointer-events-none origin-bottom-right transition-all duration-200 ${
+                  // WHY bottom in style: the iPhone keyboard covered Save/Cancel while editing (it reports its height as
+                  // --kb-offset); lift the row by it. 2.25rem is the old bottom-9.
+                  style={{ bottom: 'calc(2.25rem + var(--kb-offset, 0px))' }}
+                  className={`absolute inset-x-0 z-20 pointer-events-none origin-bottom-right transition-all duration-200 ${
                     editState.editing || !showList ? 'opacity-100 scale-100' : 'opacity-0 scale-90'
                   }`}
                 >

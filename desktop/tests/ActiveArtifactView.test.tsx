@@ -237,6 +237,17 @@ describe('edit and save guards', () => {
       expect(utils.getByText(/changed on disk while you were editing/i)).toBeTruthy();
     });
 
+    it('a failed re-read after a save conflict shows the could-not-be-re-read message instead of rejecting', async () => {
+      save.mockResolvedValue({ ok: false, error: 'conflict' });
+      const { ref, utils } = mountView();
+      await act(async () => { ref.current!.startEdit(); });
+      get.mockReset().mockRejectedValue(new Error('bridge dropped'));
+      let ok: boolean | undefined;
+      await act(async () => { ok = await ref.current!.saveEdit(); });
+      expect(ok).toBe(false);
+      expect(utils.getByText(/could not be re-read/i)).toBeTruthy();
+    });
+
     // Typing in the editor used to unsubscribe and resubscribe the on-disk watcher
     // on every keystroke. It now subscribes once per file — and an external change
     // that lands after typing still compares against the LATEST draft.
@@ -785,7 +796,7 @@ describe('read lifecycle through useArtifactContent', () => {
       }
       render(<ImgHost />);
       await settle(() => pending[0].resolve({ ok: true, content: null, orphan: false, binary: true, sizeBytes: 3, resolvedPath: '/home/u/notes/shot.png' }));
-      await waitFor(() => expect(readBinary).toHaveBeenCalledWith('/home/u/notes/shot.png'));
+      await waitFor(() => expect(readBinary).toHaveBeenCalledWith('/home/u/notes/shot.png', { raw: true }));
     });
 
     it('offers a phone Download of a too-large ../ file at the location the host judged', async () => {

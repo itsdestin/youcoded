@@ -121,7 +121,6 @@ export const IPC = {
   SKILLS_GET_INTEGRATION_INFO: 'skills:get-integration-info',
   // Decomposition v3 §9.10: onboarding bulk install + output-style apply
   SKILLS_INSTALL_MANY: 'skills:install-many',
-  SKILLS_APPLY_OUTPUT_STYLE: 'skills:apply-output-style',
   TERMINAL_READY: 'session:terminal-ready',
   // Fire-and-forget, renderer -> main: this terminal finished parsing N characters of output. Drives PTY flow control (pty-worker.js).
   TERMINAL_ACK: 'session:terminal-ack',
@@ -207,6 +206,8 @@ export const IPC = {
   SESSION_NAMING_SET: 'session-naming:set',       // ({ mode, model })
   SESSION_NAMING_TITLE: 'session-naming:title',   // (sessionId, fallback) -> { title, manual }
   SESSION_NAMING_RENAME: 'session-naming:rename', // (sessionId, title)
+  SESSION_WORKFLOW_STOP: 'session:workflow-stop', // { sessionId, name? } -> WorkflowStopResult | { ok:false, reason:'busy'|'unreachable' }
+  SESSION_PEER_TITLES: 'session:peer-titles',     // () -> { [Claude Code's session code or uds address]: your title }
   SESSION_GET_META: 'session:get-meta', // (sessionId) → { tags, note, supported }
   // Welcome back (design 2026-09-24 §3): the per-install "open at last
   // shutdown" list. Desktop-only — Android always answers []/{ok:true}.
@@ -432,14 +433,14 @@ export const IPC = {
   // chat and the bar which size it now is (so the button's hint says which way it goes).
   BUDDY_TOGGLE_CHAT_SIZE: 'buddy:toggle-chat-size',
   BUDDY_CHAT_SIZE: 'buddy:chat-size',
-  // ── The Linux/KDE buddy helper (docs/active/design/2026-09-04-linux-buddy-helper/) ──
+  // ── The Linux/KDE buddy helper (docs/archive/design/2026-09-04-linux-buddy-helper/) ──
   // On a native-Wayland desktop an app is not allowed to move its own windows,
   // so the buddy appears but cannot be dragged. A small script that runs inside
   // KDE's window manager can move it. These three channels are the app's side
   // of that script: ask whether it is needed/possible/present, put it in the
   // user's KDE settings, and take it back out again.
   //
-  // Deliberately three surfaces, not five: buddy has NO Android (SessionService.kt)
+  // Deliberately three surfaces, not five: buddy has NO Android
   // or remote-server presence today, and adding one would turn this feature into
   // a platform-parity sweep (design §4). ipc-channels.test.ts's `buddy:*` block
   // records that omission so it does not read as an oversight.
@@ -470,8 +471,11 @@ export const IPC = {
   // settings (e.g. renderer process changes) can reuse the same generic channel.
   PERFORMANCE_GET_CONFIG: 'performance:get-config',
   PERFORMANCE_SET_CONFIG: 'performance:set-config',
+  // Is the window drawn without the graphics chip? (main/drawing-status.ts.) Pull once, push on change.
+  PERFORMANCE_DRAWING: 'performance:drawing',
+  PERFORMANCE_DRAWING_CHANGED: 'performance:drawing-changed',
   APP_RESTART: 'app:restart',
-  // The Browser (2026-10-13; spec docs/active/specs/2026-10-13-assistant-browser-design.md). Desktop window only:
+  // The Browser (2026-10-13; spec docs/archive/specs/2026-10-13-assistant-browser-design.md). Desktop window only:
   // every handle/on entry is desktopOnly and refused on a phone. Pushes: BROWSER_STATE_CHANGED (one conversation's
   // state, to every window), BROWSER_FRAME (a live picture, ONLY to the window watching that conversation),
   // BROWSER_INFO_CHANGED (settings/install changed).
@@ -528,6 +532,9 @@ export const IPC = {
   NATIVE_SET_BINDING: 'native:set-binding',
   // U11: fit-checked switch from the model picker (NativeSwitchResult).
   NATIVE_SWITCH_MODEL: 'native:switch-model',
+  NATIVE_SET_CONTEXT_SIZE: 'native:set-context-size',
+  // The model picker's Effort row for a built-in chat: how hard the model thinks, saved per chat.
+  NATIVE_SET_EFFORT: 'native:set-effort',
   NATIVE_SET_PERMISSION_MODE: 'native:set-permission-mode',
   // Read the session's current native permission mode. Seeds the StatusBar chip
   // on create/resume so a fresh Coder session shows AUTO EDIT (not the default ASK).
@@ -558,6 +565,8 @@ export const IPC = {
   PROVIDER_CATALOG: 'provider:catalog',
   PROVIDER_SERVICES: 'provider:services',
   PROVIDER_REFRESH_CATALOG: 'provider:refresh-catalog',
+  PROVIDER_AGY_SKILLS_STATUS: 'provider:agy-skills-status', // what the last Antigravity skills import brought across, and what it could not
+  PROVIDER_AGY_REFRESH_USAGE: 'provider:agy-refresh-usage', // ask for newer Antigravity plan limits (answered with them; status:data carries them too, as agyUsage)
   // ---- Sign in with ChatGPT (design 2026-09-04, backend design 2026-09-05 §5) ----
   // status → ChatGptAccountStatus (shared/chatgpt-types.ts); the three verbs →
   // boolean, or a THROWN sentence the card renders verbatim. Kill switch
@@ -572,6 +581,20 @@ export const IPC = {
   OPENROUTER_SIGN_IN_STATUS: 'openrouter:sign-in-status',
   OPENROUTER_SIGN_IN: 'openrouter:sign-in',
   OPENROUTER_CANCEL_SIGN_IN: 'openrouter:cancel-sign-in',
+  // ---- Antigravity's own Google sign-in (main/agy/account.ts) ----
+  // status ({refresh?: true} asks Antigravity again) → AgyAccountStatus; the three verbs → boolean, or a THROWN sentence for the screen.
+  // sign-in answers true once Antigravity was asked to open the browser; its end is read from status, like the other providers.
+  ANTIGRAVITY_STATUS: 'antigravity:status',
+  ANTIGRAVITY_SIGN_IN: 'antigravity:sign-in',
+  ANTIGRAVITY_CANCEL_SIGN_IN: 'antigravity:cancel-sign-in',
+  ANTIGRAVITY_SIGN_OUT: 'antigravity:sign-out',
+  // Runs Google's own Antigravity installer on this computer (main/agy/install.ts; where Google ships an installer: Linux, macOS, Windows). Payload {noticeAccepted?: true} = the
+  // first-use notice was just accepted on this screen. → { success, error? (the installer's own words), notice?: 'required', plugin? }.
+  ANTIGRAVITY_INSTALL: 'antigravity:install',
+  // YouCoded's optional plugin inside Antigravity (main/agy/reporter-plugin.ts): status → AgyReporterStatus or null; the verbs → AgyReporterResult.
+  ANTIGRAVITY_PLUGIN_STATUS: 'antigravity:plugin-status',
+  ANTIGRAVITY_PLUGIN_INSTALL: 'antigravity:plugin-install',
+  ANTIGRAVITY_PLUGIN_REMOVE: 'antigravity:plugin-remove',
   // ---- Claude Code's own sign-in, read LIVE (2026-09-09) ----
   // → ClaudeAccountStatus (shared/claude-account-types.ts). Payload
   // `{refresh?: true}` drops the cache first. There is no sign-OUT verb on purpose:
@@ -696,11 +719,18 @@ export const IPC = {
   // folder of its own — invoke(modelId) -> { downloadId }. Progress arrives on
   // the ordinary models:download-progress stream.
   MODELS_ADD_VISION: 'models:add-vision',
+  // Model folders outside the app's own (card #333). `models:folders` is a read (a phone sees it);
+  // the three writes are the computer's alone - a phone cannot reach a drive plugged into it.
+  MODELS_FOLDERS: 'models:folders',
+  MODELS_ADD_FOLDER: 'models:add-folder',
+  MODELS_REMOVE_FOLDER: 'models:remove-folder',
+  MODELS_SET_DOWNLOAD_FOLDER: 'models:set-download-folder',
   ENDPOINTS_DETECT: 'endpoints:detect',
   // ---- Model memory lifecycle (2026-07-14): per-model residency + guards ----
   ENGINE_MODELS: 'engine:models',                 // invoke → EngineModel[] with live state
   ENGINE_MODELS_CHANGED: 'engine:models-changed', // push → EngineModel[] on any state change
   NATIVE_MODEL_STATE: 'native:model-state',       // push → per-session bound-model state
+  AGY_SIDE_UPDATE: 'agy:side-update',             // push → one Antigravity side update (usage, commands, mode, plan…)
   NATIVE_SHELL_EVENT: 'native:shell-event',       // push → one background command's run record changed (G-1)
   MODELS_MEMORY_CHECK: 'models:memory-check',     // invoke(modelId) → MemoryVerdict
   MODELS_LOAD: 'models:load',                     // invoke(modelId) → true ([Reload Model])
@@ -798,6 +828,9 @@ export const IPC = {
   MARKETPLACE_COMMENT: 'marketplace:comment',
   MARKETPLACE_THEME_LIKE: 'marketplace:theme:like',
   MARKETPLACE_REPORT: 'marketplace:report',
+  // Report a marketplace item itself (a skill, plugin or theme), not a review (deck iphone-app-store Q-5,
+  // Destin 2026-12-12 "with-report"; Apple asks every app with other people's content for one).
+  MARKETPLACE_REPORT_ITEM: 'marketplace:report-item',
   REMOTE_ATTENTION_CHANGED: 'remote:attention-changed',
   ANALYTICS_GET_OPT_IN: 'analytics:get-opt-in',
   ANALYTICS_SET_OPT_IN: 'analytics:set-opt-in',
@@ -1029,7 +1062,7 @@ export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChan
 
 // ── The window.claude bridge: session, on ──────────────────────────────────────
 //
-// (Moved here from shared/bridge-types.ts, one-core R2.) WHY these two are checked
+// (Moved here from the since-deleted shared/bridge-types.ts, one-core R2.) WHY these two are checked
 // tightly (Plan B source-grep sweep, 2026-09-16): preload.ts (Electron) and
 // remote-shim.ts (remote browser and Android) are two hand-written copies of the
 // same surface, and a member missing from one crashes React on that platform. Both
@@ -1061,12 +1094,17 @@ interface SessionBridge {
     cancel(id: string): Promise<HandoffAttemptResult>;
     setCreateParams(id: string, create: HandoffCreateParams): Promise<HandoffAttemptResult>;
   };
-  create(opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native'; model?: string; binding?: { providerId: string; modelId: string } }): Promise<any>;
+  create(opts: { name: string; cwd: string; skipPermissions: boolean; cols?: number; rows?: number; resumeSessionId?: string; provider?: 'claude' | 'native' | 'antigravity'; model?: string; binding?: { providerId: string; modelId: string }; agyNoticeAccepted?: boolean; effort?: string }): Promise<any>;
   /** The ONE way a conversation is filled (one-core R5-2; main/session-open.ts has the ask and the answer). Resolves to the answer, or to
    *  undefined when this bridge has no host record to fill from (the Android app on its own runtime). */
   open(req: { sessionId: string; claudeSessionId?: string; projectSlug?: string; fresh?: boolean }): Promise<import('./session-open-types').OpenReply | undefined>;
   /** End a phone's watch of one conversation (one-core R5-3); `open` starts it. A window answers ok and changes nothing. */
   unwatch(sessionId: string): Promise<{ ok: true }>;
+  /** Your titles for the Claude Code sessions open in YouCoded, keyed by the code or `uds:` address Claude Code uses for them
+   *  (main/peer-sessions.ts). Sessions not open in YouCoded are absent and keep their code. */
+  peerTitles(): Promise<Record<string, string>>;
+  /** Stop one running workflow by driving Claude Code's /workflows screen on the computer (deck cc-workflows-messaging A-6). */
+  stopWorkflow(sessionId: string, name?: string): Promise<import('./workflow-stop-driver').WorkflowStopResult>;
   /** Hand an open's pushes (`before` / `after`) to the same listeners a live push reaches. */
   play(pushes: Array<{ type: string; payload: unknown }>): void;
   /** The computer asks this screen to fill a conversation again (its first fill never completed). */
@@ -1136,6 +1174,8 @@ interface BridgeListeners {
   tagsChanged(cb: (payload: any) => void): () => void;
   specialistEvent(cb: (e: SpecialistsEvent) => void): () => void;
   shellEvent(cb: (e: ShellEvent) => void): () => void;
+  /** An Antigravity chat's side update (shared/agy-side-update.ts): everything its stream carries that is not a transcript line. */
+  agySideUpdate(cb: (e: import('./agy-side-update').AgySideUpdateEvent) => void): () => void;
   sessionPermissionMode(cb: (sessionId: string, mode: string) => void): BridgeHandler;
   uiAction(cb: (action: any) => void): BridgeHandler;
   transcriptEvent(cb: (event: TranscriptEvent) => void): BridgeHandler;
@@ -1329,6 +1369,8 @@ interface ClaudeApi {
       rating_plugin_id: string;
       reason?: string;
     }): Promise<ApiResult<void>>;
+    /** Report a marketplace item itself (POST /reports/item). */
+    reportItem(input: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }): Promise<ApiResult<void>>;
   };
   buddy: import('./types').BuddyApi;
   attention: import('./types').AttentionApi;
@@ -1417,6 +1459,11 @@ interface ClaudeApi {
   performance: {
     get: () => Promise<import('./types').PerformanceConfigSnapshot>;
     set: (preferPowerSaving: boolean) => Promise<{ ok: true }>;
+    /** Whether this computer is drawing without its graphics chip right now (the Reduce visual effects offer). */
+    /** `claim: true` asks to show the offer: `claimed` is true for the first window that asks while drawing
+     *  without the graphics chip, once per launch, so several open windows never each show it. */
+    drawing: (opts?: { claim?: boolean }) => Promise<{ withoutGpu: boolean; claimed?: boolean }>;
+    onDrawingChanged: (cb: (state: { withoutGpu: boolean }) => void) => () => void;
   };
   // WHY: named 'app' (not 'performance') so future restart-required settings
   // can reuse the same generic restart channel.
@@ -1461,7 +1508,10 @@ interface ClaudeApi {
     setBinding: (sessionId: string, binding: { providerId: string; modelId: string }) => Promise<boolean>;
     // U11: switch only if the chat fits the chosen model; otherwise
     // 'needs-summary' (nothing changed) until called with summarize=true.
-    switchModel: (sessionId: string, binding: { providerId: string; modelId: string }, summarize?: boolean) => Promise<import('./types').NativeSwitchResult>;
+    switchModel: (sessionId: string, binding: { providerId: string; modelId: string; /** Antigravity only: set the thinking level (modelId ''). */ effort?: string; /** Antigravity only: set its mode (modelId ''). */ mode?: string }, summarize?: boolean) => Promise<import('./types').NativeSwitchResult>;
+    /** Card #342: change one chat's size from the Context popup. */
+    setContextSize: (sessionId: string, mode: import('./context-preferences').ContextMode, summarize?: boolean) => Promise<import('./types').NativeContextSizeResult>;
+    setEffort: (sessionId: string, effort: import('./reasoning-types').ChatEffort) => Promise<import('./types').NativeEffortResult>;
     // Per-session native permission mode (StatusBar chip, Task 13). Returns
     // the APPLIED mode — authoritative; the chip renders the return value.
     setPermissionMode: (sessionId: string, mode: 'ask' | 'auto-edit' | 'full-auto') => Promise<'ask' | 'auto-edit' | 'full-auto'>;
@@ -1496,11 +1546,16 @@ interface ClaudeApi {
      *  where the provider can tell a refused key from an unreachable one. */
     test: (id: string, key?: string) => Promise<{ ok: boolean; message: string; verdict?: 'verified' | 'rejected' | 'unchecked' }>;
     setKey: (id: string, key: string) => Promise<boolean>;
-    catalog: () => Promise<any[]>;
+    /** `antigravity`: the caller is showing Antigravity's models, so it may be asked for newer ones. Without it only the saved list is read. */
+    catalog: (opts?: { antigravity?: boolean }) => Promise<any[]>;
     /** The services Add provider can search (models.dev, cached). */
     services: () => Promise<import('./provider-types').ServiceEntry[]>;
     /** "Check for new models": re-download every model list now. */
     refreshCatalog: () => Promise<{ added: number; failed: string[] }>;
+    /** The last import of the user's Claude skills into Antigravity: what arrived and what did not convert. Null before any Antigravity chat. Reads saved state; runs nothing. */
+    agySkillsStatus: () => Promise<import('./agy-skills-status').AgySkillsStatus | null>;
+    /** Ask for newer Antigravity plan limits: answers with them when they are in (up to a minute), null when none came. status:data carries them too. */
+    refreshAgyUsage: () => Promise<import('./agy-usage').AgyUsage | null>;
   };
   // Remembered "Always allow" rules (M5 2a). Keyed by PROJECT SLUG, not
   // cwd — permissions.json never stored the cwd, and the slug is lossy.
@@ -1588,7 +1643,8 @@ interface ClaudeApi {
     quants: (repo: string) => Promise<any[]>;
     download: (repo: string, quant: any) => Promise<{ downloadId: string }>;
     downloadCancel: (downloadId: string) => Promise<boolean>;
-    delete: (id: string) => Promise<boolean>;
+    /** `shownFiles`: the file names a confirmation listed (a model in an added folder) - the delete refuses if the fresh list differs. */
+    delete: (id: string, shownFiles?: string[]) => Promise<boolean>;
     installed: () => Promise<import('./model-manager-types').InstalledLocalModel[]>;
     // Resume an interrupted download (2026-08-26). Main reads the manifest
     // written beside the .partial — no Hugging Face round trip.
@@ -1615,6 +1671,15 @@ interface ClaudeApi {
     ) => Promise<import('./model-manager-types').StoredModelSettings>;
     /** Fetch the vision projector for a model already on disk and move both into a folder (S-3). */
     addVision: (modelId: string) => Promise<{ downloadId: string }>;
+    /** Card #333: the folders models are read from, own folder first. */
+    /** `probe`: the open screen's cheap re-check (stats the folder roots; scans only if one changed). */
+    folders: (probe?: boolean) => Promise<import('./model-manager-types').ModelFolderInfo[]>;
+    /** Computer only: list an extra folder (nothing is copied or moved). */
+    addFolder: (path: string) => Promise<import('./model-manager-types').ModelFolderInfo[]>;
+    /** Computer only: stop listing a folder (no file is touched). */
+    removeFolder: (path: string) => Promise<import('./model-manager-types').ModelFolderInfo[]>;
+    /** Computer only: where new downloads go; null = the app's own folder. */
+    setDownloadFolder: (path: string | null) => Promise<import('./model-manager-types').ModelFolderInfo[]>;
   };
   // Platform integration for hardware back button (Android). On desktop,
   // both methods are no-op stubs (preload.ts). On Android, notifyStackState

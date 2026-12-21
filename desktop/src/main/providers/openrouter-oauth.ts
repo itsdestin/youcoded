@@ -15,7 +15,7 @@
 //
 // Free of Electron: the caller passes openExternal, fetch and the key handler.
 import { callbackPage, type CallbackTone } from './callback-page';
-import http from 'node:http';
+import { listenLoopback } from './loopback-listener';
 import { randomBytes as nodeRandomBytes } from 'node:crypto';
 import { generatePkce, type RandomBytesFn } from './chatgpt-oauth';
 import type { OpenRouterSignInStatus } from '../../shared/provider-types';
@@ -48,8 +48,9 @@ export type ListenFn = (handler: CallbackHandler) => Promise<ListenerLike>;
 export interface OpenRouterSignInDeps {
   openExternal: (url: string) => Promise<void>;
   /** Check the new key and save it. Answers what the check found; a
-   *  'rejected' key must NOT have been saved. */
-  acceptKey: (key: string) => Promise<{ verdict?: 'verified' | 'rejected' | 'unchecked'; message: string }>;
+   *  'rejected' key must NOT have been saved. `stillWanted` turns false once the
+   *  person cancelled or the sign-in timed out; the key must not be saved then. */
+  acceptKey: (key: string, stillWanted: () => boolean) => Promise<{ verdict?: 'verified' | 'rejected' | 'unchecked'; message: string }>;
   /** Called once when the browser's trip ends (signed in, or it failed and the page says to look in the app).
    *  WHY (Destin, final review Q-12): on the phone this brings YouCoded back in front of the browser. Never called
    *  for Cancel or a timeout, because then the person is already in the app or has walked away. */
@@ -61,23 +62,19 @@ export interface OpenRouterSignInDeps {
   clearTimeout?: (t: unknown) => void;
 }
 
-const defaultListen: ListenFn = (handler) => new Promise((resolve, reject) => {
-  const server = http.createServer((req, res) => handler(req, res));
-  server.once('error', reject);
-  // Port 0: the system picks a free one, so a busy port can never block the
-  // sign-in (OpenRouter accepts a localhost callback on any port).
-  server.listen(0, '127.0.0.1', () => {
-    server.off('error', reject);
-    server.on('error', () => { /* a post-bind error must not take down main */ });
-    const addr = server.address();
-    resolve({
-      port: typeof addr === 'object' && addr ? addr.port : 0,
-      // Stop accepting now; drop lingering sockets a moment later, so the
-      // "you can close this tab" page finishes reaching the browser first.
-      close: () => { server.close(); setTimeout(() => server.closeAllConnections?.(), 1000).unref?.(); },
-    });
-  });
-});
+// Port 0: the system picks a free one, so a busy port can never block the sign-in (OpenRouter accepts a localhost
+// callback on any port). WHY listenLoopback: the listener can be reopened after iOS suspends the app (see
+// loopback-listener.ts).
+const defaultListen: ListenFn = async (handler) => {
+  const listener = await listenLoopback(0, (req, res) => handler(req, res));
+  const address = listener.address();
+  return {
+    port: typeof address === 'object' && address ? address.port : 0,
+    // Stop accepting now; drop lingering sockets a moment later, so the
+    // "you can close this tab" page finishes reaching the browser first.
+    close: () => { listener.close(); setTimeout(() => listener.closeAllConnections(), 1000).unref?.(); },
+  };
+};
 
 /** The page the browser shows after coming back (brand page, callback-page.ts). Every
  *  response closes its connection so a keep-alive socket can't hold the listener open.
@@ -238,8 +235,12 @@ export class OpenRouterSignIn {
     let key: unknown;
     try { key = (await res.json())?.key; } catch { /* handled below */ }
     if (typeof key !== 'string' || !key.trim()) return { error: "OpenRouter finished the sign-in but sent no key. Try again." };
+    // WHY: Cancel or the timeout may have ended the round while the key was on the wire.
+    // A cancelled sign-in must not quietly connect the provider afterwards.
+    if (this.round !== round) return 'cancelled';
     try {
-      const check = await this.deps.acceptKey(key.trim());
+      const check = await this.deps.acceptKey(key.trim(), () => this.round === round);
+      if (this.round !== round) return 'cancelled';
       if (check.verdict === 'rejected') return { error: `OpenRouter made a key but then refused it: ${check.message}` };
     } catch (e) {
       return { error: `The sign-in worked, but the key couldn't be saved: ${e instanceof Error ? e.message : String(e)}` };

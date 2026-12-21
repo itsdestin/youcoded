@@ -34,16 +34,17 @@ function writeExisting(state: Record<string, unknown>) {
 }
 
 const origFetch = globalThis.fetch;
-const origSmokeTest = process.env.YOUCODED_SMOKE_TEST;
-const origNoAnalytics = process.env.YOUCODED_NO_ANALYTICS;
+// Every variable the send-nothing check reads, restored after each case.
+const SUPPRESS_VARS = ["YOUCODED_SMOKE_TEST", "YOUCODED_NO_ANALYTICS", "GITHUB_ACTIONS"] as const;
+const origVars = Object.fromEntries(SUPPRESS_VARS.map((k) => [k, process.env[k]]));
 
 beforeEach(() => {
   machineIdImpl = () => "test-machine-id-stable";
   official = true;
   appVersion = "9.9.9";
-  delete process.env.YOUCODED_SMOKE_TEST;
-  // vitest.config.ts switches analytics off suite-wide; these cases exercise sending.
-  delete process.env.YOUCODED_NO_ANALYTICS;
+  // vitest.config.ts switches analytics off suite-wide, and GitHub sets GITHUB_ACTIONS;
+  // these cases exercise sending, so all of them start cleared.
+  for (const k of SUPPRESS_VARS) delete process.env[k];
   for (const f of [STATE_FILE, TEAM_FILE]) try { fs.unlinkSync(f); } catch {}
   globalThis.fetch = vi.fn(async () =>
     new Response(JSON.stringify({ ok: true }), { status: 200 })
@@ -54,10 +55,10 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   globalThis.fetch = origFetch;
-  if (origSmokeTest === undefined) delete process.env.YOUCODED_SMOKE_TEST;
-  else process.env.YOUCODED_SMOKE_TEST = origSmokeTest;
-  if (origNoAnalytics === undefined) delete process.env.YOUCODED_NO_ANALYTICS;
-  else process.env.YOUCODED_NO_ANALYTICS = origNoAnalytics;
+  for (const k of SUPPRESS_VARS) {
+    if (origVars[k] === undefined) delete process.env[k];
+    else process.env[k] = origVars[k];
+  }
   for (const f of [STATE_FILE, TEAM_FILE]) try { fs.unlinkSync(f); } catch {}
 });
 
@@ -78,6 +79,23 @@ describe("analytics-service.runAnalyticsOnLaunch", () => {
     expect(fs.existsSync(STATE_FILE)).toBe(false);
   });
 
+  it("an official release running on a GitHub machine sends nothing", async () => {
+    process.env.GITHUB_ACTIONS = "true";
+    await (await importFresh()).runAnalyticsOnLaunch();
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(fs.existsSync(STATE_FILE)).toBe(false);
+  });
+
+  it("a generic CI=true in someone's shell does not stop a real user's check-in", async () => {
+    process.env.CI = "true";
+    try {
+      await (await importFresh()).runAnalyticsOnLaunch();
+      expect(to("/app/heartbeat")).toHaveLength(1);
+    } finally {
+      delete process.env.CI;
+    }
+  });
+
   it("the no-analytics switch, an unofficial build and a test-build version each send nothing", async () => {
     process.env.YOUCODED_NO_ANALYTICS = "1";
     await (await importFresh()).runAnalyticsOnLaunch();
@@ -90,6 +108,10 @@ describe("analytics-service.runAnalyticsOnLaunch", () => {
     appVersion = "1.4.0-releasetest";
     await (await importFresh()).runAnalyticsOnLaunch();
     appVersion = "1.4.0-dev.3";
+    await (await importFresh()).runAnalyticsOnLaunch();
+    appVersion = "1.3.3-test.1";
+    await (await importFresh()).runAnalyticsOnLaunch();
+    appVersion = "1.4.0-dev+abc";
     await (await importFresh()).runAnalyticsOnLaunch();
 
     expect(globalThis.fetch).not.toHaveBeenCalled();
@@ -235,6 +257,16 @@ describe("analytics-service setup milestones and the opt-out notice", () => {
     expect(to("/app/milestone")).toHaveLength(0);
   });
 
+  it("the setup steps the server accepts are sent, and an unknown name is never sent", async () => {
+    const svc = await importFresh();
+    await svc.runAnalyticsOnLaunch();
+    svc.noteMilestone("setup_signin");
+    svc.noteMilestone("setup_chose_openrouter");
+    svc.noteMilestone("setup_ready");
+    svc.noteMilestone("setup_chose_Open Router" as any);
+    await vi.waitFor(() => expect(to("/app/milestone").map((c) => c.body.milestone).sort()).toEqual(["first_open", "setup_chose_openrouter", "setup_ready", "setup_signin"]));
+  });
+
   it("a milestone noted before the first check-in is sent with it", async () => {
     const svc = await importFresh();
     svc.noteMilestone("setup_failed_node");
@@ -247,9 +279,11 @@ describe("analytics-service setup milestones and the opt-out notice", () => {
     const svc = await importFresh();
     await svc.runAnalyticsOnLaunch(); // fresh install: first_open goes out
     await vi.waitFor(() => expect(to("/app/milestone")).toHaveLength(1));
+    // WHY only a milestone request takes `release`: any other request (a heartbeat) answered at once used to overwrite
+    // it, so release() finished the wrong request and the held milestone never settled (15 s timeout on GitHub, 2026-12-21).
     globalThis.fetch = vi.fn((url: string) => new Promise((resolve) => {
-      release = () => resolve(new Response("{}", { status: 200 }));
-      if (!String(url).endsWith("/app/milestone")) release();
+      const done = () => resolve(new Response("{}", { status: 200 }));
+      if (String(url).endsWith("/app/milestone")) release = done; else done();
     })) as any;
     svc.noteMilestone("first_message");
     await vi.waitFor(() => expect((globalThis.fetch as any).mock.calls.length).toBeGreaterThan(0));

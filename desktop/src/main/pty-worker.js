@@ -374,7 +374,7 @@ function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 // `.length`, which counts UTF-16 code units. A 30-character Chinese or emoji
 // message is 90–120 bytes, so it sailed through the "atomic" path at 56
 // characters, crossed the 64-byte paste threshold, and its `\r` arrived as a
-// literal newline instead of a submit. Same fix on Android (PtyBridge.kt).
+// literal newline instead of a submit. Android runs this same worker.
 function byteLen(s) { return Buffer.byteLength(s, 'utf8'); }
 
 async function writeChunked(body) {
@@ -507,32 +507,29 @@ process.on('message', (msg) => {
       queueWorkerMessage(msg); break;
     case 'spawn': {
       // Resolve full path — node-pty on Windows needs it (no shell lookup)
-      const shell = resolveCommand(msg.command || 'claude');
+      // WHY no `|| 'claude'` fallback: a spawn message that names no program used to launch Claude Code,
+      // which is how a provider with no launch path of its own would silently become Claude. Every real
+      // caller (session-manager, prerequisite-installer) names its command; refuse the rest as a failed start.
+      if (!msg.command) {
+        // WHY stderr: the parent drains this pipe into its log ("Worker stderr"), so a refused start leaves a reason there
+        // instead of a bare exit code 1 that looks like the program crashed.
+        try { process.stderr.write('pty-worker: refusing to start — the spawn message named no command\n'); } catch { /* stderr gone */ }
+        try { process.send({ type: 'exit', exitCode: 1 }); } catch { /* parent gone */ }
+        break;
+      }
+      const shell = resolveCommand(msg.command);
       const args = msg.args || [];
-      // Fix: strip Claude Code's own session-identity env vars before spawning
-      // the child CLI. When YouCoded itself is launched from inside a Claude Code
-      // session (e.g. `bash scripts/run-dev.sh` run from the Bash tool, or any
-      // terminal that is itself a CC session), the Electron process inherits
-      // CLAUDECODE=1, CLAUDE_CODE_CHILD_SESSION=1, CLAUDE_CODE_SESSION_ID=<parent>,
-      // etc. Passing those down makes the spawned `claude` believe it is a
-      // NESTED/child session — and nested interactive CC does NOT write a
-      // top-level transcript to ~/.claude/projects/<slug>/<id>.jsonl. With no
-      // transcript file, the TranscriptWatcher (the sole source of chat-view
-      // state) has nothing to read, so chat view stays permanently empty even
-      // though the terminal/PTY shows output normally and hooks still fire.
-      // Stripping these makes every session we spawn a clean top-level session
-      // regardless of how YouCoded itself was launched.
-      // See docs/PITFALLS.md → "Local Dev & Launch Environment".
+      // WHY taken out here as well (final review M9): the computer's two starters already remove what belongs to another session
+      // (inherited-session-env.ts says which and why; Antigravity needs the same rule and never comes through this file), but a box
+      // (iPhone) worker is a thread started with no environment of its own, so this is the one place that covers it. The list must
+      // match inherited-session-env.ts (pinned in pty-worker-writes.test.ts); this file runs as a plain script and cannot import it.
+      const INHERITED_SESSION = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_EFFORT'];
       const childEnv = { ...process.env };
-      delete childEnv.CLAUDECODE;
-      delete childEnv.CLAUDE_CODE_CHILD_SESSION;
-      delete childEnv.CLAUDE_CODE_SESSION_ID;
-      delete childEnv.CLAUDE_CODE_ENTRYPOINT;
-      delete childEnv.CLAUDE_CODE_EXECPATH;
-      delete childEnv.CLAUDE_EFFORT;
-      // WHY: an app started from another Claude session must never inherit that
-      // session's control capability. Only this parent-issued pair is admitted.
-      for (const key of Object.keys(childEnv)) if (key.startsWith('YOUCODED_CC_CONTROL_')) delete childEnv[key];
+      for (const key of Object.keys(childEnv)) {
+        const upper = key.toUpperCase();
+        if (INHERITED_SESSION.includes(upper) || upper.startsWith('YOUCODED_CC_CONTROL_')) delete childEnv[key];
+      }
+      // WHY: only this parent-issued pair is admitted.
       if (msg.sessionId && msg.controlEnv) {
         for (const key of ['YOUCODED_CC_CONTROL_URL', 'YOUCODED_CC_CONTROL_TOKEN']) {
           if (typeof msg.controlEnv[key] === 'string') childEnv[key] = msg.controlEnv[key];

@@ -151,7 +151,7 @@ export function loadFixture(
         };
         state = chatReducer(state, confirm);
         actions.push(confirm);
-      } else if (parsed.type === 'turn_complete' && parsed.optIn === 'stepLimit' && opts.providerError !== 'step-limit') {
+      } else if (parsed.type === 'turn_complete' && parsed.optIn === 'stepLimit' && opts.providerError !== (parsed.case ?? 'step-limit')) {
         // `?providerError=step-limit` only: a turn that stopped at its step limit (Keep going row).
         continue;
       } else if (parsed.type === 'turn_complete') {
@@ -311,6 +311,29 @@ export function loadFixture(
         const session = state.get(sessionId);
         const tool = session?.toolCalls.get(parsed.tool_use_id);
         if (tool) blocks.push({ kind: 'tool', tool });
+      } else if (parsed.type === 'peer_delivery') {
+        // What became of a message to another session, as Claude Code's hidden delivery notice reports it (shared/peer-delivery.ts).
+        const action: ChatAction = { type: 'PEER_DELIVERY', sessionId, msgId: parsed.msgId, state: parsed.state };
+        state = chatReducer(state, action);
+        actions.push(action);
+      } else if (parsed.type === 'running_work') {
+        // What runs in the background now, as the computer publishes it (session:live `running-work`); `startedAgo` in seconds.
+        const items = parsed.items.map(({ startedAgo, ...i }: any) => ({ ...i, ...(typeof startedAgo === 'number' ? { startedAt: Date.now() - startedAgo * 1000 } : {}) }));
+        const action: ChatAction = { type: 'RUNNING_WORK_CHANGED', sessionId, work: { items, settled: true } };
+        state = chatReducer(state, action);
+        actions.push(action);
+      } else if (parsed.type === 'workflow_progress') {
+        // A running workflow's progress, as the computer publishes it (session:live `workflow`, main/workflow-watcher.ts).
+        // `ago` times (seconds before now) keep a running helper's clock ticking from a believable start.
+        const now = Date.now();
+        const helpers = (parsed.progress?.helpers ?? []).map((h: any) => ({
+          ...h,
+          ...(typeof h.startedAgo === 'number' ? { startedAt: now - h.startedAgo * 1000 } : {}),
+          ...(typeof h.endedAgo === 'number' ? { endedAt: now - h.endedAgo * 1000 } : {}),
+        }));
+        const action: ChatAction = { type: 'WORKFLOW_PROGRESS', sessionId, toolUseId: parsed.tool_use_id, progress: { ...parsed.progress, helpers } };
+        state = chatReducer(state, action);
+        actions.push(action);
       } else if (parsed.type === 'permission_request') {
         // WHY: the awaiting-approval state is the ONE tool-card state no
         // tool_result can express — the tool is paused waiting on the user, so

@@ -1,4 +1,4 @@
-// Platform-owned presence socket (spec §6): Electron main holds the account
+// Platform-owned presence socket: Electron main holds the account
 // session token and the WebSocket; the renderer only ever sees relayed events.
 // The reconnect/backoff/ping/supersede-guard mechanics live in the shared
 // reconnecting-ws engine (mirrored with sync-hub-socket.ts); this module only
@@ -11,7 +11,7 @@ import {
   type ReconnectingWebSocketCtor,
 } from './reconnecting-ws';
 
-// WHY: Moved to its own domain so Cloudflare's cache and rate limiter apply; the old workers.dev address still answers for older app versions.
+// WHY own domain, not workers.dev: see renderer/state/marketplace-api-client.ts.
 const PRESENCE_URL = 'wss://api.youcoded.ai/social/presence';
 
 // HIDDEN MODE (incognito, per device — games-social round 5; Destin: "they shouldn't be able to see
@@ -23,7 +23,7 @@ const PRESENCE_URL = 'wss://api.youcoded.ai/social/presence';
 //  2. On the socket, the very first frame must be {type:'hello', hidden:true}; anything else means
 //     the server did not honour it — disconnect at once and report 'hidden-unsupported'.
 // And while hidden this side never sends a status change or a challenge (the server refuses them
-// too). Desktop and Android (PresenceClient.kt) implement the same rules.
+// too). Android runs this same client.
 const PRESENCE_CAPABILITIES_URL = 'https://api.youcoded.ai/social/presence/capabilities';
 const HIDDEN_BLOCKED = new Set(['status', 'challenge', 'challenge-response']);
 

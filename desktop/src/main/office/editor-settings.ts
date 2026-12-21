@@ -1,4 +1,4 @@
-// The editors' own settings, remembered between documents (finish plan Task 4).
+// The editors' own settings, remembered between documents.
 // Kept in <userData>/office-editor-settings.json as { settings: { key: value } }.
 //
 // WHY this exists: each document opens on its own one-time office://<token> origin, so the

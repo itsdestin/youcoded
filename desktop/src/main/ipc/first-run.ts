@@ -85,7 +85,7 @@ export const firstRunChannels: MainChannelDef[] = [
   }),
   defineChannel({
     name: IPC.FIRST_RUN_START_AUTH, kind: 'handle', desktopOnly: true,
-    handler: async ({ mode }) => {
+    handler: async ({ mode }, ctx) => {
       const m = manager();
       if (!m) return;
       try {
@@ -102,6 +102,9 @@ export const firstRunChannels: MainChannelDef[] = [
         } else if (mode === 'openrouter') {
           // Opens the browser and waits; handleOpenRouterLogin writes its own lastError.
           await m.handleOpenRouterLogin(nativeDeps().openRouterSignIn);
+        } else if (mode === 'antigravity' && ctx.runtime) {
+          // The same account the Settings card uses, so a sign-in finished here is signed in everywhere.
+          await m.handleAntigravityLogin(ctx.runtime.agy.account);
         }
       } catch (e) { log('ERROR', 'FirstRun', 'Auth failed', { error: String(e) }); }
     },

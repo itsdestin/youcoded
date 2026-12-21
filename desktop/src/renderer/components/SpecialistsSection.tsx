@@ -5,6 +5,7 @@ import { Button, Callout, CARD_LEVEL_1, EmptyState, ErrorState, FieldError, Load
 import type { ExplainerSection } from './SettingsExplainer';
 import { refreshSpecialistRoster, useSpecialistRoster, provenanceWithinGroup, NOT_IMPLEMENTED_ON_MOBILE } from '../hooks/useSpecialists';
 import { AUTOMATIC_SPECIALIST_MODEL_COPY, SPECIALIST_DEFAULTS_CHANGED_EVENT } from './SpecialistModelUnavailable';
+import { getCapabilities } from '../platform';
 
 // Specialists 1c — Settings → Specialists. Two things, in the order a person
 // needs them: (1) the two model tiers the assistant can hire onto (Destin's
@@ -319,7 +320,8 @@ export default function SpecialistsSection({ cwd }: {
             <span className="text-3xs text-fg-muted px-1">Files are re-read each time you send a message; Refresh to re-read now.</span>
             <div className="flex items-center gap-1 shrink-0">
               <Button size="sm" variant="ghost" onClick={() => void refreshSpecialistRoster(cwd)}>Refresh</Button>
-              <Button
+              {/* WHY gated: shell.openPath is a no-op off the computer's own window (device table: open-in-computer). */}
+              {getCapabilities().openInOs && <Button
                 size="sm"
                 variant="ghost"
                 disabled={!folders}
@@ -327,7 +329,7 @@ export default function SpecialistsSection({ cwd }: {
                 onClick={openFolder}
               >
                 Open folder
-              </Button>
+              </Button>}
             </div>
           </div>
           {folderError && (

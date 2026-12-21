@@ -9,6 +9,7 @@ import { isPlaceholderModelId } from '../shared/model-ids';
 // NOT ccProjectSlug — see harness/session-store.ts's slug-divergence comment).
 // Both live on slug-encoding.ts; ipc-handlers.ts imports from there too.
 import { ccProjectSlug, nativeStoreSlug, CC_SLUG_MAX } from './slug-encoding';
+import { AGY_LANE_DIR, type AgyStoreEntry } from './agy/store';
 import type { NativeSessionListEntry } from './harness/session-store';
 import { r1CwdForDir } from './transcript-cwd';
 import { perfMark } from './perf-marks';
@@ -34,6 +35,11 @@ const exists = (p: string) => fs.promises.access(p).then(() => true, () => false
  *  probe listPastSessions uses to decide notSyncedYet for a native row. */
 function nativeJsonlPath(cwd: string, sessionId: string): string {
   return path.join(NATIVE_SESSIONS_DIR, nativeStoreSlug(cwd), `${sessionId}.jsonl`);
+}
+
+/** The same probe for an Antigravity chat: its own lane (agy/store.ts), a sibling of native's `sessions/`. */
+function agyJsonlPath(cwd: string, sessionId: string): string {
+  return path.join(os.homedir(), '.youcoded', AGY_LANE_DIR, nativeStoreSlug(cwd), `${sessionId}.jsonl`);
 }
 
 /** Read per-session metadata from conversation-index.json: the user-set flag
@@ -114,7 +120,7 @@ async function withRetry<T>(fn: () => Promise<T>, attempts: number = 3, delayMs:
 
 /**
  * Resolves a project slug back to a real filesystem path via an inversion
- * chain (spec §5.4a), each option evidence-stronger than the naive split:
+ * chain, each option evidence-stronger than the naive split:
  *   1. R1 — the recorded cwd from the slug dir's own transcripts. Exact, not
  *      inferential, and the ONLY option that still works above CC_SLUG_MAX
  *      (a capped slug's suffix is a hash of the ORIGINAL path, not more of
@@ -207,7 +213,7 @@ export async function walkSlugParts(base: string, parts: string[]): Promise<stri
   return path.join(base, parts.join('-'));
 }
 
-/** Option 2 (spec §5.4a): FORWARD re-slug of on-disk candidates. Splitting a
+/** Option 2: FORWARD re-slug of on-disk candidates. Splitting a
  *  slug cannot recover ','/'&'/' ' (all collapse to '-'); slugging real child
  *  dirs forward and prefix-matching can. Longest-encoding-first WITH
  *  BACKTRACKING — a per-level match can dead-end levels down (siblings `a`
@@ -500,7 +506,7 @@ export function __clearTranscriptMetaCacheForTests() {
  * Excludes sessions that are currently active (matching activeSessionIds).
  * Uses async I/O with Promise.all for parallelism.
  *
- * `nativeEntries` (Task 5) is NativeSessionHost.list()'s output — passed in
+ * `nativeEntries` is NativeSessionHost.list()'s output — passed in
  * rather than read from disk here so NativeSessionHost stays the one source of
  * truth for what native sessions exist. Native rows join the SAME store-overlay
  * enrichment pass CC rows get below (title/flags/tags/note/device precedence,
@@ -514,6 +520,8 @@ export async function listPastSessions(
   // Injectable ONLY so subagent-exclusion.test.ts can point the scan at a temp
   // tree. Production callers pass nothing and get the real projects folder.
   projectsDir: string = PROJECTS_DIR,
+  // Antigravity chats from AgyStore.list(): rows come from OUR lane so they list offline, even with no store record yet.
+  agyEntries?: AgyStoreEntry[],
 ): Promise<PastSession[]> {
   // WHY the marks: the first Resume open after launch can sit on a spinner for
   // a long time on a big history; these split its time into the transcript
@@ -537,7 +545,9 @@ export async function listPastSessions(
     // (store synced, but no local CC transcripts written here yet). Degrade to
     // an empty legacy scan and fall through to the store union below — remote
     // conversations must still appear so they're visible "everywhere". (Phase 2a)
-    console.warn('[session-browser] Failed to read projects directory:', err);
+    // WHY not logged when the folder simply is not there (2026-12-04, iPhone log): an iPhone never has one (no
+    // Claude Code there), so every launch wrote a seven-line error for a normal state and buried real lines.
+    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') console.warn('[session-browser] Failed to read projects directory:', err);
     slugs = [];
   }
 
@@ -546,7 +556,7 @@ export async function listPastSessions(
 
   const allSessions: PastSession[] = [];
   // WHY: readSessionTranscriptMetaCached's cache is keyed on absolute path and
-  // never invalidated on its own (Task 3) — a scan must tell it which paths it
+  // never invalidated on its own — a scan must tell it which paths it
   // saw this pass so pruneTranscriptMetaCache can drop entries for transcripts
   // that no longer exist, instead of growing forever.
   const seenPaths = new Set<string>();
@@ -582,7 +592,7 @@ export async function listPastSessions(
         // (sync restores clobber mtimes), and the first user message names
         // sessions the title pipeline missed. readSessionTranscriptMeta returns
         // nulls on any failure, so this can only improve on the defaults.
-        // Cached (Task 3): Project View opens two scans at once and
+        // Cached: Project View opens two scans at once and
         // Resume/buddy scan again — an unchanged transcript's answer is shared
         // instead of re-read every time.
         const full = path.join(slugDir, file);
@@ -680,6 +690,19 @@ export async function listPastSessions(
     });
   }
 
+  for (const entry of agyEntries ?? []) {
+    if (activeSessionIds?.has(entry.sessionId)) continue;
+    deduped.set(entry.sessionId, {
+      sessionId: entry.sessionId,
+      name: entry.title ?? 'Untitled',
+      projectSlug: path.basename(path.dirname(entry.path)),
+      projectPath: entry.cwd,
+      lastModified: entry.mtimeMs,
+      size: entry.sizeBytes,
+      provider: 'antigravity',
+    });
+  }
+
   const result = Array.from(deduped.values());
 
   // Store union (Phase 2a): the Conversation Store is the canonical record;
@@ -703,7 +726,7 @@ export async function listPastSessions(
     const { getConversationStore, buildLocalProjectResolver } = await import('./conversations/service');
     const store = getConversationStore();
     if (store) {
-      const records = [...await store.list('claude'), ...await store.list('native')];
+      const records = [...await store.list('claude'), ...await store.list('native'), ...await store.list('antigravity')];
       // Resolve a store record's project the SAME way the materialize sweep does
       // (originalPath → managed-by-name → saved-by-basename). Built ONCE per
       // browse. Load-bearing for CROSS-DEVICE / CROSS-OS resume: a session made
@@ -724,7 +747,11 @@ export async function listPastSessions(
         // native turn loop) against the transcript the live session is
         // actively appending to.
         if (activeSessionIds?.has(rec.id)) continue;
+        // WHY three explicit lanes: each provider's transcript lives in its own folder with its own slug rule; nothing defaults to Claude's.
         const isNative = rec.provider === 'native';
+        const isAgy = rec.provider === 'antigravity';
+        const laneSlug = (cwd: string) => (isNative || isAgy ? nativeStoreSlug(cwd) : ccProjectSlug(cwd));
+        const laneExists = (cwd: string) => exists(isAgy ? agyJsonlPath(cwd, rec.id) : isNative ? nativeJsonlPath(cwd, rec.id) : path.join(PROJECTS_DIR, ccProjectSlug(cwd), `${rec.id}.jsonl`));
         const legacy = deduped.get(rec.id);
         // Store flags are { value, updatedAt }; extractStoreMeta keeps the ON
         // reserved flags, turns `tag:<id>` keys into tags[], and passes the note.
@@ -764,15 +791,19 @@ export async function listPastSessions(
           // slug convention, deliberately diverging from ccProjectSlug — see
           // harness/session-store.ts).
           const storeLocal = await resolveLocal(rec);
-          if (isNative) {
-            if (storeLocal && await exists(nativeJsonlPath(storeLocal, rec.id))) {
+          if (isNative || isAgy) {
+            if (storeLocal && await laneExists(storeLocal)) {
               legacy.projectPath = storeLocal;
               legacy.projectSlug = nativeStoreSlug(storeLocal);
             }
-          } else if (storeLocal && await exists(path.join(PROJECTS_DIR, ccProjectSlug(storeLocal), `${rec.id}.jsonl`))) {
+          } else if (storeLocal && await laneExists(storeLocal)) {
             legacy.projectPath = storeLocal;
             legacy.projectSlug = ccProjectSlug(storeLocal);
           }
+        } else if (isAgy && !await laneExists(rec.originalPath)) {
+          // WHY no row: an Antigravity chat is never copied between computers, so without its file here it belongs to another one and could
+          // never be opened. WHY asked of the file, not of the list of local chats: Project View calls this without that list.
+          continue;
         } else {
           // Store-only conversation: resolve its project locally. Resume needs
           // BOTH the project folder AND a materialized transcript on this
@@ -784,14 +815,12 @@ export async function listPastSessions(
           // for native (see nativeJsonlPath).
           const localPath = await resolveLocal(rec);
           const transcriptHere = localPath
-            ? (isNative
-                ? await exists(nativeJsonlPath(localPath, rec.id))
-                : await exists(path.join(PROJECTS_DIR, ccProjectSlug(localPath), `${rec.id}.jsonl`)))
+            ? await laneExists(localPath)
             : false;
           result.push({
             sessionId: rec.id,
             name: rec.title || 'Untitled',
-            projectSlug: localPath ? (isNative ? nativeStoreSlug(localPath) : ccProjectSlug(localPath)) : '',
+            projectSlug: localPath ? laneSlug(localPath) : '',
             projectPath: localPath ?? rec.originalPath,
             lastModified: Date.parse(rec.lastActive) || 0,
             size: 0,

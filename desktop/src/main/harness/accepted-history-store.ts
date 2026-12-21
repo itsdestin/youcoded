@@ -62,10 +62,21 @@ type KeySpec = true | { [key: string]: KeySpec };
 /** Exactly which provider metadata each part kind may carry into the manifest.
  *  Anything else — another key under `openai`, or another provider entirely —
  *  fails the publish rather than being copied or silently dropped. */
+// WHY widened (plan §1d rule 7): a restart must bring back the signatures Claude and Gemini need and
+// OpenRouter's reasoning_details, not only ChatGPT's ciphertext. Each added key is the provider's own
+// thinking metadata (a signature, redacted bytes, a thought signature, the details list) and nothing else;
+// the store is the same private 0600 sidecar, and the checkpoint is still bound to provider + model.
+const THINKING_SIGNATURES: KeySpec = {
+  anthropic: { signature: true, redactedData: true },
+  google: { thoughtSignature: true },
+  vertex: { thoughtSignature: true },
+  openrouter: { reasoning_details: true },
+};
 const PROVIDER_OPTIONS_ALLOWLIST: Record<'text' | 'reasoning' | 'tool-call' | 'tool-result', KeySpec> = {
-  text: { openai: { itemId: true, phase: true } },
-  reasoning: { openai: { itemId: true, reasoningEncryptedContent: true } },
-  'tool-call': { openai: { itemId: true, parallelToolCall: PARALLEL_TOOL_CALL } },
+  text: { openai: { itemId: true, phase: true }, google: { thoughtSignature: true }, vertex: { thoughtSignature: true } },
+  reasoning: { openai: { itemId: true, reasoningEncryptedContent: true }, ...THINKING_SIGNATURES },
+  'tool-call': { openai: { itemId: true, parallelToolCall: PARALLEL_TOOL_CALL }, google: { thoughtSignature: true },
+    vertex: { thoughtSignature: true }, openrouter: { reasoning_details: true } },
   'tool-result': { openai: { parallelToolCall: PARALLEL_TOOL_CALL } },
 };
 
@@ -808,9 +819,18 @@ export class AcceptedHistoryStore {
     await fs.promises.mkdir(this.dir, { recursive: true, mode: DIRECTORY_MODE });
     await fs.promises.chmod(this.dir, DIRECTORY_MODE);
     const temp = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
-    await fs.promises.writeFile(temp, text, { encoding: 'utf8', mode: FILE_MODE });
-    await this.hooks.beforeRename?.();
-    await fs.promises.rename(temp, file);
+    // WHY: if the write or rename fails (disk full, file locked by antivirus), the
+    // temp copy used to stay behind forever (up to 16 MiB each turn). Delete it on
+    // failure, then still report the original error to the caller.
+    try {
+      await fs.promises.writeFile(temp, text, { encoding: 'utf8', mode: FILE_MODE });
+      await this.hooks.beforeRename?.();
+      await fs.promises.rename(temp, file);
+    } catch (err) {
+      // benign: cleanup is best effort; the original error is still thrown just below.
+      await fs.promises.rm(temp, { force: true }).catch(() => undefined);
+      throw err;
+    }
     await fs.promises.chmod(file, FILE_MODE);
   }
 }

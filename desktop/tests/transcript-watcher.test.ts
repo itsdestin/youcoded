@@ -1476,11 +1476,35 @@ describe('parseTranscriptLine — control messages written as user lines', () =>
       expect(events[0]).toEqual(expect.objectContaining({ type: 'assistant-text' }));
     });
 
-    it('keeps a real model reply with the same words visible', () => {
+    // WHY (Destin, 2026-12-09): after a background helper reports back, lines tagged with the real
+    // model carry the same words. Claude Code's terminal hides them; the chat hides them too, but
+    // still ends the turn (no "Interrupted.", since nothing was cut off).
+    function makeModelTaggedLine(text: string | object[] = 'No response requested.'): string {
       const line = JSON.parse(makeResumePlaceholderLine());
       line.message.model = 'claude-opus-5-5';
-      const events = parseTranscriptLine(JSON.stringify(line), 'sess-1');
-      expect(events[0]).toEqual(expect.objectContaining({ type: 'assistant-text' }));
+      line.message.stop_reason = 'end_turn';
+      line.message.usage = { input_tokens: 10, output_tokens: 7 };
+      line.message.content = typeof text === 'string' ? [{ type: 'text', text }] : text;
+      return JSON.stringify(line);
+    }
+
+    it('hides a real-model reply that is only the placeholder words, and still ends the turn', () => {
+      const events = parseTranscriptLine(makeModelTaggedLine(), 'sess-1');
+      expect(events.map((e) => e.type)).toEqual(['turn-complete']);
+      expect(events[0]).toEqual(expect.objectContaining({ data: expect.objectContaining({ stopReason: 'end_turn', usage: expect.objectContaining({ outputTokens: 7 }) }) }));
+    });
+
+    it('keeps a real-model reply visible when it says more than the placeholder words', () => {
+      const events = parseTranscriptLine(makeModelTaggedLine('No response requested. But the build failed.'), 'sess-1');
+      expect(events.map((e) => e.type)).toEqual(['assistant-text', 'turn-complete']);
+    });
+
+    it('keeps a real-model reply visible when it also calls a tool', () => {
+      const events = parseTranscriptLine(makeModelTaggedLine([
+        { type: 'text', text: 'No response requested.' },
+        { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } },
+      ]), 'sess-1');
+      expect(events.map((e) => e.type)).toEqual(['assistant-text', 'tool-use', 'turn-complete']);
     });
 
     it('treats interrupt text embedded in longer content as a normal user-message', () => {
@@ -1563,6 +1587,25 @@ describe('parseTranscriptLine — control messages written as user lines', () =>
       expect(events).toHaveLength(1);
       expect(events[0].type).toBe('compact-summary');
       expect(events[0].data).toEqual({ sourceTimestamp: 0 });
+    });
+
+    it('dates a summary written before its boundary by the boundary, once', () => {
+      const tally = emptyTurnUsageTally();
+      const boundary = JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'b', timestamp: '2026-12-11T10:12:54.000Z' });
+      const summary = (uuid: string, timestamp: string) => JSON.stringify({ type: 'user', isCompactSummary: true, uuid, timestamp, message: { role: 'user', content: 'S' } });
+      expect(parseTranscriptLine(boundary, 'sess-1', tally)).toEqual([]);
+      const [first] = parseTranscriptLine(summary('s1', '2026-12-11T10:06:32.000Z'), 'sess-1', tally);
+      expect(first).toMatchObject({ timestamp: Date.parse('2026-12-11T10:12:54.000Z'), data: { sourceTimestamp: Date.parse('2026-12-11T10:12:54.000Z') } });
+      // The boundary belongs to one summary: a later one with no boundary of its own keeps its own time.
+      const [second] = parseTranscriptLine(summary('s2', '2026-12-11T09:00:00.000Z'), 'sess-1', tally);
+      expect(second).toMatchObject({ data: { sourceTimestamp: Date.parse('2026-12-11T09:00:00.000Z') } });
+    });
+
+    it('keeps a summary\'s own time when it was written after its boundary', () => {
+      const tally = emptyTurnUsageTally();
+      parseTranscriptLine(JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'b', timestamp: '2026-12-11T10:00:00.000Z' }), 'sess-1', tally);
+      const [ev] = parseTranscriptLine(JSON.stringify({ type: 'user', isCompactSummary: true, uuid: 's', timestamp: '2026-12-11T10:01:30.000Z', message: { role: 'user', content: 'S' } }), 'sess-1', tally);
+      expect(ev).toMatchObject({ data: { sourceTimestamp: Date.parse('2026-12-11T10:01:30.000Z') } });
     });
   });
 });

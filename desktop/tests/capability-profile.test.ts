@@ -545,14 +545,15 @@ describe('resolveProfile — the per-step output cap is a provider policy over t
     expect(resolveProfile({ providerType: 'google', modelId: 'g', contextLength: null, maxOutputTokens: 1_000_000 }).outputCap).toBe(128_000);
     expect(resolveProfile({ providerType: 'anthropic', modelId: 'unlisted', contextLength: null }).outputCap).toBe(16_000);
   });
-  it('OpenRouter is 32k, never above the model\'s own maximum', () => {
-    expect(resolveProfile({ providerType: 'openrouter', modelId: 'anthropic/claude-opus-5.5', contextLength: null, maxOutputTokens: 128_000 }).outputCap).toBe(32_000);
+  it('OpenRouter takes the model\'s own maximum (no fixed 32k ceiling; the 402 retry covers credit); 32k only when the catalog has none', () => {
+    expect(resolveProfile({ providerType: 'openrouter', modelId: 'anthropic/claude-opus-5.5', contextLength: null, maxOutputTokens: 128_000 }).outputCap).toBe(128_000);
     expect(resolveProfile({ providerType: 'openrouter', modelId: 'small', contextLength: null, maxOutputTokens: 8_192 }).outputCap).toBe(8_192);
     expect(resolveProfile({ providerType: 'openrouter', modelId: 'unlisted', contextLength: null }).outputCap).toBe(32_000);
   });
-  it('ChatGPT sign-in and local models carry no cap of their own', () => {
+  it('ChatGPT sign-in carries no cap; local models get up to 32k, at most half their window', () => {
     expect(resolveProfile({ providerType: 'chatgpt', modelId: 'gpt-5.6', contextLength: null, maxOutputTokens: 128_000 }).outputCap).toBeUndefined();
-    expect(resolveProfile(local('qwen2.5-7b-instruct', 32_768)).outputCap).toBeUndefined();
+    expect(resolveProfile(local('qwen2.5-7b-instruct', 32_768)).outputCap).toBe(16_384);
+    expect(resolveProfile(local('qwen2.5-7b-instruct', 131_072)).outputCap).toBe(32_000);
   });
 });
 

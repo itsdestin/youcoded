@@ -18,7 +18,7 @@ async function fixture(opts: { inputBlock?: (id: string) => QueueInputBlock | nu
  const runtime = new ClaudeQueueRuntime({ userDataRoot: () => root, bridge: bridge as any, manager: manager as any, inputSafe: () => safe, ...(opts.inputBlock ? { inputBlock: opts.inputBlock } : {}), working: () => false, publish, noteSend });
  bridge.emit('native-ready', 's', 'inc'); bridge.emit('state', 's', { claudeSessionId: 'conversation', turnId: null });
  await vi.waitFor(async () => expect((await runtime.action('s', { kind: 'identity' })).status).toBe('identity'));
- return { root, bridge, manager, runtime, publish, noteSend, safe: () => { safe = true; } };
+ return { root, bridge, manager, runtime, publish, noteSend, safe: () => { safe = true; }, setSafe: (v: boolean) => { safe = v; } };
 }
 describe('instance-owned Claude queue runtime', () => {
  it('shows a stalled idle send in the strip after a short while, and says when the terminal box is busy', async () => {
@@ -34,6 +34,37 @@ describe('instance-owned Claude queue runtime', () => {
    expect(f.publish.mock.lastCall?.[1]).toMatchObject({queue:[expect.objectContaining({sendId:'slow',notice:expect.stringMatching(/message box in the terminal/)})]});
    await f.runtime.close();
   } finally { vi.useRealTimers(); }
+ });
+ it('keeps an idle send out of the strip through a brief busy reading, and keeps it in the strip once moved there', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  try {
+   const f=await fixture(); f.safe(); const identity=await f.runtime.action('s',{kind:'identity'}); if(identity.status!=='identity')throw Error('identity');
+   const send=(sendId:string)=>f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId,originalText:sendId,displayContent:sendId,attachments:[]}});
+   const last=()=>f.publish.mock.lastCall?.[1] as {queue:{sendId?:string}[];sending?:string[]};
+   await send('a');
+   expect(last()).toMatchObject({queue:[],sending:['a']});
+   // The terminal reads as not ready for a moment; a second send (not idle, so listed) makes the host publish meanwhile.
+   f.setSafe(false); await send('b');
+   expect(last().queue.map(q=>q.sendId)).toEqual(['b']);
+   expect(last().sending).toEqual(['a']);
+   // The reason outlasted the grace: now the strip lists it.
+   await vi.advanceTimersByTimeAsync(2100);
+   expect(last().queue.map(q=>q.sendId)).toEqual(['a','b']);
+   // Ready again: it does not hop back to a hidden bubble.
+   f.setSafe(true); await send('c');
+   expect(last().queue.map(q=>q.sendId)).toEqual(['a','b','c']);
+   await f.runtime.close();
+  } finally { vi.useRealTimers(); }
+ });
+ it('shows an idle send in the strip at once when a question is waiting, without the grace', async () => {
+  let block: QueueInputBlock | null = null;
+  const f=await fixture({ inputBlock: () => block }); f.safe(); const identity=await f.runtime.action('s',{kind:'identity'}); if(identity.status!=='identity')throw Error('identity');
+  const send=(sendId:string)=>f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId,originalText:sendId,displayContent:sendId,attachments:[]}});
+  await send('a');
+  expect(f.publish.mock.lastCall?.[1]).toMatchObject({queue:[]});
+  block='question'; f.setSafe(false); await send('b');
+  expect((f.publish.mock.lastCall?.[1] as {queue:{sendId?:string}[]}).queue.map(q=>q.sendId)).toEqual(['a','b']);
+  await f.runtime.close();
  });
  it('says whether it ever accepted a send, without sending anything', async () => {
   const f=await fixture(); const identity=await f.runtime.action('s',{kind:'identity'}); if(identity.status!=='identity')throw Error('identity');
@@ -244,5 +275,18 @@ describe('instance-owned Claude queue runtime', () => {
   // The new helper is offered nothing to send: the uncertain message waits for the person to check it.
   const next=await transport.poll('s','inc-2');expect(next.kind).not.toBe('stage');
   await f.runtime.close();
+ });
+ it('retries queue start-up after a failed first attempt instead of failing every later chat', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'queue-runtime-')); roots.push(root);
+  const bridge = Object.assign(new EventEmitter(), { attachQueueTransport: vi.fn(), setQueueInitializer: vi.fn() });
+  const runtime = new ClaudeQueueRuntime({ userDataRoot: () => root, bridge: bridge as any, manager: {} as any, inputSafe: () => false, working: () => false, publish: vi.fn(), noteSend: vi.fn() });
+  const init = bridge.setQueueInitializer.mock.calls[0][0] as () => Promise<void>;
+  const restore = vi.spyOn(ClaudeQueue.prototype, 'restore').mockRejectedValueOnce(new Error('EBUSY'));
+  try {
+   await expect(init()).rejects.toThrow('EBUSY');
+   await expect(init()).resolves.toBeUndefined();
+   expect(bridge.attachQueueTransport).toHaveBeenCalledTimes(1);
+  } finally { restore.mockRestore(); }
+  await runtime.close();
  });
 });

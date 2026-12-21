@@ -69,6 +69,7 @@ async function applyFlag(store: Store, t: OutboxTarget, flagKey: string, value: 
   // read it from a native-runtime session), not whether the drainer can see a
   // live desktop id. noteFlagChanged uses it to pick which on-disk store to
   // write the flag into.
+  // WHY only `native` is passed: noteFlagChanged's write probes every store-owned bucket (native, antigravity) before its Claude fallback, so an Antigravity id lands in its own record.
   const res = await noteFlagChanged(t.id, flagKey, value, t.provider === 'native');
   if (!res.ok) return { ...t, op: 'flag', status: 'error', error: 'Could not save — conversation storage is not available on this device.' };
   broadcast.sessionMeta(t.id, { flag: flagKey, value });
@@ -98,6 +99,7 @@ export async function applyOutboxRequest(req: OutboxRequest, deps: ApplyDeps): P
         const next = op.mode === 'set' ? op.text : appendNoteText(rec.note ?? '', deps.today(), op.text);
         if (next.length > NOTE_MAX_CHARS) { results.push({ ...t, op: 'note', status: 'refused', error: `note would exceed ${NOTE_MAX_CHARS} characters (${next.length})` }); continue; }
         if (next === (rec.note ?? '')) { results.push({ ...t, op: 'note', status: 'already' }); continue; }
+        // Same store pick as the flag path above (the write probes the Antigravity bucket too).
         const res = await noteSessionNote(t.id, next, t.provider === 'native');
         if (!res.ok) { results.push({ ...t, op: 'note', status: 'error', error: 'Could not save — conversation storage is not available on this device.' }); continue; }
         deps.broadcast.sessionMeta(t.id, { note: next });
@@ -119,8 +121,13 @@ export async function applyOutboxRequest(req: OutboxRequest, deps: ApplyDeps): P
       // WHY resolve before touching any target: an unknown label refuses the
       // whole op — partial application across 22 conversations is worse than none.
       const adds = []; const removes = []; let refused: string | null = null;
-      for (const l of op.add) { const r = await resolve(l, op.create); if (!r) { refused = l; break; } adds.push(r); }
+      // WHY look up (never create) while validating: a tag made for 'add' and then
+      // left behind when a 'remove' label turns out unknown would be a stray empty
+      // tag. Missing add labels are only created once every label has checked out.
+      const toCreate: string[] = [];
+      for (const l of op.add) { const r = await resolve(l, false); if (r) { adds.push(r); continue; } if (!op.create) { refused = l; break; } toCreate.push(l); }
       if (!refused) for (const l of op.remove) { const r = await resolve(l, false); if (!r) { refused = l; break; } removes.push(r); }
+      if (!refused) for (const l of toCreate) { const r = await resolve(l, true); if (r) adds.push(r); }
       if (refused) {
         const existing = all.map((x) => x.label).sort().join(', ') || '(none)';
         for (const t of op.targets) results.push({ ...t, op: 'tag', status: 'refused', error: `unknown tag "${refused}" — existing tags: ${existing}` });

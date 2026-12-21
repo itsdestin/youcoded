@@ -388,6 +388,17 @@ describe('openFilepath — one host lookup replaces listing the project', () => 
     expect((dispatched[dispatched.length - 1] as any)).toMatchObject({ type: 'ACTIVE_ARTIFACT_SET', artifactId: 'art-x' });
   });
 
+  it('a path outside the folder that is not an ordinary file is said to be that, and nothing is listed', async () => {
+    const stubs = installClaudeArtifacts({
+      resolvePath: async () => ({ ok: false, error: 'outside-project' }),
+      appendVersion: async () => ({ ok: false, error: 'not-a-file' }),
+    });
+    const { ctx, dispatched } = makeCtx(makeState({ sessionCwd: { s1: '/proj' } }));
+    await openFilepath(ctx, 's1', '/dev/zero');
+    expect(stubs.listSession).not.toHaveBeenCalled();
+    expect(dispatched[dispatched.length - 1]).toMatchObject({ type: 'PILL_RESOLVE_FAILED', message: expect.stringContaining('isn’t a file') });
+  });
+
   it('over remote access, a file outside the folder gets a note — no write is attempted', async () => {
     setConnectionMode('remote');
     const stubs = installClaudeArtifacts({ resolvePath: async () => ({ ok: false, error: 'outside-project' }) });

@@ -383,7 +383,7 @@ describe('RemoteServer and the shell provider', () => {
     const { RemoteServer } = await import('../src/main/remote-server');
     const server: any = new RemoteServer(shellSessionManager, shellHookRelay, shellConfig);
     const send = vi.fn(() => ({ status: 'sent' }));
-    giveRuntime(server, { nativeHost: { send, inputAdmission: () => 'ready-generation', inputAdmissionCurrent: (_id: string, admission: unknown) => admission === 'ready-generation' } });
+    giveRuntime(server, { agy: { has: () => false }, nativeHost: { send, inputAdmission: () => 'ready-generation', inputAdmissionCurrent: (_id: string, admission: unknown) => admission === 'ready-generation' } });
     await drive(server, { type: 'native:send', id: 'n1', payload: { sessionId: 's1', text: 'look /up/a.png', attachments: ['/up/a.png', 42] } });
     // The fourth argument is the model-facing copy; with no preparer on the runtime it equals the files.
     expect(send).toHaveBeenCalledWith('s1', 'look /up/a.png', ['/up/a.png'], ['/up/a.png']);
@@ -878,7 +878,9 @@ describe('RemoteServer session meta + browse', () => {
     const nativeIds = new Set(opts.native ?? []);
     const live = new Set(opts.live ?? Object.keys(opts.map ?? {}));
     bindSessionOps({
-      sessionManager: { listSessions: () => [...live].map((id) => ({ id })), getSession: (id: string) => (live.has(id) ? { id } : undefined), sendInput: vi.fn(), resizeSession: vi.fn() },
+      // A real SessionInfo carries its provider from creation (session-manager.ts stamps provider:'native' before the
+      // session is listed); browse reads it instead of scanning the native sessions folder per open session.
+      sessionManager: { listSessions: () => [...live].map((id) => ({ id, provider: nativeIds.has(id) ? 'native' : 'claude' })), getSession: (id: string) => (live.has(id) ? { id } : undefined), sendInput: vi.fn(), resizeSession: vi.fn() },
       sessionIdMap: new Map(Object.entries(opts.map ?? {})),
       nativeHost: {
         isNativeSessionId: (id: string) => nativeIds.has(id),
@@ -1397,7 +1399,7 @@ describe('RemoteServer specialist run + native hook replay', () => {
     };
     expect(await send('no-runtime', 'keep corrections')).toEqual({ ok: false, reason: 'not-live' });
     const compact = vi.fn(async () => ({ ok: true }));
-    giveRuntime(server, { nativeHost: { compact } });
+    giveRuntime(server, { agy: { has: () => false }, nativeHost: { compact } });
     expect(await send('focused', 'keep corrections')).toEqual({ ok: true });
     expect(compact).toHaveBeenCalledWith('s1', 'keep corrections');
     expect(await send('plain')).toEqual({ ok: true });

@@ -73,7 +73,7 @@ async function serveConfined(base: string, rel: string): Promise<Response> {
   });
 }
 
-/** The theme-font route (Task 9): office://<token>/yc-fonts/css?u=<Google css2 url> and
+/** The theme-font route: office://<token>/yc-fonts/css?u=<Google css2 url> and
  *  …/yc-fonts/file?u=<fonts.gstatic.com url>. WHY here, on the editor's own origin: its CSP
  *  allows fonts from 'self' only, so the theme font must arrive as if it were the editor's own
  *  file. Main fetches (theme-fonts.ts, Google's two font hosts only); the editor never does. */
@@ -91,7 +91,7 @@ type HandlerDeps = {
   root: string;
   sessions: ReturnType<typeof createSessions>;
   fonts?: ThemeFonts;
-  /** Fetches a picture by web address for download-to-media, one checked hop at a time (Task 1).
+  /** Fetches a picture by web address for download-to-media, one checked hop at a time.
    *  Production: pictureRequestVia(net.request); tests pass a fake. */
   download?: PictureRequest;
   /** A host's addresses, checked before connecting. Production: dns.lookup; tests pass a fake. */
@@ -102,7 +102,7 @@ type HandlerDeps = {
   editorSettings?: () => Promise<Record<string, string>>;
 };
 
-/** The answer to copy-to-media / download-to-media (Task 1): the bare media name as text, which
+/** The answer to copy-to-media / download-to-media: the bare media name as text, which
  *  is what bridge.js's LocalFileGetImageUrl writes into the document. WHY no-store: the same
  *  request must copy again after a reopen cleared media/, never be answered from a cache. */
 const mediaName = (name: string | null) =>
@@ -115,7 +115,7 @@ export function officeRequestHandler(deps: HandlerDeps) {
     // origin itself, so the browser's own same-origin checks (storage, fetch, workers) already
     // keep two documents apart — nothing here has to re-implement that.
     const s = deps.sessions.get(u.hostname);
-    // WHY decided by the route actually taken, not the raw pathname (fix round 1): routing reads
+    // WHY decided by the route actually taken, not the raw pathname: routing reads
     // the DECODED path, so `asc%2Fdocmedia/…` reaches the pictures folder too — deciding on the
     // raw text served such a picture under the editor's own policy. A malformed escape never
     // gets this far: it is a 404 (the catch below).
@@ -128,12 +128,12 @@ export function officeRequestHandler(deps: HandlerDeps) {
         // (an incomplete sequence like "%E0%A4%A"). A malformed request is refused the same
         // way an absent file is, not turned into an uncaught exception in the main process.
         const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '') || 'index.html';
-        // The editor's remembered settings (finish plan Task 4): yc-early.js reads this before any
+        // The editor's remembered settings: yc-early.js reads this before any
         // editor code runs and seeds the page's localStorage with it. WHY no-store: a setting
         // changed in one document must reach the next one, never a cached answer.
         if (rel === 'yc-settings.json') res = Response.json(deps.editorSettings ? await deps.editorSettings() : {}, { headers: { 'cache-control': 'no-store' } });
         else if (rel === 'yc-fonts/css' || rel === 'yc-fonts/file') res = await serveFont(deps.fonts, rel.slice('yc-fonts/'.length), u.searchParams.get('u'));
-        // Drag and drop (Task 1): the add-on's yc-bridge.js posts a dropped picture's bytes to
+        // Drag and drop: the add-on's yc-bridge.js posts a dropped picture's bytes to
         // upload/drop and reads {"media/<name>": "<address>"} back — the shape a document server's
         // upload answers, so sdkjs's own web upload path gets the same answer.
         else if (rel.startsWith('upload/')) {
@@ -156,7 +156,7 @@ export function officeRequestHandler(deps: HandlerDeps) {
     // WHY set these headers even on a 404: the editor page itself must always carry them, and
     // an attacker probing for a missing-header path should not learn anything from its absence.
     const h = new Headers(res.headers);
-    // WHY a sandboxing policy for the document's own pictures (finish plan Task 1): media/ now
+    // WHY a sandboxing policy for the document's own pictures: media/ now
     // also holds pictures fetched from any web address, and an SVG is a document that can carry
     // script. Shown as a picture (<img>, canvas) this changes nothing; opened as a page on this
     // origin it runs nothing and reaches nothing, instead of acting as the editor.
@@ -173,7 +173,7 @@ export function officeRequestHandler(deps: HandlerDeps) {
 /** The remembered editor settings main.ts hands the protocol (Task 4, editor-settings.ts). */
 export const officeEditorSettings = (userData: string) => () => readEditorSettings(userData);
 
-/** The theme-font service main.ts hands the protocol (Task 9). WHY net.fetch: the system proxy
+/** The theme-font service main.ts hands the protocol. WHY net.fetch: the system proxy
  *  applies; WHY under userData: a later open works offline and each profile keeps its own; WHY
  *  claudeDir: the applied theme's own files say which web font it uses. */
 export function officeThemeFonts(userData: string, claudeDir: string): ThemeFonts {

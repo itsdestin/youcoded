@@ -11,7 +11,7 @@
 // desktop bundle never evaluates it (the same reason remote-events.ts exists).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { markBootReady } from './boot-ready';
-import { Button, FieldError, TextInput } from './components/ui';
+import { Button, ErrorState, FieldError, TextInput } from './components/ui';
 import { BrandWordmark } from './components/brand/BrandLockup';
 import BrailleSpinner from './components/BrailleSpinner';
 import type { RemoteConnectionState, SavedKeySignInEvent, SignInFailure } from './remote-shim';
@@ -210,7 +210,7 @@ function LoginScreen({ onLogin, notice }: { onLogin: (password: string) => Promi
             autoFocus
             disabled={loading}
           />
-          {/* WHY FieldError (guide: no red/coloured body text for messages) */}
+          {/* FieldError: the design guide's error line */}
           {error && <FieldError as="p" size="2xs">{error}</FieldError>}
         </div>
         <GateButton main type="submit" disabled={loading}>{loading ? 'Connecting…' : 'Connect'}</GateButton>
@@ -319,6 +319,7 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
   const [connected, setConnected] = useState(false);
   const [hasConnectedOnce, setHasConnectedOnce] = useState(false);
   const [savedKey, setSavedKey] = useState<SavedKey>('pending');
+  const [loadFailed, setLoadFailed] = useState(false);
   const [attempting, setAttempting] = useState(false);
   // Why the password box is back, when the computer stopped accepting this device.
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -350,15 +351,15 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
         // "can't reach". Open the phone's own runtime and say why, in the same words the pairing form uses.
         setResume('none');
         const { announce } = await import('./utils/announce');
-        window.setTimeout(() => announce(String(err.message), 8000), 1500);
+        window.setTimeout(() => announce(String(err.message), { durationMs: 8000, untilClosed: true }), 1500);
         return;
       }
       if (err?.signInFailure?.kind === 'refused') {
         // A changed password will not fix itself: open the phone's own runtime and say where to fix it.
         setResume('none');
         const { announce } = await import('./utils/announce');
-        // After the app has mounted its toast.
-        window.setTimeout(() => announce(savedPasswordRefusedNotice(c.name, String(err.signInFailure.reason)), 8000), 1500);
+        // After the app has mounted its toast. WHY untilClosed (K-7): both of these need you to act (fix the password / use Tailscale), so they stay until closed.
+        window.setTimeout(() => announce(savedPasswordRefusedNotice(c.name, String(err.signInFailure.reason)), { durationMs: 8000, untilClosed: true }), 1500);
         return;
       }
       setComputerTrouble(true);
@@ -432,6 +433,10 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
         if (e.type === 'refused' && e.reason === 'expired') setNotice(DEVICE_EXPIRED_NOTICE);
       });
       setSavedKey(started ? 'connecting' : 'none');
+    }).catch((err) => {
+      // WHY (webkit-code W2): a shim file that failed to load (a flaky connection) or an install that threw left "Loading YouCoded" on screen for good.
+      console.error('[remote-gate] could not start the page', err);
+      setLoadFailed(true);
     });
     // Once, for the page's life: the shim is a module-level singleton.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -459,12 +464,26 @@ export function RemoteGate({ isAndroid, loadShim, renderApp }: {
   // Once connected, keep showing the app even during transient disconnections.
   if ((connected || hasConnectedOnce) && resume === 'none') return <>{renderApp()}</>;
 
+  if (loadFailed) {
+    // Not a known cause: the page's own code did not finish starting. Reloading is the one thing that can help.
+    return (
+      <div className="fixed inset-0 flex items-center justify-center p-4">
+        <div className="w-full max-w-md">
+          <ErrorState
+            title="YouCoded didn’t finish loading"
+            explainer="The page didn’t finish starting. Try again."
+            onRetry={() => window.location.reload()}
+          />
+        </div>
+      </div>
+    );
+  }
   if (!shim || savedKey === 'pending') return <BootSpinner label="Loading YouCoded" />;
 
   // Android always auto-connects to local bridge — never show the password screen.
   // Fix: wait for connection/auth to complete BEFORE mounting App. IPC calls made during the
-  // pre-auth window (theme:list, skills:list, etc.) are dropped by LocalBridgeServer's
-  // unauthenticated-client guard (LocalBridgeServer.kt:116), then time out silently after 30s.
+  // pre-auth window (theme:list, skills:list, etc.) are dropped by the host's
+  // unauthenticated-client guard, then time out silently after 30s.
   if (isAndroid) {
     return <GateConnecting label="Starting YouCoded…" />;
   }

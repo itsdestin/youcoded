@@ -425,3 +425,14 @@ describe('useStickToBottom', () => {
     });
   });
 });
+
+// Destin's iPhone, 2026-12-11: a bounce past the top of a short chat raised "Jump to bottom".
+describe('a bounce past either end is not a scroll away', () => {
+  it('reads a short chat pulled past its top as at the bottom', async () => {
+    const { distanceFromBottom, isAtBottom } = await import('../src/renderer/hooks/use-stick-to-bottom');
+    expect(distanceFromBottom({ scrollHeight: 764, clientHeight: 763, scrollTop: -80 })).toBe(1);
+    expect(isAtBottom({ scrollHeight: 764, clientHeight: 763, scrollTop: -80 })).toBe(true);
+    expect(distanceFromBottom({ scrollHeight: 3000, clientHeight: 763, scrollTop: 2300 })).toBe(0);
+    expect(distanceFromBottom({ scrollHeight: 3000, clientHeight: 763, scrollTop: 1000 })).toBe(1237);
+  });
+});

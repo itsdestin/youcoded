@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // R12 + R13 of the Linux buddy helper contract
-// (docs/active/design/2026-09-04-linux-buddy-helper/, §6).
+// (docs/archive/design/2026-09-04-linux-buddy-helper/, §6).
 //
 // R12: "If your buddy is already on, it is hidden after the update until you turn
 // it back on." R13: "The offer to add the helper waits in the buddy's settings; no

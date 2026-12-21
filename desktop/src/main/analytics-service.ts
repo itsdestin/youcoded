@@ -10,12 +10,15 @@
 // Besides the daily check-in, two kinds of one-time message exist (Destin,
 // 2026-10-31, analytics deck U-2 / U-6), both listed in About → Privacy:
 //   - setup MILESTONES, each sent at most once per device, ever, and only on a
-//     fresh install: first_open, setup_done, first_message, setup_failed_<step>.
+//     fresh install: first_open, setup_signin, setup_chose_<way>, setup_done,
+//     setup_ready, first_message, setup_failed_<step>. (setup_signin, setup_chose_
+//     and setup_ready added for card #374: where new people stop before a first message.)
 //   - one OPT-OUT notice when the switch is turned off, then nothing again.
 //
 // Privacy: the raw machine_id never leaves the device. See the design
-// spec at docs/superpowers/specs/2026-05-01-device-id-analytics-design.md
+// spec at docs/archive/specs/2026-05-01-device-id-analytics-design.md
 // for the threat model.
+import { hostOs } from './headless/host-bridge';
 import { app } from "electron";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -26,7 +29,7 @@ import { ANALYTICS_SALT } from "./analytics-salt";
 import { OFFICIAL_BUILD } from "./official-build";
 import { log } from "./logger";
 
-// WHY: Moved to its own domain so Cloudflare's cache and rate limiter apply; the old workers.dev address still answers for older app versions.
+// WHY own domain, not workers.dev: see renderer/state/marketplace-api-client.ts.
 const API_BASE = "https://api.youcoded.ai";
 const ANALYTICS_FILE = path.join(os.homedir(), ".claude", "youcoded-analytics.json");
 // WHY a separate marker file, not a setting: scripts (the dev workspace's setup,
@@ -36,7 +39,7 @@ const ANALYTICS_FILE = path.join(os.homedir(), ".claude", "youcoded-analytics.js
 export const TEAM_DEVICE_FILE = path.join(os.homedir(), ".claude", "youcoded-team-device");
 
 export type AnalyticsPlatform = "desktop" | "android";
-export type Milestone = "first_open" | "setup_done" | "first_message" | `setup_failed_${string}`;
+export type Milestone = "first_open" | "setup_signin" | `setup_chose_${string}` | "setup_done" | "setup_ready" | "first_message" | `setup_failed_${string}`;
 
 interface AnalyticsState {
   optIn: boolean;
@@ -72,22 +75,35 @@ function todayUtc(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-// Why this copy must send nothing at all, or null when it may send.
+// RULE 1 of the three analytics rules (Destin, 2026-12-13: "simplify the
+// logic for what we include/exclude"): a TEST COPY NEVER SENDS. This is the one
+// place that decides it; the other two rules live on the server
+// (wecoded-marketplace worker/src/lib/admin-filter.ts: your devices, cleanup).
+// Returns why this copy must send nothing at all, or null when it may send.
 // WHY each: automated smoke tests and throwaway VMs are not users
 // (YOUCODED_NO_ANALYTICS is the general "test run" switch every test script
-// sets, deck D-3); only official releases count (deck D-1); test-build
-// versions are belt-and-braces for a mis-stamped build.
+// sets, deck D-3); a CI machine is never a person — the release walk-through
+// installed the real release on GitHub's machines and they counted as new users
+// (2026-11-03, 2026-12-13), so this needs no switch to remember; only official
+// releases count (deck D-1); test-build versions are belt-and-braces for a
+// mis-stamped build.
 export function analyticsSuppression(
   env: NodeJS.ProcessEnv = process.env,
   version: string = app.getVersion(),
   official: boolean = OFFICIAL_BUILD,
-): "smoke-test" | "switched-off" | "unofficial-build" | "test-build" | null {
+): "smoke-test" | "switched-off" | "ci-machine" | "unofficial-build" | "test-build" | null {
   if (env.YOUCODED_SMOKE_TEST === "1") return "smoke-test";
   if (env.YOUCODED_NO_ANALYTICS === "1") return "switched-off";
+  // GITHUB_ACTIONS is set on every GitHub runner. WHY not the generic CI=true: some
+  // people export it in a shell profile, and launching the app from that terminal
+  // would silently drop a real user. All our CI runs on GitHub.
+  if (env.GITHUB_ACTIONS === "true") return "ci-machine";
   if (!official) return "unofficial-build";
   // WHY: the Android releaseTest build type was removed 2026-11-10, but old "-releasetest" installs still exist
-  // in the wild and must keep being classed as test builds, so the pattern stays.
-  if (/-(dev|releasetest)(\.|$)/.test(version)) return "test-build";
+  // in the wild and must keep being classed as test builds, so the pattern stays. `-test` covers a
+  // hand-made test tag such as 1.3.3-test.1, which the release workflow stamps official (seen 2026-11).
+  // `+` too: build metadata (1.4.0-dev+abc) is still a test build.
+  if (/-(dev|releasetest|test)([.+]|$)/.test(version)) return "test-build";
   return null;
 }
 
@@ -206,6 +222,10 @@ export function setAndroidId(id: string | undefined): void {
 }
 
 async function postEvent(p: string, body: unknown): Promise<boolean> {
+  // WHY nothing is sent from an iPhone (2026-11-25, card #89): the counting service knows only "desktop" and
+  // "android" (worker/src/app/routes.ts). Until it learns "ios", an iPhone would be counted as one of those, which is
+  // worse than not being counted. One gate here covers the daily message and the two one-time ones.
+  if (hostOs() === 'ios') return false;
   try {
     const res = await fetch(`${API_BASE}${p}`, {
       method: "POST",
@@ -221,7 +241,8 @@ async function postEvent(p: string, body: unknown): Promise<boolean> {
 // ── Setup milestones ───────────────────────────────────────────────────────
 // In memory so the hot paths that note them (every chat send, every setup
 // step) cost one Map read; the file is touched only when a NEW one appears.
-const MILESTONE_RE = /^(first_open|setup_done|first_message|setup_failed_[a-z]{1,24})$/;
+// WHY the same list as the server's (wecoded-marketplace worker/src/app/routes.ts): a name the server refuses is retried every day.
+const MILESTONE_RE = /^(first_open|setup_signin|setup_done|setup_ready|first_message|setup_chose_[a-z]{1,24}|setup_failed_[a-z]{1,24})$/;
 let known: Record<string, boolean> | null = null; // null until the first daily run loads it
 const pendingBeforeLoad = new Set<string>();
 let flushing: Promise<void> | null = null;
@@ -250,16 +271,26 @@ async function flushMilestones(): Promise<void> {
       const hash = cachedHash;
       if (!hash) return;
       const team = await isTeamDevice();
-      for (const milestone of owed) {
-        const ok = await postEvent("/app/milestone", {
-          deviceIdHash: hash,
-          appVersion: app.getVersion(),
-          platform: platformKind,
-          os: platformKind === "android" ? "" : mapOs(process.platform),
-          milestone,
-          ...(team ? { team: true } : {}),
-        });
-        if (ok) known[milestone] = true;
+      // WHY a loop: a step noted while this send is running (noteMilestone gets
+      // back this same promise) is not in `owed`; without picking it up here it
+      // would wait for the next daily check. `tried` keeps a failing send from
+      // looping forever; it is retried on the next daily run as before.
+      const tried = new Set<string>();
+      let batch = owed;
+      while (batch.length > 0) {
+        for (const milestone of batch) {
+          tried.add(milestone);
+          const ok = await postEvent("/app/milestone", {
+            deviceIdHash: hash,
+            appVersion: app.getVersion(),
+            platform: platformKind,
+            os: platformKind === "android" ? "" : mapOs(process.platform),
+            milestone,
+            ...(team ? { team: true } : {}),
+          });
+          if (ok) known[milestone] = true;
+        }
+        batch = Object.keys(known).filter((k) => known![k] === false && !tried.has(k));
       }
       // WHY re-read after the network: the owner may have switched analytics off,
       // or the daily check-in may have saved its date, while these were sending.

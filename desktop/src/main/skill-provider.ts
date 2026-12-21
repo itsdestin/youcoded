@@ -24,9 +24,9 @@ import type {
 const CLAUDE_PLUGINS_ROOT = path.join(os.homedir(), '.claude', 'plugins');
 
 /**
- * Resolve a plugin id to its on-disk directory. Checks the top-level toolkit
- * clone path first (for the core `youcoded-core` id cloned by install.sh)
- * and falls back to the marketplace subtree (for plugin-installer packages).
+ * Resolve a plugin id to its on-disk directory. Checks the top-level legacy
+ * install path first (the old `youcoded-core` clone lived there; it is now
+ * removed at launch) and falls back to the marketplace subtree (for plugin-installer packages).
  */
 function resolvePluginDir(id: string): string | null {
   const topLevel = path.join(CLAUDE_PLUGINS_ROOT, id);
@@ -111,7 +111,9 @@ export class LocalSkillProvider {
   // youcoded-skills.json packages map and marketplace IPC can read it
   public configStore = new SkillConfigStore();
   private installedCache: SkillEntry[] | null = null;
-  private onCacheInvalidated?: () => void;
+  // A list, not one slot: the command drawer and Antigravity's skills sync both listen.
+  private cacheInvalidatedListeners: Array<() => void> = [];
+  private onCacheInvalidated = (): void => { for (const l of this.cacheInvalidatedListeners) { try { l(); } catch { /* benign: one listener must not stop the rest */ } } };
   // Review fix (Finding 3): guards the "a bundled id is missing from the
   // index" refetch in reconcileBundledPlugins() so it can fire at most once
   // per process. Without it, a bundled id that's PERMANENTLY missing (its
@@ -122,10 +124,10 @@ export class LocalSkillProvider {
   private bundledIndexRefetchDone = false;
   // Plugin off-switch (plugin-blocklist.ts). A change drops the cached Library list.
   private offSwitch = new PluginOffSwitch(BLOCKLIST_URL, path.join(CACHE_DIR, 'blocked-plugins.json'), this.configStore,
-    () => { this.installedCache = null; this.onCacheInvalidated?.(); });
+    () => { this.installedCache = null; this.onCacheInvalidated(); });
 
-  setCacheInvalidationListener(cb: () => void): void {
-    this.onCacheInvalidated = cb;
+  addCacheInvalidationListener(cb: () => void): void {
+    this.cacheInvalidatedListeners.push(cb);
   }
 
   constructor() {
@@ -290,7 +292,7 @@ export class LocalSkillProvider {
     const entry = index.find(e => e.id === id);
     if (!entry) return { status: 'failed', error: `Skill not found in marketplace: ${id}` };
 
-    // Marketplace overhaul (spec §1.4): a skill / specialist / connection that
+    // Marketplace overhaul: a skill / specialist / connection that
     // lives INSIDE a bundle is installed by installing the bundle — installing
     // one member on its own is a ROADMAP follow-up. The UI already shows a
     // member as installed once its bundle is.
@@ -326,7 +328,7 @@ export class LocalSkillProvider {
         components: [],
       });
       this.installedCache = null;
-      this.onCacheInvalidated?.();
+      this.onCacheInvalidated();
       return { status: 'installed', type: 'prompt' };
     }
 
@@ -379,12 +381,12 @@ export class LocalSkillProvider {
         }],
       });
       this.installedCache = null;
-      this.onCacheInvalidated?.();
+      this.onCacheInvalidated();
       // Also reconcile hooks — the newly-installed plugin may declare
       // required hooks that need to land in settings.json before the user's
       // next Claude session starts.
       try { await reconcileHooks(); } catch (e) { log('ERROR', 'SkillProvider', 'hook reconcile after install failed', { error: String(e) }); }
-      // Also reconcile MCP servers — packages like youcoded-core-messaging
+      // Also reconcile MCP servers — packages like youcoded-messaging
       // declare MCP servers that need to land in .claude.json on install.
       // reconcileMcp() is async (registry secrets decrypt via safeStorage);
       // awaited so a rejection is caught here, not left as an unhandled
@@ -421,7 +423,7 @@ export class LocalSkillProvider {
       if (!written) return { ok: false, error: `${id} is not installed as a prompt` };
       this.configStore.updatePackageVersion(id, entry.version || '1.0.0');
       this.installedCache = null;
-      this.onCacheInvalidated?.();
+      this.onCacheInvalidated();
       return { ok: true, newVersion: entry.version };
     }
 
@@ -516,7 +518,7 @@ export class LocalSkillProvider {
       const landedCommit = result.status === 'installed' ? result.commit : gitUpgradeCommit;
       this.configStore.updatePackageVersion(id, newVersion || '1.0.0', landedCommit);
       this.installedCache = null;
-      this.onCacheInvalidated?.();
+      this.onCacheInvalidated();
 
       // WHY no config check here: the old "required settings missing" result had no reader (no screen ever showed it)
       // and no registry entry declares a settings schema, so it was removed with the unused get/set-config channels.
@@ -559,7 +561,7 @@ export class LocalSkillProvider {
       // true (Claude Code may already have let go of it) and never says "fully" about files that are all still there.
       if (outcome && outcome.ok === false && outcome.reason === 'delete-failed') {
         this.installedCache = null;
-        this.onCacheInvalidated?.();
+        this.onCacheInvalidated();
         const where = outcome.unregistered ? 'Claude Code no longer loads it, but ' : '';
         return { type: 'plugin', failed: `${where}its folder could not be deleted${outcome.detail ? ` (${outcome.detail})` : ''}. Try again to finish removing it`, reload: outcome.unregistered };
       }
@@ -567,14 +569,14 @@ export class LocalSkillProvider {
       await fs.promises.rm(turnedOffDir(pluginId), { recursive: true, force: true }).catch(() => {});
       this.configStore.removePluginInstall(pluginId);
       this.installedCache = null;
-      this.onCacheInvalidated?.();
+      this.onCacheInvalidated();
       return { type: 'plugin' };
     }
 
     // Fallback: treat as a user-authored prompt skill.
     this.configStore.deletePromptSkill(id);
     this.installedCache = null;
-    this.onCacheInvalidated?.();
+    this.onCacheInvalidated();
     return { type: 'prompt' };
   }
 
@@ -589,20 +591,20 @@ export class LocalSkillProvider {
   async setOverride(id: string, override: MetadataOverride): Promise<void> {
     this.configStore.setOverride(id, override);
     this.installedCache = null;
-    this.onCacheInvalidated?.();
+    this.onCacheInvalidated();
   }
 
   async createPromptSkill(skill: Omit<SkillEntry, 'id'>): Promise<SkillEntry> {
     const entry = this.configStore.createPromptSkill(skill);
     this.installedCache = null;
-    this.onCacheInvalidated?.();
+    this.onCacheInvalidated();
     return entry;
   }
 
   async deletePromptSkill(id: string): Promise<void> {
     this.configStore.deletePromptSkill(id);
     this.installedCache = null;
-    this.onCacheInvalidated?.();
+    this.onCacheInvalidated();
   }
 
   // --- Sharing ---
@@ -1027,18 +1029,8 @@ export class LocalSkillProvider {
     return null;
   }
 
-  /**
-   * Decomposition v3 §9.10: apply an output style by writing its id to
-   * ~/.claude/youcoded-config/youcoded-core-output-styles.json. Session-start
-   * reads this file and injects the corresponding style markdown into the
-   * preamble. Onboarding calls this with "casual" after first-run install.
-   */
-  applyOutputStyle(styleId: string): void {
-    const configDir = path.join(os.homedir(), '.claude', 'youcoded-config');
-    fs.mkdirSync(configDir, { recursive: true });
-    const configFile = path.join(configDir, 'youcoded-core-output-styles.json');
-    fs.writeFileSync(configFile, JSON.stringify({ activeStyle: styleId }, null, 2));
-  }
+  // WHY applyOutputStyle was removed (2026-12 hygiene): it wrote a file only the archived
+  // youcoded-core session-start hook read, and nothing in the app ever called it.
 
   /**
    * Decomposition v3 §9.10: bulk install for onboarding "install curated
@@ -1209,7 +1201,7 @@ export class LocalSkillProvider {
           components: [{ type: 'plugin', path: installDir }],
         });
         this.installedCache = null;
-        this.onCacheInvalidated?.();
+        this.onCacheInvalidated();
         out.push({ id, action: 'installed', to: version });
         continue;
       }
@@ -1254,7 +1246,7 @@ export class LocalSkillProvider {
       const landed = readPluginVersion(installDir) ?? available;
       if (landed) this.configStore.updatePackageVersion(id, landed);
       this.installedCache = null;
-      this.onCacheInvalidated?.();
+      this.onCacheInvalidated();
       out.push({ id, action: 'upgraded', from: installed ?? undefined, to: available ?? undefined });
     }
     return out;

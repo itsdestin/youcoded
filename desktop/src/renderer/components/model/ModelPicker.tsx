@@ -49,7 +49,7 @@ import { matchesQuery } from '../../../shared/text-match';
 // consolidation 2026-09-18).
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useScrollFade } from '../../hooks/useScrollFade';
-import { resolveModelBrand, type ProviderIconKey } from '../provider-brand';
+import { ANTIGRAVITY_BRAND, resolveModelBrand, type ProviderIconKey } from '../provider-brand';
 import { ProviderIcon } from '../ProviderIcon';
 import { nativeChoiceNeedsApiKey, unavailableReason, useClaudeStatus, type CatalogRow, type ProviderRow } from './availability';
 
@@ -57,7 +57,9 @@ import { getCapabilities } from '../../platform';
 
 export type ModelChoice =
   | { runtime: 'claude'; alias: string }
-  | { runtime: 'native'; providerId: string; modelId: string };
+  | { runtime: 'native'; providerId: string; modelId: string }
+  // Antigravity (agy): `modelId` is agy's own model FAMILY id ('gemini-4-neon'; the thinking level is a separate choice made in the chat chip); missing = agy's default.
+  | { runtime: 'antigravity'; modelId?: string };
 
 /** Labels for the shared alias list. The ALIASES are canonical in
  *  shared/model-ids.ts (StatusBar derives from the same place); only the
@@ -68,6 +70,9 @@ const CLAUDE_LABELS: Record<ClaudeAlias, string> = {
 const CLAUDE_MODELS = CLAUDE_ALIASES.map((alias) => ({ alias, label: CLAUDE_LABELS[alias] }));
 
 const CLAUDE_SOURCE = 'claude';
+const ANTIGRAVITY_SOURCE = 'antigravity';
+/** The provider name the list shows beside an Antigravity model. */
+const ANTIGRAVITY_SOURCE_LABEL = 'Google';
 
 /** How much brand COLOUR the list carries. The company mark is always drawn in
  *  full colour at every level — the variable is how far the colour spreads into
@@ -118,11 +123,15 @@ function brandForEntry(e: Entry): { icon?: ProviderIconKey; color: string } | nu
   if (e.choice.runtime === 'claude') {
     return { icon: 'claudecode', color: 'var(--brand-claude)' };
   }
+  // WHY one Antigravity mark for every row: a 'claude-opus-5-5' family inside Antigravity is an Antigravity row (as a Claude Code row is Claude Code's),
+  // never the Claude Code mark.
+  if (e.choice.runtime === 'antigravity') return { icon: ANTIGRAVITY_BRAND.icon, color: ANTIGRAVITY_BRAND.color };
   const brand = resolveModelBrand(e.choice.modelId, e.providerType);
   return brand ? { icon: brand.icon, color: brand.color } : null;
 }
 
 function choiceKey(c: ModelChoice): string {
+  if (c.runtime === 'antigravity') return `antigravity:${c.modelId ?? 'default'}`;
   return c.runtime === 'claude' ? `claude:${c.alias}` : `${c.providerId}:${c.modelId}`;
 }
 
@@ -155,6 +164,7 @@ function choiceKey(c: ModelChoice): string {
 const BAND_CLAUDE = 1;
 const BAND_PLAN = 2;
 const BAND_RECOMMENDED = 3;
+const BAND_ANTIGRAVITY = 4;
 
 /** The band a catalog row belongs to (plus the wildcard row's plan membership),
  *  or undefined for ordinary catalogue rows — including one a connected
@@ -262,8 +272,7 @@ function Chip({ active, onClick, children }: {
 function Group({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels batch,
-          guide: no spaced capitals — decisions H-3/L-1…L-4). */}
+      {/* SectionLabel: the design guide's section heading. */}
       <SectionLabel>{label}</SectionLabel>
       <div className="flex flex-wrap gap-1.5" role="group" aria-label={label}>{children}</div>
     </div>
@@ -274,6 +283,7 @@ export default function ModelPicker({
   value,
   onSelect,
   includeClaude = true,
+  includeAntigravity = false,
   includeNative: includeNativeWanted = true,
   runsOn = 'this-screen',
   onManageModels,
@@ -307,6 +317,9 @@ export default function ModelPicker({
    *  which is the create-time case. */
   includeClaude?: boolean;
   includeNative?: boolean;
+  /** Offer the one "Antigravity" row (a chat run by Antigravity's own agent, through the person's Gemini subscription). Default false: only the
+   *  create-time forms pass it - a resume cannot move a conversation onto another agent, and the model/naming/specialist pickers pick models. */
+  includeAntigravity?: boolean;
   /** WHERE the chosen model will run. 'this-screen' (the default: new-session forms, the default-model row) = the app's own
    *  engine on THIS screen, so native models are hidden on a screen that cannot run it. 'host' = the choice is saved or
    *  executed by the computer (naming model, specialist tiers, switching or resuming a native conversation that lives on the
@@ -377,12 +390,12 @@ export default function ModelPicker({
   clearLabel?: string;
 }) {
   // WHY (one-core R4-1, seam S9; remote-access roadmap "the model picker offers models the browser cannot run"): the app's own
-  // engine runs only where the screen's `nativeSessions` capability says so. Over remote access (and on Android) the picker used
+  // engine runs only where the screen's `nativeSessions` capability says so. Over remote access (and on the old Kotlin Android app) the picker used
   // to list the computer's native models anyway; choosing one saved a default that quietly did nothing there, and "Add provider"
   // led to pages that screen hides. A screen that cannot run them is no longer offered them. The computer's own window is unchanged.
   // R6-1 (2026-10-01): a phone watching a current computer now DOES have `nativeSessions` (the session runs on the computer and the
   // phone drives it), so this same line lets the new-session and default-model pickers offer native models there; no per-screen
-  // exception is needed. Android's own runtime and an older computer still say false and still hide them.
+  // exception is needed. An older computer still says false and still hides them; the Android app runs the shared backend and says true (2026-10-14).
   const includeNative = includeNativeWanted && (runsOn === 'host' || getCapabilities().nativeSessions);
   // Native models were asked for but this screen cannot run them: a picker with nothing else in it says so instead of looking broken.
   const nativeHiddenHere = includeNativeWanted && !includeNative;
@@ -463,7 +476,15 @@ export default function ModelPicker({
     // No-op in the main window and on Android, where innerWidth far exceeds 336.
     const width = Math.min(Math.max(r.width, 320), window.innerWidth - edge * 2);
     const centred = r.left + r.width / 2 - width / 2;
-    const spaceBelow = window.innerHeight - r.bottom - edge;
+    // WHY the visible height, not innerHeight (Destin, 2026-12-14, on his iPhone: "clicking model then search is impossible. the
+    // keyboard appears, which immediately closes the search box"): it never closed. The phone's page does not resize for the
+    // keyboard (interactive-widget=resizes-visual), so innerHeight kept its full value, the panel opened BELOW the Model
+    // button into space the keyboard then covered, and nothing re-measured. Measured on the phone: panel at y 577-757, the
+    // keyboard from y 478, no removal of the panel recorded. visualViewport shrinks with the keyboard; it equals
+    // innerHeight everywhere else, so desktop is unchanged.
+    const vv = window.visualViewport;
+    const visibleBottom = vv ? Math.min(window.innerHeight, vv.offsetTop + vv.height) : window.innerHeight;
+    const spaceBelow = visibleBottom - r.bottom - edge;
     const spaceAbove = r.top - edge;
     const opensUpward = spaceBelow < 180 && spaceAbove > spaceBelow;
     setPanelPos({
@@ -545,6 +566,7 @@ export default function ModelPicker({
   // closed (the pill's model name, a prefill), and a request lost during a phone's drop
   // left the list empty until the panel was opened (2026-09-11 phone pass sweep).
   const reconnectReloadRef = useRef(false);
+  const staleLoadRef = useRef(false);
   useOnRemoteReconnect(() => { reconnectReloadRef.current = true; setReload((n) => n + 1); });
 
   useEffect(() => {
@@ -552,8 +574,12 @@ export default function ModelPicker({
     // to show the model's name, and a prefill has to resolve). After that, only
     // an open, a finished download or a remote reconnect is worth re-asking for —
     // closing the panel is not.
-    if (everLoadedRef.current && !open && !reconnectReloadRef.current) return;
+    // WHY staleLoadRef: closing the panel cancels a fetch still in flight; without this the
+    // answer was thrown away and nothing asked again, leaving the pill without its name.
+    if (everLoadedRef.current && !open && !reconnectReloadRef.current && !staleLoadRef.current) return;
     reconnectReloadRef.current = false;
+    staleLoadRef.current = false;
+    let settled = false;
     everLoadedRef.current = true;
     let cancelled = false;
     // WHY no per-call `.catch(() => [])` (error inventory 2026-09-10, false message 9):
@@ -564,9 +590,11 @@ export default function ModelPicker({
     // real), so the error replaces the list only when nothing has loaded.
     Promise.all([
       window.claude.providers.list(),
-      window.claude.providers.catalog(),
+      // WHY told: only a picker someone has open, or one already standing on an Antigravity model, is worth starting Antigravity for.
+      window.claude.providers.catalog(includeAntigravity && (open || value?.runtime === 'antigravity') ? { antigravity: true } : undefined),
     ]).then(([list, cat]: [any, any]) => {
       if (cancelled) return;
+      settled = true;
       const providerRows: ProviderRow[] = Array.isArray(list) ? list : [];
       const catalogRows: CatalogRow[] = Array.isArray(cat) ? cat : [];
       setProviders(providerRows);
@@ -592,10 +620,11 @@ export default function ModelPicker({
     }).catch((e: unknown) => {
       // See the WHY above the Promise.all: the reason is kept so the panel can say
       // it could not load, instead of saying no providers are set up.
-      if (!cancelled) setLoadError(plainMessage(e));
+      if (!cancelled) { settled = true; setLoadError(plainMessage(e)); }
       setLoaded(true);
     });
-    return () => { cancelled = true; };
+    // WHY: a fetch cancelled before it answered must be redone by the next run.
+    return () => { cancelled = true; if (!settled) staleLoadRef.current = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, reload]);
 
@@ -628,9 +657,17 @@ export default function ModelPicker({
     if (!open) return;
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
+    // The keyboard comes and goes as the visible area resizing, not as a window resize; the menu around the Model button
+    // is lifted a moment later (the keyboard's height reaches the page after), so measure again once it has settled.
+    const vv = window.visualViewport;
+    let later: ReturnType<typeof setTimeout>[] = [];
+    const onVv = () => { measure(); later.forEach(clearTimeout); later = [setTimeout(measure, 150), setTimeout(measure, 450)]; };
+    vv?.addEventListener('resize', onVv);
     return () => {
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure, true);
+      vv?.removeEventListener('resize', onVv);
+      later.forEach(clearTimeout);
     };
   }, [open, measure]);
 
@@ -699,12 +736,31 @@ export default function ModelPicker({
         });
       }
     }
+    if (includeAntigravity) {
+      // One row per model FAMILY agy itself named (never per level: effort is chosen in the chat, Destin 2026-12-14), its own name verbatim, in its own order (they arrive after the other catalog rows). While
+      // no list is known (the one-time fetch is running, or an older backend) the single stand-in row means agy's default.
+      // WHY `unavailable` only from an observed state (availability.ts): unknown is never greyed, so nothing is invented here.
+      const agyRows = catalog.filter((c) => c.providerId === 'antigravity');
+      for (const m of agyRows.length ? agyRows : [{ id: '', providerId: 'antigravity', label: 'Antigravity' } as CatalogRow]) {
+        const choice: ModelChoice = m.id ? { runtime: 'antigravity', modelId: m.id } : { runtime: 'antigravity' };
+        out.push({
+          key: choiceKey(choice), label: m.label, choice,
+          sourceId: ANTIGRAVITY_SOURCE, sourceLabel: ANTIGRAVITY_SOURCE_LABEL, local: false, band: BAND_ANTIGRAVITY,
+          unavailable: unavailableReason(choice, data) ?? undefined,
+        });
+      }
+    }
     return out;
-  }, [providers, catalog, includeClaude, includeNative, claudeStatus]);
+  }, [providers, catalog, includeClaude, includeNative, includeAntigravity, claudeStatus]);
 
   /** Nothing on this install can actually start a conversation. Drives the
    *  "You have not set up any model providers." block (P-3). */
   const anyPickable = useMemo(() => entries.some((e) => !e.unavailable), [entries]);
+  /** A provider is set up and ready but no model rows came back for it (offline setup). See F-5 above the empty-state block. */
+  const keySavedNoModels = useMemo(
+    () => includeNative && providers.some((p) => p.ready && p.type !== 'local-engine' && !catalog.some((c) => c.providerId === p.id)),
+    [providers, catalog, includeNative],
+  );
 
   /** Every provider with rows in the list, ready or not — the filter chips must
    *  be able to reach a greyed source too. */
@@ -738,11 +794,21 @@ export default function ModelPicker({
   const hasLocal = entries.some((e) => e.local);
   useEffect(() => { if (open && loaded && !hasLocal) triggerTip('local-models'); }, [open, loaded, hasLocal]);
 
+  // WHY an active chip widens the pool (Destin, 2026-12-14): clicking a filter
+  // chip is a filter intent, not a search — narrowing the favourites pool with
+  // it showed "No favorites yet" for providers whose models exist but were
+  // never starred. The favourites-until-you-type rule (decision 2 above) is
+  // the DEFAULT view; an explicit filter reaches the whole catalogue, same as
+  // typing does. Favourites still sort first within the result (the sort below
+  // runs after the pool).
+  const activeFilter = localOnly || sources.size > 0;
+
   const rows = useMemo(() => {
     // The default view is favourites + the bottom bands (2026-09-20). While
-    // searching, the whole catalogue is the result — bands are default-view
-    // furniture, not a filter, so the pool reverts to `entries` unchanged.
-    const pool = searching
+    // searching or filtering, the whole catalogue is the result — bands are
+    // default-view furniture, not a filter, so the pool reverts to `entries`
+    // unchanged.
+    const pool = (searching || activeFilter)
       ? entries
       : entries.filter((e) => favorites.has(e.key) || (e.band !== undefined && !recommendedHidden));
     const filtered = pool.filter((e) => {
@@ -830,11 +896,27 @@ export default function ModelPicker({
 
   const currentLabel = useMemo(() => {
     if (!value) return emptyLabel;
+    // WHY: no model chosen means Antigravity's own default, which its list marks `current`; name that model ("Gemini 4 Neon · Google")
+    // rather than the bare "Antigravity" the new-chat form and Settings showed.
+    if (value.runtime === 'antigravity' && !value.modelId) {
+      const own = catalog.find((m) => m.providerId === 'antigravity' && m.agy?.current);
+      // WHY the list's own entry: its provider name is the one the list shows beside that model.
+      const listed = own && entries.find((e) => e.key === choiceKey({ runtime: 'antigravity', modelId: own.id }));
+      if (listed) return `${listed.label} · ${listed.sourceLabel}`;
+      // WHY: where Antigravity is not offered (signed out) the saved list still names its default model.
+      if (own) return `${own.label} · ${ANTIGRAVITY_SOURCE_LABEL}`;
+    }
     const hit = entries.find((e) => e.key === choiceKey(value));
     if (hit) return `${hit.label} · ${hit.sourceLabel}`;
     // A binding whose catalog row hasn't loaded (or a typed freeform id) still
     // needs a truthful label rather than falling back to "Choose a model…".
     if (value.runtime === 'claude') return value.alias;
+    // WHY the catalog's name, never the id: the raw id ("gemini-4-neon") is agy's, the row's label is the name agy shows people. The catalog
+    // carries agy's saved list even where Antigravity is not offered (signed out); with no list known at all, "Antigravity" is still true.
+    if (value.runtime === 'antigravity') {
+      const known = value.modelId ? catalog.find((m) => m.providerId === 'antigravity' && m.id === value.modelId) : undefined;
+      return known ? `${known.label} · ${ANTIGRAVITY_SOURCE_LABEL}` : 'Antigravity';
+    }
     // A saved native model this screen does not list (hidden on a phone) still shows its friendly name when the catalogue knows it.
     const row = catalog.find((m) => m.id === value.modelId && m.providerId === value.providerId);
     const prov = providers.find((p) => p.id === value.providerId);
@@ -850,6 +932,7 @@ export default function ModelPicker({
   const currentBrand = useMemo(() => {
     if (!value) return null;
     if (value.runtime === 'claude') return { icon: 'claudecode' as ProviderIconKey, color: 'var(--brand-claude)' };
+    if (value.runtime === 'antigravity') return { icon: ANTIGRAVITY_BRAND.icon as ProviderIconKey, color: ANTIGRAVITY_BRAND.color };
     const providerType = providers.find((p) => p.id === value.providerId)?.type;
     const b = resolveModelBrand(value.modelId, providerType);
     return b ? { icon: b.icon, color: b.color } : null;
@@ -876,7 +959,12 @@ export default function ModelPicker({
       // fill, sized to the space between those margins, so it covers the
       // favourite star's column too instead of stopping at the name button.
       <div key={e.key} className={`group/model flex items-center ${flat ? '' : 'px-2'}`}>
-        <div className={`flex-1 min-w-0 flex items-center gap-1 rounded-md ${selected ? (flat ? 'bg-accent/15' : 'bg-accent') : ''}`}>
+        {/* WHY the hover lives on this fill box, not the name button (Destin,
+            2026-12-21: hover "should more closely mirror the selected model's
+            effect (shade includes the region with the favorite star, different
+            border rounding)"): the selected fill is this box — star column
+            included, rounded-md — so hover now shades the same box. */}
+        <div className={`flex-1 min-w-0 flex items-center gap-1 rounded-md transition-colors ${selected ? (flat ? 'bg-accent/15' : 'bg-accent') : e.unavailable ? '' : 'hover:bg-inset'}`}>
           <Tooltip text={e.unavailable ? `${e.label} · ${e.sourceLabel} — ${e.unavailable}` : ''}>
           <button
             type="button"
@@ -889,7 +977,7 @@ export default function ModelPicker({
             className={`flex-1 min-w-0 text-left text-xs rounded px-2 py-2 transition-colors flex items-center gap-2 ${
               e.unavailable
                 ? 'text-fg-faint cursor-default'
-                : selected ? (flat ? 'text-fg font-medium' : 'text-on-accent font-medium') : 'text-fg-2 hover:bg-inset'
+                : selected ? (flat ? 'text-fg font-medium' : 'text-on-accent font-medium') : 'text-fg-2'
             }`}
           >
             {/* The company mark. A fixed-width box whether or not a mark resolves,
@@ -1053,7 +1141,9 @@ export default function ModelPicker({
 
             <div
               ref={listRef}
-              className={flat ? 'scroll-mask overflow-y-auto scrollbar-none min-h-0 overscroll-contain' : 'scroll-mask flex-1 min-h-0 overflow-y-auto py-1.5'}
+              // overflow-x-hidden + touch-pan-y (Destin on his iPhone, 2026-12-11: the list "has left/right scroll give to it,
+              // which is weird. it should just be up/down"): overflow-y alone leaves sideways scrolling switched on.
+              className={flat ? 'scroll-mask overflow-y-auto overflow-x-hidden touch-pan-y scrollbar-none min-h-0 overscroll-contain' : 'scroll-mask flex-1 min-h-0 overflow-y-auto overflow-x-hidden touch-pan-y py-1.5'}
               // WHY 238px: six rows (36px) and a half, so a cut-off row says
               // "more below" — the sessions menu's rule (ui-quick-fixes#QF-1).
               style={flat ? { maxHeight: 238 } : undefined}
@@ -1081,7 +1171,16 @@ export default function ModelPicker({
                       <p className="text-xs text-fg-muted leading-relaxed">These models can only be chosen on your computer.</p>
                     </div>
                   )}
-                  {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && (
+                  {/* WHY (iPhone sweep F-5, 2026-12-17): setup finished offline saves the key but cannot fetch the model catalogue,
+                      so the list is empty even though a provider IS set up. "You have not set up any model providers" then blamed the
+                      person. A ready provider with no models says what is true: the key is saved and the list needs the internet. */}
+                  {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && keySavedNoModels && (
+                    <div className="px-4 py-4 text-center space-y-2.5">
+                      <p className="text-xs text-fg-muted leading-relaxed">Your provider is saved, but its list of models could not be loaded. Models load when you are back online.</p>
+                      <Button variant="secondary" size="sm" onClick={() => setReload((n) => n + 1)}>Try again</Button>
+                    </div>
+                  )}
+                  {!anyPickable && !loadError && !(nativeHiddenHere && !includeClaude) && !keySavedNoModels && (
                     <div className="px-4 py-4 text-center space-y-2.5">
                       <p className="text-xs text-fg-muted leading-relaxed">You have not set up any model providers.</p>
                       <Button
@@ -1102,12 +1201,13 @@ export default function ModelPicker({
                       can be cleared without a separate button. */}
                   {onClear && (
                     <div className="group/model flex items-center px-2">
-                      <div className={`flex-1 min-w-0 flex items-center gap-1 rounded ${!value ? 'bg-accent' : ''}`}>
+                      {/* Same hover box as the model rows above (see row()). */}
+                      <div className={`flex-1 min-w-0 flex items-center gap-1 rounded-md transition-colors ${!value ? 'bg-accent' : 'hover:bg-inset'}`}>
                         <button
                           type="button"
                           onClick={() => { onClear(); setOpen(false); setFilterOpen(false); }}
                           aria-pressed={!value}
-                          className={`flex-1 min-w-0 text-left text-xs rounded px-2 py-2 transition-colors flex items-center gap-2 ${!value ? 'text-on-accent font-medium' : 'text-fg-2 hover:bg-inset'}`}
+                          className={`flex-1 min-w-0 text-left text-xs rounded px-2 py-2 transition-colors flex items-center gap-2 ${!value ? 'text-on-accent font-medium' : 'text-fg-2'}`}
                         >
                           <span className="w-3.25 shrink-0" />
                           <span className="truncate block min-w-0">{clearLabel}</span>
@@ -1187,12 +1287,34 @@ export default function ModelPicker({
                     </div>
                   ) : (
                     <p className="text-xs text-fg-muted text-center py-4 px-4 leading-relaxed">
-                      {searching
+                      {/* WHY the filter case says "No models match" (Destin,
+                          2026-12-14): with an active chip the pool is the whole
+                          catalogue, so an empty result means the filters matched
+                          nothing — the favourites copy would be a lie. */}
+                      {searching || activeFilter
                         ? 'No models match.'
                         : 'No favorites yet. Search for a model, then star it to keep it here.'}
                     </p>
                   ))}
                 </>
+              )}
+              {/* WHY inside the scroll area now (Destin, 2026-12-21: "manage models
+                  and providers should be the last row in the scrollable list instead
+                  of being fixed where it is at the bottom"): it scrolls with the
+                  models as their final row. While more rows are still to be drawn
+                  it waits below them, so it is always the true last row.
+                  ui-model-picker#MP-1 shaped it as a row: same shape, its icon in
+                  the brand-mark column so the words line up with the model names. */}
+              {onManageModels && flat && !hasMore && (
+                <button
+                  type="button"
+                  onClick={() => { setOpen(false); onManageModels(); }}
+                  className="w-full text-left text-xs rounded-md px-2 py-2 flex items-center gap-2 text-fg-muted hover:bg-inset hover:text-fg transition-colors"
+                >
+                  <span className="w-3.25 shrink-0 inline-flex items-center justify-center"><ModelIcon className="w-3 h-3" /></span>
+                  {/* review-1#R-7: it opens providers too, so it says so. */}
+                  Manage models and providers…
+                </button>
               )}
             </div>
 
@@ -1202,21 +1324,6 @@ export default function ModelPicker({
                 that does. A flex sibling of the scroll area (not inside it) so
                 it stays pinned as the list scrolls. Omitted when the host has
                 nowhere to send the user. */}
-            {onManageModels && flat && (
-              // WHY a row that closes the list (ui-model-picker#MP-1: "i don't
-              // like how manage models is separate from the actual models"): it
-              // reads as the list's last entry — same shape, its icon in the
-              // brand-mark column so the words line up with the model names.
-              <button
-                type="button"
-                onClick={() => { setOpen(false); onManageModels(); }}
-                className="w-full text-left text-xs rounded-md px-2 py-2 flex items-center gap-2 text-fg-muted hover:bg-inset hover:text-fg transition-colors"
-              >
-                <span className="w-3.25 shrink-0 inline-flex items-center justify-center"><ModelIcon className="w-3 h-3" /></span>
-                {/* review-1#R-7: it opens providers too, so it says so. */}
-                Manage models and providers…
-              </button>
-            )}
             {onManageModels && !flat && (
               <div className="border-t border-edge shrink-0">
                 <button
@@ -1297,6 +1404,16 @@ export default function ModelPicker({
                   return n;
                 })}
               >Claude Code</Chip>
+            )}
+            {includeAntigravity && (
+              <Chip
+                active={sources.has(ANTIGRAVITY_SOURCE)}
+                onClick={() => setSources((prev) => {
+                  const n = new Set(prev);
+                  if (n.has(ANTIGRAVITY_SOURCE)) n.delete(ANTIGRAVITY_SOURCE); else n.add(ANTIGRAVITY_SOURCE);
+                  return n;
+                })}
+              >Antigravity</Chip>
             )}
             {listedProviders.map((p) => (
               <Chip

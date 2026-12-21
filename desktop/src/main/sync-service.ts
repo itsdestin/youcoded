@@ -1,8 +1,8 @@
 /**
  * sync-service.ts — Native sync engine for YouCoded.
  *
- * Ports the YouCoded toolkit's sync orchestration from bash (sync.sh,
- * session-start.sh, session-end-sync.sh, backup-common.sh) into a Node.js
+ * Ports the YouCoded toolkit's sync orchestration from bash (the retired sync,
+ * session-start, session-end-sync and backup-common hook scripts) into a Node.js
  * service running in the Electron main process.
  *
  * The service now owns a NARROW slice of the sync lifecycle: dated daily
@@ -74,7 +74,7 @@ interface SnapshotGate {
   now: Date;      // the instant push() computed the gate (used for age-based pruning)
 }
 
-// (Plan 2c) The conversation-index typed shapes — SessionFlagState,
+// The conversation-index typed shapes — SessionFlagState,
 // ConversationIndexEntry, ConversationIndex — were deleted along with the index
 // read/write helpers. The frozen conversation-index.json is now copied as an
 // opaque file into snapshots (see pushDrive/pushiCloud); nothing in SyncService
@@ -273,7 +273,7 @@ export class SyncService extends EventEmitter {
       if (this.fileExists(this.appSyncMarkerPath)) {
         const stalePid = parseInt(fs.readFileSync(this.appSyncMarkerPath, 'utf8').trim(), 10);
         if (stalePid > 0 && stalePid !== process.pid && !this.isPidAlive(stalePid)) {
-          // Fix: log at INFO (was WARN). Mirrors Android — see app/.../SyncService.kt.
+          // Fix: log at INFO (was WARN).
           // The SyncPanel log viewer renders WARN entries prominently, making this
           // benign self-heal look like a persistent error after any system kill.
           this.logBackup('INFO', `Cleaned stale .app-sync-active marker (PID ${stalePid} is dead — previous crash?)`, 'sync.lifecycle');
@@ -605,7 +605,21 @@ export class SyncService extends EventEmitter {
     }
     // Fallback to fs.cpSync
     fs.mkdirSync(dst, { recursive: true });
-    fs.cpSync(src, dst, { recursive: true, force: !updateOnly });
+    // WHY: cpSync with force=false silently skips every file already at the destination, so a
+    // second backup the same day kept the morning's stale copies. Mirror rsync --update instead:
+    // overwrite, but only when the source file is newer than what is already there. Async copy
+    // so the main process is not blocked while stat-ing every file.
+    const filter = updateOnly
+      ? async (s: string, d: string): Promise<boolean> => {
+          const ss = await fs.promises.stat(s);
+          if (ss.isDirectory()) return true;
+          try {
+            const ds = await fs.promises.stat(d);
+            return ss.mtimeMs > ds.mtimeMs;
+          } catch { return true; } // benign: destination missing means copy it
+        }
+      : undefined;
+    await fs.promises.cp(src, dst, { recursive: true, force: true, filter });
   }
 
   // =========================================================================
@@ -614,7 +628,7 @@ export class SyncService extends EventEmitter {
 
   /** Append a structured log entry to backup.log. */
   private logBackup(level: string, msg: string, op?: string, extra?: Record<string, any>): void {
-    // Local time (matches sync.sh hook's `date '+%Y-%m-%d %H:%M:%S'` format)
+    // Local time (matches the retired bash sync hook's `date '+%Y-%m-%d %H:%M:%S'` format)
     // so a single backup.log has consistent timestamps regardless of writer.
     const d = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -1233,7 +1247,7 @@ export class SyncService extends EventEmitter {
     this.queueTimer.unref?.();
   }
 
-  // Conversation Index Management: FULLY RETIRED from SyncService (Plan 2c).
+  // Conversation Index Management: FULLY RETIRED from SyncService.
   // The legacy conversation-index.json is frozen and now owned entirely by the
   // Conversation Store for titles + flags. SyncService no longer writes OR reads
   // it — the only residual reader is session-browser.ts (readIndexMeta /

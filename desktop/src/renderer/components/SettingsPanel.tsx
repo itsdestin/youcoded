@@ -2,6 +2,7 @@ declare const __APP_VERSION__: string;
 // Baked in by Vite from YOUCODED_BUILD_CHANNEL. '' for release builds, 'BETA'
 // for desktop-test-build.yml artifacts. See src/shared/version-line.ts.
 declare const __BUILD_CHANNEL__: string;
+import WallpaperBackdrop from './WallpaperBackdrop';
 import './SettingsDrawer.css';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { lastUsedText } from './remote/last-used';
@@ -18,6 +19,9 @@ import { useTheme } from '../state/theme-context';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { Scrim } from './overlays/Overlay';
 import { useEscClose } from '../hooks/use-esc-close';
+import { PhonePlaceFoot } from './header/phone-place-nav';
+import { usePhoneNoChatYet } from './header/phone-first-session';
+import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import AboutPopup from './AboutPopup';
 import { HelpPopup } from './HelpPopup';
@@ -270,6 +274,9 @@ function ShortcutsPopup({ open, onClose }: { open: boolean; onClose: () => void 
 
 function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSession, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, specialistsAutoOpen, onSpecialistsAutoOpenHandled, onShowMeAround }: Props) {
   useEscClose(open, onClose);
+  // Phone layout: Settings is a page pushed from the full-screen menu, not the desktop drawer (render below).
+  const phone = usePhoneLayout();
+  const noChatYet = usePhoneNoChatYet();
   // Slide polish: track animation window so CSS can reduce backdrop-filter cost
   // and suppress scrollbar-thumb while the 300ms transform is running. Also
   // keeps the Scrim mounted during the close animation so it can fade out
@@ -278,6 +285,16 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
   const [animating, setAnimating] = useState(false);
   const [hasOpened, setHasOpened] = useState(open);
   const outerScrollRef = useScrollFade<HTMLDivElement>();
+  // The phone's tab bar is drawn only while Settings is open or sliding out (hidden means idle, performance rule 2:
+  // the panel stays mounted closed). Set during render on open, so it is there in the first open frame; dropped once
+  // the 300ms slide out is over.
+  const [footOn, setFootOn] = useState(open);
+  if (open && !footOn) setFootOn(true);
+  useEffect(() => {
+    if (open) return;
+    const t = setTimeout(() => setFootOn(false), 350);
+    return () => clearTimeout(t);
+  }, [open]);
   useEffect(() => {
     if (open) setHasOpened(true);
     setAnimating(true);
@@ -296,6 +313,8 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
         <Scrim
           layer={1}
           onClick={onClose}
+          // The phone's swipe-away (usePhonePlaceSwipe) finds this dimming layer as the element just before the panel
+          // and fades it with the finger: keep the two next to each other.
           style={{
             WebkitAppRegion: 'no-drag',
             opacity: open ? 1 : 0,
@@ -320,8 +339,13 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
         // min(380px, 88vw), so on a phone they rendered WIDER than the drawer
         // that launched them and straddled it, visually detached from the row
         // that was tapped. Full-width makes the drawer the widest surface again.
-        className={`fixed top-0 left-0 h-full w-80 max-sm:w-full z-50 transform transition-transform duration-300 ease-out overlay-no-drag ${
-          open ? 'translate-x-0' : '-translate-x-full'
+        // WHY phone-page-shell and the right-hand side on a phone (Destin, 2026-12-09: Settings "feels like it just
+        // links into the desktop settings slide"): there it is a page pushed from the menu, so it comes in from the
+        // right as the menu leaves to the left, on the same curve and speed (globals.css → "Phone pages"), and Back
+        // sends it out to the right as the menu returns. A computer keeps the left-hand drawer.
+        data-tab-scope
+        className={`fixed top-0 left-0 h-full z-50 transform transition-transform duration-300 ease-out overlay-no-drag ${
+          phone ? `w-full phone-page-shell phone-page ${open ? 'translate-x-0' : 'translate-x-full'}` : `w-80 max-sm:w-full ${open ? 'translate-x-0' : '-translate-x-full'}`
         }`}
         style={{ WebkitAppRegion: 'no-drag', willChange: 'transform' } as React.CSSProperties}
         onTransitionEnd={(e) => {
@@ -329,9 +353,13 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
         }}
       >
         <div
-          className="settings-drawer flex flex-col h-full border-r border-edge-dim"
+          // WHY no right-hand line on a phone (Destin, 2026-12-10: Settings "has a visible margin/border on the right
+          // side"): the line is the edge of the computer's side drawer; a phone's Settings fills the screen, so there
+          // it was a stray line down the right edge.
+          className={`settings-drawer flex flex-col h-full ${phone ? '' : 'border-r border-edge-dim'}`}
           data-animating={animating ? 'true' : undefined}
         >
+          {phone && <WallpaperBackdrop />}
           {/* Header — sits outside the scrolling body so it doesn't fade when
               content scrolls. `settings-drawer-header` adds extra top padding
               on macOS so the title clears the native traffic lights (which
@@ -350,19 +378,29 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
               because every other closer in the app went through that component in
               tranche 2 (change 76). It also gains a focus ring and an accessible
               name — the old one announced as just "✕". */}
-          <div className="settings-drawer-header shrink-0 flex items-center justify-between px-4 py-3">
-            <h2 className="text-base font-medium text-fg">Settings</h2>
-            <CloseButton
+          {/* Phone layout (Destin, 2026-12-10: "update settings page so the header spacing/font size more closely
+              resembles the youcoded tab"): the ☰ menu's head (dialog-header, min-h-12 px-3 py-2) and a title at its height. */}
+          <div className={phone ? 'settings-drawer-header dialog-header shrink-0 flex items-center justify-between gap-2 min-h-12 px-3 py-2' : 'settings-drawer-header shrink-0 flex items-center justify-between px-4 py-3'}>
+            {/* Phone (Destin, 2026-12-10: "i want the settings page to use the same X styling as the other tabs instead of a
+                back arrow"): the title at left and the shared ✕ at right, as Projects, Pages and Games have (PhonePlaceTop).
+                The ✕ goes back to the chat, as theirs do; the phone's back-swipe still returns to the menu. The header itself
+                stays (Change 50 above). */}
+            <h2 className={phone ? 'text-xl font-semibold text-fg truncate' : 'text-base font-medium text-fg'}>Settings</h2>
+            {/* Hidden on a phone until the first chat exists: no chat to go back to (phone-first-session.tsx). */}
+            {!(phone && noChatYet) && <CloseButton
               onClick={onClose}
-              label="Close settings"
+              label={phone ? 'Back to chat' : 'Close settings'}
               style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            />
+            />}
           </div>
           <ScreenMark name="settings" />
 
+          {/* data-tab-push: the page the phone's tab bar pushes up under the head as it rises (PhoneTabBar). A wrapper, so
+              its fade does not replace the list's own scroll fade. */}
+          <div data-tab-push className="flex-1 min-h-0 flex flex-col">
           <div ref={outerScrollRef} className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none settings-drawer-scroll flex-1">
             {isAndroid() ? (
-              <AndroidSettings open={open} onClose={onClose} onSendInput={onSendInput} onRunCommand={onRunCommand} onOpenThemeMarketplace={onOpenThemeMarketplace} onPublishTheme={onPublishTheme} syncAutoOpen={syncAutoOpen} onSyncAutoOpenHandled={onSyncAutoOpenHandled} />
+              <AndroidSettings open={open} onClose={onClose} onSendInput={onSendInput} onRunCommand={onRunCommand} onOpenThemeMarketplace={onOpenThemeMarketplace} onPublishTheme={onPublishTheme} syncAutoOpen={syncAutoOpen} onSyncAutoOpenHandled={onSyncAutoOpenHandled} providersAutoOpen={providersAutoOpen} onProvidersAutoOpenHandled={onProvidersAutoOpenHandled} />
             ) : (
               <DesktopSettings
                 open={open}
@@ -384,6 +422,10 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
               />
             )}
           </div>
+          </div>
+          {/* Phone: the tab bar at the foot, as under Projects, Pages and Games (Destin, 2026-12-10: "the bottom nav should
+              still be visible at the bottom of settings, as it is for the other pages"). */}
+          {phone && footOn && <PhonePlaceFoot current="settings" />}
         </div>
       </div>
     </>
@@ -469,7 +511,7 @@ function PresetSelector({ selectedId, onSelect, customName }: {
 }
 
 /** A single sound category section within the popout */
-function SoundCategorySection({ category, label, description, dotColor }: {
+export function SoundCategorySection({ category, label, description, dotColor }: {
   category: SoundCategory;
   label: string;
   description: string;
@@ -543,8 +585,9 @@ function SoundCategorySection({ category, label, description, dotColor }: {
             onSelect={handleSelect}
             customName={customName}
           />
-          {/* Custom sound controls */}
-          <div className="flex items-center gap-2 mt-2">
+          {/* Custom sound controls. WHY gated on openInOs: the picker is the computer's own dialog; the phone has none
+              (the button answered nothing). Same cell as the device table's file-pickers row. */}
+          {getCapabilities().openInOs && <div className="flex items-center gap-2 mt-2">
             <Button variant="secondary" size="sm" onClick={handlePickCustom}>
               <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -564,7 +607,7 @@ function SoundCategorySection({ category, label, description, dotColor }: {
                 Remove
               </Button>
             )}
-          </div>
+          </div>}
         </>
       )}
     </section>
@@ -814,7 +857,7 @@ function ThemeButton({ onSendInput, onRunCommand, onOpenMarketplace, onPublishTh
 // pattern). Toggling fires window.claude.buddy.show/hide; App.tsx also reads
 // the flag on mount to auto-show if previously enabled. Follows the same
 // row-opens-popup pattern as Sound/Appearance/Remote access instead of being
-// a bare checkbox — see docs/active/specs/2026-07-15-settings-panel-card-redesign-design.md.
+// a bare checkbox — see docs/archive/specs/2026-07-15-settings-panel-card-redesign-design.md.
 function BuddyIcon() {
   // Simplified outline mascot silhouette (rounded head + dot eyes + arm/leg
   // stubs) — deliberately NOT the full WelcomeAppIcon/AppIcon/ThemeMascot
@@ -872,7 +915,7 @@ export function BuddyButton() {
   // on Windows or macOS desktop builds.
   const platform = useCurrentPlatform();
 
-  // The Linux/KDE helper (docs/active/design/2026-09-04-linux-buddy-helper/ §4).
+  // The Linux/KDE helper (docs/archive/design/2026-09-04-linux-buddy-helper/ §4).
   // THREE facts, not two:
   //   needed    — this app cannot move its own windows here (native Wayland only)
   //   supported — a helper could work on this desktop at all (KDE 6 on Wayland)
@@ -958,7 +1001,7 @@ export function BuddyButton() {
   // thing the app could do on Wayland; the helper now pins the buddy itself, and
   // without the helper the buddy cannot be switched on at all — so the control
   // had nothing left to control. Its backend (`buddy.setKeepAbove`, the
-  // `buddy:overlay-keep-above` channel and kwin-keep-above.ts) went with the
+  // `buddy:overlay-keep-above` channel and kwin-keep-above.ts) were deleted with the
   // never-reachable one-window buddy overlay on 2026-09-16. The helper script
   // sets keepAbove on the buddy window itself.
 
@@ -1568,12 +1611,14 @@ function RemoteButton(props: RemoteButtonProps) {
   const [hostOnly, setHostOnly] = useState(false);
   useEffect(() => {
     let live = true;
+    let unsub: (() => void) | undefined;
     void import('../platform').then(({ isRemoteMode, onConnectionModeChange }) => {
       if (!live) return;
       setHostOnly(isRemoteMode());
-      onConnectionModeChange(mode => { if (live) setHostOnly(mode === 'remote'); });
+      // WHY: keep the unsubscribe and call it on unmount, or the listener stays in the module-level list forever.
+      unsub = onConnectionModeChange(mode => { if (live) setHostOnly(mode === 'remote'); });
     });
-    return () => { live = false; };
+    return () => { live = false; unsub?.(); };
   }, []);
   let {
   config, tailscale, clients, loading,
@@ -2205,74 +2250,9 @@ export function RemoteAccessMockPanel({ view, onAction }: { view: RemoteAccessVi
   return <RemoteButton mockView={view} mockAction={onAction} config={null} tailscale={null} clients={[]} loading={false} hasActiveSession={false} newPassword="" passwordStatus="idle" copied={false} showSetupQR={false} showAddDevice={false} onSetNewPassword={noop} onSetPassword={noop} onToggleEnabled={noop} enableError="" onSetKeepAwake={noop} onRunSetup={noop} onConfirmSetup={noop} onCancelSetup={noop} setupStatus="idle" setupError="" setupCheck={null} onUnpairDevice={noop} status={null} onCopyLink={noop} onSetShowSetupQR={noop} onSetShowAddDevice={noop} onReportIssue={noop} />;
 }
 
-// Mirrors PackageTier.kt — descriptions list the actual packages each tier
-// installs, matching the native first-run TierPickerScreen labels.
-const TIER_OPTIONS = [
-  { id: 'CORE', name: 'Core', desc: 'Everything needed for basic Claude Code functionality' },
-  { id: 'DEVELOPER', name: 'Developer essentials', desc: 'fd, fzf, jq, bat, tmux, nano, micro' },
-  { id: 'FULL_DEV', name: 'Full dev environment', desc: 'neovim, vim, make, cmake, sqlite' },
-];
-
-function TierSelector({ tier, onSetTier }: { tier: string; onSetTier: (t: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const popupRef = useRef<HTMLDivElement>(null);
-  // photo-only build: only mounted inside AndroidSettings (`?platform=android`).
-  useScreenOpen('settings/android/tier', () => setOpen(true));
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (popupRef.current && !popupRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
-
-  const currentTier = TIER_OPTIONS.find(t => t.id === tier) || TIER_OPTIONS[0];
-
-  return (
-    <>
-      {/* Current tier row — title is the static "Package tier" label, subtitle
-          is the current tier's name (was reversed: the tier name used to be
-          the title with no static label, the one anti-pattern this component
-          shared with pre-redesign Appearance/Remote access/Buddy floater). */}
-      <SettingRow
-        icon={<span className="text-sm leading-none text-fg-dim">⬡</span>}
-        title="Package tier"
-        description={currentTier.name}
-        onClick={() => setOpen(true)}
-      />
-
-      {/* Popup overlay — portaled to document.body so position:fixed centers
-          against the viewport, not the SettingsPanel drawer. The drawer (and
-          its glass ancestors) establishes a containing block for fixed children
-          via transform/backdrop-filter, which is why an inline-rendered popup
-          ends up centered inside the panel instead of the viewport. ThemeButton
-          above uses the same portal pattern for the same reason. */}
-      <Dialog
-        open={open}
-        onClose={() => setOpen(false)}
-        title="Package tier"
-        size="prompt"
-        panelRef={popupRef}
-        screen="settings/android/tier"
-      >
-              {/* WHY the shared radio rows (2026-09-28): the hand-drawn ● / ○ boxes, the
-                  accent-tinted selected box and the 9px "Active" tag were a one-off look;
-                  this is the same choice list Sound uses, and the filled radio already
-                  says which one is active. */}
-              <RadioGroup options={TIER_OPTIONS.map(t => t.id)} value={tier} onChange={(id) => { onSetTier(id); setOpen(false); }} aria-label="Package tier" className="space-y-2">
-                {TIER_OPTIONS.map(t => (
-                  <SettingRow key={t.id} variant="item" title={t.name} description={t.desc} selected={tier === t.id}
-                    onSelect={() => { onSetTier(t.id); setOpen(false); }} radioTabIndex={tier === t.id ? 0 : -1} />
-                ))}
-              </RadioGroup>
-      </Dialog>
-    </>
-  );
-}
+// WHY there is no "Package tier" row any more (Destin, 2026-12-07): the old Android app installed extra programs per
+// tier; since the 2026-10-14 rebuild neither phone could act on the choice (both answered "Core" and installed
+// nothing), so the row let people pick something that silently did nothing. Removed on both phones.
 
 // ─── Android Settings ───────────────────────────────────────────────────────
 
@@ -2318,13 +2298,18 @@ export function ConnectToDesktopButton() {
 
   // Track connection mode
   useEffect(() => {
+    // WHY: the unsubscribe used to be returned from the .then callback, which React ignores, so listeners leaked.
+    // Keep it and call it on unmount (and skip subscribing if we unmounted before the import finished).
+    let live = true;
+    let unsub: (() => void) | undefined;
     import('../platform').then(({ isRemoteMode, onConnectionModeChange }) => {
+      if (!live) return;
       setRemoteConnected(isRemoteMode());
-      const unsub = onConnectionModeChange((mode) => {
+      unsub = onConnectionModeChange((mode) => {
         setRemoteConnected(mode === 'remote');
       });
-      return unsub;
     });
+    return () => { live = false; unsub?.(); };
   }, []);
 
   // Load paired devices on mount
@@ -2667,9 +2652,9 @@ export function ConnectToDesktopButton() {
   );
 }
 
-function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketplace, onPublishTheme, syncAutoOpen, onSyncAutoOpenHandled }: { open: boolean; onClose: () => void; onSendInput: (text: string) => void; onRunCommand?: (command: string) => void; onOpenThemeMarketplace?: () => void; onPublishTheme?: (slug: string) => void; syncAutoOpen?: boolean; onSyncAutoOpenHandled?: () => void }) {
+function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketplace, onPublishTheme, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled }: { open: boolean; onClose: () => void; onSendInput: (text: string) => void; onRunCommand?: (command: string) => void; onOpenThemeMarketplace?: () => void; onPublishTheme?: (slug: string) => void; syncAutoOpen?: boolean; onSyncAutoOpenHandled?: () => void; providersAutoOpen?: boolean; onProvidersAutoOpenHandled?: () => void }) {
   // Read at startup and refreshed quietly on each open, so opening never flashes "Loading..." (android-settings-data.ts).
-  const { loading, tier, setTier, aboutInfo, defaults, setDefaults } = useAndroidSettingsData(open);
+  const { loading, aboutInfo, defaults, setDefaults } = useAndroidSettingsData(open);
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
   const [showDonateConfirm, setShowDonateConfirm] = useState(false);
@@ -2683,25 +2668,18 @@ function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketpla
 
   // Sync remote connection state
   useEffect(() => {
+    // WHY: the unsubscribe used to be returned from the .then callback, which React ignores, so listeners leaked.
+    // Keep it and call it on unmount (and skip subscribing if we unmounted before the import finished).
+    let live = true;
+    let unsub: (() => void) | undefined;
     import('../platform').then(({ isRemoteMode, onConnectionModeChange }) => {
+      if (!live) return;
       setRemoteConnected(isRemoteMode());
-      const unsub = onConnectionModeChange((mode) => {
+      unsub = onConnectionModeChange((mode) => {
         setRemoteConnected(mode === 'remote');
       });
-      return unsub;
     });
-  }, []);
-
-  const handleSetTier = useCallback(async (newTier: string) => {
-    // Card #134 r4: a real failure (rejected, false or { ok:false }) now says so in a toast; the old tier stays shown.
-    try {
-      const result = await claude.android?.setTier?.(newTier);
-      if (result === false || (result && typeof result === 'object' && result.ok === false)) { announceFailed('change the plan tier', result?.error); return; }
-      setTier(newTier);
-      if (result?.restartRequired) {
-        // The bridge handles restart prompt natively
-      }
-    } catch (e) { announceFailed('change the plan tier', e); }
+    return () => { live = false; unsub?.(); };
   }, []);
 
   // Card #134 r4: see useDefaultsSaver.
@@ -2725,7 +2703,9 @@ function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketpla
         {/* Assistant settings sits right under Account (Destin, 2026-09-08) — the
             same row as desktop, with the pages the phone can serve today —
             General. (Originally added here as Q-6b, 2026-09-05.) */}
-        <AssistantSettingsRow platform="android" defaults={defaults} onDefaultsChange={handleDefaultsChange} />
+        {/* WHY autoOpen here too (iPhone sweep F-8): the phone's settings ignored the "go to provider settings" request, so an error card's
+            Open settings / Paste a new key landed on the top of Settings and the person had to find the key themselves. */}
+        <AssistantSettingsRow platform="android" defaults={defaults} onDefaultsChange={handleDefaultsChange} autoOpen={providersAutoOpen} autoOpenPage="cloud" onAutoOpenHandled={onProvidersAutoOpenHandled} />
 
         <ThemeButton onSendInput={onSendInput} onRunCommand={onRunCommand} onOpenMarketplace={onOpenThemeMarketplace} onPublishTheme={onPublishTheme} />
 
@@ -2733,14 +2713,10 @@ function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketpla
 
         <PerformanceButton />
 
-        <SyncSection autoOpen={syncAutoOpen} onAutoOpenHandled={onSyncAutoOpenHandled} />
-
-        {/* Tier & directories are local-only — hide when connected to remote desktop */}
-        {!remoteConnected && (
-          <>
-            <TierSelector tier={tier} onSetTier={handleSetTier} />
-          </>
-        )}
+        {/* WHY hidden where `cloudSync` is false (the iPhone, card #352; Destin 2026-12-12 "we can hide github for
+            now"): GitHub sync and Drive backup both need a program iOS cannot start, so every choice inside was a dead
+            end. Android keeps it. Bringing it back is card #352. */}
+        {getCapabilities().cloudSync && <SyncSection autoOpen={syncAutoOpen} onAutoOpenHandled={onSyncAutoOpenHandled} />}
 
         <ConnectToDesktopButton />
 
@@ -2758,7 +2734,8 @@ function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketpla
             </svg>
           }
           title="Help & feedback"
-          description="Tour, tips, feedback, contributing"
+          // No tour or tips on a phone (guide-state.ts guideOffHere), so the line does not offer them.
+          description="Feedback, contributing"
           onClick={() => setShowHelp(true)}
           // data-guide-anchor (on the wrapper below): the tour's last stop
           // presses this row to open the page it talks about. SettingRow
@@ -2848,6 +2825,10 @@ function DesktopSettings({ open, onSendInput, onRunCommand, hasActiveSession, ac
   const [remoteStatus, setRemoteStatus] = useState<RemoteStatus | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [passwordStatus, setPasswordStatus] = useState<'idle' | 'saving' | 'saved' | 'too-short'>('idle');
+  // WHY a held timer (found by verify under load, waiting-notice T5): the 2 s "Saved" reset below was never cancelled, so a panel closed
+  // inside those 2 s still ran it afterwards (and in a test, after the page was gone: "window is not defined").
+  const passwordResetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(passwordResetTimer.current), []);
   const [loading, setLoading] = useState(true);
   const [showAddDevice, setShowAddDevice] = useState(false);
   const [showSetupQR, setShowSetupQR] = useState(false);
@@ -2941,7 +2922,8 @@ function DesktopSettings({ open, onSendInput, onRunCommand, hasActiveSession, ac
       setConfig(prev => prev ? { ...prev, hasPassword: true, weakPassword: false } : prev);
       setNewPassword('');
       setPasswordStatus('saved');
-      setTimeout(() => setPasswordStatus('idle'), 2000);
+      clearTimeout(passwordResetTimer.current);
+      passwordResetTimer.current = setTimeout(() => setPasswordStatus('idle'), 2000);
     } catch (e) {
       console.warn('[remote] setting the password failed:', e);
       setPasswordStatus('idle');

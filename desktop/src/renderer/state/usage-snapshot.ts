@@ -26,7 +26,9 @@ export interface StatuslineStats {
   outputTokens: number | null;
   cacheReadTokens: number | null;
   cacheCreationTokens: number | null;
+  /** The window, not a count of what is in it: see contextUsedTokens. */
   contextTokens: number | null;
+  contextUsedTokens?: number | null;
   duration: number | null;
   apiDuration: number | null;
   linesAdded: number | null;
@@ -35,8 +37,9 @@ export interface StatuslineStats {
 
 /** Account-wide Claude subscription utilization, as read from the usage cache. */
 export interface SubscriptionUsage {
-  five_hour?: { utilization: number; resets_at: string };
-  seven_day?: { utilization: number; resets_at: string };
+  /** `utilization` null: an Antigravity limit named without a number. */
+  five_hour?: { utilization: number | null; resets_at: string };
+  seven_day?: { utilization: number | null; resets_at: string };
   /** Windows that are neither 5 hours nor 7 days long, tagged with their
    *  length in minutes. Only the ChatGPT plan reports these today (a free
    *  account has ONE 30-day window and nothing else — Phase 0, 2026-09-05);
@@ -65,7 +68,7 @@ export function pruneExpiredUsage(
   // One rule for every window: gone once its reset time is behind us; kept
   // when the reset is unknown or unparseable (guessing "expired" would hide a
   // real number).
-  const live = (win: { utilization: number; resets_at: string } | null | undefined) => {
+  const live = (win: { utilization: number | null; resets_at: string } | null | undefined) => {
     if (!win || win.utilization == null) return false;
     const t = win.resets_at ? Date.parse(win.resets_at) : NaN;
     return !(Number.isFinite(t) && t <= now);
@@ -130,7 +133,7 @@ export interface UsageSnapshotInput {
   /** Which plan `usage` belongs to. Absent → 'claude' (every caller before
    *  Sign in with ChatGPT). App picks the ChatGPT windows for a session bound
    *  to a 'chatgpt' provider (hooks/use-provider-type.ts). */
-  subscriptionPlan?: 'claude' | 'chatgpt';
+  subscriptionPlan?: 'claude' | 'chatgpt' | 'antigravity';
   /** True for a YouCoded-runtime session. Gates every native fallback below. */
   isNative: boolean;
   session: UsageSnapshotSession | undefined;
@@ -207,7 +210,8 @@ export function buildUsageSnapshot(input: UsageSnapshotInput): UsageSnapshot | n
   // exists from birth and says nothing on its own, so it has to have recorded
   // something first.
   const totalsCountAsPresent = isNative ? !!totals : totalsHaveContent;
-  if (!stats && ctx == null && !usage && !totalsCountAsPresent) return null;
+  // WHY an Antigravity chat always gets a card: null makes the typed /usage go to the model as a message, which spends the very quota it asks about.
+  if (!stats && ctx == null && !usage && !totalsCountAsPresent && subscriptionPlan !== 'antigravity') return null;
 
   // A brand-new native session starts at emptyTotals() — every field ZERO
   // before a single turn has run — so a zero here means "nothing measured yet",
@@ -239,13 +243,15 @@ export function buildUsageSnapshot(input: UsageSnapshotInput): UsageSnapshot | n
     // "Some counted work is METERED but has no published rate", which is NOT
     // the same as "free to run" (totals.anyFree) and must never be worded as one.
     costIsPartial: stats?.costUsd == null && !!totals?.anyUnpriced,
-    countsFromSessionTotals: !stats && !!totals,
+    // WHY not for Antigravity: the sentence promises specialists are counted, and agy does not say what its sub-agents spent.
+    countsFromSessionTotals: !stats && !!totals && subscriptionPlan !== 'antigravity',
     specialistRuns: totals?.specialistRuns ?? 0,
     inputTokens: fromTotals(totals?.inputTokens),
     outputTokens: fromTotals(totals?.outputTokens),
     cacheReadTokens: fromTotals(totals?.cacheReadTokens),
     cacheCreationTokens: fromTotals(totals?.cacheCreationTokens),
-    contextTokens: stats?.contextTokens ?? null,
+    // What the chat HOLDS: its one reader is the "freed N tokens" line, which the window's size made wrong.
+    contextTokens: stats?.contextUsedTokens ?? null,
     // Byte-for-byte the bar's own precedence (StatusBar.tsx's ContextPopup:
     // `contextPercent ?? nativeChips?.contextPct ?? null`). Written as one
     // expression on purpose — the bar and the card resolving context two
@@ -258,6 +264,8 @@ export function buildUsageSnapshot(input: UsageSnapshotInput): UsageSnapshot | n
     apiDuration: stats?.apiDuration ?? null,
     linesAdded: stats?.linesAdded ?? fromTotalLines(totals?.linesAdded),
     linesRemoved: stats?.linesRemoved ?? fromTotalLines(totals?.linesRemoved),
+    // WHY only without Claude Code's own count: that one covers every edit; the app's count leaves out edits too large to compare.
+    ...(stats?.linesAdded == null && totals?.largeChanges ? { largeChangesLeftOut: totals.largeChanges } : {}),
     fiveHourUtilization: usage?.five_hour?.utilization ?? null,
     fiveHourResetsAt: usage?.five_hour?.resets_at ?? null,
     sevenDayUtilization: usage?.seven_day?.utilization ?? null,

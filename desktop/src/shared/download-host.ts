@@ -24,6 +24,7 @@
 // Sending data out, config files, cookies from files, writing outside the project and variables
 // are already refused by riskyVariant (bash-risky-variants.ts) and are re-checked here.
 import { riskyVariant } from './bash-risky-variants';
+import { spend } from './work-limit';
 
 export type DownloadHostVerdict =
   // url = the one address as typed; followsRedirects = the command would follow links (so it must run guarded).
@@ -82,6 +83,7 @@ function unquoted(command: string): string {
 /** What website this single curl/wget download talks to, or why that cannot be said.
  *  null = not a curl/wget command at all. */
 export function downloadHostVerdict(command: string): DownloadHostVerdict | null {
+  spend(command.length);
   const list = words(command);
   const program = list[0];
   if (program !== 'curl' && program !== 'wget') return null;

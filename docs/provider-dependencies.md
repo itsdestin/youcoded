@@ -1,7 +1,8 @@
 # Provider Coupling Registry (cloud APIs + AI SDK)
 
 Tracks YouCoded's couplings to external model-provider APIs and the Vercel
-AI SDK, mirroring `cc-dependencies.md`. Populated starting Phase 1 (ADR 006
+AI SDK, mirroring `cc-dependencies.md`. Antigravity chats are a session provider of
+their own, not a model provider; their CLI coupling is in `agy-dependencies.md`. Populated starting Phase 1 (ADR 006
 in the youcoded-dev workspace).
 
 ## Pinned versions
@@ -188,7 +189,10 @@ Guards: `cloud-context.test.ts`, `chatgpt-oauth.test.ts`, and
 - **HF model search** —
   `https://huggingface.co/api/models?search=<q>&filter=gguf&sort=downloads&limit=30`.
   Fields consumed per row: `id` (string, required — rows without it are
-  skipped), `downloads` / `likes` (numbers, default 0 when absent). Parsed
+  skipped), `downloads` / `likes` (numbers, default 0 when absent),
+  `pipeline_tag` (optional string; a row whose task is plainly not chat —
+  speech, image, video, embeddings, classifiers — is dropped, and a row with
+  no tag is KEPT, since about a third of real chat repos carry none). Parsed
   DEFENSIVELY — a non-array response yields no hits. Consumer:
   `src/main/models/hf-client.ts`. (hf-client)
 - **HF repo tree** —
@@ -229,7 +233,7 @@ Guards: `cloud-context.test.ts`, `chatgpt-oauth.test.ts`, and
 - **DuckDuckGo HTML fallback** — `https://html.duckduckgo.com/html/?q=`. Scrape,
   not an API: `202` = rate-limited → honest error, SINGLE attempt, never retried
   (Apr–May 2025 breakage waves; see youcoded-dev
-  docs/active/investigations/2026-07-15-web-search-backends.md). OBSERVED
+  docs/archive/investigations/2026-07-15-web-search-backends.md). OBSERVED
   (2026-07-16): returned `200` (not rate-limited) with 10 results. Parses
   `result__a` anchors (+ `result__snippet` blocks). Hrefs are **indirect
   redirects, not direct**: `//duckduckgo.com/l/?uddg=<url-encoded target>&amp;rut=<hash>`
@@ -257,5 +261,5 @@ Guards: `cloud-context.test.ts`, `chatgpt-oauth.test.ts`, and
   a gap `@ai-sdk/openai-compatible` itself can't close) and for the
   non-vision pixel strip, neither of which #12621 addresses. Re-check on
   merge. Design: youcoded-dev
-  `docs/active/specs/2026-08-11-native-image-handling.md`. Consumer:
+  `docs/archive/specs/2026-08-11-native-image-handling.md`. Consumer:
   `src/main/harness/wire-adapter.ts`. (harness/wire-adapter)

@@ -1,4 +1,5 @@
-import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, safeStorage, screen, webContents, dialog, net } from 'electron';
+import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, screen, webContents, dialog, net } from 'electron';
+import { survivingMainWindow } from './surviving-main-window';
 import { useFetchForNetworkCheck } from './network-check';
 import { browserToolService, startBrowserSupport, stopBrowserSupport, wireBrowserSessionCleanup } from './assistant-browser/browser-main';
 import path from 'path';
@@ -31,11 +32,13 @@ import { WindowRegistry } from './window-registry';
 import { PendingAcquireQueue } from './pending-acquire';
 import { bindApp } from './ipc/app';
 import { bindWindow } from './ipc/window';
+import { pickLiveWindow } from './live-window';
 import { bindDetach } from './ipc/detach';
 import { bindBuddy } from './ipc/buddy';
 import { registerIpcHandlers, cachedBuddyHelperStatus, refreshBuddyHelperStatus, setBuddyHelperLostHandler } from './ipc-handlers';
 import { RemoteServer } from './remote-server';
 import { createRuntime, type NativeRuntime } from './create-runtime';
+import { agyAccountLocked } from './agy/account';
 import { createElectronPlatform, sendSyncEventToWindows } from './electron-platform';
 import { RemoteConfig } from './remote-config';
 import { LocalSkillProvider } from './skill-provider';
@@ -48,8 +51,9 @@ import { VITE_DEV_PORT } from '../shared/ports';
 import { wireDevLoadRecovery } from './dev-load-recovery';
 import { log, rotateLog } from './logger';
 import { startPluginOffSwitch } from './plugin-blocklist';
-import { applyWindowsUserToolsToEnv } from './prerequisite-installer';
+import { applyWindowsUserToolsToEnv, userLocalToolsBinDir } from './prerequisite-installer';
 import { isSmokeTest, reportWhenRendered } from './smoke-probe';
+import { watchDrawingStatus } from './drawing-status';
 import { hangDeps, installCrashDiagnostics, reportPreviousCrashes, wireWindowHangDiagnostics } from './crash-diagnostics';
 import { canDeliverToRenderer, sendToRenderer, wireRendererRecovery } from './renderer-recovery';
 import { registerThemeProtocol } from './theme-protocol';
@@ -61,6 +65,7 @@ import { refuseCloseForUnsaved, refuseQuitForUnsaved, watchUnsavedEdits } from '
 import { syncJournals } from './office/office-journal-sync';
 import { createCloseGate } from './window-close-gate';
 import { gatedQuit, onWillQuit, quitAfterTeardown, shutdownStep, requestInstallRestart, registerInstallExit, currentExitAction, takeUntrackForTeardown } from './app-restart';
+import { relaunchApp } from './linux-relaunch';
 import { createRestartToUpdate } from './update-restart';
 import { bindUpdateRestart } from './ipc/update';
 import { isAppPageUrl } from './app-navigation';
@@ -74,6 +79,7 @@ import { bindFirstRunManager } from './ipc/first-run';
 import { ChatGptAuth } from './providers/chatgpt-auth';
 import { experimentGuardForProfile, openLunaAuthBrowser } from './providers/luna-request-guard';
 import { SecretsStore } from './providers/secrets-store';
+import { getSecretStorage } from './providers/secret-storage';
 import { SyncService } from './sync-service';
 import { setSyncService, getSyncConfig } from './sync-state';
 // Cross-device sync spaces (spec 2026-07-03) — folder-based sync engine.
@@ -98,8 +104,8 @@ import { runSlugRepair } from './conversations/slug-repair';
 import { startChatsearchIndex, stopChatsearchIndex } from './chatsearch-index/index-service';
 import { startOutboxDrain, stopOutboxDrain, type OutboxBroadcast } from './chatsearch-index/outbox-drain';
 import { stopProjectWatchers } from './artifacts/project-watcher';
-// One-time cleanup of the legacy sync-service's slug-symlink aggregation (Plan 2c).
-import { sweepProjectSymlinks } from './conversations/symlink-sweep';
+// One-time cleanup of the legacy sync-service's slug-symlink aggregation.
+import { sweepProjectSymlinksOnce } from './conversations/symlink-sweep';
 import { startTagRegistry } from './conversations/tag-registry-service';
 // Welcome back (design 2026-09-24 §1): the per-install "sessions open at last
 // shutdown" list. Its own file (userData, never synced) — see T1's WHY there.
@@ -107,7 +113,7 @@ import { createWelcomeBackStore, type WelcomeBackStore } from './welcome-back-st
 // Welcome back (design §4, plan T3): the in-app quit warning's request/answer
 // state machine. Extracted so it can be unit-tested without a BrowserWindow —
 // see close-request-manager.ts's header WHY.
-import { createCloseRequestManager, applyCloseAnswer, UPDATE_REQUEST_KEY } from './close-request-manager';
+import { createCloseRequestManager, createUpdatePromptTracker, applyCloseAnswer, UPDATE_REQUEST_KEY } from './close-request-manager';
 import { randomUUID } from 'crypto';
 import { createAuthStore } from './marketplace-auth-store';
 import { registerMarketplaceApiHandlers } from './marketplace-api-handlers';
@@ -218,6 +224,9 @@ if (process.platform === 'win32') {
     // reads .bashrc — Claude Code and Terminal sessions could not find node.
     extraPaths.unshift(`${home}/.youcoded/node/bin`);
   }
+  // WHY: the GitHub CLI is installed into the YouCoded tools folder. Menu
+  // launchers never read .bashrc, so without this `gh` vanishes after relaunch.
+  extraPaths.push(userLocalToolsBinDir());
   process.env.PATH = `${extraPaths.join(path.delimiter)}${path.delimiter}${process.env.PATH}`;
 }
 
@@ -226,7 +235,7 @@ let mainWindow: BrowserWindow | null = null;
 // Module-level ref so createAppWindow's 'closed' handler can reach the buddy
 // manager (defined later inside the ready-handler closure). Assigned once
 // during setup; `createAppWindow` uses it to hide the buddy when the last main
-// window closes (spec §7.6).
+// window closes.
 //
 // WHY a concrete class, not an interface (2026-09-16): the `BuddyManager`
 // interface existed so a second, one-window "overlay" implementation could be
@@ -251,6 +260,7 @@ let welcomeBackStore: WelcomeBackStore | undefined;
 const closeRequests = createCloseRequestManager({
   genId: () => randomUUID(),
 });
+const updatePromptTracker = createUpdatePromptTracker(closeRequests);
 // Plan 2b Task 8: the conversation-lease client + this install's device identity.
 // Constructed inside createWindow (before registerIpcHandlers) but referenced
 // again in the app-ready sync block, so they live at module scope. The holder
@@ -338,7 +348,7 @@ startPluginOffSwitch(skillProvider, () => sessionManager.broadcastReloadPlugins(
 void (async () => {
   await skillProvider.repairPackageVersions();
   // Fire-and-forget: install bundled plugins if missing. Silent retry on
-  // every launch. See docs/superpowers/specs/2026-04-20-bundled-default-plugins-design.md.
+  // every launch. See docs/archive/specs/2026-04-20-bundled-default-plugins-design.md.
   void skillProvider.ensureBundledPluginsInstalled();
 })();
 
@@ -355,7 +365,7 @@ const commandProvider = new CommandProvider(
 
 // When skills change (plugin install/uninstall), invalidate the command
 // cache so skill-name dedup re-evaluates.
-skillProvider.setCacheInvalidationListener(() => commandProvider.invalidateCache());
+skillProvider.addCacheInvalidationListener(() => commandProvider.invalidateCache());
 // WHY (2026-10-01 one-core R5-2): the remote snapshot provider that used to be passed here (a copy of every window's chat
 // state, requestMergedChatSnapshot) is gone: a phone fills each session from the computer's record through `session:open`.
 // WHY (2026-09-29 one-core R1): built once in createWindow, read by RemoteServer through an accessor
@@ -565,7 +575,7 @@ function recomputeAndBroadcastAttention(): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) win.webContents.send(IPC.SESSION_ATTENTION_SUMMARY, summary);
   }
-  // Dock/peek activity signal: attention pops a peeking buddy out (spec §6.2).
+  // Dock/peek activity signal: attention pops a peeking buddy out.
   buddyManagerRef?.setAttentionNeeded(anyNeedsAttention);
   // A reply that finishes while the buddy chat is showing it was seen as it arrived.
   tellOwnerSeenInBuddy(summary);
@@ -681,6 +691,10 @@ function createAppWindow(opts?: { x?: number; y?: number; width?: number; height
   const win = new BrowserWindow({
     width: buddyDimensions.width ?? opts?.width ?? 1200,
     height: buddyDimensions.height ?? opts?.height ?? 800,
+    // WHY a minimum width (narrow-screens round 6, Destin: "the window should block itself from being made
+    // smaller to prevent overlap"): below ~340px the top bar's ☰, name, terminal switch and window buttons
+    // can no longer sit side by side. Buddy windows size themselves and keep no minimum.
+    minWidth: opts?.buddy ? undefined : 340,
     x: opts?.x,
     y: opts?.y,
     icon,
@@ -909,7 +923,7 @@ function createAppWindow(opts?: { x?: number; y?: number; width?: number; height
   const forgetPage = () => {
     // WHY: page-specific work dies on reload, but session ownership must survive.
     closeRequests.dropFor(wid);
-    if (win === mainWindow) closeRequests.dropFor(UPDATE_REQUEST_KEY); // its Restart-to-update prompt died with the page
+    updatePromptTracker.forget(wid); // its Restart-to-update prompt, if this window was showing it, died with the page
     pendingAcquire.suspend(wid);
     nativeRuntime?.fills.forget(`w${wid}`);
     cancelWindowHandoffs(wid);
@@ -920,6 +934,8 @@ function createAppWindow(opts?: { x?: number; y?: number; width?: number; height
     if (details?.isMainFrame && !details.isSameDocument) forgetPage();
   });
   win.webContents.on('render-process-gone', forgetPage);
+  // WHY: a window closed with the update question open must not leave it pending forever.
+  win.on('closed', () => updatePromptTracker.forget(wid));
   // The close: the last window's unsaved files, then the sessions prompt (window-close-gate.ts).
   const closeGate = createCloseGate({
     buddy: !!opts?.buddy,
@@ -948,7 +964,7 @@ function createAppWindow(opts?: { x?: number; y?: number; width?: number; height
       });
     },
     // The gate passes the sessions owned when the person confirmed AND still owned now: one
-    // dragged away meanwhile (review T3) or started later (fix round 8) is never ended.
+    // dragged away meanwhile (review T3) or started later is never ended.
     apply: (answer, ids) => applyCloseAnswer(answer, ids, {
       untrack: (sid) => welcomeBackStore?.untrack(sid),
       destroySession: (sid) => sessionManager.destroySession(sid),
@@ -1041,7 +1057,9 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
     delay: (ms) => new Promise((r) => setTimeout(r, ms)),
   });
 
-  // Sign in with ChatGPT (backend design 2026-09-05 §1, §6). The kill switch, read once:
+  // Sign in with ChatGPT (backend design 2026-09-05 §1, §6). The kill switch
+  // (read here for the account object; also read in create-runtime.ts, headless-boot.ts, preload.ts
+  // and remote-server.ts — corrected 2026-12 hygiene, it was never "read once"):
   // YOUCODED_CHATGPT=0 turns the whole feature off. Built HERE, after the dev-profile userData
   // override near the top of this file and never beside `remoteServer` (built before that override:
   // an instance there would read/write the BUILT app's native-secrets.json and chatgpt-account.json
@@ -1067,7 +1085,10 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
   });
 
   // One-core R1: the runtime is built where registerIpcHandlers used to build it inline; both doors get this one.
-  nativeRuntime = createRuntime({ userDataDir: app.getPath('userData'), appVersion: app.getVersion(), platform, chatgptAuth, sessionManager, browser: browserToolService() });
+  nativeRuntime = createRuntime({ userDataDir: app.getPath('userData'), appVersion: app.getVersion(), platform, chatgptAuth, sessionManager, browser: browserToolService(),
+    agyAccountLocked: agyAccountLocked(app.isPackaged, process.env) });
+  // Slice 4: a skills change keeps Antigravity's copy current (no-op until an Antigravity chat has ever started).
+  { const runtimeForSkills = nativeRuntime; skillProvider.addCacheInvalidationListener(() => runtimeForSkills.agy.noteSkillsChanged()); }
   const ipcWiring = registerIpcHandlers(ipcMain, sessionManager, mainWindow, skillProvider, commandProvider, hookRelay, remoteConfig, remoteServer, windowRegistry,
     { client: leaseClient, setHolderTakeover: (fn) => { holderTakeoverRef.fn = fn; }, requester,
       deviceId: deviceIdentity.id, machineId: machineIdentity?.id ?? '' },
@@ -1109,7 +1130,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
             // nudge — and the old Claude-only check would have locked out a
             // ChatGPT-only install (every launch), an install running on an
             // OpenRouter key, and anyone whose `claude` CLI broke. Order is
-            // load-bearing: the two LOCAL reads first, the `claude auth status`
+            // load-bearing: the LOCAL reads first, the `claude auth status`
             // spawn last, so a signed-in ChatGPT account never pays for it.
             // chatgptAuth is read directly (not via the registry row) so the
             // kill switch, which removes the row, cannot lock anyone out either.
@@ -1117,6 +1138,7 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
             const usable = await setupIsUsable({
               isSignedIn: () => chatgptAuth!.isSignedIn(),
               hasUsableProvider,
+              antigravitySignedInLastTime: () => nativeRuntime!.agy.signedInLastTime(),
               detectAuth,
             });
             if (usable) return { currentStep: 'COMPLETE' };
@@ -1183,7 +1205,8 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
     if (skip) return; // an auto-approved ask never reached any window
     const ownerId = windowRegistry.getOwner(sessionId);
     const win = ownerId != null ? windowFromWcId(ownerId) : null;
-    const target = win && !win.isDestroyed() ? win : (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null);
+    const target = win && !win.isDestroyed() ? win : survivingMainWindow(mainWindow, windowRegistry, windowFromWcId);
+    // WHY: window 1 may be closed while another window is open; fall back to a surviving main window so an ownerless session's hook still lands.
     for (const wid of hookWindowTargets(args[0] as { type?: string }, target ? target.webContents.id : null, windowRegistry.getSubscribers(sessionId))) {
       const w = windowFromWcId(wid);
       const deliver = () => { if (w && !w.isDestroyed()) w.webContents.send(channel, ...args); };
@@ -1293,8 +1316,10 @@ function bindWindowPlumbing() {
     service: () => getUpdateService(),
     allSessionIds: () => windowRegistry.getWindowIds().flatMap((id) => windowRegistry.sessionsForWindow(id)),
     ask: async (count) => {
-      const win = mainWindow;
-      if (!win || win.isDestroyed() || !canDeliverToRenderer(win.webContents)) return { close: false };
+      // WHY pickLiveWindow: window 1 may be closed while another stays open; the dead reference hid the prompt.
+      const win = pickLiveWindow(null, mainWindow);
+      if (!win || !canDeliverToRenderer(win.webContents)) return { close: false };
+      updatePromptTracker.shownIn(win.webContents.id);
       return closeRequests.request(UPDATE_REQUEST_KEY, count, (push) => sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST, [push]), { reason: 'update' });
     },
     shuttingDown: () => !!shuttingDown,
@@ -1328,6 +1353,13 @@ if (!app.isPackaged && process.env.YOUCODED_DEVTOOLS_PORT) {
   app.commandLine.appendSwitch('remote-debugging-port', process.env.YOUCODED_DEVTOOLS_PORT);
 }
 
+// Dev-only: YOUCODED_SOFTWARE_DRAWING=1 makes a dev instance draw everything on the processor, as the app does after the
+// graphics chip resets or on hardware with no usable graphics. WHY (2026-12-12, card #351): the owner's laptop fell back to
+// processor drawing and became unusable; this reproduces that state on demand in a test copy. Same double gate as above.
+if (!app.isPackaged && process.env.YOUCODED_SOFTWARE_DRAWING === '1') {
+  app.disableHardwareAcceleration();
+}
+
 // NOTE — do NOT add `--disable-features=EvictionThrottlesDraw` here for a
 // transparent window (2026-07-23 lesson from the since-deleted buddy overlay,
 // full matrix in the workspace's
@@ -1345,6 +1377,13 @@ if (!app.isPackaged && process.env.YOUCODED_DEVTOOLS_PORT) {
 // it and keeps the app alive rather than exiting silently.
 void app.whenReady().then(async () => {
   perfMark('main:when-ready');
+  // WHY: tell every window when drawing moves off (or back onto) the graphics chip mid-run — a reset that ends in
+  // processor drawing — so the Reduce visual effects offer can appear then too (drawing-status.ts, card #351).
+  watchDrawingStatus((withoutGpu) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send(IPC.PERFORMANCE_DRAWING_CHANGED, { withoutGpu });
+    }
+  });
   // WHY here, before createWindow: the first window's did-finish-load must find the recorder.
   hitchRecorder = startHitchRecorder({
     userDataDir: app.getPath('userData'), appVersion: app.getVersion(), isPackaged: app.isPackaged, ipcMain,
@@ -1600,10 +1639,10 @@ void app.whenReady().then(async () => {
   // Accounts Phase 2 — social graph (friends/requests/blocks) IPC. Shares the
   // same token-bound auth store; handlers live in a sibling module to keep the
   // account file focused on auth + marketplace writes. windowRegistry +
-  // remoteServer let the presence relay (Task 6) reach every local window and
+  // remoteServer let the presence relay reach every local window and
   // any connected remote browser.
   startSocial(marketplaceAuthStore, windowRegistry, remoteServer);
-  // Games arcade scores (spec §6.1). Same token-bound store; its own module for
+  // Games arcade scores. Same token-bound store; its own module for
   // the same reason social has one — the account file stays about auth.
   initArcadeOps(marketplaceAuthStore);
   // Voice typing (design 2026-09-05). WITHOUT THIS LINE the six `voice:*`
@@ -1782,7 +1821,7 @@ void app.whenReady().then(async () => {
   // WHY (2026-10-01 one-core R3-8): every buddy:* channel is a table entry (main/ipc/buddy.ts), including the consent gate
   // (design section 5: a decline means no buddy at all, enforced where the buddy is shown, not in the settings screen) and
   // the desktop capture. They lean on the window manager and registry built here, handed over once.
-  bindBuddy({ buddyManager, windowRegistry, getMainWindow: () => mainWindow });
+  bindBuddy({ buddyManager, windowRegistry, getMainWindow: () => survivingMainWindow(mainWindow, windowRegistry, windowFromWcId) });
 
   // Wire the attention:report / attention:get-summary channels. Renderers push per-session states; module-scope
   // attentionReports + debouncedBroadcastAttention aggregate and fan out the summary. The Map and debouncer are module-scope so
@@ -1820,7 +1859,9 @@ void app.whenReady().then(async () => {
   // read it via getGithubClient().
   setGithubClient(createGithubClient({
     storageDir: app.getPath('userData'),
-    safeStorage,
+    // WHY getSecretStorage, not Electron's safeStorage: on Linux its first wallet call is made by a helper process, so reading
+    // the token at launch never freezes the app (recoverable-safe-storage.ts). Same ciphertext either way.
+    safeStorage: getSecretStorage(),
     log: (m) => log('INFO', 'GithubClient', m),
   }));
 
@@ -1829,7 +1870,7 @@ void app.whenReady().then(async () => {
   // sync. Wire the remote broadcaster first so engine events fired during the
   // initial reconcile still reach any already-connected remote clients.
   setSyncSpacesRemoteBroadcaster((e) => remoteServer.broadcast({ type: 'syncspaces:event', payload: e }));
-  // SyncHub (Plan 1b) reads the marketplace token to auth its WebSocket. Reuse
+  // SyncHub reads the marketplace token to auth its WebSocket. Reuse
   // the same auth store the social/marketplace handlers own; getToken() is read
   // lazily per-connect so sign-in/out mid-session is picked up without a restart.
   // Must be set before startSyncSpaces so a sync enabled at boot can connect.
@@ -1873,7 +1914,7 @@ void app.whenReady().then(async () => {
     machineIdentity?.id ?? null,
   ).catch(e => log('ERROR', 'Main', 'SyncSpaces start failed', { error: String(e) }));
 
-  // Device registry (spec §10a, Plan 2b): stamp this MACHINE's record (friendly
+  // Device registry: stamp this MACHINE's record (friendly
   // name + lastSeen) on launch so the "Your devices" list is never empty. No-op
   // when sync is off (no personal root yet).
   //
@@ -1914,24 +1955,24 @@ void app.whenReady().then(async () => {
   // repair is the longest thing a launch does (logs: 16-24 s every launch).
   perfMark('bg:conversation-store:start');
   startConversationStore({ pauseSweeps: true })
-    .then(() => { perfMark('bg:slug-repair:start'); return runSlugRepair(); })   // idempotent; runs with the sweeps quiesced (spec §6)
+    .then(() => { perfMark('bg:slug-repair:start'); return runSlugRepair(); })   // idempotent; runs with the sweeps quiesced
     .catch(e => log('ERROR', 'Main', 'ConversationStore start / slug repair failed', { error: String(e) }))
     .finally(() => { perfMark('bg:slug-repair:done'); resumeSweeps(); });
 
-  // One-time symlink sweep (Plan 2c): the legacy SyncService.aggregateConversations()/
-  // rewriteProjectSlugs() (deleted this release) left ~hundreds of symlinks/junctions
-  // in ~/.claude/projects/. Deleting the creators does NOT remove links already on
-  // disk — this sweep does. lstat-only, removes ONLY symlinks/junctions, never real
-  // files. Idempotent (0 removals after the first run), so no once-marker is needed.
-  // Detached so ~hundreds of lstats never block startup. The 2a reconciler's own
-  // symlink-skip (conversations/reconciler.ts) stays as a harmless defense.
+  // One-time symlink sweep: the legacy SyncService.aggregateConversations()/
+  // rewriteProjectSlugs() (deleted) left ~hundreds of symlinks/junctions in
+  // ~/.claude/projects/. Deleting the creators does NOT remove links already on
+  // disk — this sweep does. lstat-only; removes slug-level links and *.jsonl links
+  // inside a slug dir, never real files. WHY a marker (userData): it must not keep
+  // deleting links the user makes later. Detached so lstats never block startup.
+  // The 2a reconciler's own symlink-skip (conversations/reconciler.ts) stays as defense.
   setImmediate(() => {
-    try {
-      const { removed, failed } = sweepProjectSymlinks(path.join(os.homedir(), '.claude', 'projects'));
-      log('INFO', 'Main', 'Legacy slug-symlink sweep complete', { removed, failed });
-    } catch (e) {
-      log('ERROR', 'Main', 'Legacy slug-symlink sweep failed', { error: String(e) });
-    }
+    sweepProjectSymlinksOnce(
+      path.join(os.homedir(), '.claude', 'projects'),
+      path.join(app.getPath('userData'), 'legacy-symlink-sweep.done'),
+    )
+      .then(({ removed, failed, skipped }) => { if (!skipped) log('INFO', 'Main', 'Legacy slug-symlink sweep complete', { removed, failed }); })
+      .catch(e => log('ERROR', 'Main', 'Legacy slug-symlink sweep failed', { error: String(e) }));
   });
 
   // Tag registry (design §"Storage & sync layout") — same Personal sync space,
@@ -1984,7 +2025,7 @@ wireBrowserSessionCleanup(sessionManager);
 // describing a window that runShutdown() is about to tear down anyway.
 function settlePendingCloseRequests(): void {
   closeRequests.settleAll((windowId, requestId) => {
-    const win = windowId === UPDATE_REQUEST_KEY ? mainWindow : windowFromWcId(windowId); // the update prompt is shown in the main window
+    const win = windowId === UPDATE_REQUEST_KEY ? pickLiveWindow(null, mainWindow) : windowFromWcId(windowId); // the update prompt is shown in the main window
     if (win && !win.isDestroyed()) sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST_CANCELLED, [{ requestId }]);
   });
 }
@@ -2017,10 +2058,11 @@ async function runShutdown(): Promise<void> {
   // an unflushed write just means that one session's offer is a run stale,
   // not lost (the desktop-lifecycle `open` entry it came from is harmless).
   await Promise.race([
-    Promise.all([welcomeBackStore?.flush(), hitchRecorder?.stop(), flushDebouncedJsonWrites()]),
+    // WHY remoteServer: the paired-phone list now saves in the background; quit waits for it like the other stores.
+    Promise.all([welcomeBackStore?.flush(), hitchRecorder?.stop(), flushDebouncedJsonWrites(), remoteServer.flushPairedDevices()]),
     new Promise<void>((r) => setTimeout(r, 1_000)),
   ]).catch(() => {});
-  // Office: a save mid-translation finishes (≤5 s), then the temp base goes; unsaved edits stay in their recovery journals (Task 8). Awaited last.
+  // Office: a save mid-translation finishes (≤5 s), then the temp base goes; unsaved edits stay in their recovery journals. Awaited last.
   const officeQuit = shutdownStep('Office', quitOfficeSessions);
   const browserStopped = shutdownStep('browser', stopBrowserSupport);
   // Capture the engine-stop promise: cleanup() starts llama-server teardown and we
@@ -2098,7 +2140,7 @@ app.on('before-quit', (e) => {
   }).catch(() => {});
 });
 registerInstallExit((relaunch, appRelaunch) => peekUpdateService()?.runExitInstall(relaunch, appRelaunch, systemShutdown));
-app.on('will-quit', () => onWillQuit(() => app.relaunch())); // a restart relaunches only now (app-restart.ts)
+app.on('will-quit', () => onWillQuit(() => relaunchApp())); // a restart relaunches only now (app-restart.ts)
 
 // Route 3: OS shutdown, logout, `kill`, or Ctrl+C in a dev terminal. These
 // never reach Electron's quit events at all, so they need their own hook.

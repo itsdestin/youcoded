@@ -2,7 +2,7 @@
  * The YouCoded name with its tagline stacked under it — setup's logo (deck first-run-6
  * P6-2, no icon). The side-by-side lockup with the icon and the stacked one with the icon
  * were tried on setup and dropped; the approved drawings stay in the brand session's
- * boards (workspace docs/active/design/2026-10-01-brand-identity-v2).
+ * boards (workspace docs/archive/design/2026-10-01-brand-identity-v2).
  */
 export function BrandWordmark({ size, tagline }: { size: number | string; tagline: 'stack' | 'none' }) {
   // WHY em units: setup passes a size that follows the window (a CSS clamp), so every

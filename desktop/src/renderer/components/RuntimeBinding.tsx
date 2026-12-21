@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getCapabilities } from '../platform';
 import { PRESETS } from '../../shared/harness-manifest';
+import { NO_FOLDER_CWD } from '../../shared/no-folder';
 import { ErrorState, FieldError, FoldRow, Pill, SettingRow, Toggle } from './ui';
 import { plainMessage } from '../utils/ipc-error';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
@@ -12,7 +13,10 @@ export type PresetId = 'assistant' | 'coder';
 
 /** Spec §3.4 heuristic: a project folder set at form-open → Coder, else Assistant.
  *  Both new-session forms seed the preset from this until the user picks one. */
-function defaultPresetFor(cwd: string): PresetId { return cwd.trim() ? 'coder' : 'assistant'; }
+// WHY "No folder" counts as no folder (iPhone sweep, items 4/F-7): its sentinel is a non-empty string, so the phone's first
+// form (which opens on "No folder") read as "a folder is set" and pre-picked Coder, while the drawer's form (empty) pre-picked
+// Assistant. "No folder" means just chat — Assistant by this very heuristic.
+export function defaultPresetFor(cwd: string): PresetId { return cwd.trim() && cwd !== NO_FOLDER_CWD ? 'coder' : 'assistant'; }
 
 // Preset lifecycle (spec §3.4): follow the folder heuristic (folder set → Coder,
 // empty → Assistant) UNTIL the user explicitly picks a card, then latch. Lifted
@@ -75,7 +79,8 @@ export function usePreset({ active, cwd }: { active: boolean; cwd: string }): {
 // can hide ITS OWN Claude-alias model selector when the native runtime is chosen
 // (that selector's styling differs per form, so it stays form-local).
 
-export type Runtime = 'claude' | 'native';
+// WHY three: 'antigravity' is a chat run by Antigravity's own agent (no PTY, no YouCoded harness); the form carries no binding for it.
+export type Runtime = 'claude' | 'native' | 'antigravity';
 export interface Binding { providerId: string; modelId: string }
 
 interface ProviderRow { id: string; type: string; label: string; ready: boolean }
@@ -96,6 +101,11 @@ export function loadLastBinding(): Binding | null {
 // Persist the effective binding on a successful native create (both forms call this).
 export function persistLastBinding(binding: Binding): void {
   try { localStorage.setItem('youcoded-last-binding', JSON.stringify(binding)); } catch { /* storage full/blocked — non-fatal */ }
+}
+
+/** The remembered model can no longer start. */
+export function forgetLastBinding(): void {
+  try { localStorage.removeItem('youcoded-last-binding'); } catch { /* benign: storage blocked, so nothing was remembered either */ }
 }
 
 // Native runtime is gated on the screen's `nativeSessions` capability — with a single
@@ -135,17 +145,25 @@ function isNativeSupported(): boolean {
 // replaces it is honest and reaches the same place in one tap — the model menu
 // says "You have not set up any model providers." and offers Add provider,
 // which opens Assistant settings (ModelPicker, P-3).
+//
+// WHY 'native' ALWAYS WHERE NO PROGRAM CAN RUN (2026-11-25, iPhone app, card #89): Claude Code is a program, and an
+// iPhone that cannot run Claude Code has none (capabilities.claudeCode). There the base state cannot be 'claude': a form opening on
+// "Sonnet · Claude Code" offers a session that can never start (seen when setup was skipped, so nothing had stored
+// 'native'). This is not the substitution the rule above forbids — no engine the person chose is being replaced; the
+// one engine that cannot exist on the device is simply never the starting point.
 export function defaultRuntime(): Runtime {
+  if (!getCapabilities().claudeCode) return 'native';
   try {
-    if (localStorage.getItem('youcoded-runtime-default') === 'native') return 'native';
+    const saved = localStorage.getItem('youcoded-runtime-default');
+    if (saved === 'native' || saved === 'antigravity') return saved;
   } catch { /* storage blocked -- fall through to the base state */ }
   return 'claude';
 }
 
 // The ONLY writer of the runtime-default key (the ast-grep rule
 // runtime-default-key-single-owner pins that). The
-// first-run completion path calls it with 'native' when setup finished through
-// ChatGPT; nothing else should decide the install-wide default.
+// first-run completion path (remember-setup-choice.ts) calls it with the assistant setup ended on;
+// nothing else should decide the install-wide default.
 export function persistRuntimeDefault(runtime: Runtime): void {
   try { localStorage.setItem('youcoded-runtime-default', runtime); } catch { /* storage full/blocked -- non-fatal */ }
 }
@@ -259,7 +277,8 @@ export function useNativeBinding({ active, runtime, binding, setBinding }: {
   // providerId guard) so a stale id on a still-ready provider whose catalog no
   // longer lists it can't create a session bound to a model the <select> can't
   // display. Freeform ids pass through as typed.
-  const selectedModelId = !binding
+  // An empty modelId = setup chose the provider before its models were known: again a starting point, so that provider's first model.
+  const selectedModelId = !binding?.modelId
     ? (providerModels[0]?.id ?? '')
     : ((binding.providerId === selectedProviderId && binding.modelId
         && (needsFreeformModel || providerModels.some((m) => m.id === binding.modelId)))
@@ -402,7 +421,14 @@ export function NativeExtras({ nb, preset, onPreset }: {
               // WHY a pill now (small-fixes-2#SF2-10, "fix-next"): the per-theme amber/red TEXT
               // above was still status colour in words, which the guide rules out. Same words, in a
               // status pill whose tint carries the amber/red — Local models' fit pills (SF2-9).
-              <Pill tone={nb.memVerdict.verdict === 'too-large' ? 'danger' : 'warning'}>
+              // WHY these overrides (card #333 round 3, Destin's screenshot: the words ran past the pill's border, clipped
+              // "...in availabl", and the chevron sat on its edge): a Pill never wraps and never shrinks, which is right
+              // for a one-word badge and wrong for a sentence in a narrow popup. Here it may wrap onto a second line
+              // inside its own border (a softer corner, since a full pill shape looks wrong around two lines) and stays
+              // inside the row's text column, which already stops short of the chevron. Broken the same way on master:
+              // none of Pill, FoldRow, SettingRow or this file differs from it.
+              <Pill tone={nb.memVerdict.verdict === 'too-large' ? 'danger' : 'warning'}
+                className="max-w-full !whitespace-normal !rounded-lg text-left leading-snug py-0.5">
                 {nb.memVerdict.verdict === 'too-large' ? 'This model is too large for this computer' : 'This model may not fit in available memory'}
               </Pill>
             )}

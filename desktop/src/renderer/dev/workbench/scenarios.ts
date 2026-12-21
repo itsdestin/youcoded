@@ -16,6 +16,8 @@ export type ScenarioId =
   // (Claude Code); the other four reuse wb-2 (native) with different totals —
   // see STATUSBAR_TOTALS_OVERRIDE in seed-chat.ts for the exact numbers.
   | 'statusbar-cc' | 'statusbar-local' | 'statusbar-metered' | 'statusbar-unpriced' | 'statusbar-delegated'
+  // The /usage card of a chat with one edit too large to count (wb-2 alone; totals in seed-chat.ts).
+  | 'usage-large-change'
   // Landing-page embed + its recorded loops (site/1.3-rebuild).
   | 'site'
   // Welcome back (design 2026-09-24): a cold start after a crash — nothing in
@@ -27,7 +29,7 @@ export type ScenarioId =
 
 export const SCENARIO_IDS: readonly ScenarioId[] = [
   'default', 'empty', 'no-providers', 'refused', 'stress',
-  'statusbar-cc', 'statusbar-local', 'statusbar-metered', 'statusbar-unpriced', 'statusbar-delegated',
+  'statusbar-cc', 'statusbar-local', 'statusbar-metered', 'statusbar-unpriced', 'statusbar-delegated', 'usage-large-change',
   'site', 'welcome-back', 'returning',
 ];
 
@@ -325,6 +327,7 @@ export function seed(scenario: ScenarioId): MockState {
     case 'statusbar-metered':
     case 'statusbar-unpriced':
     case 'statusbar-delegated':
+    case 'usage-large-change':
       return { ...base, sessions: base.sessions.filter((s) => s.id === 'wb-2') };
     case 'welcome-back':
       // Rows 0–2 and 4: a Claude Code row, a native row whose model IS set up

@@ -1442,7 +1442,13 @@
         }
       }
     ],
-    "page": null
+    "page": {
+      "type": "NATIVE_SESSION_ERROR",
+      "sessionId": "s1",
+      "timestamp": 1700,
+      "message": "boom",
+      "uuid": "u-session-error"
+    }
   },
   "session-error with code and usage": {
     "app": [
@@ -1474,7 +1480,18 @@
         }
       }
     ],
-    "page": null
+    "page": {
+      "type": "NATIVE_SESSION_ERROR",
+      "sessionId": "s1",
+      "timestamp": 1700,
+      "message": "boom",
+      "errorCode": "openrouter-key-rejected",
+      "uuid": "u-session-error",
+      "usage": {
+        "inputTokens": 10,
+        "outputTokens": 5
+      }
+    }
   },
   "session-error without text": {
     "app": [
@@ -1500,7 +1517,13 @@
         }
       }
     ],
-    "page": null
+    "page": {
+      "type": "NATIVE_SESSION_ERROR",
+      "sessionId": "s1",
+      "timestamp": 1700,
+      "message": "The model request failed.",
+      "uuid": "u-session-error"
+    }
   },
   "skill-invoked full": {
     "app": [
@@ -1956,6 +1979,41 @@
     }
   },
   "model-switch subagent-stamped": {
+    "app": [],
+    "buddy": [],
+    "page": null
+  },
+  "peer-delivery held": {
+    "app": [
+      {
+        "via": "batch",
+        "action": {
+          "type": "PEER_DELIVERY",
+          "sessionId": "s1",
+          "msgId": "a1f910bd-da5f",
+          "state": "held"
+        }
+      }
+    ],
+    "buddy": [
+      {
+        "via": "batch",
+        "action": {
+          "type": "PEER_DELIVERY",
+          "sessionId": "s1",
+          "msgId": "a1f910bd-da5f",
+          "state": "held"
+        }
+      }
+    ],
+    "page": {
+      "type": "PEER_DELIVERY",
+      "sessionId": "s1",
+      "msgId": "a1f910bd-da5f",
+      "state": "held"
+    }
+  },
+  "peer-delivery without id": {
     "app": [],
     "buddy": [],
     "page": null

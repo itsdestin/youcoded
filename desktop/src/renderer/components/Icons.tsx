@@ -26,6 +26,29 @@ export function TerminalIcon({ className = 'w-4 h-4' }: IconProps) {
   );
 }
 
+/** A robot head with ears: the Subagents / Specialists chip at rest (Destin picked it from drawn options, 2026-12-19). */
+export function SubagentsIcon({ className = 'w-4 h-4' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="5" y="6" width="14" height="13" rx="3.5" />
+      <path d="M1.8 11v3.5M22.2 11v3.5" />
+      <circle cx="9.4" cy="12.5" r="1.7" fill="currentColor" stroke="none" />
+      <circle cx="14.6" cy="12.5" r="1.7" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+/** A prompt in a window: the Commands chip at rest. WHY not TerminalIcon: that one is drawn for the 16px view buttons, and
+ *  its thinner lines fade at the chip's 12px beside SubagentsIcon. */
+export function CommandsIcon({ className = 'w-4 h-4' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="4" width="20" height="16" rx="2.5" />
+      <path d="M6.5 9l3.5 3-3.5 3M12.5 15H17" />
+    </svg>
+  );
+}
+
 /** Chat icon — speech bubble with three dots */
 export function ChatIcon({ className = 'w-4 h-4' }: IconProps) {
   return (
@@ -165,6 +188,15 @@ export function FailIcon({ className = 'w-4 h-4' }: IconProps) {
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" opacity="0.6">
       <circle cx="12" cy="12" r="9" strokeWidth="1.5" />
       <path d="M9 9 L15 15 M15 9 L9 15" strokeWidth="2" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/** Status: over, and nobody said how (Antigravity's sub-agents) — StoppedIcon's circle with nothing in it: no tick, cross or stop. */
+export function EndedIcon({ className = 'w-4 h-4' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" opacity="0.6" data-icon="ended">
+      <circle cx="12" cy="12" r="9" strokeWidth="1.5" />
     </svg>
   );
 }
@@ -377,8 +409,7 @@ export function ThemeMascot({ variant, fallback: Fallback, className = 'w-6 h-6'
         className={className}
         aria-hidden="true"
         style={{
-          // Map theme tokens onto the rig tint contract (wecoded-themes
-          // mascots/README.md): --rig-accent/-on-accent/-line.
+          // Map theme tokens onto the rig tint contract (wecoded-themes/mascots/README.md): --rig-accent/-on-accent/-line.
           ['--rig-accent' as string]: 'var(--accent)',
           ['--rig-on-accent' as string]: 'var(--on-accent)',
           ['--rig-line' as string]: 'var(--fg)',

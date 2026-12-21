@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import os from 'os';
 import fs from 'fs';
 import path from 'path';
+import { spawn } from 'child_process';
 import { SessionManager, resolveShellCommand, shellDisplayName, prepareRunInTerminal } from '../src/main/session-manager';
 import * as sessionManagerModule from '../src/main/session-manager';
 import { createTransferredExitGate } from '../src/main/conversations/handoff-exit';
@@ -48,6 +49,55 @@ describe('queue worker transaction calls', () => {
       receive({ type: 'queue-worker-result', requestId: sent.requestId, attemptId: command.attemptId, status: 'owned' });
       expect(await pending).toEqual({ status: 'owned' });
       expect(mockWorker.off).toHaveBeenCalled();
+    } finally { manager.destroyAll(); }
+  });
+});
+
+describe('launch gate (phone backend opens its door before its start-up chores finish)', () => {
+  beforeEach(() => { vi.clearAllMocks(); mockWorker.on = vi.fn(captureOn); });
+
+  it('holds the program and its input until the chores settle, then starts it with the pipe name the chores chose', async () => {
+    const manager = new SessionManager();
+    try {
+      let finish!: () => void;
+      manager.setPipeName('pipe-before-relay');
+      manager.setLaunchGate(new Promise<void>((r) => { finish = r; }));
+      const info = manager.createSession({ cwd: tmpDir, name: 'early', skipPermissions: false });
+      await Promise.resolve();
+      expect(mockWorker.send.mock.calls.some(([m]) => m.type === 'spawn')).toBe(false);
+      expect(manager.sendInput(info.id, 'not yet')).toBe(false);
+      manager.setPipeName('pipe-after-relay');
+      finish();
+      await vi.waitFor(() => expect(mockWorker.send.mock.calls.some(([m]) => m.type === 'spawn')).toBe(true));
+      expect(mockWorker.send.mock.calls.find(([m]) => m.type === 'spawn')![0].pipeName).toBe('pipe-after-relay');
+    } finally { manager.destroyAll(); }
+  });
+
+  it('still starts the program when the chores fail, and later sessions start at once', async () => {
+    const manager = new SessionManager();
+    try {
+      const failed = Promise.reject(new Error('chore failed'));
+      manager.setLaunchGate(failed);
+      manager.createSession({ cwd: tmpDir, name: 'after failure', skipPermissions: false });
+      await vi.waitFor(() => expect(mockWorker.send.mock.calls.filter(([m]) => m.type === 'spawn')).toHaveLength(1));
+      manager.createSession({ cwd: tmpDir, name: 'later', skipPermissions: false });
+      expect(mockWorker.send.mock.calls.filter(([m]) => m.type === 'spawn')).toHaveLength(2);
+    } finally { manager.destroyAll(); }
+  });
+});
+
+describe('the environment a session starts with', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+  it('drops the identity and control token of the session the app was started from, and keeps the rest', () => {
+    const inherited = ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_EFFORT', 'YOUCODED_CC_CONTROL_URL', 'YOUCODED_CC_CONTROL_TOKEN'];
+    for (const name of inherited) vi.stubEnv(name, 'outer');
+    vi.stubEnv('SSH_AUTH_SOCK', '/run/agent');
+    const manager = new SessionManager();
+    try {
+      manager.createSession({ cwd: tmpDir, name: 'nested start', skipPermissions: false });
+      const { env } = vi.mocked(spawn).mock.lastCall![2] as { env: NodeJS.ProcessEnv };
+      expect(inherited.filter((name) => name in env)).toEqual([]);
+      expect(env.SSH_AUTH_SOCK).toBe('/run/agent');
     } finally { manager.destroyAll(); }
   });
 });
@@ -106,12 +156,25 @@ describe('Claude direct-control startup', () => {
     const manager = new SessionManager({ claudeControls: control, detectClaudeMods: async () => true }); managers.push(manager);
     const info = manager.createSession({ name: 'handoff-before-spawn', cwd: tmpDir, skipPermissions: false });
     await vi.waitFor(() => expect(control.prepare).toHaveBeenCalled());
+    // WHY: no spawn was sent yet, so no terminal exists and stop is provable at once instead of timing out.
     const stopped = manager.stopSessionForHandoff(info.id);
+    expect(await stopped).toEqual({ status: 'stopped' });
     prepared({ args: ['--plugin-dir', '/private/test-plugin'], env: {} });
     await vi.waitFor(() => expect(control.closeSession).toHaveBeenCalledWith(info.id));
     expect(mockWorker.send.mock.calls.some(([m]) => m.type === 'spawn')).toBe(false);
-    handlers.disconnect();
-    expect(await stopped).toEqual({ status: 'unknown' });
+    expect(manager.listSessions()).toHaveLength(0);
+  });
+
+  it('still waits for PTY exit proof once spawn was sent but spawned has not arrived', async () => {
+    const control = bridge(); control.prepare.mockResolvedValue(null);
+    const manager = new SessionManager({ claudeControls: control, detectClaudeMods: async () => true }); managers.push(manager);
+    const info = manager.createSession({ name: 'spawn-in-flight', cwd: tmpDir, skipPermissions: false });
+    await vi.waitFor(() => expect(mockWorker.send.mock.calls.some(([m]) => m.type === 'spawn')).toBe(true));
+    const stopped = manager.stopSessionForHandoff(info.id);
+    expect(mockWorker.send).toHaveBeenCalledWith({ type: 'stop-for-handoff' }, expect.any(Function));
+    expect(manager.listSessions()).toHaveLength(1);
+    handlers.message({ type: 'exit', exitCode: 0 });
+    expect(await stopped).toEqual({ status: 'stopped' });
   });
 
   it('forwards addressed Stop capture before its receipt and drops both after session destruction', async () => {
@@ -496,6 +559,26 @@ describe('SessionManager', () => {
     for (const bare of ['ReadFileComments', 'ReplyToComment', 'ResolveComment', 'ReopenComment', 'AddComment', 'MoveComment']) {
       expect(allowedTools).not.toContain(`mcp__${serverId}__${bare}`);
     }
+  });
+
+  // Antigravity chats get the same tools through the same method, only worded differently (agy/app-tools.ts).
+  it('attachAppTools sets up the same tools without a Claude Code command line, for a chat in the folder it is given', () => {
+    const attached = vi.fn();
+    manager.on('doc-comments-mcp-attached', attached);
+    const tools = manager.attachAppTools('agy-1', tmpDir, 'node');
+    expect(mockWorker.send).not.toHaveBeenCalled();
+    expect(tools.allowedToolNames[0]).toBe('mcp__youcoded__SendUserLink');
+    expect(attached.mock.calls[0].slice(0, 2)).toEqual(['agy-1', tmpDir]);
+    expect(tools.docCommentsServerId).toBe(attached.mock.calls[0][3]);
+
+    // What Antigravity is given directly is what Claude Code reads from the files.
+    const inFiles = Object.assign({}, ...tools.mcpConfigPaths.map((f) => JSON.parse(fs.readFileSync(f, 'utf8')).mcpServers));
+    expect(tools.servers).toEqual(inFiles);
+    manager.createSession({ name: 'cc', cwd: tmpDir, skipPermissions: false });
+    const args: string[] = mockWorker.send.mock.calls[0][0].args;
+    const configs = args.slice(args.indexOf('--mcp-config') + 1, args.indexOf('--allowedTools'));
+    expect(configs).toHaveLength(tools.mcpConfigPaths.length);
+    expect(args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--allowedTools') + 1 + tools.allowedToolNames.length)).toEqual(tools.allowedToolNames);
   });
 
   it('two sessions on the same host get DIFFERENT doc-comments server ids and tokens (finding #2)', () => {
@@ -899,6 +982,7 @@ describe('shell sessions', () => {
 
   describe('the command is typed, not run', () => {
     const COMMAND = 'sudo pacman -S rocm-hip-runtime';
+    const COMMAND_FALLBACK_MS = 3000; // SessionManager's private backstop for a shell that never prints
 
     it('writes NOTHING before the PTY has produced output', () => {
       // The rule this pins: a command written at spawn time can be swallowed by
@@ -932,6 +1016,22 @@ describe('shell sessions', () => {
       handlers.message({ type: 'data', data: '$ ' });
       handlers.message({ type: 'data', data: 'more' });
       expect(inputMessages()).toHaveLength(1);
+    });
+
+    it('starts its backstop clock when the terminal launches, so a held launch cannot lose the command', async () => {
+      vi.useFakeTimers();
+      try {
+        let open!: () => void;
+        manager.setLaunchGate(new Promise<void>((r) => { open = r; }));
+        manager.createSession({
+          name: 'fish', cwd: tmpDir, skipPermissions: false, provider: 'shell', ...shellGate(), initialCommand: COMMAND,
+        });
+        await vi.advanceTimersByTimeAsync(COMMAND_FALLBACK_MS + 1000);
+        expect(inputMessages()).toEqual([]);
+        open();
+        await vi.advanceTimersByTimeAsync(COMMAND_FALLBACK_MS + 1);
+        expect(inputMessages().map((m: any) => m.data)).toEqual([COMMAND]);
+      } finally { vi.useRealTimers(); }
     });
 
     it('writes nothing when no command was given', () => {
@@ -1165,5 +1265,40 @@ describe('a session created without a name', () => {
   it('keeps a name it was given exactly as it was', () => {
     const manager = new SessionManager();
     expect(manager.createSession({ name: ' My chat ', cwd: tmpDir, skipPermissions: false }).name).toBe(' My chat ');
+  });
+});
+
+describe('provider launch paths', () => {
+  it('makes an Antigravity session with no PTY worker, so it can never launch claude', () => {
+    const manager = new SessionManager();
+    mockWorker.send.mockClear();
+    const created: unknown[] = [];
+    manager.on('session-created', (i) => created.push(i));
+    const info = manager.createSession({ cwd: tmpDir, name: 'agy', skipPermissions: false, provider: 'antigravity' });
+    expect(info).toMatchObject({ provider: 'antigravity', cwd: tmpDir, status: 'active' });
+    expect(created).toEqual([info]);
+    expect(mockWorker.send).not.toHaveBeenCalled();
+    expect(manager.getSession(info.id)?.provider).toBe('antigravity');
+  });
+
+  it('resumes an Antigravity chat under its own id with no PTY worker', () => {
+    const manager = new SessionManager();
+    mockWorker.send.mockClear();
+    const info = manager.createSession({ cwd: tmpDir, name: 'agy', skipPermissions: false, provider: 'antigravity', resumeSessionId: 'old' });
+    expect(info).toMatchObject({ id: 'old', provider: 'antigravity', status: 'active' });
+    expect(mockWorker.send).not.toHaveBeenCalled();
+  });
+
+  it('refuses a provider string it has never heard of instead of launching claude for it', () => {
+    const manager = new SessionManager();
+    mockWorker.send.mockClear();
+    expect(() => manager.createSession({ cwd: tmpDir, name: 'x', skipPermissions: false, provider: '__test__' as never })).toThrow(/Unknown session provider/);
+    expect(mockWorker.send).not.toHaveBeenCalled();
+  });
+
+  it('still treats an absent provider as Claude Code (legacy callers)', () => {
+    const manager = new SessionManager();
+    try { expect(manager.createSession({ cwd: tmpDir, name: 'legacy', skipPermissions: false }).provider).toBe('claude'); }
+    finally { manager.destroyAll(); }
   });
 });

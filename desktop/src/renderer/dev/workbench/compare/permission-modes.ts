@@ -2,8 +2,8 @@
 //
 // The permission-mode COPY, reproduced verbatim from the screen these rounds
 // were run for — now components/PermissionsSection.tsx (its MODES and
-// ALWAYS_ASKS), which at the time of the rounds was the candidate file
-// components/permissions/VariantC.tsx.
+// ALWAYS_ASKS), which at the time of the rounds was a candidate file
+// named VariantC.tsx (since deleted).
 //
 // WHY A COPY AND NOT AN IMPORT. That file exports only its default component,
 // and the comparison must not reach into a shipping file to serve the workbench —

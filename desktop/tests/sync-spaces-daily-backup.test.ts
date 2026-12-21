@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { isBackupDue, datedFolderName, foldersToPrune, DailyBackup } from '../src/main/sync-spaces/daily-backup';
+import { isBackupDue, datedFolderName, foldersToPrune, DailyBackup, backupExcludes } from '../src/main/sync-spaces/daily-backup';
 import type { SyncSpace } from '../src/main/sync-spaces/types';
 import type { BackendInstance } from '../src/main/sync-state';
 
@@ -135,6 +135,54 @@ describe('DailyBackup.runIfDue (icloud end-to-end)', () => {
     fs.writeFileSync(path.join(root, 'later.md'), 'x');
     await job.runIfDue([space], [{ type: 'icloud', base }], m => logs.push(m));
     expect(fs.existsSync(path.join(dest, 'later.md'))).toBe(false);
+  });
+});
+
+describe('DailyBackup leaves Antigravity chats out of the Personal space backup', () => {
+  let tmp: string;
+  afterEach(() => { if (tmp) fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+
+  // WHY: Antigravity chats stay on their own computer in this version (Destin, after-walkthrough 2026-12-18): nothing of them leaves it through
+  // sync, and the daily backup copies the synced spaces to a cloud drive.
+  it('copies the other chats\' records and names, not Antigravity\'s (iCloud)', async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spaces-backup-agy-'));
+    const root = path.join(tmp, 'Personal');
+    const base = path.join(tmp, 'icloud');
+    for (const folder of ['Conversations', 'ConversationNames']) {
+      for (const provider of ['antigravity', 'claude']) {
+        fs.mkdirSync(path.join(root, folder, provider), { recursive: true });
+        fs.writeFileSync(path.join(root, folder, provider, 'a.json'), '{}');
+      }
+    }
+    const markerPath = path.join(tmp, 'marker');
+    await new DailyBackup({ markerPath }).runIfDue([{ id: 'personal', kind: 'personal', root }], [{ type: 'icloud', base }], () => {});
+    const dest = path.join(base, 'Backup', 'spaces', fs.readFileSync(markerPath, 'utf8'), 'personal');
+    expect(fs.existsSync(path.join(dest, 'Conversations', 'claude', 'a.json'))).toBe(true);
+    expect(fs.existsSync(path.join(dest, 'ConversationNames', 'claude', 'a.json'))).toBe(true);
+    expect(fs.existsSync(path.join(dest, 'Conversations', 'antigravity'))).toBe(false);
+    expect(fs.existsSync(path.join(dest, 'ConversationNames', 'antigravity'))).toBe(false);
+  });
+
+  // WHY: "Back up now" is a second door to the same copy. The button and the Antigravity rule were built on separate
+  // branches, so this pins that the button leaves the same chats out as the daily timer.
+  it('"Back up now" leaves them out too', async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spaces-backup-agy-now-'));
+    const root = path.join(tmp, 'Personal');
+    const base = path.join(tmp, 'icloud');
+    for (const provider of ['antigravity', 'claude']) {
+      fs.mkdirSync(path.join(root, 'Conversations', provider), { recursive: true });
+      fs.writeFileSync(path.join(root, 'Conversations', provider, 'a.json'), '{}');
+    }
+    const res = await new DailyBackup({ markerPath: path.join(tmp, 'marker') }).runNow([{ id: 'personal', kind: 'personal', root }], [{ type: 'icloud', base }], () => {});
+    expect(res.ok).toBe(true);
+    const dest = path.join(base, 'Backup', 'spaces', datedFolderName(new Date()), 'personal');
+    expect(fs.existsSync(path.join(dest, 'Conversations', 'claude', 'a.json'))).toBe(true);
+    expect(fs.existsSync(path.join(dest, 'Conversations', 'antigravity'))).toBe(false);
+  });
+
+  it('gives Google Drive the same folders to leave out, anchored to the space, and only for the Personal space', () => {
+    expect(backupExcludes({ id: 'personal', kind: 'personal', root: '/x' })).toEqual(expect.arrayContaining(['--exclude', '/Conversations/antigravity/**', '/ConversationNames/antigravity/**']));
+    expect(backupExcludes({ id: 'project:p', kind: 'project', root: '/x' }).join(' ')).not.toContain('antigravity');
   });
 });
 

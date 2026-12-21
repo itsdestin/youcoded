@@ -55,13 +55,38 @@ export interface Capabilities {
   liveHandoff: boolean;
   /** The host keeps a numbered record of each session and publishes the shared lines (a model-switch or "Conversation
    *  cleared" divider, the compaction spinner, a prompt card, the messages queued on the computer) as events, so this screen
-   *  draws them from the record and does NOT infer them itself (one-core R5-4a). False only on the Android app's own runtime,
-   *  which has no such record: there the screen keeps drawing what it infers. */
+   *  draws them from the record and does NOT infer them itself (one-core R5-4a). False only for a screen whose host sends no
+   *  record (an older computer): there the screen keeps drawing what it infers. */
   sessionRecord: boolean;
   /** The Browser (the assistant's own web browser, 2026-10-13): its panel, ask cards and Settings section. Only the
    *  computer's own window — the browser runs there, and its live picture and controls are not sent to phones in this
-   *  release (spec docs/active/specs/2026-10-13-assistant-browser-design.md §3). */
+   *  release (spec docs/archive/specs/2026-10-13-assistant-browser-design.md §3). */
   assistantBrowser: boolean;
+  /** This device can start other programs: Claude Code sessions, the terminal, git, shell commands, local models.
+   *  False ONLY on the iPhone app's own backend (2026-11-25, card #89): iOS forbids an app from starting any program,
+   *  so the assistant there is the app's own engine with its file tools, and anything that is "run a program" is not
+   *  offered. WHY the default is TRUE, unlike every other key here: a host that says nothing is older than the iPhone
+   *  app, so it is a computer or an Android phone, and both can. (Backend twin: headless/host-bridge.ts canRunPrograms.) */
+  programs: boolean;
+  /** Claude Code can run on this device. True wherever programs can be started, and ALSO on an iPhone whose iOS can
+   *  run "the box" (card #89: the real Claude Code inside a small Linux computer in a hidden page; main/claude-box.ts).
+   *  Everything else that needs a program (git, the terminal, local models) still asks `programs`. Default TRUE for
+   *  the same reason as `programs`. (Backend twin: claude-box.ts canRunClaudeCode.) */
+  claudeCode: boolean;
+  /** Backup & sync can work here: cross-device sync (git to GitHub) and extra backups (rclone to Google Drive).
+   *  False ONLY on the iPhone app's own backend (2026-12-12, card #352): both need a separate program, which iOS
+   *  forbids (`programs`), so every option in Backup & sync was a dead end there — GitHub's asked the person to
+   *  install a computer tool. Destin: "we can hide github for now". Its own key, not `programs`, so bringing sync
+   *  to iPhone later (card #352: inside the box, or via Mesh) flips one value. Default TRUE like `programs`: an
+   *  older host is never an iPhone, and a phone watching a computer sees the COMPUTER's sync. */
+  cloudSync: boolean;
+  /** Pages (small apps the assistant builds) are offered here: the Pages buttons, tabs, menu rows and the
+   *  /page-builder skill. False ONLY on the iPhone app's own backend (Destin, 2026-12-13: "hide pages for now but
+   *  clearly record intention to bring it back"): Apple blocked app updates in 2026 under rule 2.5.2 for showing
+   *  apps they generate inside themselves, which is what Pages do, so the first App Store version leaves them out.
+   *  Bringing them back is card #90 and flips this one value. Office is a page too but is NOT governed by this key
+   *  (it has its own checks), so the page screen itself stays. Default TRUE: an older host is never an iPhone. */
+  pages: boolean;
 }
 
 /** What the computer's own window can do. The preload copies this and overrides `nativeSessions` from the
@@ -83,6 +108,10 @@ export const DESKTOP_WINDOW_CAPABILITIES: Capabilities = {
   liveHandoff: true,
   sessionRecord: true,
   assistantBrowser: true,
+  programs: true,
+  claudeCode: true,
+  cloudSync: true,
+  pages: true,
 };
 
 /** What a screen watching a computer over the network can do (a phone's browser, or the Android app paired to a
@@ -111,6 +140,11 @@ export const REMOTE_SCREEN_CAPABILITIES: Capabilities = {
   // lines itself. A host WITH a record says true explicitly in its handshake (remote-server.ts), never by this default (review fix, R5-4a F3).
   sessionRecord: false,
   assistantBrowser: false,
+  // TRUE on purpose (see the key's comment): an older host is never an iPhone.
+  programs: true,
+  claudeCode: true,
+  cloudSync: true,
+  pages: true,
 };
 
 /** What the Android app's own page can do on the phone's own backend (not paired to a computer).
@@ -135,6 +169,39 @@ export const ANDROID_LOCAL_CAPABILITIES: Capabilities = {
   liveHandoff: true,
   sessionRecord: true,
   assistantBrowser: false,
+  programs: true,
+  claudeCode: true,
+  cloudSync: true,
+  pages: true,
+};
+
+/** What the iPhone app's own page can do on the phone's own backend (not paired to a computer).
+ *  WHY these values (2026-11-25, card #89): the same backend as Android, minus everything that is a separate program
+ *  (`programs`): no git, no terminal to read, no ripgrep for searching inside files. Sent in the local handshake
+ *  (remote-server.ts authOkMessage) when the host app says it is an iPhone. */
+export const IOS_LOCAL_CAPABILITIES: Capabilities = {
+  nativeWindows: false,
+  openInOs: false,
+  openExternal: true,
+  git: false,
+  themePictures: true,
+  themeRigs: false,
+  terminalTransport: 'text',
+  terminalScreenRead: false,
+  nativeSessions: true,
+  chatgptAccount: true,
+  buddy: false,
+  projectWrites: true,
+  contentSearch: false,
+  liveHandoff: true,
+  sessionRecord: true,
+  assistantBrowser: false,
+  programs: false,
+  // Raised to true in the handshake when this iPhone can run the box (remote-server.ts).
+  claudeCode: false,
+  // See the key's comment: git and rclone cannot start on an iPhone.
+  cloudSync: false,
+  pages: false,
 };
 
 const KEYS = Object.keys(REMOTE_SCREEN_CAPABILITIES) as Array<keyof Capabilities>;

@@ -1,7 +1,7 @@
 // Per-install "Welcome back" bookkeeping — which desktop sessions are open
 // THIS run (the "strip"), and which prior conversations should be offered for
 // reopen the next time the app launches. Persisted at
-// <userData>/welcome-back.json. Design: docs/active/specs/2026-09-24-welcome-back-design.md §1.
+// <userData>/welcome-back.json. Design: docs/archive/specs/2026-09-24-welcome-back-design.md §1.
 //
 // WHY its own file, not the Conversation Store: this fact is per-INSTALL, not
 // a fact any other device should ever learn. Syncing it would leave a
@@ -42,7 +42,9 @@ function emptyState(): WelcomeBackState {
   return { version: 1, open: {}, offer: [] };
 }
 
-const VALID_PROVIDERS: readonly WelcomeBackProvider[] = ['claude', 'native'];
+// WHY Antigravity too (round-2 fault 3): the close dialog offered "Resume on Next Launch?" for Antigravity chats, then this list dropped them,
+// so nothing came back. Reopening one goes through the same path as the Resume list (its first-use notice and sign-in included).
+const VALID_PROVIDERS: readonly WelcomeBackProvider[] = ['claude', 'native', 'antigravity'];
 
 function asEntry(value: unknown): WelcomeBackEntry | null {
   const e = value as Partial<WelcomeBackEntry> | null;

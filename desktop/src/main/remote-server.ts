@@ -1,3 +1,4 @@
+import { canRunClaudeCode } from './claude-box';
 import http from 'http';
 // A phone's project watcher is dropped when its socket closes (the file channels themselves are table entries).
 import { dropSubscriber } from './artifacts/project-watcher';
@@ -14,6 +15,7 @@ import { randomUUID } from 'crypto';
 import { proxyHttpToVite, proxyUpgradesToVite } from './remote-dev-proxy';
 import { describePhoneTimings, describeAnswer } from './remote-timings';
 import { localTokenMatches, ownerDesktopServices, type LocalModeOptions } from './remote-local';
+import net from 'net';
 import { WebSocketServer, WebSocket } from 'ws';
 import { isAllowedWsOrigin } from './remote-origin';
 import { readFirstFrames, TOOK_FRAMES_PROTOCOL } from '../shared/first-frames';
@@ -25,7 +27,8 @@ import { RemoteConfig as RemoteConfigStatics } from './remote-config';
 import { RemoteDeviceStore, type RemoteDeviceView } from './remote-devices';
 import type { LocalSkillProvider } from './skill-provider';
 import { VITE_DEV_PORT } from '../shared/ports';
-import { ANDROID_LOCAL_CAPABILITIES, PROTOCOL_VERSION, REMOTE_SCREEN_CAPABILITIES } from '../shared/capabilities';
+import { ANDROID_LOCAL_CAPABILITIES, IOS_LOCAL_CAPABILITIES, PROTOCOL_VERSION, REMOTE_SCREEN_CAPABILITIES } from '../shared/capabilities';
+import { hostOs } from './headless/host-bridge';
 import { isOldFillClient, CLOSE_OLD_CLIENT, OLD_APP_REASON, REFRESH_NOTICE } from '../shared/fill-protocol';
 import { createSessionChatState, serializeChatState } from '../renderer/state/chat-types';
 import type { NativeSendResult } from '../shared/types';
@@ -43,7 +46,9 @@ import type { SpecialistCatalog } from './harness/specialists/catalog';
 import type { ChatGptAuth } from './providers/chatgpt-auth';
 import type { OpenRouterSignIn } from './providers/openrouter-oauth';
 import type { RemoteNativeRuntime } from './create-runtime';
+import { forgetWatchedTargetsFor } from './ipc/doc-comments';
 import { findChannel, serveRemoteChannel } from './ipc/channel-table';
+import { encodeBinaryFrame } from '../shared/binary-frame';
 import { getPagesService } from './pages/pages-service';
 import { clientOwnerKey, sendToClient } from './pages/page-owner';
 import { sendToAllWindows } from './window-broadcast';
@@ -141,6 +146,9 @@ interface AuthenticatedClient {
   refillPush?: boolean;
   /** The page puts a large answer back together from `remote:piece` frames (sendAnswer). */
   pieces?: boolean;
+  /** The page can read a BINARY answer frame (shared/binary-frame.ts) and said so at sign-in. Never assumed: an older page would
+   *  drop a frame it cannot parse as JSON, so it keeps getting base64 inside JSON. */
+  binary?: boolean;
 }
 
 /** The slice of WindowRegistry a phone connection needs: join on connect, leave on drop. */
@@ -192,7 +200,10 @@ export function authOkMessage(who: { deviceId: string; secret?: string }, focusS
     sessionNaming: true,
     protocolVersion: PROTOCOL_VERSION,
     capabilities: {
-      ...(local ? ANDROID_LOCAL_CAPABILITIES : REMOTE_SCREEN_CAPABILITIES),
+      // The phone app's own page gets its phone's set: an iPhone cannot start programs (shared/capabilities.ts).
+      ...(local ? (hostOs() === 'ios' ? IOS_LOCAL_CAPABILITIES : ANDROID_LOCAL_CAPABILITIES) : REMOTE_SCREEN_CAPABILITIES),
+      // An iPhone whose iOS can run the box does have Claude Code (claude-box.ts); every other host already says true.
+      ...(local && hostOs() === 'ios' ? { claudeCode: canRunClaudeCode() } : {}),
       sessionRecord: true,
       nativeSessions: process.env.YOUCODED_NATIVE !== '0',
       // WHY: account visibility belongs to the host, not the transport. The local
@@ -203,6 +214,9 @@ export function authOkMessage(who: { deviceId: string; secret?: string }, focusS
     focus: { sessionId: focusSessionId },
     // Requests sent right behind the sign-in are held and answered after it (handleConnection), so a page may stop waiting a round trip.
     pipelined: true,
+    // WHY (2026-12-21): this host can answer a file read with a binary frame. A page asks for one only when it sees this, so a
+    // phone paired to an OLDER computer (which never says it) keeps getting base64, with no version guessing.
+    binaryFrames: true,
   };
 }
 
@@ -379,6 +393,46 @@ export class RemoteServer {
     return this.starting;
   }
 
+  /**
+   * Local mode only: make sure the page's door is really open, and reopen it if it is not. True when it had to be reopened.
+   *
+   * WHY (2026-11-25, iPhone app, card #89): iOS suspends an app that is off screen, and when it has been suspended for a
+   * while it can take the app's listening sockets away. The backend's objects all still exist and `running` still says
+   * true, but nothing can connect any more: the app comes back showing a page that can never reach its backend. The
+   * only honest test is to knock on our own door; if nobody answers, close what is left and listen again on the same
+   * port (the page reconnects by itself). Android never needs this (a foreground service is not suspended).
+   */
+  async reviveLocalListener(opts: { force?: boolean; why?: string } = {}): Promise<boolean> {
+    if (!this.local || !this.running) return false;
+    const port = this.local.port;
+    // WHY `force` (2026-12-04, first overnight on a real iPhone): the app ended on its "paused for too long" screen
+    // although this check had (as far as the log shows) nothing to reopen. Knocking from INSIDE may be answered when
+    // the app's own knock from outside is not; that is not proven either way. So when the app says it cannot get in,
+    // or a pause ended and no page has come back, the door is reopened without asking. It is skipped while a page is
+    // connected: that page is proof the door works, and reopening would cut it off.
+    // "Connected" means heard from in the last 30 s: a page whose connection died in the pause can still be on the list.
+    const livePage = Array.from(this.clients).some((c) => Date.now() - (c.lastHeardAt ?? c.connectedAt) < 30_000);
+    if (opts.force && !livePage) {
+      console.log(`[RemoteServer] reopening the local door without checking it (${opts.why ?? 'asked to'})`);
+      this.stop();
+      await this.start();
+      return true;
+    }
+    const answers = await new Promise<boolean>((resolve) => {
+      const probe = net.connect({ host: '127.0.0.1', port });
+      const done = (ok: boolean) => { probe.destroy(); resolve(ok); };
+      probe.setTimeout(1500, () => done(false));
+      probe.once('connect', () => done(true));
+      probe.once('error', () => done(false));
+    });
+    // Said either way, so a phone's log shows that the check ran and what it found.
+    if (answers) { console.log(`[RemoteServer] the local door answers (${opts.why ?? 'checked'})`); return false; }
+    console.log('[RemoteServer] the local door stopped answering (the app was suspended); reopening it');
+    this.stop();
+    await this.start();
+    return true;
+  }
+
   private async startOnce(): Promise<void> {
     if (this.local) {
       if (this.running) return;
@@ -433,6 +487,10 @@ export class RemoteServer {
     // Say which, and how old a built copy is, so a stale copy shows in the log instead of hiding.
     if (hasStaticBuild) {
       console.log(`[RemoteServer] phone page: built copy from ${fs.statSync(builtIndex).mtime.toISOString()} (${staticDir})`);
+    } else if (this.local && hostOs() === 'ios') {
+      // The iPhone app hands its page to the screen itself, from inside the app; this door only carries messages.
+      // (The line below read "live code from the dev server" in an iPhone's log, 2026-12-04, which was not true.)
+      console.log('[RemoteServer] phone page: served by the app itself, not by this door');
     } else {
       console.log(`[RemoteServer] phone page: live code from the dev server (${viteDevUrl})`);
     }
@@ -590,6 +648,9 @@ export class RemoteServer {
     this.clearTailscaleWait();
     this.start().catch(() => { /* start() reported it and scheduled the next look */ });
   }
+
+  /** Waits for the paired-device list's background save; quit calls this so a pair or unpair made just before quitting is on disk. */
+  flushPairedDevices(): Promise<void> { return this.devices.flush(); }
 
   /** @param forRollback internal use: unwinding a start that failed, where the caller sets
    *  the real reason on the next line. Every other caller is a user switching it off. */
@@ -773,7 +834,12 @@ export class RemoteServer {
         return;
       }
 
-      this.sendStatic(req, res, url, path.extname(filePath).toLowerCase(), data);
+      // WHY: key the compressed-copy cache by the real file, not the raw URL. Otherwise
+      // `?1`, `?2`, ... (or %-encoded spellings) each look like a new file, so one
+      // unauthenticated peer could queue endless slow background compressions and
+      // push the genuine cached copies out.
+      const assetKey = '/' + path.relative(staticDir, filePath).split(path.sep).join('/');
+      this.sendStatic(req, res, assetKey, path.extname(filePath).toLowerCase(), data);
     });
   }
 
@@ -843,6 +909,11 @@ export class RemoteServer {
     let releasedUnauth = false;
     const releaseUnauth = () => { if (!releasedUnauth) { releasedUnauth = true; this.unauthSockets--; if (!this.local) this.authThrottle.releaseUnauth(ip); } };
     ws.once('close', releaseUnauth);
+    // WHY: the library reports a malformed frame (bad opcode, bad text encoding, a declared size over
+    // the limit) as an 'error' event. With nobody listening, Node turns that into an uncaught crash of
+    // the whole app, and a stranger could trigger it without a password. The library closes the socket
+    // itself after such an error, so ignoring it here is enough; addClient() adds its own logging later.
+    ws.on('error', () => { /* intentionally empty: see WHY above */ });
     // ONE auth attempt per connection. The handler below detaches itself on the first
     // message and every failure path closes the socket, so a guesser pays a full
     // reconnect per try and cannot spend anyone else's budget.
@@ -907,6 +978,8 @@ export class RemoteServer {
       ws.on('message', holdEarly);
       const replayEarly = () => { ws.off('message', holdEarly); for (const r of early) ws.emit('message', r); };
       if (slowStart) await new Promise(r => setTimeout(r, slowStart));
+      // WHY: the phone may have hung up during the slowdown; signing in a dead socket would leave a ghost client behind.
+      if (ws.readyState !== WebSocket.OPEN) return;
 
       try {
         const msg = JSON.parse(raw.toString());
@@ -920,7 +993,7 @@ export class RemoteServer {
         if (this.local) {
           if (!localTokenMatches(msg.token, this.local.token)) { ws.send(JSON.stringify({ type: 'auth:failed', reason: 'invalid-credentials' })); ws.close(4001, 'Auth failed'); return; }
           releaseUnauth();
-          this.addClient(ws, 'local', ip, { sendsReady: msg.readyHandshake === true, owner: true, refillPush: msg.refillPush === true, pieces: msg.pieces === true });
+          this.addClient(ws, 'local', ip, { sendsReady: msg.readyHandshake === true, owner: true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
           ws.send(JSON.stringify(authOkMessage({ deviceId: 'local' }, this.getFocusSessionId(), true))); replayEarly(); return; // the phone's own abilities
         }
 
@@ -940,7 +1013,7 @@ export class RemoteServer {
             this.clearFailedAttempts();
             releaseUnauth(); // authenticated — free the pre-auth slot
             this.config.markPaired();
-            this.addClient(ws, result.device.id, ip, { sendsReady: msg.readyHandshake === true, refillPush: msg.refillPush === true, pieces: msg.pieces === true });
+            this.addClient(ws, result.device.id, ip, { sendsReady: msg.readyHandshake === true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
             // WHY one builder (R4-1): the two sign-in paths used to spell the handshake by hand and had to be kept
             // in step; a returning device paints the same UI as a newly paired one.
             ws.send(JSON.stringify(authOkMessage({ deviceId: result.device.id }, this.getFocusSessionId())));
@@ -969,6 +1042,10 @@ export class RemoteServer {
         const verdict = msg.password && typeof msg.password === 'string'
           ? await this.verifyQueue.run(() => this.config.verifyPassword(msg.password))
           : false;
+        // WHY: the phone may have hung up while the password was being checked. Pairing now would create a device row whose
+        // secret can never be delivered, and a client whose close already fired would never be removed (or would evict a live
+        // connection from the same device).
+        if (ws.readyState !== WebSocket.OPEN) return;
         if (verdict === 'busy') {
           ws.send(JSON.stringify({ type: 'auth:failed', reason: 'too-many-attempts', retryAfterMs: 30_000 }));
           ws.close(4001, 'Busy');
@@ -988,7 +1065,7 @@ export class RemoteServer {
           const paired = this.devices.pairAgain(msg.previousDeviceId) ?? this.devices.pair(msg.deviceName);
           releaseUnauth(); // authenticated — free the pre-auth slot
           this.config.markPaired();
-          this.addClient(ws, paired.deviceId, ip, { sendsReady: msg.readyHandshake === true, refillPush: msg.refillPush === true, pieces: msg.pieces === true });
+          this.addClient(ws, paired.deviceId, ip, { sendsReady: msg.readyHandshake === true, refillPush: msg.refillPush === true, pieces: msg.pieces === true, binary: msg.binary === true });
           ws.send(JSON.stringify(authOkMessage({ deviceId: paired.deviceId, secret: paired.secret }, this.getFocusSessionId())));
           replayEarly();
           // The restore waits for client:ready (addClient armed the old-client fallback).
@@ -1071,7 +1148,7 @@ export class RemoteServer {
     this.getNativeRuntime()?.fills.forget(`s${client.audienceId}`);
   }
 
-  private addClient(ws: WebSocket, deviceId: string, ip: string, opts: { sendsReady?: boolean; owner?: boolean; refillPush?: boolean; pieces?: boolean } = {}): void {
+  private addClient(ws: WebSocket, deviceId: string, ip: string, opts: { sendsReady?: boolean; owner?: boolean; refillPush?: boolean; pieces?: boolean; binary?: boolean } = {}): void {
     // A device that signed in again replaces its older connection, which is usually a dead one the ping has not caught
     // yet (60–80 s). Never the phone's own app on its own runtime ('local'), and never across devices.
     if (!opts.owner) {
@@ -1087,6 +1164,7 @@ export class RemoteServer {
     const client: AuthenticatedClient = {
       id: randomUUID(), ws, deviceId, ip, connectedAt: Date.now(), lastHeardAt: Date.now(), owner: opts.owner === true, refillPush: opts.refillPush === true,
       pieces: opts.pieces === true && !this.local,
+      binary: opts.binary === true,
     };
     this.clients.add(client);
     // Join the window registry as a member with a negative id (one-core R5-1). A phone is sent a session's pushes once it has
@@ -1184,6 +1262,8 @@ export class RemoteServer {
           },
           sendToWindows: (channel, payload) => this.broadcastToWindows(channel, payload),
           pageSocketPush: (event) => sendToClient(client, event),
+          // WHY: only a page that declared `binary` at sign-in may be handed raw bytes (see respond()).
+          acceptsBinary: () => client.binary === true,
           host: { config: this.config, getClientCount: () => this.getClientCount(), getClientList: () => this.getClientList(), getStatus: () => this.getStatus(), getDeviceList: () => this.getDeviceList() },
         },
         // Every screen: all phones (the sender included), then this computer's windows.
@@ -1362,7 +1442,11 @@ export class RemoteServer {
       const watchId = this.nextWatchId--;
       client.docCommentsWatchId = watchId;
       if (typeof (client.ws as any).once === 'function') {
-        client.ws.once('close', () => dropDocCommentsSubscriber(watchId));
+        client.ws.once('close', () => {
+          dropDocCommentsSubscriber(watchId);
+          // WHY: also forget this socket's watch bookkeeping, or reconnects leak entries that no unwatch can match.
+          forgetWatchedTargetsFor(watchId);
+        });
       }
     }
     return client.docCommentsWatchId;
@@ -1378,6 +1462,19 @@ export class RemoteServer {
   private respond(client: AuthenticatedClient, type: string, id: string, payload: any): number {
     this.noteCompleted(id);
     if (client.ws.readyState !== WebSocket.OPEN) return 0;
+    // WHY (2026-12-21 phone speed): an answer that carries raw `bytes` goes out as ONE binary frame on this same socket (same
+    // sign-in, same guards: the bytes were produced by the channel's own handler). A page that never said it reads binary gets
+    // base64 in JSON instead, so a stray `bytes` can never reach a page that would drop it.
+    const bytes = (payload as { bytes?: unknown } | null)?.bytes;
+    if (bytes instanceof Uint8Array) {
+      const { bytes: _omit, ...rest } = payload as Record<string, unknown>;
+      if (client.binary) {
+        const frame = encodeBinaryFrame({ type: `${type}:response`, id, payload: rest }, bytes);
+        client.ws.send(frame);
+        return frame.length;
+      }
+      payload = { ...rest, base64: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64') };
+    }
     const data = JSON.stringify({ type: `${type}:response`, id, payload });
     this.sendAnswer(client, data);
     return data.length;

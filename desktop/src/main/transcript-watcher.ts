@@ -1,10 +1,13 @@
+import { parsePeerDeliveryNotice } from '../shared/peer-delivery';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { EventEmitter } from 'events';
 import { TranscriptEvent, StampableEvent } from '../shared/types';
+import type { CompactBoundary } from '../shared/transcript-event-types';
 import { SubagentIndex } from './subagent-index';
 import { SubagentWatcher } from './subagent-watcher';
+import { WorkflowWatcher, workflowRunDirOf } from './workflow-watcher';
 import { ccProjectSlug } from './slug-encoding';
 import { parseQueueWire } from '../shared/claude-queue-wire';
 import { claudeAliasForModelId, isPlaceholderModelId } from '../shared/model-ids';
@@ -38,6 +41,10 @@ export interface TurnUsageTally {
   cacheCreationTokens: number;
   /** Typed prompts already read, by the entry they follow (parentUuid → text): see the re-recorded prompt check below. */
   promptsByParent?: Map<string, string>;
+  /** When the latest compaction boundary line was written, until the summary after it is read: see the compact-summary branch. */
+  compactBoundaryAt?: number;
+  /** What that boundary line says about the compaction: who started it and how many tokens it held before and after. */
+  compactBoundary?: CompactBoundary;
 }
 
 export function emptyTurnUsageTally(): TurnUsageTally {
@@ -115,6 +122,23 @@ export function parseTranscriptLine(
     return [{ type: 'user-message', sessionId, uuid: parsed.uuid || '', timestamp, data: queueWireData(queuedText) }];
   }
 
+  // WHY remember the boundary: Claude Code now PRECOMPUTES compaction summaries in the background (compactMetadata.precomputed),
+  // so the summary line keeps the time it was written, minutes or hours BEFORE the compaction happened. The boundary line written
+  // just ahead of it carries the real time. Without it a /compact's summary looked older than the /compact itself, the computer
+  // refused to match the two (session-live prepareTranscript), and three minutes later said "Compaction may have failed".
+  // Not matched by parentUuid: attachment lines usually sit between the two (owner's transcripts, 2026-12).
+  if (parsed?.type === 'system' && parsed.subtype === 'compact_boundary') {
+    if (recordedAt) tally.compactBoundaryAt = recordedAt;
+    // WHY the trigger: it is Claude Code's own word that a compaction really happened here. The app used to infer that from a typed
+    // /compact beside the summary, so automatic ones drew nothing, and typed ones lost their divider on reopening once Claude Code
+    // began writing the command AFTER its summary (2026-12).
+    const meta = parsed.compactMetadata;
+    const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+    tally.compactBoundary = meta?.trigger === 'auto' || meta?.trigger === 'manual'
+      ? { trigger: meta.trigger, tokensBefore: count(meta.preTokens), tokensAfter: count(meta.postTokens) } : undefined;
+    return [];
+  }
+
   // Only process user / assistant message lines
   if (parsed.type !== 'user' && parsed.type !== 'assistant') {
     return [];
@@ -142,13 +166,19 @@ export function parseTranscriptLine(
         ? content
         : extractTextFromBlocks(content);
       const summary = stripSystemTags(summaryRaw);
+      // The compaction's real time: its boundary's when that is later (a precomputed summary), else the summary's own.
+      // An old summary read again pairs with its own old boundary, so it still never passes for a new compaction.
+      const compactedAt = Math.max(recordedAt, tally.compactBoundaryAt ?? 0);
+      const boundary = tally.compactBoundary;
+      delete tally.compactBoundaryAt;
+      delete tally.compactBoundary;
       events.push({
         type: 'compact-summary',
         sessionId,
         uuid,
         // WHY: delayed delivery/replay must not relabel when compaction occurred.
-        timestamp: recordedAt || timestamp,
-        data: { ...(summary ? { summary } : {}), sourceTimestamp: recordedAt },
+        timestamp: compactedAt || timestamp,
+        data: { ...(summary ? { summary } : {}), sourceTimestamp: compactedAt, ...(boundary ? { boundary } : {}) },
       });
       return events;
     }
@@ -156,7 +186,13 @@ export function parseTranscriptLine(
     // Skip system-injected content (skills, CLAUDE.md, system reminders).
     // These have isMeta: true and should never appear in the chat timeline.
     if (parsed.isMeta) {
-      return [];
+      // The one hidden line that changes something on screen: Claude Code's notice of what became of a message
+      // Claude sent to another session (deck cc-workflows-messaging A-8). It stays out of the chat; only the
+      // sender's card changes, matched by msg_id (shared/peer-delivery.ts).
+      const metaText = typeof content === 'string' ? content : extractTextFromBlocks(content);
+      const notice = parsePeerDeliveryNotice(metaText);
+      if (notice) events.push({ type: 'peer-delivery', sessionId, uuid, timestamp, data: notice });
+      return events;
     }
 
     // Tool results are wrapped in user messages and also carry a promptId,
@@ -206,6 +242,8 @@ export function parseTranscriptLine(
     // an ordinary-looking plugin row before its real command/summary. Neither is a new chat turn.
     const bridgeCommand = parsed.origin?.kind === 'plugin' && parsed.origin.name === 'youcoded-control-bridge' && parsed.origin.asUser !== true;
     if (bridgeCommand && /^\/compact(?:[ \t]|$)/.test(rawUserText)) return [];
+    // A size picked in the Context popup is not something the user said. Typed in the terminal, it still shows as a command.
+    if (bridgeCommand && (slashCommandText(rawUserText) ?? rawUserText).startsWith('/autocompact')) return [];
     const switchedTo = modelSwitchFromStdout(rawUserText);
     if (switchedTo) return [{ type: 'model-switch', sessionId, uuid, timestamp, data: { model: switchedTo } }];
     if (/^\s*<command-name>/.test(rawUserText)) {
@@ -304,7 +342,18 @@ export function parseTranscriptLine(
     events.push({ type: 'user-interrupt', sessionId, uuid, timestamp, data: { kind: 'plain' } });
     return events;
   }
-  if (Array.isArray(content)) {
+  // WHY (Destin, 2026-12-09: a chat running background helpers filled with "No response requested."
+  // bubbles that Claude Code's own terminal never shows): the same words also arrive on lines tagged
+  // with the REAL model — 29 of the 32 in that chat, 59 more across this computer — after a helper's
+  // report, when there was nothing to tell the user. Claude Code's terminal hides this text whoever
+  // wrote it, so the chat does too. Unlike the `<synthetic>` case above, nothing was cut off: no
+  // "Interrupted." is added, and the turn-complete below still ends the turn and counts its tokens
+  // (with no text, the reducer draws no row for it). Exact, whole-reply match only: one extra word,
+  // a tool call or an error reply keeps the bubble.
+  const isHiddenCcLabel = !apiError && assistantPlainText(content) === CC_RESUME_PLACEHOLDER_TEXT;
+  if (isHiddenCcLabel) {
+    // Skip the text; fall through to the usage tally and turn-complete.
+  } else if (Array.isArray(content)) {
     for (const block of content) {
       switch (block.type) {
         case 'text': {
@@ -576,8 +625,7 @@ function tagText(body: string, tag: string): string | undefined {
   return v || undefined;
 }
 
-/** "/name args" from a slash-command line, or null when the line is not one. Mirrored in
- *  TranscriptWatcher.kt. */
+/** "/name args" from a slash-command line, or null when the line is not one. */
 function slashCommandText(raw: string): string | null {
   const name = /<command-name>([\s\S]*?)<\/command-name>/.exec(raw)?.[1]?.replace(ANSI_RE, '').trim();
   if (!name) return null;
@@ -712,6 +760,8 @@ interface WatchedSession {
   needsPoll: boolean;
   subagentIndex: SubagentIndex;
   subagentWatcher: SubagentWatcher;
+  /** Follows this conversation's running workflows (deck cc-workflows-messaging A-4); idle with none running. */
+  workflowWatcher: WorkflowWatcher;
 }
 
 /**
@@ -745,7 +795,7 @@ export class TranscriptWatcher extends EventEmitter {
       this.stopWatching(desktopSessionId);
     }
 
-    // Prefer CC's own transcript_path from the hook payload (spec §5.0): no
+    // Prefer CC's own transcript_path from the hook payload: no
     // character class to get wrong, no cap branch, no drift when CC changes its
     // encoding. The slug mirror below is the FALLBACK only (hook payload absent),
     // and the subagents dir always rides the transcript's parent.
@@ -769,6 +819,12 @@ export class TranscriptWatcher extends EventEmitter {
     let startOffset = 0;
     try { startOffset = fs.statSync(jsonlPath).size; } catch { startOffset = 0; }
 
+    // Emitted as its own event, not a transcript event: progress is a live fact (session-live.ts workflow), never history.
+    const workflowWatcher = new WorkflowWatcher({
+      subagentsDir,
+      emit: (toolUseId, progress) => this.emit('workflow-progress', desktopSessionId, toolUseId, progress),
+    });
+
     const session: WatchedSession = {
       desktopSessionId, claudeSessionId, cwd, jsonlPath,
       offset: startOffset,
@@ -783,6 +839,7 @@ export class TranscriptWatcher extends EventEmitter {
       needsPoll: true,
       subagentIndex,
       subagentWatcher,
+      workflowWatcher,
     };
     this.sessions.set(desktopSessionId, session);
 
@@ -971,6 +1028,7 @@ export class TranscriptWatcher extends EventEmitter {
     }
     session.needsPoll = false;
     session.subagentWatcher.stop();
+    session.workflowWatcher.stop();
   }
 
   /**
@@ -1179,6 +1237,13 @@ export class TranscriptWatcher extends EventEmitter {
         }
         if (event.type === 'background-task' && event.data.toolUseId) {
           void session.subagentWatcher.settleByParent(event.data.toolUseId);
+          session.workflowWatcher.end(event.data.toolUseId);
+        }
+        // A Workflow launch receipt names its run folder: follow it while it runs. The watcher refuses any folder
+        // outside this conversation's own workflows.
+        if (event.type === 'tool-result' && event.data.toolUseId && event.data.backgroundTaskId && !event.data.parentAgentToolUseId) {
+          const runDir = workflowRunDirOf(event.data.toolResult ?? '');
+          if (runDir) session.workflowWatcher.track(event.data.toolUseId, runDir);
         }
       }
     }

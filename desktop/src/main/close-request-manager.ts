@@ -1,5 +1,5 @@
 // The in-app quit warning's request/answer state machine (design
-// docs/active/specs/2026-09-24-welcome-back-design.md §4, plan T3).
+// docs/archive/specs/2026-09-24-welcome-back-design.md §4, plan T3).
 //
 // WHY its own module, injected id generator, exactly like welcome-back-store.ts's
 // injected fs: main.ts's window 'close' handler lives inside createAppWindow(),
@@ -178,6 +178,25 @@ export function createCloseRequestManager(deps: CloseRequestManagerDeps): CloseR
         cancelled(windowId, entry.requestId);
         settle(windowId, entry.onQuit);
       }
+    },
+  };
+}
+
+/**
+ * Remembers which window is showing the Restart-to-update question, so that window
+ * reloading, crashing or closing forgets it.
+ * WHY: the question can sit in any live window, not just the first one. If its window
+ * went away unanswered, the pending request would be reused by every later
+ * Restart to update, which would then never ask and never answer.
+ */
+export function createUpdatePromptTracker(manager: Pick<CloseRequestManager, 'dropFor'>) {
+  let shownIn: number | null = null;
+  return {
+    shownIn(windowId: number): void { shownIn = windowId; },
+    forget(windowId: number): void {
+      if (shownIn !== windowId) return;
+      shownIn = null;
+      manager.dropFor(UPDATE_REQUEST_KEY);
     },
   };
 }

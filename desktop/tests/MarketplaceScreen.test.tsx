@@ -7,7 +7,7 @@
 // React.memo(MarketplaceCard) skip them).
 import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, cleanup, act } from '@testing-library/react';
+import { render, cleanup, act, fireEvent } from '@testing-library/react';
 
 // Render-count probe: MarketplaceCard itself is the memo boundary (its default
 // export is memo(MarketplaceCard)), so counting calls to ITS function would
@@ -50,6 +50,7 @@ import { installFiringIntersectionObserver } from './helpers/firing-intersection
 import { REVEAL_CHUNK } from '../src/renderer/hooks/use-chunked-reveal';
 import { NARROW_VIEWPORT_QUERY } from '../src/renderer/hooks/use-narrow-viewport';
 import type { SkillEntry } from '../src/shared/types';
+import { hideMaker, resetHiddenMakersForTests } from '../src/renderer/state/hidden-makers';
 // WHY ArtifactProvider: the screen's band (ScreenBand, decisions "Full-screen titles") holds the
 // header's Pages / Projects buttons, which read the artifact store.
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
@@ -164,6 +165,20 @@ describe('MarketplaceScreen', () => {
     cleanup();
     io.restore();
     vi.restoreAllMocks();
+  });
+
+  // Report → "Hide everything from <maker>" (ReportItemButton.tsx): the maker's items leave the lists, and a line under
+  // the search bar offers them back.
+  it('leaves out a hidden maker\'s items and offers them back from the Hidden makers button at the bottom', async () => {
+    resetHiddenMakersForTests();
+    hideMaker('T');
+    try {
+      const { container, getByRole } = await renderScreen();
+      expect(cards(container)).toBe(0);
+      await act(async () => { fireEvent.click(getByRole('button', { name: 'Hidden makers (1)' })); });
+      await act(async () => { fireEvent.click(getByRole('button', { name: 'Show items from T again' })); });
+      expect(cards(container)).toBeGreaterThan(0);
+    } finally { resetHiddenMakersForTests(); }
   });
 
   // Card #134: failed community totals hid every install/like chip with no word; one notice says so.

@@ -9,7 +9,7 @@ import { SessionRefsEnabled } from './session-refs-context';
 import ToolCard, { StackedSkillsCard } from './ToolCard';
 import { DeliverablesCard, FilesGlyph, isSentFilesTool, isSentLinksTool, SENT_FILES_TOOL } from './DeliverablesCard';
 import { isSendUserLinkToolName } from '../../shared/send-user-link';
-import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, StoppedIcon } from './Icons';
+import { CheckIcon, FailIcon, ChevronIcon, QuestionIcon, StoppedIcon, EndedIcon } from './Icons';
 import BrailleSpinner from './BrailleSpinner';
 import { formatBubbleTime } from '../utils/format-time';
 import { useCompactSurface } from '../state/compact-surface-context';
@@ -69,6 +69,9 @@ function stopReasonCopy(reason: string, provider: SessionProvider | undefined): 
     empty_response: 'The model returned an empty response twice. Trying again may help.',
     // error-card.questions#Q-6: plain words, never the raw code. The Keep going
     // button lives under the newest turn (ChatView KeepGoingRow), not on every footer.
+    // Provisional wording (wording pass comes later). States only what the harness knows: the step used its whole
+    // reply allowance on thinking before writing anything; it already tried again once.
+    thinking_exhausted: 'The model used up its whole reply allowance thinking, before it wrote an answer. A lower thinking level may help.',
     max_steps: 'Stopped after reaching the step limit for one reply.',
   };
   return map[reason] ?? `Response ended: ${reason}.`;
@@ -209,6 +212,8 @@ export function CollapsedToolGroup({ tools, sessionId, slim = false }: { tools: 
           <FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
         ) : stoppedCount > 0 ? (
           <span data-testid="tool-group-stopped"><StoppedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" /></span>
+        ) : outcomes.includes('ended') ? (
+          <EndedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
         ) : (
           <CheckIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />
         )}
@@ -683,6 +688,7 @@ function ReplySteps({ steps, fileCount, skillCount, children }: { steps: ToolCal
   const status = outcomes.includes('running')
     ? <BrailleSpinner size="sm" />
     : outcomes.at(-1) === 'failed' ? <FailIcon className="w-3 h-3 shrink-0 text-fg-dim" />
+    : outcomes.includes('ended') ? <EndedIcon className="w-3 h-3 shrink-0 text-fg-dim" />
     : toolCount ? <CheckIcon className="w-3 h-3 shrink-0 text-fg-dim" />
     : <FilesGlyph className="w-3 h-3 shrink-0 text-fg-dim" />;
   const words = [

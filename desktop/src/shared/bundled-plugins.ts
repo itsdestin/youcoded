@@ -3,9 +3,8 @@
 // missing from ~/.claude/plugins/installed_plugins.json, the app reinstalls
 // it silently.
 //
-// PARITY REQUIRED — keep this list in sync with:
-//   youcoded/app/src/main/kotlin/com/youcoded/app/skills/BundledPlugins.kt
-// If you change the list, also update docs/PITFALLS.md.
+// This is the only copy of the list: Android runs this same backend, so there
+// is no Kotlin twin to keep in sync. If you change the list, also update docs/PITFALLS.md.
 
 export const BUNDLED_PLUGIN_IDS = [
   'wecoded-themes-plugin',

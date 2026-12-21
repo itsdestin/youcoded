@@ -19,10 +19,26 @@
 //     status?, errorBody?, usage? }
 // A turn may also be a function (requestBody) => turn, for replies that depend
 // on what Claude Code sent (e.g. answering its tool result).
+// `$PLAN_FILE` inside a tool input becomes the plan file this session was told to use.
 
 import http from 'node:http';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The plan file plan mode names in its instructions (a random name per session), or null.
+ * WHY read it from the request: since Claude Code 2.1.352, ExitPlanMode shows the plan FILE and refuses when
+ * there is none, so a scripted plan has to be written to that exact path first, as the real model does.
+ */
+export function planFileIn(body) {
+  let found = null;
+  // Walk the decoded strings, not the raw JSON, where a Windows path's backslashes are doubled.
+  JSON.stringify(body, (_k, v) => {
+    if (!found && typeof v === 'string') found = v.match(/(?:\/|[A-Za-z]:[\\/])\S*[\\/]plans[\\/][\w.-]+\.md/)?.[0] ?? null;
+    return v;
+  });
+  return found;
+}
 
 /** Is this the main conversation (the one with Claude Code's full tool list)? */
 function isMainRequest(body) {
@@ -53,6 +69,10 @@ export async function startFakeApi(script, { onRequest } = {}) {
       }
       let step = main ? (script[turn++] ?? { text: 'Done.' }) : { text: 'Title' };
       if (typeof step === 'function') step = step(body) ?? { text: 'Done.' };
+      if (step.tools && JSON.stringify(step.tools).includes('$PLAN_FILE')) {
+        const planFile = planFileIn(body);
+        if (planFile) step = { ...step, tools: JSON.parse(JSON.stringify(step.tools), (_k, v) => (typeof v === 'string' ? v.replaceAll('$PLAN_FILE', () => planFile) : v)) };
+      }
       if (step.delayMs) await sleep(step.delayMs);
       if (step.status) {
         res.writeHead(step.status, { 'content-type': 'application/json', ...(step.headers ?? {}) });

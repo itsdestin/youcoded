@@ -8,6 +8,8 @@ import type { AttentionSummary, AttentionReport, PerformanceConfigSnapshot, Reop
 import type { FirstRunState } from '../shared/first-run-types';
 import type { ChatGptAccountStatus } from '../shared/chatgpt-types';
 import type { ClaudeAccountStatus } from '../shared/claude-account-types';
+import type { AgyAccountStatus } from '../shared/agy-account-types';
+import type { AgyReporterResult, AgyReporterStatus } from '../shared/agy-notice';
 import type { PreloadBridge } from '../shared/backend-contract';
 
 // WHY: buddy geometry and pointer offsets are native DIPs, so its CSS pixels
@@ -76,7 +78,6 @@ const IPC = {
   PLATFORM_GET: 'platform:get',
   SKILLS_GET_INTEGRATION_INFO: 'skills:get-integration-info',
   SKILLS_INSTALL_MANY: 'skills:install-many',
-  SKILLS_APPLY_OUTPUT_STYLE: 'skills:apply-output-style',
   TERMINAL_READY: 'session:terminal-ready',
   TERMINAL_ACK: 'session:terminal-ack',
   TERMINAL_REPAINT: 'session:terminal-repaint',
@@ -138,6 +139,8 @@ const IPC = {
   SESSION_NAMING_SET: 'session-naming:set',
   SESSION_NAMING_TITLE: 'session-naming:title',
   SESSION_NAMING_RENAME: 'session-naming:rename',
+  SESSION_WORKFLOW_STOP: 'session:workflow-stop',
+  SESSION_PEER_TITLES: 'session:peer-titles',
   SESSION_GET_META: 'session:get-meta',
   SESSION_REOPEN_LIST: 'session:reopen-list',
   SESSION_FORGET_REOPEN: 'session:forget-reopen',
@@ -289,6 +292,8 @@ const IPC = {
   DEV_OPEN_SESSION_IN: 'dev:open-session-in',
   PERFORMANCE_GET_CONFIG: 'performance:get-config',
   PERFORMANCE_SET_CONFIG: 'performance:set-config',
+  PERFORMANCE_DRAWING: 'performance:drawing',
+  PERFORMANCE_DRAWING_CHANGED: 'performance:drawing-changed',
   APP_RESTART: 'app:restart',
   BROWSER_STATE: 'browser:state',
   BROWSER_INFO: 'browser:info',
@@ -328,6 +333,8 @@ const IPC = {
   NATIVE_INVOKE_SKILL: 'native:invoke-skill',
   NATIVE_SET_BINDING: 'native:set-binding',
   NATIVE_SWITCH_MODEL: 'native:switch-model',
+  NATIVE_SET_CONTEXT_SIZE: 'native:set-context-size',
+  NATIVE_SET_EFFORT: 'native:set-effort',
   NATIVE_SET_PERMISSION_MODE: 'native:set-permission-mode',
   NATIVE_GET_PERMISSION_MODE: 'native:get-permission-mode',
   NATIVE_PERMISSION_MODE: 'native:permission-mode',
@@ -348,6 +355,8 @@ const IPC = {
   PROVIDER_CATALOG: 'provider:catalog',
   PROVIDER_SERVICES: 'provider:services',
   PROVIDER_REFRESH_CATALOG: 'provider:refresh-catalog',
+  PROVIDER_AGY_SKILLS_STATUS: 'provider:agy-skills-status',
+  PROVIDER_AGY_REFRESH_USAGE: 'provider:agy-refresh-usage',
   CHATGPT_STATUS: 'chatgpt:status',
   CHATGPT_SIGN_IN: 'chatgpt:sign-in',
   CHATGPT_CANCEL_SIGN_IN: 'chatgpt:cancel-sign-in',
@@ -355,6 +364,14 @@ const IPC = {
   OPENROUTER_SIGN_IN_STATUS: 'openrouter:sign-in-status',
   OPENROUTER_SIGN_IN: 'openrouter:sign-in',
   OPENROUTER_CANCEL_SIGN_IN: 'openrouter:cancel-sign-in',
+  ANTIGRAVITY_STATUS: 'antigravity:status',
+  ANTIGRAVITY_SIGN_IN: 'antigravity:sign-in',
+  ANTIGRAVITY_CANCEL_SIGN_IN: 'antigravity:cancel-sign-in',
+  ANTIGRAVITY_SIGN_OUT: 'antigravity:sign-out',
+  ANTIGRAVITY_INSTALL: 'antigravity:install',
+  ANTIGRAVITY_PLUGIN_STATUS: 'antigravity:plugin-status',
+  ANTIGRAVITY_PLUGIN_INSTALL: 'antigravity:plugin-install',
+  ANTIGRAVITY_PLUGIN_REMOVE: 'antigravity:plugin-remove',
   CLAUDE_CODE_STATUS: 'claude-code:status',
   CLAUDE_CODE_INSTALL: 'claude-code:install',
   CLAUDE_CODE_SIGN_IN: 'claude-code:sign-in',
@@ -419,10 +436,15 @@ const IPC = {
   MODELS_SETTINGS: 'models:settings',
   MODELS_SET_SETTINGS: 'models:set-settings',
   MODELS_ADD_VISION: 'models:add-vision',
+  MODELS_FOLDERS: 'models:folders',
+  MODELS_ADD_FOLDER: 'models:add-folder',
+  MODELS_REMOVE_FOLDER: 'models:remove-folder',
+  MODELS_SET_DOWNLOAD_FOLDER: 'models:set-download-folder',
   ENDPOINTS_DETECT: 'endpoints:detect',
   ENGINE_MODELS: 'engine:models',
   ENGINE_MODELS_CHANGED: 'engine:models-changed',
   NATIVE_MODEL_STATE: 'native:model-state',
+  AGY_SIDE_UPDATE: 'agy:side-update',
   NATIVE_SHELL_EVENT: 'native:shell-event',
   MODELS_MEMORY_CHECK: 'models:memory-check',
   MODELS_LOAD: 'models:load',
@@ -506,6 +528,7 @@ const IPC = {
   MARKETPLACE_COMMENT: 'marketplace:comment',
   MARKETPLACE_THEME_LIKE: 'marketplace:theme:like',
   MARKETPLACE_REPORT: 'marketplace:report',
+  MARKETPLACE_REPORT_ITEM: 'marketplace:report-item',
   REMOTE_ATTENTION_CHANGED: 'remote:attention-changed',
   ANALYTICS_GET_OPT_IN: 'analytics:get-opt-in',
   ANALYTICS_SET_OPT_IN: 'analytics:set-opt-in',
@@ -606,6 +629,10 @@ const DESKTOP_WINDOW_CAPABILITIES = {
   liveHandoff: true,
   sessionRecord: true,
   assistantBrowser: true,
+  programs: true,
+  claudeCode: true,
+  cloudSync: true,
+  pages: true,
 } as const;
 // <<< GENERATED-CAPABILITIES
 
@@ -616,6 +643,10 @@ const PLAYABLE_PUSHES = new Set<string>([
   'native:shell-event', 'native:session-context', 'native:permission-mode', 'native:model-state',
   // One-core R5-4a: the shared lines and live facts, and a Claude Code session's mode as the host read it.
   'session:live', 'session:permission-mode',
+  // WHY (Antigravity round-2 fault 1): an Antigravity chat's mode, model and context size reach a reloaded or second window ONLY in its fill.
+  // Left off this list, the computer sent them and this window dropped them, so the bar lost the mode (a chat in Auto no longer said so),
+  // the model and the plan limits. tests/preload-session-play.test.ts runs this real file and pins every kept push as playable.
+  'agy:side-update',
 ]);
 
 // ── Hitch recorder, renderer half (2026-10-05) ─────────────────────────────────────────
@@ -699,6 +730,8 @@ export function installHitchRecorder(env: HitchEnv): { mode: string } | null {
     if (t - elsAt > 10_000) { elsAt = t; try { els = d.getElementsByTagName('*').length; } catch { els = 0; } }
     return {
       vis: d.visibilityState, foc: !!d.hasFocus(), vm: d.documentElement?.dataset?.viewMode,
+      // Which right-side pane is open (App.tsx sets <html data-pane>: files / browser / game), so a pane's freezes are not filed under "chat".
+      pane: d.documentElement?.dataset?.pane,
       dlg: !!d.querySelector('[role="dialog"]'), scr: !!d.querySelector('[data-screen-open="true"]'),
       dpr: env.window.devicePixelRatio, els,
     };
@@ -747,7 +780,7 @@ export function installHitchRecorder(env: HitchEnv): { mode: string } | null {
   const SW_CAP_MS = 3000;
   const SW_PER_MIN = 120;
   const SW_CAUSES = ['pill', 'menu', 'key', 'drawer', 'auto', 'other'];
-  const SW_KINDS = ['claude', 'native', 'shell'];
+  const SW_KINDS = ['claude', 'native', 'shell', 'antigravity']; // WHY listed: an unlisted kind is recorded as 'claude'
   const SW_ID_RE = /^[A-Za-z0-9_:.-]{1,100}$/;
   const pnow = (): number => (typeof env.perf.now === 'function' ? env.perf.now() : env.now() - env.perf.timeOrigin);
   const visited = new Set<string>(); // sessions this window has shown (memory only; never written)
@@ -1096,6 +1129,8 @@ contextBridge.exposeInMainWorld('claude', {
     // End a PHONE's watch of one conversation (one-core R5-3). A window has no such thing (its audience is ownership), so the
     // computer's door answers ok and changes nothing; this exists so the bridge has one shape on every screen.
     unwatch: (sessionId: string) => ipcRenderer.invoke(IPC.SESSION_UNWATCH, { sessionId }),
+    peerTitles: () => ipcRenderer.invoke(IPC.SESSION_PEER_TITLES) as Promise<Record<string, string>>,
+    stopWorkflow: (sessionId: string, name?: string) => ipcRenderer.invoke(IPC.SESSION_WORKFLOW_STOP, { sessionId, name }),
     // Hand pushes (an open's `before` / `after`) to the SAME listeners a live push reaches. `ipcRenderer` is an event emitter, so
     // emitting the channel locally runs exactly the handlers `on.*` registered, with no second set of rules for a filled window.
     onRefill: (cb: (sessionId: string) => void) => {
@@ -1273,7 +1308,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on('tags:changed', handler);
       return () => ipcRenderer.removeListener('tags:changed', handler);
     },
-    // Specialists 1c (Task 8) — one hire's ledger record changed (status,
+    // Specialists 1c — one hire's ledger record changed (status,
     // model, a new note). Fired by nativeHost's 'specialists-event' listener
     // in ipc-handlers.ts, itself fed by DelegationLedger's own mutate()
     // chokepoint — never a direct emit per host method. Unsubscribe fn, same
@@ -1290,6 +1325,12 @@ contextBridge.exposeInMainWorld('claude', {
       const handler = (_e: IpcRendererEvent, event: any) => cb(event);
       ipcRenderer.on('native:shell-event', handler);
       return () => ipcRenderer.removeListener('native:shell-event', handler);
+    },
+    // An Antigravity chat's side update (usage, commands, mode, plan, abnormal stop). Unsubscribe fn, same as shellEvent.
+    agySideUpdate: (cb: (e: any) => void) => {
+      const handler = (_e: IpcRendererEvent, event: any) => cb(event);
+      ipcRenderer.on('agy:side-update', handler);
+      return () => ipcRenderer.removeListener('agy:side-update', handler);
     },
     // A Claude Code session's permission mode. WHY real now (one-core R5-4a): the computer's main process reads the mode footer off the
     // terminal once and pushes it here (it used to be a no-op on the desktop, where each window scanned its own copy of the bytes);
@@ -1324,7 +1365,7 @@ contextBridge.exposeInMainWorld('claude', {
     },
   },
   // Remote-access state sync — Electron-only surface (not in remote-shim.ts).
-  // fireRemoteAttentionChanged: renderer→main fire when attentionState diffs (Task 8).
+  // fireRemoteAttentionChanged: renderer→main fire when attentionState diffs.
   // (The chat-snapshot export that used to live here — a phone's copy of this window's chat state — is gone: a phone fills from the
   // computer's record, one-core R5-2.)
   fireRemoteAttentionChanged: (payload: { sessionId: string; state: string }) =>
@@ -1354,8 +1395,6 @@ contextBridge.exposeInMainWorld('claude', {
     // Decomposition v3 §9.10: onboarding helpers
     installMany: (ids: string[]): Promise<Array<{ id: string; status: string; error?: string }>> =>
       ipcRenderer.invoke(IPC.SKILLS_INSTALL_MANY, { ids }),
-    applyOutputStyle: (styleId: string): Promise<{ ok: boolean }> =>
-      ipcRenderer.invoke(IPC.SKILLS_APPLY_OUTPUT_STYLE, { styleId }),
     // Phase 3b: update an already-installed plugin
     update: (id: string): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_UPDATE, { id }),
   },
@@ -1462,7 +1501,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.SOCIAL_UNBLOCK, { userId }),
     listBlocks: (): Promise<ApiResult<unknown>> =>
       ipcRenderer.invoke(IPC.SOCIAL_LIST_BLOCKS),
-    // Presence socket (Task 6). connect/disconnect/send return { ok: true };
+    // Presence socket. connect/disconnect/send return { ok: true };
     // all real data arrives asynchronously via onPresenceEvent. message is
     // passed positionally (matches the ipcMain.handle signature).
     presenceConnect: (opts?: { hidden?: boolean }): Promise<{ ok: true }> => // hidden = incognito (presence-socket.ts)
@@ -1483,7 +1522,7 @@ contextBridge.exposeInMainWorld('claude', {
     },
   },
   // Marketplace write endpoints — all return ApiResult so the renderer can
-  // surface install-gate (403) vs. generic errors (Task 7+).
+  // surface install-gate (403) vs. generic errors.
   marketplaceApi: {
     install: (pluginId: string): Promise<ApiResult<void>> =>
       ipcRenderer.invoke(IPC.MARKETPLACE_INSTALL, { pluginId }),
@@ -1501,6 +1540,8 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.MARKETPLACE_COMMENT, input),
     report: (input: { rating_user_id: string; rating_plugin_id: string; reason?: string }): Promise<ApiResult<void>> =>
       ipcRenderer.invoke(IPC.MARKETPLACE_REPORT, input),
+    reportItem: (input: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }): Promise<ApiResult<void>> =>
+      ipcRenderer.invoke(IPC.MARKETPLACE_REPORT_ITEM, input),
   },
   dialog: {
     openFile: (): Promise<string[]> =>
@@ -1723,11 +1764,11 @@ contextBridge.exposeInMainWorld('claude', {
     // Remove = stop syncing + off every device's lists; files and GitHub untouched (backlog row 10).
     removeProject: (name: string) =>
       ipcRenderer.invoke(IPC.SYNC_SPACES_REMOVE_PROJECT, { name }),
-    // Synced project description (Task 3) — payload-object shape, same convention
+    // Synced project description — payload-object shape, same convention
     // as renameProject above.
     setProjectDescription: (name: string, description: string) =>
       ipcRenderer.invoke(IPC.SYNC_SPACES_SET_PROJECT_DESCRIPTION, { name, description }),
-    // Conversation-lease takeover (Plan 2b Task 9). The Resume Browser calls
+    // Conversation-lease takeover. The Resume Browser calls
     // leaseQuery before resuming a store-backed row; if held elsewhere it offers
     // leaseTakeover (ask-hand-off), falling back to leaseForce on timeout.
     leaseQuery: (claudeSessionId: string) =>
@@ -1736,7 +1777,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.SYNC_SPACES_LEASE_TAKEOVER, { claudeSessionId }),
     leaseForce: (claudeSessionId: string) =>
       ipcRenderer.invoke(IPC.SYNC_SPACES_LEASE_FORCE, { claudeSessionId }),
-    // Device registry (Plan 2b spec §10a): the "Your devices" list marks the
+    // Device registry: the "Your devices" list marks the
     // current machine with self:true; renameDevice sets a friendly label.
     listDevices: () => ipcRenderer.invoke(IPC.SYNC_SPACES_LIST_DEVICES),
     renameDevice: (id: string, name: string) =>
@@ -2121,6 +2162,14 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.PERFORMANCE_GET_CONFIG),
     set: (preferPowerSaving: boolean): Promise<{ ok: true }> =>
       ipcRenderer.invoke(IPC.PERFORMANCE_SET_CONFIG, { preferPowerSaving }),
+    // Drawing without the graphics chip? (main/drawing-status.ts; the Reduce visual effects offer.)
+    drawing: (opts?: { claim?: boolean }): Promise<{ withoutGpu: boolean; claimed?: boolean }> =>
+      ipcRenderer.invoke(IPC.PERFORMANCE_DRAWING, opts ?? {}),
+    onDrawingChanged: (cb: (state: { withoutGpu: boolean }) => void) => {
+      const listener = (_: unknown, state: { withoutGpu: boolean }) => cb(state);
+      ipcRenderer.on(IPC.PERFORMANCE_DRAWING_CHANGED, listener);
+      return () => ipcRenderer.removeListener(IPC.PERFORMANCE_DRAWING_CHANGED, listener);
+    },
   },
   // WHY: named 'app:restart' (not 'performance:restart') so any future
   // restart-required setting can reuse this single generic channel.
@@ -2156,6 +2205,8 @@ contextBridge.exposeInMainWorld('claude', {
     setBinding: (sessionId: string, binding: unknown) => ipcRenderer.invoke(IPC.NATIVE_SET_BINDING, { sessionId, binding }),
     // U11: the picker's fit-checked switch; `summarize` answers the popup.
     switchModel: (sessionId: string, binding: unknown, summarize?: boolean) => ipcRenderer.invoke(IPC.NATIVE_SWITCH_MODEL, { sessionId, binding, summarize }),
+    setContextSize: (sessionId: string, mode: unknown, summarize?: boolean) => ipcRenderer.invoke(IPC.NATIVE_SET_CONTEXT_SIZE, { sessionId, mode, summarize }),
+    setEffort: (sessionId: string, effort: unknown) => ipcRenderer.invoke(IPC.NATIVE_SET_EFFORT, { sessionId, effort }),
     setPermissionMode: (sessionId: string, mode: string) => ipcRenderer.invoke(IPC.NATIVE_SET_PERMISSION_MODE, { sessionId, mode }),
     // Read the session's current permission mode — seeds the chip on create/resume.
     getPermissionMode: (sessionId: string) => ipcRenderer.invoke(IPC.NATIVE_GET_PERMISSION_MODE, { sessionId }),
@@ -2210,9 +2261,11 @@ contextBridge.exposeInMainWorld('claude', {
     // Connect dialog can refuse a bad key before it replaces a working one.
     test: (id: string, key?: string) => ipcRenderer.invoke(IPC.PROVIDER_TEST, { id, key }),
     setKey: (id: string, key: string) => ipcRenderer.invoke(IPC.PROVIDER_SET_KEY, { id, key }),
-    catalog: () => ipcRenderer.invoke(IPC.PROVIDER_CATALOG),
+    catalog: (opts?: { antigravity?: boolean }) => ipcRenderer.invoke(IPC.PROVIDER_CATALOG, opts),
     services: () => ipcRenderer.invoke(IPC.PROVIDER_SERVICES),
     refreshCatalog: () => ipcRenderer.invoke(IPC.PROVIDER_REFRESH_CATALOG),
+    agySkillsStatus: () => ipcRenderer.invoke(IPC.PROVIDER_AGY_SKILLS_STATUS),
+    refreshAgyUsage: () => ipcRenderer.invoke(IPC.PROVIDER_AGY_REFRESH_USAGE),
   },
   // Sign in with ChatGPT (backend design 2026-09-05 §5, §6). The account state
   // machine the Settings card and the first-run wizard read, and its three verbs.
@@ -2245,6 +2298,20 @@ contextBridge.exposeInMainWorld('claude', {
     signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.OPENROUTER_SIGN_IN)),
     cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.OPENROUTER_CANCEL_SIGN_IN)),
   },
+  // Antigravity's own Google sign-in (main/agy/account.ts). Its verbs can THROW a sentence for the card, hence unwrapInvokeError.
+  // `refresh: true` asks Antigravity again (it may have been signed in or out outside the app).
+  antigravity: {
+    status: (opts?: { refresh?: boolean }): Promise<AgyAccountStatus> => ipcRenderer.invoke(IPC.ANTIGRAVITY_STATUS, opts),
+    signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_SIGN_IN)),
+    cancelSignIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_CANCEL_SIGN_IN)),
+    signOut: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.ANTIGRAVITY_SIGN_OUT)),
+    // Google's own installer (main/agy/install.ts); a failure is answered, never thrown.
+    install: (opts?: { noticeAccepted?: boolean }): Promise<{ success: boolean; error?: string; notice?: 'required'; plugin?: boolean }> => ipcRenderer.invoke(IPC.ANTIGRAVITY_INSTALL, opts),
+    // YouCoded's optional plugin inside Antigravity (main/agy/reporter-plugin.ts).
+    pluginStatus: (): Promise<AgyReporterStatus | null> => ipcRenderer.invoke(IPC.ANTIGRAVITY_PLUGIN_STATUS),
+    installPlugin: (): Promise<AgyReporterResult> => ipcRenderer.invoke(IPC.ANTIGRAVITY_PLUGIN_INSTALL),
+    removePlugin: (): Promise<AgyReporterResult> => ipcRenderer.invoke(IPC.ANTIGRAVITY_PLUGIN_REMOVE),
+  },
   // Claude Code's own sign-in, read live from `claude auth status` (2026-09-09).
   // No sign-out verb on purpose: Claude Code owns its login and the app cannot clear it. Sign-in
   // exists since card #236: signIn/cancelSignIn rerun the first-launch `claude auth login`.
@@ -2264,7 +2331,7 @@ contextBridge.exposeInMainWorld('claude', {
   network: {
     check: (): Promise<{ online: boolean }> => ipcRenderer.invoke(IPC.NETWORK_CHECK),
   },
-  // WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades. list = the
+  // WebSearch providers: keyed Tavily/Exa upgrades. list = the
   // fixed backend rows (hasKey flags); set/remove-key manage the encrypted key;
   // test = never-throws connectivity check. Positional args match ipc-handlers.
   search: {
@@ -2284,7 +2351,7 @@ contextBridge.exposeInMainWorld('claude', {
   fs: {
     readHead: (filePath: string, maxBytes?: number) => ipcRenderer.invoke('fs:read-head', { filePath, maxBytes }),
   },
-  // Games arcade scores (spec §6.1). Positional args like every other namespace
+  // Games arcade scores. Positional args like every other namespace
   // here. Scores cross as raw NUMBERS — how a game WORDS its score ("31 pipes")
   // comes from game-registry.ts in the renderer, so adding a game never touches
   // this file, main, or the Worker.
@@ -2302,7 +2369,7 @@ contextBridge.exposeInMainWorld('claude', {
     remove: (slug: string, rule: unknown) => ipcRenderer.invoke('permissions:remove', { slug, rule }),
     removeProject: (slug: string) => ipcRenderer.invoke('permissions:remove-project', { slug }),
   },
-  // Specialists 1c (Task 8) — roster + tier reads/writes + card actions.
+  // Specialists 1c — roster + tier reads/writes + card actions.
   // Positional args, matching every other request-response namespace above
   // (permissions, search, providers) — the remote-shim equivalent below takes
   // an object payload instead, same split as those.
@@ -2361,7 +2428,7 @@ contextBridge.exposeInMainWorld('claude', {
     quants: (repo: string) => ipcRenderer.invoke(IPC.MODELS_QUANTS, { repo }),
     download: (repo: string, quant: unknown) => ipcRenderer.invoke(IPC.MODELS_DOWNLOAD, { repo, quant }),
     downloadCancel: (downloadId: string) => ipcRenderer.invoke(IPC.MODELS_DOWNLOAD_CANCEL, { downloadId }),
-    delete: (id: string) => ipcRenderer.invoke(IPC.MODELS_DELETE, { id }),
+    delete: (id: string, shownFiles?: string[]) => ipcRenderer.invoke(IPC.MODELS_DELETE, { id, shownFiles }),
     installed: () => ipcRenderer.invoke(IPC.MODELS_INSTALLED),
     // Resume an interrupted download from the manifest beside its .partial
     // (2026-08-26) — no Hugging Face round trip, so it works when the network
@@ -2380,6 +2447,11 @@ contextBridge.exposeInMainWorld('claude', {
     // Give a downloaded model its eye: fetch the vision file and move the model
     // into a folder of its own. Progress rides the ordinary download stream.
     addVision: (modelId: string) => ipcRenderer.invoke(IPC.MODELS_ADD_VISION, { modelId }),
+    // Card #333: model folders outside the app's own.
+    folders: (probe?: boolean) => ipcRenderer.invoke(IPC.MODELS_FOLDERS, { probe }),
+    addFolder: (path: string) => ipcRenderer.invoke(IPC.MODELS_ADD_FOLDER, { path }),
+    removeFolder: (path: string) => ipcRenderer.invoke(IPC.MODELS_REMOVE_FOLDER, { path }),
+    setDownloadFolder: (path: string | null) => ipcRenderer.invoke(IPC.MODELS_SET_DOWNLOAD_FOLDER, { path }),
     detectEndpoints: () => ipcRenderer.invoke(IPC.ENDPOINTS_DETECT),
     setBackend: (backend: string) => ipcRenderer.invoke(IPC.ENGINE_SET_BACKEND, { backend }),
     // Create-time / swap memory guard + [Reload Model] (2026-07-14).
@@ -2459,8 +2531,9 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke('artifacts:get', { projectRoot, artifactId, full: opts?.full }),
     // Read a file as base64 — binary viewers (xlsx/docx/pdf/image) decode this
     // to bytes (renderer can't fetch a file:// URL from the http/app origin).
-    readBinary: (absolutePath: string) =>
-      ipcRenderer.invoke('artifacts:read-binary', { absolutePath }),
+    // `{ raw: true }`: the bytes themselves (a Uint8Array), not base64 — no encode in main, no decode loop here.
+    readBinary: (absolutePath: string, opts?: { raw?: boolean }) =>
+      ipcRenderer.invoke('artifacts:read-binary', opts?.raw === true ? { absolutePath, raw: true } : { absolutePath }),
     // Save a copy to THIS device — a remote-access channel (batch 3). The
     // desktop answers { ok:false, code:'not-remote' }: a file on this computer
     // is opened or revealed, never downloaded to itself. Declared so the shared
@@ -2619,8 +2692,8 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke('git:stage', { projectRoot, relPath }),
     unstage: (projectRoot: string, relPath: string) =>
       ipcRenderer.invoke('git:unstage', { projectRoot, relPath }),
-    commit: (projectRoot: string, message: string) =>
-      ipcRenderer.invoke('git:commit', { projectRoot, message }),
+    commit: (projectRoot: string, message: string, relPath?: string) =>
+      ipcRenderer.invoke('git:commit', { projectRoot, message, relPath }),
     discard: (projectRoot: string, relPath: string) =>
       ipcRenderer.invoke('git:discard', { projectRoot, relPath }),
     watch: (projectRoot: string) => ipcRenderer.invoke('git:watch', { projectRoot }),
@@ -2644,7 +2717,7 @@ contextBridge.exposeInMainWorld('claude', {
     restore: (p: string, versionId: string) => ipcRenderer.invoke(IPC.OFFICE_RESTORE, { path: p, versionId }),
     // After a restore, the editor holding the token reopens its file (EditorFrame).
     onChanged: (cb: (p: { path: string; token: string }) => void) => officePush(IPC.OFFICE_CHANGED, cb),
-    saveCopy: (token: string, mode: string, data?: string) => ipcRenderer.invoke(IPC.OFFICE_SAVE_COPY, { token, mode, data }),
+    saveCopy: (token: string, mode: string, data?: string | Uint8Array | ArrayBuffer) => ipcRenderer.invoke(IPC.OFFICE_SAVE_COPY, { token, mode, data }),
     // Office Home's row actions (card #143).
     rename: (p: string, newName: string) => ipcRenderer.invoke(IPC.OFFICE_RENAME, { path: p, newName }),
     duplicate: (p: string) => ipcRenderer.invoke(IPC.OFFICE_DUPLICATE, { path: p }),

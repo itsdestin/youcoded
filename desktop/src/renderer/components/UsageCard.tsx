@@ -138,10 +138,16 @@ export default function UsageCard({ snapshot: s }: Props) {
   // nothing. Mirrors the bar's "Cost: not listed" chip.
   const showUnpriced = !showCost && !!s.costIsPartial;
   const showTokens = s.inputTokens != null || s.outputTokens != null || cacheMeasured;
-  const showLines = !!(s.linesAdded || s.linesRemoved);
+  // A chat whose only edit was too large to count still shows the total, so the note beside it can say why it is zero.
+  const showLines = !!(s.linesAdded || s.linesRemoved || s.largeChangesLeftOut);
   const showSessionSection = showCost || showUnpriced || s.duration != null || showTokens || showLines;
   // Any window counts — a free ChatGPT plan has only a 30-day one (W-2 = a).
-  const showSubscription = s.fiveHourUtilization != null || s.sevenDayUtilization != null || !!s.otherWindows?.length;
+  // An Antigravity limit can come without a number: it has a reset field (maybe empty) and no utilization, and is drawn as Unknown.
+  const windowFrom = (utilization: number | null, resets: string | null) => (utilization != null || (s.subscriptionPlan === 'antigravity' && resets != null)
+    ? { utilization, resets_at: resets ?? '' } : null);
+  const fiveHour = windowFrom(s.fiveHourUtilization, s.fiveHourResetsAt);
+  const sevenDay = windowFrom(s.sevenDayUtilization, s.sevenDayResetsAt);
+  const showSubscription = !!fiveHour || !!sevenDay || !!s.otherWindows?.length;
   // Rule 1 taken to its end: when EVERY row is omitted the card was nothing but
   // a heading and a timestamp — furniture, and the normal state of a native
   // session that has not run a turn yet and has no Claude usage cache on disk.
@@ -276,8 +282,8 @@ export default function UsageCard({ snapshot: s }: Props) {
             {/* One recipe for the two windows (plan-windows.tsx) — the Model
                 Providers rows draw the same bars for each plan. */}
             <PlanWindows usage={{
-              five_hour: s.fiveHourUtilization != null ? { utilization: s.fiveHourUtilization, resets_at: s.fiveHourResetsAt ?? '' } : null,
-              seven_day: s.sevenDayUtilization != null ? { utilization: s.sevenDayUtilization, resets_at: s.sevenDayResetsAt ?? '' } : null,
+              five_hour: fiveHour,
+              seven_day: sevenDay,
               // Odd-length windows, drawn after the two above and labelled by
               // length (a free ChatGPT plan's "30-day limit"). Undefined when
               // the plan has none, so the two-bar output is unchanged.
@@ -294,6 +300,9 @@ export default function UsageCard({ snapshot: s }: Props) {
             <p className="text-3xs text-fg-muted pt-1">
               {s.subscriptionPlan === 'chatgpt'
                 ? 'Measured across your whole ChatGPT plan, not just this conversation.'
+                : s.subscriptionPlan === 'antigravity'
+                // WHY "this group of models": Antigravity keeps a separate pair of limits per group, so another model's numbers can differ.
+                ? 'Measured across your whole Antigravity plan for this group of models, not just this conversation.'
                 : 'Measured across your whole Claude account, not just this conversation.'}
             </p>
           </div>
@@ -308,6 +317,8 @@ export default function UsageCard({ snapshot: s }: Props) {
             {' / '}
             <span className="tabular-nums">−{s.linesRemoved ?? 0}</span>
             {' lines changed'}
+            {/* WHY (Destin, after-walkthrough Q-large = "note"): an edit too large to compare is not in the total; say so beside it. */}
+            {!!s.largeChangesLeftOut && ` · ${s.largeChangesLeftOut === 1 ? '1 large change' : `${s.largeChangesLeftOut} large changes`} not counted`}
           </div>
         )}
       </div>

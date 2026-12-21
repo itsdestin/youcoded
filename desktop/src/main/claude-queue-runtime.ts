@@ -25,6 +25,8 @@ interface Options {
 }
 /** How long an idle send may stay out of the strip while it is being delivered (its bubble is already drawn). */
 const IMMEDIATE_HIDE_MS = 8000;
+/** How long a reason to show an idle send in the strip must last before its bubble gives way (card #354). */
+const REVEAL_GRACE_MS = 2000;
 /** What a queued message says after Send now could not send it yet, by the reason the screen check gave. */
 const SEND_NOW_WAITING: Record<QueueInputBlock | 'none', string | undefined> = {
  none: undefined,
@@ -45,6 +47,8 @@ export class ClaudeQueueRuntime {
  /** `sendNow`: the note says why Send now could not send yet; it is re-read on every publish (see publish). */
  private readonly issues = new Map<string,{ message: string; queueItemId?: string; sendNow?: true }>();
  private readonly composerBusy = new Set<string>();
+ /** Per session: idle sends already moved to the strip (they stay there), and when a reason to move each one was first seen. */
+ private readonly reveals = new Map<string, { shown: Set<string>; since: Map<string, number> }>();
  private readonly republishTimers = new Map<string, ReturnType<typeof setTimeout>>();
  private readonly onReady: (id: string, incarnation: string) => void;
  private readonly onState: (id: string, state: { claudeSessionId?: string }) => void;
@@ -100,7 +104,11 @@ export class ClaudeQueueRuntime {
     onComposerBusy: (id,busy) => { if (busy) this.composerBusy.add(id); else this.composerBusy.delete(id); const root=this.bindings.get(id)?.queueId;if(root)this.publish(id,queue.snapshot(root)); } });
    await queue.restore(); this.options.bridge.attachQueueTransport(transport); return { queue, transport };
   })();
-  return this.service;
+  // WHY: a failed start-up (e.g. a briefly locked journal file) must not be remembered forever. Forget it so the next
+  // chat tries again with a fresh queue, instead of every chat losing its control link until the app restarts.
+  const attempt = this.service;
+  attempt.catch(() => { if (this.service === attempt) this.service = undefined; });
+  return attempt;
  }
  /** Link this chat to its conversation's queue. Runs on the binding's own chain (b.ready), never alongside another step of it. */
  private async link(id: string, b: Binding, conversationId: string): Promise<void> {
@@ -146,14 +154,39 @@ export class ClaudeQueueRuntime {
   // waiting work remains visible; an accepted receipt is tracked internally until its UUID arrives.
   // WHY the IMMEDIATE_HIDE_MS cap (2026-10-22): the chat now draws an idle send's bubble at once, so a hidden item that
   // stalls would look sent while nothing happens. After the cap it shows in the strip, which takes its bubble's place.
+  // WHY steady (card #354, Destin 2026-12-13: the message "rubberbands between message box/queue/send"): the busy and
+  // input-safe readings can flip for a moment while a send is typed in, and each flip used to move the bubble into the strip
+  // and back out. Now a reason to show an idle send in the strip must last REVEAL_GRACE_MS, unless it is one that will not
+  // clear by itself (text left in the terminal's box, a question waiting); and once a send is in the strip it stays there
+  // until it is delivered, never hopping back to a hidden bubble.
+  let rv = this.reveals.get(id); if (!rv) { rv = { shown: new Set(), since: new Map() }; this.reveals.set(id, rv); }
+  const live = new Set(r.items.map(i => i.queueItemId));
+  for (const k of rv.shown) if (!live.has(k)) rv.shown.delete(k);
+  for (const k of rv.since.keys()) if (!live.has(k)) rv.since.delete(k);
+  const reveals = rv;
   const hidden = (i: QueueJournal['items'][number]) => {
-   // A send waiting on text in the terminal's box shows at once, with its note, rather than as a bubble that looks sent.
-   if (!i.immediate || this.composerBusy.has(id) || !(i.status === 'delivering' || (i.status === 'waiting' && !this.options.working(id) && this.options.inputSafe(id)))) return false;
+   if (!i.immediate || reveals.shown.has(i.queueItemId)) return false;
    const left = i.timestamp + IMMEDIATE_HIDE_MS - now;
    if (left <= 0) return false;
+   const ready = i.status === 'delivering' || (i.status === 'waiting' && !this.options.working(id) && this.options.inputSafe(id));
+   // A send waiting on text in the terminal's box (or on a question) shows at once, with its note, rather than as a bubble that looks sent.
+   const lasting = this.composerBusy.has(id) || (i.status === 'waiting' && this.options.inputBlock?.(id) === 'question');
+   if (!ready || lasting) {
+    if (lasting || i.status !== 'waiting') return false;
+    const since = reveals.since.get(i.queueItemId) ?? now; reveals.since.set(i.queueItemId, since);
+    const graceLeft = since + REVEAL_GRACE_MS - now;
+    if (graceLeft <= 0) return false;
+    nextReveal = Math.min(nextReveal, graceLeft, left); return true;
+   }
+   reveals.since.delete(i.queueItemId);
    nextReveal = Math.min(nextReveal, left); return true;
   };
   const visible = r.items.filter(i => !i.attempt?.receipt && !hidden(i));
+  for (const i of visible) if (i.immediate) reveals.shown.add(i.queueItemId);
+  // Sends Claude Code has, or is being given, that the strip does not list: a screen whose strip row just left shows the
+  // message in the chat at once, instead of nothing until Claude Code records it (card #354: "it just disappears entirely").
+  const shownIds = new Set(visible.map(i => i.queueItemId));
+  const sending = r.items.filter(i => !shownIds.has(i.queueItemId) && (i.attempt?.receipt || i.status === 'delivering' || i.immediate)).map(i => i.sendId);
   const firstWaiting = visible.find(i => i.status === 'waiting' && (!r.paused || i.pauseBypass));
   const noticeOf = (i: QueueJournal['items'][number]): string | undefined => {
    const current = this.issues.get(id);
@@ -166,7 +199,7 @@ export class ClaudeQueueRuntime {
    queue: visible.map(i => { const notice = noticeOf(i); return { queueId: i.queueItemId, content: i.displayContent, timestamp: i.timestamp, sendId: i.sendId, sendEpoch: i.sendEpoch, attachments: [...i.attachments], status: i.status, editing: !!i.checkout, paused: r.paused && !i.pauseBypass, ...(notice ? { notice } : {}) }; }),
    // Which transcript line each recent send became, so every screen can show what the person typed instead of the
    // text the queue gave Claude Code, and confirm the sender's instant bubble by identity rather than by wording.
-   bound: r.tombstones.filter(t => t.reason === 'confirmed' && t.transcriptUuid).slice(-BOUND_SENDS).map(t => ({ sendId: t.sendId, uuid: t.transcriptUuid! })) });
+   bound: r.tombstones.filter(t => t.reason === 'confirmed' && t.transcriptUuid).slice(-BOUND_SENDS).map(t => ({ sendId: t.sendId, uuid: t.transcriptUuid! })), sending });
   const pending = this.republishTimers.get(id); if (pending) { clearTimeout(pending); this.republishTimers.delete(id); }
   if (nextReveal !== Infinity) {
    const timer = setTimeout(() => { this.republishTimers.delete(id); const root = this.bindings.get(id)?.queueId; if (root && this.service) void this.service.then(s => this.publish(id, s.queue.snapshot(root))).catch(() => {}); }, nextReveal + 50);
@@ -288,7 +321,7 @@ export class ClaudeQueueRuntime {
  async forget(id: string): Promise<void> {
   const b = this.bindings.get(id); if (!b) return;
   // Per-session notes and timers end with the session, so a reopened conversation never inherits a stale "waiting" note.
-  this.issues.delete(id); this.composerBusy.delete(id); this.noted.delete(id);
+  this.issues.delete(id); this.composerBusy.delete(id); this.noted.delete(id); this.reveals.delete(id);
   const timer = this.republishTimers.get(id); if (timer) { clearTimeout(timer); this.republishTimers.delete(id); }
   try {
    if (this.service) { const s = await this.service; await s.transport.unbind(id); if (b.queueId) {

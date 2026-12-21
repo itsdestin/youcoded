@@ -1,6 +1,6 @@
 // desktop/src/main/dev-tools.ts
 // Pure logic + IPC handler bodies for the Settings → Development feature.
-// See docs/superpowers/specs/2026-04-21-development-settings-design.md.
+// See docs/archive/specs/2026-04-21-development-settings-design.md.
 
 import type { DevIssueKind, SessionInfo } from '../shared/types';
 import * as fs from 'fs';
@@ -13,6 +13,7 @@ import * as https from 'https';
 // instead of relying on navigator.userAgent from the renderer (Fix 2).
 import { app } from 'electron';
 import { getShell } from './harness/tools/bash';
+import { hostOs } from './headless/host-bridge';
 import { backendDeviceNoun } from './device-noun'; // WHY: the phone runs this backend too, so "this computer" must say "phone" there
 
 const GH_TOKEN_RE = /gh[opsu]_[A-Za-z0-9]{20,}/g;
@@ -89,7 +90,7 @@ export interface BuildIssueBodyArgs {
   description: string;
   log: string;
   version: string;
-  platform: 'desktop' | 'android';
+  platform: 'desktop' | 'android' | 'ios';
   os: string;
 }
 
@@ -233,7 +234,9 @@ function execProbe(cmd: string, args: string[]): Promise<DiagProbe> {
     execFile(command, args, { timeout: PROBE_TIMEOUT_MS, maxBuffer: 256 * 1024, shell }, (err, stdout, stderr) => {
       if (err) {
         const msg = String(stderr || err.message || '').split('\n')[0].trim();
-        resolve({ ok: false, text: `${cmd}: not found / failed (${msg.slice(0, 120)})` });
+        // WHY redact BEFORE cutting to 120 chars: a long home folder (macOS temp/user paths) pushes a
+        // token across the cut, leaving a fragment too short for the final scrub to recognise.
+        resolve({ ok: false, text: `${cmd}: not found / failed (${redactLog(msg, os.homedir()).slice(0, 120)})` });
       } else {
         resolve({ ok: true, text: String(stdout).split('\n')[0].trim() });
       }
@@ -464,6 +467,11 @@ export async function summarizeIssue(args: SummarizeArgs): Promise<SummaryResult
         if (code === 0) resolve(out);
         else reject(new Error(`claude -p exited with code ${code}: ${err.slice(0, 500)}`));
       });
+      // WHY: if claude is missing or dies before reading, writing to its stdin
+      // fails later with an EPIPE 'error' event on the stream itself. With no
+      // listener Node treats that as an uncaught exception and kills the app;
+      // routing it to reject() lands in the existing fallback below instead.
+      child.stdin.on('error', reject);
       // Write prompt to stdin; stdin.end() signals EOF so claude -p
       // starts processing once stdin closes.
       child.stdin.write(prompt);
@@ -601,7 +609,8 @@ export async function submitIssue(args: SubmitArgs): Promise<SubmitResult> {
     description: args.description,
     log: args.log ?? '',
     version: app.getVersion(),
-    platform: 'desktop',
+    // WHY asked, not fixed: the phones run this same backend, and every phone report used to say "desktop".
+    platform: hostOs() ?? 'desktop',
     os: `${os.platform()} ${os.release()}`,
   });
   const fallbackUrl = buildPrefillUrl({ title: args.title, body, label: args.label });

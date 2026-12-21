@@ -1,5 +1,5 @@
 // The docx/xlsx pending-mutation queue's main-process half (T9b, design
-// docs/active/specs/2026-09-26-doc-comments-build-design.md §9.2) — started
+// docs/archive/specs/2026-09-26-doc-comments-build-design.md §9.2) — started
 // for every Claude Code session (it's harmless, cheap idle-refcount overhead
 // for a session whose assistant never touches a Word/Excel comment) and
 // stopped when the session ends. WHY wired via listeners rather than inside
@@ -47,7 +47,9 @@ export function wireDocCommentsSessionLifecycle(sessionManager: SessionManager):
   sessionManager.on('doc-comments-mcp-attached', (sessionId: string, cwd: string, token: string, _serverId: string, deployDir: string) => {
     docCommentsQueueCwds.set(sessionId, cwd);
     docCommentsDeployDirs.set(sessionId, deployDir);
-    void startPendingMutationQueue(sessionId, cwd, token);
+    // WHY asked again once the start is through: a chat closed in its first moments is stopped before the queue knows it, and its secret
+    // would then work until the app quits. A chat opened again under the same id keeps its new one.
+    void startPendingMutationQueue(sessionId, cwd, token).then(() => { if (!docCommentsQueueCwds.has(sessionId)) return stopPendingMutationQueue(sessionId, cwd); });
   });
   sessionManager.on('session-exit', (sessionId: string) => {
     const cwd = docCommentsQueueCwds.get(sessionId);

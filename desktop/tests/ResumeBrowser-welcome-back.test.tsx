@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// ResumeBrowser's Welcome back mode (design: docs/active/specs/2026-09-24-welcome-back-design.md
+// ResumeBrowser's Welcome back mode (design: docs/archive/specs/2026-09-24-welcome-back-design.md
 // §5-6 in the workspace). Same component as the everyday Resume browser, gated
 // by the `welcomeBack` prop — these tests pin only what that mode changes:
 // seeded ticks, the disabled/unticked state for a row that can't be resumed
@@ -219,6 +219,26 @@ describe('ResumeBrowser — Welcome back mode', () => {
     mockWindowClaude([]);
     render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} welcomeBack={welcomeBack([], { onDone })} />);
 
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+  });
+
+  // WHY (2026-12-17): Antigravity chats are not copied between computers, so the Resume list has no row for one whose file is elsewhere; one
+  // whose folder was moved away still has its file here, and its reopen says where the folder was (agy-manager.test.ts, folder-missing).
+  it('offers back the Antigravity chats this computer has, also one whose folder is gone, and skips one it has no row for', async () => {
+    const onResumeMany = vi.fn().mockResolvedValue({ launched: [], needModel: [] });
+    mockWindowClaude([row(), row({ sessionId: 'agy-gone-folder', name: 'Bake sale', provider: 'antigravity', projectPath: '/no/longer/here' })]);
+    render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} welcomeBack={welcomeBack(['sess-1', 'agy-gone-folder', 'agy-elsewhere'], { onResumeMany })} />);
+    const agy = await screen.findByRole('checkbox', { name: 'Reopen Bake sale' });
+    await waitFor(() => expect(agy).toHaveAttribute('aria-checked', 'true'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume all 2' }));
+    await waitFor(() => expect(onResumeMany).toHaveBeenCalledTimes(1));
+    expect(onResumeMany.mock.calls[0][0].map((r: { sessionId: string }) => r.sessionId).sort()).toEqual(['agy-gone-folder', 'sess-1']);
+  });
+
+  it('closes by itself when none of the chats it was to offer has a row here', async () => {
+    const onDone = vi.fn();
+    mockWindowClaude([]);
+    render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} welcomeBack={welcomeBack(['agy-elsewhere'], { onDone })} />);
     await waitFor(() => expect(onDone).toHaveBeenCalled());
   });
 

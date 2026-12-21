@@ -12,8 +12,7 @@ export function PagesEmptyCard({ onMake }: { onMake: () => void }) {
         </span>
         <div className="min-w-0 flex flex-col gap-3 items-center sm:items-start">
           <div>
-            {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels
-                batch, guide: no spaced capitals — decisions H-3/L-1…L-4). */}
+            {/* SectionLabel: the design guide's section heading. */}
             <SectionLabel className="mb-1">Pages</SectionLabel>
             <h3 className="text-base font-semibold text-fg leading-snug">Pages are little apps you describe</h3>
           </div>

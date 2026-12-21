@@ -7,7 +7,7 @@ import type { SyncSpace } from './types';
 
 export type CreateResult = { ok: true; path: string } | { ok: false; error: string };
 
-/** Owns ~/YouCoded/{Projects,Personal} (spec §3). baseDir is injectable for tests;
+/** Owns ~/YouCoded/{Projects,Personal}. baseDir is injectable for tests;
  *  production passes os.homedir(). */
 export class ManagedRoots {
   readonly youcodedRoot: string;

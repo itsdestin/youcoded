@@ -1042,6 +1042,10 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
     ['models:settings', 'MODELS_SETTINGS'],
     ['models:set-settings', 'MODELS_SET_SETTINGS'],
     ['models:add-vision', 'MODELS_ADD_VISION'],
+    ['models:folders', 'MODELS_FOLDERS'],
+    ['models:add-folder', 'MODELS_ADD_FOLDER'],
+    ['models:remove-folder', 'MODELS_REMOVE_FOLDER'],
+    ['models:set-download-folder', 'MODELS_SET_DOWNLOAD_FOLDER'],
     ['endpoints:detect', 'ENDPOINTS_DETECT'],
   ];
   const pushChannels = ['models:download-progress'];
@@ -1106,9 +1110,12 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
   // table entry (never refused: no desktopOnly, no remoteAllowed:false) unless it is listed here on purpose.
   it('a phone is served every request-response channel by the table', async () => {
     const { findChannel } = await import('../src/main/ipc/channel-table');
+    // Card #333: choosing a folder needs the computer's own chooser, so a phone is refused on purpose (it still
+    // reads the list through models:folders). Listed here so a NEW refusal has to be decided, not slip in.
+    const refusedOnPurpose = new Set(['models:add-folder', 'models:remove-folder', 'models:set-download-folder']);
     const notServed = channels.map(([ch]) => ch).filter((ch) => {
       const def = findChannel(ch);
-      return !def || def.desktopOnly || def.remoteAllowed === false;
+      return !def || def.desktopOnly || (def.remoteAllowed === false && !refusedOnPurpose.has(ch));
     });
     expect(notServed).toEqual([]);
     // WHY 120 s: the first import of the whole channel table is slow on a loaded machine (timed out at 30 s under load).
@@ -1239,7 +1246,7 @@ describe('office:* channel parity', () => {
 });
 
 // docComments:* IPC parity — T3/T4 of the doc-comments build (design
-// docs/active/specs/2026-09-26-doc-comments-build-design.md §1.6). T4 adds
+// docs/archive/specs/2026-09-26-doc-comments-build-design.md §1.6). T4 adds
 describe('docComments:* IPC parity', () => {
   const preload = readSourceFile(path.join(__dirname, '../src/main/preload.ts'));
   const shim = readSourceFile(path.join(__dirname, '../src/renderer/remote-shim.ts'));
@@ -1563,7 +1570,7 @@ describe('arcade:* channel parity', () => {
 });
 
 // Regression net for the three Linux/KDE buddy helper channels
-// (docs/active/design/2026-09-04-linux-buddy-helper/, §4). Hand-written, like
+// (docs/archive/design/2026-09-04-linux-buddy-helper/, §4). Hand-written, like
 // every block above — this file does NOT pick a new channel up for free.
 //
 // THREE surfaces, not five, and that is deliberate. The blocks above assert
@@ -1765,6 +1772,30 @@ describe('openrouter:* sign-in channel parity', () => {
     expect(read('src', 'main', 'preload.ts')).toMatch(/openrouter:\s*\{\s*supported: process\.env\.YOUCODED_NATIVE !== '0'/);
     expect(read('src', 'renderer', 'dev', 'workbench', 'mock-shim.ts')).toMatch(/const openrouter = \{[\s\S]*?supported: true,/);
     expect(read('src', 'renderer', 'remote-shim.ts')).toMatch(/openrouter:\s*\{\s*supported: false,/);
+  });
+});
+
+describe('antigravity:* channel parity', () => {
+  const CONSTS: Record<string, string> = {
+    'antigravity:status': 'ANTIGRAVITY_STATUS', 'antigravity:sign-in': 'ANTIGRAVITY_SIGN_IN',
+    'antigravity:cancel-sign-in': 'ANTIGRAVITY_CANCEL_SIGN_IN', 'antigravity:sign-out': 'ANTIGRAVITY_SIGN_OUT', 'antigravity:install': 'ANTIGRAVITY_INSTALL',
+    'antigravity:plugin-status': 'ANTIGRAVITY_PLUGIN_STATUS', 'antigravity:plugin-install': 'ANTIGRAVITY_PLUGIN_INSTALL',
+    'antigravity:plugin-remove': 'ANTIGRAVITY_PLUGIN_REMOVE',
+  };
+  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
+  it('is invoked by preload and the remote shim, and registered by the table', () => {
+    for (const [type, name] of Object.entries(CONSTS)) {
+      expect(read('src', 'main', 'preload.ts'), type).toContain(`ipcRenderer.invoke(IPC.${name}`);
+      expect(read('src', 'renderer', 'remote-shim.ts'), type).toContain(`invoke('${type}'`);
+      expectTableEntry('antigravity', name, type);
+    }
+  });
+  // The Google page opens on the computer running YouCoded, and installing runs there too, so a visiting phone or browser is refused every
+  // verb; it may only READ the status (Destin, Q-phone-status 2026-12-18, "both").
+  it('a visiting phone or browser may read the status and is refused every other one', () => {
+    const src = read('src', 'main', 'ipc', 'antigravity.ts');
+    expect(src.match(/desktopOnly: true, refusal: \{ kind: 'reply'/g)).toHaveLength(7);
+    expect(src).toMatch(/name: IPC\.ANTIGRAVITY_STATUS, kind: 'handle',(?! desktopOnly)/);
   });
 });
 

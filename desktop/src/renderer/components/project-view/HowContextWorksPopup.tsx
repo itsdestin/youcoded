@@ -5,7 +5,7 @@
 //
 // Copy is ported (near-verbatim) from the prototype's INFO_TABS / INFO /
 // overviewContent / infoContent at
-// docs/superpowers/prototypes/2026-06-14-project-view-redesign.html.
+// docs/archive/prototypes/2026-06-14-project-view-redesign.html.
 //
 // ICON SAFETY: the prototype had a render-crash bug from referencing an icon
 // name that wasn't in its shared lookup table. Here every icon is an inline SVG
@@ -114,8 +114,7 @@ const INFO_TABS: { id: InfoTabId; label: string; Icon: React.ComponentType<IconP
 
 // ── Reusable sub-components for the topic pages ─────────────────────────────
 
-// WHY SectionLabel, not the old spaced-caps eyebrow (labels batch, guide: no
-// spaced capitals — decisions H-3/L-1…L-4). Was the prototype's `.lbl`.
+// SectionLabel: the design guide's section heading. Was the prototype's `.lbl`.
 function MicroLabel({ children }: { children: React.ReactNode }) {
   return <SectionLabel>{children}</SectionLabel>;
 }

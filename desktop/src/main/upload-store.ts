@@ -19,10 +19,8 @@ export const uploadDir = (): string => path.join(os.tmpdir(), UPLOAD_DIR_NAME);
  * 50 MB frame limit with room to spare, and stops one tap from putting a video's worth of data in the computer's
  * temp folder and in memory at once.
  */
-export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
-
-/** The phone-facing sentence when a file is over the cap. */
-export const UPLOAD_TOO_LARGE_SENTENCE = 'That file is over 25 MB, the most a phone can send to the computer. Attach a smaller one.';
+// WHY re-exported from shared/ (2026-12-21): the phone's page checks the same number before it reads the file.
+export { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE } from '../shared/upload-limits';
 
 /**
  * The most the whole upload folder may hold. WHY (2026-10-01 one-core R3-SEC review): the per-file cap alone let a phone fill
@@ -47,7 +45,18 @@ const UPLOAD_MAX_AGE_MS = 3600_000;
 /** A file name that is safe to use inside the upload folder: no separators, no control characters, bounded. */
 export function sanitizeUploadName(raw: unknown): string {
   // eslint-disable-next-line no-control-regex
-  const cleaned = String(raw || 'upload').replace(/[/\\:*?"<>|\u0000-\u001f]/g, '_').slice(0, 200);
+  const replaced = String(raw || 'upload').replace(/[/\\:*?"<>|\u0000-\u001f]/g, '_').slice(0, 200);
+  // WHY: Linux and macOS cap a file name at 255 BYTES, not characters. Long CJK/emoji names passed the 200-character
+  // cut yet exceeded the cap once the timestamp prefix was added, so the save failed. Trim to 200 bytes, never
+  // splitting a character (the prefix adds 14, leaving room under 255).
+  let cleaned = '';
+  let bytes = 0;
+  for (const ch of replaced) {
+    const n = Buffer.byteLength(ch);
+    if (bytes + n > 200) break;
+    cleaned += ch;
+    bytes += n;
+  }
   return cleaned || 'upload';
 }
 

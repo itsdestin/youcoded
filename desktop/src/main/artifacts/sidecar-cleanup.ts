@@ -1,7 +1,7 @@
 // sidecar-cleanup.ts — keeps <project>/.youcoded/artifacts.json from growing forever by ARCHIVING records of
 // files that are provably gone. Nothing is deleted: removed records go to .youcoded/artifacts-archive/<YYYY-MM>.jsonl.gz
 // first, and restoreArchive() brings them back. Design, brakes and numbers:
-// docs/active/plans/2026-10-22-artifact-sidecar-cleanup.md (approved by the owner 2026-10-22).
+// docs/archive/plans/2026-10-22-artifact-sidecar-cleanup.md (approved by the owner 2026-10-22).
 //
 // Order of operations (so a crash can never leave a record in NEITHER place):
 //   survey (async stats) -> strike ledger -> pick candidates (shared/artifacts/dead-records.ts) -> first-ever

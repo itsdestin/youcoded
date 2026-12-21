@@ -19,8 +19,8 @@ export interface InteractivePrompt {
   title: string;
   description?: string; // Contextual text explaining the prompt (e.g., resume trade-offs)
   // `input` is the keystroke(s) that pick this option — a bare digit for CC's
-  // numbered menus. `submitInput` is a rare SECOND write (Android's native
-  // detector / older builds only); arrows and `\r` must never share one write.
+  // numbered menus. `submitInput` is a rare SECOND write (older builds' state
+  // only; nothing in this build creates it); arrows and `\r` must never share one write.
   // `pick` = a menu with no printed numbers: answered by verified navigation
   // (state/ink-menu-driver.ts), never by a fixed keystroke. See
   // parser/ink-select-parser.menuToButtons.
@@ -125,6 +125,12 @@ export interface AssistantTurn {
  *  predicate: a minted turn the gates drop, or a droppable turn that mints,
  *  is exactly the divergence that shipped the empty_response footer as dead
  *  code once (PR #324 review). */
+/** Endings where the task is not done and the chat offers Keep going (the same row as the step limit):
+ *  the step limit, a reply cut off at its length limit, thinking that used the whole allowance, an empty reply. */
+export function canKeepGoing(reason: string | null | undefined): boolean {
+  return reason === 'max_steps' || reason === 'max_tokens' || reason === 'thinking_exhausted' || reason === 'empty_response';
+}
+
 export function abnormalStopReason(reason: string | null | undefined): boolean {
   return !!reason && reason !== 'end_turn';
 }
@@ -154,6 +160,8 @@ export interface UsageSnapshot {
   apiDuration: number | null;
   linesAdded: number | null;
   linesRemoved: number | null;
+  /** Edits too large to count, left out of the two numbers above; only when those are the app's own count. Absent = none. */
+  largeChangesLeftOut?: number;
   /** Utilization of the Claude SUBSCRIPTION, as a PERCENT (0-100) — the unit
    *  the cache file uses (~/.claude/.usage-cache.json → "utilization": 42) and
    *  the unit the status bar prints. NOT a 0-1 ratio. */
@@ -168,8 +176,9 @@ export interface UsageSnapshot {
   otherWindows?: Array<{ utilization: number; resets_at: string; minutes: number }>;
   /** Whose windows the four fields above are: the Claude subscription (the
    *  default, and the only plan before 2026-09-04) or the ChatGPT plan a
-   *  native session is bound to. The card names the plan in its scope line. */
-  subscriptionPlan?: 'claude' | 'chatgpt';
+   *  native session is bound to, or the Antigravity plan's limits for the chat's
+   *  group of models. The card names the plan in its scope line. */
+  subscriptionPlan?: 'claude' | 'chatgpt' | 'antigravity';
 
   // --- Native (YouCoded-runtime) sessions (spec §10) ---
   // A native session runs no Claude Code statusline, so the fields above are
@@ -272,7 +281,7 @@ export type TimelineEntry =
   // `sendStale` (2026-11-18): the screen gave up waiting for this bubble's echo (stale-sends.ts). It stays pending, so a late echo still
   // confirms it, but it is no longer held at the bottom under every later reply (appendAbovePending). `sentAfterTurn`: the reply it was
   // drawn after ('' = none), where a settled bubble goes back to (local-user-message.ts).
-  | { kind: 'user'; message: ChatMessage; pending?: boolean; injected?: string; injectedMeta?: InjectedMeta; uuid?: string; sendId?: string; sendTransport?: 'direct' | 'pty' | 'queue'; boundUuid?: string; sendNote?: 'unsure' | 'not-sent'; sendNoteDismissed?: boolean; sendRefused?: true; sendStale?: true; sentAfterTurn?: string }
+  | { kind: 'user'; message: ChatMessage; pending?: boolean; injected?: string; injectedMeta?: InjectedMeta; uuid?: string; sendId?: string; sendTransport?: 'direct' | 'pty' | 'queue'; boundUuid?: string; sendNote?: 'unsure' | 'not-sent'; sendNoteDismissed?: boolean; sendRefused?: true; sendStale?: true; sendAccepted?: true; sentAfterTurn?: string }
   | { kind: 'assistant-turn'; turnId: string; afterMarkerId?: string }
   | { kind: 'prompt'; prompt: InteractivePrompt }
   // /cost and /usage render a snapshot card inline. Permanent (not dismissible).
@@ -287,7 +296,19 @@ export type TimelineEntry =
   // Spinner card while /compact (or resume-from-summary) is running
   | { kind: 'compacting'; id: string; startedAt: number }
   // /copy picker when the target turn has multiple copyable blocks
-  | { kind: 'copy-picker'; id: string; options: CopyPickerOption[] };
+  | { kind: 'copy-picker'; id: string; options: CopyPickerOption[] }
+  // "Couldn't compact / clear this conversation" card (waiting-notice T4). DATA ONLY: the words and the Try again button are drawn
+  // by the renderer from `op`, so the entry holds nothing that cannot be serialised. `detail` is the computer's own reason, shown only
+  // folded under "Details". On screen only: it is never written to the record and never copied between screens (serializeChatState).
+  | { kind: 'control-failure'; id: string; op: ControlFailureOp; why?: ControlFailureWhy; detail?: string; clearsBefore?: string[] };
+
+export type ControlFailureOp = 'compact' | 'clear';
+/** The two compact failures with their own approved sentence, and `unanswered` (a clear whose answer never came, so nobody can say
+ *  whether it worked); anything else is the plain "Couldn't …" line. */
+export type ControlFailureWhy = 'summary-failed' | 'interrupted' | 'unanswered';
+/** The "Conversation cleared" lines a screen holds. */
+export const clearMarkerIds = (timeline: readonly TimelineEntry[]): string[] =>
+  timeline.flatMap((e) => (e.kind === 'system-marker' && e.marker.variant === 'clear' ? [e.marker.id] : []));
 
 export interface SessionChatState {
   timeline: TimelineEntry[];
@@ -516,6 +537,15 @@ export interface SessionChatState {
   backgroundCommands: import('./background-commands').BackgroundCommands;
   /** The Browser's open approval card for this conversation (host's `session:live browser-ask`); a phone draws its card from this. Absent = none. */
   browserAsk?: import('../../shared/browser-types').BrowserPrompt | null;
+  /** What became of each message Claude sent to another session, by SendMessage's `msg_id` (state/peer-delivery-fact.ts).
+   *  A map, not a field on the card: a newer history page's notice can arrive before the older page holding the card. Absent = none. */
+  peerDeliveries?: Record<string, import('../../shared/peer-delivery').PeerDeliveryState>;
+  /** Each workflow's latest progress, by its Workflow call's id (host's `session:live workflow`). Live only: a finished
+   *  workflow's card reads its result from ccBackground. Absent = none seen. */
+  workflowRuns?: Record<string, import('../../shared/workflow-plan').WorkflowProgress>;
+  /** What Claude Code has running in the background now (host's `session:live running-work`, state/running-work-fact.ts),
+   *  whether or not its card is loaded. Absent = the computer has not said (a native chat, or an older Claude Code). */
+  runningWork?: import('../../shared/running-work').RunningWork;
 }
 
 export function createSessionChatState(): SessionChatState {
@@ -568,10 +598,19 @@ export type ChatAction =
   | { type: 'CHAT_STATE_SEEDED'; sessions: SerializedChatState }
   /** A session is about to be filled from a fresh page (main/session-open.ts): start it over, keeping rows this screen queued. */
   | { type: 'SESSION_FILL_RESET'; sessionId: string }
+  /** /compact or /clear failed after it ran: draw the failure card in this chat (replaces an earlier card for the same op). */
+  /** `clearsBefore` (with `unanswered`): the clear lines already there when it was asked for; any other one that arrives is its answer. */
+  | { type: 'CONTROL_FAILURE_CARD'; sessionId: string; op: ControlFailureOp; why?: ControlFailureWhy; detail?: string; clearsBefore?: string[] }
+  /** The card's job is over (Try again worked): take it out. */
+  | { type: 'CONTROL_FAILURE_CLEARED'; sessionId: string; op: ControlFailureOp }
   /** The computer's record says a turn is in flight and the page-filled copy does not show it. Only turns the indicator on. */
   | { type: 'SESSION_WORKING_SYNCED'; sessionId: string; working: boolean }
   | { type: 'SESSION_INIT'; sessionId: string }
   | { type: 'SESSION_REMOVE'; sessionId: string }
+  /** A past chat read on the phone became a running chat (App, past tab): its timeline moves to the new
+   *  session's id as it is, so the screen does not empty and refill (Destin, 2026-12-07: "the transition
+   *  from resumable to active should feel pretty much seamless"). */
+  | { type: 'SESSION_STATE_MOVE'; from: string; to: string }
   | {
       type: 'USER_PROMPT';
       sessionId: string;
@@ -584,6 +623,10 @@ export type ChatAction =
       sendId?: string;
       /** Direct/uncertain sends must never receive the terminal's automatic Enter retry. */
       sendTransport?: 'direct' | 'pty' | 'queue';
+      /** The bubble only, no turn: a past chat's first message, drawn before the chat is running (Destin,
+       *  2026-12-07: "the thinkign spinner definitely doesn't make sense to show if the session isnt active").
+       *  The restarted chat's real send of the same sendId starts the turn. */
+      noTurn?: boolean;
     }
   | { type: 'SEND_TRANSPORT'; sessionId: string; sendId: string; transport: 'direct' | 'pty' }
   | {
@@ -628,6 +671,10 @@ export type ChatAction =
       queue: QueuedItem[];
       /** Recent Claude Code queue sends and the transcript line each became. */
       bound?: { sendId: string; uuid: string }[];
+      /** Sends being delivered that the strip does not list: a strip row that leaves into this list becomes a chat bubble at once. */
+      sending?: string[];
+      /** When this screen received the snapshot (the reducer stays pure); the time a strip row's new bubble is stamped with. */
+      at?: number;
     }
   | {
       // The host took back a "Model switched to X" divider because Claude Code refused the switch (one-core R5-4a review).
@@ -642,6 +689,26 @@ export type ChatAction =
       model: string;
     }
   | {
+      // Antigravity (slice 2b): one quiet system note in the existing divider-note shape (SystemMarker): the plan, or "context restored".
+      // A note with the same markerId is REPLACED in place (the plan updates as agy revises it), never repeated.
+      type: 'AGY_NOTE';
+      sessionId: string;
+      markerId: string;
+      timestamp: number;
+      label: string;
+    }
+  | {
+      // Antigravity (slice 2b): a message sent while a turn is running waits in the existing queue strip, drawn from THIS screen (renderer-local,
+      // like the legacy native FIFO rows: no sendEpoch). The recorded user line removes it by content (TRANSCRIPT_USER_MESSAGE) and the bubble
+      // lands where the transcript puts it; a refused send removes it with QUEUED_MESSAGE_REMOVED.
+      type: 'QUEUED_MESSAGE_ADDED';
+      sessionId: string;
+      queueId: string;
+      content: string;
+      timestamp: number;
+      attachments?: string[];
+    }
+  | {
       // Task 12 (replaces QUEUED_PROMPT_CANCELED): removes a queuedMessages
       // entry by queueId. Dispatched from the strip's Cancel/Edit handlers on
       // BOTH outcomes of native:queue-remove — true (the id was found and
@@ -654,6 +721,30 @@ export type ChatAction =
       sessionId: string;
       queueId: string;
     }
+  | {
+      // Antigravity: the send's answer came back 'delivered' for a message that waited in the strip. If its recorded line has not already removed the
+      // row (and drawn the bubble), the row becomes the pending bubble now, so a delivered message is NEVER left without a bubble; if the line did
+      // arrive first, the row is already gone and this does nothing.
+      type: 'QUEUED_MESSAGE_SETTLED';
+      sessionId: string;
+      queueId: string;
+      sendId: string;
+      content: string;
+      timestamp: number;
+      attachments?: string[];
+    }
+  | {
+      // Antigravity: main stamped this user line at send time and agy then refused the message (`message-undelivered`): take that bubble back.
+      type: 'USER_LINE_RETRACTED';
+      sessionId: string;
+      uuid: string;
+    }
+  /** The host's `session:live workflow`: a running workflow's progress (state/workflow-progress-fact.ts). */
+  | { type: 'WORKFLOW_PROGRESS'; sessionId: string; toolUseId: string; progress: import('../../shared/workflow-plan').WorkflowProgress }
+  /** The host's `session:live running-work`: what runs in the background now (state/running-work-fact.ts). */
+  | { type: 'RUNNING_WORK_CHANGED'; sessionId: string; work: import('../../shared/running-work').RunningWork }
+  /** Claude Code's notice of what became of a message Claude sent to another session (state/peer-delivery-fact.ts). */
+  | { type: 'PEER_DELIVERY'; sessionId: string; msgId: string; state: import('../../shared/peer-delivery').PeerDeliveryState }
   /** The host's `session:live browser-ask`: the Browser's card for this conversation, or null once it closes. */
   | { type: 'BROWSER_ASK_CHANGED'; sessionId: string; prompt: import('../../shared/browser-types').BrowserPrompt | null }
   | {
@@ -1025,6 +1116,7 @@ export type ChatAction =
       status: Exclude<import('../../shared/types').CcBackgroundRun['status'], 'running'>;
       summary?: string;
       result?: string;
+      ending?: import('../../shared/types').CcBackgroundRun['ending'];
       parentAgentToolUseId?: string;
     }
   | {
@@ -1128,6 +1220,13 @@ export type ChatAction =
       sessionId: string;
       snapshot: UsageSnapshot;
     }
+  // The limits an Antigravity card asked for when it opened have arrived: they replace the ones it was drawn with. That one card only.
+  | {
+      type: 'USAGE_CARD_LIMITS';
+      sessionId: string;
+      entryId: string;
+      limits: Pick<UsageSnapshot, 'fiveHourUtilization' | 'fiveHourResetsAt' | 'sevenDayUtilization' | 'sevenDayResetsAt'>;
+    }
   // /clear wipes the visible timeline and inserts a thin divider. Claude Code's
   // own context reset is handled separately by forwarding /clear to the PTY.
   // Reducer uses endTurn() to fail any tools orphaned mid-turn.
@@ -1195,6 +1294,8 @@ export type ChatAction =
       // compactionPending flag to satisfy the stale-event guard, so this bypasses
       // it to insert the marker. CC's paths never set it.
       auto?: boolean;
+      /** Claude Code's own record of who started it; 'auto' is named in the divider so it never looks like something the user did. */
+      ccTrigger?: 'auto' | 'manual';
       // Native compaction: the kept tail's first user message (see SystemMarker).
       retainedFromUuid?: string | null;
     }
@@ -1300,6 +1401,9 @@ export interface SerializedSessionChatState {
   ccBackgroundOutcomes?: Record<string, import('../../shared/types').CcBackgroundRun>;
   backgroundCommands?: import('./background-commands').BackgroundCommands;
   browserAsk?: import("../../shared/browser-types").BrowserPrompt | null;
+  peerDeliveries?: Record<string, import('../../shared/peer-delivery').PeerDeliveryState>;
+  workflowRuns?: Record<string, import('../../shared/workflow-plan').WorkflowProgress>;
+  runningWork?: import('../../shared/running-work').RunningWork;
 }
 
 export interface SerializedChatState {
@@ -1312,7 +1416,8 @@ export function serializeChatState(state: ChatState): SerializedChatState {
     sessions.push([
       sessionId,
       {
-        timeline: s.timeline,
+        // WHY filtered: the failure card is on-screen only (waiting-notice T4); a copy handed to another screen must not carry it.
+        timeline: s.timeline.some((e) => e.kind === 'control-failure') ? s.timeline.filter((e) => e.kind !== 'control-failure') : s.timeline,
         toolCalls: Array.from(s.toolCalls.entries()),
         toolGroups: Array.from(s.toolGroups.entries()),
         assistantTurns: Array.from(s.assistantTurns.entries()),
@@ -1346,6 +1451,9 @@ export function serializeChatState(state: ChatState): SerializedChatState {
         ccBackgroundOutcomes: s.ccBackgroundOutcomes,
         backgroundCommands: s.backgroundCommands,
         browserAsk: s.browserAsk ?? null,
+        ...(s.peerDeliveries ? { peerDeliveries: s.peerDeliveries } : {}),
+        ...(s.workflowRuns ? { workflowRuns: s.workflowRuns } : {}),
+        ...(s.runningWork ? { runningWork: s.runningWork } : {}),
       },
     ]);
   }
@@ -1418,6 +1526,9 @@ export function deserializeChatState(s: SerializedChatState): ChatState {
       ccBackgroundOutcomes: ser.ccBackgroundOutcomes ?? {},
       // Older hosts predate the command list — start empty.
       backgroundCommands: ser.backgroundCommands ?? {},
+      ...(ser.peerDeliveries ? { peerDeliveries: ser.peerDeliveries } : {}),
+      ...(ser.workflowRuns ? { workflowRuns: ser.workflowRuns } : {}),
+      ...(ser.runningWork ? { runningWork: ser.runningWork } : {}),
     });
   }
   return result;

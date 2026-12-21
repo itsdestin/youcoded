@@ -249,6 +249,10 @@ describe('channels', () => {
       expect(await c.session.setTag(id, 'tag_idea', true)).toEqual({ ok: false });
     });
 
+    it('providers.agySkillsStatus answers in its own shape (null: no import yet), not the catch-all list', async () => {
+      expect(await shim().providers.agySkillsStatus()).toBeNull();
+    });
+
     it('providers.list reflects the scenario', async () => {
       expect((await shim('no-providers').providers.list())
         .every((p: any) => !p.ready)).toBe(true);

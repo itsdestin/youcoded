@@ -24,7 +24,7 @@ const OPENED_IN_R6_3 = [
   'skills:update',                                                              // the Update button
   'theme-marketplace:install', 'theme-marketplace:uninstall', 'theme-marketplace:update', // theme install, remove, update
   'theme-marketplace:publish', 'theme-marketplace:resolve-publish-state',      // theme publish (and the state read its sheet needs)
-  'marketplace:install', 'marketplace:report',                                  // install count, Report button
+  'marketplace:install', 'marketplace:report', 'marketplace:report-item',                                  // install count, Report button
 ];
 
 describe('the complete list of what a phone may call', () => {

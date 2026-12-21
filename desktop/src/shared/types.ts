@@ -47,7 +47,7 @@ export const PERMISSION_OVERRIDES_DEFAULT: PermissionOverrides = {
 // 'gemini' was removed 2026-07-10 — Google discontinued the Gemini CLI
 // (June 2026); Gemini models are reachable through the native runtime via
 // OpenRouter or a direct Google key instead.
-export type SessionProvider = 'claude' | 'native' | 'shell';
+export type SessionProvider = 'claude' | 'native' | 'shell' | 'antigravity';
 
 // A model reference portable ACROSS devices — persisted on a Conversation Store
 // record (conversations/store-core.ts) so the resume selector can pre-fill
@@ -82,10 +82,10 @@ export interface PortableModelRef {
  *    command's output or reached by a cd the text cannot follow;
  *  - 'secret-path': the command reads a secret or credential file — the same
  *    list the file tools refuse (harness/tools/bash-secret-paths.ts);
- *    'secret-maybe': it could (a glob, a find with no usable filter); 'protected-config': it changes a file that controls what the assistant may do (harness/tools/protected-config.ts).
+ *    'secret-maybe': it could (a glob, a find with no usable filter); 'protected-config': it changes a file that controls what the assistant may do; 'protected-config-check': it names one and cannot be shown to only read it (harness/tools/protected-config-bash.ts); 'runs-unread': a shell or interpreter runs text nobody can read first, such as a download (shared/shell-words.ts runsUnreadText).
  *  The card's wording comes from this, so it never claims more than the check
  *  knows (review N11). */
-export type FloorStop = 'removal' | 'removal-if-empty' | 'removal-unknown' | 'secret-path' | 'secret-maybe' | 'admin' | 'protected-config';
+export type FloorStop = 'removal' | 'removal-if-empty' | 'removal-unknown' | 'secret-path' | 'secret-maybe' | 'admin' | 'protected-config' | 'protected-config-check' | 'runs-unread';
 
 /** A running Bash call whose `sudo` is waiting for the computer password
  *  (admin-password design, 2026-09-25). The card asks for it; the password
@@ -108,7 +108,15 @@ export type NativeSendResult =
   | { status: 'queued'; queueId: string }
   // WHY distinct: initializing refuses admission and keeps the draft; not-live
   // means the conversation ended. Legacy 'starting' remains readable for older hosts.
-  | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' };
+  | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' }
+  // Antigravity is running and turned the message down; nothing is known about why, so nothing is claimed.
+  | { status: 'failed'; reason: 'refused' }
+  // A card in an Antigravity chat waits for an answer; it takes no message until then. Known, so the notice says it.
+  | { status: 'failed'; reason: 'card-waiting' }
+  // Antigravity said nobody is signed in. WHY its own reason: "couldn't take your message" beside the sign-in card would hide what to do.
+  | { status: 'failed'; reason: 'signed-out' }
+  // An Antigravity chat checks its pictures before sending; `file` names the one that cannot go ('' = all of them together). Nothing was sent.
+  | { status: 'failed'; reason: 'picture-too-large' | 'picture-unreadable' | 'pictures-too-large'; file: string };
 
 /** U11 — the model picker's native switch (`native:switch-model`). 'needs-summary'
  *  means nothing changed yet: the chat is too long for the chosen model and the
@@ -116,6 +124,17 @@ export type NativeSendResult =
 export type NativeSwitchFailure =
   | 'not-live' | 'turn-in-flight' | 'nothing-to-compact' | 'summary-failed'
   | 'interrupted' | 'cannot-fit' | 'too-small' | 'error';
+/** Card #342 — the Context popup's size change (`native:set-context-size`). Same shape
+ *  as a model switch: 'needs-summary' changes nothing yet; every failure keeps the size.
+ *  'not-adjustable': the chat's model is not one whose size is chosen here. */
+export type NativeContextSizeResult =
+  | { status: 'changed'; summarized?: true }
+  | { status: 'needs-summary' }
+  | { status: 'failed'; reason: NativeSwitchFailure | 'not-adjustable'; detail?: string };
+/** The model picker's Effort row (`native:set-effort`). */
+export type NativeEffortResult =
+  | { status: 'changed' }
+  | { status: 'failed'; reason: 'not-live' | 'error'; detail?: string };
 export type NativeSwitchResult =
   // `summarized`: a summary committed first, so its marker ends the chat's card.
   | { status: 'switched'; summarized?: true }
@@ -222,7 +241,8 @@ export type TranscriptEventType =
   | 'replay-complete'
   // Native-runtime only: a provider/stream failure ended the turn. Carries the
   // human-readable message in data.text. Never emitted by CC's transcript
-  // watcher and never persisted to the native session store (stale on resume).
+  // watcher. Persisted to the native session store (text/code/kind/usage only) so a
+  // reopened chat shows the same error note; the renderer drops it once anything newer follows.
   | 'session-error'
   // Native-runtime only: /clear's CONTEXT BARRIER (M3 item 2). The native
   // session log is append-only with a write-once header, so "clear" cannot
@@ -260,12 +280,15 @@ export type TranscriptEventType =
   // <task-notification>. The launching card's tool result is only "launched",
   // so this is the ONLY signal the work is over (2026-09-24). Carries
   // `data.backgroundTask`, and `data.toolUseId` when Claude Code names the call.
-  | 'background-task';
+  | 'background-task'
+  // Claude Code only: what became of a message Claude sent to another of your sessions — parsed from the hidden
+  // "[Cross-session delivery notice]" line (shared/peer-delivery.ts). Carries `data.msgId` and `data.state`.
+  | 'peer-delivery';
 
 /** A Claude Code background task's end state, as its <task-notification> says.
  *  Claude Code writes 'completed' | 'failed' | 'killed' | 'stopped'; 'killed'
  *  (the user or the model stopped it) is folded into 'stopped' here. */
-type CcBackgroundStatus = 'running' | 'completed' | 'failed' | 'stopped';
+type CcBackgroundStatus = 'running' | 'completed' | 'failed' | 'stopped' | /** Antigravity's sub-agents only: over, and nobody said how. Neither finished nor stopped nor failed. */ 'ended';
 
 /** See ToolCallState.ccBackground. `result` is a helper's final report;
  *  `summary` is Claude Code's one-line account of how it ended. */
@@ -274,10 +297,15 @@ export interface CcBackgroundRun {
   status: CcBackgroundStatus;
   summary?: string;
   result?: string;
+  /** Antigravity only: what is known of a sub-agent nobody called finished ('not-run' with 'stopped', the others with 'ended'). `summary`
+   *  says it in words (agy/subagents.ts). 'unheard' = this computer gets no reports about sub-agents at all. */
+  ending?: 'not-run' | 'partly-run' | 'no-report' | 'unheard';
   /** A Bash command's exit code (read from the notice's summary text). */
   exitCode?: number;
   /** When the end was read (epoch ms) — the background-command list shows it. */
   endedAt?: number;
+  /** A helper that ended its turn while something it started still runs; it picks up again by itself (shared/running-work.ts). */
+  waiting?: boolean;
   /** Only on the `reopen:<taskId>` marker in `ccBackgroundOutcomes`: the SendMessage
    *  call that resumed this finished helper. See cc-background.ts `markHelperReopened`. */
   viaToolUseId?: string;
@@ -354,6 +382,8 @@ export interface StructuredPatchHunk {
   newLines: number;
   /** Each string begins with ' ' (context), '-' (deletion), or '+' (addition). */
   lines: string[];
+  /** Antigravity only: the change was too large to compare (agy/changed-lines.ts). `lines` is empty, so nothing is counted or drawn from it. */
+  tooLarge?: true;
 }
 
 /**
@@ -408,6 +438,8 @@ export type SubagentSegment =
       floorStop?: FloorStop;
       permissionMode?: 'ask' | 'auto-edit' | 'full-auto';
       chainsHonoured?: boolean;
+      /** Who asks, as the ask itself said (a card can hold several helpers, and only our own engine's carries a run record). */
+      askedBy?: { childId: string; agentType: string; title: string };
       /** Remote access batch 2: the request id a resolution cleared this row of, kept so a
        *  later expiry (a parent's cancel sends Resolved, then Expired) still finds it. */
       resolvedRequestId?: string;
@@ -464,7 +496,7 @@ export interface SpecialistRunView {
   title: string;
   description?: string;
   background: boolean;
-  status: 'running' | 'completed' | 'failed' | 'interrupted';
+  status: 'running' | 'completed' | 'failed' | 'interrupted' | /** Antigravity only (useSpecialists.ts ccRunFromCard): over, how is not known. */ 'ended';
   startedAt: number;
   endedAt?: number;
   steps?: number;
@@ -778,13 +810,25 @@ export interface SessionContext {
    *  or whether Claude Code shortened anything — so those are absent rather than
    *  guessed, and the panel says which is which. Never present one as the other.
    *
+   *  'antigravity' — Google's Antigravity CLI runs the chat (main/agy/agy-context.ts). The same rule as Claude Code: what agy reports
+   *  over ACP and what its documented files hold are named; its prompt, built-in tools and memory are its own and are absent.
+   *
    *  Absent on a record written before this field existed; the panel treats that
    *  as 'youcoded', which is what every such record was. */
-  assembledBy?: 'youcoded' | 'claude-code';
+  assembledBy?: 'youcoded' | 'claude-code' | 'antigravity';
   /** The model this session is bound to, e.g. "qwen2.5-coder:14b". */
   modelLabel?: string | null;
   /** The model's context window in tokens, when known. */
   contextWindowTokens?: number | null;
+  /** Card #342: how this chat's size is decided, for the Context popup. `chosen`:
+   *  ChatGPT/OpenRouter, the user picks 250k/500k/1M (`mode`), and `capped` says the
+   *  model holds less than that. `local`: set in Local models. `fixed`: the model's own.
+   *  Absent on Claude Code records and on hosts from before this existed. */
+  contextSize?: { kind: 'chosen'; mode: import('./context-preferences').ContextMode; capped: boolean } | { kind: 'local' } | { kind: 'fixed' } | null;
+  /** The model picker's Effort row for a built-in chat: the levels this model supports, whether
+   *  thinking can be switched off, and the chat's current choice (what is actually sent). Absent on
+   *  Claude Code records, whose effort comes from Claude Code itself. */
+  effort?: import('./reasoning-types').EffortChoices | null;
   /** Summary line for the top of the panel. */
   summary?: string | null;
   /** The system prompt split into the parts the host assembled it from. WHY split
@@ -822,6 +866,23 @@ export interface SessionContext {
   tools?: string[] | null;
   /** MCP servers dropped at session start to fit the tools budget. */
   droppedMcpServers?: string[] | null;
+
+  // ── Antigravity only (assembledBy 'antigravity'). All optional: older records and the other engines never carry them. ──
+  /** Every-project instruction files. WHY a list beside `userInstructions`: Antigravity can read several (its own folder's and each
+   *  enabled plugin's rules), and `userInstructions` holds one. `plugin` names the plugin a file came from. */
+  globalInstructionFiles?: Array<{ path: string; truncated: boolean; note?: string | null; plugin?: string }>;
+  /** What the engine itself reported: effort, mode, plan name and its own version, each in its own words. */
+  engineFacts?: { effort?: string; mode?: string; plan?: string; version?: string };
+  /** Commands and skills the engine offered that no scanned folder accounts for, name and one-liner as it sent them. WHY no claim of
+   *  origin: they may be built in, or set up somewhere the scan does not look, and the panel never presents a guess as a fact. */
+  offeredCommands?: Array<{ name: string; description?: string }>;
+  /** Tool servers (add-ons) this chat was started with. Their tools are the engine's to list, so only the server is named.
+   *  `youcoded` = the app's own, passed by us; `settings` = the engine's settings file; `plugin` = brought by `plugin`. */
+  toolServers?: Array<{ name: string; source: 'youcoded' | 'settings' | 'plugin'; plugin?: string; enabled: boolean }>;
+  /** The engine's plugins, as its own list command printed them. Absent = that list could not be had (not "no plugins"). */
+  plugins?: Array<{ name: string; enabled: boolean; skills: string[]; rules: string[]; mcpServers: string[]; hooks: string[] }>;
+  /** Hooks files and the hooks each holds: commands the engine runs at points in a chat, which may add to what the model sees. */
+  hookFiles?: Array<{ path: string; scope: 'global' | 'project'; hooks: Array<{ name: string; enabled: boolean; events: string[] }> }>;
 }
 
 /** One file's text, fetched when the user opens its row in the panel.
@@ -978,7 +1039,7 @@ export interface SkillEntry {
   description: string;
   category: 'personal' | 'work' | 'development' | 'admin' | 'other';
   prompt: string;
-  source: 'youcoded-core' | 'self' | 'project' | 'plugin' | 'marketplace';
+  source: 'self' | 'project' | 'plugin' | 'marketplace';
   pluginName?: string;
 
   // New — marketplace fields
@@ -1027,7 +1088,7 @@ export interface SkillEntry {
   sourceSubdir?: string;
   // WHY: reconcileBundledPlugins (Task B3) needs the entry's marketplace to
   // pick the right cache clone / repo when refreshing and upgrading a
-  // bundled plugin — 'youcoded' vs 'youcoded-core' vs upstream Anthropic.
+  // bundled plugin — 'youcoded' (our own marketplace) vs upstream Anthropic.
   sourceMarketplace?: string;
 
   // Marketplace overhaul (2026-08-27): type / origin / scan / capabilities /
@@ -1042,6 +1103,11 @@ export interface SkillEntry {
   // in order to read the frontmatter. Absent for registry-only entries the user
   // has not installed.
   skillDir?: string;
+
+  /** True when this skill is installed but its instructions file (SKILL.md) can't be read. The list marks it and a
+   *  YouCoded-runtime chat can't start it. WHY here (waiting-notice T5): the scanner already holds the path, so it
+   *  is the one place that can say so before anyone tries to run it. */
+  unreadable?: boolean;
 
   // Plugin off-switch: on an installed plugin the server listed as unsafe (already turned off).
   // WHY an object: room for a plain-words reason; the UI shows one fixed sentence today.
@@ -1067,6 +1133,11 @@ export type CommandEntry = {
   clickable: boolean;
   disabledReason?: string;        // populated when clickable=false
   aliases?: string[];             // e.g. /clear → ['/reset', '/new']
+  /** Which kind of chat this command works in. 'claude-code': only a Claude Code chat (a YouCoded-runtime chat has no
+   *  terminal to run it in). 'both': also works in a YouCoded-runtime chat. Absent = unknown until it is run (a command
+   *  found on disk), so it is still offered everywhere. WHY (waiting-notice T5): the drawer used to offer commands that
+   *  could only answer "isn't available in YouCoded-runtime sessions yet". */
+  runsIn?: 'claude-code' | 'both';
 };
 
 export interface SkillFilters {
@@ -1310,7 +1381,7 @@ export interface AttentionApi {
 
 /**
  * What the desktop answers when the settings screen asks about the Linux/KDE
- * buddy helper (docs/active/design/2026-09-04-linux-buddy-helper/ §4).
+ * buddy helper (docs/archive/design/2026-09-04-linux-buddy-helper/ §4).
  *
  * THREE facts, not two, and the first one is the one that keeps a working buddy
  * working. `needed` says "this app cannot move its own windows here" — true only
@@ -1356,7 +1427,7 @@ export interface BuddyShowResult {
 }
 
 export interface BuddyApi {
-  // The Linux/KDE helper (docs/active/design/2026-09-04-linux-buddy-helper/).
+  // The Linux/KDE helper (docs/archive/design/2026-09-04-linux-buddy-helper/).
   // These had no backend while the popup was being designed; the real one landed
   // 2026-09-04 (kwin-helper.ts + three channels on preload, remote-shim and the
   // workbench mock), so they are no longer MOCK_ONLY.
@@ -1427,7 +1498,7 @@ export interface BuddyApi {
 
 // Marketplace redesign Phase 1 — per-entry component inventory for the
 // "What's inside" peek on cards and detail overlays. Extracted at sync time
-// by scripts/extract-components.js; `null` on the entry signals extraction
+// by wecoded-marketplace/scripts/extract-components.js; `null` on the entry signals extraction
 // failure and the UI should hide the peek.
 export interface SkillComponents {
   skills: string[];

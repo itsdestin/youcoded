@@ -218,6 +218,15 @@ describe('refreshTurns', () => {
     expect(reported).toBe(readState(dir, 'claude').conversations.big.offset); // matches what was actually consumed
   });
 
+  it('skips a single line larger than one chunk and keeps indexing after it', async () => {
+    const huge = 'x'.repeat(8 * 1024 * 1024 + 1000);
+    const p = writeTranscript('t/huge.jsonl', ccLine(huge) + ccLine('after the huge line'));
+    await refreshTurns({ dir, provider: 'claude', conversations: [{ id: 'h', transcriptPath: p }] });
+    await refreshTurns({ dir, provider: 'claude', conversations: [{ id: 'h', transcriptPath: p }] });
+    expect(readTurns().length).toBe(1);
+    expect(fs.readFileSync(turnsPath(dir, 'claude'), 'utf8')).toContain('after the huge line');
+  });
+
   it('indexes a native session, skipping its header line', async () => {
     const header = JSON.stringify({ v: 1, sessionId: 'n1', harnessId: 'assistant', cwd: '/x', createdAt: 1 }) + '\n';
     const msg = JSON.stringify({
@@ -303,5 +312,19 @@ describe('acquireBuildLock', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('refreshTurns for an Antigravity chat', () => {
+  it('finds the words a person said in a chat saved in our own lane', async () => {
+    const { AgyStore } = await import('../src/main/agy/store');
+    const store = new AgyStore(tmp);
+    await store.create({ v: 1, provider: 'antigravity', sessionId: 'agy-chat', acpSessionId: 'S', cwd: '/work/proj', createdAt: 1 });
+    await store.append('/work/proj', { type: 'user-message', sessionId: 'agy-chat', uuid: 'u1', timestamp: Date.parse('2026-07-26T18:04:11.000Z'), data: { text: 'where is the zebra report' } } as never);
+    await store.append('/work/proj', { type: 'assistant-text', sessionId: 'agy-chat', uuid: 'u2', timestamp: 2, data: { text: 'in the reports folder', partId: 'p' } } as never);
+    const stats = await refreshTurns({ dir, provider: 'antigravity', lane: 'antigravity', conversations: [{ id: 'agy-chat', transcriptPath: store.pathFor('/work/proj', 'agy-chat') }] });
+    const turns = fs.readFileSync(turnsPath(dir, 'antigravity'), 'utf8').split('\n').filter(Boolean).map(decodeTurnLine);
+    expect(turns.map((t) => t!.text)).toEqual(['where is the zebra report']);
+    expect(stats.get('agy-chat')).toMatchObject({ turnCount: 1 });
   });
 });

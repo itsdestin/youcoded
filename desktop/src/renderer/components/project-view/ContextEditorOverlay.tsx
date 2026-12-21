@@ -13,7 +13,7 @@
 // than being swallowed.
 import { announceFailed } from '../../utils/announce';
 import { copyText } from '../context-menu/clipboard';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ContextFile, ContextScope } from '../../../shared/project-context-types';
 import { ProjectDetailOverlay } from './ProjectDetailOverlay';
 import MarkdownContent from '../MarkdownContent';
@@ -55,6 +55,10 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
   // tools to Confirm/Cancel (matches the prototype + is testable without a modal).
   const [confirming, setConfirming] = useState(false);
   const [copied, setCopied] = useState(false);
+  // WHY a held, cleared timer: "Copied" resets 1.5 s later, and a popup closed sooner left that timer to set state
+  // on an unmounted tree (it failed the test run after every test had passed).
+  const copiedTimer = useRef<number | null>(null);
+  useEffect(() => () => { if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current); }, []);
 
   const isGlobal = file.blastRadius === 'global';
   const isMarkdown = /\.(md|markdown)$/i.test(file.absolutePath);
@@ -150,7 +154,8 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
     void copyText(file.absolutePath).then((ok) => {
       if (!ok) { announceFailed('copy the path'); return; }
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+      copiedTimer.current = window.setTimeout(() => { copiedTimer.current = null; setCopied(false); }, 1500);
     });
   };
 
@@ -210,8 +215,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
   const showMeta = file.scope !== 'project';
   const meta = showMeta ? (
     <>
-      {/* WHY: drop the spaced-caps eyebrow (labels batch, guide: no spaced
-          capitals). Kept text-3xs — a data-label chip in a tight meta strip. */}
+      {/* WHY: sentence case, no spaced capitals (design guide). Kept text-3xs — a data-label chip in a tight meta strip. */}
       <span className="inline-flex items-center text-3xs font-medium text-fg-dim bg-inset border border-edge-dim rounded px-1.5 py-0.5">
         {SCOPE_LABEL[file.scope]}
       </span>
@@ -248,7 +252,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
         ))}
 
         {/* Inline write error — surfaces the allow-list rejection reason.
-            WHY FieldError (guide: no red/coloured body text for messages) */}
+            FieldError: the design guide's error line */}
         {saveError && (
           <FieldError as="div" className="shrink-0">{saveError}</FieldError>
         )}
@@ -259,7 +263,7 @@ export function ContextEditorOverlay({ project, file, onClose }: ContextEditorOv
             Loading…
           </div>
         ) : loadError ? (
-          // WHY FieldError (guide: no red/coloured body text for messages)
+          // FieldError: the design guide's error line
           <div className="flex-1 min-h-0 flex items-center justify-center">
             <FieldError as="p" size="2xs" className="max-w-md text-center">{loadError}</FieldError>
           </div>

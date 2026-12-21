@@ -5,7 +5,7 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, act } from '@testing-library/react';
-import { EscCloseProvider, useEscClose, useEscStackEmpty, useDismissTop } from './use-esc-close';
+import { EscCloseProvider, useEscClose, useEscStackEmpty, useDismissTop, useBackReturn } from './use-esc-close';
 
 function pressEsc() {
   act(() => {
@@ -283,5 +283,69 @@ describe('an Escape-taking overlay that is not a popup', () => {
     function Probe() { popupOpen = usePopupOpen(); return null; }
     render(<EscCloseProvider><Probe /><Overlay onClose={() => {}} /></EscCloseProvider>);
     expect(popupOpen()).toBe(true);
+  });
+});
+
+// Destin, 2026-12-07: "back gestures dont go back properly, all return to chat". A place opened from
+// the phone menu (which closes as it opens the place) comes back to the menu on Back.
+describe('useBackReturn', () => {
+  // WHY real frames, not a 50 ms sleep: useBackReturn waits two animation frames before it looks for the opened
+  // place, and two frames take longer than 50 ms on a loaded machine, so the place was never seen (failed under
+  // load, passed alone, 2026-12-19). A double frame requested AFTER back() runs after the hook's own two.
+  const frames = async () => { await act(async () => { await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(undefined)))); }); };
+  function Harness({ api }: { api: { back?: (r: () => void) => () => void; dismiss?: () => void } }) {
+    api.back = useBackReturn();
+    api.dismiss = useDismissTop();
+    return null;
+  }
+  function Place({ onClose }: { onClose: () => void }) { useEscClose(true, onClose); return null; }
+
+  it('reopens the menu when Back closes the place', async () => {
+    const api: { back?: (r: () => void) => () => void; dismiss?: () => void } = {};
+    const reopen = vi.fn();
+    const { rerender } = render(<EscCloseProvider><Harness api={api} /></EscCloseProvider>);
+    act(() => { api.back!(reopen); });
+    const close = () => rerender(<EscCloseProvider><Harness api={api} /></EscCloseProvider>);
+    rerender(<EscCloseProvider><Harness api={api} /><Place onClose={close} /></EscCloseProvider>);
+    await frames();
+    act(() => api.dismiss!());
+    expect(reopen).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reopen it when the place closes some other way', async () => {
+    const api: { back?: (r: () => void) => () => void; dismiss?: () => void } = {};
+    const reopen = vi.fn();
+    const { rerender } = render(<EscCloseProvider><Harness api={api} /></EscCloseProvider>);
+    act(() => { api.back!(reopen); });
+    rerender(<EscCloseProvider><Harness api={api} /><Place onClose={() => {}} /></EscCloseProvider>);
+    await frames();
+    rerender(<EscCloseProvider><Harness api={api} /></EscCloseProvider>);
+    expect(reopen).not.toHaveBeenCalled();
+  });
+
+  // Outside UX tester U5: closing a chat from the phone menu used to leave you on the chat.
+  it('with always, reopens the menu however the popup closes', async () => {
+    const api: { back?: (r: () => void, o?: { always?: boolean }) => () => void; dismiss?: () => void } = {};
+    const reopen = vi.fn();
+    const { rerender } = render(<EscCloseProvider><Harness api={api as any} /></EscCloseProvider>);
+    act(() => { api.back!(reopen, { always: true }); });
+    rerender(<EscCloseProvider><Harness api={api as any} /><Place onClose={() => {}} /></EscCloseProvider>);
+    await frames();
+    rerender(<EscCloseProvider><Harness api={api as any} /></EscCloseProvider>);
+    expect(reopen).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives Back somewhere to go when the place is not a popup (a page)', async () => {
+    const api: { back?: (r: () => void) => () => void; dismiss?: () => void } = {};
+    const reopen = vi.fn();
+    // WHY frames run at once here: the old 50 ms real wait for two animation frames was shorter than
+    // two frames on a loaded macOS runner, so Back had nothing registered yet (red on master CI).
+    // Nothing else opens in this test, so running the frames immediately loses nothing.
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { cb(0); return 0; });
+    render(<EscCloseProvider><Harness api={api} /></EscCloseProvider>);
+    act(() => { api.back!(reopen); });
+    act(() => api.dismiss!());
+    raf.mockRestore();
+    expect(reopen).toHaveBeenCalledTimes(1);
   });
 });

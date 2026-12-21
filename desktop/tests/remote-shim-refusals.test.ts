@@ -86,7 +86,9 @@ describe('remote-shim — rejecting failures', () => {
     const engineEntries = read('../src/main/ipc/engine.ts') + read('../src/main/ipc/models.ts') + read('../src/main/ipc/claude-code.ts');
     for (const [c, constant] of [['claude-code:install', 'CLAUDE_CODE_INSTALL'], ['engine:run-in-terminal', 'ENGINE_RUN_IN_TERMINAL'],
       ['engine:set-config', 'ENGINE_SET_CONFIG'], ['engine:prereqs', 'ENGINE_PREREQS'], ['models:settings', 'MODELS_SETTINGS'],
-      ['models:set-settings', 'MODELS_SET_SETTINGS'], ['models:add-vision', 'MODELS_ADD_VISION']])
+      ['models:set-settings', 'MODELS_SET_SETTINGS'], ['models:add-vision', 'MODELS_ADD_VISION'],
+      ['models:add-folder', 'MODELS_ADD_FOLDER'], ['models:remove-folder', 'MODELS_REMOVE_FOLDER'],
+      ['models:set-download-folder', 'MODELS_SET_DOWNLOAD_FOLDER']])
       if (engineEntries.includes(`name: IPC.${constant},`)) out.add(c);
     // WHY (2026-10-01 one-core R3-8): the last phone channels moved into the table. The four host-administration refusals are the
     // entries that carry `refusal: hostAdminRefusal` ({ ok:false, error: HOST_ADMIN_REFUSAL }); the document-comment watch pair, the
@@ -144,7 +146,10 @@ describe('remote-shim — rejecting failures', () => {
         'handoff:saved-copy',
         'handoff:status',
         'handoff:wait',
+        'models:add-folder',
         'models:add-vision',
+        'models:remove-folder',
+        'models:set-download-folder',
         'models:set-settings',
         'models:settings',
         'native:get-context-preferences',

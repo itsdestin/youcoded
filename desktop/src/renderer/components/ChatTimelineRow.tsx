@@ -21,7 +21,7 @@
 import { announceFailed } from '../utils/announce';
 import { copyText } from './context-menu/clipboard';
 import React from 'react';
-import type { AssistantTurn, TimelineEntry } from '../state/chat-types';
+import type { AssistantTurn, SessionChatState, TimelineEntry } from '../state/chat-types';
 import type { ChatAction } from '../state/chat-types';
 import type { ToolCallState, ToolGroupState, SessionProvider } from '../../shared/types';
 import UserMessage from './UserMessage';
@@ -33,10 +33,13 @@ import SystemMarker from './SystemMarker';
 import SkillInvocationCard from './SkillInvocationCard';
 import CompactingCard from './CompactingCard';
 import CopyPicker from './CopyPicker';
+import ControlFailureCard from './ControlFailureCard';
+import { retryControlFailure } from '../state/control-failure-retry';
 import { TimelineEntryHint } from './TimelineEntryHint';
 import { archivedTooltip } from '../state/archive-boundary';
 import type { PromptAnswerResult } from '../state/prompt-input';
 import { sendAgain, discardUnsent } from '../state/submit-outgoing';
+import { isClaudeCode } from '../../shared/session-capabilities';
 
 /** What a row may call back into ChatView. Read through a ref at call time so
  *  a row that skipped rendering never holds a stale handler. */
@@ -45,6 +48,8 @@ export interface TimelineRowActions {
   // shows "Claude Code didn't take that" from it; dropping it here would hide failures.
   promptSelect: (promptId: string, button: PromptCardButton, label: string, promptTitle?: string) => void | Promise<PromptAnswerResult> | undefined;
   dispatch: (action: ChatAction) => void;
+  /** This chat's live state, for notices that leave when their reason is gone (review F9). */
+  getSession?: (id: string) => SessionChatState | undefined;
 }
 
 interface Props {
@@ -102,7 +107,10 @@ function renderContent(p: Props): React.ReactNode {
           sendNote={entry.sendNote}
           onSendAgain={entry.sendNote && entry.sendId ? (() => {
             const act = p.actionsRef.current;
-            if (act) sendAgain({ sessionId, sendId: entry.sendId!, provider: p.provider === 'shell' ? undefined : p.provider, content: entry.message.content, attachments: entry.message.attachments, dispatch: act.dispatch });
+            // WHY named providers: a shell has no sends to retry, and a provider added later falls out here instead of taking Claude's retry path.
+            // Antigravity retries through native:send like native (a new send; never an automatic resend - sendAgain is the person's own button).
+            const retryProvider = p.provider === 'native' ? 'native' : p.provider === 'antigravity' ? 'antigravity' : isClaudeCode(p.provider) ? 'claude' : null;
+            if (act && retryProvider) sendAgain({ sessionId, sendId: entry.sendId!, provider: retryProvider, content: entry.message.content, attachments: entry.message.attachments, dispatch: act.dispatch });
           }) : undefined}
           // Discard only for a message the computer provably never got; Dismiss only for "not sure". Both are the person's own press, neither sends.
           onDiscard={entry.sendNote === 'not-sent' && entry.sendId ? (() => {
@@ -178,8 +186,27 @@ function renderContent(p: Props): React.ReactNode {
         />
       );
     }
-    default:
+    // "Couldn't compact / clear" — on screen only; Try again is wired here from the entry's `op`.
+    case 'control-failure': {
+      const op = entry.op;
+      return (
+        <ControlFailureCard
+          op={op}
+          why={entry.why}
+          detail={entry.detail}
+          onTryAgain={() => {
+            const act = p.actionsRef.current;
+            return act ? retryControlFailure(sessionId, op, act.dispatch, act.getSession) : Promise.resolve(false);
+          }}
+        />
+      );
+    }
+    default: {
+      // WHY: a new timeline kind must be drawn (or deliberately skipped) above; the compiler fails here until it is.
+      const unhandled: never = entry;
+      void unhandled;
       return null;
+    }
   }
 }
 

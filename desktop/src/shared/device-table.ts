@@ -56,6 +56,8 @@ export const INTERNAL_CHANNELS: Array<{ channel: string; why: string }> = [
   { channel: 'ui:action:broadcast', why: 'The computer tells its own windows an action happened.' },
   { channel: 'system:notify-stack-state', why: 'The computer tells its own windows about stacked notices.' },
   { channel: 'attention:', why: 'Reports that the computer\'s windows send to each other about a chat needing attention.' },
+  { channel: 'provider:agy-skills-status', why: 'The computer\'s own window reads which skills the last Antigravity import brought across; nothing draws it yet, and a phone is answered "nothing".' },
+  { channel: 'provider:agy-refresh-usage', why: 'A window asks for newer Antigravity plan limits when the usage card opens. A phone is answered too: inside the minute with the last numbers at once, and the newer ones follow in the status push.' },
   { channel: 'remote:attention-changed', why: 'The computer tells its windows that a chat\'s attention state changed.' },
 ];
 
@@ -76,6 +78,9 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'openrouter-sign-in', name: 'Sign in with OpenRouter', group: 'Accounts and sign-in',
     channels: ['openrouter:'], apis: [], capability: 'openExternal', doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: true,
     note: 'Same reason as ChatGPT: the sign-in opens the device\'s own browser.' },
+  { id: 'antigravity-sign-in', name: 'Sign in to Antigravity, or sign it out', group: 'Accounts and sign-in',
+    channels: ['antigravity:'], apis: ['antigravity'], capability: 'openExternal', doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
+    note: 'The Google page opens on the computer running YouCoded. Antigravity does not run on the phone app yet, so that cell is a judgement.' },
   { id: 'claude-code-setup', name: 'Install and sign in to Claude Code', group: 'Accounts and sign-in',
     channels: ['claude-code:'], apis: ['claudeCode'], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'The phone app\'s cell has not been tried on a phone.' },
@@ -85,6 +90,9 @@ export const DEVICE_TABLE: DeviceRow[] = [
   { id: 'social', name: 'Friends, requests and presence', group: 'Accounts and sign-in',
     channels: ['social:'], apis: ['social'], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'A browser is refused all of it. The phone-app cell has not been tried on a phone.' },
+  { id: 'model-folders', name: 'Add, remove or choose the folders local models are kept in', group: 'Setup and settings',
+    channels: ['models:add-folder', 'models:remove-folder', 'models:set-download-folder'], apis: [], doors: { computer: 'works', phoneApp: 'hidden', remote: 'hidden' }, whenNotWorking: 'gone', verified: false,
+    note: 'Card 333: the folder chooser and any drive belong to the computer. A phone or browser still SEES the folder list (models:folders), without Add, Remove or the drop-down. The phone-app cell has not been tried on a phone.' },
   { id: 'share-usage', name: 'Share anonymous usage numbers', group: 'Accounts and sign-in',
     channels: ['analytics:'], apis: [], doors: { computer: 'works', phoneApp: 'works', remote: 'hidden' }, whenNotWorking: 'greyed', verified: false,
     note: 'A browser cannot read or change it. The phone-app cell has not been tried on a phone.' },

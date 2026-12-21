@@ -13,9 +13,11 @@ import { useArtifactSelectorOptional } from '../state/ArtifactContext';
 import { Button, Pill, Radio, RadioGroup, Textarea, Tooltip } from './ui';
 // The card renders the widths this SHARED derivation produced and sends back only
 // which one was chosen — it never builds a rule pattern of its own.
+import { agyGrantOptions } from '../../shared/agy-grant-options';
+import { runsWhatComesIn } from '../../shared/shell-words';
 import { bashGrantOptions, bashNoGrantNote, type GrantScope } from '../../shared/bash-grant-shapes';
 import { editGrantChoices, isFileEditTool } from '../../shared/edit-grants';
-import { CheckIcon, FailIcon, QuestionIcon, ChevronIcon, NoteIcon, StoppedIcon, ChatIcon } from './Icons';
+import { CheckIcon, FailIcon, QuestionIcon, ChevronIcon, NoteIcon, StoppedIcon, EndedIcon, ChatIcon } from './Icons';
 import BrailleSpinner from './BrailleSpinner';
 import ToolBody from './tool-views/ToolBody';
 import { useExpandAllToggle, getInitialExpanded } from '../hooks/useExpandAllToggle';
@@ -27,6 +29,7 @@ import { AskQuestionCompact } from './AskQuestionCompact';
 import { asString } from '../utils/tool-input';
 import { managementTargetId, useBackgroundTarget } from '../hooks/useBackgroundTarget';
 import { managementDisplay } from './management-labels';
+import { usePeerMessage } from '../hooks/usePeerMessage';
 import { normalizeQuestions, isValidQuestions, OTHER, OTHER_LABEL, OTHER_DESCRIPTION, textPlaceholder } from './ask-question-normalize';
 // Full-auto safety stop (spec 2026-08-12, M5 2b): per-family copy + the
 // status-bar chip colors, so the footer band can never drift from the chip.
@@ -38,9 +41,12 @@ import { AdminApprovalChoices, type AdminApprovalScope } from './permissions/Adm
 import { AdminRunStrip } from './permissions/AdminRunStrip';
 // Same parser ToolBody uses to pick the card body, so header and body agree.
 import { describeChatsearchCall, COPY } from '../../shared/chatsearch-refs';
+import { AgyAskDetails, isAgyAsk, isAgyHelperAsk } from './tool-views/AgyAskDetails';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../shared/send-user-link';
 import { bareDocCommentsToolName } from '../../shared/doc-comments-mcp';
-import { toolActionLabel } from '../utils/tool-group-summary';
+import { endedTag } from '../utils/tool-outcome';
+import { mayReplaceFile, toolActionLabel } from '../utils/tool-group-summary';
+import { appToolDisplay } from '../utils/app-tool-words';
 import { PlanApprovalCard } from './PlanApprovalCard';
 import { ExpiredApprovalActions } from './ExpiredApprovalActions';
 import { shellEndKind } from '../state/native-run-facts';
@@ -162,9 +168,19 @@ export function StackedSkillsCard({ skills }: { skills: ToolCallState[] }) {
   );
 }
 
+/** "Server: Action · first value" for a connected server's tool (`mcp__server__action`). */
+function mcpToolDisplay(toolName: string, input: Record<string, unknown>): { label: string; detail: string } {
+  const parts = toolName.slice(5).split('__');
+  const server = parts[0] ? titleCase(parts[0]) : toolName;
+  const action = parts[1] ? titleCase(parts[1]) : '';
+  // The most interesting input value is the detail.
+  const value = Object.values(input).find((v): v is string => typeof v === 'string' && v.length > 0);
+  return { label: action ? `${server}: ${action}` : server, detail: value ? `· ${truncate(value, 60)}` : '' };
+}
+
 export function friendlyToolDisplay(
   tool: ToolCallState,
-  ctx?: { taskTargetTitle?: string; taskTargetRunning?: boolean; targetLabel?: string },
+  ctx?: { taskTargetTitle?: string; taskTargetRunning?: boolean; targetLabel?: string; peer?: { title?: string; delivery?: import('../../shared/peer-delivery').PeerDeliveryState } },
 ): { label: string; detail: string } {
   // The model is still GENERATING this call's arguments, so `input` is empty and
   // every per-tool detail line below would render blank. Show the argument
@@ -195,6 +211,12 @@ export function friendlyToolDisplay(
   // call is "BrowserAct", a Claude Code one "mcp__youcoded-browser-<id>__BrowserAct".
   const browserTool = browserToolOf(toolName);
   if (browserTool) return browserToolDisplay(browserTool, input, active);
+  // WHY failed is its own state (Destin, after-walkthrough Q-shared-words): a refused step read "Created a file" with a small x. A card
+  // that failed says what did NOT happen; toolActionLabel's third argument does the same for the file tools below.
+  const failed = tool.status === 'failed';
+  // YouCoded's own comment and Pages tools, in every chat type's spelling (utils/app-tool-words.ts), before the generic MCP fallback.
+  const own = appToolDisplay(toolName, input, active ? 'active' : failed ? 'failed' : 'done');
+  if (own) return own;
 
   switch (toolName) {
     case 'Bash': {
@@ -231,8 +253,10 @@ export function friendlyToolDisplay(
       const offset = typeof input.offset === 'number' ? input.offset : undefined;
       const limit = typeof input.limit === 'number' ? input.limit : undefined;
       const pages = asString(input.pages);
+      // WHY `- 1`: offset is the first line read and limit how many (Claude Code's and the native Read's meaning), so 1 and 300 are
+      // lines 1-300; this said "1-301".
       if (offset != null && limit != null) {
-        detail += ` lines ${offset}-${offset + limit}`;
+        detail += ` lines ${offset}-${offset + limit - 1}`;
       } else if (offset != null) {
         detail += ` from line ${offset}`;
       } else if (limit != null) {
@@ -279,7 +303,7 @@ export function friendlyToolDisplay(
       // Fix: a non-string file_path crashed basename().
       const fp = asString(input.file_path);
       return {
-        label: toolActionLabel('Write', active),
+        label: toolActionLabel(mayReplaceFile(input) ? 'write-over' : 'Write', active, failed),
         detail: fp ? `· ${basename(fp)}` : '',
       };
     }
@@ -294,7 +318,7 @@ export function friendlyToolDisplay(
         detail += ` ${truncate(oldStr.replace(/\n/g, '⏎'), 40)}`;
       }
       return {
-        label: toolActionLabel('Edit', active),
+        label: toolActionLabel('Edit', active, failed),
         detail,
       };
     }
@@ -355,6 +379,7 @@ export function friendlyToolDisplay(
     // Claude Code's helper and background-task management, and the native command checks
     // (2026-10-22): their wording lives in management-labels.ts.
     case 'SendMessage':
+    case 'ListAgents':
     case 'TaskOutput':
     case 'TaskStop':
     case 'BashOutput':
@@ -362,7 +387,7 @@ export function friendlyToolDisplay(
     case 'Monitor':
     case 'ScheduleWakeup':
     case 'Workflow':
-      return managementDisplay(tool, active, ctx?.targetLabel);
+      return managementDisplay(tool, active, ctx?.targetLabel, ctx?.peer);
 
     case 'Agent': {
       // Fix: a non-string description rendered "Agent: [object Object]".
@@ -492,7 +517,8 @@ export function friendlyToolDisplay(
     }
 
     case 'ExitPlanMode': {
-      return { label: 'Plan ready — would you like to proceed?', detail: '' };
+      // WHY its own words for Antigravity (agy/plan-file.ts): its plan has no buttons; an ordinary message answers it.
+      return { label: input.answerInChat === true ? 'Plan ready. Reply to approve it or ask for changes.' : 'Plan ready — would you like to proceed?', detail: '' };
     }
 
     // Native runtime budget gates — synthetic "tools" the harness raises as
@@ -518,19 +544,7 @@ export function friendlyToolDisplay(
 
     default: {
       // MCP tools: mcp__{server}__{action}
-      if (toolName.startsWith('mcp__')) {
-        const parts = toolName.slice(5).split('__');
-        const server = parts[0] ? titleCase(parts[0]) : toolName;
-        const action = parts[1] ? titleCase(parts[1]) : '';
-        const label = action ? `${server}: ${action}` : server;
-        // Show the most interesting input value as detail
-        let detail = '';
-        const values = Object.values(input).filter(v => typeof v === 'string' && v.length > 0) as string[];
-        if (values.length > 0) {
-          detail = `· ${truncate(values[0], 60)}`;
-        }
-        return { label, detail };
-      }
+      if (toolName.startsWith('mcp__')) return mcpToolDisplay(toolName, input);
 
       // Unknown tool — show name as-is
       return { label: toolName, detail: '' };
@@ -647,6 +661,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // thread. CC keeps its suggestions-gated behavior unchanged.
   const isNative = requestId.startsWith('native-');
   const hasSuggestions = !!(suggestions?.length);
+  // Antigravity: main offers this marker only for an ask it can remember (agy/grants.ts); the choices and the saved rule are native's own.
+  const agyGrant = suggestions?.[0] === 'agy:always-allow';
   // canAlwaysAllow also gates on noGrantPossible (declared below with the grant
   // options) — see its definition for the one case it removes the button.
   // Full-auto's only rule-based ask is a deny-list stop — swap the generic row
@@ -655,7 +671,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // WHY: add admin scopes to the existing confirmation, including older asks
   // without the admin floor marker. Other floors still cannot be remembered.
   const adminStop = floorStop === 'admin';
-  const canChooseAdmin = isNative && (adminStop || (!floorStop && /^\s*sudo\s/.test(command ?? '')));
+  const canChooseAdmin = isNative && (adminStop || (!floorStop && /^\s*sudo\s/.test(command ?? '')))
+    && !runsWhatComesIn(command ?? ''); // `sudo bash`: no answer about it can be kept
   const suppressBroadChoice = suppressAlwaysAllow && !canChooseAdmin;
   const [adminApprovalScope, setAdminApprovalScope] = useState<AdminApprovalScope>('command');
   const fullAutoStop = (permissionMode === 'full-auto' && !!denyListed) || adminStop;
@@ -685,8 +702,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // only which option was chosen (see alwaysAllowDecision). Only native asks
   // carry a real Bash command — CC asks keep their suggestions-driven behavior.
   const grantOptions = useMemo(
-    () => (isNative && typeof command === 'string' ? bashGrantOptions(command, { chains: chainsHonoured === true }) : []),
-    [isNative, command, chainsHonoured],
+    () => (typeof command !== 'string' ? [] : agyGrant ? agyGrantOptions(command) : isNative ? bashGrantOptions(command, { chains: chainsHonoured === true }) : []),
+    [isNative, agyGrant, command, chainsHonoured],
   );
   // A Bash ask whose command yields NO option may not be always-allowed at all
   // (a bare `git push`: its target is not in the command and changes underneath
@@ -699,7 +716,9 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // button, and its Always allow asks "this file or this folder?". Same list the shared module gave main, so the
   // sentence and the stored rule cannot disagree.
   const editAsk = isNative && !specialistName && isFileEditTool(toolName) && typeof filePath === 'string' && !external && !floorStop;
-  const editChoices = useMemo(() => (editAsk ? editGrantChoices(filePath) : []), [editAsk, filePath]);
+  // WHY apart from editAsk: an Antigravity edit gets the same "this file or this folder?" but not the chat-long button.
+  const editGrant = editAsk || (agyGrant && isFileEditTool(toolName) && typeof filePath === 'string');
+  const editChoices = useMemo(() => (editGrant ? editGrantChoices(filePath) : []), [editGrant, filePath]);
   const choices: Array<{ scope: GrantScope; label: string; limits: string; parts?: string[] }> = grantOptions.length > 0 ? grantOptions : editChoices;
   const noGrantPossible = isNative && typeof command === 'string' && grantOptions.length === 0;
   // Which width the user picked. Preselected narrow; irrelevant when the
@@ -757,7 +776,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // the synthetic marker the broker reads as always.
   const alwaysAllowDecision = () =>
     canChooseAdmin ? { decision: { behavior: 'allow' }, adminApprovalScope } : hasSuggestions
-      ? { decision: { behavior: 'allow' }, updatedPermissions: [suggestions![0]] }
+      ? { decision: { behavior: 'allow' }, updatedPermissions: [suggestions![0]], ...(agyGrant ? { grantScope: chosenScope } : {}) }
       // A SELECTOR, never a pattern — the session re-derives the rule. Sending a
       // pattern from here would let the renderer write the top precedence layer.
       : { decision: { behavior: 'allow' }, updatedPermissions: [NATIVE_ALWAYS_ALLOW], grantScope: chosenScope };
@@ -857,7 +876,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
               ? `${choices[0].label}${folderName ? ` in ${folderName}` : ''}?`
               : `Always allow this exact command${folderName ? ` in ${folderName}` : ''}?`}
         </p>
-        {(command ?? (editAsk ? filePath : undefined)) && (
+        {(command ?? (editGrant ? filePath : undefined)) && (
           <p className="text-2xs leading-relaxed text-fg-2 bg-inset/70 px-2 py-1.5 rounded-sm break-all">
             {command ?? filePath}
           </p>
@@ -898,7 +917,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
               >
                 <Radio checked={chosenScope === o.scope} onChange={() => setGrantPick(o.scope)} className="mt-0.5" />
                 <span className="text-2xs text-fg-2 break-all">
-                  {o.scope === 'exact' ? (editAsk ? 'Only this file' : 'Only this exact command') : o.label}
+                  {o.scope === 'exact' ? (editGrant ? 'Only this file' : 'Only this exact command') : o.label}
                 </span>
               </button>
             ))}
@@ -1095,7 +1114,8 @@ function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
   // see normalizeQuestions above. Memoized so the array identity is stable for
   // the hook deps below.
   const questions = useMemo(() => normalizeQuestions(tool.input), [tool.input]);
-  const isNative = requestId.startsWith('native-');
+  // Antigravity questions are ours end to end like native ones (main/agy/questions.ts), so they answer by position too.
+  const isNative = requestId.startsWith('native-') || requestId.startsWith('agy:');
   // WHY: native asks have independent request-local positions; Claude Code's
   // legacy answer map and card state were keyed by question wording. Q22 keeps
   // that CC behavior, including duplicates, without inventing CC transport IDs.
@@ -1158,15 +1178,19 @@ function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
     // `annotations[question].notes` — send that shape too so a CC session
     // receives the note through the same contract its CLI uses.
     const annotationsObj: Record<string, { notes: string }> = {};
-    const orderedAnswers: Array<{ answer: string; note?: string }> = [];
+    // `picked` / `typed` (Antigravity only): its form takes the ticked options and the typed text apart, and the joined line cannot be split
+    // again when a label holds a comma. Native and Claude Code answers are unchanged.
+    const sendApart = requestId.startsWith('agy:');
+    const orderedAnswers: Array<{ answer: string; note?: string; picked?: string[]; typed?: string }> = [];
     for (const [qi, q] of questions.entries()) {
       const key = keyFor(q.question, qi);
       const sel = answers[key] ?? new Set<string>();
       const typed = (text[key] ?? '').trim();
       const labels = Array.from(sel).filter((l) => l !== OTHER);
+      const apart = sendApart ? { picked: [...labels], ...(typed ? { typed } : {}) } : {};
       if (sel.has(OTHER) && typed) labels.push(typed);
       answersObj[q.question] = labels.join(', ');
-      orderedAnswers.push({ answer: labels.join(', '), ...(!sel.has(OTHER) && typed ? { note: typed } : {}) });
+      orderedAnswers.push({ answer: labels.join(', '), ...(!sel.has(OTHER) && typed ? { note: typed } : {}), ...apart });
       if (!sel.has(OTHER) && typed) {
         notesObj[q.question] = typed;
         annotationsObj[q.question] = { notes: typed };
@@ -1181,7 +1205,7 @@ function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
             questions,       // Echo back the (normalized) questions array
             answers: answersObj,
             ...(hasNotes ? { notes: notesObj, annotations: annotationsObj } : {}),
-            // Native broker alone understands this field. Never add it to CC's
+            // Only our own hosts (native, Antigravity) understand this field. Never add it to CC's
             // documented question-text-keyed response envelope.
             ...(isNative ? { orderedAnswers } : {}),
           },
@@ -1411,10 +1435,18 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // A helper's ask is the ONE thing that still force-opens a card, and it
   // applies to a chatsearch card too: its buttons are useless behind a
   // collapsed header (Specialists 1c).
-  const [expanded, setExpanded] = useState(() => getInitialExpanded() || hasNestedAsk(tool));
+  // WHY: a workflow waiting for the user's OK also opens (approved design, deck cc-workflows-messaging C-7):
+  // its steps are what the user is agreeing to, and a folded card showed only Yes/No.
+  const workflowAsk = tool.toolName === 'Workflow' && tool.status === 'awaiting-approval';
+  // WHY every Antigravity ask too, except a command or a question: the header gives at most one argument, and what the person is agreeing to is all of
+  // them, so they must not be behind a click. A command is on the closed card itself (AgyAskDetails),
+  // and a question is its own buttons: opened, the card would list the same question again.
+  const argumentsAsk = isAgyAsk(tool) && tool.toolName !== 'Bash' && !(tool.toolName === 'AskUserQuestion' && isValidQuestions(tool.input));
+  const opensForAsk = workflowAsk || argumentsAsk;
+  const [expanded, setExpanded] = useState(() => getInitialExpanded() || hasNestedAsk(tool) || opensForAsk);
   // Opens once per ask; the user can still collapse it afterwards.
   const nestedAsk = hasNestedAsk(tool);
-  useEffect(() => { if (nestedAsk) setExpanded(true); }, [nestedAsk]);
+  useEffect(() => { if (nestedAsk || opensForAsk) setExpanded(true); }, [nestedAsk, opensForAsk]);
   useExpandAllToggle(() => setExpanded(true), () => setExpanded(false));
   const dispatch = useChatDispatch();
   const chatStore = useChatStore();
@@ -1448,10 +1480,19 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // the helper or command it acts on — look up that one name (a narrow selector; every
   // other card has no target and subscribes to nothing).
   const targetLabel = useBackgroundTarget(sessionId, managementTargetId(tool.toolName, tool.input));
-  const display = ask ? { label: ask.label, detail: ask.detail ?? '' } : friendlyToolDisplay(tool, {
+  // A message to another of your sessions: your title for it and what became of it (deck cc-workflows-messaging A-7, A-8).
+  // Subscribes to nothing on any other card.
+  const peer = usePeerMessage(sessionId, tool);
+  const display = ask ? { label: ask.label, detail: ask.detail ?? '' }
+    // WHY the plain wording: a server can give its tool the name of one of the app's own, whose wording would then say something else
+    // ("Sent a link", before anything was approved). YouCoded's own comment and Pages tools are known by their exact server names
+    // (app-tool-words.ts matches only ours), so their ask reads in plain words, still in the "-ing" form: nothing has happened yet.
+    : argumentsAsk && tool.toolName.startsWith('mcp__') ? (appToolDisplay(tool.toolName, tool.input, 'active') ?? mcpToolDisplay(tool.toolName, tool.input))
+    : friendlyToolDisplay(tool, {
     taskTargetTitle: taskTarget?.title,
     taskTargetRunning: taskTarget ? taskTarget.status === 'running' : undefined,
     targetLabel,
+    peer,
   });
   // Specialists 1c: the REAL status of a Task card is its run record, not its
   // tool result — a background hire's result is only the launch ack (Destin's
@@ -1464,9 +1505,9 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // receipt says 'complete', the run record says whether the work is done.
   // Only on a receipt that succeeded; a failed launch shows the tool's failure.
   const ccBg = tool.status === 'complete' ? tool.ccBackground : undefined;
-  const runIcon: 'spinner' | 'check' | 'fail' | 'stopped' | null =
+  const runIcon: 'spinner' | 'check' | 'fail' | 'stopped' | 'ended' | null =
     tool.status === 'awaiting-approval' ? null
-    : ccBg ? (ccBg.status === 'running' ? 'spinner' : ccBg.status === 'completed' ? 'check' : ccBg.status === 'failed' ? 'fail' : 'stopped')
+    : ccBg ? (ccBg.status === 'running' ? 'spinner' : ccBg.status === 'completed' ? 'check' : ccBg.status === 'failed' ? 'fail' : ccBg.status === 'ended' ? 'ended' : 'stopped')
     : shell ? ({ running: 'spinner', stopped: 'stopped', completed: 'check', failed: 'fail' } as const)[shellEndKind(shell)]
     : !run ? null
     : run.status === 'running' ? 'spinner'
@@ -1478,7 +1519,11 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // lighter dashed border so it reads as an annotation, not an expandable card.
   const isCompactSkill = tool.toolName === 'Skill';
   // A non-tool ask has nothing to expand: a plain header line like a compact skill's, with the normal border.
-  const staticHeader = isCompactSkill || !!ask;
+  // A call that is over with no arguments, result or error (Antigravity's "Check on helpers") has nothing to expand either.
+  const nothingInside = (tool.status === 'complete' || tool.status === 'failed') && !Object.keys(tool.input ?? {}).length
+    && !tool.response && !tool.error && !tool.structuredPatch && !tool.subagentSegments?.length
+    && !tool.specialistRun && !tool.specialistReport && !tool.shellRun && !tool.ccBackground;
+  const staticHeader = isCompactSkill || !!ask || nothingInside;
   // Same helper the header label and the body use, so all three agree.
   const isChatsearch = !!describeChatsearchCall(tool);
 
@@ -1500,6 +1545,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
       {runIcon === 'check' && <CheckIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />}
       {runIcon === 'fail' && <FailIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />}
       {runIcon === 'stopped' && <StoppedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />}
+      {runIcon === 'ended' && <EndedIcon className="w-3.5 h-3.5 shrink-0 text-fg-dim" />}
       {runIcon === null && tool.status === 'running' && (
         <BrailleSpinner size="sm" />
       )}
@@ -1532,7 +1578,7 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
         {/* Specialists 1c: a routed child ask that could NOT nest under its
             Task card still says who is asking, so it never reads as the
             parent's own request. */}
-        {tool.specialist && tool.status === 'awaiting-approval' ? `${tool.specialist.title} wants to: ` : ''}
+        {tool.specialist && tool.status === 'awaiting-approval' ? `${tool.specialist.title} wants to: ` : isAgyHelperAsk(tool) ? 'A helper wants to: ' : ''}
         {display.label}
       </span>
       {display.detail && (
@@ -1541,8 +1587,8 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
       {run?.stale && run.status === 'running' && (
         <Tooltip text="No activity for a while — may be stuck"><span className="shrink-0"><Pill tone="warning">May be stuck</Pill></span></Tooltip>
       )}
-      {runIcon === 'stopped' && (
-        <span className="text-4xs uppercase tracking-wide text-fg-muted shrink-0">stopped</span>
+      {(runIcon === 'stopped' || runIcon === 'ended') && endedTag(ccBg) && (
+        <span className="text-4xs uppercase tracking-wide text-fg-muted shrink-0">{endedTag(ccBg)}</span>
       )}
       {!staticHeader && (
         <span data-testid="tool-card-chevron" className="shrink-0 inline-flex">
@@ -1563,6 +1609,8 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
         </button>
       )}
 
+
+      {(isAgyAsk(tool) || expanded) && <AgyAskDetails tool={tool} opened={expanded} />}
 
       {/* Specialists 1c: the consent envelope for a hire / note / resume /
           stop — what Yes allows, in plain words, ABOVE the buttons and visible

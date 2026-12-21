@@ -33,7 +33,7 @@ import * as path from 'path';
 import {
   renderPresetFile, writePresetFile, presetFilePath, parseExtraFlags, normaliseArgKey,
   isReservedKey, isWritableSectionName, modelSectionEntries, checkFlagsAgainstBinary, reservedReason, reservedMatch,
-  engineErrorLine, RESERVED_KEYS,
+  engineErrorLine, RESERVED_KEYS, isWritablePresetPath, parsePresetSections,
 } from '../src/main/engine/model-presets';
 import type { ModelSettings } from '../src/shared/model-manager-types';
 import { ARG_ALIASES } from '../src/main/engine/engine-pin';
@@ -596,5 +596,50 @@ describe('model-presets — MTP drafting for models whose file carries the heads
       preserve: new Map([['qwen-mtp', ['ctx-size = 8192']]]),
     });
     expect(section(file, 'qwen-mtp')).toEqual(['ctx-size = 8192']);
+  });
+});
+
+describe('models in added folders get a preset section of their own (card #333)', () => {
+  const base = { contextSize: 4096, sleepIdleSeconds: 900, modelIds: [] as string[] };
+
+  it('writes [id] with the absolute path, and a vision model\'s projector beside it', () => {
+    const text = renderPresetFile({ ...base, externalModels: [
+      { id: 'Drive-Q4_K_M', path: '/run/media/me/My Drive/ai models/Drive-Q4_K_M.gguf' },
+      { id: 'Eye-Q8_0', path: '/mnt/x/Eye-Q8_0.gguf', mmproj: '/mnt/x/mmproj-F16.gguf' },
+    ] });
+    const sections = parsePresetSections(text);
+    expect(sections.get('Drive-Q4_K_M')).toEqual(['model = /run/media/me/My Drive/ai models/Drive-Q4_K_M.gguf']);
+    expect(sections.get('Eye-Q8_0')).toEqual(['model = /mnt/x/Eye-Q8_0.gguf', 'mmproj = /mnt/x/mmproj-F16.gguf']);
+  });
+
+  it('a model\'s own settings ride in the same section', () => {
+    const text = renderPresetFile({ ...base, externalModels: [{ id: 'M', path: '/x/M.gguf' }], settings: { M: { contextLength: 8192, keepLoaded: true } } });
+    expect(parsePresetSections(text).get('M')).toEqual(['model = /x/M.gguf', 'ctx-size = 8192', 'sleep-idle-seconds = -1']);
+  });
+
+  it('never writes a path that would corrupt the file - # ; a line break, a relative path, stray spaces - and never repeats a header', () => {
+    for (const bad of ['/x/a#b.gguf', '/x/a;b.gguf', '/x/a\nb.gguf', 'rel/a.gguf', ' /x/a.gguf', '/x/a.gguf ', '/x/a\0.gguf']) {
+      expect(isWritablePresetPath(bad)).toBe(false);
+      expect(renderPresetFile({ ...base, externalModels: [{ id: 'Bad', path: bad }] })).not.toContain('[Bad]');
+    }
+    const text = renderPresetFile({ ...base, modelIds: ['Dup'], settings: { Dup: { contextLength: 1000 } }, externalModels: [{ id: 'Dup', path: '/x/Dup.gguf' }, { id: 'Two', path: '/x/Two.gguf' }, { id: 'Two', path: '/y/Two.gguf' }] });
+    expect(text.match(/^\[Dup\]$/gm)).toHaveLength(1);          // the app's own model wins the name
+    expect(text.match(/^\[Two\]$/gm)).toHaveLength(1);
+    expect(parsePresetSections(text).get('Two')).toEqual(['model = /x/Two.gguf']);
+  });
+
+  it('a bad projector path drops only the projector, not the model', () => {
+    const text = renderPresetFile({ ...base, externalModels: [{ id: 'M', path: '/x/M.gguf', mmproj: '/x/mm#proj.gguf' }] });
+    expect(parsePresetSections(text).get('M')).toEqual(['model = /x/M.gguf']);
+  });
+
+  it('an unsafe section NAME is refused for an external model too', () => {
+    expect(renderPresetFile({ ...base, externalModels: [{ id: 'a]b', path: '/x/a.gguf' }] })).not.toContain('a]b');
+  });
+
+  it('a held (not-yet-applied) external model keeps the lines the engine already read, but never a second model = line', () => {
+    const held = new Map([['M', ['model = /x/M.gguf', 'ctx-size = 2048']]]);
+    const text = renderPresetFile({ ...base, externalModels: [{ id: 'M', path: '/x/M.gguf' }], settings: { M: { contextLength: 9999 } }, preserve: held });
+    expect(parsePresetSections(text).get('M')).toEqual(['model = /x/M.gguf', 'ctx-size = 2048']);
   });
 });

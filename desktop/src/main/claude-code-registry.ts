@@ -57,17 +57,18 @@ export function hasPluginManifest(dir: string): boolean {
  * by reconcilers and skill-provider introspection.
  *
  * Two sources produce installed plugins:
- *   1. `bootstrap/install.sh` clones the core toolkit to
- *      `~/.claude/plugins/youcoded-core/` directly (not via plugin-installer),
- *      so top-level children of PLUGIN_CACHE_DIR with a plugin.json count.
+ *   1. Legacy top-level installs: top-level children of PLUGIN_CACHE_DIR with
+ *      a plugin.json count. The old youcoded-core toolkit clone used to live
+ *      here (the app now deletes it at launch, see legacy-cleanup.ts), and
+ *      other tools may still drop plugins at this level.
  *   2. `plugin-installer.ts` writes marketplace-installed packages to
  *      `YOUCODED_PLUGINS_DIR` — every direct child there is a plugin.
  *
  * PLUGIN_CACHE_DIR also contains `installed_plugins.json`,
  * `known_marketplaces.json`, and the `marketplaces/` subtree. The plugin.json
  * check filters those out — they have no manifest. Scanning both sources
- * handles the pre-decomposition toolkit clone AND the marketplace packages
- * it split into without duplicating anything (the two roots don't overlap).
+ * covers legacy top-level installs AND marketplace packages without
+ * duplicating anything (the two roots don't overlap).
  *
  * Fix (Track B final review, Finding F1): the marketplace-subtree loop used
  * to add EVERY child directory unconditionally — no dot-prefix skip, no
@@ -81,8 +82,7 @@ export function hasPluginManifest(dir: string): boolean {
  * mcp-reconciler.ts, registering duplicate hooks/MCP servers and making
  * every skill it provides ambiguous. A plugin id can never start with "."
  * (plugin-installer.ts's SAFE_ID_RE forbids it), so the dot-skip can never
- * hide a real plugin. Matches Android's ClaudeCodeRegistry.kt
- * hasPluginManifest + dot-skip fix (Task B5 review round 2).
+ * hide a real plugin.
  */
 export function listInstalledPluginDirs(): string[] {
   const dirs: string[] = [];
@@ -306,6 +306,17 @@ export interface RegisterInstallInput {
   category?: string;
 }
 
+// WHY a subscriber list here: integration-installer and plugin-blocklist write these registries directly and never pass through
+// skill-provider, so its cache-invalidated hook misses them. Antigravity's skills sync listens here to stay current.
+const registryListeners = new Set<() => void>();
+export function onPluginRegistryChanged(listener: () => void): () => void {
+  registryListeners.add(listener);
+  return () => { registryListeners.delete(listener); };
+}
+function notifyRegistryChanged(): void {
+  for (const l of registryListeners) { try { l(); } catch { /* benign: a listener must never break an install */ } }
+}
+
 /**
  * Wires a YouCoded-installed plugin into all four Claude Code registries
  * so /reload-plugins (and session start) loads it as a first-class plugin.
@@ -326,6 +337,7 @@ export async function registerPluginInstall(input: RegisterInstallInput): Promis
   });
   writeInstalledPlugin(id, installPath, version || '1.0.0');
   await enablePluginInSettings(id);
+  notifyRegistryChanged();
 }
 
 /**
@@ -336,5 +348,6 @@ export async function unregisterPluginInstall(id: string): Promise<void> {
   removePluginFromManifest(id);
   removeInstalledPlugin(id);
   await disablePluginInSettings(id);
+  notifyRegistryChanged();
 }
 

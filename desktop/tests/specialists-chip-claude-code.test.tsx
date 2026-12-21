@@ -23,18 +23,20 @@
  *     subagent raised a permission prompt, so the amber state stays native-only
  *     rather than pinning an ask on a guessed helper.
  */
-import { describe, it, expect, afterEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
 import React from 'react';
 import { ccRunFromCard } from '../src/renderer/hooks/useSpecialists';
 import { hookEventToAction } from '../src/renderer/state/hook-dispatcher';
+import StatusBar from '../src/renderer/components/StatusBar';
 import SpecialistsChip from '../src/renderer/components/SpecialistsChip';
 import { RunStatusLine } from '../src/renderer/components/specialists/RunStatusLine';
 import { ChatProvider, useChatDispatch } from '../src/renderer/state/chat-context';
 import type { ChatAction } from '../src/renderer/state/chat-types';
+import type { RunningWorkItem } from '../src/shared/running-work';
 import type { ToolCallState, SpecialistRunView, SubagentSegment } from '../src/shared/types';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const agentCard = (over: Partial<ToolCallState> = {}): ToolCallState => ({
   toolUseId: 'tu-1',
@@ -140,18 +142,18 @@ describe('RunStatusLine without a clock', () => {
 });
 
 /** Seeds a session by dispatching real reducer actions, then renders the chip. */
-function Harness({ actions }: { actions: ChatAction[] }) {
+function Harness({ actions, children = <SpecialistsChip sessionId="s1" /> }: { actions: ChatAction[]; children?: React.ReactNode }) {
   const dispatch = useChatDispatch();
   const [ready, setReady] = React.useState(false);
   React.useEffect(() => { actions.forEach(dispatch); setReady(true); }, []);
-  return ready ? <SpecialistsChip sessionId="s1" /> : null;
+  return ready ? children : null;
 }
 
-function renderChip(actions: ChatAction[]) {
+function renderChip(actions: ChatAction[], ui?: React.ReactNode) {
   // SESSION_INIT first: every transcript action bails when the session is not
   // in the map yet, exactly as it does in the app.
   const init: ChatAction = { type: 'SESSION_INIT', sessionId: 's1' };
-  return render(<ChatProvider><Harness actions={[init, ...actions]} /></ChatProvider>);
+  return render(<ChatProvider><Harness actions={[init, ...actions]}>{ui}</Harness></ChatProvider>);
 }
 
 const toolUse = (toolUseId: string, toolName: string, toolInput: Record<string, unknown>): ChatAction => ({
@@ -175,6 +177,39 @@ describe('the chip in a Claude Code session', () => {
   it('says the singular for one', () => {
     renderChip([toolUse('a1', 'Agent', { description: 'Sweep', subagent_type: 'Explore' })]);
     expect(chipLabel()).toBe('1 Subagent');
+  });
+
+  it('Antigravity: ones nobody called finished are ended, and only a refused one counts as stopped', () => {
+    const over = (id: string, status: 'ended' | 'stopped', ending: 'unheard' | 'no-report' | 'partly-run' | 'not-run'): ChatAction[] => [
+      toolUse(id, 'Agent', { description: id, subagent_type: '' }),
+      { type: 'TRANSCRIPT_TOOL_RESULT', sessionId: 's1', uuid: `r-${id}`, toolUseId: id, result: '', isError: false, backgroundTaskId: id },
+      { type: 'TRANSCRIPT_BACKGROUND_TASK', sessionId: 's1', uuid: `e-${id}`, toolUseId: id, taskIds: [id], status, ending },
+    ];
+    renderChip([...over('a', 'ended', 'unheard'), ...over('b', 'ended', 'no-report'), ...over('c', 'ended', 'partly-run')]);
+    expect(chipLabel()).toBe('3 ended');
+    expect(screen.getByTestId('specialists-chip').querySelector('[data-icon="ended"]')).not.toBeNull();
+    fireEvent.click(screen.getByTestId('specialists-chip'));
+    const list = screen.getByRole('dialog').textContent!;
+    for (const said of ['3 ended', 'No report', 'Partly run']) expect(list).toContain(said);
+    expect(list).not.toMatch(/stopped|finished|failed/i);
+    cleanup();
+    renderChip([...over('a', 'ended', 'unheard'), ...over('d', 'stopped', 'not-run')]);
+    expect(chipLabel()).toBe('1 stopped · 1 ended');
+  });
+
+  it.each([
+    ['antigravity', undefined, 'Stopped'], ['antigravity', 'not-run', 'Stopped'],
+    ['claude', undefined, 'Stopped — the assistant can pick this back up'], ['native', undefined, 'Stopped — the assistant can pick this back up'],
+  ] as const)('a stopped one in a chat of %s (%s) reads "%s"', (provider, ending, line) => {
+    // Antigravity cannot resume a sub-agent that was stopped or refused. Through the status bar: that is where the chat's provider is known.
+    vi.stubGlobal('claude', { tags: { list: async () => [] }, session: { getMeta: async () => ({}) }, on: { tagsChanged: () => () => {}, sessionMetaChanged: () => () => {} } });
+    renderChip([
+      toolUse('a1', 'Agent', { description: 'Sweep', subagent_type: 'Explore' }),
+      { type: 'TRANSCRIPT_TOOL_RESULT', sessionId: 's1', uuid: 'r', toolUseId: 'a1', result: '', isError: false, backgroundTaskId: 'a1' },
+      { type: 'TRANSCRIPT_BACKGROUND_TASK', sessionId: 's1', uuid: 'e', toolUseId: 'a1', taskIds: ['a1'], status: 'stopped', ...(ending ? { ending } : {}) },
+    ], <StatusBar statusData={{} as never} provider={provider} sessionId="s1" />);
+    fireEvent.click(screen.getByTestId('specialists-chip'));
+    expect(screen.getByTestId('specialist-status-line').textContent).toBe(line);
   });
 
   it('draws nothing when the session has no subagents', () => {
@@ -249,13 +284,13 @@ describe('the chip tells failures from finishes (B4) and tracks ccBackground (A1
     renderChip([...launchAgent(), end('a1', 'stopped')]);
     expect(chipLabel()).toBe('1 stopped');
   });
-  it('a clean finish still says finished', () => {
+  it('a clean finish shows the name with no count', () => {
     renderChip([...launchAgent(), end('a1', 'completed')]);
-    expect(chipLabel()).toBe('1 finished');
+    expect(chipLabel()).toBe('Subagents');
   });
-  it('mixed outcomes list each, failures first', () => {
+  it('a failure beside a clean finish says only the failure', () => {
     renderChip([...launchAgent('a1'), ...launchAgent('a2'), end('a1', 'completed'), end('a2', 'failed')]);
-    expect(chipLabel()).toBe('1 failed · 1 finished');
+    expect(chipLabel()).toBe('1 failed');
   });
   it('redraws when the notice lands AFTER the chip first rendered', () => {
     let dispatch!: (a: ChatAction) => void;
@@ -304,5 +339,56 @@ describe('a Claude Code subagent’s ask (agent_id on the hook payload)', () => 
   it('an ask from an unknown agent id stays a plain top-level ask (the chip does not guess)', () => {
     renderChip([...launched, hook({ agent_id: 'someone-else' })]);
     expect(chipLabel()).toBe('1 Subagent');
+  });
+});
+
+// ── 2026-12-19: work the loaded part of the chat does not show ────────────────
+describe('helpers the computer says are running', () => {
+  const work = (items: RunningWorkItem[], settled = false): ChatAction => ({ type: 'RUNNING_WORK_CHANGED', sessionId: 's1', work: { items, settled } });
+  const done: ChatAction[] = [
+    toolUse('a1', 'Agent', { description: 'Old review', subagent_type: 'Explore' }),
+    { type: 'TRANSCRIPT_TOOL_RESULT', sessionId: 's1', uuid: 'r-a1', toolUseId: 'a1', result: 'launched', isError: false, backgroundTaskId: 'task-a1' } as ChatAction,
+    { type: 'TRANSCRIPT_BACKGROUND_TASK', sessionId: 's1', uuid: 'n-a1', toolUseId: 'a1', taskIds: ['task-a1'], status: 'completed' } as ChatAction,
+  ];
+  it('counts and lists a helper whose card is not loaded, with no dead link', () => {
+    renderChip([...done, work([{ id: 'far', kind: 'agent', label: 'Builder', waiting: true }])]);
+    expect(chipLabel()).toBe('1 Subagent');
+    fireEvent.click(screen.getByTestId('specialists-chip'));
+    const row = screen.getByTestId('helper-card-far');
+    expect(row.textContent).toContain('Builder');
+    // Not seen starting, so it states no elapsed time.
+    expect(within(row).getByTestId('specialist-status-line').textContent).toBe('Waiting on its own background work');
+    expect(within(row).queryByRole('button', { name: 'Builder' })).toBeNull();
+  });
+  it('counts a helper once when its card is loaded too', () => {
+    renderChip([...done, work([{ id: 'task-a1', kind: 'agent', label: 'Old review' }])]);
+    expect(chipLabel()).toBe('1 Subagent');
+  });
+  it('counts a new helper once when the list names it before its card has an id', () => {
+    renderChip([toolUse('a1', 'Agent', { description: 'New review' }), work([{ id: 'fresh', kind: 'agent', label: 'New review' }])]);
+    expect(chipLabel()).toBe('1 Subagent');
+  });
+  it('a helper given new work shows this run’s time, not the time since its first launch', () => {
+    const card = agentCard({ status: 'complete', ccBackground: { taskId: 't', status: 'running' }, subagentSegments: [seg({ timestamp: 1_000 })] });
+    expect(ccRunFromCard('tu-1', card, { id: 't', kind: 'agent', startedAt: 900_000 })!.run.startedAt).toBe(900_000);
+    expect(ccRunFromCard('tu-1', card, { id: 't', kind: 'agent' })!.elapsedUnknown).toBe(true);
+  });
+});
+
+// Review fix after the merge with master (task 40): RunStatusLine takes this branch's `canResume` and master's
+// `waiting` together; each must keep its own meaning when the other is set.
+describe('RunStatusLine with both options', () => {
+  const r = (over: Partial<SpecialistRunView>): SpecialistRunView => ({ childId: 'c1', parentToolCallId: 't1', agentType: 'x', title: 'T', background: false, status: 'running', startedAt: 0, ...over } as SpecialistRunView);
+  it('running and waiting reads "Waiting…", whatever canResume says', () => {
+    render(<RunStatusLine run={r({})} elapsedUnknown canResume={false} waiting />);
+    expect(screen.getByTestId('specialist-status-line').textContent).toBe('Waiting on its own background work');
+  });
+  it('stopped with canResume false offers no pick-up, and a stale waiting flag adds nothing', () => {
+    render(<RunStatusLine run={r({ status: 'interrupted', endedAt: 0 })} elapsedUnknown canResume={false} waiting />);
+    expect(screen.getByTestId('specialist-status-line').textContent).toBe('Stopped');
+  });
+  it('stopped with canResume true still offers it while waiting is set', () => {
+    render(<RunStatusLine run={r({ status: 'interrupted', endedAt: 0 })} elapsedUnknown canResume waiting />);
+    expect(screen.getByTestId('specialist-status-line').textContent).toBe('Stopped — the assistant can pick this back up');
   });
 });

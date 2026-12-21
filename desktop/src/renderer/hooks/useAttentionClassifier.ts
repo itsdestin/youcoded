@@ -1,3 +1,4 @@
+import type { SessionProvider } from '../../shared/types';
 import { useEffect, useRef } from 'react';
 import { useChatDispatch } from '../state/chat-context';
 import { StuckTracker, STUCK_TICK_MS, STUCK_TAIL_ROWS } from '../../shared/stuck-tracker';
@@ -23,7 +24,7 @@ interface HookArgs {
   /** Which runtime backend this session uses. The classifier reads the xterm
    *  PTY buffer — only meaningful for PTY sessions ('claude'). Native harness
    *  sessions have no buffer; the hook short-circuits for them. */
-  provider?: 'claude' | 'native';
+  provider?: SessionProvider;
 }
 
 /**
@@ -33,7 +34,7 @@ interface HookArgs {
  * `session:live` event, so this hook is inert there (it neither sets nor clears).
  *
  * Replaces the legacy 30s thinkingTimedOut watchdog. See docs/chat-reducer.md
- * "Attention classifier" and src/renderer/state/attention-classifier.ts for
+ * "Attention classifier" and src/shared/attention-classifier.ts for
  * the signal-to-state mapping.
  */
 export function useAttentionClassifier(sessionId: string, args: HookArgs): void {

@@ -1,3 +1,4 @@
+import { isAgyAsk } from './AgyAskDetails';
 import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { announceFailed } from '../../utils/announce';
 import { AdminRefusedNote } from '../permissions/AdminRefusedNote';
@@ -27,6 +28,8 @@ import ChatsearchShowCard from './ChatsearchShowCard';
 // string methods / React child rendering, or renders "[object Object]".
 // asString (from the PR #295 ToolCard fix) treats non-strings as absent.
 import { asString } from '../../utils/tool-input';
+import { WorkflowStepsList, WorkflowStop } from './WorkflowSteps';
+import { useWorkflowProgress, workflowRunView } from '../../hooks/useWorkflowRuns';
 // G-1: the running-in-the-background strip and its Stop button.
 import { StatusStrip, Button, Tooltip } from '../ui';
 import SpecialistModelUnavailable, { parseSpecialistModelUnavailable } from '../SpecialistModelUnavailable';
@@ -50,8 +53,11 @@ function basename(fp: string): string {
 }
 
 function parentDir(fp: string): string {
-  const parts = fp.replace(/\\/g, '/').split('/').filter(Boolean);
-  return parts.slice(0, -1).join('/');
+  const norm = fp.replace(/\\/g, '/');
+  const dir = norm.split('/').filter(Boolean).slice(0, -1).join('/');
+  // WHY the leading slash is kept (as DeliverablesCard's parentDir): "home/destin/youcoded-dev/youcoded/" reads as a folder inside the
+  // project, which a file outside it is not (owner's dev window, 2026-12-18).
+  return norm.startsWith('/') && dir ? `/${dir}` : dir;
 }
 
 // Reveal literal \n / \" that JSON.stringify would otherwise hide, and collapse
@@ -153,9 +159,11 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
   // when ITS session's file list changes, not when any session writes a file.
   const sessionArts = useArtifactSelectorOptional((s) => s.sessionArtifacts?.[sessionId ?? '']);
   const artifactDispatch = useArtifactDispatchOptional();
+  // WHY: the session folder lets the matcher reject same-named files elsewhere.
+  const cwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
   const artifact = useMemo(
-    () => matchSessionArtifact(sessionArts ?? [], fp),
-    [sessionArts, fp],
+    () => matchSessionArtifact(sessionArts ?? [], fp, cwd),
+    [sessionArts, fp, cwd],
   );
 
   if (!artifact) {
@@ -168,12 +176,14 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
   }
 
   // For internal artifacts, prefer the project-relative path for the labels so
-  // the folder line stays short (e.g. "docs/specs/") instead of the full
+  // the folder line stays short (e.g. "docs/specs", a folder name) instead of the full
   // absolute path. External artifacts use the absolute path as-is.
   const labelPath = artifact.kind === 'internal' ? artifact.path : fp;
   const name = basename(labelPath);
   const dir = parentDir(labelPath);
-  const projectRoot = deriveProjectRoot(fp, artifact);
+  // WHY the chat's folder for a file outside it: that is where the record of it is kept, and the thumbnail's read needs it. With '' the
+  // read found nothing and the square stayed blank.
+  const projectRoot = artifact.kind === 'internal' ? deriveProjectRoot(fp, artifact) : (cwd ?? '');
 
   const open = () => {
     if (!sessionId) return; // per-session drawer needs a session to scope to
@@ -282,6 +292,11 @@ function ErrorBlock({ error }: { error: string }) {
 // to components/diff/UnifiedDiff so the artifact-pane conflict view renders the
 // SAME diff (spec 2026-07-20 §6); the old hand-rolled LCS fallback is now jsdiff.
 
+/** Over a change the app did not compare because of its size (agy/changed-lines.ts): below it is the call's own text, and no number. */
+function LargeChangeNote({ tool }: { tool: ToolCallState }) {
+  return tool.structuredPatch?.some((h) => h.tooLarge) ? <div className="text-xs text-fg-muted">Large change — added and removed lines are not counted.</div> : null;
+}
+
 function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
   // Fix: an object file_path crashed basename() in PathHeader; object old/new
   // strings crashed the diff (jsdiff expects strings).
@@ -289,6 +304,10 @@ function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
   const oldStr = asString(tool.input.old_string);
   const newStr = asString(tool.input.new_string);
   const replaceAll = tool.input.replace_all as boolean | undefined;
+  // One call with several changes to the file, in the shape of Claude Code's MultiEdit (Antigravity: agy/acp-translator.ts severalEdits).
+  // WHY without one that only says "too large": it has no lines, so the diff is drawn from the call's own text, as while the edit runs.
+  const patch = tool.structuredPatch?.some((h) => h.tooLarge) ? undefined : tool.structuredPatch;
+  const changes = Array.isArray(tool.input.edits) ? tool.input.edits as Array<{ old_string?: unknown; new_string?: unknown } | null> : [];
 
   return (
     <div className="space-y-2">
@@ -297,8 +316,14 @@ function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
         sessionId={sessionId}
         chips={replaceAll ? <Chip tone="warn">Replace all</Chip> : null}
       />
+      <LargeChangeNote tool={tool} />
       {(oldStr || newStr) ? (
-        <UnifiedDiff oldStr={oldStr} newStr={newStr} structuredPatch={tool.structuredPatch} />
+        <UnifiedDiff oldStr={oldStr} newStr={newStr} structuredPatch={patch} />
+      ) : changes.length && patch?.length ? (
+        <UnifiedDiff oldStr="" newStr="" structuredPatch={patch} />
+      ) : changes.length ? (
+        // WHY one box each: where each change sits in the file is known only once the edit is done.
+        changes.map((c, i) => <UnifiedDiff key={i} oldStr={asString(c?.old_string)} newStr={asString(c?.new_string)} />)
       ) : (
         <div className="text-xs text-fg-muted italic">No change content.</div>
       )}
@@ -342,6 +367,7 @@ function WriteView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
           </>
         }
       />
+      <LargeChangeNote tool={tool} />
       {content ? (
         <div className="rounded-sm overflow-hidden border border-green-400/30 bg-green-400/10">
           <CollapsibleBlock maxLines={20}>{content}</CollapsibleBlock>
@@ -709,7 +735,7 @@ function ReadView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
   if (rows.length > 0) {
     rangeLabel = `lines ${rows[0].lineNo}–${rows[rows.length - 1].lineNo}`;
   } else if (offset != null && limit != null) {
-    rangeLabel = `lines ${offset}–${offset + limit}`;
+    rangeLabel = `lines ${offset}–${offset + limit - 1}`; // WHY - 1: see ToolCard's Read heading
   }
 
   return (
@@ -780,7 +806,7 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   // 'Agent'/'Task' cases below), so read whichever this call carries — without
   // the second name a native `explorer` specialist rendered a chip that said
   // "general-purpose", which is a wrong label, not just a missing one.
-  const subagent = asString(tool.input.subagent_type) || asString(tool.input.agent) || 'general-purpose';
+  const subagent = asString(tool.input.subagent_type) || asString(tool.input.agent) || (tool.input.subagent_type === '' ? '' : 'general-purpose'); // '' = said to have no kind (Antigravity)
 
   // Specialists 1c — a native Task card knows more than a CC Agent card: its
   // run record (title, real status, background flag, model), the roster entry
@@ -808,7 +834,7 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 flex-wrap">
-        <Chip tone={tone}>{subagent}</Chip>
+        {subagent && <Chip tone={tone}>{subagent}</Chip>}
         {title && <span className="text-xs font-medium text-fg-2">{title}</span>}
         {!title && taskId && target?.title && <span className="text-xs font-medium text-fg-2">{target.title}</span>}
         {charter && !taskId && (
@@ -868,6 +894,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   children?: React.ReactNode;
 }) {
   const prompt = asString(tool.input.prompt);
+  const agyAsk = isAgyAsk(tool);
   const segments = tool.subagentSegments || [];
   const isNative = tool.toolName === 'Task';
   const run = isNative ? tool.specialistRun : undefined;
@@ -913,7 +940,8 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   // A CC background helper's report is the <result> of its end notice; until
   // then there is none — the receipt ("Async agent launched… internal ID, do
   // not mention to user") is Claude Code's note to the model, never a report.
-  const ccReport = ccBg ? (ccBg.result ?? (ccBg.status === 'completed' ? undefined : ccBg.summary)) : undefined;
+  // Why an Antigravity sub-agent is not called finished is the app's own line (`ending`), never its report.
+  const ccReport = ccBg ? (ccBg.result ?? (ccBg.status === 'completed' || ccBg.ending ? undefined : ccBg.summary)) : undefined;
   // A report the host marks as an earlier run's is shown as such, not as this run's outcome.
   const stale = !!run && specialistFacts(run).reportStale;
   const report = tool.specialistReport
@@ -940,10 +968,14 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   return (
     <>
       {prompt && (
-        <AgentSection title={taskId ? 'Message' : 'Briefing'} defaultOpen={false} {...acc('briefing')}>
-          <div className="text-sm text-fg-dim">
-            <MarkdownContent content={prompt} />
-          </div>
+        // WHY open, and as plain text, while Antigravity asks: these instructions are what is being approved, and formatting would drop parts
+        // of them (a hidden comment, the address behind a link). The key folds it again once answered.
+        <AgentSection key={agyAsk ? 'ask' : 'briefing'} title={taskId ? 'Message' : 'Briefing'} defaultOpen={agyAsk} {...acc('briefing')}>
+          {agyAsk ? <CollapsibleBlock maxLines={20}>{prompt}</CollapsibleBlock> : (
+            <div className="text-sm text-fg-dim">
+              <MarkdownContent content={prompt} />
+            </div>
+          )}
         </AgentSection>
       )}
       {segments.length > 0 && (
@@ -957,6 +989,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
         </AgentSection>
       )}
       {children}
+      {ccBg?.ending && <div className="text-xs text-fg-muted">{ccBg.summary}</div>}
       {report && !hideLaunchAck && (
         <AgentSection title={report.title} defaultOpen={true} {...acc('report')}>
           <div className="text-sm text-fg-dim">
@@ -1196,12 +1229,103 @@ function WebSearchView({ tool }: { tool: ToolCallState }) {
   );
 }
 
+// --- Claude Code Workflow ---
+
+/** A workflow's final value as something to read: Claude Code's <result> is the script's return value
+ *  JSON-encoded — a plain string reads as text, anything else as pretty JSON in a code block. */
+function workflowResultText(raw: string): string {
+  try {
+    const v = JSON.parse(raw);
+    if (typeof v === 'string') return v;
+    // A flat object of short answers ({ build: "Installer built", tests: "5,216 passed" }) reads as a list of
+    // named lines; anything nested stays code, since flattening it would invent structure.
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const entries = Object.entries(v);
+      if (entries.length && entries.every(([, x]) => x === null || ['string', 'number', 'boolean'].includes(typeof x))) {
+        return entries.map(([k, x]) => `- **${k}**: ${String(x)}`).join('\n');
+      }
+    }
+    return '```json\n' + JSON.stringify(v, null, 2) + '\n```';
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * WHY (Destin, 2026-12-04: "youcoded doesn't really know how to handle claudes workflows"): a Workflow card fell to
+ * RawFallbackView — the whole script dumped as JSON, then Claude Code's launch receipt ("Workflow launched in
+ * background. Task ID … Transcript dir …", a note to the model), and the workflow's actual result, which arrives
+ * later in its <task-notification> (ccBackground.result), was never shown. This shows the result, or how it ended,
+ * and keeps the script one click away. Live per-step progress is a separate, designed surface.
+ */
+function WorkflowView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
+  const progress = useWorkflowProgress(sessionId, tool.toolUseId);
+  const run = useMemo(() => workflowRunView(tool, progress), [tool, progress]);
+  const bg = tool.ccBackground;
+  const script = asString(tool.input.script);
+  const helperCount = run.steps.reduce((n, s) => n + s.helpers.length, 0);
+  const result = bg?.result ? workflowResultText(bg.result) : undefined;
+  const scriptFold = script && (
+    <AgentSection title="Script" defaultOpen={false}>
+      <CollapsibleBlock maxLines={40}>{script}</CollapsibleBlock>
+    </AgentSection>
+  );
+  // Waiting for approval (deck W-2 "Full list", C-7): every step and helper the script names, showing at once.
+  if (tool.status === 'awaiting-approval') {
+    return (
+      <div className="space-y-2">
+        <div className="text-sm text-fg-2">
+          Claude wants to run a workflow{helperCount > 0 ? `: ${helperCount} ${helperCount === 1 ? 'helper' : 'helpers'} in ${run.steps.length} ${run.steps.length === 1 ? 'step' : 'steps'}` : ''}.
+        </div>
+        {run.description && <div className="text-sm text-fg-dim">{run.description}</div>}
+        {run.steps.length > 0 && <WorkflowStepsList steps={run.steps} parallelNote />}
+        {scriptFold}
+      </div>
+    );
+  }
+  const running = run.state === 'running' && !tool.error;
+  return (
+    <div className="space-y-2">
+      {run.description && <div className="text-sm text-fg-dim">{run.description}</div>}
+      {running && (
+        <>
+          {run.steps.length > 0
+            ? <WorkflowStepsList steps={run.steps} />
+            : <div className="text-xs text-fg-muted">Starting…</div>}
+          <WorkflowStop sessionId={sessionId} name={run.name} />
+        </>
+      )}
+      {!running && (result
+        ? (
+          <AgentSection title={run.state === 'failed' ? 'Result — failed' : 'Result'} defaultOpen={true}>
+            <div className="text-sm text-fg-dim"><MarkdownContent content={result} /></div>
+          </AgentSection>
+        )
+        // Claude Code's own words for how it ended, when it gave any; a stop it reported no words for says so plainly.
+        // WHY stopped first: Claude Code's own summary for a stop reads 'Task "X" was stopped by the user';
+        // the approved card says what happened to the helpers' work instead.
+        : run.state === 'stopped' ? <div className="text-xs text-fg-muted">Stopped. Helpers that had finished kept their results.</div>
+        : bg?.summary ? <div className="text-xs text-fg-muted">{bg.summary}</div>
+        : null)}
+      {/* After the end, the steps stay one click away (only when this screen saw them run). */}
+      {!running && progress && run.steps.length > 0 && (
+        <AgentSection title="Steps" defaultOpen={false}>
+          <WorkflowStepsList steps={run.steps} />
+        </AgentSection>
+      )}
+      {scriptFold}
+      {tool.error && <ErrorBlock error={tool.error} />}
+    </div>
+  );
+}
+
 // --- Raw fallback ---
+
 
 function RawFallbackView({ tool }: { tool: ToolCallState }) {
   // ExitPlanMode renders its plan in a separate bubble — strip to avoid dupe.
   const input = tool.toolName === 'ExitPlanMode'
-    ? Object.fromEntries(Object.entries(tool.input).filter(([k]) => k !== 'plan'))
+    ? Object.fromEntries(Object.entries(tool.input).filter(([k]) => k !== 'plan' && k !== 'answerInChat')) // the second is the card's own heading marker
     : tool.input;
 
   const formatted = Object.entries(input).length
@@ -1263,6 +1387,8 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
         </div>
       );
     }
+    // WHY the plain list: a server can name its tool like one the app draws specially, and that view would leave arguments out.
+    if (isAgyAsk(tool) && tool.toolName.startsWith('mcp__')) return <RawFallbackView tool={tool} />;
     switch (tool.toolName) {
       case 'Edit':
         return <EditView tool={tool} sessionId={sessionId} />;
@@ -1313,6 +1439,8 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
       case 'Agent':
       case 'Task':
         return <AgentView tool={tool} sessionId={sessionId} />;
+      case 'Workflow':
+        return <WorkflowView tool={tool} sessionId={sessionId} />;
       case 'Grep':
         return <GrepView tool={tool} />;
       case 'Glob':

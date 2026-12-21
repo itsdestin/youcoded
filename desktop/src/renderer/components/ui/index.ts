@@ -7,7 +7,7 @@
  * exists to prevent.
  *
  * Full recipes and the reasoning behind each decision:
- * docs/active/specs/2026-07-16-ui-consistency-design-spec.md
+ * docs/archive/specs/2026-07-16-ui-consistency-design-spec.md
  */
 
 export { Button, buttonClasses, FOCUS_RING } from './Button';

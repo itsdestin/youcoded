@@ -1,6 +1,6 @@
 /* The YouCoded brand: the logo's font and its fixed colours.
    Source: the brand identity decisions (workspace
-   docs/active/design/2026-10-01-brand-identity-v2/DECISIONS.md). These colours are
+   docs/archive/design/2026-10-01-brand-identity-v2/DECISIONS.md). These colours are
    the brand's own, NOT theme tokens — the logo looks the same whatever theme is on. */
 
 /* WHY bundled rather than a Google Fonts link: setup runs before the app knows it is
@@ -56,7 +56,10 @@
    runs before any theme is chosen, and the app's normal primitives (cards, buttons,
    error card) should draw in brand colours here without a second copy of each.
    --edge-card is set again because :root computes it from --edge once, at the root. */
-.brand-surface {
+/* WHY .brand-tokens too: a popup opened on the setup page is drawn outside it (Dialog portals to the body), so it took the saved
+   theme's colours, dark over this light page. `.brand-tokens` on the popup gives it these colours without the page's background. */
+.brand-surface,
+.brand-tokens {
   --canvas: #F4ECF8;
   --panel: #FFFFFF;
   --inset: #FFFFFF;
@@ -72,6 +75,8 @@
   --edge-dim: #E6DAEF;
   --edge-card: #DCCBE8;
   --edge-strong: #B596CC;
+  /* This page is always light, so Antigravity's mark keeps its light-page blue under a dark theme. */
+  --brand-antigravity: #1A5FD8;
   /* Tailwind's colour names (bg-panel, text-fg…) are declared on :root as var(--panel)
      etc., so they resolve once, at the root. Restate them here or every utility
      inside setup keeps the root theme's greys. */
@@ -92,6 +97,8 @@
   --color-edge-strong: var(--edge-strong);
   color-scheme: light;
   color: var(--fg);
+}
+.brand-surface {
   background:
     radial-gradient(70% 55% at 50% 0%, #FBF6FD 0%, rgba(251, 246, 253, 0) 70%),
     radial-gradient(60% 50% at 85% 100%, rgba(210, 90, 160, 0.10) 0%, rgba(210, 90, 160, 0) 70%),

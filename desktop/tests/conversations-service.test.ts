@@ -236,6 +236,17 @@ describe('conversations service composition root', () => {
     await vi.waitFor(() => expect(h.syncSpacesSyncNow).toHaveBeenCalledWith('personal'));
   });
 
+  // Antigravity chats stay on their own computer: the record (title, tags) is written, the conversation text is never copied.
+  it('an Antigravity turn writes its record but copies nothing to the synced folder, at turn end or on a flush', async () => {
+    const svc = await freshService(startOpts());
+    svc.noteSessionStarted('agy-1', path.join(tmpRoot, 'proj-agy'), 'antigravity');
+    svc.noteTranscriptEvent('agy-1', ev({ type: 'turn-complete' }), 'antigravity');
+    expect(h.store.upsert).toHaveBeenCalledWith(expect.objectContaining({ id: 'agy-1', provider: 'antigravity' }));
+    await svc.flushSessionToSpace('agy-1');
+    expect(h.mirrorIn).not.toHaveBeenCalled();
+    expect(h.syncSpacesSyncNowAwaited).not.toHaveBeenCalled();
+  });
+
   // 4 — a personal 'synced'/updated event materializes records that resolve
   // locally; records with no local match are skipped.
   it('synced(updated) event materializes only records whose project resolves locally', async () => {
@@ -454,7 +465,8 @@ describe('conversations service composition root', () => {
     // get resolves the requested id; list (the sweep path) would return BOTH —
     // asserting a single materializeOut proves the ended path never full-scans.
     h.store.get.mockImplementation(async (_p: string, gid: string) => (gid === recA.id ? recA : recB) as any);
-    h.store.list.mockResolvedValue([recA, recB] as any);
+    // WHY per provider: the sweep lists every bucket; returning the same rows for all three would materialize each record three times.
+    h.store.list.mockImplementation(async (p: string) => (p === 'claude' ? [recA, recB] : []) as any);
 
     svc.noteSessionStarted(recA.id, dirA, 'claude');
     svc.noteSessionEnded(recA.id);
@@ -593,9 +605,8 @@ describe('conversations service composition root', () => {
     h.store.list.mockClear();
     fireSync({ type: 'synced', spaceId: 'personal', updated: true, pushed: false });
     await vi.waitFor(() => expect(h.store.list).toHaveBeenCalled());
-    expect(h.store.list).toHaveBeenCalledTimes(2);
-    expect(h.store.list).toHaveBeenCalledWith('claude');
-    expect(h.store.list).toHaveBeenCalledWith('native');
+    // Antigravity is not one of them: its chats are not copied between computers.
+    expect(h.store.list.mock.calls.map(([p]) => p).sort()).toEqual(['claude', 'native']);
     // Exactly one periodic interval ⇒ one reconcile per 30-min tick.
     h.reconcile.mockClear();
     await vi.advanceTimersByTimeAsync(30 * 60_000);
@@ -763,6 +774,48 @@ describe('conversations service composition root', () => {
     expect(h.store.get).toHaveBeenCalledWith('native', 'store-only-nat');
     expect(h.store.setFlag).toHaveBeenCalledWith('native', 'store-only-nat', 'complete', true);
     expect(h.store.setFlag).not.toHaveBeenCalledWith('claude', 'store-only-nat', 'complete', true);
+  });
+
+  // Provider branches: nothing that is not Claude may be read through Claude's lane.
+  describe('providers other than claude and native', () => {
+    it('asSessionProvider accepts the four known providers and refuses everything else', async () => {
+      const svc = await freshService(startOpts());
+      for (const p of ['claude', 'native', 'shell', 'antigravity']) expect(svc.asSessionProvider(p)).toBe(p);
+      for (const p of ['__test__', '', 'Claude', 'agy']) expect(() => svc.asSessionProvider(p)).toThrow(/Unsupported conversation provider/);
+    });
+
+    it('localJsonlPath gives claude, native and antigravity their own folders and refuses shell instead of defaulting', async () => {
+      const home = path.join(tmpRoot, 'yc-home');
+      const svc = await freshService({ ...startOpts(), nativeHomeRoot: home });
+      const cwd = path.join(tmpRoot, 'proj');
+      expect(svc.localJsonlPath(cwd, 'abc', 'claude')).toContain(path.join(tmpRoot, 'projects'));
+      expect(svc.localJsonlPath(cwd, 'abc', 'native')).toContain(home); // under the native home, not Claude's projects folder
+      expect(svc.localJsonlPath(cwd, 'abc', 'native')).not.toContain(path.join(tmpRoot, 'projects'));
+      // The Antigravity lane is a SIBLING of native's `sessions/`, never inside it (NativeHome would list it as a native chat).
+      expect(svc.localJsonlPath(cwd, 'abc', 'antigravity')).toContain(path.join(home, '.youcoded', 'antigravity-sessions'));
+      expect(svc.localJsonlPath(cwd, 'abc', 'antigravity')).not.toContain(path.join(home, '.youcoded', 'sessions'));
+      expect(() => svc.localJsonlPath(cwd, 'abc', 'shell')).toThrow(/do not have transcript/);
+    });
+
+    it('materializeOne skips a record whose provider this build does not know, without touching the transcript', async () => {
+      const svc = await freshService(startOpts());
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const dir = path.join(tmpRoot, 'odd-proj');
+      fs.mkdirSync(dir, { recursive: true });
+      h.store.get.mockResolvedValue({ id: 'odd-1', provider: '__test__', projectName: 'odd-proj', originalPath: dir, transcriptRef: '__test__/transcripts/odd-proj/odd-1.jsonl' } as any);
+      await svc.materializeOne('odd-1', dir);
+      expect(h.materializeOut).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('unsupported provider'), 'odd-1');
+      warnSpy.mockRestore();
+    });
+
+    it('a metadata write for a stored Antigravity record lands in its own bucket, never a phantom claude one', async () => {
+      const svc = await freshService(startOpts());
+      h.store.get.mockImplementation(async (provider: string) => (provider === 'antigravity' ? ({ id: 'agy-rec', provider: 'antigravity' } as any) : null));
+      await svc.noteFlagChanged('agy-rec', 'complete', true, false);
+      expect(h.store.setFlag).toHaveBeenCalledWith('antigravity', 'agy-rec', 'complete', true);
+      expect(h.store.setFlag).not.toHaveBeenCalledWith('claude', 'agy-rec', 'complete', true);
+    });
   });
 
   // --- noteModelUsed (Task 3) ------------------------------------------------

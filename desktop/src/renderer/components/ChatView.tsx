@@ -1,9 +1,10 @@
+import type { SessionProvider } from '../../shared/types';
 import { KeepGoingRow } from './KeepGoingRow';
 import { announceFailed } from '../utils/announce';
 import { useModelProviderType } from '../hooks/use-provider-type';
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useChatState, useChatDispatch } from '../state/chat-context';
-import { shouldRenderAssistantTurn, type AssistantTurn } from '../state/chat-types';
+import { shouldRenderAssistantTurn, canKeepGoing, type AssistantTurn } from '../state/chat-types';
 import QueuedMessagesStrip from './QueuedMessagesStrip';
 import { workbenchQueuePreview, workbenchModelLoading } from '../workbench-mode';
 import ToolCard from './ToolCard';
@@ -26,6 +27,7 @@ import { messageTimeMarks } from '../state/message-time-marks';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { prefersTouchInput } from '../utils/touch-input';
 import { KEYBOARD_OFFSET_EVENT } from '../hooks/keyboard-live-lift';   // its own home: the scroll-listener check reads the name there
+import { useTapOutsideClosesKeyboard } from '../hooks/use-tap-outside-closes-keyboard';
 import { keyboardContentLift } from '../state/keyboard-lift';
 import { SessionContextBanner } from './SessionContextBanner';
 import SessionContextPopup from './SessionContextPopup';
@@ -52,7 +54,9 @@ import { useSessionPreviewListener } from '../hooks/useSessionPreviewListener';
 import { helperAsksOf } from '../utils/specialist-cards';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { useBrowserExpanded } from '../state/browser-store';
+import { summariseAndContinue } from '../state/native-slash-actions';
 import { HistoryTopMarker, useHeldFlag } from './HistoryTopMarker';
+import ErrorBoundary from './ErrorBoundary';
 
 /** How long the prepend anchor keeps correcting for late-laying-out content
  *  (code blocks, images) before it lets go. Long enough for markdown to settle,
@@ -76,6 +80,9 @@ const UNRESOLVED_RETRY_LIMIT = 8;
 
 interface Props {
   sessionId: string;
+  /** Older history for a chat that is not running (a past chat opened on the phone, state/past-chat-reader.ts):
+   *  main cannot locate a transcript for its placeholder id, so the caller reads the pages itself. */
+  olderPage?: (cursor: unknown) => Promise<{ events: any[]; cursor: any; hasMore: boolean } | null>;
   visible: boolean;
   /** True when this is the ACTIVE session, regardless of whether the user is
    *  currently on its chat or terminal tab. Distinct from `visible`, which is
@@ -92,7 +99,7 @@ interface Props {
   gamePane?: React.ReactNode;
   /** Runtime backend — forwarded to useAttentionClassifier so it
    *  short-circuits for sessions without a PTY (native harness). */
-  provider?: 'claude' | 'native';
+  provider?: SessionProvider;
   /** Opens Settings → Model Providers. Threaded to the AttentionBanner so a
    *  provider-config error bubble (missing/disabled key) can jump the user
    *  straight to the fix. App owns Settings open-state, so it passes this down. */
@@ -144,7 +151,7 @@ const MODEL_LOADING_DEMOS: Record<string, Omit<React.ComponentProps<typeof Model
   unloaded: { ...DEMO_BASE, modelState: 'sleeping', everResident: true },
 };
 
-function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, onUpgradePlan, onManageUsage, onAddCredit, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
+function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, onUpgradePlan, onManageUsage, onAddCredit, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
   const demoLoading = modelLoadingDemo ? workbenchModelLoading() : null; // workbench review only
   // Paused while hidden: an unstamped session's lookup registers a listener and reads
   // the provider lists, and a hidden tab does no work (performance.md rule 2).
@@ -153,6 +160,11 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
   const activeProviderType = useModelProviderType(native ? model : null, native ? providerType : null, !visible);
   const state = useChatState(sessionId, { paused: !visible }); // WHY paused: hidden, it redrew per streamed word; live again on show (see useChatState)
   const dispatch = useChatDispatch();
+  // WHY (review F9): the control card's Try again needs to read this chat's live state, so a refused retry ("still working") can leave by itself
+  // when the reply ends. A ref (not a new subscription) keeps the latest state reachable without re-rendering any row.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const getSessionForRows = useCallback((id: string) => (id === sessionId ? stateRef.current : undefined), [sessionId]);
 
   // WHY (one-core R5-3): a phone watches only a few conversations, so switching to one it has not opened means its content is still
   // on its way. Until some arrives, the input bar's connection strip says "Catching up with your computer…" (ConnectionStrip.tsx),
@@ -226,6 +238,8 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
   }, [cwd, sessionId, artifactDispatch]);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  // iPhone only: a tap on the conversation puts the keyboard away (there is no Done bar; see the hook).
+  useTapOutsideClosesKeyboard(scrollContainerRef);
   // Keeps the Jump-to-bottom button mounted for its fade-out after atBottom flips
   // true (it unmounts instantly otherwise, which reads as a pop). WHY "mounted"
   // rather than an "exiting" flag set on the flip: that flag only lands in the
@@ -502,7 +516,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
     // hit in the same frame must already see it set.
     dispatch({ type: 'HISTORY_PAGE_REQUESTED', sessionId });
     const stillHere = () => liveSessionRef.current === sessionId;    try {
-      const page = await (window as any).claude?.detach?.requestTranscriptPage?.({ sessionId, beforeCursor: cursor });
+      const page = olderPage ? await olderPage(cursor) : await (window as any).claude?.detach?.requestTranscriptPage?.({ sessionId, beforeCursor: cursor });
       // Main could not LOCATE the transcript — NOT "this is the beginning of the
       // conversation". Recording it as a page would write hasMore:false and a
       // null cursor into the reducer, which removes the sentinel for good and
@@ -542,7 +556,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
       if (stillHere()) { console.warn('[chat] older history request failed:', e); setOlderFailed(true); }
       dispatch({ type: 'HISTORY_PAGE_FAILED', sessionId });
     }
-  }, [dispatch, sessionId, history.cursor, history.loading, captureScrollAnchor, setOlderFailed]);
+  }, [dispatch, sessionId, olderPage, history.cursor, history.loading, captureScrollAnchor, setOlderFailed]);
 
   useEffect(() => { loadOlderPageRef.current = loadOlderPage; });
   useEffect(() => { setOlderFailed(false); }, [history.cursor, history.hasMore]); // refilled by something else: the old failure is moot
@@ -855,6 +869,8 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
     // jumping around strangely"): a short conversation does not scroll at all, so moving it by the keyboard's full
     // height lifted it, then dropped it back when the glide settled.
     let start: { contentHeight: number; visibleHeight: number; scrollTop: number } | null = null;
+    // How far the browser itself already scrolled when a closing glide grew the scroller at its start (below).
+    let grown = 0;
     const onKeyboard = (e: Event) => {
       const content = contentRef.current;
       const scroller = scrollContainerRef.current;
@@ -866,17 +882,35 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
           const cs = getComputedStyle(scroller);
           const contentHeight = content.offsetHeight + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
           start = { contentHeight, visibleHeight: scroller.clientHeight, scrollTop: scroller.scrollTop };
+          // WHY the scroller grows at the START of a closing glide (Destin, 2026-12-10, screen recording: as the keyboard
+          // goes down "the message like partially disappears and flickers back in"): the scroller stayed shortened by the
+          // keyboard's height until the glide ended, while the messages slid down inside it, so their lower part was cut
+          // off at its old bottom edge for the whole slide and popped back at the end. Now it takes its full height at
+          // once (the keyboard still covers that strip, so nothing new shows), once per glide; the browser's own clamp of
+          // the scroll position is measured and taken back out of the slide, so nothing jumps.
+          if (lift < 0) {
+            scroller.style.marginBottom = '0px';
+            grown = start.scrollTop - scroller.scrollTop;
+          }
         }
         const willScroll = keyboardContentLift(start, lift);
-        content.style.transform = willScroll ? `translateY(${-willScroll}px)` : '';
+        const y = -willScroll - grown;
+        content.style.transform = y ? `translateY(${y}px)` : '';
         return;
       }
       start = null;
+      grown = 0;
+      // The hand-over: --vvp-offset now says the keyboard's new height, so the stylesheet's margin takes over again.
+      if (scroller) scroller.style.marginBottom = '';
       if (content) content.style.transform = '';
       if (stickRef.current) scrollToBottom();
     };
     window.addEventListener(KEYBOARD_OFFSET_EVENT, onKeyboard);
-    return () => window.removeEventListener(KEYBOARD_OFFSET_EVENT, onKeyboard);
+    return () => {
+      window.removeEventListener(KEYBOARD_OFFSET_EVENT, onKeyboard);
+      // A chat hidden mid-glide (a session switch) never hears the hand-over: give its scroller back to the stylesheet.
+      if (scrollContainerRef.current) scrollContainerRef.current.style.marginBottom = '';
+    };
   }, [visible, scrollToBottom, stickRef]);
 
   // The find row changes the scroll container's height (it takes its own row
@@ -935,8 +969,8 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
   // row reads these at click time, so the row never needs a fresh callback
   // prop — which would re-render every row on every streamed word — and a row
   // that skipped rendering can never call a stale handler.
-  const rowActionsRef = useRef<TimelineRowActions>({ promptSelect: handlePromptSelect, dispatch });
-  rowActionsRef.current = { promptSelect: handlePromptSelect, dispatch };
+  const rowActionsRef = useRef<TimelineRowActions>({ promptSelect: handlePromptSelect, dispatch, getSession: getSessionForRows });
+  rowActionsRef.current = { promptSelect: handlePromptSelect, dispatch, getSession: getSessionForRows };
 
   // Task 12 review fix (Important — float collision): .model-status-strip and
   // .jump-to-bottom share .queued-messages-strip's offset band — they'd
@@ -1359,7 +1393,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
                       : state.attentionState === 'error' && provider === 'native'
                         ? () => window.claude.native.continueTurn(sessionId)
                         : undefined}
-                    onSummarise={provider === 'native' ? () => { void window.claude.native.compact(sessionId).then((r: any) => { if (r?.ok) window.claude.native.continueTurn(sessionId); }); } : undefined}
+                    onSummarise={provider === 'native' ? () => { void summariseAndContinue(sessionId); } : undefined}
                     // Stop is ESC: the existing interrupt path, which already
                     // ends the turn cleanly and flushes the partial text to disk.
                     onStop={state.attentionState === 'stalled'
@@ -1372,7 +1406,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
               // and nothing is running → Keep going continues the same task.
               const lastEntry = state.timeline[state.timeline.length - 1];
               const lastTurn = lastEntry?.kind === 'assistant-turn' ? state.assistantTurns.get(lastEntry.turnId) : undefined;
-              if (provider === 'native' && !state.isThinking && lastTurn?.stopReason === 'max_steps') {
+              if (provider === 'native' && !state.isThinking && canKeepGoing(lastTurn?.stopReason)) {
                 return <KeepGoingRow onKeepGoing={() => window.claude.native.continueTurn(sessionId)} />;
               }
               return null;
@@ -1402,9 +1436,11 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
           <QueuedMessagesStrip
             ref={queuedStripRef}
             queuedMessages={state.queuedMessages}
-            onCancel={onCancelQueued ? (queueId) => onCancelQueued(sessionId, queueId) : undefined}
-            onEdit={onEditQueued ? (queueId, text) => onEditQueued(sessionId, queueId, text) : undefined}
-            onSendNow={onSendQueuedNow ? (queueId) => onSendQueuedNow(sessionId, queueId) : undefined}
+            // WHY none of the three for Antigravity: its rows live on this screen only and agy has no queue to cancel, edit or jump (a steer is already
+            // with the agent), so the strip stays a visual that says "waiting" until the recorded line takes the row away.
+            onCancel={onCancelQueued && provider !== 'antigravity' ? (queueId) => onCancelQueued(sessionId, queueId) : undefined}
+            onEdit={onEditQueued && provider !== 'antigravity' ? (queueId, text) => onEditQueued(sessionId, queueId, text) : undefined}
+            onSendNow={onSendQueuedNow && provider !== 'antigravity' ? (queueId) => onSendQueuedNow(sessionId, queueId) : undefined}
           />
           {/* WHY mount the actual model floater in the chat column: when Files or
               Games opens, outer-root centering would span the drawer as well. */}
@@ -1440,13 +1476,16 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
           <>
             <div className="frame-divider" />
             <div className="drawer-pane">
-              <SessionDrawer
-                sessionId={sessionId}
-                cwd={cwd ?? ''}
-                projectRoot={activeProject?.path ?? ''}
-                projectId={activeProject?.id ?? ''}
-                projectName={activeProject?.name ?? 'project'}
-              />
+              {/* WHY its own boundary (iPhone lifecycle fix, webkit-code W2): a crash in the files drawer used to take the whole chat (or app) down with it. */}
+              <ErrorBoundary name="Files">
+                <SessionDrawer
+                  sessionId={sessionId}
+                  cwd={cwd ?? ''}
+                  projectRoot={activeProject?.path ?? ''}
+                  projectId={activeProject?.id ?? ''}
+                  projectName={activeProject?.name ?? 'project'}
+                />
+              </ErrorBoundary>
             </div>
           </>
         ))}

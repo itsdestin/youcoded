@@ -1,6 +1,6 @@
 {
   "name": "youcoded",
-  "version": "1.3.0",
+  "version": "1.3.5",
   "description": "Your personal AI assistant and open source everything app",
   "homepage": "https://github.com/itsdestin/youcoded",
   "main": "dist/main/bootstrap.js",
@@ -14,10 +14,11 @@
     "build:site": "VITE_WORKBENCH=1 vite build --outDir ../../../docs/site --emptyOutDir",
     "test": "vitest",
     "knip": "node scripts/knip-ratchet.js",
+    "hygiene": "node scripts/hygiene-check.mjs",
     "lint": "oxlint --type-aware",
     "postinstall": "node scripts/patch-node-pty.js && node scripts/patch-xterm-webgl-mipmap.js",
     "typecheck": "node scripts/generate-preload-channels.mjs --check && tsgo --noEmit -p tsconfig.json && tsgo --noEmit -p tsconfig.tests.json",
-    "lint:design": "oxlint -c .oxlintrc.design.json --format default --max-warnings 504"
+    "lint:design": "oxlint -c .oxlintrc.design.json --format default --max-warnings 497"
   },
   "keywords": [],
   "author": "itsdestin",
@@ -37,6 +38,7 @@
     "@lezer/highlight": "^1.2.3",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@mozilla/readability": "0.6.0",
+    "@openrouter/ai-sdk-provider": "3.1.0",
     "@vscode/ripgrep": "^1.18.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-unicode11": "^0.9.0",

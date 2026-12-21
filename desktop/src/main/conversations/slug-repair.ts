@@ -1,5 +1,5 @@
 // One-time, idempotent startup repair for data mis-filed by the slug-encoding
-// bug. Ground rules (spec §6.0): NEVER unlink (quarantine instead), NEVER
+// bug. Ground rules: NEVER unlink (quarantine instead), NEVER
 // union two transcripts (parentUuid chains make a merged file undefined
 // behavior), classify every duplicate pair by CONTENT at run time, and a true
 // fork (case C) is never automated — snapshot, surface, leave the disk alone.
@@ -95,7 +95,7 @@ export function classifyPair(wrongCopy: string, correctCopy: string):
 
 /** Quarantine, not deletion. Lives under ~/.youcoded/ — NEVER inside
  *  ~/.claude/projects/: four subsystems readdir that tree and would adopt a
- *  quarantine folder as a project (spec §6.0). */
+ *  quarantine folder as a project. */
 export class Quarantine {
   readonly homeRoot: string;
   readonly dir: string;
@@ -119,7 +119,15 @@ export class Quarantine {
    *  anything that might hold real content. */
   move(absPath: string, why: string): boolean {
     try {
-      fs.renameSync(absPath, this.destFor(absPath));
+      const dest = this.destFor(absPath);
+      // WHY: POSIX refuses to rename a FOLDER onto an existing FILE; Windows silently replaces
+      // the file. Refuse the same way everywhere so a quarantined file is never destroyed.
+      // (A file onto a file still replaces: a fork snapshot is deliberately superseded by the final move.)
+      const destStat = fs.statSync(dest, { throwIfNoEntry: false });
+      if (destStat && !destStat.isDirectory() && fs.statSync(absPath).isDirectory()) {
+        throw new Error('EEXIST: a file already sits at the quarantine destination');
+      }
+      fs.renameSync(absPath, dest);
       this.log(`MOVE ${absPath} (${why})`);
       return true;
     } catch (e) {
@@ -323,7 +331,7 @@ export async function repairHomeForks(opts: RepairOpts): Promise<RepairFinding[]
           findings.push({ sessionId, homeFolder: P, kind: 'deferred-live', paths: [file, correct] });
           break;
         }
-        // Case C — NEVER automated (spec §6.0). Snapshot both, change nothing.
+        // Case C — NEVER automated. Snapshot both, change nothing.
         // Fix (fork hold): a fork already held from a prior run (state's
         // surfacedForks) doesn't need re-snapshotting every launch — the
         // FIRST run's quarantine copies are the ones that matter, and the
@@ -536,7 +544,7 @@ export async function repairRecordsAndSpace(
         if (topLevelJsonl(path.join(lane, b)).length === 0) emptiedBuckets.add(b);
       }
     }
-    // Record repair — THE step that stops the $HOME fork recurring (spec §4):
+    // Record repair — THE step that stops the $HOME fork recurring:
     // metadata-only upsert (no lastActive); projectName/originalPath/
     // transcriptRef are local truth and always land (conversation-store.ts).
     // Fix (final review, CRITICAL 1+2 item 3): every record repair is a
@@ -795,7 +803,7 @@ export async function runSlugRepair(overrides?: Partial<RepairOpts> & {
     repairOrphanDirs: overrides?.stages?.repairOrphanDirs ?? repairOrphanDirs,
   };
 
-  // ORDER IS LOAD-BEARING (spec §6.0): space repair (6.2) BEFORE orphan
+  // ORDER IS LOAD-BEARING: space repair (6.2) BEFORE orphan
   // retirement (6.3) — the truncation bucket was populated FROM the orphan.
   // Fix (review, Minor 2): each stage runs in its OWN try/catch and a throw
   // never aborts the run — it's logged and the run continues to the NEXT
@@ -843,7 +851,7 @@ export async function runSlugRepair(overrides?: Partial<RepairOpts> & {
     quarantine.log(`ERROR stage 6.3 repairOrphanDirs failed: ${String(e)}`);
   }
 
-  // Bounded deferral (spec §6.5): live sessions retry next launch, at most
+  // Bounded deferral: live sessions retry next launch, at most
   // MAX_DEFERRALS times, then surface instead of looping silently.
   // Review fix: the deferral contract is per-RUN ("3 runs in a row"), not
   // per-FINDING. One session can produce a 'deferred-live' finding from more

@@ -7,7 +7,7 @@ import type { TranscriptPageResult } from '../../shared/types';
  * test (see the youcoded-dev workspace repo's
  * scripts/ast-grep/rules/resume-listener-guards-detail-before-call.yml's
  * note for the established reasoning, carried over from the retired
- * tests/app-resume-session-listener.test.ts), and this is the decision that
+ * tests/app-resume-session-listener.test.ts, since deleted), and this is the decision that
  * determines whether a conversation comes up with its history or comes up blank.
  */
 export type FirstPageDecision =

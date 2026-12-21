@@ -1,6 +1,6 @@
 // Dev-only. Installs a fake window.claude so the real renderer can boot with no
 // Electron main process, no PTY and no remote server. See
-// docs/active/specs/2026-07-29-ui-workbench-design.md.
+// docs/archive/specs/2026-07-29-ui-workbench-design.md.
 
 import { markTerminalLayout } from '../../device';
 import { createStore } from './mock-store';

@@ -11,7 +11,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { HarnessSession, type HarnessSessionOpts } from '../src/main/harness/harness-session';
-import { rebuildHistory, rebuildHistoryWithOrigins, restorePortableHistory, hasUnpairedToolCalls } from '../src/main/harness/history-rebuild';
+import { rebuildHistory, rebuildHistoryWithOrigins, restorePortableHistory, hasUnpairedToolCalls, rebuildImagePaths } from '../src/main/harness/history-rebuild';
 import { compactionSourceDigest } from '../src/main/harness/compaction-record';
 import { NativeHome } from '../src/main/native-home';
 import { SessionStore, type NativeSessionHeader } from '../src/main/harness/session-store';
@@ -84,6 +84,16 @@ async function throughStore(events: TranscriptEvent[]): Promise<TranscriptEvent[
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
   }
 }
+
+// A saved session-error (the red error note's record) must never reach the model, and an app version that predates the
+// renderer replay simply ignores it: rebuild skips it like any unknown line.
+describe('a saved session-error in the transcript', () => {
+  it('never enters model history', () => {
+    const base = [ev('user-message', { text: 'hi' }, { uuid: 'u1' }), ev('assistant-text', { text: 'yo', partId: 'p' }, { uuid: 'a1' }), ev('turn-complete', { stopReason: 'end_turn' }, { uuid: 't1' })];
+    const withError = [...base, ev('user-message', { text: 'again' }, { uuid: 'u2' }), ev('session-error', { text: 'boom', errorCode: 'x' }, { uuid: 'e1' })];
+    expect(rebuildHistory(withError)).toEqual(rebuildHistory(withError.filter((x) => x.type !== 'session-error')));
+  });
+});
 
 describe('portable compaction restore', () => {
   const event = <T extends TranscriptEventType>(uuid: string, type: T, data: DataOf<T>): EventOf<T> =>
@@ -475,10 +485,12 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
     expect(results[0].output.value).toBe('read a.ts');
     expect(results[1].output.value).toContain('permission store EACCES');
     expect(results[2].output.value).toMatch(/not run/i);
-    expect(executed).toEqual(['a.ts']);
+    // Back-to-back reads start together, so c3 already looked at its file; nothing
+    // changed, and its result is discarded rather than delivered or re-run on resume.
+    expect(executed).toEqual(['a.ts', 'c.ts']);
     await session.send('next');
     expect(seen).toHaveLength(2);
-    expect(executed).toEqual(['a.ts']);
+    expect(executed).toEqual(['a.ts', 'c.ts']);
     expect(rebuildHistory(await throughStore(events))).toEqual((session as any).history);
   });
 
@@ -933,5 +945,23 @@ describe('hasUnpairedToolCalls — the pairing test a restored checkpoint must p
       { role: 'assistant', content: 'done' },
     ] as any)).toBe(false);
     expect(hasUnpairedToolCalls([{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }] as any)).toBe(false);
+  });
+});
+
+describe('rebuildImagePaths', () => {
+  it('names exactly the pictures the rebuild reads: model copies over originals, not the originals', () => {
+    const ev = (uuid: string, type: string, data: any) => ({ type, sessionId: 's-1', uuid, timestamp: 0, data }) as any;
+    const events = [
+      ev('u0', 'user-message', { text: 'old', attachments: ['/p/before-clear.png'] }),
+      ev('c', 'context-clear', {}),
+      ev('u1', 'user-message', { text: 'look', attachments: ['/p/original.png'], modelAttachments: ['/cache/copy.png'] }),
+      ev('u2', 'user-message', { text: 'and this', attachments: ['/p/plain.jpg'] }),
+      ev('t1', 'tool-use', { toolUseId: 'x', toolName: 'Read', toolInput: {} }),
+      ev('r1', 'tool-result', { toolUseId: 'x', toolName: 'Read', toolResult: 'ok', images: ['/p/tool.png'] }),
+    ];
+    const read: string[] = [];
+    rebuildHistory(events, (p) => { read.push(p); return { ok: false, reason: 'missing' }; });
+    expect(rebuildImagePaths(events).sort()).toEqual([...read].sort());
+    expect(read).not.toContain('/p/original.png');
   });
 });

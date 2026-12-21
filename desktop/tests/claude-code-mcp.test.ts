@@ -9,6 +9,9 @@ import path from 'path';
 import { deployClaudeCodeLinkMcp, CLAUDE_CODE_MCP_DIR, LINK_SERVER_JS } from '../src/main/claude-code-mcp';
 import { CLAUDE_CODE_LINK_TOOL, CLAUDE_CODE_MCP_SERVER_ID, SEND_USER_LINK_TOOL } from '../src/shared/send-user-link';
 import { readSource } from './helpers/guard-scope';
+import { deployClaudeCodePagesMcp } from '../src/main/claude-code-pages-mcp';
+import { deployClaudeCodeDocCommentsMcp } from '../src/main/claude-code-doc-comments-mcp';
+import { deployBrowserRelay } from '../src/main/assistant-browser/claude-code-browser-mcp';
 
 // Functional test of the SendUserLink MCP server the app attaches to CLAUDE
 // CODE sessions: it deploys the real files and then speaks real JSON-RPC to a
@@ -89,6 +92,20 @@ describe('the deployed server over stdio', () => {
       const again = deployClaudeCodeLinkMcp(baseDir, process.execPath);
       expect(again.serverPath).toBe(deployment.serverPath);
       expect(fs.readFileSync(again.serverPath, 'utf8')).toBe(fs.readFileSync(deployment.serverPath, 'utf8'));
+    });
+
+    // Windows refuses to replace an open file; there the script is written in place as before.
+    it.skipIf(process.platform === 'win32')('a refresh replaces the files: a server reading one at that moment still gets the whole old one', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-link-mcp-swap-'));
+      try {
+        const { serverPath, configPath } = deployClaudeCodeLinkMcp(dir, process.execPath);
+        for (const file of [serverPath, configPath]) fs.writeFileSync(file, 'the old version');
+        const readers = [serverPath, configPath].map((file) => fs.openSync(file, 'r'));
+        deployClaudeCodeLinkMcp(dir, process.execPath);
+        for (const fd of readers) { expect(fs.readFileSync(fd, 'utf8')).toBe('the old version'); fs.closeSync(fd); }
+        expect(fs.readFileSync(serverPath, 'utf8')).toBe(LINK_SERVER_JS);
+        expect(fs.readdirSync(path.dirname(serverPath)).sort()).toEqual(['mcp-config.json', 'send-user-link-mcp.cjs']);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     });
   });
 
@@ -172,6 +189,33 @@ describe('the deployed server over stdio', () => {
 
 // Guard: the SendUserLink server is embedded in claude-code-mcp.ts (written into userData at
 // session start). Android clean rebuild (2026-10-14): the phone runs the desktop backend, so there is no second copy.
+// A `package.json` saying `"type": "module"` in the home folder (people who write JavaScript have one) makes node read every `.js` file
+// below it as a module, where these scripts cannot start.
+describe('every tool server starts in a home folder that declares its JavaScript as modules', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-module-home-'));
+  fs.writeFileSync(path.join(home, 'package.json'), '{"type":"module"}');
+  afterAll(() => fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 }));
+  it.each([
+    ['links', async () => deployClaudeCodeLinkMcp(home, process.execPath).servers],
+    ['pages', async () => deployClaudeCodePagesMcp(home, process.execPath, [path.join(home, 'Pages')])!.servers],
+    ['comments', async () => deployClaudeCodeDocCommentsMcp(home, process.execPath, home).servers],
+    ['browser', async () => (await deployBrowserRelay(home, process.execPath, path.join(home, 'none.sock'), 'token')).servers],
+  ])('%s', async (_name, deploy) => {
+    const [server] = Object.values(await deploy());
+    const child = spawn(server.command, server.args, { env: { ...process.env, ...server.env } });
+    const said = await new Promise<string>((resolve) => {
+      let err = '';
+      child.stderr.on('data', (d) => { err += d; });
+      child.stdout.once('data', (d) => resolve(String(d)));
+      child.once('close', () => resolve(err));
+      child.stdin.on('error', () => { /* it did not start; `close` says why */ });
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }) + '\n');
+    });
+    child.kill();
+    expect(said).toContain('serverInfo');
+  });
+});
+
 describe('SendUserLink MCP server source', () => {
   it('stays String.raw-safe', () => {
     // A backtick would end the template early and a ${ would interpolate —

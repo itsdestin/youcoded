@@ -193,6 +193,9 @@ async function writerProject(opts: SenderSnapshot): Promise<string | null> {
     const actual = await fsp.realpath(writer.projectCwd);
     if ((await fsp.realpath(record.originalPath)) !== actual ||
         !(await fsp.stat(actual)).isDirectory()) return null;
+    // WHY explicit (was: claude → CC slug, EVERY other value → native slug): admission only lets claude/native in,
+    // so this was dormant — but a provider added to admission later must name its own slug rule, not inherit native's.
+    if (writer.provider !== 'claude' && writer.provider !== 'native') return null;
     const slug = writer.provider === 'claude' ? ccProjectSlug(writer.projectCwd) : nativeStoreSlug(writer.projectCwd);
     const realSlug = writer.provider === 'claude' ? ccProjectSlug(actual) : slug;
     const folder = path.dirname(path.resolve(writer.transcriptPath));
@@ -284,6 +287,7 @@ export async function importHandoffTranscript(opts: ReceiverImport): Promise<Fre
   const project = opts.projectPath;
   if (!p || !project || path.basename(project) !== opts.record.projectName ||
       !(await fsp.lstat(project).then((st) => st.isDirectory(), () => false)) ||
+      (opts.context.provider !== 'claude' && opts.context.provider !== 'native') || // WHY: no implicit native/claude slug for any other provider
       path.resolve(opts.destination) !== path.resolve(opts.runtimeRoot,
         opts.context.provider === 'native' ? nativeStoreSlug(project) : ccProjectSlug(project), `${opts.context.sessionId}.jsonl`) ||
       !opts.mayCommit() || !(await current(opts)) ||

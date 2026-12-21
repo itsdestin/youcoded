@@ -103,7 +103,7 @@ function* buildSheetSteps(ws: any): Generator<void, SheetVM, void> {
           if ('result' in v && (v as any).result != null && typeof (v as any).result !== 'object') {
             out = (v as any).result;
           } else if (cell.formula) {
-            try { out = evalFormula(cell.formula, resolveAddr); } catch { out = null; }
+            try { out = evalFormula(cell.formula, resolveAddr, { rows: usedRows, cols: usedCols }); } catch { out = null; }
           } else if ('richText' in v) {
             out = (v as any).richText.map((t: any) => t.text).join('');
           } else if ('text' in v) {

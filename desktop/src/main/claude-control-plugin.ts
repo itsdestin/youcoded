@@ -85,7 +85,7 @@ async function perform($, op) {
       if (op.request.kind === 'send-text') {
         invoked = true;
         answer = await $.prompt.submit({ text: op.request.text, asUser: true });
-      } else if (op.request.kind === 'command' && ['model', 'clear', 'compact'].includes(op.request.command)) {
+      } else if (op.request.kind === 'command' && ['model', 'clear', 'compact', 'autocompact'].includes(op.request.command)) {
         invoked = true;
         answer = await $.command.run({ command: op.request.command, args: op.request.args || '' });
       } else if (op.request.kind === 'stop') {

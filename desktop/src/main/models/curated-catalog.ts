@@ -1,4 +1,4 @@
-// Curated model list (spec §4.1): shipped in-app AND refreshed from a raw
+// Curated model list: shipped in-app AND refreshed from a raw
 // GitHub URL in the youcoded repo (the announcements pattern) so
 // recommendations update without an app release. Remote failure falls back to
 // the freshest thing we have: disk cache first, shipped copy last.

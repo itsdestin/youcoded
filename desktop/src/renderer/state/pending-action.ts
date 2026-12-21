@@ -13,7 +13,8 @@
 // ever resent by this file: a refused or unconfirmed change is undone, and doing it again is the person's button.
 //
 // Used only where `isRemoteMode()` (a phone, or the Android app paired to a computer). The computer's own window talks to main over local IPC,
-// where the round trip is invisible, and keeps its behaviour exactly.
+// where the round trip is invisible, and keeps its behaviour exactly. The one exception is an Antigravity Stop (phone-actions.ts), which every
+// screen marks: agy itself can take seconds to act on it.
 import { useSyncExternalStore } from 'react';
 import { isRemoteMode } from '../platform';
 

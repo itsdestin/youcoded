@@ -16,13 +16,13 @@ export async function startOffice(app: PathApp): Promise<void> {
   // Office editors (design §3a): each open document gets its own sealed office://<token>
   // origin. initOfficeSessionsSafely() makes this instance's own random-suffixed temp base
   // (office-session-registry.ts, never shared with the live app); the protocol and the IPC
-  // below reach the same registry through getOfficeSessions(). WHY guarded, not awaited bare (fix round 2): a failed
+  // below reach the same registry through getOfficeSessions(). WHY guarded, not awaited bare: a failed
   // mkdtemp (full/unwritable/policy-blocked temp dir) must degrade Office to unavailable, not
   // abort the rest of startup and leave the app with no window.
   const userData = app.getPath('userData');
   const sessions = await initOfficeSessionsSafely();
   if (sessions) registerOfficeProtocol({ root: officeRoot(), sessions, fonts: officeThemeFonts(userData, path.join(os.homedir(), '.claude')), editorSettings: officeEditorSettings(userData) });
-  // office:* (Task 5). WHY even without sessions: the renderer gets "unavailable", not a missing
+  // office:*. WHY even without sessions: the renderer gets "unavailable", not a missing
   // handler. WHY the getter: the registry goes away at quit, and each request must see that.
   registerOfficeIpc(officeIpc, { getSessions: getOfficeSessions, available: () => officeAvailable(), root: officeRoot(), userData, documents: app.getPath('documents'), pruneVersionsAfterMs: 30_000 });
   registerOfficeComments(officeIpc); // comments on an open document go through its editor (office-comments.ts)

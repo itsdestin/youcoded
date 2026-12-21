@@ -1,9 +1,9 @@
 // First-time warnings — the data half of <FirstTimeWarning>.
 //
-// Spec: docs/active/specs/2026-09-10-first-run-guide-design.md §1 item 7, §4
-// (`youcoded-warned-<kind>`), §5 "Warnings". Three gates, each shown ONCE per
+// Spec: docs/archive/specs/2026-09-10-first-run-guide-design.md §1 item 7, §4
+// (`youcoded-warned-<kind>`), §5 "Warnings". Four gates, each shown ONCE per
 // install: turning on Skip permissions, picking Full auto, and starting a
-// session on a small model. The dialog lives in FirstTimeWarning.tsx; this
+// session on a small model (and, since, picking Auto in an Antigravity chat). The dialog lives in FirstTimeWarning.tsx; this
 // module holds the copy, the acknowledgement flag and the small-model test so
 // they can be unit-tested without a DOM.
 //
@@ -13,8 +13,9 @@
 // approval", and these paragraphs say the same thing at greater length.
 
 import { ALWAYS_ASKS } from './PermissionsSection';
+import { AGY_NOTICE_TITLE, agyNoticeWords } from '../../shared/agy-notice';
 
-export type WarningKind = 'skip-permissions' | 'full-auto' | 'small-model';
+export type WarningKind = 'skip-permissions' | 'full-auto' | 'small-model' | 'agy-auto' | 'antigravity';
 
 export interface WarningCopy {
   title: string;
@@ -58,6 +59,16 @@ export const WARNING_COPY: Record<WarningKind, WarningCopy> = {
     checkbox: I_UNDERSTAND,
     continueLabel: 'Use Full auto',
   },
+  // Antigravity's Auto. WHY facts only: what it stops for is Antigravity's own judgement, so nothing here says what it will ask about.
+  'agy-auto': {
+    title: 'Before you pick Auto',
+    body: [
+      'In Auto, Antigravity decides what to run without asking you. It can delete files, send changes online and work outside this folder.',
+      'You can still press Stop.',
+    ],
+    checkbox: I_UNDERSTAND,
+    continueLabel: 'Use Auto',
+  },
   'small-model': {
     title: 'About smaller models',
     body: [
@@ -67,6 +78,9 @@ export const WARNING_COPY: Record<WarningKind, WarningCopy> = {
     ],
     continueLabel: 'Got it',
   },
+  // WHY no useFirstTimeGate for this kind: its answer belongs to the computer, not to one screen's own storage (state/agy-notice.ts), and whether
+  // the plugin is named depends on the computer, so <AgyNoticeDialog> passes the body.
+  antigravity: { title: AGY_NOTICE_TITLE, body: agyNoticeWords(true), continueLabel: 'Continue' },
 };
 
 // ── Acknowledgement flag ─────────────────────────────────────────────────────

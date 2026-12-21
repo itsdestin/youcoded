@@ -4,7 +4,9 @@ import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
 import { persistLastBinding } from '../RuntimeBinding';
 import { runLeaseTakeoverGate } from '../../state/resume-lease-gate';
 import { takeoverDialogCopy, type TakeoverDialogPhase } from '../takeover-dialog-copy';
+import { AgyNoticeDeclined, createWithAgyNotice } from '../../state/agy-notice';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
+import { isClaudeCode } from '../../../shared/session-capabilities';
 import { RESUMING_CLAUDE, RESUMING_NATIVE } from '../../../shared/session-title';
 
 /** The subset of session.browse()'s row this list reads. The full shape lives
@@ -58,7 +60,7 @@ const MAX_ROWS = 20;
  *   · The conversation-lease takeover gate never hard-blocks and tells the
  *     truth about which of the three states it is in — see resume-lease-gate.ts.
  *
- * Pinned by tests/buddy-resume-list.test.tsx.
+ * Pinned by tests/BuddyResumeList.test.tsx.
  */
 export function BuddyResumeList({ onResumed, onCancel }: Props) {
   const [rows, setRows] = useState<PastSession[] | null>(null);
@@ -131,7 +133,9 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
    *  chosen — that is the "never auto-launch a binding" rule, not an oversight. */
   const rowChoice = useCallback((s: PastSession): ModelChoice | null => {
     if (s.provider === 'native') return choice?.runtime === 'native' ? choice : null;
-    return choice ?? { runtime: 'claude', alias: defaultAlias };
+    // WHY its own arm: an Antigravity row resumes on Antigravity's own agent and offers no model pick (the picker below is hidden for it).
+    if (s.provider === 'antigravity') return { runtime: 'antigravity' };
+    return choice?.runtime === 'claude' ? choice : { runtime: 'claude', alias: defaultAlias };
   }, [choice, defaultAlias]);
 
   const resume = useCallback(async (s: PastSession) => {
@@ -154,14 +158,14 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
         },
         onWarn: setWarning,
         // The backend owns the claim through startup; this surface only retries.
-        open: () => window.claude.session.create(buildSessionCreateArgs({
+        open: () => createWithAgyNotice(buildSessionCreateArgs({
         // The RESUMING_* constants, not a bare literal: main's title feeder has
         // to RECOGNISE these as placeholders or auto-titling stays blocked for
         // the whole resumed conversation (shared/session-title.ts).
-        name: native ? RESUMING_NATIVE : RESUMING_CLAUDE,
+        name: picked.runtime === 'claude' ? RESUMING_CLAUDE : RESUMING_NATIVE,
         cwd: s.projectPath,
         runtime: picked.runtime,
-        model: native ? undefined : picked.alias,
+        model: picked.runtime === 'claude' ? picked.alias : undefined,
         skipPermissions: defaultDangerous,
         binding: native ? { providerId: picked.providerId, modelId: picked.modelId } : null,
         resumeSessionId: s.sessionId,
@@ -169,8 +173,9 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
       });
       if (!info) { setResuming(null); return; }
       onResumed(info.id);
-    } catch {
-      setError("Couldn't resume this conversation.");
+    } catch (e) {
+      // Cancel on the Antigravity notice is the person's own answer, not a failure.
+      if (!(e instanceof AgyNoticeDeclined)) setError("Couldn't resume this conversation.");
       setResuming(null);
     }
   }, [rowChoice, askTakeover, defaultDangerous, onResumed]);
@@ -198,8 +203,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minHeight: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels batch,
-            guide: no spaced capitals — decisions H-3/L-1…L-4). */}
+        {/* SectionLabel: the design guide's section heading. */}
         <SectionLabel>Recent</SectionLabel>
         {/* WHY outlined (guide: secondary actions are outlined, never bare
             text): was a hand-rolled borderless text button. */}
@@ -264,7 +268,8 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                 </div>
                 {expanded && !blocked && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '4px 8px 8px' }}>
-                    <ModelPicker
+                    {/* WHY hidden for an Antigravity row: its model is Antigravity's own, so there is nothing to pick. */}
+                    {s.provider !== 'antigravity' && <ModelPicker
                       value={picked}
                       onSelect={setChoice}
                       // Opens on the model this conversation last ran with, when
@@ -273,10 +278,10 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                       prefill={s.lastUsedModel}
                       // A resume cannot move a conversation between runtimes —
                       // the transcript belongs to the engine that wrote it.
-                      includeClaude={s.provider !== 'native'}
+                      includeClaude={isClaudeCode(s.provider)}
                       includeNative={s.provider === 'native'}
                       emptyLabel="Choose a model…"
-                    />
+                    />}
                     <Button
                       size="sm"
                       variant="primary"

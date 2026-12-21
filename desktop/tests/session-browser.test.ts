@@ -943,3 +943,36 @@ describe('listPastSessions — slug folder resolution is remembered', () => {
     readFile.mockRestore();
   });
 });
+
+describe('listPastSessions Antigravity rows', () => {
+  it('lists two Antigravity chats from our own lane, newest first, tagged antigravity, and leaves an open one out', async () => {
+    vi.resetModules();
+    const mod = await import('../src/main/session-browser');
+    const entry = (sessionId: string, mtimeMs: number, title?: string) => ({
+      v: 1 as const, provider: 'antigravity' as const, sessionId, acpSessionId: 'S', cwd: '/work/proj', createdAt: 1, ...(title ? { title } : {}),
+      mtimeMs, sizeBytes: 10, path: path.join(tmpHome, '.youcoded', 'antigravity-sessions', 'slug', `${sessionId}.jsonl`),
+    });
+    const rows = await mod.listPastSessions(new Set(['open-one']), [], undefined, [entry('old', 1000, 'Old chat'), entry('new', 2000), entry('open-one', 3000)]);
+    const agy = rows.filter((r) => r.provider === 'antigravity');
+    expect(agy.map((r) => r.sessionId)).toEqual(['new', 'old']);
+    expect(agy.map((r) => r.name)).toEqual(['Untitled', 'Old chat']);
+    expect(agy[0]).toMatchObject({ projectPath: '/work/proj', projectSlug: 'slug' });
+  });
+
+  it('shows no row for a chat that lives on another computer, and keeps the one whose file is here', async () => {
+    const store = createConversationStore(path.join(tmpHome, 'Conversations'));
+    storeHolder.current = store;
+    const cwd = path.join(tmpHome, 'proj'); fs.mkdirSync(cwd);
+    for (const [id, provider] of [['agy-elsewhere', 'antigravity'], ['agy-here', 'antigravity'], ['native-elsewhere', 'native']] as const) {
+      await store.upsert({ id, provider, projectName: 'proj', originalPath: cwd, lastActive: '2026-12-01T00:00:00.000Z', device: 'd', transcriptRef: `${provider}/transcripts/proj/${id}.jsonl` });
+    }
+    await store.setTitle('antigravity', 'agy-here', 'Kept name');
+    const lane = path.join(tmpHome, '.youcoded', 'antigravity-sessions', nativeStoreSlug(cwd));
+    fs.mkdirSync(lane, { recursive: true });
+    fs.writeFileSync(path.join(lane, 'agy-here.jsonl'), '{}\n');
+    // WHY no list of local Antigravity chats here: Project View asks without one, so the file itself must decide.
+    const rows = await listSessions();
+    expect(rows.map((r) => r.sessionId).sort()).toEqual(['agy-here', 'native-elsewhere']);
+    expect(rows.find((r) => r.sessionId === 'agy-here')?.name).toBe('Kept name');
+  });
+});

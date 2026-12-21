@@ -51,11 +51,19 @@ export function planContextBudget(input: ContextBudgetInput): ContextBudgetPlan 
   // smaller. Never plan above that cap. `estimatedWindow` below still reports the guess as a guess.
   const assumedWindow = input.contextLength ?? input.assumedWindow ?? UNKNOWN_LOCAL_WINDOW;
   const effective = Math.min(assumedWindow, input.providerInputLimit ?? assumedWindow);
-  const R = Math.min(16_000, Math.floor(effective / 4));
+  // WHY the reply reserve is the cap actually planned (2026-12-18), not a fixed 16k: a 128k-reply model on a
+  // 200k window used to be planned as if it wrote 16k, then its real cap shrank to ~16k late in a chat and a long
+  // answer was cut off. Still at most a quarter of the window, so a small window keeps room for the chat.
+  const R = Math.max(0, Math.min(input.maxTokens, Math.floor(effective / 4)));
+  // WHY the summarise line is window - max(15% of window, 16k) (opencode compaction.ts RESERVE_MIN/RESERVE_SHARE
+  // and ceiling(); pi compaction.ts reserve 16384): one rule for every window instead of "16k plus the summary
+  // allowance". The 16k floor is capped at a quarter of a small window (the old R), so a 32k local model keeps its
+  // working room (opencode only applies the floor from 32k up).
+  const buffer = Math.max(Math.floor(effective * 0.15), Math.min(16_000, Math.floor(effective / 4)));
   const M = Math.max(Math.min(1_024, Math.floor(effective / 32)), Math.floor(effective / 100));
   const knownSummary = input.knownSummaryOutputMax == null ? 13_107 : Math.min(13_107, input.knownSummaryOutputMax);
   const S = Math.min(knownSummary, Math.floor((effective - input.fixedCost) / 4));
-  const trigger = effective - Math.max(R, S) - M - input.summaryOverhead;
+  const trigger = effective - Math.max(buffer, R, S) - M - input.summaryOverhead;
   const tail = Math.min(20_000, Math.floor((trigger - input.fixedCost) / 4));
   const inputBudget = effective - (input.estimatedInput ?? 0) - M;
   const replyCap = Math.max(0, Math.min(input.maxTokens, inputBudget));
@@ -388,6 +396,26 @@ export type CompactionAction = 'none' | 'summarize';
 export function planCompaction(messages: ModelMessage[], cfg: CompactionConfig, lastInputTokens: number): { action: CompactionAction } {
   const used = lastInputTokens > 0 ? lastInputTokens : estimateTokens(messages);
   return { action: used <= cfg.triggerTokens ? 'none' : 'summarize' };
+}
+/** The headings the summary template asks for (prompts/compaction.ts). A reply is "filled in" when it has at least one of
+ *  them on a line of its own — opencode compaction.ts `filled` (a model that wrote prose instead gets one more ask). */
+const SUMMARY_HEADINGS = ['## Objective', '## Requirements', '## Decisions', '## Work State', '## Next Move', '## Relevant Files', '## Important Context'] as const;
+export function hasSummaryHeadings(text: string): boolean {
+  return text.split('\n').some(line => (SUMMARY_HEADINGS as readonly string[]).includes(line.trim()));
+}
+/** Appended to the instruction for the one re-ask (opencode compaction.ts NUDGE). */
+export const SUMMARY_NUDGE = 'The previous response did not fill in the required summary template. Do not call tools. Return the summary as text using the exact section headings from the template.';
+
+/** The summariser's copy of a span without any thinking (pi https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/src/core/compaction/utils.ts serializeConversation omits it).
+ *  WHY: reasoning is the model's private working notes, often opaque ciphertext that costs tokens and says nothing a
+ *  reader of a summary needs; the summary is of what was said and done. Returns the same message objects when nothing
+ *  changes. Only the request copy — accepted history is never rewritten. */
+export function withoutReasoning(messages: ModelMessage[]): ModelMessage[] {
+  return messages.map(m => {
+    if (m.role !== 'assistant' || !Array.isArray(m.content) || !m.content.some((p: any) => p?.type === 'reasoning')) return m;
+    const content = m.content.filter((p: any) => p?.type !== 'reasoning');
+    return { ...m, content } as ModelMessage;
+  }).filter(m => !(m.role === 'assistant' && Array.isArray(m.content) && m.content.length === 0));
 }
 export function summarizePrompt(focus?: string): string {
   // WHY: /compact focus guides selection of details, not the authority of the

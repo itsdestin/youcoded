@@ -1,0 +1,32 @@
+{
+  "README": [
+    "Every base64 conversion (buf.toString('base64'), Buffer.from(x, 'base64'), atob, btoa) in desktop/src/{main,renderer,shared}, per file, with a reason.",
+    "Enforced by desktop/tests/whole-file-text.test.ts: a new one fails, and a count that went down must be lowered here (the list only shrinks).",
+    "Why: turning a whole file into text (or back) runs on the engine's or the page's one thread and freezes every window for large files (Files-pane pictures, Office autosave, viewers, 2026-12-21). Send bytes instead: Electron IPC carries a Uint8Array as is (artifacts:read-binary {raw:true}); a worker can decode off the page's thread."
+  ],
+  "files": {
+    "main/agy/attachments.ts": { "count": 1, "reason": "Antigravity's ACP image block needs base64; one picture per block, total capped by MAX_IMAGE_BYTES_PER_TURN before anything is read" },
+    "main/artifacts/read-service.ts": { "count": 1, "reason": "readArtifactBytes: base64 only for a phone's JSON bridge; computer windows ask for raw bytes" },
+    "main/assistant-browser/claude-code-browser-mcp.ts": { "count": 1, "reason": "browser screenshot for the model (bounded, one picture)" },
+    "main/github-client.ts": { "count": 4, "reason": "GitHub contents API speaks base64 (small files)" },
+    "main/harness/wire-adapter.ts": { "count": 1, "reason": "model wire format needs base64; encoded once per picture and cached (performance rule 10)" },
+    "main/ipc/files.ts": { "count": 1, "reason": "small file handed to the page; bounded" },
+    "main/office/office-commands.ts": { "count": 2, "reason": "Office: base64 only for an older add-on; a new add-on sends and receives bytes" },
+    "main/office/office-recovery.ts": { "count": 1, "reason": "Office recovery copy; to be moved with office-commands" },
+    "main/pages/page-fetch.ts": { "count": 2, "reason": "Pages fetch bodies; bounded by the fetch cap" },
+    "main/remote-server.ts": { "count": 1, "reason": "fallback for a page that did not declare binary frames (an older phone page); binary pages get bytes" },
+    "main/providers/chatgpt-oauth.ts": { "count": 1, "reason": "token encoding (bytes, not files)" },
+    "main/providers/keychain-operation.ts": { "count": 2, "reason": "secret encoding (bytes, not files)" },
+    "main/providers/recoverable-safe-storage.ts": { "count": 2, "reason": "secret encoding (bytes, not files)" },
+    "main/providers/secrets-store.ts": { "count": 2, "reason": "secret encoding (bytes, not files)" },
+    "main/skill-provider.ts": { "count": 1, "reason": "skill publish payload (user-rare)" },
+    "main/theme-marketplace-provider.ts": { "count": 2, "reason": "theme publish payload (user-rare)" },
+    "main/theme-preview-generator.ts": { "count": 2, "reason": "theme preview picture (user-rare)" },
+    "renderer/components/artifact-views/html-inline-assets.ts": { "count": 2, "reason": "HTML preview inlines local assets (card #378, item 5)" },
+    "renderer/components/artifact-views/useArtifactBytes.ts": { "count": 1, "reason": "fallback when the host sends base64 (a phone's bridge)" },
+    "renderer/components/thumbnails/image-thumb.worker.ts": { "count": 1, "reason": "decode in a worker, off the page's thread" },
+    "renderer/components/thumbnails/image-thumbs.ts": { "count": 1, "reason": "fallback only when no worker can start" },
+    "renderer/hooks/usePtyRawBytes.ts": { "count": 1, "reason": "terminal byte stream chunks (small, streamed)" },
+    "shared/first-frames.ts": { "count": 2, "reason": "tiny inline first-frame data" }
+  }
+}

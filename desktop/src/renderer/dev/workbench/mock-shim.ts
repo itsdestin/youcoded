@@ -1,8 +1,12 @@
 import type { NativePermissionMode } from '../../../shared/permission-types';
+import { APP_VERSION } from '../../app-version';
 import { nativeStartupBlocked, type NativeStartupState } from '../../../shared/native-startup';
 import type { SessionLive } from '../../../shared/session-live-types';
 import { MARKETPLACE_API_HOST } from '../../state/marketplace-api-client';
 import type { ChatGptAccountStatus } from '../../../shared/chatgpt-types';
+import type { AgyAccountStatus } from '../../../shared/agy-account-types';
+import type { AgyReporterStatus } from '../../../shared/agy-notice';
+import { formatAgyError } from '../../../shared/agy-errors';
 import type { ClaudeAccountStatus } from '../../../shared/claude-account-types';
 import type { TranscriptEvent } from '../../../shared/types';
 import type { MockStore } from './mock-store';
@@ -10,8 +14,10 @@ import type { MarketplaceUser } from '../../../main/marketplace-auth-store';
 // A pure string classifier (no imports but types): the practice Backup & sync shows its real words.
 import { classifyPushError, TIMEOUT_SENTINEL } from '../../../main/sync-error-classifier';
 import { configNotice } from '../../../shared/backup-config-notices';
+import { YOUCODED_COMMANDS, expandWithAliases } from '../../../main/youcoded-commands';
+import { CC_BUILTIN_COMMANDS } from '../../../main/cc-builtin-commands';
 import type {
-  InstalledLocalModel, DownloadProgress, ModelSettingsWrite, StoredModelSettings,
+  InstalledLocalModel, ModelFolderInfo, DownloadProgress, ModelSettingsWrite, StoredModelSettings,
 } from '../../../shared/model-manager-types';
 import type { DelegatedModelsView } from '../../../shared/types';
 import { RUNS } from './specialist-runs';
@@ -56,6 +62,7 @@ import type { StructuredPatchHunk } from '../../../shared/types';
 // rule rather than a lookalike (it used to grey the last two words, full stop).
 import { splitAtLastSentenceEnd } from '../../../shared/voice-types';
 import { buildCatalog, buildStressCatalog } from './fixtures/marketplace/catalog';
+import { WORKBENCH_AGY_ROWS } from './fixtures/agy-models';
 import { WORKBENCH_INTEGRATIONS, type WorkbenchIntegration } from './fixtures/marketplace/integrations';
 // `?guide=tip:<id>` (below): fire one first-run tip on demand for a photograph.
 import { triggerTip } from '../../components/guide/tips';
@@ -97,7 +104,7 @@ const WORKBENCH_MARKDOWN_HEAD = [
 ].join('\n');
 const WORKBENCH_TEXT_HEADS: Record<string, string> = {
   txt: 'Call Sam about the venue\nOrder 40 chairs\nConfirm catering by Fri\nPrint name tags',
-  json: '{\n  "name": "youcoded",\n  "version": "1.3.0",\n  "private": true\n}',
+  json: `{\n  "name": "youcoded",\n  "version": "${APP_VERSION || '0.0.0'}",\n  "private": true\n}`,
   csv: 'item,qty,cost\nchairs,40,320\ntables,8,560\ncatering,1,1400',
   ts: 'interface Attachment {\n  path: string;\n  name: string;\n}',
 };
@@ -118,7 +125,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'session.list', 'session.create', 'session.browse', 'session.destroy',
   'session.setFlag', 'session.setTag', 'session.setNote', 'session.getMeta',
   'session.sendInput', 'session.respondToPermission', 'session.handoff', 'on.transcriptEvent', 'on.hookEvent',
-  'native.send', 'native.setBinding', 'native.switchModel', 'native.startupAction', 'on.sessionLive',
+  'native.send', 'native.setBinding', 'native.switchModel', 'native.setContextSize', 'native.setEffort', 'native.startupAction', 'on.sessionLive',
   'providers.list', 'providers.catalog', 'providers.test', 'providers.setKey', 'models.memoryCheck',
   // Custom providers (2026-10-20): upsert/remove mirror real channels; services and
   // refreshCatalog are designed ahead of their backend (mock-only.ts).
@@ -134,7 +141,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'models.detectEndpoints',
   'engine.status', 'engine.models', 'engine.install', 'engine.restart', 'engine.setContext',
   'engine.onInstallProgress', 'engine.onStatusChanged', 'engine.onModelsChanged',
-  // Local-engine upgrades (2026-09-05, docs/active/design/2026-09-04-local-engine-upgrades).
+  // Local-engine upgrades (2026-09-05, docs/archive/design/2026-09-04-local-engine-upgrades).
   // Real channels given fixture data so the redesigned panel has something to show:
   'models.quants', 'models.search', 'models.download', 'models.setBackend',
   // Also real now, and kept fake here so the workbench can walk the flows without a
@@ -160,10 +167,10 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'performance.get', 'performance.set',
   // G-1 — real backend as of 2026-08-28; hand-written so the gallery's Bash
   // cards keep their fixture state instead of talking to a real process.
-  'native.killShell', 'on.shellEvent',
+  'native.killShell', 'on.shellEvent', 'on.agySideUpdate',
   // admin-password (2026-09-26) — real backend on all five surfaces
   // (permission-broker.ts's password kind, admin-password-service.ts,
-  // ipc-handlers/preload/remote-shim/remote-server/SessionService.kt);
+  // ipc-handlers/preload/remote-shim/remote-server);
   // hand-written so the gallery's password card can be reviewed with no
   // real sudo, socket or askpass helper.
   'native.submitAdminPassword',
@@ -254,6 +261,8 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   // Home's row actions (card #143) — real channels (office:rename / duplicate / forget-recent); faked here for the workbench.
   'office.rename', 'office.duplicate', 'office.forgetRecent',
   'appearance.set', 'appearance.broadcast', 'appearance.onSync',
+  // The slash-command list the "/" drawer shows (the real lists, so a native chat's missing Claude Code commands can be photographed).
+  'commands.list',
   'skills.listMarketplace', 'skills.list', 'skills.getFavorites', 'skills.setFavorite', 'skills.getFeatured',
   'marketplace.getPackages', 'theme.marketplace',
   // Marketplace integrations (2026-10-04) — real preload channels; faked so the integration
@@ -523,6 +532,8 @@ const NAMESPACES = [
   // Sign in with ChatGPT (design 2026-09-04) — real on all five surfaces since
   // the backend design of 2026-09-05; typed by shared/chatgpt-types.ts.
   'chatgpt',
+  // Antigravity's Google sign-in (antigravity:* in main).
+  'antigravity',
   // YouCoded Pages (Phase 1 shell) — no real backend yet, registered in mock-only.ts.
   'pages',
   // Web search keys (Tavily / Exa). Real channels (search:* in main); the fake
@@ -618,10 +629,10 @@ function updateStatusSwitch(): {
   };
   // ?update=none: up to date, so the chip opens the full release notes (no Update button).
   if (mode === 'none') return {
-    current: '1.3.4',
-    latest: '1.3.4',
+    current: APP_VERSION,
+    latest: APP_VERSION,
     update_available: false,
-    download_url: 'https://github.com/itsdestin/youcoded/releases/tag/v1.3.4',
+    download_url: `https://github.com/itsdestin/youcoded/releases/tag/v${APP_VERSION}`,
   };
   if (mode !== 'available') return null;
   return {
@@ -650,7 +661,10 @@ export function createMockShim(store: MockStore): Window['claude'] {
     // WHY explicit host answers: the conservative defaults describe an old host,
     // not the current backend whose account/settings this fixture displays.
     capabilities: isRemoteMode() ? { ...REMOTE_SCREEN_CAPABILITIES, sessionRecord: true, nativeSessions: true, chatgptAccount: true }
-      : getPlatform() === 'android' ? { ...ANDROID_LOCAL_CAPABILITIES } : { ...DESKTOP_WINDOW_CAPABILITIES },
+      : getPlatform() === 'android'
+        // `?pages=0`: the iPhone's first App Store version, where Pages are hidden and Marketplace takes their tab.
+        ? { ...ANDROID_LOCAL_CAPABILITIES, ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('pages') === '0' ? { pages: false } : {}) }
+        : { ...DESKTOP_WINDOW_CAPABILITIES },
     protocolVersion: PROTOCOL_VERSION,
     devLabel: 'Session Naming · Workbench',
     sessionNaming: createNamingPreview((id, title) => {
@@ -859,6 +873,29 @@ function chatgptUsageFixture() {
   };
 }
 
+/** The Antigravity plan's limits, as `agy usage --json` reads them. Groups, names and numbers are the recording's
+ *  (tests/fixtures/agy/usage.json: Gemini 96% / 95% left → 4% / 5% used; the other group untouched, so no reset time); only the reset
+ *  times move with the clock so the bars never read "resetting".
+ *  Where they come from, as in the real app: main holds none at launch (no chat has run), so status:data carries none; the Antigravity card
+ *  asks main for a reading when it opens signed in (providers.refreshAgyUsage below), and that answer is what it draws.
+ *  `?agyUsage=none` = no reading comes (an older agy); `?agyUsage=limit` = the Gemini 5-hour limit used up;
+ *  `?agyUsage=held` = numbers already on status:data at launch (a chat ran earlier). */
+function agyUsagePin(): string | null {
+  return typeof location !== 'undefined' ? new URLSearchParams(location.search).get('agyUsage') : null;
+}
+function agyUsageFixture() {
+  const pin = agyUsagePin();
+  if (pin === 'none') return null;
+  const gemini = ['Gemini 4 Neon', 'Gemini 4 Carbon', 'Gemini 4 Hydrogen', 'Orchestrator (Neon)', 'Orchestrator (Carbon)', 'Orchestrator (Argon)'];
+  return [
+    { name: 'Gemini Models', models: gemini,
+      five_hour: { utilization: pin === 'limit' ? 100 : 4, resets_at: new Date(Date.now() + 4 * 3_600_000 + 22 * 60_000).toISOString() },
+      seven_day: { utilization: 5, resets_at: new Date(Date.now() + 4 * 86_400_000 + 3 * 3_600_000).toISOString() } },
+    { name: 'Claude and GPT models', models: ['Claude Opus 5.5', 'Claude Sonnet 5.5'],
+      five_hour: { utilization: 0, resets_at: '' }, seven_day: { utilization: 0, resets_at: '' } },
+  ];
+}
+
 /** `?openrouter=<state>` — what the OpenRouter key looks like to the card:
  *  verified | rejected | expired | wrong-type | unchecked | none. Absent = the
  *  fixture as it always was (no key reported), so no other deck's baseline
@@ -888,6 +925,9 @@ function chatgptPlanPin(): string | null {
   return (typeof location !== 'undefined' && new URLSearchParams(location.search).get('chatgpt')) || null;
 }
 
+/** Antigravity's first-use notice: already accepted, unless `?agyNotice=needed`. */
+let agyNoticeDone = false;
+const agyNoticeNeeded = () => !agyNoticeDone && typeof location !== 'undefined' && new URLSearchParams(location.search).get('agyNotice') === 'needed';
 function statusBarFixtureFor(scenario: string): { usage: unknown; sessionStatsMap: Record<string, unknown> } | null {
   // Every other scenario used to return null here (no status:data push at all).
   // It now pushes an empty Claude side so the ChatGPT windows can ride along;
@@ -1139,9 +1179,17 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     },
 
     create: async (opts) => {
+      // `?agyNotice=needed`: refused until the first-use notice is accepted, as main does (agy/manager.ts requireNotice).
+      if (opts.provider === 'antigravity' && agyNoticeNeeded()) {
+        if (!opts.agyNoticeAccepted) throw new Error(formatAgyError('notice-required', 'The notice about Antigravity chats has not been accepted on this computer.', 'plugin'));
+        agyNoticeDone = true;
+      }
       // Admission belongs to creation, just like the desktop backend. A race
       // fixture must deny BEFORE it emits a session-created event or adds a row.
       if (opts.resumeSessionId && leaseHolder && !leaseReleased) return { status: 'lease-denied', device: leaseHolder };
+      // The same refusals main sends, so `?antigravity=signed-out|not-installed` also shows a start that fails.
+      if (opts.provider === 'antigravity' && agyStatus.state === 'signed-out') throw new Error(formatAgyError('auth-required', 'Antigravity says you need to sign in.'));
+      if (opts.provider === 'antigravity' && agyStatus.state === 'not-installed') throw new Error(formatAgyError('not-installed', 'Antigravity (agy) is not installed on this computer.'));
       // Deterministic-ish id without Date.now(): the store's length is enough
       // to keep ids unique within a page, and stable across reloads.
       const id = `wb-new-${store.getState().sessions.length + 1}`;
@@ -1223,8 +1271,13 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // makes for Claude Code sessions ('\r', '\x1b') never start a script.
     canSend: () => true,
     sendInput: (sessionId: string, text: string) => startReply(sessionId, text, true),
+    // Your titles for Claude Code's session codes (main/peer-sessions.ts), for the sample messages between sessions.
+    peerTitles: async () => ({ 'youcoded-dev-eb': 'Mesh build', 'youcoded-dev-6d': 'Store pages', 'youcoded-dev-41': 'Release notes' }),
     // Workbench has no Claude process: exercise the existing scripted fallback, never pretend a real mod is ready.
-    control: async () => ({ status: 'unavailable' as const }),
+    // `?autoFit=busy`: the Claude Code size change is refused because a reply is being written.
+    control: async (_sessionId, request) => (request.kind === 'command' && request.command === 'autocompact'
+      ? (new URLSearchParams(location.search).get('autoFit') === 'busy' ? { status: 'rejected' as const, message: 'turn-in-flight' } : { status: 'accepted' as const, requestId: 'wb' })
+      : { status: 'unavailable' as const }),
     queue: { action: async () => ({ status: 'unavailable' as const }) },
     // No main process here: the screen verdict has no automated writer to gate.
     reportInputBlocked: () => {},
@@ -1426,11 +1479,17 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // finishes after 2.5 s, like the ChatGPT and OpenRouter fakes above.
   const signInPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('signIn') : null;
   let claudeSignInTimer: ReturnType<typeof setTimeout> | null = null;
-  const claudeCode = { status: async () => claudeCodeStatus,
+  // WHY `?signIn=failed` (overnight bug hunt, 2026-12-10): pictures the "Signing in failed." card that main
+  // reports when Claude Code's login process exits early — same words as main's SIGN_IN_ENDED_MESSAGE.
+  let claudeSignInFailed: string | null = null;
+  const claudeCode = { status: async () => (claudeSignInFailed ? { ...claudeCodeStatus, signInFailed: claudeSignInFailed } : claudeCodeStatus),
     // Card #236 (MOCK_ONLY): the first-launch browser sign-in, offered again from the chat and Settings.
     signIn: async () => {
       if (claudeSignInTimer) clearTimeout(claudeSignInTimer);
-      if (signInPin !== 'waiting') {
+      claudeSignInFailed = null;
+      if (signInPin === 'failed') {
+        claudeSignInTimer = setTimeout(() => { claudeSignInFailed = 'Claude Code ended the sign-in before it finished.'; }, 300);
+      } else if (signInPin !== 'waiting') {
         claudeSignInTimer = setTimeout(() => { claudeCodeStatus = { state: 'signed-in', email: 'destin@example.com', plan: 'max', apiKey: false, expiresAt: '2026-12-17T08:29:49.037Z' }; }, 2500);
       }
       return true;
@@ -1443,6 +1502,38 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       claudeCodeStatus = { state: 'signed-out' };
       return true;
     },
+  };
+
+  // Antigravity's Google sign-in: `?antigravity=signed-out|not-installed|unknown` pins the card; `?signIn=waiting|failed` works as for Claude Code.
+  const agyPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('antigravity') : null;
+  // `?agyInstallHere=0` = a system Google ships no installer for, where YouCoded links Google's install page instead of installing it.
+  const agyInstallHere = typeof location === 'undefined' || new URLSearchParams(location.search).get('agyInstallHere') !== '0';
+  let agyStatus: AgyAccountStatus = { state: agyPin === 'signed-out' || agyPin === 'not-installed' || agyPin === 'unknown' ? agyPin : 'signed-in', ...(agyInstallHere ? { installHere: true as const } : {}) };
+  let agyTimer: ReturnType<typeof setTimeout> | null = null;
+  // YouCoded's plugin inside Antigravity: there by default; `?agyPlugin=removed|waiting` pins "removed" and "comes with the first chat".
+  const pluginPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('agyPlugin') : null;
+  let agyPlugin: AgyReporterStatus = { accepted: pluginPin !== 'waiting', installed: pluginPin === null, enabled: pluginPin === null };
+  const antigravity = {
+    status: async () => agyStatus,
+    signIn: async () => {
+      if (agyTimer) clearTimeout(agyTimer);
+      agyStatus = { state: 'signed-out', signingIn: true };
+      if (signInPin === 'failed') agyTimer = setTimeout(() => { agyStatus = { state: 'signed-out', signInFailed: 'Antigravity ended the sign-in before it finished.' }; }, 300);
+      else if (signInPin !== 'waiting') agyTimer = setTimeout(() => { agyStatus = { state: 'signed-in' }; }, 2500);
+      return true;
+    },
+    cancelSignIn: async () => { if (agyTimer) clearTimeout(agyTimer); agyTimer = null; agyStatus = { state: 'signed-out' }; return true; },
+    signOut: async () => { if (store.refuseWrites) return false; agyStatus = { state: 'signed-out' }; return true; },
+    // Google's installer, faked: `?agyInstall=fail` answers with the installer's own words, as main does.
+    install: async (_opts?: { noticeAccepted?: boolean }) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      if (new URLSearchParams(location.search).get('agyInstall') === 'fail') return { success: false, error: 'Fatal: Could not connect to the release server to download the manifest. Please check your internet connection or firewall settings.' };
+      agyStatus = { state: 'signed-out', installHere: true };
+      return { success: true };
+    },
+    pluginStatus: async () => agyPlugin,
+    installPlugin: async () => { if (store.refuseWrites) return { ok: false as const, reason: 'failed' as const }; agyPlugin = { accepted: true, installed: true, enabled: true }; return { ok: true as const }; },
+    removePlugin: async () => { if (store.refuseWrites) return { ok: false as const, reason: 'failed' as const }; agyPlugin = { accepted: true, installed: false, enabled: false }; return { ok: true as const }; },
   };
 
   // Card #236 (MOCK_ONLY): the app's own connection check. `?online=0` = offline.
@@ -1480,6 +1571,12 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       gpuList: twoGpus ? ['AMD Radeon 8060S (built in)', 'NVIDIA GeForce RTX 4070 Laptop GPU'] : ['AMD Radeon 8060S (built in)'],
     }),
     set: async (value: boolean) => { if (store.refuseWrites) throw new Error('refused'); preferPowerSaving = value; return { ok: true as const }; },
+    // `?lighterOffer=1` plays a computer drawing without its graphics chip (the Reduce visual effects offer).
+    drawing: async (opts?: { claim?: boolean }) => {
+      const withoutGpu = typeof location !== 'undefined' && new URLSearchParams(location.search).get('lighterOffer') === '1';
+      return opts?.claim ? { withoutGpu, claimed: withoutGpu } : { withoutGpu };
+    },
+    onDrawingChanged: (_cb: (state: { withoutGpu: boolean }) => void) => () => {},
   };
 
   // A key saved through the fake Connect dialog, so the card re-reads as
@@ -1495,6 +1592,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   const sameAddress = sameEndpoint;
   let refreshes = 0;
   const providers: Ns<'providers'> = {
+    // WHY its own answer (final review M11): the catch-all answers [], which is not this channel's shape (a status, or null when no
+    // import has run). Nothing draws it yet; null is what a computer that never imported into Antigravity answers.
+    agySkillsStatus: async () => null,
     // The ChatGPT row is keyless: `ready` IS "signed in", derived here so the
     // picker, the Settings row and the runtime selector never disagree.
     list: async () => store.getState().providers.map((p) => {
@@ -1525,7 +1625,11 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       }
       return p;
     }),
-    catalog: async () => store.getState().catalog,
+    // What main answers (agy/manager.ts refreshUsage): a reading while signed in, else what it holds (none here).
+    // WHY written out: the catch-all would answer [] — no reading at all.
+    refreshAgyUsage: async () => (agyStatus.state === 'signed-in' ? agyUsageFixture() : null),
+    // The real reply carries Antigravity's own rows after the others (main/agy/catalog-rows.ts); a few fake ones keep the picker's rows drawable here.
+    catalog: async () => [...store.getState().catalog, ...WORKBENCH_AGY_ROWS],
     upsert: async (config: any) => {
       if (store.refuseWrites) throw new Error('refused');
       const id = config.id ?? `pv-${Math.random().toString(36).slice(2, 8)}`;
@@ -1644,6 +1748,10 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       lastLoadError: "error: option '--tempp' not recognized in preset 'Qwen3.5-9B-Q8_0'",
     },
   };
+  // Card #333: the folders the fake machine reads models from (the app's own, then any added).
+  const workbenchFolders: ModelFolderInfo[] = [
+    { path: '~/.youcoded/models', name: 'This computer', builtIn: true, connected: true, modelCount: 2, isDownloadTarget: true },
+  ];
   const LOCAL_MODELS: InstalledLocalModel[] = [
     {
       id: 'Qwen3.5-9B-Q8_0',
@@ -1727,6 +1835,18 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
           // Main attaches this to EVERY non-fits verdict (R8). Without it the
           // fake's "tight" row draws a bubble the real app never draws.
           ...(fit === 'fits' ? {} : { advice: "Lower this model's context length in its Settings to shrink this." }),
+          // The machine-side numbers the fit pill's bubble shows: a 32 GB laptop
+          // with an 8 GB graphics card. `why` mirrors main's wording per tier.
+          memory: {
+            needBytes: modelBytes + (vision ?? 0) + 1_744_830_464 + 536_870_912,
+            gpuBytes: 8_589_934_592, freeNowBytes: 21_474_836_480, loadedBytes: 0,
+            roomBytes: 8_589_934_592, totalBytes: 34_359_738_368,
+            why: fit === 'fits'
+              ? 'It needs this much and the graphics chip has 8.6 GB to give it, so it runs entirely there.'
+              : fit === 'tight'
+                ? "It needs more than the graphics chip's 8.6 GB, so the rest runs on the main processor, which is slower."
+                : 'It needs more than the 34.4 GB this computer can give it.',
+          },
         } },
       });
       const f16 = row('F16', 'Full precision — largest, slowest', 8_050_000_000, 'tight', 'Will be tight — close other apps first');
@@ -1796,7 +1916,24 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       if (m) setTimeout(() => { m.vision = 'ready'; }, 800);
       return { downloadId: 'wb-vision-1' };
     },
-    delete: async () => true,
+    delete: async (_id?: string, _shownFiles?: string[]) => true,
+    // Card #333: model folders. Held in memory so the workbench can add, remove and choose the download one.
+    folders: async (_probe?: boolean) => workbenchFolders.map((f) => ({ ...f })),
+    addFolder: async (path: string) => {
+      if (!workbenchFolders.some((f) => f.path === path)) {
+        workbenchFolders.push({ path, name: path.split('/').filter(Boolean).pop() ?? path, builtIn: false, connected: true, modelCount: 0, isDownloadTarget: false });
+      }
+      return workbenchFolders.map((f) => ({ ...f }));
+    },
+    removeFolder: async (path: string) => {
+      const i = workbenchFolders.findIndex((f) => f.path === path && !f.builtIn);
+      if (i >= 0) { const [gone] = workbenchFolders.splice(i, 1); if (gone.isDownloadTarget) workbenchFolders[0].isDownloadTarget = true; }
+      return workbenchFolders.map((f) => ({ ...f }));
+    },
+    setDownloadFolder: async (path: string | null) => {
+      for (const f of workbenchFolders) f.isDownloadTarget = path === null ? f.builtIn : f.path === path;
+      return workbenchFolders.map((f) => ({ ...f }));
+    },
     onDownloadProgress: (cb: (p: DownloadProgress) => void) => {
       progressListeners.add(cb);
       return () => { progressListeners.delete(cb); };
@@ -1852,7 +1989,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // Local-engine upgrades (2026-09-05): the `stress` scenario shows the engine RUNNING on an
   // AMD laptop with a ROCm switch on offer — the states the design deck photographs. Every
   // other scenario keeps the quiet stopped card the landing-page loop (row8) films.
-  let speed = { speculative: true, compressCache: true };
+  let speed = { speculative: true, compressCache: false };   // the shipped defaults (engine-config.ts)
   let prereqChecks = 0;
   let currentBackend: 'vulkan' | 'rocm' | 'cuda' | 'cpu' | 'metal' = 'vulkan';
   // An engine-wide change that is saved but has not reached the engine yet, and
@@ -2155,6 +2292,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     send: async (sessionId: string, text: string, _attachments?: string[]) => {
       if (store.refuseWrites) return { status: 'failed', reason: 'not-live' };
       if (sessionId === 'wb-2' && nativeStartupBlocked(startup)) return { status: 'failed', reason: 'initializing' };
+      // `?sendRefused=<reason>`: every send is turned down for that reason, so its notice and the message kept in the box can be seen.
+      const refused = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sendRefused') : null;
+      if (refused) return { status: 'failed', reason: refused as 'card-waiting' };
       // `?queueSends=1`: answer as if the assistant were busy, so typed messages
       // wait in the strip above the message box (Send now / Edit / Cancel).
       // WHY a switch: the strip is renderer-local and a restored chat copy
@@ -2173,6 +2313,11 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       setTimeout(() => startReply(sessionId, text, true), getLatency() + 50);
       return { status: 'sent' };
     },
+    // /skill-name in a native chat. Only `/review` is refused, the way the real catalog refuses a bare name two plugins share
+    // (the `?skillStates=1` fixtures list both), so the "which one did you mean?" question can be raised the way a person raises it.
+    invokeSkill: async (_sessionId: string, skill: string) => skill === 'review'
+      ? { ok: false as const, reason: 'ambiguous', detail: "Several plugins provide a skill called 'review': alpha-tools:review, beta-tools:review. Use the full name to pick one." }
+      : { ok: true as const },
     // Pretend the waiting message was found; the real host decides in main.
     queueRemove: async () => true,
     queueSendNow: async () => true,
@@ -2193,6 +2338,17 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // U11 model-switch popup. `?switchFit=summary` makes every pick ask first
     // (so the popup can be reviewed); `?switchFit=working` also leaves the
     // summary running forever, `?switchFit=error` makes it fail. Default: fits.
+    // Card #342: the Context popup's size switch. `?sizeFit=summary` makes a smaller size
+    // ask first; `?sizeFit=busy` makes Summarize answer "wait for the reply". Default: fits.
+    setContextSize: async (_sessionId: string, _mode: string, summarize?: boolean) => {
+      const fit = new URLSearchParams(location.search).get('sizeFit');
+      if (fit && !summarize) return { status: 'needs-summary' };
+      if (fit === 'busy') return { status: 'failed', reason: 'turn-in-flight' };
+      return summarize ? { status: 'changed', summarized: true } : { status: 'changed' };
+    },
+    // The Effort row (native chats). Real backend saves per chat and republishes the session record;
+    // the workbench has no record stream, so the picker keeps its own choice (ModelPickerPopup) and this just answers.
+    setEffort: async (_sessionId: string, _effort: string) => ({ status: 'changed' }),
     switchModel: async (sessionId: string, b: { providerId: string; modelId: string }, summarize?: boolean) => {
       const fit = new URLSearchParams(location.search).get('switchFit');
       if (fit && !summarize) return { status: 'needs-summary' };
@@ -2224,6 +2380,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
         ? { path: id, text: '# Workspace\n\n…\n\n[Outlined to fit]', full: '# Workspace\n\nAlways check your work.', truncated: true }
         : kind === 'project' && id === '/workspace/repo/CLAUDE.md'
           ? { path: id, text: '# Project\n\nFollow the task.', full: '# Project\n\nFollow the task.', truncated: false }
+          // An Antigravity chat's files (fixtures/agy-session-context.ts): whole, as Antigravity's panel never shows a cut.
+          : (kind === 'project' || kind === 'user') && /\/(GEMINI|AGENTS)\.md$/.test(id ?? '')
+            ? { path: id!, text: `# ${id!.split('/').slice(-2).join('/')}\n\n- Answer briefly.\n- Ask before deleting anything.`, full: `# ${id!.split('/').slice(-2).join('/')}\n\n- Answer briefly.\n- Ask before deleting anything.`, truncated: false }
           : kind === 'project' ? CONTEXT_TEXT.project
         : kind === 'user' ? CONTEXT_TEXT.user
           : CONTEXT_TEXT.skills[id ?? ''];
@@ -3414,6 +3573,16 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // the same browser profile, and a review shot taken after one came back with
   // the tour over the surface it meant to photograph (2026-09-10).
   const guideFlag = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('guide') : null;
+  // `?layout=default|floating|float` seeds the user's own Layout choice (Settings → Appearance: Framed, Floating bars,
+  // Minimalist) before the app boots, so one theme can be photographed in each layout (phone-page-surface review, 2026-12-14).
+  // With no flag the choice is cleared, as the guide flag above is, so a shot never inherits the last one.
+  const layoutFlag = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('layout') : null;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      if (layoutFlag === 'default' || layoutFlag === 'floating' || layoutFlag === 'float') localStorage.setItem('youcoded-look-overrides', JSON.stringify({ chromeStyle: layoutFlag }));
+      else localStorage.removeItem('youcoded-look-overrides');
+    } catch { /* benign: a blocked storage just leaves the theme's own layout */ }
+  }
   if (typeof localStorage !== 'undefined') {
     try {
       if (guideFlag === 'tour') localStorage.setItem('youcoded-guide-pending', '1');
@@ -3484,6 +3653,10 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       // `?authMode=chatgpt|oauth|apikey` pins the sign-in screen's in-flight
       // state (design 2026-09-04: the ChatGPT round-trip has its own waiting copy).
       authMode: (typeof location !== 'undefined' && new URLSearchParams(location.search).get('authMode')) || 'none',
+      // `?claudeStage=ready|download`: the iPhone box's first-start progress on the installing card (42% downloaded).
+      ...(firstRunParams.get('claudeStage') === 'ready' ? { claudeInstall: { stage: 'ready' } }
+        : firstRunParams.get('claudeStage') === 'download' ? { claudeInstall: { stage: 'download', ratio: 0.42, mb: 119 } }
+        : firstRunParams.get('claudeStage') === 'tools' ? { claudeInstall: { stage: 'tools', toolsDone: 14, toolsTotal: 38 } } : {}),
       authComplete: true,
     }),
   };
@@ -3644,20 +3817,30 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // behavior exactly.
     statusData: (cb) => {
       const backupCopyOn = typeof location !== 'undefined' && new URLSearchParams(location.search).get('backupCopy') === '1';
+      // `?autoCompact=standard|other|small|off|fixed` gives the practice Claude Code chat real context numbers (main/claude-auto-compact.ts).
+      const ccSize = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('autoCompact');
+      const ccUsed = ccSize === 'small' ? 92_000 : 192_736;
+      const autoCompact = ccSize === 'other' ? { size: 600_000, modelWindow: 1_000_000, enabled: true }
+        : ccSize === 'small' ? { size: 200_000, modelWindow: 200_000, enabled: true }
+          : ccSize === 'off' ? { size: 1_000_000, modelWindow: 1_000_000, enabled: false }
+            : { size: 400_000, modelWindow: 1_000_000, enabled: true, ...(ccSize === 'fixed' ? { fixed: true } : {}) };
+      const ccStats = { contextTokens: autoCompact.size, contextUsedTokens: ccUsed, autoCompact };
       const fixture = statusBarFixtureFor(activeScenario);
       if (fixture) {
         cb({
           usage: fixture.usage,
           chatgptUsage: chatgptUsageFixture(),
+          agyUsage: agyUsagePin() === 'held' ? agyUsageFixture() : null, // see agyUsageFixture: none held at launch by default
+          agyNotice: { needed: agyNoticeNeeded(), plugin: true },
           announcement: announcementSwitch(),
           updateStatus: updateStatusSwitch(),
           syncWarnings: [],
           // `?backupCopy=1`: a backup copy is running (the optional status-bar chip's picture).
           copyingBackendIds: backupCopyOn ? ['drive-1'] : [],
           syncInProgress: backupCopyOn,
-          contextMap: {},
+          contextMap: ccSize ? { 'wb-1': Math.round(100 - (ccUsed / autoCompact.size) * 100) } : {},
           gitBranchMap: {},
-          sessionStatsMap: fixture.sessionStatsMap,
+          sessionStatsMap: ccSize ? { 'wb-1': ccStats } : fixture.sessionStatsMap,
         });
       }
       return () => {};
@@ -3755,6 +3938,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // on Ns<'on'> yet (no real channel) — attached separately so the typed
   // members above stay compiler-checked.
   (on as any).specialistEvent = (cb: (e: any) => void) => { specialistSubs.add(cb); return () => { specialistSubs.delete(cb); }; };
+  (on as any).agySideUpdate = (_cb: (e: any) => void) => () => {}; // no Antigravity chat exists in the workbench
   (on as any).shellEvent = (cb: (e: any) => void) => { shellSubs.add(cb); return () => { shellSubs.delete(cb); }; };
 
   // `theme` is absent from useIpc.ts entirely, so NONE of this is
@@ -3833,6 +4017,18 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     .filter((s) => !studentSwitch || !DEVELOPER_BUNDLES.includes(s.pluginName))
     .filter((s) => turnedOffSwitch || !('blocked' in s))
     .map((s) => ({ ...s }));
+  // `?skillStates=1` (waiting-notice T5): a short list with one skill whose prompt is plain words (greyed in a built-in chat),
+  // one whose instructions can't be read (greyed in every chat), and two that share the name "Review" (the "which one?" question).
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('skillStates') === '1') {
+    const base = { category: 'work', source: 'plugin', type: 'plugin', visibility: 'published', installedAt: '2026-08-01T12:00:00Z' };
+    installedSkills = [
+      ...installedSkills.slice(0, 2),
+      { ...base, id: 'quick-journal', displayName: 'Quick Journal', description: 'Write a short entry about your day.', prompt: "let's journal" },
+      { ...base, id: 'broken-notes', displayName: 'Broken Notes', description: 'Turn rough notes into a tidy summary.', prompt: '/broken-notes', unreadable: true },
+      { ...base, id: 'alpha-tools:review', displayName: 'Review', description: 'Read a draft and point out what to fix.', prompt: '/alpha-tools:review', pluginName: 'alpha-tools' },
+      { ...base, id: 'beta-tools:review', displayName: 'Review', description: 'Check a pull request before it merges.', prompt: '/beta-tools:review', pluginName: 'beta-tools' },
+    ];
+  }
   const installedPackages: Record<string, any> = JSON.parse(JSON.stringify(INSTALLED_PACKAGES));
   if (!turnedOffSwitch) delete installedPackages['tab-tidy'];
   // Quick chips are a STATEFUL mock, not a canned read: the editor writes
@@ -3974,7 +4170,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // The buddy floater. Every one of these mirrors preload.ts, including the
   // three Linux/KDE helper calls — those had no real backend while the popup was
   // being designed and came off MOCK_ONLY on 2026-09-04 when it landed
-  // (docs/active/design/2026-09-04-linux-buddy-helper/). The fakes below stay so
+  // (docs/archive/design/2026-09-04-linux-buddy-helper/). The fakes below stay so
   // the workbench can still show every state without a KDE desktop.
   //
   // ?buddyHelper= picks which desktop the workbench is pretending to be. All
@@ -4237,7 +4433,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       store.getState().sessions.forEach((x: any, i: number) => { perSession[x.id] = { status: colours[i] ?? 'gray' }; });
       return { anyNeedsAttention: true, perSession };
     } } } : {}),
-    skills, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, openrouter, claudeCode, network, search, performance: perfMock,
+    skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, antigravity, openrouter, claudeCode, network, search, performance: perfMock,
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
     pages: createPagesMock(activeScenario),
     office: createOfficeMock(activeScenario === 'empty'),
@@ -4544,21 +4740,39 @@ function createPagesMock(scenario: string): PagesBridge {
       }
       // WHY (2026-10-21, `shoot --check` failed once under heavy load, then passed): the `#menu-open` screen opens the
       // kit's dropdown INSIDE the page frame on the frame's load event, after the screen already counts as showing. A
-      // busy machine let the check press Escape before the list was open, so Escape closed the whole page. Opening the
-      // list focuses the frame (page-kit.ts openFor), so hold the picture until the frame has focus (cap 8 s).
+      // busy machine let the check press Escape before the list was open, so Escape closed the whole page. The screen's
+      // `frameReady` waits for the list; this hold waits for the page to say it has the keyboard, so Escape goes to the list.
+      // WHY the app gives the focus (2026-12-16): Chrome refuses it to a sandboxed page nobody has pressed in yet, however
+      // often the page asks, so waiting for the page to take it ran out every time. A person's press gives it the same way.
       if (id === 'page-kit-pieces' && (page?.data as { demoMenu?: string } | null)?.demoMenu) {
         const w = window as unknown as { __shootInflight?: number; __shootHoldUntil?: number };
         if (typeof w.__shootInflight === 'number') {
           w.__shootInflight += 1;
-          // WHY 30 s, not 8 (2026-10-22): the frame retries its own focus for up to 30 s (kit-pieces-page.ts), and this hold
-          // ends the moment focus lands, so the longer cap costs nothing on a quiet machine but covers a very busy one.
+          // WHY 30 s, not 8 (2026-10-22): this hold ends the moment the page has the keyboard, so the long cap only matters on a very busy machine.
           w.__shootHoldUntil = performance.now() + 30000;
-          const until = performance.now() + 30000;
-          const poll = () => {
-            if (document.activeElement?.tagName !== 'IFRAME' && performance.now() < until) { setTimeout(poll, 50); return; }
-            w.__shootHoldUntil = 0; w.__shootInflight = (w.__shootInflight ?? 1) - 1;
+          // (Merge: this replaces master's 2026-12-16 focus-on-load hand-off, which the paragraph below explains loses the focus.)
+          // WHY the app gives the focus when the PAGE asks, and the hold ends when the page says it has the keyboard
+          // (2026-12-18, the flake's cause, reproduced 3/3 by focusing the frame the moment it was inserted): a focus given
+          // before the sandboxed page's own document has replaced the frame's first blank one is lost — this side still sees
+          // the frame focused (the old "until activeElement is the IFRAME" ended here), the page never gets the keyboard, and
+          // its list stays open with the keyboard on its body for the whole 30 s. The page asks only once it has loaded and
+          // only while it lacks the keyboard (kit-pieces-page.ts), so this never blurs a frame whose list holds the keyboard.
+          // WHY blur first: focusing an element that is already focused does nothing, and a lost focus looks focused here.
+          // WHY at most every 500 ms: the page asks every 100 ms, so an ask already on its way when the focus arrives must not
+          // blur the frame again (that would close the list it just opened); a real loss is still answered half a second later.
+          let held = true, lastGive = -Infinity;
+          const release = () => { if (!held) return; held = false; window.removeEventListener('message', heard); w.__shootHoldUntil = 0; w.__shootInflight = (w.__shootInflight ?? 1) - 1; };
+          const heard = (e: MessageEvent) => {
+            const type = (e.data as { type?: unknown } | null)?.type;
+            if (type !== 'yc-workbench-frame-keyboard' && type !== 'yc-workbench-frame-wants-keyboard') return;
+            const frame = [...document.querySelectorAll('iframe')].find((f) => f.contentWindow === e.source);
+            if (!frame) return;
+            if (type === 'yc-workbench-frame-keyboard') { release(); return; }
+            if (document.activeElement !== frame) { frame.focus(); lastGive = performance.now(); }
+            else if (performance.now() - lastGive >= 500) { frame.blur(); frame.focus(); lastGive = performance.now(); }
           };
-          setTimeout(poll, 50);
+          window.addEventListener('message', heard);
+          setTimeout(release, 30000);
         }
       }
       return page

@@ -103,9 +103,17 @@ const ModelLoadingBar = React.forwardRef<HTMLDivElement, Props>(function ModelLo
   // number derives from the moment this load began, so a pause loses nothing.
   // The start is stamped when `loading` turns on (per model), as before.
   const [loadStartedAt, setLoadStartedAt] = useState<number | null>(null);
+  // (The clock already survives a retry: `loading` stays true for the whole turn - see above - so this effect
+  // does not re-run. Card #333 round 3 pinned that with a test rather than changing it.)
   useEffect(() => {
     setLoadStartedAt(loading ? Date.now() : null);
   }, [loading, modelInfo?.modelId]);
+  // The fill never goes backwards within that one load: the engine's reading drops to zero between retries.
+  const peakBytesRef = useRef<number>(0);
+  const peakModelRef = useRef<string | undefined>(undefined);
+  if (peakModelRef.current !== modelInfo?.modelId || (!loading && !isThinking)) { peakBytesRef.current = 0; peakModelRef.current = modelInfo?.modelId; }
+  if (loading && loadedBytes != null && loadedBytes > peakBytesRef.current) peakBytesRef.current = loadedBytes;
+  const shownBytes = loading && peakBytesRef.current > 0 ? peakBytesRef.current : loadedBytes;
   const now = useSecondsTick(loading);
   const elapsed = loadStartedAt == null ? 0 : Math.max(0, Math.floor((now - loadStartedAt) / 1000));
 
@@ -130,8 +138,8 @@ const ModelLoadingBar = React.forwardRef<HTMLDivElement, Props>(function ModelLo
   const brand = resolveModelBrand(modelInfo.modelId, 'local-engine');
   const size = modelInfo.sizeBytes;
   // Determinate GB progress when we have both resident bytes and a total size.
-  const hasProgress = loading && loadedBytes != null && loadedBytes > 0 && size != null && size > 0;
-  const pct = hasProgress ? Math.min(100, Math.round((loadedBytes! / size!) * 100)) : 0;
+  const hasProgress = loading && shownBytes != null && shownBytes > 0 && size != null && size > 0;
+  const pct = hasProgress ? Math.min(100, Math.round((shownBytes! / size!) * 100)) : 0;
   // Finalizing: weights are in RAM (near-full % OR bytes plateaued) but the
   // backend is still initializing — show a full, animated "Preparing…" bar.
   const plateaued =
@@ -142,7 +150,7 @@ const ModelLoadingBar = React.forwardRef<HTMLDivElement, Props>(function ModelLo
   // formatEta rounds hard and says "about", and hides itself under 2 s.
   const elapsedMs = loadStartedAt == null ? 0 : now - loadStartedAt;
   const readEta = hasProgress && !finalizing && elapsed >= ETA_MIN_ELAPSED_S && pct >= ETA_MIN_PCT
-    ? formatEta(((size! - loadedBytes!) / loadedBytes!) * elapsedMs)
+    ? formatEta(((size! - shownBytes!) / shownBytes!) * elapsedMs)
     : null;
   // Time-based fill from past loads, only while within the usual time: past it,
   // a bar parked near the end would claim more than we know, so it goes back to
@@ -191,7 +199,7 @@ const ModelLoadingBar = React.forwardRef<HTMLDivElement, Props>(function ModelLo
                   {hasProgress ? (
                     // Elapsed seconds too, so a pause never looks like a freeze.
                     <span className="text-fg-dim text-xs tabular-nums">
-                      · {gbNum(loadedBytes)} / {gbNum(size)} GB · {readEta ?? `${elapsed}s`}
+                      · {gbNum(shownBytes)} / {gbNum(size)} GB · {readEta ?? `${elapsed}s`}
                     </span>
                   ) : timed ? (
                     <span className="text-fg-dim text-xs tabular-nums">

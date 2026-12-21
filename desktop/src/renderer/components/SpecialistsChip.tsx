@@ -8,9 +8,13 @@ import { AgentSections } from './tool-views/ToolBody';
 import { friendlyToolDisplay } from './ToolCard';
 import { Callout, CARD_LEVEL_1, Dialog, Pill, SectionLabel, Tooltip } from './ui';
 import BrailleSpinner from './BrailleSpinner';
-import { CheckIcon, FailIcon, QuestionIcon, StoppedIcon } from './Icons';
+import { CheckIcon, FailIcon, QuestionIcon, StoppedIcon, EndedIcon, SubagentsIcon } from './Icons';
 import { useScreenOpen } from '../shoot-mode';
 import { liveReport } from '../state/native-run-facts';
+import type { SessionRuntime } from '../state/status-widgets';
+import { endedTag } from '../utils/tool-outcome';
+
+const sentence = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
  * Specialists 1c — the status-bar chip (spec §6 "attention, not vigilance")
@@ -26,14 +30,17 @@ import { liveReport } from '../state/native-run-facts';
  * stop / show in chat). Finished cards swap the progress strip for a report
  * preview. Grouped Needs you → Working → Finished.
  */
-export default function SpecialistsChip({ sessionId }: { sessionId: string | null | undefined }) {
+// `compact` (narrow-screens round, 2026-11-05 — the phone layout's pill row):
+// the phone status row shows the state icon and the count only ("2"), so the row
+// fits on one line. The tooltip/aria-label still says the whole thing.
+export default function SpecialistsChip({ sessionId, compact = false, runtime }: { sessionId: string | null | undefined; compact?: boolean; runtime?: SessionRuntime }) {
   const summary = useSpecialistSummary(sessionId ?? undefined);
   const [open, setOpen] = useState(false);
   useScreenOpen('chat/specialists', () => setOpen(true)); // photo-only build: `shoot` opens it by name
   useEscClose(open, () => setOpen(false));
   if (summary.helpers.length === 0) return null;
 
-  const { needsYou, working, finished, failed, stopped, noun } = summary;
+  const { needsYou, working, finished, failed, stopped, ended, noun } = summary;
   // Destin (2026-09-05): a Claude Code session says "subagents", because that
   // is the word Claude Code uses for them in its own output — one chip meaning
   // one thing beats one word used two ways. Native hires stay "specialists".
@@ -47,8 +54,12 @@ export default function SpecialistsChip({ sessionId }: { sessionId: string | nul
       ? `${working} ${working === 1 ? Noun.slice(0, -1) : Noun}`
       // B4: failures and stops are said as such, never folded into "finished" with
       // a check. Failures first — they are what a person scans for.
-      : [failed > 0 && `${failed} failed`, stopped > 0 && `${stopped} stopped`, finished > 0 && `${finished} finished`]
-        .filter(Boolean).join(' · ');
+      // WHY no finished count (Destin, 2026-12-19: "fine to drop the finished count"): it counted only the loaded part
+      // of the chat and only ever grew. All done = the chip's own icon and its name.
+      // WHY `ended` like `stopped` (merge): Antigravity's "ended" (an ending nobody reported) is shown the way master
+      // shows a stop — only while nothing has finished — so the chip still settles on its own name once work is done.
+      : [failed > 0 && `${failed} failed`, stopped > 0 && finished === 0 && `${stopped} stopped`, ended > 0 && finished === 0 && `${ended} ended`]
+        .filter(Boolean).join(' · ') || Noun;
   const tooltip = needsYou > 0
     ? `${needsYou} ${noun} ask${needsYou === 1 ? '' : 's'} waiting on you — click to answer`
     : working > 0
@@ -57,6 +68,8 @@ export default function SpecialistsChip({ sessionId }: { sessionId: string | nul
         ? `${failed} ${failed === 1 ? noun : plural} failed — click to see`
         : stopped > 0 && finished === 0
           ? `${stopped} ${stopped === 1 ? noun : plural} stopped — click to see`
+          : ended > 0 && finished === 0
+            ? `${ended} ${ended === 1 ? noun : plural} ended — click to see`
           : `${Noun} finished in the background — click to see`;
 
   return (
@@ -77,8 +90,9 @@ export default function SpecialistsChip({ sessionId }: { sessionId: string | nul
           : working > 0 ? <BrailleSpinner size="xs" />
           : failed > 0 ? <FailIcon className="w-3 h-3" />
           : stopped > 0 && finished === 0 ? <StoppedIcon className="w-3 h-3" />
-          : <CheckIcon className="w-3 h-3" />}
-        <span>{label}</span>
+          : ended > 0 && finished === 0 ? <EndedIcon className="w-3 h-3" />
+          : <SubagentsIcon className="w-3 h-3" />}
+        <span>{compact && needsYou === 0 && working > 0 ? working : label}</span>
       </button>
       </Tooltip>
       {open && (
@@ -92,11 +106,11 @@ export default function SpecialistsChip({ sessionId }: { sessionId: string | nul
             working > 0 ? `${working} working` : null,
             failed > 0 ? `${failed} failed` : null,
             stopped > 0 ? `${stopped} stopped` : null,
-            finished > 0 ? `${finished} finished` : null,
+            ended > 0 ? `${ended} ended` : null,
           ].filter(Boolean).join(' · ')}
           size="document"
         >
-          <SpecialistManager summary={summary} sessionId={sessionId ?? undefined} onJump={() => setOpen(false)} />
+          <SpecialistManager summary={summary} sessionId={sessionId ?? undefined} canResume={runtime !== 'antigravity'} onJump={() => setOpen(false)} />
         </Dialog>
       )}
     </>
@@ -110,11 +124,11 @@ export default function SpecialistsChip({ sessionId }: { sessionId: string | nul
 // — SectionLabel owns only margin/layout (design lint no-restyle).
 const SECTION_LABEL_WRAPPER_CLASS = 'px-1 pt-1 pb-1.5';
 
-function SpecialistManager({ summary, sessionId, onJump }: { summary: SpecialistSummary; sessionId?: string; onJump: () => void }) {
+function SpecialistManager({ summary, sessionId, canResume, onJump }: { summary: SpecialistSummary; sessionId?: string; canResume: boolean; onJump: () => void }) {
   const groups: Array<{ id: HelperView['group']; label: string }> = [
     { id: 'needs-you', label: 'Needs you' },
     { id: 'working', label: 'Working' },
-    { id: 'finished', label: 'Finished' },
+    { id: 'finished', label: summary.ended > 0 ? 'Ended' : 'Finished' }, // "Finished" would say more than is known
   ];
   return (
     <div className="space-y-4">
@@ -127,7 +141,7 @@ function SpecialistManager({ summary, sessionId, onJump }: { summary: Specialist
               <SectionLabel>{g.label}</SectionLabel>
             </div>
             <div className="space-y-2">
-              {items.map(h => <HelperCard key={h.run.childId} h={h} sessionId={sessionId} onJump={onJump} />)}
+              {items.map(h => <HelperCard key={h.run.childId} h={h} sessionId={sessionId} canResume={canResume} onJump={onJump} />)}
             </div>
           </section>
         );
@@ -154,7 +168,10 @@ function StatusPill({ h }: { h: HelperView }) {
   // passes only on the three dark themes. Do not "fix" this back to
   // text-green-400 — re-measure first.
   if (h.run.status === 'running') return <Pill tone="ok" className="gap-1"><BrailleSpinner size="xs" />{h.run.stale ? 'May be stuck' : 'Working'}</Pill>;
-  if (h.run.status === 'interrupted') return <Pill tone="neutral" className="gap-1"><StoppedIcon className="w-3 h-3" />Stopped</Pill>;
+  if (h.run.status === 'interrupted' || h.run.status === 'ended') {
+    const Icon = h.run.status === 'ended' ? EndedIcon : StoppedIcon;
+    return <Pill tone="neutral" className="gap-1"><Icon className="w-3 h-3" />{sentence(endedTag(h.tool.ccBackground) || 'ended')}</Pill>;
+  }
   // Fix: `danger` was never a real token (no --color-danger anywhere in globals.css,
   // confirmed by building the stylesheet and finding zero `danger` output) — this
   // pill rendered with NO color at all. `destructive` is the app's real semantic
@@ -163,7 +180,7 @@ function StatusPill({ h }: { h: HelperView }) {
   return <Pill tone="neutral" className="gap-1"><CheckIcon className="w-3 h-3" />Finished</Pill>;
 }
 
-function HelperCard({ h, sessionId, onJump }: { h: HelperView; sessionId?: string; onJump: () => void }) {
+function HelperCard({ h, sessionId, canResume, onJump }: { h: HelperView; sessionId?: string; canResume: boolean; onJump: () => void }) {
   const { run, tool } = h;
   const first = run.title.split(' ')[0];
   const done = h.group === 'finished';
@@ -211,6 +228,8 @@ function HelperCard({ h, sessionId, onJump }: { h: HelperView; sessionId?: strin
           <div className="min-w-0 flex-1 text-2xs text-fg-muted leading-snug">
             {/* The name is the link to the card — dotted underline says "out-link"
                 (Destin, round 7); no separate Show-in-chat button. */}
+            {/* A helper whose card is not loaded has nowhere to jump to, so its name is plain text, not a dead link. */}
+            {h.parked ? <span className="text-sm font-semibold text-fg">{run.title}</span> : (
             <Tooltip text="Show this helper's card in the conversation">
             <button
               type="button"
@@ -220,6 +239,7 @@ function HelperCard({ h, sessionId, onJump }: { h: HelperView; sessionId?: strin
               {run.title}
             </button>
             </Tooltip>
+            )}
             {/* No role tag: "Wren the Whistling Worker" already says worker (Destin, round 8). */}
             {/* A CC subagent has no model line (Claude Code does not report which
                 model ran it), so its TYPE — Explore / Plan / general-purpose —
@@ -238,7 +258,7 @@ function HelperCard({ h, sessionId, onJump }: { h: HelperView; sessionId?: strin
             : <StatusPill h={h} />}
         </div>
         {run.description && <div className="text-xs text-fg-2">{run.description}</div>}
-        <RunStatusLine run={run} report={liveReport(tool)} elapsedUnknown={h.elapsedUnknown} />
+        <RunStatusLine run={run} report={liveReport(tool)} elapsedUnknown={h.elapsedUnknown} canResume={canResume} waiting={h.waiting} />
         {/* The chat card's own Briefing / Activity / Report sections, verbatim
             (Destin, round 9: one representation of a helper's work). Ask
             buttons inside Activity are suppressed — the band below has them. */}

@@ -443,6 +443,21 @@ describe("Claude Code's resume placeholder after a crash", () => {
     return entry?.kind === 'assistant-turn' ? session.assistantTurns.get(entry.turnId)! : null;
   };
 
+  // WHY (Destin, 2026-12-09): after a background helper reports back, Claude Code records the same
+  // words tagged with the real model. Its terminal shows nothing; the chat must show nothing too —
+  // no bubble, no "Interrupted." on the earlier finished reply, and no turn left thinking.
+  const modelTaggedLabel = { type: 'assistant', uuid: 'nr', timestamp: '2026-11-23T19:50:00.000Z', message: { model: 'claude-opus-5-5', role: 'assistant', stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 7 }, content: [{ type: 'text', text: 'No response requested.' }] } };
+
+  it('draws nothing for a real-model "No response requested." reply, live or from history', () => {
+    for (const state of [live(initState(), [...finished, modelTaggedLabel]), reopened([...finished, modelTaggedLabel])]) {
+      const session = state.get(SESSION)!;
+      expect(session.timeline.filter((e) => e.kind === 'assistant-turn')).toHaveLength(1);
+      expect(firstReply(state)!.stopReason).toBe('end_turn');
+      expect(firstReply(state)!.segments.flatMap((s) => (s.type === 'text' ? [s.content] : []))).toEqual(['All done.']);
+      expect(session.isThinking).toBe(false);
+    }
+  });
+
   it('hides the placeholder and marks the cut-off reply Interrupted when all of it is history', () => {
     let state = initState();
     for (const event of eventsOf([...cutOff, hiddenContinue, placeholder, newPrompt])) {

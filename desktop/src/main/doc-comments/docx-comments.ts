@@ -1,5 +1,5 @@
 // Word (.docx) comment READING — T10 of the doc-comments build
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §3.2, §8 T10).
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §3.2, §8 T10).
 // Parses word/comments.xml + word/commentsExtended.xml (Word 2013+'s
 // resolve/reply-thread part) into PersistedComment-shaped records, run in
 // the Electron MAIN process — not the renderer, and not through mammoth.
@@ -299,13 +299,27 @@ function parseCommentsXml(xml: string): RawComment[] {
     const id = el.getAttribute('w:id') ?? '';
     const author = el.getAttribute('w:author') ?? '';
     const date = el.getAttribute('w:date') ?? '';
-    const texts = Array.from(el.getElementsByTagName('w:t'));
-    const text = texts.map((t) => (t as unknown as Element).textContent ?? '').join('');
     const paras = Array.from(el.getElementsByTagName('w:p'));
-    // Real Word writes this as `w14:paraId` on the comment's own first
-    // paragraph — the same identifier commentsExtended.xml's `w15:paraId`
-    // refers back to.
-    const paraId = paras.length > 0 ? (paras[0] as unknown as Element).getAttribute('w14:paraId') : null;
+    // WHY: a multi-paragraph Word comment used to read as one run-together
+    // string. Each paragraph's text is now joined with a newline, and a
+    // w:br inside a paragraph counts as a newline too.
+    // Plain recursive walk (the XML DOM here has no '*' tag lookup).
+    const paraText = (node: Element): string => {
+      let out = '';
+      for (let c = node.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType !== 1) continue;
+        const ce = c as unknown as Element;
+        if (ce.tagName === 'w:t') out += ce.textContent ?? '';
+        else if (ce.tagName === 'w:br') out += '\n';
+        else out += paraText(ce);
+      }
+      return out;
+    };
+    const text = paras.map((p) => paraText(p as unknown as Element)).join('\n');
+    // WHY: Word links commentsExtended.xml (resolved flag, reply parent) to the
+    // LAST paragraph of a comment, not the first. Using the first made
+    // multi-paragraph comments look open and split their replies off.
+    const paraId = paras.length > 0 ? (paras[paras.length - 1] as unknown as Element).getAttribute('w14:paraId') : null;
     return { id, author, date, text, paraId };
   });
 }
@@ -493,7 +507,7 @@ export async function readDocxComments(bytes: Uint8Array | Buffer, path: string)
 
 // =============================================================================
 // Word (.docx) comment WRITING — T11 of the doc-comments build
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §3.3, §8 T11).
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §3.3, §8 T11).
 // add / reply / resolve / reopen / move, all in the SAME module as the reader
 // above (§3.3: "Same module, mirrored write functions, applied to the loaded
 // JSZip archive in memory") and run in the same Electron MAIN process for the
@@ -612,11 +626,19 @@ function maxExistingCommentId(commentsDoc: Document): number {
   return max;
 }
 
+/** WHY: Word keys commentsExtended.xml to a comment's LAST paragraph, so every
+ *  lookup of "the comment's paraId" must use the last one (same as the first
+ *  for one-paragraph comments). */
+function commentParaIdOf(commentEl: Element): string | null {
+  const paras = elementsByTag(commentEl as unknown as Document, 'w:p');
+  const p = paras[paras.length - 1];
+  return p ? p.getAttribute('w14:paraId') : null;
+}
+
 function findCommentParaId(commentsDoc: Document, rawId: string): string | null {
   const el = findByAttr(commentsDoc, 'w:comment', 'w:id', rawId);
   if (!el) return null;
-  const p = elementsByTag(el as unknown as Document, 'w:p')[0];
-  return p ? p.getAttribute('w14:paraId') : null;
+  return commentParaIdOf(el);
 }
 
 interface LoadedArchive {
@@ -710,6 +732,16 @@ function collectAllParaIds(archive: LoadedArchive): Set<string> {
   return set;
 }
 
+/** WHY: Word treats a paragraph/comment id of 0x80000000 or higher (or 0) as
+ *  invalid and may "repair" the file. Random 32-bit values land there half the
+ *  time, so clear the top bit and re-roll zero and 0x7FFFFFFF (durable ids
+ *  must stay strictly under 0x7FFFFFFF). */
+function randomWordId(): string | null {
+  const n = randomBytes(4).readUInt32BE(0) & 0x7fffffff;
+  if (n === 0 || n === 0x7fffffff) return null;
+  return n.toString(16).toUpperCase().padStart(8, '0');
+}
+
 /** An 8-hex-digit value "the way Word itself does" (§3.3, F6) — never
  *  sequential, and re-rolled on the rare collision against every paraId
  *  already in the archive. 100 attempts is generous: a 32-bit space colliding
@@ -717,8 +749,8 @@ function collectAllParaIds(archive: LoadedArchive): Set<string> {
  *  is already vanishingly unlikely. */
 function generateParaId(existing: ReadonlySet<string>): string {
   for (let attempt = 0; attempt < 100; attempt++) {
-    const candidate = randomBytes(4).toString('hex').toUpperCase();
-    if (!existing.has(candidate)) return candidate;
+    const candidate = randomWordId();
+    if (candidate && !existing.has(candidate)) return candidate;
   }
   throw new Error('docx-comments: could not generate a unique paraId');
 }
@@ -752,8 +784,8 @@ function collectAllDurableIds(archive: LoadedArchive): Set<string> {
  *  a future change to one id kind's shape doesn't silently affect the other. */
 function generateDurableId(existing: ReadonlySet<string>): string {
   for (let attempt = 0; attempt < 100; attempt++) {
-    const candidate = randomBytes(4).toString('hex').toUpperCase();
-    if (!existing.has(candidate)) return candidate;
+    const candidate = randomWordId();
+    if (candidate && !existing.has(candidate)) return candidate;
   }
   throw new Error('docx-comments: could not generate a unique durableId');
 }
@@ -1113,22 +1145,30 @@ function replyOrdinalFromId(replyId: string): number | null {
  *  keyed off it. */
 function replaceCommentParagraphText(commentsDoc: Document, commentEl: Element, text: string): void {
   const paras = elementsByTag(commentEl as unknown as Document, 'w:p');
-  const paraId = paras[0]?.getAttribute('w14:paraId') ?? null;
+  // WHY: keep the LAST paragraph's id, the one commentsExtended.xml points at.
+  const paraId = paras[paras.length - 1]?.getAttribute('w14:paraId') ?? null;
   for (const p of paras) {
     (p.parentNode as unknown as Element)?.removeChild(p as unknown as Node);
   }
-  const pEl = commentsDoc.createElement('w:p');
-  if (paraId) {
-    ensureW14NamespaceDeclared(commentsDoc);
-    pEl.setAttribute('w14:paraId', paraId);
-  }
-  const rEl = commentsDoc.createElement('w:r');
-  const tEl = commentsDoc.createElement('w:t');
-  tEl.setAttribute('xml:space', 'preserve');
-  tEl.textContent = text;
-  rEl.appendChild(tEl);
-  pEl.appendChild(rEl);
-  commentEl.appendChild(pEl);
+  // WHY: the read path joins paragraphs with a newline, so write one
+  // paragraph per line to keep an edited multi-paragraph comment's structure.
+  const lines = text.split('\n');
+  lines.forEach((line, i) => {
+    const pEl = commentsDoc.createElement('w:p');
+    // WHY: the id goes on the LAST new paragraph, because that is the one the
+    // read side looks at; on the first, a multi-line edit lost its replies/resolved link.
+    if (paraId && i === lines.length - 1) {
+      ensureW14NamespaceDeclared(commentsDoc);
+      pEl.setAttribute('w14:paraId', paraId);
+    }
+    const rEl = commentsDoc.createElement('w:r');
+    const tEl = commentsDoc.createElement('w:t');
+    tEl.setAttribute('xml:space', 'preserve');
+    tEl.textContent = line;
+    rEl.appendChild(tEl);
+    pEl.appendChild(rEl);
+    commentEl.appendChild(pEl);
+  });
 }
 
 function buildExtendedMap(extendedDoc: Document): Map<string, ExtendedInfo> {
@@ -1148,8 +1188,7 @@ function collectReplyEntries(archive: LoadedArchive, rootParaId: string): Elemen
   const extended = buildExtendedMap(archive.extendedDoc);
   const out: Element[] = [];
   for (const el of elementsByTag(archive.commentsDoc, 'w:comment')) {
-    const p = elementsByTag(el as unknown as Document, 'w:p')[0];
-    const paraId = p ? p.getAttribute('w14:paraId') : null;
+    const paraId = commentParaIdOf(el);
     if (!paraId || paraId === rootParaId) continue;
     if (resolveRootParaId(paraId, extended) === rootParaId) out.push(el);
   }
@@ -1636,8 +1675,7 @@ async function mutateDeleteThread(
   const { archive } = loaded;
   const rootEl = findByAttr(archive.commentsDoc, 'w:comment', 'w:id', rawId);
   if (!rootEl) return { ok: false, error: 'comment-not-found' };
-  const rootP = elementsByTag(rootEl as unknown as Document, 'w:p')[0];
-  const rootParaId = rootP ? rootP.getAttribute('w14:paraId') : null;
+  const rootParaId = commentParaIdOf(rootEl);
   if (!rootParaId) return { ok: false, error: 'comment-not-found' };
 
   // Only the root has a document.xml anchor — removed here, mirroring
@@ -1648,8 +1686,7 @@ async function mutateDeleteThread(
   archive.documentChanged = true;
 
   for (const replyEl of collectReplyEntries(archive, rootParaId)) {
-    const p = elementsByTag(replyEl as unknown as Document, 'w:p')[0];
-    const paraId = p ? p.getAttribute('w14:paraId') : null;
+    const paraId = commentParaIdOf(replyEl);
     // WHY (review M-4a): a reply written by real Word has its OWN
     // commentRangeStart/End/Reference in document.xml. Removing only the
     // comment body left those marks pointing at nothing (Word's "unreadable
@@ -1690,8 +1727,7 @@ async function mutateDeleteReply(
   if (rootParaId === null) return { ok: false, error: 'comment-not-found' };
   const target = collectReplyEntries(archive, rootParaId)[ordinal - 1];
   if (!target) return { ok: false, error: 'comment-not-found' };
-  const p = elementsByTag(target as unknown as Document, 'w:p')[0];
-  const paraId = p ? p.getAttribute('w14:paraId') : null;
+  const paraId = commentParaIdOf(target);
   // WHY (review, same bug as M-4a): a reply written by real Word has its OWN
   // commentRangeStart/End/Reference in document.xml. Removing only the body
   // left those marks pointing at nothing (Word's "unreadable content" repair

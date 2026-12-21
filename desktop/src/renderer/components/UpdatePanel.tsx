@@ -13,6 +13,7 @@ import BrailleSpinner from './BrailleSpinner';
 import { BugReportPopup } from './development/BugReportPopup';
 import { BetaChannelRow, useAutoInstall } from './BetaChannelToggle';
 import { plainMessage, stripInvokeWrapper } from '../utils/ipc-error';
+import { startedHere } from '../state/screen-place'; // a chat started here counts as going to it (screen-place.ts)
 
 // Error codes where a fresh download might succeed (transient or file-level).
 // The complement (dmg-corrupt, appimage-not-writable, unsupported-platform,
@@ -225,7 +226,7 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
     // second steals focus from the first (same reason as EngineCard's).
     setRunningCommand(true);
     setTerminalError(null);
-    try { await window.claude.engine.runInTerminal(command); }
+    try { await startedHere(window.claude.engine.runInTerminal(command)); }
     catch (e: unknown) { setTerminalError(plainMessage(e)); }
     finally { setRunningCommand(false); }
   }, []);
@@ -653,7 +654,7 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
                     Run in terminal
                   </Button>
                 </div>
-                {/* WHY FieldError (guide: no red/coloured body text for messages) */}
+                {/* FieldError: the design guide's error line */}
                 {terminalError && <FieldError as="p" size="2xs" className="mt-1">{terminalError}</FieldError>}
               </div>
             )}

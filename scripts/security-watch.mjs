@@ -87,7 +87,7 @@ export function checkAlpineShipped({ release, shipped, secdb, branch }) {
     title: `Phone app needs a rebuild: Alpine fixed ${total} known flaw(s) in its bundled programs`,
     body: [
       `The phone app's last release (${release}) bundles Alpine ${branch} programs. Alpine has since published fixed versions.`,
-      `**What to do:** rebuild and release the Android app. The build picks up Alpine's newest versions automatically; no code change is needed unless a test fails.`,
+      `**What to do:** the build uses the exact versions in \`app/runtime/alpine-lock.json\`. Run the "Phone programs refresh" workflow (it also runs every Monday), test the pull request it opens on a real phone, merge it, then release the Android app.`,
       '',
       ...unique.map(({ pkg, cves }) => `- **${pkg.name}** ${pkg.version} → ${cves.length} fix(es): ${cves.slice(0, 12).join(', ')}${cves.length > 12 ? ', …' : ''}`),
       '',
@@ -234,7 +234,7 @@ function gh(path) {
   return getJson(`https://api.github.com/${path}`, { headers: { Accept: 'application/vnd.github+json', ...(process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` } : {}) } });
 }
 
-// The phone app lists every bundled Alpine package in assets/legal/runtime-components.json.
+// The phone app lists every bundled Alpine package in its legal assets, in runtime-components.json (written by app/runtime/runtime-redistribution.py).
 // Read it from the newest release's APK (≈190 MB; a few seconds on a GitHub runner).
 function shippedAndroidPackages(repo) {
   const dir = mkdtempSync(join(tmpdir(), 'secwatch-'));
@@ -255,7 +255,7 @@ function alpineIndexVersion(branch, name) {
   return block?.split('\n').find((l) => l.startsWith('V:'))?.slice(2);
 }
 
-async function readPins(root) {
+export async function readPins(root) {
   const pins = Object.fromEntries((await readFile(join(root, 'app/runtime/pins.env'), 'utf8'))
     .split('\n').filter((l) => /^[A-Z_]+=/.test(l)).map((l) => { const i = l.indexOf('='); return [l.slice(0, i), l.slice(i + 1).replace(/^"|"$/g, '')]; }));
   const prereq = await readFile(join(root, 'desktop/src/main/prerequisite-installer.ts'), 'utf8');

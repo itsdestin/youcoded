@@ -1,0 +1,272 @@
+{
+ "about": "Hooks recorded from a real Claude Code 2.1.353 terminal session, 2026-12-19; paths and prompts removed.",
+ "events": [
+  {
+   "at": 0,
+   "hook_event_name": "SessionStart",
+   "source": "startup"
+  },
+  {
+   "at": 8637,
+   "hook_event_name": "SubagentStart",
+   "agent_id": "a2f9abb9b49ce5817",
+   "agent_type": "general-purpose"
+  },
+  {
+   "at": 8712,
+   "hook_event_name": "PostToolUse",
+   "tool_name": "Agent",
+   "tool_input": {
+    "description": "probe waiter",
+    "subagent_type": "general-purpose"
+   },
+   "tool_response": {
+    "status": "async_launched",
+    "agentId": "a2f9abb9b49ce5817",
+    "description": "probe waiter"
+   }
+  },
+  {
+   "at": 11103,
+   "hook_event_name": "Stop",
+   "background_tasks": [
+    {
+     "id": "a2f9abb9b49ce5817",
+     "type": "subagent",
+     "status": "running",
+     "description": "probe waiter",
+     "agent_type": "general-purpose"
+    }
+   ]
+  },
+  {
+   "at": 12542,
+   "hook_event_name": "SubagentStop",
+   "agent_id": "a4d6ae30adc8fe22f",
+   "agent_type": "",
+   "background_tasks": [
+    {
+     "id": "a2f9abb9b49ce5817",
+     "type": "subagent",
+     "status": "running",
+     "description": "probe waiter",
+     "agent_type": "general-purpose"
+    }
+   ]
+  },
+  {
+   "at": 17288,
+   "hook_event_name": "PostToolUse",
+   "agent_id": "a2f9abb9b49ce5817",
+   "agent_type": "general-purpose",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "sleep 25; echo done",
+    "description": "Sleep 25 seconds then echo done",
+    "run_in_background": true
+   },
+   "tool_response": {
+    "backgroundTaskId": "bfl6zdmj9"
+   }
+  },
+  {
+   "at": 18835,
+   "hook_event_name": "SubagentStop",
+   "agent_id": "a2f9abb9b49ce5817",
+   "agent_type": "general-purpose",
+   "background_tasks": [
+    {
+     "id": "a2f9abb9b49ce5817",
+     "type": "subagent",
+     "status": "running",
+     "description": "probe waiter",
+     "agent_type": "general-purpose"
+    },
+    {
+     "id": "bfl6zdmj9",
+     "type": "shell",
+     "status": "running",
+     "description": "Sleep 25 seconds then echo done",
+     "command": "sleep 25; echo done"
+    }
+   ]
+  },
+  {
+   "at": 22813,
+   "hook_event_name": "Stop",
+   "background_tasks": [
+    {
+     "id": "bfl6zdmj9",
+     "type": "shell",
+     "status": "running",
+     "description": "Sleep 25 seconds then echo done",
+     "command": "sleep 25; echo done"
+    }
+   ]
+  },
+  {
+   "at": 24041,
+   "hook_event_name": "SubagentStop",
+   "agent_id": "a0121b9664732d0b5",
+   "agent_type": "",
+   "background_tasks": [
+    {
+     "id": "bfl6zdmj9",
+     "type": "shell",
+     "status": "running",
+     "description": "Sleep 25 seconds then echo done",
+     "command": "sleep 25; echo done"
+    }
+   ]
+  },
+  {
+   "at": 34587,
+   "hook_event_name": "PostToolUse",
+   "tool_name": "SendMessage",
+   "tool_input": {
+    "to": "a2f9abb9b49ce5817"
+   },
+   "tool_response": {
+    "message": "Resuming agent a2f9abb",
+    "resumedAgentId": "a2f9abb9b49ce5817"
+   }
+  },
+  {
+   "at": 34617,
+   "hook_event_name": "SubagentStart",
+   "agent_id": "a2f9abb9b49ce5817",
+   "agent_type": "general-purpose"
+  },
+  {
+   "at": 36485,
+   "hook_event_name": "Stop",
+   "background_tasks": [
+    {
+     "id": "a2f9abb9b49ce5817",
+     "type": "subagent",
+     "status": "running",
+     "description": "probe waiter",
+     "agent_type": "general-purpose"
+    },
+    {
+     "id": "bfl6zdmj9",
+     "type": "shell",
+     "status": "running",
+     "description": "Sleep 25 seconds then echo done",
+     "command": "sleep 25; echo done"
+    }
+   ]
+  },
+  {
+   "at": 38283,
+   "hook_event_name": "SubagentStop",
+   "agent_id": "a54fe2d1619613c2b",
+   "agent_type": "",
+   "background_tasks": [
+    {
+     "id": "a2f9abb9b49ce5817",
+     "type": "subagent",
+     "status": "running",
+     "description": "probe waiter",
+     "agent_type": "general-purpose"
+    },
+    {
+     "id": "bfl6zdmj9",
+     "type": "shell",
+     "status": "running",
+     "description": "Sleep 25 seconds then echo done",
+     "command": "sleep 25; echo done"
+    }
+   ]
+  },
+  {
+   "at": 45166,
+   "hook_event_name": "PostToolUse",
+   "agent_id": "a2f9abb9b49ce5817",
+   "agent_type": "general-purpose",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "sleep 8",
+    "description": "Sleep 8 seconds in the foreground"
+   },
+   "tool_response": {}
+  },
+  {
+   "at": 47674,
+   "hook_event_name": "SubagentStop",
+   "agent_id": "a2f9abb9b49ce5817",
+   "agent_type": "general-purpose",
+   "background_tasks": [
+    {
+     "id": "a2f9abb9b49ce5817",
+     "type": "subagent",
+     "status": "running",
+     "description": "probe waiter",
+     "agent_type": "general-purpose"
+    }
+   ]
+  },
+  {
+   "at": 53770,
+   "hook_event_name": "Stop",
+   "background_tasks": []
+  },
+  {
+   "at": 55160,
+   "hook_event_name": "SubagentStop",
+   "agent_id": "a8528ec7b4a91a4e1",
+   "agent_type": "",
+   "background_tasks": []
+  },
+  {
+   "at": 56174,
+   "hook_event_name": "PostToolUse",
+   "tool_name": "Bash",
+   "tool_input": {
+    "command": "sleep 300",
+    "description": "Start a 300-second background sleep",
+    "run_in_background": true
+   },
+   "tool_response": {
+    "backgroundTaskId": "budlzkf0y"
+   }
+  },
+  {
+   "at": 57902,
+   "hook_event_name": "PostToolUse",
+   "tool_name": "TaskStop",
+   "tool_input": {
+    "task_id": "budlzkf0y"
+   },
+   "tool_response": {
+    "message": "Successfully stopped task: budlzkf0y (sleep 300)",
+    "task_id": "budlzkf0y",
+    "task_type": "local_bash"
+   }
+  },
+  {
+   "at": 59811,
+   "hook_event_name": "SubagentStart",
+   "agent_id": "af4e12608ab9a8401",
+   "agent_type": "general-purpose"
+  },
+  {
+   "at": 59811,
+   "hook_event_name": "PostToolUse",
+   "tool_name": "Agent",
+   "tool_input": {
+    "description": "fg probe",
+    "subagent_type": "general-purpose"
+   },
+   "tool_response": {
+    "status": "async_launched",
+    "agentId": "af4e12608ab9a8401",
+    "description": "fg probe"
+   }
+  },
+  {
+   "at": 60558,
+   "hook_event_name": "SessionEnd"
+  }
+ ]
+}

@@ -1,3 +1,4 @@
+import { isOverflowWording, isCerebrasBodylessOverflow } from './overflow-patterns';
 // Card #176 (Destin, overnight deck C-7, 2026-11-13: keep the 250k guess, but "handle the potential failure cases"):
 // providers that refuse a too-long chat in their own WORDS rather than with the standard code. Each shape is anchored to the whole
 // sentence and needs a 400, so no other invalid request can trigger a summary. Where each came from (tests/context-overflow-shapes.test.ts
@@ -17,10 +18,31 @@ export function isWordedContextOverflow(status: unknown, message: unknown): bool
   return OPENAI_STYLE.test(m) || MISTRAL_STYLE.test(m);
 }
 
-// Intentionally narrow: never infer overflow from HTTP status or prose. The
-// adapters differ in which structured upstream details they retain.
+/** The harness's own verdict that a request that SUCCEEDED was really an overflow (z.ai: accepted an over-long
+ *  request; MiMo: trimmed the prompt and left no room to answer). See overflow-patterns.ts silentOverflowKind. */
+export class SilentContextOverflow extends Error {
+  readonly failureKind = 'too-long' as const;
+  constructor(readonly kind: 'accepted-over-window' | 'filled-window-no-room') { super('The provider accepted the request but the conversation fills the window.'); this.name = 'SilentContextOverflow'; }
+}
+
+/** Overflow by status first, wording second (plan §4; pi's overflow-module caveat). The structured shapes below stay
+ *  the precise path; this adds pi's provider wording table for everything they do not name, excluding rate-limit text. */
 export function isContextOverflow(error: unknown, providerId: string, providerType?: string): boolean {
   const e = (error as any)?.lastError ?? error as any;
+  if (e instanceof SilentContextOverflow) return true;
+  if (structuredContextOverflow(e, providerId, providerType)) return true;
+  if (!e || typeof e !== 'object') return false;
+  const status: number | undefined = e.statusCode ?? e.status;
+  if (status === 413) return true;   // HTTP 413 is a request-size overflow whatever the body says (pi, classifyFailure agrees)
+  let parsed: any;
+  try { parsed = typeof e.responseBody === 'string' ? JSON.parse(e.responseBody) : e.data; } catch { parsed = undefined; }
+  const message = parsed?.error?.message ?? parsed?.message ?? e.message;
+  return isOverflowWording(message, status) || isCerebrasBodylessOverflow(e.message, e.url);
+}
+
+// Intentionally narrow: the structured shapes each provider documents. Wording-only matches live in
+// overflow-patterns.ts and are applied by isContextOverflow above.
+function structuredContextOverflow(e: any, providerId: string, providerType?: string): boolean {
   if (!e || typeof e !== 'object') return false;
   if ([401, 402, 403, 429].includes(e.statusCode ?? e.status)) return false;
   let body: any;

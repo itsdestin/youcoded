@@ -1,6 +1,8 @@
 // Pure helpers for the sync-spaces subsystem. NO fs/os imports — keeps this
 // unit-testable without mocks (same rule as local-theme-synthesizer).
 
+import { PROVIDER_CAPS } from '../../shared/session-capabilities';
+
 // Why: a name created on macOS/Linux must not break a Windows device later.
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 const INVALID_CHARS = /[<>:"|?*\x00-\x1f/\\]/;
@@ -47,6 +49,24 @@ export const DEFAULT_IGNORES: string[] = [
   ...NEVER_SYNC,
 ];
 
+/**
+ * Personal-space folders that stay on this computer: everything of a provider whose conversations are not copied to other computers
+ * (PROVIDER_CAPS.syncsTranscript false; today Antigravity): its records (folder, tags, note), its names and any hand-off receipt.
+ * WHY: another computer could neither show nor open such a chat, and Destin does not want even its name to travel (after-walkthrough
+ * 2026-12-18, "i dont like"). WHY only providers that have a conversation file: one without (a terminal) has no records to keep.
+ * gitignore syntax; the inner "/" anchors it to the space root. Written to the Personal space's info/exclude only (git-transport init). What an
+ * earlier build already sent is taken out of the sync copy at the next sync, leaving the files on disk (git-transport stageAll).
+ */
+export const PERSONAL_KEPT_HERE: string[] = (Object.keys(PROVIDER_CAPS) as Array<keyof typeof PROVIDER_CAPS>)
+  .filter((p) => !PROVIDER_CAPS[p].syncsTranscript && PROVIDER_CAPS[p].hasTranscriptFile)
+  .flatMap((p) => [`Conversations/${p}/`, `ConversationNames/${p}/`, `Handoffs/${p}/`]);
+
+/** True for a Personal-space path inside one of those folders (or the folder itself). Forward or back slashes. */
+export function isPersonalKeptHere(relPath: string): boolean {
+  const rel = relPath.replace(/\\/g, '/');
+  return PERSONAL_KEPT_HERE.some((dir) => rel === dir.slice(0, -1) || rel.startsWith(dir));
+}
+
 /** Bare folder names DEFAULT_IGNORES skips wherever they appear ('build/' →
  *  'build'). WHY: the sync watcher's `ignored` check is synchronous, so it
  *  cannot ask git about a folder the moment one appears. These names cover the
@@ -64,8 +84,8 @@ export const DEFAULT_IGNORED_DIR_NAMES: ReadonlySet<string> = new Set(
  *  simple '*' globs match against the basename. Why: backups must scrub the
  *  same secrets/junk the sync layer scrubs — a narrower filter here would leak
  *  keys into backups that sync deliberately never transports. */
-export function isIgnoredPath(relPath: string): boolean {
-  return matchesAny(relPath, DEFAULT_IGNORES);
+export function isIgnoredPath(relPath: string, isDirectory = true): boolean {
+  return matchesAny(relPath, DEFAULT_IGNORES, isDirectory);
 }
 
 // "name (from Laptop, 2026-07-03).ext" → "name.ext" (see conflictCopyName).
@@ -78,13 +98,16 @@ export function isNeverSyncPath(relPath: string): boolean {
   return matchesAny(relPath, NEVER_SYNC) || matchesAny(relPath.replace(CONFLICT_SUFFIX, ''), NEVER_SYNC);
 }
 
-function matchesAny(relPath: string, patterns: string[]): boolean {
+function matchesAny(relPath: string, patterns: string[], isDirectory = true): boolean {
   const segments = relPath.split(/[\\/]/).filter(Boolean);
   const base = segments[segments.length - 1] ?? '';
   for (const pattern of patterns) {
     if (pattern.endsWith('/')) {
       const dir = pattern.slice(0, -1);
-      if (segments.slice(0, -1).includes(dir) || base === dir) return true;
+      // WHY: a trailing-slash pattern matches folders only, so a plain FILE
+      // named 'build' or 'target' must not be treated as ignored (sync and the
+      // Drive backup carry it; the iCloud backup used to drop it).
+      if (segments.slice(0, -1).includes(dir) || (isDirectory && base === dir)) return true;
     } else if (pattern.includes('*')) {
       const re = new RegExp(`^${pattern.split('*').map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
       if (re.test(base)) return true;

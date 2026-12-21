@@ -156,7 +156,7 @@ function fromPersisted(p: PersistedComment): DocComment {
     resolvedBy: resolution?.by ?? null,
     resolvedAt: resolution?.at ?? null,
     status: p.status,
-    // T14 fix (docs/active/specs/2026-09-26-doc-comments-build-design.md
+    // T14 fix (docs/archive/specs/2026-09-26-doc-comments-build-design.md
     // §2.2/§2.3): this used to be threaded through ONLY for a still-pending
     // local draft (see the field's own comment below) — a comment that had
     // already round-tripped through the server lost its prefix/suffix/
@@ -767,6 +767,11 @@ function nextLocalSuffix(): string {
  *  text — see `commitDraft`'s own WHY for why that window now lasts the
  *  WHOLE time a draft is being composed, not just its first keystroke. */
 const pendingLocalIds = new Set<string>();
+// WHY: ids whose docComments:add is currently in flight. pendingLocalIds only
+// clears after the reply, so a second commit (click-away, viewer closing)
+// during that window re-sent the add, got 'duplicate-id' from main, and showed
+// a false error on a comment that was actually saved.
+const addsInFlight = new Set<string>();
 
 /** Data-loss bug fix (Destin, 2026-09-28 — "comment text gets changed/
  *  truncated/erased after saving"): `setCommentText` used to re-arm a 400ms
@@ -907,6 +912,7 @@ export function addComment(
 function persistNewComment(id: string): void {
   const comment = findComment(id);
   if (!comment || !comment.text.trim()) return;
+  if (addsInFlight.has(id)) return; // WHY: first add already on its way (see addsInFlight)
   const ipc = getIpc();
   if (!ipc) return; // no bridge (unit test / no preload) — stays local-only
   const path = comment.path;
@@ -917,7 +923,9 @@ function persistNewComment(id: string): void {
     prefix: comment.selectorPrefix, suffix: comment.selectorSuffix, occurrence: comment.selectorOccurrence,
   });
   const sentText = comment.text;
+  addsInFlight.add(id);
   void callMutation(() => ipc.add(path, selector, comment.text, comment.author, projectRoot, id)).then((res) => {
+    addsInFlight.delete(id);
     if (res.ok) {
       pendingLocalIds.delete(id);
       // 2026-09-27: a docx/xlsx target may have STRIPPED XML-illegal control
@@ -1146,7 +1154,7 @@ function removeComment(id: string): void {
 }
 
 /** Edit a comment's own note text. E-2 (Destin's decisions,
- *  docs/active/design/2026-09-24-doc-comments/doc-comments.edit-delete.
+ *  docs/archive/design/2026-09-24-doc-comments/doc-comments.edit-delete.
  *  questions.answers.json): anyone's comment can be edited, not only its
  *  author's — no `by` argument, unlike resolve/reopen. Same optimistic-
  *  update / rollback / inline-error shape as every other mutation here. */
@@ -1295,7 +1303,7 @@ export interface DocCommentsApi {
   resolveComment: typeof resolveComment;
   reopenComment: typeof reopenComment;
   removeComment: typeof removeComment;
-  /** Edit/delete build (E-1..E-6, docs/active/design/2026-09-24-doc-comments/
+  /** Edit/delete build (E-1..E-6, docs/archive/design/2026-09-24-doc-comments/
    *  doc-comments.edit-delete.questions.answers.json). */
   editComment: typeof editComment;
   editReply: typeof editReply;
@@ -1360,6 +1368,7 @@ export function useDocComments(path: string, projectRoot?: string): DocCommentsA
  *  relying on every case picking a never-before-used path. */
 export function __resetDocCommentsStoreForTest(): void {
   pendingLocalIds.clear();
+  addsInFlight.clear();
   commentKeyIndex.clear();
   keySnapCache.clear();
   keyGeneration.clear();

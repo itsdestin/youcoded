@@ -29,11 +29,11 @@ function switchedModelLabel(model: string): string {
  *
  * `live: false` is a page replayed from disk, i.e. HISTORY. It returns nothing
  * for conditions that only mean something while a turn is running: heartbeats and
- * progress payloads, `session-error`, `replay-complete` and the /clear gauge
- * re-base. Native compaction boundaries DO replay; CC resume summaries do not.
+ * progress payloads, `replay-complete` and the /clear gauge re-base. (`session-error`
+ * DOES replay: the host saves it so a reopened chat keeps its error note; the page
+ * merge only keeps it when nothing newer follows.) Native compaction boundaries DO replay; CC resume summaries do not.
  * Replaying "the model is thinking" from disk would park a turn that finished
- * hours ago, and replaying an error would re-raise a banner the user already
- * moved past. The one heartbeat-shaped event that DOES replay is the saved retry
+ * hours ago. The one heartbeat-shaped event that DOES replay is the saved retry
  * marker (`dropPart`): it shapes what the answer is, so history applies it too.
  * The bookkeeping half of `compact-summary` (what the summarize call
  * cost, the window it left behind) DOES replay, so totals survive a reopen.
@@ -42,6 +42,15 @@ function switchedModelLabel(model: string): string {
  * the renderer has never handled, and a future producer may add one: a screen
  * must ignore what it does not know, never throw inside an IPC listener.
  */
+/** Failure kinds/codes (main/providers/provider-failure.ts FailureKind 'temporary', which also
+ *  covers 'no-internet', 'load-busy' and rate limits; provider-error-code.ts sign-in codes) whose
+ *  saved note would be stale on a later reopen. An absent kind (older host) is NOT transient. */
+const TRANSIENT_ERROR_KINDS = new Set(['temporary']);
+const TRANSIENT_ERROR_CODES = new Set(['no-internet', 'chatgpt-signin-expired', 'chatgpt-signin-required']);
+function isTransientSavedError(kind?: string, code?: string): boolean {
+  return (!!kind && TRANSIENT_ERROR_KINDS.has(kind)) || (!!code && TRANSIENT_ERROR_CODES.has(code));
+}
+
 export interface EventToActionOptions {
   /** A live stream (true) or a history page (false). See above. */
   live: boolean;
@@ -258,9 +267,16 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
         status: ev.data.backgroundTask.status,
         summary: ev.data.backgroundTask.summary,
         result: ev.data.backgroundTask.result,
+        ending: ev.data.backgroundTask.ending,
         exitCode: ev.data.backgroundTask.exitCode,
         parentAgentToolUseId: ev.data.parentAgentToolUseId,
       } as ChatAction];
+
+    case 'peer-delivery':
+      // Claude Code's hidden notice of what became of a message Claude sent to another session: it only
+      // changes the sender's card (state/peer-delivery-fact.ts), so it replays from a page too.
+      if (!ev.data?.msgId || !ev.data.state) return [];
+      return [{ type: 'PEER_DELIVERY', sessionId, msgId: ev.data.msgId, state: ev.data.state } as ChatAction];
 
     case 'replay-complete':
       // End of a transcript replay: reap cards the history left 'running'.
@@ -307,10 +323,17 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
 
     case 'session-error':
       // Native runtime only: a provider/stream failure. Ends the turn and raises
-      // the 'error' banner. LIVE only: replaying it would re-raise a banner for a
-      // failure the user already saw. (Accepted consequence: its usage does not
-      // replay, so a resumed session's totals are short by a failed turn.)
-      if (!opts.live) return [];
+      // the 'error' banner. WHY it replays from history too (2026-12-21): the
+      // host now saves it, and a reopened chat whose last turn failed must show
+      // the same note. Safe because (a) the scratch replay in HISTORY_PAGE_LOADED
+      // clears it again when any newer event follows, exactly like live, and (b)
+      // only the NEWEST page's banner is carried onto the session there.
+      // WHY skip transient failures on history only (2026-12-21): a saved "no internet",
+      // rate-limit/overload or expired-sign-in note describes a problem that is usually
+      // gone by the next day; a reopened chat showing it would be a stale alarm. What the
+      // user must still act on (key rejected, credit short, refused, too long) replays.
+      // The error stays on disk; only the replay is skipped. Live is never filtered.
+      if (!opts.live && isTransientSavedError(ev.data.errorKind, ev.data.errorCode)) return [];
       return [{
         type: 'NATIVE_SESSION_ERROR',
         sessionId,
@@ -385,7 +408,8 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
       // of those unless this screen actually has a live /compact pending.
       const recorded = (!opts.live && opts.restoreCompaction === true) || ev.data.contextUsedAfter !== undefined || ev.data.contextUsedBefore !== undefined
         || ev.data.usage !== undefined || ev.data.autoCompaction !== undefined
-        || ev.data.retainedFromUuid !== undefined || ev.data.compactionRecord !== undefined || ev.data.operationId !== undefined;
+        || ev.data.retainedFromUuid !== undefined || ev.data.compactionRecord !== undefined || ev.data.operationId !== undefined
+        || ev.data.boundary !== undefined;
       if (recorded || (opts.live && opts.allowLegacyCompaction === true && opts.compactionPending)) {
         out.push({
           type: 'COMPACTION_COMPLETE',
@@ -400,11 +424,12 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
           markerId: `compact-done-${uuid}`,
           // The harness's own pair wins where it exists. The statusline is Claude
           // Code's and a NATIVE session never writes it.
-          afterContextTokens: ev.data.contextUsedAfter ?? opts.fallbackContextTokens ?? null,
-          beforeContextTokens: ev.data.contextUsedBefore,
+          afterContextTokens: ev.data.contextUsedAfter ?? ev.data.boundary?.tokensAfter ?? opts.fallbackContextTokens ?? null,
+          beforeContextTokens: ev.data.contextUsedBefore ?? ev.data.boundary?.tokensBefore,
           // Summary text makes the marker click-to-expand.
           ...(ev.data.summary ? { summary: ev.data.summary } : {}),
           ...(ev.data.autoCompaction ? { auto: true } : {}),
+          ...(ev.data.boundary ? { ccTrigger: ev.data.boundary.trigger } : {}),
           // Native only: where the kept tail starts, so only older messages dim.
           ...(ev.data.retainedFromUuid !== undefined ? { retainedFromUuid: ev.data.retainedFromUuid } : {}),
         } as ChatAction);

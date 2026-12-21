@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { parseInkSelect, menuToButtons } from '../src/shared/ink-select-parser';
+import fs from 'fs';
+import path from 'path';
+import { parseInkSelect, menuToButtons, HELD_MESSAGE_TITLE } from '../src/shared/ink-select-parser';
+import { cardTitleFor, cardDescriptionFor } from '../src/shared/prompt-card-rules';
+import { replay } from './popup-bench/bench-lib';
 
 describe('ink-select-parser', () => {
   describe('parseInkSelect', () => {
@@ -534,5 +538,44 @@ describe('prompt card description on a narrow terminal (no blank rows)', () => {
       "Claude Code'll be able to read, edit, and execute files here.",
       'Security guide',
     ].join('\n'));
+  });
+});
+
+// Claude Code holds a message from a session in another permission mode and asks with an unnumbered, footerless
+// dialog. Real capture (Claude Code 2.1.336, fake API): tests/fixtures/popup-corpus/held-peer-message.json.
+describe('held message from another session', () => {
+  async function heldScreen(): Promise<string> {
+    const fx = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'popup-corpus', 'held-peer-message.json'), 'utf8'));
+    const segs = await replay(fx);
+    const seg = segs.find((s) => s.state === 'popup');
+    if (!seg) throw new Error('capture has no popup stretch');
+    return seg.screen;
+  }
+
+  it('becomes a mid-session card titled for what it is, with both choices as verified-arrow buttons', async () => {
+    const screen = await heldScreen();
+    const menu = parseInkSelect(screen)!;
+    expect(menu.title).toBe(HELD_MESSAGE_TITLE);
+    expect(cardTitleFor(menu, false, screen)).toEqual({ title: HELD_MESSAGE_TITLE, generic: false });
+    const buttons = menuToButtons(menu);
+    expect(buttons.map((b) => b.label)).toEqual(['Deny — drop it and tell the sender it was declined', 'Deliver this message to Claude']);
+    expect(buttons.every((b) => b.pick)).toBe(true);
+  });
+
+  it('describes the sender by name and shows the message, not the socket path or dashed rules', async () => {
+    const screen = await heldScreen();
+    const menu = parseInkSelect(screen)!;
+    const text = cardDescriptionFor(menu, HELD_MESSAGE_TITLE)!;
+    expect(text).toContain('Your session "youcoded-dev-d0" sent Claude a message');
+    expect(text).toContain('Second line of the test body, so the preview has more than one line.');
+    expect(text).toContain('Deliver sends the whole message');
+    expect(text).not.toMatch(/uds:|cc-socks|╌/);
+  });
+
+  it('gets no card while the message box is still on screen (a reply quoting the dialog)', async () => {
+    const screen = await heldScreen();
+    const quoted = `${screen}\n${'─'.repeat(60)}\n❯ \n${'─'.repeat(60)}`;
+    const menu = parseInkSelect(quoted);
+    expect(menu === null || cardTitleFor(menu, false, quoted) === null).toBe(true);
   });
 });

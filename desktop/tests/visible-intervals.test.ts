@@ -19,7 +19,8 @@ import { RENDERER, readStripped, assertScopeIsPopulated, assertPatternMatches } 
 // an allowlist and not a ban. Adding a NEW entry should take the same thought as
 // gating the timer instead.
 const TIMER = /\bsetInterval\(/;
-const GATED = /document\.hidden|visibilityState|visibilitychange|useVisibleInterval/;
+// watchParticleGate (components/particle-gate.ts) checks visibilityState itself, plus window focus on desktop.
+const GATED = /document\.hidden|visibilityState|visibilitychange|useVisibleInterval|watchParticleGate/;
 
 // Path relative to src/renderer → one-line reason it is allowed to tick unseen.
 const ALLOWLIST: Record<string, string> = {
@@ -37,6 +38,7 @@ const ALLOWLIST: Record<string, string> = {
   'state/account-context.tsx': 'account refresh every 15 minutes — negligible',
   'dev/workbench/compare/registry.tsx': 'workbench-only, never in the shipped app',
   'dev/workbench/mock-shim.ts': 'workbench-only fake backend, never in the shipped app',
+  'dev/workbench/fixtures/kit-pieces-page.ts': 'workbench-only, never in the shipped app: says its demo menu is open, only while it is',
 };
 
 function walk(dir: string): string[] {
@@ -55,6 +57,7 @@ describe('renderer intervals are visibility-gated or allowlisted with a reason',
   assertScopeIsPopulated(files, 300);
   assertPatternMatches(TIMER, 'const id = window.setInterval(() => tick(), 500);', 'a setInterval call');
   assertPatternMatches(GATED, "document.addEventListener('visibilitychange', onVis);", 'a visibilitychange listener');
+  assertPatternMatches(GATED, 'const stopGate = watchParticleGate(onRun, true);', 'the particle gate');
 
   const timerFiles = files.filter((f) => TIMER.test(readStripped(f))).map(rel);
 

@@ -62,7 +62,8 @@ function writeCache(data: CacheFile): void {
 function fetchRemote(url: string, redirectsLeft = 5): Promise<string> {
   return new Promise((resolve, reject) => {
     const req = https.get(url, { headers: { 'User-Agent': 'YouCoded' }, timeout: FETCH_TIMEOUT_MS }, (res: any) => {
-      if (res.statusCode === 301 || res.statusCode === 302) {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
+        // WHY: 303/307/308 are redirects too; before, they fell through and cached an empty body.
         if (redirectsLeft <= 0) { reject(new Error('Too many redirects')); return; }
         const redirect = res.headers?.location;
         if (!redirect) { reject(new Error('Redirect without location')); return; }
@@ -73,9 +74,11 @@ function fetchRemote(url: string, redirectsLeft = 5): Promise<string> {
         reject(new Error(`HTTP ${res.statusCode}`));
         return;
       }
-      let body = '';
-      res.on('data', (chunk: Buffer) => { body += chunk.toString(); });
-      res.on('end', () => resolve(body));
+      // WHY: decoding each chunk separately garbles characters (em dash, emoji) split
+      // across chunks; collect raw bytes and decode once at the end.
+      const chunks: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => { chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)); });
+      res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     });
     req.on('error', (err: Error) => reject(err));
     req.on('timeout', () => { req.destroy(); reject(new Error('Timeout')); });

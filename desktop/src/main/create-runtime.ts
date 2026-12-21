@@ -8,11 +8,11 @@
 // (main/platform.ts), and the profile folder / app version arrive as plain values.
 // tests/create-runtime.test.ts proves nothing reachable from this file imports Electron.
 import type { ToolServices } from './harness/tools/types';
+import { createNamingIdentity } from './naming-identity';
 import { returnToApp } from './headless/host-bridge';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { generateText } from 'ai';
 import { hasRealTitle } from '../shared/session-title';
 import type { SessionProvider } from '../shared/types';
 import { isLocalEndpoint, type ModelBinding } from '../shared/provider-types';
@@ -40,6 +40,8 @@ import { IMAGE_CACHE_DIR_NAME } from './harness/image-support';
 import { createResizeService } from './image-resize-service';
 import { SpecialistCatalog } from './harness/specialists/catalog';
 import type { ProfileProviderType } from './harness/capability-profile';
+import { helperReasoning, optionsKeyOf } from './harness/reasoning';
+import type { ReasoningFacts } from '../shared/reasoning-types';
 import { PermissionStore } from './harness/permission-store';
 import { StepGuardSettings } from './harness/step-guard-settings';
 import { ContextSettingsStore } from './harness/context-settings-store';
@@ -65,6 +67,17 @@ import { SessionRecords } from './session-record';
 import { setOutsideCommentsModeLookup } from './cc-outside-comments';
 import { setBrowserModeLookup } from './assistant-browser/browser-client';
 import { AudienceFills } from './audience-fill';
+import { AgyManager } from './agy/manager';
+import { AgySkillsSync } from './agy/skills-sync';
+import { AgyUsageReader } from './agy/usage';
+import { AgyReporterPlugin } from './agy/reporter-plugin';
+import { AgyReportChannel } from './agy/report-channel';
+import { onPluginRegistryChanged } from './claude-code-registry';
+import { AgyModelCache, AGY_MODELS_FILE } from './agy/model-cache';
+import { AGY_LAST_STATE_FILE } from './agy/last-state';
+import { AgyStore } from './agy/store';
+import { AgyOrphanGroups, AGY_GROUPS_DIR } from './agy/orphan-groups';
+import { log } from './logger';
 
 export interface CreateRuntimeDeps {
   /** The profile folder (Electron's userData in the app). Every private file lives under it. */
@@ -76,6 +89,8 @@ export interface CreateRuntimeDeps {
   /** main.ts's Sign in with ChatGPT account (its file reader stays alive under the kill
    *  switch; the switch itself is applied HERE, exactly as registerIpcHandlers did). */
   chatgptAuth?: ChatGptAuth | null;
+  /** False only for the installed app; absent = a test copy or the phone backend, which may not change the computer's Antigravity sign-in. */
+  agyAccountLocked?: boolean;
   /** The session list, read for names only (title checks). Structural so this file needs
    *  no import of session-manager (which pulls in Electron). */
   sessionManager: {
@@ -90,7 +105,7 @@ export interface CreateRuntimeDeps {
 
 /** The slice of the runtime the phone door (RemoteServer) reads. */
 export type RemoteNativeRuntime = Pick<NativeRuntime,
-  'nativeHost' | 'providerRegistry' | 'modelCatalog' | 'engineManager' | 'modelManager' | 'searchKeyStore'
+  'nativeHost' | 'agy' | 'providerRegistry' | 'modelCatalog' | 'engineManager' | 'modelManager' | 'searchKeyStore'
   | 'searchService' | 'permissionStore' | 'stepGuardSettings' | 'contextSettings' | 'specialistCatalog'
   | 'chatgptAuth' | 'claudeAccount' | 'openRouterSignIn' | 'resolvePortableModel'
   // WHY sessionState (2026-09-30 one-core R3-7): the artifact channels match a session's files to its conversation
@@ -125,6 +140,8 @@ export interface NativeRuntime {
   imagePreparer: ImagePreparer;
   specialistCatalog: SpecialistCatalog;
   nativeHost: NativeSessionHost;
+  /** Antigravity (`agy`) chats: no PTY, no native host. Owned here so the computer's door and a phone's reach the same instance. */
+  agy: AgyManager;
   modelManager: ModelManager;
   namingSettings: NamingSettings;
   sessionNamer: ReturnType<typeof createSessionNamer>;
@@ -160,7 +177,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   const liveNameForTitleCheck = (desktopId: string): string | undefined =>
     sessionState.provisionalResumeTitles.forTitleCheck(desktopId, sessionManager.getSession(desktopId)?.name);
 
-  // --- Native runtime stack (Phase 1 Plan A, Task 9) ---
+  // --- Native runtime stack ---
   // NativeHome is the single writer for ~/.youcoded/; SecretsStore keeps API
   // keys in Electron's safeStorage-encrypted userData (NOT in the syncable home
   // dir). ProviderRegistry.init() seeds the built-in providers under the file
@@ -188,6 +205,9 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // keeps serving whatever version is on disk, so a model needing a newer llama.cpp
   // just looks like a broken app.
   void engineManager.autoUpdateOnLaunch();
+  // Round 2 (c): look at the added model folders once, in the background, so the first Settings open draws
+  // from memory instead of waiting on a drive.
+  engineManager.warmFolders();
   // Sign in with ChatGPT — the kill switch (§6). `chatgptForUi` is what the
   // registry, the catalog, the four handlers and the remote WS cases see: null
   // under YOUCODED_CHATGPT=0 so the plan's row and models vanish and every
@@ -216,9 +236,10 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // WHY (Destin, final review Q-12): on the phone, bring YouCoded back from the browser when OpenRouter's
     // sign-in ends. returnToApp does nothing unless the Android app started this backend (no host socket).
     onBrowserDone: returnToApp,
-    acceptKey: async (key) => {
+    acceptKey: async (key, stillWanted) => {
       const check = await providerRegistry.testConnection('openrouter', key);
-      if (check.verdict !== 'rejected') await providerRegistry.setKey('openrouter', key, 'browser');
+      // WHY: the check is a network trip; if Cancel or the timeout landed during it, do not save.
+      if (check.verdict !== 'rejected' && stillWanted()) await providerRegistry.setKey('openrouter', key, 'browser');
       return check;
     },
   });
@@ -234,7 +255,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // "Check for new models" also asks the ChatGPT plan for its current list.
     ...(chatgptForUi ? { refreshChatgpt: () => chatgptForUi.refreshModels() } : {}),
   });
-  // WebSearch stack (Phase 2 Plan B): keys live in SecretsStore, the ref map in
+  // WebSearch stack: keys live in SecretsStore, the ref map in
   // ~/.youcoded/search-providers.json (via NativeHome). SearchChain caches the
   // patchable backend chain under userData — the SAME cache-dir convention as
   // ModelCatalog/CuratedCatalog (both take userDataDir). The
@@ -273,7 +294,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // line — the normal case for almost every install.
   const mcpRegistry = new McpRegistry(nativeHome, secretsStore);
   const mcpManager = new McpManager({ registry: mcpRegistry, connectionFactory: createConnection });
-  // Task 4 (plan 1c) — the real per-cwd specialist catalog: reads personal
+  // Task 4 — the real per-cwd specialist catalog: reads personal
   // (~/.youcoded/specialists/), Claude-Code user-level (~/.claude/agents/),
   // and each project's own .claude/agents/, merged with the four built-ins.
   // ONE instance for the app's whole life, shared by every project folder —
@@ -293,12 +314,18 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   const imagePreparer = new ImagePreparer(path.join(userDataDir, IMAGE_CACHE_DIR_NAME), createResizeService().resize);
   // WHY a startup sweep (card #66 f): copies were never deleted, up to 10 MB per provider switch.
   void imagePreparer.sweepStale().catch(() => { /* best-effort cleanup */ });
+  // What the catalogs say about how a model thinks (levels, default, off-switch), or null. cacheOnly: this
+  // is read at a request and for the picker, never worth waiting on the network for; the context lookup
+  // at session start has already filled the cache for a hosted model.
+  const reasoningFactsFor = async (binding: ModelBinding): Promise<ReasoningFacts | null> => {
+    try { return await modelCatalog.reasoningFactsFor(binding, await providerRegistry.list(), { cacheOnly: true }); } catch { return null; }
+  };
   const nativeHost = new NativeSessionHost(
     new SessionStore(nativeHome),
     // Pass the per-turn opts (e.g. serialToolCalls for small local models) straight through.
     (binding, opts) => providerRegistry.languageModel(binding, opts),
     // Context-window sizing AND the engine's real parallel-slot count, from
-    // ONE closure. Fix pass 2 (Task 13): the first fix threaded contextLength
+    // ONE closure. Fix pass 2: the first fix threaded contextLength
     // and totalSlots through two SEPARATE closures that shared one /props
     // reading via a module-scoped `lastLocalSlotReading` variable — correct
     // only if native-session-host.ts always awaited them back-to-back for the
@@ -313,22 +340,26 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // remote/API models keep the catalog's context number and report
     // totalSlots: null (hosted concurrency is a flat constant, not
     // engine-measured — see capability-profile.ts's CLOUD_DEFAULT).
-    async (binding) => {
+    async (binding, mode) => {
       const providers = await providerRegistry.list();
       const p = providers.find((x) => x.id === binding.providerId);
       if (p?.type === 'local-engine') return engineManager.effectiveContextWindow(binding.modelId);
+      // Card #342: ChatGPT and OpenRouter chats each keep their own size. `mode` is the
+      // chat's saved size; without one (a new chat, or one from before this existed)
+      // the default for new chats applies, and is reported back so the host saves it.
+      const contextMode = p?.type === 'chatgpt' || p?.type === 'openrouter' ? (mode ?? contextSettings.read()[p.type]) : undefined;
       // WHY cacheOnly for a custom endpoint: its rows come from models.dev or its own /models, and
       // a session start must never wait on either — an unknown window falls back to the profile's
       // assumption until the picker or Providers screen has loaded the list (custom-providers plan C-1).
       const cacheOnly = p?.type === 'openai-compatible';
-      const contextLength = await modelCatalog.contextLengthFor(binding, providers, { cacheOnly });
+      const contextLength = await modelCatalog.contextLengthFor(binding, providers, { cacheOnly, mode: contextMode });
       // The published per-reply output maximum, for providers/output-cap.ts (same cache rule).
       const maxOutputTokens = await modelCatalog.maxOutputTokensFor(binding, providers, { cacheOnly });
       // A custom endpoint on this computer (Ollama, LM Studio): its unknown window is assumed 32k, not 250k.
       if (p?.type === 'openai-compatible' && p.baseUrl) return { contextLength, totalSlots: null, maxOutputTokens, onThisComputer: isLocalEndpoint(p.baseUrl) };
-      return { contextLength, totalSlots: null, maxOutputTokens };
+      return { contextLength, totalSlots: null, maxOutputTokens, contextMode };
     },
-    // Provider TYPE resolver (Task 5): the host picks a CapabilityProfile from
+    // Provider TYPE resolver: the host picks a CapabilityProfile from
     // this. Unknown provider → null, so the host falls back to a cloud-safe
     // default. ProviderType and ProfileProviderType are the same union today.
     async (binding) => {
@@ -392,7 +423,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       const hit = models.find((m) => m.providerId === binding.providerId && m.id === binding.modelId);
       return hit?.supportsVision ?? null;
     },
-    // Price resolver (Task 11, spec §5): reads the SAME catalog the model
+    // Price resolver: reads the SAME catalog the model
     // picker shows, so the price the user sees when choosing a model is the
     // price the session-cost chip charges. Short-circuits local-engine before
     // touching the catalog — a model running on this machine costs nothing to
@@ -463,6 +494,9 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // up can never disagree. It throws when ChatGPT is signed out; the host
     // treats that as a fallback to ordinary reconstruction.
     { acceptedHistory, continuationIdentityFor: (binding) => providerRegistry.continuationIdentity(binding) },
+    // Thinking facts (16th param): what the catalogs say about this model's levels and off-switch. The
+    // same lookup the chat-title helper below uses, so both read one answer.
+    (binding) => reasoningFactsFor(binding),
   );
 
   // admin-password: the password card's app-start wiring and its quit teardown
@@ -528,12 +562,10 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // Store identity for a live session, or null when it is not knowable yet.
   // Native ids are identity-mapped into sessionIdMap; a CC session only
   // becomes identifiable once a hook event has told us its Claude id.
-  const namingIdentity = (sessionId: string): { provider: string; storeId: string } | null => {
-    const resolved = sessionState.sessionIdMap.get(sessionId) || sessionId;
-    if (nativeHost.isNativeSessionId(resolved)) return { provider: 'native', storeId: resolved };
-    if (sessionState.sessionIdMap.has(sessionId)) return { provider: 'claude', storeId: resolved };
-    return null;
-  };
+  // WHY isNative (live, in memory) and not isNativeSessionId (hitch audit 2026-11-29): the namer asks this on every
+  // streamed event, and isNativeSessionId walks the whole native sessions folder for every Claude Code id
+  // (naming-identity.ts has the measurement).
+  const namingIdentity = createNamingIdentity({ sessionIdMap: sessionState.sessionIdMap, isLiveNative: (id) => nativeHost.isNative(id) });
 
   // Serialize local title projections with manual renames. This is NOT the
   // cross-process sidecar lock: no filesystem lock is held across store awaits.
@@ -619,7 +651,16 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // path, which is why nothing is caught here.
     generate: async (binding: ModelBinding, prompt: string) => {
       const model = await providerRegistry.languageModel(binding);
-      const { text } = await generateText({ model, prompt, abortSignal: AbortSignal.timeout(15_000) });
+      // WHY (launch speed, 2026-12-01): `ai` loads here on the first naming call, not at app start.
+      const { generateText } = await import('ai');
+      // A title is a helper: it runs at the lowest thinking the model allows (Destin, 2026-12-18), so
+      // thinking cannot spend the short answer's allowance. Nothing known about the model = nothing sent.
+      const providers = await providerRegistry.list();
+      const providerType = providers.find((x) => x.id === binding.providerId)?.type as ProfileProviderType | undefined;
+      const providerOptions = providerType
+        ? helperReasoning({ facts: (await reasoningFactsFor(binding)) ?? undefined, provider: providerType, modelId: binding.modelId, optionsKey: optionsKeyOf(model) })
+        : {};
+      const { text } = await generateText({ model, prompt, abortSignal: AbortSignal.timeout(15_000), ...(Object.keys(providerOptions).length > 0 ? { providerOptions: providerOptions as any } : {}) });
       return text;
     },
     // The free lane for a Claude Code session with no separately chosen naming
@@ -664,7 +705,13 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // that owns them (never copied); every other fact is folded from the events publish carries.
   const records = new SessionRecords();
   const fills = new AudienceFills();
-  records.setLiveSource((sessionId) => (nativeHost.isNativeSessionId(sessionId)
+  // WHY isNative, not isNativeSessionId (hitch audit 2026-11-27): this source is read on EVERY event of EVERY
+  // session (note → summaryKeyOf) and for every session on each summary tick. isNativeSessionId falls back to a
+  // synchronous scan of the whole native sessions folder for any id that is not live — i.e. every Claude Code
+  // session — which was the app's biggest main-thread stall (lstat/readdir in the saved stall profiles). The
+  // queue and mode this returns exist only for a LIVE native session (queuedMessageIds is [] otherwise), so the
+  // in-memory live check is the exact question. "Was this id ever native" stays on click paths only.
+  records.setLiveSource((sessionId) => (nativeHost.isNative(sessionId)
     ? { queued: nativeHost.queuedMessageIds(sessionId), permissionMode: nativeHost.getPermissionMode(sessionId) }
     : null));
   // Card #207: an outside Word/Excel request in a chat Claude Code runs without asking (auto, skip permissions) has no card
@@ -673,25 +720,53 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // The Browser's form-submit ask is skipped only in Full Auto, so it reads the same live mode.
   setBrowserModeLookup((sessionId) => records.facts(sessionId)?.permissionMode);
 
+  // WHY remembered rules read the SAME store native writes: one "Always allow" list per project, one place to revoke it.
+  // Slice 4: the user's Claude skills follow them into Antigravity. `agy` below is the SAME lookup chats use; the sync only ever
+  // runs for someone who has started an Antigravity chat (see skills-sync.ts), so a Claude-only user's disk is never touched.
+  // The `.youcoded` folder is nativeHome.root.
+  let agyForSkills: AgyManager | null = null;
+  const skillsSync = new AgySkillsSync({ resolveAgy: async () => agyForSkills?.findAgy() ?? null, youcodedDir: nativeHome.root, log: (message, data) => log('WARN', 'AGY', message, data) });
+  const offRegistry = onPluginRegistryChanged(() => skillsSync.noteSkillsChanged());
+  // WHY the same late `agy` lookup as the skills sync: the limits must come from the very program the chats run.
+  const agyUsage = new AgyUsageReader({ findAgy: async () => agyForSkills?.findAgy() ?? null, log: (message, data) => log('WARN', 'AGY', message, data) });
+  // Sub-agent and web-search detail for Antigravity chats. Like the skills sync, it touches nothing until someone starts such a chat.
+  const agyReports = new AgyReportChannel(undefined, undefined, (message, data) => log('WARN', 'AGY', message, data));
+  const agyReporter = new AgyReporterPlugin({ resolveAgy: async () => agyForSkills?.findAgy() ?? null, youcodedDir: nativeHome.root, homeDir: os.homedir(), log: (message, data) => log('WARN', 'AGY', message, data) });
+  // WHY only the store is given the home folder: it adds `.youcoded` itself. Every other file goes straight into nativeHome.root, which is that folder.
+  const agy = new AgyManager({ accountLocked: deps.agyAccountLocked, dataDir: userDataDir, usage: agyUsage, skills: skillsSync, reporter: { plugin: agyReporter, channel: agyReports }, store: new AgyStore(path.dirname(nativeHome.root)), modelCache: new AgyModelCache(path.join(nativeHome.root, AGY_MODELS_FILE)), lastStateFile: path.join(nativeHome.root, AGY_LAST_STATE_FILE), orphanGroups: new AgyOrphanGroups(path.join(nativeHome.root, AGY_GROUPS_DIR)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) },
+    // "What the assistant was given": the disk half is read in the discovery worker, never on the thread that serves every window.
+    context: { scan: (cwd, home, plugins) => sessionDiscovery.agyContext(cwd, home, plugins) } });
+
+  agyForSkills = agy;
+
+  // WHY a delayed, unref'd sweep: it is a crash backstop (tool children of an `agy` the last run never got to close), so it must not
+  // delay the first screen; it only ever signals groups whose leader is already gone (orphan-groups.ts).
+  setTimeout(() => { void agy.sweepOrphans(); }, 5000).unref();
+
   return {
     nativeHome, permissionStore, stepGuardSettings, contextSettings, secretsStore, engineManager,
     chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, modelCatalog, claudeAccount,
-    searchKeyStore, searchService, imagePreparer, specialistCatalog, nativeHost, modelManager, namingSettings,
+    searchKeyStore, searchService, imagePreparer, specialistCatalog, nativeHost, agy, modelManager, namingSettings,
     sessionNamer, applyAutomaticTitle, queueTitle, publishNamingMode, resolvePortableModel,
     stampProviderTypes, sessionState, records, fills,
     onTitleApplied: (listener) => { titleListeners.push(listener); },
     cleanup: () => {
       openRouterSignIn.dispose();
+      offRegistry();
+      skillsSync.dispose();
+      agyReports.stop();
       // WHY: quit must wait for native transcript flush/MCP teardown as well as
       // engine stop. Start both now, isolating failures so neither skips the other.
       const nativeStopped = nativeHost.destroyAll().catch(() => {});
+      // WHY here: quit must leave no `agy acp` child behind.
+      const agyStopped = agy.destroyAll().catch(() => { /* benign: quit proceeds; a chat that would not close is reaped with the app */ });
       stopAdminPassword(); // refuse open password asks; final forget sweep
       // Awaited by the caller: never leave an orphaned llama-server on quit.
       const engineStopped = engineManager.stopAll().catch(() => {});
       sessionState.dispose();
       records.clear();
       fills.clear();
-      return Promise.all([nativeStopped, engineStopped]).then(() => {});
+      return Promise.all([nativeStopped, agyStopped, engineStopped]).then(() => {});
     },
   };
 }

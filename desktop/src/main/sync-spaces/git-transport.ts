@@ -1,5 +1,5 @@
 // desktop/src/main/sync-spaces/git-transport.ts
-// SyncTransport implementation over a HIDDEN git repo (spec §7).
+// SyncTransport implementation over a HIDDEN git repo.
 //
 // CRITICAL MECHANISM: we do NOT use `git init --separate-git-dir` — that writes
 // a `.git` FILE into the worktree, which would collide with a developer's own
@@ -11,7 +11,7 @@ import os from 'os';
 import path from 'path';
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
-import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES, conflictCopyName, isNeverSyncPath } from './guards';
+import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES, PERSONAL_KEPT_HERE, conflictCopyName, isNeverSyncPath, isPersonalKeptHere } from './guards';
 import { nextGcCounter } from './gc-policy';
 import { GITHUB_AUTH_ERROR_CODE } from '../github-client';
 import { matchGitCorruption, isNetworkFailureStderr, stderrTail, REPO_CORRUPT_ERROR_CODE } from '../sync-error-classifier';
@@ -157,7 +157,7 @@ const TMP_PACK_STALE_MS = 60 * 60 * 1000;
 // git --progress lines ("Receiving objects: 40% …") — noise in an error message.
 const PROGRESS_LINE = /^(remote: )?(Enumerating|Counting|Compressing|Receiving|Resolving|Unpacking|Total|Checking)\b/;
 const FETCH_STDERR_KEEP = 64 * 1024;
-const DEFAULT_GC_INTERVAL = 50;    // run a local git gc every 50th successful sync (spec §7)
+const DEFAULT_GC_INTERVAL = 50;    // run a local git gc every 50th successful sync
 // Bound the recursive size walk so a pathological repo can never hang the probe.
 // Both a total-entry cap AND a depth cap (belt-and-suspenders, matching
 // countFilesBounded): fs.Dirent.isSymbolicLink does NOT detect NTFS junctions,
@@ -501,7 +501,8 @@ export class GitTransport implements SyncTransport {
     // WHY: also covers repos created earlier on a phone, where info/ never existed.
     // (async: init runs on the main process, which must never block — main-blocking-calls.test.ts)
     await fs.promises.mkdir(path.join(gd, 'info'), { recursive: true });
-    await fs.promises.writeFile(path.join(gd, 'info', 'exclude'), DEFAULT_IGNORES.join('\n') + '\n');
+    const ignores = space.kind === 'personal' ? [...DEFAULT_IGNORES, ...PERSONAL_KEPT_HERE] : DEFAULT_IGNORES;
+    await fs.promises.writeFile(path.join(gd, 'info', 'exclude'), ignores.join('\n') + '\n');
   }
 
   async hasRemote(space: SyncSpace): Promise<boolean> {
@@ -603,7 +604,7 @@ export class GitTransport implements SyncTransport {
         const auth = classifyGitAuthFailure(retry.stderr, retry.tokenUsed);
         if (auth) throwAuthFailure(auth);
         this.throwIfCorrupt(space, 'push', retry);
-        // Offline stays silent by design (spec §13), and so does "nothing to
+        // Offline stays silent by design, and so does "nothing to
         // push yet" (a fresh space with zero commits ever — git refuses the
         // push because local `main` doesn't exist as a ref at all). Every
         // OTHER push refusal (deleted repo, server-side hook, …) surfaces with
@@ -771,7 +772,7 @@ export class GitTransport implements SyncTransport {
     return { held, send: true, commit: head.stdout.trim() };
   }
 
-  /** Commit local pending, fetch, merge. Convergent conflict rule (spec §8):
+  /** Commit local pending, fetch, merge. Convergent conflict rule:
    *  REMOTE wins the canonical filename; LOCAL content is preserved as a
    *  visible conflict copy. Both devices converge to identical trees. */
   async pull(space: SyncSpace): Promise<PullResult> {
@@ -817,13 +818,13 @@ export class GitTransport implements SyncTransport {
     const fetch = await this.fetchOrigin(space);
     if (fetch.code !== 0) {
       // Auth refusals must NOT masquerade as offline: "offline" is silent by
-      // design (spec §13), so an expired/revoked credential would read as a
+      // design, so an expired/revoked credential would read as a
       // healthy-but-idle device forever. Same for corruption (2026-07-30 spec).
       // Every remaining fetch failure keeps the never-block offline contract.
       const auth = classifyGitAuthFailure(fetch.stderr, fetch.tokenUsed);
       if (auth) throwAuthFailure(auth);
       this.throwIfCorrupt(space, 'fetch', fetch);
-      return { updated: false, conflictCopies: [], contacted: false }; // offline — never block (spec §13)
+      return { updated: false, conflictCopies: [], contacted: false }; // offline — never block
     }
     // Every return below follows a fetch that exited 0: origin was reached,
     // whatever the local merge then decides. Stamped once here so no branch
@@ -909,6 +910,12 @@ export class GitTransport implements SyncTransport {
         this.assertLocalOk(space, 'ls-files', staged);
         const sides = new Set(staged.stdout.split('\0').filter(Boolean).map((e) => e.split(/\s+/)[2]));
         if (sides.size === 0) throw new Error(`no conflict stages listed for ${rel}`);
+        if (space.kind === 'personal' && isPersonalKeptHere(rel)) {
+          // WHY: a computer on an older build changed a file this one already took out of the sync copy. It stays out: the repo keeps the
+          // removal, and this computer's own bytes (held across the pull, holdUnmanaged) go back at their own name, never as a "(from …)" copy.
+          this.assertLocalOk(space, 'rm', await this.git(space, ['rm', '--cached', '-q', '--ignore-unmatch', '--', rel]));
+          continue;
+        }
         if (isNeverSyncPath(rel)) {
           // WHY: a "(from …)" copy of a secret would be a NEW file carrying
           // this device's secret into the merge commit. The repo takes the
@@ -1006,6 +1013,16 @@ export class GitTransport implements SyncTransport {
   private async stageAll(space: SyncSpace): Promise<ExecResult> {
     const add = await this.git(space, ['add', '-A']);
     if (add.code !== 0) return add;
+    // WHY only with something to take out: `git rm` given no paths refuses ("No pathspec was given"), and a refusal here stops the commit, so an
+    // empty list (no provider left whose chats stay on this computer) would stop every Personal-space sync.
+    if (space.kind === 'personal' && PERSONAL_KEPT_HERE.length > 0) {
+      // WHY: ignoring a folder does not take back what git already tracks, so records and names an earlier build sent kept travelling. Taking
+      // them out of the index (never off the disk) makes the next commit remove them from the sync copy. Every pull stages first, so a
+      // computer has taken its own copies out before another computer's removal can reach it, and git then leaves its files alone.
+      const kept = await this.git(space, ['rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', ...PERSONAL_KEPT_HERE.map((d) => d.slice(0, -1))]);
+      // Not lock-benign either way: callers treat a non-zero result like a lost `add` race, and must not commit the leftovers' changes.
+      if (kept.code !== 0) return kept;
+    }
     const staged = await this.git(space, ['diff', '--cached', '--name-only', '-z', '--no-renames']);
     this.assertLocalOk(space, 'diff', staged);
     const secret = staged.stdout.split('\0').filter((rel) => rel && isNeverSyncPath(rel));
@@ -1074,7 +1091,8 @@ export class GitTransport implements SyncTransport {
         if (bytes === null) { if (now !== null) await fs.promises.rm(full); continue; }
         if (now !== null && now.equals(bytes)) continue;
         let target = full;
-        if (now !== null && !isNeverSyncPath(rel)) {
+        // WHY kept-here files too: they no longer sync, so the remote's bytes are not "theirs" to keep; this computer's stay at their name.
+        if (now !== null && !isNeverSyncPath(rel) && !(space.kind === 'personal' && isPersonalKeptHere(rel))) {
           const copyRel = this.freeCopyName(space, rel);
           copies.push(copyRel);
           target = path.join(space.root, copyRel);
@@ -1292,7 +1310,7 @@ export class GitTransport implements SyncTransport {
     // the engine's normal cycle re-provisions the remote (ensureProvisioned →
     // setRemote: provisionGithubRemote treats an existing repo as SUCCESS) and
     // pull() adopts origin/main via its unborn-branch checkout — real ancestry,
-    // so NO conflict-copy explosion (spec §2).
+    // so NO conflict-copy explosion.
     let backupPath: string | undefined;
     if (fs.existsSync(gd)) {
       backupPath = brokenBackupName(gd, new Date());

@@ -71,6 +71,13 @@ jobs:
       - name: Reuse the release's app dependencies
         # The page generator and site tests load react/jsdom from desktop/node_modules.
         run: ln -s "$RUNNER_TEMP/app/desktop/node_modules" desktop/node_modules
+      - name: On a pull request, the committed text pages must match their Markdown
+        # WHY: the rebuild below hides a stale committed copy, so release PRs that edited
+        # CHANGELOG.md alone (1.3.4, 1.3.6) left docs/changelog.html a release behind, and
+        # legal-pages.test.mjs then failed for everyone running it locally. Catch it in the PR,
+        # where `node docs/tools/gen-legal-pages.mjs` fixes it. Publishes are never blocked.
+        if: github.event_name == 'pull_request'
+        run: node docs/tools/gen-legal-pages.mjs --check
       - name: Rebuild the text pages from their Markdown
         # WHY: every release edits CHANGELOG.md (outside docs/), so a committed changelog.html
         # would fall a release behind with nothing to flag it. Regenerate on every publish.

@@ -3,13 +3,34 @@ import { isSendId } from './send-outcome-types'
 export type ClaudeControlRequest =
   | { kind: 'send-text'; text: string; sendId: string }
   | { kind: 'stop' }
-  | { kind: 'command'; command: 'model' | 'clear' | 'compact'; args?: string; notice?: 'model-switch' }
+  | { kind: 'command'; command: 'model' | 'clear' | 'compact' | 'autocompact'; args?: string; notice?: 'model-switch' }
+
+/** Claude Code's auto-compact size for one chat, as it is really running (main/claude-auto-compact.ts). */
+export interface AutoCompactState {
+  /** Tokens the chat can hold before Claude Code summarizes it; the whole model window when that is switched off. */
+  size: number
+  modelWindow: number
+  enabled: boolean
+  /** Set by the computer's environment, which outranks every setting the app can change. */
+  fixed?: true
+}
+
+/** The computer's refusal while a reply is being written; the popup has its own sentence for it. */
+export const AUTO_COMPACT_BUSY = 'turn-in-flight'
 
 export type ClaudeControlResult =
   | { status: 'accepted'; requestId: string; model?: string; claudeSessionId?: string }
   | { status: 'unavailable' }
   | { status: 'rejected'; message: string }
   | { status: 'unknown'; message: string }
+
+/**
+ * How long a /compact that Claude Code has started may run before the app stops waiting for its answer.
+ * WHY not the ordinary 60 s: Claude Code answers /compact only once the summary is written. Measured on the owner's history
+ * (641 compactions): median 65 s, more than half over 60 s, longest ~290 s. The ordinary limit turned most compactions into a
+ * false "can't tell whether /compact went through" warning. This is a backstop for a hung Claude Code, not an expected wait.
+ */
+export const COMPACT_CONTROL_TIMEOUT_MS = 15 * 60_000
 
 export interface ClaudeControlState {
   claudeSessionId?: string
@@ -28,7 +49,10 @@ export function isClaudeControlRequest(value: unknown): value is ClaudeControlRe
   switch (v.kind) {
     case 'send-text': return keys(['kind', 'text', 'sendId']) && bounded(v.text, 262144, false) && isSendId(v.sendId)
     case 'stop': return keys(['kind'])
-    case 'command': return keys(['kind', 'command', 'args', 'notice']) && ['model', 'clear', 'compact'].includes(v.command as string)
+    // WHY its own shape: Claude Code saves this argument in the user's settings, and with no argument it opens a menu in the
+    // terminal that nobody in the chat can see.
+    case 'command': if (v.command === 'autocompact') return keys(['kind', 'command', 'args']) && typeof v.args === 'string' && /^[1-9]\d{5,6}$/.test(v.args)
+      return keys(['kind', 'command', 'args', 'notice']) && ['model', 'clear', 'compact'].includes(v.command as string)
       && (v.args === undefined || bounded(v.args, 8192)) && (v.notice === undefined || v.notice === 'model-switch')
     default: return false
   }

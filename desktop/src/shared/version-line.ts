@@ -12,11 +12,15 @@
  * folded into `build`).
  */
 export function formatVersionLine(opts: {
-  version: string;
+  version?: string | null;
   build?: string;
   channel?: string;
 }): string {
-  const { version, build, channel } = opts;
+  const { build, channel } = opts;
+  // WHY (Destin, 2026-12-14, saw "YouCoded undefined" in Settings → About): a missing version must show nothing, never
+  // the word "undefined" (a template literal prints it) or a dangling space.
+  const version = opts.version && opts.version !== 'unknown' ? opts.version : '';
+  if (!version) return 'YouCoded';
   if (channel) return `YouCoded v${version} (${channel})`;
   return `YouCoded ${version}${build ? ` · ${build}` : ''}`;
 }

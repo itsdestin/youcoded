@@ -125,7 +125,7 @@ function HandlePromptPopup({
                 autoFocus
                 value={draft}
                 onChange={(e) => { setDraft(e.target.value); setError(null); }}
-                onKeyDown={(e) => { if (e.key === 'Enter' && draft.trim().length > 0 && !saving) void save(); }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && draft.trim().length > 0 && !saving) void save(); }}
               />
             </InputGroup>
             {/* Plain words for status, never glyphs. */}

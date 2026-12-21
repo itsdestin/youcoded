@@ -146,7 +146,11 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
             {/* Choice 1: start new (inline name + create) */}
             <div className={`${CARD_LEVEL_1} p-3`}>
               <div className="text-sm-tight font-semibold text-fg">Start something new</div>
-              <div className="mt-0.5 text-xs text-fg-dim">Creates an empty project in YouCoded that syncs across your devices.</div>
+              {/* WHY the promise drops where sync cannot run (card #352): on an iPhone nothing syncs yet, so "syncs across
+                  your devices" would be untrue. The rest of the sentence stays word for word. */}
+              <div className="mt-0.5 text-xs text-fg-dim">
+                {getCapabilities().cloudSync ? 'Creates an empty project in YouCoded that syncs across your devices.' : 'Creates an empty project in YouCoded.'}
+              </div>
               {/* Change 77: Create submits this field, so it sits INSIDE the field. */}
               <InputGroup className="mt-2">
                 {/* No autoFocus (deliberate): the choose step presents two co-equal
@@ -197,7 +201,7 @@ export default function AddProjectModal({ onClose, onAdded }: Props) {
             </button>
           </>
         )}
-        {/* WHY FieldError (guide: no red/coloured body text for messages) */}
+        {/* FieldError: the design guide's error line */}
         {error && <FieldError as="div">{error}</FieldError>}
         {syncOffNote}
       </div>

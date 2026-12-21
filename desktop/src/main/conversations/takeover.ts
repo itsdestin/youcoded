@@ -1,4 +1,4 @@
-// Holder-side takeover sequence (Plan 2b Task 8). When another device asks to
+// Holder-side takeover sequence. When another device asks to
 // take over a conversation THIS device currently holds, the lease client's
 // onTakeoverRequest fires this handler. It cleanly hands the session off:
 //   1. reverse-map the claude id -> the LIVE desktop session(s) holding it
@@ -19,6 +19,7 @@
 
 import { parseHandoffReceipt, type TransferContext } from './handoff-receipt';
 import type { Publication } from './handoff-transcript';
+import { isClaudeCode } from '../../shared/session-capabilities';
 
 export interface HolderTakeoverDeps {
   sessionManager: {
@@ -132,6 +133,7 @@ export function createHolderTakeover(deps: HolderTakeoverDeps):
           for (const { id, evidence } of writers) {
             if (!evidence?.current() || !pin.active()) { deps.protectUnsafe?.(claudeId); return; }
             try {
+              // AGY-SILENT-DEFAULT: evidence.provider is typed claude|native (writer capture refuses others); non-native => Claude Escape.
               if (evidence.provider === 'native') { quiesced.push(id); await deps.quiesceNative(id); }
               else if (!deps.sessionManager.sendInput(id, '\x1b')) throw new Error('interrupt unavailable');
             } catch { deps.protectUnsafe?.(claudeId); return; }
@@ -206,7 +208,7 @@ export function createHolderTakeover(deps: HolderTakeoverDeps):
       //     - native: quiesce the HarnessSession (clear queue + abort + await the
       //       turn settling). A native session has no PTY, so the ESC byte below
       //       would be a no-op — quiesce is its only real interrupt, and awaiting it
-      //       is what guarantees no append lands past the flush (Task 9).
+      //       is what guarantees no append lands past the flush.
       //     - CC/PTY: a single ESC byte, safe to write directly per PITFALLS
       //       "Keyboard Routing" (single-byte writes reach Ink as a fresh keystroke
       //       regardless of timing).
@@ -216,11 +218,16 @@ export function createHolderTakeover(deps: HolderTakeoverDeps):
       //    must not abort the handoff of its siblings).
       for (const desktopId of liveDesktopIds) {
         try {
-          if (deps.getProvider(desktopId) === 'native') {
+          const holderProvider = deps.getProvider(desktopId);
+          if (holderProvider === 'native') {
             quiesced.push(desktopId);
             await deps.quiesceNative(desktopId);
-          } else {
+          } else if (isClaudeCode(holderProvider)) { // claude, or unmapped (legacy: no provider recorded) = the PTY holder
             deps.sessionManager.sendInput(desktopId, '\x1b');
+          } else {
+            // WHY throw instead of `else` = PTY Escape: any other KNOWN provider (Antigravity, shell) has no Claude PTY, so an Escape byte would be a silent no-op and the
+            // lease would be handed away under a live writer. The catch below retains the lease.
+            throw new Error(`no takeover interrupt for provider ${String(holderProvider)}`);
           }
         } catch (e) {
           // WHY: handing the lease away with a live writer is worse than
@@ -286,7 +293,7 @@ export function createHolderTakeover(deps: HolderTakeoverDeps):
     : run(id, from, transferNonce);
 }
 
-// Requester-side takeover flow (Plan 2b Task 9). When the user clicks "resume" on
+// Requester-side takeover flow. When the user clicks "resume" on
 // a conversation another device holds, THIS device asks the holder to hand off,
 // waits for the lease to free, then pulls the peer's final turn. Actual creation
 // admits the writer and acquires the lease. Extracted as an injected-deps factory (same shape as the holder

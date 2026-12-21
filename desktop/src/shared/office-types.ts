@@ -81,7 +81,7 @@ export interface OfficeBridge {
    *  `again` re-writes that same copy if the editor's bytes changed since (typing meanwhile). */
   /** 'release': the editor that kept its typing after a restore was let go — main drops the
    *  pictures it put aside for that editor's copy. */
-  saveCopy(token: string, mode: 'check' | 'save' | 'again' | 'release', editorBin?: string): Promise<OfficeSaveCopyResult>;
+  saveCopy(token: string, mode: 'check' | 'save' | 'again' | 'release', editorBin?: string | Uint8Array | ArrayBuffer): Promise<OfficeSaveCopyResult>;
   /** Before this window closes, main asks its editors to send their newest edits to the recovery
    *  journal, and waits (≤1.5 s) for journalDone with the same id. Desktop only. */
   onJournalRequest?(cb: (id: string) => void): () => void;

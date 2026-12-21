@@ -414,7 +414,7 @@ function FilesTabImpl({
         if (!res?.ok) {
           setFolderLoading(false);
           setFolderFiles([]); setFolderDirs([]); setFolderHasMore(false);
-          // The phone app has no file data yet (SessionService.kt stub): keep
+          // An older phone app answers not-implemented-on-mobile for this channel: keep
           // showing the same empty folder it showed before this channel existed.
           setFolderError(res?.error === 'not-implemented-on-mobile' || res?.error === 'unsupported'
             ? null : reasonOf(res));
@@ -1045,8 +1045,7 @@ function FilesTabImpl({
                   />
                 </div>
               )}
-              {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels
-                  batch, guide: no spaced capitals — decisions H-3/L-1…L-4). */}
+              {/* SectionLabel: the design guide's section heading. */}
               {searching && !noSearchResults && (
                 <div className={`${fullW} px-0.5`}>
                   <SectionLabel className="mb-0.5">

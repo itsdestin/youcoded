@@ -1,4 +1,4 @@
-// WebFetch (spec §3.1): guardedFetch → Readability extraction → Markdown →
+// WebFetch: guardedFetch → Readability extraction → Markdown →
 // shared truncation. Input shape {url} — the existing WebFetchView renders the
 // result unchanged (it markdown-renders the result string).
 // DESIGN (plan decision 9): no secondary summarization model — the result IS
@@ -9,19 +9,21 @@
 // DOM provider is linkedom (NOT domino/jsdom) — Task 1 verified readability
 // 0.6.0 breaks on domino's non-iterable NodeLists.
 import { z } from 'zod';
-import { Readability } from '@mozilla/readability';
-import { parseHTML } from 'linkedom';
-// turndown ships no bundled types and @types/turndown isn't a dependency in this
-// repo — suppress the implicit-any import here rather than add a shared
-// devDependency or a new .d.ts file (plan: type accommodations stay in MY files
-// only). linkedom and @mozilla/readability both ship their own types.
-// Tried @ts-expect-error (the self-cleaning choice) first, but under THIS repo's
-// tsconfig tsc does NOT error on the turndown import — turndown resolves to a .js
-// with no adjacent .d.ts and skipLibCheck is on — so @ts-expect-error itself trips
-// TS2578 "unused directive" and breaks the build. Reverted to @ts-ignore per that
-// empirical outcome; it stays a defensive suppressor if the resolution ever changes.
-// @ts-ignore -- no type declarations for 'turndown'
-import TurndownService from 'turndown';
+// WHY (launch speed, 2026-12-01): linkedom, Readability and turndown (~60 ms of load, 170 modules)
+// are only needed when a page is actually fetched, so they load on the first WebFetch instead of
+// at every app start. The three helpers below load each once and keep it. They are plain
+// require() because the callers (parseHTML / htmlToMarkdown) are synchronous. turndown ships no
+// type declarations, so its type is declared by hand.
+type TurndownCtor = new (opts: { headingStyle: 'atx'; codeBlockStyle: 'fenced' }) => { turndown(html: string): string };
+let linkedomLib: typeof import('linkedom') | undefined;
+let readabilityLib: typeof import('@mozilla/readability') | undefined;
+let turndownLib: TurndownCtor | undefined;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- deferred load, see WHY above
+const parseHTML: typeof import('linkedom').parseHTML = (html, ...rest) => (linkedomLib ??= require('linkedom') as typeof import('linkedom')).parseHTML(html, ...rest);
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- deferred load, see WHY above
+const loadReadability = () => (readabilityLib ??= require('@mozilla/readability') as typeof import('@mozilla/readability')).Readability;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- deferred load, see WHY above
+const loadTurndown = (): TurndownCtor => (turndownLib ??= require('turndown') as TurndownCtor);
 import { defineTool } from './registry';
 import { guardedFetch, readBodyCapped, NetGuardError, type GuardedFetchOpts, type HostDecision } from './net-guard';
 import type { ToolResultPayload } from './types';
@@ -737,8 +739,8 @@ function htmlToMarkdown(document: Document, rawHtml: string): { title: string | 
   // linkedom's parsed document satisfies Readability's DOM contract at runtime,
   // but its typings don't match @mozilla/readability's `Document` param — cast
   // narrowly here rather than pull in a jsdom-shaped global Document type.
-  const article = new Readability(document as unknown as Document).parse();
-  const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' });
+  const article = new (loadReadability())(document as unknown as Document).parse();
+  const turndown = new (loadTurndown())({ headingStyle: 'atx', codeBlockStyle: 'fenced' });
   if (article?.content) return { title: article.title ?? null, markdown: turndown.turndown(article.content) };
   // Readability found no article (a dashboard, an index page…) — fall back to the
   // whole body so the model still gets SOMETHING structured, never a silent empty.
@@ -785,7 +787,7 @@ export const WebFetchTool = defineTool<z.infer<typeof inputSchema>>({
   // duplicated by hand, same as Bash's and Read's `moreHint` fields do. This is
   // WebFetch's one genuine widening vocabulary (it has no offset/limit-style
   // parameter to page through) and also composeNotice's no-bounds fallback
-  // (Task 19) for the rare defineTool pipeline-cap-only case.
+  // for the rare defineTool pipeline-cap-only case.
   moreHint: 'fetch a more specific URL, or a narrower section of the page',
   // WHY the site, not the URL (Ask-first website question, 2026-10-31): the person is
   // asked about a WEBSITE, so the thing a remembered "Always allow" stores and the

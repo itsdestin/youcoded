@@ -147,7 +147,7 @@ describe('appendVersion', () => {
     // lock-guarded fsync'd writes and a recursive delete apiece — in a suite
     // that runs in parallel with the FSEvents watcher tests that go red on the
     // macOS CI leg under exactly that kind of load
-    // (docs/active/investigations/2026-09-01-sync-engine-debounce-macos-flake.md).
+    // (docs/archive/investigations/2026-09-01-sync-engine-debounce-macos-flake.md).
     for (let i = 0; i < 3; i++) {
       const root = mkdtempSync(join(tmpdir(), 'as-create-race-'));
       try {

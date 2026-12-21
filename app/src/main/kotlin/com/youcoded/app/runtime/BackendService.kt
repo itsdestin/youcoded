@@ -59,7 +59,7 @@ class BackendService : Service() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private lateinit var installer: RuntimeInstaller
     private lateinit var statusNotifier: StatusNotifier
-    private var lastVisible: Boolean? = null
+    private val foregroundGate = ForegroundGate()
     /** Android refused this service the foreground (a restart from the background, see onCreate). */
     private var refusedForeground = false
 
@@ -160,6 +160,9 @@ class BackendService : Service() {
     /** One run of the backend. True when it became ready before it exited. */
     private fun runBackendOnce(gen: Int): Boolean {
         _state.value = State.Starting("Starting the assistant…")
+        // WHY: a new backend process assumes the app is off screen; forget what the old one was told so the first
+        // status call resends "on screen" (otherwise finished sessions stay counted as done until the app is left and reopened).
+        foregroundGate.reset()
         val port = BuildConfig.BRIDGE_PORT
         val token = randomHex(32)
         val hostName = "youcoded-host-${packageName}"
@@ -211,6 +214,10 @@ class BackendService : Service() {
         val code = p.waitFor()
         synchronized(this) { if (process === p) process = null }
         Log.w(TAG, "backend exited with $code")
+        // WHY: the backend holds the "keep awake" request in memory and was the only one who could send false.
+        // If it died mid-reply nobody would release the lock (a restarted backend starts with nothing on), so the
+        // phone stayed awake up to 4 hours with no work running. Releasing here is harmless if none was held.
+        setKeepAwake(false)
         if (gen == generation && !ready) _state.value = State.Failed(lastLines(log))
         return ready
     }
@@ -293,8 +300,7 @@ class BackendService : Service() {
     /** WHY: the backend clears "done" only when the person looks, so it must hear when the app is on screen. Fired on every
      *  screen on/off, and once on the first status call (the backend starts out assuming off screen). */
     private fun tellForeground(v: Boolean = MainActivity.visible) {
-        if (lastVisible == v) return
-        lastVisible = v
+        if (!foregroundGate.shouldSend(v)) return
         hostServer?.emit("foreground", org.json.JSONObject().put("on", v))
     }
 

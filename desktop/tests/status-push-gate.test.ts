@@ -59,6 +59,22 @@ describe('startStatusPushGate', () => {
     return { mainWindow, gate };
   }
 
+  it('a status build that fails is logged, never left as an unhandled rejection (review F8)', async () => {
+    const stray = vi.fn();
+    process.on('unhandledRejection', stray);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      start({ build: async () => { throw new TypeError('sessionManager.getSession is not a function'); } });
+      await tick();
+      await settle();
+      expect(stray).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith('[status-push] could not build status data:', 'sessionManager.getSession is not a function');
+    } finally {
+      process.off('unhandledRejection', stray);
+      warn.mockRestore();
+    }
+  });
+
   it('delivers a changed payload once and never repeats an identical one', async () => {
     start();
     await tick();
@@ -80,6 +96,18 @@ describe('startStatusPushGate', () => {
     windowsByWc.set(2, fakeWindow());
     await tick();
     expect(delivered).toHaveLength(2);
+  });
+
+  it('a page that has just loaded is handed the payload it missed, and nobody else gets it again', async () => {
+    const handed: Array<[number, unknown]> = [];
+    const { gate } = start({ deliverTo: (id, d) => handed.push([id, d]) });
+    gate.handTo(1); // nothing built yet: built now, for everyone
+    await settle();
+    expect(delivered).toEqual([{ usage: 1 }]);
+    await tick();
+    gate.handTo(1);
+    expect(handed).toEqual([[1, { usage: 1 }]]);
+    expect(delivered).toHaveLength(1);
   });
 
   it('skips the tick while no main window is visible, then pushes at once on focus', async () => {

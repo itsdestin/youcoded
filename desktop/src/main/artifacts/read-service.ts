@@ -14,6 +14,7 @@
 // remote caller passes them. Over the ceiling the answer is
 // `{ ok:false, error:'too-large', sizeBytes, limitBytes }` decided from `stat`
 // alone — never a prefix, never a read (§9).
+import { isUtf8 } from 'buffer';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -33,6 +34,17 @@ import { trackedArtifacts } from './visible-artifacts';
 import { invalidateSidecarIdCache } from './project-watcher';
 import { searchProjectContent } from './content-search';
 import { listFolderPage } from './folder-listing';
+import { openRegularFile, readUpTo } from '../regular-file';
+
+/**
+ * String-level "is this path the root or inside it" check (both already resolved).
+ * WHY: a drive root ("/" or "C:\\") already ends in the separator, so appending
+ * another one made the prefix unmatchable and every file in such a project was
+ * refused as not found.
+ */
+export function isWithinRoot(resolved: string, root: string, sep: string = path.sep): boolean {
+  return resolved === root || resolved.startsWith(root.endsWith(sep) ? root : root + sep);
+}
 import type { FolderPage, FolderSort } from '../../shared/artifacts/folder-page';
 import { readFolders } from '../saved-folders';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
@@ -105,11 +117,20 @@ async function repairSidecar(projectRoot: string): Promise<void> {
  *  also matches versions an EARLIER desktop session of the same conversation
  *  wrote — a resume runs under a new desktop id. */
 export async function listSessionFiles(sessionId: string, projectRoot: string, conversationId?: string) {
+  // WHY the "past:" is taken off (seen on Destin's iPhone, 2026-12-11, build 46: Session files stayed empty on a chat
+  // that was not open, though colors.txt was recorded under its conversation): a chat shown but not yet continued
+  // has no session, and the screen names its tab "past:<conversation id>" (renderer/state/past-chat-reader.ts). The
+  // panel and the chat view ask with that tab name, which matched nothing.
+  if (sessionId.startsWith('past:')) sessionId = sessionId.slice('past:'.length);
   await repairSidecar(projectRoot);
   const sidecar = await readSidecarShared(projectRoot);
   if (!sidecar || 'corrupted' in sidecar) return { ok: true, artifacts: [] };
   const result = sidecar.artifacts.filter((a) =>
     a.versions.some((v) => v.sessionId === sessionId
+      // WHY also the id itself as a conversation's (Destin, 2026-12-11: "we should make the session files button
+      // work" on a chat that is not open): an inactive chat has no desktop session, so the page asks with the
+      // conversation's own id, which is what its versions were stamped with.
+      || v.conversationId === sessionId
       || (!!conversationId && v.conversationId === conversationId))
   );
   return { ok: true, artifacts: result };
@@ -469,7 +490,7 @@ export async function readArtifactText(
     // guard) so this can't be used to read arbitrary files.
     const resolved = path.resolve(projectRoot, artifactId);
     const root = path.resolve(projectRoot);
-    if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+    if (!isWithinRoot(resolved, root)) {
       return { ok: false, error: 'artifact-not-found' };
     }
     fullPath = resolved;
@@ -487,64 +508,62 @@ export async function readArtifactText(
   // known folder and however it was named (a link to a secret is caught by its resolved path).
   if (opts?.refusePrivate && await isPhoneDeniedFile(fullPath, realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
 
-  // Size gate BEFORE reading: a multi-MB readFile blocks the main thread,
-  // ships whole over IPC/WS, then blocks the renderer rendering it.
-  let st: fs.Stats;
+  let opened: Awaited<ReturnType<typeof openRegularFile>>;
   try {
-    st = await fs.promises.stat(realPath);
+    opened = await openRegularFile(realPath);
   } catch (e: any) {
     if (e.code !== 'ENOENT') throw e;
     return { ok: true, ...trusted, artifact: artifact ?? null, content: null, orphan: true };
   }
-  // C5: a phone offered Download for a too-large trusted `../` file needs its
-  // judged location — the record still holds a relative one.
-  if (opts?.maxBytes !== undefined && st.size > opts.maxBytes) return { ...tooLarge(st.size, opts.maxBytes), ...trusted };
-
-  // Over the cap we do not refuse blind. Sniff the head first: an over-cap
-  // IMAGE used to get the TEXT editor's error message. Text comes back as a
-  // readable prefix.
-  const wantsFull = opts?.full === true && st.size <= FULL_READ_MAX_BYTES;
-  if (st.size > EDIT_MAX_BYTES && !wantsFull) {
-    const fh = await fs.promises.open(realPath, 'r');
-    try {
-      // fs.read is only contractually required to return SOME bytes, not to
-      // fill the buffer — so loop until the window is full or the file ends.
-      const readFully = async (len: number) => {
-        const buf = Buffer.allocUnsafe(len);
-        let off = 0;
-        while (off < len) {
-          const { bytesRead } = await fh.read(buf, off, len - off, off);
-          if (bytesRead === 0) break;
-          off += bytesRead;
-        }
-        return buf.subarray(0, off);
-      };
-      // Head first, so a file that turns out to be binary is decided on 8 KB.
-      const head = await readFully(8192);
-      const win = await readFully(EDIT_MAX_BYTES);
-      const d = decideOverCapRead(head, win);
-      return {
-        ok: true, ...trusted, artifact: artifact ?? null, orphan: false,
-        content: d.content, binary: d.binary, truncated: d.truncated,
-        sizeBytes: st.size, mtimeMs: st.mtimeMs,
-      };
-    } finally {
-      await fh.close();
-    }
-  }
-
+  if (!opened) return { ok: false, error: 'not-a-file', ...trusted };
+  const { fh, st } = opened;
   let content: string | null = null;
   let binary = false;
   try {
-    const buf = await fs.promises.readFile(realPath);
+    // Size gate BEFORE reading: a multi-MB read blocks the main thread,
+    // ships whole over IPC/WS, then blocks the renderer rendering it.
+    // C5: a phone offered Download for a too-large trusted `../` file needs its
+    // judged location — the record still holds a relative one.
+    if (opts?.maxBytes !== undefined && st.size > opts.maxBytes) return { ...tooLarge(st.size, opts.maxBytes), ...trusted };
+
+    // Over the cap we do not refuse blind. Sniff the head first: an over-cap
+    // IMAGE used to get the TEXT editor's error message. Text comes back as a
+    // readable prefix.
+    const overCap = (win: Buffer, sizeBytes: number) => {
+      const d = decideOverCapRead(win.subarray(0, 8192), win);
+      return {
+        ok: true, ...trusted, artifact: artifact ?? null, orphan: false,
+        content: d.content, binary: d.binary, truncated: d.truncated,
+        sizeBytes, mtimeMs: st.mtimeMs,
+      };
+    };
+    const wantsFull = opts?.full === true && st.size <= FULL_READ_MAX_BYTES;
+    if (st.size > EDIT_MAX_BYTES && !wantsFull) {
+      // Head first, so a file that turns out to be binary is decided on 8 KB.
+      const head = (await readUpTo(fh, 8192)).bytes;
+      return overCap(looksBinary(head) ? head : (await readUpTo(fh, EDIT_MAX_BYTES, EDIT_MAX_BYTES)).bytes, st.size);
+    }
+
+    // WHY the limits again while reading: `st.size` is what the file was, not what it is (regular-file.ts readUpTo).
+    const cap = wantsFull ? FULL_READ_MAX_BYTES : EDIT_MAX_BYTES;
+    const limit = Math.min(cap, opts?.maxBytes ?? cap);
+    const { bytes: buf, more } = await readUpTo(fh, limit, st.size);
+    if (more) {
+      const size = Math.max((await fh.stat()).size, limit + 1);
+      if (opts?.maxBytes !== undefined && limit === opts.maxBytes) return { ...tooLarge(size, limit), ...trusted };
+      return overCap(buf.subarray(0, EDIT_MAX_BYTES), size);
+    }
     // Head-slice NUL sniff: binary bytes decoded as utf8 turn into U+FFFD
     // soup — return binary:true + null content so the renderer routes to the
     // binary fallback instead of a garbage text view.
     binary = looksBinary(buf.subarray(0, 8192));
+    // WHY: a file that is not valid UTF-8 (Latin-1 / Windows-1252 text) would decode with
+    // replacement characters, and saving that text would permanently overwrite the original
+    // bytes. Treating it as binary keeps it read-only through the existing fallback.
+    if (!binary && !isUtf8(buf)) binary = true;
     if (!binary) content = buf.toString('utf8');
-  } catch (e: any) {
-    if (e.code !== 'ENOENT') throw e;
-    return { ok: true, ...trusted, artifact: artifact ?? null, content: null, orphan: true };
+  } finally {
+    await fh.close();
   }
   // mtimeMs is the optimistic-concurrency token: round-trip it into
   // artifacts:save as baseMtimeMs and the save is rejected when the file
@@ -668,7 +687,7 @@ export async function authorizeBytesRead(absolutePath: unknown): Promise<BytesAu
  * bytes come through the bridge — which on remote-access setups is reachable
  * from a phone, hence the authorization above.
  */
-export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling) {
+export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling & { raw?: boolean }) {
   try {
     const auth = await authorizeBytesRead(absolutePath);
     if (!auth.ok) return auth;
@@ -678,10 +697,24 @@ export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeilin
     // the WS transport) long before the viewer could reject it. The phone's
     // ceiling, when given, is the smaller number.
     const limit = Math.min(opts?.maxBytes ?? READ_BINARY_MAX_BYTES, READ_BINARY_MAX_BYTES);
-    const st = await fs.promises.stat(auth.realPath);
-    if (st.size > limit) return tooLarge(st.size, limit);
-    const buf = await fs.promises.readFile(auth.realPath);
-    return { ok: true, base64: buf.toString('base64') };
+    const opened = await openRegularFile(auth.realPath);
+    if (!opened) return { ok: false, error: 'not-a-file' };
+    const { fh, st } = opened;
+    try {
+      if (st.size > limit) return tooLarge(st.size, limit);
+      const { bytes: buf, more } = await readUpTo(fh, limit, st.size);
+      if (more) return tooLarge(Math.max((await fh.stat()).size, limit + 1), limit);
+      // WHY raw (2026-12-21): base64 of a multi-MB picture is a synchronous encode on this (the engine's) thread, and the
+      // window then decodes it with a character loop. Electron's bridge carries bytes as-is, so a computer window that asks
+      // for `raw` gets them with neither step. A phone's bridge is JSON, so it always gets base64 (the door never sets raw).
+      // `mtimeMs` + `size` let a preview cache tell an overwritten file from the one it already shrank (image-thumbs.ts).
+      // WHY the size read, not the stat's (merge): the file is read through the opened handle, so its bytes are what was sent.
+      const stamp = { mtimeMs: Math.round(st.mtimeMs), size: buf.byteLength };
+      if (opts?.raw) return { ok: true, bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength), ...stamp };
+      return { ok: true, base64: buf.toString('base64'), ...stamp };
+    } finally {
+      await fh.close();
+    }
   } catch (e: any) {
     return { ok: false, error: e?.code === 'ENOENT' ? 'orphan' : String(e?.message ?? e) };
   }

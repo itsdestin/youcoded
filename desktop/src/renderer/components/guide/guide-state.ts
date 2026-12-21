@@ -10,7 +10,9 @@
 // pop the tour over everyone's work on the first launch after this ships.
 // Destin's rollout answer (2026-09-10 deck, Q-11): fresh installs only. The
 // only way to get the pending flag is to finish the wizard after this shipped.
-// Design: docs/active/specs/2026-09-10-first-run-guide-design.md §4.
+// Design: docs/archive/specs/2026-09-10-first-run-guide-design.md §4.
+
+import { inPhoneApp } from '../../device';
 
 const GUIDE_PENDING = 'youcoded-guide-pending';
 const GUIDE_DONE = 'youcoded-guide-done';
@@ -29,11 +31,17 @@ function write(key: string, value: string | null): void {
 
 /** The wizard just handed off to the app on THIS install: owe the tour and arm tips. */
 export function armGuideForFreshInstall(): void {
+  // WHY not on a phone (Destin, 2026-12-13: "entirely hide the buddy welcome tour thing and buddy tips on
+  // android/iphone"): the phone app opens on its own first-session screen, and the tour's stops are the computer's.
+  if (guideOffHere()) return;
   write(GUIDE_PENDING, '1');
   write(TIPS_ARMED, '1');
 }
 
-export function isGuidePending(): boolean { return read(GUIDE_PENDING) === '1'; }
+/** The phone apps (Android and iPhone, which both report 'android' to the page) have no buddy tour and no tips. */
+export function guideOffHere(): boolean { return inPhoneApp(); }
+
+export function isGuidePending(): boolean { return !guideOffHere() && read(GUIDE_PENDING) === '1'; }
 
 /** Skip and Done both settle the debt; a replay from Settings never re-arms it. */
 export function markGuideDone(): void {
@@ -57,7 +65,8 @@ export function bumpCounter(name: 'launches' | 'sessions-started'): number {
   return n;
 }
 
-export function tipsArmed(): boolean { return read(TIPS_ARMED) === '1'; }
+// WHY checked here too: a phone armed before tips were turned off there still has the key.
+export function tipsArmed(): boolean { return !guideOffHere() && read(TIPS_ARMED) === '1'; }
 /** The Settings switch, and every tip's "Stop showing tips". */
 export function setTipsArmed(on: boolean): void { write(TIPS_ARMED, on ? '1' : null); }
 

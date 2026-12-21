@@ -10,7 +10,7 @@ import { wasTrimmed, useSessionContextText } from './session-context-facts';
 // with, and what did not fit.
 //
 // Design decided over five review rounds with Destin (2026-08-17 to 2026-09-10),
-// the answers in docs/active/design/2026-09-09-session-context-panel/. The parts
+// the answers in docs/archive/design/2026-09-09-session-context-panel/. The parts
 // that look arbitrary but are not:
 //
 //  · The title never says "context". The app's OTHER popup called Context means
@@ -78,12 +78,19 @@ function windowLabel(tokens?: number | null): string {
 
 // Both separators: a native chat on Windows reports `C:\\Users\\…` paths.
 const basename = (p: string) => p.split(/[\\/]/).slice(-1)[0];
+/** The folder a rules file applies to. WHY not simply its parent: Antigravity also reads `.agents/rules/<name>.md`, which belongs to
+ *  the folder holding `.agents` (agy-context.ts), so "From the “rules” folder" would name the wrong one. */
+function ruleFolder(filePath: string): string[] {
+  const parts = filePath.split(/[\\/]/).slice(0, -1);
+  const n = parts.length;
+  return n >= 2 && parts[n - 1] === 'rules' && /^[._]agents?$/.test(parts[n - 2]) ? parts.slice(0, -2) : parts;
+}
 /** WHY a folder name, not the full path: ancestor instruction files have long
- *  absolute paths that overflow the card on a phone. The nearest file is "This
- *  project"; each broader one is named by the folder it lives in. */
+ *  absolute paths that overflow the card on a phone. A file of the chat's own
+ *  folder is "This project"; each broader one is named by the folder it lives in. */
 function instructionLabel(filePath: string, isNearest: boolean): string {
   if (isNearest) return 'Read before every chat in this project';
-  const folder = filePath.split(/[\\/]/).slice(-2, -1)[0];
+  const folder = ruleFolder(filePath).slice(-1)[0];
   return folder && !/^[A-Za-z]:$/.test(folder) ? `From the “${folder}” folder` : 'From the top-level folder';
 }
 /** "Shortened · CLAUDE.md" for one file; "2 files shortened · AGENTS.md, CLAUDE.md" for more. */
@@ -418,6 +425,37 @@ function splitTools(tools: readonly string[]): { builtIn: string[]; addOns: Arra
   return { builtIn, addOns: [...byAddOn].map(([name, list]) => ({ name, tools: list })) };
 }
 
+/** "1 skill · 2 rules files · 1 add-on" — what an enabled plugin brings, in the Overview's own count words (undefined = nothing). */
+function pluginContents(pl: { skills: string[]; rules: string[]; mcpServers: string[]; hooks: string[] }): string | undefined {
+  return [countWord(pl.skills.length, 'skill'), countWord(pl.rules.length, 'rules file'), countWord(pl.mcpServers.length, 'add-on'), countWord(pl.hooks.length, 'hook')]
+    .filter(Boolean).join(' · ') || undefined;
+}
+
+/** Hooks files (Antigravity): commands the engine runs at points in a chat, which can add to what the assistant sees. One row per file,
+ *  shaped like a rules card's header (its name, what it holds, Open). Drawn only for a record that carries the list. */
+function HookGroup({ files, scope, openFile }: { files: SessionContext['hookFiles']; scope: 'global' | 'project'; openFile: (p: string) => void | Promise<void> }) {
+  // WHY nothing at all without a hooks file (no "none" row): the other engines' panels have no Hooks group, so an empty one is new
+  // wording that says nothing a person needs.
+  const mine = (files ?? []).filter((f) => f.scope === scope);
+  if (mine.length === 0) return null;
+  return (
+    <Group label="Hooks" count={mine.length}>
+      <div className="space-y-1.5">
+        {mine.map((f) => (
+          <SettingRow
+            key={f.path}
+            variant="item"
+            title={basename(f.path)}
+            // "off", the app's one word for it (as for plugins and add-ons above), lower-case inside brackets as in running text.
+            description={f.hooks.length === 0 ? undefined : f.hooks.map((h) => (h.enabled ? h.name : `${h.name} (off)`)).join(', ')}
+            accessory={<Button variant="secondary" size="sm" onClick={() => { void openFile(f.path); }}>Open</Button>}
+          />
+        ))}
+      </div>
+    </Group>
+  );
+}
+
 type TabId = 'overview' | 'global' | 'project';
 
 function SessionContextPanel({ open, onClose, context, sessionId }: Props & { context: SessionContext }) {
@@ -440,13 +478,20 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
   // Shared with the strip, so an amber line can never open a panel saying
   // everything fit — see session-context-facts.ts for what counts.
   const trimmed = wasTrimmed(context);
-  // A Claude Code chat is run by the Claude Code CLI, which builds its own
-  // instructions. Everything below that YouCoded cannot see is worded as Claude
-  // Code's own rather than as nothing — an empty group reads as "you have no
+  // A Claude Code or Antigravity chat is run by another program, which builds its
+  // own instructions. Everything below that YouCoded cannot see is worded as that
+  // engine's own rather than as nothing — an empty group reads as "you have no
   // tools", which would be a lie in the more alarming direction.
-  const cc = context.assembledBy === 'claude-code';
-  const engine = cc ? 'Claude Code' : 'YouCoded';
+  // WHY a switch on three names (Antigravity, the third engine): a two-way test
+  // would word an Antigravity chat as YouCoded's own engine.
+  const otherEngine = context.assembledBy === 'claude-code' || context.assembledBy === 'antigravity';
+  const engine = context.assembledBy === 'claude-code' ? 'Claude Code' : context.assembledBy === 'antigravity' ? 'Antigravity' : 'YouCoded';
   const userRules = context.userInstructions ?? null;
+  // Every-project files: one for Claude Code (userInstructions), several for Antigravity (its own and each enabled plugin's).
+  const globalRules = context.globalInstructionFiles ?? (userRules ? [userRules] : []);
+  const servers = context.toolServers ?? [];
+  const facts = context.engineFacts ?? {};
+  const modelFacts = [facts.effort && `${facts.effort} effort`, facts.mode && `${facts.mode} mode`, facts.plan && `${facts.plan} plan`].filter(Boolean).join(' · ');
   const skillsHidden = context.skillsOffered === false && skills.length > 0;
   const skillsWord = `${skills.length} skill${skills.length === 1 ? '' : 's'}`;
   const toolsWord = `${tools.length} tool${tools.length === 1 ? '' : 's'}`;
@@ -460,7 +505,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
 
   // The two summary lines on Overview. Each names only what the app can count.
   const globalGiven = [
-    userRules ? '1 rules file' : null,
+    countWord(globalRules.length, 'rules file'),
     countWord(globalSkills.length, 'skill'),
     countWord(tools.length, 'tool'),
   ].filter(Boolean).join(' · ');
@@ -512,10 +557,10 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
               <div className="rounded-lg bg-inset/50 px-3 py-2.5 flex items-start gap-2">
                 <span className="mt-1.5"><Dot ok /></span>
                 <p className="text-2xs text-fg-2 leading-relaxed">
-                  {cc ? (
+                  {otherEngine ? (
                     <>
                       {/* Destin's wording (deck round 1, T-2), tidied only for grammar. */}
-                      <span className="font-medium text-fg">This chat is running on Claude Code,</span>{' '}
+                      <span className="font-medium text-fg">This chat is running on {engine},</span>{' '}
                       which uses its own settings and instructions. This menu may not be 100% accurate:
                       your assistant may have loaded tools, instructions or settings not listed here.
                     </>
@@ -575,12 +620,16 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                 <SettingRow
                   variant="item"
                   title="Runs this chat"
-                  description={cc
+                  description={otherEngine
                     ? 'Writes its own system instructions and picks its own tools'
                     : 'Writes the system instructions and attaches the tools'}
-                  value={engine}
+                  // The engine's own version, when it reported one (Antigravity), beside its name.
+                  value={facts.version ? `${engine} ${facts.version}` : engine}
                 />
-                <SettingRow variant="item" title="Model" value={context.modelLabel ?? 'Unknown'} />
+                {/* WHY the engine's other facts are the Model row's second line, not rows of their own: the Overview must
+                    fit on one screen like Claude Code's, with "Given" (the way into the tabs) in view. Each part only when
+                    the engine said it, in its own words, with the app's existing phrasing ("High effort", "Pro plan"). */}
+                <SettingRow variant="item" title="Model" description={modelFacts || undefined} value={context.modelLabel ?? 'Unknown'} />
                 <SettingRow
                   variant="item"
                   title="Context window"
@@ -589,7 +638,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                   // window depends on the plan it runs under as well as the
                   // model, so naming one would be a guess in a panel whose whole
                   // job is to be trusted.
-                  value={context.contextWindowTokens ? `${windowLabel(context.contextWindowTokens)} tokens` : cc ? 'Set by Claude Code' : 'Unknown'}
+                  value={context.contextWindowTokens ? `${windowLabel(context.contextWindowTokens)} tokens` : otherEngine ? `Set by ${engine}` : 'Unknown'}
                 />
               </div>
             </section>
@@ -618,16 +667,23 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
         {tab === 'global' && (
           <>
             {/* Yours first, the engine's after (deck round 1, Q-1: one list). */}
-            <Group label="Your rules">
-              {userRules ? (
-                <RulesCard
-                  file={userRules}
-                  kind="user"
-                  label="Read before every chat, in every project"
-                  sessionId={sessionId}
-                  openFile={openFile}
-                />
-              ) : cc ? (
+            <Group label="Your rules" count={globalRules.length > 1 ? globalRules.length : undefined}>
+              {globalRules.length > 0 ? (
+                <div className="space-y-2">
+                  {globalRules.map((file) => (
+                    <RulesCard
+                      key={file.path}
+                      file={file}
+                      kind="user"
+                      // WHY an id only for a list: Antigravity can name several every-project files, so the row says which.
+                      id={context.globalInstructionFiles ? file.path : undefined}
+                      label={'plugin' in file && file.plugin ? `From the “${file.plugin}” plugin` : 'Read before every chat, in every project'}
+                      sessionId={sessionId}
+                      openFile={openFile}
+                    />
+                  ))}
+                </div>
+              ) : otherEngine ? (
                 <Note title="No every-project rules file" />
               ) : (
                 // True of the native engine today: it reads rules files from the
@@ -645,14 +701,31 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                   <CappedRows items={globalSkills} render={(sk) => <SkillCard key={sk.id} skill={sk} sessionId={sessionId} openFile={openFile} />} />
                 </div>
               )}
+              {/* What else the engine offered (Antigravity lists its commands and skills) that no folder the scan reads holds. WHY
+                  "Offered by", never "Built into": some are its own, others may be set up where the scan does not look, and the
+                  panel never states a guess. One fold, shaped like the "Built into" fold of the Tools group below. */}
+              {context.offeredCommands && context.offeredCommands.length > 0 && (
+                <div className="mt-1.5">
+                  <FoldRow title={`Offered by ${engine}`} description={countWord(context.offeredCommands.length, 'command') ?? undefined}>
+                    <ul className="space-y-2">
+                      {context.offeredCommands.map((c) => (
+                        <li key={c.name}>
+                          <span className="block text-2xs font-medium text-fg">/{c.name}</span>
+                          {c.description && <span className="block text-2xs text-fg-muted leading-snug">{c.description}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </FoldRow>
+                </div>
+              )}
             </Group>
 
             {/* Destin, review-5 G-2: BOTH the preset and the general instructions,
                 so what a model "loads in with" is all in one place. */}
             <Group label="System instructions" count={sections.length}>
               {sections.length === 0 ? (
-                cc
-                  ? <Note title="Written by Claude Code" description="It doesn’t share them with YouCoded" />
+                otherEngine
+                  ? <Note title={`Written by ${engine}`} description="It doesn’t share them with YouCoded" />
                   : <Note title="Nothing was reported for this chat" />
               ) : (
                 <div className="space-y-1.5">
@@ -675,8 +748,8 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                 are sources of tools, however many tools each brings. */}
             <Group label="Tools" count={tools.length}>
               {tools.length === 0 ? (
-                cc
-                  ? <Note title="Chosen by Claude Code" description="YouCoded isn’t told which tools it picked" />
+                otherEngine
+                  ? <Note title={`Chosen by ${engine}`} description="YouCoded isn’t told which tools it picked" />
                   : <Note title="No tools" description="The assistant can only talk in this chat" />
               ) : (
                 <div className="space-y-1.5">
@@ -701,6 +774,22 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                   ))}
                 </div>
               )}
+              {/* Add-ons the chat started with whose tools only the engine knows (Antigravity): one row per add-on, named like
+                  the add-on rows above, saying where it came from. */}
+              {servers.length > 0 && (
+                <div className="mt-1.5 space-y-1.5">
+                  {servers.map((sv) => (
+                    <SettingRow
+                      key={`${sv.source}:${sv.plugin ?? ''}:${sv.name}`}
+                      variant="item"
+                      title={`${sv.name} add-on`}
+                      // WHY so little: "Off" is the app's one word for a switched-off thing, and a plugin's add-on says where it came
+                      // from like a rules file from a folder. Nothing else is claimed.
+                      description={!sv.enabled ? 'Off' : sv.source === 'plugin' ? `From the “${sv.plugin}” plugin` : undefined}
+                    />
+                  ))}
+                </div>
+              )}
               {dropped.length > 0 && (
                 <div className="mt-1.5">
                   <Callout tone="warning" title="Not attached">
@@ -709,6 +798,20 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                 </div>
               )}
             </Group>
+
+            {/* Antigravity's plugins, as its own list printed them. Absent when that list could not be had, rather than "none". */}
+            {/* Absent when that list could not be had (or is empty), rather than "none". WHY no fold of contents: a plugin's
+                rules files, skills and add-ons are each already listed above with "From the “X” plugin"; the row counts them. */}
+            {context.plugins && context.plugins.length > 0 && (
+              <Group label="Plugins" count={context.plugins.length}>
+                <div className="space-y-1.5">
+                  {context.plugins.map((pl) => (
+                    <SettingRow key={pl.name} variant="item" title={`${pl.name} plugin`} description={pl.enabled ? pluginContents(pl) : 'Off'} />
+                  ))}
+                </div>
+              </Group>
+            )}
+            <HookGroup files={context.hookFiles} scope="global" openFile={openFile} />
           </>
         )}
 
@@ -725,7 +828,8 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                       file={file}
                       kind="project"
                       id={context.projectInstructionFiles ? file.path : undefined}
-                      label={instructionLabel(file.path, i === projectFiles.length - 1)}
+                      // WHY by folder, not position (Antigravity): several files of the chat's own folder are all "this project".
+                      label={instructionLabel(file.path, i === projectFiles.length - 1 || ruleFolder(file.path).join('/') === ruleFolder(projectFiles[projectFiles.length - 1].path).join('/'))}
                       sessionId={sessionId}
                       openFile={openFile}
                     />
@@ -744,6 +848,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                 </div>
               )}
             </Group>
+            <HookGroup files={context.hookFiles} scope="project" openFile={openFile} />
           </>
         )}
       </div>

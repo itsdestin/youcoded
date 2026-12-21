@@ -11,6 +11,7 @@ import { createConversationStore, ConversationStore } from './conversation-store
 import { createNamingStore, NamingStore } from './naming-store';
 import { NamingRecord, effectiveName, isManuallyNamed, normalizeManualName } from './naming-core';
 import { log } from '../logger';
+import { AgyStore } from '../agy/store';
 import { NativeHome } from '../native-home';
 import type { ConversationRecord, PortableModelRef } from './store-core';
 import { mirrorIn, materializeOut } from './transcript-mirror';
@@ -30,11 +31,12 @@ import { resolveLocalProject } from './resolve-local-project';
 import { mapLimit } from '../map-limit';
 import { perfMark } from '../perf-marks';
 import type { TranscriptEvent, SessionProvider } from '../../shared/types';
+import { PROVIDER_CAPS, isSessionProvider } from '../../shared/session-capabilities';
 import type { SpaceSyncEvent } from '../sync-spaces/types';
 
 const ACTIVITY_DEBOUNCE_MS = 5_000;
 const RECONCILE_INTERVAL_MS = 30 * 60_000; // slow tick; the startup scan is the load-bearing one
-// Bug 2 Part 2 (Plan 2b): session-exit fires BEFORE the PTY worker actually dies,
+// Bug 2 Part 2: session-exit fires BEFORE the PTY worker actually dies,
 // so CC may still be flushing its final turn to the local transcript. Before the
 // targeted materialize copies a peer's version over the local file, wait for the
 // local file to stop growing — two equal-size stats this far apart = CC done.
@@ -106,7 +108,7 @@ let nativeHomeRootOpt: string | undefined;
 let device = '';
 let unsubscribe: (() => void) | null = null;
 let reconcileTimer: NodeJS.Timeout | null = null;
-// Fix: the slug repair (spec §6) must not race the sweeps — see the WHY at the
+// Fix: the slug repair must not race the sweeps — see the WHY at the
 // pauseSweeps export. While paused, any trigger (startup kick, the 30-min tick,
 // a Personal 'synced' event) records a pending request instead of running.
 // pauseDepth is a COUNTER, not a flag (review fix, MINOR): a second pauser
@@ -366,12 +368,19 @@ export { containedTranscriptPath } from './transcript-path';
 // raw slug, NOT ccProjectSlug's drive-letter uppercasing — see
 // harness/session-store.ts's slug-divergence comment for why the two
 // deliberately diverge).
-function localJsonlPath(cwd: string, sessionId: string, sessionProvider: SessionProvider): string {
-  if (sessionProvider === 'native') {
-    const home = new NativeHome(nativeHomeRootOpt);
-    return path.join(home.root, 'sessions', nativeStoreSlug(cwd), `${sessionId}.jsonl`);
+// 'antigravity' -> ~/.youcoded/antigravity-sessions/<nativeStoreSlug(cwd)>/<id>.jsonl, AgyStore's own lane (agy/store.ts says why it
+// is a sibling of `sessions/` and not inside it: NativeHome would list it as a native session).
+// Exported for tests/conversations-service.test.ts (the path rules are the contract).
+export function localJsonlPath(cwd: string, sessionId: string, sessionProvider: SessionProvider): string {
+  switch (sessionProvider) {
+    case 'native': {
+      const home = new NativeHome(nativeHomeRootOpt);
+      return path.join(home.root, 'sessions', nativeStoreSlug(cwd), `${sessionId}.jsonl`);
+    }
+    case 'claude': return path.join(projectsDir, ccProjectSlug(cwd), `${sessionId}.jsonl`);
+    case 'antigravity': return new AgyStore(nativeHomeRootOpt ?? os.homedir()).pathFor(cwd, sessionId);
+    case 'shell': throw new Error('Shell sessions do not have transcript files.');
   }
-  return path.join(projectsDir, ccProjectSlug(cwd), `${sessionId}.jsonl`);
 }
 
 // ConversationRecord.provider is typed SessionProvider | string (string-open
@@ -391,8 +400,12 @@ export function pinHandoffDestination(id: string): { release: () => void; active
   };
 }
 
-function asSessionProvider(provider: string): SessionProvider {
-  return provider === 'native' ? 'native' : 'claude';
+// WHY strict (was: `native` → native, EVERYTHING ELSE → claude): a stored record of any other
+// provider was silently read through Claude's lane. A record naming a provider this build does not
+// know is refused; callers skip it rather than guess.
+export function asSessionProvider(provider: string): SessionProvider {
+  if (!isSessionProvider(provider)) throw new Error(`Unsupported conversation provider: ${provider}`);
+  return provider;
 }
 
 // Fire-and-forget store write with carry-forward 1 baked in: upsert can reject
@@ -435,7 +448,7 @@ export function noteTranscriptEvent(claudeSessionId: string, ev: TranscriptEvent
 
   if (ev.type === 'turn-complete') {
     upsertNow();
-    if (ctx) {
+    if (ctx && PROVIDER_CAPS[sessionProvider].syncsTranscript) {
       const key = path.basename(ctx.cwd);
       // Mirror the fresh local transcript into the durable space copy so it
       // rides the personal-space sync, THEN nudge the sync — chained (not
@@ -583,8 +596,13 @@ export async function setManualSessionName(
 // the probe to flush time re-derives it correctly against the now-live store.
 async function providerForWrite(id: string, knownNative: boolean): Promise<SessionProvider> {
   if (knownNative) return 'native';
-  try { return (await store!.get('native', id)) ? 'native' : 'claude'; }
-  catch { return 'claude'; }
+  // WHY probe every store-owned bucket before the 'claude' fallback: an Antigravity record written
+  // through the old two-way probe landed in a phantom claude/<id>.json. 'claude' stays the LAST,
+  // deliberate answer (the unprobed bucket is Claude's), not the answer for "anything else".
+  for (const bucket of ['native', 'antigravity'] as const) {
+    try { if (await store!.get(bucket, id)) return bucket; } catch { /* benign: an unreadable bucket just means this record is not there; the probe moves on and 'claude' stays the documented last answer */ }
+  }
+  return 'claude';
 }
 
 export function noteFlagChanged(claudeSessionId: string, flag: string, value: boolean, knownNative: boolean): Promise<MetaWriteResult> {
@@ -656,6 +674,7 @@ export function buildLocalProjectResolver(): (rec: { projectName: string; origin
 }
 
 // Task 8: list BOTH provider buckets so the sweep covers native/ records too.
+// WHY not 'antigravity': its conversations are not copied between computers (PROVIDER_CAPS.syncsTranscript), so there is nothing to bring here.
 // Per-provider try/catch (not one try around both calls) so a hiccup listing
 // one bucket (e.g. a corrupt file in claude/) can't starve the other — same
 // per-record isolation philosophy as the materializeOut try/catch below, one
@@ -706,7 +725,10 @@ async function materializeSweepBody(): Promise<void> {
     if (heldForks.has(rec.id)) continue; // fork hold — frozen until resolved
     // The record IS the truth for provider (not a param) — see
     // asSessionProvider's comment.
-    const sessionProvider = asSessionProvider(rec.provider);
+    // WHY try/catch: asSessionProvider now REFUSES an unknown provider; one odd record must skip, not abort the sweep.
+    let sessionProvider: SessionProvider;
+    try { sessionProvider = asSessionProvider(rec.provider); }
+    catch { console.warn('[conversations] refused record with unsupported provider', rec.id); continue; }
     // Lane assertion (D5, never cross-materialize): a record's transcriptRef
     // must live under ITS OWN provider's lane. Checked before the containment
     // guard below — it's a pure string check on the record's own fields (no
@@ -722,7 +744,7 @@ async function materializeSweepBody(): Promise<void> {
     const src = containedTranscriptPath(s.root(), rec.transcriptRef);
     if (!src) { console.warn('[conversations] refused transcriptRef escaping space root', rec.id); continue; }
     // Review fix 1: NEVER materialize over a LIVE session's transcript.
-    // For CLAUDE, without leases (Plan 2b) a same-conversation-on-two-devices
+    // For CLAUDE, without leases a same-conversation-on-two-devices
     // pull would replace the JSONL Claude Code is actively appending to —
     // Windows EPERM containment is unreliable (libuv opens with
     // FILE_SHARE_DELETE), and on POSIX the rename always succeeds: CC keeps
@@ -759,7 +781,7 @@ async function materializeSweepBody(): Promise<void> {
   }
 }
 
-// Bug 2 Part 2 (Plan 2b Task 7): called from the session-exit IPC handler when a
+// Bug 2 Part 2: called from the session-exit IPC handler when a
 // CLAUDE session ends. Releases the per-session materialize guard `sessions` sets
 // (so the record stops being skipped by materializeSweep) AND applies any peer
 // version immediately — no app restart needed, which was the Bug-2 symptom. The
@@ -812,7 +834,7 @@ export async function materializeOne(id: string, cwd?: string): Promise<void> {
   // would find the phantom, hit the `!rec.transcriptRef` early-return below, and
   // silently no-op the requester's targeted pull. Prefer the native record when
   // it's the one carrying a transcript.
-  if (rec && !rec.transcriptRef && asSessionProvider(rec.provider) === 'claude') {
+  if (rec && !rec.transcriptRef && rec.provider === 'claude') {
     let nativeRec: ConversationRecord | null = null;
     try { nativeRec = await s.get('native', id); } catch { nativeRec = null; }
     if (nativeRec?.transcriptRef) {
@@ -823,7 +845,9 @@ export async function materializeOne(id: string, cwd?: string): Promise<void> {
   if (!rec?.transcriptRef) return;
   // The record IS the truth for provider (not a param) — see
   // asSessionProvider's comment.
-  const sessionProvider = asSessionProvider(rec.provider);
+  let sessionProvider: SessionProvider;
+  try { sessionProvider = asSessionProvider(rec.provider); }
+  catch { console.warn('[conversations] refused record with unsupported provider', rec.id); return; }
   // Lane assertion (D5, never cross-materialize) — see the identical check +
   // WHY in materializeSweep. Runs before the containment guard for the same
   // reason: pure field check, no IO, catches a mislabeled ref first.
@@ -896,6 +920,7 @@ export async function publishStoppedHandoff(
   if (!record) return { status: 'incomplete', reason: 'record absent' };
   return publishHandoffTranscript({ context, writer, stopped, currentWriter, record,
     conversationsRoot: s.root(), personalRoot: path.dirname(s.root()),
+    // WHY only two homes: a handoff carries only a Claude Code or native chat (TransferContext.provider is 'claude' | 'native'), so not native means Claude's projects folder.
     runtimeRoot: context.provider === 'native' ? path.join(new NativeHome(nativeHomeRootOpt).root, 'sessions') : projectsDir,
     resolveRecord: () => s.get(context.provider, context.sessionId),
   });
@@ -946,13 +971,14 @@ export async function importConfirmedHandoff(context: TransferContext, pinActive
   const allowed = () => handoffPins.has(context.sessionId) && !sessions.has(context.sessionId) &&
     !heldForkIds().has(context.sessionId) && pinActive() && mayCommit();
   return importHandoffTranscript({ context, record, conversationsRoot: s.root(), personalRoot: path.dirname(s.root()),
+    // WHY only two homes: a handoff carries only a Claude Code or native chat (TransferContext.provider is 'claude' | 'native'), so not native means Claude's projects folder.
     runtimeRoot: context.provider === 'native' ? path.join(new NativeHome(nativeHomeRootOpt).root, 'sessions') : projectsDir,
     destination: localJsonlPath(projectPath, context.sessionId, context.provider), projectPath, mayCommit: allowed,
     resolveRecord: () => s.get(context.provider, context.sessionId),
   });
 }
 
-// Holder-side takeover step 4-5 (Plan 2b Task 8): after the holder interrupts,
+// Holder-side takeover step 4-5: after the holder interrupts,
 // wait for CC to finish flushing the interrupted turn, then push the local
 // transcript into the space so the REQUESTER pulls the FINAL turn. mirrorIn
 // (local->space) is grow-only and never touches CC's open local file, so pushing
@@ -963,6 +989,7 @@ export async function flushSessionToSpace(claudeSessionId: string): Promise<void
   const s = store; if (!s) return;
   const ctx = sessions.get(claudeSessionId);
   if (!ctx) return; // no cwd known — can't locate the transcript
+  if (!PROVIDER_CAPS[ctx.provider].syncsTranscript) return; // this kind of chat stays on its own computer
   const key = path.basename(ctx.cwd);
   const localPath = localJsonlPath(ctx.cwd, claudeSessionId, ctx.provider);
   await waitForQuiescence(localPath); // best-effort wait; push regardless of the result

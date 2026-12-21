@@ -57,17 +57,18 @@ describe('HarnessSession — multi-step turn driver', () => {
     ['local', { error: { type: 'exceed_context_size_error' } }, true],
     ['chatgpt', { error: { code: 'context_length_exceeded' } }, true],
     ['generic', { error: { code: 'context_length_exceeded' } }, false],
-    ['openrouter', { error: { message: 'context_length_exceeded' } }, false],
+    // Wording now counts as a second line after the structured shape (overflow-patterns.ts, pi's table): the bare code in a message is overflow too.
+    ['openrouter', { error: { message: 'context_length_exceeded' } }, true],
     ['openrouter', { error: { metadata: { error_type: 'insufficient_quota' } } }, false],
     // Anthropic via a user's own key: the id is user-chosen, so the envelope decides.
     ['my-anthropic', { type: 'error', error: { type: 'invalid_request_error', message: 'prompt is too long: 208000 tokens > 200000 maximum' } }, true],
     ['my-anthropic', { type: 'error', error: { type: 'invalid_request_error', message: 'messages: text content blocks must be non-empty' } }, false],
-    ['my-anthropic', { type: 'error', error: { type: 'invalid_request_error', message: 'The prompt is too long for this model, maybe' } }, false],
+    ['my-anthropic', { type: 'error', error: { type: 'invalid_request_error', message: 'The prompt is too long for this model, maybe' } }, true],
     // A custom endpoint: matched by TYPE (its id is random), on the OpenAI envelope's exact code only.
     ['01HRANDOMID', { error: { message: 'too long', type: 'invalid_request_error', code: 'context_length_exceeded' } }, true, 'openai-compatible'],
     ['01HRANDOMID', { error: { type: 'invalid_request_error', code: 'invalid_value' } }, false, 'openai-compatible'],
     ['01HRANDOMID', { error: { code: 'context_length_exceeded' } }, false, undefined],
-  ] as [string, unknown, boolean, string?][])('classifies structured overflow only for %s adapter', (provider, body, expected, type) => {
+  ] as [string, unknown, boolean, string?][])('classifies overflow shapes and wording per %s adapter', (provider, body, expected, type) => {
     expect(isContextOverflow({ statusCode: 400, url: 'https://example.test/responses', responseBody: JSON.stringify(body) }, provider, type)).toBe(expected);
     expect(isContextOverflow({ statusCode: 401, url: 'https://example.test/responses', responseBody: JSON.stringify(body) }, provider, type)).toBe(false);
   });
@@ -177,7 +178,7 @@ describe('HarnessSession — multi-step turn driver', () => {
     ['second overflow', { error: { metadata: { error_type: 'context_length_exceeded' } } }, 3],
     ['auth', { error: { metadata: { error_type: 'invalid_api_key' } } }, 1],
     ['network', { error: { message: 'connection lost' } }, 1],
-    ['unrecognized', { error: { message: 'context length exceeded' } }, 1],
+    ['unrecognized', { error: { message: 'something unexpected went wrong' } }, 1],
   ])('does not replay %s indefinitely', async (_label, body, expectedCalls) => {
     const error = Object.assign(new Error('rejected'), { statusCode: 400, responseBody: JSON.stringify(body) });
     const overflow = Object.assign(new Error('rejected'), { statusCode: 400,
@@ -337,7 +338,10 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(results[0].data.isError).toBe(false);
     expect(results[1].data.toolResult).toContain('permission lookup unavailable');
     expect(results[2].data.toolResult).toMatch(/not run/i);
-    expect((read as any).calls).toHaveLength(1);
+    // Back-to-back reads start together (CONCURRENT_SAFE_TOOLS), so c3 may already have
+    // looked at its file; it changes nothing, and its result is discarded, never delivered.
+    expect((read as any).calls.map((a: any) => a.file_path)).toEqual(['a.ts', 'c.ts']);
+    expect(results[2].data.toolResult).not.toContain('Read ran');
     expect(events.find(e => e.type === 'session-error')?.data.text).toContain('permission lookup unavailable');
   });
 
@@ -456,7 +460,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(progress[0].data).not.toHaveProperty('text');
     expect(progress[0].data).not.toHaveProperty('partId');
     expect(looseData(progress[0]).usageProgress).toMatchObject({ inputTokens: 10, outputTokens: 2,
-      costUsd: 14, free: false, contextLength: 8192, contextUsedTokens: 12, providerCostUsd: 12 });
+      // costUsd is the provider's own $12 (ours would be $14): the shown cost prefers what the provider reported.
+      costUsd: 12, free: false, contextLength: 8192, contextUsedTokens: 12, providerCostUsd: 12 });
     expect(looseData(progress[1]).usageProgress).toMatchObject({ inputTokens: 30, outputTokens: 5,
       costUsd: 40, free: false, contextLength: 8192, contextUsedTokens: 23 });
     expect(looseData(progress[1]).usageProgress).not.toHaveProperty('providerCostUsd');
@@ -657,7 +662,104 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(history[1].content.filter((p: any) => p.type === 'tool-call').map((p: any) => p.toolCallId)).toEqual(['c1', 'c2']);
     expect(history[2].role).toBe('tool');
     expect(history[2].content.map((p: any) => p.toolCallId)).toEqual(['c1', 'c2']);
-    expect((read as any).calls).toHaveLength(2);   // both executed serially
+    expect((read as any).calls).toHaveLength(2);
+  });
+
+  it('runs back-to-back read-only calls at the same time but keeps results in the model’s order', async () => {
+    // Each Read waits for a release we control: if the loop were serial, the
+    // second Read could never start while the first is held, and this test hangs.
+    const releases: Array<() => void> = [];
+    const startedPaths: string[] = [];
+    const read = fakeTool('Read', {
+      onExecute: (args: any) => new Promise((resolve) => {
+        startedPaths.push(args.file_path);
+        releases.push(() => resolve({ text: `read ${args.file_path}` }));
+      }),
+    });
+    const model = scriptedModel([
+      stream(
+        toolCallChunk('c1', 'Read', { file_path: 'a.ts' }),
+        toolCallChunk('c2', 'Read', { file_path: 'b.ts' }),
+        finishChunk('tool-calls'),
+      ),
+      stream(...textChunks('b', 'done'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ tools: [read], decide: async () => ALLOW }), async () => model as any);
+    const events = collect(session);
+    const turn = session.send('go');
+    await vi.waitFor(() => expect(startedPaths).toEqual(['a.ts', 'b.ts']));   // both running at once
+    releases[1]();   // the SECOND finishes first…
+    releases[0]();
+    await turn;
+    const results = events.filter((e) => e.type === 'tool-result');
+    // …yet results are recorded in call order, so history and the saved chat match a serial run.
+    expect(results.map((e) => `${e.data.toolUseId}:${e.data.toolResult}`)).toEqual(['c1:read a.ts', 'c2:read b.ts']);
+    const history = (session as any).history as any[];
+    expect(history[2].content.map((p: any) => p.toolCallId)).toEqual(['c1', 'c2']);
+  });
+
+  it('identical lookups in one step: the 3rd and 4th get a steering note, no question card, and are not run', async () => {
+    const read = fakeTool('Read');
+    const doomAsks: string[] = [];
+    const model = scriptedModel([
+      stream(
+        ...[1, 2, 3, 4].map((n) => toolCallChunk(`c${n}`, 'Read', { file_path: 'same.ts' })),
+        finishChunk('tool-calls'),
+      ),
+      stream(...textChunks('b', 'done'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ tools: [read], decide: async () => ALLOW,
+      askUser: async (req: AskRequest) => { if (req.toolName === 'doom_loop') doomAsks.push(req.toolName); return { behavior: 'allow' } as AskDecision; },
+    }), async () => model as any);
+    await session.send('go');
+    expect(doomAsks).toHaveLength(0);
+    expect((read as any).calls).toHaveLength(2);
+  });
+
+  it('starts at most eight lookups at once', async () => {
+    const held: Array<() => void> = [];
+    let holdNew = true;
+    const read = fakeTool('Read', {
+      onExecute: (args: any) => holdNew
+        ? new Promise((resolve) => { held.push(() => resolve({ text: `read ${args.file_path}` })); })
+        : { text: `read ${args.file_path}` },
+    });
+    const model = scriptedModel([
+      stream(...Array.from({ length: 10 }, (_, n) => toolCallChunk(`c${n}`, 'Read', { file_path: `f${n}.ts` })), finishChunk('tool-calls')),
+      stream(...textChunks('b', 'done'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ tools: [read], decide: async () => ALLOW }), async () => model as any);
+    const turn = session.send('go');
+    await vi.waitFor(() => expect(held).toHaveLength(8));
+    await new Promise((r) => setTimeout(r, 0));   // settle: nothing beyond the cap has started
+    expect((read as any).calls).toHaveLength(8);
+    holdNew = false;
+    held.forEach((release) => release());
+    await turn;
+    expect((read as any).calls).toHaveLength(10);
+  });
+
+  it('never starts an Edit before the read-only calls ahead of it have finished', async () => {
+    const order: string[] = [];
+    let releaseRead!: () => void;
+    const read = fakeTool('Read', {
+      onExecute: () => new Promise((resolve) => { order.push('read-start'); releaseRead = () => { order.push('read-end'); resolve({ text: 'ok' }); }; }),
+    });
+    const edit = fakeTool('Edit', { onExecute: () => { order.push('edit'); return { text: 'edited' }; } });
+    const model = scriptedModel([
+      stream(
+        toolCallChunk('c1', 'Read', { file_path: 'a.ts' }),
+        toolCallChunk('c2', 'Edit', { file_path: 'a.ts' }),
+        finishChunk('tool-calls'),
+      ),
+      stream(...textChunks('b', 'done'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ tools: [read, edit], decide: async () => ALLOW }), async () => model as any);
+    const turn = session.send('go');
+    await vi.waitFor(() => expect(order).toEqual(['read-start']));
+    releaseRead();
+    await turn;
+    expect(order).toEqual(['read-start', 'read-end', 'edit']);
   });
 
   it('decide() deny → isError tool-result with the blocked message; model sees refusal; loop continues', async () => {
@@ -967,36 +1069,47 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(events.some((e) => e.type === 'turn-complete')).toBe(true);           // the turn continued, no crash
   });
 
-  it('doom loop: 3 identical calls → askUser(doom_loop); allow resets window, deny → corrective error', async () => {
-    // deny path: three identical Read calls, then the doom ask denies.
+  it('doom loop: the 3rd identical call is answered with a steering note and the turn goes on; the question card is only the backstop at twice the threshold', async () => {
+    const dup = () => stream(toolCallChunk('c', 'Read', { file_path: 'same.ts' }), finishChunk('tool-calls'));
+    // 3rd identical call: steered, NOT run, no ask, turn completes.
     {
       const read = fakeTool('Read');
       const askUser = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'deny' }));
-      const dup = () => stream(toolCallChunk('c', 'Read', { file_path: 'same.ts' }), finishChunk('tool-calls'));
       const model = scriptedModel([dup(), dup(), dup(), stream(...textChunks('z', 'stop'), finishChunk('stop'))]);
       const session = new HarnessSession(makeOpts({ tools: [read], decide: async () => ALLOW, askUser }), async () => model as any);
       const events = collect(session);
       await session.send('go');
-      const doomAsk = askUser.mock.calls.find((c) => c[0].toolName === 'doom_loop');
-      expect(doomAsk).toBeTruthy();
-      const results = events.filter((e) => e.type === 'tool-result');
-      const last = results[results.length - 1];
-      expect(last.data.isError).toBe(true);
-      expect(last.data.toolResult).toMatch(/repeated 3 times/);   // threshold-accurate (default profile → 3)
-      expect((read as any).calls).toHaveLength(2);       // 3rd never executed (doom denied)
+      expect(askUser.mock.calls.some((c) => c[0].toolName === 'doom_loop')).toBe(false);
+      const last = events.filter((e) => e.type === 'tool-result').at(-1)!;
+      expect(last.data.toolResult).toMatch(/Not run: this exact Read call has now been made 3 times in a row/);
+      expect((read as any).calls).toHaveLength(2);
+      expect((events.at(-1) as any).data.stopReason).toBe('end_turn');
     }
-    // allow path: doom ask allows, window resets, tool executes.
+    // 6th identical call: the old question card, and allow resets the window so the call runs.
     {
       const read = fakeTool('Read');
       const askUser = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'allow' }));
-      const dup = () => stream(toolCallChunk('c', 'Read', { file_path: 'same.ts' }), finishChunk('tool-calls'));
-      const model = scriptedModel([dup(), dup(), dup(), stream(...textChunks('z', 'stop'), finishChunk('stop'))]);
+      const model = scriptedModel([dup(), dup(), dup(), dup(), dup(), dup(), stream(...textChunks('z', 'stop'), finishChunk('stop'))]);
       const session = new HarnessSession(makeOpts({ tools: [read], decide: async () => ALLOW, askUser }), async () => model as any);
       collect(session);
       await session.send('go');
-      expect(askUser.mock.calls.some((c) => c[0].toolName === 'doom_loop')).toBe(true);
-      expect((read as any).calls).toHaveLength(3);        // 3rd executed after allow
+      expect(askUser.mock.calls.filter((c) => c[0].toolName === 'doom_loop')).toHaveLength(1);
+      expect((read as any).calls).toHaveLength(3);   // calls 1, 2 and the allowed 6th
     }
+  });
+
+  it('doom loop: an alternating 2-cycle (A,B,A,B,A,B) is caught with a steering note on the 6th call', async () => {
+    const read = fakeTool('Read');
+    const call = (f: string) => stream(toolCallChunk(`c${f}`, 'Read', { file_path: f }), finishChunk('tool-calls'));
+    const model = scriptedModel([call('a.ts'), call('b.ts'), call('a.ts'), call('b.ts'), call('a.ts'), call('b.ts'), stream(...textChunks('z', 'ok'), finishChunk('stop'))]);
+    const session = new HarnessSession(makeOpts({ tools: [read], decide: async () => ALLOW }), async () => model as any);
+    const events = collect(session);
+    await session.send('go');
+    const results = events.filter((e) => e.type === 'tool-result');
+    expect(results).toHaveLength(6);
+    expect(results.slice(0, 5).some((r) => /Not run/.test(String(r.data.toolResult)))).toBe(false);
+    expect(String(results[5].data.toolResult)).toMatch(/going round in a circle/);
+    expect((read as any).calls).toHaveLength(5);
   });
 
   it.each([
@@ -1189,6 +1302,38 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(events.some(e => e.type === 'session-error')).toBe(true);
     expect(JSON.stringify((session as any).history)).not.toContain('ABANDONED_ATTEMPT');
     expect(JSON.stringify(session.acceptedHistory())).not.toContain('ABANDONED_ATTEMPT');
+  });
+
+  // Card #333 round 3: the local engine's verdict on a failed LOAD decides whether the step is asked again.
+  const loadFailure = (kind: string, code: string) => Object.assign(new Error('load failed'), {
+    statusCode: 500,
+    responseBody: JSON.stringify({ error: { code: 500, message: "engine's words", type: 'model_load_failed', metadata: { loadFailure: { kind, code } } } }),
+  });
+
+  it('a model the engine can never load is asked ONCE: no retry, one clear error card', async () => {
+    const seen: any[] = [];
+    const session = new HarnessSession(makeOpts({ retryDelays: [1, 1, 1, 1, 1, 1] }), async () => scriptedModel([
+      stream({ type: 'error', error: loadFailure('permanent', 'newer-engine') }),
+      stream(...textChunks('t', 'SHOULD_NEVER_RUN'), finishChunk('stop')),
+    ], seen) as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(seen).toHaveLength(1);
+    const err = events.find((e) => e.type === 'session-error')!;
+    expect(err.data.errorKind).toBe('model-load');
+    expect(err.data.errorCode).toBe('newer-engine');
+    expect(err.data.text).toBe("engine's words");
+    expect(events.some((e) => e.type === 'assistant-thinking' && looseData(e).stallWarning)).toBe(false);   // no "trying again" line
+  });
+
+  it('a passing engine condition is retried a bounded number of times (twice), then reported', async () => {
+    const seen: any[] = [];
+    const busy = () => stream({ type: 'error', error: loadFailure('temporary', 'engine-busy') });
+    const session = new HarnessSession(makeOpts({ retryDelays: [1, 1, 1, 1, 1, 1] }), async () => scriptedModel([busy(), busy(), busy(), busy(), busy()], seen) as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(seen).toHaveLength(3);                     // the first ask plus two retries - not the whole ladder
+    expect(events.some((e) => e.type === 'session-error')).toBe(true);
   });
 
   it('keeps the final failed attempt partial when the transient retry budget is exhausted', async () => {
@@ -1658,6 +1803,32 @@ describe('HarnessSession — multi-step turn driver', () => {
       expect(ran).toBe(1);
     });
 
+    it('a command that cannot be shown to only read a protected file asks with the check card', async () => {
+      const { askUser, remembered, ran } = await run('some-unknown-tool ~/.youcoded/permissions.json', async () => ALLOW);
+      expect(askUser).toHaveBeenCalledTimes(1);
+      expect(askUser.mock.calls[0][0]).toMatchObject({ denyListed: true, floorStop: 'protected-config-check' });
+      expect(remembered).toEqual([]);
+      expect(ran).toBe(1);
+    });
+
+    it.each([
+      'cp evil.json ~/.youcode?/permissions.json', // a wildcard that could be the protected folder
+      `ls ${'$('.repeat(5000)}`, // commands inside commands, too deep to read: this ended the turn with an error before anyone was asked
+      'cd ~/.claud? && cp evil.json settings.json', // the folder is the wildcard, the file is plain
+      `find . -exec ${'find . -exec '.repeat(10)}find . ${"-path '*a*/b?*' ".repeat(7000)}`, // more work than one command may take
+    ])('a command that could change a protected file asks with the check card, even with a saved allow: %#', async (command) => {
+      const { askUser, remembered } = await run(command, async () => ALLOW);
+      expect(askUser).toHaveBeenCalledTimes(1);
+      expect(askUser.mock.calls[0][0]).toMatchObject({ denyListed: true, floorStop: 'protected-config-check' });
+      expect(remembered).toEqual([]);
+    });
+
+    it('a read of the assistant\'s own chat history, chained and piped, does not ask', async () => {
+      const { askUser, ran } = await run('cd ~/.youcoded/sessions; ls -lat | head -5 2>/dev/null', async () => ALLOW);
+      expect(askUser).not.toHaveBeenCalled();
+      expect(ran).toBe(1);
+    });
+
     it('a plain read of a protected file does not ask', async () => {
       const { askUser, ran } = await run('cat ~/.youcoded/config.json', async () => ALLOW);
       expect(askUser).not.toHaveBeenCalled();
@@ -1688,7 +1859,7 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
   });
 
-  // Admin-password design (docs/active/specs/2026-09-26-admin-password-technical-design.md
+  // Admin-password design (docs/archive/specs/2026-09-26-admin-password-technical-design.md
   // §4): a Bash command that visibly runs `sudo` always asks — even under a
   // saved "Always allow" or Full auto — because saying yes opens a password
   // prompt inside the app. `doas`/`su`/`pkexec`/`run0` are refused outright:
@@ -3159,11 +3330,13 @@ describe('HarnessSession — empty final step recovery', () => {
     expect(events.some((e) => e.type === 'assistant-thinking' && e.data.text === 'pondering')).toBe(true);
     const done = events.find((e) => e.type === 'turn-complete')!;
     expect(done.data.stopReason).toBe('end_turn');
-    // History: user + the ONE real assistant answer. The reasoning-only attempt
-    // pushed nothing (the push gates on text/toolCalls only).
+    // History: user + the "you thought but did not answer" reminder (2026-12-18, Hermes) + the ONE real
+    // assistant answer. The reasoning-only attempt itself pushed nothing (the push gates on text/toolCalls only).
     const history = (session as any).history as any[];
-    expect(history.map((m) => m.role)).toEqual(['user', 'assistant']);
-    expect(JSON.stringify(history[1])).toContain('answer');
+    expect(history.map((m) => m.role)).toEqual(['user', 'user', 'assistant']);
+    expect(JSON.stringify(history[1])).toContain('You thought about this but did not write a reply');
+    expect(JSON.stringify(seen[1])).toContain('You thought about this');
+    expect(JSON.stringify(history[2])).toContain('answer');
   });
 
   it('an empty step that Gemini ended with MALFORMED_FUNCTION_CALL (SDK finishReason error) is retried once, like a dropped call', async () => {
@@ -3176,19 +3349,17 @@ describe('HarnessSession — empty final step recovery', () => {
     expect(events.find((e) => e.type === 'turn-complete')!.data.stopReason).toBe('end_turn');
   });
 
-  it('case 6: empty step with finishReason length → NO retry, ends max_tokens', async () => {
-    // The finishReason gate: 'length' means truncation — a retry would hit the
-    // same output limit, so today's mapStopReason path must be kept EXACTLY.
-    // NOTE: this test passes BEFORE the production change too — it is the
-    // regression pin that proves the new code does not widen past the gate.
+  it('case 6: empty step with finishReason length → ONE no-thinking retry (not the plain empty retry), then ends thinking_exhausted', async () => {
+    // 2026-12-18: 'length' with nothing written is a thinking-only cut-off. It gets exactly one
+    // retry with thinking off, and a second one ends the turn with the plain thinking message.
     const seen: any[] = [];
     const model = scriptedModel([stream(finishChunk('length'))], seen);
     const session = new HarnessSession(makeOpts({}), async () => model as any);
     const events = collect(session);
     await session.send('go');
 
-    expect(seen).toHaveLength(1);   // no retry
-    expect(events.find((e) => e.type === 'turn-complete')!.data.stopReason).toBe('max_tokens');
+    expect(seen).toHaveLength(2);
+    expect(events.find((e) => e.type === 'turn-complete')!.data.stopReason).toBe('thinking_exhausted');
   });
 
   it('case 7: interrupt during the retry attempt → user-interrupt wins, no turn-complete', async () => {
@@ -4000,8 +4171,8 @@ describe('HarnessSession recovers from a reply cut off at the output limit', () 
     expect((events.filter(e => e.type === 'turn-complete').at(-1) as any).data.stopReason).toBe('max_tokens');
   });
 
-  it('sends the provider\'s output cap: the published maximum on an Anthropic key, 32k on OpenRouter', async () => {
-    for (const [providerType, published, expected] of [['anthropic', 128_000, 128_000], ['openrouter', 128_000, 32_000], ['openrouter', 8_192, 8_192]] as const) {
+  it('sends the provider\'s output cap: the published maximum on an Anthropic key and on OpenRouter', async () => {
+    for (const [providerType, published, expected] of [['anthropic', 128_000, 128_000], ['openrouter', 128_000, 128_000], ['openrouter', 8_192, 8_192]] as const) {
       const prompts: any[] = [];
       const profile = resolveProfile({ providerType, modelId: 'm', contextLength: 1_000_000, maxOutputTokens: published });
       const session = new HarnessSession(makeOpts({ tools: [], decide: async () => ALLOW, contextLength: 1_000_000, profile }), async () => playing(prompts) as any);

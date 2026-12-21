@@ -78,6 +78,8 @@ export class SessionLiveFacts {
   private readonly timers = new Map<string, unknown>();
   private readonly lastCompactStart = new Map<string, { id: string; startedAt: number }>();
   private readonly directCompactions = new WeakMap<ClaudeControlRequest, string>();
+  /** Per session, the compaction whose /compact Claude Code has taken and not yet answered: proof it is still running (see armWatchdog). */
+  private readonly compactsRunning = new Map<string, string>();
   /** A typed /clear waiting for the hook, and when a divider was last drawn (the hook arriving late must not draw a second). */
   private readonly clearTimers = new Map<string, unknown>();
   private readonly lastClearAt = new Map<string, number>();
@@ -163,10 +165,15 @@ export class SessionLiveFacts {
       const id = (request as ClaudeControlRequest & { requestId?: string }).requestId ?? this.nextId('compact');
       this.directCompactions.set(request, id);
       this.compactStarted(sessionId, id);
+      // Only a request that became the current operation counts; a second /compact ignored by compactStarted proves nothing.
+      if (this.lastCompactStart.get(sessionId)?.id === id) this.compactsRunning.set(sessionId, id);
     }
     // Cached model switches can still ask in the native menu. Preserve its declined-switch reconciliation.
     if (request.command === 'model' && request.args) this.modelRequested(sessionId, request.args, false);
   }
+
+  /** Claude Code is writing a summary it was asked for, so it will not act on another command yet. */
+  isCompacting(sessionId: string): boolean { return this.compactsRunning.has(sessionId); }
 
   /** Capture BEFORE handoff, not when a possibly delayed receipt arrives. */
   directStopTargeted(sessionId: string, requestId: string, userUuid?: string | null): void {
@@ -191,6 +198,11 @@ export class SessionLiveFacts {
 
   directCommandFinished(sessionId: string, request: ClaudeControlRequest, result: ClaudeControlResult): void {
     if (!this.deps.isClaude(sessionId)) return;
+    // Any answer, including "unsure" from the computer's own backstop, ends the proof that Claude Code is still compacting.
+    if (request.kind === 'command' && request.command === 'compact') {
+      const running = this.directCompactions.get(request);
+      if (running && this.compactsRunning.get(sessionId) === running) this.compactsRunning.delete(sessionId);
+    }
     if (request.kind === 'stop') {
       if (result.status !== 'accepted') return;
       const target = this.stopTargets.get(result.requestId);
@@ -335,13 +347,13 @@ export class SessionLiveFacts {
 
   /** WHY: preserve the native host's identity/time rather than mint a second
    * operation while forwarding its lifecycle to all screens. Arrow keeps this bound. */
-  readonly noteNativeCompaction = (event: { sessionId: string; phase: 'start' | 'end'; id: string; startedAt?: number; outcome?: 'cancelled' | 'failed' }): void => {
-    if (event.phase === 'start') this.compactStarted(event.sessionId, event.id, event.startedAt);
+  readonly noteNativeCompaction = (event: { sessionId: string; phase: 'start' | 'end'; id: string; startedAt?: number; outcome?: 'cancelled' | 'failed'; ownerEnds?: boolean }): void => {
+    if (event.phase === 'start') this.compactStarted(event.sessionId, event.id, event.startedAt, event.ownerEnds);
     else this.compactEnded(event.sessionId, event.outcome ?? 'failed', event.id);
   };
 
   /** The host (native) or this file (Claude Code) began a compaction: draw the spinner everywhere, and watch that it ends. */
-  compactStarted(sessionId: string, id: string = this.nextId('compact'), startedAt: number = this.now()): void {
+  compactStarted(sessionId: string, id: string = this.nextId('compact'), startedAt: number = this.now(), ownerEnds = false): void {
     const previous = this.lastCompactStart.get(sessionId);
     if (previous?.id === id) return; // Duplicate starts do not restart clocks or watchdogs.
     // WHY: a second CC request has not replaced the command already running.
@@ -350,7 +362,9 @@ export class SessionLiveFacts {
     const operation = { id, startedAt };
     this.lastCompactStart.set(sessionId, operation);
     this.live(sessionId, { kind: 'compact-start', ...operation });
-    this.armWatchdog(sessionId);
+    // WHY no watchdog with `ownerEnds` (Antigravity): agy is silent until a compaction is done, so quiet says nothing about it. Its host reports
+    // every end (done, stopped, refused, agy gone) and has its own ten-minute limit (agy/host.ts COMPACT_LIMIT_MS).
+    if (ownerEnds) this.disarm(sessionId); else this.armWatchdog(sessionId);
   }
 
   /** A compaction ended with no summary line to say so (stopped, refused, failed): the spinner goes. */
@@ -380,6 +394,10 @@ export class SessionLiveFacts {
       if (!f) return;
       // `compacting` lives in the record: only a correlated summary or terminal lifecycle can clear this identified operation.
       if (!this.deps.records.isCompacting(sessionId, operation?.id)) return;
+      // WHY: a long compaction writes nothing for minutes (14 of the owner's 641 took over three), so quiet alone said "may have
+      // failed" while it was still working. While Claude Code has not answered the /compact it took, it is still running; the
+      // control bridge's own backstop (COMPACT_CONTROL_TIMEOUT_MS) bounds that wait.
+      if (operation && this.compactsRunning.get(sessionId) === operation.id) { this.armWatchdog(sessionId); return; }
       if (this.now() - f.lastActivityAt >= COMPACT_IDLE_LIMIT_MS) { this.compactEnded(sessionId, 'failed', operation?.id); return; }
       this.armWatchdog(sessionId);
     }, COMPACT_CHECK_MS);
@@ -404,6 +422,7 @@ export class SessionLiveFacts {
     if (w !== undefined) (this.deps.clearTimer ?? ((h: unknown) => clearTimeout(h as NodeJS.Timeout)))(w);
     this.clearTimers.delete(sessionId); this.lastClearAt.delete(sessionId); this.pendingModel.delete(sessionId); this.clearPopupTimer(sessionId);
     this.lastCompactStart.delete(sessionId);
+    this.compactsRunning.delete(sessionId);
   }
 
   /**
@@ -424,6 +443,16 @@ export class SessionLiveFacts {
     const shown = this.deps.records.browserAskOf(sessionId);
     if ((shown?.id ?? null) === (prompt?.id ?? null)) return;
     this.live(sessionId, { kind: 'browser-ask', prompt });
+  }
+
+  /** A running workflow's progress changed (main/workflow-watcher.ts reports only changes). One numbered event every screen draws. */
+  workflow(sessionId: string, toolUseId: string, progress: import('../shared/workflow-plan').WorkflowProgress): void {
+    this.live(sessionId, { kind: 'workflow', toolUseId, progress });
+  }
+
+  /** What runs in the background changed (main/running-work-tracker.ts is the only caller). */
+  runningWork(sessionId: string, work: import('../shared/running-work').RunningWork): void {
+    this.live(sessionId, { kind: 'running-work', work });
   }
 
   /** The menu a card was drawn for has left the terminal. A card that is not open says nothing new. */

@@ -1,6 +1,6 @@
 import { HookEvent, type FloorStop } from '../../shared/types';
 
-const FLOOR_STOPS: FloorStop[] = ['removal', 'removal-if-empty', 'removal-unknown', 'secret-path', 'secret-maybe', 'admin', 'protected-config'];
+const FLOOR_STOPS: FloorStop[] = ['removal', 'removal-if-empty', 'removal-unknown', 'secret-path', 'secret-maybe', 'admin', 'protected-config', 'protected-config-check', 'runs-unread'];
 import { ChatAction } from './chat-types';
 import { flushTranscriptActions } from './transcript-batch';
 
@@ -151,7 +151,7 @@ export function hookEventToAction(event: HookEvent): ChatAction | null {
     case 'PermissionExpired': {
       const requestId = payload._requestId as string;
       if (!requestId) return null;
-      // Why the ask ended (hook-relay.ts / EventBridge.kt). Unknown values are
+      // Why the ask ended (hook-relay.ts). Unknown values are
       // dropped so the reducer's safe default (resolve the card) applies.
       const r = payload._reason;
       const reason = r === 'app-timeout' || r === 'delivery-failed' || r === 'hook-closed' ? r : undefined;

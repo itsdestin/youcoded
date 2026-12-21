@@ -5,7 +5,7 @@
 // for OpenAI, a hand-rolled clock/timer set, the real SecretsStore against the
 // electron mock's reversible safeStorage, and a tmp userData dir.
 //
-// Design: docs/active/specs/2026-09-05-chatgpt-signin-backend-design.md
+// Design: docs/archive/specs/2026-09-05-chatgpt-signin-backend-design.md
 // (workspace repo) §2, §3, §4.1, §4.3–4.6, §8.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
@@ -29,7 +29,7 @@ import {
   DEFAULT_SIGN_IN_TIMEOUT_MS,
   LINGER_MS,
   USAGE_POLL_MS,
-  USAGE_DEBOUNCE_MS,
+  USAGE_DEBOUNCE_MS, MODELS_FORMAT,
   type ChatGptAuthDeps,
   type ListenFn,
   type TimerFns,
@@ -247,7 +247,7 @@ interface SeedOpts {
   expiresInMs?: number;
   plan?: string;
   usage?: Record<string, unknown>;
-  models?: { rows: unknown[]; at: string };
+  models?: { rows: unknown[]; at: string; format?: number };
   blocked?: { reason: string; at: string };
   marker?: string;
   /** Write the account file but NOT the secret — a userData copied from another machine. */
@@ -1433,7 +1433,7 @@ describe('ChatGptAuth: models()', () => {
   });
 
   it('a fresh stamp means no network at all; no cache and signed out means []', async () => {
-    await h.seedSignedIn({ models: { rows: cachedRows, at: new Date(T0 - 10 * 60 * 1000).toISOString() } });
+    await h.seedSignedIn({ models: { rows: cachedRows, at: new Date(T0 - 10 * 60 * 1000).toISOString(), format: MODELS_FORMAT } });
     const auth = h.build();
     expect(await auth.models()).toEqual(cachedRows);
     await settle();
@@ -1441,6 +1441,15 @@ describe('ChatGptAuth: models()', () => {
     const signedOut = h.build({ userDataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'yc-chatgpt-empty-')) });
     expect(await signedOut.models()).toEqual([]);
     expect(modelsCalls()).toHaveLength(0);
+  });
+
+  it('a fresh list saved by an older version is refreshed at once, so new fields such as thinking levels arrive', async () => {
+    h.fetch.routes.push([chatGptModelsUrl(APP_VERSION), () => json(200, MODELS_BODY)]);
+    await h.seedSignedIn({ models: { rows: cachedRows, at: new Date(T0 - 10 * 60 * 1000).toISOString() } });
+    const auth = h.build();
+    expect(await auth.models()).toEqual(cachedRows);
+    await vi.waitFor(() => expect(modelsCalls()).toHaveLength(1));
+    await vi.waitFor(() => expect(auth.models()).resolves.toEqual([expect.objectContaining({ id: 'gpt-5.5' })]));
   });
 
   it('a 401/403 on the manifest is silent: the cached rows stand and the account is untouched', async () => {

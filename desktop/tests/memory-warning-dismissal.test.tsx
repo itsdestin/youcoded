@@ -97,3 +97,15 @@ describe('the warning is a status pill, not coloured words (SF2-10)', () => {
     expect(line.className, 'the amber is the tint').toMatch(/bg-amber-500\/15/);
   });
 });
+
+// Card #333 round 3: the sentence in the warning pill must stay INSIDE the pill. A Pill is no-wrap by default, so in
+// a narrow popup the words ran past its border and under the chevron. jsdom does no layout, so this pins the
+// classes that let it wrap and stay within the row; the real picture is pics/built-mem-pill.png.
+describe('the memory warning pill', () => {
+  it('may wrap and never grows past its row', async () => {
+    render(<Host />);
+    const pill = (await waitFor(() => screen.getByText('This model may not fit in available memory'))) as HTMLElement;
+    expect(pill.className).toContain('!whitespace-normal');
+    expect(pill.className).toContain('max-w-full');
+  });
+});

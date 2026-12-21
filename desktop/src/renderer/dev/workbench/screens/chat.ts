@@ -6,6 +6,10 @@ const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['
 
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
+  // Lighter-effects deck (2026-12-12): the "Reduce visual effects" window, and the chat with Reduced effects
+  // on (fully solid panels and bubbles), to set beside the plain chat.
+  { ...chat('chat/lighter-offer', 'dialog'), session: 'wb-1', params: { lighterOffer: '1' }, newIn: 'after' as const },
+  { ...chat('chat#reduced-effects', 'view'), session: 'wb-1', params: { reduced: '1' } },
   // UI-only queue review. Before preserves this branch's existing queue design, not old master.
   ...['idle-before', 'idle-after', 'uncertain-before', 'uncertain-after', 'waiting-after'].map(q => ({
     ...chat(`chat#queue-${q}`, 'view'), session: 'wb-1', params: { queuePreview: q },
@@ -23,6 +27,13 @@ export const CHAT: readonly ScreenEntry[] = [
   // before master the same state reads the old words and has no button.
   { ...chat('chat#phone-reconnecting', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', platform: 'android', conversation: 'reconnecting' } },
   { ...chat('chat#phone-slow', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', slow: '1' }, newIn: 'after' as const },
+  // Phone layout (built 2026-12-06, youcoded-dev docs/archive/design/2026-11-04-narrow-screens/): one picture per decided surface.
+  // A phone browser on remote access: the pill row with the computer icon first.
+  { ...chat('chat#phone-pills-compact', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote' }, newIn: 'after' as const },
+  // A narrow computer window gets the phone bar too, beside its own window buttons.
+  { ...chat('chat#window-decided', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: {}, newIn: 'after' as const },
+  // The phone app's bar: ☰ and the name as one button, Browser and Session files at top right.
+  { ...chat('chat#top-menu', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const, sameAs: { name: 'chat#phone', why: 'since the build the phone bar IS the phone screen; kept under this name for the phone-menu decks' } },
   // Card #182 (deck C-6): the same phone after about 20 s of silence — says the computer may be asleep or off.
   { ...chat('chat#phone-unreachable', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', slow: '1' }, waitMs: 16_000, newIn: 'after' as const },
   // The other connection bands (connection notices above the message box, 2026-10-22), and one on a computer-width browser.
@@ -31,6 +42,19 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#remote-reconnecting-wide', 'view'), session: 'wb-1', params: { connection: 'remote', conversation: 'reconnecting' } },
   // Card #213 (phone retest, 2026-11-02): Claude Code's Trust this folder card next to a permission card, on a phone, for the
   // compact prompt-card review.
+  // Claude Code's cross-session messages and workflows (2026-12-04): the held-message card, and a message to another
+  // session beside a finished workflow's card. Both are new cards, so 'after' only.
+  { ...chat('chat#held-message-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-held-message-cc' }, newIn: 'after' as const },
+  { ...chat('chat#messages-workflow-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' } },
+  { ...chat('chat#messages-workflow-cc-open', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' }, open: ['Looked up your other sessions and messaged another session (+1 more)', 'Ran a workflow · release-checks'], newIn: 'after' as const },
+  // A running Claude Code workflow (deck cc-workflows-messaging A-4, A-5): its chat card's steps list with Stop, the Workflow chip
+  // and its popup, the approval card, and the same on a phone.
+  { ...chat('chat#wf-run', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' }, open: ['Running a sub-agent and running a workflow', 'Running a workflow · release-checks'], newIn: 'after' as const },
+  { ...chat('chat/workflow', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' }, newIn: 'after' as const },
+  { ...chat('chat#wf-approve', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-approve-cc' }, newIn: 'after' as const }, // opens by itself (C-7): a click would fold it
+  { ...chat('chat#wf-run-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-workflow-running-cc', platform: 'android' }, open: ['Running a sub-agent and running a workflow', 'Running a workflow · release-checks'], newIn: 'after' as const },
+  { ...chat('chat#session-messages-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-session-messages-cc' }, open: ['Sent 3 messages to other sessions'], newIn: 'after' as const },
+  { ...chat('chat#held-message-titled-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-held-message-titled-cc' }, newIn: 'after' as const },
   { ...chat('chat#trust-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-trust-cc', platform: 'android' } },
   { ...chat('chat#phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   // The Browser's approval card on a phone (card #205): the card the computer publishes, drawn like every other approval card.
@@ -48,6 +72,8 @@ export const CHAT: readonly ScreenEntry[] = [
   // ChatGPT / OpenRouter / no-internet cards. The "before" of each is the same conversation on master.
   { ...chat('chat#signin-expired-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-expired-cc', claudeCode: 'expired' } },
   { ...chat('chat#signin-waiting-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-expired-cc', claudeCode: 'expired', signIn: 'waiting' }, open: ['Sign in'], newIn: 'after' as const },
+  // Overnight bug hunt (2026-12-10): Claude Code's login process ended early — the card says so instead of spinning.
+  { ...chat('chat#signin-failed-cc', 'view', 'error-state'), session: 'wb-1', params: { seed: 'bubbles-expired-cc', claudeCode: 'expired', signIn: 'failed' }, open: ['Sign in'], waitMs: 4_000, newIn: 'after' as const },
   { ...chat('chat#signin-back-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-expired-cc', claudeCode: 'expired' }, open: ['Sign in'], waitMs: 5_000, newIn: 'after' as const },
   { ...chat('chat#signin-offline-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-expired-cc', claudeCode: 'expired', online: '0' }, open: ['Sign in'], newIn: 'after' as const },
   { ...chat('chat#signin-expired-cc-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-expired-cc', claudeCode: 'expired', platform: 'android' } },
@@ -56,7 +82,26 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#signin-expired-openrouter', 'view'), session: 'wb-2', params: { seed: 'bubbles-openrouter-rejected' } },
   { ...chat('chat#offline-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-offline-cc', online: '0' } },
   { ...chat('chat#offline-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-offline', online: '0' } },
+  // Waiting-notice T4: the red card in the chat after /compact or /clear fails (native chat), wide and phone, with its Details open.
+  ...(['compact', 'compact-summary', 'compact-interrupted', 'compact-detail', 'clear', 'clear-detail'] as const).map((k) => ({
+    ...chat(`chat#control-failure-${k}`, 'view'), session: 'wb-2', params: { controlFailure: k },
+    ...(k.endsWith('detail') ? { open: ['Details'] } : {}), newIn: 'after' as const,
+  })),
+  { ...chat('chat#control-failure-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { controlFailure: 'compact-detail', platform: 'android' }, open: ['Details'], newIn: 'after' as const },
+  // Waiting-notice T2/T6: the session list with the red dot on a chat whose failure you have not seen (wb-2).
+  { ...chat('chat/sessions#failure-dot', 'menu'), session: 'wb-1', params: { dot: '1' }, waitMs: 2_500, newIn: 'after' as const },
   chat('chat/sessions', 'menu'),
+  // The phone app's full-screen menu.
+  { ...chat('chat/sessions#menu-tiles', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const },
+  // The phone's tab bar with its drawer raised: Games and the pinned pages (components/header/phone-tabs.ts).
+  { ...chat('chat/sessions#menu-drawer', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: ['Show games and pinned pages'], newIn: 'after' as const, escapeStepsBack: 'Back or Escape lowers the tab bar\'s drawer first; the menu stays' },
+  // The phone menu scrolled down to Previous sessions, so open and past chats' cards are both seen (Destin on N-3,
+  // 2026-12-07: a picture of open chats alone "is also a bad review surface").
+  { ...chat('chat/sessions#menu-previous', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: [{ do: 'scroll', dir: 'down', times: 5 }], newIn: 'after' as const },
+  // The phone menu with New session pressed: the form alone, no search or New session button over it.
+  { ...chat('chat/sessions#menu-new', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: ['+ New session'], newIn: 'after' as const, escapeStepsBack: 'Back on the form returns to the session list (Destin, 2026-12-07: back gestures should step back)' },
+  // A past chat opened from the phone menu to read; sending continues it (state/past-chat-reader.ts).
+  { ...chat('chat/past-chat', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const },
   chat('chat/switcher', 'menu'),
   chat('chat/rename-session', 'dialog'),
   chat('chat/close-session', 'dialog'),
@@ -72,19 +117,38 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/find', 'bar'),
   chat('chat/skills', 'drawer'),
   chat('chat/commands', 'drawer'),
-  { ...chat('chat/overflow', 'menu', 'narrow'), viewport: { width: 390, height: 844 } },
+  // Waiting-notice T5: the same "/c" search in a built-in assistant chat (Claude Code-only commands absent) and in a Claude Code chat (all there).
+  { ...chat('chat/commands#native', 'drawer'), session: 'wb-2', newIn: 'after' as const, open: [{ do: 'type', text: '/c' }] },
+  { ...chat('chat/commands#claude-code', 'drawer'), session: 'wb-1', newIn: 'after' as const, open: [{ do: 'type', text: '/c' }] },
+  // Waiting-notice T5: skills that can't start here, greyed with a line (built-in chat), and a skill whose instructions can't be read, marked in any chat.
+  { ...chat('chat/skills#native-greyed', 'drawer'), session: 'wb-2', params: { skillStates: '1' }, newIn: 'after' as const },
+  { ...chat('chat/skills#unreadable', 'drawer'), session: 'wb-1', params: { skillStates: '1' }, newIn: 'after' as const },
+  // Waiting-notice T5: two skills called Review; "/review" typed in a built-in chat asks which one instead of failing.
+  { ...chat('chat#which-skill', 'view'), session: 'wb-2', params: { skillStates: '1' }, newIn: 'after' as const, 
+    open: [{ do: 'type', target: { role: 'textbox', label: 'Message your assistant...' }, text: '/review' }, { do: 'key', key: 'Escape' }, { do: 'key', key: 'Enter' }] },
   chat('chat/model-picker', 'dialog'),
   // Custom providers (2026-10-20): a search that finds nothing offers "Check for new
   // models"; the first check finds Mercury 3, a failed one says which list it couldn't reach.
   { ...chat('chat/model-picker#no-match', 'dialog'), newIn: 'after', session: 'wb-2', open: [{ do: 'type', target: { role: 'textbox', label: 'Search all models' }, text: 'mercury' }] },
   { ...chat('chat/model-picker#refreshed', 'dialog'), newIn: 'after', session: 'wb-2', waitMs: 1500, open: [{ do: 'type', target: { role: 'textbox', label: 'Search all models' }, text: 'mercury' }, 'Check for new models'] },
   { ...chat('chat/model-picker#refresh-failed', 'dialog', 'error-state'), newIn: 'after', session: 'wb-2', params: { refresh: 'fail' }, open: [{ do: 'type', target: { role: 'textbox', label: 'Search all models' }, text: 'mercury' }, 'Check for new models'] },
+  // Built-in chats get the same Effort row (thinking level per chat): a model with five levels that can be
+  // switched off (medium chosen), and one that has no Off and lacks Max (greyed).
+  { ...chat('chat/model-picker#native-effort', 'dialog'), newIn: 'after', session: 'wb-2', params: { effort: 'medium' } },
+  { ...chat('chat/model-picker#native-effort-no-off', 'dialog'), newIn: 'after', session: 'wb-2', params: { effort: 'noOff' } },
+  { ...chat('chat/model-picker#native-effort-phone', 'dialog', 'narrow'), newIn: 'after', session: 'wb-2', params: { effort: 'medium' }, viewport: { width: 390, height: 844 } },
   chat('chat/model-picker/fast-mode', 'dialog'),
   chat('chat/model-picker/switch-model', 'dialog'),
   chat('chat/preferences', 'dialog'),
   // Destin N1: the write of a setting fails, so the notice shows beside it and the switch goes back.
   { ...chat('chat/preferences#save-failed', 'dialog', 'error-state'), params: { fail: 'settings.set' }, open: [{ do: 'scroll', dir: 'down', times: 2 }, { do: 'click', target: { role: 'switch', label: 'Show turn duration' } }] },
   chat('chat/resume', 'dialog'),
+  // Waiting-notice T3/T6: a failed resume says so inside the list, with Try again; a handoff that is not available says so there too.
+  { ...chat('chat/resume#failed', 'dialog'), params: { resumeNotice: 'failed' }, newIn: 'after' as const },
+  { ...chat('chat/resume#unavailable', 'dialog'), params: { resumeNotice: 'unavailable' }, newIn: 'after' as const },
+  // The screen for moving a chat here, failed, plain and with the take-over sentence (Try again and Continue are its own buttons).
+  { ...chat('chat/handoff', 'view'), session: 'wb-1', newIn: 'after' as const },
+  { ...chat('chat/handoff#note', 'view'), session: 'wb-1', params: { handoffNote: '1' }, newIn: 'after' as const },
   { ...chat('chat/resume#stress', 'dialog'), scenario: 'stress' },
   chat('chat/open-tasks', 'dialog'),
   chat('chat/tags', 'dialog'),
@@ -99,6 +163,19 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/status-bar', 'dialog'),
   chat('chat/status-bar/themes', 'dialog'),
   chat('chat/context', 'dialog'),
+  // Claude Code's auto-compact size on the practice Claude Code chat (wb-1), one entry per state, and the divider an automatic compaction leaves.
+  ...(['standard', 'other', 'small', 'off', 'fixed'] as const).map((z) => ({ ...chat(`chat/context#auto-${z}`, 'dialog'), session: 'wb-1', params: { autoCompact: z }, newIn: 'after' as const })),
+  { ...chat('chat/context#auto-phone', 'dialog', 'narrow'), session: 'wb-1', params: { autoCompact: 'standard' }, viewport: { width: 390, height: 844 }, newIn: 'after' as const },
+  { ...chat('chat/context#auto-ask', 'dialog'), session: 'wb-1', params: { autoCompact: 'standard' }, open: [{ do: 'click', target: { role: 'tab', label: '200k' } }], newIn: 'after' as const },
+  { ...chat('chat/context#auto-busy', 'dialog'), session: 'wb-1', params: { autoCompact: 'standard', autoFit: 'busy' }, open: [{ do: 'click', target: { role: 'tab', label: '1M' } }], newIn: 'after' as const },
+  { ...chat('chat#auto-compacted', 'view'), session: 'wb-1', params: { autoCompact: 'standard' }, newIn: 'after' as const },
+  // Card #342: the rebuilt popup on the practice ChatGPT/OpenRouter chat (wb-2), one entry per state.
+  ...(['medium', 'standard', 'capped', 'local', 'fixed'] as const).map((z) => ({ ...chat(`chat/context#size-${z}`, 'dialog'), session: 'wb-2', params: { contextSize: z }, newIn: 'after' as const })),
+  { ...chat('chat/context#size-count', 'dialog'), session: 'wb-2', params: { contextSize: 'medium' }, open: [{ do: 'click', target: { role: 'tab', label: 'Count' } }], newIn: 'after' as const },
+  { ...chat('chat/context#size-ask', 'dialog'), session: 'wb-2', params: { contextSize: 'medium', sizeFit: 'summary' }, open: [{ do: 'click', target: { role: 'tab', label: '250k' } }], newIn: 'after' as const },
+  { ...chat('chat/context#size-busy', 'dialog'), session: 'wb-2', params: { contextSize: 'medium', sizeFit: 'busy' }, open: [{ do: 'click', target: { role: 'tab', label: '250k' } }, 'Summarize'], newIn: 'after' as const },
+  { ...chat('chat/context#size-phone', 'dialog', 'narrow'), session: 'wb-2', params: { contextSize: 'medium' }, viewport: { width: 390, height: 844 }, newIn: 'after' as const },
+  { ...chat('chat/context#about', 'dialog'), session: 'wb-2', params: { contextSize: 'medium' }, open: [{ do: 'click', target: { role: 'button', label: 'What is this?' } }], newIn: 'after' as const },
   // A real, unexpired announcement — statusData otherwise always sends `null`.
   { ...chat('chat/announcement', 'dialog'), params: { announcement: '1' } },
   chat('chat/quick-chips', 'dialog'),
@@ -122,12 +199,20 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/session-context#claude-code-global', 'dialog'), session: 'wb-1', open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }], newIn: 'after' },
   { ...chat('chat/session-context#skill-open-hover', 'dialog', 'fold'), open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }, 'theme-builder Build, preview and publish a community theme', { do: 'hover', target: { role: 'button', label: 'theme-builder Build, preview and publish a community theme' } }] },
   { ...chat('chat/session-context#ancestors', 'dialog'), session: 'wb-2', params: { contextChain: '1' } },
+  // An Antigravity chat (the third engine): Overview, Global and Project, fed the record main publishes for one (fixtures/agy-session-context.ts).
+  { ...chat('chat/session-context#antigravity', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, newIn: 'after' as const },
+  { ...chat('chat/session-context#antigravity-global', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }], newIn: 'after' as const },
+  { ...chat('chat/session-context#antigravity-global-lower', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }, { do: 'scroll', dir: 'down', times: 4 }], newIn: 'after' as const },
+  { ...chat('chat/session-context#antigravity-project', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Project context' } }], newIn: 'after' as const },
   chat('chat/quit-sessions', 'dialog'),
   // Restart to update with chats open (#183 Q-busy): the same prompt, in restart words.
   { ...chat('chat/quit-sessions#update', 'dialog'), params: { quitReason: 'update' } },
   // Each first-run warning, once per kind (localStorage is unwritten on a fresh
   // photo-only tab, so every kind is still un-acknowledged).
-  ...['skip-permissions', 'full-auto', 'small-model'].map((k) => chat(`chat/first-time-warning/${k}`, 'dialog')),
+  ...['skip-permissions', 'full-auto', 'small-model', 'agy-auto', 'antigravity'].map((k) => chat(`chat/first-time-warning/${k}`, 'dialog')),
+  // Where YouCoded adds no plugin, the notice does not name one. No computer reaches it while reporter-plugin.ts INSTALL_ON_WINDOWS is on
+  // (a too-old Antigravity gets the normal notice); pictured because the switch path is kept.
+  { ...chat('chat/first-time-warning/antigravity#no-plugin', 'dialog'), params: { agyPlugin: '0' } },
   chat('chat/files', 'pane'),
   chat('chat/terminal', 'view'),
   // Terminal view on a phone, in each chrome style: the key row above the box and the floating up/down
@@ -172,6 +257,9 @@ export const CHAT: readonly ScreenEntry[] = [
   // A returning user: past conversations but none open, so Resume session shows beside New session.
   { name: 'welcome#returning', tags: ['view'], scenario: 'returning' },
   { name: 'welcome/new-session', tags: ['view'], scenario: 'empty', sameAs: { name: 'welcome', why: 'a first-ever launch opens the form already' } },
+  // The first-ever launch as the phone app draws it: the one start screen phones keep (Destin, 2026-12-09: "the only
+  // exception would be the first-ever app launch"). With past chats, a phone opens the newest one instead.
+  { name: 'welcome#phone-first', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   { name: 'projects', tags: ['view', 'projects'] },
   { name: 'marketplace', tags: ['view', 'marketplace'] },
   { name: 'library', tags: ['view', 'marketplace'] },
@@ -203,6 +291,8 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#outside-comments', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-outside-comments', latency: '150' } },
   { ...chat('chat#outside-comments-cc', 'view', 'approval'), session: 'wb-1', params: { seed: 'bubbles-outside-comments-cc', latency: '150' } },
   { ...chat('chat#outside-comments-today-cc', 'view', 'approval'), session: 'wb-1', params: { seed: 'bubbles-outside-comments-today-cc', latency: '150' } },
+  // WHY: YouCoded's own tools (comments, Pages) and a refused new file, as a Claude Code chat names them; the same words show in every chat type.
+  { ...chat('chat#own-tools-cc', 'view', 'conversation'), session: 'wb-1', params: { seed: 'bubbles-own-tools-cc' } },
   { ...chat('chat#outside-comments-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-outside-comments', latency: '150' }, viewport: { width: 390, height: 844 } },
   // WHY: the same recovered history remains readable at every readiness phase.
   ...['opening', 'connecting', 'failed', 'ready'].flatMap(phase => [
@@ -216,6 +306,9 @@ export const CHAT: readonly ScreenEntry[] = [
   // and typed via explore rather than drawing a stand-in or changing the app.
   { ...chat('chat#questions-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-questions-native' } },
   { ...chat('chat#questions-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-questions-cc' } },
+  // Waiting-notice review deck (2026-11-23): the real refusal notice, raised the way a person raises it: a question waits, they type and press Enter.
+  { ...chat('chat#blocked-send', 'view'), session: 'wb-1', params: { seed: 'bubbles-questions-cc' }, newIn: 'after' as const,
+    open: [{ do: 'type', target: { role: 'textbox', label: 'Message your assistant...' }, text: 'also make the trim match the doors' }, { do: 'key', key: 'Enter' }] },
   { ...chat('chat#chatgpt', 'view'), session: 'wb-3' },
   { ...chat('chat#chatgpt-plan-limit', 'view', 'error-state'), session: 'wb-3', params: { planLimit: '1' } },
   { ...chat('chat#chatgpt-app-limit', 'view', 'error-state'), session: 'wb-3', params: { planLimit: 'official', chatgpt: 'official' } },
@@ -224,17 +317,30 @@ export const CHAT: readonly ScreenEntry[] = [
   // The sorted error card (error-card.questions, 2026-10-21): one per kind, on an Anthropic session.
   ...['overloaded', 'spend-limit', 'key-rejected', 'too-long', 'unknown'].map((e) => ({ ...chat(`chat#anthropic-${e}`, 'view', 'error-state'), session: 'wb-2', params: { anthropicError: '1', providerError: `anthropic-${e}` } })),
   { ...chat('chat#step-limit', 'view'), session: 'wb-2', params: { anthropicError: '1', providerError: 'step-limit' } },
+  // The other endings that also offer Keep going (recovery piece, 2026-12-18): cut off at the reply limit, thinking used the whole allowance, empty reply.
+  ...['cutoff', 'thinking', 'empty'].map((e) => ({ ...chat(`chat#${e}-keep-going`, 'view'), session: 'wb-2', params: { anthropicError: '1', providerError: `${e}-keep-going` } })),
   ...['handoff', 'reasoning-stop', 'skill-first', 'approval', 'skills-spread', 'skills-chain', 'deliverables', 'mix', 'silent-steps'].map((b) => ({ ...chat(`chat#bubbles-${b}`, 'view', 'conversation'), session: 'wb-2', params: { seed: `bubbles-${b}` } })),
   // First-run setup, one entry per step (?firstRun=<STEP>). LAUNCH_WIZARD is left out: it
   // hands over to the app after 1.5 s by design.
   ...['DETECT_PREREQUISITES', 'INSTALL_PREREQUISITES', 'AUTHENTICATE'].map((st) => ({ name: `first-run#${st.toLowerCase().replace(/_/g, '-')}`, tags: ['first-run', 'view'], params: { firstRun: st } })),
   // The sign-in step's second page, one kind opened (deck first-run-2 P2-3).
+  // Antigravity beside the other plans, in its settings card's three states.
+  // WHY sameAs for not-installed: its row reads "Log in with Google Antigravity" exactly as signed-out does (Destin, 2026-12-19: one
+  // name before and after the install, which happens on the press), so the two pictures match on purpose.
+  ...['signed-out', 'not-installed', 'signed-in'].map((st) => ({ name: `first-run#signin-plan-antigravity-${st}`, tags: ['first-run', 'view', 'sign-in'], params: { firstRun: 'AUTHENTICATE', signInPick: 'plan', antigravity: st },
+    ...(st === 'not-installed' ? { sameAs: { name: 'first-run#signin-plan-antigravity-signed-out', why: 'Missing and signed out show the same "Log in with Google Antigravity" row; the install happens on the press.' } } : {}) })),
   { name: 'first-run#signin-payg', tags: ['first-run', 'view'], params: { firstRun: 'AUTHENTICATE', signInPick: 'payg' } },
   // The sign-in choices in the Android app: the free row shows as "Coming soon" and cannot be opened (2026-11-25).
+  // Claude Code downloading on a phone after "Log in with Claude" (the box's first start, about 40 s on an iPhone).
+  { name: 'first-run#claude-installing-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing' }, newIn: 'after' as const },
+  { name: 'first-run#claude-getting-ready-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing', claudeStage: 'ready' }, newIn: 'after' as const },
+  { name: 'first-run#claude-downloading-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing', claudeStage: 'download' }, newIn: 'after' as const },
+  { name: 'first-run#claude-tools-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android', authMode: 'oauth', claudeInstall: 'installing', claudeStage: 'tools' }, newIn: 'after' as const },
   { name: 'first-run#authenticate-phone', tags: ['first-run', 'view', 'narrow'], viewport: { width: 390, height: 844 }, params: { firstRun: 'AUTHENTICATE', platform: 'android' }, newIn: 'after' as const },
   { name: 'first-run#installing', tags: ['first-run', 'view'], params: { firstRun: 'INSTALL_PREREQUISITES', prereqs: 'installing' } },
   { name: 'first-run#install-failed', tags: ['first-run', 'view'], params: { firstRun: 'INSTALL_PREREQUISITES', prereqs: 'failed' } },
   { name: 'first-run#authenticate-chatgpt', tags: ['first-run', 'view', 'sign-in'], params: { firstRun: 'AUTHENTICATE', authMode: 'chatgpt' } },
+  { name: 'first-run#authenticate-antigravity', tags: ['first-run', 'view', 'sign-in'], params: { firstRun: 'AUTHENTICATE', authMode: 'antigravity', antigravity: 'signed-out' }, newIn: 'after' as const },
   // Card #236: a sign-in button pressed with no internet — the browser stays closed and the screen says why.
   { name: 'first-run#authenticate-offline', tags: ['first-run', 'view', 'sign-in'], params: { firstRun: 'AUTHENTICATE', signInPick: 'plan', online: '0' }, newIn: 'after' as const },
   // A new user's checklist: Git installing, then Git done at sign-in (?prereqs, mock-shim).
@@ -247,6 +353,9 @@ export const CHAT: readonly ScreenEntry[] = [
   // Backup fixes 2026-11-18: the optional "Backing up…" chip, drawn while a backup copy runs (shipping switch is off).
   { ...chat('chat#backup-chip', 'view', 'status-bar'), scenario: 'statusbar-cc', params: { backupChip: '1', backupCopy: '1' } },
   ...(['statusbar-cc', 'statusbar-local', 'statusbar-metered', 'statusbar-unpriced', 'statusbar-delegated'] as const).map((sc) => ({ ...chat(`chat#${sc}`, 'view', 'status-bar'), scenario: sc })),
+  // The /usage card of a chat with one edit too large to count (the lines total says so).
+  { ...chat('chat#usage-large-change', 'view'), scenario: 'usage-large-change' as const,
+    open: [{ do: 'type', target: { role: 'textbox', label: 'Message your assistant...' }, text: '/usage' }, '/usage Show native Usage card'] },
   // A read that fails when the screen opens (?fail=<channel>).
   { ...chat('chat/skills#load-failed', 'drawer', 'error-state'), params: { fail: 'skills.list' } },
   { ...chat('chat/tags#load-failed', 'dialog', 'error-state'), params: { fail: 'tags.list' } },
@@ -267,6 +376,11 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/games/chess/lobby', 'pane', 'games'), params: { signedIn: '1', autoplay: '0' } },
   { ...chat('chat/games/connect-four', 'pane', 'games'), params: { signedIn: '1' } },
   { ...chat('chat/games/connect-four/lobby', 'pane', 'games'), params: { signedIn: '1', autoplay: '0' } },
+  // Overnight bug hunt (2026-12-10): the game server ended the room — a notice in place of the board, one per kind of ending.
+  ...([['other-device', 4001], ['time-limit', 4010], ['idle', 4011], ['signed-out', 4014], ['unknown', 4099]] as const).map(([k, code]) => ({
+    ...chat(`chat/games/connect-four#ended-${k}`, 'pane', 'games', 'error-state'), params: { signedIn: '1', roomEnd: String(code) }, waitMs: 2_000, newIn: 'after' as const,
+    mark: 'chat/games/connect-four',
+  })),
   // The friends panel's states (backlog row 11; mock-shim `?friends=`): four friends with every
   // status, none yet, a request each way; then a phone and a 640×480 window. The chess lobby with
   // the same four friends shows a winning, a losing, an even and a never-played record.
@@ -281,7 +395,7 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/games#small', 'pane', 'games'), viewport: { width: 640, height: 480 }, params: { signedIn: '1', friends: 'many' } },
   { ...chat('chat/games/chess/lobby#friends', 'pane', 'games'), params: { signedIn: '1', autoplay: '0', friends: 'many' } },
   { ...chat('chat/games/chess/lobby#no-friends', 'pane', 'games'), params: { signedIn: '1', autoplay: '0', friends: 'none' } },
-  { ...chat('chat/games/chess/lobby#phone', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { signedIn: '1', autoplay: '0', friends: 'many' } },
+  { ...chat('chat/games/chess/lobby#phone', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { signedIn: '1', autoplay: '0', friends: 'many' }, escapeStepsBack: 'on a phone Games is a full screen; Escape inside a game goes back to the games list, as ‹ does' },
   // Round 2 (deck games-social-2): a friends list long enough to scroll and the three
   // not-connected states.
   { ...chat('chat/games#long', 'pane', 'games'), params: { signedIn: '1', friends: 'lots', friendsOpen: '1' } },
@@ -309,6 +423,11 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#background-native-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-background-native' }, viewport: { width: 390, height: 844 } },
   { ...chat('chat/specialists#cc', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-background-cc' } },
   { ...chat('chat/background#cc', 'dialog'), newIn: 'after', session: 'wb-1', params: { seed: 'bubbles-background-cc' } },
+  // Helpers and a command started further back than the loaded part of the chat (2026-12-19), and everything finished.
+  { ...chat('chat#background-far-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-background-far-cc' } },
+  { ...chat('chat/specialists#far-cc', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-background-far-cc' } },
+  { ...chat('chat/background#far-cc', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-background-far-cc' } },
+  { ...chat('chat#background-done-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-background-done-cc' } },
   { ...chat('chat/background#native', 'dialog'), newIn: 'after', session: 'wb-2', params: { seed: 'bubbles-background-native' } },
   // One card per management call (a note, a status check, a stop…), so each card's own words show.
   { ...chat('chat#manage-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-manage-cc' } },

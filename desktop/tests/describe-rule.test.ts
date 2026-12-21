@@ -1,5 +1,21 @@
 import { describe, it, expect } from 'vitest';
-import { describeRule, ruleKind } from '../src/renderer/components/permissions/describe-rule';
+import { anyTextNote, describeRule, ruleKind } from '../src/renderer/components/permissions/describe-rule';
+
+it('a saved answer for a shell with no script says that it no longer counts', () => {
+  const saved = (pattern: string) => anyTextNote({ tool: 'Bash', pattern, action: 'allow', match: 'exact' });
+  expect(saved('bash')).toMatch(/asks each time/);
+  expect(saved('python3 -')).toMatch(/asks each time/);
+  for (const pattern of ['bash build.sh', 'npm test', 'echo "ls" | bash']) expect(saved(pattern), pattern).toBeNull();
+});
+
+it('a saved wildcard that no longer covers a shell or interpreter with no script says so, with an example', () => {
+  const saved = (pattern: string) => anyTextNote({ tool: 'Bash', pattern, action: 'allow', match: 'glob' });
+  expect(saved('poetry run*')).toBe('Still used, except for commands like “poetry run python”: those run any text they are given, so they now ask each time.');
+  expect(saved('*')).toMatch(/^Still used, except for commands like “python”/);
+  for (const pattern of ['npm test*', 'git *', 'bash build.sh*']) expect(saved(pattern), pattern).toBeNull();
+  for (const pattern of ['python3 *', 'python3*', 'node *', 'perl *', 'ruby *']) expect(saved(pattern), pattern).toBe(`Still used, except for commands like “${pattern.replace(/ ?\*$/, '')} -i”: those run any text they are given, so they now ask each time.`);
+  expect(saved('php *')).toMatch(/^Still used, except for commands like “php -a”/);
+});
 
 describe('describeRule', () => {
   it('describes admin approvals by their actual scope, never an internal tool id', () => {

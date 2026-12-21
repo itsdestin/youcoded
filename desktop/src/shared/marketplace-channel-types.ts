@@ -42,7 +42,6 @@ export interface MarketplaceChannelTypes {
   'skills:get-featured': { request: void; response: SkillFeatured };
   'skills:get-integration-info': { request: { id: string }; response: SkillIntegrationInfo };
   'skills:install-many': { request: { ids: string[] }; response: SkillInstallManyResult };
-  'skills:apply-output-style': { request: { styleId: string }; response: { ok: boolean } };
   'skills:update': { request: { id: string }; response: SkillUpdateResult };
   // marketplace:* — packages, per-entry config, the file viewer and the signed-in write endpoints.
   'marketplace:get-packages': { request: void; response: MarketplacePackages };
@@ -56,6 +55,7 @@ export interface MarketplaceChannelTypes {
   'marketplace:comment': { request: { plugin_id: string; text: string }; response: ApiResult<{ id: string; hidden: boolean }> };
   'marketplace:theme:like': { request: { themeId: string }; response: ApiResult<{ liked: boolean }> };
   'marketplace:report': { request: { rating_user_id: string; rating_plugin_id: string; reason?: string }; response: ApiResult<void> };
+  'marketplace:report-item': { request: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }; response: ApiResult<void> };
   // theme-marketplace:* — the theme registry (one-core R3-3). A phone is refused all of these.
   'theme-marketplace:list': { request: ThemeMarketplaceFilters | undefined; response: ThemeRegistryEntryWithStatus[] };
   'theme-marketplace:detail': { request: { slug: string }; response: ThemeRegistryEntryWithStatus | null };
@@ -106,7 +106,6 @@ export interface SkillsBridge {
   getFeatured: () => Promise<C['skills:get-featured']['response']>;
   getIntegrationInfo: (id: string) => Promise<C['skills:get-integration-info']['response']>;
   installMany: (ids: string[]) => Promise<C['skills:install-many']['response']>;
-  applyOutputStyle: (styleId: string) => Promise<{ ok: boolean }>;
   update: (id: string) => Promise<C['skills:update']['response']>;
 }
 

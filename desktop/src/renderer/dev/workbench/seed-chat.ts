@@ -17,6 +17,7 @@ import { loadFixture } from './fixture-loader';
 import type { SessionTotals } from '../../state/session-totals';
 import type { ScenarioId } from './scenarios';
 import { RUNS } from './specialist-runs';
+import { AGY_SESSION_CONTEXT } from './fixtures/agy-session-context';
 // Card #143 a: a picture the practice chat can really draw (react-markdown drops data: pictures), for `shoot chat/menu/image`.
 import shootPictureUrl from '../../components/brand/app-icon-192.png';
 
@@ -159,6 +160,11 @@ const STATUSBAR_TOTALS_OVERRIDE: Partial<Record<ScenarioId, { sessionId: string;
     sessionId: 'wb-2',
     totals: { ...NATIVE_TOKENS, costUsd: 0, anyPriced: false, anyUnpriced: true, anyFree: false, linesAdded: 210, linesRemoved: 45, specialistRuns: 0, specialistCostUsd: 0 },
   },
+  // A chat with one edit too large to count: the /usage card's lines total then says so.
+  'usage-large-change': {
+    sessionId: 'wb-2',
+    totals: { ...NATIVE_TOKENS, costUsd: 0, anyPriced: false, anyUnpriced: false, anyFree: true, linesAdded: 210, linesRemoved: 45, specialistRuns: 0, specialistCostUsd: 0, largeChanges: 1 },
+  },
   'statusbar-delegated': {
     sessionId: 'wb-2',
     totals: { ...NATIVE_TOKENS, costUsd: 0.61, anyPriced: true, anyUnpriced: true, anyFree: true, linesAdded: 480, linesRemoved: 96, specialistRuns: 3, specialistCostUsd: 0.61 },
@@ -257,6 +263,78 @@ export function buildHydratePayload(): SerializedChatState {
     if (existing) state.set(override.sessionId, { ...existing, totals: override.totals });
   }
 
+  // `?agyChat=uncached|cached`: wb-2 is an Antigravity chat (fixtures/sessions.ts) with one turn counted, so /usage shows its numbers
+  // without and with a cache line. Antigravity reports no cache writes.
+  const agyChat = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('agyChat');
+  const agyExisting = agyChat ? state.get('wb-2') : undefined;
+  if (agyExisting) {
+    state.set('wb-2', { ...agyExisting, totals: { ...NATIVE_TOKENS, cacheReadTokens: agyChat === 'cached' ? NATIVE_TOKENS.cacheReadTokens : 0, cacheCreationTokens: 0,
+      costUsd: 0, anyPriced: false, anyUnpriced: false, anyFree: false, linesAdded: 0, linesRemoved: 0, specialistRuns: 0, specialistCostUsd: 0 },
+      // `?agyChat=context`: the record an Antigravity chat publishes, for the chat/session-context#antigravity screens.
+      ...(agyChat === 'context' ? { sessionContext: AGY_SESSION_CONTEXT } : {}) });
+  }
+
+  // `?contextSize=medium|standard|capped|local|fixed` (card #342): the practice native chat's size
+  // record as the host publishes it, so the Context popup can be photographed in each state. It
+  // holds 310k (more than 250k on purpose, so picking 250k asks first, as in the approved design).
+  const sizeParam = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('contextSize');
+  const SIZES: Record<string, { window: number; used: number; size: NonNullable<import('../../../shared/types').SessionContext['contextSize']> }> = {
+    medium: { window: 500_000, used: 310_000, size: { kind: 'chosen', mode: 'medium', capped: false } },
+    standard: { window: 272_000, used: 120_000, size: { kind: 'chosen', mode: 'standard', capped: false } },
+    capped: { window: 400_000, used: 310_000, size: { kind: 'chosen', mode: 'long', capped: true } },
+    local: { window: 128_000, used: 41_000, size: { kind: 'local' } },
+    fixed: { window: 200_000, used: 64_000, size: { kind: 'fixed' } },
+  };
+  const sized = sizeParam ? SIZES[sizeParam] : undefined;
+  const wb2 = sized ? state.get('wb-2') : undefined;
+  if (sized && wb2) {
+    const base = wb2.sessionContext ?? { modelLabel: 'gpt-5.6-sol', summary: null } as any;
+    // The status bar's numbers come from the last finished turn's usage, so the practice
+    // chat's last turn is given one matching this state (the popup's ring reads the same).
+    const turns = new Map(wb2.assistantTurns);
+    const lastTurn = [...wb2.timeline].reverse().find((e: any) => e.kind === 'assistant-turn' && e.turnId) as any;
+    const turn = lastTurn ? turns.get(lastTurn.turnId) : undefined;
+    if (turn) turns.set(lastTurn.turnId, { ...turn, usage: { inputTokens: sized.used, outputTokens: 900, cacheReadTokens: 0, cacheCreationTokens: 0, contextLength: sized.window, contextUsedTokens: sized.used } });
+    state.set('wb-2', { ...wb2, assistantTurns: turns, sessionContext: { ...base, contextWindowTokens: sized.window, contextSize: sized.size } });
+  }
+
+  // `?effort=medium|noOff|plain` (the picker's Effort row for a built-in chat): the practice native chat's
+  // record as the host publishes it. `medium`: the widest row any model has (six levels plus Off), medium chosen.
+  // `noOff`: four levels and no Off switch, a new chat showing its default (High). `plain`: a model with no level choice.
+  const effortParam = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('effort');
+  const EFFORTS: Record<string, NonNullable<import('../../../shared/types').SessionContext['effort']>> = {
+    medium: { chosen: 'medium', levels: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], canTurnOff: true },
+    noOff: { chosen: 'high', levels: ['low', 'medium', 'high', 'xhigh'], canTurnOff: false },
+    plain: { chosen: 'auto', levels: [], canTurnOff: false },
+  };
+  const effort = effortParam ? EFFORTS[effortParam] : undefined;
+  const wb2e = effort ? state.get('wb-2') : undefined;
+  if (effort && wb2e) {
+    const base = wb2e.sessionContext ?? { modelLabel: 'gpt-5.6-sol', summary: null } as any;
+    state.set('wb-2', { ...wb2e, sessionContext: { ...base, effort } });
+  }
+
+  // `?autoCompact=` also puts an automatic-compaction divider in the practice Claude Code chat, above its last message.
+  const wb1 = typeof location !== 'undefined' && new URLSearchParams(location.search).has('autoCompact') ? state.get('wb-1') : undefined;
+  if (wb1) {
+    const marker = { kind: 'system-marker' as const, marker: { id: 'auto-compact-demo', timestamp: Date.now() - 240_000, label: 'Compacted automatically · freed 322,740 tokens', variant: 'compact' as const, summary: 'You are building a study planner. The calendar view is finished; the reminder settings are next.' } };
+    const lastUser = wb1.timeline.map((e) => e.kind).lastIndexOf('user');
+    const at = lastUser > 0 ? lastUser : wb1.timeline.length;
+    state.set('wb-1', { ...wb1, timeline: [...wb1.timeline.slice(0, at), marker, ...wb1.timeline.slice(at)] });
+  }
+
   cached = serializeChatState(state);
+  // `?controlFailure=compact|compact-summary|compact-interrupted|compact-detail|clear|clear-detail` (waiting-notice T4): the red "Couldn't
+  // compact / clear" card in the practice native chat. WHY added AFTER serialising: the card is on-screen only and serializeChatState
+  // deliberately leaves it out, so the one place a picture can put it there is the finished copy handed to the screen.
+  const cf = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('controlFailure');
+  const CARDS: Record<string, { op: 'compact' | 'clear'; why?: 'summary-failed' | 'interrupted'; detail?: string }> = {
+    compact: { op: 'compact' }, 'compact-summary': { op: 'compact', why: 'summary-failed' }, 'compact-interrupted': { op: 'compact', why: 'interrupted' },
+    'compact-detail': { op: 'compact', detail: 'model unavailable' }, clear: { op: 'clear' }, 'clear-detail': { op: 'clear', detail: 'write failed' },
+  };
+  if (cf && CARDS[cf]) {
+    const { op, ...rest } = CARDS[cf];
+    cached = { sessions: cached.sessions.map(([id, ser]) => id !== 'wb-2' ? [id, ser] : [id, { ...ser, timeline: [...ser.timeline, { kind: 'control-failure' as const, id: `control-failure-${op}`, op, ...rest }] }]) };
+  }
   return cached;
 }

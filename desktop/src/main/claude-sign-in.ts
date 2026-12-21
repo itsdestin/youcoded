@@ -9,6 +9,7 @@
 // only answers "the browser is open" (true) and then finishes in the background.
 import { log } from './logger';
 import { returnToApp } from './headless/host-bridge';
+import { claudeBox } from './claude-box';
 import { startOAuthLogin as realStart, type OAuthLogin } from './prerequisite-installer';
 import type { ClaudeAccount } from './providers/claude-account';
 
@@ -20,6 +21,8 @@ const POLL_MS = 2000;
  *  moment the link is printed (usually well under a second), so the cap only matters on a slow start
  *  — a cold boot or a just-updated CLI — where 1.5 s failed a login that would have worked. */
 export const LOGIN_LINK_WAIT_MS = 15_000;
+/** The same on an iPhone, where the wait may also have to start the box again and then Claude Code inside it. */
+const BOX_LOGIN_LINK_WAIT_MS = 60_000;
 
 /** The ONE way the app opens Claude Code's login: start `claude auth login`, wait for its link,
  *  and end the process when no link came. WHY shared (1.3.4 bug): first launch (first-run.ts) and
@@ -31,7 +34,7 @@ export const LOGIN_LINK_WAIT_MS = 15_000;
  *  Claude's browser-callback port and an immediate retry collides with it. */
 export async function openClaudeLogin(start: () => OAuthLogin = realStart): Promise<OAuthLogin | null> {
   const login = start();
-  const url = await login.waitForUrl(LOGIN_LINK_WAIT_MS);
+  const url = await login.waitForUrl(claudeBox() ? BOX_LOGIN_LINK_WAIT_MS : LOGIN_LINK_WAIT_MS);
   if (!url) { login.kill(); return null; }
   return login;
 }
@@ -47,6 +50,10 @@ export interface ClaudeSignInDeps {
 /** The sentence shown when no login link appeared (same words first-run uses). */
 export const NO_LOGIN_LINK_MESSAGE = 'Could not get login URL from Claude Code.';
 
+/** The sentence shown when the login ended with an error after the browser opened (denied, or the
+ *  CLI failed). WHY this wording: it says only what is known (the sign-in did not finish), never why. */
+export const SIGN_IN_ENDED_MESSAGE = 'Claude Code ended the sign-in before it finished.';
+
 export class ClaudeSignIn {
   /** The running `claude auth login`, from the moment it starts (so Cancel can end it during the
    *  link wait) until it finishes or is cancelled. */
@@ -56,6 +63,9 @@ export class ClaudeSignIn {
    *  instead of starting a second login or being told "true" while the first one fails. */
   private inflight: Promise<boolean> | null = null;
   private round = 0;
+  /** Set when the login process exits with an error after the browser opened; read by the status
+   *  channel so the card can show it. Cleared by the next attempt and by Cancel. */
+  private failure: string | null = null;
   private readonly d: Required<Omit<ClaudeSignInDeps, 'start'>> & { start: () => OAuthLogin };
 
   constructor(deps: ClaudeSignInDeps = {}) {
@@ -66,6 +76,9 @@ export class ClaudeSignIn {
       returnToApp: deps.returnToApp ?? returnToApp,
     };
   }
+
+  /** The failure sentence of the latest sign-in, or null (none, or a newer attempt began). */
+  lastFailure(): string | null { return this.failure; }
 
   /** Starts the login. Resolves true once the link exists (the browser is open); throws a screen
    *  sentence when none appeared. A call during an attempt joins it; a call while an opened login
@@ -82,6 +95,7 @@ export class ClaudeSignIn {
 
   private async attempt(account: Pick<ClaudeAccount, 'status' | 'invalidate' | 'clearAuthFailure'>): Promise<boolean> {
     const round = ++this.round;
+    this.failure = null; // a fresh press forgets the last failure, so the card never shows an old one
     try {
       // What the login looked like BEFORE: an EXPIRED login still reads "signed in", so "signed in"
       // alone cannot say the person finished. A different end time can.
@@ -92,7 +106,18 @@ export class ClaudeSignIn {
       const login = await openClaudeLogin(() => {
         const l = this.d.start();
         this.login = l; // WHY here, before the wait: Cancel during the link wait ends this process
-        l.onExit((code) => { if (code === 0) exitedOk = true; });
+        l.onExit((code) => {
+          if (code === 0) { exitedOk = true; return; }
+          // WHY (bug): a login that exits with an error (denied, or the CLI failed) used to leave
+          // `this.login` set, so the card spun for 10 minutes and a second press was answered "true"
+          // without opening a browser. Only the CURRENT login counts: Cancel and the 10-minute end
+          // clear `this.login` first, so their own kill is not reported as a failure.
+          if (this.login === l && round === this.round) {
+            this.login = null;
+            this.failure = SIGN_IN_ENDED_MESSAGE;
+            log('WARN', 'claude-sign-in', 'Claude sign-in ended with an error', { exitCode: code });
+          }
+        });
         return l;
       });
       if (round !== this.round) { login?.kill(); return true; } // cancelled while the link was coming
@@ -116,6 +141,7 @@ export class ClaudeSignIn {
 
   /** Stops an open login. Always true (nothing open is fine). */
   cancel(): boolean {
+    this.failure = null;
     this.round++; // an open wait notices and quietly stops
     this.inflight = null; // so an immediate retry starts afresh instead of joining the cancelled one
     this.login?.kill();
@@ -132,9 +158,9 @@ export class ClaudeSignIn {
     const beforeEnd = before.state === 'signed-in' ? before.expiresAt : undefined;
     const needsNewEnd = before.state === 'signed-in' && !!beforeEnd;
     try {
-      while (round === this.round && this.d.now() - started < CLAUDE_SIGN_IN_TIMEOUT_MS) {
+      while (round === this.round && this.login === login && this.d.now() - started < CLAUDE_SIGN_IN_TIMEOUT_MS) {
         await this.d.sleep(POLL_MS);
-        if (round !== this.round) return;
+        if (round !== this.round || this.login !== login) return; // cancelled, or the login failed
         account.invalidate();
         const s = await account.status().catch(() => ({ state: 'unknown' as const }));
         // Finished when the login process says it succeeded, or the account now reads signed in

@@ -6,6 +6,7 @@ import { useClaudeStatus } from './model/availability';
 import { getCapabilities } from '../platform';
 import { cancelSignIn, resetSignIn, startSignIn, useSignInPhase, type SignInProvider } from '../state/provider-sign-in-store';
 import { recheckExpiredSignIns } from '../hooks/useExpiredSignIns';
+import { AGY_HOST_LINE, AGY_SIGN_IN_LINE } from '../utils/agy-error-copy';
 
 // The chat's cards for a sign-in that ran out, and for no internet (card #236).
 // Decisions: claude-sign-in-expiry-questions (round 1) and -questions-2 (round 2),
@@ -14,7 +15,7 @@ import { recheckExpiredSignIns } from '../hooks/useExpiredSignIns';
 /** The words and buttons for one provider's sign-in flow — shared by Claude's card
  *  and the ChatGPT/OpenRouter error card, so all three read the same way
  *  (round 2 Q-chat-button: "match Claude"). */
-function useSignInCard(provider: SignInProvider, opts: {
+export function useSignInCard(provider: SignInProvider, opts: {
   /** The sentence while nothing has been pressed. */
   expiredLine: string;
   /** Already signed in again (this run, or found on reopening). */
@@ -50,7 +51,8 @@ function useSignInCard(provider: SignInProvider, opts: {
       return { tone: 'danger' as const, line: 'No internet connection. Connect, then try again.',
         buttons: <Button size="sm" onClick={signIn}>Try again</Button> };
     case 'failed':
-      return { tone: 'danger' as const, line: "Signing in didn't finish.", details: state.message,
+      // WHY "failed" (Destin, overnight review deck 2026-12-11: "just say failed instead of didnt finish").
+      return { tone: 'danger' as const, line: 'Signing in failed.', details: state.message,
         buttons: <Button size="sm" onClick={signIn}>Try again</Button> };
     default:
       return {
@@ -133,9 +135,34 @@ function useOpenRouterConnectedVia(enabled: boolean): 'key' | 'browser' | undefi
   return via;
 }
 
-/** The ChatGPT / OpenRouter red card when the sign-in or key was refused. */
+/** The Settings card changed or re-read the Antigravity sign-in: chat cards in this window look again. */
+export const AGY_ACCOUNT_EVENT = 'youcoded:antigravity-account';
+
+/** Is Antigravity signed in by now, whoever did it (another window, a terminal, Settings)? WHY on focus: nothing tells the app about a
+ *  sign-in made outside it, and coming back to the window is when a red card that is no longer true would be read. */
+function useAgySignedIn(enabled: boolean): boolean {
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    const read = (refresh: boolean) => {
+      Promise.resolve((window as any).claude?.antigravity?.status?.(refresh ? { refresh: true } : undefined))
+        .then((s: any) => { if (alive && (s?.state === 'signed-in' || s?.state === 'signed-out')) setSignedIn(s.state === 'signed-in'); })
+        .catch(() => { /* benign: an unread status proves nothing, so the card stays as it is */ });
+    };
+    read(false);
+    const onFocus = () => read(true);
+    const onAccount = () => read(false);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener(AGY_ACCOUNT_EVENT, onAccount);
+    return () => { alive = false; window.removeEventListener('focus', onFocus); window.removeEventListener(AGY_ACCOUNT_EVENT, onAccount); };
+  }, [enabled]);
+  return signedIn;
+}
+
+/** The ChatGPT / OpenRouter / Antigravity red card when the sign-in or key was refused. */
 export function ProviderSignInCard({ provider, keyExpired, neverSignedIn, onPasteKey }: {
-  provider: 'chatgpt' | 'openrouter';
+  provider: 'chatgpt' | 'openrouter' | 'antigravity';
   /** ChatGPT: there never was a sign-in (rather than one that ran out). */
   neverSignedIn?: boolean;
   /** OpenRouter: the key passed its own end date (rather than being refused). */
@@ -152,6 +179,7 @@ export function ProviderSignInCard({ provider, keyExpired, neverSignedIn, onPast
     const api = (window as any).claude;
     const stillBroken = provider === 'chatgpt'
       ? Promise.resolve(api?.chatgpt?.status?.()).then((s: any) => s?.state === 'signed-out')
+      : provider === 'antigravity' ? Promise.resolve(api?.antigravity?.status?.()).then((s: any) => s?.state === 'signed-out')
       : Promise.resolve(api?.providers?.list?.()).then((rows: any[]) => {
         const row = Array.isArray(rows) ? rows.find((p) => p?.id === 'openrouter' || p?.type === 'openrouter') : null;
         return !!row && row.health?.verdict !== 'verified';
@@ -159,16 +187,18 @@ export function ProviderSignInCard({ provider, keyExpired, neverSignedIn, onPast
     stillBroken.then((broken: boolean) => { if (alive && broken) resetSignIn(provider); }).catch(() => { /* leave it */ });
     return () => { alive = false; };
   }, [provider]);
+  const agySignedIn = useAgySignedIn(provider === 'antigravity' && getCapabilities().openExternal);
   const card = useSignInCard(provider, {
     connectedVia,
-    expiredLine: provider === 'chatgpt' ? (neverSignedIn ? 'Sign in to ChatGPT to use this model.' : 'Your ChatGPT sign-in has expired.')
+    expiredLine: provider === 'antigravity' ? AGY_SIGN_IN_LINE : provider === 'chatgpt' ? (neverSignedIn ? 'Sign in to ChatGPT to use this model.' : 'Your ChatGPT sign-in has expired.')
       : keyExpired ? 'Your OpenRouter key has expired.' : "OpenRouter didn't accept your key.",
-    alreadyBack: false,
+    alreadyBack: agySignedIn,
     onPasteKey,
-    signInLabel: provider === 'openrouter' ? 'Sign in with OpenRouter' : undefined,
+    signInLabel: provider === 'openrouter' ? 'Sign in with OpenRouter' : provider === 'antigravity' ? 'Sign in with Google' : undefined,
   });
   if (!getCapabilities().openExternal) {
-    return <ChatNoticeBubble tone="danger" line={`${card.line} ${HOST_LINE}`} />;
+    // WHY its own words: Antigravity does not say whether there ever was a sign-in, so "again" could be wrong.
+    return <ChatNoticeBubble tone="danger" line={provider === 'antigravity' ? `${AGY_SIGN_IN_LINE} ${AGY_HOST_LINE}` : `${card.line} ${HOST_LINE}`} />;
   }
   return <ChatNoticeBubble tone={card.tone} line={card.line} buttons={card.buttons} details={card.details} />;
 }

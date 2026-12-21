@@ -1,13 +1,12 @@
 // Shared types for the in-app update installer.
 // Consumed by: desktop/src/main/update-installer.ts, desktop/src/main/ipc-handlers.ts,
 // desktop/src/main/preload.ts, desktop/src/renderer/remote-shim.ts,
-// desktop/src/renderer/components/UpdatePanel.tsx,
-// app/src/main/kotlin/.../runtime/UpdateInstallerStub.kt (mirror).
+// desktop/src/renderer/components/UpdatePanel.tsx.
 //
-// The Kotlin stub has NO per-code enum — it only ever returns "not-supported"
-// (UpdateInstallerStub.kt), because updates are desktop-only. So adding a code
-// here needs NO Kotlin change. The parity test (tests/update-install-ipc.test.ts)
-// pins the IPC CHANNEL surface, not the error codes.
+// There is no Kotlin copy of the installer (Android runs the shared backend and
+// updates are desktop-only), so adding a code here needs no Android change. The
+// parity test (tests/update-install-ipc.test.ts) pins the IPC CHANNEL surface,
+// not the error codes.
 
 export type UpdateInstallErrorCode =
   | 'spawn-failed'          // spawn() threw or child exited non-zero within 2s
@@ -77,7 +76,9 @@ export type UpdateCachedDownloadResult = UpdateCachedDownload | UpdateDownloadin
 // WHY (2026-09-30 one-core R3-2): the beta-channel answer and the changelog answer were typed
 // inline in the window.claude type; the channel table's rows now share these.
 /** `betaChannel` is the saved answer (null = never chosen); `effective` is what the next check uses. */
-export interface UpdateBetaChannelState { betaChannel: boolean | null; effective: boolean }
+/** `unsupported: true` = this device has no update channel to choose (the iPhone: Apple alone updates the app), so the
+ *  "Get beta builds" row is hidden. */
+export interface UpdateBetaChannelState { betaChannel: boolean | null; effective: boolean; unsupported?: true }
 /** "Install updates automatically" (#183). `supported:false` = no in-app updater here (Android's
  *  headless backend; an unpackaged build without YOUCODED_DEV_FAKE_UPDATE=1): the row is hidden. */
 export type UpdateAutoInstallState = { supported: true; enabled: boolean } | { supported: false };

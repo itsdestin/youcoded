@@ -102,7 +102,7 @@ export default function ShareSheet({ skillId, onClose }: ShareSheetProps) {
             </div>
           ) : linkError ? (
             <div className="w-40 h-40 rounded-lg bg-well border border-edge-dim flex items-center justify-center p-3">
-              {/* WHY FieldError (guide: no red/coloured body text for messages) */}
+              {/* FieldError: the design guide's error line */}
               <FieldError as="span" className="text-center">{linkError}</FieldError>
             </div>
           ) : shareLink ? (
@@ -153,7 +153,7 @@ export default function ShareSheet({ skillId, onClose }: ShareSheetProps) {
               >
                 {publishing ? 'Publishing...' : 'Publish to Marketplace'}
               </Button>
-              {/* WHY FieldError (guide: no red/coloured body text for messages) */}
+              {/* FieldError: the design guide's error line */}
               {publishError && (
                 <FieldError as="p" className="text-center mt-2">{publishError}</FieldError>
               )}

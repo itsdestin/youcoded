@@ -1,8 +1,7 @@
-// Provider-aware chat send. Today its ONLY live caller is InputBar's native
-// branch (the native path below). The claude branch and a future error-banner
-// "Try again" caller (Task 11 TODO in ChatView) are reserved — both are tested
-// but not yet wired at a second call site; keep them so the helper stays the
-// single provider-aware send point when those land.
+// Provider-aware chat send. Its only live caller is state/submit-outgoing.ts
+// (the native path below). The claude branch is tested but has no second call
+// site yet. ChatView's Retry deliberately does NOT use this helper (see the
+// note at ChatView's retry handler).
 //
 // Native sessions have NO PTY. They send a plain string over `native:send`
 // (which acks sent/queued/failed — see the M1 note below) and the model's
@@ -18,19 +17,19 @@
 // (=sanitized) with the same filePaths reproduces that join exactly.
 //
 // M1 (bubble-after-ack): the native branch now returns the ack Promise
-// instead of firing-and-forgetting. InputBar awaits it and ONLY THEN
-// dispatches USER_PROMPT (queued: result.status === 'queued') so a refused
+// instead of firing-and-forgetting. The submit path (submit-outgoing.ts) awaits it and ONLY THEN
+// dispatches USER_PROMPT (a 'queued' answer draws no bubble; the computer's queue does) so a refused
 // send ('failed') shows a toast instead of a phantom bubble. The CC/PTY path
 // stays void -- InputBar dispatches USER_PROMPT before calling this at all
 // for that provider.
 
-import type { NativeSendResult } from '../../shared/types';
+import type { NativeSendResult, SessionProvider } from '../../shared/types';
 
 // Overloads let a call site passing the literal 'native' provider get back a
 // plain `Promise<NativeSendResult>` (no stray `| void`) without a cast at the
 // call site — InputBar's native branch awaits the result directly.
 export function sendChatMessage(
-  provider: 'native',
+  provider: 'native' | 'antigravity',
   sessionId: string,
   ptyText: string,
   filePaths?: string[],
@@ -52,21 +51,22 @@ export function sendChatMessage(
 // literal overloads still win for literal arguments, so InputBar's `'native'`
 // call keeps its plain `Promise<NativeSendResult>`.
 export function sendChatMessage(
-  provider: 'claude' | 'native' | undefined,
+  provider: SessionProvider | undefined,
   sessionId: string,
   ptyText: string,
   filePaths?: string[],
   sendId?: string,
 ): Promise<NativeSendResult> | void;
 export function sendChatMessage(
-  provider: 'claude' | 'native' | undefined,
+  provider: SessionProvider | undefined,
   sessionId: string,
   ptyText: string,
   filePaths: string[] = [],
   /** The screen's id for this send (one-core R5-4b): the host notes it, so a phone that loses the answer can ask whether the message arrived. */
   sendId?: string,
 ): Promise<NativeSendResult> | void {
-  if (provider === 'native') {
+  // WHY 'antigravity' rides native:send (main routes it to the agy host - ipc/native.ts sendToAgy): no PTY, one request/answer shape.
+  if (provider === 'native' || provider === 'antigravity') {
     const text = [...filePaths, ptyText].filter(Boolean).join(' ');
     // The paths stay IN the text (dedup invariant above) and are ALSO passed as
     // attachments, so a vision-capable model receives the actual pixels instead

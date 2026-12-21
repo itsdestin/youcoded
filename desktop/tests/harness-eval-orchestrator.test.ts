@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -16,6 +16,20 @@ const DESKTOP = path.resolve(__dirname, '..');
 const COMPILED_PATHS = path.join(DESKTOP, 'dist/main/harness/eval/paths.js');
 const CLI = path.join(DESKTOP, 'test-engine/harness-eval.mjs');
 const requireCjs = createRequire(import.meta.url);
+
+// WHY every temp folder goes through tmpDir: each helper below (plans, key files, fake dists, fetch
+// stubs, run roots) used to mkdtemp and never remove, so every suite run left ~70 folders in the OS
+// temp dir (over 11,000 found 2026-12-21). One record, one teardown at the end of the file; retries
+// because a CLI child can still be writing when the last test returns (test-suite-hygiene).
+const TEMP_DIRS: string[] = [];
+function tmpDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  TEMP_DIRS.push(dir);
+  return dir;
+}
+afterAll(() => {
+  for (const dir of TEMP_DIRS) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
+});
 
 // EVERY assertion in this file that is not pure parsing SPAWNS A REAL NODE
 // PROCESS — `runCliStubbed` and the bare `execFileSync` calls run
@@ -71,15 +85,33 @@ const REQUIRED_DIST_MODULES = [
  * build instead of a hand-rolled tsc invocation, which also removes the risk of
  * this helper's flags drifting from what `npm run build:main` produces.
  * Measured at ~11s on a cold tree; an already-built tree pays nothing.
+ *
+ * Fix (2026-12-19): the whole-project build blew this hook's 300s budget on a
+ * cold tree while the machine ran several full suites at once (the file took
+ * 424s that run). The work was the problem, not the budget: it type-checked and
+ * emitted all ~1,770 files when the CLI and worker load ~776. Now it builds
+ * ONLY what they import, from the project's own tsconfig (`extends`, so no flag
+ * can drift), with `--noCheck` — type errors are verify.sh's `tsc --noEmit` job,
+ * and emit is per-file, so the output is byte-identical to `build:main`'s
+ * (checked: 776/776 files equal). Measured 16.0s -> 6.0s on an idle machine.
+ * It compiles into a temp folder and renames each file into dist/, so a second
+ * suite in the same worktree, or shoot's office editor, never loads a half-written file.
  */
 function ensureBuiltGraders(): void {
   const missing = REQUIRED_DIST_MODULES.filter((file) => !fs.existsSync(file));
   if (missing.length === 0) return;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-dist-'));
   try {
-    execFileSync(process.execPath, [requireCjs.resolve('typescript/bin/tsc'), '-p', 'tsconfig.json'], {
-      cwd: DESKTOP,
-      stdio: 'pipe',
-    });
+    const tsconfig = path.join(tmp, 'tsconfig.json');
+    fs.writeFileSync(tsconfig, JSON.stringify({
+      extends: path.join(DESKTOP, 'tsconfig.json'),
+      files: graderEntrySources(),
+      include: [],
+    }));
+    execFileSync(process.execPath, [
+      requireCjs.resolve('typescript/bin/tsc'), '-p', tsconfig, '--noCheck', '--outDir', path.join(tmp, 'out'),
+    ], { cwd: DESKTOP, stdio: 'pipe' });
+    publishInto(path.join(tmp, 'out'), path.join(DESKTOP, 'dist'));
   } catch (err) {
     // Fix (review round 3, MINOR 4): stdio 'pipe' means tsc's diagnostics land
     // on err.stdout and execFileSync's own message is only
@@ -94,6 +126,8 @@ function ensureBuiltGraders(): void {
       String(e.stdout ?? '').trim(),
       String(e.stderr ?? '').trim(),
     ].filter(Boolean).join('\n'));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
   }
   const stillMissing = REQUIRED_DIST_MODULES.filter((file) => !fs.existsSync(file));
   if (stillMissing.length) {
@@ -101,7 +135,49 @@ function ensureBuiltGraders(): void {
   }
 }
 
-// The build is a whole-project tsc, so give the hook room; the default 10s
+/** The source of every dist module the CLI and its worker import, read off
+ *  their own `main/harness/….js` strings — so a grader added to the CLI is
+ *  built here without anyone remembering to list it. */
+function graderEntrySources(): string[] {
+  const rels = new Set<string>();
+  for (const file of ['test-engine/harness-eval.mjs', 'test-engine/harness-eval-worker.mjs']) {
+    const text = fs.readFileSync(path.join(DESKTOP, file), 'utf8');
+    for (const m of text.matchAll(/main\/harness\/[\w/.-]+?\.js/g)) rels.add(m[0]);
+  }
+  const sources = [...rels].map((rel) => path.join(DESKTOP, 'src', rel.replace(/\.js$/, '.ts')));
+  const absent = sources.filter((s) => !fs.existsSync(s));
+  if (absent.length) throw new Error(`harness-eval names dist modules with no source: ${absent.join(', ')}`);
+  return sources;
+}
+
+/** Move a compiled tree into dist/, each changed file by one rename (never an
+ *  in-place write), identical files untouched. */
+function publishInto(from: string, to: string): void {
+  for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+    const src = path.join(from, entry.name);
+    const dest = path.join(to, entry.name);
+    if (entry.isDirectory()) {
+      fs.mkdirSync(dest, { recursive: true });
+      publishInto(src, dest);
+      continue;
+    }
+    const bytes = fs.readFileSync(src);
+    if (fs.existsSync(dest) && fs.readFileSync(dest).equals(bytes)) continue;
+    const staged = `${dest}.${process.pid}.tmp`;
+    fs.writeFileSync(staged, bytes);
+    try {
+      fs.renameSync(staged, dest);
+    } catch (err) {
+      // Windows refuses to rename over a file another process holds open; a copy
+      // there is what the old in-place build did anyway.
+      fs.rmSync(staged, { force: true });
+      if ((err as NodeJS.ErrnoException).code !== 'EPERM' && (err as NodeJS.ErrnoException).code !== 'EACCES') throw err;
+      fs.copyFileSync(src, dest);
+    }
+  }
+}
+
+// The build is a tsc run, so give the hook room; the default 10s
 // hook timeout would fail on a cold tree for no reason but the clock.
 const BUILD_TIMEOUT_MS = 300_000;
 
@@ -264,7 +340,7 @@ describe('grader isolation', () => {
 // ---------------------------------------------------------------------------
 
 function writePlan(plan: unknown): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-plan-'));
+  const dir = tmpDir('harness-eval-plan-');
   const file = path.join(dir, 'plan.json');
   fs.writeFileSync(file, JSON.stringify(plan));
   return file;
@@ -276,7 +352,7 @@ function writePlan(plan: unknown): string {
  *  nowhere else — which is also what makes the resolution testable: a loader
  *  that resolved against the cwd would find nothing at all. */
 function writePlanWithFiles(plan: unknown, files: Record<string, string>): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-plan-'));
+  const dir = tmpDir('harness-eval-plan-');
   for (const [rel, content] of Object.entries(files)) {
     const abs = path.join(dir, rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
@@ -1001,7 +1077,7 @@ describe('the credential never arrives in an environment variable', () => {
   beforeAll(ensureBuiltGraders, BUILD_TIMEOUT_MS);
 
   function keyFileWith(contents: string): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-key-'));
+    const dir = tmpDir('harness-eval-key-');
     const file = path.join(dir, 'key');
     fs.writeFileSync(file, contents, { mode: 0o600 });
     return file;
@@ -1336,7 +1412,7 @@ describe('the real CLI, end to end (fetch faked, no key, no spend)', () => {
    *  run-case.js / openrouter-factory.js from the CELL's dist, so this is a
    *  complete stand-in for a paid model run. */
   function fastDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-fast-'));
+    const root = tmpDir('harness-eval-fast-');
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');
     fs.mkdirSync(dir, { recursive: true });
@@ -1357,7 +1433,7 @@ describe('the real CLI, end to end (fetch faked, no key, no spend)', () => {
    *  write this exact string into the fixture as CLAUDE.md (see the
    *  project-instructions suite above, which pins the rest of the chain). */
   function echoingDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-echo-'));
+    const root = tmpDir('harness-eval-echo-');
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');
     fs.mkdirSync(dir, { recursive: true });
@@ -1381,7 +1457,7 @@ describe('the real CLI, end to end (fetch faked, no key, no spend)', () => {
    *  `catalog` seeds real `/api/v1/models` rows for the tests that need a
    *  PRICED model — the judge disclosure quotes the judge's own rate. */
   function fetchStub(usage: (number | null)[], catalog: unknown[] = []): string {
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-stub-')), 'stub.mjs');
+    const file = path.join(tmpDir('harness-eval-stub-'), 'stub.mjs');
     fs.writeFileSync(file, `
 const usage = ${JSON.stringify(usage)};
 const catalog = ${JSON.stringify(catalog)};
@@ -1404,7 +1480,7 @@ globalThis.fetch = async (url) => {
   /** A key file holding an obvious canary. It is never sent anywhere — `fetch`
    *  is stubbed and the fake dist's runCase ignores its model factory. */
   function canaryKeyFile(): string {
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-key-')), 'key');
+    const file = path.join(tmpDir('harness-eval-key-'), 'key');
     fs.writeFileSync(file, 'sk-or-v1-CANARY-NEVER-SENT');
     fs.chmodSync(file, 0o600); // keeps the group-readable warning out of stderr
     return file;
@@ -1416,7 +1492,7 @@ globalThis.fetch = async (url) => {
   // docs/active/investigations/harness-eval-runs/<date>/ for real — see that
   // function's comment for what that cost. One directory for the whole file is
   // enough: it is unique per process, so concurrent suites cannot meet in it.
-  const RUNS_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-runs-'));
+  const RUNS_ROOT = tmpDir('harness-eval-runs-');
 
   function runCliStubbed(stub: string, args: string[]): { status: number | null; stdout: string; stderr: string } {
     const env: NodeJS.ProcessEnv = { ...process.env, YOUCODED_EVAL_RUNS_DIR: RUNS_ROOT };
@@ -1688,7 +1764,7 @@ globalThis.fetch = async (url) => {
    *  GRADED: real metrics, a written answer, and a tool list that makes the
    *  battery's three checks land on three different states. */
   function gradableDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-gradable-'));
+    const root = tmpDir('harness-eval-gradable-');
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');
     fs.mkdirSync(dir, { recursive: true });
@@ -1991,7 +2067,7 @@ describe('a wedged worker is killed and labelled, not left to hang', () => {
    *  reproduces a genuinely wedged model run — a provider that accepts the
    *  connection and never streams — without a network or a key. */
   function hangingDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-hang-'));
+    const root = tmpDir('harness-eval-hang-');
     // Nearest package.json decides CJS-vs-ESM for the .js files below.
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');

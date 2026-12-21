@@ -1,6 +1,6 @@
 // Copy for the conversation-lease takeover dialog (Destin sign-off 2026-07-23;
 // 'force' lead reworded 2026-09-21 — the hub relays the request but gets no
-// acknowledgement back (room.ts sets ok before safeSend, which swallows closed
+// acknowledgement back (wecoded-marketplace/worker/src/sync/room.ts sets ok before safeSend, which swallows closed
 // sockets), so "didn't answer" claimed more than the system can know. Chosen
 // from lease-handoff deck Q-7).
 // Extracted from App.tsx as a pure function so the approved strings are

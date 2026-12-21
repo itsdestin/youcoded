@@ -1,5 +1,5 @@
 // The Browser panel — the chat's right-side slot showing what the assistant's
-// browser is doing (spec docs/active/specs/2026-10-13-assistant-browser-design.md §2 Screens).
+// browser is doing (spec docs/archive/specs/2026-10-13-assistant-browser-design.md §2 Screens).
 //
 // The person can browse here too (Destin, 2026-10-13): an address box with
 // back/forward/reload, and the picture passes clicks, scrolling and typing on to

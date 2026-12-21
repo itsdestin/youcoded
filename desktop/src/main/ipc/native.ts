@@ -20,10 +20,12 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { IPC } from '../../shared/backend-contract';
+import { isContextMode } from '../../shared/context-preferences';
 import { findProjectInstructionsPath, locateContextFile, readWholeContextFile } from '../claude-code-context';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { noteModelUsed } from '../conversations/service';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
+import { promptBlocks } from '../agy/attachments';
 import { noteMilestone } from '../analytics-service';
 import { deliverableImageMediaType } from '../harness/image-support';
 import type { ModelAttachment } from '../harness/busy-message-boundary';
@@ -38,6 +40,14 @@ const NOT_LIVE_SEND = { status: 'failed', reason: 'not-live' } as const;
 // runs here first. Chaining per session keeps order: a plain follow-up typed
 // while a picture is still being prepared must not reach the host first.
 const sendChains = new Map<string, Promise<unknown>>();
+/** Make `turn` the thing the chat's next send waits for. */
+function chainSend<T>(sessionId: string, turn: Promise<T>): Promise<T> {
+  const tail = turn.catch(() => undefined); // benign: only the queue's own copy; the sender gets the failure from `turn`
+  sendChains.set(sessionId, tail);
+  // Forget a settled chain that nothing newer replaced, so idle sessions hold no entry.
+  void tail.then(() => { if (sendChains.get(sessionId) === tail) sendChains.delete(sessionId); });
+  return turn;
+}
 
 /** The paths the MODEL sees, index-aligned with `files` (the user's own paths stay what the chat shows). */
 async function modelPathsFor(runtime: RemoteNativeRuntime, sessionId: string, files: string[]): Promise<ModelAttachment[]> {
@@ -86,7 +96,27 @@ async function insideSkillsRoot(realFile: string, cwd: string | undefined): Prom
   return false;
 }
 
-/** The one place the YOUCODED_NATIVE=0 kill switch is read in main (one-core R3-5, audit M6).
+/**
+ * One row of an Antigravity chat's panel, read whole (agy's 24 KB cut is not shown; agy-context.ts says why). `file` comes from the chat's
+ * own record, never the request. A phone still gets the same protections every phone read has: the deny list on the real path, a
+ * regular file, a sane size. WHY no skills-folder check for a phone: that check exists because a phone names a skill by id and the
+ * computer had to place it; here the computer's own scan placed it, in the folders agy documents.
+ */
+async function readAgyContextFile(file: string | null, phone: boolean): Promise<{ path: string; text: string; full: string; truncated: false } | { error: string }> {
+  if (!file) return { error: 'not-found' };
+  if (phone && await isPhoneDeniedFile(file)) return { error: KEPT_ON_COMPUTER };
+  try {
+    const real = await fs.promises.realpath(file);
+    const st = await fs.promises.stat(real);
+    if (!st.isFile()) return { error: 'unreadable' };
+    if (phone && st.size > PHONE_CONTEXT_MAX_BYTES) return { error: 'too-large' };
+    const text = await fs.promises.readFile(real, 'utf8');
+    return { path: file, text, full: text, truncated: false };
+  } catch { return { error: 'unreadable' }; }
+}
+
+/** The guard for the context-preference channels. NOT the only reader of the YOUCODED_NATIVE=0 kill switch:
+ *  preload.ts (three places), remote-server.ts and create-runtime.ts (ChatGPT) also read their switches (corrected 2026-12 hygiene; the old comment said "the one place").
  *  WHY it still guards only the context-preference channels: that is all the switch has ever refused in
  *  main (the renderer hides the rest via `native.supported`), and refusing more here would change what an
  *  existing session can do under the switch. */
@@ -102,6 +132,35 @@ async function recordModelUsed(ctx: MainChannelCtx, sessionId: string): Promise<
   if (ref) noteModelUsed(sessionId, ref);
 }
 
+/**
+ * One message to an Antigravity chat, answered in native:send's own vocabulary.
+ *  delivered -> 'sent' (a mid-turn steer is also 'sent': agy folds it in, nothing queues on our side);
+ *  not-sent  -> 'failed' (nothing was written, so the screen keeps the draft);
+ *  uncertain -> THROWS: the prompt may have been seen, and an answered 'failed' would claim "not sent". A rejected invoke is the
+ *  screen's existing "couldn't tell" path (no result -> send-unconfirmed notice, text kept, never resent on its own).
+ */
+async function sendToAgy(runtime: NonNullable<MainChannelCtx['runtime']>, sessionId: string, text: string, files: string[], sendId: string | undefined) {
+  // WHY the chain only covers the preparation: a message typed while a picture is still being read must not overtake it, but agy may
+  // take minutes to answer a message sent mid-turn, and the next one must not wait for that.
+  const previous = sendChains.get(sessionId);
+  const handOver = async () => {
+    await previous;
+    const prepared = await promptBlocks(files, runtime.imagePreparer);
+    // Wrapped, not awaited: the caller waits for agy's answer, the chain does not.
+    return prepared.ok ? { answer: runtime.agy.send(sessionId, text, prepared.blocks) } : prepared;
+  };
+  // WHY a plain message with nothing ahead of it skips the chain: it goes out at once, exactly as before.
+  const handed = files.length || previous ? await chainSend(sessionId, handOver()) : { answer: runtime.agy.send(sessionId, text, []) };
+  if (!('answer' in handed)) return { status: 'failed' as const, reason: handed.reason, file: handed.file };
+  const result = await handed.answer;
+  if (result.status === 'uncertain') throw new Error(result.reason);
+  // WHY more than one answer: "no longer running" is untrue when agy is running and is compacting, or turned this one message down.
+  if (result.status === 'not-sent') return { status: 'failed' as const, reason: result.compacting ? 'compacting' as const : result.signedOut ? 'signed-out' as const : result.cardWaiting ? 'card-waiting' as const : result.refused ? 'refused' as const : 'not-live' as const };
+  if (sendId !== undefined) runtime.records.noteSend(sessionId, sendId);
+  noteMilestone('first_message');
+  return { status: 'sent' as const };
+}
+
 export const nativeChannels: MainChannelDef[] = [
   // ── Sending and queueing ────────────────────────────────────────────────────
   // M1: answers {status:'sent'|'queued'|'failed'} so the screen can draw truthful bubbles; send() never throws.
@@ -112,6 +171,10 @@ export const nativeChannels: MainChannelDef[] = [
       const files = (Array.isArray(attachments) ? attachments : []).filter((a): a is string => typeof a === 'string');
       if (!ctx.runtime) return NOT_LIVE_SEND;
       const runtime = ctx.runtime;
+      // Antigravity chats ride this channel too. WHY not a new `agy:send` channel (slice 2a-ii): the screen's send path, the phone door,
+      // the send-outcome bookkeeping (noteSend) and the channel-parity tests already exist for exactly this request/answer shape; a
+      // second channel would need its own contract row, preload entry, remote-shim case and parity tests for no new capability.
+      if (runtime.agy.has(sessionId)) return sendToAgy(runtime, sessionId, text, files, sendId);
       // WHY receipt-time admission: a draft received while blocked must not wait
       // in image preparation and silently become accepted when startup later finishes.
       const admission = runtime.nativeHost.inputAdmission(sessionId);
@@ -129,17 +192,17 @@ export const nativeChannels: MainChannelDef[] = [
         if (result && result.status !== 'failed') noteMilestone('first_message');
         return result;
       });
-      const tail = turn.catch(() => undefined);
-      sendChains.set(sessionId, tail);
-      // Forget a settled chain that nothing newer replaced, so idle sessions hold no entry.
-      void tail.then(() => { if (sendChains.get(sessionId) === tail) sendChains.delete(sessionId); });
-      return turn;
+      return chainSend(sessionId, turn);
     },
   }),
   defineChannel({ name: IPC.NATIVE_QUEUE_REMOVE, kind: 'handle', handler: ({ sessionId, queueId }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.removeQueued(sessionId, queueId) : false }),
   defineChannel({ name: IPC.NATIVE_QUEUE_SEND_NOW, kind: 'handle', handler: ({ sessionId, queueId }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.sendQueuedNow(sessionId, queueId) : false }),
   // Fire-and-forget: the host never throws for an unknown id.
-  defineChannel({ name: IPC.NATIVE_INTERRUPT, kind: 'on', handler: ({ sessionId }, ctx) => { ctx.runtime?.nativeHost.interrupt(sessionId); } }),
+  defineChannel({ name: IPC.NATIVE_INTERRUPT, kind: 'on', handler: ({ sessionId }, ctx) => {
+    // WHY the same channel: an Antigravity Stop is `session/cancel` (PROVIDER_CAPS.stopVia 'acp-cancel'); the screen already calls this for a native Stop.
+    if (ctx.runtime?.agy.has(sessionId)) { ctx.runtime.agy.stop(sessionId); return; }
+    ctx.runtime?.nativeHost.interrupt(sessionId);
+  } }),
   defineChannel({ name: IPC.NATIVE_RETRY, kind: 'on', handler: ({ sessionId }, ctx) => { ctx.runtime?.nativeHost.retryStalledStep(sessionId); } }),
   // Try again / Keep going on an ended turn; the host refuses it unless the session is idle.
   defineChannel({ name: IPC.NATIVE_CONTINUE_TURN, kind: 'on', handler: ({ sessionId }, ctx) => { ctx.runtime?.nativeHost.continueTurn(sessionId); } }),
@@ -152,6 +215,8 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.NATIVE_COMPACT, kind: 'handle',
     handler: async ({ sessionId, focus }, ctx) => {
+      // An Antigravity chat compacts with agy's own command and answers in the same reasons, so every screen says the same things.
+      if (ctx.runtime?.agy.has(sessionId)) return ctx.runtime.agy.compact(sessionId, focus);
       try { return ctx.runtime ? await ctx.runtime.nativeHost.compact(sessionId, focus) : { ok: false as const, reason: 'not-live' }; }
       catch (err: any) { return { ok: false as const, reason: 'error', detail: err?.message ?? String(err) }; }
     },
@@ -162,6 +227,7 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.NATIVE_CLEAR, kind: 'handle',
     handler: ({ sessionId }, ctx) => {
+      if (ctx.runtime?.agy.has(sessionId)) return ctx.runtime.agy.clear(sessionId);
       try { return ctx.runtime!.nativeHost.clear(sessionId); }
       catch (err: any) { return { ok: false as const, reason: 'error', detail: err?.message ?? String(err) }; }
     },
@@ -181,9 +247,43 @@ export const nativeChannels: MainChannelDef[] = [
     handler: async ({ sessionId, binding, summarize }, ctx) => {
       try {
         if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
+        // WHY the same channel: the picker, the phone door and the Android shell already call it; an Antigravity chat answers in the same
+        // vocabulary (switched / failed + agy's own message). Its model is agy's own family id, so there is no fit check, summary or provider.
+        // WHY effort rides the same channel (no new one): `{ providerId:'antigravity', modelId:'', effort }` sets the thinking level and nothing else;
+        // a binding with a modelId sets the FAMILY and never touches the level. The phone door is already open for this channel, and the answers are identical.
+        if (ctx.runtime.agy.has(sessionId)) {
+          const { effort, mode } = binding as { effort?: unknown; mode?: unknown };
+          // WHY not native:set-permission-mode: that channel's word is recorded as the app's own `permissionMode`, where "auto" switches a check off.
+          if (typeof mode === 'string' && mode) return await ctx.runtime.agy.setMode(sessionId, mode);
+          if (typeof effort === 'string' && effort) return await ctx.runtime.agy.setEffort(sessionId, effort);
+          return await ctx.runtime.agy.setModel(sessionId, binding.modelId);
+        }
         const result = await ctx.runtime.nativeHost.switchModel(sessionId, binding, summarize === true);
         if (result.status === 'switched') await recordModelUsed(ctx, sessionId);
         return result;
+      } catch (err: any) { return { status: 'failed' as const, reason: 'error' as const, detail: err?.message ?? String(err) }; }
+    },
+  }),
+  // Card #342: one chat's size from the Context popup. An unknown size is refused here, so
+  // the host only ever sees standard / medium / long.
+  defineChannel({
+    name: IPC.NATIVE_SET_CONTEXT_SIZE, kind: 'handle',
+    handler: async ({ sessionId, mode, summarize }, ctx) => {
+      try {
+        if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
+        if (!isContextMode(mode)) return { status: 'failed' as const, reason: 'error' as const, detail: 'Unknown context size.' };
+        return await ctx.runtime.nativeHost.setContextSize(sessionId, mode, summarize === true);
+      } catch (err: any) { return { status: 'failed' as const, reason: 'error' as const, detail: err?.message ?? String(err) }; }
+    },
+  }),
+  // The model picker's Effort row: how hard the model thinks in ONE chat, remembered for that chat.
+  // An unknown value is refused by the host, so only a level, "off" or "auto" is ever stored.
+  defineChannel({
+    name: IPC.NATIVE_SET_EFFORT, kind: 'handle',
+    handler: async ({ sessionId, effort }, ctx) => {
+      try {
+        if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
+        return await ctx.runtime.nativeHost.setEffort(sessionId, effort);
       } catch (err: any) { return { status: 'failed' as const, reason: 'error' as const, detail: err?.message ?? String(err) }; }
     },
   }),
@@ -210,6 +310,7 @@ export const nativeChannels: MainChannelDef[] = [
     handler: ({ patch }, ctx) => requireNativeEnabled(ctx).contextSettings.update(patch),
   }),
   defineChannel({ name: IPC.NATIVE_GET_STEP_GUARD, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.read() : null }),
+  // Default ON when there is no runtime to ask.
   defineChannel({ name: IPC.NATIVE_SET_STEP_GUARD, kind: 'handle', handler: ({ value }, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.update(value) : null }),
 
   // ── Reading what is there ───────────────────────────────────────────────────
@@ -237,6 +338,10 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.NATIVE_SESSION_CONTEXT_TEXT, kind: 'handle',
     handler: async ({ sessionId, kind, id }, ctx) => {
+      // WHY first, on every door (computer, Android app, phone): an Antigravity chat's rows are files its own record names
+      // (agy/agy-context.ts). Claude's lookup below would open CLAUDE.md or ~/.claude instead, and the assistant host knows nothing of it.
+      const agyFile = await ctx.runtime?.agy?.contextFile?.(sessionId, kind, id);
+      if (agyFile !== undefined) return readAgyContextFile(agyFile, ctx.door === 'remote' || !ctx.desktop);
       const host = ctx.runtime?.nativeHost;
       if (ctx.door === 'remote' || !ctx.desktop) {
         // WHY these three and no others (R6-3; Destin, 2026-10-01: a skill's own file may show on a phone, under the same protections): a

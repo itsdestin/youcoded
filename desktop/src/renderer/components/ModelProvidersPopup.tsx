@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { takeOpenRouterKeyRequest, onOpenRouterKeyRequest } from '../openrouter-key-request';
 import { useEscClose } from '../hooks/use-esc-close';
 import ProvidersSection from './ProvidersSection';
 import LocalModelsSection from './LocalModelsSection';
@@ -46,7 +47,7 @@ function SectionHeader({ title, info }: { title: string; info: { label: string; 
 // same muted grey · one action on the right · optional plan bars underneath.
 // No green "connected" text and no "Default engine" badge — the status line
 // says the state in words and the plan bars say how much is left.
-function ProviderRow({ title, info, status, detail, notice, action, account, children, screen }: {
+export function ProviderRow({ title, info, status, detail, notice, action, account, children, screen }: {
   title: string;
   /** The `shoot` name of this card (photo-only build): marks it so a picture of the
    *  page scrolls to this card instead of whatever sits at the top. */
@@ -148,7 +149,7 @@ function endsLabel(iso: string): string | null {
  * way — the same words and buttons as the chat's card (SignInNotices.tsx), so
  * Settings and the chat always agree. Null when there is nothing to say.
  */
-function signInNotice(provider: SignInProvider, phase: ReturnType<typeof useSignInPhase>['phase'], expired: boolean, canSignIn: boolean, expiredText: string): ProviderNotice {
+export function signInNotice(provider: SignInProvider, phase: ReturnType<typeof useSignInPhase>['phase'], expired: boolean, canSignIn: boolean, expiredText: string): ProviderNotice {
   const again = () => void startSignIn(provider);
   // While the browser is open the card's own status line says so (Waiting for the browser…) and
   // Cancel takes the top-right button — the same as the ChatGPT card always did. Not a notice:
@@ -156,7 +157,8 @@ function signInNotice(provider: SignInProvider, phase: ReturnType<typeof useSign
   if (phase === 'checking' || phase === 'waiting') return null;
   // Red like the other sign-in notices (review R-4/R-9).
   if (phase === 'offline') return { tone: 'danger', text: 'No internet connection. Connect, then try again.', actions: <Button size="sm" onClick={again}>Try again</Button> };
-  if (phase === 'failed') return { tone: 'danger', text: "Signing in didn't finish.", actions: <Button size="sm" onClick={again}>Try again</Button> };
+  // WHY "failed": same words as the chat's sign-in card (Destin, overnight review deck 2026-12-11).
+  if (phase === 'failed') return { tone: 'danger', text: 'Signing in failed.', actions: <Button size="sm" onClick={again}>Try again</Button> };
   if (!expired || phase === 'signed-in') return null;
   // A phone or browser connected to the computer cannot start the sign-in (round 1 Q-remote).
   if (!canSignIn) return { tone: 'danger', text: `${expiredText} Sign in again from your host computer.` };
@@ -247,6 +249,11 @@ export function ClaudeCodeBlock({
       : installError
         ? { text: installError, tone: 'bad' }
         : { text: 'Install it to use Claude models.' };
+  } else if (status?.state === 'not-possible') {
+    // An iPhone (2026-11-25): Claude Code is a program and this device cannot run one, so there is nothing to
+    // install or sign in to here. Say what is true and where a Claude plan does work.
+    line = 'Runs on a computer';
+    detail = { text: 'Claude Code can’t run on an iPhone. To use your Claude plan here, connect this iPhone to YouCoded on your computer.' };
   } else if (status?.state === 'unknown') {
     // The probe ran and could not answer. We do not know, so we do not claim —
     // and everything keeps working, because "unknown" never blocks a model.
@@ -672,6 +679,11 @@ export function OpenRouterBlock() {
   // state (it's the manual paste-a-key route) — `openrouter` is already
   // resolved by the time `shoot` clicks through here.
   useScreenOpen('settings/assistant/cloud/openrouter/key', () => setConnectOpen(true));
+  // "Paste a new key" on a chat's error card: open the key box as soon as this card is on screen (openrouter-key-request.ts).
+  useEffect(() => {
+    if (takeOpenRouterKeyRequest()) setConnectOpen(true);
+    return onOpenRouterKeyRequest(() => { if (takeOpenRouterKeyRequest()) setConnectOpen(true); });
+  }, []);
   // Sign in with OpenRouter (design §3.5). Gated on `supported === true` like
   // the ChatGPT card: over remote access there is no browser on this computer
   // for the phone to use, so the card keeps only the paste-a-key route there.
@@ -963,7 +975,7 @@ function ConnectOpenRouterModal({
                 autoFocus
                 value={keyDraft}
                 onChange={(e) => setKeyDraft(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') void save(); }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void save(); }}
                 placeholder="Paste your OpenRouter API key"
                 className="w-full"
               />
@@ -1205,7 +1217,7 @@ export function SearchProvidersBlock({ withHeader = true, card = false }: { with
                       autoFocus
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') void save(row.id); }}
+                      onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void save(row.id); }}
                       placeholder={`Paste your ${row.label} API key`}
                       aria-label={`${row.label} API key`}
                     />

@@ -16,7 +16,7 @@
 // (docs/error-message-standards.md).
 import { useSyncExternalStore } from 'react';
 
-export type SignInProvider = 'claude' | 'chatgpt' | 'openrouter';
+export type SignInProvider = 'claude' | 'chatgpt' | 'openrouter' | 'antigravity';
 
 export type SignInPhase =
   | { phase: 'idle' }
@@ -32,6 +32,8 @@ export type SignInPhase =
 
 const IDLE: SignInPhase = { phase: 'idle' };
 const phases = new Map<SignInProvider, SignInPhase>();
+// Latest sign-in attempt number per provider (see startSignIn).
+const attempts = new Map<SignInProvider, number>();
 const listeners = new Set<() => void>();
 
 function set(provider: SignInProvider, next: SignInPhase) {
@@ -59,22 +61,40 @@ export function resetSignIn(provider: SignInProvider): void {
   if (p === 'signed-in' || p === 'failed' || p === 'offline') set(provider, IDLE);
 }
 
+/** Sign in and answer how it ended, joining one that is already open (two chats can wait for the same browser page). */
+export async function signInAndWait(provider: SignInProvider): Promise<SignInPhase> {
+  void startSignIn(provider);
+  const now = () => phases.get(provider) ?? IDLE;
+  const open = () => now().phase === 'checking' || now().phase === 'waiting';
+  if (open()) await new Promise<void>((resolve) => { const stop = subscribe(() => { if (!open()) { stop(); resolve(); } }); });
+  return now();
+}
+
 /** Start the browser sign-in the first-launch screen uses. Resolves when it ends. */
 export async function startSignIn(provider: SignInProvider): Promise<void> {
   const current = phases.get(provider)?.phase;
   if (current === 'checking' || current === 'waiting') return; // one browser tab, whichever button was pressed
   set(provider, { phase: 'checking' });
+  // WHY an attempt number: Cancel during the connection check sets idle, but the check is still in flight.
+  // Without this, the old check finishing would open the browser anyway (or, if the person pressed Sign in
+  // again, collide with the newer attempt). Each attempt remembers its number and stops if it is no longer current.
+  const attempt = (attempts.get(provider) ?? 0) + 1;
+  attempts.set(provider, attempt);
+  const stale = () => attempts.get(provider) !== attempt || phases.get(provider)?.phase !== 'checking';
   const api = (window as any).claude;
   try {
     const net = await api.network?.check?.();
+    if (stale()) return; // cancelled (or replaced) while the check ran
     if (net && net.online === false) { set(provider, { phase: 'offline' }); return; }
   } catch { /* A check that itself failed proves nothing — go on and let the sign-in say what happened. */ }
+  if (stale()) return;
   set(provider, { phase: 'waiting' });
   try {
     // All three verbs answer as soon as the browser is open (true), or false when it
     // could not start; the end of the sign-in is read from the provider's status below.
     const opened = provider === 'claude' ? await api.claudeCode.signIn()
       : provider === 'chatgpt' ? await api.chatgpt.signIn()
+      : provider === 'antigravity' ? await api.antigravity.signIn()
       : await api.openrouter.signIn();
     if (!opened) { set(provider, IDLE); return; }
   } catch (err) {
@@ -105,11 +125,20 @@ async function readOutcome(provider: SignInProvider, api: any): Promise<'done' |
     // WHY no `refresh` (review F6): main's own sign-in loop already re-reads every 2 s; asking for a fresh
     // read here too ran a second `claude auth status` process loop for the whole wait.
     const s = await api.claudeCode.status();
+    // WHY: the login process ended with an error — stop waiting and show it (was a 10-minute spinner).
+    if (typeof s?.signInFailed === 'string') return { failed: s.signInFailed };
     return s?.state === 'signed-in' && s.expired !== true ? 'done' : null;
   }
   if (provider === 'chatgpt') {
     const s = await api.chatgpt.status();
     return s?.state === 'signed-in' ? 'done' : null;
+  }
+  if (provider === 'antigravity') {
+    const s = await api.antigravity.status();
+    if (s?.signingIn) return null;
+    if (typeof s?.signInFailed === 'string') return { failed: s.signInFailed };
+    // WHY not "still going": main has no sign-in open any more and nobody is signed in, so another window cancelled it.
+    return s?.state === 'signed-in' ? 'done' : { failed: 'The sign-in was cancelled.' };
   }
   const s = await api.openrouter.status();
   if (s?.state === 'failed') return { failed: s.message ?? "OpenRouter didn't finish signing in." };
@@ -119,7 +148,8 @@ async function readOutcome(provider: SignInProvider, api: any): Promise<'done' |
 export function cancelSignIn(provider: SignInProvider): void {
   const api = (window as any).claude;
   const cancel = provider === 'claude' ? api.claudeCode?.cancelSignIn
-    : provider === 'chatgpt' ? api.chatgpt?.cancelSignIn : api.openrouter?.cancelSignIn;
+    : provider === 'chatgpt' ? api.chatgpt?.cancelSignIn
+    : provider === 'antigravity' ? api.antigravity?.cancelSignIn : api.openrouter?.cancelSignIn;
   void Promise.resolve(cancel?.()).catch(() => {});
   set(provider, IDLE);
 }
