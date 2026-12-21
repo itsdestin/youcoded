@@ -80,6 +80,21 @@ async function continues(old: string, next: string): Promise<boolean> {
   return a.equals(b);
 }
 
+// At most KEPT_COPIES losing versions per chat: first drop those the current file already contains, then the oldest.
+const KEPT_COPIES = 3;
+async function pruneKeptCopies(dest: string): Promise<void> {
+  try {
+    const dir = path.dirname(dest);
+    const prefix = `${path.basename(dest)}.diverged-`;
+    const names = (await fsp.readdir(dir)).filter((n) => n.startsWith(prefix))
+      .sort((a, b) => Number(a.slice(prefix.length)) - Number(b.slice(prefix.length)));
+    const contained: boolean[] = [];
+    for (const name of names) contained.push(await continues(path.join(dir, name), dest));
+    const order = [...names.filter((_, i) => contained[i]), ...names.filter((_, i) => !contained[i])];
+    for (const name of order.slice(0, Math.max(0, names.length - KEPT_COPIES))) await fsp.unlink(path.join(dir, name));
+  } catch { /* best-effort: an extra copy is harmless */ }
+}
+
 // Copy src OVER dest via a unique tmp + rename so a mid-copy crash never leaves
 // a torn (half-written) file for the sync engine to push. rename replaces an
 // existing dest atomically (POSIX rename(2); Windows MoveFileEx REPLACE_EXISTING
@@ -95,14 +110,17 @@ async function copyInto(src: string, dest: string, shouldCommit?: () => boolean)
   await sweepStaleTmp(dir, path.basename(dest));
   const tmp = `${dest}.${process.pid}.${Date.now()}.${tmpSeq++}.tmp`;
   await fsp.copyFile(src, tmp);
+  const diverged = !(await continues(dest, tmp));
+  const discard = async (file: string) => { try { await fsp.unlink(file); } catch { /* best-effort */ } };
+  if (shouldCommit && !shouldCommit()) { await discard(tmp); return false; }
   // A chat continued on two devices: the longer file wins, so keep the loser beside it. The name must not end
   // in .jsonl, or it would be listed as another conversation.
-  if (!(await continues(dest, tmp))) await fsp.copyFile(dest, `${dest}.diverged-${Date.now()}`);
-  if (shouldCommit && !shouldCommit()) {
-    try { await fsp.unlink(tmp); } catch { /* best-effort — the stale-tmp sweep would catch it anyway */ }
-    return false;
-  }
+  const kept = diverged ? `${dest}.diverged-${Date.now()}` : null;
+  if (kept) await fsp.copyFile(dest, kept);
+  // Asked again: that copy takes time, and the check must stay right before the rename.
+  if (kept && shouldCommit && !shouldCommit()) { await discard(tmp); await discard(kept); return false; }
   await fsp.rename(tmp, dest);
+  if (kept) await pruneKeptCopies(dest);
   return true;
 }
 

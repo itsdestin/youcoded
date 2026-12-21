@@ -87,6 +87,32 @@ describe('mirrorIn (local → space, add/update-only)', () => {
     expect(fs.readdirSync(path.dirname(spacePath))).toEqual([path.basename(spacePath)]);
   });
 
+  it('keeps no copy when the write is called off', async () => {
+    put(spacePath, 'shared\nturns from device A, longer\n');
+    put(localPath, 'shared\nturns from B\n');
+    let asked = 0; // allowed when first asked, called off by the last look before the rename
+    await materializeOut({ spaceTranscriptPath: spacePath, localJsonlPath: localPath, shouldCommit: () => ++asked === 1 });
+    expect(read(localPath)).toBe('shared\nturns from B\n');
+    expect(fs.readdirSync(path.dirname(localPath))).toEqual([path.basename(localPath)]);
+  });
+
+  it('keeps at most three copies of a chat, dropping first one the current file already contains', async () => {
+    put(spacePath, 'start\n');
+    const dir = path.dirname(spacePath);
+    put(`${spacePath}.diverged-1`, 'lost 1\n');
+    put(`${spacePath}.diverged-2`, 'start\n'); // contained in what the chat holds now
+    put(`${spacePath}.diverged-3`, 'lost 3\n');
+    const kept = () => fs.readdirSync(dir).filter((n) => n.includes('.diverged-')).map((n) => read(path.join(dir, n))).sort();
+    put(localPath, 'start\nmore\n');
+    put(spacePath, 'start\nB\n');
+    await mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: spacePath });
+    expect(kept()).toEqual(['lost 1\n', 'lost 3\n', 'start\nB\n']);
+    put(localPath, 'start\nmore\nand more\n');
+    put(spacePath, 'start\nC\n');
+    await mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: spacePath });
+    expect(kept()).toEqual(['lost 3\n', 'start\nB\n', 'start\nC\n']); // none contained: the oldest goes
+  });
+
   it('does not write when sizes are identical (mtime unchanged)', async () => {
     put(spacePath, 'same-size\n');
     put(localPath, 'same-size\n'); // identical byte length
