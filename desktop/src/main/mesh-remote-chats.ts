@@ -153,6 +153,9 @@ export class RemoteChats {
   async show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native'; replacesTab?: string } = {}): Promise<ShowResult> {
     const windowId = o.windowId ?? this.#d.defaultWindowId();
     if (windowId == null) { proxy.close(); return { ok: false, reason: 'no-window' }; }
+    // WHY first (one tab per chat): the watching client hands out the SAME proxy for a version it already watches. A second show of it ("Open chat" and the automatic open of a moved chat racing) would wait for a fill that never comes again, and must never announce a second tab.
+    // The shared proxy is NOT closed: the first tab owns it.
+    for (const e of this.#by.values()) if (e.proxy === proxy) return { ok: false, reason: 'id-clash' };
     const filled = await new Promise<{ reply: Extract<OpenReply, { ok: true }> } | { reason: string }>((resolve) => {
       let done = false;
       const finish = (v: { reply: Extract<OpenReply, { ok: true }> } | { reason: string }): void => { if (done) return; done = true; off(); resolve(v); };
@@ -167,11 +170,13 @@ export class RemoteChats {
     const sessionId = filled.reply.hostSessionId;
     if (!sessionId) { proxy.close(); return { ok: false, reason: 'host-did-not-name-the-session' }; }
     if (this.#d.isLocalSession(sessionId) || this.#by.has(sessionId)) { proxy.close(); return { ok: false, reason: 'id-clash' }; }
+    const chatId = this.#d.chatOfVersion?.(proxy.version) ?? undefined;
     const info: SessionInfo = {
       id: sessionId, name: o.name ?? 'Chat on another device', cwd: o.cwd ?? '', permissionMode: 'normal' as SessionInfo['permissionMode'], skipPermissions: false,
       status: 'active', createdAt: Date.now(), provider: o.provider ?? 'claude',
       // WHY named here (not guessed later by the window): the tab this one replaces is known only to the main process; the window links the two tabs' message boxes from this, in the same step that shows the new tab
       ...(o.replacesTab ? { replacesTab: o.replacesTab } : {}),
+      ...(chatId ? { chatId } : {}),
     };
     const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: true, asks: new Set(), unconfirmed: new Map(), following: null, status: null, off: () => undefined };
     this.trackFill(e, filled.reply);

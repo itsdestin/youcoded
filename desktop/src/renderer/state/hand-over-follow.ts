@@ -6,7 +6,7 @@
 //  * a tab that is named as the replacement of a tab still on screen is NOT selected when it appears (the old tab stays until the swap, so box and focus do not jump); it is selected when the old tab goes, only if the old one was on screen;
 //  * a person looking at a DIFFERENT chat is never moved. Every other new tab is selected as usual: nothing is held back for a replacement that was never named.
 // WHY here and not inside App.tsx: App is far too big to drive in a test; the real message box and these rules are driven together in tests/mesh-move-draft-flow.test.tsx.
-import { noteEnded, shareDraft, isGone } from './chat-draft';
+import { noteEnded, shareDraft, isGone, keepDraftForChat } from './chat-draft';
 import { showChatNotice } from './chat-notice-store';
 import { CHAT_MOVED_AWAY } from '../utils/notice-words';
 
@@ -60,14 +60,23 @@ export function lingersAtHandOver(i: { handingOver?: boolean; replacedBy: string
 }
 
 /** The old tab of a moved chat whose replacement was never named says so, and (when the chat's id is known) offers to open the chat where it runs now. Shown by a timer ({@link MOVED_NOTICE_MS}); the timer never removes or replaces the tab. */
+/** The swap of an old tab for its named replacement happens ONCE, on whichever of its two announcements arrives first (the new tab created with `replacesTab`, or `session:handed-over`); the other finds it done. */
+export function createSwapGate(): { claim(oldId: string, newId: string): boolean } {
+  const done = new Set<string>();
+  return { claim(oldId, newId) { const k = `${oldId}>${newId}`; if (done.has(k)) return false; done.add(k); if (done.size > 100) done.delete(done.values().next().value as string); return true; } };
+}
+/** A tab created with `replacesTab` swaps at once when the old tab is still listed and its session has ended: then it cannot linger as a duplicate if `session:handed-over` never comes. */
+export function swapsOnCreate(replacesTab: string | undefined, oldListed: boolean): boolean { return !!replacesTab && oldListed && isGone(replacesTab); }
+
 export function raiseMovedAway(id: string, chat: string | undefined, open: (oldId: string, chat: string) => void): void {
   showChatNotice(id, { key: 'chat-moved-away', text: CHAT_MOVED_AWAY, tone: 'warn', leave: 'resolved',
     actions: chat ? [{ label: 'Open chat', primary: true, onClick: () => open(id, chat) }] : undefined });
 }
 
 /** Closing a tab whose session the engine already ended (a leftover view). WHY (review 5): it must NOT be a "the person closed this chat" close (`userClose` tells the person's other devices, and the chat may now run on one of them), and the engine has no session left to send an end-of-tab event for, so the tab is removed here. True when it was such a tab (nothing more to do). */
-export function closeLeftoverTab(id: string, d: { destroy: (id: string) => unknown; removeLocally: (id: string) => void }): boolean {
+export function closeLeftoverTab(id: string, d: { destroy: (id: string) => unknown; removeLocally: (id: string) => void; /** the chat's id when known: its draft is kept for the chat's next tab */ chat?: string }): boolean {
   if (!isGone(id)) return false;
+  keepDraftForChat(d.chat, id);   // words left in its box are the chat's draft, not the tab's: they stay (item: closing a leftover tab must not lose them)
   void d.destroy(id);       // a plain local teardown: no `userClose`
   d.removeLocally(id);
   return true;

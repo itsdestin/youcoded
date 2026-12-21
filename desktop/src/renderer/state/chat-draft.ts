@@ -62,6 +62,18 @@ export function shareDraft(from: string, to: string): void {
   if (n && (n.key === 'send-restored' || n.key === 'send-unconfirmed')) { showChatNotice(to, n); clearChatNotice(from, n.key); }
 }
 
+// A leftover tab closed with words in its box (its replacement never came): the draft stays under the chat's key and the chat's NEXT tab claims it, so "Open chat" or a late automatic open shows the words.
+const orphans = new Map<string, string>();   // chat id -> draft key
+/** The tab `tab` of chat `chat` is being closed: remember which draft is the chat's, for the tab that shows the chat next. */
+export function keepDraftForChat(chat: string | undefined, tab: string): void { if (chat) { orphans.set(chat, draftKeyOf(tab)); bound(orphans); } }
+/** A new tab shows chat `chat`: it takes over a kept draft, if there is one. */
+export function claimDraftForChat(chat: string | undefined, tab: string): void {
+  const key = chat ? orphans.get(chat) : undefined;
+  if (!chat || !key) return;
+  orphans.delete(chat);
+  shareDraft(key, tab);
+}
+
 /** The engine ended tab `id`. */
 export function noteEnded(id: string): void { if (id) { ended.add(id); bound(ended); } }
 /** True when the engine ended this tab's session and nothing has started under the id since. */
@@ -73,11 +85,12 @@ let known = new Set<string>();
 export function syncTabs(ids: readonly string[]): void {
   const now = new Set(ids);
   for (const id of now) if (!known.has(id)) ended.delete(id);
-  for (const id of known) if (!now.has(id)) { const k = keyOf.get(id); keyOf.delete(id); if (shownBy.get(k ?? id) === id) shownBy.delete(k ?? id); ended.delete(id); }
+  // WHY a removed tab KEEPS its key (bounded by LIMIT): a send made in it can still be answered after it is gone (a chat moved twice, A to B and back: the first watch tab was replaced by the local session). The late refusal must still land in the shared draft, with its sentence on the tab that shows that draft now.
+  for (const id of known) if (!now.has(id)) ended.delete(id);
   known = now;
 }
 /** A session was announced under an id that is already listed (a resumed chat reusing its id): it is running, whatever an earlier end said. */
 export function noteStarted(id: string): void { ended.delete(id); }
 
 /** Test seam: forget everything. */
-export function resetChatDraftForTests(): void { keyOf.clear(); shownBy.clear(); ended.clear(); ports.clear(); known = new Set(); }
+export function resetChatDraftForTests(): void { keyOf.clear(); shownBy.clear(); ended.clear(); ports.clear(); orphans.clear(); known = new Set(); }

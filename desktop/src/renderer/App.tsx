@@ -62,8 +62,8 @@ import {
   remotePlaceHost, remotePlaceStorages, readRemotePlace, writeRemotePlace, choosePlaceOnHydrate, chooseAfterDestroyed,
 } from './state/remote-place'; // (two lines joined to stay inside this file's line budget)
 import { chooseAfterDestroyedHere } from './state/swap-tab';
-import { noteStarted, syncTabs, shareDraft } from './state/chat-draft';
-import { createHandOverFollow, tabNamedByDestroy, lingersAtHandOver, raiseMovedAway, closeLeftoverTab, MOVED_NOTICE_MS } from './state/hand-over-follow';
+import { noteStarted, syncTabs, shareDraft, claimDraftForChat } from './state/chat-draft';
+import { createHandOverFollow, tabNamedByDestroy, lingersAtHandOver, raiseMovedAway, closeLeftoverTab, createSwapGate, swapsOnCreate, MOVED_NOTICE_MS } from './state/hand-over-follow';
 import { setOwnedTabs } from './state/owned-tabs';
 import { keepDraftForReplace, planStashDelivery } from './components/mesh/project-copy-switch';
 import { writeComposerDraft } from './components/composer-draft-recovery';
@@ -340,6 +340,9 @@ function AppInner() {
   // a carried draft's tab that was not in the list yet when it was named: shown as soon as it appears (state/hand-over-follow.ts)
   const showWhenItAppearsRef = useRef<string | null>(null);
   const onDestroyedRef = useRef<(id: string, exitCode?: number, focusSessionId?: string | null, handingOver?: boolean, movedChat?: string) => void>(() => {});
+  const swapGateRef = useRef(createSwapGate());                    // an old tab is swapped for its replacement once, on whichever announcement comes first
+  const swapOnListedRef = useRef<Array<{ old: string; to: string }>>([]); // tabs created with `replacesTab` whose old tab had already ended: swapped as soon as both are listed
+  const movedChatOfRef = useRef(new Map<string, string>());         // old tab -> the chat it showed (told with the end-of-tab event)
   const openMovedChatRef = useRef<(oldId: string, chat: string) => Promise<void>>(async () => {});
   const handOverRef = useRef(createHandOverFollow()); // what this window does with its tabs when a chat is taken to another device (state/hand-over-follow.ts)
   // A past chat opened on the phone (state/past-chat-reader.ts): a renderer-only tab drawn by the real chat
@@ -1306,7 +1309,8 @@ function AppInner() {
     const createdHandler = window.claude.on.sessionCreated((info) => {
       noteStarted(info.id); // a resumed chat can reuse an id that an earlier end marked as gone (state/chat-draft.ts; tabs ADDED by any path are cleared by syncTabs below)
       // WHY here, before the tab is listed: the main process names which old tab this new tab replaces (a chat that moved away from this window); from now on both tabs are views of one message-box draft, so the swap carries nothing
-      if (info.replacesTab) shareDraft(info.replacesTab, info.id);
+      if (info.replacesTab) { shareDraft(info.replacesTab, info.id); if (swapsOnCreate(info.replacesTab, sessionsRef.current.some((x) => x.id === info.replacesTab))) swapOnListedRef.current.push({ old: info.replacesTab, to: info.id }); }
+      claimDraftForChat(info.chatId, info.id); // a draft kept from a closed leftover tab of this chat
       adoptPastRef.current(info);
       const waiting = pendingRef.current?.active;
       // Exact conversation match only: another conversation opened meanwhile must appear at once.
@@ -1391,6 +1395,7 @@ function AppInner() {
       // If none is ever named the old tab stays: after a few seconds it says it cannot send here and offers to open the chat where it runs now. Words typed or sent meanwhile are refused as "moving" (back in the box) or stay in the shared draft.
       if (lingersAtHandOver({ handingOver, replacedBy, remote: isRemoteMode(), known: sessionsRef.current.some((x) => x.id === id) })) {
         handOverRef.current.destroyed({ id, focusId: null, selected: sessionIdRef.current, existingIds: sessionsRef.current.map((s) => s.id) });
+        if (movedChat) movedChatOfRef.current.set(id, movedChat);
         if (!lingering.has(id)) lingering.set(id, setTimeout(() => {
           lingering.delete(id);
           if (!sessionsRef.current.some((x) => x.id === id)) return;
@@ -3159,6 +3164,7 @@ function AppInner() {
   // On this computer's own window the old tab (kept on screen until now) is removed by the same steps as any close, and the new tab is shown if the old one was on screen: ONLY the named replacement ever replaces it.
   // A phone or the web has no old tab to remove: it just follows (select / wait). Never selects a tab that is not there. The words need no carrying: both tabs share one draft (state/chat-draft.ts).
   const finishHandOver = useCallback((oldId: string, newId: string): void => {
+    if (!swapGateRef.current.claim(oldId, newId)) return;   // already swapped by the other announcement
     if (!isRemoteMode() && sessionsRef.current.some((x) => x.id === oldId)) { shareDraft(oldId, newId); onDestroyedRef.current(oldId, 0, newId); return; }
     const out = handOverRef.current.destroyed({ id: oldId, focusId: newId, selected: sessionIdRef.current, existingIds: sessionsRef.current.map((s) => s.id) });
     if (out.select) setSessionId(out.select); else if (out.wait) showWhenItAppearsRef.current = out.wait;
@@ -3172,6 +3178,7 @@ function AppInner() {
     let r: Awaited<ReturnType<NonNullable<typeof window.claude.mesh>['openChat']>> | undefined;
     try { r = await window.claude.mesh?.openChat?.(chat); } catch { r = undefined; }
     if (r?.ok && r.sessionId) finishHandOver(oldId, r.sessionId);
+    else if (r && !r.ok && r.reason === 'id-clash') { /* the automatic open got there first: the chat IS open (one tab per chat), and that open swaps this tab out */ }
     else reportFailure({ what: 'show the chat on the other device (open it from the Resume list)', cause: r && !r.ok ? r.reason : 'no answer', where: 'App.openMovedChat', show: 'toast' });
   };
 
@@ -3294,7 +3301,12 @@ function AppInner() {
   // WHY (review F6): the list of open chats says which ids may show notices again after a close (a resumed chat reuses its id).
   useEffect(() => { markChatsOpen(sessions.map((s) => s.id)); }, [sessions]);
   // WHY here (review 6): the ONE place a tab counts as alive again. A tab that appears by ANY path (session created, hydrate, adopt, restore, a remote session:open) is a new tab, so an old "ended" mark for its id must not refuse its sends.
-  useEffect(() => { syncTabs(sessions.map((s) => s.id)); }, [sessions]);
+  useEffect(() => {
+    syncTabs(sessions.map((s) => s.id));
+    // a replacement created while its old tab had already ended swaps now (both are listed), without waiting for session:handed-over, which may never come
+    const ready = swapOnListedRef.current.filter((p) => sessions.some((s) => s.id === p.old) && sessions.some((s) => s.id === p.to));
+    if (ready.length) { swapOnListedRef.current = swapOnListedRef.current.filter((p) => !ready.includes(p)); for (const p of ready) finishHandOver(p.old, p.to); }
+  }, [sessions, finishHandOver]);
 
   // SWITCH MARKS (2026-10-05): tell the hitch recorder every time the active session changes, so it can time the switch
   // (state/switch-marks.ts, docs/hitch-recorder.md). WHY a LAYOUT effect: it runs in the same commit that makes the new pane the
@@ -3944,7 +3956,7 @@ function AppInner() {
     if (pendingRef.current?.close(id)) { removeSessionLocally(id); return; }
     // WHY (review 5): a tab whose session the engine already ended (a chat that moved away and whose replacement was never named) is only a leftover view. Closing it must NOT say "the person closed this chat" to their other devices (userClose would close the chat on the device now running it),
     // and the engine has no session to send an end-of-tab event for, so it is removed here. No close prompt: nothing is running in it.
-    if (closeLeftoverTab(id, { destroy: (x) => window.claude.session.destroy(x), removeLocally: removeSessionLocally })) return;
+    if (closeLeftoverTab(id, { destroy: (x) => window.claude.session.destroy(x), removeLocally: removeSessionLocally, chat: movedChatOfRef.current.get(id) })) return;
     // Skip prompt if the user has checked "Don't show again". In that case
     // destroy immediately without any flags — the user can still tag sessions
     // from the resume menu later. WHY: session:destroy is a global main-process

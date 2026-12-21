@@ -17,8 +17,8 @@ import { sendToClaudeCode } from '../src/renderer/state/submit-outgoing';
 import { writeComposerDraft } from '../src/renderer/components/composer-draft-recovery';
 import { savePendingQueueSend } from '../src/renderer/state/pending-queue-send';
 import { resetChatDraftForTests, syncTabs } from '../src/renderer/state/chat-draft';
-import { getChatNotice } from '../src/renderer/state/chat-notice-store';
-import { raiseMovedAway, closeLeftoverTab, MOVED_NOTICE_MS } from '../src/renderer/state/hand-over-follow';
+import { getChatNotice, clearChatNotice } from '../src/renderer/state/chat-notice-store';
+import { raiseMovedAway, closeLeftoverTab, createSwapGate, swapsOnCreate, MOVED_NOTICE_MS } from '../src/renderer/state/hand-over-follow';
 import { chooseAfterDestroyedHere } from '../src/renderer/state/swap-tab';
 
 class NoopResizeObserver { observe() {} unobserve() {} disconnect() {} }
@@ -33,12 +33,21 @@ function Harness({ follow, only }: { follow: HandOverFollow; only?: boolean }) {
   const selRef = useRef<string | null>('Y'); selRef.current = sel;
   const idsRef = useRef<string[]>(ids); idsRef.current = ids;
   const waitRef = useRef<string | null>(null);
-  React.useEffect(() => { syncTabs(ids); }, [ids]);
+  const gate = useRef(createSwapGate());
+  const pendingSwap = useRef<Array<{ old: string; to: string }>>([]);
+  // like App.tsx: a tab created with `replacesTab` whose old tab already ended swaps as soon as both are listed (not waiting for session:handed-over)
+  React.useEffect(() => {
+    syncTabs(ids);
+    const ready = pendingSwap.current.filter((p) => ids.includes(p.old) && ids.includes(p.to));
+    pendingSwap.current = pendingSwap.current.filter((p) => !ready.includes(p));
+    for (const p of ready) api!.destroyed(p.old, p.to);
+  }, [ids]);
   api = {
     // a new session is selected when it is created (App.selectCreatedSession)
     // `replaces`: the main process names the old tab in the creation itself (SessionInfo.replacesTab)
-    create: useCallback((id: string, replaces?: string) => { const show = follow.created(id, selRef.current, replaces, !!replaces && idsRef.current.includes(replaces)); setIds((p) => [...p, id]); if (show) setSel(id); }, [follow]),
+    create: useCallback((id: string, replaces?: string) => { const show = follow.created(id, selRef.current, replaces, !!replaces && idsRef.current.includes(replaces)); if (swapsOnCreate(replaces, !!replaces && idsRef.current.includes(replaces))) pendingSwap.current.push({ old: replaces!, to: id }); setIds((p) => [...p, id]); if (show) setSel(id); }, [follow]),
     destroyed: useCallback((id: string, focus?: string, handingOver?: boolean) => {
+      if (focus && !gate.current.claim(id, focus)) return;   // the other announcement already swapped these two
       // the window's own make-before-break (App.tsx): the first half of a hand-over leaves the old tab on screen
       if (lingersAtHandOver({ handingOver, replacedBy: focus ?? null, remote: false, known: idsRef.current.includes(id) })) { follow.destroyed({ id, focusId: null, selected: selRef.current, existingIds: idsRef.current }); return; }
       const out = follow.destroyed({ id, focusId: focus ?? null, selected: selRef.current, existingIds: idsRef.current });
@@ -62,7 +71,7 @@ beforeEach(() => {
   (global as any).ResizeObserver = NoopResizeObserver;
   (window as any).claude = { native: { supported: true, send: vi.fn() }, session: { sendInput: vi.fn(), queue: { action: queueAction } }, skills: { list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]), getChips: vi.fn().mockResolvedValue([]), getCuratedDefaults: vi.fn().mockResolvedValue([]) } };
 });
-afterEach(() => { cleanup(); api = null; resetChatDraftForTests(); queueAction = vi.fn(); });
+afterEach(() => { cleanup(); api = null; resetChatDraftForTests(); queueAction = vi.fn(); for (const id of ['X', 'Y', 'W', 'L', 'Z']) clearChatNotice(id); });
 
 
 /** The person presses Enter on tab `id`: the box clears at once (as the real send does), and the computer's answer to the enqueue is held until `release` is called. */
@@ -372,12 +381,12 @@ describe('rig L11: words put back into the lingering old tab after the swap star
   it('Enter on the lingering tab, refused, then the replacement is named: the words (the one shared draft) are in the new tab, with the sentence', async () => {
     render(<Harness follow={createHandOverFollow()} only />);
     tab('X'); type('L11-WORDS');
-    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W', 'X'));       // swap started, new tab named in its creation
+    act(() => api!.destroyed('X', undefined, true));       // the old tab lingers
     queueAction = vi.fn(); (window as any).claude.session.queue.action = queueAction;
     fireEvent.change(boxEl(), { target: { value: '' } });
     sendToClaudeCode({ sessionId: 'X', provider: 'claude', ptyText: 'L11-WORDS', content: 'L11-WORDS', paths: [], dispatch: vi.fn() });
     await vi.waitFor(() => expect(boxEl().value).toBe('L11-WORDS'));
-    act(() => api!.destroyed('X', 'W'));
+    act(() => api!.create('W', 'X'));                       // the new tab arrives named in its creation: the swap happens there
     await vi.waitFor(() => expect(boxEl().value).toBe('L11-WORDS'));
     expect(screen.getByTestId('sel')).toHaveTextContent('W');
     sentence();
@@ -574,5 +583,76 @@ describe('a tab that is added again is never refused (review 6)', () => {
     const { noteEnded, isGone } = await import('../src/renderer/state/chat-draft');
     syncTabs(['Z']); noteEnded('Z'); syncTabs(['Z']);
     expect(isGone('Z')).toBe(true);
+  });
+});
+
+describe('a late refusal after a SECOND move (chained A to B to A) still lands in the one draft (review 1)', () => {
+  it('a send in the watch tab W, refused as moving after W was replaced by the local tab L: the words are in L\'s box and the sentence is on L', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X');
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W', 'X'));      // first move: X -> W
+    await vi.waitFor(() => expect(screen.getByTestId('sel')).toHaveTextContent('W'));
+    type('CHAINED');
+    const send = pressEnter('W', 'CHAINED');
+    act(() => api!.destroyed('W', undefined, true)); act(() => api!.create('L', 'W'));      // second move: the chat comes back, W -> L
+    await vi.waitFor(() => expect(screen.getByTestId('sel')).toHaveTextContent('L'));
+    await send.answer(MOVING);                                                              // W is gone; its answer comes late
+    await vi.waitFor(() => expect(boxEl().value).toBe('CHAINED'));
+    await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));
+    expect(getChatNotice('L')?.key).toBe('send-restored');
+  });
+  it('the key of a removed tab is remembered, and its sentence is raised on the tab that shows the draft now', async () => {
+    const { shareDraft, draftKeyOf, tabShowing } = await import('../src/renderer/state/chat-draft');
+    syncTabs(['T1']); shareDraft('T1', 'W1'); syncTabs(['T1', 'W1']); shareDraft('W1', 'X'); syncTabs(['X']);
+    expect(draftKeyOf('W1')).toBe('T1'); expect(draftKeyOf('X')).toBe('T1'); expect(tabShowing('W1')).toBe('X');
+  });
+});
+
+describe('the swap happens on whichever announcement arrives first, once (review 3)', () => {
+  it('creation first (handed-over never comes): the old tab is gone, the new one shown, the words there', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('FIRST-CREATE');
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W', 'X'));
+    await vi.waitFor(() => expect(screen.getByTestId('sel')).toHaveTextContent('W'));
+    expect(boxEl().value).toBe('FIRST-CREATE');
+    expect(getChatNotice('X')).toBeUndefined();
+  });
+  it('handed-over first, then creation: the same result, and the second announcement changes nothing', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('FIRST-NAMED');
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W'));   // created WITHOUT the name (older path)
+    act(() => api!.destroyed('X', 'W'));
+    act(() => api!.destroyed('X', 'W'));                                            // a repeat is a no-op
+    await vi.waitFor(() => expect(screen.getByTestId('sel')).toHaveTextContent('W'));
+    expect(boxEl().value).toBe('FIRST-NAMED');
+  });
+  it('both announcements: handed-over after the creation swap is a no-op (nothing moves, nothing is doubled)', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('BOTH');
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W', 'X'));
+    await vi.waitFor(() => expect(screen.getByTestId('sel')).toHaveTextContent('W'));
+    act(() => api!.destroyed('X', 'W'));
+    expect(screen.getByTestId('sel')).toHaveTextContent('W'); expect(boxEl().value).toBe('BOTH');
+  });
+});
+
+describe('a leftover tab closed with words in it keeps them for the chat\'s next tab (review 2)', () => {
+  it('the next tab for the same chat (Open chat, or a late open) shows the words', async () => {
+    const { claimDraftForChat } = await import('../src/renderer/state/chat-draft');
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('KEEP-AFTER-CLOSE');
+    act(() => api!.destroyed('X', undefined, true));          // ended, never replaced
+    act(() => { closeLeftoverTab('X', { destroy: vi.fn(), removeLocally: () => api!.destroyed('X'), chat: 'claude-code:c1' }); });
+    expect(document.querySelector('textarea')).toBeNull();
+    act(() => { api!.create('N'); claimDraftForChat('claude-code:c1', 'N'); });         // the chat's next tab
+    await vi.waitFor(() => expect(boxEl().value).toBe('KEEP-AFTER-CLOSE'));
+  });
+  it('another chat\'s tab never claims it', async () => {
+    const { claimDraftForChat, draftKeyOf } = await import('../src/renderer/state/chat-draft');
+    closeLeftoverTab('Q', { destroy: vi.fn(), removeLocally: vi.fn(), chat: 'c-1' });   // not ended: nothing kept
+    const { noteEnded } = await import('../src/renderer/state/chat-draft');
+    noteEnded('Q'); closeLeftoverTab('Q', { destroy: vi.fn(), removeLocally: vi.fn(), chat: 'c-1' });
+    claimDraftForChat('c-2', 'Other'); expect(draftKeyOf('Other')).toBe('Other');
+    claimDraftForChat('c-1', 'Mine'); expect(draftKeyOf('Mine')).toBe('Q');
   });
 });

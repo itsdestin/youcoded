@@ -93,3 +93,24 @@ describe('the new watch tab names the old tab it replaces (no guessing in the wi
     expect((created.args[0] as { id: string; replacesTab?: string }).replacesTab).toBe('old-tab');
   });
 });
+
+describe('"Open chat" and the automatic open can never make two tabs for one chat', () => {
+  it('the second show of the same chat is refused (id-clash) and announces nothing; the first tab stays the only one', async () => {
+    const { watchWorld, settle } = await import('./watch-world');
+    const { AudienceFills } = await import('../../src/main/audience-fill');
+    const { RemoteChats } = await import('../../src/main/mesh-remote-chats');
+    const { IPC } = await import('../../src/shared/backend-contract');
+    const w = await watchWorld(['host', 'watcher']); const host = w.devs.host; const watcher = w.devs.watcher;
+    host.chat.hosted.set('chat-1', 'claim-1');
+    const baseOpen = host.chat.open.bind(host.chat);
+    host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-1' } }; };
+    const sent: Array<{ channel: string }> = [];
+    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel) => { sent.push({ channel }); }, isLocalSession: () => false, defaultWindowId: () => 7 });
+    const first = rc.show(watcher.watching.client.watch(host.hex, 'chat-1'), { replacesTab: 'old-tab' }); await settle(); expect((await first).ok).toBe(true);
+    const second = rc.show(watcher.watching.client.watch(host.hex, 'chat-1'), {}); await settle();
+    const r = await second;
+    expect(r.ok).toBe(false); expect(!r.ok && r.reason).toBe('id-clash');
+    expect(sent.filter((s) => s.channel === IPC.SESSION_CREATED)).toHaveLength(1);
+    expect(rc.owns('host-session-1')).toBe(true);
+  });
+});
