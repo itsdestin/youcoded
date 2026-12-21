@@ -92,8 +92,11 @@ describe('the personal Pages folder over the real services', () => {
     const ga = await a.store.get('personal:todo'); const gb = await b.store.get('personal:todo');
     expect(ga.ok && gb.ok && JSON.stringify(ga.page.data) === '{"by":"B"}' && JSON.stringify(gb.page.data) === '{"by":"B"}').toBe(true);
     await W.until(async () => { await settle(1); const la = await a.store.list(); const lb = await b.store.list(); return la.length === 2 && lb.length === 2; }, 'both devices list the page and the kept version', 120_000, 500);
-    await settle(6);
     const todoTexts = (x: Side): string[] => fs.readdirSync(x.pages).filter((f) => f.startsWith('todo')).map((f) => fs.readFileSync(path.join(x.pages, f, 'page.html'), 'utf8')).sort();
+    const strays = (x: Side): string[] => fs.readdirSync(x.pages).filter((n) => n.startsWith('todo')).flatMap((f) => visible(path.join(x.pages, f)).filter((n) => n.includes(' (from ')));
+    // WHY a read each round (flaky on a loaded machine, 4 of 18 runs): the store folds a clash copy when the page list or a page is READ (the app reads on every change of the folder); a copy that arrives
+    // after the last read simply waits for the next one. This test has no folder watcher, so without a read here it judged the folder before the late copy was folded.
+    await W.until(async () => { await settle(1); await a.store.list(); await b.store.list(); return strays(a).length === 0 && strays(b).length === 0 && todoTexts(a).join('|') === todoTexts(b).join('|'); }, 'every clash copy is folded and both devices hold the same pages', 120_000, 500);
     expect(todoTexts(a).join('|')).toMatch(/A edit/); expect(todoTexts(a).join('|')).toMatch(/B edit/);
     expect(todoTexts(a)).toEqual(todoTexts(b));
     for (const x of [a, b]) for (const f of fs.readdirSync(x.pages).filter((n) => n.startsWith('todo'))) expect(visible(path.join(x.pages, f)).filter((n) => n.includes(' (from '))).toEqual([]);
