@@ -230,13 +230,14 @@ export class HitchRecorder {
       const sessions = this.d.getSessionCount();
       const windows = this.d.getWindowCount();
       for (const e of b.entries) {
+        // A freeze spanning a sleep is dropped before the budget, so it cannot crowd out real entries that minute.
+        if (this.nearPowerEvent(e.t, e.d)) { this.minuteTally.slept++; continue; }
         // Independent trust-boundary cap: first 30 of any duration, then only five validated severe details.
         // WHY validate first: a renderer-supplied priority flag or malformed duration cannot buy a reserved slot.
         if (w.minCount < PER_WINDOW_PER_MIN) w.minCount++;
         else if (e.d >= SEVERE_MS && w.severeCount < SEVERE_PER_WINDOW_PER_MIN) w.severeCount++;
         else { this.minuteTally.over++; this.minuteTally.overMs += e.d; continue; }
         const { k, t: et, ...rest } = e;
-        if (this.nearPowerEvent(et, e.d)) { this.minuteTally.slept++; continue; }
         this.minuteTally.entries++;
         this.line(k, { ...rest, sessions, windows, ...(e.d >= SEVERE_MS && this.sys ? { sys: this.sys } : {}), ...(b.kind !== 'main' ? { window: b.kind } : {}), src: b.mode }, w.id, et);
       }

@@ -117,13 +117,16 @@ export function ArtifactThumbnail({ artifact, projectPath, className = '', bgCla
   useEffect(() => {
     if (kind !== 'image' || !inView || !absolutePath) return;
     let cancelled = false;
-    thumbLoader().load(absolutePath, ext, imageMime(ext), artifact.lastModified ?? '')
+    // Abort tells the loader this card no longer waits: if no card does, the picture is not read (pane closed mid-queue).
+    const gone = new AbortController();
+    thumbLoader().load(absolutePath, ext, imageMime(ext), artifact.lastModified ?? '', gone.signal)
       .then((url) => {
         if (cancelled) return;
         if (url) setImgUrl(url); else setImgFailed(true);
       });
     return () => {
       cancelled = true;
+      gone.abort();
       setImgUrl(null);
       setImgFailed(false);
     };
