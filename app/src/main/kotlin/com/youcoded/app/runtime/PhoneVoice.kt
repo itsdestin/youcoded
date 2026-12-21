@@ -111,7 +111,7 @@ class PhoneVoice(context: Context, private val push: (JSONObject) -> Unit) {
 
     private var generation = 0
 
-    fun speak(readId: String, sentences: List<String>, from: Int, voiceName: String?, done: (String?) -> Unit) = whenReady {
+    fun speak(readId: String, sentences: List<String>, from: Int, voiceName: String?, rate: Float, done: (String?) -> Unit) = whenReady {
         val e = tts
         if (failed || e == null) { done("This phone has no text-to-speech engine installed."); return@whenReady }
         reading?.stop()
@@ -125,6 +125,9 @@ class PhoneVoice(context: Context, private val push: (JSONObject) -> Unit) {
                 VoicePick.Default -> e.defaultVoice?.let { d -> e.voice = d }
             }
         } catch (_: Exception) { }
+        // WHY set on every reading: the engine keeps the last rate it was given, so a reading at normal speed must say 1.0 or it would run at the previous reading's speed.
+        // The page bounds it to 0.5-3.0 already; the coercion here keeps a bad call from handing the engine zero or a negative.
+        e.setSpeechRate(rate.coerceIn(0.1f, 4f))
         val gen = ++generation
         // Every sentence becomes one or more utterances, the longest the engine takes at once at the most.
         val max = (TextToSpeech.getMaxSpeechInputLength() - 1).coerceAtLeast(100)

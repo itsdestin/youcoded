@@ -29,7 +29,7 @@ const WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130 Safari/537.36'
 function install(o: Setup = {}) {
   const owner = o.owner ?? true;
   Object.defineProperty(navigator, 'userAgent', { value: o.ua ?? WIN, configurable: true });
-  const prefsSet = vi.fn(async (p: any) => ({ readAloud: { mode: o.mode ?? null, makerId: null, voice: null, builtinVoice: o.builtinVoice ?? null, deviceVoice: null, basicVoice: null, ...p } }));
+  const prefsSet = vi.fn(async (p: any) => ({ readAloud: { mode: o.mode ?? null, makerId: null, voice: null, builtinVoice: o.builtinVoice ?? null, deviceVoice: null, basicVoice: null, speed: 1, ...p } }));
   const accounts = o.accounts ?? true;
   const status = async () => ({ settings: { mode: null }, builtin: o.builtin === undefined ? { state: 'ready' } : o.builtin, basic: o.basic === undefined ? { state: 'ready' } : o.basic, defaultTier: o.defaultTier ?? 'basic',
     cloud: { ready: accounts, makerLabel: 'x', service: 'Google', voice: 'Kore' },
@@ -37,7 +37,7 @@ function install(o: Setup = {}) {
   localStorage.clear();
   (window as any).claude = {
     capabilities: { mediaOwner: owner },
-    media: owner ? { prefsGet: async () => ({ readAloud: { mode: o.mode ?? null, makerId: null, voice: null, builtinVoice: o.builtinVoice ?? null, deviceVoice: null, basicVoice: null } }), prefsSet } : {},
+    media: owner ? { prefsGet: async () => ({ readAloud: { mode: o.mode ?? null, makerId: null, voice: null, builtinVoice: o.builtinVoice ?? null, deviceVoice: null, basicVoice: null, speed: 1 } }), prefsSet } : {},
     tts: { status, speak: vi.fn(async () => ({ ok: true, via: 'cloud', audio: { mime: 'audio/wav', base64: 'AAAA' }, from: 0, to: 0, done: true, voiceLabel: 'Kore' })) },
   };
   return prefsSet;
@@ -59,7 +59,7 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
   it('a Linux computer that never chose shows the YouCoded basic voice picked', async () => {
     install({ defaultTier: 'basic' });
     render(<ReadAloudVoice />);
-    expect((await screen.findByLabelText('Read-aloud voice', { selector: 'button' })).textContent).toContain('YouCoded basic · American');
+    expect((await screen.findByLabelText('Read-aloud voice', { selector: 'button' })).textContent).toContain('YouCoded basic · Bella (woman)');
   });
   it('a Windows computer that never chose shows its own voices picked, named for the system', async () => {
     install({ defaultTier: 'device' });
@@ -72,7 +72,7 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     await screen.findByText('Fast and robotic. Works on any computer, even a slow or busy one.');
     await waitFor(() => expect(engine.status.available).toBe(true));
     await openList();
-    for (const name of ['YouCoded basic · American', 'YouCoded basic · British', 'Windows voices · Alice (en-US)', 'Windows voices · Bob (en-GB)', 'Kokoro · Sarah (American)', 'Kokoro · George (British)']) {
+    for (const name of ['YouCoded basic · Bella (woman)', 'YouCoded basic · Leo (man)', 'Windows voices · Alice (en-US)', 'Windows voices · Bob (en-GB)', 'Kokoro · Sarah (American)', 'Kokoro · George (British)']) {
       await screen.findByRole('button', { name: `Play a sample of ${name}` });
     }
   });
@@ -83,8 +83,8 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     fireEvent.click(await screen.findByText('Kokoro · George (British)'));
     await waitFor(() => expect(set).toHaveBeenCalledWith({ mode: 'builtin', builtinVoice: 9 }));
     await openList();
-    fireEvent.click(await screen.findByText('YouCoded basic · British'));
-    await waitFor(() => expect(set).toHaveBeenCalledWith({ mode: 'basic', basicVoice: 'gmw/en' }));
+    fireEvent.click(await screen.findByText('YouCoded basic · Leo (man)'));
+    await waitFor(() => expect(set).toHaveBeenCalledWith({ mode: 'basic', basicVoice: '6' }));
     await openList();
     fireEvent.click(await screen.findByText('Windows voices · Bob (en-GB)'));
     await waitFor(() => expect(set).toHaveBeenCalledWith({ mode: 'device', deviceVoice: 'v-b' }));
@@ -95,15 +95,15 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     await openList();
     fireEvent.click(await screen.findByRole('button', { name: 'Play a sample of Kokoro · Nicole (American)' }));
     expect(fakeStore.start).toHaveBeenLastCalledWith('read-aloud-sample', 'Hello, this is how I sound.', null, { mode: 'builtin', builtinVoice: 2 });
-    fireEvent.click(screen.getByRole('button', { name: 'Play a sample of YouCoded basic · Scottish' }));
-    expect(fakeStore.start).toHaveBeenLastCalledWith('read-aloud-sample', 'Hello, this is how I sound.', null, { mode: 'basic', basicVoice: 'gmw/en-GB-scotland' });
+    fireEvent.click(screen.getByRole('button', { name: 'Play a sample of YouCoded basic · Kiki (woman)' }));
+    expect(fakeStore.start).toHaveBeenLastCalledWith('read-aloud-sample', 'Hello, this is how I sound.', null, { mode: 'basic', basicVoice: '7' });
     expect(set).not.toHaveBeenCalled();
   });
   it('the playing row\'s button offers Stop', async () => {
     install();
     render(<ReadAloudVoice />);
     await openList();
-    fireEvent.click(await screen.findByRole('button', { name: 'Play a sample of YouCoded basic · British' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Play a sample of YouCoded basic · Leo (man)' }));
     fakeStore.state = { phase: 'reading', key: 'read-aloud-sample', error: null };
     fakeStore.listeners.forEach((l: () => void) => l());
     fireEvent.click(await screen.findByRole('button', { name: 'Stop the sample' }));
@@ -155,9 +155,9 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     fakeStore.start.mockImplementation(async () => {});
   });
   it('the basic voice says its own small size before it is downloaded', async () => {
-    install({ mode: 'basic', basic: { state: 'needs-download', sizeMb: 13 } });
+    install({ mode: 'basic', basic: { state: 'needs-download', sizeMb: 64 } });
     render(<ReadAloudVoice />);
-    await screen.findByText('Not downloaded yet (about 13 MB).');
+    await screen.findByText('Not downloaded yet (about 64 MB).');
   });
   it('a voice that cannot run on this computer is shown with its reason and cannot be chosen', async () => {
     const set = install({ mode: 'device', builtin: { state: 'unavailable', reason: 'The speech engine is missing.' } });
@@ -240,16 +240,16 @@ describe('review follow-ups (card 267)', () => {
     await screen.findByText('Kokoro is not downloaded yet (about 104 MB).');
     fireEvent.click(screen.getByRole('button', { name: 'Download' }));
     await waitFor(() => expect(fakeStore.download).toHaveBeenCalled());
-    expect(fakeStore.start).not.toHaveBeenCalledWith('read-aloud-sample', expect.anything(), null, { mode: 'basic', basicVoice: 'en-us' });
+    expect(fakeStore.start).not.toHaveBeenCalledWith('read-aloud-sample', expect.anything(), null, { mode: 'basic', basicVoice: '1' });
   });
   it('Download for the picked voice never takes over a pending offer for another voice', async () => {
-    install({ mode: 'basic', basic: { state: 'needs-download', sizeMb: 13 } });
-    fakeStore.start.mockImplementation(async () => { push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'basic', sizeMb: 13 } }); });
+    install({ mode: 'basic', basic: { state: 'needs-download', sizeMb: 64 } });
+    fakeStore.start.mockImplementation(async () => { push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'basic', sizeMb: 64 } }); });
     render(<ReadAloudVoice />);
     // a stale offer for Kokoro is waiting, then the person picks the basic voice
     push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'builtin', sizeMb: 104 } });
     await openList();
-    fireEvent.click(await screen.findByRole('option', { name: /YouCoded basic · British$/ }));
+    fireEvent.click(await screen.findByRole('option', { name: /YouCoded basic · Leo \(man\)$/ }));
     expect(fakeStore.dismissOffer).toHaveBeenCalled();
     push({ phase: 'idle', key: null, error: null });
     fireEvent.click(await screen.findByRole('button', { name: 'Download' }));

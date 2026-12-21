@@ -5,8 +5,8 @@
 //  2. "builtin": Kokoro, run on the computer (sherpa-onnx, downloaded once). Its audio is pushed to the window that asked.
 //  3. "cloud": a paid voice (Google, OpenAI, OpenRouter), charged per reading.
 
-/** The tiers. 'builtin' is Kokoro (the natural-sounding voice, ~104 MB); 'basic' is the YouCoded basic voice (eSpeak NG, ~13 MB; fast and robotic, no AI).
- *  WHY 'basic' is a new tier value and not a Kokoro setting: saved choices of the three older values keep meaning exactly what they did (media-prefs.json is never rewritten). */
+/** The tiers. 'builtin' is Kokoro (the natural-sounding voice, ~104 MB); 'basic' is the YouCoded basic voice (KittenTTS nano, ~64 MB; small and quick, runs on the same engine as Kokoro).
+ *  WHY 'basic' keeps its name when the engine changed (2026-12-21, eSpeak NG -> KittenTTS): saved choices of `mode: 'basic'` keep meaning "the YouCoded basic voice" (media-prefs.json is never rewritten). */
 export type ReadAloudTier = 'device' | 'builtin' | 'basic' | 'cloud';
 
 /** What the setting card stores for ONE device: on a computer and in the Android app, media-prefs.json `readAloud`; in a phone/tablet browser connected to a computer,
@@ -22,18 +22,29 @@ export interface ReadAloudSettings {
   builtinVoice: number | null;
   /** This device's own voice, as its engine names it (a speech:status voice id); null = the engine's own default. */
   deviceVoice: string | null;
-  /** The YouCoded basic voice's choice (a BASIC_VOICES id); null = the default (American). */
+  /** The YouCoded basic voice's choice (a BASIC_VOICES id, the speaker number as text); null = the default (Bella). Anything else saved (including the old eSpeak names) reads as null. */
   basicVoice: string | null;
+  /** How fast every voice talks: 1 = normal, clamped to SPEED_MIN..SPEED_MAX. */
+  speed: number;
 }
 
-/** The YouCoded basic voice's choices: eSpeak NG voice names (the engine's own spelling; "+f3" is its female variant, "+m3" a deeper male one). Few on purpose. */
+/** Talking speed: the saved number, its bounds, and the one place a stray value becomes a sane one. */
+const SPEED_DEFAULT = 1.0, SPEED_MIN = 0.5, SPEED_MAX = 3.0;
+/** WHY here: the page, the saved file and the backend all take a speed from somewhere untrusted (a phone, an old file); not a number = normal, otherwise held inside the bounds. */
+export function clampSpeed(v: unknown): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(SPEED_MAX, Math.max(SPEED_MIN, v)) : SPEED_DEFAULT;
+}
+
+/** The YouCoded basic voice's choices: KittenTTS nano v0.8's eight speakers, in the model's own order (sherpa-onnx speaker ids 0..7). The id is the number as text. */
 export const BASIC_VOICES: ReadonlyArray<{ id: string; label: string }> = [
-  { id: 'en-us', label: 'American' }, { id: 'en-us+f3', label: 'American (higher)' }, { id: 'en-us+m3', label: 'American (deeper)' },
-  { id: 'gmw/en', label: 'British' }, { id: 'gmw/en+f3', label: 'British (higher)' }, { id: 'gmw/en-GB-scotland', label: 'Scottish' },
+  { id: '0', label: 'Jasper (man)' }, { id: '1', label: 'Bella (woman)' }, { id: '2', label: 'Bruno (man)' }, { id: '3', label: 'Luna (woman)' },
+  { id: '4', label: 'Hugo (man)' }, { id: '5', label: 'Rosie (woman)' }, { id: '6', label: 'Leo (man)' }, { id: '7', label: 'Kiki (woman)' },
 ];
-export const BASIC_DEFAULT_VOICE = 'en-us';
-/** What the basic voice's one-time download is, in MB (the npm tarball is 12.5 MB). Pinned to the real archive by tests/tts-assets.test.ts. */
-export const BASIC_VOICE_DOWNLOAD_MB = 13;
+export const BASIC_DEFAULT_VOICE = '1';
+/** A saved or sent basic-voice choice as an offered id, or null for anything else. WHY: the eSpeak-era names ('en-us', 'gmw/en'…) and any stray value must mean "the default", never an error. */
+export function parseBasicVoice(v: unknown): string | null { return BASIC_VOICES.some((x) => x.id === v) ? (v as string) : null; }
+/** What the basic voice's one-time download is, in MB (the archive is 63.8 MB). Pinned to the real archive by tests/tts-assets.test.ts. */
+export const BASIC_VOICE_DOWNLOAD_MB = 64;
 
 /** The eleven speakers of the built-in voice (Kokoro v0.19, sherpa-onnx speaker ids 0..10, in the model's own order). */
 export const BUILTIN_VOICES: ReadonlyArray<{ id: number; label: string }> = [
@@ -109,6 +120,8 @@ export interface TtsSpeakRequest {
   builtinVoice?: number;
   /** The basic voice's choice (BASIC_VOICES id); absent = the default. */
   basicVoice?: string;
+  /** Talking speed for this reading (1 = normal); absent or odd = normal, bounded by clampSpeed. */
+  speed?: number;
   /** The setting card's "Play a sample": read with the cloud voice being shown, charged to no chat. */
   sample?: { makerId: string; voice: string };
 }

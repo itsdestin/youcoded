@@ -3,7 +3,7 @@
 // row, labelled with the engine that makes it ("YouCoded basic · American", "Kokoro · Sarah (American)", "Apple voices · Samantha"); each row has its own play button that
 // plays a sample of that voice WITHOUT choosing it (starting another stops the first); one grey line under the dropdown says what the picked engine is like, what it
 // costs to get, or why it cannot be used. There is no separate engine picker, voice picker, "Play a sample" button or "Remove voice" button on this tab.
-// Four engines behind one list: this device's own voices (labelled by system), the YouCoded basic voice (eSpeak NG: tiny, fast, robotic), Kokoro (natural, ~104 MB), and
+// Four engines behind one list: this device's own voices (labelled by system), the YouCoded basic voice (KittenTTS: small and quick), Kokoro (natural, ~104 MB), and
 // Cloud (paid) on its own tab. The saved `mode` is still one of device | basic | builtin | cloud, so older saved choices keep meaning what they did.
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, CARD_LEVEL_1, ErrorState, SegmentedTabs, Select, type SelectOption } from '../ui';
@@ -217,7 +217,7 @@ export default function ReadAloudVoice() {
     setSampling(true); setSampleError(null);
     if (store.get().key === SAMPLE_KEY && store.get().phase === 'reading') void store.stop(); // a built-in sample still playing
     try {
-      const r = await window.claude.tts.speak({ readId: `sample_${Date.now().toString(36)}`, sentences: [SAMPLE_TEXT], from: 0, sample: { makerId: maker.id, voice } });
+      const r = await window.claude.tts.speak({ readId: `sample_${Date.now().toString(36)}`, sentences: [SAMPLE_TEXT], from: 0, sample: { makerId: maker.id, voice }, speed: settings?.speed }); // WHY the saved speed: a sample must sound as a reading will
       if (!r.ok) throw new Error('error' in r ? r.error : 'The sample could not be made.');
       if (r.via !== 'cloud') throw new Error('The sample could not be made.');
       audio.current?.pause();

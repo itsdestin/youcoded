@@ -37,8 +37,9 @@ const DESKTOP_LIBS: { lib: string; license: string; source: string }[] = [
   { lib: 'highlight.js', license: 'BSD 3-Clause', source: 'github.com/highlightjs/highlight.js' },
   { lib: 'partysocket', license: 'MIT / ISC', source: 'github.com/partykit/partykit' },
   { lib: 'Cascadia Code', license: 'SIL OFL', source: 'github.com/microsoft/cascadia-code' },
-  // WHY listed here: the YouCoded basic voice is eSpeak NG (GPL-3.0). It is not part of the app: it is downloaded on first use into its own folder, with its licence text beside it.
-  { lib: 'eSpeak NG (YouCoded basic voice, downloaded on first use)', license: 'GPL-3.0', source: 'github.com/espeak-ng/espeak-ng' },
+  // WHY listed here: the YouCoded basic voice is the KittenTTS nano model (Apache-2.0). It is not part of the app: it is downloaded on first use into its own folder, with its licence text beside it.
+  // (Kokoro, the built-in voice, has no entry of its own, and neither does the speech data both models read; see the notes in main/voice/tts-pin.ts.)
+  { lib: 'KittenTTS (YouCoded basic voice, downloaded on first use)', license: 'Apache 2.0', source: 'github.com/KittenML/KittenTTS' },
 ];
 
 const ANDROID_LIBS: { lib: string; license: string; source: string }[] = [

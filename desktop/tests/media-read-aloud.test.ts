@@ -17,7 +17,7 @@ let home: string; let ledger: MediaLedger; let asks: MediaAsks; let facts: Array
 let rows: Record<string, ProviderConfig[]>; let sound: ReturnType<typeof vi.fn>; let reader: CloudReadAloud;
 const S = 'sess1';
 const row = (id: string, type: ProviderConfig['type']): ProviderConfig => ({ id, type, label: id, enabled: true });
-const settings = (over: Partial<ReadAloudSettings> = {}): ReadAloudSettings => ({ mode: 'cloud', makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null, ...over });
+const settings = (over: Partial<ReadAloudSettings> = {}): ReadAloudSettings => ({ mode: 'cloud', makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null, speed: 1, ...over });
 const okSound = (cost = 0.01) => async () => ({ bytes: new Uint8Array([1, 2, 3]), mime: 'audio/wav', durationSec: 2, costUsd: cost, costComputed: true, approximate: false });
 const long = (n: number) => Array.from({ length: n }, (_, i) => `This is sentence number ${i} and it is a fairly ordinary one to read out.`);
 
@@ -57,6 +57,14 @@ describe('groupSentences', () => {
 });
 
 describe('a cloud reading', () => {
+  it('hands the sound maker the reading\'s speed, held inside 0.5-3 (1 when none)', async () => {
+    await reader.speak(req({ readId: 'sp1', speed: 2 } as any), settings());
+    expect(sound.mock.calls[0][1]).toMatchObject({ speed: 2 });
+    await reader.speak(req({ readId: 'sp2', speed: 99 } as any), settings());
+    expect(sound.mock.calls[1][1]).toMatchObject({ speed: 3 });
+    await reader.speak(req({ readId: 'sp3' } as any), settings());
+    expect(sound.mock.calls[2][1]).toMatchObject({ speed: 1 });
+  });
   it('uses the default voice maker and voice, asks nothing, and returns the sound as base64', async () => {
     const r = await reader.speak(req(), settings());
     expect(r).toMatchObject({ ok: true, via: 'cloud', from: 0, to: 1, done: true });

@@ -6,7 +6,7 @@
 // only when the page wants it (`speak` with the next `from`), which is also what lets a paired phone — which can receive no pushed audio —
 // use it: every call is an ordinary request with the sound in its answer.
 import type { ProviderConfig } from '../../shared/provider-types';
-import type { ReadAloudSettings, TtsSpeakRequest, TtsSpeakResult } from '../../shared/tts-types';
+import { clampSpeed, type ReadAloudSettings, type TtsSpeakRequest, type TtsSpeakResult } from '../../shared/tts-types';
 import { MediaAbortError, MediaProviderError } from './errors';
 import { DEFAULT_SOUND_MAKER_ID, estimateSound, getSoundMaker, listSoundMakers, type SoundMaker } from './catalog';
 import { choosePayingRow } from './account';
@@ -193,7 +193,7 @@ export class CloudReadAloud {
     r.inFlight = true;
     let sound: SoundResult;
     try {
-      sound = await this.d.sound(r.maker.service as 'openai' | 'google', { key: r.key, model: r.maker.model, text, voice: r.voice, fetch: undefined });
+      sound = await this.d.sound(r.maker.service as 'openai' | 'google', { key: r.key, model: r.maker.model, text, voice: r.voice, speed: clampSpeed(req.speed), fetch: undefined });
     } catch (e) {
       r.inFlight = false;
       return this.failedGroup(req.readId, r, e, text);

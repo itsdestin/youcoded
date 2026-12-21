@@ -2,9 +2,8 @@
 // plain-file-and-folder subset voice-assets.ts's unpackTarGz reads, but streamed: the built-in voice unpacks to ~150 MB, which must never sit in
 // memory whole in the app's main process (performance rule 1), so each file is written out as its bytes arrive.
 // Everything the format allows and the voice archive does not contain (links, devices, sparse files) is REFUSED, so a changed archive fails loudly.
-import { createReadStream, promises as fsp } from 'fs';
+import { promises as fsp } from 'fs';
 import * as path from 'path';
-import { createGunzip } from 'zlib';
 import { bunzip2File } from './bunzip2';
 
 const BLOCK = 512;
@@ -22,10 +21,7 @@ export function safeJoin(destDir: string, entryName: string): string {
   return target;
 }
 
-/** WHY one reader for both: the YouCoded basic voice arrives as an npm .tgz (gzip), Kokoro as a .tar.bz2; the tar half (names, refusals, streaming to disk) must be the same code so both are refused the same things. */
-export type TarCompression = 'bz2' | 'gz';
-
-export async function unpackTarBz2(archive: string, destDir: string, compression: TarCompression = 'bz2'): Promise<{ files: number }> {
+export async function unpackTarBz2(archive: string, destDir: string): Promise<{ files: number }> {
   let pending: Buffer = Buffer.alloc(0);
   let longName: string | null = null;
   let current: { fh: fsp.FileHandle; left: number; pad: number } | null = null;
@@ -93,9 +89,7 @@ export async function unpackTarBz2(archive: string, destDir: string, compression
   }
 
   try {
-    // WHY streamed gunzip (not readFile + gunzipSync): the basic voice's data file is 23 MB; it must never sit whole in memory beside its own copy (performance rule 1).
-    const source: AsyncIterable<Buffer> = compression === 'gz' ? createReadStream(archive).pipe(createGunzip()) : bunzip2File(archive);
-    for await (const chunk of source) await feed(chunk);
+    for await (const chunk of bunzip2File(archive)) await feed(chunk);
     if (current) throw new Error(`${label} is truncated: a file in it ends before its stated size.`);
   } finally { if (current) await (current as { fh: fsp.FileHandle }).fh.close().catch(() => {}); }
   if (files === 0) throw new Error(`${label} contained no files.`);

@@ -11,7 +11,7 @@ vi.mock('../src/renderer/android-local-bridge', () => ({
 
 import { createWebDeviceVoice, createDeviceVoice, splitForSpeech } from '../src/renderer/components/read-aloud/device-voice';
 
-class FakeUtterance { text: string; voice: any = null; onstart: any; onend: any; onerror: any; lang = ''; constructor(t: string) { this.text = t; } }
+class FakeUtterance { text: string; voice: any = null; onstart: any; onend: any; onerror: any; lang = ''; rate = 1; constructor(t: string) { this.text = t; } }
 function fakeSynth(voices: any[]) {
   const spoken: FakeUtterance[] = [];
   const synth = {
@@ -69,6 +69,19 @@ describe('the page\'s own engine (speechSynthesis)', () => {
     synth.spoken[0].onstart(); synth.spoken[0].onend(); synth.spoken[1].onstart(); synth.spoken[1].onend();
     expect(ev).toEqual([{ type: 'device-sentence', readId: 'r1', sentence: 1 }, { type: 'device-sentence', readId: 'r1', sentence: 2 }, { type: 'device-done', readId: 'r1' }]);
   });
+  it('speaks every utterance at the requested speed (1 when none, held inside 0.5-3), and sends the app host the same as `rate`', async () => {
+    const synth = fakeSynth([{ voiceURI: 'a', name: 'A', lang: 'en' }]);
+    const v = createWebDeviceVoice();
+    await v.speak({ readId: 'r1', sentences: ['One.', 'Two.'], from: 0, voice: null, speed: 1.5 });
+    expect(synth.spoken.map((u) => u.rate)).toEqual([1.5, 1.5]);
+    await v.speak({ readId: 'r2', sentences: ['One.'], from: 0, voice: null });
+    expect(synth.spoken.map((u) => u.rate)).toEqual([1]);
+    await v.speak({ readId: 'r3', sentences: ['One.'], from: 0, voice: null, speed: 50 });
+    expect(synth.spoken.map((u) => u.rate)).toEqual([3]);
+    host.has = true; host.answers['speech:speak'] = { ok: true };
+    await createDeviceVoice().speak({ readId: 'r4', sentences: ['A.'], from: 0, voice: null, speed: 2 });
+    expect(host.calls.at(-1)).toEqual(['speech:speak', { readId: 'r4', sentences: ['A.'], from: 0, voice: null, rate: 2 }]);
+  });
   it('a voice the device no longer has falls back to its default instead of failing', async () => {
     const synth = fakeSynth([{ voiceURI: 'uri-a', name: 'Alice', lang: 'en-US' }]);
     await createWebDeviceVoice().speak({ readId: 'r1', sentences: ['One.'], from: 0, voice: 'gone' });
@@ -118,7 +131,7 @@ describe('the app\'s own engine (speech:* host calls: Android TextToSpeech, iOS 
     await v.stop('r1');
     expect(host.calls).toEqual([
       ['speech:status', undefined],
-      ['speech:speak', { readId: 'r1', sentences: ['A.'], from: 0, voice: 'en-us-x-1' }],
+      ['speech:speak', { readId: 'r1', sentences: ['A.'], from: 0, voice: 'en-us-x-1', rate: 1 }],
       ['speech:stop', { readId: 'r1' }],
     ]);
   });

@@ -19,7 +19,7 @@ describe('what is read out of a message', () => {
   });
 });
 
-const prefs = (over: Partial<ReadAloudSettings> = {}): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null, ...over });
+const prefs = (over: Partial<ReadAloudSettings> = {}): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null, speed: 1, ...over });
 const status = (over: Partial<TtsStatus> = {}): TtsStatus => ({
   settings: prefs(), builtin: { state: 'ready' }, basic: { state: 'ready' }, defaultTier: 'basic',
   cloud: { ready: false, reason: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.' }, makers: [], ...over,
@@ -344,17 +344,17 @@ describe('a Built-in reading is never ended by the device engine (owner run, Lin
 
 // 2026-12-20: the YouCoded basic voice as a fourth voice, and the setting card's per-voice sample (a reading with a voice that is not saved).
 describe('the YouCoded basic voice and voice samples', () => {
-  it('reads with the basic voice and the saved voice name when basic is chosen', async () => {
-    const t = setup(status(), undefined, { prefs: { mode: 'basic', basicVoice: 'gmw/en' } });
+  it('reads with the basic voice and the saved speaker when basic is chosen', async () => {
+    const t = setup(status(), undefined, { prefs: { mode: 'basic', basicVoice: '6' } });
     await t.store.start('m1', 'One.');
-    expect((t.bridge.speak as any).mock.calls[0][0]).toMatchObject({ tier: 'basic', basicVoice: 'gmw/en' });
+    expect((t.bridge.speak as any).mock.calls[0][0]).toMatchObject({ tier: 'basic', basicVoice: '6' });
     expect((t.bridge.speak as any).mock.calls[0][0]).not.toHaveProperty('builtinVoice');
   });
   it('asks first when the basic voice is not downloaded, names its small size, and downloads THAT voice (not Kokoro)', async () => {
-    const t = setup(status({ basic: { state: 'needs-download', sizeMb: 13 } }), undefined, { prefs: { mode: 'basic' } });
+    const t = setup(status({ basic: { state: 'needs-download', sizeMb: 64 } }), undefined, { prefs: { mode: 'basic' } });
     await t.store.start('m1', 'One.');
     expect(t.store.get().phase).toBe('offer');
-    expect(t.store.get().offer).toEqual({ engine: 'basic', sizeMb: 13 });
+    expect(t.store.get().offer).toEqual({ engine: 'basic', sizeMb: 64 });
     await t.store.download();
     expect(t.bridge.download).toHaveBeenCalledWith('basic');
     expect((t.bridge.speak as any).mock.calls[0][0].tier).toBe('basic');
@@ -369,16 +369,38 @@ describe('the YouCoded basic voice and voice samples', () => {
   });
   it('a sample reads with the voice it was asked for, whatever is saved, and saves nothing', async () => {
     const t = setup(status(), undefined, { prefs: { mode: 'device' } });
-    await t.store.start('sample', 'Hi.', null, { mode: 'basic', basicVoice: 'en-us+f3' });
-    expect((t.bridge.speak as any).mock.calls[0][0]).toMatchObject({ tier: 'basic', basicVoice: 'en-us+f3' });
+    await t.store.start('sample', 'Hi.', null, { mode: 'basic', basicVoice: '7' });
+    expect((t.bridge.speak as any).mock.calls[0][0]).toMatchObject({ tier: 'basic', basicVoice: '7' });
     expect(t.device.speak).not.toHaveBeenCalled();
   });
   it('playing another voice\'s sample stops the first one', async () => {
     const t = setup(status());
-    await t.store.start('sample', 'Hi.', null, { mode: 'basic', basicVoice: 'en-us' });
+    await t.store.start('sample', 'Hi.', null, { mode: 'basic', basicVoice: '1' });
     const first = (t.bridge.speak as any).mock.calls[0][0].readId;
     await t.store.start('sample', 'Hi.', null, { mode: 'builtin', builtinVoice: 3 });
     expect(t.bridge.stop).toHaveBeenCalledWith(first);
     expect((t.bridge.speak as any).mock.calls[1][0]).toMatchObject({ tier: 'builtin', builtinVoice: 3 });
+  });
+});
+
+// 2026-12-21: talking speed is saved per device and goes with every reading, whichever voice reads it (samples included, since they read with the saved prefs).
+describe('talking speed', () => {
+  it('reads every kind of voice at the saved speed (1 when never set), samples too', async () => {
+    const t = setup(status(), undefined, { prefs: { mode: 'basic', speed: 1.8 } });
+    await t.store.start('m1', 'One.');
+    expect((t.bridge.speak as any).mock.calls[0][0]).toMatchObject({ tier: 'basic', speed: 1.8 });
+    await t.store.start('sample', 'Hi.', null, { mode: 'builtin', builtinVoice: 3 });
+    expect((t.bridge.speak as any).mock.calls[1][0]).toMatchObject({ tier: 'builtin', speed: 1.8 });
+    const d = setup(status(), undefined, { prefs: { mode: 'device', speed: 2.5 } });
+    await d.store.start('m1', 'One.');
+    expect((d.device.speak as any).mock.calls[0][0]).toMatchObject({ speed: 2.5 });
+    const n = setup(status(), undefined, { prefs: { mode: 'builtin' } });
+    await n.store.start('m1', 'One.');
+    expect((n.bridge.speak as any).mock.calls[0][0]).toMatchObject({ speed: 1 });
+  });
+  it('a stray saved value is held inside 0.5-3 before it is sent', async () => {
+    const t = setup(status(), undefined, { prefs: { mode: 'basic', speed: 99 } });
+    await t.store.start('m1', 'One.');
+    expect((t.bridge.speak as any).mock.calls[0][0]).toMatchObject({ speed: 3 });
   });
 });

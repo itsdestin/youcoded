@@ -8,13 +8,13 @@ function setup(opts: { fail?: (text: string) => boolean } = {}) {
   const sent: TtsWorkerOut[] = [];
   const made: string[] = [];
   const sids: Array<number | undefined> = [];
-  const voices: Array<string | undefined> = [];
+  const speeds: Array<number | undefined> = [];
   const core = new TtsWorkerCore({
-    create: async () => ({ sampleRate: 22050, generate: (t: string, sid?: number, voice?: string) => { if (opts.fail?.(t)) throw new Error('engine said no'); made.push(t); sids.push(sid); voices.push(voice); return new Float32Array([0.1, 0.2]); } }),
+    create: async () => ({ sampleRate: 22050, generate: (t: string, sid?: number, speed?: number) => { if (opts.fail?.(t)) throw new Error('engine said no'); made.push(t); sids.push(sid); speeds.push(speed); return new Float32Array([0.1, 0.2]); } }),
     send: (m) => sent.push(m),
     yieldTurn: () => Promise.resolve(),
   });
-  return { core, sent, made, sids, voices };
+  return { core, sent, made, sids, speeds };
 }
 const chunks = (s: TtsWorkerOut[]) => s.filter((m): m is Extract<TtsWorkerOut, { type: 'chunk' }> => m.type === 'chunk');
 
@@ -156,29 +156,48 @@ describe('the built-in voice engine loader', () => {
       constructor(c: unknown) { configs.push(c); }
       generate(r: Record<string, unknown>) { requests.push(r); return { samples: new Float32Array([0.5]) }; }
     }
-    const engine = await createTtsEngine('/nowhere', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: FakeOfflineTts }));
-    expect(Array.from(engine.generate('Hello.', 7))).toEqual([0.5]);
-    expect(requests[0]).toMatchObject({ text: 'Hello.', sid: 7, speed: 1, enableExternalBuffer: false });
+    const engine = await createTtsEngine('/nowhere', 'kokoro', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: FakeOfflineTts }));
+    expect(Array.from(engine.generate('Hello.', 7, 1.5))).toEqual([0.5]);
+    expect(requests[0]).toMatchObject({ text: 'Hello.', sid: 7, speed: 1.5, enableExternalBuffer: false });
     expect(engine.sampleRate).toBe(24000);
   });
   it('loads Kokoro: its model, voices, tokens and speech data, on two threads', async () => {
     const configs: any[] = [];
     class FakeOfflineTts { sampleRate = 24000; constructor(c: unknown) { configs.push(c); } generate() { return { samples: new Float32Array(0) }; } }
-    await createTtsEngine('/u', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: FakeOfflineTts }));
+    await createTtsEngine('/u', 'kokoro', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: FakeOfflineTts }));
     const k = configs[0].model.kokoro;
     expect(k.model).toMatch(/kokoro-int8-en-v0_19[\\/]model\.int8\.onnx$/);
     expect(k.voices).toMatch(/voices\.bin$/); expect(k.tokens).toMatch(/tokens\.txt$/); expect(k.dataDir).toMatch(/espeak-ng-data$/);
     expect(configs[0].model.numThreads).toBe(2);
     expect(configs[0].model.vits).toBeUndefined();
   });
+  it('loads the YouCoded basic voice (Kitten): its own model file, the same voices/tokens/speech-data names, no Kokoro config, two threads', async () => {
+    const configs: any[] = [];
+    class FakeOfflineTts { sampleRate = 24000; constructor(c: unknown) { configs.push(c); } generate() { return { samples: new Float32Array(0) }; } }
+    await createTtsEngine('/u', 'basic', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: FakeOfflineTts }));
+    const k = configs[0].model.kitten;
+    expect(k.model).toMatch(/basic-voice[\\/]kitten-nano-en-v0_8-fp32[\\/]model\.fp32\.onnx$/);
+    expect(k.voices).toMatch(/voices\.bin$/); expect(k.tokens).toMatch(/tokens\.txt$/); expect(k.dataDir).toMatch(/espeak-ng-data$/);
+    expect(configs[0].model.kokoro).toBeUndefined();
+    expect(configs[0].model.numThreads).toBe(2);
+  });
+  it('says so in plain words when the model cannot be opened (no silent fallback)', async () => {
+    class Broken { constructor() { throw new Error('bad model file'); } }
+    await expect(createTtsEngine('/u', 'basic', (p: string) => (p.endsWith('.node') ? {} : { OfflineTts: Broken }))).rejects.toThrow(/basic voice could not be loaded: bad model file/);
+  });
 });
 
-describe('TtsWorkerCore: the basic voice\'s name', () => {
-  // 2026-12-20: the YouCoded basic voice picks its voice by name (eSpeak's spelling), not by Kokoro's speaker number.
-  it('hands the engine the voice name the reading asked for, on every part', async () => {
-    const { core, voices } = setup();
-    core.handle({ type: 'speak', readId: 'r1', sentences: ['One.', 'Two.'], from: 0, voice: 'gmw/en' });
+describe('TtsWorkerCore: talking speed', () => {
+  it('hands the engine the reading\'s speed on every part, 1 when none was sent, and holds a wild value inside 0.5-3', async () => {
+    const { core, speeds } = setup();
+    core.handle({ type: 'speak', readId: 'r1', sentences: ['One.', 'Two.'], from: 0, speed: 1.5 });
     await core.settled();
-    expect(voices).toEqual(['gmw/en', 'gmw/en']);
+    core.handle({ type: 'speak', readId: 'r2', sentences: ['Three.'], from: 0 });
+    await core.settled();
+    core.handle({ type: 'speak', readId: 'r3', sentences: ['Four.'], from: 0, speed: 99 });
+    await core.settled();
+    core.handle({ type: 'speak', readId: 'r4', sentences: ['Five.'], from: 0, speed: Number.NaN });
+    await core.settled();
+    expect(speeds).toEqual([1.5, 1.5, 1, 3, 1]);
   });
 });

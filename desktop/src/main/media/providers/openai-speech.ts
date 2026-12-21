@@ -15,7 +15,9 @@ export async function makeSound(req: SoundRequest): Promise<SoundResult> {
   const { status, bytes, text } = await sendOnceBytes(req.fetch ?? fetch, OPENAI_SPEECH_URL, {
     method: 'POST',
     headers: { Authorization: `Bearer ${req.key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: req.model, input: req.text, voice: req.voice, response_format: 'wav' }),
+    // WHY speed only for the older models: OpenAI documents `speed` (0.25-4.0) for tts-1 / tts-1-hd and says it does NOT work with the gpt-4o family (the catalog's only OpenAI voice today),
+    // so sending it there risks a rejected, possibly billed, request. Nothing is sent unless it differs from normal.
+    body: JSON.stringify({ model: req.model, input: req.text, voice: req.voice, response_format: 'wav', ...(req.speed && req.speed !== 1 && !req.model.startsWith('gpt-4o') ? { speed: req.speed } : {}) }),
     signal: req.signal,
   }, req.key);
 

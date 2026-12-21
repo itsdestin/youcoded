@@ -23,7 +23,7 @@ import { unpackTarBz2 } from '../src/main/voice/tar-bz2'; // in-process stand-in
 import { VoiceAssets, type VoiceFileSet, type VoiceAssetProgress, type VoiceFetch } from '../src/main/voice/voice-assets';
 import { VOICE_WRAPPERS } from '../src/main/voice/voice-pin';
 import { READ_ALOUD_VOICE_LIMIT_MB, READ_ALOUD_VOICE_DOWNLOAD_MB, BASIC_VOICE_DOWNLOAD_MB } from '../src/shared/tts-types';
-import { TTS_MODEL_BYTES, TTS_MODEL_MB, ttsFileSet, basicFileSet, BASIC_VOICE_MB, BASIC_FILE } from '../src/main/voice/tts-pin';
+import { TTS_MODEL_BYTES, TTS_MODEL_MB, ttsFileSet, basicFileSet, basicModelDir, BASIC_VOICE_MB, BASIC_MODEL_FILE } from '../src/main/voice/tts-pin';
 
 const TAR_BIN = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
 let tmp: string; let userData: string; let served: Map<string, Buffer>; let fetched: string[];
@@ -253,41 +253,49 @@ describe('the pinned built-in voice (Kokoro)', () => {
   });
 });
 
-// 2026-12-20: the YouCoded basic voice (eSpeak NG as WASM). A separate component: downloaded on the person's computer (GPL-3.0 code is never bundled
-// in the MIT app), not tied to the sherpa runtime, unpacked from an npm .tgz.
-describe('the YouCoded basic voice download', () => {
-  it('pins the exact npm tarball, with its sha256, as a standalone set that needs no speech runtime', () => {
+// 2026-12-21: the YouCoded basic voice is KittenTTS nano v0.8 (fp32), from the same sherpa-onnx release as Kokoro, run by the same runtime. (It was eSpeak NG as WebAssembly until then.)
+describe('the YouCoded basic voice download (KittenTTS)', () => {
+  it('pins the exact archive from the sherpa-onnx release, with its sha256 and real size', () => {
     const b = basicFileSet('/u');
-    expect(b.archive!.url).toBe('https://registry.npmjs.org/@echogarden/espeak-ng-emscripten/-/espeak-ng-emscripten-0.3.5.tgz');
-    expect(b.archive!.digest).toEqual({ algo: 'sha256', encoding: 'hex', digest: '6b0bac048e123de9a690e3fe79346ed377c18797e9b09c3e0d8761a3ac00abe6' });
-    expect(b.archive!.bytes).toBe(12528264);
-    expect(b.archive!.compression).toBe('gz');
-    expect(b.standalone).toBe(true);
+    expect(b.archive!.url).toBe('https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kitten-nano-en-v0_8-fp32.tar.bz2');
+    expect(b.archive!.digest).toEqual({ algo: 'sha256', encoding: 'hex', digest: '16092117bfe591ddcd58d078e1454603b8e1caea46f85653b2c2efae76bd883e' });
+    expect(b.archive!.bytes).toBe(63815222);
     expect(b.rootDir).toBe(path.join('/u', 'voice', 'basic-voice'));
-    expect(b.archive!.requiredRelPaths).toEqual(expect.arrayContaining(['espeak-ng.js', 'espeak-ng.data', 'COPYING', 'package.json']));
-    expect(BASIC_FILE).toBe('espeak-ng.js');
+    expect(b.innerDir).toBe('kitten-nano-en-v0_8-fp32');
+    expect(basicModelDir('/u')).toBe(path.join('/u', 'voice', 'basic-voice', 'kitten-nano-en-v0_8-fp32'));
+    expect(BASIC_MODEL_FILE).toBe('model.fp32.onnx');
+    // The licence travels with the files; no eSpeak-era leftovers in the pin.
+    expect(b.archive!.requiredRelPaths).toEqual(expect.arrayContaining(['model.fp32.onnx', 'voices.bin', 'tokens.txt', 'LICENSE', 'espeak-ng-data/phontab']));
+    expect(JSON.stringify(b)).not.toMatch(/npmjs|espeak-ng-emscripten|standalone/);
   });
-  it('the size the cards promise matches the real archive, and is far under the natural voice', () => {
+  it('the size the cards promise matches the real archive, and is well under the natural voice', () => {
     expect(BASIC_VOICE_MB).toBe(BASIC_VOICE_DOWNLOAD_MB);
-    expect(BASIC_VOICE_MB).toBe(13);
+    expect(BASIC_VOICE_MB).toBe(64);
+    expect(BASIC_VOICE_MB).toBeLessThan(TTS_MODEL_MB);
   });
-  it('installs without touching the speech runtime, is installed with no runtime on disk, and keeps its licence file beside the code', async () => {
-    const stage = path.join(tmp, 'stage-b'); fs.mkdirSync(path.join(stage, 'package'), { recursive: true });
-    for (const f of ['espeak-ng.js', 'espeak-ng.data', 'COPYING', 'package.json']) fs.writeFileSync(path.join(stage, 'package', f), f);
-    const arc = path.join(tmp, 'b.tgz'); execFileSync(TAR_BIN, ['-czf', arc, '-C', stage, 'package']);
-    const bytes = fs.readFileSync(arc); served.set('https://m.test/b.tgz', bytes);
-    const b: VoiceFileSet = { ...basicFileSet(userData), archive: { ...basicFileSet(userData).archive!, url: 'https://m.test/b.tgz', digest: { algo: 'sha256', encoding: 'hex', digest: sha(bytes, 'sha256', 'hex') }, bytes: bytes.length } };
+  it('downloads, unpacks and counts as installed only with the speech runtime (it shares Kokoro\'s), keeping its licence file; an eSpeak-era folder is replaced whole', async () => {
     const assets = new VoiceAssets(userData, fetchStub, unpackTarBz2);
+    // A leftover from the eSpeak build: same folder, different set id and layout.
+    const old: VoiceFileSet = { ...basicFileSet(userData), id: 'espeak-ng-emscripten-0.3.5@6b0bac048e12', innerDir: 'package', archive: undefined, files: [] };
+    fs.mkdirSync(path.join(old.rootDir, 'package'), { recursive: true }); fs.writeFileSync(path.join(old.rootDir, 'package', 'espeak-ng.js'), 'old');
+    fs.writeFileSync(path.join(old.rootDir, '.complete'), JSON.stringify({ sherpaVersion: 'standalone', requiredRelPaths: ['package/espeak-ng.js'], archiveDigest: old.id }));
+    const stage = path.join(tmp, 'stage-b'); fs.mkdirSync(path.join(stage, 'kitten-nano-en-v0_8-fp32', 'espeak-ng-data', 'lang', 'gmw'), { recursive: true });
+    const inner = path.join(stage, 'kitten-nano-en-v0_8-fp32');
+    for (const f of ['model.fp32.onnx', 'voices.bin', 'tokens.txt', 'LICENSE', 'espeak-ng-data/phontab', 'espeak-ng-data/en_dict', 'espeak-ng-data/lang/gmw/en-US']) fs.writeFileSync(path.join(inner, f), f);
+    const arc = path.join(tmp, 'b.tar.bz2'); execFileSync(TAR_BIN, ['-cjf', arc, '-C', stage, 'kitten-nano-en-v0_8-fp32']);
+    const bytes = fs.readFileSync(arc); served.set('https://m.test/b.tar.bz2', bytes);
+    const b: VoiceFileSet = { ...basicFileSet(userData), archive: { ...basicFileSet(userData).archive!, url: 'https://m.test/b.tar.bz2', digest: { algo: 'sha256', encoding: 'hex', digest: sha(bytes, 'sha256', 'hex') }, bytes: bytes.length } };
     expect(assets.fileSetInstalled(b)).toBe(false);
     await assets.installFileSet(b, () => {});
-    expect(fetched).toEqual(['https://m.test/b.tgz']); // no runtime, no wrappers
+    expect(fetched).toContain('https://m.test/b.tar.bz2');
+    expect(fetched.length).toBeGreaterThan(1); // the runtime came with it: this voice is not standalone
     expect(assets.fileSetInstalled(b)).toBe(true);
-    expect(fs.readFileSync(path.join(b.rootDir, 'package', 'COPYING'), 'utf8')).toBe('COPYING');
-    expect(fs.existsSync(path.join(userData, 'voice', 'runtime'))).toBe(false);
+    expect(fs.readFileSync(path.join(b.rootDir, 'kitten-nano-en-v0_8-fp32', 'LICENSE'), 'utf8')).toBe('LICENSE');
+    expect(fs.existsSync(path.join(b.rootDir, 'package'))).toBe(false); // the eSpeak files are gone
   });
   it('a wrong fingerprint installs nothing', async () => {
-    served.set('https://m.test/b.tgz', Buffer.from('tampered'));
-    const b: VoiceFileSet = { ...basicFileSet(userData), archive: { ...basicFileSet(userData).archive!, url: 'https://m.test/b.tgz' } };
+    served.set('https://m.test/b.tar.bz2', Buffer.from('tampered'));
+    const b: VoiceFileSet = { ...basicFileSet(userData), archive: { ...basicFileSet(userData).archive!, url: 'https://m.test/b.tar.bz2' } };
     const assets = new VoiceAssets(userData, fetchStub, unpackTarBz2);
     await expect(assets.installFileSet(b, () => {})).rejects.toThrow(/did not download correctly/);
     expect(assets.fileSetInstalled(b)).toBe(false);

@@ -172,7 +172,7 @@ class HostJsBridge(
             "speech:speak" -> {
                 val list = p.optJSONArray("sentences") ?: JSONArray()
                 val sentences = (0 until list.length()).map { list.optString(it) }
-                phoneVoice().speak(p.optString("readId"), sentences, p.optInt("from", 0), (if (p.isNull("voice")) null else p.optString("voice").ifEmpty { null })) { error -> if (error == null) reply(id, JSONObject().put("ok", true)) else reply(id, null, error) }
+                phoneVoice().speak(p.optString("readId"), sentences, p.optInt("from", 0), (if (p.isNull("voice")) null else p.optString("voice").ifEmpty { null }), p.optDouble("rate", 1.0).toFloat()) { error -> if (error == null) reply(id, JSONObject().put("ok", true)) else reply(id, null, error) }
             }
             "speech:stop" -> { phoneVoice().stop(); reply(id, JSONObject().put("ok", true)) }
             else -> reply(id, null, "The phone has no '$type'.")

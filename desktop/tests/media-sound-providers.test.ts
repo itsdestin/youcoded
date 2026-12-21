@@ -41,6 +41,12 @@ describe('openai makeSound', () => {
     expect(JSON.parse(init.body)).toEqual({ model: 'gpt-4o-mini-tts', input: base.text, voice: 'marin', response_format: 'wav' });
     expect(f).toHaveBeenCalledTimes(1);
   });
+  it('sends a speed only where OpenAI documents it (not the gpt-4o voices, not at normal speed); the Gemini voices never get one', async () => {
+    const body = async (r: any) => { const f = fx(new Response(wavWithExtraChunk(1) as any, { status: 200, headers: { 'content-type': 'audio/wav' } })); await oaiSound({ ...r, fetch: f as any }); return JSON.parse((f.mock.calls[0] as any)[1].body); };
+    expect(await body({ ...req, speed: 2 })).not.toHaveProperty('speed'); // gpt-4o-mini-tts: speed does not work there
+    expect(await body({ ...req, model: 'tts-1', speed: 2 })).toMatchObject({ speed: 2 });
+    expect(await body({ ...req, model: 'tts-1', speed: 1 })).not.toHaveProperty('speed');
+  });
   it('insufficient_quota -> out-of-credit with a billing link', async () => {
     const f = fx(json(429, { error: { code: 'insufficient_quota', message: 'You exceeded your current quota' } }));
     const e = await fails(oaiSound({ ...req, fetch: f as any }));

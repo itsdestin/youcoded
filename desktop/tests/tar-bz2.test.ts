@@ -47,20 +47,7 @@ describe('unpackTarBz2', () => {
     expect(() => safeJoin('/a/b', '../../etc/passwd')).toThrow(/outside/);
     expect(safeJoin('/a/b', 'c/d')).toBe('/a/b/c/d');
   });
-  // 2026-12-20: the YouCoded basic voice comes as an npm .tgz; the same unpacker reads it, with the same refusals.
-  it('reads a .tgz with the same result as tar, and refuses a symlink in it', async () => {
-    const src = path.join(tmp, 'src3'); fs.mkdirSync(path.join(src, 'package'), { recursive: true });
-    fs.writeFileSync(path.join(src, 'package', 'a.js'), 'x'); fs.writeFileSync(path.join(src, 'package', 'big.data'), Buffer.alloc(900000, 7));
-    const arc = path.join(tmp, 'c.tgz'); execFileSync('tar', ['-czf', arc, '-C', src, 'package']);
-    const out = path.join(tmp, 'out3'); fs.mkdirSync(out);
-    expect((await unpackTarBz2(arc, out, 'gz')).files).toBe(2);
-    expect(walk(path.join(out, 'package'))).toEqual(walk(path.join(src, 'package')));
-    fs.symlinkSync('a.js', path.join(src, 'package', 'l'));
-    const arc2 = path.join(tmp, 'd.tgz'); execFileSync('tar', ['-czf', arc2, '-C', src, 'package']);
-    await expect(unpackTarBz2(arc2, path.join(tmp, 'out4'), 'gz')).rejects.toThrow(/does not unpack/);
-  });
-
-  // Review nit 10: a gzip file can unpack to far more than it weighs.
+  // Review nit 10: a compressed file can unpack to far more than it weighs.
   it('refuses an archive whose files add up past the ceiling, before writing them', async () => {
     const h = Buffer.alloc(512);
     h.write('package/huge.bin', 0); h.write('0000644\0', 100); h.write('00000000000\0', 108 + 0); // mode
@@ -68,9 +55,9 @@ describe('unpackTarBz2', () => {
     h.write('0', 156); h.write('        ', 148);
     let sum = 0; for (const b of h) sum += b;
     h.write(sum.toString(8).padStart(6, '0') + '\0 ', 148);
-    const arc = path.join(tmp, 'huge.tgz'); fs.writeFileSync(arc, require('zlib').gzipSync(h));
+    const raw = path.join(tmp, 'huge.tar'); fs.writeFileSync(raw, h); execFileSync('bzip2', ['-kf', raw]); const arc = raw + '.bz2';
     const out = path.join(tmp, 'outhuge'); fs.mkdirSync(out);
-    await expect(unpackTarBz2(arc, out, 'gz')).rejects.toThrow(/more than this app allows/);
+    await expect(unpackTarBz2(arc, out)).rejects.toThrow(/more than this app allows/);
     expect(fs.existsSync(path.join(out, 'package', 'huge.bin'))).toBe(false);
   });
 });

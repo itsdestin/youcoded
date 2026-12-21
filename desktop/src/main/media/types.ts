@@ -31,6 +31,8 @@ export interface SoundRequest {
   text: string;
   /** A voice name as that service spells it (see catalog.voicesFor). */
   voice: string;
+  /** Talking speed (1 = normal), already bounded. Used only by services whose API has a speed field (OpenAI's older speech models); the Gemini voices (Google, OpenRouter) have none and ignore it. */
+  speed?: number;
   /** The clock for date-dependent prices (Gemini speech doubles on 2027-01-01). Absent = the real time. */
   now?: Date;
   signal?: AbortSignal;

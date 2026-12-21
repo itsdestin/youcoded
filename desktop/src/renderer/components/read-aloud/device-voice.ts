@@ -5,10 +5,10 @@
 //  - the APP's engine, in the phone apps, through the host (`speech:status` / `speech:speak` / `speech:stop`, events as `speech:event` pushes): Android's
 //    TextToSpeech today (PhoneVoice.kt), iOS's AVSpeechSynthesizer the same way. The contract is documented in docs/android-runtime.md → "Device voice host contract".
 // Both speak sentence by sentence and report which sentence is being spoken, so Pause can resume from the right place (they make no audio the page can hold).
-import type { DeviceTtsEvent, DeviceVoiceStatus } from '../../../shared/tts-types';
+import { clampSpeed, type DeviceTtsEvent, type DeviceVoiceStatus } from '../../../shared/tts-types';
 import { hasAndroidHost, invokeAndroidHost } from '../../android-local-bridge';
 
-interface DeviceSpeakRequest { readId: string; sentences: string[]; from: number; /** a voice id from status().voices; null = the engine's own default */ voice: string | null }
+interface DeviceSpeakRequest { readId: string; sentences: string[]; from: number; /** a voice id from status().voices; null = the engine's own default */ voice: string | null; /** talking speed, 1 = normal; absent = 1 */ speed?: number }
 export interface DeviceVoice {
   status(): Promise<DeviceVoiceStatus>;
   speak(req: DeviceSpeakRequest): Promise<{ ok: true } | { ok: false; error: string }>;
@@ -77,6 +77,7 @@ export function createWebDeviceVoice(opts: { waitMs?: number } = {}): DeviceVoic
       current = me; live = [];
       const picked = req.voice ? (await voices(s)).find((v) => (v.voiceURI || v.name) === req.voice) ?? null : null; // a voice that is gone = the default
       if (current !== me) return { ok: true }; // replaced or stopped while the list loaded
+      const rate = clampSpeed(req.speed);
       const queue: Array<{ text: string; sentence: number; first: boolean; last: boolean }> = [];
       for (let i = Math.max(0, req.from); i < req.sentences.length; i++) {
         const parts = splitForSpeech(req.sentences[i], MAX_PART);
@@ -87,6 +88,8 @@ export function createWebDeviceVoice(opts: { waitMs?: number } = {}): DeviceVoic
       for (const q of queue) {
         const u = new SpeechSynthesisUtterance(q.text);
         if (picked) { u.voice = picked; u.lang = picked.lang; }
+        // WHY set on every utterance: speechSynthesis has no global speed; each utterance carries its own `rate` (1 = the voice's normal pace).
+        u.rate = rate;
         // WHY every handler checks `current`: a stopped or replaced reading's late reports must mean nothing.
         u.onstart = () => { if (current === me && q.first) emit({ type: 'device-sentence', readId: me.readId, sentence: q.sentence }); };
         u.onend = () => { if (current === me && q.last) { current = null; emit({ type: 'device-done', readId: me.readId }); } };
@@ -129,7 +132,8 @@ function createHostDeviceVoice(): DeviceVoice {
       if (!h?.available) return { available: false, reason: h?.reason ?? 'This device has no voice the app can use.', voices: [] };
       return { available: true, voices: Array.isArray(h.voices) ? h.voices : [] };
     },
-    speak: (req) => invokeAndroidHost('speech:speak', { readId: req.readId, sentences: req.sentences, from: req.from, voice: req.voice })
+    speak: (req) => // WHY `rate` is always sent: PhoneVoice.kt applies it with setSpeechRate before each reading, so a reading with the default speed also undoes the previous one's.
+    invokeAndroidHost('speech:speak', { readId: req.readId, sentences: req.sentences, from: req.from, voice: req.voice, rate: clampSpeed(req.speed) })
       .then(() => ({ ok: true as const }), (e: Error) => ({ ok: false as const, error: e.message })),
     stop: async (readId) => { await invokeAndroidHost('speech:stop', { readId }).catch(() => {}); },
     prime() { /* the app's engine needs no tap */ },

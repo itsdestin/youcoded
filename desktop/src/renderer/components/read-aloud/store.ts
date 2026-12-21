@@ -2,7 +2,7 @@
 // One reading at a time, in the whole window (design §9). The three tiers (this device's own voice, the built-in Kokoro voice on the computer, a cloud
 // voice) are the same to the chip: they all end up as phase 'reading' with Pause / Play / Stop. Which tier is read from THIS device's saved choice.
 import React from 'react';
-import { BASIC_VOICE_DOWNLOAD_MB, READ_ALOUD_VOICE_DOWNLOAD_MB } from '../../../shared/tts-types';
+import { BASIC_VOICE_DOWNLOAD_MB, READ_ALOUD_VOICE_DOWNLOAD_MB, clampSpeed } from '../../../shared/tts-types';
 import type { TtsBridge, TtsEvent, DeviceTtsEvent, TtsStatus, ReadAloudSettings, ReadAloudTier } from '../../../shared/tts-types';
 import type { DeviceVoice } from './device-voice';
 import { sentencesOf } from './speakable';
@@ -55,6 +55,8 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
   let builtinVoice: number | undefined;
   let basicVoice: string | undefined;
   let deviceVoice: string | null = null;
+  /** Talking speed of the reading being started (the saved choice, 1 = normal). */
+  let speed = 1;
   /** Which downloadable voice a pending first-time offer is for. */
   let offerEngine: 'builtin' | 'basic' = 'builtin';
   let sentences: string[] = [];
@@ -103,7 +105,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       if (!readId) readId = newId();
       sentence = from;
       const id = readId;
-      const r = await device.speak({ readId: id, sentences: list, from, voice: deviceVoice });
+      const r = await device.speak({ readId: id, sentences: list, from, voice: deviceVoice, speed });
       if (readId !== id) return; // stopped while it was starting
       if (!r.ok) fail(r.error);
       return;
@@ -111,7 +113,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     readId = newId();
     const id = readId;
     if (route === 'cloud') { void runCloud(id, list, sessionId); return; }
-    const r = await bridge.speak(route === 'basic' ? { readId: id, sessionId, sentences: list, from: 0, tier: 'basic', basicVoice } : { readId: id, sessionId, sentences: list, from: 0, tier: 'builtin', builtinVoice });
+    const r = await bridge.speak(route === 'basic' ? { readId: id, sessionId, sentences: list, from: 0, tier: 'basic', basicVoice, speed } : { readId: id, sessionId, sentences: list, from: 0, tier: 'builtin', builtinVoice, speed });
     if (readId !== id) return;
     if (!r.ok) { if ('needs' in r) { reset(); set({ ...IDLE, phase: 'offer', key, sessionId: state.sessionId, offer: { engine: route === 'basic' ? 'basic' : 'builtin', sizeMb: route === 'basic' ? BASIC_VOICE_DOWNLOAD_MB : READ_ALOUD_VOICE_DOWNLOAD_MB } }); } else fail(r.error); }
   }
@@ -124,7 +126,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     for (;;) {
       await gate;
       if (readId !== id) return;
-      const r = await bridge.speak({ readId: id, sessionId, sentences: list, from, tier: 'cloud' }); // WHY tier on every part: each part is paid, and says so
+      const r = await bridge.speak({ readId: id, sessionId, sentences: list, from, tier: 'cloud', speed }); // WHY tier on every part: each part is paid, and says so
       if (readId !== id) return;
       if (!r.ok) { if ('error' in r && r.kind === 'stopped') return; fail('error' in r ? r.error : 'The voice could not start.'); return; }
       if (r.via !== 'cloud') { fail('The voice could not start.'); return; }
@@ -159,7 +161,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       let prefs: ReadAloudSettings;
       try { prefs = await deps.prefs.get(); } catch (e) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `Reading aloud could not start: ${(e as Error).message}` }); return; }
       if (override) prefs = { ...prefs, ...override };
-      builtinVoice = prefs.builtinVoice ?? undefined; basicVoice = prefs.basicVoice ?? undefined; deviceVoice = prefs.deviceVoice;
+      builtinVoice = prefs.builtinVoice ?? undefined; basicVoice = prefs.basicVoice ?? undefined; deviceVoice = prefs.deviceVoice; speed = clampSpeed(prefs.speed);
       // WHY the computer is asked only when the device's own voice is not simply chosen: that voice needs nothing from the computer (and works with it unreachable).
       let st: TtsStatus | null = null;
       if (prefs.mode !== 'device') {

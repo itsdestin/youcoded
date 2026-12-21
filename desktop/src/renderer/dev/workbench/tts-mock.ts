@@ -34,7 +34,7 @@ function installFakeSpeechEngine(): void {
 
 export function createTtsMock(): { tts: TtsBridge; prefsGet: () => Promise<{ readAloud: ReadAloudSettings }>; prefsSet: (p: Partial<ReadAloudSettings>) => Promise<{ readAloud: ReadAloudSettings }> } {
   // WHY `openrouter`: draws the Cloud card with OpenRouter already picked as the service.
-  let settings: ReadAloudSettings = { mode: story() === 'cloud' || story() === 'openrouter' ? 'cloud' : story() === 'device' || story() === 'phone' || story() === 'browser' || story() === 'novoice' || story() === 'none' ? 'device' : story() === 'builtin' || story() === 'kokoro-offer' ? 'builtin' : null, builtinVoice: null, deviceVoice: null, basicVoice: null, makerId: story() === 'openrouter' ? 'openrouter-voice' : null, voice: story() === 'openrouter' ? 'Kore' : null };
+  let settings: ReadAloudSettings = { mode: story() === 'cloud' || story() === 'openrouter' ? 'cloud' : story() === 'device' || story() === 'phone' || story() === 'browser' || story() === 'novoice' || story() === 'none' ? 'device' : story() === 'builtin' || story() === 'kokoro-offer' ? 'builtin' : null, builtinVoice: null, deviceVoice: null, basicVoice: null, speed: 1, makerId: story() === 'openrouter' ? 'openrouter-voice' : null, voice: story() === 'openrouter' ? 'Kore' : null };
   const removed = false;
   installFakeSpeechEngine();
   let handler: (e: TtsEvent | DeviceTtsEvent) => void = () => {};

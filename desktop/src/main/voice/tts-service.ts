@@ -1,7 +1,7 @@
 // The computer's side of the built-in read-aloud voice (card 267 task 9). Owns: whether the voice is on this computer, its one-time
 // download, ONE speaking process (tts-worker.ts) started on first use and let go after ten idle minutes, and sending its sound to the window
 // that asked. The sound is for that window alone — never broadcast.
-import { BUILTIN_VOICES, BUILTIN_DEFAULT_VOICE, BASIC_VOICES, BASIC_DEFAULT_VOICE } from '../../shared/tts-types';
+import { BUILTIN_VOICES, BUILTIN_DEFAULT_VOICE, BASIC_DEFAULT_VOICE, clampSpeed, parseBasicVoice } from '../../shared/tts-types';
 import type { TtsBuiltinState, TtsEvent, TtsSpeakRequest, TtsSpeakResult } from '../../shared/tts-types';
 import type { VoiceAssetProgress, VoiceFileSet } from './voice-assets';
 import type { TtsWorkerIn, TtsWorkerOut } from './tts-worker';
@@ -99,15 +99,18 @@ export class TtsService {
     this.outstanding++;
     this.rearmWatchdog();
     this.armIdle();
-    // WHY the range check: the page sends the speaker; only the model's eleven are real, and anything else would make the engine fail mid-reading.
+    // WHY clamped here too: a phone or an old page can send anything, and a speed outside what the model was made for is garbled or rejected.
+    const speed = clampSpeed(req.speed);
     if (this.d.kind === 'basic') {
-      // WHY the list check: the basic voice is chosen by NAME, and the name comes from the page; only the offered ones reach the engine.
-      const voice = BASIC_VOICES.some((v) => v.id === req.basicVoice) ? req.basicVoice! : BASIC_DEFAULT_VOICE;
-      w.send({ type: 'speak', readId: req.readId, sentences: req.sentences, from: req.from, voice });
+      // WHY the list check: the basic voice's speaker comes from the page as text; only the eight real ones reach the model, and anything else (including the old eSpeak
+      // names a saved choice may still carry) reads in the default voice instead of failing the reading.
+      const sid = Number(parseBasicVoice(req.basicVoice) ?? BASIC_DEFAULT_VOICE);
+      w.send({ type: 'speak', readId: req.readId, sentences: req.sentences, from: req.from, sid, speed });
       return { ok: true, via: 'builtin' };
     }
+    // WHY the range check: the page sends the speaker; only the model's eleven are real, and anything else would make the engine fail mid-reading.
     const sid = Number.isInteger(req.builtinVoice) && req.builtinVoice! >= 0 && req.builtinVoice! < BUILTIN_VOICES.length ? req.builtinVoice! : BUILTIN_DEFAULT_VOICE;
-    w.send({ type: 'speak', readId: req.readId, sentences: req.sentences, from: req.from, sid });
+    w.send({ type: 'speak', readId: req.readId, sentences: req.sentences, from: req.from, sid, speed });
     return { ok: true, via: 'builtin' };
   }
 

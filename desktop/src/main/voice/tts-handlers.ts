@@ -11,17 +11,18 @@ import { TtsService, type TtsWorkerHandle } from './tts-service';
 import type { TtsWorkerOut } from './tts-worker';
 
 const TTS_EVENT_CHANNEL = 'tts:chunk';
-// WHY two services (Kokoro, the YouCoded basic voice): separate downloads and separate speaking processes, so one never waits on or breaks the other.
+// WHY two services (Kokoro, the YouCoded basic voice = KittenTTS): separate downloads and separate speaking processes (the same tts-worker.js, each loading only its own model), so one never waits on or breaks the other.
 const services: { kokoro: TtsService | null; basic: TtsService | null } = { kokoro: null, basic: null };
 
 /** WHY Linux only: a Linux desktop very often has no speech voice installed at all, so a computer that never chose reads with the basic voice there; Windows and macOS always ship one. */
 export function basicDefaultsToThisComputer(): boolean { return process.platform === 'linux'; }
 
 /** The sentence for a computer the built-in voice cannot run on, or null. The Android backend has no Electron: its voice is the phone's own. */
-function unsupported(): string | null {
-  if (!process.versions.electron) return 'The built-in voice runs on computers. A phone reads with its own voice.';
+function unsupported(kind: 'kokoro' | 'basic' = 'kokoro'): string | null {
+  const name = kind === 'basic' ? 'basic' : 'built-in';
+  if (!process.versions.electron) return `The ${name} voice runs on computers. A phone reads with its own voice.`;
   if (pickRuntime(process.platform, process.arch)) return null;
-  return runtimeReason(process.platform, process.arch)?.replace('Voice typing is', 'Reading aloud with the built-in voice is') ?? null;
+  return runtimeReason(process.platform, process.arch)?.replace('Voice typing is', `Reading aloud with the ${name} voice is`) ?? null;
 }
 
 export function getTtsService(kind: 'kokoro' | 'basic' = 'kokoro'): TtsService {
@@ -34,8 +35,8 @@ export function getTtsService(kind: 'kokoro' | 'basic' = 'kokoro'): TtsService {
     sizeMb: kind === 'basic' ? BASIC_VOICE_DOWNLOAD_MB : undefined,
     fileSet: kind === 'basic' ? basicFileSet(userData) : ttsFileSet(userData),
     assets,
-    // WHY not the runtime check for the basic voice: it is WebAssembly and needs no speech runtime, so it runs on every computer Electron does (Windows on ARM too).
-    unsupportedReason: kind === 'basic' ? () => (process.versions.electron ? null : 'The basic voice runs on computers. A phone reads with its own voice.') : unsupported,
+    // WHY the same check for both: the basic voice (Kitten) runs on the same sherpa-onnx runtime as Kokoro, so a computer that has no published runtime has neither.
+    unsupportedReason: () => unsupported(kind),
     spawnWorker: (): TtsWorkerHandle => {
       // WHY utilityProcess (as voice typing): Electron's own Node, which the speech add-on was built for, with its lifetime tied to the app's.
       const child = utilityProcess.fork(path.join(__dirname, 'tts-worker.js'), [userData, kind], { serviceName: kind === 'basic' ? 'youcoded-read-aloud-basic' : 'youcoded-read-aloud', stdio: 'pipe' });

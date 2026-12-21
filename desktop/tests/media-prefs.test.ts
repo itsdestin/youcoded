@@ -11,7 +11,7 @@ afterEach(async () => { await fs.rm(home, { recursive: true, force: true }); });
 
 describe('MediaPrefsStore', () => {
   it('returns defaults when nothing is saved', async () => {
-    expect(await new MediaPrefsStore({ homeRoot: home }).get()).toEqual({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null } });
+    expect(await new MediaPrefsStore({ homeRoot: home }).get()).toEqual({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null, speed: 1 } });
   });
   it('persists across instances', async () => {
     await new MediaPrefsStore({ homeRoot: home }).update({ lastMaker: { picture: 'google/nano' }, voice: 'alloy' });
@@ -28,22 +28,22 @@ describe('MediaPrefsStore', () => {
     await fs.mkdir(path.dirname(f), { recursive: true });
     await fs.writeFile(f, '{{{');
     const s = new MediaPrefsStore({ homeRoot: home });
-    expect(await s.get()).toEqual({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null } });
+    expect(await s.get()).toEqual({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null, speed: 1 } });
     await s.update({ voice: 'v' });
     expect((await s.get()).voice).toBe('v');
   });
   it('the read-aloud voice defaults to the free built-in one, and a patch keeps what it does not name', async () => {
     const s = new MediaPrefsStore({ homeRoot: home });
-    expect((await s.get()).readAloud).toEqual({ mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null });
+    expect((await s.get()).readAloud).toEqual({ mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null, speed: 1 });
     await s.update({ readAloud: { mode: 'cloud', makerId: 'openai-voice' } });
     await s.update({ readAloud: { voice: 'nova' } });
-    expect((await s.get()).readAloud).toEqual({ mode: 'cloud', makerId: 'openai-voice', voice: 'nova', builtinVoice: null, deviceVoice: null, basicVoice: null });
+    expect((await s.get()).readAloud).toEqual({ mode: 'cloud', makerId: 'openai-voice', voice: 'nova', builtinVoice: null, deviceVoice: null, basicVoice: null, speed: 1 });
   });
   it('ignores a saved read-aloud mode it does not know', async () => {
     const f = path.join(home, '.youcoded', 'media-prefs.json');
     await fs.mkdir(path.dirname(f), { recursive: true });
     await fs.writeFile(f, JSON.stringify({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: 'surprise', makerId: 5, voice: 'x', builtinVoice: 99, deviceVoice: 7 } }));
-    expect((await new MediaPrefsStore({ homeRoot: home }).get()).readAloud).toEqual({ mode: null, makerId: null, voice: 'x', builtinVoice: null, deviceVoice: null, basicVoice: null });
+    expect((await new MediaPrefsStore({ homeRoot: home }).get()).readAloud).toEqual({ mode: null, makerId: null, voice: 'x', builtinVoice: null, deviceVoice: null, basicVoice: null, speed: 1 });
   });
 
   it('keeps the three tiers, the built-in speaker (0..10) and this device\'s own voice, one change at a time', async () => {
@@ -63,10 +63,35 @@ describe('MediaPrefsStore', () => {
     await fs.mkdir(path.dirname(f), { recursive: true });
     await fs.writeFile(f, JSON.stringify({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: 'builtin', makerId: null, voice: null, builtinVoice: 7, deviceVoice: 'Samantha' } }));
     const s = new MediaPrefsStore({ homeRoot: home });
-    expect((await s.get()).readAloud).toEqual({ mode: 'builtin', makerId: null, voice: null, builtinVoice: 7, deviceVoice: 'Samantha', basicVoice: null });
-    await s.update({ readAloud: { mode: 'basic', basicVoice: 'gmw/en' } });
-    expect((await s.get()).readAloud).toMatchObject({ mode: 'basic', basicVoice: 'gmw/en', builtinVoice: 7, deviceVoice: 'Samantha' });
+    expect((await s.get()).readAloud).toEqual({ mode: 'builtin', makerId: null, voice: null, builtinVoice: 7, deviceVoice: 'Samantha', basicVoice: null, speed: 1 });
+    await s.update({ readAloud: { mode: 'basic', basicVoice: '6' } });
+    expect((await s.get()).readAloud).toMatchObject({ mode: 'basic', basicVoice: '6', builtinVoice: 7, deviceVoice: 'Samantha' });
     await s.update({ readAloud: { basicVoice: 'klingon' } }); // not one of the offered voices
     expect((await s.get()).readAloud.basicVoice).toBeNull();
+  });
+
+  // 2026-12-21: the basic voice changed engine (eSpeak NG -> KittenTTS). A choice saved under eSpeak keeps its mode and reads in the default voice.
+  it('an old eSpeak voice name (or any unknown value) keeps mode "basic" and reads as the default voice, never as an error', async () => {
+    const f = path.join(home, '.youcoded', 'media-prefs.json');
+    await fs.mkdir(path.dirname(f), { recursive: true });
+    for (const old of ['en-us', 'gmw/en-GB-scotland', 'en-us+f3', '9', '', 3, null]) {
+      await fs.writeFile(f, JSON.stringify({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: 'basic', basicVoice: old } }));
+      expect((await new MediaPrefsStore({ homeRoot: home }).get()).readAloud).toMatchObject({ mode: 'basic', basicVoice: null });
+    }
+  });
+  it('keeps talking speed: 1 when never set, saved as given, and always held between 0.5 and 3', async () => {
+    const s = new MediaPrefsStore({ homeRoot: home });
+    expect((await s.get()).readAloud.speed).toBe(1);
+    await s.update({ readAloud: { speed: 1.75 } });
+    expect((await s.get()).readAloud.speed).toBe(1.75);
+    await s.update({ readAloud: { speed: 10 } });
+    expect((await s.get()).readAloud.speed).toBe(3);
+    await s.update({ readAloud: { speed: 0.01 } });
+    expect((await s.get()).readAloud.speed).toBe(0.5);
+    await s.update({ readAloud: { speed: Number.NaN } });
+    expect((await s.get()).readAloud.speed).toBe(1);
+    const f = path.join(home, '.youcoded', 'media-prefs.json');
+    await fs.writeFile(f, JSON.stringify({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: 'basic', speed: 'fast' } }));
+    expect((await new MediaPrefsStore({ homeRoot: home }).get()).readAloud.speed).toBe(1);
   });
 });

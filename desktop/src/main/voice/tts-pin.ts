@@ -60,37 +60,37 @@ export function ttsFileSet(userData: string): VoiceFileSet {
 /** How many pieces of sound the voice may make beyond the last one the page finished playing (the worker's bound; the service mirrors it to know when the voice is waiting on the page). */
 export const TTS_AHEAD = 3;
 
-// ─── The YouCoded basic voice (eSpeak NG as WebAssembly), added 2026-12-20 ───────────────────────────────────────────────────────────────────
-// A fast, robotic, no-AI voice for slow or busy computers (owner: "our own installed basic, no-AI tts engine that can run very fast on shitty or busy hardware").
-//  - What it is: @echogarden/espeak-ng-emscripten 0.3.5 (Aug 2025), eSpeak NG compiled to WebAssembly: one ~0.8 MB JavaScript file with the engine inside, plus a 23 MB
-//    speech-data file (all languages; we speak English only). Same files on every operating system and chip: no native code, so it runs wherever Node does.
-//  - LICENCE: eSpeak NG is GPL-3.0 (the package says GPL-3.0; its COPYING file is the GPL text and is unpacked beside the code). YouCoded is MIT. So this is
-//    NEVER bundled in the app or listed in package.json: the computer downloads it on first use, exactly as it does Kokoro, from the npm registry, into its own
-//    folder (`<userData>/voice/basic-voice`), where it stays a separate program-and-data component. Our code talks to it through one narrow call (text in, sound
-//    out: basic-voice.ts) and never links its source. The About screen lists it with its licence and source address. This is a design choice that follows common
-//    practice for GPL components, not a lawyer's opinion (the research note says a short legal check is sensible).
-//  - Digest: the registry tarball downloaded fresh from the URL below and `sha256sum`-ed, 2026-12-20 (npm's own sha512 integrity string for it is
-//    sha512-Izbkm7NW...BFE+A==). 12,528,264 bytes; unpacks to about 25.7 MB under `package/`.
-//  - It does not use the sherpa-onnx runtime, so it is `standalone`: no speech-runtime download, no waiting on voice typing's install.
-const BASIC_ID = 'espeak-ng-emscripten-0.3.5';
-const BASIC_URL = 'https://registry.npmjs.org/@echogarden/espeak-ng-emscripten/-/espeak-ng-emscripten-0.3.5.tgz';
-const BASIC_SHA256 = '6b0bac048e123de9a690e3fe79346ed377c18797e9b09c3e0d8761a3ac00abe6';
-const BASIC_VOICE_BYTES = 12528264;
-const BASIC_UNPACKED_BYTES = 25_800_000;
+// ─── The YouCoded basic voice (KittenTTS nano v0.8, fp32), 2026-12-21 ─────────────────────────────────────────────────────────────────────────
+// A small, quick, no-big-AI voice for slow or busy computers. It replaced eSpeak NG (owner decision 2026-12-21: the robotic eSpeak voices were hard to understand).
+//  - What it is: KittenML's KittenTTS nano v0.8 (8 English speakers), converted for sherpa-onnx and published by k2-fsa as `kitten-nano-en-v0_8-fp32.tar.bz2`
+//    on the same release page as Kokoro. It runs on the SAME sherpa-onnx runtime and in the same read-aloud process as Kokoro (tts-worker.ts), so there is no
+//    second engine and no GPL code of ours: the runtime is fetched with voice typing's download if the computer does not have it yet.
+//  - Licence: Apache-2.0. The archive's own LICENSE is the Apache text (kept beside the files: it is in KITTEN_REQUIRED, so it is unpacked into the voice folder);
+//    the upstream model KittenML/kitten-tts-nano-0.8 is Apache-2.0. Same unfilled-template caveat as Kokoro's LICENSE.
+//  - espeak-ng-data (checked 2026-12-21): this archive also carries the espeak-ng speech data folder (the data half of espeak-ng, GPL-3.0-or-later; the model uses it
+//    only to turn words into sounds). Same position as Kokoro's (see the note at the top of this file): plain data read by the Apache-2.0 runtime, never bundled or
+//    re-hosted by YouCoded; the computer fetches it straight from k2-fsa's release, so k2-fsa is the distributor. No credit line beyond the one for the model itself
+//    (the About screen's KittenTTS entry), exactly as Kokoro has none of its own.
+//  - Digest: the archive downloaded fresh from the URL below and `sha256sum`-ed, 2026-12-21: 63,815,222 bytes; unpacks to about 78 MB (model.fp32.onnx, voices.bin,
+//    tokens.txt, espeak-ng-data/, LICENSE, README.md).
+//  - The eight speakers, by sherpa-onnx speaker id (also BASIC_VOICES in shared/tts-types.ts): 0 Jasper, 1 Bella, 2 Bruno, 3 Luna, 4 Hugo, 5 Rosie, 6 Leo, 7 Kiki.
+const BASIC_ID = 'kitten-nano-en-v0_8-fp32';
+const BASIC_URL = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kitten-nano-en-v0_8-fp32.tar.bz2';
+const BASIC_SHA256 = '16092117bfe591ddcd58d078e1454603b8e1caea46f85653b2c2efae76bd883e';
+const BASIC_VOICE_BYTES = 63815222;
+const BASIC_UNPACKED_BYTES = 78_100_000;
 export const BASIC_VOICE_MB = Math.ceil(BASIC_VOICE_BYTES / 1e6);
-/** The engine's one JavaScript file (inside the package folder). */
-export const BASIC_FILE = 'espeak-ng.js';
-const BASIC_DATA_FILE = 'espeak-ng.data';
-const BASIC_REQUIRED = [BASIC_FILE, BASIC_DATA_FILE, 'COPYING', 'package.json'];
+export const BASIC_MODEL_FILE = 'model.fp32.onnx';
+const BASIC_REQUIRED = [BASIC_MODEL_FILE, TTS_VOICES_FILE, TTS_TOKENS_FILE, 'LICENSE', `${TTS_DATA_DIR}/phontab`, `${TTS_DATA_DIR}/en_dict`, `${TTS_DATA_DIR}/lang/gmw/en-US`];
 
+/** `<userData>/voice/basic-voice`: holds the one folder of the archive. (The eSpeak-era install used this folder too; the install replaces it whole.) */
 const basicRoot = (userData: string): string => path.join(voiceRoot(userData), 'basic-voice');
-/** The folder holding espeak-ng.js, espeak-ng.data, COPYING and package.json (`{"type":"module"}`, which is what lets Node load the engine). */
-export const basicModelDir = (userData: string): string => path.join(basicRoot(userData), 'package');
+/** The folder sherpa is told about: model, voices.bin, tokens.txt and espeak-ng-data. */
+export const basicModelDir = (userData: string): string => path.join(basicRoot(userData), BASIC_ID);
 
 export function basicFileSet(userData: string): VoiceFileSet {
   return {
-    id: `${BASIC_ID}@${BASIC_SHA256.slice(0, 12)}`, label: 'the YouCoded basic voice', rootDir: basicRoot(userData), innerDir: 'package', files: [], standalone: true,
-    // WHY the npm tarball's own top folder is `package/`: the unpacker keeps names as they are, so it lands in `<rootDir>/package`, which is `innerDir`.
-    archive: { url: BASIC_URL, digest: { algo: 'sha256' as const, encoding: 'hex' as const, digest: BASIC_SHA256 }, bytes: BASIC_VOICE_BYTES, unpackedBytes: BASIC_UNPACKED_BYTES, requiredRelPaths: BASIC_REQUIRED, compression: 'gz' as const },
+    id: `${BASIC_ID}@${BASIC_SHA256.slice(0, 12)}`, label: 'the YouCoded basic voice', rootDir: basicRoot(userData), innerDir: BASIC_ID, files: [],
+    archive: { url: BASIC_URL, digest: { algo: 'sha256' as const, encoding: 'hex' as const, digest: BASIC_SHA256 }, bytes: BASIC_VOICE_BYTES, unpackedBytes: BASIC_UNPACKED_BYTES, requiredRelPaths: BASIC_REQUIRED },
   };
 }

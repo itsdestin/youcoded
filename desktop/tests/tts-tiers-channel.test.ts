@@ -74,10 +74,10 @@ describe('tts:status', () => {
 });
 
 describe('the YouCoded basic voice on the channels', () => {
-  it('tier "basic" reaches the basic voice (never Kokoro) on the computer, with its voice name', async () => {
-    const r: any = await channel('tts:speak').handler(req({ tier: 'basic', basicVoice: 'gmw/en' }), desktop);
+  it('tier "basic" reaches the basic voice (never Kokoro) on the computer, with its speaker', async () => {
+    const r: any = await channel('tts:speak').handler(req({ tier: 'basic', basicVoice: '6' }), desktop);
     expect(r).toEqual({ ok: true, via: 'builtin' });
-    expect(basicSpeak).toHaveBeenCalledWith(4, expect.objectContaining({ basicVoice: 'gmw/en' }));
+    expect(basicSpeak).toHaveBeenCalledWith(4, expect.objectContaining({ basicVoice: '6' }));
     expect(builtinSpeak).not.toHaveBeenCalled(); expect(cloudSpeak).not.toHaveBeenCalled();
   });
   it('tier "basic" from a phone or browser is refused in plain words', async () => {

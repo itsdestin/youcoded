@@ -17,7 +17,7 @@ function build(over: { installed?: boolean; platformOk?: boolean; kind?: 'kokoro
   let finishInstall: (() => void) | null = null;
   const alive = new Set([1, 2]);
   const svc = new TtsService({
-    kind: over.kind, sizeMb: over.kind === 'basic' ? 13 : undefined,
+    kind: over.kind, sizeMb: over.kind === 'basic' ? 64 : undefined,
     fileSet: set,
     assets: {
       fileSetInstalled: () => installed,
@@ -52,18 +52,20 @@ describe('TtsService speakers', () => {
 });
 
 describe('TtsService as the YouCoded basic voice', () => {
-  it('passes the chosen voice NAME (never a Kokoro speaker number), falls back to American for anything not offered', async () => {
+  it('passes the chosen speaker as a number (0-7), and reads in Bella (1) for anything not offered, including the old eSpeak names', async () => {
     const t = build({ kind: 'basic' });
-    await t.svc.speak(1, speak({ basicVoice: 'gmw/en', builtinVoice: 9 }));
-    expect(t.workers[0].sent[0]).toMatchObject({ voice: 'gmw/en' });
-    expect(t.workers[0].sent[0]).not.toHaveProperty('sid');
-    await t.svc.speak(1, speak({ readId: 'r2', basicVoice: '../x' }));
-    expect(t.workers[0].sent[1]).toMatchObject({ voice: 'en-us' });
-    await t.svc.speak(1, speak({ readId: 'r3' }));
-    expect(t.workers[0].sent[2]).toMatchObject({ voice: 'en-us' });
+    await t.svc.speak(1, speak({ basicVoice: '6', builtinVoice: 9 }));
+    expect(t.workers[0].sent[0]).toMatchObject({ sid: 6 });
+    expect(t.workers[0].sent[0]).not.toHaveProperty('voice');
+    for (const [i, odd] of ['gmw/en', 'en-us', '../x', '8', ''].entries()) {
+      await t.svc.speak(1, speak({ readId: `o${i}`, basicVoice: odd }));
+      expect(t.workers[0].sent[i + 1]).toMatchObject({ sid: 1 });
+    }
+    await t.svc.speak(1, speak({ readId: 'none' }));
+    expect(t.workers[0].sent[6]).toMatchObject({ sid: 1 });
   });
   it('tells the first-time card its own (small) download size', () => {
-    expect(build({ kind: 'basic', installed: false }).svc.builtinState()).toEqual({ state: 'needs-download', sizeMb: 13 });
+    expect(build({ kind: 'basic', installed: false }).svc.builtinState()).toEqual({ state: 'needs-download', sizeMb: 64 });
   });
   it('names itself, not "the built-in voice", when it goes quiet', async () => {
     vi.useFakeTimers();
@@ -121,7 +123,7 @@ describe('TtsService', () => {
     const t = build();
     expect(await t.svc.speak(1, speak())).toEqual({ ok: true, via: 'builtin' });
     expect(t.workers.length).toBe(1);
-    expect(t.workers[0].sent[0]).toEqual({ type: 'speak', readId: 'r1', sentences: ['One.', 'Two.'], from: 0, sid: 3 });
+    expect(t.workers[0].sent[0]).toEqual({ type: 'speak', readId: 'r1', sentences: ['One.', 'Two.'], from: 0, sid: 3, speed: 1 });
     const samples = new Float32Array([0.5]);
     t.workers[0].emit({ type: 'chunk', readId: 'r1', seq: 0, sentence: 0, sampleRate: 22050, samples });
     t.workers[0].emit({ type: 'done', readId: 'r1' });
@@ -306,5 +308,19 @@ describe('TtsService: an engine that is stuck', () => {
     await vi.waitFor(() => expect(t.progress()).toBeTruthy());
     t.finish(); await d;
     expect(t.svc.builtinState()).toMatchObject({ state: 'ready' });
+  });
+});
+
+describe('TtsService talking speed', () => {
+  it('sends the reading\'s speed to the process for both voices: 1 when none, held inside 0.5-3', async () => {
+    for (const kind of ['kokoro', 'basic'] as const) {
+      const t = build({ kind });
+      await t.svc.speak(1, speak({ readId: 'a', speed: 1.5 }));
+      await t.svc.speak(1, speak({ readId: 'b' }));
+      await t.svc.speak(1, speak({ readId: 'c', speed: 40 }));
+      await t.svc.speak(1, speak({ readId: 'd', speed: 0 }));
+      await t.svc.speak(1, speak({ readId: 'e', speed: '2' as unknown as number }));
+      expect(t.workers[0].sent.map((m: any) => m.speed)).toEqual([1.5, 1, 3, 0.5, 1]);
+    }
   });
 });
