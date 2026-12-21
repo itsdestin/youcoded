@@ -2675,7 +2675,7 @@ contextBridge.exposeInMainWorld('claude', {
     restore: (p: string, versionId: string) => ipcRenderer.invoke(IPC.OFFICE_RESTORE, { path: p, versionId }),
     // After a restore, the editor holding the token reopens its file (EditorFrame).
     onChanged: (cb: (p: { path: string; token: string }) => void) => officePush(IPC.OFFICE_CHANGED, cb),
-    saveCopy: (token: string, mode: string, data?: string) => ipcRenderer.invoke(IPC.OFFICE_SAVE_COPY, { token, mode, data }),
+    saveCopy: (token: string, mode: string, data?: string | Uint8Array | ArrayBuffer) => ipcRenderer.invoke(IPC.OFFICE_SAVE_COPY, { token, mode, data }),
     // Office Home's row actions (card #143).
     rename: (p: string, newName: string) => ipcRenderer.invoke(IPC.OFFICE_RENAME, { path: p, newName }),
     duplicate: (p: string) => ipcRenderer.invoke(IPC.OFFICE_DUPLICATE, { path: p }),
