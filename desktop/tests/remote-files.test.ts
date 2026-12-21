@@ -51,6 +51,7 @@ import { registerIpcHandlers } from '../src/main/ipc-handlers';
 import { registerWithRuntime } from './helpers/register-ipc';
 import { RemoteServer } from '../src/main/remote-server';
 import { __resetProjectWatchersForTest, __setWatchGraceMsForTest, __watchersStartedForTest } from '../src/main/artifacts/project-watcher';
+import { decodeBinaryFrame } from '../src/shared/binary-frame';
 import { REMOTE_TEXT_PREVIEW_MAX_BYTES, REMOTE_BINARY_PREVIEW_MAX_BYTES } from '../src/shared/remote-file-limits';
 import { SIDECAR_SCHEMA_VERSION } from '../src/shared/artifacts/types';
 
@@ -594,5 +595,68 @@ describe('a path that climbs out of the folder is refused on both doors', () => 
     });
     expect(remote).toMatchObject({ ok: false, unsupported: true });
     expect(fs.readFileSync(path.join(root, 'notes.md'), 'utf8')).toBe(before);
+  });
+});
+
+// 2026-12-21 phone speed — file bytes as ONE binary frame on the same signed-in socket. The frame is produced by the channel's own
+// handler (readArtifactBytes), so every read guard above applies unchanged; these cases pin that, and that a page which never
+// declared `binary` at sign-in can never be handed a frame it would drop.
+describe('artifacts:read-binary {raw:true} over remote', () => {
+  /** A fake socket that keeps what the host sent as-is: strings (JSON) and binary frames apart. */
+  function binaryClient(binary: boolean) {
+    const sent: Array<string | Uint8Array> = [];
+    const ws: any = Object.assign(new EventEmitter(), { readyState: 1, send: (d: string | Uint8Array) => sent.push(d), close: vi.fn(), ping: vi.fn() });
+    return { sent, client: { id: `bin-${binary}`, ws, deviceId: 'phone-1', ip: '127.0.0.1', connectedAt: Date.now(), binary } };
+  }
+  async function ask(who: ReturnType<typeof binaryClient>, payload: any) {
+    const id = `phone-1:1:${++nextRequest}`;
+    await (server as any).handleMessage(who.client, JSON.stringify({ type: 'artifacts:read-binary', id, payload }));
+    return who.sent;
+  }
+
+  it('a page that declared binary gets exactly one binary frame: the file\'s own bytes, size and mtime, no base64', async () => {
+    const who = binaryClient(true);
+    const sent = await ask(who, { absolutePath: path.join(root, 'notes.md'), raw: true });
+    expect(sent).toHaveLength(1);
+    expect(typeof sent[0]).not.toBe('string');
+    const frame = decodeBinaryFrame(sent[0] as Uint8Array)!;
+    expect(frame.type).toBe('artifacts:read-binary:response');
+    expect(Buffer.from(frame.payload.bytes).toString()).toBe('# notes\n\nhello from the desktop\n');
+    expect(frame.payload).toMatchObject({ ok: true, size: fs.statSync(path.join(root, 'notes.md')).size });
+    expect(typeof frame.payload.mtimeMs).toBe('number');
+    expect(frame.payload.base64).toBeUndefined();
+  });
+
+  it('without raw, the same page still gets base64 in JSON (nothing changes for callers that never asked)', async () => {
+    const sent = await ask(binaryClient(true), { absolutePath: path.join(root, 'notes.md') });
+    expect(sent).toHaveLength(1);
+    expect(JSON.parse(sent[0] as string).payload.base64).toBe(Buffer.from('# notes\n\nhello from the desktop\n').toString('base64'));
+  });
+
+  it('a page that did NOT declare binary is never sent a binary frame, even if it asks for raw', async () => {
+    const sent = await ask(binaryClient(false), { absolutePath: path.join(root, 'notes.md'), raw: true });
+    expect(sent).toHaveLength(1);
+    expect(typeof sent[0]).toBe('string');
+    const reply = JSON.parse(sent[0] as string).payload;
+    expect(reply.base64).toBe(Buffer.from('# notes\n\nhello from the desktop\n').toString('base64'));
+    expect(reply.bytes).toBeUndefined();
+  });
+
+  it('every guard still applies to a raw read: secrets and too-large files answer as JSON, never bytes', async () => {
+    const who = binaryClient(true);
+    const refused = await ask(who, { absolutePath: path.join(root, '.env'), raw: true });
+    expect(JSON.parse(refused[0] as string).payload).toMatchObject({ ok: false, error: 'not-allowed' });
+    const big = path.join(root, 'report.pdf');
+    const tooLarge = await ask(who, { absolutePath: big, raw: true });
+    expect(JSON.parse(tooLarge[1] as string).payload).toMatchObject({ ok: false, error: 'too-large', sizeBytes: fs.statSync(big).size, limitBytes: REMOTE_BINARY_PREVIEW_MAX_BYTES });
+    // A phone cannot lift its ceiling by naming its own.
+    const lifted = await ask(who, { absolutePath: big, raw: true, maxBytes: 100 * 1024 * 1024 });
+    expect(JSON.parse(lifted[2] as string).payload).toMatchObject({ ok: false, error: 'too-large' });
+    expect(who.sent.every((f) => typeof f === 'string')).toBe(true);
+  });
+
+  it.skipIf(!canSymlink)('a symlink to a secret is refused for a raw read too', async () => {
+    const sent = await ask(binaryClient(true), { absolutePath: path.join(root, 'innocent-link.txt'), raw: true });
+    expect(JSON.parse(sent[0] as string).payload).toMatchObject({ ok: false, error: 'not-allowed' });
   });
 });

@@ -147,6 +147,22 @@ function withoutDiscardedRetryParts(events: TranscriptEvent[]): TranscriptEvent[
   return events.filter((_, index) => !removed.has(index));
 }
 
+/** Exactly the picture paths rebuildHistory would read for these events — the same events (retries it drops are dropped,
+ *  and the rebuild also reads those before a context clear, which it then discards) and the same fields (a user message's model copies when it has them, else its
+ *  attachments; a tool result's images) — so the resume path's preload (image-support preloadImages) reads no file the
+ *  rebuild would not, and holds no extra originals in memory. */
+export function rebuildImagePaths(events: TranscriptEvent[]): string[] {
+  const stream = withoutDiscardedRetryParts(events);
+  const out: string[] = [];
+  for (const e of stream) {
+    const d = (e as { data?: any }).data;
+    const list = e.type === 'user-message' ? (Array.isArray(d?.modelAttachments) ? d.modelAttachments : d?.attachments)
+      : e.type === 'tool-result' ? d?.images : null;
+    if (Array.isArray(list)) for (const p of list) if (typeof p === 'string') out.push(p);
+  }
+  return out;
+}
+
 export function rebuildHistoryWithOrigins(events: TranscriptEvent[], readImage?: RebuildImageReader, thinking?: RebuildThinking): {
   messages: ModelMessage[]; origins: Array<string[] | null>;
 } {

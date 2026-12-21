@@ -20,7 +20,9 @@ const TARGETS = new Set(['composer', 'terminal', 'chat', 'text-input', 'other'])
 const WINDOW_KINDS = new Set(['buddy-mascot', 'buddy-chat', 'buddy-bar']);
 
 interface CleanScript { it: string; iv: string; fn: string; src: string; pos: number; d: number; fl: number }
-interface CleanCtx { vis?: string; foc?: boolean; vm?: string; dlg?: boolean; scr?: boolean; dpr?: number; els?: number }
+interface CleanCtx { vis?: string; foc?: boolean; vm?: string; pane?: string; dlg?: boolean; scr?: boolean; dpr?: number; els?: number }
+/** The right-side panes App.tsx can name on <html data-pane>; anything else is dropped. */
+const PANES = new Set(['files', 'browser', 'game']);
 type CleanEntry =
   | { k: 'frame'; t: number; d: number; b: number; sl: number; rd: number; inp: boolean; sc: CleanScript[]; ctx: CleanCtx }
   | { k: 'task'; t: number; d: number; ctx: CleanCtx }
@@ -73,6 +75,7 @@ function cleanCtx(x: unknown): CleanCtx {
   if (x.vis === 'visible' || x.vis === 'hidden' || x.vis === 'prerender') out.vis = x.vis;
   if (typeof x.foc === 'boolean') out.foc = x.foc;
   if (typeof x.vm === 'string' && /^[a-z][a-z0-9-]{0,19}$/.test(x.vm)) out.vm = x.vm;
+  if (typeof x.pane === 'string' && PANES.has(x.pane)) out.pane = x.pane;
   if (typeof x.dlg === 'boolean') out.dlg = x.dlg;
   if (typeof x.scr === 'boolean') out.scr = x.scr;
   if (typeof x.dpr === 'number' && Number.isFinite(x.dpr) && x.dpr > 0.1 && x.dpr <= 16) out.dpr = Math.round(x.dpr * 100) / 100;

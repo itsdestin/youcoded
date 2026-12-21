@@ -13,11 +13,12 @@
 import { randomBytes } from 'node:crypto';
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
+import { types as utilTypes } from 'node:util';
 import { OFFICE_MAX_BYTES, type OfficeFile, type OfficeOpen, type OfficeSaveCopyResult, type OfficeStatus, type OfficeVersion } from '../../shared/office-types';
 import { authorizeArtifactWrite } from '../artifacts/write-authorization';
 import { log } from '../logger';
 import { saveEditorSettings } from './editor-settings';
-import { createOfficeCommands, OFFICE_COMMANDS } from './office-commands';
+import { createOfficeCommands, OFFICE_COMMANDS, type EditorBinData } from './office-commands';
 import { grantPicked } from './office-pictures';
 import { discardRecoveryFor, keepRecoveryIn, moveRecovery, offerRecovery, pruneRecovery } from './office-recovery';
 import type { createSessions, OfficeSession } from './office-sessions';
@@ -544,10 +545,11 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
   // Same checks as invoke: the token must be one this window opened.
   async function saveCopy(sender: OfficeSender, token: unknown, mode: unknown, data?: unknown): Promise<OfficeSaveCopyResult> {
     // The editor's own bytes, from an editor kept after a restore (EditorFrame): copied, never saved.
-    // WHY refused, not ignored, when not text: falling back to the working copy
-    // would put some other editor's document in the copy the person asked for.
-    if (data !== undefined && typeof data !== 'string') return { ok: false, message: MSG.refused };
-    const bin = data;
+    // WHY refused, not ignored, when neither text nor bytes: falling back to the working copy
+    // would put some other editor's document in the copy the person asked for. (Bytes since the
+    // editor's raw-bytes hand-over; the size cap is enforced where they are written.)
+    if (data !== undefined && typeof data !== 'string' && !utilTypes.isUint8Array(data) && !utilTypes.isAnyArrayBuffer(data)) return { ok: false, message: MSG.refused };
+    const bin = data as EditorBinData | undefined;
     const reg = deps.getSessions();
     const s = typeof token === 'string' ? reg?.get(token) : undefined;
     if (!reg || !s || s.senderId !== sender.id) return { ok: false, message: MSG.refused };

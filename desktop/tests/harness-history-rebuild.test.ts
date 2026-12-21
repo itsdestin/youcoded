@@ -11,7 +11,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { HarnessSession, type HarnessSessionOpts } from '../src/main/harness/harness-session';
-import { rebuildHistory, rebuildHistoryWithOrigins, restorePortableHistory, hasUnpairedToolCalls } from '../src/main/harness/history-rebuild';
+import { rebuildHistory, rebuildHistoryWithOrigins, restorePortableHistory, hasUnpairedToolCalls, rebuildImagePaths } from '../src/main/harness/history-rebuild';
 import { compactionSourceDigest } from '../src/main/harness/compaction-record';
 import { NativeHome } from '../src/main/native-home';
 import { SessionStore, type NativeSessionHeader } from '../src/main/harness/session-store';
@@ -945,5 +945,23 @@ describe('hasUnpairedToolCalls — the pairing test a restored checkpoint must p
       { role: 'assistant', content: 'done' },
     ] as any)).toBe(false);
     expect(hasUnpairedToolCalls([{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }] as any)).toBe(false);
+  });
+});
+
+describe('rebuildImagePaths', () => {
+  it('names exactly the pictures the rebuild reads: model copies over originals, not the originals', () => {
+    const ev = (uuid: string, type: string, data: any) => ({ type, sessionId: 's-1', uuid, timestamp: 0, data }) as any;
+    const events = [
+      ev('u0', 'user-message', { text: 'old', attachments: ['/p/before-clear.png'] }),
+      ev('c', 'context-clear', {}),
+      ev('u1', 'user-message', { text: 'look', attachments: ['/p/original.png'], modelAttachments: ['/cache/copy.png'] }),
+      ev('u2', 'user-message', { text: 'and this', attachments: ['/p/plain.jpg'] }),
+      ev('t1', 'tool-use', { toolUseId: 'x', toolName: 'Read', toolInput: {} }),
+      ev('r1', 'tool-result', { toolUseId: 'x', toolName: 'Read', toolResult: 'ok', images: ['/p/tool.png'] }),
+    ];
+    const read: string[] = [];
+    rebuildHistory(events, (p) => { read.push(p); return { ok: false, reason: 'missing' }; });
+    expect(rebuildImagePaths(events).sort()).toEqual([...read].sort());
+    expect(read).not.toContain('/p/original.png');
   });
 });

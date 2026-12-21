@@ -25,10 +25,10 @@ import type { ModelBinding } from '../../shared/provider-types';
 import { HarnessSession, type ModelFactory, type HarnessSessionOpts, type AcceptedHistorySnapshot } from './harness-session';
 import { helperCutOffNote } from './truncation-recovery';
 import type { AcceptedHistoryStore } from './accepted-history-store';
-import { rebuildHistoryWithOrigins, restorePortableHistory, hasUnpairedToolCalls } from './history-rebuild';
+import { rebuildHistoryWithOrigins, restorePortableHistory, hasUnpairedToolCalls, rebuildImagePaths } from './history-rebuild';
 import { compactionSourceDigest, withLiveCompactionOperation } from './compaction-record';
 import { PAGE_TURNS } from '../transcript-page';
-import { readImageFromDisk } from './image-support';
+import { preloadImages } from './image-support';
 import type { ModelAttachment } from './busy-message-boundary';
 import { SessionStore, validatedDeltaReferences, type NativeSessionListEntry } from './session-store';
 import { PermissionBroker } from './permission-broker';
@@ -3475,7 +3475,10 @@ export class NativeSessionHost extends EventEmitter {
     this.store.hydrateReferences(sessionId, persisted);
     // WHY the closure: the pixel gate is the SESSION's provider limits, and the
     // reader is the one place every resume path agrees on what is too big.
-    const readImage = (p: string) => readImageFromDisk(p, session.profileSnapshot.imageLimits);
+    // WHY preloaded (2026-12-21, card #378): the rebuild below is synchronous; reading every picture of the chat inside it
+    // froze the engine. preloadImages reads them first without blocking, and answers exactly like readImageFromDisk.
+    const readImage = await preloadImages(rebuildImagePaths(persisted), session.profileSnapshot.imageLimits, () => !current());
+    check();
     // WHY (thinking rule 7): plain-text thinking is rebuilt from the saved chat; the session says
     // whether this route and setting allow it (signed thinking comes back only from the private sidecar).
     const thinking = session.thinkingRebuildMode();

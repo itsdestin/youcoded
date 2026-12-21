@@ -1,7 +1,7 @@
 // ArtifactThumbnail — mini pre-render for an artifact card in Project View.
 // Strategy by file type:
-//   - Images (png/jpg/gif/webp/svg/bmp/ico/avif) → artifacts.read-binary IPC →
-//     blob: URL, the same path ImageView uses. NOT <img src="file://…"> — the
+//   - Images (png/jpg/gif/webp/svg/bmp/ico/avif) → thumbnails/image-thumbs.ts: read-binary IPC (raw bytes on
+//     the computer) → shrunk to a small WebP in a worker → shared, cached blob: URL. NOT <img src="file://…"> — the
 //     renderer origin (http in dev, app/asset in prod/Android) blocks file://
 //     subresources, so file:// thumbnails silently fell back to the letter
 //     glyph everywhere except a packaged file://-origin build.
@@ -15,6 +15,7 @@
 // by an IntersectionObserver so a project with hundreds of artifacts doesn't
 // issue hundreds of IPC reads on mount.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { thumbLoader } from './thumbnails/image-thumbs';
 import type { ArtifactRecord } from '../../shared/artifacts/types';
 import { MarkdownHeadPreview } from './HeadPreview';
 import { HTML_THUMBNAIL_CSP, previewFrameProps, withPolicyMeta } from './artifact-views/html-preview-csp';
@@ -108,33 +109,24 @@ export function ArtifactThumbnail({ artifact, projectPath, className = '', bgCla
     return () => obs.disconnect();
   }, [kind]);
 
-  // Image thumbnails: read bytes over the artifacts:read-binary IPC and show a
-  // blob: URL (mirrors useArtifactBytes / ImageView — see the header comment for
-  // why file:// doesn't work). Any failure (guarded path, too-large, orphan)
-  // falls back to the ext-letter glyph via imgFailed.
+  // Image thumbnails: a small preview made off the page's thread by the shared loader (thumbnails/image-thumbs.ts), which
+  // also limits how many are read at once and keeps finished previews, so reopening the pane is instant. WHY: each card
+  // used to read the whole picture as base64 and decode it on the page's thread, all at once (the Files pane froze with
+  // many pictures, 2026-12-21). Any failure (guarded path, too large, orphan) falls back to the ext-letter glyph via imgFailed.
+  // The loader owns the blob URLs (shared between cards), so a card never revokes one.
   useEffect(() => {
     if (kind !== 'image' || !inView || !absolutePath) return;
     let cancelled = false;
-    let url: string | null = null;
-    const readBinary = (window.claude as any)?.artifacts?.readBinary;
-    if (typeof readBinary !== 'function') { setImgFailed(true); return; }
-    readBinary(absolutePath)
-      .then((res: any) => {
+    // Abort tells the loader this card no longer waits: if no card does, the picture is not read (pane closed mid-queue).
+    const gone = new AbortController();
+    thumbLoader().load(absolutePath, ext, imageMime(ext), artifact.lastModified ?? '', gone.signal)
+      .then((url) => {
         if (cancelled) return;
-        if (res?.ok && typeof res.base64 === 'string') {
-          const bin = atob(res.base64);
-          const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-          url = URL.createObjectURL(new Blob([bytes], { type: imageMime(ext) }));
-          setImgUrl(url);
-        } else {
-          setImgFailed(true);
-        }
-      })
-      .catch(() => { if (!cancelled) setImgFailed(true); });
+        if (url) setImgUrl(url); else setImgFailed(true);
+      });
     return () => {
       cancelled = true;
-      if (url) URL.revokeObjectURL(url);
+      gone.abort();
       setImgUrl(null);
       setImgFailed(false);
     };

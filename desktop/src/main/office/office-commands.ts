@@ -1,6 +1,7 @@
 import { constants as fsc, promises as fsp } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { types as utilTypes } from 'node:util';
 import { EDITOR_BIN_MAX_BYTES, OFFICE_MAX_BYTES } from '../../shared/office-types';
 import { renameReplacing } from '../artifacts/cas-write';
 import { noteOwnWrite } from '../artifacts/project-watcher';
@@ -278,17 +279,49 @@ function toEditorError(e: unknown, cmd: string, filePath: string): Error {
   return new Error(verb ? `Office couldn't ${verb} this file.` : "Office couldn't finish that.");
 }
 
+/** The editor's document bytes as they cross the bridge: base64 text (every add-on up to v0.1.44) or
+ *  raw bytes (an add-on that advertises 'binBytes'). */
+export type EditorBinData = string | Uint8Array | ArrayBuffer;
+
+/**
+ * Turn what the frame sent into the bytes to write, enforcing the size cap WITHOUT allocating first.
+ * Returns null when it is neither text nor bytes (the caller refuses it).
+ * WHY bytes are accepted: a real workbook's Editor.bin is ~100 MB; as base64 text it was ~140 MB of
+ * string built byte-by-byte in the frame, copied through two process hops and decoded here, which
+ * froze the app on every autosave. Raw bytes skip the text entirely (measured 2026-12-21: the frame's
+ * string build alone was 6.4 s; the bytes path has none). WHY the text form stays: an add-on already
+ * installed still sends text, and must keep working until the pin moves.
+ * WHY a view over the received memory, not a copy: it is only written to disk.
+ */
+export function editorBinBytes(data: unknown, max: number): Buffer | null {
+  if (typeof data === 'string') {
+    // Checked on the string's length, before decoding (review P1-3): decoding a huge string would
+    // allocate the whole buffer first. base64 decodes to 3/4 of its length.
+    if ((data.length * 3) / 4 > max) throw userError(MSG.binTooLarge);
+    return Buffer.from(data, 'base64');
+  }
+  if (utilTypes.isUint8Array(data)) {
+    if (data.byteLength > max) throw userError(MSG.binTooLarge);
+    return Buffer.from(data.buffer as ArrayBuffer, data.byteOffset, data.byteLength);
+  }
+  if (utilTypes.isAnyArrayBuffer(data)) {
+    if (data.byteLength > max) throw userError(MSG.binTooLarge);
+    return Buffer.from(data as ArrayBuffer, 0, data.byteLength);
+  }
+  return null;
+}
+
 /** What "Save a copy…" can do for a document whose save failed. */
 export interface OfficeCopyRunner {
   /** Whether a copy can succeed: an edited Editor.bin exists and the last save did not fail
    *  in the translation itself (a copy would go through that same translation). */
   canCopy(token: string): boolean;
   /** Translate the document's current Editor.bin into `target`. Never touches the original.
-   *  `bin` (base64): translate these editor bytes instead, never stored as the session's
+   *  `bin` (base64 text or raw bytes): translate these editor bytes instead, never stored as the session's
    *  Editor.bin — an editor kept after a restore (EditorFrame) must not feed any save. */
-  saveCopy(token: string, target: string, bin?: string): Promise<void>;
+  saveCopy(token: string, target: string, bin?: EditorBinData): Promise<void>;
   /** Re-translate into the last copy's target if Editor.bin (or `bin`) changed since. null: no copy yet. */
-  saveCopyAgain(token: string, bin?: string): Promise<{ target: string; unchanged: boolean } | null>;
+  saveCopyAgain(token: string, bin?: EditorBinData): Promise<{ target: string; unchanged: boolean } | null>;
   /** Save As / Download as / Export to PDF: translate the document's current
    *  Editor.bin into `target`, in the format its name ends in. The document stays on its file. */
   saveAs(token: string, target: string, options?: SaveAsOptions): Promise<void>;
@@ -372,7 +405,9 @@ export function createOfficeCommands(deps: {
     throw userError(MSG.notFound);
   }
 
-  async function openFile(s: OfficeSession): Promise<string> {
+  // `asBytes`: the frame understands raw bytes (see editorBinBytes) — send the Editor.bin as it is
+  // instead of 140 MB of base64 text. Otherwise text, exactly as before.
+  async function openFile(s: OfficeSession, asBytes = false): Promise<string | Uint8Array> {
     await authorize(s);
     if (formatFor(s.path) === null) throw userError(MSG.unsupportedOpen);
     const info = await fsp.stat(s.path).catch((e: NodeJS.ErrnoException) => {
@@ -395,7 +430,8 @@ export function createOfficeCommands(deps: {
     await fsp.rm(path.join(s.temp, 'media'), { recursive: true, force: true });
     await fsp.rm(editorBin(s), { force: true });
     await convert(deps.root, s.path, editorBin(s), FORMAT.bin, jobsBase(s), abortOf(s).signal);
-    const b64 = (await fsp.readFile(editorBin(s))).toString('base64');
+    const raw = await fsp.readFile(editorBin(s));
+    const b64: string | Uint8Array = asBytes ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) : raw.toString('base64');
     // The editor now holds the file as it is on disk (a restored one included): saves may resume.
     replaced.delete(s);
     if (deps.onOpened) {
@@ -410,12 +446,12 @@ export function createOfficeCommands(deps: {
     return b64;
   }
 
-  async function writeEditorBin(s: OfficeSession, data: string, rev: number): Promise<string> {
+  async function writeEditorBin(s: OfficeSession, data: Buffer, rev: number): Promise<string> {
     // WHY write-then-rename even inside our own temp: a write cut off half-way must never leave
     // a half Editor.bin that the next save would translate over the user's real file.
     const tmp = `${editorBin(s)}.part`;
     try {
-      await fsp.writeFile(tmp, Buffer.from(data, 'base64'));
+      await fsp.writeFile(tmp, data);
       // The Editor.bin about to be replaced is the recovery journal's starting point.
       await beforeBinReplaced(s);
       await fsp.rename(tmp, editorBin(s));
@@ -434,11 +470,11 @@ export function createOfficeCommands(deps: {
 
   // A crash-recovery open (recovery_load): what openFile does, but from the journal's starting
   // point instead of the file — the editor then replays the edits the file never got.
-  async function recover(s: OfficeSession, id: unknown): Promise<unknown> {
+  async function recover(s: OfficeSession, id: unknown, asBytes = false): Promise<unknown> {
     await authorize(s);
     // A crash-recovery open is exactly when a cut-short save may have left a hidden folder.
     sweepStaleSaveDirsSoon(path.dirname(s.path), path.basename(s.path));
-    const r = await loadRecovery(s, id, binMax);
+    const r = await loadRecovery(s, id, binMax, asBytes);
     // Nothing to recover after all (discarded meanwhile, or unreadable): bridge.js opens the file.
     if (!r) throw userError(MSG.refused, true);
     replaced.delete(s);
@@ -571,13 +607,11 @@ export function createOfficeCommands(deps: {
   function dispatch(s: OfficeSession, cmd: string, args: Record<string, unknown>): Promise<unknown> {
     switch (cmd) {
       case 'open_file':
-        return enqueueOther(s, () => openFile(s));
+        return enqueueOther(s, () => openFile(s, args.bytes === true));
       case 'write_editor_bin': {
-        const data = args.data;
-        if (typeof data !== 'string') throw userError(MSG.refused);
-        // WHY checked on the string's length, before decoding (review P1-3): decoding a huge
-        // string would allocate the whole buffer first. base64 decodes to 3/4 of its length.
-        if ((data.length * 3) / 4 > binMax) throw userError(MSG.binTooLarge);
+        // Size-checked before anything is decoded or copied (editorBinBytes).
+        const data = editorBinBytes(args.data, binMax);
+        if (data === null) throw userError(MSG.refused);
         // Which edits these bytes hold: every batch received before them. Taken now, not
         // when the queue reaches it, because the editor keeps sending batches meanwhile.
         const rev = recoveryRev(s);
@@ -614,7 +648,7 @@ export function createOfficeCommands(deps: {
         return discardHeldRecovery(s.path).then(() => null);
       // In the queue, like open_file: it puts the recovered starting point into the session's temp.
       case 'recovery_load':
-        return enqueueOther(s, () => recover(s, args.id));
+        return enqueueOther(s, () => recover(s, args.id, args.bytes === true));
     }
     return enqueueOther(s, async () => {
       switch (cmd) {
@@ -654,13 +688,14 @@ export function createOfficeCommands(deps: {
   // WHY a private file for handed-in bytes: an editor kept after a restore shares
   // this session (and its Editor.bin) with any other editor of the same file in the window; its
   // old content must reach only the copy, never the Editor.bin the other editor's save translates.
-  async function withBin<T>(s: OfficeSession, bin: string | undefined, work: (file: string) => Promise<T>): Promise<T> {
+  async function withBin<T>(s: OfficeSession, bin: EditorBinData | undefined, work: (file: string) => Promise<T>): Promise<T> {
     if (bin === undefined) return work(editorBin(s));
-    if ((bin.length * 3) / 4 > binMax) throw userError(MSG.binTooLarge);
+    const bytes = editorBinBytes(bin, binMax);
+    if (bytes === null) throw userError(MSG.refused);
     const dir = await fsp.mkdtemp(path.join(jobsBase(s), 'copy-'));
     try {
       const file = path.join(dir, 'Editor.bin');
-      await fsp.writeFile(file, Buffer.from(bin, 'base64'));
+      await fsp.writeFile(file, bytes);
       // WHY media beside it: x2t finds a document's pictures in media/ next to the
       // Editor.bin it translates. The kept editor's pictures are the set put aside at the restore
       // (keepMedia) — the reloaded editor has rebuilt <temp>/media for the restored file since.
@@ -793,7 +828,7 @@ export function createOfficeCommands(deps: {
       const c = copyStateOf(s);
       return c.edited && !c.translateFailed;
     },
-    async saveCopyAgain(token: string, bin?: string): Promise<{ target: string; unchanged: boolean } | null> {
+    async saveCopyAgain(token: string, bin?: EditorBinData): Promise<{ target: string; unchanged: boolean } | null> {
       const s = deps.sessions.get(token);
       if (!s) throw new Error(MSG.refused);
       const last = copyStateOf(s).lastCopy;
@@ -855,7 +890,7 @@ export function createOfficeCommands(deps: {
         throw toEditorError(e, 'print_document', s.path);
       }
     },
-    async saveCopy(token: string, target: string, bin?: string): Promise<void> {
+    async saveCopy(token: string, target: string, bin?: EditorBinData): Promise<void> {
       const s = deps.sessions.get(token);
       if (!s) throw new Error(MSG.refused);
       if (closing) throw new Error(MSG.closing);

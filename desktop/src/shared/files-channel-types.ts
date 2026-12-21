@@ -50,7 +50,7 @@ export interface FilesChannelTypes {
   'artifacts:list-projects-index': { request: { withCounts?: boolean } | undefined; response: Answer<typeof listProjectsIndex> };
   /** `maxBytes` is set by the phone door's policy, never by a caller. */
   'artifacts:get': { request: { projectRoot: string; artifactId: string; full?: boolean; maxBytes?: number }; response: Answer<typeof ReadService.readArtifactText> };
-  'artifacts:read-binary': { request: { absolutePath: string; maxBytes?: number }; response: Answer<typeof ReadService.readArtifactBytes> };
+  'artifacts:read-binary': { request: { absolutePath: string; maxBytes?: number; raw?: boolean }; response: Answer<typeof ReadService.readArtifactBytes> };
   'artifacts:search-content': { request: { projectRoot: string; query: string }; response: Answer<typeof ReadService.searchArtifactContent> };
   'artifacts:check-existence': { request: { projectRoot: string; artifactIds: string[] }; response: Answer<typeof ReadService.checkArtifactExistence> };
   'artifacts:watch-project': { request: { projectRoot: string }; response: { ok: boolean; error?: string } };

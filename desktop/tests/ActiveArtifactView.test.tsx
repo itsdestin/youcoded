@@ -796,7 +796,7 @@ describe('read lifecycle through useArtifactContent', () => {
       }
       render(<ImgHost />);
       await settle(() => pending[0].resolve({ ok: true, content: null, orphan: false, binary: true, sizeBytes: 3, resolvedPath: '/home/u/notes/shot.png' }));
-      await waitFor(() => expect(readBinary).toHaveBeenCalledWith('/home/u/notes/shot.png'));
+      await waitFor(() => expect(readBinary).toHaveBeenCalledWith('/home/u/notes/shot.png', { raw: true }));
     });
 
     it('offers a phone Download of a too-large ../ file at the location the host judged', async () => {

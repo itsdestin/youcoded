@@ -72,6 +72,9 @@ export interface RemoteServices {
    *  socket (not the phone's connection) is closed. The pages:socket-* entries use it as the phone's side of "the owner
    *  hears its own socket" (the computer door's twin is the calling window, see pages/page-owner.ts). */
   pageSocketPush(event: PageSocketEvent): PushResult;
+  /** WHY (2026-12-21): true when THIS phone's page said at sign-in that it reads binary answer frames, so a handler may hand it raw
+   *  `bytes` (the socket sends them as one binary frame). Absent or false: answer in base64, as before. */
+  acceptsBinary?(): boolean;
   /** WHY (2026-10-01 one-core R3-8): the remote-access host this phone is talking to, for the read-only admin channels
    *  (config, client count, status, device list). The computer's door reads the same host through remote-admin.ts's bind. */
   host: RemoteHost;
