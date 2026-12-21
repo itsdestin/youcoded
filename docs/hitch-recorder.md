@@ -23,9 +23,9 @@ observers). No UI.
 | `main-stall` | `ms` maximum of histogram stall estimate and 1 s timer lateness (>= 100; see timing below), `resMs` sampler interval, `lastIpc` + `lastIpcAgoMs` (last request main started: a hint, only meaningful when `lastIpcAgoMs` is not much larger than `ms`), `sessions`, `windows` |
 | `minute` | `loop` {p50,p99,max ms of event-loop delay, `res` sampler interval}, `procs` {browser, gpu, utility, other: {n, ws MB, cpu %}; renderer: [{ws, cpu}] top 12}, `main` {rss, heapUsed, heapTotal, external, arrayBuffers MB}, `windows`, `sessions`, `rend` {frames, framesMs (50-100 ms frames), over (detail entries not written), dropped, rejected, entries}, `stalls`, `lost` |
 | `switch` | one per session switch in a window (see "Switch marks" below): `cause`, `vm`, `dk`, `str`, `cold`, `open`, `ff`, `st`, `end`, `interrupted`, `e1`, `e2`, `mut`, `ls`, `lsv`, `loaf`, `loafMs`, `ind`, `gap`, `drain`, `src` |
-| `startup` | `packaged` (boolean only: true = installed build, false = developer build; absent in files from before 2026-10-07), `main` {mark: ms since process start}, `loadedMs` (first window loaded), `renderer` {marks: yc:* ms, fcp} or null |
+| `startup` | `copy: true` on the copy a fresh file starts with after a rotation (same launch; read it for the build kind, never count it as a launch). `packaged` (boolean only: true = installed build, false = developer build; absent in files from before 2026-10-07), `main` {mark: ms since process start}, `loadedMs` (first window loaded), `renderer` {marks: yc:* ms, fcp} or null |
 
-`ctx` (only on a hitch, no layout reads): `vis`, `foc`, `vm` view mode, `dlg` a `[role=dialog]` exists, `scr` a full screen is
+`ctx` (only on a hitch, no layout reads): `vis`, `foc`, `vm` view mode, `pane` the open right-side pane (`files`/`browser`/`game`, from `<html data-pane>` set in `App.tsx`; absent when none), `dlg` a `[role=dialog]` exists, `scr` a full screen is
 open, `dpr`, `els` DOM element count (cached 10 s). (`[data-screen]` dialog names exist only in screenshot builds, so a dialog's
 name is not available in a normal build.)
 
@@ -37,7 +37,24 @@ dropped; `src` `^[\w.-]{1,60}\.(js|mjs)$`, `inline`, or `other`; event type, tar
 `vm` `^[a-z][a-z0-9-]{0,19}$`; marks `yc:*`; IPC channels `^[A-Za-z0-9_:.*-]{1,60}$` else `?`. Only scripts under the window's
 own app directory are named (anything else is `other`, no function name). User HTML (HtmlView/Pages: sandboxed `srcDoc`,
 opaque origin) and Office (sealed `office://<token>` origin) are cross-origin, so their scripts are not reported to this window.
-A suspend/resume (OS power events, or a gap/stall over a minute) is discarded, never recorded as a stall.
+A suspend/resume (OS power events, or a gap/stall over a minute) is discarded, never recorded as a stall. A WINDOW entry
+(frame, task, event) whose span comes within 10 s of an OS power event (suspend, resume, lock, unlock) is dropped too and
+counted in the minute line's `rend.slept` (2026-12-21: a lid-open after sleep was recorded as a 27 s freeze).
+
+**Whole-computer reading (`sys`, 2026-12-21, `hitch-system.ts`):** on every `minute` line and on any `main-stall`, `frame`,
+`task` or `event` of 1 s or more: `load` (1-minute load average; null on Windows), `cores`, `memFreeMB` (Linux: MemAvailable),
+`swapMB` (Linux only), and on Linux `psi` {cpu, mem, io}: the kernel's share of the last 10 s that some task waited for the
+processor, memory or disk. Read asynchronously every 5 s; a hitch carries the latest reading (up to 5 s old). Numbers only,
+never process names. High `psi.cpu` or `load` well above `cores` during a stall means the computer was busy, not the app stuck.
+
+**Script names are hidden in the installed app (verified 2026-12-21).** The installed app loads its page from `file://`, and
+Chromium omits every `scripts` entry of a long animation frame for a `file://` page (an opaque origin), in the main world and
+the preload's isolated world alike; `--allow-file-access-from-files` does not change it. The same page over `http://` (the
+developer build's Vite server) names them. So `sc` is ALWAYS empty in an installed build: a frame's `b` (blocking) says how much
+was the app's own code, `sl`/`rd` the browser's style and layout, and the rest of `d` was neither (drawing, waiting for the
+graphics process, or the computer being busy). The JS Self-Profiling API does work on a `file://` page served with a
+`Document-Policy: js-profiling` header (tested by intercepting `file:` with `protocol.handle`), but that changes how every app
+file is served and the production bundle is minified; not done.
 
 ## Switch marks (2026-10-05)
 

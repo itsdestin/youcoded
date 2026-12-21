@@ -1066,6 +1066,14 @@ function AppInner() {
   // The Browser panel (2026-10-13): the right slot's third occupant, same exclusivity.
   const browserPaneOpen = useBrowserRightPane(sessionId, activeDrawerOpen, gameState.panelOpen,
     () => sessionId && dispatchArtifact({ type: 'DRAWER_CLOSED', sessionId }), () => gameDispatch({ type: 'TOGGLE_PANEL' }));
+  // WHY (2026-12-21): the hitch recorder filed every freeze under "chat" because it only knew the view mode, so a freeze
+  // from the Files pane (pictures) was invisible in the owner's log. Which right-side pane is open is mirrored onto
+  // <html data-pane> (a fixed word, never a name or path) for the recorder's hitch-time context; it reads it only on a hitch.
+  const openPane = activeDrawerOpen ? 'files' : browserPaneOpen ? 'browser' : gameState.panelOpen ? 'game' : '';
+  useEffect(() => {
+    if (openPane) document.documentElement.dataset.pane = openPane;
+    else delete document.documentElement.dataset.pane;
+  }, [openPane]);
   // Gate on isLeader so only the first-launched window opens the lobby
   // socket — avoids duplicate presence for the same GitHub identity when
   // multiple peer windows are open. When detach isn't available (remote

@@ -729,6 +729,8 @@ export function installHitchRecorder(env: HitchEnv): { mode: string } | null {
     if (t - elsAt > 10_000) { elsAt = t; try { els = d.getElementsByTagName('*').length; } catch { els = 0; } }
     return {
       vis: d.visibilityState, foc: !!d.hasFocus(), vm: d.documentElement?.dataset?.viewMode,
+      // Which right-side pane is open (App.tsx sets <html data-pane>: files / browser / game), so a pane's freezes are not filed under "chat".
+      pane: d.documentElement?.dataset?.pane,
       dlg: !!d.querySelector('[role="dialog"]'), scr: !!d.querySelector('[data-screen-open="true"]'),
       dpr: env.window.devicePixelRatio, els,
     };
@@ -2526,8 +2528,9 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke('artifacts:get', { projectRoot, artifactId, full: opts?.full }),
     // Read a file as base64 — binary viewers (xlsx/docx/pdf/image) decode this
     // to bytes (renderer can't fetch a file:// URL from the http/app origin).
-    readBinary: (absolutePath: string) =>
-      ipcRenderer.invoke('artifacts:read-binary', { absolutePath }),
+    // `{ raw: true }`: the bytes themselves (a Uint8Array), not base64 — no encode in main, no decode loop here.
+    readBinary: (absolutePath: string, opts?: { raw?: boolean }) =>
+      ipcRenderer.invoke('artifacts:read-binary', opts?.raw === true ? { absolutePath, raw: true } : { absolutePath }),
     // Save a copy to THIS device — a remote-access channel (batch 3). The
     // desktop answers { ok:false, code:'not-remote' }: a file on this computer
     // is opened or revealed, never downloaded to itself. Declared so the shared
@@ -2711,7 +2714,7 @@ contextBridge.exposeInMainWorld('claude', {
     restore: (p: string, versionId: string) => ipcRenderer.invoke(IPC.OFFICE_RESTORE, { path: p, versionId }),
     // After a restore, the editor holding the token reopens its file (EditorFrame).
     onChanged: (cb: (p: { path: string; token: string }) => void) => officePush(IPC.OFFICE_CHANGED, cb),
-    saveCopy: (token: string, mode: string, data?: string) => ipcRenderer.invoke(IPC.OFFICE_SAVE_COPY, { token, mode, data }),
+    saveCopy: (token: string, mode: string, data?: string | Uint8Array | ArrayBuffer) => ipcRenderer.invoke(IPC.OFFICE_SAVE_COPY, { token, mode, data }),
     // Office Home's row actions (card #143).
     rename: (p: string, newName: string) => ipcRenderer.invoke(IPC.OFFICE_RENAME, { path: p, newName }),
     duplicate: (p: string) => ipcRenderer.invoke(IPC.OFFICE_DUPLICATE, { path: p }),
