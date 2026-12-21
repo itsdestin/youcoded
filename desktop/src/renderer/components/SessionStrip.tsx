@@ -264,23 +264,21 @@ export function StatusPill({ color, isActive, label, lastMessageAt }: { color: S
   // idle pill shows a time. The shared clock pauses with the window and in a hidden chat.
   const showAge = color === 'gray' && lastMessageAt != null && label == null;
   const now = useSecondsTick(showAge);
-  const age = showAge ? formatIdleAge(now - lastMessageAt!) : '';
+  // WHY "10m idle", time first in the pill's own text style (Destin, 2026-12-21: "put the m/d in the same style
+  // as the idle text but right before. so it reads like 10m idle, 2d idle"). Replaces the dot-and-dimmer look.
+  const text = label ?? (showAge ? `${formatIdleAge(now - lastMessageAt!)} ${STATUS_LABEL[color].toLowerCase()}` : STATUS_LABEL[color]);
   return (
     <span className={`shrink-0 inline-flex items-center gap-1 pl-1 pr-1.5 py-0.25 rounded-full border text-4xs leading-none text-fg-2 ${STATUS_PILL[color]}`}>
       <SessionDot color={color} isActive={isActive} />
-      {label ?? STATUS_LABEL[color]}
-      {/* WHY a drawn dot and a dimmer time (idle-pill deck C-1, Destin 2026-12-13): picked "time dimmer" but asked
-          for "a clearer divider dot thing between the idle text and time"; the typed "·" read too faint at this size. */}
-      {age && <span aria-hidden className="w-[3px] h-[3px] rounded-full bg-fg-muted shrink-0" />}
-      {age && <span className="text-fg-muted">{age}</span>}
+      {text}
     </span>
   );
 }
 
-/** "10m", "3h", "2d" — short so the pill never pushes the name off a phone row. Under a minute: nothing. */
+/** "10m", "3h", "2d" — short so the pill never pushes the name off a phone row. Days all the way past a week.
+ *  WHY at least 1m (Destin, 2026-12-21: "just show 1m immediately? no bare idle or 0m"). */
 export function formatIdleAge(ms: number): string {
-  const mins = Math.floor(ms / 60000);
-  if (mins < 1) return '';
+  const mins = Math.max(1, Math.floor(ms / 60000));
   if (mins < 60) return `${mins}m`;
   const hours = Math.floor(mins / 60);
   if (hours < 24) return `${hours}h`;
