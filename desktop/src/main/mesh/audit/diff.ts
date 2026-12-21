@@ -2,7 +2,7 @@
 // WHY an item that was `unstable` counts as a difference: "no quiet wrong answers". A number taken while the app was changing it proves nothing, so it is reported and the run is repeated.
 import type { Audit, AuditChat, AuditProject, AuditVersion } from './audit';
 
-interface Difference { kind: 'chat-only-a' | 'chat-only-b' | 'chat-differs' | 'project-only-a' | 'project-only-b' | 'project-differs' | 'unstable' | 'room-differs' | 'disk-behind'; id: string; detail: string }
+interface Difference { kind: 'chat-only-a' | 'chat-only-b' | 'chat-differs' | 'project-only-a' | 'project-only-b' | 'project-differs' | 'unstable' | 'room-differs' | 'disk-behind' | 'repeated-prompt'; id: string; detail: string }
 export interface AuditDiff { same: boolean; differences: Difference[] }
 
 const short = (s: string): string => (s.length > 12 ? s.slice(0, 12) : s);
@@ -55,6 +55,8 @@ export function diffAudits(a: Audit, b: Audit): AuditDiff {
   for (const [side, au] of [['A', a], ['B', b]] as const) {
     // WHY: equal stores can still hide a device whose own transcript file is behind the store (run 10)
     for (const c of au.chats) if (c.disk && c.disk.messages < c.disk.mainMessages) d.push({ kind: 'disk-behind', id: c.chat, detail: `on ${side} the app's transcript file has ${c.disk.messages} messages but the chat's newest version has ${c.disk.mainMessages} (${c.disk.mainMessages - c.disk.messages} missing from the file)` });   // WHY messages only (run 14): a missing bookkeeping line is not a lost turn
+    // WHY (run 19): equal counts on both devices say nothing about a prompt that one device's file holds twice
+    for (const c of au.chats) if (c.disk?.repeated) d.push({ kind: 'repeated-prompt', id: c.chat, detail: `on ${side} the app's transcript file holds ${c.disk.repeated} of the person's prompts more than once` });
     for (const c of au.chats) if (c.unstable) d.push({ kind: 'unstable', id: c.chat, detail: `chat was changing while ${side} was read: run the audit again` });
     for (const p of au.projects) if (p.unstable) d.push({ kind: 'unstable', id: p.project, detail: `project was changing while ${side} was read: run the audit again` });
   }

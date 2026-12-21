@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cc, nl } from '../../src/main/mesh/store/fixtures';
+import { repeatedPromptsOf } from '../../src/main/mesh/store/file-messages';
 import { serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -66,6 +67,25 @@ describe('lines the old holder writes after its seal', () => {
         expect(main.lines, `${d.name}: the main head is the sealed head (the point the taker chose), not longer`).toBe(5);
         expect((await d.svc.chats()).filter((x) => x.chatId !== CHAT && x.chatId.includes(SESSION.slice(0, 8))), `${d.name}: no other chat appeared`).toEqual([]);
       }
+    }, 300_000);
+  }
+
+  // two-computer run 19: the desktop held the chat, the person sent a prompt there 0.4 s after the laptop pressed Continue here, and it was reported twice on the desktop. Claude Code wrote it once; this pins that no part of
+  // the move (the seal, the takeover, the labelled side version, either order) writes a second copy of the prompt into ANY device's transcript file, and that the file's own line stays the one Claude Code wrote.
+  for (const when of ['before-takeover', 'after-takeover'] as const) {
+    it(`a prompt sent on the old holder just as the other device pressed (${when}) is in the holder's own file exactly once, untouched by the move, and in no device's file twice`, async () => {
+      const late = [cc.user('LATE-MSG reply exactly LATE-OK', { sessionId: SESSION }), cc.block('hLATE', 'end_turn', 'text', { sessionId: SESSION }), cc.bookkeeping('last-prompt')];
+      const { A, B } = await movedTwo([...done(1), ...done(2)], late, when);
+      const heldFile = fs.readFileSync(fileOf(A));                                // what Claude Code wrote on the holder, before anything else happens
+      await settle(A, B);
+      expect(fs.readFileSync(fileOf(A)).equals(heldFile), 'the move never rewrites the old holder\'s own file').toBe(true);
+      for (const d of [A, B]) {
+        for (const f of fs.readdirSync(d.claudeDir, { recursive: true, encoding: 'utf8' }).filter((n) => n.endsWith('.jsonl'))) {
+          expect(await repeatedPromptsOf(path.join(d.claudeDir, f)), `${d.name}: ${f} holds no prompt twice`).toBe(0);
+        }
+      }
+      const once = fs.readFileSync(fileOf(A), 'utf8').split('\n').filter((l) => l.includes('"type":"user"') && l.includes('LATE-MSG'));
+      expect(once, 'the holder\'s file has the late prompt once as a user line').toHaveLength(1);
     }, 300_000);
   }
 

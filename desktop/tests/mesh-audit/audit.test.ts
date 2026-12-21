@@ -71,6 +71,22 @@ describe('mesh audit', () => {
     fs.writeFileSync(f, Buffer.concat([Buffer.concat(lines('claude-code:c1', 4)), Buffer.from('{"type":"cost-state","x":1}\n{"type":"cost-state","x":2}\n')]));   // as many lines as the store, but one message short
     expect(diffAudits(x, await audit(b.mesh, { chatRoots: [roots] })).differences.map((d) => d.kind)).toEqual(['disk-behind']);
   });
+  // run 19: a late prompt was reported twice on one device. The two stores can agree while one device's file holds a prompt twice, so the audit looks inside each file
+  it('a prompt written twice in one device\'s transcript file is reported, while a last-prompt line, a re-typed message and a tool result are not', async () => {
+    const a = await device({ 'claude-code:c1': 5 }); const b = await device({ 'claude-code:c1': 5 });
+    const roots = tmp('audit-roots-'); const proj = path.join(roots, 'proj'); fs.mkdirSync(proj);
+    const f = path.join(proj, 'c1.jsonl'); const five = Buffer.concat(lines('claude-code:c1', 5));
+    const user = (uuid: string, parent: string | null, text: unknown): Buffer => Buffer.from(`${JSON.stringify({ type: 'user', uuid, parentUuid: parent, message: { role: 'user', content: text } })}\n`);
+    const x = await audit(a.mesh);
+    // not duplicates: Claude Code's own last-prompt line repeats the words; the same words typed again later follow a different earlier line; a tool result is not typed
+    fs.writeFileSync(f, Buffer.concat([five, user('u1', 'p0', 'LATE-OK?'), Buffer.from('{"type":"last-prompt","lastPrompt":"LATE-OK?"}\n'), user('u2', 'p1', 'LATE-OK?'), user('r1', 'u2', [{ type: 'tool_result', content: 'x' }]), user('r2', 'u2', [{ type: 'tool_result', content: 'x' }])]));
+    expect(diffAudits(x, await audit(b.mesh, { chatRoots: [roots] }))).toEqual({ same: true, differences: [] });
+    // duplicates: the same words right after the same earlier line (written again under a new id), and the same line id written twice
+    fs.writeFileSync(f, Buffer.concat([five, user('u1', 'p0', 'LATE-MSG'), user('u1b', 'p0', 'LATE-MSG'), user('u9', 'u1b', 'again'), user('u9', 'u1b', 'again')]));
+    const r = diffAudits(x, await audit(b.mesh, { chatRoots: [roots] }));
+    expect(r.differences.map((d) => d.kind)).toContain('repeated-prompt');
+    expect(r.differences.map((d) => d.detail).join('\n')).toMatch(/on B .* 2 of the person's prompts more than once/);
+  });
   // review of run 14: a message typed while Claude was working is saved as an attachment line; a file without it has lost something the person wrote
   it('a message typed while Claude was working counts: a file that has it is fine, a file that lacks it is reported', async () => {
     const queued = Buffer.from(JSON.stringify({ type: 'attachment', uuid: 'q1', sessionId: 's', attachment: { type: 'queued_command', commandMode: 'prompt', prompt: 'typed while busy' } }) + '\n');

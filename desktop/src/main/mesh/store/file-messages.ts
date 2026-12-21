@@ -41,6 +41,36 @@ export async function messageLinesOf(file: string, runtime: 'claude-code' = 'cla
 }
 
 /**
+ * How many of the person's prompts a transcript file holds MORE THAN ONCE: the same line id twice, or the same text right after the same earlier line (a prompt written twice, once by Claude Code and once by a move,
+ * a seal or a re-send). A person who types the same words again later is not counted (the earlier line differs). 0 when the file is gone or unreadable.
+ * WHY (two-computer run 19): the audit compared counts and hashes between devices, so a duplicate on ONE side that the other side did not have was reported as a match only if the counts happened to agree, and it never looked inside a
+ * single file at all. `last-prompt` lines and tool results are not prompts and are ignored (a `last-prompt` line repeats the text of the prompt it follows, which looked like a duplicate by eye).
+ */
+export async function repeatedPromptsOf(file: string): Promise<number> {
+  const seen = new Set<string>(); let dup = 0; let rest: Buffer = Buffer.alloc(0);
+  const look = (line: Buffer): void => {
+    if (line.length > 4 << 20 || !line.includes('"user"')) return;
+    let o: { type?: unknown; uuid?: unknown; parentUuid?: unknown; message?: { content?: unknown } };
+    try { o = JSON.parse(line.toString('utf8')); } catch { return; /* benign: a line that is not JSON is not a prompt */ }
+    if (o?.type !== 'user') return;
+    const c = o.message?.content;
+    const text = typeof c === 'string' ? c : Array.isArray(c) && c.every((b) => (b as { type?: unknown })?.type === 'text') ? c.map((b) => String((b as { text?: unknown }).text ?? '')).join('') : null;
+    if (text === null || text === '') return;   // a tool result or an empty line: not something the person typed
+    const keys = [typeof o.uuid === 'string' ? `id:${o.uuid}` : '', `after:${String(o.parentUuid ?? '')}:${text}`].filter(Boolean);
+    if (keys.some((k) => seen.has(k))) dup++;
+    for (const k of keys) seen.add(k);
+  };
+  try {
+    for await (const chunk of fs.createReadStream(file)) {
+      const b = Buffer.concat([rest, chunk as Buffer]); let from = 0;
+      for (let i = b.indexOf(10, from); i >= 0; i = b.indexOf(10, from)) { look(b.subarray(from, i)); from = i + 1; }
+      rest = b.subarray(from);
+    }
+  } catch { return 0; /* benign: an unreadable or missing file shows nothing */ }
+  return dup;
+}
+
+/**
  * Where a STOPPED turn ends in lines [from, to) of a stored version, or null. A stopped turn is the person's prompt, Claude's cut-off reply (maybe nothing) and the interrupt line Claude Code writes when Stop is pressed: the
  * last conversation line in the range is that interrupt. The store cannot confirm such a reply end (nothing follows it), yet it is the end of a turn the person has seen and stopped. Returns the 0-based position of the interrupt line.
  * WHY (Destin, Dec 17: a stopped message stays in the chat after a move): a move's point is the last CONFIRMED reply end, which dropped this turn; the point now reaches through it.

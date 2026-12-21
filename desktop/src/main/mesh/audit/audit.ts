@@ -23,11 +23,11 @@ import { CarrierGit } from '../files/git-run';
 import { neverSyncRule } from '../files/inbound';
 import { ProjectIds } from '../files/project-ids';
 import { ChatStore } from '../store/store';
-import { messageLinesOf, queuedPromptsInStore } from '../store/file-messages';
+import { messageLinesOf, queuedPromptsInStore, repeatedPromptsOf } from '../store/file-messages';
 
 export interface AuditVersion { version: string; lines: number; convLines: number; head: string; convHead: string; parent: string | null; damaged: string | null; unstable?: true }
 /** What the app's own transcript FILES for one chat hold on this device, against the chat's main version in the store. Only present when the audit was given the app's chat folders. */
-interface AuditDisk { /** transcript files found for the chat (its own id, and any file the chat was placed under as a fresh id) */ files: number; /** whole lines in the longest of them */ lines: number; /** lines in the store's main version (the most lines; ties: lowest version id) */ mainLines: number; /** messages (people's and Claude's, not bookkeeping lines) in the file with the most */ messages: number; /** messages in the store's version with the most */ mainMessages: number }
+interface AuditDisk { /** transcript files found for the chat (its own id, and any file the chat was placed under as a fresh id) */ files: number; /** whole lines in the longest of them */ lines: number; /** lines in the store's main version (the most lines; ties: lowest version id) */ mainLines: number; /** messages (people's and Claude's, not bookkeeping lines) in the file with the most */ messages: number; /** messages in the store's version with the most */ mainMessages: number; /** prompts the file holds more than once (same line id, or same words after the same earlier line); absent or 0 when none */ repeated?: number }
 export interface AuditChat { /** messages typed while Claude was working in the chat's fullest version (only when the audit looks at transcript files) */ queued?: number; chat: string; runtime: string | null; versions: AuditVersion[]; disk?: AuditDisk; /** one hash over every version's id, line count and head: equal on two devices means the same history */ chain: string; unstable?: true }
 export interface AuditProject {
   project: string;
@@ -146,7 +146,9 @@ async function addDisk(meshDir: string, roots: string[], chats: AuditChat[]): Pr
     let messages = 0; for (const f of files) messages = Math.max(messages, await messageLinesOf(f));
     // WHY the main line's messages, not the most any version holds (run 18): a stopped prompt's cut-off turn is kept in the store as an older version with more messages and fewer lines; the app's file (the main line, whole) was reported behind it
     const mainMessages = main.convLines + (c.queued ?? 0);
-    c.disk = { files: files.length, lines, mainLines: main.lines, messages, mainMessages };
+    // WHY (run 19): a prompt written twice on ONE device is invisible to a two-device comparison; look inside each file
+    let repeated = 0; for (const f of files) repeated = Math.max(repeated, await repeatedPromptsOf(f));
+    c.disk = { files: files.length, lines, mainLines: main.lines, messages, mainMessages, ...(repeated ? { repeated } : {}) };
   }
 }
 
