@@ -2562,9 +2562,8 @@ contextBridge.exposeInMainWorld('claude', {
     onSocketEvent: (cb: (e: unknown) => void) => { const h = (_e: unknown, ev: unknown) => cb(ev); ipcRenderer.on(IPC.PAGES_SOCKET_EVENT, h); return () => ipcRenderer.removeListener(IPC.PAGES_SOCKET_EVENT, h); },
   },
   // Document comments (T3, design docs/active/specs/2026-09-26-doc-comments-
-  // build-design.md §1.6). Channel strings are inlined (preload cannot import
-  // ./doc-comments/ipc-channels.ts — Electron's sandboxed preload forbids a
-  // relative import), same convention as the git/artifacts namespaces above.
+  // build-design.md §1.6). Channel strings are inlined, as in the git and artifacts
+  // namespaces above (Electron's sandboxed preload forbids a relative import).
   // Every call sends ONE object argument (never positional args) so main's
   // handler can destructure `{path, ...}` uniformly — reply/resolve/reopen/
   // move all carry `path`, containment-checked identically to add's own

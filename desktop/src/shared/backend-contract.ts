@@ -834,6 +834,8 @@ export const IPC = {
   ARTIFACTS_GET: 'artifacts:get',
   ARTIFACTS_IMPORT_FILE: 'artifacts:import-file',
   ARTIFACTS_INCLUDE_EXTERNAL: 'artifacts:include-external',
+  // Two concepts, never merged: list-project is the files the assistant made or edited (tracked
+  // records); list-all-files is every document in the project folder on disk.
   ARTIFACTS_LIST_ALL_FILES: 'artifacts:list-all-files',
   ARTIFACTS_LIST_FOLDER: 'artifacts:list-folder',
   ARTIFACTS_LIST_PROJECT: 'artifacts:list-project',
@@ -899,8 +901,8 @@ export const IPC = {
 
 // ── The channel table's entry shape ────────────────────────────────────────────
 
-/** handle = request/response; on = fire-and-forget request; push = main → renderer event (no handler). */
-type ChannelKind = 'handle' | 'on' | 'push';
+/** handle = request/response; on = fire-and-forget request. Pushes have no entry. */
+type ChannelKind = 'handle' | 'on';
 
 /** What the phone door answers when it refuses a channel (replaces today's per-case refusals).
  *  reply = a fixed answer; unsupported = the generic "not available over remote" answer;

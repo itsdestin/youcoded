@@ -1,4 +1,5 @@
 import { describe, test, it, expect } from 'vitest';
+import { IPC } from '../src/shared/backend-contract';
 import fs from 'fs';
 import path from 'path';
 // WHY: readSourceFile aliases guard-scope's readSource (CRLF-normalising) — the
@@ -532,14 +533,8 @@ describe('performance:* and app:restart parity', () => {
 const konstOf = (channel: string) => channel.toUpperCase().replace(/[:-]/g, '_');
 
 describe('artifact IPC parity', () => {
-  // Dynamically read the ipc-channels.ts file and extract the channel values
-  const ipcChannelsSource = readSourceFile(
-    path.join(__dirname, '../src/main/artifacts/ipc-channels.ts'));
-  // Extract all string values from ARTIFACT_IPC object (pattern: : 'channel-name')
-  const channelMatches = [...ipcChannelsSource.matchAll(/'([^']+)'/g)];
-  const channels = channelMatches
-    .map(m => m[1])
-    .filter((v, i, a) => a.indexOf(v) === i); // deduplicate
+  // artifacts:download is the phone's own file save, not part of this family's bridge.
+  const channels = Object.values(IPC).filter((v) => v.startsWith('artifacts:') && v !== 'artifacts:download');
 
   // Resolve paths relative to the desktop directory (where vitest is invoked from)
   const preload = readSourceFile('src/main/preload.ts');
@@ -1232,19 +1227,19 @@ describe('docComments:* IPC parity', () => {
   const server = readSourceFile(path.join(__dirname, '../src/main/remote-server.ts'));
 
   const channels: Array<[string, string]> = [
-    ['docComments:list', 'DOC_COMMENTS_IPC.LIST'],
-    ['docComments:add', 'DOC_COMMENTS_IPC.ADD'],
-    ['docComments:reply', 'DOC_COMMENTS_IPC.REPLY'],
-    ['docComments:resolve', 'DOC_COMMENTS_IPC.RESOLVE'],
-    ['docComments:reopen', 'DOC_COMMENTS_IPC.REOPEN'],
-    ['docComments:move', 'DOC_COMMENTS_IPC.MOVE'],
+    ['docComments:list', 'IPC.DOC_COMMENTS_LIST'],
+    ['docComments:add', 'IPC.DOC_COMMENTS_ADD'],
+    ['docComments:reply', 'IPC.DOC_COMMENTS_REPLY'],
+    ['docComments:resolve', 'IPC.DOC_COMMENTS_RESOLVE'],
+    ['docComments:reopen', 'IPC.DOC_COMMENTS_REOPEN'],
+    ['docComments:move', 'IPC.DOC_COMMENTS_MOVE'],
     // Edit/delete build (2026-09-28, design doc §"Edit and delete").
-    ['docComments:edit', 'DOC_COMMENTS_IPC.EDIT'],
-    ['docComments:edit-reply', 'DOC_COMMENTS_IPC.EDIT_REPLY'],
-    ['docComments:delete', 'DOC_COMMENTS_IPC.DELETE'],
-    ['docComments:delete-reply', 'DOC_COMMENTS_IPC.DELETE_REPLY'],
-    ['docComments:watch', 'DOC_COMMENTS_IPC.WATCH'],
-    ['docComments:unwatch', 'DOC_COMMENTS_IPC.UNWATCH'],
+    ['docComments:edit', 'IPC.DOC_COMMENTS_EDIT'],
+    ['docComments:edit-reply', 'IPC.DOC_COMMENTS_EDIT_REPLY'],
+    ['docComments:delete', 'IPC.DOC_COMMENTS_DELETE'],
+    ['docComments:delete-reply', 'IPC.DOC_COMMENTS_DELETE_REPLY'],
+    ['docComments:watch', 'IPC.DOC_COMMENTS_WATCH'],
+    ['docComments:unwatch', 'IPC.DOC_COMMENTS_UNWATCH'],
   ];
 
   for (const [ch, constant] of channels) {

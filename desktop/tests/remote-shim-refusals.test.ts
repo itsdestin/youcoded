@@ -98,7 +98,7 @@ describe('remote-shim — rejecting failures', () => {
     for (const [c, constant] of [['remote:set-password', 'REMOTE_SET_PASSWORD'], ['remote:set-config', 'REMOTE_SET_CONFIG'],
       ['remote:devices:rename', 'REMOTE_DEVICES_RENAME'], ['remote:devices:unpair', 'REMOTE_DEVICES_UNPAIR']])
       if (new RegExp(`name: IPC\\.${constant}, kind: 'handle', remoteAllowed: false, refusal: hostAdminRefusal`).test(adminEntries)) out.add(c);
-    if (read('../src/main/ipc/doc-comments.ts').includes('DOC_COMMENTS_IPC.WATCH')) { out.add('docComments:watch'); out.add('docComments:unwatch'); }
+    if (read('../src/main/ipc/doc-comments.ts').includes('IPC.DOC_COMMENTS_WATCH')) { out.add('docComments:watch'); out.add('docComments:unwatch'); }
     if (read('../src/main/ipc/appearance.ts').includes('name: IPC.THEME_LIST')) out.add('theme:list');
     if (read('../src/main/ipc/appearance.ts').includes('name: IPC.APPEARANCE_GET_FAVORITE_THEMES')) out.add('appearance:get-favorite-themes');
     if (read('../src/main/ipc/ui.ts').includes('name: IPC.COMMANDS_LIST')) out.add('commands:list');

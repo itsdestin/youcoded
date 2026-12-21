@@ -133,7 +133,6 @@ import { setPermissionOverridesSink } from './prefs-service';
 import { withResumeModel } from './conversations/resume-model';
 import type { SessionInfo } from '../shared/types';
 import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/session-capabilities';
-import { ARTIFACT_IPC } from './artifacts/ipc-channels';
 import { createPublish } from './publish';
 import { rendererGeneration, sendToRenderer } from './renderer-recovery';
 import { SessionLiveFacts } from './session-live';
@@ -2545,7 +2544,7 @@ export function registerIpcHandlers(
     for (const id of subscriberIds) {
       try {
         const wc = byId(id);
-        if (wc && !wc.isDestroyed()) wc.send(ARTIFACT_IPC.CHANGED, evt);
+        if (wc && !wc.isDestroyed()) wc.send(IPC.ARTIFACTS_CHANGED, evt);
       } catch { /* a window closing mid-send must not cost the others their event */ }
     }
     // A phone subscribed over remote access (remote-server.ts watch-project)
@@ -2553,7 +2552,7 @@ export function registerIpcHandlers(
     // updated while the assistant worked (contract row R12). Every consumer
     // filters on its own projectRoot, so an unrelated root costs one dropped
     // message.
-    remoteServer?.broadcast({ type: ARTIFACT_IPC.CHANGED, payload: evt });
+    remoteServer?.broadcast({ type: IPC.ARTIFACTS_CHANGED, payload: evt });
     // A change under a known project's Pages/ is a pages change too (F8).
     getPagesService()?.onProjectChange(evt);
   });
