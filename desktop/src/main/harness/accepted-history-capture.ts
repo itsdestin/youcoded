@@ -15,7 +15,7 @@
 export type AttemptId = number;
 
 /** What the last history-wide rewrite did, so the store can rebuild the CURRENT history.
- *  'pruned' is no longer written; old saved checkpoints still carry it. */
+ *  'pruned' is only ever read: older saved checkpoints carry it. */
 export type AcceptedHistoryTransformation =
   | { kind: 'pruned' }
   | { kind: 'summary'; summaryEventUuid: string };

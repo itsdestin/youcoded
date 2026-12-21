@@ -889,19 +889,9 @@ export class HarnessSession extends EventEmitter {
   // state — NOT persisted transcript. seedHistory() clears both on resume.
   private toolByName: Map<string, NativeTool>;
   private readRegistry = new Map<string, string>();  // canonical path → content fingerprint at last Read (tools/file-fingerprint.ts)
-  /** G-11 (2026-08-26 tools investigation) — what Read has already served this
-   *  session (`path|offset|limit` → fingerprint + which call). Only after
-   *  verifying current bytes does Read say "the content you already have is current"
-   *  instead of the content. That sentence is only true while the earlier
-   *  result is still in the model's view, so this is cleared at EVERY site that
-   *  discards or shrinks history: seedHistory (resume), clearHistory (/clear),
-   *  maybeCompact and compactNow.
-   *  Same KNOWN GAP as shownImages below: fitToContext trims the OUTGOING
-   *  request without touching `this.history`, so on a very small context window
-   *  a Read result can scroll out of view while this map still vouches for it.
-   *  Compaction fires at 75% of the window, well before fitToContext has to
-   *  trim, so in practice the map is cleared first; the residual exposure is
-   *  the same narrow tiny-window case documented for shownImages. */
+  /** What Read already served this session (`path|offset|limit`), so a repeat can say "still current".
+   *  Clear it wherever history is cut or replaced, or Read vouches for text the model no longer sees.
+   *  fitToContext trims only the outgoing request, so on a tiny window that can briefly happen. */
   private servedReads = new Map<string, ServedRead>();
   /** Skill repeat guard (ToolContext.servedSkills): cleared wherever servedReads is, same reason. */
   private servedSkills = new Set<string>();
@@ -1840,7 +1830,7 @@ export class HarnessSession extends EventEmitter {
    *  `this.history` itself is untouched — so an image can drop out of what the
    *  model actually sees while the dedupe cache still vouches for it — so the
    *  fitted window is reconciled against that cache before it is returned
-   *  (reconcileShownImages; the shownImages field comment has the history). */
+   *  (reconcileShownImages). */
   private fitToContext(messages: ModelMessage[]): ModelMessage[] {
     // The emergency floor. Since 2026-09-10 (cache follow-ups item 2) the
     // compaction trigger is derived from THIS budget and sits below it, so in
@@ -1921,7 +1911,8 @@ export class HarnessSession extends EventEmitter {
    *  Rather than dropping the tool result (which leaves the model staring at its
    *  own unanswered request — it just re-runs the same call until the doom-loop
    *  guard trips) we keep the PAIR intact and shrink the result's text to the
-   *  budget.    *
+   *  budget.
+   *
    *  Returns [user?, assistant(tool-call), tool(truncated)] — a valid window that
    *  preserves the pairing invariant the front trim exists to protect. */
   private salvageOversizedTail(messages: ModelMessage[], budgetTokens: number, systemTokens: number): ModelMessage[] {
