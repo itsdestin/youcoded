@@ -4,7 +4,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { atomicWrite } from '../src/main/atomic-write';
+import { atomicWrite, atomicWriteSync } from '../src/main/atomic-write';
 
 let dir: string;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-atomic-')); });
@@ -53,5 +53,18 @@ describe('atomicWrite when the rename is briefly refused (Windows)', () => {
       await expect(atomicWrite(target, 'two')).rejects.toThrow(/EPERM/);
       expect(fs.readdirSync(dir)).toEqual(['file.json']); // no temp file left behind
     } finally { spy.mockRestore(); fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('writing over an existing file', () => {
+  it.each([['atomicWrite', atomicWrite], ['atomicWriteSync', atomicWriteSync]])('%s writes through a symlink and keeps the file private', async (_n, write) => {
+    const real = path.join(dir, 'real.json');
+    const link = path.join(dir, 'link.json');
+    fs.writeFileSync(real, 'old', { mode: 0o600 });
+    fs.symlinkSync(real, link);
+    await write(link, 'new');
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.readFileSync(real, 'utf8')).toBe('new');
+    expect(fs.statSync(real).mode & 0o777).toBe(0o600);
   });
 });

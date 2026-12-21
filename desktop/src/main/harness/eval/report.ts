@@ -2,10 +2,8 @@
 // guidance actually changed how models write.
 //
 // WHY it is PURE (a string in, a string out, no filesystem, no clock, no
-// network): the same property append-review.ts has, for the same reason. "This
-// never disturbs an earlier result" and "the same run always renders the same
-// page" are assertable in a unit test rather than habits the runner is trusted
-// to keep. The orchestrator (test-engine/harness-eval.mjs) does the writing.
+// network): "the same run always renders the same page" is then assertable in a
+// unit test rather than a habit the runner is trusted to keep. The orchestrator (test-engine/harness-eval.mjs) does the writing.
 //
 // WHY the layout is what it is: the reader paid real money for these runs and
 // has to be able to (a) see the answer at a glance and (b) check any single
@@ -80,10 +78,8 @@ const GRID_ERROR_CHARS = 60;
 
 // --- small pure helpers ------------------------------------------------------
 
-/** `2026-08-12T14:03:22.941Z` -> `2026-08-12 14:03 UTC`. A plain string split,
- *  for the same reason append-review.ts uses one: no Date, no timezone, no
- *  locale — the same input renders the same everywhere. "UTC" is printed only
- *  when the timestamp actually claims it. */
+/** `2026-08-12T14:03:22.941Z` -> `2026-08-12 14:03 UTC`. A plain string split: no Date,
+ *  timezone or locale. "UTC" is printed only when the timestamp claims it. */
 function stamp(iso: string): string {
   const [date, time = ''] = String(iso).split('T');
   const hhmm = time.slice(0, 5);

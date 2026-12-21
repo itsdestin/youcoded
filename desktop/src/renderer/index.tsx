@@ -175,37 +175,6 @@ if ((import.meta.env.DEV || import.meta.env.VITE_WORKBENCH === '1') && __buddyMo
     // and the parent frame would otherwise fall through to Root's login path if
     // anything there ever reads the bridge.
     installMock();
-    // WHY: design-guide review (2026-09-24) compares whole screens under
-    // alternative style systems. `?proposal=<name>` (or VITE_STYLE_PROPOSAL for
-    // a whole screenshot sweep) layers dev/workbench/proposals/<name>.css over
-    // the real renderer. Workbench-only: this branch never ships in the app.
-    const __proposal = !__devPages ? undefined : new URLSearchParams(location.search).get('proposal')
-      // @ts-ignore TS1343 — import.meta is intercepted by Vite at build time
-      ?? (import.meta.env.VITE_STYLE_PROPOSAL as string | undefined);
-    if (__proposal) {
-      // @ts-ignore TS1343 — import.meta.glob is a Vite build-time transform
-      const sheets: Record<string, () => Promise<unknown>> = import.meta.glob('./dev/workbench/proposals/*.css', { query: '?inline', import: 'default' });
-      // Comma-separated so decided choices stack under the one being compared
-      // (e.g. `shape-round,cards-raised`): later names win within the layer.
-      const css: string[] = [];
-      const sheetLoaders = new Map(Object.entries(sheets));
-      for (const name of __proposal.split(',').map((n) => n.trim()).filter(Boolean)) {
-        // WHY a Map lookup (CodeQL js/unvalidated-dynamic-method-call, PR #756): `name` comes from the address bar, so a
-        // plain object lookup could reach an inherited member such as `constructor` and call it. A Map holds only the real
-        // sheets (an own-property check on the object was not enough for the scanner).
-        const load = sheetLoaders.get(`./dev/workbench/proposals/${name}.css`);
-        if (typeof load === 'function') css.push((await load()) as string);
-        else console.error(`[workbench] no style proposal named ${name}`);
-      }
-      if (css.length) {
-        const style = document.createElement('style');
-        style.dataset.proposal = __proposal;
-        style.textContent = css.join('\n');
-        // First in <head> so `@layer proposal` is the earliest layer and its
-        // !important rules outrank the app's layered !important utilities.
-        document.head.prepend(style);
-      }
-    }
     // In the site build there is no toolbar page either: any address opens the demo app itself.
     if (isChild || !__devPages) {
       // The tool gallery is a separate surface, not part of the app shell, so it
@@ -252,40 +221,6 @@ if ((import.meta.env.DEV || import.meta.env.VITE_WORKBENCH === '1') && __buddyMo
             import('./hooks/use-esc-close'),
           ]);
           __mount.render(<ThemeProvider><ChatProvider><EscCloseProvider><LiveCandidate /></EscCloseProvider></ChatProvider></ThemeProvider>);
-          return;
-        }
-        // Attachment-chip page (dev/workbench/mockups/AttachmentChips.tsx) — the
-        // two unpicked mock-ups (A, B) beside the SHIPPING card (C, the real
-        // AttachmentChip) over the same sample files, so the page can't drift
-        // from the composer. Own surface like the two above; ThemeProvider so it
-        // reads correctly in all six themes, no ChatProvider because nothing in
-        // it touches chat state.
-        if (__view === 'attachments') {
-          const [{ AttachmentChipsMockup }, { ThemeProvider }] = await Promise.all([
-            import('./dev/workbench/mockups/AttachmentChips'),
-            import('./state/theme-context'),
-          ]);
-          __mount.render(<ThemeProvider><AttachmentChipsMockup /></ThemeProvider>);
-          return;
-        }
-        // Card #182 review: the 20-second strip with and without the draft line (dev/workbench/mockups/UnreachableStripDemo.tsx).
-        if (__view === 'unreachable-strip') {
-          const [{ UnreachableStripDemo }, { ThemeProvider }] = await Promise.all([
-            import('./dev/workbench/mockups/UnreachableStripDemo'),
-            import('./state/theme-context'),
-          ]);
-          __mount.render(<ThemeProvider><UnreachableStripDemo /></ThemeProvider>);
-          return;
-        }
-        // Session status-pill page (dev/workbench/mockups/SessionStatusPills.tsx)
-        // — the five states of the All Sessions menu's pill and what each means,
-        // rendering the shipping pill so the words cannot drift from the menu.
-        if (__view === 'session-pills') {
-          const [{ SessionStatusPillsMockup }, { ThemeProvider }] = await Promise.all([
-            import('./dev/workbench/mockups/SessionStatusPills'),
-            import('./state/theme-context'),
-          ]);
-          __mount.render(<ThemeProvider><SessionStatusPillsMockup /></ThemeProvider>);
           return;
         }
         // The buddy floater's empty screen (dev/workbench/mockups/BuddySessionScreens.tsx)

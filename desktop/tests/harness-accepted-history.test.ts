@@ -253,10 +253,8 @@ describe('HarnessSession accepted history', () => {
   });
 
   it('an old tool result is retired into a summary with the compact-summary uuid', async () => {
-    // A tool result big enough to be worth pruning (20k chars = 5k tokens),
-    // followed by enough newer text to push it OUT of the protected recent
-    // window — without both, pruneToolOutputs hands the history straight back
-    // and there is no transformation to record (see the no-op test below).
+    // A tool result big enough (20k chars = 5k tokens), followed by enough newer
+    // text that it falls in the summarized span rather than the kept tail.
     const events: TranscriptEvent[] = [];
     const pruned = makeSession({ contextLength: 8192, onEvent: (e) => events.push(e),
       model: scriptModel([{ text: FAKE_SUMMARY }, { text: 'done' }]) });
@@ -376,12 +374,9 @@ describe('HarnessSession accepted history', () => {
       tools: [fakeTool('Read'), fakeTool('Glob', { schema: z.object({ pattern: z.string() }) }), fakeTool('Write')],
     }).assemblyDigest()).not.toBe(base);
   });
-  it('a compaction that prunes nothing records no transformation and does not move the fence', async () => {
-    // WHY (fix pass, review finding 2): this history is over the compaction
-    // trigger, so prune RUNS — but its only tool output is eight characters
-    // long, so pruneToolOutputs hands every message back untouched. Tagging that
-    // as a transformation would bump the revision and invalidate a published
-    // checkpoint for a history that is byte-for-byte what it was.
+  it('a compaction with nothing to condense records no transformation and does not move the fence', async () => {
+    // Over the trigger, but nothing to condense: tagging that as a transformation would
+    // invalidate a published checkpoint for a history that is byte-for-byte unchanged.
     const session = makeSession({
       contextLength: 8192,
       model: scriptModel([

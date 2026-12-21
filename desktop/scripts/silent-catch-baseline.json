@@ -205,8 +205,7 @@
     "heal": 1,
     "get": 1,
     "list": 1,
-    "worker": 1,
-    "remove": 1
+    "worker": 1
   },
   "main/conversations/handoff-attempt.ts": {
     "poll": 4,
@@ -219,7 +218,6 @@
   "main/conversations/lease-client.ts": {
     "tryParseLease": 1,
     "sweepExpiredLeases": 1,
-    "sweepLegacyLeaseDir": 2,
     "enqueueFileOp": 1,
     "acquire": 1,
     "release": 1,
@@ -245,8 +243,6 @@
   },
   "main/conversations/service.ts": {
     "emitConversationMetaChanged": 1,
-    "startConversationStore": 1,
-    "pruneNativePhantomRecords": 1,
     "safeUpsert": 1,
     "noteTranscriptEvent": 3,
     "noteAutomaticTitle": 1,
@@ -379,7 +375,6 @@
     "clearSetupDownload": 1
   },
   "main/first-run.ts": {
-    "markSetupCompleted": 1,
     "stoppedForNoInternet": 1,
     "isFirstRun": 1,
     "handleConnectLocalApp": 2,
@@ -515,7 +510,6 @@
     "execute": 1
   },
   "main/harness/tools/guards.ts": {
-    "lunaFixturePathAllowed": 1,
     "realpathNearestSync": 1
   },
   "main/harness/tools/net-guard.ts": {
@@ -571,8 +565,8 @@
     "handler": 1
   },
   "main/ipc/appearance.ts": {
-    "settleThemeDefault": 2,
-    "handler": 2
+    "settleThemeDefault": 1,
+    "handler": 1
   },
   "main/ipc/artifacts.ts": {
     "handler": 3
@@ -595,9 +589,6 @@
     "writeFileAtomicQueued": 1
   },
   "main/ipc/models.ts": {
-    "handler": 1
-  },
-  "main/ipc/modes.ts": {
     "handler": 1
   },
   "main/ipc/native.ts": {
@@ -859,8 +850,7 @@
     "uninstallPlugin": 1
   },
   "main/prefs-service.ts": {
-    "writeDefaults": 1,
-    "writeDefaultsNow": 1
+    "writeDefaults": 1
   },
   "main/preload.ts": {
     "kindOf": 1,
@@ -946,12 +936,8 @@
     "run": 1
   },
   "main/remote-config.ts": {
-    "constructor": 1,
     "resolveTailscalePath": 2,
     "detectTailscale": 4
-  },
-  "main/remote-devices.ts": {
-    "load": 1
   },
   "main/remote-download.ts": {
     "openedPathOf": 1,
@@ -972,9 +958,6 @@
   },
   "main/safe-open.ts": {
     "isRiskyToOpen": 2
-  },
-  "main/saved-folders.ts": {
-    "writeFolders": 1
   },
   "main/scan-cache.ts": {
     "save": 1
@@ -1059,7 +1042,6 @@
     "start": 2,
     "stop": 1,
     "configGet": 1,
-    "cleanupStaleBackendErrorFiles": 2,
     "noteBackupSkipped": 2,
     "noteBackupRan": 1,
     "rsyncOrCp": 1,
@@ -1239,7 +1221,7 @@
     "ChatImage": 1
   },
   "renderer/components/ModelPickerPopup.tsx": {
-    "ModelPickerPopup": 4
+    "ModelPickerPopup": 3
   },
   "renderer/components/ModelProvidersPopup.tsx": {
     "onBack": 1,

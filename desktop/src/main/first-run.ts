@@ -3,6 +3,8 @@ import path from 'path';
 import os from 'os';
 import { EventEmitter } from 'events';
 import { log } from './logger';
+import { atomicWriteSync } from './atomic-write';
+import { readStoreFile } from './store-file';
 import { returnToApp } from './headless/host-bridge';
 // WHY: first launch and "Sign in again" open Claude's login through the same function (1.3.4 bug:
 // two copies of these steps drifted and the newer one broke in the installed app).
@@ -128,11 +130,8 @@ export function firstRunStateDir(): string {
  */
 export function markSetupCompleted(): void {
   try {
-    fs.mkdirSync(STATE_DIR, { recursive: true });
-    let config: Record<string, unknown> = {};
-    try { config = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8')); } catch { /* no config yet */ }
-    config.setup_completed = true;
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
+    const config = { ...readStoreFile(CONFIG_FILE), setup_completed: true };
+    atomicWriteSync(CONFIG_FILE, JSON.stringify(config, null, 2));
   } catch (err) {
     log('WARN', 'first-run', 'Failed to mark setup completed', { error: String(err) });
   }

@@ -16,6 +16,8 @@ import os from "os";
 import type { IntegrationEntry, IntegrationIndex, IntegrationState, SkillEntry } from "../shared/types";
 import { installPlugin, uninstallPlugin } from "./plugin-installer";
 import { platformListDisplay } from "../shared/platform-display";
+import { atomicWriteSync } from "./atomic-write";
+import { readStoreFile } from "./store-file";
 
 const REGISTRY_BASE = `https://raw.githubusercontent.com/itsdestin/wecoded-marketplace/${process.env.YOUCODED_MARKETPLACE_BRANCH || "master"}`;
 
@@ -81,22 +83,16 @@ export class IntegrationInstaller {
   // Manifest = ~/.claude/integrations.json. Single source of truth for which
   // integrations are installed/connected on this machine. Atomic rewrites.
   readManifest(): Record<string, IntegrationState> {
-    try {
-      if (!fs.existsSync(MANIFEST_PATH)) return {};
-      const raw = fs.readFileSync(MANIFEST_PATH, "utf8");
-      const parsed = JSON.parse(raw);
-      return parsed?.integrations || {};
-    } catch {
-      return {};
-    }
+    try { return this.readManifestForUpdate(); } catch { return {}; }
+  }
+
+  // Throws if the manifest cannot be read right now, so no writer replaces it with a partial one.
+  private readManifestForUpdate(): Record<string, IntegrationState> {
+    return readStoreFile(MANIFEST_PATH)?.integrations || {};
   }
 
   writeManifest(data: Record<string, IntegrationState>): void {
-    const content = JSON.stringify({ integrations: data }, null, 2);
-    // pid-suffixed temp name: two processes sharing ~/.claude must not race the same .tmp
-    const tmp = `${MANIFEST_PATH}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, content);
-    fs.renameSync(tmp, MANIFEST_PATH);
+    atomicWriteSync(MANIFEST_PATH, JSON.stringify({ integrations: data }, null, 2));
   }
 
   async status(slug: string): Promise<IntegrationState> {
@@ -162,7 +158,7 @@ export class IntegrationInstaller {
       return this.recordFailure(entry.slug, result.error || "Plugin install failed");
     }
 
-    const manifest = this.readManifest();
+    const manifest = this.readManifestForUpdate();
     const state: IntegrationState = {
       slug: entry.slug,
       installed: true,
@@ -200,7 +196,7 @@ export class IntegrationInstaller {
 
     // WHY: re-read here, after the awaits above. A copy read at the start could
     // be stale, and writing it back would erase another integration's install.
-    const manifest = this.readManifest();
+    const manifest = this.readManifestForUpdate();
     delete manifest[slug];
     this.writeManifest(manifest);
     return { slug, installed: false, connected: false };
@@ -213,7 +209,7 @@ export class IntegrationInstaller {
   // command so the renderer can spawn it in a fresh Sonnet session, same
   // path that install() uses.
   async connect(slug: string): Promise<IntegrationInstallResult> {
-    const manifest = this.readManifest();
+    const manifest = this.readManifestForUpdate();
     const current = manifest[slug];
     if (!current?.installed) {
       return { slug, installed: false, connected: false, error: `${slug} is not installed` };
@@ -248,7 +244,7 @@ export class IntegrationInstaller {
   }
 
   private recordFailure(slug: string, error: string): IntegrationInstallResult {
-    const manifest = this.readManifest();
+    const manifest = this.readManifestForUpdate();
     const state: IntegrationState = {
       slug,
       installed: manifest[slug]?.installed ?? false,

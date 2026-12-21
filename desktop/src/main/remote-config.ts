@@ -6,6 +6,8 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { REMOTE_SERVER_DEFAULT_PORT } from '../shared/ports';
 import { remoteConfigPath } from './remote-paths';
+import { atomicWriteSync } from './atomic-write';
+import { readStoreFile } from './store-file';
 
 const execFileAsync = promisify(execFile);
 
@@ -79,6 +81,8 @@ export class RemoteConfig {
   // a gentle "short password" note in Settings; never forces a change.
   weakPassword = false;
 
+  private unreadable: unknown;
+
   constructor() {
     const defaults: ConfigData = {
       enabled: false,
@@ -90,10 +94,9 @@ export class RemoteConfig {
       everPaired: false,
     };
 
-    const configPath = CONFIG_PATH();
-    if (fs.existsSync(configPath)) {
-      try {
-        const data = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    try {
+      const data = fs.existsSync(CONFIG_PATH()) ? readStoreFile(CONFIG_PATH()) : undefined;
+      if (data) {
         this.enabled = data.enabled ?? defaults.enabled;
         // No dev shift here: the config file is per-profile now, so a dev file
         // already stores dev's own port (REMOTE_SERVER_DEFAULT_PORT is itself
@@ -110,9 +113,10 @@ export class RemoteConfig {
         // vanished at every restart until the next sign-in. Only ever set from a password we have seen.
         this.weakPassword = data.weakPassword === true;
         return;
-      } catch {
-        // Fall through to defaults
       }
+    } catch (err) {
+      // Not read, so save() must not replace it with these defaults.
+      this.unreadable = err;
     }
 
     this.enabled = defaults.enabled;
@@ -152,10 +156,11 @@ export class RemoteConfig {
     // The dev-profile no-op that used to live here is gone: CONFIG_PATH() is
     // per-profile, so a dev save can no longer reach the built app's file.
     // Persisting is what makes remote access configurable in dev at all.
-    const configPath = CONFIG_PATH();
-    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    if (this.unreadable) {
+      throw new Error(`The remote access settings could not be read, so they were not changed: ${String(this.unreadable)}`);
+    }
     // Security: restrict file permissions to owner-only (contains password hash)
-    fs.writeFileSync(configPath, JSON.stringify({
+    atomicWriteSync(CONFIG_PATH(), JSON.stringify({
       enabled: this.enabled,
       port: this.port,
       passwordHash: this.passwordHash,

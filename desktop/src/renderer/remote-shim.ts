@@ -623,6 +623,9 @@ export const MESSAGE_KIND: Readonly<Record<string, 'user-action' | 'read' | 'tra
   // already saved (appearance:set); a copy queued while offline could replay an old theme over
   // a newer one chosen on the computer meanwhile, so it is never queued.
   'appearance:broadcast': 'user-action',
+  // The page-save queue (page-saves.ts) holds and retries these itself; a second queue here
+  // would send the same page's data twice.
+  'pages:set-data': 'user-action',
 };
 
 /** While set, messages are collected for the next socket's opening request instead of sent (shared/first-frames.ts). */
@@ -862,7 +865,7 @@ function invoke(type: string, payload?: any, opts?: { timeoutMs?: number }): Pro
     // master's handoff send-failure path remains here.)
     // WHY: user actions are never queued; reject immediately and forget their
     // timeout instead of leaving a phantom pending action for reconnect.
-    if (!send({ type, id, payload }) && (type.startsWith('handoff:') || type === 'session:queue-action')) {
+    if (!send({ type, id, payload }) && (type.startsWith('handoff:') || type === 'session:queue-action' || type === 'pages:set-data')) {
       clearTimeout(timeout);
       pending.delete(id);
       reject(new Error('The connection is unavailable. Try again when connected.'));

@@ -48,11 +48,4 @@ describe('Project detail overlay', () => {
     // No private copy of the look in this surface's own stylesheet.
     expect(css).not.toMatch(/mask-image/);
   });
-
-  it('keeps the review Today pane on the pre-change Project header and bare body', () => {
-    const demo = readSource(join(__dirname, '..', 'src', 'renderer', 'dev', 'workbench', 'mockups', 'ProjectPopupTaperDemo.css'));
-    expect(demo).toMatch(/\[data-variant='today'\] \[role='dialog'\] > header\s*\{[^}]*border-bottom:\s*1px solid var\(--edge\)/);
-    expect(demo).toMatch(/\[data-variant='today'\] \[role='dialog'\] > header > span\s*\{[^}]*font-weight:\s*600/);
-    expect(demo).toMatch(/\[data-variant='today'\] \[role='dialog'\] > \.project-detail-scroll\s*\{[^}]*mask-image:\s*none/);
-  });
 });

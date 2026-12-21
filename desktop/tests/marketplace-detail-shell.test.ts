@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { readSource } from './helpers/guard-scope';
 
 const components = join(__dirname, '..', 'src', 'renderer', 'components', 'marketplace');
-const preview = join(__dirname, '..', 'src', 'renderer', 'dev', 'workbench', 'mockups');
 
 describe('Marketplace Details outer shell', () => {
   // WHY (detail redesign 2026-10-04, redesign-backlog row 9): every detail page —
@@ -28,13 +27,6 @@ describe('Marketplace Details outer shell', () => {
     for (const file of ['DetailPage.tsx', 'MarketplaceDetailOverlay.tsx', 'IntegrationDetailOverlay.tsx', 'FileViewerOverlay.tsx']) {
       expect(readSource(join(components, file))).not.toContain('Esc · Close');
     }
-  });
-
-  it('keeps Today as the original header and bare body only in the Workbench', () => {
-    const css = readSource(join(preview, 'MarketplaceDetailHeaderDemo.css'));
-    expect(css).toMatch(/\[data-treatment="today"\].*header:first-child\s*\{[^}]*border-bottom:\s*1px solid var\(--edge-dim\)/);
-    expect(css).toMatch(/\[data-treatment="today"\].*header:first-child h2\s*\{[^}]*font-size:\s*18px;[^}]*font-weight:\s*600/);
-    expect(css).toMatch(/\[data-treatment="today"\].*header:first-child \+ div\s*\{[^}]*mask-image:\s*none/);
   });
 
   it('gives the scrolling chip row vertical room so chip borders are not clipped', () => {

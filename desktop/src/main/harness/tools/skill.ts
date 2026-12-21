@@ -107,7 +107,7 @@ export function createSkillTool(catalog: SkillCatalog, maxChars?: number): Nativ
         // conversation, so a second copy only fills the window — one GPT session
         // loaded the same skill 33 times. Keyed by the RESOLVED id, so "brainstorming"
         // and "superpowers:brainstorming" are one skill. The session forgets the
-        // set wherever history is cut (compaction, prune, /clear, resume — same
+        // set wherever history is cut (compaction, /clear, resume — same
         // sites as servedReads), so this reply never claims a copy that is gone.
         // Not an isError: models retry errors, which is the behavior being stopped.
         if (ctx.servedSkills?.has(skill.id)) {

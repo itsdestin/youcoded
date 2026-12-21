@@ -13,6 +13,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { readStoreFileAsync } from '../store-file';
 import { BrowserWindow } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import { listUserThemes, userThemeDir, userThemeManifest, THEMES_DIR } from '../theme-watcher';
@@ -52,9 +53,9 @@ function updateAppearanceFile<T>(job: () => Promise<T>): Promise<T> {
 let themeDefaultSettled: Promise<void> = Promise.resolve();
 export function settleThemeDefault(isNewInstall: boolean, file = appearancePrefPath()): Promise<void> {
   themeDefaultSettled = updateAppearanceFile(async () => {
-    let existing: Record<string, unknown> = {};
-    try { existing = JSON.parse(await fs.promises.readFile(file, 'utf8')); } catch { /* no file yet */ }
-    if (!existing || typeof existing !== 'object' || Array.isArray(existing)) existing = {};
+    let existing: Record<string, unknown>;
+    try { existing = await readStoreFileAsync(file) ?? {}; }
+    catch { return; } // unreadable right now: decided on a later launch
     if (parseThemeDefault(existing[THEME_DEFAULT_FIELD])) return; // already decided on an earlier launch
     try {
       await atomicWrite(file, JSON.stringify({ ...existing, [THEME_DEFAULT_FIELD]: decideThemeDefault(isNewInstall) }));
@@ -107,8 +108,7 @@ export const appearanceChannels: MainChannelDef[] = [
       await themeDefaultSettled;
       try {
         return await updateAppearanceFile(async () => {
-          let existing: Record<string, unknown> = {};
-          try { existing = JSON.parse(await fs.promises.readFile(appearancePrefPath(), 'utf8')); } catch { /* first write */ }
+          const existing = await readStoreFileAsync(appearancePrefPath()) ?? {};
           await atomicWrite(appearancePrefPath(), JSON.stringify({ ...existing, ...prefs }));
           return true;
         });

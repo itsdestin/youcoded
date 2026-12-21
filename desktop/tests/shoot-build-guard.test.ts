@@ -61,9 +61,9 @@ const DRIVER = '__youcodedScreens';
 const MARK = '"data-screen":';
 const MOCK = 'installMock';
 
-// Destin, review deck Q-9 (2026-11-14): the developer practice pages (the `?view=` pages and the style-proposal loader) are for the dev
+// Destin, review deck Q-9 (2026-11-14): the developer practice pages (the `?view=` pages) are for the dev
 // workbench and the photo-only build only. Each marker is a string only that page's code carries.
-const DEV_PAGE_MARKERS = ['session-pills', 'unreachable-strip', 'buddy-session', 'no style proposal'];
+const DEV_PAGE_MARKERS = ['buddy-session'];
 
 describe('photo-only build stays out of the app and the landing page', () => {
   let root = '';

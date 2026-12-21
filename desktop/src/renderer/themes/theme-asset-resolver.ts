@@ -83,16 +83,6 @@ export function resolveAllAssetPaths<T extends ThemeDefinition | LoadedTheme>(th
     if (r) resolved.effects['particle-shape'] = r;
   }
 
-  // Icons
-  if (resolved.icons) {
-    const icons = { ...resolved.icons };
-    for (const [key, val] of Object.entries(icons)) {
-      const r = resolveAssetPath(val, slug);
-      if (r) (icons as Record<string, string>)[key] = r;
-    }
-    resolved.icons = icons;
-  }
-
   // Mascot
   if (resolved.mascot) {
     const mascot = { ...resolved.mascot };
@@ -118,12 +108,6 @@ export function resolveAllAssetPaths<T extends ThemeDefinition | LoadedTheme>(th
     });
   }
 
-  // Cursor
-  if (resolved.cursor) {
-    const r = resolveAssetPath(resolved.cursor, slug);
-    if (r) resolved.cursor = r;
-  }
-
   // App icon (window + dock icon hot-swap)
   if (resolved.appIcon) {
     const r = resolveAssetPath(resolved.appIcon, slug);
@@ -140,13 +124,6 @@ export function resolveAllAssetPaths<T extends ThemeDefinition | LoadedTheme>(th
       if (r) v[key] = r; else delete v[key];
     }
     resolved.appIconVariants = v as ThemeAppIconVariants;
-  }
-
-  // Scrollbar thumb image
-  if (resolved.scrollbar?.['thumb-image']) {
-    resolved.scrollbar = { ...resolved.scrollbar };
-    const r = resolveAssetPath(resolved.scrollbar['thumb-image'], slug);
-    if (r) resolved.scrollbar['thumb-image'] = r;
   }
 
   return resolved;

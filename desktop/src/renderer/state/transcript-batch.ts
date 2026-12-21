@@ -26,13 +26,6 @@ export interface TranscriptRouteDeps {
   fallbackContextTokens(sessionId: string): number | null;
 }
 
-/** A file-size change is not an operation result. Keep the legacy notification
- * listener compatible, but only a certified summary/terminal lifecycle can finish
- * compaction. /clear, rotation and delayed rewrites can also shrink a file. */
-export function routeTranscriptShrink(_payload: { sessionId?: string } | null | undefined, _deps: TranscriptRouteDeps): void {
-  // WHY: guessing success OR cancellation here can finish a newer operation.
-}
-
 /**
  * One live transcript event, from the wire to the frame batch, in arrival order.
  *

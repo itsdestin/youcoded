@@ -39,7 +39,7 @@ import { startSyncSpaces, setSyncSpacesRemoteBroadcaster, setSyncSpacesWindowBro
 import { loadSpaceBackupTargets } from '../sync-spaces/backup-targets';
 import { createGithubClient, setGithubClient } from '../github-client';
 import { getDeviceIdentity, getMachineIdentity } from '../device-identity';
-import { createLeaseClient, sweepExpiredLeases, sweepLegacyLeaseDir } from '../conversations/lease-client';
+import { createLeaseClient, sweepExpiredLeases } from '../conversations/lease-client';
 import { createRequesterTakeover } from '../conversations/takeover';
 import { upsertSelf } from '../sync-spaces/device-registry';
 import { startConversationStore, materializeOne, resumeSweeps, HANDOFF_SYNC_TIMEOUT_MS } from '../conversations/service';
@@ -365,7 +365,6 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   try {
     const pr = getManagedRoots()?.personalRoot;
     if (pr && machineIdentity) void upsertSelf(pr, { id: machineIdentity.id, platform: hostOs() ?? 'android' /* WHY: process.platform is the bundled Linux's "linux" on Android; this backend only runs on phones */ }).catch(() => {});
-    if (pr) sweepLegacyLeaseDir(pr);
   } catch { /* sync not configured */ }
   void startConversationStore({ pauseSweeps: true })
     .then(() => runSlugRepair())

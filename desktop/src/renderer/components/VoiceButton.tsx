@@ -75,7 +75,7 @@ export interface VoiceStyle {
   motion: 'breathe' | 'level' | 'dot';
 }
 // Round 2 picks (2026-09-05): V-4 strip, V-5 level ("make the max size a tad smaller tho").
-export const DEFAULT_VOICE_STYLE: VoiceStyle = { feedback: 'strip', motion: 'level' };
+const DEFAULT_VOICE_STYLE: VoiceStyle = { feedback: 'strip', motion: 'level' };
 export const VoiceStyleContext = createContext<VoiceStyle>(DEFAULT_VOICE_STYLE);
 
 interface Props {

@@ -104,10 +104,6 @@ export interface ThemeEffects {
   noise?: number;
 }
 
-export type IconSlot = 'send' | 'new-chat' | 'settings' | 'theme-cycle' | 'close' | 'menu';
-
-export type ThemeIcons = Partial<Record<IconSlot, string>>;
-
 export type MascotVariant = 'idle' | 'welcome' | 'inquisitive' | 'shocked';
 
 export type ThemeMascot = Partial<Record<MascotVariant, string>> & {
@@ -162,11 +158,6 @@ export interface ThemeAppIconVariants {
   hiDpi?: string[];
 }
 
-export interface ThemeScrollbar {
-  'thumb-image'?: string;
-  'track-color'?: string;
-}
-
 /** Optional overlay appearance overrides. When omitted, the theme engine
  *  computes sensible defaults from the existing color tokens — dark themes
  *  get subtle shadows and cool-tinted scrims, light themes get stronger
@@ -199,12 +190,9 @@ export interface ThemeDefinition {
   background?: ThemeBackground;
   layout?: ThemeLayout;
   effects?: ThemeEffects;
-  icons?: ThemeIcons;
   mascot?: ThemeMascot;
   /** Scene companions — TOP-LEVEL by design, see MascotCompanion. */
   companions?: MascotCompanion[];
-  cursor?: string;
-  scrollbar?: ThemeScrollbar;
   /** Overlay appearance — scrim color, shadow strength, destructive accent.
    *  All fields optional; the engine computes defaults from color tokens. */
   overlay?: ThemeOverlay;

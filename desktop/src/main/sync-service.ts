@@ -26,6 +26,7 @@ import os from 'os';
 import { execFile } from 'child_process';
 import { acquireOwnedLock, pidExists, type LockHandle } from './owned-lock';
 import { atomicWrite as atomicWriteAsync } from './atomic-write';
+import { readStoreFile } from './store-file';
 import { promisify } from 'util';
 import {
   type BackendInstance,
@@ -255,7 +256,6 @@ export class SyncService extends EventEmitter {
       }
     } catch {}
 
-    this.cleanupStaleBackendErrorFiles();
 
     // Write .app-sync-active marker so bash hooks skip sync
     try {
@@ -348,7 +348,9 @@ export class SyncService extends EventEmitter {
    * on first read if storage_backends array is missing.
    */
   private getBackendInstances(): BackendInstance[] {
-    const config = this.readJson(this.configPath) || {};
+    let config: any;
+    try { config = readStoreFile(this.configPath) ?? {}; }
+    catch { return []; } // never migrate over a file we could not read
     if (config.storage_backends && Array.isArray(config.storage_backends)) {
       return config.storage_backends;
     }
@@ -404,25 +406,6 @@ export class SyncService extends EventEmitter {
   /** Clear all push-failure warnings for a backend (call on successful push). */
   private async clearBackendFailures(backendId: string): Promise<void> {
     await clearWarningsByBackend(backendId);
-  }
-
-  /**
-   * Delete leftover .sync-error-* files from the pre-warnings-refactor era.
-   * The typed .sync-warnings.json replaces them; old files would confuse
-   * anyone debugging and serve no purpose. Called from start() — extracted
-   * to its own method so tests can exercise just this migration without
-   * spinning up the whole sync service.
-   */
-  cleanupStaleBackendErrorFiles(): void {
-    try {
-      const toolkitStateDir = path.join(this.claudeDir, 'toolkit-state');
-      const entries = fs.readdirSync(toolkitStateDir);
-      for (const name of entries) {
-        if (name.startsWith('.sync-error-')) {
-          try { fs.unlinkSync(path.join(toolkitStateDir, name)); } catch {}
-        }
-      }
-    } catch {}
   }
 
   // =========================================================================
@@ -1256,7 +1239,7 @@ export class SyncService extends EventEmitter {
       const detected = probeBackends ? await this.autoDetectBackend() : null;
       if (detected) {
         try {
-          const config = this.readJson(this.configPath) || {};
+          const config = readStoreFile(this.configPath) ?? {}; // throws rather than replace it
           config.PERSONAL_SYNC_BACKEND = detected;
           this.atomicWrite(this.configPath, JSON.stringify(config, null, 2));
           this.logBackup('INFO', `Auto-detected sync backend: ${detected}`, 'sync.health');

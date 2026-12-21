@@ -245,7 +245,7 @@ import type { AskRequest, AskDecision } from './permission-broker';
 import { CLOUD_DEFAULT, type CapabilityProfile, type ImageLimits } from './capability-profile';
 import { adaptForWire, encodeImagesForWire } from './wire-adapter';
 import { LocalPrewarm } from './local-prewarm';
-import { planCompaction, pruneToolOutputs, summarizePrompt, estimateTokens, countImageOutputs, contextBudget, planContextBudget, selectCompactionCut, isJunkSummary, summaryOrStandIn, summaryProvenanceNote, markAppGenerated, fitSummaryToolOutputs, validateCompactionCandidate, hasSummaryHeadings, withoutReasoning, SUMMARY_NUDGE, type CompactionConfig } from './compaction';
+import { summarizePrompt, estimateTokens, contextBudget, planContextBudget, selectCompactionCut, isJunkSummary, summaryOrStandIn, summaryProvenanceNote, markAppGenerated, fitSummaryToolOutputs, validateCompactionCandidate, hasSummaryHeadings, withoutReasoning, SUMMARY_NUDGE } from './compaction';
 import { toReport, type PrefillProgress } from '../providers/prefill-progress';
 import { messageTokens, messagesTokens, requestOccupancy, requestFixedTokens, type UsageAnchor, APPROX_CHARS_PER_TOKEN } from './message-size';
 import { createSkillTool } from './tools/skill';
@@ -264,10 +264,8 @@ import { retainedRuleMessages } from './injection/retained-rule-visibility';
 import { mcpToolsFor, estimateToolSchemaTokens } from './mcp/mcp-tools';
 import type { ReadyServer } from './mcp/mcp-manager';
 import {
-  costForUsage, costForSteps, preferredCostUsd, providerCostFromMetadata, servedByFromMetadata, costDisagreement,
-  COST_DISAGREEMENT_THRESHOLD, addComparableTurn, sessionCostDisagreement, modelCostDisagreements,
-  NO_SESSION_COST_TOTALS, COST_GAP_RELOG_FACTOR,
-  type ModelPricing, type SessionCostTotals,
+  costForUsage, costForSteps, preferredCostUsd, providerCostFromMetadata, servedByFromMetadata,
+  type ModelPricing,
 } from './pricing';
 import { log } from '../logger';
 // Limits and honest-numbers pieces (plan 2026-12-18 §2/§4/§5). Logic lives in these modules; this file only calls them.
@@ -564,16 +562,8 @@ export function truncateToolMessage(msg: ModelMessage, maxChars: number): ModelM
     ...msg,
     content: parts.map((p: any) => {
       if (p?.type !== 'tool-result') return p;
-      // Sibling of pruneToolOutputs' content branch (compaction.ts) — this is
-      // the LAST-RESORT salvage path (fitToContext's oversized-tail fallback,
-      // the step immediately before a provider 400), and until this branch
-      // existed it was the one sizing path that could not reclaim anything
-      // from an image: the `typeof value !== 'string'` check below let a
-      // content-output tool result pass through completely untouched. Collapse
-      // it the same way prune does — text kept, file part dropped, a named
-      // note in its place — including the same guard (only claim an image was
-      // dropped when a file part is actually present), so the two paths can't
-      // silently drift on what counts as "an image output".
+      // Images too: text kept, file part dropped, and a note only when a file part was
+      // really there. Without this a content output passes through untouched.
       if (p.output?.type === 'content' && Array.isArray(p.output.value)) {
         const text = p.output.value.filter((v: any) => v?.type === 'text').map((v: any) => v.text).join('\n');
         const hasFile = p.output.value.some((v: any) => v?.type === 'file');
@@ -832,32 +822,6 @@ export class HarnessSession extends EventEmitter {
   // is a full prefill" (first step, or history rewritten by compaction, which
   // invalidates the cached prefix).
   private lastStepPromptTokens = 0;
-  /** Running pair for the SESSION-wide cost self-check. The per-turn
-   *  check can never fire on a cheap model — a whole turn there costs a
-   *  fraction of the comparison floor — but these sums cross it, so a
-   *  systematic pricing error shows up where no single turn could show it.
-   *  Only turns that had BOTH figures are folded in, so the two sums always
-   *  cover exactly the same turns (see pricing.ts for why that matters).
-   *
-   *  Deliberately NOT reset by /clear or resume: this measures OUR pricing
-   *  arithmetic against the provider's bill, which is a property of the code,
-   *  not of the conversation. On resume it simply starts again from the turns
-   *  this process runs — the check is continuous, not a per-session report. */
-  private sessionCostTotals: SessionCostTotals = NO_SESSION_COST_TOTALS;
-  /** The gap the last session line reported, or null if none has been logged.
-   *
-   *  NOT a one-shot flag (which is what this was until the review of 51e8b80e).
-   *  Once the sums disagree they keep disagreeing, so repeating an identical
-   *  warning every turn would bury the finding — but stopping after one line
-   *  goes permanently DEAF on a cheap model, where the per-turn line is below
-   *  the comparison floor forever and can report nothing later either. Keeping
-   *  the last figure lets the next line fire only when the gap has got
-   *  materially WORSE (COST_GAP_RELOG_FACTOR), which is a different fault
-   *  rather than a repeat of the reported one. */
-  private lastLoggedSessionCostGap: number | null = null;
-  /** The same relog ladder, per model — see `SessionCostTotals.byModel` for
-   *  why the session line alone goes deaf across a model swap (2026-09-16). */
-  private lastLoggedModelCostGap = new Map<string, number>();
   binding: ModelBinding;
   /** Identity stamped by the provider factory (provider/model/non-secret account).
    * A refreshed account can change this without a host setBinding call. */
@@ -925,20 +889,9 @@ export class HarnessSession extends EventEmitter {
   // state — NOT persisted transcript. seedHistory() clears both on resume.
   private toolByName: Map<string, NativeTool>;
   private readRegistry = new Map<string, string>();  // canonical path → content fingerprint at last Read (tools/file-fingerprint.ts)
-  /** G-11 (2026-08-26 tools investigation) — what Read has already served this
-   *  session (`path|offset|limit` → fingerprint + which call). Only after
-   *  verifying current bytes does Read say "the content you already have is current"
-   *  instead of the content. That sentence is only true while the earlier
-   *  result is still in the model's view, so this is cleared at EVERY site that
-   *  discards or shrinks history: seedHistory (resume), clearHistory (/clear),
-   *  maybeCompact (any prune — prune slices old tool outputs to 2,000 chars, so
-   *  a long Read result may no longer be whole — or summarize), and compactNow.
-   *  Same KNOWN GAP as shownImages below: fitToContext trims the OUTGOING
-   *  request without touching `this.history`, so on a very small context window
-   *  a Read result can scroll out of view while this map still vouches for it.
-   *  Compaction fires at 75% of the window, well before fitToContext has to
-   *  trim, so in practice the map is cleared first; the residual exposure is
-   *  the same narrow tiny-window case documented for shownImages. */
+  /** What Read already served this session (`path|offset|limit`), so a repeat can say "still current".
+   *  Clear it wherever history is cut or replaced, or Read vouches for text the model no longer sees.
+   *  fitToContext trims only the outgoing request, so on a tiny window that can briefly happen. */
   private servedReads = new Map<string, ServedRead>();
   /** Skill repeat guard (ToolContext.servedSkills): cleared wherever servedReads is, same reason. */
   private servedSkills = new Set<string>();
@@ -985,62 +938,9 @@ export class HarnessSession extends EventEmitter {
     this.injectedTriggerIds.clear();
     this.retainedTriggerMessages = retainedRuleMessages(this.history);
   }
-  /** Delivered-image dedupe: canonical path → { mtimeMs at delivery, the tool
-   *  call whose result carried the image }. A model that
-   *  re-Reads the SAME unchanged file gets "already visible" text, not a second
-   *  ~1.6k-token copy; a CHANGED file (new mtime) is delivered again. Cleared on
-   *  every site that DISCARDS entries from `this.history` itself — resume
-   *  (seedHistory, alongside readRegistry), /clear (clearHistory), compaction's
-   *  summarize step (maybeCompact/compactNow), and compaction's PRUNE step when
-   *  it actually collapses an image output (same two call sites, gated on a
-   *  countImageOutputs before/after diff so an ordinary text-only prune doesn't
-   *  pay for it) — because every one of those DROPS entries the cache is
-   *  vouching for. A stale entry after a drop doesn't just cost a redundant
-   *  re-Read: it makes the dedupe note ITSELF false ("already visible earlier
-   *  in this conversation" when it no longer is), permanently, until an
-   *  unrelated mtime change happens to reset it. The re-Read this forces after
-   *  a clear is not free — a second ~1.6k-token copy of an image that may still
-   *  be sitting in surviving history — but that is the safe failure direction:
-   *  over-delivery costs tokens, the bug it replaces cost correctness.
-   *
-   *  KNOWN GAP (2026-08-11 review; closed 2026-09-23, see the end of this block): the
-   *  list above is every site that discards from `this.history`. It is NOT
-   *  exhaustive over every way the MODEL's effective view of history can
-   *  shrink — fitToContext trims oldest messages for the OUTGOING REQUEST
-   *  only, leaving `this.history` itself untouched, so an image can scroll out
-   *  of what the model actually sees while this cache still vouches for it: a
-   *  permanently false "already visible" note plus silent permanent
-   *  non-delivery of that file.
-   *
-   *  Reachability, worked through so a future session doesn't have to re-derive
-   *  it: compaction's trigger uses REAL last-step input tokens, but that value
-   *  is 0 at the first step of every turn, so planCompaction falls back to
-   *  estimating the UN-TRIMMED history at that moment — meaning at each turn
-   *  boundary compaction sees the true size and fires. That's the load-bearing
-   *  mitigation. For large context windows the two mechanisms then agree:
-   *  anything old enough for fitToContext to trim is old enough that prune
-   *  already collapsed it, tripping the countImageOutputs clear above. They
-   *  disagree only when the prune-protected window is bigger than
-   *  fitToContext's budget, which needs a context window under roughly 8,500
-   *  tokens AND supportsVision: true — which for a local engine now happens
-   *  whenever the router reports a paired vision projector (design §E5). It
-   *  used to require an explicit registry entry, and NO registry entry has
-   *  ever declared one, so this was unreachable on a local model until the
-   *  catalog started answering. The live exposure is now any downloaded local
-   *  vision model with a very small context window — do not read the old
-   *  "narrow" framing off this comment when triaging it.
-   *
-   *  CLOSED (2026-09-23): each entry now remembers WHICH tool call carried the
-   *  image, and fitToContext ends by dropping every entry whose call is no
-   *  longer in the window it is about to send (`reconcileShownImages`). The
-   *  cache can therefore only vouch for what the model actually just saw. Two
-   *  narrower fixes were considered and rejected when fitToContext ran on EVERY
-   *  request: an unconditional clear there defeats dedupe entirely, and a
-   *  count-diff there (mirroring the prune sites) latches permanently true the
-   *  moment history outgrows the context window. (Since master's compaction
-   *  work, fitToContext runs only on the legacy reopen path — an old rebuilt
-   *  reopen whose summary could not fit; see runStreamOnce's legacyReopenFit
-   *  guard. Ordinary requests send the accepted history untrimmed.) */
+  /** Delivered-image dedupe: canonical path → { mtimeMs at delivery, the tool call whose
+   *  result carried the image }. Every path that drops history, or trims the request,
+   *  must forget entries, or Read claims an image is visible when it is not. */
   private shownImages = new Map<string, { mtime: number; toolCallId: string }>();
   /** Read-only view of the resolved profile. The host needs the injection budget
    *  to size a /skill-name body, and re-resolving it there would risk drifting
@@ -1511,7 +1411,7 @@ export class HarnessSession extends EventEmitter {
     // other writer is guarded on `lastInputTokens > 0`. A usage-silent provider
     // — the local servers this estimate exists for — never sets it, so latching
     // an estimate here would make it permanent AND monotonically shrinking (this
-    // method can only subtract). `planCompaction` reads it through the turn loop
+    // method can only subtract). The turn loop's compaction planning reads it
     // and only re-estimates when handed 0, so a frozen sub-trigger number would
     // stop compaction firing for the rest of the session. The accessor already
     // falls back to this same estimate, so leaving the field null costs nothing.
@@ -1524,8 +1424,8 @@ export class HarnessSession extends EventEmitter {
 
   /** The reading `reprojectContextUsed` measures a rewrite against, or null when
    *  there is no measurement to re-base — in which case the walk is skipped
-   *  entirely. That is the common case on a small local window, which prunes on
-   *  nearly every step, so this is also where the cost of the walk is avoided. */
+   *  entirely. That is the common case on a small local window, which compacts
+   *  often, so this is also where the cost of the walk is avoided. */
   private rewriteBaseline(): number | null {
     return this._contextUsedTokens === null ? null : this.estimateContextTokens();
   }
@@ -1930,7 +1830,7 @@ export class HarnessSession extends EventEmitter {
    *  `this.history` itself is untouched — so an image can drop out of what the
    *  model actually sees while the dedupe cache still vouches for it — so the
    *  fitted window is reconciled against that cache before it is returned
-   *  (reconcileShownImages; the shownImages field comment has the history). */
+   *  (reconcileShownImages). */
   private fitToContext(messages: ModelMessage[]): ModelMessage[] {
     // The emergency floor. Since 2026-09-10 (cache follow-ups item 2) the
     // compaction trigger is derived from THIS budget and sits below it, so in
@@ -2011,8 +1911,7 @@ export class HarnessSession extends EventEmitter {
    *  Rather than dropping the tool result (which leaves the model staring at its
    *  own unanswered request — it just re-runs the same call until the doom-loop
    *  guard trips) we keep the PAIR intact and shrink the result's text to the
-   *  budget. Truncating tool output to fit is exactly what compaction's
-   *  pruneToolOutputs does, so this is the established shape, not a new idea.
+   *  budget.
    *
    *  Returns [user?, assistant(tool-call), tool(truncated)] — a valid window that
    *  preserves the pairing invariant the front trim exists to protect. */
@@ -2048,7 +1947,7 @@ export class HarnessSession extends EventEmitter {
   private static readonly MIN_SUMMARIZE_SPAN_TOKENS = 500;
 
   /** Cache follow-ups item 8 (2026-09-10): set whenever THIS session moves the
-   *  prompt prefix on purpose — a prune commit, a summary (auto or manual), a
+   *  prompt prefix on purpose — a summary (auto or manual), a
    *  real model swap — and consumed by the next request, which reports it on
    *  its turn's usage as `expectedRebuild`. A flag, not a classifier: the
    *  harness knows every time it moves the prefix, so anything with low cache
@@ -2059,21 +1958,6 @@ export class HarnessSession extends EventEmitter {
    *  warm across a reopen (1h Anthropic TTL, the OpenRouter pin), so a resumed
    *  session's first reading is genuinely ambiguous rather than expected. */
   private prefixMoved = false;
-
-  /** Compaction thresholds scaled to the model window. Big models protect ~40k
-   *  and only prune when it saves ≥20k; tiny local windows scale those down so
-   *  the trigger/prune/protect bands are actually REACHABLE in an 8k (or smaller)
-   *  window — otherwise a small model would never compact until it 400'd.
-   *  CAVEAT (very small windows, ctx ~4–8k): fitToContext's own budget
-   *  (ctx − maxTokens − 1024) can land at or below protectedTokens here, so a
-   *  freshly-written summary may be largely re-truncated by fitToContext anyway.
-   *  Accepted — one degraded turn beats a hard 400 — but documented so it isn't
-   *  mistaken for a bug. */
-  private compactionConfig(): CompactionConfig {
-    const ctx = this.opts.contextLength ?? this.profile.assumedContextWindow;
-    const big = ctx >= 100_000;
-    return { contextLength: ctx, triggerTokens: this.budget().triggerTokens, protectedTokens: big ? 40_000 : Math.floor(ctx * 0.4), minPruneSavings: big ? 20_000 : Math.floor(ctx * 0.1), pruneToChars: 2000 };
-  }
 
   /** The one window budget (compaction.ts `contextBudget`): reply reserve,
    *  trim floor and compaction trigger all come from here, so the trigger can
@@ -2093,8 +1977,6 @@ export class HarnessSession extends EventEmitter {
     const { plan } = this.planNow();
     if (!force && plan.status === 'fits') return false;
     if (this.failedCompactionRevision === this.capture.revision) return false;
-    // Routine compaction summarizes; legacy prune transforms remain available
-    // for decoding already-published accepted-history snapshots.
     // Select before touching history. Token sizing and call/result groups,
     // rather than the number of user-role messages, determine the safe tail.
     const cut = force ? selectCompactionCut(this.history, Math.max(1, Math.floor(plan.tail / 2))) : this.compactionCut();
@@ -2143,15 +2025,8 @@ export class HarnessSession extends EventEmitter {
     // conversation that no longer exists. Nothing between the old positions read
     // `this.history`, so the move is otherwise inert.
     //
-    // Fix 2 (2026-08-11): the summarized-away span can still contain a
-    // delivered image. pruneToolOutputs collapses 'content' (image) outputs too,
-    // but only ones OUTSIDE its own token-budget protected window — commitPrune
-    // handles that case. An image can sit INSIDE that window (survive prune) yet
-    // still fall in THIS summarize span (older than the turn-based last-2
-    // cut) and get flattened into `summary` here. An un-cleared shownImages
-    // would then keep vouching for an image no longer in history — the same
-    // false "already visible" bug /clear had (Fix 1), reachable here
-    // automatically at the trigger instead of only on an explicit /clear.
+    // The summarized-away span can hold a delivered image: forget what was shown,
+    // or a re-Read says "already visible" for an image no longer in history.
     this.shownImages.clear();
     this.history = replacement;
     this.reconcileTriggerVisibility();
@@ -2246,39 +2121,6 @@ export class HarnessSession extends EventEmitter {
     return { text: '', threw };
   }
 
-  /** Adopt a pruned history and its bookkeeping consequences. */
-  private commitPrune(pruned: ModelMessage[]): void {
-    const before = this.history;
-    // Prune can collapse an image 'content' output to text (compaction.ts)
-    // outside its protected window — a THIRD path (besides /clear and
-    // summarize) that discards a delivered image. Diff the image count across
-    // the swap to catch it.
-    const imagesBefore = countImageOutputs(before);
-    this.history = pruned;
-    this.historyOrigins = pruned.map((message, i) => message === before[i] ? this.historyOrigins[i] ?? null : null);
-    // WHY the per-message identity check (fix pass, review finding 2):
-    // pruneToolOutputs always returns a NEW array, so array identity says
-    // nothing — but it returns each individual message it did not touch as the
-    // SAME object (its documented identity contract, pinned by
-    // tests/compaction.test.ts). Most compactions above the trigger prune
-    // NOTHING (short tool outputs, or all of them inside the protected window);
-    // tagging those as a transformation would bump the revision and invalidate a
-    // published checkpoint for a history that never moved. Only a changed
-    // message means "tool output no longer equals its event's text".
-    if (pruned.some((m, i) => m !== before[i]) || pruned.length !== before.length) {
-      this.reconcileTriggerVisibility();
-      this.capture.markPruned(); this.prefixMoved = true;
-    }
-    if (countImageOutputs(pruned) < imagesBefore) this.shownImages.clear();
-    // G-11: prune may have sliced an old Read result down to 2,000 chars (and
-    // a summary discards it outright) — forget what was served so Read never
-    // claims the model still has content it no longer does. Cleared on every
-    // commit rather than diffed, because a text prune has no cheap
-    // before/after signal the way images do; the cost of over-clearing is one
-    // redundant re-read, the cost of under-clearing is a false notice.
-    this.servedReads.clear(); this.servedSkills.clear();
-  }
-
   /** The gate re-applied to history (size, then per-request count); true if it changed. */
   private enforceImageLimits(): boolean { return this.adoptImageRewrite(fitHistoryToImageLimitsSync(this.history, this.imageLimits)); }
 
@@ -2287,7 +2129,7 @@ export class HarnessSession extends EventEmitter {
    *  WHY in-memory only: the reader writes this exact shape on every rebuild,
    *  so reopen reproduces it without a new persisted event, and the accepted-
    *  history store describes it (`pruned.oversized`, `note`). shownImages is
-   *  cleared like commitPrune does, so a later Read re-delivers — prepared. */
+   *  cleared so a later Read re-delivers — prepared. */
   private collapseOversizedImages(limits: ImageLimits): boolean { return this.adoptImageRewrite(collapseOversizedImageParts(this.history, limits)); }
 
   private imagesRefitPending = false;   // set by a model switch; see setBinding's WHY (card #66 f3)
@@ -2354,8 +2196,7 @@ export class HarnessSession extends EventEmitter {
   private adoptImageRewrite(next: ModelMessage[] | null): boolean {
     if (!next) return false;   // never swap the array for a no-op: untouched messages keep their identity
     this.history = next;
-    // Not markPruned: this is a rewrite (mutated), not compaction's prune
-    // transformation. historyOrigins needs no change — indices are unchanged.
+    // historyOrigins needs no change: indices are unchanged.
     this.capture.mutated(); this.prefixMoved = true;
     this.shownImages.clear(); this.reconcileTriggerVisibility();
     return true;
@@ -2471,7 +2312,7 @@ export class HarnessSession extends EventEmitter {
    *  threshold-driven one.
    *
    *  Differences from maybeCompact, all deliberate:
-   *   - No `planCompaction` trigger check and no MIN_SUMMARIZE_SPAN thrash guard.
+   *   - No automatic trigger check and no MIN_SUMMARIZE_SPAN thrash guard.
    *     Those exist to stop the AUTOMATIC path burning model calls on its own
    *     initiative; when the user explicitly asks, "you're not full enough yet"
    *     would be the app second-guessing an explicit instruction.
@@ -3066,9 +2907,7 @@ export class HarnessSession extends EventEmitter {
      *  Reports only what whole STEPS reported: the in-flight step's own usage is
      *  deliberately not awaited on the interrupt path (consumeStep returns zeros
      *  rather than risk a promise that never settles), and the already-summed
-     *  prior steps are what this recovers. The provider-cost self-check is
-     *  untouched — an abandoned turn still enters neither side of it, so the
-     *  comparison stays honest.
+     *  prior steps are what this recovers.
      *
      *  Returns NO key at all when nothing was measured: a fabricated zero would
      *  read as "we checked and this turn was free" (docs/error-message-standards). */
@@ -3797,86 +3636,14 @@ export class HarnessSession extends EventEmitter {
       // wall-clock only when no step ever produced output, where the ratio is 0
       // either way and the fallback just avoids dividing by zero.
       const seconds = Math.max((generationMs || (Date.now() - startedAt)) / 1000, 0.001);
-      // Hoisted out of the emit below so the same number can be checked against
-      // the provider's own before it ships.
-      // `costUsd` here is OUR estimate (tier-aware, per request); the figure shown to the user prefers the provider's own
-      // (shownCostUsd below). The self-check keeps comparing the estimate with the provider's number.
+      // `costUsd` is OUR estimate (tier-aware, per request); the figure shown to the user
+      // prefers the provider's own (shownCostUsd below).
       const costUsd = turnFree ? null : costForSteps(turnStepUsages, turnUsage, turnPricing);
       // Published ONLY when every counted step reported one — see the counters'
       // declaration for why a partially-covered turn reports nothing.
       const providerCostUsd = stepsCounted > 0 && stepsWithProviderCost === stepsCounted
         ? turnProviderCostUsd
         : undefined;
-      // Our arithmetic, checked against the only authority there is. This is a
-      // DIAGNOSTIC line in ~/.claude/desktop.log and nothing else: a gap is a
-      // bug for us to fix, not something to put in front of a user, so no
-      // transcript event and no UI. `costDisagreement` returns null — never a
-      // number — whenever there is nothing honest to compare (no provider
-      // figure, no rate card of ours, or a bill too small for the ratio to
-      // mean anything), so silence here is never a claim that the two agreed.
-      // The message states only what was observed; it names no cause, because
-      // none has been established (docs/error-message-standards.md).
-      const costGap = costDisagreement(costUsd, providerCostUsd);
-      if (costGap !== null && costGap > COST_DISAGREEMENT_THRESHOLD) {
-        log('WARN', 'HarnessSession', 'our cost figure and the provider\u2019s own disagree for this turn', {
-          sessionId: this.opts.sessionId,
-          model: turnModelId,
-          ourCostUsd: costUsd,
-          providerCostUsd,
-          relativeGap: Number(costGap.toFixed(4)),
-        });
-      }
-      // ...and the same comparison across the whole session. The
-      // per-turn line above localises a fault to ONE turn but is silent
-      // forever on a cheap model, where a whole turn costs a third of the
-      // floor; these sums cross the floor after a handful of turns, so a
-      // systematic pricing error finally becomes visible. Only turns that had
-      // BOTH figures are in either sum, so a session that mixed a reporting
-      // provider with a silent one never puts part of a bill next to all of
-      // our arithmetic. Same rules as above: diagnostic only, no UI, and the
-      // message states what was observed without naming a cause.
-      this.sessionCostTotals = addComparableTurn(this.sessionCostTotals, costUsd, providerCostUsd, turnModelId);
-      const sessionCostGap = sessionCostDisagreement(this.sessionCostTotals);
-      // Logged the first time the sums cross the threshold, and again only once
-      // the gap has multiplied since the last line — see the field and
-      // COST_GAP_RELOG_FACTOR for why neither "every turn" nor "once, ever" is
-      // safe here.
-      if (sessionCostGap !== null && sessionCostGap > COST_DISAGREEMENT_THRESHOLD
-          && (this.lastLoggedSessionCostGap === null
-              || sessionCostGap >= this.lastLoggedSessionCostGap * COST_GAP_RELOG_FACTOR)) {
-        this.lastLoggedSessionCostGap = sessionCostGap;
-        log('WARN', 'HarnessSession', 'our cost figures and the provider\u2019s own disagree across this session', {
-          sessionId: this.opts.sessionId,
-          // The LATEST turn's model, not "the model these totals are for": a
-          // session can swap models mid-flight, so the sums may span several.
-          modelOfLatestTurn: this.binding.modelId,
-          comparableTurns: this.sessionCostTotals.turns,
-          ourCostUsd: this.sessionCostTotals.ourUsd,
-          providerCostUsd: this.sessionCostTotals.theirUsd,
-          relativeGap: Number(sessionCostGap.toFixed(4)),
-        });
-      }
-      // ...and once more PER MODEL, so a mis-priced cheap model is not hidden
-      // behind a correctly-priced one that ran most of the session (the
-      // dilution the session sum cannot see — `SessionCostTotals.byModel`).
-      // Only once a SECOND model has entered the pair: on a single-model
-      // session the per-model figures ARE the session figures, and the line
-      // above already said it. Same ladder, kept per model, same
-      // diagnostic-only posture.
-      const multiModel = Object.keys(this.sessionCostTotals.byModel).length > 1;
-      for (const { modelId, gap, totals } of multiModel ? modelCostDisagreements(this.sessionCostTotals) : []) {
-        const last = this.lastLoggedModelCostGap.get(modelId);
-        if (last !== undefined && gap < last * COST_GAP_RELOG_FACTOR) continue;
-        this.lastLoggedModelCostGap.set(modelId, gap);
-        log('WARN', 'HarnessSession', 'our cost figures and the provider’s own disagree for one of this session’s models', {
-          sessionId: this.opts.sessionId,
-          model: modelId,
-          comparableTurns: totals.turns,
-          ourCostUsd: totals.ourUsd,
-          providerCostUsd: totals.theirUsd,
-          relativeGap: Number(gap.toFixed(4)),
-        });
-      }
       usageReported = true;   // whatever happens after this, these tokens are reported
       this.emitEvent('turn-complete', {
         // The model that RAN this turn — snapshotted at turn start (see
@@ -3913,7 +3680,7 @@ export class HarnessSession extends EventEmitter {
           // {"costUsd": 7, "free": true}: a turn billed $7 that also cost
           // nothing to run. Free means free; a bill is never stamped on it.
           // WHY the provider's figure when there is one (plan §5; opencode's usage module): it is what was actually billed
-          // (routing, peak pricing, caching); our estimate is the fallback. providerCostUsd below still ships so the two compare.
+          // (routing, peak pricing, caching); our estimate is the fallback.
           costUsd: shownCostUsd(costUsd),
           // Reported separately from costUsd because "free to run" and "no
           // published price" are different facts with different wording — see

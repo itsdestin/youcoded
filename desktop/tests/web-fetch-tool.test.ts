@@ -68,21 +68,6 @@ describe('WebFetch redirects and the Ask-first website question', () => {
 });
 
 describe('WebFetch', () => {
-  it('refuses experiment web fetches before DNS or HTTP without changing tool metadata', async () => {
-    const metadata = { name: WebFetchTool.name, description: WebFetchTool.description };
-    const lookup = vi.fn(publicLookup);
-    const fetchImpl = vi.fn(async () => html('synthetic'));
-    __setWebFetchTestHooks({ lookup, fetchImpl });
-    vi.stubEnv('YOUCODED_LUNA_EXPERIMENT', '1');
-    try {
-      const r = await WebFetchTool.execute({ url: 'https://example.invalid/' } as any, ctx());
-      expect(r.isError).toBe(true);
-      expect(r.text).toMatch(/experiment.*network/i);
-      expect(lookup).not.toHaveBeenCalled();
-      expect(fetchImpl).not.toHaveBeenCalled();
-      expect({ name: WebFetchTool.name, description: WebFetchTool.description }).toEqual(metadata);
-    } finally { vi.unstubAllEnvs(); }
-  });
   it('settles a user Stop during pending DNS without dispatching HTTP', async () => {
     const controller = new AbortController();
     let entered!: () => void;

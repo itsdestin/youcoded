@@ -28,6 +28,8 @@ import { machineIdSync } from "node-machine-id";
 import { ANALYTICS_SALT } from "./analytics-salt";
 import { OFFICIAL_BUILD } from "./official-build";
 import { log } from "./logger";
+import { atomicWriteSync } from "./atomic-write";
+import { parseStoreText } from "./store-file";
 
 // WHY own domain, not workers.dev: see renderer/state/marketplace-api-client.ts.
 const API_BASE = "https://api.youcoded.ai";
@@ -42,6 +44,8 @@ export type AnalyticsPlatform = "desktop" | "android";
 export type Milestone = "first_open" | "setup_signin" | `setup_chose_${string}` | "setup_done" | "setup_ready" | "first_message" | `setup_failed_${string}`;
 
 interface AnalyticsState {
+  /** Never written: the file could not be read, so it must not be replaced. */
+  unreadable?: boolean;
   optIn: boolean;
   lastPingedDate: string;       // YYYY-MM-DD UTC, or "" when never pinged
   fallbackDeviceId?: string;    // present only if machine_id read failed
@@ -110,10 +114,9 @@ export function analyticsSuppression(
 function readState(): AnalyticsState | null {
   try {
     const raw = fs.readFileSync(ANALYTICS_FILE, "utf8");
-    const parsed = JSON.parse(raw) as Partial<AnalyticsState> & {
-      installId?: string;
-      installReported?: boolean;
-    };
+    // A damaged file is copied aside and read as the OFF state below.
+    const parsed: Partial<AnalyticsState> & { installId?: string; installReported?: boolean } =
+      parseStoreText(ANALYTICS_FILE, raw) ?? { milestones: { baseline: true } };
     // Drop legacy installId / installReported silently — they're meaningless
     // post-cutover. The on-disk file gets rewritten on the next writeState().
     return {
@@ -133,13 +136,13 @@ function readState(): AnalyticsState | null {
     // WHY optIn false (R-1, Destin 2026-11-18, "damaged = analytics OFF"): if the file that records the
     // person's choice cannot be read, we cannot know they said yes, so nothing is sent. The log says why.
     log("WARN", "analytics", "analytics state file unreadable; treating analytics as OFF", { code: (e as NodeJS.ErrnoException)?.code });
-    return { ...defaultState(), optIn: false, milestones: { baseline: true } };
+    return { ...defaultState(), optIn: false, milestones: { baseline: true }, unreadable: true };
   }
 }
 
 function writeState(state: AnalyticsState): void {
-  fs.mkdirSync(path.dirname(ANALYTICS_FILE), { recursive: true });
-  fs.writeFileSync(ANALYTICS_FILE, JSON.stringify(state, null, 2));
+  if (state.unreadable) return; // the file holds the person's choice
+  atomicWriteSync(ANALYTICS_FILE, JSON.stringify(state, null, 2));
 }
 
 export function getOptIn(): boolean {
@@ -148,6 +151,7 @@ export function getOptIn(): boolean {
 
 export function setOptIn(value: boolean): void {
   const state = readState() ?? defaultState();
+  if (state.unreadable) throw new Error('The analytics settings could not be read, so your choice was not saved.');
   const wasOn = state.optIn;
   state.optIn = value;
   writeState(state);

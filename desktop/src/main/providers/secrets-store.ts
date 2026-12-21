@@ -3,13 +3,13 @@
 // home; a restore on another machine couldn't decrypt it anyway — spec §2.1).
 // providers.json only ever holds the secretRef pointer; the plaintext key
 // never touches disk (pinned by tests/secrets-store.test.ts).
-import * as fs from 'fs';
 import * as path from 'path';
 import { KeychainHelperError, KeychainTransportError } from './keychain-client';
 import type { SecretStorage } from './recoverable-safe-storage';
 import { ulid } from 'ulid';
 import { SECRET_STORAGE_UNAVAILABLE_MESSAGE, SECRET_DECRYPTION_FAILED_MESSAGE } from './secret-storage-errors';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
+import { parseStoreText, readStoreFile, readStoreFileAsync, StoreShapeError } from '../store-file';
 
 const FILE = 'native-secrets.json';
 
@@ -43,52 +43,15 @@ export class SecretsStore {
     }
   }
 
-  /**
-   * Parse store-file contents into the ref → base64-blob map. Corrupt JSON
-   * and corrupt-but-parseable shapes (array, string…) read as empty — the
-   * ciphertext is unrecoverable anyway (it's bound to this machine's
-   * keychain; no backup can decrypt it), so the next set() rebuilds the file.
-   * Single parser shared by read() and mutate() so their tolerance can't drift.
-   */
-  private parseStore(raw: string | null): Record<string, string> {
-    if (raw === null) return {};
-    try {
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-    } catch {
-      return {};
-    }
-  }
-
+  // Only a missing file means "no keys". A read error throws (keys must not look deleted), and a
+  // damaged file is copied aside before the next save rebuilds it.
   private read(): Record<string, string> {
-    let raw: string;
-    try {
-      raw = fs.readFileSync(this.file, 'utf8');
-    } catch (e: any) {
-      // ONLY a missing file reads as "no keys stored". Any other I/O error
-      // (EACCES, EIO…) must RETHROW — a transient failure that read as
-      // "no keys" would make every saved key look deleted, and has() callers
-      // could then prompt the user to re-enter keys that are actually fine.
-      // Same narrowing as NativeHome.readJson.
-      if (e?.code === 'ENOENT') return {};
-      throw e;
-    }
-    return this.parseStore(raw);
+    return readStoreFile(this.file) ?? {};
   }
 
-  /** read()'s async twin, with the SAME error narrowing (only ENOENT reads as
-   *  empty). WHY (2026-09-24 blocking-calls B8): get() runs on every cloud
-   *  model turn to fetch the API key, and a sync read there froze every window
-   *  for the read. read() stays for has(), whose callers are synchronous. */
+  // get() runs on every cloud model turn, so it must not block the main thread.
   private async readAsync(): Promise<Record<string, string>> {
-    let raw: string;
-    try {
-      raw = await fs.promises.readFile(this.file, 'utf8');
-    } catch (e: any) {
-      if (e?.code === 'ENOENT') return {};
-      throw e;
-    }
-    return this.parseStore(raw);
+    return await readStoreFileAsync(this.file) ?? {};
   }
 
   /**
@@ -109,7 +72,7 @@ export class SecretsStore {
     const maxRetries = Math.max(1, opts?.maxRetries ?? LOCK_MAX_RETRIES);
     for (let attempt = 0; attempt < maxRetries; attempt++) {
       const ok = await mutateFileUnderLock(this.file, (onDisk) =>
-        JSON.stringify(mutateFn(this.parseStore(onDisk)), null, 2)
+        JSON.stringify(mutateFn(parseStoreText(this.file, onDisk) ?? {}), null, 2)
       );
       if (ok) return;
     }
@@ -175,6 +138,8 @@ export class SecretsStore {
 
   /** Cheap presence check for UI ("key saved" badge) — never decrypts. */
   has(ref: string | undefined): boolean {
-    return !!ref && !!this.read()[ref];
+    if (!ref) return false;
+    try { return !!this.read()[ref]; }
+    catch (e) { if (e instanceof StoreShapeError) return false; throw e; }
   }
 }

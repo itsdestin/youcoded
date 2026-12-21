@@ -185,9 +185,8 @@ describe('truncateToolMessage — advice matches the tool that produced the resu
 // Fix 2 (2026-08-11 review): truncateToolMessage never learned about the AI SDK
 // v7 'content' output shape (text + file parts) that image-bearing tool results
 // use — it fell through completely untouched, neither shrunk nor stripped, on
-// the LAST-RESORT salvage path right before a provider 400. pruneToolOutputs
-// (compaction.ts) already collapses this shape; these pin that
-// truncateToolMessage now mirrors it, including its "only claim an image was
+// the LAST-RESORT salvage path right before a provider 400.
+// These pin that truncateToolMessage collapses it, including its "only claim an image was
 // dropped when a file part is actually present" guard.
 describe('truncateToolMessage — collapses image (content) outputs instead of passing them through', () => {
   it('collapses a content output with a file part to text plus a named note', () => {

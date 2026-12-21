@@ -15,7 +15,7 @@ import { readImageFromDisk, deliverableImageMediaType, imageNote, downscaledNote
  *  becomes a trailing note text part. Same length, same order, same tool
  *  pairing. Labels are BASENAMES (a user part has no name → 'image').
  *  Returns null when nothing was over the limits.
- *  WHY null for a no-op (identity-preserving): like commitPrune, the caller must
+ *  WHY null for a no-op (identity-preserving): the caller must
  *  not swap the array, bump the capture revision or clear shownImages — that
  *  would invalidate a published checkpoint for a history that never moved.
  *  Untouched messages keep their object identity in the returned array. */

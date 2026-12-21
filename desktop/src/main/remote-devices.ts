@@ -1,8 +1,8 @@
-import fs from 'fs';
 import { DEVICE_EXPIRY_DAYS } from '../shared/remote-close-codes';
 import { atomicWrite } from './atomic-write';
 import crypto from 'crypto';
 import { remoteDeviceStorePath } from './remote-paths';
+import { readStoreFile } from './store-file';
 
 /**
  * Paired devices, replacing the opaque token list.
@@ -60,6 +60,7 @@ function cleanName(raw: unknown): string {
 
 export class RemoteDeviceStore {
   private devices = new Map<string, RemoteDevice>();
+  private unread = false;
 
   /** The path is injectable so tests never touch the real ~/.claude. */
   constructor(private storePath: string = remoteDeviceStorePath()) {
@@ -69,9 +70,8 @@ export class RemoteDeviceStore {
   private load(now = Date.now()): void {
     let migrated = false;
     try {
-      const raw = JSON.parse(fs.readFileSync(this.storePath, 'utf8'));
-      if (!Array.isArray(raw)) return;
-      for (const d of raw) {
+      for (const d of readStoreFile<any[]>(this.storePath, Array.isArray) ?? []) {
+        if (this.devices.has(d?.id)) continue; // a change made since a failed read wins
         if (!d || typeof d.id !== 'string' || typeof d.secretHash !== 'string') continue;
         this.devices.set(d.id, {
           id: d.id,
@@ -87,7 +87,11 @@ export class RemoteDeviceStore {
           dismissed: d.dismissed === true,
         });
       }
-    } catch { /* no store yet */ }
+      this.unread = false;
+    } catch (err) {
+      this.unread = true; // nothing is written until a read succeeds
+      console.error('[remote-devices] could not read the paired-device list:', err);
+    }
     // Written back so the upgrade-day start is remembered, not re-set to "now" on every launch.
     if (migrated) this.save();
   }
@@ -109,6 +113,8 @@ export class RemoteDeviceStore {
     if (!this.dirty) return; // an earlier queued write already saved the latest map
     this.dirty = false;
     try {
+      if (this.unread) this.load(); // merge what is on disk before replacing it
+      if (this.unread) throw new Error('the list on disk could not be read, so it was left as it is');
       await atomicWrite(this.storePath, JSON.stringify([...this.devices.values()], null, 0), { mode: 0o600 });
     } catch (err) {
       this.dirty = true; // still unsaved: the next change (or flush) tries again with the full map

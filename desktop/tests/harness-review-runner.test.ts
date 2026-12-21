@@ -4,7 +4,6 @@ import * as path from 'path';
 import { describe, it, expect, vi } from 'vitest';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import { makeOpenRouterFactory } from '../src/main/harness/eval/openrouter-factory';
-import { appendReview } from '../src/main/harness/eval/append-review';
 import { runCase, STEP_GATE_ALLOWANCE, BATTERY_MAX_OUTPUT_TOKENS, BATTERY_STEP_BUDGET, BATTERY_HARNESS, WRAP_UP_PROMPT, REPEAT_REPORT_FLOOR, assertHistoryBudget, DEFAULT_BATTERY_CONTEXT_LENGTH, BATTERY_CONTEXT_CAP } from '../src/main/harness/eval/run-case';
 import { collectRunFacts, claimedTools, renderRunFacts, MIN_TOOL_CALLS } from '../src/main/harness/eval/run-facts';
 import { scriptModel, type ScriptStep } from './helpers/harness-fakes';
@@ -123,31 +122,6 @@ describe('battery step budget', () => {
   });
 });
 
-const DOC = `# Native Agent Harness Reviews
-
-Intro text.
-
----
-
-## Review: Existing Model — 2026-08-01
-
-Body of an existing review.
-
----
-
-## Prompt for other agents
-
-Prompt block here.
-`;
-
-// Fix (2026-08-10 incident): appendReview used to take a day-granularity
-// `dateISO` (e.g. '2026-08-06'). The battery ran three times in one day and
-// produced byte-identical-looking headings for the same model — the doc
-// couldn't say which review came from which run. The third argument is now a
-// full ISO timestamp; tests below use a fixed instant so heading assertions
-// stay deterministic.
-const RUN_AT = '2026-08-06T09:15:00.000Z';
-
 // Regression fixture for the 2026-08-10 incident: 14 tool calls (13 Read, one
 // Glob, one Bash), a review describing Edit/replace_all tests that never
 // happened, appended as a genuine review with nothing checking it against the
@@ -241,153 +215,6 @@ describe('renderRunFacts', () => {
     const silent = renderRunFacts(collectRunFacts(baseRun()));
     expect(silent).not.toContain('provider billed');
     expect(silent).not.toContain('$0');
-  });
-});
-
-describe('appendReview', () => {
-  it('inserts the new section above the prompt block, not at the end of the file', () => {
-    // Subject here is insertion position, not the facts block, so runFacts is
-    // left blank per the brief's guidance for these tests.
-    const out = appendReview(
-      DOC,
-      { label: 'New Model', modelId: 'v/new', review: 'My review.', buildSha: 'abc1234', runFacts: '' },
-      RUN_AT,
-    );
-    expect(out.indexOf('## Review: New Model')).toBeLessThan(out.indexOf('## Prompt for other agents'));
-  });
-
-  it('leaves every existing review byte-identical', () => {
-    const out = appendReview(
-      DOC,
-      { label: 'New Model', modelId: 'v/new', review: 'My review.', buildSha: 'abc1234', runFacts: '' },
-      RUN_AT,
-    );
-    expect(out).toContain('## Review: Existing Model — 2026-08-01\n\nBody of an existing review.');
-
-    // A substring-presence check only proves that text exists SOMEWHERE in the
-    // output — it would still pass if the new section duplicated the existing
-    // one, reordered content, or corrupted the intro/separators outside that one
-    // substring. Prove byte-identity for real: the output must equal the
-    // original document with exactly one contiguous block inserted at exactly
-    // one point (right above the prompt heading). Splitting the original at that
-    // point and comparing both halves against the corresponding slices of `out`
-    // establishes nothing outside the inserted block changed, in either direction.
-    const insertAt = DOC.indexOf('## Prompt for other agents');
-    expect(out.slice(0, insertAt)).toBe(DOC.slice(0, insertAt));
-    expect(out.slice(out.indexOf('## Prompt for other agents'))).toBe(DOC.slice(insertAt));
-  });
-
-  it('signs the section with the model label, id, and heading timestamp', () => {
-    const out = appendReview(
-      DOC,
-      { label: 'New Model', modelId: 'v/new', review: 'My review.', buildSha: 'abc1234', runFacts: '' },
-      RUN_AT,
-    );
-    // Minute-precision time is now part of the heading — see the fix comment
-    // on `stamp` in append-review.ts for why day-granularity alone caused the
-    // 2026-08-10 duplicate-heading incident.
-    expect(out).toContain('## Review: New Model — 2026-08-06 09:15');
-    expect(out).toContain('v/new');
-    // Build identity is verbose (a git SHA), so it lives on the metadata line
-    // rather than the heading — still greppable, just not at heading level.
-    expect(out).toContain('abc1234');
-  });
-
-  it('refuses to write an empty review rather than adding a hollow section', () => {
-    expect(() =>
-      appendReview(DOC, { label: 'X', modelId: 'v/x', review: '   ', buildSha: 'abc1234', runFacts: '' }, RUN_AT),
-    ).toThrow(/empty/i);
-  });
-
-  it('appends at the end when the doc has no prompt block', () => {
-    const out = appendReview('# Doc\n', { label: 'X', modelId: 'v/x', review: 'r', buildSha: 'abc1234', runFacts: '' }, RUN_AT);
-    expect(out).toContain('## Review: X — 2026-08-06 09:15');
-  });
-
-  it('two runs of the same model on the same day get distinguishable headings, not identical ones', () => {
-    // Root cause reproduction: the battery ran three times in one day and the
-    // heading only carried a DATE, so Grok 4.5 / GPT 5.6 Luna / Deepseek v4
-    // flash 0731 each produced two byte-identical-looking "## Review: <label>
-    // — <date>" headings with nothing distinguishing which run was which.
-    // Appending twice for the same model on the same calendar day but at
-    // different times (as two real runs on the same day would) must now
-    // produce two DIFFERENT headings, checkable via `grep '^## Review:'`
-    // without opening either body.
-    const firstRunDoc = appendReview(
-      DOC,
-      { label: 'Grok 4.5', modelId: 'x-ai/grok-4.5', review: 'First run review.', buildSha: 'aaa1111', runFacts: '' },
-      '2026-08-10T09:00:00.000Z',
-    );
-    const bothRunsDoc = appendReview(
-      firstRunDoc,
-      { label: 'Grok 4.5', modelId: 'x-ai/grok-4.5', review: 'Second run review.', buildSha: 'bbb2222', runFacts: '' },
-      '2026-08-10T15:30:00.000Z',
-    );
-
-    const headings = [...bothRunsDoc.matchAll(/^## Review: Grok 4\.5 — .+$/gm)].map((m) => m[0]);
-    expect(headings).toHaveLength(2);
-    expect(headings[0]).not.toBe(headings[1]);
-    expect(headings).toContain('## Review: Grok 4.5 — 2026-08-10 09:00');
-    expect(headings).toContain('## Review: Grok 4.5 — 2026-08-10 15:30');
-  });
-
-  it('inserts at the real heading, not one quoted inside a fenced code block or review prose', () => {
-    // The battery is self-referential: every model reviews this harness, so an
-    // existing review's body can legitimately contain the literal string
-    // "## Prompt for other agents" — inside a code fence quoting the doc's own
-    // convention, or in prose discussing it. `indexOf` would match that
-    // occurrence FIRST (it appears earlier in the doc) and splice the new
-    // section into the middle of that review instead of above the real
-    // heading at the end.
-    const docWithQuotedHeading = `# Native Agent Harness Reviews
-
-Intro text.
-
----
-
-## Review: Existing Model — 2026-08-01
-
-This model even quoted the doc's own heading back at me:
-
-\`\`\`
-## Prompt for other agents
-\`\`\`
-
-which is not the real thing.
-
----
-
-## Prompt for other agents
-
-Prompt block here.
-`;
-    const out = appendReview(
-      docWithQuotedHeading,
-      { label: 'New Model', modelId: 'v/new', review: 'My review.', buildSha: 'abc1234', runFacts: '' },
-      RUN_AT,
-    );
-    // The new section must land above the REAL heading (the last one in the
-    // doc), not the quoted one inside the fence (the first occurrence).
-    const newSectionIndex = out.indexOf('## Review: New Model');
-    const fencedHeadingIndex = out.indexOf('```\n## Prompt for other agents');
-    expect(newSectionIndex).toBeGreaterThan(fencedHeadingIndex);
-    expect(newSectionIndex).toBeLessThan(out.lastIndexOf('## Prompt for other agents'));
-    // Sanity: the quoted heading inside the existing review is untouched and
-    // still appears exactly where it did before.
-    expect(out).toContain('```\n## Prompt for other agents\n```');
-  });
-
-  it('carries the run-facts block under the heading, above the review body', () => {
-    const out = appendReview(DOC, {
-      label: 'Fake', modelId: 'fake/model', review: 'Body text.',
-      buildSha: 'abc123', runFacts: '**Run facts:** complete · 58 tool calls',
-    }, RUN_AT);
-
-    const headingAt = out.indexOf('## Review: Fake');
-    const factsAt = out.indexOf('**Run facts:**');
-    const bodyAt = out.indexOf('Body text.');
-    expect(headingAt).toBeLessThan(factsAt);
-    expect(factsAt).toBeLessThan(bodyAt);
   });
 });
 

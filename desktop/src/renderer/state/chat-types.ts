@@ -335,8 +335,8 @@ export interface SessionChatState {
   /**
    * Drives the chat-view "is something wrong?" banner. Default 'ok' means
    * render the normal ThinkingIndicator (when isThinking). Anything else
-   * surfaces an AttentionBanner with state-specific copy. Set by the PTY
-   * buffer classifier (useAttentionClassifier) or by SESSION_PROCESS_EXITED.
+   * surfaces an AttentionBanner with state-specific copy. Set by the
+   * computer's screen reading (main/session-screens.ts) or by SESSION_PROCESS_EXITED.
    * Reset to 'ok' on any transcript activity or endTurn().
    */
   attentionState: AttentionState;
@@ -833,8 +833,8 @@ export type ChatAction =
     }
   | {
       // Classifier-driven attention state change. Pure state write; no
-      // side effects. Dispatched by useAttentionClassifier only when the
-      // classifier's decision differs from the current state.
+      // side effects. Dispatched when the
+      // computer's reading differs from the current state.
       type: 'ATTENTION_STATE_CHANGED';
       sessionId: string;
       state: AttentionState;

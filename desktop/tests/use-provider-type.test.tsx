@@ -130,7 +130,7 @@ describe('invalidation', () => {
 
   it('is triggered by ProvidersSection after a successful upsert', async () => {
     providers = [openaiProvider];
-    render(<ProvidersSection />);
+    render(<ProvidersSection embedded="cloud" />);
     const toggle = await screen.findByLabelText('Enable My key');
     fireEvent.click(toggle);
     await waitFor(() => expect((window as any).claude.providers.upsert).toHaveBeenCalledTimes(1));
@@ -140,7 +140,7 @@ describe('invalidation', () => {
   it('is NOT triggered when the write fails', async () => {
     providers = [openaiProvider];
     (window as any).claude.providers.upsert = vi.fn(async () => { throw new Error('nope'); });
-    render(<ProvidersSection />);
+    render(<ProvidersSection embedded="cloud" />);
     fireEvent.click(await screen.findByLabelText('Enable My key'));
     expect(await screen.findByText('nope')).toBeInTheDocument();
     expect(invalidateSpy).not.toHaveBeenCalled();

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { hasFeatureName, remoteUnsupportedMessage } from '../src/renderer/remote-unsupported';
 import { REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 
-import { readStripped, assertPatternMatches } from './helpers/guard-scope';
+import { readStripped } from './helpers/guard-scope';
 
 // Comments stripped: a WHY note that QUOTES the old code will otherwise satisfy an
 // assertion about the new code. See .claude/rules/test-suite-hygiene.md.
@@ -13,7 +13,6 @@ import { readStripped, assertPatternMatches } from './helpers/guard-scope';
 const read = (rel: string) => readStripped(fileURLToPath(new URL(rel, import.meta.url)));
 const server = read('../src/main/remote-server.ts');
 const shim = read('../src/renderer/remote-shim.ts');
-const classifier = read('../src/renderer/hooks/useAttentionClassifier.ts');
 const themeCtx = read('../src/renderer/state/theme-context.tsx');
 // The sign-in screen moved out of index.tsx into remote-gate.tsx (2026-09-11) so it could be tested.
 const index = read('../src/renderer/remote-gate.tsx');
@@ -37,21 +36,6 @@ describe('a phone is never shown a channel id', () => {
     expect(hasFeatureName('terminal:get-screen-text')).toBe(true);
     expect(remoteUnsupportedMessage('terminal:get-screen-text'))
       .toBe("The terminal isn't available via remote access yet.");
-  });
-
-  it('does not poll the host for terminal text from a browser at all', () => {
-    // The root cause, and a documented invariant: `.claude/rules/react-renderer.md` says a
-    // remote browser takes attention from status:data's attentionMap and must not run its
-    // own classifier. It was running, once a second, for the life of every connection.
-    // R4-1: the gate is the screen's `terminalScreenRead` capability, which the host reports false to every remote screen.
-    expect(classifier).toContain("import { getCapabilities } from '../platform';");
-    // assertPatternMatches proves the regex can match SOMETHING before it is trusted to
-    // prove the source does — a pattern matching nothing passes a `not`, and reads green.
-    // R5-4b: and not `sessionRecord`: wherever the computer keeps a record its main process owns the "may be stuck" reading.
-    const shape = /const hasBuffer = \(provider === undefined \|\| provider === 'claude'\) && getCapabilities\(\)\.terminalScreenRead && !getCapabilities\(\)\.sessionRecord;/;
-    assertPatternMatches(shape, "const hasBuffer = (provider === undefined || provider === 'claude') && getCapabilities().terminalScreenRead && !getCapabilities().sessionRecord;", 'classifier remote gate');
-    expect(REMOTE_SCREEN_CAPABILITIES.terminalScreenRead).toBe(false);
-    expect(classifier).toMatch(shape);
   });
 });
 

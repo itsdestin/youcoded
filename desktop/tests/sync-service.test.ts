@@ -546,3 +546,20 @@ describe('SyncService push marker only moves on a successful backup', () => {
     expect(fs.existsSync(markerPath)).toBe(true);
   });
 });
+
+describe('auto-detecting a backend', () => {
+  it('does not write over a config it cannot read as expected', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sync-cfg-'));
+    const config = path.join(home, '.claude', 'toolkit-state', 'config.json');
+    fs.mkdirSync(path.dirname(config), { recursive: true });
+    setClaudeDirForTests(home);
+    fs.writeFileSync(config, '["from a newer app"]');
+    const svc = new SyncService(home);
+    vi.spyOn(svc as any, 'autoDetectBackend').mockResolvedValue('drive');
+    vi.spyOn(svc as any, 'probeInternet').mockResolvedValue(true);
+    await svc.runHealthCheck();
+    expect(fs.readFileSync(config, 'utf8')).toBe('["from a newer app"]');
+    vi.restoreAllMocks();
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+});
