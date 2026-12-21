@@ -1,6 +1,6 @@
 # YouCoded Privacy Policy
 
-**Effective date:** November 19, 2026
+**Effective date:** December 21, 2026
 
 YouCoded is made and published by **Destin's Adventures, LLC**, an Arizona limited liability company. It is not affiliated with Anthropic or any other commercial entity. This page explains, in plain words, what information the YouCoded app sends off your device, who gets it, how long it is kept, and what you can switch off.
 
@@ -156,6 +156,8 @@ YouCoded's servers are not a destination. But please remember: your **conversati
 "Report a bug" creates a **public issue** on the YouCoded repository on GitHub. It is posted under your GitHub account (your GitHub username will show). It includes what you write, the app version, your system type and version, a short environment check (whether git and Claude Code are installed and their versions), and the last part of the app's log file. The app removes your home folder path and common GitHub and Anthropic key patterns from the log. It does **not** remove other kinds of keys, email addresses or project names. **You see the full text and can edit it before sending. Anything you leave in becomes public and stays on GitHub's servers; we may not be able to remove copies.** Please read the preview.
 
 Optionally, an "improve my wording" button sends your description and log excerpt to Anthropic (through Claude Code on your device, under your own Anthropic account) to tidy the text.
+
+**iPhone test version (TestFlight).** If you test the iPhone app through Apple's TestFlight, you can send us feedback, screenshots and crash reports there. They reach us through Apple and may include your email address (if you share it), your device and iOS version, and anything visible in a screenshot. We use them only to fix and improve YouCoded. Apple handles TestFlight under its own privacy policy. Please do not include anything private in a screenshot.
 
 ### 3.9 Background lookups that carry nothing about you
 

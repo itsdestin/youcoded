@@ -229,7 +229,8 @@ export type TranscriptEventType =
   | 'replay-complete'
   // Native-runtime only: a provider/stream failure ended the turn. Carries the
   // human-readable message in data.text. Never emitted by CC's transcript
-  // watcher and never persisted to the native session store (stale on resume).
+  // watcher. Persisted to the native session store (text/code/kind/usage only) so a
+  // reopened chat shows the same error note; the renderer drops it once anything newer follows.
   | 'session-error'
   // Native-runtime only: /clear's CONTEXT BARRIER (M3 item 2). The native
   // session log is append-only with a write-once header, so "clear" cannot

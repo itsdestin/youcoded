@@ -29,11 +29,11 @@ function switchedModelLabel(model: string): string {
  *
  * `live: false` is a page replayed from disk, i.e. HISTORY. It returns nothing
  * for conditions that only mean something while a turn is running: heartbeats and
- * progress payloads, `session-error`, `replay-complete` and the /clear gauge
- * re-base. Native compaction boundaries DO replay; CC resume summaries do not.
+ * progress payloads, `replay-complete` and the /clear gauge re-base. (`session-error`
+ * DOES replay: the host saves it so a reopened chat keeps its error note; the page
+ * merge only keeps it when nothing newer follows.) Native compaction boundaries DO replay; CC resume summaries do not.
  * Replaying "the model is thinking" from disk would park a turn that finished
- * hours ago, and replaying an error would re-raise a banner the user already
- * moved past. The one heartbeat-shaped event that DOES replay is the saved retry
+ * hours ago. The one heartbeat-shaped event that DOES replay is the saved retry
  * marker (`dropPart`): it shapes what the answer is, so history applies it too.
  * The bookkeeping half of `compact-summary` (what the summarize call
  * cost, the window it left behind) DOES replay, so totals survive a reopen.
@@ -42,6 +42,15 @@ function switchedModelLabel(model: string): string {
  * the renderer has never handled, and a future producer may add one: a screen
  * must ignore what it does not know, never throw inside an IPC listener.
  */
+/** Failure kinds/codes (main/providers/provider-failure.ts FailureKind 'temporary', which also
+ *  covers 'no-internet', 'load-busy' and rate limits; provider-error-code.ts sign-in codes) whose
+ *  saved note would be stale on a later reopen. An absent kind (older host) is NOT transient. */
+const TRANSIENT_ERROR_KINDS = new Set(['temporary']);
+const TRANSIENT_ERROR_CODES = new Set(['no-internet', 'chatgpt-signin-expired', 'chatgpt-signin-required']);
+function isTransientSavedError(kind?: string, code?: string): boolean {
+  return (!!kind && TRANSIENT_ERROR_KINDS.has(kind)) || (!!code && TRANSIENT_ERROR_CODES.has(code));
+}
+
 export interface EventToActionOptions {
   /** A live stream (true) or a history page (false). See above. */
   live: boolean;
@@ -313,10 +322,17 @@ export function eventToAction(event: TranscriptEvent, opts: EventToActionOptions
 
     case 'session-error':
       // Native runtime only: a provider/stream failure. Ends the turn and raises
-      // the 'error' banner. LIVE only: replaying it would re-raise a banner for a
-      // failure the user already saw. (Accepted consequence: its usage does not
-      // replay, so a resumed session's totals are short by a failed turn.)
-      if (!opts.live) return [];
+      // the 'error' banner. WHY it replays from history too (2026-12-21): the
+      // host now saves it, and a reopened chat whose last turn failed must show
+      // the same note. Safe because (a) the scratch replay in HISTORY_PAGE_LOADED
+      // clears it again when any newer event follows, exactly like live, and (b)
+      // only the NEWEST page's banner is carried onto the session there.
+      // WHY skip transient failures on history only (2026-12-21): a saved "no internet",
+      // rate-limit/overload or expired-sign-in note describes a problem that is usually
+      // gone by the next day; a reopened chat showing it would be a stale alarm. What the
+      // user must still act on (key rejected, credit short, refused, too long) replays.
+      // The error stays on disk; only the replay is skipped. Live is never filtered.
+      if (!opts.live && isTransientSavedError(ev.data.errorKind, ev.data.errorCode)) return [];
       return [{
         type: 'NATIVE_SESSION_ERROR',
         sessionId,

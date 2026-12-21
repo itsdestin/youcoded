@@ -4642,7 +4642,9 @@ document.getElementById('topcta').onclick = function(){ scrollTo({ top: 0, behav
   var CACHE_KEY = 'youcoded-latest-release';
   var CACHE_VERSION = 4; // 4: official-only, per-platform picks (drops cached beta links)
   var CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
-  var API_URL = 'https://api.github.com/repos/itsdestin/youcoded/releases?per_page=10';
+  // per_page=100 (2026-12-21): iPhone builds add installer-less `ios-source-*` pre-releases; a short page could hold
+  // no official release at all and leave the buttons on the /releases fallback.
+  var API_URL = 'https://api.github.com/repos/itsdestin/youcoded/releases?per_page=100';
   // Keys that match a data-dl button set that button's href too; the
   // dl-linux-* and dl-macos-* keys have no button on purpose — they only populate
   // __youcodedReleaseAssets so the Linux modal's distro picker can offer them.

@@ -59,7 +59,7 @@ for f in "$PYODIDE"/LICENSE* "$PYODIDE"/licen[sc]e*; do [ -f "$f" ] && cp "$f" "
 # "unkernel" engine from npm, and its small Alpine Linux image, which is not in the npm package and is downloaded by
 # checksum like Node (runtime/pins.env).
 # WHY only these files: the page needs the web build and the kernel; the rest of the package is its Node and graphics halves.
-# NOTE the kernel is GPL-2.0 (Linux): see docs/ios-runtime.md, "Open before any public release".
+# NOTE the kernel is GPL-2.0 (Linux): its source offer is ios/source-bundle/ (docs/ios-runtime.md, "Source for the open-source parts").
 rm -rf "$BUILD/Resources/web/box"
 mkdir -p "$BUILD/Resources/web/box"
 cp "$HERE/runtime/box/page/host.html" "$HERE/runtime/box/page/host-worker.mjs" "$HERE/runtime/box/page/box-fs.mjs" "$HERE/runtime/box/page/box-net.mjs" "$HERE/runtime/box/page/shared-probe.js" "$BUILD/Resources/web/box/"
@@ -68,6 +68,12 @@ UNKERNEL="$HERE/runtime/node_modules/unkernel"
 mkdir -p "$BUILD/Resources/web/box/uk/_chunks" "$BUILD/Resources/web/box/distro"
 cp "$UNKERNEL/dist/web.mjs" "$UNKERNEL/dist/unkernel.wasm" "$UNKERNEL/LICENSE" "$UNKERNEL/LICENSE-MIT" "$UNKERNEL/THIRD-PARTY.md" "$BUILD/Resources/web/box/uk/"
 for f in core.mjs client.mjs rolldown-runtime.mjs vk-host.mjs vk-shader.mjs; do cp "$UNKERNEL/dist/_chunks/$f" "$BUILD/Resources/web/box/uk/_chunks/"; done
+# WHY these texts (legal review 2026-12-21, item 1): the GPL says each recipient must get a copy of the licence, and a link
+# is not a copy. The kernel, BusyBox and Alpine packages (GPL-2.0), Pyodide and the CA list (MPL-2.0) and OpenSSL (Apache-2.0)
+# are inside the app, so their texts and the "where is the source" notice travel with it. The source itself is attached to
+# a GitHub release for every build by the `source` job of ios-testflight.yml (ios/source-bundle/). No LGPL part is shipped.
+mkdir -p "$BUILD/Resources/web/box/licenses"
+cp "$HERE"/runtime/box/licenses/* "$BUILD/Resources/web/box/licenses/"
 # The engine's helper threads become real files: an iPhone page cannot start one from a "blob:" address.
 node "$HERE/runtime/box/patch-unkernel.mjs" "$BUILD/Resources/web/box/uk"
 # shellcheck disable=SC1091

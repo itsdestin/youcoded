@@ -2328,6 +2328,9 @@ describe('NativeSessionHost', () => {
       expect(pushed).toEqual([{ sessionId: 'p1', mode: 'auto-edit' }]);
       h.setPermissionMode('p1', 'full-auto');
       expect(pushed.at(-1)).toEqual({ sessionId: 'p1', mode: 'full-auto' });
+      // WHY wait for the save: setPermissionMode writes the mode file in the background; left running, that write
+      // landed inside the root while afterEach removed it (ENOTEMPTY on GitHub, 2026-12-21). Wait on the file itself.
+      await vi.waitFor(() => expect(new PermissionModeStore(new NativeHome(root)).get('p1')).toBe('full-auto'));
       await h.destroy('p1');
       pushed.length = 0;
       expect(await h.resume('p1', root)).toBe(true);
