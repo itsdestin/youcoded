@@ -93,3 +93,28 @@ describe('busy() sees input that is on its way in but not recorded yet (run 19)'
     expect(r.busy(S, Date.now() + 60_000).reply).toBe(false);
   });
 });
+
+// run 19, the last gap: a message queued behind a long reply is handed to Claude just after the reply ends, and the queue hides it from its list until its line arrives
+describe('busy() and the Claude Code queue (run 19)', () => {
+  const queue = (waiting: number, delivered: number) => ({ sessionId: S, kind: 'queue', queue: [], pending: { waiting, delivered } });
+  it('a message still waiting for its turn is "waiting" however long the reply runs, and stops when it leaves the queue', () => {
+    const r = new SessionRecords(); r.begin(S);
+    r.note(S, 'session:live', queue(1, 0));
+    expect(r.busy(S, Date.now() + 60_000).waiting).toBe(true);     // no cap: it is the person's message, not yet sent
+    r.note(S, 'session:live', queue(0, 0));
+    expect(r.busy(S).waiting).toBe(false);
+  });
+  it('a message handed to Claude but with no line yet counts as a reply on its way in, from the hand-over (not from when it was queued), within the cap', () => {
+    const r = new SessionRecords(); r.begin(S);
+    r.noteSend(S, 'send-1');                                        // queued long ago: its own 10 s have run out
+    r.note(S, 'transcript:event', user(1)); r.note(S, 'transcript:event', done(2));   // the reply it waited behind has ended
+    expect(r.busy(S, Date.now() + 60_000).reply).toBe(false);
+    r.note(S, 'session:live', queue(0, 1));                         // handed to Claude; the list is empty, the line is not there yet
+    expect(r.busy(S).reply).toBe(true);                             // before: false
+    expect(r.busy(S, Date.now() + 60_000).reply).toBe(false);       // never for ever
+    r.note(S, 'transcript:event', { ...user(3), data: { text: 'queued one' } });
+    r.note(S, 'transcript:event', done(4));
+    r.note(S, 'session:live', queue(0, 0));
+    expect(r.busy(S).reply).toBe(false);
+  });
+});

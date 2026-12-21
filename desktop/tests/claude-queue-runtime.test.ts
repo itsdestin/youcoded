@@ -119,6 +119,13 @@ describe('instance-owned Claude queue runtime', () => {
   expect(rows()[0].queueId).toBe(q.itemId); // still queued, just no longer claiming a reason that has gone
   await f.runtime.close();
  });
+ it('the published queue says how many messages still wait, so a move can wait for them (run 19)', async () => {
+  const f = await fixture(); const identity = await f.runtime.action('s', { kind: 'identity' }); if (identity.status !== 'identity') throw Error('identity');
+  const p = { sendEpoch: identity.identity.sendEpoch, sendId: 'one', originalText: 'x', attachments: [], displayContent: 'x' };
+  expect(await f.runtime.action('s', { kind: 'enqueue', queueId: identity.identity.queueId, payload: p })).toMatchObject({ status: 'queued' });
+  expect((f.publish.mock.lastCall?.[1] as { pending?: unknown }).pending).toEqual({ waiting: 1, delivered: 0 });
+  await f.runtime.close();
+ });
  it('is lazy, receives actual identity and notes durable enqueue without a premature transcript bubble', async () => {
   const f = await fixture(); const identity = await f.runtime.action('s', { kind: 'identity' }); if (identity.status !== 'identity') throw Error('identity');
   const p = { sendEpoch: identity.identity.sendEpoch, sendId: 'one', originalText: 'exact @file', attachments: [], displayContent: 'display' };

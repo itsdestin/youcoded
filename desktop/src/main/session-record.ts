@@ -241,6 +241,9 @@ interface Rec {
   userTick: number;
   /** Sends whose entry check has passed and whose answer has not come yet (a queued send does its disk work after the check): a move looking now must see them. */
   sending: number;
+  /** Claude Code queue: messages handed to Claude with no transcript line yet, and when that was last seen to change (for the same cap as any other input on its way in). */
+  queueDelivered: number;
+  queueDeliveredAt: number;
 }
 
 const asObject = (v: unknown): Record<string, any> => (v && typeof v === 'object' ? (v as Record<string, any>) : {});
@@ -387,7 +390,7 @@ export class SessionRecords {
         working: false, attention: 'ok', reportedAttention: null, hasHistory: false,
         lastActivityAt: this.now(), permissionMode: null, model: null, modelState: null,
       },
-      progressAt: 0, seen: new Set(), summaryKey: '', needKey: '', sends: new Set(), uncertainSends: new Set(), sendsLetGo: false, lastSendAt: 0, lastTurnEndAt: 0, inputTakenAt: 0, inputTick: 0, userTick: 0, sending: 0,
+      progressAt: 0, seen: new Set(), summaryKey: '', needKey: '', sends: new Set(), uncertainSends: new Set(), sendsLetGo: false, lastSendAt: 0, lastTurnEndAt: 0, inputTakenAt: 0, inputTick: 0, userTick: 0, sending: 0, queueDelivered: 0, queueDeliveredAt: 0,
     });
     // A session appearing is a summary change (the strip learns it exists as "idle, no history").
     this.announceIfChanged(sessionId, this.records.get(sessionId)!);
@@ -802,7 +805,11 @@ export class SessionRecords {
     const asking = rec.asks.size + rec.passwordAsks.size + rec.prompts.size > 0;
     // WHY not tied to turn ends: input newer than the last user line recorded is on its way into Claude, whatever the turns around it did
     const inputOnItsWay = rec.inputTick > rec.userTick && now - rec.inputTakenAt < SEND_IN_FLIGHT_MS;
-    return { reply: rec.facts.working || inFlight || inputOnItsWay || rec.sending > 0 || asking, waiting: (this.facts(sessionId)?.queued.length ?? 0) > 0 };
+    // WHY the queue's own counts too (run 19): a message queued behind a long reply was noted when it was queued, so the cap above had run out by the time Claude was handed it; and once handed over it is hidden from the queue list until its
+    // line arrives. Handed over and not yet recorded counts from the moment it was handed over, within the same cap; one still waiting for its turn is "waiting", as a native chat's queued message is.
+    const handedOver = rec.queueDelivered > 0 && now - rec.queueDeliveredAt < SEND_IN_FLIGHT_MS;
+    const stillWaiting = (Number((rec.queueSnapshot as { pending?: { waiting?: number } } | undefined)?.pending?.waiting) || 0) > 0;
+    return { reply: rec.facts.working || inFlight || inputOnItsWay || handedOver || rec.sending > 0 || asking, waiting: (this.facts(sessionId)?.queued.length ?? 0) > 0 || stillWaiting };
   }
 
   facts(sessionId: string): SessionFacts | null {
@@ -920,6 +927,7 @@ export class SessionRecords {
         // and it starts a turn like any other message — skipping it left the conversation reading "not working" while Claude replied.
         if ((!d.text && !(Array.isArray(d.attachedFiles) && d.attachedFiles.length)) || stamped || !this.firstTime(rec, ev.uuid)) return;
         rec.userTick = ++orderTick;   // the line the input was waiting for is recorded
+        rec.queueDelivered = 0; rec.queueDeliveredAt = 0;   // a queued message's line has arrived (the next snapshot recounts any other)
         f.hasHistory = true;
         if (d.slashCommand) return; // a slash command starts no turn (reducer)
         f.working = true;
@@ -996,7 +1004,13 @@ export class SessionRecords {
     switch (live.kind) {
       case 'queue':
         // Host queue state is a replacement snapshot, including empty/paused root identity.
-        if (Array.isArray(live.queue) && live.queue.length <= 64) rec.queueSnapshot = live as import('../shared/session-live-types').SessionLiveBody & {kind:'queue'};
+        if (Array.isArray(live.queue) && live.queue.length <= 64) {
+          rec.queueSnapshot = live as import('../shared/session-live-types').SessionLiveBody & {kind:'queue'};
+          // WHY (run 19): see busy(); a change in the handed-over count restarts the cap, so it counts from delivery
+          const delivered = Number(live.pending?.delivered) || 0;
+          if (delivered !== rec.queueDelivered) rec.queueDeliveredAt = delivered > 0 ? Date.now() : 0;
+          rec.queueDelivered = delivered;
+        }
         return;
       case 'stop-confirmed':
         if (rec.facts.working && live.userUuid === rec.facts.turnUserUuid) this.endTurn(rec, live.at);
