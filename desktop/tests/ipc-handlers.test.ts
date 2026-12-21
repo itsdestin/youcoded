@@ -41,7 +41,7 @@ import { findChannel } from '../src/main/ipc/channel-table';
 // A phone's session:create: the same table entry a window reaches, with no window behind it.
 const phoneCreate = (opts: any) => findChannel('session:create')!.handler(opts, { door: 'remote', runtime: null, broadcast: () => {} } as any);
 import * as conversationsService from '../src/main/conversations/service';
-import { startConversationStore, stopConversationStore, getConversationStore, pruneNativePhantomRecords } from '../src/main/conversations/service';
+import { startConversationStore, stopConversationStore, getConversationStore } from '../src/main/conversations/service';
 import { startTagRegistry } from '../src/main/conversations/tag-registry-service';
 
 // WHY no test here may touch the network: every registerIpcHandlers call starts the app's update
@@ -1359,7 +1359,7 @@ describe('native session meta through the real store', () => {
       });
     }
 
-    it('set-tag writes native/, creates NO claude phantom, and survives phantom-prune', async () => {
+    it('set-tag writes native/, creates NO claude phantom', async () => {
       const { handler } = setup();
       await seedStoreOnlyNative();
       // Precondition: no sessions file for this id, so it is NOT isNativeSessionId.
@@ -1380,14 +1380,6 @@ describe('native session meta through the real store', () => {
       // get-meta reads it back from the native bucket (same routing on the read).
       const meta = await handler('session:get-meta')({ sender: { id: 1 } }, { sessionId: STORE_ONLY_ID });
       expect(meta).toMatchObject({ tags: ['tag_physics'], supported: true });
-
-      // pruneNativePhantomRecords (which only ever touches the claude bucket)
-      // leaves the correctly-routed native record untouched.
-      const pruned = await pruneNativePhantomRecords({ nativeHomeRoot: tmpHome });
-      expect(pruned).toBe(0);
-      expect(fs.existsSync(nativePath)).toBe(true);
-      const stillTagged = JSON.parse(fs.readFileSync(nativePath, 'utf8'));
-      expect(stillTagged.flags['tag:tag_physics']?.value).toBe(true);
     });
 
     it('set-note routes to the native bucket too', async () => {

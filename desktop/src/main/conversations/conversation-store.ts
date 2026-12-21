@@ -29,7 +29,6 @@ export interface ConversationStore {
   setFlag(provider: string, id: string, flag: string, value: boolean): Promise<void>;
   setTitle(provider: string, id: string, title: string): Promise<void>;
   setNote(provider: string, id: string, note: string): Promise<void>;
-  remove(provider: string, id: string): Promise<boolean>;
   root(): string;
 }
 
@@ -257,9 +256,8 @@ export function createConversationStore(conversationsRoot: string): Conversation
     const claimGone = new Error('conversation-store: claims removed before healing');
     try {
       await mutateRecord(provider, id, (existing) => {
-        // WHY: remove() and the healer share this canonical lock. A removal
-        // that ran while we waited deleted our claims; never seed from records
-        // captured before the lock. Re-read bytes before selecting the fold.
+        // WHY: another healer may have folded and deleted these claims while we waited for the
+        // lock; never seed from records read before it. Re-read bytes before selecting the fold.
         const current: ConversationRecord[] = [];
         for (const { path: q } of validated) {
           let record: ConversationRecord | null;
@@ -421,50 +419,6 @@ export function createConversationStore(conversationsRoot: string): Conversation
         const base = existing ?? toRecord({ id, provider });
         return { ...base, title };
       });
-    },
-
-    /**
-     * Delete a record outright. Returns true if anything was removed.
-     *
-     * The ONLY destructive operation on this store, added 2026-07-18 for the
-     * native phantom-record cleanup — nothing else deletes records, and nothing
-     * else should without a comparably narrow justification. The deletion syncs
-     * (the transport stages the whole tree), which is the point: the junk must
-     * clear on every device, not just the one that noticed.
-     *
-     * WHY it also sweeps conflict copies and quarantine files: heal() seeds a
-     * canonical FROM a conflict copy when none exists ("Without one (only
-     * conflict copies exist): seed from the first copy"). Deleting the canonical
-     * alone would let the very next get()/list() resurrect the record from a
-     * surviving copy — the delete would look successful and silently undo itself.
-     */
-    async remove(provider, id) {
-      if (!isSafeSegment(provider) || !isSafeSegment(id)) return false;
-      let dir: string;
-      try { dir = providerDir(provider); } catch { return false; }
-      try { await fs.promises.access(dir); } catch { return false; }
-      let removed = false;
-      // WHY: a healer may have claimed a copy and be awaiting this same lock.
-      // Delete the canonical and every currently present claim together; its
-      // in-lock revalidation then refuses to recreate the removed record.
-      const committed = await mutateFileUnderLock(recordPath(provider, id), () => {
-        let names: string[];
-        try { names = fs.readdirSync(dir); } catch { return null; }
-        const baseName = `${id}.json`;
-        const targets = names.filter((n) => {
-          if (n === baseName) return true;
-          const original = originalConflictName(n);
-          return isConflictCopyName(original) && extractConflictBase(original) === baseName;
-        });
-        listings.delete(dir);
-        for (const n of targets) {
-          try { fs.unlinkSync(path.join(dir, n)); removed = true; }
-          catch { /* already gone / raced another remover — treat as removed by someone */ }
-        }
-        return null; // no replacement record
-      });
-      if (!committed) throw new Error(`conversation-store: could not remove ${provider}/${id} (lock timeout)`);
-      return removed;
     },
 
     async setNote(provider, id, note) {

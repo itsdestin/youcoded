@@ -368,17 +368,15 @@ export class NativeHome {
         // The .jsonl suffix is also what keeps DelegationLedger's per-parent
         // sidecar (sessions/<slug>/<parentId>.delegations.json — plan 1b Task
         // 2) OUT of this listing: it lives in the same slug directory as real
-        // session files, and this listing feeds both the Resume Browser and
-        // pruneNativePhantomRecords, either of which would show a sidecar as
-        // a broken, unopenable "session" if it weren't filtered out here.
+        // session files, and this listing feeds the Resume Browser, which
+        // would show a sidecar as a broken, unopenable "session".
         if (!f.endsWith('.jsonl')) continue;
         const full = path.join(base, slug, f);
         try {
           // lstat, NOT stat: a symlinked session file must be skipped, not
           // followed. The native lane has no symlinks today (verified: 0 of 128
           // on a real machine), so this is defensive — but this listing is
-          // consumed by pruneNativePhantomRecords (conversations/service.ts) to
-          // detect phantom native records, and by harness/session-store.ts for
+          // consumed by harness/session-store.ts for
           // session lookups; the chatsearch builder does NOT go through here —
           // it resolves native transcript paths itself in index-service.ts. The
           // CC lane proved what following a symlink costs. No size floor here:
