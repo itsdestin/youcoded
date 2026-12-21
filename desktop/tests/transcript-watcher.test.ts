@@ -770,14 +770,25 @@ describe('TranscriptWatcher read integrity', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it('emits nothing from a read that was still in flight when the session was stopped', async () => {
+  it('still delivers the last lines of a read in flight when the chat ends', async () => {
+    const jsonlPath = setupSession('desktop-exit', 'claude-exit');
+    await new Promise((r) => setTimeout(r, 200)); // the initial read of the empty file
+    const events: TranscriptEvent[] = [];
+    watcher.on('transcript-event', (ev: TranscriptEvent) => events.push(ev));
+    fs.appendFileSync(jsonlPath, userLine('uuid-last', 'last words') + '\n');
+    watcher.readNewLinesForSession('desktop-exit');
+    watcher.stopWatching('desktop-exit');
+    await vi.waitFor(() => expect(events).toHaveLength(1), { timeout: SETTLE_MS });
+  });
+
+  it('emits nothing from an old read once a new conversation is watched under the same chat', async () => {
     const jsonlPath = setupSession('desktop-stop', 'claude-stop');
     await new Promise((r) => setTimeout(r, 200)); // the initial read of the empty file
     const events: TranscriptEvent[] = [];
     watcher.on('transcript-event', (ev: TranscriptEvent) => events.push(ev));
     fs.appendFileSync(jsonlPath, userLine('uuid-old', 'from the old conversation') + '\n');
     watcher.readNewLinesForSession('desktop-stop');
-    watcher.stopWatching('desktop-stop');
+    setupSession('desktop-stop', 'claude-after-clear');
     await wait(200); // settle (negative assertion)
     expect(events).toEqual([]);
   });
