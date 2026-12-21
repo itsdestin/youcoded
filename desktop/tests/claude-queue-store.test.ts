@@ -117,6 +117,14 @@ describe('private Claude queue journal storage', () => {
     expect((await storage.load()).map(r => r.queueId)).toEqual([id]);
     expect(await readFile(copy + '.unreadable', 'utf8')).toContain(other);
   });
+  it('keeps the file with waiting messages over a newer empty one', async () => {
+    const { root, storage, q, id } = await fixture(); const dir = join(root, 'claude-queues');
+    const other = randomUUID(); const empty = join(dir, other + '.json');
+    await writeFile(empty, (await readFile(join(dir, id + '.json'), 'utf8')).replaceAll(id, other));
+    await enqueue(q, id, { sendId: 'waiting', originalText: 'waiting', attachments: [], displayContent: 'waiting' });
+    await fs.utimes(join(dir, id + '.json'), new Date(0), new Date(0));
+    expect((await storage.load()).map(r => r.queueId)).toEqual([id]);
+  });
   it.skipIf(process.platform === 'win32')('sets a symlinked queue file aside and loads the others', async () => {
     const { root, storage, id } = await fixture(); const dir = join(root, 'claude-queues');
     await fs.symlink(join(dir, id + '.json'), join(dir, randomUUID() + '.json'));

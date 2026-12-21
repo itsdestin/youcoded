@@ -104,9 +104,9 @@ export class ClaudeQueueStore implements QueueStorage {
         await this.setAside(entry.name, String(e));
       }
     }
-    // Two files claiming one conversation would stop every queue: the newest keeps it.
+    // Two files claiming one conversation would stop every queue: one with waiting messages keeps it, then the newest.
     const records: QueueJournal[] = []; const claimed = new Set<string>();
-    for (const { record, name } of found.sort((a, b) => b.modified - a.modified)) {
+    for (const { record, name } of found.sort((a, b) => Number(b.record.items.length > 0) - Number(a.record.items.length > 0) || b.modified - a.modified)) {
       const keys = record.aliases.map(a => JSON.stringify(a));
       if (keys.some(k => claimed.has(k))) { await this.setAside(name, 'another queue holds this conversation'); continue; }
       for (const k of keys) claimed.add(k);
