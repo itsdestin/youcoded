@@ -898,7 +898,7 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
     const { win, tick } = await boot();
     await tick();
     const pushed = win.webContents.send.mock.calls.filter((c: any[]) => c[0] === 'status:data').at(-1)![1];
-    expect(pushed.agyNotice).toEqual({ needed: true, plugin: process.platform !== 'win32' });
+    expect(pushed.agyNotice).toEqual({ needed: true, plugin: true });
   });
 
   it('skips the tick while the window is hidden, then pushes the moment it is focused again', async () => {

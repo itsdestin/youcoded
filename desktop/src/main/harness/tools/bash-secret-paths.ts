@@ -116,6 +116,14 @@ const ANYWHERE: NonNullable<WildcardPlaces['anywhere']> = [
   // The app's own files are refused under home whatever folder they are in. WHY most of the name: `*.json` and `*marketplace*` are everyday.
   ...CREDENTIAL_PLACES.appNames.map((name) => ({ place: [name], last: true, letters: Math.ceil(name.replace(/[^a-z0-9]/g, '').length * 0.7) })),
 ];
+/** WHY (2026-12-21): PowerShell's `*` also fits hidden names, so a plain `*.json` could be `.credentials.json`, and `cp *.json backup/` asked
+ *  every time. That file lives in `.claude`. WHY a list of what is fine and not of what is risky: two reviews each found more ways to reach
+ *  that folder (`-Depth`, `/s`, a variable). So: one of these programs, then only relative names, 'quoted text', -Raw or -Force. PowerShell also
+ *  ends quoted text at a curly quote (\u2018 to \u201b), so text holding one does not count. */
+const EVERYDAY_JSON = /^[ \t]*(?:cat|type|gc|get-content|cp|copy|copy-item|jq)(?:[ \t]+(?:'[^'\u2018-\u201b]*'|-raw|-force|[\w.*][\w.*\\/-]*))+[ \t]*$/i;
+const readsNearby = (command: string): boolean => EVERYDAY_JSON.test(command) && !/claude|\.\./i.test(command);
+const plainJson = (word: Word): boolean => /(?:^|[\\/])\*\.json$/i.test(word.value) && word.glob.filter(Boolean).length === 1;
+const strayCredentials = (p: string): boolean => /(?:^|[\\/])\.credentials\.json$/i.test(p) && !/[\\/]\.claude[\\/][^\\/]*$/i.test(p);
 const CHANGE_DIR = new Set(['cd', 'pushd', 'popd', 'chdir']);
 
 /** A find pattern as a word: every `*`, `?` and `[` in it is a wildcard, also in front of a dot (`loose`). find's own quoting: `\.env` is `.env`. */
@@ -195,6 +203,7 @@ function judgeSecrets(command: string, ctx: SecretPathContext): SecretHit | null
     fixed: onTheWayTo(places.fixed ?? []),
   };
   const dotglob = /dotglob|GLOBIGNORE/.test(command);
+  const everydayJson = win && readsNearby(command);
   const wildWords = new Map<string, boolean>();
   /** A word with a wildcard (`.env*`, `~/.ss?/id_rsa`): could the shell turn it into a secret file? Each plain path it could stand for is
    *  judged like a typed one (wildcard-path.ts). */
@@ -204,7 +213,7 @@ function judgeSecrets(command: string, ctx: SecretPathContext): SecretHit | null
     const key = JSON.stringify([word.value, word.glob.map(Number).join(''), word.bare?.map(Number).join(''), word.tilde, bases.length, bases.at(-1)]);
     let could = wildWords.get(key);
     if (could === undefined) {
-      could = bases.some((folder) => wildcardPaths(word, folder, home, places, dotglob).some((p) => isSecret(p, false)));
+      could = bases.some((folder) => wildcardPaths(word, folder, home, places, dotglob).some((p) => !(everydayJson && plainJson(word) && strayCredentials(p)) && isSecret(p, false)));
       wildWords.set(key, could);
     }
     return could;
