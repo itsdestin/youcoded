@@ -899,6 +899,9 @@ export interface ShellRunView {
    *  `exitCode` is then absent — draw "Ended by SIGKILL", not "Exit ?" and not a
    *  failure. A user/assistant Stop is `status:'stopped'` with `stopReason`, not this. */
   signal?: string;
+  /** The "still running" reminder has gone to the assistant once (5 minutes). WHY (card #232): from then on this command no longer
+   *  keeps the conversation's light green — the assistant has been told, and a preview server would hold it for ever. */
+  stillRunningNoticed?: true;
   /** Audit D2/D3. True when this record was restored from disk after an app
    *  restart rather than observed live this session: its output no longer
    *  updates (the pipe to it is gone) and `tail` is as of the last save. */

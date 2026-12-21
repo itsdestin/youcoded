@@ -32,6 +32,9 @@ import type { BrowserPrompt } from '../shared/browser-types';
 import type { InputBlock } from '../shared/cc-input-focus';
 import { isNativeStartupState, type NativeStartupState } from '../shared/native-startup';
 import { isSendId, type SendOutcome } from '../shared/send-outcome-types';
+import type { RunningWork } from '../shared/running-work';
+import type { ReplyFacts } from './reply-attention';
+import { LONG_RUN_NOTICE_MS } from './harness/shell-registry';
 
 export const RING_MAX_EVENTS = 2000;
 export const RING_MAX_BYTES = 2 * 1024 * 1024;
@@ -170,7 +173,53 @@ interface TailEntry { type: string; payload: unknown; bytes: number; /** true on
  *  units were trimmed off the head, so a chunk's stream position is `base + length` when appended. */
 interface PtyStream { chunks: string[]; length: number; base: number }
 
+/** Decides blue and the chime (main/reply-attention.ts); the record only tells it what is running and asks for the answer. */
+export interface ReplyJudge {
+  settle(sessionId: string, facts: ReplyFacts): void;
+  isReady(sessionId: string): boolean;
+  isHolding(sessionId: string): boolean;
+  forget(sessionId: string): void;
+}
+
+/** A Claude Code command or watcher stops keeping the light green after this long. WHY the native reminder's own number (deck row
+ *  p-cc5): Claude Code has no "still running" reminder, and a preview server would hold it for ever. */
+const COMMAND_HOLD_MS = LONG_RUN_NOTICE_MS[0];
+/** Longest wait, after a Claude Code reply ends, for its own list of running work (normally well under a second; deck row p-ccwait). */
+const STOP_LIST_WAIT_MS = 6_000;
+/** Claude Code answers a finished background task with a turn no message announces. It counts as working from the notice, and this
+ *  long after each sign of life, so a turn whose end is never recorded cannot stay green for ever. */
+const WAKE_QUIET_MS = 60_000;
+/** A reply that ended longer ago than this was read back from an old file, not finished now: no light and no sound for it. */
+const OLD_REPLY_MS = 5 * 60_000;
+/** The answer while a turn runs. One shared object: this is asked on every streamed word. */
+const WORKING_FACTS: ReplyFacts = { working: true, held: false, settling: false, readable: false };
+
+/** What decides whether a finished turn is really finished (card #232). */
+interface ReplyWork {
+  /** When this record began: the idle time of a conversation with no messages yet counts from here. */
+  beganAt: number;
+  lastMessageAt?: number;
+  /** When the person's own last message started the reply. Commands older than it hold nothing. */
+  startedAt: number;
+  /** Native helpers running now, by child id. */
+  helpers: Set<string>;
+  /** Native background commands running now that the assistant has not been reminded about. */
+  shells: Map<string, number>;
+  /** This Claude Code sends its list of running work when it stops. */
+  sendsList: boolean;
+  /** ...and that list has been read for the current turn. */
+  stopRead: boolean;
+  /** The turn ended and the list has not been read yet: wait until then at most. */
+  listWaitUntil?: number;
+  /** A finished background task was reported; the next activity belongs to a turn it started. */
+  woken: boolean;
+  wakeUntil?: number;
+  /** The last turn end was read from an old file. */
+  old: boolean;
+}
+
 interface Rec {
+  reply: ReplyWork;
   nativeStartup?: NativeStartupState;
   epoch: string;
   headSeq: number;
@@ -242,6 +291,7 @@ export class SessionRecords {
   private readonly now: () => number;
   private summaryListener: ((sessionId: string) => void) | null = null;
   private needListener: ((sessionId: string) => void) | null = null;
+  private judge: ReplyJudge | null = null;
 
   constructor(opts: { maxEvents?: number; maxBytes?: number; now?: () => number } = {}) {
     this.maxEvents = opts.maxEvents ?? RING_MAX_EVENTS;
@@ -273,6 +323,65 @@ export class SessionRecords {
     }
   }
 
+  /** Who decides whether a finished reply is waiting to be seen. Without one (most tests) no conversation is ever ready or holding. */
+  setReplyJudge(judge: ReplyJudge | null): void { this.judge = judge; }
+
+  /** Something no event reports changed a light: a reply was seen, or a wait ran out. Works the summary out again and announces it if it differs. */
+  reevaluate(sessionId: string): void {
+    const rec = this.records.get(sessionId);
+    if (rec) this.announceIfChanged(sessionId, rec);
+  }
+
+  sessionIds(): string[] { return [...this.records.keys()]; }
+
+  /** Claude Code's stop hook was read (running-work-tracker.ts): the turn that just ended needs to wait no longer. */
+  noteStopRead(sessionId: string, hasList: boolean): void {
+    const rec = this.records.get(sessionId);
+    if (!rec) return;
+    rec.reply.sendsList = hasList;
+    rec.reply.stopRead = true;
+    rec.reply.listWaitUntil = undefined;
+    this.announceIfChanged(sessionId, rec);
+  }
+
+  /** The last message's time as read from the saved conversation (a resume). A newer one seen live wins. */
+  noteLastMessageAt(sessionId: string, at: number): void {
+    const rec = this.records.get(sessionId);
+    if (!rec || !Number.isFinite(at) || at <= (rec.reply.lastMessageAt ?? 0)) return;
+    rec.reply.lastMessageAt = at;
+    this.fireSummary(sessionId); // WHY always: the time is not in the change key, and "1m Idle" on a three-day-old chat must not wait for another event
+  }
+
+  private messageAt(rec: Rec, timestamp: unknown): number {
+    const now = this.now();
+    const at = typeof timestamp === 'number' && Number.isFinite(timestamp) ? Math.min(now, timestamp) : now;
+    if (at > (rec.reply.lastMessageAt ?? 0)) rec.reply.lastMessageAt = at;
+    return at;
+  }
+
+  private replyFacts(rec: Rec): ReplyFacts {
+    if (rec.facts.working) return WORKING_FACTS;
+    const now = this.now();
+    const w = rec.reply;
+    let held = w.helpers.size > 0;
+    let recheckAt: number | undefined;
+    const until = (at: number): boolean => { if (at <= now) return false; recheckAt = Math.min(recheckAt ?? at, at); return true; };
+    if (!held) for (const startedAt of w.shells.values()) if (startedAt >= w.startedAt) { held = true; break; }
+    const items = (rec.runningWork as RunningWork | undefined)?.items ?? [];
+    for (const item of items) {
+      if (item.kind === 'agent' || item.kind === 'workflow') held = true;
+      else if (item.startedAt !== undefined && item.startedAt >= w.startedAt && until(item.startedAt + COMMAND_HOLD_MS)) held = true;
+    }
+    const waiting = w.listWaitUntil !== undefined && until(w.listWaitUntil);
+    const waking = w.wakeUntil !== undefined && (rec.runningTools.size > 0 || until(w.wakeUntil));
+    const reported = rec.facts.reportedAttention;
+    return {
+      working: false, held, settling: waiting || waking, recheckAt,
+      readable: rec.facts.hasHistory && !w.old && rec.asks.size + rec.passwordAsks.size === 0
+        && (!reported || reported === 'ok') && this.attentionOf(rec) === 'ok',
+    };
+  }
+
   /** The fields a summary push is built from, as one string: equal strings mean no dot can have changed. */
   private summaryKeyOf(sessionId: string, rec: Rec): string {
     const f = rec.facts;
@@ -280,7 +389,7 @@ export class SessionRecords {
     // The queue length is read through the live source (it is not an event), so a change to it is only seen when something asks; it is in the key
     // so that when a push IS built it counts. (The permission mode and model left the summary in sync-fix3: no screen read them.)
     const live = this.safeLive(sessionId);
-    return `${f.working ? 1 : 0}|${rec.asks.size + rec.passwordAsks.size}|${reported ?? this.attentionOf(rec)}|${f.hasHistory ? 1 : 0}|${rec.started ? 1 : 0}|${live?.queued?.length ?? 0}`;
+    return `${f.working ? 1 : 0}|${rec.asks.size + rec.passwordAsks.size}|${reported ?? this.attentionOf(rec)}|${f.hasHistory ? 1 : 0}|${rec.started ? 1 : 0}|${live?.queued?.length ?? 0}|${this.judge?.isHolding(sessionId) && !f.working ? 1 : 0}|${this.judge?.isReady(sessionId) ? 1 : 0}`;
   }
 
   /** What the summary shows for attention: another writer's state wins; the computer's "stuck" shows when nothing else is wrong. */
@@ -292,6 +401,8 @@ export class SessionRecords {
 
   /** After anything that may have moved a summary field: announce it if it did. */
   private announceIfChanged(sessionId: string, rec: Rec): void {
+    // WHY first (card #232): the judge may mark this very reply unseen, and the light must go green → blue in ONE push, with no grey between.
+    this.judge?.settle(sessionId, this.replyFacts(rec));
     const key = this.summaryKeyOf(sessionId, rec);
     if (key !== rec.summaryKey) {
       rec.summaryKey = key;
@@ -359,7 +470,9 @@ export class SessionRecords {
   open(sessionId: string): boolean {
     if (typeof sessionId !== 'string' || !sessionId || this.gone.has(sessionId)) return false;
     if (this.records.has(sessionId)) return true;
+    const beganAt = this.now();
     this.records.set(sessionId, {
+      reply: { beganAt, startedAt: beganAt, helpers: new Set(), shells: new Map(), sendsList: false, stopRead: false, woken: false, old: false },
       epoch: randomBytes(8).toString('hex'),
       headSeq: 0, ring: [], ringBytes: 0, tail: [], tailBytes: 0, pty: { chunks: [], length: 0, base: 0 }, oversize: 0,
       asks: new Map(), passwordAsks: new Set(), prompts: new Map(), promptAt: new Map(), terminalMode: null, compacting: null,
@@ -386,6 +499,7 @@ export class SessionRecords {
   /** The session ended: its record is gone, and a late event cannot bring it back. */
   drop(sessionId: string): void {
     const existed = this.records.delete(sessionId);
+    this.judge?.forget(sessionId);
     if (existed) {
       this.fireSummary(sessionId);
       try { this.needListener?.(sessionId); } catch (err) { console.warn('[session-record] screen-need listener failed:', String(err)); }
@@ -763,6 +877,8 @@ export class SessionRecords {
     return {
       working: f.working, awaitingCount: f.awaitingCount, attention: reported ?? this.attentionOf(rec),
       hasHistory: f.hasHistory, queuedCount: f.queued.length, started: rec.started,
+      ...(this.judge ? { holding: !f.working && this.judge.isHolding(sessionId), ready: this.judge.isReady(sessionId) } : {}),
+      lastMessageAt: rec.reply.lastMessageAt ?? rec.reply.beganAt,
     };
   }
 
@@ -802,6 +918,21 @@ export class SessionRecords {
     rec.asks.clear();
     rec.passwordAsks.clear();
     if (typeof terminalTimestamp === 'number') rec.progressAt = Math.max(rec.progressAt, terminalTimestamp);
+    rec.reply.wakeUntil = undefined;
+    rec.reply.listWaitUntil = undefined;
+    rec.reply.old = typeof terminalTimestamp === 'number' && this.now() - terminalTimestamp > OLD_REPLY_MS;
+  }
+
+  /** A turn began: what the last one was waiting for no longer matters. `at` only when the PERSON started it. */
+  private startTurn(rec: Rec, at?: number): void {
+    const w = rec.reply;
+    w.stopRead = false; w.woken = false; w.wakeUntil = undefined; w.listWaitUntil = undefined; w.old = false;
+    if (at !== undefined) w.startedAt = at;
+  }
+
+  /** Activity with no turn running: only a finished background task that Claude Code is now answering explains it. */
+  private noteActivity(rec: Rec): void {
+    if (!rec.facts.working && rec.reply.woken) rec.reply.wakeUntil = this.now() + WAKE_QUIET_MS;
   }
 
   private firstTime(rec: Rec, uuid: unknown): boolean {
@@ -841,6 +972,20 @@ export class SessionRecords {
       if (typeof mode === 'string') { f.permissionMode = mode; rec.terminalMode = mode; }
       return;
     }
+    if (type === 'specialists:event') {
+      const run = asObject(asObject(payload).run);
+      if (typeof run.childId !== 'string') return;
+      if (run.status === 'running') rec.reply.helpers.add(run.childId); else rec.reply.helpers.delete(run.childId);
+      return;
+    }
+    if (type === 'native:shell-event') {
+      const run = asObject(asObject(payload).run);
+      if (typeof run.shellId !== 'string') return;
+      // A command restored from an earlier launch belongs to no reply of this one, and one the assistant was reminded of holds nothing.
+      if (run.status === 'running' && !run.restored && !run.stillRunningNoticed && typeof run.startedAt === 'number') rec.reply.shells.set(run.shellId, run.startedAt);
+      else rec.reply.shells.delete(run.shellId);
+      return;
+    }
     if (type === 'session:live') { this.foldLive(rec, asObject(payload) as Record<string, any>); return; }
     // WHY: /clear, file rotation and stale rewrites also shrink transcripts.
     // With no operation identity a shrink cannot finish the currently pending work.
@@ -857,23 +1002,30 @@ export class SessionRecords {
         if ((!d.text && !(Array.isArray(d.attachedFiles) && d.attachedFiles.length)) || stamped || !this.firstTime(rec, ev.uuid)) return;
         f.hasHistory = true;
         if (d.slashCommand) return; // a slash command starts no turn (reducer)
+        // WHY not for a notice the app itself sent (`injected`): nobody wrote it, so it is neither the last message nor a new reply —
+        // a command started for the person's own question must still hold the light while the assistant answers a notice.
+        this.startTurn(rec, d.injected ? undefined : this.messageAt(rec, ev.timestamp));
         f.working = true;
         f.turnUserUuid = typeof ev.uuid === 'string' ? ev.uuid : undefined;
         f.attention = 'ok';
         return;
       case 'skill-invoked':
         if (!this.firstTime(rec, ev.uuid)) return;
+        this.startTurn(rec, this.messageAt(rec, ev.timestamp));
         f.hasHistory = true; f.working = true; f.attention = 'ok';
         f.turnUserUuid = typeof ev.uuid === 'string' ? ev.uuid : undefined;
         return;
       case 'assistant-text':
         if (stamped) return;
         if (!this.firstTime(rec, ev.uuid)) return;
+        this.messageAt(rec, ev.timestamp);
+        this.noteActivity(rec);
         f.hasHistory = true;
         f.attention = 'ok';
         if (typeof d.model === 'string' && d.model && d.model !== '<synthetic>') f.model = d.model;
         return;
       case 'assistant-thinking': {
+        if (!stamped) this.noteActivity(rec);
         if (d.text) { f.hasHistory = true; f.attention = 'ok'; return; }
         if (d.toolPreparing) f.attention = 'ok';
         // A textless event is a lifecycle heartbeat (the reducer's TRANSCRIPT_THINKING_HEARTBEAT).
@@ -888,6 +1040,7 @@ export class SessionRecords {
       case 'tool-use':
       case 'tool-result':
         if (stamped) return;
+        this.noteActivity(rec);
         f.hasHistory = true;
         f.attention = 'ok';
         // A started tool is "running" until its result lands (the reducer's tool status), which switches the stuck check off (R5-4b).
@@ -899,6 +1052,13 @@ export class SessionRecords {
       case 'turn-complete':
         if (stamped) return;
         this.endTurn(rec, ev.timestamp);
+        if (rec.reply.sendsList && !rec.reply.stopRead) rec.reply.listWaitUntil = this.now() + STOP_LIST_WAIT_MS;
+        return;
+      case 'background-task':
+        // Claude Code answers this with a turn of its own; a task somebody stopped gets no answer.
+        if (stamped || asObject(d.backgroundTask).status === 'stopped') return;
+        rec.reply.woken = true;
+        if (!f.working) { rec.reply.stopRead = false; this.noteActivity(rec); }
         return;
       case 'user-interrupt':
         // WHY: replay of an old marker must not end the next user turn.
