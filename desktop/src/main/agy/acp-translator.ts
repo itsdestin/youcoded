@@ -340,9 +340,10 @@ export class AcpTranslator {
    */
   steerRejected(): void { this.inFlight = Math.max(0, this.inFlight - 1); }
 
-  /** agy refused the model the chat was set to on resume. Not fatal: the chat opens on agy's own model, and the person is told once. */
+  /** agy refused the model or effort level the chat was set to on resume. Not fatal: the chat opens on agy's own settings, and the person is told once.
+   *  WHY "model or effort level": this also fires when only the level was refused; Destin approved this wording (walkthrough round 5, 2026-12-21). */
   modelRefused(reason: string): AcpTranslation {
-    return { events: [this.event('session-error', { text: `Antigravity could not switch to the model you chose for this chat (${reason.slice(0, 200)}), so it is using its own model.` })], side: [] };
+    return { events: [this.event('session-error', { text: `Antigravity could not use the model or effort level you chose for this chat (${reason.slice(0, 200)}), so it is using its own settings.` })], side: [] };
   }
 
   /** The `agy acp` process ended (crash, spawn failure or otherwise). Reports once per translator (one per chat/process); see `promptFailed`. */

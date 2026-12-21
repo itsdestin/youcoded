@@ -437,7 +437,7 @@ describe('AgyHost resume', () => {
     expect(own.host.currentState).toBe('idle');
     const errors = own.events.filter((e) => e.type === 'session-error');
     expect(errors).toHaveLength(1);
-    expect((errors[0].data as { text: string }).text).toMatch(/could not switch to the model you chose.*unknown model/s);
+    expect((errors[0].data as { text: string }).text).toMatch(/could not use the model or effort level you chose.*unknown model.*using its own settings/s);
   });
 
   it('falls back to session/load and swallows its replay', async () => {
