@@ -9,6 +9,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from '../ui/ChevronDown';
+import { Tooltip } from '../ui/Tooltip';
 import { fieldClasses, FIELD_TRIGGER_STATES } from '../ui/field';
 import { POPOVER_Z } from '../overlays/Overlay';
 import { useEscClose } from '../../hooks/use-esc-close';
@@ -74,7 +75,9 @@ function RowControl({ kind, label, percent, onPress, onAccent }: { kind: Control
   return (
     // WHY aria-hidden (review 3 F5): children of role="option" are presentational in ARIA, so a live button inside an option is announced inconsistently or skipped by screen readers. The
     // button stays for mouse and touch; the same action is reachable from the keyboard with Right Arrow and its words are on the option itself (aria-description on VoiceRow), so nothing is lost.
-    <button type="button" tabIndex={-1} aria-hidden="true" aria-label={label} aria-pressed={kind === 'stop' ? true : undefined} title={label}
+    // WHY <Tooltip> and not title=: the browser's own hover bubble can't follow the theme (card #135); this one also clears the open list (TOOLTIP_Z > POPOVER_Z).
+    <Tooltip text={label}>
+    <button type="button" tabIndex={-1} aria-hidden="true" aria-label={label} aria-pressed={kind === 'stop' ? true : undefined}
       // WHY mousedown is stopped: it would move focus off the trigger (and the list's keys), and the row's own click must never see this press.
       onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
       onClick={(e) => { e.stopPropagation(); onPress(); }}
@@ -82,6 +85,7 @@ function RowControl({ kind, label, percent, onPress, onAccent }: { kind: Control
       className="shrink-0 -my-1 w-6 h-6 pointer-coarse:w-9 pointer-coarse:h-9 inline-flex items-center justify-center rounded-full hover:bg-well focus-visible:outline-none">
       {kind === 'play' ? <PlayGlyph /> : kind === 'stop' ? <StopGlyph /> : <DownloadGlyph />}
     </button>
+    </Tooltip>
   );
 }
 

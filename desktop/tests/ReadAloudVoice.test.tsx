@@ -389,7 +389,9 @@ describe('talking speed', () => {
     fireEvent.change(slider, { target: { value: '2' } }); fireEvent.pointerUp(slider);
     fireEvent.change(slider, { target: { value: '3' } }); fireEvent.pointerUp(slider);
     pending[1](full(3)); pending[0](full(2)); // the newer answer comes first, the older one last
+    // settle: the stale reply must change NOTHING, so wait a moment and check the slider stayed put (a negative assertion).
     await new Promise((r) => setTimeout(r, 20));
+    expect(slider.value).not.toBe('2');
     expect(slider.value).toBe('3');
     expect(screen.getAllByText('3x').length).toBeGreaterThan(0);
   });

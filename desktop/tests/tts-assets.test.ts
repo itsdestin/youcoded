@@ -136,7 +136,7 @@ describe('VoiceAssets file sets: shared lock, disk space and removal', () => {
     const typing = assets.install(() => {}).catch(() => {}); // its own model is not served here; only WHEN it starts matters
     // settle: give it every chance to start before the set install finishes
     await new Promise((r) => setTimeout(r, 30));
-    expect(fetched.every((u) => u.includes('.test/'))).toBe(true);
+    expect(fetched.filter((u) => !u.includes('.test/'))).toEqual([]);
     release();
     await setInstall; await typing;
   });
