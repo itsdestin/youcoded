@@ -10,7 +10,7 @@
     "main/github-client.ts": { "count": 4, "reason": "GitHub contents API speaks base64 (small files)" },
     "main/harness/wire-adapter.ts": { "count": 1, "reason": "model wire format needs base64; encoded once per picture and cached (performance rule 10)" },
     "main/ipc/files.ts": { "count": 1, "reason": "small file handed to the page; bounded" },
-    "main/office/office-commands.ts": { "count": 3, "reason": "Office editor bytes; to be moved to bytes with the add-on (card #378)" },
+    "main/office/office-commands.ts": { "count": 2, "reason": "Office: base64 only for an older add-on; a new add-on sends and receives bytes" },
     "main/office/office-recovery.ts": { "count": 1, "reason": "Office recovery copy; to be moved with office-commands" },
     "main/pages/page-fetch.ts": { "count": 2, "reason": "Pages fetch bodies; bounded by the fetch cap" },
     "main/remote-server.ts": { "count": 1, "reason": "fallback for a page that did not declare binary frames (an older phone page); binary pages get bytes" },
