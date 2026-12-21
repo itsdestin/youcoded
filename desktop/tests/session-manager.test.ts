@@ -103,10 +103,10 @@ describe('the environment a session starts with', () => {
 });
 
 describe('Claude mod version floor', () => {
-  it.each(['2.1.299 (Claude Code)', '2.0.999', '3.0.0', '2.2.0', 'not installed'])('keeps unknown/old family %s on the legacy path', (version) => {
+  it.each(['2.1.299 (Claude Code)', '2.0.999', '1.9.400', 'not installed'])('keeps unknown or too old %s on the legacy path', (version) => {
     expect(sessionManagerModule.supportsClaudeControlVersion?.(version)).toBe(false);
   });
-  it.each(['2.1.300 (Claude Code)', '2.1.302 (Claude Code)'])('recognizes tested-family build %s', (version) => {
+  it.each(['2.1.300 (Claude Code)', '2.1.302 (Claude Code)', '2.2.0 (Claude Code)', '3.0.1'])('accepts %s', (version) => {
     expect(sessionManagerModule.supportsClaudeControlVersion?.(version)).toBe(true);
   });
 });
@@ -196,6 +196,16 @@ describe('Claude direct-control startup', () => {
     receipt(info.id, { kind: 'stop' }, { status: 'accepted', requestId: 'late' });
     expect(targeted).toHaveBeenCalledTimes(1);
     expect(settled).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks again after a version check that failed, instead of remembering it for the whole run', async () => {
+    const control = bridge(); control.prepare.mockResolvedValue(null);
+    const detect = vi.fn<() => Promise<boolean>>().mockRejectedValueOnce(new Error('timed out')).mockResolvedValue(true);
+    const manager = new SessionManager({ claudeControls: control, detectClaudeMods: detect }); managers.push(manager);
+    manager.createSession({ name: 'busy boot', cwd: tmpDir, skipPermissions: false });
+    await vi.waitFor(() => expect(mockWorker.send.mock.calls.some(([m]) => m.type === 'spawn')).toBe(true));
+    const next = manager.createSession({ name: 'later', cwd: tmpDir, skipPermissions: false });
+    await vi.waitFor(() => expect(control.prepare).toHaveBeenCalledWith(next.id));
   });
 
   it('leaves an unsupported CLI on the existing path', async () => {

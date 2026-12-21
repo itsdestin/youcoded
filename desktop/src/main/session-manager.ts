@@ -175,10 +175,12 @@ interface SessionManagerOptions {
   claudeMessagingSocketDir?: string;
 }
 
-/** WHY: unknown major/minor families keep the existing path until their mod contracts are checked. */
+/** The mod APIs the controls and queue need arrived in 2.1.300. Newer releases are accepted: nothing says they lost them. */
 export function supportsClaudeControlVersion(value: string): boolean {
-  const match = /^2\.1\.(\d+)(?:\s|$)/.exec(value.trim());
-  return !!match && Number.isSafeInteger(Number(match[1])) && Number(match[1]) >= 300;
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:\s|$)/.exec(value.trim());
+  if (!match) return false;
+  const [major, minor, patch] = match.slice(1).map(Number);
+  return major !== 2 ? major > 2 : minor !== 1 ? minor > 1 : patch >= 300;
 }
 
 function detectClaudeMods(): Promise<boolean> {
@@ -186,9 +188,10 @@ function detectClaudeMods(): Promise<boolean> {
   // In the box the control channel (a local web address of this backend) is out of Claude Code's reach, so it is
   // not attached there and the terminal-controls path is used, as on an older Claude Code.
   if (claudeBox()) return Promise.resolve(false);
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     execFile('claude', ['--version'], { timeout: 5000, maxBuffer: 4096, windowsHide: true, encoding: 'utf8' }, (error, stdout) => {
-      resolve(!error && supportsClaudeControlVersion(stdout));
+      // A failed check (a timeout at a busy boot) is not an answer; rejecting keeps it from being cached.
+      if (error) reject(error); else resolve(supportsClaudeControlVersion(stdout));
     });
   });
 }
@@ -724,7 +727,8 @@ export class SessionManager extends EventEmitter {
       if (preparingControls) {
         // WHY asynchronous: staging and version discovery must not block every window;
         // createSession still claims ownership synchronously, while input is gated until spawned.
-        this.controlSupport ??= (this.controlOptions.detectClaudeMods ?? detectClaudeMods)().catch(() => false); // benign: unknown support means the terminal-controls path, as before
+        this.controlSupport ??= (this.controlOptions.detectClaudeMods ?? detectClaudeMods)()
+          .catch(() => { this.controlSupport = undefined; return false; }); // benign: terminal controls for this session; the next one asks again
         void this.controlSupport.then(async (supported) => {
           if (!this.sessions.has(id) || workerGone || this.handoffStopping.has(id)) return;
           const attachment = supported ? await this.controlOptions.claudeControls!.prepare(id) : null;
