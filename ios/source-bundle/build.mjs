@@ -36,7 +36,11 @@ const ghHeaders = process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.
 /** Download to a file with curl, returning size and hashes. WHY curl and not fetch: gitlab.alpinelinux.org answers Node's
  *  fetch with "406 Not Acceptable" (a bot filter) and curl with the file; curl also streams a 270 MB kernel without holding it. */
 async function download(url, dest) {
-  const headers = url.includes('github.com') && process.env.GITHUB_TOKEN ? ['-H', `Authorization: Bearer ${process.env.GITHUB_TOKEN}`] : [];
+  // WHY match the exact host (CodeQL, 2026-12-21): a substring test would hand the token to any upstream URL that merely
+  // contains "github.com" (e.g. https://evil.example/github.com/x), and recipe URLs come from the internet.
+  const host = new URL(url).hostname;
+  const toGitHub = host === 'github.com' || host === 'api.github.com' || host === 'codeload.github.com';
+  const headers = toGitHub && process.env.GITHUB_TOKEN ? ['-H', `Authorization: Bearer ${process.env.GITHUB_TOKEN}`] : [];
   const r = spawnSync('curl', ['-fsSL', '--retry', '3', '--retry-delay', '3', '--retry-all-errors', ...headers, '-o', dest, url], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`could not download ${url}: ${(r.stderr || '').trim() || `curl exit ${r.status}`}`);
   const h256 = createHash('sha256'); const h512 = createHash('sha512'); let bytes = 0;
