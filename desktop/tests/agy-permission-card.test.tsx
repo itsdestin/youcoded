@@ -75,6 +75,13 @@ describe('Antigravity permission card', () => {
     expect(await screen.findByText('Only this file')).toBeInTheDocument();
   });
 
+  it('does not offer "this website only" when main says it would not apply on that computer', async () => {
+    renderCard({ ...ask(['agy:always-allow', 'agy:no-site-choice']), input: { command: 'curl https://github.com/a' } } as ToolCallState);
+    fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));
+    await screen.findAllByText('curl https://github.com/a');
+    expect(document.body).not.toHaveTextContent('github.com only');
+  });
+
   it('does not offer "this website only" for a download that follows links: here nothing checks where they lead', async () => {
     renderCard({ ...ask(['agy:always-allow']), input: { command: 'curl -L https://github.com/a' } } as ToolCallState);
     fireEvent.click(screen.getByRole('button', { name: 'Always allow' }));

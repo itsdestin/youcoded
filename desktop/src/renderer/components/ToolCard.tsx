@@ -13,7 +13,7 @@ import { useArtifactSelectorOptional } from '../state/ArtifactContext';
 import { Button, Pill, Radio, RadioGroup, Textarea, Tooltip } from './ui';
 // The card renders the widths this SHARED derivation produced and sends back only
 // which one was chosen — it never builds a rule pattern of its own.
-import { agyGrantOptions } from '../../shared/agy-grant-options';
+import { AGY_NO_SITE_CHOICE, agyGrantOptions } from '../../shared/agy-grant-options';
 import { runsWhatComesIn } from '../../shared/shell-words';
 import { bashGrantOptions, bashNoGrantNote, type GrantScope } from '../../shared/bash-grant-shapes';
 import { editGrantChoices, isFileEditTool } from '../../shared/edit-grants';
@@ -663,6 +663,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   const hasSuggestions = !!(suggestions?.length);
   // Antigravity: main offers this marker only for an ask it can remember (agy/grants.ts); the choices and the saved rule are native's own.
   const agyGrant = suggestions?.[0] === 'agy:always-allow';
+  const agySites = !suggestions?.includes(AGY_NO_SITE_CHOICE);
   // canAlwaysAllow also gates on noGrantPossible (declared below with the grant
   // options) — see its definition for the one case it removes the button.
   // Full-auto's only rule-based ask is a deny-list stop — swap the generic row
@@ -702,8 +703,8 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   // only which option was chosen (see alwaysAllowDecision). Only native asks
   // carry a real Bash command — CC asks keep their suggestions-driven behavior.
   const grantOptions = useMemo(
-    () => (typeof command !== 'string' ? [] : agyGrant ? agyGrantOptions(command) : isNative ? bashGrantOptions(command, { chains: chainsHonoured === true }) : []),
-    [isNative, agyGrant, command, chainsHonoured],
+    () => (typeof command !== 'string' ? [] : agyGrant ? agyGrantOptions(command, agySites) : isNative ? bashGrantOptions(command, { chains: chainsHonoured === true }) : []),
+    [isNative, agyGrant, agySites, command, chainsHonoured],
   );
   // A Bash ask whose command yields NO option may not be always-allowed at all
   // (a bare `git push`: its target is not in the command and changes underneath
