@@ -26,7 +26,7 @@ export async function removeLeftoverKokoro(userData: string, log: (msg: string) 
       if (left.length === 0) { await fsp.rm(root, { recursive: true, force: true }); removed.push(root); }
     }
     // WHY the old eSpeak basic voice too (review 3 F4): it lived at voice/basic-voice/package (espeak-ng.js + espeak-ng.data) and is read by nothing now. Identified ONLY by the file
-    // `package/espeak-ng.js`, which the Kitten layout (`basic-voice/kitten-nano-*`) never had, so the voice that is installed now is never touched.
+    // the file espeak-ng.js inside that folder, which the Kitten layout (`basic-voice/kitten-nano-*`) never had, so the voice that is installed now is never touched.
     const basic = path.join(voiceRoot(userData), 'basic-voice');
     const espeakDir = path.join(basic, 'package');
     if (await fsp.stat(path.join(espeakDir, 'espeak-ng.js')).then(() => true, () => false)) {
