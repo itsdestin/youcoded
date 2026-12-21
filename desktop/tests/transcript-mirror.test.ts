@@ -65,6 +65,28 @@ describe('mirrorIn (local → space, add/update-only)', () => {
   // the space copy to a fixed past time, mirror, and assert the mtime is
   // unchanged (a rename would bump it to "now"). This is stronger than checking
   // the return flag alone and immune to coarse Windows mtime resolution.
+  it.each(['into the space', 'out to this device'])('keeps the losing side when a chat was continued on two devices (%s)', async (direction) => {
+    const [src, dest] = direction === 'into the space' ? [localPath, spacePath] : [spacePath, localPath];
+    put(src, 'shared\nturns from device A, longer\n');
+    put(dest, 'shared\nturns from B\n');
+    const run = direction === 'into the space'
+      ? mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: spacePath })
+      : materializeOut({ spaceTranscriptPath: spacePath, localJsonlPath: localPath });
+    expect(await run).toEqual({ copied: true });
+    expect(fs.readFileSync(dest, 'utf8')).toBe('shared\nturns from device A, longer\n');
+    const kept = fs.readdirSync(path.dirname(dest)).filter((n) => n !== path.basename(dest));
+    expect(kept).toHaveLength(1);
+    expect(kept[0].endsWith('.jsonl')).toBe(false);
+    expect(fs.readFileSync(path.join(path.dirname(dest), kept[0]), 'utf8')).toBe('shared\nturns from B\n');
+  });
+
+  it('keeps no copy when the longer file simply carries on', async () => {
+    put(localPath, 'one\ntwo\n');
+    put(spacePath, 'one\n');
+    await mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: spacePath });
+    expect(fs.readdirSync(path.dirname(spacePath))).toEqual([path.basename(spacePath)]);
+  });
+
   it('does not write when sizes are identical (mtime unchanged)', async () => {
     put(spacePath, 'same-size\n');
     put(localPath, 'same-size\n'); // identical byte length

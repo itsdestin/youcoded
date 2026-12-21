@@ -61,6 +61,25 @@ async function sweepStaleTmp(dir: string, destBase: string): Promise<void> {
 // atomic-tmp-name-per-process depends on it.
 let tmpSeq = 0;
 
+// Does `next` carry on from `old`? Only old's last 64 KB are compared: two devices that each added turns differ
+// there, and this runs after every reply on files of tens of MB.
+const TAIL_BYTES = 64 * 1024;
+async function continues(old: string, next: string): Promise<boolean> {
+  const size = await sizeOf(old);
+  if (size === null) return true; // nothing to lose
+  const length = Math.min(size, TAIL_BYTES);
+  const tail = async (file: string) => {
+    const handle = await fsp.open(file, 'r');
+    try {
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, size - length);
+      return buffer.subarray(0, bytesRead);
+    } finally { await handle.close(); }
+  };
+  const [a, b] = await Promise.all([tail(old), tail(next)]);
+  return a.equals(b);
+}
+
 // Copy src OVER dest via a unique tmp + rename so a mid-copy crash never leaves
 // a torn (half-written) file for the sync engine to push. rename replaces an
 // existing dest atomically (POSIX rename(2); Windows MoveFileEx REPLACE_EXISTING
@@ -76,6 +95,9 @@ async function copyInto(src: string, dest: string, shouldCommit?: () => boolean)
   await sweepStaleTmp(dir, path.basename(dest));
   const tmp = `${dest}.${process.pid}.${Date.now()}.${tmpSeq++}.tmp`;
   await fsp.copyFile(src, tmp);
+  // A chat continued on two devices: the longer file wins, so keep the loser beside it. The name must not end
+  // in .jsonl, or it would be listed as another conversation.
+  if (!(await continues(dest, tmp))) await fsp.copyFile(dest, `${dest}.diverged-${Date.now()}`);
   if (shouldCommit && !shouldCommit()) {
     try { await fsp.unlink(tmp); } catch { /* best-effort — the stale-tmp sweep would catch it anyway */ }
     return false;
