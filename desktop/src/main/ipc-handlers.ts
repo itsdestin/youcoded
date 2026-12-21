@@ -2304,8 +2304,8 @@ export function registerIpcHandlers(
     // Antigravity: the same backstop for exits that never went through SESSION_DESTROY (it also closes the `agy acp` child).
     void runtime.agy.destroy(sessionId).catch((e) => log('ERROR', 'IPC', 'antigravity teardown on session-exit failed', { sessionId, error: failureKind(e) }));
     const stop = nativeHost.destroy(sessionId);
-    // isNative is false when destroy ended the chat: the entry is removed before this event. A handoff pin on a
-    // native chat is then released only by SESSION_DESTROY, not by a window close or takeover.
+    // isNative is false when destroy ended the chat, since the entry is removed before this event: a window
+    // close then leaves a native chat's handoff pin held (SESSION_DESTROY releases it itself).
     void stop.then(() => { if (isNative) handoffAttempts?.ended(sessionId); },
       (e) => log('ERROR', 'IPC', 'native teardown on session-exit failed', { sessionId, error: String(e) }));
     // Task 7: same backstop reasoning as the destroy() call above — this
