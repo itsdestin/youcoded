@@ -10,7 +10,9 @@
 // Besides the daily check-in, two kinds of one-time message exist (Destin,
 // 2026-10-31, analytics deck U-2 / U-6), both listed in About → Privacy:
 //   - setup MILESTONES, each sent at most once per device, ever, and only on a
-//     fresh install: first_open, setup_done, first_message, setup_failed_<step>.
+//     fresh install: first_open, setup_signin, setup_chose_<way>, setup_done,
+//     setup_ready, first_message, setup_failed_<step>. (setup_signin, setup_chose_
+//     and setup_ready added for card #374: where new people stop before a first message.)
 //   - one OPT-OUT notice when the switch is turned off, then nothing again.
 //
 // Privacy: the raw machine_id never leaves the device. See the design
@@ -37,7 +39,7 @@ const ANALYTICS_FILE = path.join(os.homedir(), ".claude", "youcoded-analytics.js
 export const TEAM_DEVICE_FILE = path.join(os.homedir(), ".claude", "youcoded-team-device");
 
 export type AnalyticsPlatform = "desktop" | "android";
-export type Milestone = "first_open" | "setup_done" | "first_message" | `setup_failed_${string}`;
+export type Milestone = "first_open" | "setup_signin" | `setup_chose_${string}` | "setup_done" | "setup_ready" | "first_message" | `setup_failed_${string}`;
 
 interface AnalyticsState {
   optIn: boolean;
@@ -239,7 +241,8 @@ async function postEvent(p: string, body: unknown): Promise<boolean> {
 // ── Setup milestones ───────────────────────────────────────────────────────
 // In memory so the hot paths that note them (every chat send, every setup
 // step) cost one Map read; the file is touched only when a NEW one appears.
-const MILESTONE_RE = /^(first_open|setup_done|first_message|setup_failed_[a-z]{1,24})$/;
+// WHY the same list as the server's (wecoded-marketplace app/routes.ts): a name the server refuses is retried every day.
+const MILESTONE_RE = /^(first_open|setup_signin|setup_done|setup_ready|first_message|setup_chose_[a-z]{1,24}|setup_failed_[a-z]{1,24})$/;
 let known: Record<string, boolean> | null = null; // null until the first daily run loads it
 const pendingBeforeLoad = new Set<string>();
 let flushing: Promise<void> | null = null;

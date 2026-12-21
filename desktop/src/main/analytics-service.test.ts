@@ -257,6 +257,16 @@ describe("analytics-service setup milestones and the opt-out notice", () => {
     expect(to("/app/milestone")).toHaveLength(0);
   });
 
+  it("the setup steps the server accepts are sent, and an unknown name is never sent", async () => {
+    const svc = await importFresh();
+    await svc.runAnalyticsOnLaunch();
+    svc.noteMilestone("setup_signin");
+    svc.noteMilestone("setup_chose_openrouter");
+    svc.noteMilestone("setup_ready");
+    svc.noteMilestone("setup_chose_Open Router" as any);
+    await vi.waitFor(() => expect(to("/app/milestone").map((c) => c.body.milestone).sort()).toEqual(["first_open", "setup_chose_openrouter", "setup_ready", "setup_signin"]));
+  });
+
   it("a milestone noted before the first check-in is sent with it", async () => {
     const svc = await importFresh();
     svc.noteMilestone("setup_failed_node");
