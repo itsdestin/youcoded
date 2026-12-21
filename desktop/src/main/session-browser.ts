@@ -237,7 +237,7 @@ export async function forwardResolveSlug(
   const found = await walkForward(base, rest);
   if (!found) return null;
   // Terminal confirmation: the WHOLE candidate must re-slug to the WHOLE slug
-  // (lowercased — Windows folder-case drift tolerance, same as buildSlugToName).
+  // (lowercased — Windows folder-case drift tolerance, same as foldersBySlug).
   return ccProjectSlug(found).toLowerCase() === slug.toLowerCase() ? found : null;
 }
 

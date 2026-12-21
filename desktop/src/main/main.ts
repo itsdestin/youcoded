@@ -1931,19 +1931,11 @@ void app.whenReady().then(async () => {
   // populated (its synchronous prologue creates the roots before its first
   // await, so the roots exist by the time this line runs). startConversationStore
   // resolves fast — the first-run reconcile inside is detached (may mirror GBs).
-  // Fix: pauseSweeps quiesces the startup reconcile/materialize kicks (and any
-  // trigger that fires while the repair runs) so the one-shot slug repair
-  // below never races them — a race here re-quarantines and re-resurrects
-  // records on every launch (found on the real-data run, see resumeSweeps'
-  // caller-side note and pauseSweeps' WHY in conversations/service.ts).
-  // .finally ALWAYS resumes, even if the repair throws, so a bad repair can't
-  // leave sync mirroring silently disabled forever.
-  // WHY the bg: marks: the store start and slug repair run detached, after the
-  // window, so the chore marks above never saw them — yet on a big history the
-  // repair is the longest thing a launch does (logs: 16-24 s every launch).
+  // WHY paused: the repair moves stray transcript copies, so the sweeps must not copy them meanwhile.
+  // .finally always resumes, or a failed repair would leave sync mirroring off for good.
   perfMark('bg:conversation-store:start');
   startConversationStore({ pauseSweeps: true })
-    .then(() => { perfMark('bg:slug-repair:start'); return runSlugRepair(); })   // idempotent; runs with the sweeps quiesced
+    .then(() => { perfMark('bg:slug-repair:start'); return runSlugRepair(); })
     .catch(e => log('ERROR', 'Main', 'ConversationStore start / slug repair failed', { error: String(e) }))
     .finally(() => { perfMark('bg:slug-repair:done'); resumeSweeps(); });
 

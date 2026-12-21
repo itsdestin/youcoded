@@ -116,14 +116,8 @@ let pauseDepth = 0;
 let reconcilePending = false;
 let materializePending = false;
 // Fix: called by main.ts around the one-shot slug repair, BEFORE it runs.
-// WHY: the reconciler snapshots every record at its start (reconciler.ts
-// list() preload) and then walks directories for seconds; if the repair
-// rewrites records / moves files mid-walk, that stale snapshot mirrors files
-// back into buckets the repair just retired, and a concurrent materialize
-// sweep re-creates a quarantined local copy from the pre-repair space record.
-// Observed 2026-08-15 on real data: 8 space files + 1 local file resurrected
-// this way. Pausing turns those triggers into one deferred run AFTER the
-// repair, so the sweeps operate on repaired records instead of stale ones.
+// WHY: the sweeps copy transcripts; running them while the repair moves stray copies would re-create
+// one it just quarantined. Pausing turns those triggers into one deferred run after the repair.
 export function pauseSweeps(): void { pauseDepth++; }
 export function resumeSweeps(): void {
   if (pauseDepth > 0) pauseDepth--;
@@ -636,8 +630,8 @@ async function materializeSweepBody(): Promise<void> {
   let saved: Array<{ path: string }> = [];
   try { saved = readFolders(); } catch { /* saved folders unreadable */ }
   // Fix (fork hold): read ONCE per sweep, not per record — a surfaced fork
-  // (slug-repair.ts §6.0 Case C) must be frozen out of this direction until a
-  // human resolves it; see heldForkIds' WHY in slug-repair-state.ts.
+  // (diverged copies) must be frozen out of this direction until a
+  // human resolves it; see heldForkIds in slug-repair-state.ts.
   const heldForks = heldForkIds();
   // WHY resolved up front, bounded (2026-10-22 freeze hunt): this used to be one blocking existsSync
   // per record (~2,600 per sweep). Now the distinct paths are probed off the main thread, a few at a
@@ -735,7 +729,7 @@ export function noteSessionEnded(claudeSessionId: string): void {
 export async function materializeOne(id: string, cwd?: string): Promise<void> {
   const s = store; if (!s) return;
   // Fix (fork hold): a surfaced fork must be frozen out of this direction
-  // until a human resolves it — see heldForkIds' WHY in slug-repair-state.ts.
+  // until a human resolves it — see heldForkIds in slug-repair-state.ts.
   // Checked before any I/O (quiescence wait, project resolution) below.
   if (heldForkIds().has(id) || handoffPins.has(id)) {
     // Fix (review, MINOR): a takeover attempt silently doing nothing against

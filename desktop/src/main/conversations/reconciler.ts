@@ -17,6 +17,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readSessionTranscriptMeta, readSessionTranscriptMetaCached } from '../session-browser';
 import { ccProjectSlug } from '../slug-encoding';
+import { firstCwd, isForeignCwd } from '../transcript-cwd';
+import { classifyPair, heldForkIds, holdDivergedChat } from './slug-repair-state';
 import { transcriptSkipReason, MIN_TRANSCRIPT_BYTES } from './lane-guards';
 import type { ConversationStore } from './conversation-store';
 import type { ConversationRecord } from './store-core';
@@ -42,32 +44,63 @@ export interface ReconcileOpts {
   knownFolders?: string[];
 }
 
-// Build a slug → exact-basename lookup from the device's known folders. The CC
-// slug encodes the whole cwd with separators flattened, so the last segment
-// TRUNCATES hyphenated names ('youcoded-dev' slug → last segment 'dev'). But if
-// this device actually has that folder, ccProjectSlug(folder) reproduces CC's
-// on-disk slug exactly, letting us recover the true basename. WHY it matters:
-// the live/service path keys transcripts by basename(cwd); a mismatched
-// reconciler key produces an ORPHAN duplicate space transcript and a
-// cross-device materialize gap (the record's projectKey never matches the peer's
-// managed project). Keys are lowercased so Windows case drift between a saved
-// folder path and CC's cwd can't miss the match.
-async function buildSlugToName(knownFolders: string[] | undefined): Promise<Map<string, string>> {
-  const m = new Map<string, string>();
+// This device's folders, keyed by the CC slug they produce. CC slugs realpath(cwd), so both spellings
+// are keys. WHY a list: different folders can share a slug ('a.b' and 'a-b'); the chat's own cwd says
+// which. Keys are lowercased so Windows case drift cannot miss.
+interface KnownFolder { folder: string; real: string; name: string }
+
+async function foldersBySlug(knownFolders: string[] | undefined): Promise<Map<string, KnownFolder[]>> {
+  const m = new Map<string, KnownFolder[]>();
   for (const folder of knownFolders ?? []) {
     try {
-      // CC slugs realpath(cwd) (see slug-encoding.ts fixture "symlink resolves to
-      // realpath"). Resolve the same way, falling back exactly as CC's Px() does,
-      // so a symlinked project folder finds CC's real directory.
-      // fs.promises.realpath is the NATIVE realpath (same answer the old
-      // realpathSync.native gave), just off the main thread.
-      let resolved: string;
-      try { resolved = await fs.promises.realpath(folder); } catch { resolved = folder; }
-      m.set(ccProjectSlug(resolved).toLowerCase(), path.basename(folder));
-    }
-    catch { /* unslugifiable path — skip */ }
+      let real: string;
+      try { real = await fs.promises.realpath(folder); } catch { real = folder; }
+      const entry = { folder, real, name: path.basename(folder) };
+      for (const slug of new Set([ccProjectSlug(folder), ccProjectSlug(real)].map((v) => v.toLowerCase()))) {
+        m.set(slug, [...(m.get(slug) ?? []), entry]);
+      }
+    } catch { /* benign: an unslugifiable saved folder just is not matched */ }
   }
   return m;
+}
+
+// A transcript's first cwd never changes, so one answer per file lasts the whole run of the app.
+const firstCwdSeen = new Map<string, string>();
+
+/** The known folder this chat ran in, or null. The transcript is only opened when the record does not
+ *  already say so (or two folders share the slug). */
+async function folderOfChat(
+  jsonlPath: string, existing: ConversationRecord | null, candidates: KnownFolder[],
+): Promise<KnownFolder | null> {
+  if (candidates.length === 0) return null;
+  if (candidates.length === 1 && existing && recordNames(existing, candidates[0])) return candidates[0];
+  if (existing?.originalPath && isForeignCwd(existing.originalPath)) return null; // made on another OS
+  const cwd = firstCwdSeen.get(jsonlPath) ?? await firstCwd(jsonlPath);
+  if (!cwd) return null;
+  firstCwdSeen.set(jsonlPath, cwd);
+  if (isForeignCwd(cwd)) return null;
+  const at = path.resolve(cwd);
+  return candidates.find((c) => at === path.resolve(c.folder) || at === path.resolve(c.real)) ?? null;
+}
+
+const transcriptRefFor = (projectName: string, sessionId: string) => `claude/transcripts/${projectName}/${sessionId}.jsonl`;
+
+function recordNames(rec: ConversationRecord, f: KnownFolder): boolean {
+  return rec.originalPath === f.folder && rec.projectName === f.name && rec.transcriptRef === transcriptRefFor(f.name, rec.id);
+}
+
+/** Renaming a record moves its sync copy to another name. True when a copy under the old or new name
+ *  holds messages this computer's transcript lacks, and vice versa. */
+async function divergedCopies(spaceRoot: string, jsonlPath: string, sessionId: string, names: string[]): Promise<string[]> {
+  const copies: string[] = [];
+  let forked = false;
+  for (const name of names) {
+    const copy = path.join(spaceRoot, transcriptRefFor(name, sessionId));
+    try { await fs.promises.access(copy); } catch { continue; } // benign: no copy under this name
+    copies.push(copy);
+    if (await classifyPair(copy, jsonlPath) === 'fork') forked = true;
+  }
+  return forked ? [jsonlPath, ...copies] : [];
 }
 
 // Exact folder name when this device knows the folder; else an existing record's
@@ -75,13 +108,13 @@ async function buildSlugToName(knownFolders: string[] | undefined): Promise<Map<
 function resolveProjectName(
   existing: ConversationRecord | null,
   slug: string,
-  slugToName: Map<string, string>,
+  candidates: KnownFolder[],
 ): string {
-  return existing?.projectName || slugToName.get(slug.toLowerCase()) || projectNameFromSlug(slug);
+  return existing?.projectName || candidates.at(-1)?.name || projectNameFromSlug(slug);
 }
 
 // LAST-RESORT fallback used only when the folder is NOT among this device's
-// known folders (see buildSlugToName/resolveProjectName, which recover the exact
+// known folders (see foldersBySlug/resolveProjectName, which recover the exact
 // basename first). A CC slug is the cwd with separators flattened to '-'
 // (ccProjectSlug); the original path is not recoverable from the slug alone,
 // so this takes the LAST slug segment — a TRUNCATION for hyphenated names
@@ -119,8 +152,8 @@ export async function reconcile(opts: ReconcileOpts): Promise<number> {
   // No projects dir → nothing to reconcile.
   try { slugs = await fs.promises.readdir(opts.projectsDir); } catch { return 0; }
 
-  // Recover exact folder names for this device's known folders (see the helper).
-  const slugToName = await buildSlugToName(opts.knownFolders);
+  const folders = await foldersBySlug(opts.knownFolders);
+  const held = heldForkIds();
 
   // PERF (review fix): preload ALL existing records in ONE list() pass instead
   // of store.get() per transcript. get() runs heal(), which readdirs the whole
@@ -140,6 +173,7 @@ export async function reconcile(opts: ReconcileOpts): Promise<number> {
 
   for (const slug of slugs) {
     const dir = path.join(opts.projectsDir, slug);
+    const candidates = folders.get(slug.toLowerCase()) ?? [];
     let files: string[] = [];
     // A non-directory entry (or an unreadable dir) just yields no files.
     try { files = (await fs.promises.readdir(dir)).filter((f) => f.endsWith('.jsonl')); } catch { continue; }
@@ -182,10 +216,29 @@ export async function reconcile(opts: ReconcileOpts): Promise<number> {
         // after any sync/restore (the 627-file rebump incident).
         const lastActive = gateMeta.lastTimestampMs ? new Date(gateMeta.lastTimestampMs).toISOString() : null;
 
+        // Where the chat ran, from its own transcript: a terminal session has no other source for it.
+        const home = held.has(sessionId) ? null : await folderOfChat(jsonlPath, existing, candidates);
+        if (home && existing?.projectName && existing.projectName !== home.name) {
+          const diverged = await divergedCopies(opts.store.root(), jsonlPath, sessionId, [existing.projectName, home.name]);
+          if (diverged.length) { // hold, and leave the record and both copies as they are
+            await holdDivergedChat(opts.store, sessionId, diverged);
+            continue;
+          }
+        }
+        const projectName = home?.name ?? resolveProjectName(existing, slug, candidates);
+        const location = home ? { originalPath: home.folder } : {};
+
         if (existing && lastActive && Date.parse(existing.lastActive) >= Date.parse(lastActive)) {
-          // Record already as fresh as the file — leave it, but still mirror
+          // Record already as fresh as the file — only its location may need correcting. Still mirror
           // (cheap size check inside mirror makes a no-op copy when unchanged).
-          safeMirror(opts, jsonlPath, resolveProjectName(existing, slug, slugToName), sessionId);
+          if (home && !recordNames(existing, home)) {
+            // No lastActive: a correction must never read as new activity.
+            existingById.set(sessionId, await opts.store.upsert({
+              id: sessionId, provider: 'claude', projectName, ...location,
+              transcriptRef: transcriptRefFor(projectName, sessionId),
+            }));
+          }
+          safeMirror(opts, jsonlPath, projectName, sessionId);
           continue;
         }
         // Corrupt-transcript guard (review fix): a >500-byte file with NO
@@ -197,7 +250,6 @@ export async function reconcile(opts: ReconcileOpts): Promise<number> {
         // and no mirroring of corrupt bytes into the durable space copy.
         if (!lastActive) continue;
 
-        const projectName = resolveProjectName(existing, slug, slugToName);
         // Title resolution only when needed: topic file first (cheap), then the
         // derived first-user-message title via a second meta read with
         // wantTitle=true. The double tail-read on this branch is acceptable —
@@ -213,11 +265,12 @@ export async function reconcile(opts: ReconcileOpts): Promise<number> {
           // 'provider'/'transcriptRef' below can never be anything but 'claude'.
           provider: 'claude',
           projectName,
+          ...location,
           title: title || undefined,
           lastActive, // non-null here — the corrupt-guard above filtered null
           device: opts.device,
           // transcriptRef uses projectName (the portable projectKey), NOT the CC slug.
-          transcriptRef: `claude/transcripts/${projectName}/${sessionId}.jsonl`,
+          transcriptRef: transcriptRefFor(projectName, sessionId),
         });
         // Keep the preload map current: the SAME session id can appear under a
         // second slug dir later in the scan (session-browser dedups by longest
