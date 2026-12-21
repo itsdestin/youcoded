@@ -3,7 +3,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
-import { BUILTIN_VOICES, clampSpeed, parseBasicVoice, type ReadAloudSettings } from '../../shared/tts-types';
+import { BUILTIN_VOICES, SPEED_DEFAULT, clampSpeed, parseBasicVoice, type ReadAloudSettings } from '../../shared/tts-types';
 
 type MediaKind = 'picture' | 'sound' | 'video';
 export interface MediaPrefs {
@@ -13,7 +13,7 @@ export interface MediaPrefs {
   /** The Read aloud voice (card 267 task 9): never chosen = the device's own default (a computer: the free built-in voice). */
   readAloud: ReadAloudSettings;
 }
-const defaultReadAloud = (): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null, speed: 1 });
+const defaultReadAloud = (): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, builtinVoice: null, deviceVoice: null, basicVoice: null, speed: SPEED_DEFAULT });
 const defaults = (): MediaPrefs => ({ v: 1, lastMaker: {}, voice: null, readAloud: defaultReadAloud() });
 function parseReadAloud(j: any): ReadAloudSettings {
   return {
@@ -29,7 +29,7 @@ function parseReadAloud(j: any): ReadAloudSettings {
     // instead of failing: a file saved while the basic voice was eSpeak keeps its mode 'basic' and simply reads in the new default voice.
     basicVoice: parseBasicVoice(j?.basicVoice),
     // WHY clamped on every read: the file is hand-editable and a phone can send a value; a stray one must never reach an engine (a speed of 0 or 1000 breaks them).
-    speed: clampSpeed(j?.speed ?? 1),
+    speed: clampSpeed(j?.speed),
     deviceVoice: typeof j?.deviceVoice === 'string' && j.deviceVoice.length <= 500 ? j.deviceVoice : null,
   };
 }

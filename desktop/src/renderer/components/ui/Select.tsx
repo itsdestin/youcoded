@@ -24,13 +24,6 @@ export type SelectOption = {
   value: string;
   label: string;
   disabled?: boolean;
-  /**
-   * A small play/stop button at the right of the row (the Read-aloud voice list: "play a sample of this voice"). WHY here and not a second control beside the list:
-   * the person tries voices without choosing them, so the button must sit on the row it belongs to and must never choose the row.
-   * Mouse and touch: click/tap the button. Keyboard: Right Arrow on the highlighted row (the button itself is not a tab stop, so Tab still leaves the list in one step).
-   * A row that cannot be chosen (`disabled`) shows no button.
-   */
-  action?: { label: string; onClick: () => void; /** true while it is doing its thing: drawn as Stop and exposed as pressed */ active?: boolean };
 };
 
 export type SelectProps = {
@@ -54,8 +47,6 @@ export type SelectProps = {
    * layer scale is correct for the settings panels.
    */
   escapeHost?: boolean;
-  /** Told when the list opens or closes (the Read-aloud card stops a playing sample when it closes). */
-  onOpenChange?: (open: boolean) => void;
 };
 
 export function Select({
@@ -68,7 +59,6 @@ export function Select({
   className = '',
   menuClassName = '',
   escapeHost = false,
-  onOpenChange,
   'aria-label': ariaLabel,
 }: SelectProps) {
   const [open, setOpen] = useState(false);
@@ -120,10 +110,6 @@ export function Select({
     // WHY the rect is dropped on close: a stale one made the list mount in the same pass as the highlight reset, so it scrolled to the OLD highlighted row on a second open.
     return () => setRect(null);
   }, [open]);
-
-  const onOpenChangeRef = useRef(onOpenChange); onOpenChangeRef.current = onOpenChange;
-  const firstRun = useRef(true);
-  useEffect(() => { if (firstRun.current) { firstRun.current = false; return; } onOpenChangeRef.current?.(open); }, [open]);
 
   // The selected option can be dozens deep — RuntimeBinding's model select
   // renders whatever a provider's catalog returns, and OpenRouter-style
@@ -189,7 +175,7 @@ export function Select({
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (open && e.key !== 'ArrowRight') keyScrolledAt.current = Date.now();
+    if (open) keyScrolledAt.current = Date.now();
     if (!open) {
       if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
         e.preventDefault();
@@ -224,12 +210,6 @@ export function Select({
         e.preventDefault();
         commit(activeIndex);
         return;
-      case 'ArrowRight': {
-        // WHY only when the highlighted row has a button: otherwise Right Arrow keeps doing nothing here, as before.
-        const a = options[activeIndex];
-        if (a?.action && !a.disabled) { e.preventDefault(); a.action.onClick(); }
-        return;
-      }
       case 'Tab':
         setOpen(false);
         return;
@@ -245,8 +225,7 @@ export function Select({
       ta.buffer = now - ta.at < 500 ? ta.buffer + e.key.toLowerCase() : e.key.toLowerCase();
       ta.at = now;
       const hit = options.findIndex(
-        // WHY the part after "·" too: rows read "Engine · Voice", and people type the voice's name.
-        (o) => { if (o.disabled) return false; const l = o.label.toLowerCase(); return l.startsWith(ta.buffer) || l.split(' · ').slice(1).join(' · ').startsWith(ta.buffer); },
+        (o) => !o.disabled && o.label.toLowerCase().startsWith(ta.buffer),
       );
       if (hit !== -1) { scrollToActive.current = true; setActiveIndex(hit); }
     }
@@ -257,7 +236,6 @@ export function Select({
   const commitRef = useRef(commit); commitRef.current = commit;
   const hoverRow = useCallback((i: number) => { if (Date.now() - keyScrolledAt.current < 100) return; if (!optionsRef.current[i]?.disabled) setActiveIndex(i); }, []);
   const pickRow = useCallback((i: number) => commitRef.current(i), []);
-  const actionRow = useCallback((i: number) => optionsRef.current[i]?.action?.onClick(), []);
 
   return (
     <>
@@ -315,7 +293,6 @@ export function Select({
             <div
               role="listbox"
               aria-label={ariaLabel}
-              aria-description={options.some((o) => o.action) ? 'Press Right Arrow on a voice to hear a sample.' : undefined}
               // overscroll-contain: wheeling or swiping past the end of the list must not scroll the Settings panel behind it.
               className="scroll-mask p-1 max-h-64 overflow-y-auto overscroll-contain"
               onKeyDown={onKeyDown}
@@ -328,12 +305,9 @@ export function Select({
                   disabled={!!opt.disabled}
                   selected={opt.value === value}
                   active={i === activeIndex}
-                  actionLabel={opt.action?.label}
-                  actionActive={!!opt.action?.active}
                   rowRef={i === activeIndex ? activeRef : undefined}
                   onHover={hoverRow}
                   onPick={pickRow}
-                  onAction={actionRow}
                 />
               ))}
             </div>
@@ -347,10 +321,10 @@ export function Select({
 /** One row of the open list. Memoised on what it draws; its handlers are stable (see `hoverRow` above). */
 const SelectRow = React.memo(function SelectRow(p: {
   index: number; label: string; disabled: boolean; selected: boolean; active: boolean;
-  actionLabel?: string; actionActive: boolean; rowRef?: React.Ref<HTMLDivElement>;
-  onHover: (i: number) => void; onPick: (i: number) => void; onAction: (i: number) => void;
+  rowRef?: React.Ref<HTMLDivElement>;
+  onHover: (i: number) => void; onPick: (i: number) => void;
 }) {
-  const { index, label, disabled, selected, active, actionLabel, actionActive } = p;
+  const { index, label, disabled, selected, active } = p;
   return (
     <div
       ref={p.rowRef}
@@ -372,27 +346,7 @@ const SelectRow = React.memo(function SelectRow(p: {
         .filter(Boolean)
         .join(' ')}
     >
-      {actionLabel !== undefined && !disabled ? (
-        <span className="flex items-center justify-between gap-2">
-          <span className="truncate">{label}</span>
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label={actionLabel}
-            aria-pressed={actionActive}
-            aria-keyshortcuts="ArrowRight"
-            // WHY mousedown is stopped: it would move focus off the trigger (and the list's keys), and the row's own handlers must never see this press.
-            onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
-            onClick={(e) => { e.stopPropagation(); p.onAction(index); }}
-            // -my-1 keeps the row the height of its text; pointer-coarse:w-9 gives a finger a real target on touch screens.
-            className="shrink-0 -my-1 w-6 h-6 pointer-coarse:w-9 pointer-coarse:h-9 inline-flex items-center justify-center rounded-full hover:bg-inset/60 focus-visible:outline-none"
-          >
-            {actionActive
-              ? <svg viewBox="0 0 24 24" className="w-3 h-3" fill="currentColor" aria-hidden><rect x="6" y="6" width="12" height="12" rx="1.5" /></svg>
-              : <svg viewBox="0 0 24 24" className="w-3 h-3" fill="currentColor" aria-hidden><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" /></svg>}
-          </button>
-        </span>
-      ) : label}
+      {label}
     </div>
   );
 });

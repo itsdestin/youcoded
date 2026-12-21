@@ -2,7 +2,7 @@
 // `?readAloudDemo=` picks the story: 1 (a reading part-way, frozen), offer (the voice is not downloaded), downloading (42 percent), ready (reads
 // silently), removed (voice not on this computer, nothing started), none (no voice at all), phone (the Android app: no built-in tier), browser (a phone/tablet
 // browser connected to a computer: no built-in tier, its own saved choice), device (this device's voice chosen), builtin (Built-in chosen), cloud, openrouter.
-import type { TtsBridge, TtsStatus, TtsEvent, DeviceTtsEvent, ReadAloudSettings } from '../../../shared/tts-types';
+import { SPEED_DEFAULT, type TtsBridge, type TtsStatus, type TtsEvent, type DeviceTtsEvent, type ReadAloudSettings } from '../../../shared/tts-types';
 
 const story = () => (typeof location === 'undefined' ? '1' : new URLSearchParams(location.search).get('readAloudDemo') ?? '1');
 /** `?readAloudOs=linux|windows|mac` (workbench only): which computer the card is drawn for. Linux defaults to the YouCoded basic voice, the others to the device's own voices; the
@@ -36,7 +36,7 @@ function installFakeSpeechEngine(): void {
 
 export function createTtsMock(): { tts: TtsBridge; prefsGet: () => Promise<{ readAloud: ReadAloudSettings }>; prefsSet: (p: Partial<ReadAloudSettings>) => Promise<{ readAloud: ReadAloudSettings }> } {
   // WHY `openrouter`: draws the Cloud card with OpenRouter already picked as the service.
-  let settings: ReadAloudSettings = { mode: story() === 'cloud' || story() === 'openrouter' ? 'cloud' : story() === 'device' || story() === 'phone' || story() === 'browser' || story() === 'novoice' || story() === 'none' ? 'device' : story() === 'builtin' || story() === 'kokoro-offer' ? 'builtin' : null, builtinVoice: null, deviceVoice: null, basicVoice: null, speed: 1, makerId: story() === 'openrouter' ? 'openrouter-voice' : null, voice: story() === 'openrouter' ? 'Kore' : null };
+  let settings: ReadAloudSettings = { mode: story() === 'cloud' || story() === 'openrouter' ? 'cloud' : story() === 'device' || story() === 'phone' || story() === 'browser' || story() === 'novoice' || story() === 'none' ? 'device' : story() === 'builtin' || story() === 'kokoro-offer' ? 'builtin' : null, builtinVoice: null, deviceVoice: null, basicVoice: null, speed: SPEED_DEFAULT, makerId: story() === 'openrouter' ? 'openrouter-voice' : null, voice: story() === 'openrouter' ? 'Kore' : null };
   const removed = false;
   installFakeSpeechEngine();
   let handler: (e: TtsEvent | DeviceTtsEvent) => void = () => {};

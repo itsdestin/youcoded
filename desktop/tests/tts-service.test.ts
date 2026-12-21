@@ -123,7 +123,7 @@ describe('TtsService', () => {
     const t = build();
     expect(await t.svc.speak(1, speak())).toEqual({ ok: true, via: 'builtin' });
     expect(t.workers.length).toBe(1);
-    expect(t.workers[0].sent[0]).toEqual({ type: 'speak', readId: 'r1', sentences: ['One.', 'Two.'], from: 0, sid: 3, speed: 1 });
+    expect(t.workers[0].sent[0]).toEqual({ type: 'speak', readId: 'r1', sentences: ['One.', 'Two.'], from: 0, sid: 3, speed: 1.75 });
     const samples = new Float32Array([0.5]);
     t.workers[0].emit({ type: 'chunk', readId: 'r1', seq: 0, sentence: 0, sampleRate: 22050, samples });
     t.workers[0].emit({ type: 'done', readId: 'r1' });
@@ -312,7 +312,7 @@ describe('TtsService: an engine that is stuck', () => {
 });
 
 describe('TtsService talking speed', () => {
-  it('sends the reading\'s speed to the process for both voices: 1 when none, held inside 0.5-3', async () => {
+  it('sends the reading\'s speed to the process for both voices: 1.75 when none, held inside 0.5-3', async () => {
     for (const kind of ['kokoro', 'basic'] as const) {
       const t = build({ kind });
       await t.svc.speak(1, speak({ readId: 'a', speed: 1.5 }));
@@ -320,7 +320,7 @@ describe('TtsService talking speed', () => {
       await t.svc.speak(1, speak({ readId: 'c', speed: 40 }));
       await t.svc.speak(1, speak({ readId: 'd', speed: 0 }));
       await t.svc.speak(1, speak({ readId: 'e', speed: '2' as unknown as number }));
-      expect(t.workers[0].sent.map((m: any) => m.speed)).toEqual([1.5, 1, 3, 0.5, 1]);
+      expect(t.workers[0].sent.map((m: any) => m.speed)).toEqual([1.5, 1.75, 3, 0.5, 1.75]);
     }
   });
 });

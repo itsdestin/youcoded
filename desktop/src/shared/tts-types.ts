@@ -24,13 +24,14 @@ export interface ReadAloudSettings {
   deviceVoice: string | null;
   /** The YouCoded basic voice's choice (a BASIC_VOICES id, the speaker number as text); null = the default (Bella). Anything else saved (including the old eSpeak names) reads as null. */
   basicVoice: string | null;
-  /** How fast every voice talks: 1 = normal, clamped to SPEED_MIN..SPEED_MAX. */
+  /** How fast every voice talks: 1 = normal, SPEED_DEFAULT (1.75) until the person sets it, clamped to SPEED_MIN..SPEED_MAX. */
   speed: number;
 }
 
 /** Talking speed: the saved number, its bounds, and the one place a stray value becomes a sane one. */
-const SPEED_DEFAULT = 1.0, SPEED_MIN = 0.5, SPEED_MAX = 3.0;
-/** WHY here: the page, the saved file and the backend all take a speed from somewhere untrusted (a phone, an old file); not a number = normal, otherwise held inside the bounds. */
+// WHY 1.75 (owner, 2026-12-21: even 1.5x felt too slow): the speed a person gets until they move the slider. Exported so every default (saved file, page copy, workbench) names this one number.
+export const SPEED_DEFAULT = 1.75; const SPEED_MIN = 0.5, SPEED_MAX = 3.0;
+/** WHY here: the page, the saved file and the backend all take a speed from somewhere untrusted (a phone, an old file); not a number = the default speed, otherwise held inside the bounds. */
 export function clampSpeed(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(SPEED_MAX, Math.max(SPEED_MIN, v)) : SPEED_DEFAULT;
 }
@@ -120,7 +121,7 @@ export interface TtsSpeakRequest {
   builtinVoice?: number;
   /** The basic voice's choice (BASIC_VOICES id); absent = the default. */
   basicVoice?: string;
-  /** Talking speed for this reading (1 = normal); absent or odd = normal, bounded by clampSpeed. */
+  /** Talking speed for this reading (1 = normal); absent or odd = SPEED_DEFAULT, bounded by clampSpeed. */
   speed?: number;
   /** The setting card's "Play a sample": read with the cloud voice being shown, charged to no chat. */
   sample?: { makerId: string; voice: string };

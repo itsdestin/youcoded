@@ -188,7 +188,7 @@ describe('the built-in voice engine loader', () => {
 });
 
 describe('TtsWorkerCore: talking speed', () => {
-  it('hands the engine the reading\'s speed on every part, 1 when none was sent, and holds a wild value inside 0.5-3', async () => {
+  it('hands the engine the reading\'s speed on every part, 1.75 (the default) when none was sent, and holds a wild value inside 0.5-3', async () => {
     const { core, speeds } = setup();
     core.handle({ type: 'speak', readId: 'r1', sentences: ['One.', 'Two.'], from: 0, speed: 1.5 });
     await core.settled();
@@ -198,6 +198,6 @@ describe('TtsWorkerCore: talking speed', () => {
     await core.settled();
     core.handle({ type: 'speak', readId: 'r4', sentences: ['Five.'], from: 0, speed: Number.NaN });
     await core.settled();
-    expect(speeds).toEqual([1.5, 1.5, 1, 3, 1]);
+    expect(speeds).toEqual([1.5, 1.5, 1.75, 3, 1.75]);
   });
 });

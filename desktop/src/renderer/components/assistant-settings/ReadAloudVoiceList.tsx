@@ -1,24 +1,23 @@
-// DESIGN-ONLY (card 267, owner feedback 2026-12-21): three alternative voice lists for the Read-aloud card, drawn only in the workbench (`?readAloudList=a|b|c`).
-// The shipped card still uses the shared <Select>; this file is read ONLY through ReadAloudVoice's workbench-gated branch and is deleted (or folded into Select) once the owner picks.
-// What all three fix, from the owner's words:
-//   - "not visually styled like existing dropdowns/list": text-xs and py-2 rows, the model picker's `layer-surface rounded-md` panel, its row/selected recipe.
-//   - "clicking play on an undownloaded voice only shows the error behind the open dropdown": a voice that is not on the computer shows a DOWNLOAD icon instead of play,
-//     and the download's progress is drawn ON THE ROW inside the open list, then the icon turns into play when the voice is ready.
-//   - "the play button needs to match the rest of the app's iconography": outline glyphs, stroke 2.25, round caps (ReadAloudChip's Play/Stop), with a matching download tray and a progress ring.
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+// The Read-aloud voice list (card 267, owner-approved design, deck 2026-12-21): the Built-in tab's ONE dropdown, grouped by voice family.
+//   - A heading per family (YouCoded basic / Kokoro / <this device's> voices). While the family is not on the computer the heading says "About 64 MB to download", then "Downloading 42%".
+//   - A row shows only the voice's name and one small button: a Download icon while the family is not downloaded, a progress ring while it downloads, then Play / Stop.
+//     Pressing Download on ANY row fetches the whole family, and every row of that group turns to Play together (the status is per family, not per row).
+//   - The list keeps what the shared <Select> gave this card: it opens scrolled to the chosen voice, hovering never scrolls it, keys scroll it, a press on a row's button never
+//     chooses the row, Right Arrow does what the button does, Tab leaves, Escape closes.
+// WHY its own component and not the shared <Select>: Select is a flat list of text rows; this one has headings, per-group state and a second button per row. The shared look
+// (the model picker's panel and row recipe: layer-surface, text-xs, py-2, selected = accent fill) is reused so it reads as the same kind of list.
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from '../ui/ChevronDown';
 import { fieldClasses, FIELD_TRIGGER_STATES } from '../ui/field';
-import { SearchFilterPill } from '../ui/SearchFilterPill';
 import { POPOVER_Z } from '../overlays/Overlay';
 import { useEscClose } from '../../hooks/use-esc-close';
-import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
+import { REVEAL_CHUNK, useChunkedReveal } from '../../hooks/use-chunked-reveal';
 
-export type ListLayout = 'a' | 'b' | 'c';
 export type EngineId = 'device' | 'basic' | 'builtin';
-/** One engine's state as the list needs it. `failed` = the last download did not finish (the icon goes back to Download, said so). */
-export type EngineInfo = { engine: EngineId; title: string; state: 'ready' | 'needs-download' | 'downloading' | 'unavailable' | 'checking'; sizeMb?: number; percent?: number; failed?: boolean; voiceCount: number };
-export type VoiceItem = { value: string; engine: EngineId; name: string; fullLabel: string; disabled?: boolean };
+/** One family's state as the list needs it. `failed` = the last download did not finish (the icon goes back to Download, and says so). */
+export type EngineInfo = { engine: EngineId; title: string; state: 'ready' | 'needs-download' | 'downloading' | 'unavailable' | 'checking'; sizeMb?: number; percent?: number; failed?: boolean };
+export type VoiceItem = { value: string; engine: EngineId; name: string; disabled?: boolean };
 
 // ── glyphs: the app's outline style (ReadAloudChip: stroke 2.25, round caps and joins) ────────────────────────────────────────────────
 const G = ({ children, size = 14 }: { children: React.ReactNode; size?: number }) => (
@@ -40,172 +39,221 @@ function ProgressRing({ percent }: { percent: number }) {
 }
 
 type Props = {
-  layout: ListLayout;
   items: readonly VoiceItem[];
   engines: readonly EngineInfo[];
   value: string;
   /** Full label of the saved choice, for the closed field (the saved voice may not be in `items`). */
   valueLabel: string;
+  /** The row whose sample is playing right now, if any. */
   playingValue: string | null;
   onChange: (value: string) => void;
   onPlay: (value: string) => void;
   onDownload: (engine: EngineId) => void;
   onOpenChange: (open: boolean) => void;
   'aria-label': string;
-  /** Photos only: scroll the open list this far down (to show the groups below the first). */
-  initialScroll?: number | null;
 };
 
+type ControlKind = 'play' | 'stop' | 'download' | 'progress' | 'none';
 /** What a row's button is. WHY a function and not three components: the same answer decides the icon, the words read aloud and what a press does. */
-function controlFor(item: VoiceItem, e: EngineInfo | undefined, playing: boolean): { kind: 'play' | 'stop' | 'download' | 'progress' | 'none'; label: string } {
+function controlFor(item: VoiceItem, e: EngineInfo | undefined, playing: boolean): { kind: ControlKind; label: string } {
   if (item.disabled || !e || e.state === 'unavailable' || e.state === 'checking') return { kind: 'none', label: '' };
   if (e.state === 'downloading') return { kind: 'progress', label: `${e.title} is downloading, ${Math.round(e.percent ?? 0)} percent` };
   if (e.state === 'needs-download') return { kind: 'download', label: `${e.failed ? 'The download did not finish. Try again' : 'Download'}: ${e.title} voices (about ${e.sizeMb} MB)` };
   return playing ? { kind: 'stop', label: 'Stop the sample' } : { kind: 'play', label: `Play a sample of ${item.name}` };
 }
 
+type Row = { kind: 'heading'; key: string; info: EngineInfo } | { kind: 'voice'; key: string; item: VoiceItem };
+
 /** The little button at a row's right. Pressing it never chooses the row (mousedown is stopped, as in <Select>). */
-function RowControl({ kind, label, percent, onPress, onAccent = false, hideNumber = false }: { kind: ReturnType<typeof controlFor>['kind']; label: string; percent?: number; onPress: () => void; onAccent?: boolean; hideNumber?: boolean }) {
+function RowControl({ kind, label, percent, onPress, onAccent }: { kind: ControlKind; label: string; percent: number; onPress: () => void; onAccent: boolean }) {
   if (kind === 'none') return null;
   if (kind === 'progress') {
-    // WHY not a button: nothing to press while it downloads; the ring and the number are the answer, and the row's name stays readable beside them.
-    return <span role="progressbar" aria-valuenow={Math.round(percent ?? 0)} aria-valuemin={0} aria-valuemax={100} aria-label={label} className={`shrink-0 inline-flex items-center gap-1.5 text-2xs tabular-nums ${onAccent ? 'text-on-accent' : 'text-fg-muted'}`}><ProgressRing percent={percent ?? 0} />{!hideNumber && `${Math.round(percent ?? 0)}%`}</span>;
+    // WHY not a button: nothing to press while it downloads; the ring is the answer here and the heading above carries the number.
+    return <span role="progressbar" aria-valuenow={Math.round(percent)} aria-valuemin={0} aria-valuemax={100} aria-label={label} className={`shrink-0 inline-flex items-center ${onAccent ? 'text-on-accent' : 'text-fg-muted'}`}><ProgressRing percent={percent} /></span>;
   }
   return (
-    <button type="button" tabIndex={-1} aria-label={label} aria-pressed={kind === 'stop' ? true : undefined} title={label}
+    <button type="button" tabIndex={-1} aria-label={label} aria-pressed={kind === 'stop' ? true : undefined} aria-keyshortcuts="ArrowRight" title={label}
+      // WHY mousedown is stopped: it would move focus off the trigger (and the list's keys), and the row's own click must never see this press.
       onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
       onClick={(e) => { e.stopPropagation(); onPress(); }}
+      // -my-1 keeps the row the height of its text; a finger gets a 36px target (the row itself is 44px tall on touch).
       className="shrink-0 -my-1 w-6 h-6 pointer-coarse:w-9 pointer-coarse:h-9 inline-flex items-center justify-center rounded-full hover:bg-well focus-visible:outline-none">
       {kind === 'play' ? <PlayGlyph /> : kind === 'stop' ? <StopGlyph /> : <DownloadGlyph />}
     </button>
   );
 }
 
+// WHY memoised rows on primitive props: a device can list 100+ voices and a hover changes only two rows' look. The parent hands over fresh objects every render, so a row takes
+// only strings/numbers/booleans and stable callbacks (renderer-lists.md).
+const VoiceRow = React.memo(function VoiceRow(p: {
+  id: string; rowKey: string; name: string; selected: boolean; active: boolean; disabled: boolean; controlKind: ControlKind; controlLabel: string; percent: number;
+  onHover: (key: string) => void; onPick: (key: string) => void; onPress: (key: string) => void;
+}) {
+  return (
+    <div id={p.id} role="option" aria-selected={p.selected} aria-disabled={p.disabled || undefined} data-active={p.active} data-key={p.rowKey}
+      onMouseEnter={() => p.onHover(p.rowKey)} onClick={() => p.onPick(p.rowKey)}
+      // The model picker's row: text-xs, py-2, rounded, selected = accent fill with on-accent text, hover = inset. Padding sits on an outer px-1.5 wrapper below so the fill stops short of the panel edge.
+      className={`flex items-center gap-2 text-xs rounded-md px-2 py-2 pointer-coarse:min-h-11 cursor-pointer ${p.disabled ? 'text-fg-faint cursor-default' : p.selected ? 'bg-accent text-on-accent font-medium' : `text-fg-2 ${p.active ? 'bg-inset' : ''}`}`}>
+      <span className="flex-1 min-w-0 truncate">{p.name}</span>
+      <RowControl kind={p.controlKind} label={p.controlLabel} percent={p.percent} onAccent={p.selected} onPress={() => p.onPress(p.rowKey)} />
+    </div>
+  );
+});
+
+const Heading = React.memo(function Heading(p: { id: string; title: string; note: string | null }) {
+  // WHY the small-label look the app already uses (SectionLabel: text-xs medium muted); the note shows only while the family is not on the computer.
+  return <div id={p.id} className="px-3.5 pt-2 pb-0.5 flex items-baseline justify-between gap-2 text-xs font-medium text-fg-muted"><span>{p.title}</span>{p.note && <span className="font-normal text-2xs">{p.note}</span>}</div>;
+});
+
+function headingNote(e: EngineInfo): string | null {
+  if (e.state === 'downloading') return `Downloading ${Math.round(e.percent ?? 0)}%`;
+  if (e.state === 'needs-download') return e.failed ? `Download did not finish. About ${e.sizeMb} MB` : `About ${e.sizeMb} MB to download`;
+  return null;
+}
+
 export function ReadAloudVoiceList(p: Props) {
-  const { layout, items, engines, value } = p;
+  const { items, engines, value } = p;
+  const uid = useId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
   const [rect, setRect] = useState<{ left: number; top: number; width: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const engineOf = (e: EngineId) => engines.find((x) => x.engine === e);
-  const setOpenTold = (o: boolean) => { setOpen(o); p.onOpenChange(o); };
+  const typeahead = useRef({ buffer: '', at: 0 });
+  // WHY a flag: only the keyboard (and opening) scrolls the highlighted row into view. Doing it for every highlight change made hovering near an edge scroll the list under the mouse.
+  const scrollToActive = useRef(false);
+  // WHY: scrolling the list under a resting mouse fires mouseenter on whatever slides beneath it, which stole the highlight from the keyboard.
+  const keyScrolledAt = useRef(0);
+  // WHY latest-props ref: the row handlers below are stable (memoised rows) and read the newest props through it, so a skipped row never calls a stale handler.
+  const latest = useRef(p); latest.current = p;
 
-  const measure = () => { const el = triggerRef.current; if (!el) return; const r = el.getBoundingClientRect(); setRect({ left: Math.max(8, r.left), top: r.bottom + 4, width: r.width }); };
-  useLayoutEffect(() => { if (open) { measure(); setActive(value); } else { setRect(null); setQuery(''); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setOpenTold = (o: boolean) => { setOpen(o); latest.current.onOpenChange(o); };
+
+  // The rows: a heading per family, then its voices. Memoised on the inputs so a hover does not rebuild them.
+  const rows: Row[] = useMemo(() => {
+    const out: Row[] = [];
+    for (const e of engines) {
+      const mine = items.filter((i) => i.engine === e.engine);
+      if (!mine.length) continue;
+      out.push({ kind: 'heading', key: `heading:${e.engine}`, info: e });
+      for (const it of mine) out.push({ kind: 'voice', key: it.value, item: it });
+    }
+    return out;
+  }, [items, engines]);
+  const engineOf = (e: EngineId) => engines.find((x) => x.engine === e);
+  const selectable = useMemo(() => rows.flatMap((r) => (r.kind === 'voice' && !r.item.disabled ? [r.key] : [])), [rows]);
+
+  // WHY the first chunk reaches the chosen voice: a device can list 100+ voices and the list draws 50 at a time, but it must open on the chosen row, so that row is always inside what is drawn.
+  const chosenAt = rows.findIndex((r) => r.kind === 'voice' && r.key === value);
+  const { visible, hasMore, sentinelRef } = useChunkedReveal(rows, { resetKey: `${open}`, rootRef: listRef, active: open, chunk: Math.max(REVEAL_CHUNK, chosenAt + 8) });
+
+  const measure = () => { const el = triggerRef.current; if (!el) return; const r = el.getBoundingClientRect(); const left = Math.max(8, r.left), top = r.bottom + 4; setRect((cur) => (cur && cur.left === left && cur.top === top && cur.width === r.width ? cur : { left, top, width: r.width })); };
+  useLayoutEffect(() => {
+    if (open) { measure(); scrollToActive.current = true; setActive(value); }
+    // WHY the rect is dropped on close: a stale one made the list mount in the same pass as the highlight reset, so it scrolled to the OLD row on a second open.
+    else setRect(null);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Nothing runs while closed (hidden means idle): these listeners exist only while the list is open.
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => { const t = e.target as Node; if (triggerRef.current?.contains(t) || panelRef.current?.contains(t)) return; setOpenTold(false); };
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (triggerRef.current?.contains(t) || panelRef.current?.contains(t)) return;
+      // Another Select's portaled menu is not "outside" for this one (same marker Select uses).
+      if (t instanceof Element && t.closest('[data-select-portal]')) return;
+      setOpenTold(false);
+    };
+    // WHY the list's own scrolling is ignored: it fired this capture listener every frame (a layout read plus a redraw); only the Settings panel behind it can move the trigger.
     const reposition = (e: Event) => { if (e.target instanceof Node && panelRef.current?.contains(e.target)) return; measure(); };
     window.addEventListener('mousedown', onDown, true); window.addEventListener('scroll', reposition, true); window.addEventListener('resize', measure);
     return () => { window.removeEventListener('mousedown', onDown, true); window.removeEventListener('scroll', reposition, true); window.removeEventListener('resize', measure); };
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   useEscClose(open, () => setOpenTold(false));
 
-  // ── What the list holds, per layout ─────────────────────────────────────────────────────────────────────────────────────────────
-  // C only: an engine that is NOT on the computer is ONE row ("YouCoded basic · 8 voices · 64 MB") with the download icon; its voices appear once it is downloaded.
-  type Row = { kind: 'voice'; item: VoiceItem } | { kind: 'engine'; info: EngineInfo } | { kind: 'heading'; info: EngineInfo };
-  const q = query.trim().toLowerCase();
-  const rows: Row[] = useMemo(() => {
-    const out: Row[] = [];
-    if (layout === 'c') {
-      const hit = (i: VoiceItem) => !q || i.fullLabel.toLowerCase().includes(q);
-      for (const it of items) { const e = engines.find((x) => x.engine === it.engine); if (e && e.state !== 'needs-download' && e.state !== 'downloading' && hit(it)) out.push({ kind: 'voice', item: it }); }
-      for (const e of engines) if ((e.state === 'needs-download' || e.state === 'downloading') && (!q || e.title.toLowerCase().includes(q))) out.push({ kind: 'engine', info: e });
-      return out;
+  // Opening, and the keyboard, bring the highlighted row into view; hovering never does. `rect` in the deps because the list is drawn one pass after `open` (it waits for the measurement).
+  const menuMounted = open && rect !== null;
+  useLayoutEffect(() => {
+    if (menuMounted && scrollToActive.current && active) {
+      scrollToActive.current = false;
+      listRef.current?.querySelector('[data-active="true"]')?.scrollIntoView?.({ block: 'nearest' });
     }
-    if (layout === 'b') {
-      for (const e of engines) {
-        const mine = items.filter((i) => i.engine === e.engine);
-        if (!mine.length) continue;
-        out.push({ kind: 'heading', info: e });
-        for (const it of mine) out.push({ kind: 'voice', item: it });
-      }
-      return out;
-    }
-    for (const it of items) out.push({ kind: 'voice', item: it });
-    return out;
-  }, [layout, items, engines, q]);
-  // WHY chunked: a device can list 100+ voices; the list of the person's own things draws 50 at a time (renderer-lists.md).
-  const { visible, hasMore, sentinelRef } = useChunkedReveal(rows, { resetKey: `${layout}|${q}`, rootRef: listRef, active: open });
-  const selectable = rows.filter((r) => r.kind !== 'heading' && !(r.kind === 'voice' && r.item.disabled));
-  const keyOf = (r: Row) => (r.kind === 'voice' ? r.item.value : r.kind === 'engine' ? `engine:${r.info.engine}` : `heading:${r.info.engine}`);
+  }, [menuMounted, active]);
 
-  const pickRow = (r: Row) => {
-    if (r.kind === 'voice' && !r.item.disabled) { p.onChange(r.item.value); setOpenTold(false); triggerRef.current?.focus(); }
-    else if (r.kind === 'engine') p.onDownload(r.info.engine);
-  };
-  const pressRow = (r: Row) => {
-    if (r.kind === 'engine') { if (r.info.state === 'needs-download') p.onDownload(r.info.engine); return; }
-    if (r.kind !== 'voice') return;
-    const c = controlFor(r.item, engineOf(r.item.engine), p.playingValue === r.item.value);
-    if (c.kind === 'download') p.onDownload(r.item.engine); else if (c.kind === 'play' || c.kind === 'stop') p.onPlay(r.item.value);
-  };
+  const rowById = useMemo(() => { const m = new Map<string, Row>(); for (const r of rows) m.set(r.key, r); return m; }, [rows]);
+  const controlOf = (key: string, playing: string | null) => { const r = rowById.get(key); if (!r || r.kind !== 'voice') return null; return controlFor(r.item, engines.find((x) => x.engine === r.item.engine), playing === key); };
+
+  // Stable row handlers (see `latest`).
+  const hoverRow = useCallback((key: string) => { if (Date.now() - keyScrolledAt.current < 100) return; setActive(key); }, []);
+  const pickRow = useCallback((key: string) => {
+    const r = rowById.get(key);
+    if (r?.kind === 'voice' && !r.item.disabled) { latest.current.onChange(r.item.value); setOpenTold(false); triggerRef.current?.focus(); }
+  }, [rowById]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pressRow = useCallback((key: string) => {
+    const r = rowById.get(key);
+    if (r?.kind !== 'voice') return;
+    const c = controlFor(r.item, latest.current.engines.find((x) => x.engine === r.item.engine), latest.current.playingValue === key);
+    if (c.kind === 'download') latest.current.onDownload(r.item.engine); else if (c.kind === 'play' || c.kind === 'stop') latest.current.onPlay(r.item.value);
+  }, [rowById]);
+
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (!open) { if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') { e.preventDefault(); setOpenTold(true); } return; }
-    const i = selectable.findIndex((r) => keyOf(r) === active);
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = selectable[(Math.max(i, 0) + (e.key === 'ArrowDown' ? 1 : -1) + selectable.length) % selectable.length]; if (n) { setActive(keyOf(n)); } }
-    else if (e.key === 'Enter' || (e.key === ' ' && layout !== 'c')) { e.preventDefault(); if (selectable[i]) pickRow(selectable[i]); }
-    else if (e.key === 'ArrowRight' && selectable[i]) { e.preventDefault(); pressRow(selectable[i]); }
+    if (e.key !== 'ArrowRight') keyScrolledAt.current = Date.now();
+    const i = active ? selectable.indexOf(active) : -1;
+    const go = (n: number) => { if (!selectable.length) return; scrollToActive.current = true; setActive(selectable[(n + selectable.length) % selectable.length]); };
+    if (e.key === 'ArrowDown') { e.preventDefault(); go(i + 1); } // headings are not in `selectable`, so the arrows step over them
+    else if (e.key === 'ArrowUp') { e.preventDefault(); go(i < 0 ? 0 : i - 1); }
+    else if (e.key === 'Home') { e.preventDefault(); go(0); }
+    else if (e.key === 'End') { e.preventDefault(); go(selectable.length - 1); }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (active) pickRow(active); }
+    // WHY only when the highlighted row has a button: otherwise Right Arrow keeps doing nothing here.
+    else if (e.key === 'ArrowRight') { if (active) { e.preventDefault(); pressRow(active); } }
     else if (e.key === 'Tab') setOpenTold(false);
+    else if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      // First-letters typeahead on the voice's name; keystrokes within 500ms accumulate.
+      const now = Date.now(), ta = typeahead.current;
+      ta.buffer = now - ta.at < 500 ? ta.buffer + e.key.toLowerCase() : e.key.toLowerCase(); ta.at = now;
+      const hit = selectable.find((k) => { const r = rowById.get(k); return r?.kind === 'voice' && r.item.name.toLowerCase().startsWith(ta.buffer); });
+      if (hit) { scrollToActive.current = true; setActive(hit); }
+    }
   };
-  useLayoutEffect(() => { if (open && rect && p.initialScroll && listRef.current) listRef.current.scrollTop = p.initialScroll; }, [open, !!rect]); // eslint-disable-line react-hooks/exhaustive-deps
-  useLayoutEffect(() => { if (p.initialScroll) return; listRef.current?.querySelector('[data-active="true"]')?.scrollIntoView?.({ block: 'nearest' }); }, [active, rect]);
 
-  // ── One row ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  // The model picker's row: text-xs, py-2, rounded, selected = accent fill with on-accent text, hover = inset. Padding sits on an outer px-1.5 so the fill stops short of the panel edge, as there.
-  const rowShell = (key: string, selected: boolean, isActive: boolean, disabled: boolean, onClick: () => void, children: React.ReactNode) => (
-    <div key={key} className="px-1.5">
-      <div role="option" aria-selected={selected} aria-disabled={disabled || undefined} data-active={isActive} onMouseEnter={() => !disabled && setActive(key)} onClick={onClick}
-        className={`flex items-center gap-2 text-xs rounded-md px-2 py-2 cursor-pointer ${disabled ? 'text-fg-faint cursor-default' : selected ? 'bg-accent text-on-accent font-medium' : `text-fg-2 ${isActive ? 'bg-inset' : ''}`}`}>
-        {children}
-      </div>
-    </div>
-  );
-  const renderRow = (r: Row) => {
-    const key = keyOf(r);
-    if (r.kind === 'heading') {
-      const e = r.info, notThere = e.state === 'needs-download' || e.state === 'downloading';
-      // WHY the existing small-label look (SectionLabel: text-xs medium muted) and the size only while it is not downloaded; one download fetches every voice of the group.
-      return <div key={key} className="px-3.5 pt-2 pb-0.5 flex items-baseline justify-between gap-2 text-xs font-medium text-fg-muted"><span>{e.title}</span>{notThere && <span className="font-normal text-2xs">{e.state === 'downloading' ? `Downloading ${Math.round(e.percent ?? 0)}%` : `About ${e.sizeMb} MB to download`}</span>}</div>;
-    }
-    if (r.kind === 'engine') {
-      const e = r.info;
-      const c = e.state === 'downloading' ? { kind: 'progress' as const, label: `${e.title} is downloading, ${Math.round(e.percent ?? 0)} percent` } : { kind: 'download' as const, label: `${e.failed ? 'The download did not finish. Try again' : 'Download'}: ${e.title} voices (about ${e.sizeMb} MB)` };
-      return rowShell(key, false, active === key, false, () => pressRow(r), <>
-        <span className="flex-1 min-w-0 truncate">{e.title}<span className="text-fg-muted"> · {e.voiceCount} voices · {e.state === 'downloading' ? 'downloading' : `about ${e.sizeMb} MB`}</span></span>
-        <RowControl kind={c.kind} label={c.label} percent={e.percent} onPress={() => pressRow(r)} />
-      </>);
-    }
-    const it = r.item, sel = it.value === value, c = controlFor(it, engineOf(it.engine), p.playingValue === it.value);
-    return rowShell(key, sel, active === key, !!it.disabled, () => pickRow(r), <>
-      <span className="flex-1 min-w-0 truncate">
-        {layout === 'a' ? it.fullLabel : it.name}
-        {/* The model picker's own idiom: the source follows the name, dimmer. */}
-        {layout === 'c' && <span className={sel ? 'opacity-70' : 'text-fg-muted'}> · {engineOf(it.engine)?.title}</span>}
-      </span>
-      <RowControl kind={c.kind} label={c.label} percent={engineOf(it.engine)?.percent} onPress={() => pressRow(r)} onAccent={sel} hideNumber={layout === 'b'} />
-    </>);
-  };
+  const playing = p.playingValue;
+  const optionId = (key: string) => `${uid}-opt-${key}`;
+  // Group the drawn rows: a heading and the voices after it share one role="group" labelled by that heading.
+  const groups: Array<{ head: Extract<Row, { kind: 'heading' }>; voices: Array<Extract<Row, { kind: 'voice' }>> }> = [];
+  for (const r of visible) { if (r.kind === 'heading') groups.push({ head: r, voices: [] }); else groups[groups.length - 1]?.voices.push(r); }
 
   return (
     <>
-      <button ref={triggerRef} type="button" aria-haspopup="listbox" aria-expanded={open} aria-label={p['aria-label']} onClick={() => setOpenTold(!open)} onKeyDown={onKeyDown}
+      <button ref={triggerRef} type="button" aria-haspopup="listbox" aria-expanded={open} aria-label={p['aria-label']} aria-activedescendant={open && active ? optionId(active) : undefined}
+        onClick={() => setOpenTold(!open)} onKeyDown={onKeyDown}
         className={fieldClasses('sm', `flex items-center justify-between gap-2 w-full text-left ${FIELD_TRIGGER_STATES}`)}>
         <span className="truncate">{p.valueLabel}</span>
         <ChevronDown className="w-3 h-3 shrink-0" />
       </button>
       {open && rect && createPortal(
-        // WHY layer-surface + rounded-md and POPOVER_Z: the model picker's panel, so this list is made of the same stuff as the list it should match (the shared <Select> used OverlayPanel at radius-lg).
+        // WHY layer-surface + rounded-md and POPOVER_Z: the model picker's panel, so this list is made of the same stuff as the list it should match. The panel is ONE element, not one per row.
         <div ref={panelRef} data-select-portal="" className="layer-surface fixed flex flex-col overflow-hidden rounded-md" onKeyDown={onKeyDown}
           style={{ left: rect.left, top: rect.top, width: rect.width, zIndex: POPOVER_Z, animation: 'dropdown-in 120ms cubic-bezier(0.16, 1, 0.3, 1) both' }}>
-          {layout === 'c' && <div className="p-2 border-b border-edge-dim"><SearchFilterPill value={query} onChange={setQuery} placeholder="Search voices…" inputAriaLabel="Search voices" /></div>}
-          <div ref={listRef} role="listbox" aria-label={p['aria-label']} className="scroll-mask py-1.5 overflow-y-auto overscroll-contain" style={{ maxHeight: 238 }}>
-            {visible.map(renderRow)}
+          <div ref={listRef} role="listbox" aria-label={p['aria-label']} aria-description="Press Right Arrow on a voice to hear a sample or download its voices."
+            // overscroll-contain: wheeling past the end must not scroll the Settings panel behind it.
+            className="scroll-mask py-1.5 overflow-y-auto overscroll-contain" style={{ maxHeight: 238 }}>
+            {groups.map(({ head, voices }) => (
+              <div key={head.key} role="group" aria-labelledby={`${uid}-${head.key}`}>
+                <Heading id={`${uid}-${head.key}`} title={head.info.title} note={headingNote(head.info)} />
+                {voices.map((r) => {
+                  const c = controlOf(r.key, playing) ?? { kind: 'none' as const, label: '' };
+                  return (
+                    <div key={r.key} className="px-1.5">
+                      <VoiceRow id={optionId(r.key)} rowKey={r.key} name={r.item.name} selected={r.key === value} active={r.key === active} disabled={!!r.item.disabled}
+                        controlKind={c.kind} controlLabel={c.label} percent={engineOf(r.item.engine)?.percent ?? 0} onHover={hoverRow} onPick={pickRow} onPress={pressRow} />
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
             {hasMore && <div ref={sentinelRef} className="h-px" />}
-            {!rows.length && <p className="text-xs text-fg-muted text-center py-4 px-4">No voices match.</p>}
           </div>
         </div>,
         document.body,

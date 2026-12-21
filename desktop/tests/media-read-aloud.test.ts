@@ -57,13 +57,13 @@ describe('groupSentences', () => {
 });
 
 describe('a cloud reading', () => {
-  it('hands the sound maker the reading\'s speed, held inside 0.5-3 (1 when none)', async () => {
+  it('hands the sound maker the reading\'s speed, held inside 0.5-3 (1.75, the default, when none)', async () => {
     await reader.speak(req({ readId: 'sp1', speed: 2 } as any), settings());
     expect(sound.mock.calls[0][1]).toMatchObject({ speed: 2 });
     await reader.speak(req({ readId: 'sp2', speed: 99 } as any), settings());
     expect(sound.mock.calls[1][1]).toMatchObject({ speed: 3 });
     await reader.speak(req({ readId: 'sp3' } as any), settings());
-    expect(sound.mock.calls[2][1]).toMatchObject({ speed: 1 });
+    expect(sound.mock.calls[2][1]).toMatchObject({ speed: 1.75 }); // none sent = the default
   });
   it('uses the default voice maker and voice, asks nothing, and returns the sound as base64', async () => {
     const r = await reader.speak(req(), settings());

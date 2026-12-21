@@ -69,13 +69,13 @@ describe('the page\'s own engine (speechSynthesis)', () => {
     synth.spoken[0].onstart(); synth.spoken[0].onend(); synth.spoken[1].onstart(); synth.spoken[1].onend();
     expect(ev).toEqual([{ type: 'device-sentence', readId: 'r1', sentence: 1 }, { type: 'device-sentence', readId: 'r1', sentence: 2 }, { type: 'device-done', readId: 'r1' }]);
   });
-  it('speaks every utterance at the requested speed (1 when none, held inside 0.5-3), and sends the app host the same as `rate`', async () => {
+  it('speaks every utterance at the requested speed (1.75 when none, held inside 0.5-3), and sends the app host the same as `rate`', async () => {
     const synth = fakeSynth([{ voiceURI: 'a', name: 'A', lang: 'en' }]);
     const v = createWebDeviceVoice();
     await v.speak({ readId: 'r1', sentences: ['One.', 'Two.'], from: 0, voice: null, speed: 1.5 });
     expect(synth.spoken.map((u) => u.rate)).toEqual([1.5, 1.5]);
     await v.speak({ readId: 'r2', sentences: ['One.'], from: 0, voice: null });
-    expect(synth.spoken.map((u) => u.rate)).toEqual([1]);
+    expect(synth.spoken.map((u) => u.rate)).toEqual([1.75]);
     await v.speak({ readId: 'r3', sentences: ['One.'], from: 0, voice: null, speed: 50 });
     expect(synth.spoken.map((u) => u.rate)).toEqual([3]);
     host.has = true; host.answers['speech:speak'] = { ok: true };
@@ -131,7 +131,7 @@ describe('the app\'s own engine (speech:* host calls: Android TextToSpeech, iOS 
     await v.stop('r1');
     expect(host.calls).toEqual([
       ['speech:status', undefined],
-      ['speech:speak', { readId: 'r1', sentences: ['A.'], from: 0, voice: 'en-us-x-1', rate: 1 }],
+      ['speech:speak', { readId: 'r1', sentences: ['A.'], from: 0, voice: 'en-us-x-1', rate: 1.75 }],
       ['speech:stop', { readId: 'r1' }],
     ]);
   });
