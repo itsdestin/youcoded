@@ -118,6 +118,7 @@ export async function holdIfMisfiledAndDiverged(
 ): Promise<boolean> {
   if (rec.provider !== 'claude' || !rec.projectName) return false;
   if (rec.originalPath && rec.projectName === folderName) return false;
+  try { await fs.promises.access(localFile); } catch { return false; } // benign: nothing here to overwrite
   const copies: string[] = [];
   let forked = false;
   const named = [rec.projectName, folderName].map((n) => `claude/transcripts/${n}/${rec.id}.jsonl`);
