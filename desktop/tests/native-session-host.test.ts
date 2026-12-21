@@ -2984,6 +2984,32 @@ describe('NativeSessionHost', () => {
       await qHost.destroyAll();
     });
 
+    it.each(['a skill turn', 'a manual summary'])('quiesce does not resolve while %s is still running', async (kind) => {
+      const qHost = new NativeSessionHost(new SessionStore(new NativeHome(root)), delayedFactory, NO_CONTEXT, async () => null, async () => null);
+      await qHost.create({ sessionId: 'qz5', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+      const entry = (qHost as any).live.get('qz5');
+      let release!: () => void; let entered!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const started = new Promise<void>((r) => { entered = r; });
+      const hold = async () => { entered(); await gate; };
+      if (kind === 'a skill turn') {
+        vi.spyOn(qHost as any, 'prepareSkillCatalog').mockResolvedValue({ load: () => ({ id: 's', displayName: 's', body: 'b', file: '/s' }) });
+        vi.spyOn(entry.session, 'runSkill').mockImplementation(hold);
+        expect(await qHost.invokeSkill('qz5', 's')).toEqual({ ok: true });
+      } else {
+        vi.spyOn(entry.session, 'compactNow').mockImplementation(async () => { await hold(); return { ok: false, reason: 'interrupted' }; });
+        void qHost.compact('qz5');
+      }
+      await started;
+      let done = false;
+      const quiesced = qHost.quiesce('qz5').then(() => { done = true; });
+      await new Promise((r) => setTimeout(r, 40)); // settle (negative assertion)
+      expect(done).toBe(false);
+      release();
+      await quiesced;
+      await qHost.destroyAll();
+    });
+
     // The same refusal guards every other way a quiesced session could start
     // work past the takeover's flush: /compact, /clear, a skill, and an idle
     // delivery pass (a finished specialist's report waking the model).

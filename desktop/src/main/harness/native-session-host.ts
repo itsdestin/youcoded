@@ -1713,7 +1713,7 @@ export class NativeSessionHost extends EventEmitter {
    *  appended at the history TAIL only: never inside a stream, a tool run or a call/result
    *  group, so role alternation and the local prompt cache's prefix stay intact.
    *
-   *  `entry.inFlight = true` claims the idle slot SYNCHRONOUSLY, in the same
+   *  startTurns() claims the idle slot SYNCHRONOUSLY, in the same
    *  tick as the isIdle() check — mirroring send()'s own dispatch — so a
    *  send() racing in right after this call queues behind the delivery pass
    *  instead of racing HarnessSession's turn re-entrancy guard. The
@@ -1747,10 +1747,7 @@ export class NativeSessionHost extends EventEmitter {
     // Nor while a takeover winds the session down (quiesce): the report stays
     // queued rather than waking the model past the flush.
     if (entry.quiescing) return;
-    entry.inFlight = true;
-    entry.running = new Promise<void>((resolve) => {
-      setImmediate(() => { void this.runTurns(parentId, entry, IDLE_PASS).then(resolve, resolve); });
-    });
+    this.startTurns(parentId, entry, IDLE_PASS);
   }
 
   /** Plan 1b Task 8 — queue a plain-text notice for `parentId`, delivered the
@@ -4418,22 +4415,9 @@ export class NativeSessionHost extends EventEmitter {
       });
       return { status: 'queued', queueId };
     }
-    entry.inFlight = true;
-    // WHY: defer the turn dispatch one macrotask so the invoke reply (the renderer's
-    // 'sent' ack) is flushed BEFORE HarnessSession emits the user-message transcript
-    // event — otherwise the transcript confirm can beat the ack to the renderer and
-    // duplicate the bubble (final-review finding, 2026-07-22). inFlight is set
-    // synchronously above, so queueing semantics are unchanged. Edge: an interrupt
-    // arriving inside this one-tick gap no-ops (abort doesn't exist yet) and the
-    // turn still starts — same outcome as stopping a millisecond before sending.
-    // Capture an awaitable handle on this turn's whole drain (current turn +
-    // queued follow-ups) so quiesce()/teardown can await it settling. The
-    // setImmediate defer is unchanged (see the WHY above); runTurns try/catches
-    // its send() so this promise never rejects — .then(resolve, resolve) is
-    // belt-and-suspenders against a future throw path.
-    entry.running = new Promise<void>((resolve) => {
-      setImmediate(() => { void this.runTurns(sessionId, entry, { text, attachments, modelAttachments }).then(resolve, resolve); });
-    });
+    // WHY the deferred start (startTurns): inFlight is set synchronously, so queueing is unchanged;
+    // an interrupt inside the one-tick gap no-ops and the turn still starts, as if stopped before sending.
+    this.startTurns(sessionId, entry, { text, attachments, modelAttachments });
     return { status: 'sent' };
   }
 
@@ -4445,10 +4429,7 @@ export class NativeSessionHost extends EventEmitter {
   continueTurn(sessionId: string): boolean {
     const entry = this.live.get(sessionId);
     if (!entry || !this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting) return false;
-    entry.inFlight = true;
-    entry.running = new Promise<void>((resolve) => {
-      setImmediate(() => { void this.runTurns(sessionId, entry, () => entry.session.continueTurn()).then(resolve, resolve); });
-    });
+    this.startTurns(sessionId, entry, () => entry.session.continueTurn());
     return true;
   }
 
@@ -4515,9 +4496,16 @@ export class NativeSessionHost extends EventEmitter {
    *  Never bypass an unready FIFO head; runTurns does the actual shift. */
   private kickReadyQueue(sessionId: string, entry: LiveEntry): void {
     if (!this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting || !entry.queue[0] || entry.queue[0].ready === false) return;
+    this.startTurns(sessionId, entry, IDLE_PASS);
+  }
+
+  /** The only way a turn starts. `running` is what quiesce() and teardown await.
+   *  Deferred one macrotask so the IPC reply reaches the renderer before the turn's first transcript event,
+   *  or the confirm can beat the ack and duplicate the bubble. */
+  private startTurns(sessionId: string, entry: LiveEntry, first: SendUnit | (() => Promise<void>)): void {
     entry.inFlight = true;
     entry.running = new Promise<void>((resolve) => {
-      setImmediate(() => { void this.runTurns(sessionId, entry, IDLE_PASS).then(resolve, resolve); });
+      setImmediate(() => { void this.runTurns(sessionId, entry, first).then(resolve, resolve); });
     });
   }
 
@@ -4982,8 +4970,8 @@ export class NativeSessionHost extends EventEmitter {
    *  releaseClaim failure would be the one ledger call in the file that fails
    *  SILENTLY — the throw would propagate out of drainDeliveries and then out
    *  of runTurns with nothing left to log it, and it would never even surface
-   *  as a rejection for anything to notice: both places that build
-   *  `entry.running` resolve on rejection too (`.then(resolve, resolve)`), so
+   *  as a rejection for anything to notice: startTurns resolves
+   *  `entry.running` on rejection too (`.then(resolve, resolve)`), so
    *  the error would vanish with no record anywhere, not even a delayed one.
    *  Not releasing leaves the lease claimed by this (live) session's owner
    *  marker, so claimUndelivered won't reclaim it until this session dies
@@ -5022,6 +5010,9 @@ export class NativeSessionHost extends EventEmitter {
     // provider. A simultaneous send must receive a refusal, not a false 'sent'
     // acknowledgement for a turn the session's re-entrancy guard will drop.
     entry.compacting = true;
+    // A summary appends to the transcript, so quiesce() must be able to wait for it like a turn.
+    let settled!: () => void;
+    entry.running = new Promise<void>((resolve) => { settled = resolve; });
     // One-core R5-4a: say a compaction began, so every screen draws the spinner (it used to be drawn only by the screen that typed /compact).
     // The success case ends with the harness's own compact-summary line, which every screen turns into the "Compacted" note; only a
     // compaction that ends WITHOUT one needs an explicit end.
@@ -5040,6 +5031,7 @@ export class NativeSessionHost extends EventEmitter {
     } finally {
       entry.compactionOperation = undefined;
       entry.compacting = false;
+      settled();
       // WHY: a report queued while the summary held the idle slot has no
       // runTurns tail to wake it; give pending deliveries an idle pass now.
       if (this.live.get(sessionId) === entry &&
@@ -5122,20 +5114,14 @@ export class NativeSessionHost extends EventEmitter {
     // its header. It also places the user's own args last.
     const body = frameSkillInvocation(loaded.id, fitted.text, args);
 
-    entry.inFlight = true;
-    // Same setImmediate defer as send(): the IPC reply must flush BEFORE the
-    // session emits its transcript event, or the confirm can beat the ack to the
-    // renderer. runTurns owns inFlight teardown and queue draining from here.
-    setImmediate(() => {
-      void this.runTurns(sessionId, entry, () => entry.session.runSkill({
-        skillId: loaded.id,
-        displayName: loaded.displayName,
-        body,
-        // NOT passed to runSkill: frameSkillInvocation already placed them last
-        // inside `body`. Passing them here too would repeat the user's words.
-        skillPath: loaded.file, cut: fitted.truncated, // a cut body must not count as loaded
-      }));
-    });
+    this.startTurns(sessionId, entry, () => entry.session.runSkill({
+      skillId: loaded.id,
+      displayName: loaded.displayName,
+      body,
+      // NOT passed to runSkill: frameSkillInvocation already placed them last
+      // inside `body`. Passing them here too would repeat the user's words.
+      skillPath: loaded.file, cut: fitted.truncated, // a cut body must not count as loaded
+    }));
     return { ok: true };
   }
 
