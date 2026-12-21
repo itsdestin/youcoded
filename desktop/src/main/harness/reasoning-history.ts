@@ -8,7 +8,7 @@
 //
 // Everything here is pure (no I/O, no session state) so each rule has an offline
 // pinning test (tests/reasoning-history.test.ts). The session owns only the
-// wiring: which route it is on, whether the setting is on, and when to call us.
+// wiring: which route it is on and when to call us (always on: the "Remember thinking" switch was removed 2026-12-19).
 import type { ModelMessage } from 'ai';
 
 /** What kind of reasoning a route can replay.
