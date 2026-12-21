@@ -28,6 +28,32 @@ const has = (id: string, list: readonly string[]) => { const m = id.toLowerCase(
 const isMandatoryThinkingClaude = (modelId: string) => has(modelId, MANDATORY_THINKING);
 export const isBetweenToolsOffClaude = (modelId: string) => has(modelId, BETWEEN_TOOLS_OFF);
 
+// ---- Which Claude generation (independent review, 2026-12-21) --------------------------------
+// WHY by version and not by the catalog's option list: models.dev lists an effort option for Opus 4.5, so it was treated
+// as "adaptive" Claude and sent `thinking:{type:"adaptive"}` — which Anthropic refuses below 4.6 (HTTP 400, every
+// request). And "adaptive" does not mean "thinks by default": on Claude 4.6, 4.7 and 4.8 a request with no thinking
+// field does not think (Anthropic's model docs; OpenRouter's catalog says the same: default_enabled false on Opus 4.6-4.8).
+// Only Claude 5 and later, Fable and Mythos think when nothing is sent.
+/** Claude's generation as [major, minor], read from any spelling (claude-opus-4-5-20251101, anthropic/claude-sonnet-4.6,
+ *  claude-3-7-sonnet). A date suffix is not a minor version. undefined when the id is not a recognisable Claude. */
+export function claudeVersion(modelId: string): [number, number] | undefined {
+  const id = modelId.toLowerCase();
+  if (/claude-(?:fable|mythos)/.test(id)) return [5, 0];
+  const m = /claude-(?:(?:opus|sonnet|haiku)-)?(\d+)(?:[-.](\d{1,2})(?!\d))?/.exec(id);
+  if (!m) return undefined;
+  return [Number(m[1]), m[2] === undefined ? 0 : Number(m[2])];
+}
+/** Claude that takes `thinking:{type:"adaptive"}` (4.6 and later). Unknown ids: true (new models are adaptive). */
+export function claudeIsAdaptive(modelId: string): boolean {
+  const v = claudeVersion(modelId);
+  return !v || v[0] > 4 || (v[0] === 4 && v[1] >= 6);
+}
+/** Claude that thinks when no thinking field is sent (5 and later). Unknown ids: true (keep the catalog's reading). */
+export function claudeThinksByDefault(modelId: string): boolean {
+  const v = claudeVersion(modelId);
+  return !v || v[0] >= 5;
+}
+
 // ---- OpenRouter (/models row `reasoning`) ----------------------------------------------------
 /** OpenRouter `reasoning: { mandatory, default_enabled?, supported_efforts?, default_effort? }`.
  *  "none" in supported_efforts is the off switch, not a level. Claude follows the same rule as every
@@ -50,7 +76,17 @@ export function factsFromOpenRouter(raw: unknown, _modelId: string): ReasoningFa
     control: levels.length > 0 ? 'effort' : 'toggle',
   };
   if (mandatory) facts.mandatory = true;
-  if (isReasoningLevel(raw.default_effort)) facts.defaultLevel = raw.default_effort;
+  // WHY (independent review, 2026-12-21): a model that does not think unless asked (OpenRouter says so with
+  // default_enabled:false; for Claude before 5 Anthropic says so even where the row is silent) is OFF by default.
+  // A new chat then sends nothing and the picker shows Off, instead of quietly switching thinking on and paying for it.
+  const claude = _modelId.startsWith('anthropic/');
+  if (!mandatory && (raw.default_enabled === false || (claude && !claudeThinksByDefault(_modelId)))) {
+    facts.defaultsOff = true;
+    facts.canTurnOff = true; // off is simply "send nothing" (wire.ts), so every such model can be off
+    // Older Claude rows list no levels (Opus 4.5, 4.1, Sonnet 4.5): OpenRouter turns reasoning.effort into a thinking
+    // budget for them, so the three classic levels are offered, like the same models with an Anthropic key.
+    if (claude && levels.length === 0) { facts.levels = ['low', 'medium', 'high']; facts.control = 'effort'; }
+  } else if (isReasoningLevel(raw.default_effort)) facts.defaultLevel = raw.default_effort;
   return facts;
 }
 
@@ -75,6 +111,13 @@ export function factsFromModelsDev(row: unknown, kind: ProviderKind, modelId: st
     facts.control = 'budget';
     facts.budget = { ...(typeof budget.min === 'number' ? { min: budget.min } : {}), ...(typeof budget.max === 'number' ? { max: budget.max } : {}) };
   }
+  if (kind === 'anthropic' && !claudeIsAdaptive(modelId)) {
+    // Claude before 4.6 is steered ONLY by a token budget, whatever else its row lists (see claudeVersion above).
+    levels = ['low', 'medium', 'high'];
+    facts.levels = levels;
+    facts.control = 'budget';
+    facts.budget = { min: typeof budget?.min === 'number' ? budget.min : 1024, ...(typeof budget?.max === 'number' ? { max: budget.max } : {}) };
+  }
   if (kind === 'anthropic') {
     // Adaptive Claude thinks by default, so "off" only works if it is sent, and the families above refuse it.
     // A budget-only (older) Claude is off unless a budget is sent, so "off" is simply not asking.
@@ -85,7 +128,9 @@ export function factsFromModelsDev(row: unknown, kind: ProviderKind, modelId: st
     // highlight the level the model really uses while the request sends nothing.
     // A budget-only (older) Claude does not think unless a budget is sent, so its default is Off.
     if (facts.control === 'budget') facts.defaultsOff = true;
-    if (facts.control === 'effort') facts.defaultLevel = clampLevel(has(modelId, CLAUDE_MEDIUM_DEFAULT) ? 'medium' : 'high', levels);
+    // Adaptive but not thinking by default (Claude 4.6-4.8): a new chat sends nothing, which means no thinking.
+    else if (!claudeThinksByDefault(modelId)) facts.defaultsOff = true;
+    else if (facts.control === 'effort') facts.defaultLevel = clampLevel(has(modelId, CLAUDE_MEDIUM_DEFAULT) ? 'medium' : 'high', levels);
   } else if (kind === 'google') {
     // Gemini 2.5 Flash: a budget of 0 turns thinking off (models.dev lists it as a toggle or min 0). Gemini 3.x and 2.5 Pro cannot.
     facts.canTurnOff = toggle || facts.budget?.min === 0;

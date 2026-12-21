@@ -20,7 +20,7 @@
 import type { ProfileProviderType } from '../capability-profile';
 import type { ChatEffort, EffortLevel, ReasoningFacts, ReasoningLevel } from '../../../shared/reasoning-types';
 import { clampLevel, lowestEffort } from './effort';
-import { isBetweenToolsOffClaude } from './facts';
+import { claudeIsAdaptive, isBetweenToolsOffClaude } from './facts';
 import { thinkingBudgetFor } from '../../providers/output-cap';
 
 // `any` values: the SDK's own option type is a JSON object, and this file builds each provider's own shape.
@@ -93,7 +93,7 @@ export function resolveRequestReasoning(input: ResolveReasoningInput): Reasoning
     case 'anthropic': return anthropic(facts, plan, modelId, input.maxOutputTokens);
     case 'openai': case 'chatgpt': return openai(facts, plan);
     case 'google': return google(facts, plan, input.maxOutputTokens);
-    case 'openrouter': return openrouter(plan, modelId);
+    case 'openrouter': return openrouter(facts, plan, modelId);
     case 'openai-compatible': return compatible(plan, modelId, input.optionsKey);
     case 'local-engine': return local(facts, plan, input.maxOutputTokens, input.optionsKey);
     default: return {};
@@ -111,7 +111,8 @@ function anthropic(facts: ReasoningFacts, plan: Plan, modelId: string, max: numb
   }
   if (plan.kind === 'off') return { anthropic: { thinking: { type: 'disabled' } } }; // Sonnet 5.5: rewritten to between_tools on the wire, see anthropicBodyFixup
   const thinking = { type: 'adaptive', display: 'summarized' } as const;
-  if (plan.kind === 'auto') return { anthropic: { thinking } };
+  // Claude 4.6-4.8 do not think unless asked, so a new chat asks for nothing (facts.ts claudeThinksByDefault).
+  if (plan.kind === 'auto') return facts.defaultsOff ? {} : { anthropic: { thinking } };
   // The SDK's effort names stop at low (no "minimal").
   const effort = plan.level === 'minimal' ? 'low' : plan.level;
   return { anthropic: { thinking, effort } };
@@ -172,10 +173,15 @@ function google(facts: ReasoningFacts, plan: Plan, max: number | undefined): Rea
 // providerOptions.openrouter into the request body VERBATIM (its doGenerate/doStream), so the key must be the wire name.
 // The old openai-compatible client renamed `textVerbosity`; this plug-in does not, and would have sent an unknown key.
 const CLAUDE_THINKING_TEXT = { reasoning: { enabled: true } } as const;
-function openrouter(plan: Plan, modelId: string): ReasoningProviderOptions {
+function openrouter(facts: ReasoningFacts, plan: Plan, modelId: string): ReasoningProviderOptions {
   if (modelId.startsWith('anthropic/')) {
+    // WHY (independent review, 2026-12-21): a Claude that is off by default (4.x) must not be switched on by a new
+    // chat, and "off" for it is sending nothing, exactly what OpenRouter does by default.
+    if (facts.defaultsOff && (plan.kind === 'auto' || plan.kind === 'off')) return {};
     if (plan.kind === 'auto') return { openrouter: { ...CLAUDE_THINKING_TEXT } };
     if (plan.kind === 'off') return { openrouter: { reasoning: { effort: 'none' } } };
+    // Claude before 4.6 has no effort setting of its own; OpenRouter turns reasoning.effort into a thinking budget.
+    if (!claudeIsAdaptive(modelId)) return { openrouter: { reasoning: { effort: plan.level === 'minimal' ? 'low' : plan.level } } };
     return { openrouter: { verbosity: plan.level === 'minimal' ? 'low' : plan.level, ...CLAUDE_THINKING_TEXT } };
   }
   if (plan.kind === 'auto') return {};
@@ -213,7 +219,11 @@ function local(facts: ReasoningFacts, plan: Plan, max: number | undefined, optio
   // 3D cat). The limit only keeps the answer's room (thinkingBudgetFor); it is not a cut to save time.
   if (plan.kind === 'auto' || (plan.kind === 'level' && plan.level === 'max')) {
     const budget = max ? thinkingBudgetFor(max) : 0;
-    return budget > 0 ? { [optionsKey]: { thinking_budget_tokens: budget, reasoning_budget_message: LOCAL_BUDGET_MESSAGE } } : {};
+    if (budget > 0) return { [optionsKey]: { thinking_budget_tokens: budget, reasoning_budget_message: LOCAL_BUDGET_MESSAGE } };
+    // WHY (independent review, 2026-12-21): a reply allowance too small to leave the answer its 1,024 tokens used to
+    // send nothing, which is NO limit: the model could think through the whole allowance and answer nothing, the very
+    // case this limit exists for. With no room to think, thinking is switched off instead.
+    return max ? { [optionsKey]: { chat_template_kwargs: { enable_thinking: false } } } : {};
   }
   if (plan.kind === 'off') return { [optionsKey]: { chat_template_kwargs: { enable_thinking: false } } };
   const budget = budgetFor(plan.level, facts, max);

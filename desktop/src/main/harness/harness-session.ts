@@ -4103,6 +4103,13 @@ export class HarnessSession extends EventEmitter {
     const stepOverride = this.stepOptions.stepEffortOverride;
     const reasoningOptions = await this.reasoningPolicy.optionsFor({ model, maxOutputTokens: streamArgs.maxOutputTokens, stepEffortOverride: stepOverride });
     if (Object.keys(reasoningOptions).length > 0) streamArgs.providerOptions = reasoningOptions;
+    // WHY (independent review, 2026-12-21): for a budget-steered Claude the Anthropic SDK sends max_tokens = reply cap +
+    // thinking budget. When the cap was already cut to the room the window has left, that sum overflows the window and
+    // Anthropic refuses the request. Then the reply cap gives up the budget's share, so the total is exactly the room
+    // (budgetFor keeps the budget to at most half the cap and leaves the answer at least 1,024 tokens).
+    const anthropicBudget = (reasoningOptions as any)?.anthropic?.thinking?.budgetTokens;
+    if (typeof anthropicBudget === 'number' && typeof streamArgs.maxOutputTokens === 'number' && requestPlan.replyCap < requestPlan.maxTokens)
+      streamArgs.maxOutputTokens = Math.max(1, streamArgs.maxOutputTokens - anthropicBudget);
     // WHY no fallback "off" (review F5): with no facts about the model nothing says it CAN turn thinking off, and
     // Claude Opus 5.5 / Fable answer 400 to it. An unknown model's retry only gets the bigger cap (see recoverTruncation).
     const result = ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages) });  // WHY: base64 once per image, not per step in the SDK; streamArgs.messages stays Buffers for the anchor/token checks

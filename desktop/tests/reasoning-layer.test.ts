@@ -1,13 +1,14 @@
 // The thinking layer (plan 2026-12-18 §1a-c): model facts from the three catalogs, the effort ladder and
 // its clamp, the per-provider wire table, Auto = nothing but summaries, the per-step override, helpers at
 // the lowest level, and the refused-level retry. Pure functions plus one session round trip.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import {
   clampLevel, lowestEffort, levelsListedInError, isReasoningLevelRejection, normalizeLevels,
   factsFromOpenRouter, factsFromModelsDev, factsFromChatGpt, factsForLocalModel,
   resolveRequestReasoning, planFor, budgetFor, anthropicBodyFixup, optionsKeyOf, mergeProviderOptions, helperReasoning,
 } from '../src/main/harness/reasoning';
+import { claudeVersion, claudeIsAdaptive, claudeThinksByDefault } from '../src/main/harness/reasoning/facts';
 import { SessionReasoning } from '../src/main/harness/reasoning/session-policy';
 import type { ReasoningFacts } from '../src/shared/reasoning-types';
 
@@ -54,7 +55,7 @@ describe('model facts from the catalogs', () => {
     expect(mandatory.canTurnOff).toBe(false);
     expect(mandatory.mandatory).toBe(true);
     // Claude follows the catalog like every model: off only when it lists "none" and is not mandatory
-    expect(factsFromOpenRouter({ mandatory: false, supported_efforts: ['high', 'low'] }, 'anthropic/claude-opus-4.8')!.canTurnOff).toBe(false);
+    expect(factsFromOpenRouter({ mandatory: false, supported_efforts: ['high', 'low'] }, 'anthropic/claude-opus-5')!.canTurnOff).toBe(false);
     expect(factsFromOpenRouter({ mandatory: false, supported_efforts: ['high', 'low', 'none'] }, 'anthropic/claude-haiku-5.5')!.canTurnOff).toBe(true);
     expect(factsFromOpenRouter({ mandatory: true, supported_efforts: ['high', 'low'] }, 'anthropic/claude-sonnet-5.5')!.canTurnOff).toBe(false);
     // a plain switch model (no levels listed, but it says it can be on or off)
@@ -161,6 +162,9 @@ describe('what each provider is sent', () => {
       .toMatchObject({ thinking_budget_tokens: 4096, reasoning_budget_message: expect.any(String) });
     expect(send({ facts: f, provider: 'local-engine', modelId: 'qwen3-8b', effort: 'off', optionsKey: 'local' })).toEqual({ local: { chat_template_kwargs: { enable_thinking: false } } });
     expect(send({ facts: f, provider: 'local-engine', modelId: 'qwen3-8b', effort: 'auto', optionsKey: 'local' })).toEqual({});
+    // An allowance too small to leave the answer its room switches thinking off rather than leaving it unlimited.
+    expect(send({ facts: f, provider: 'local-engine', modelId: 'qwen3-8b', effort: 'auto', maxOutputTokens: 1024, optionsKey: 'local' }))
+      .toEqual({ local: { chat_template_kwargs: { enable_thinking: false } } });
     // A new chat (and Max) only keeps the answer's room: a quarter of the cap (Destin, 2026-12-19).
     expect(send({ facts: f, provider: 'local-engine', modelId: 'qwen3-8b', effort: 'auto', maxOutputTokens: 32768, optionsKey: 'local' }).local)
       .toMatchObject({ thinking_budget_tokens: 24576 });
@@ -192,6 +196,53 @@ describe('what each provider is sent', () => {
     expect(planFor(facts({ levels: ['low', 'high'] }), 'auto')).toEqual({ kind: 'level', level: 'low' });
     expect(planFor(facts({ defaultLevel: 'high' }), 'auto')).toEqual({ kind: 'auto' });
     expect(planFor(facts({ canTurnOff: true, control: 'budget', defaultsOff: true }), 'auto')).toEqual({ kind: 'auto' });
+  });
+  it('reads the Claude generation from every spelling', () => {
+    expect(claudeVersion('claude-opus-4-5-20251101')).toEqual([4, 5]);
+    expect(claudeVersion('claude-opus-4-20250514')).toEqual([4, 0]);
+    expect(claudeVersion('anthropic/claude-sonnet-4.6')).toEqual([4, 6]);
+    expect(claudeVersion('claude-3-7-sonnet-latest')).toEqual([3, 7]);
+    expect(claudeVersion('anthropic/claude-fable-5.2')).toEqual([5, 0]);
+    expect(claudeVersion('gpt-5.5')).toBeUndefined();
+    expect([claudeIsAdaptive('claude-opus-4-5'), claudeIsAdaptive('claude-opus-4-6'), claudeIsAdaptive('claude-x')]).toEqual([false, true, true]);
+    expect([claudeThinksByDefault('claude-opus-4-8'), claudeThinksByDefault('claude-sonnet-5'), claudeThinksByDefault('claude-x')]).toEqual([false, true, true]);
+  });
+  it('Claude before 4.6 is steered by a budget even where its row lists an effort option (adaptive answers 400 there)', () => {
+    const row = { reasoning: true, reasoning_options: [{ type: 'effort', values: ['low', 'medium', 'high'] }, { type: 'budget_tokens', min: 1024 }] };
+    const opus45 = factsFromModelsDev(row, 'anthropic', 'claude-opus-4-5-20251101')!;
+    expect(opus45).toMatchObject({ control: 'budget', levels: ['low', 'medium', 'high'], canTurnOff: true, defaultsOff: true, budget: { min: 1024 } });
+    expect(send({ facts: opus45, provider: 'anthropic', modelId: 'claude-opus-4-5-20251101', effort: 'auto' })).toEqual({});
+    expect(send({ facts: opus45, provider: 'anthropic', modelId: 'claude-opus-4-5-20251101', effort: 'high', maxOutputTokens: 64_000 }))
+      .toEqual({ anthropic: { thinking: { type: 'enabled', budgetTokens: 16384 } } });
+  });
+  it('Claude 4.6-4.8 do not think unless asked, so a new chat sends nothing and shows Off; Claude 5 thinks by default', () => {
+    const efforts = { reasoning: true, reasoning_options: [{ type: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }] };
+    const opus48 = factsFromModelsDev(efforts, 'anthropic', 'claude-opus-4-8')!;
+    expect(opus48).toMatchObject({ control: 'effort', canTurnOff: true, defaultsOff: true });
+    expect(opus48.defaultLevel).toBeUndefined();
+    expect(send({ facts: opus48, provider: 'anthropic', modelId: 'claude-opus-4-8', effort: 'auto' })).toEqual({});
+    expect(send({ facts: opus48, provider: 'anthropic', modelId: 'claude-opus-4-8', effort: 'high' }))
+      .toEqual({ anthropic: { thinking: { type: 'adaptive', display: 'summarized' }, effort: 'high' } });
+    const sonnet5 = factsFromModelsDev(efforts, 'anthropic', 'claude-sonnet-5')!;
+    expect(sonnet5.defaultsOff).toBeUndefined();
+    expect(send({ facts: sonnet5, provider: 'anthropic', modelId: 'claude-sonnet-5', effort: 'auto' }))
+      .toEqual({ anthropic: { thinking: { type: 'adaptive', display: 'summarized' } } });
+  });
+  it('OpenRouter: a Claude that is off by default is not switched on by a new chat; older rows get the three levels', () => {
+    const opus48 = factsFromOpenRouter({ mandatory: false, default_enabled: false, supported_efforts: ['max', 'xhigh', 'high', 'medium', 'low', 'none'], default_effort: 'high' }, 'anthropic/claude-opus-4.8')!;
+    expect(opus48).toMatchObject({ defaultsOff: true, canTurnOff: true });
+    expect(send({ facts: opus48, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'auto' })).toEqual({});
+    expect(send({ facts: opus48, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'off' })).toEqual({});
+    expect(send({ facts: opus48, provider: 'openrouter', modelId: 'anthropic/claude-opus-4.8', effort: 'high' })).toEqual({ openrouter: { verbosity: 'high', reasoning: { enabled: true } } });
+    // Sonnet 4.6's row is silent about default_enabled; Anthropic's rule (no thinking unless asked) still applies.
+    expect(factsFromOpenRouter({ mandatory: false, supported_efforts: ['high', 'low', 'none'], default_effort: 'medium' }, 'anthropic/claude-sonnet-4.6')!.defaultsOff).toBe(true);
+    const haiku45 = factsFromOpenRouter({ mandatory: false }, 'anthropic/claude-haiku-4.5')!;
+    expect(haiku45).toMatchObject({ levels: ['low', 'medium', 'high'], control: 'effort', canTurnOff: true, defaultsOff: true });
+    expect(send({ facts: haiku45, provider: 'openrouter', modelId: 'anthropic/claude-haiku-4.5', effort: 'auto' })).toEqual({});
+    expect(send({ facts: haiku45, provider: 'openrouter', modelId: 'anthropic/claude-haiku-4.5', effort: 'medium' })).toEqual({ openrouter: { reasoning: { effort: 'medium' } } });
+    // Claude 5 on OpenRouter is unchanged: a new chat asks for the thinking text.
+    const opus5 = factsFromOpenRouter({ mandatory: false, default_enabled: true, supported_efforts: ['high', 'low', 'none'], default_effort: 'high' }, 'anthropic/claude-opus-5')!;
+    expect(send({ facts: opus5, provider: 'openrouter', modelId: 'anthropic/claude-opus-5', effort: 'auto' })).toEqual({ openrouter: { reasoning: { enabled: true } } });
   });
   it('Claude defaults come from Anthropic\'s documentation; an older budget-only Claude defaults to Off', () => {
     const efforts = { reasoning: true, reasoning_options: [{ type: 'effort', values: ['low', 'medium', 'high', 'xhigh', 'max'] }] };
@@ -309,6 +360,38 @@ describe('the session sends the options and shows summaries', () => {
     expect(seen[1].anthropic.thinking.type).toBe('adaptive');
     await session.send('third');
     expect(seen[2].anthropic.effort).toBe('high');
+  });
+  it('a budget-steered Claude whose reply cap was cut to the window\'s room gives up the budget\'s share, so the total still fits', async () => {
+    const { HarnessSession } = await import('../src/main/harness/harness-session');
+    const { ASSISTANT_PRESET } = await import('../src/shared/harness-manifest');
+    const { EMPTY_SKILL_CATALOG } = await import('./helpers/harness-fakes');
+    const { resolveProfile } = await import('../src/main/harness/capability-profile');
+    const compaction = await import('../src/main/harness/compaction');
+    const plans: any[] = [];
+    const real = compaction.planContextBudget;
+    const spy = vi.spyOn(compaction, 'planContextBudget').mockImplementation((i: any) => {
+      // A late, nearly full chat: the room left (6,000) is smaller than the configured cap.
+      const p = { ...real(i), replyCap: Math.min(real(i).replyCap, 6_000) }; plans.push(p); return p;
+    });
+    const seen: any[] = [];
+    const parts: any[] = [
+      { type: 'stream-start', warnings: [] },
+      { type: 'text-start', id: 't' }, { type: 'text-delta', id: 't', delta: 'Done' }, { type: 'text-end', id: 't' },
+      { type: 'finish', finishReason: { unified: 'stop', raw: 'stop' }, usage: { inputTokens: { total: 5 }, outputTokens: { total: 2 } } },
+    ];
+    const model = new MockLanguageModelV4({ doStream: async (req: any) => { seen.push(req); return { stream: simulateReadableStream({ chunks: parts }) }; } });
+    const session = new HarnessSession({
+      sessionId: 's', cwd: '/x', harness: ASSISTANT_PRESET, binding: { providerId: 'anthropic', modelId: 'claude-haiku-4-5' }, skillCatalog: EMPTY_SKILL_CATALOG,
+      profile: resolveProfile({ providerType: 'anthropic', modelId: 'claude-haiku-4-5', contextLength: 24_000 }),
+      reasoning: { factsFor: async () => facts({ canTurnOff: true, control: 'budget', defaultsOff: true, budget: { min: 1024 } }), chatEffort: () => 'high' },
+    } as any, async () => model as any);
+    await session.send('hi');
+    spy.mockRestore();
+    const plan = plans.find((p) => p.replyCap > 0)!;
+    expect(plan.replyCap).toBeLessThan(plan.maxTokens); // the room, not the configured cap, set this request's size
+    const budget = seen[0].providerOptions.anthropic.thinking.budgetTokens;
+    expect(budget).toBeGreaterThan(0);
+    expect(seen[0].maxOutputTokens + budget).toBe(plan.replyCap);
   });
 });
 
