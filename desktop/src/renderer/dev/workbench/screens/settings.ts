@@ -87,6 +87,18 @@ export const SETTINGS: readonly ScreenEntry[] = [
     viewport: PHONE, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }], newIn: 'after' as const,
   })),
   { ...settings('settings/assistant/general#read-aloud-voice-open-phone', 'dialog', 'narrow'), viewport: PHONE, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
+  // DESIGN-ONLY (card 267, owner feedback 2026-12-21): three voice lists (a restyled, b grouped, c search + one row per undownloaded engine) x three states, all with the list OPEN
+  // (i none = nothing downloaded; ii downloading = basic voice at 42 percent; iii ready = everything downloaded, one row playing), then the closed card with each speed control. Removed once the owner picks.
+  ...(['a', 'b', 'c'] as const).flatMap((l) => ([['none', 'none', undefined], ['downloading', 'downloading', undefined], ['ready', undefined, 'basic:2']] as const).map(([st, v, playing]) => ({
+    ...settings(`settings/assistant/general#read-aloud-list-${l}-${st}-open`, 'dialog'),
+    params: { readAloudList: l, readAloudSpeed: 'slider', ...(v ? { readAloudVoices: v } : {}), ...(playing ? { readAloudPlaying: playing } : {}) } as Record<string, string>,
+    open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }, 'Read-aloud voice'], newIn: 'after' as const,
+  }))),
+  ...(['slider', 'chips'] as const).map((k) => ({ ...settings(`settings/assistant/general#read-aloud-speed-${k}`, 'dialog'), params: { readAloudSpeed: k } as Record<string, string>, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }], newIn: 'after' as const })),
+  // scrolled to the groups below the first (Kokoro, the device's voices) in layouts a and b, state i
+  ...(['a', 'b'] as const).map((l) => ({ ...settings(`settings/assistant/general#read-aloud-list-${l}-none-open-scrolled`, 'dialog'), params: { readAloudList: l, readAloudSpeed: 'slider', readAloudVoices: 'none', readAloudListScroll: '400' } as Record<string, string>, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }, 'Read-aloud voice'], newIn: 'after' as const })),
+  // phone width of the open list in each layout (state i)
+  ...(['a', 'b', 'c'] as const).map((l) => ({ ...settings(`settings/assistant/general#read-aloud-list-${l}-none-open-phone`, 'dialog', 'narrow'), params: { readAloudList: l, readAloudSpeed: 'chips', readAloudVoices: 'none' } as Record<string, string>, viewport: PHONE, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }, 'Read-aloud voice'], newIn: 'after' as const })),
   // Card #134 batch 2: the web-search options read refused (the block sits at the foot of General).
   { ...settings('settings/assistant/general#search-failed', 'dialog', 'error-state'), params: { fail: 'search.list' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   settings('settings/assistant/cloud', 'dialog'),

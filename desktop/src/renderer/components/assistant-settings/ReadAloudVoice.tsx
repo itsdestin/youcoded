@@ -5,10 +5,12 @@
 // costs to get, or why it cannot be used. There is no separate engine picker, voice picker, "Play a sample" button or "Remove voice" button on this tab.
 // Four engines behind one list: this device's own voices (labelled by system), the YouCoded basic voice (KittenTTS: small and quick), Kokoro (natural, ~104 MB), and
 // Cloud (paid) on its own tab. The saved `mode` is still one of device | basic | builtin | cloud, so older saved choices keep meaning what they did.
-import React, { useEffect, useRef, useState } from 'react';
-import { Button, CARD_LEVEL_1, ErrorState, SegmentedTabs, Select, type SelectOption } from '../ui';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Button, CARD_LEVEL_1, ErrorState, SegmentedTabs, Select, Slider, type SelectOption } from '../ui';
+import { ReadAloudVoiceList, type EngineInfo, type ListLayout, type VoiceItem } from './ReadAloudVoiceList';
+import { isWorkbenchMode } from '../../workbench-mode';
 import { ProgressBar } from '../ui/ProgressBar';
-import { BASIC_DEFAULT_VOICE, BASIC_VOICES, BASIC_VOICE_DOWNLOAD_MB, BUILTIN_DEFAULT_VOICE, BUILTIN_VOICES, READ_ALOUD_VOICE_DOWNLOAD_MB, type DeviceVoiceStatus, type ReadAloudSettings, type ReadAloudTier, type TtsBuiltinState, type TtsStatus } from '../../../shared/tts-types';
+import { clampSpeed, BASIC_DEFAULT_VOICE, BASIC_VOICES, BASIC_VOICE_DOWNLOAD_MB, BUILTIN_DEFAULT_VOICE, BUILTIN_VOICES, READ_ALOUD_VOICE_DOWNLOAD_MB, type DeviceVoiceStatus, type ReadAloudSettings, type ReadAloudTier, type TtsBuiltinState, type TtsStatus } from '../../../shared/tts-types';
 import { getCapabilities } from '../../platform';
 import { readAloudPrefs } from '../read-aloud/prefs';
 import { effectiveTier, useReadAloud } from '../read-aloud/store';
@@ -32,6 +34,16 @@ const NOT_HERE = {
   phoneApp: "The built-in voices need a computer, so they aren't offered on this phone. Choose another voice from the list.",
   browser: "The built-in voices run on the computer, so they aren't offered in this browser. Choose another voice from the list.",
 };
+// DESIGN-ONLY (card 267, owner feedback 2026-12-21): `?readAloudList=a|b|c` draws one of three alternative voice lists and `?readAloudSpeed=slider|chips` one of two talking-speed controls.
+// WHY workbench-gated: the shipped card (no query) is exactly what it was; none of this is reachable in the app. `?readAloudPlaying=<row value>` shows that row mid-sample for the photos.
+function designFlags(): { list: ListLayout | null; speed: 'slider' | 'chips' | null; playing: string | null; scroll: number | null } {
+  if (!isWorkbenchMode()) return { list: null, speed: null, playing: null, scroll: null };
+  const q = new URLSearchParams(location.search);
+  const l = q.get('readAloudList'), s = q.get('readAloudSpeed');
+  return { list: l === 'a' || l === 'b' || l === 'c' ? l : null, speed: s === 'slider' || s === 'chips' ? s : null, playing: q.get('readAloudPlaying'), scroll: Number(q.get('readAloudListScroll')) || null };
+}
+const SPEED_CHIPS = [1, 1.5, 2, 2.5, 3];
+const speedLabel = (v: number) => `${v}x`;
 const PlayMark = () => <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="currentColor" aria-hidden><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z" /></svg>;
 
 /** The list's rows are `<engine>:<voice>`; the voice part is the engine's own id ('' = the device's default voice). */
@@ -55,6 +67,9 @@ export default function ReadAloudVoice() {
   const [sampleError, setSampleError] = useState<string | null>(null);
   /** Which row's sample was last started, so only that row's button shows Stop. */
   const [playingRow, setPlayingRow] = useState<string | null>(null);
+  /** Which engine's download the person started from a row in the open list, so only its rows show the ring. */
+  const [downloadingEngine, setDownloadingEngine] = useState<'basic' | 'builtin' | null>(null);
+  const design = useMemo(designFlags, []);
   const audio = useRef<HTMLAudioElement | null>(null);
   const mounted = useRef(true);
   const store = readAloud();
@@ -138,6 +153,30 @@ export default function ReadAloudVoice() {
   // WHY the default engine first: the first rows are what most people use, and the list scrolls.
   if (defaultTier === 'basic') { if (canRunBasic) basicRows(); deviceRows(); if (canRunBuiltin) builtinRows(); }
   else { deviceRows(); if (canRunBasic) basicRows(); if (canRunBuiltin) builtinRows(); }
+
+  // ── DESIGN-ONLY lists (see designFlags) ───────────────────────────────────────────────────────────────────────────────────────
+  const engineInfo = (e: Engine): EngineInfo => {
+    const title = e === 'device' ? deviceName : e === 'basic' ? 'YouCoded basic' : 'Kokoro';
+    const voiceCount = rows.filter((r) => r.engine === e).length;
+    if (e === 'device') return { engine: e, title, voiceCount, state: !device ? 'checking' : device.available ? 'ready' : 'unavailable' };
+    const st = stateOf(e);
+    // WHY the store's live answer wins: while a download the person started is running, the status the page asked for earlier still says "needs download".
+    if (sampleHere && downloadingEngine === e && reading.phase === 'downloading') return { engine: e, title, voiceCount, state: 'downloading', percent: reading.percent };
+    const failed = sampleHere && downloadingEngine === e && reading.phase === 'offer' && !!reading.downloadFailed;
+    if (!st || st.state === 'unavailable') return { engine: e, title, voiceCount, state: 'unavailable' };
+    if (st.state === 'needs-download') return { engine: e, title, voiceCount, state: 'needs-download', sizeMb: st.sizeMb, failed };
+    if (st.state === 'downloading') return { engine: e, title, voiceCount, state: 'downloading', percent: st.percent };
+    return { engine: e, title, voiceCount, state: 'ready' };
+  };
+  const downloadEngine = async (e: 'basic' | 'builtin') => {
+    // WHY the same path as the Download strip: asking for a sample of that engine's default voice gets the store's first-time offer, which download() then answers; the sample plays when it is done.
+    setDownloadingEngine(e);
+    const value = e === 'basic' ? rowValue('basic', BASIC_DEFAULT_VOICE) : rowValue('builtin', String(BUILTIN_DEFAULT_VOICE));
+    const cur = store.get();
+    if (cur.key === SAMPLE_KEY && cur.phase === 'offer' && cur.offer?.engine === e) await store.download();
+    else { if (cur.key === SAMPLE_KEY && cur.phase === 'offer') store.dismissOffer(); setPlayingRow(value); await store.start(SAMPLE_KEY, SAMPLE_TEXT, null, settingsFor(value)); if (store.get().phase === 'offer') await store.download(); }
+    void loadStatus();
+  };
 
   const selected: string = tier === 'basic' ? rowValue('basic', settings.basicVoice ?? BASIC_DEFAULT_VOICE)
     : tier === 'builtin' ? rowValue('builtin', String(settings.builtinVoice ?? BUILTIN_DEFAULT_VOICE))
@@ -238,8 +277,17 @@ export default function ReadAloudVoice() {
 
         {tab === 'builtin' && (
           <div className="space-y-2">
+            {design.list ? (
+              <ReadAloudVoiceList layout={design.list} initialScroll={design.scroll} aria-label="Read-aloud voice" value={selected} valueLabel={rows.find((r) => r.value === selected)?.label ?? ''}
+                items={rows.map((r): VoiceItem => ({ value: r.value, engine: r.engine, fullLabel: r.label, name: r.label.includes(' · ') ? r.label.slice(r.label.indexOf(' · ') + 3) : r.label, disabled: r.disabled }))}
+                engines={(['basic', 'device', 'builtin'] as const).filter((e) => rows.some((r) => r.engine === e)).sort((x, y) => rows.findIndex((r) => r.engine === x) - rows.findIndex((r) => r.engine === y)).map(engineInfo)}
+                playingValue={design.playing ?? (sampleActive ? playingRow : null)}
+                onChange={(v) => { stopSample(); if (store.get().key === SAMPLE_KEY && store.get().phase === 'offer') store.dismissOffer(); save(settingsFor(v)); }}
+                onPlay={playSample} onDownload={(e) => { if (e !== 'device') void downloadEngine(e); }} onOpenChange={(o) => { if (!o) stopSample(); }} />
+            ) : (
             <Select size="sm" aria-label="Read-aloud voice" value={selected} options={rows.map(({ engine: _e, ...o }) => o)}
               onChange={(v) => { stopSample(); if (store.get().key === SAMPLE_KEY && store.get().phase === 'offer') store.dismissOffer(); save(settingsFor(v)); }} onOpenChange={(o) => { if (!o) stopSample(); }} />
+            )}
             {line}
           </div>
         )}
@@ -273,6 +321,25 @@ export default function ReadAloudVoice() {
             <p className="text-2xs text-fg-muted">No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.</p>
           </div>
         ))}
+
+        {/* DESIGN-ONLY talking speed (card 267): outside the tabs because it applies to every voice, built-in and cloud. Saved through the existing `speed` pref (0.5 to 3). */}
+        {design.speed && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-xs font-medium text-fg">Talking speed</p>
+              {design.speed === 'slider' && <span className="text-xs text-fg-2 tabular-nums">{speedLabel(settings.speed)}</span>}
+            </div>
+            {design.speed === 'slider' ? (
+              <div className="flex items-center gap-2 text-2xs text-fg-muted tabular-nums">
+                <span>0.5x</span>
+                <Slider aria-label="Talking speed" aria-valuetext={speedLabel(settings.speed)} min={0.5} max={3} step={0.25} value={clampSpeed(settings.speed)} onChange={(v) => save({ speed: v })} />
+                <span>3x</span>
+              </div>
+            ) : (
+              <SegmentedTabs aria-label="Talking speed" variant="nested" value={String(settings.speed)} tabs={SPEED_CHIPS.map((v) => ({ id: String(v), label: speedLabel(v) }))} onChange={(v) => save({ speed: Number(v) })} />
+            )}
+          </div>
+        )}
       </div>
     </section>
   );
