@@ -799,7 +799,7 @@ describe('native:*/provider:* channel parity', () => {
     expect(read('src', 'main', 'preload.ts')).toContain(`NATIVE_PERMISSION_MODE: 'native:permission-mode'`);
     expect(read('src', 'main', 'preload.ts')).toContain('onPermissionMode:');
     const shim = read('src', 'renderer', 'remote-shim.ts');
-    expect(shim).toContain(`case 'native:permission-mode':`);
+    expect(shim).toContain(`'native:permission-mode'`);
     expect(shim).toContain('onPermissionMode:');
     const main = read('src', 'main', 'ipc-handlers.ts');
     // One call reaches the windows and every phone (publish.ts); tests/session-publish-equivalence.test.ts pins the delivery.

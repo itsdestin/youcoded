@@ -1173,6 +1173,21 @@ function handleMessage(data: string | ArrayBuffer, generation: number): void {
   routePush(type, payload);
 }
 
+/** Pushes handed to listeners under the same name with the payload untouched. Listed, never pattern-matched,
+ *  so a type the host invents reaches nothing. */
+const PLAIN_PUSHES: ReadonlySet<string> = new Set([
+  'hook:replay-complete', 'session:created', 'session:moved', 'status:data', 'transcript:event', 'transcript:shrink',
+  // {ok, login?, error?} only: the GitHub token never travels over the socket.
+  'syncspaces:event', 'github:connect-done', 'appearance:sync',
+  'engine:install-progress', 'engine:status-changed', 'models:download-progress',
+  'native:model-state', 'native:permission-mode', 'native:shell-event', 'native:session-context',
+  // system:back is Android's hardware back button (window.claude.system.onBack).
+  'system:back', 'pages:changed', 'artifacts:changed', 'git:changed', 'docComments:changed',
+  'specialists:event', 'agy:side-update', 'voice:event', 'social:presence-event',
+  // The phone's own backend runs setup for this device (firstRun.onStateChanged).
+  'first-run:state',
+]);
+
 /** One push, handed to the listeners that registered for it. Used for a live message and for every push a `session.open` answer
  *  replays, so a filled screen is drawn by the SAME handlers as a live one (one-core R5-2). */
 function routePush(type: string, payload: any): void {
@@ -1215,9 +1230,6 @@ function routePush(type: string, payload: any): void {
       else backlogPty(sid, { kind: 'reset' });
       break;
     }
-    case 'hook:replay-complete':
-      dispatchEvent('hook:replay-complete', payload);
-      break;
     case 'hook:event':
       // T2 review (1): for a NATIVE ask the host announces a resolution BEFORE it replies
       // to the answer that caused it, so the answering phone would hear "resolved" first
@@ -1227,9 +1239,6 @@ function routePush(type: string, payload: any): void {
       // is already answered when the resolution lands, so the reducer ignores it.)
       if (payload?.type === 'PermissionResolved' && answersInFlight.has(payload?.payload?._requestId)) break;
       dispatchEvent('hook:event', payload);
-      break;
-    case 'session:created':
-      dispatchEvent('session:created', payload);
       break;
     case 'session:destroyed':
       forgetPtySession(payload?.sessionId || payload);
@@ -1246,13 +1255,6 @@ function routePush(type: string, payload: any): void {
       break;
     case 'session:renamed':
       dispatchEvent('session:renamed', payload.sessionId, payload.name);
-      break;
-    case 'session:moved':
-      // Plan 2b — another device took over this session's lease. Forward the
-      // whole payload ({ sessionId, device?, claudeSessionId?, projectSlug?,
-      // projectPath? }) so App.tsx's MovedGate can show it and offer Resume
-      // (parity with preload's enriched sessionMoved).
-      dispatchEvent('session:moved', payload);
       break;
     case 'session:meta-changed':
       // Forward note too — set-note broadcasts {sessionId, note} (no flag), and
@@ -1273,9 +1275,6 @@ function routePush(type: string, payload: any): void {
       // spinner and prompt cards. An older computer never sends it.
       if (payload && typeof payload === 'object') dispatchEvent('session:live', payload);
       break;
-    case 'status:data':
-      dispatchEvent('status:data', payload);
-      break;
     case 'session:summary':
       // The small per-session facts every session's dot is drawn from (one-core R5-3). Kept so a screen that subscribes AFTER the
       // host's push (App mounts after auth:ok; the host pushes at connect) is handed the latest at once instead of waiting for a change.
@@ -1284,116 +1283,16 @@ function routePush(type: string, payload: any): void {
     case 'ui:action':
       dispatchEvent('ui:action:received', payload);
       break;
-    case 'transcript:event':
-      dispatchEvent('transcript:event', payload);
-      break;
-    case 'transcript:shrink':
-      dispatchEvent('transcript:shrink', payload);
-      break;
-    case 'syncspaces:event':
-      // Cross-device sync-space engine events (synced/conflict/oversize/error)
-      // flow to any listener registered via window.claude.syncSpaces.onEvent().
-      // Broadcast (no sessionId).
-      dispatchEvent('syncspaces:event', payload);
-      break;
-    case 'github:connect-done':
-      // Connect-GitHub device flow settled on the host. Payload is
-      // {ok, login?, error?} — the token NEVER travels over the WS. Flows to
-      // window.claude.github.onConnectDone(). Broadcast (no sessionId).
-      dispatchEvent('github:connect-done', payload);
-      break;
-    case 'appearance:sync':
-      dispatchEvent('appearance:sync', payload);
-      break;
     case 'theme:reload':
       // The host sends {slug}; theme-context's onReload takes the slug alone.
       dispatchEvent('theme:reload', payload?.slug);
-      break;
-    case 'engine:install-progress':
-      dispatchEvent('engine:install-progress', payload);
-      break;
-    case 'engine:status-changed':
-      dispatchEvent('engine:status-changed', payload);
-      break;
-    case 'models:download-progress':
-      // WHY: models.onDownloadProgress subscribers listen on this channel.
-      dispatchEvent('models:download-progress', payload);
-      break;
-    case 'native:model-state':
-      // WHY: native.onModelState subscribers (ChatView banner) listen here.
-      dispatchEvent('native:model-state', payload);
-      break;
-    case 'native:permission-mode':
-      // WHY: native.onPermissionMode subscribers (the status-bar chip) listen here.
-      dispatchEvent('native:permission-mode', payload);
-      break;
-    case 'system:back':
-      // Android hardware back press → routed to useDismissTop via the
-      // window.claude.system.onBack subscriber registered in App.tsx. No
-      // payload is used — the event itself is the signal.
-      dispatchEvent('system:back', payload);
       break;
     case 'pages:socket-event':
       // A live page socket's push, for the one client that owns it (remote-pages-bridge.ts).
       remotePages.push(payload);
       break;
-    case 'pages:changed':
-      // YouCoded Pages: the host's fresh page list after any change in a home.
-      dispatchEvent('pages:changed', payload);
-      break;
-    case 'artifacts:changed':
-      // Artifact viewer update event — dispatched when artifacts are added,
-      // modified, or excluded. The payload contains change metadata.
-      dispatchEvent('artifacts:changed', payload);
-      break;
-    case 'git:changed':
-      dispatchEvent('git:changed', payload);
-      break;
-    case 'docComments:changed':
-      // Document comments (T3): {path} of the source file whose comments
-      // changed — client re-lists, no diff payload (design §1.6). Un-filtered
-      // broadcast (§1.5 "Broadcast scope"): a window not showing that path
-      // ignores it cheaply, same as pages:changed above.
-      dispatchEvent('docComments:changed', payload);
-      break;
-    case 'specialists:event':
-      // Task 8 — push-only (see ipc-handlers.ts's nativeHost.on('specialists-
-      // event', ...) forwarder). window.claude.on.specialistEvent subscribers
-      // receive the SpecialistsEvent payload verbatim.
-      dispatchEvent('specialists:event', payload);
-      break;
-    case 'agy:side-update':
-      // Push-only (ipc-handlers.ts agy publishers). window.claude.on.agySideUpdate subscribers get the event verbatim.
-      dispatchEvent('agy:side-update', payload);
-      break;
-    case 'native:shell-event':
-      // G-1 — push-only (ipc-handlers.ts's nativeHost.on('shell-event', …)
-      // forwarder). window.claude.on.shellEvent subscribers get the ShellEvent.
-      dispatchEvent('native:shell-event', payload);
-      break;
-    case 'native:session-context':
-      // "What the assistant was given" — push-only (ipc-handlers.ts's
-      // nativeHost.on('session-context', …) forwarder). A client that connects LATER is handed it by session.open.
-      dispatchEvent('native:session-context', payload);
-      break;
-    case 'voice:event':
-      // Voice typing push events from the ANDROID host (readiness / level /
-      // partial words / final / heartbeat / error). window.claude.voice.onEvent
-      // subscribers get the payload verbatim. Broadcast — no sessionId, because
-      // there is one microphone on the device, not one per conversation.
-      dispatchEvent('voice:event', payload);
-      break;
-    case 'social:presence-event':
-      // Presence relay (Task 6). The host forwards one presence event (server
-      // protocol frame or synthetic connection-state event). window.claude.social
-      // .onPresenceEvent subscribers registered via addListener receive the
-      // payload object verbatim; the renderer (Task 7) interprets it.
-      dispatchEvent('social:presence-event', payload);
-      break;
-    case 'first-run:state':
-      // The phone's own backend runs setup (sign-in) for this device: its wizard's progress (firstRun.onStateChanged).
-      dispatchEvent('first-run:state', payload);
-      break;
+    default:
+      if (PLAIN_PUSHES.has(type)) dispatchEvent(type, payload);
   }
 }
 
