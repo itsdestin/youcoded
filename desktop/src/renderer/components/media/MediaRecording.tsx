@@ -19,6 +19,7 @@ import { clock } from './MediaVideo';
 const BARS = 28;
 const NARROW_BARS = 18;
 type Loaded = { state: 'loading' } | { state: 'gone' } | { state: 'ready'; src: string; peaks?: number[]; seconds?: number };
+type Read = { ok: boolean; bytes?: Uint8Array; base64?: string };
 
 function useRecordingSource(path: string): Loaded {
   const [loaded, setLoaded] = useState<Loaded>({ state: 'loading' });
@@ -31,10 +32,11 @@ function useRecordingSource(path: string): Loaded {
     const have = recentRecording(path);
     if (have) { show(have); return () => { live = false; if (url) URL.revokeObjectURL(url); }; }
     setLoaded({ state: 'loading' });
-    const read = (window as any).claude?.artifacts?.readBinary as ((p: string) => Promise<{ ok: boolean; base64?: string }>) | undefined;
-    type Read = { ok: boolean; base64?: string };
-    void (read ? read(path) : Promise.resolve<Read>({ ok: false })).catch((): Read => ({ ok: false })).then((r) => {
+    const read = (window as any).claude?.artifacts?.readBinary as ((p: string, o: { raw: true }) => Promise<Read>) | undefined;
+    // WHY raw: a ten-minute recording is 19 MB; as text it held the engine and then this page. Text only comes back from an older computer's bridge.
+    void (read ? read(path, { raw: true }) : Promise.resolve<Read>({ ok: false })).catch((): Read => ({ ok: false })).then((r) => {
       if (!live) return;
+      if (r.ok && r.bytes instanceof Uint8Array) { show(r.bytes); return; }
       if (!r.ok || !r.base64) { setLoaded({ state: 'gone' }); return; }
       show(Uint8Array.from(atob(r.base64), (c) => c.charCodeAt(0)));
     });

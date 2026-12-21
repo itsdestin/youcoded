@@ -42,7 +42,7 @@ export const mediaChannels: MainChannelDef[] = [
   // never sent by the page. Not in tests/fixtures/phone-open-channels.json on purpose.
   defineChannel({
     name: IPC.RECORDING_SAVE, kind: 'handle', remoteAllowed: false,
-    handler: (p, ctx) => saveRecording({ chatKey: recordingChatKey(p?.sessionId, ctx), homeDir: os.homedir(), wavBase64: p?.wavBase64 }),
+    handler: (p, ctx) => saveRecording({ chatKey: recordingChatKey(p?.sessionId, ctx), homeDir: os.homedir(), wav: p?.wav, wavBase64: p?.wavBase64 }),
   }),
   // A recording taken out of the message box before sending is removed again (review 2026-12-13). Same policy as save; main only deletes a file the recorder named in this chat's folder.
   defineChannel({

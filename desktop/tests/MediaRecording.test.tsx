@@ -28,7 +28,12 @@ describe('RecordingBubbleBox', () => {
     expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
   });
   it('reads the file back when this window does not hold the bytes, and says so when it cannot', async () => {
-    const b64 = Buffer.from(wav()).toString('base64');
+    const readBinary = vi.fn(async () => ({ ok: true, bytes: wav() }));
+    (window as any).claude = { artifacts: { readBinary } };
+    const raw = render(<RecordingBubbleBox path="/q/Recordings/Recording 2026-12-13 14.59.00.wav" />);
+    expect(await screen.findByRole('button', { name: 'Play' })).toBeTruthy(); raw.unmount();
+    expect(readBinary).toHaveBeenCalledWith('/q/Recordings/Recording 2026-12-13 14.59.00.wav', { raw: true });
+    const b64 = Buffer.from(wav()).toString('base64'); // an older computer still answers with text
     (window as any).claude = { artifacts: { readBinary: vi.fn(async () => ({ ok: true, base64: b64 })) } };
     const a = render(<RecordingBubbleBox path="/q/Recordings/Recording 2026-12-13 15.00.00.wav" />);
     expect(await screen.findByRole('button', { name: 'Play' })).toBeTruthy(); a.unmount();

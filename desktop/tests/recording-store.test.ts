@@ -46,6 +46,15 @@ describe('saveRecording', () => {
     expect(r).toEqual({ ok: false, error: 'That is not a recording the app made.' });
     await expect(fs.stat(recordingsRoot(home))).rejects.toThrow();
   });
+  it('saves the bytes a computer window sends as they are, under the same checks', async () => {
+    const bytes = new Uint8Array(Buffer.from(wav(2), 'base64'));
+    const r = await save({ wavBase64: undefined, wav: bytes });
+    if (!r.ok) throw new Error();
+    expect((await fs.readFile(r.path)).equals(Buffer.from(bytes))).toBe(true);
+    expect(await save({ wavBase64: undefined, wav: new Uint8Array(MAX_RECORDING_BYTES + 1) })).toMatchObject({ ok: false });
+    expect(await save({ wavBase64: undefined, wav: new Uint8Array(200) })).toMatchObject({ ok: false });
+    expect(await save({ wavBase64: undefined })).toMatchObject({ ok: false });
+  });
   it('refuses one over the size cap and one that is empty', async () => {
     const big = Buffer.alloc(MAX_RECORDING_BYTES + 2); Buffer.from(slicesToWav([])).copy(big);
     expect(await save({ wavBase64: big.toString('base64') })).toMatchObject({ ok: false });

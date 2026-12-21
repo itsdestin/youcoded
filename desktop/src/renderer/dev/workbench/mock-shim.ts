@@ -4441,7 +4441,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       saveAs: async () => ({ ok: true }),
       clearUnconfirmed: async () => ({ ok: true }),
       stopVideo: async () => ({ ok: true }),
-      saveRecording: async (_s: string, wavBase64: string) => ({ ok: true, path: '/home/you/project/Recordings/Recording 2026-12-13 14.05.09.wav', name: 'Recording 2026-12-13 14.05.09.wav', durationSec: Math.max(0, (wavBase64.length * 3 / 4 - 44) / 32000) }),
+      saveRecording: async (_s: string, wav: Uint8Array) => ({ ok: true, path: '/home/you/project/Recordings/Recording 2026-12-13 14.05.09.wav', name: 'Recording 2026-12-13 14.05.09.wav', durationSec: Math.max(0, (wav.length - 44) / 32000) }),
       deleteRecording: async () => ({ ok: true }),
       recordingAvailable: true,
       prefsGet: () => ttsMock.prefsGet(),

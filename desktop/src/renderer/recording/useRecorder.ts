@@ -41,17 +41,6 @@ const defaultDeps = (): RecorderDeps => ({
   now: Date.now,
 });
 
-// WHY a Blob and a FileReader (review 2026-12-13): the old way built the whole recording as a one-character-per-byte string before encoding it, a second 19 MB copy
-// for a ten-minute recording; the reader encodes it outside the page's own memory.
-function toBase64(bytes: Uint8Array): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result).slice(String(r.result).indexOf(',') + 1));
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(new Blob([bytes as BlobPart]));
-  });
-}
-
 export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, blocked = false }: Options) {
   const [bridge] = useState(() => (typeof window !== 'undefined' ? (window as any).claude?.media as MediaBridge | undefined : undefined));
   const [phase, setPhase] = useState<RecorderPhase>('idle');
@@ -122,7 +111,7 @@ export function useRecorder({ sessionId, delivery, onAttach, onProblem, deps, bl
       // WHY the slices are let go as soon as nothing needs them (review 2026-12-13): ten minutes is 19 MB, and the WAV already holds the same sound.
       if (how !== 'written-copy') taken = null;
       if (wavSeconds(wav) < MIN_SECONDS) { problem('too-short'); return; }
-      const saved = await bridge!.saveRecording(where, await toBase64(wav));
+      const saved = await bridge!.saveRecording(where, wav);
       if (!saved.ok) { problem('save', saved.error); return; }
       // Called off or moved to another chat while it was saving: the file is not wanted any more, and the other chat must not receive it.
       if (epoch.current !== mine) { void bridge!.deleteRecording(where, saved.path).catch(() => {}); return; } // benign: deleting a recording nobody wants any more; a leftover is harmless

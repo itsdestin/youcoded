@@ -1,3 +1,4 @@
+import { mediaAskWaits } from '../../shared/media-types';
 import { useCallback, useRef } from 'react';
 import { useSyncExternalStore } from 'react';
 import { useChatStore } from '../state/chat-context';
@@ -171,14 +172,14 @@ function memoHolds(m: SessionMemo | undefined, c: SessionChatState, unseen: bool
     && m.attentionState === c.attentionState
     && m.isThinking === c.isThinking
     && m.hasTimeline === (c.timeline.length > 0)
-    && m.mediaAsk === !!c.mediaAsk
+    && m.mediaAsk === mediaAskWaits(c.mediaAsk)
     && m.unseen === unseen;
 }
 
 function memoOf(c: SessionChatState, unseen: boolean, peer: boolean, info: SessionAttentionInfo): SessionMemo {
   return {
     toolCalls: c.toolCalls, activeTurnToolIds: c.activeTurnToolIds, attentionState: c.attentionState,
-    isThinking: c.isThinking, hasTimeline: c.timeline.length > 0, mediaAsk: !!c.mediaAsk, unseen, peer, info,
+    isThinking: c.isThinking, hasTimeline: c.timeline.length > 0, mediaAsk: mediaAskWaits(c.mediaAsk), unseen, peer, info,
   };
 }
 
@@ -244,7 +245,7 @@ export function useSessionAttention(
       // used to leave the dot un-red (see helperAsksOf).
       // WHY the money card too (rule R-5: red for anything that stops the work): it is a fact of the conversation, not a tool waiting for
       // approval, so without this a chat stopped on a price stayed green and silent.
-      if (!hasAwaiting) hasAwaiting = hasHelperAsk(chatState.toolCalls) || !!chatState.mediaAsk;
+      if (!hasAwaiting) hasAwaiting = hasHelperAsk(chatState.toolCalls) || mediaAskWaits(chatState.mediaAsk);
       // Priority: red (permission prompt OR a state that needs a decision) →
       // amber ("something may be wrong, I don't know") → green (working) →
       // blue (unseen activity) → gray (idle).
@@ -288,7 +289,7 @@ export function useSessionAttention(
         const t = chatState.toolCalls.get(id);
         if (t?.status === 'awaiting-approval') { awaitingApproval = true; break; }
       }
-      if (!awaitingApproval) awaitingApproval = hasHelperAsk(chatState.toolCalls) || !!chatState.mediaAsk;
+      if (!awaitingApproval) awaitingApproval = hasHelperAsk(chatState.toolCalls) || mediaAskWaits(chatState.mediaAsk);
       const status: SessionStatusColor = awaitingApproval ? 'red' : attentionDotColor(chatState.attentionState) ?? 'gray';
       const info = { status, attentionState: chatState.attentionState, awaitingApproval };
       next.set(sid, info);

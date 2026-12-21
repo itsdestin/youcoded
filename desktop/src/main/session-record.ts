@@ -30,6 +30,7 @@ import type { SessionSummary } from '../shared/session-summary-types';
 import type { SessionLive } from '../shared/session-live-types';
 import type { BrowserPrompt } from '../shared/browser-types';
 import type { MediaAskFact, MediaJobFact } from '../shared/media-types';
+import { mediaAskWaits } from '../shared/media-types';
 import { isHumanUserMessage } from './media/human-message';
 import type { InputBlock } from '../shared/cc-input-focus';
 import { isNativeStartupState, type NativeStartupState } from '../shared/native-startup';
@@ -299,7 +300,7 @@ export class SessionRecords {
     // The queue length is read through the live source (it is not an event), so a change to it is only seen when something asks; it is in the key
     // so that when a push IS built it counts. (The permission mode and model left the summary in sync-fix3: no screen read them.)
     const live = this.safeLive(sessionId);
-    return `${f.working ? 1 : 0}|${rec.asks.size + rec.passwordAsks.size + (rec.mediaAsk ? 1 : 0)}|${reported ?? this.attentionOf(rec)}|${f.hasHistory ? 1 : 0}|${rec.started ? 1 : 0}|${live?.queued?.length ?? 0}`;
+    return `${f.working ? 1 : 0}|${rec.asks.size + rec.passwordAsks.size + (mediaAskWaits(rec.mediaAsk) ? 1 : 0)}|${reported ?? this.attentionOf(rec)}|${f.hasHistory ? 1 : 0}|${rec.started ? 1 : 0}|${live?.queued?.length ?? 0}`;
   }
 
   /** What the summary shows for attention: another writer's state wins; the computer's "stuck" shows when nothing else is wrong. */
@@ -784,7 +785,7 @@ export class SessionRecords {
       permissionMode: host?.permissionMode ?? rec.facts.permissionMode,
       // WHY the media money card counts (rule R-5: red for anything that stops the work): phones and the background notice read this number.
       // It is NOT in liveAskCount: that one steers the reading of Claude Code's terminal menus, and this card never draws one there.
-      awaitingCount: rec.asks.size + rec.passwordAsks.size + (rec.mediaAsk ? 1 : 0),
+      awaitingCount: rec.asks.size + rec.passwordAsks.size + (mediaAskWaits(rec.mediaAsk) ? 1 : 0),
       queued: host?.queued ?? [],
     };
   }

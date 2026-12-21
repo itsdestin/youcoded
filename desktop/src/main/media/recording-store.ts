@@ -1,7 +1,7 @@
 // Writes a recording the composer made (card 267 task 10, design §10).
 //
 // WHY main writes it and not the page: the page only has the sound; main knows the chat's folder and keeps every file write off the page. The bytes arrive
-// as base64 (a phone's socket cannot carry raw bytes) and are checked to be a plain 16 kHz mono 16-bit WAV (what the page's recorder makes) before anything
+// as they are from a computer window, as base64 from the Android app's page (its socket sends text), and are checked to be a plain 16 kHz mono 16-bit WAV (what the page's recorder makes) before anything
 // touches the disk, so this channel cannot be used to put arbitrary files in a project.
 import { promises as fs } from 'fs';
 import * as path from 'path';
@@ -14,7 +14,7 @@ const RATE = 16000;
 // WHERE (owner, 2026-12-19: "App's own folder: hidden from your project; deleted with the chat"): <home>/.youcoded/recordings/<chat key>/. It sits beside the app's other
 // per-machine chat data (~/.youcoded/sessions, media-spend.json). The Android app runs this same backend, so there it is the phone's own app data. The chat key is the
 // media ledger's (a native chat's session id; a Claude Code chat's first Claude conversation id), so it survives a restart and is what a chat delete removes.
-export interface SaveRecordingArgs { chatKey: string | undefined; homeDir: string; wavBase64: unknown; now?: () => Date }
+export interface SaveRecordingArgs { chatKey: string | undefined; homeDir: string; wav?: unknown; wavBase64?: unknown; now?: () => Date }
 
 export const recordingsRoot = (homeDir: string): string => path.join(path.resolve(homeDir), '.youcoded', 'recordings');
 /** WHY a strict name: the key becomes a folder name, so nothing that could climb out (`..`, a separator) or hide (`.`) is ever used. */
@@ -38,8 +38,9 @@ export async function saveRecording(a: SaveRecordingArgs): Promise<RecordingSave
   const dir = chatDir(a.homeDir, a.chatKey);
   if (!dir) return { ok: false, error: 'This chat is not open on this computer.' };
   // WHY the length is estimated before decoding: base64 is 4 characters per 3 bytes, so an oversized request is refused without making a second copy of it.
-  if (typeof a.wavBase64 !== 'string' || a.wavBase64.length > Math.ceil((MAX_RECORDING_BYTES * 4) / 3) + 8) return { ok: false, error: 'That recording is too long to attach.' };
-  const bytes = Buffer.from(a.wavBase64, 'base64');
+  const raw = a.wav instanceof Uint8Array ? a.wav : null;
+  if (!raw && (typeof a.wavBase64 !== 'string' || a.wavBase64.length > Math.ceil((MAX_RECORDING_BYTES * 4) / 3) + 8)) return { ok: false, error: 'That recording is too long to attach.' };
+  const bytes = raw ? Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength) : Buffer.from(a.wavBase64 as string, 'base64');
   if (bytes.length > MAX_RECORDING_BYTES) return { ok: false, error: 'That recording is too long to attach.' };
   const wav = readHeader(bytes);
   if (!wav) return { ok: false, error: 'That is not a recording the app made.' };

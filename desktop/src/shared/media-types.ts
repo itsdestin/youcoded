@@ -47,6 +47,9 @@ export interface MediaAskFact {
   limit?: { spentUsd: number; limitUsd: number; options: number[] };
   at: number;
 }
+/** Is the assistant stopped on this card? A price or a limit holds the work until it is answered. WHY not the other two kinds: "no maker" and "ChatGPT only"
+ *  are notices, the assistant has already carried on, so they must not turn a chat red or sound (rule R-5: red for anything that stops the work). */
+export const mediaAskWaits = (ask: Pick<MediaAskFact, 'kind'> | null | undefined): boolean => ask?.kind === 'approve' || ask?.kind === 'limit';
 
 /** What a screen sends back. Main validates every field against what it stored with the ask. */
 export interface MediaAnswerRequest {
@@ -86,8 +89,8 @@ interface MediaInfo {
   jobDetail?: string;
 }
 export type MediaInfoResult = { ok: true; info: MediaInfo } | { ok: false; error: string };
-/** WHY two shapes: the desktop window's door copies bytes as they are (nothing is turned into a 53 MB text in main), while a phone or remote browser
- *  door carries JSON text only, so it gets base64. Exactly one of `bytes` / `base64` is present. */
+/** The bytes as they are, on every door (nothing is turned into a 53 MB text in main). `base64` arrives in their place only where the page or the
+ *  computer is too old for a binary frame (remote-server's `respond`). Exactly one of the two is present. */
 export type MediaReadResult = { ok: true; mime: string; sizeBytes: number; bytes?: Uint8Array; base64?: string } | { ok: false; error: string };
 
 export type MediaFileActionResult = { ok: true; canceled?: boolean } | { ok: false; error: string };
@@ -163,9 +166,9 @@ export interface MediaChannelTypes {
   'media:save-as': { request: { sessionId: string; mediaId: string }; response: MediaFileActionResult };
   /** Stop on a video being made: the chat stops watching it; the charge becomes "may have been charged" (nothing can be recalled from the service). */
   'media:stop-video': { request: { sessionId: string; mediaId: string }; response: MediaFileActionResult };
-  /** Saves a recording (a 16 kHz mono 16-bit WAV, as base64) in the chat's project folder. Computer and the Android app only: a paired phone has no
+  /** Saves a recording (a 16 kHz mono 16-bit WAV) in the app's own folder: `wav` from a computer window, `wavBase64` from the Android app's page, whose socket carries text. Computer and the Android app only: a paired phone has no
    *  microphone on this computer's behalf, so it is refused there and the menu item is not drawn. */
-  'recording:save': { request: { sessionId: string; wavBase64: string }; response: RecordingSaveResult };
+  'recording:save': { request: { sessionId: string; wav?: Uint8Array; wavBase64?: string }; response: RecordingSaveResult };
   /** Removes a recording the composer made and then took out of the message box (only the recorder's own file in this chat's folder). Same policy as recording:save. */
   'recording:delete': { request: { sessionId: string; path: string }; response: { ok: boolean } };
   /** Removes a "may have been charged" charge from this chat's total. */
@@ -183,7 +186,7 @@ export interface MediaBridge {
   clearUnconfirmed: (sessionId: string, chargeId: string) => Promise<MediaFileActionResult>;
   stopVideo: (sessionId: string, mediaId: string) => Promise<MediaFileActionResult>;
   /** Recordings (task 10). `recordingAvailable` is false on a paired phone or a remote browser, where the mic menu has no Attach a recording. */
-  saveRecording: (sessionId: string, wavBase64: string) => Promise<RecordingSaveResult>;
+  saveRecording: (sessionId: string, wav: Uint8Array) => Promise<RecordingSaveResult>;
   deleteRecording: (sessionId: string, path: string) => Promise<{ ok: boolean }>;
   recordingAvailable: boolean;
   prefsGet: () => Promise<{ readAloud: ReadAloudSettings }>;

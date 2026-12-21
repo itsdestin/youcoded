@@ -36,6 +36,7 @@ import { rememberLastComputer, forgetLastComputer } from './last-computer';
 import type { FirstRunState } from '../shared/first-run-types';
 import { createRemotePagesBridge } from './remote-pages-bridge';
 import { createRemoteTtsBridge } from './remote-tts-bridge';
+import { wavToText } from './recording/wav-text';
 import { withStartSize } from './components/terminal-hidden-size';
 import { computerAnswers, PHONE_COMPUTER_TOO_OLD, PHONE_COMPUTER_UNREACHABLE } from './computer-answers';
 // boundary). These interfaces mirror marketplace-auth-store.ts and
@@ -3536,7 +3537,7 @@ export function installShim(): void {
       clearUnconfirmed: (sessionId: string, chargeId: string) => invoke('media:clear-unconfirmed', { sessionId, chargeId }),
       stopVideo: (sessionId: string, mediaId: string) => invoke('media:stop-video', { sessionId, mediaId }),
       // Recordings (task 10): only the Android app's OWN backend takes them; a paired phone or a browser is refused by the host and never shows the menu item.
-      saveRecording: (sessionId: string, wavBase64: string) => invoke('recording:save', { sessionId, wavBase64 }),
+      saveRecording: async (sessionId: string, wav: Uint8Array) => invoke('recording:save', { sessionId, wavBase64: await wavToText(wav) }),
       deleteRecording: (sessionId: string, path: string) => invoke('recording:delete', { sessionId, path }),
       get recordingAvailable() { return hasAndroidHost() && targetUrl === null; },
       prefsGet: () => invoke('media:prefs-get'),

@@ -195,9 +195,9 @@ export function createMediaSupport(d: MediaSupportDeps): MediaSupport {
         if (bytesRead > cap || bytesRead > st.size) return { ok: false, error: 'too large to send here' };
         const mime = r.rec.mime ?? 'application/octet-stream';
         // WHY no base64 on the desktop door: Electron copies a Uint8Array between processes as it is, so a big video does not make main build a ~53 MB text
-        // string in one blocking step (performance rule 1). The remote door (phone, browser) is JSON, so it keeps base64 under its small 10 MB cap.
-        if (!opts?.remote) return { ok: true, mime, bytes: new Uint8Array(buf.buffer, buf.byteOffset, bytesRead), sizeBytes: bytesRead };
-        return { ok: true, mime, base64: buf.subarray(0, bytesRead).toString('base64'), sizeBytes: bytesRead };
+        // string in one blocking step (performance rule 1). The remote door (phone, browser) gets the same bytes: remote-server sends them as one binary frame,
+        // and only turns them into text for an older page that cannot read one.
+        return { ok: true, mime, bytes: new Uint8Array(buf.buffer, buf.byteOffset, bytesRead), sizeBytes: bytesRead };
       } catch { return { ok: false, error: 'not on this computer' }; }
       finally { await h?.close().catch(() => {}); } // benign: closing a file handle we are done with
     },
