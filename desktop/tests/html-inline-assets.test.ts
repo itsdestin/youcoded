@@ -83,3 +83,29 @@ describe('inlineLocalAssets only pulls in the matching file type', () => {
     expect(out).toContain('src="../keys.json"');
   });
 });
+
+describe('inlineLocalAssets stays light on a page with many pictures (card #378)', () => {
+  it('asks for bytes, reads at most four files at once, and puts each picture in its own place', async () => {
+    let open = 0, most = 0;
+    readBinary.mockImplementation(async (p: string, opts: unknown) => {
+      expect(opts).toEqual({ raw: true });
+      most = Math.max(most, ++open);
+      await new Promise((r) => setTimeout(r, p.endsWith('p0.png') ? 20 : 1)); // the first one finishes last
+      open--;
+      return { ok: true, bytes: Uint8Array.from(p, (c) => c.charCodeAt(0)) };
+    });
+    const html = Array.from({ length: 12 }, (_, i) => `<img src="p${i}.png">`).join('');
+    const out = await inlineLocalAssets(html, '/s/index.html');
+    const srcs = Array.from(new DOMParser().parseFromString(out, 'text/html').images).map((e) => e.getAttribute('src'));
+    expect(srcs).toEqual(Array.from({ length: 12 }, (_, i) => `data:image/png;base64,${btoa(`/s/p${i}.png`)}`));
+    expect(most).toBe(4);
+  });
+
+  it('stops reading once the preview is closed', async () => {
+    let closed = false;
+    readBinary.mockImplementation(async () => { closed = true; return { ok: true, bytes: new Uint8Array([1]) }; });
+    const html = Array.from({ length: 20 }, (_, i) => `<img src="p${i}.png">`).join('');
+    expect(await inlineLocalAssets(html, '/s/index.html', () => closed)).toBe(html);
+    expect(readBinary.mock.calls.length).toBeLessThanOrEqual(4);
+  });
+});

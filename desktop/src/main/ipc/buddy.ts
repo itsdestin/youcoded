@@ -15,6 +15,7 @@ import { screen, type BrowserWindow } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import { log } from '../logger';
 import { privateTempDirOrFresh } from '../private-temp-dir';
+import { imageToPng } from '../png-encode';
 import { nativeCaptureExclusionAvailable } from '../window-exclude-capture';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -136,7 +137,8 @@ async function captureDesktop(): Promise<string | null> {
     const targetId = String(targetDisplay.id);
     const src = sources.find((s) => s.display_id === targetId) ?? sources[0];
     if (!src) return null;
-    const pngBuffer = src.thumbnail.toPNG();
+    // WHY not toPNG(): it froze every window for ~0.6 s on a 4K screen (card #378).
+    const pngBuffer = await imageToPng(src.thumbnail);
 
     // Write to a timestamped temp file. InputBar renders the preview
     // with <img src={`file://${path}`}> and sends the path as input to

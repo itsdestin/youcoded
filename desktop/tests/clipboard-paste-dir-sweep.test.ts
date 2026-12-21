@@ -8,7 +8,7 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 vi.mock('electron', () => ({
   clipboard: { read: async () => [{ types: ['image/png'], getType: async () => new Blob([png]) }] },
   dialog: {}, shell: {},
-  nativeImage: { createFromBuffer: () => ({ isEmpty: () => false, toPNG: () => png }) },
+  nativeImage: { createFromBuffer: () => { throw new Error('a pasted PNG must not be unpacked (it freezes the app)'); } },
 }));
 
 describe('clipboard:save-image fallback folder', () => {
@@ -28,6 +28,7 @@ describe('clipboard:save-image fallback folder', () => {
       const h: any = shellChannels.find((c: any) => c.name === 'clipboard:save-image')!;
       const a = await h.handler();
       const b = await h.handler();
+      expect(fs.readFileSync(a).equals(png)).toBe(true); // a pasted PNG is saved exactly as it came
       expect(path.dirname(a)).toBe(path.dirname(b));
       expect(path.dirname(a)).not.toBe(usual);
       const old = new Date(Date.now() - 2 * 3600_000);

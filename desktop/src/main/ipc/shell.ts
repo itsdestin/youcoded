@@ -10,8 +10,9 @@ import path from 'path';
 import { clipboard, dialog, nativeImage, shell, type BrowserWindow } from 'electron';
 import { safeOpenExternal, openPathSafely } from '../safe-open';
 import { IPC } from '../../shared/backend-contract';
-import { runPictureAction } from '../picture-actions';
+import { runPictureAction, sniffPictureType } from '../picture-actions';
 import { privateTempDirOrFresh } from '../private-temp-dir';
+import { imageToPng } from '../png-encode';
 import { defineChannel, type MainChannelDef, type MainChannelCtx } from './channel-def';
 import { pickLiveWindow } from '../live-window';
 
@@ -110,8 +111,14 @@ export const shellChannels: MainChannelDef[] = [
       // getType's declared result also covers the non-image "bookmark" shape; an image/* type is always a Blob.
       const blob = (await hit.item.getType(hit.type)) as Blob;
       const bytes = Buffer.from(await blob.arrayBuffer());
-      const img = nativeImage.createFromBuffer(bytes);
-      if (img.isEmpty()) return null;
+      // WHY a PNG is saved exactly as it came (card #378): almost every paste already is one, and unpacking and re-compressing it
+      // froze every window for ~0.6 s on a full-screen picture. Any other format is still turned into PNG, in the background.
+      let png: Buffer = bytes;
+      if (sniffPictureType(bytes)?.type !== 'image/png') {
+        const img = nativeImage.createFromBuffer(bytes);
+        if (img.isEmpty()) return null;
+        png = await imageToPng(img);
+      }
       // Owner-only folder; if someone else already owns the usual name, a fresh unpredictable one is used.
       const pasteDir = await privateTempDirOrFresh(clipboardActiveDir);
       clipboardActiveDir = pasteDir;
@@ -120,7 +127,7 @@ export const shellChannels: MainChannelDef[] = [
         setInterval(cleanupClipboardTemp, 3600_000);
       }
       const filePath = path.join(pasteDir, `paste-${Date.now()}.png`);
-      await fs.promises.writeFile(filePath, img.toPNG(), { mode: 0o600 });
+      await fs.promises.writeFile(filePath, png, { mode: 0o600 });
       return filePath;
     },
   }),

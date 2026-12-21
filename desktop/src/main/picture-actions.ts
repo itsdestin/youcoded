@@ -18,6 +18,7 @@
 import fs from 'fs';
 import path from 'path';
 import { clipboard, ClipboardItem, dialog, nativeImage, type BrowserWindow } from 'electron';
+import { imageToPng } from './png-encode';
 import { guardedFetch, readBytesCapped } from './harness/tools/net-guard';
 
 /** A picture larger than this is refused rather than held in memory (no chat picture is near it). */
@@ -84,8 +85,10 @@ export async function runPictureAction(action: unknown, src: unknown, window: Br
     if (action === 'copy') {
       const img = nativeImage.createFromBuffer(pic.bytes);
       if (img.isEmpty()) return { ok: false, reason: 'not-a-picture' };
+      // WHY (card #378): a PNG is copied as it is; anything else is compressed in the background, not on the engine's thread.
+      const png = pic.kind.type === 'image/png' ? pic.bytes : await imageToPng(img);
       // WHY write([ClipboardItem]) and not writeImage: Electron 44 removed the synchronous clipboard calls (see shell.ts CLIPBOARD_SAVE_IMAGE).
-      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(img.toPNG())], { type: 'image/png' }) })]);
+      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })]);
       return { ok: true };
     }
     // Save: the person picks the place; the file keeps the picture's own bytes (no re-encoding), named from the DETECTED type.
