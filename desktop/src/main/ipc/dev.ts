@@ -10,7 +10,7 @@ import os from 'os';
 import { webContents } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import { readLogTail, gatherDiagnostics, summarizeIssue, submitIssue, installWorkspace, openDevSessionIn, setupManagedWorkspace, workspaceSetupStatus, clearWorkspaceSetupStatus } from '../dev-tools';
-import { readFolders, writeFolders, type SavedFolder } from '../saved-folders';
+import { readFoldersForUpdate, writeFolders, type SavedFolder } from '../saved-folders';
 import { log } from '../logger';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -20,7 +20,7 @@ const defaultsPath = () => path.join(os.homedir(), '.claude', 'youcoded-defaults
 function registerWorkspaceFolder(absPath: string, why: string): void {
   try {
     const normalized = path.resolve(absPath);
-    const folders = readFolders();
+    const folders = readFoldersForUpdate();
     if (!folders.some((f) => path.resolve(f.path) === normalized)) {
       folders.unshift({ path: normalized, nickname: path.basename(normalized), addedAt: Date.now() } as SavedFolder);
       writeFolders(folders);

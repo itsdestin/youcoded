@@ -32,6 +32,7 @@ import { getLastSyncByDevice, getSelfLastSyncEpochMs, isSyncSpacesSyncing } from
 // sync-spaces-vs-legacy-marker precedence rule.
 import { deriveSelfLastSyncEpochSec } from './sync-spaces/self-sync-status';
 import { atomicWrite } from './atomic-write';
+import { readStoreFileAsync } from './store-file';
 
 // --- SyncService delegation ---
 // When the SyncService is running, forceSync() delegates to it instead
@@ -211,6 +212,11 @@ async function readJson(filePath: string): Promise<any> {
   }
 }
 
+/** config.json before it is written back: throws when it cannot be read right now. */
+async function readConfigForUpdate(): Promise<any> {
+  return await readStoreFileAsync(configPath) ?? {};
+}
+
 async function dirExists(dirPath: string): Promise<boolean> {
   try {
     const stat = await fs.promises.stat(dirPath);
@@ -340,7 +346,8 @@ export function syncLegacyKeys(config: any): void {
  * This is the single source of truth for what backends exist.
  */
 async function readBackendInstances(): Promise<BackendInstance[]> {
-  const config = (await readJson(configPath)) || {};
+  let config: any;
+  try { config = await readConfigForUpdate(); } catch { return []; } // never migrate over a file we could not read
 
   if (config.storage_backends && Array.isArray(config.storage_backends)) {
     return config.storage_backends;
@@ -526,7 +533,7 @@ export async function getSyncConfig(): Promise<SyncConfig> {
 export async function setSyncConfig(
   updates: Partial<SyncConfig>
 ): Promise<SyncConfig> {
-  const existing = (await readJson(configPath)) || {};
+  const existing = await readConfigForUpdate();
 
   if (updates.backends) {
     // New model: replace the backends array and regenerate legacy keys
@@ -568,7 +575,7 @@ export async function setSyncConfig(
 export async function addBackend(
   instance: Omit<BackendInstance, 'id'>
 ): Promise<BackendInstance> {
-  const config = (await readJson(configPath)) || {};
+  const config = await readConfigForUpdate();
   const backends: BackendInstance[] = config.storage_backends || migrateConfigToV2(config);
 
   const id = generateBackendId(instance.type, instance.label);
@@ -595,7 +602,7 @@ export async function addBackend(
  * Remove a backend instance by id. Cleans up per-backend state files.
  */
 export async function removeBackend(id: string): Promise<void> {
-  const config = (await readJson(configPath)) || {};
+  const config = await readConfigForUpdate();
   const backends: BackendInstance[] = config.storage_backends || [];
 
   config.storage_backends = backends.filter(b => b.id !== id);
@@ -620,7 +627,7 @@ export async function updateBackend(
   id: string,
   updates: Partial<Omit<BackendInstance, 'id' | 'type'>>
 ): Promise<BackendInstance | null> {
-  const config = (await readJson(configPath)) || {};
+  const config = await readConfigForUpdate();
   const backends: BackendInstance[] = config.storage_backends || [];
 
   const index = backends.findIndex(b => b.id === id);

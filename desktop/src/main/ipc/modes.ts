@@ -8,6 +8,7 @@ import os from 'os';
 import path from 'path';
 import { IPC } from '../../shared/backend-contract';
 import { atomicWrite } from '../atomic-write';
+import { readStoreFileAsync } from '../store-file';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
 const DEFAULT_MODES = { fast: false, effort: 'auto' };
@@ -35,10 +36,7 @@ export const modesChannels: MainChannelDef[] = [
     name: IPC.MODES_SET, kind: 'handle',
     handler: async (payload) => {
       return updateModesFile(async () => { try {
-        let current = { ...DEFAULT_MODES };
-        try { current = { ...current, ...JSON.parse(await fs.promises.readFile(modesPath(), 'utf-8')) }; } catch { /* no file yet */ }
-        const merged = { ...current, ...payload };
-        await fs.promises.mkdir(path.dirname(modesPath()), { recursive: true });
+        const merged = { ...DEFAULT_MODES, ...await readStoreFileAsync(modesPath()), ...payload };
         await atomicWrite(modesPath(), JSON.stringify(merged));
         return merged;
       } catch {

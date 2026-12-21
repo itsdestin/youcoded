@@ -347,8 +347,9 @@ describe('RemoteConfig dev-profile isolation', () => {
     config.save();
 
     expect(fs.writeFileSync).toHaveBeenCalledTimes(1);
-    const [writePath, body] = vi.mocked(fs.writeFileSync).mock.calls[0];
-    expect(writePath).toBe(path.join('/mock/home', '.claude', 'youcoded-remote.dev.json'));
+    const body = vi.mocked(fs.writeFileSync).mock.calls[0][1];
+    // Written beside the target, then renamed over it.
+    expect(vi.mocked(fs.renameSync).mock.calls[0][1]).toBe(path.join('/mock/home', '.claude', 'youcoded-remote.dev.json'));
     expect(JSON.parse(body as string).enabled).toBe(true);
   });
 

@@ -48,3 +48,17 @@ export async function atomicWrite(target: string, content: string, opts?: { mode
     throw err;
   }
 }
+
+/** atomicWrite for callers that must stay synchronous. */
+export function atomicWriteSync(target: string, content: string, opts?: { mode?: number }): void {
+  const tmpPath = `${target}.tmp.${process.pid}.${atomicWriteSeq++}`;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  try {
+    fs.writeFileSync(tmpPath, content, opts?.mode !== undefined ? { encoding: 'utf8', mode: opts.mode } : 'utf8');
+    if (opts?.mode !== undefined && process.platform !== 'win32') fs.chmodSync(tmpPath, opts.mode);
+    fs.renameSync(tmpPath, target);
+  } catch (err) {
+    fs.rmSync(tmpPath, { force: true });
+    throw err;
+  }
+}

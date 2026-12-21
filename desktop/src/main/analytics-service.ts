@@ -28,6 +28,8 @@ import { machineIdSync } from "node-machine-id";
 import { ANALYTICS_SALT } from "./analytics-salt";
 import { OFFICIAL_BUILD } from "./official-build";
 import { log } from "./logger";
+import { atomicWriteSync } from "./atomic-write";
+import { parseStoreText } from "./store-file";
 
 // WHY own domain, not workers.dev: see renderer/state/marketplace-api-client.ts.
 const API_BASE = "https://api.youcoded.ai";
@@ -110,10 +112,9 @@ export function analyticsSuppression(
 function readState(): AnalyticsState | null {
   try {
     const raw = fs.readFileSync(ANALYTICS_FILE, "utf8");
-    const parsed = JSON.parse(raw) as Partial<AnalyticsState> & {
-      installId?: string;
-      installReported?: boolean;
-    };
+    // A damaged file is copied aside and read as the OFF state below.
+    const parsed: Partial<AnalyticsState> & { installId?: string; installReported?: boolean } =
+      parseStoreText(ANALYTICS_FILE, raw) ?? { milestones: { baseline: true } };
     // Drop legacy installId / installReported silently — they're meaningless
     // post-cutover. The on-disk file gets rewritten on the next writeState().
     return {
@@ -138,8 +139,7 @@ function readState(): AnalyticsState | null {
 }
 
 function writeState(state: AnalyticsState): void {
-  fs.mkdirSync(path.dirname(ANALYTICS_FILE), { recursive: true });
-  fs.writeFileSync(ANALYTICS_FILE, JSON.stringify(state, null, 2));
+  atomicWriteSync(ANALYTICS_FILE, JSON.stringify(state, null, 2));
 }
 
 export function getOptIn(): boolean {

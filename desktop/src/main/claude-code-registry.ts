@@ -2,6 +2,9 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { mutateSettings } from './claude-settings';
+import { atomicWriteSync } from './atomic-write';
+import { isRecord, readStoreFile } from './store-file';
+import { log } from './logger';
 
 /**
  * Claude Code Registry Integration.
@@ -128,22 +131,8 @@ export function pluginInstallDir(id: string): string {
   return path.join(YOUCODED_PLUGINS_DIR, id);
 }
 
-// --- JSON file helpers (tolerant, atomic-ish) ---
-
-function readJson(file: string): any {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
-}
-
-function writeJsonAtomic(file: string, data: any): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  // pid-suffixed temp name: two processes sharing ~/.claude must not race the same .tmp
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
-  fs.renameSync(tmp, file);
+function writeJson(file: string, data: unknown): void {
+  atomicWriteSync(file, JSON.stringify(data, null, 2));
 }
 
 // --- known_marketplaces.json ---
@@ -161,7 +150,7 @@ interface KnownMarketplaceEntry {
  */
 function ensureMarketplaceRegistered(): void {
   const now = new Date().toISOString();
-  const existing: Record<string, KnownMarketplaceEntry> = readJson(KNOWN_MARKETPLACES) || {};
+  const existing: Record<string, KnownMarketplaceEntry> = readStoreFile(KNOWN_MARKETPLACES) ?? {};
 
   // Only write if missing or the installLocation has drifted (e.g. different OS home)
   const current = existing[YOUCODED_MARKETPLACE_ID];
@@ -176,7 +165,7 @@ function ensureMarketplaceRegistered(): void {
     autoUpdate: false,
   };
 
-  writeJsonAtomic(KNOWN_MARKETPLACES, existing);
+  writeJson(KNOWN_MARKETPLACES, existing);
 }
 
 // --- marketplace.json (our marketplace's own manifest) ---
@@ -199,9 +188,8 @@ interface MarketplaceManifest {
 }
 
 function readMarketplaceManifest(): MarketplaceManifest {
-  const existing = readJson(MARKETPLACE_MANIFEST);
-  if (existing && Array.isArray(existing.plugins)) return existing;
-  return {
+  const existing = readStoreFile<MarketplaceManifest>(MARKETPLACE_MANIFEST, (v) => isRecord(v) && Array.isArray(v.plugins));
+  return existing ?? {
     name: YOUCODED_MARKETPLACE_ID,
     owner: { name: 'YouCoded', url: 'https://github.com/itsdestin/youcoded' },
     plugins: [],
@@ -213,7 +201,7 @@ function upsertPluginInManifest(entry: MarketplacePluginEntry): void {
   const idx = manifest.plugins.findIndex(p => p.name === entry.name);
   if (idx >= 0) manifest.plugins[idx] = entry;
   else manifest.plugins.push(entry);
-  writeJsonAtomic(MARKETPLACE_MANIFEST, manifest);
+  writeJson(MARKETPLACE_MANIFEST, manifest);
 }
 
 function removePluginFromManifest(id: string): void {
@@ -221,7 +209,7 @@ function removePluginFromManifest(id: string): void {
   const next = manifest.plugins.filter(p => p.name !== id);
   if (next.length === manifest.plugins.length) return;
   manifest.plugins = next;
-  writeJsonAtomic(MARKETPLACE_MANIFEST, manifest);
+  writeJson(MARKETPLACE_MANIFEST, manifest);
 }
 
 // --- installed_plugins.json ---
@@ -241,10 +229,15 @@ interface InstalledPluginsFile {
   plugins: Record<string, InstalledEntry[]>;
 }
 
+// Claude Code owns this file: a version we do not know is never rewritten, only refused.
 function readInstalledPlugins(): InstalledPluginsFile {
-  const existing = readJson(INSTALLED_PLUGINS);
-  if (existing && existing.version === 2 && existing.plugins) return existing;
-  return { version: 2, plugins: {} };
+  const existing = readStoreFile(INSTALLED_PLUGINS, (v) =>
+    isRecord(v) && (v.version !== 2 || isRecord(v.plugins)));
+  if (!existing || Object.keys(existing).length === 0) return { version: 2, plugins: {} };
+  if (existing.version !== 2) {
+    throw new Error('Claude Code’s list of installed plugins is in a format this version of YouCoded does not know, so it was left unchanged.');
+  }
+  return existing;
 }
 
 function writeInstalledPlugin(id: string, installPath: string, version: string): void {
@@ -258,7 +251,7 @@ function writeInstalledPlugin(id: string, installPath: string, version: string):
     installedAt: now,
     lastUpdated: now,
   }];
-  writeJsonAtomic(INSTALLED_PLUGINS, db);
+  writeJson(INSTALLED_PLUGINS, db);
 }
 
 function removeInstalledPlugin(id: string): void {
@@ -266,7 +259,7 @@ function removeInstalledPlugin(id: string): void {
   const key = pluginKey(id);
   if (!db.plugins[key]) return;
   delete db.plugins[key];
-  writeJsonAtomic(INSTALLED_PLUGINS, db);
+  writeJson(INSTALLED_PLUGINS, db);
 }
 
 // --- settings.json enabledPlugins ---
@@ -323,6 +316,7 @@ function notifyRegistryChanged(): void {
  */
 export async function registerPluginInstall(input: RegisterInstallInput): Promise<void> {
   const { id, installPath, version, description, author, category } = input;
+  readInstalledPlugins(); // refuse before any of the four registries is touched
   ensureMarketplaceRegistered();
   upsertPluginInManifest({
     name: id,
@@ -346,7 +340,9 @@ export async function registerPluginInstall(input: RegisterInstallInput): Promis
  */
 export async function unregisterPluginInstall(id: string): Promise<void> {
   removePluginFromManifest(id);
-  removeInstalledPlugin(id);
+  // Turning a plugin off must not stop at a list we may not rewrite: settings still disables it.
+  try { removeInstalledPlugin(id); }
+  catch (e) { log('ERROR', 'claude-code-registry', 'installed_plugins.json left unchanged', { id, error: String(e) }); }
   await disablePluginInSettings(id);
   notifyRegistryChanged();
 }
