@@ -96,7 +96,7 @@ describe('mirrorIn (local → space, add/update-only)', () => {
     expect(fs.readdirSync(path.dirname(localPath))).toEqual([path.basename(localPath)]);
   });
 
-  it('keeps at most three copies of a chat, dropping first one the current file already contains', async () => {
+  it('keeps at most three copies of a chat, dropping one the current file already contains', async () => {
     put(spacePath, 'start\n');
     const dir = path.dirname(spacePath);
     put(`${spacePath}.diverged-1`, 'lost 1\n');
@@ -110,7 +110,22 @@ describe('mirrorIn (local → space, add/update-only)', () => {
     put(localPath, 'start\nmore\nand more\n');
     put(spacePath, 'start\nC\n');
     await mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: spacePath });
-    expect(kept()).toEqual(['lost 3\n', 'start\nB\n', 'start\nC\n']); // none contained: the oldest goes
+    expect(kept()).toEqual(['lost 1\n', 'lost 3\n', 'start\nB\n', 'start\nC\n']); // none contained: all stay
+  });
+
+  it('never deletes a copy that holds something no other file has', async () => {
+    const dir = path.dirname(spacePath);
+    put(`${spacePath}.diverged-1`, 'lost 1\n');
+    put(`${spacePath}.diverged-2`, 'lost 2\n');
+    put(`${spacePath}.diverged-3`, 'start\nB\n'); // the same as the copy about to be made
+    put(localPath, 'start\nmore\n');
+    put(spacePath, 'start\nB\n');
+    await mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: spacePath });
+    put(localPath, 'start\nmore\nand more\n');
+    put(spacePath, 'start\nC\n');
+    await mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: spacePath });
+    const kept = fs.readdirSync(dir).filter((n) => n.includes('.diverged-')).map((n) => read(path.join(dir, n))).sort();
+    expect(kept).toEqual(['lost 1\n', 'lost 2\n', 'start\nB\n', 'start\nC\n']);
   });
 
   it('does not write when sizes are identical (mtime unchanged)', async () => {

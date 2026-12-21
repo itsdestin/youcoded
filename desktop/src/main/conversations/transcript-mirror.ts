@@ -80,18 +80,40 @@ async function continues(old: string, next: string): Promise<boolean> {
   return a.equals(b);
 }
 
-// At most KEPT_COPIES losing versions per chat: first drop those the current file already contains, then the oldest.
+/** Whether every byte of `part` is at the start of `whole`. Read in chunks; any failure answers false. */
+async function isContained(part: string, whole: string): Promise<boolean> {
+  let a: Awaited<ReturnType<typeof fsp.open>> | undefined, b: typeof a;
+  try {
+    a = await fsp.open(part, 'r'); b = await fsp.open(whole, 'r');
+    const size = (await a.stat()).size;
+    if (size > (await b.stat()).size) return false;
+    const x = Buffer.alloc(TAIL_BYTES), y = Buffer.alloc(TAIL_BYTES);
+    for (let at = 0; at < size; at += TAIL_BYTES) {
+      const n = Math.min(TAIL_BYTES, size - at);
+      if ((await a.read(x, 0, n, at)).bytesRead !== n || (await b.read(y, 0, n, at)).bytesRead !== n) return false;
+      if (!x.subarray(0, n).equals(y.subarray(0, n))) return false;
+    }
+    return true;
+  } catch { return false; } finally { await a?.close(); await b?.close(); }
+}
+
+// Above KEPT_COPIES losing versions of a chat, drop the oldest ones another file already contains. A copy holding
+// something no other file has is never deleted: these are people's messages.
 const KEPT_COPIES = 3;
 async function pruneKeptCopies(dest: string): Promise<void> {
   try {
     const dir = path.dirname(dest);
     const prefix = `${path.basename(dest)}.diverged-`;
-    const names = (await fsp.readdir(dir)).filter((n) => n.startsWith(prefix))
-      .sort((a, b) => Number(a.slice(prefix.length)) - Number(b.slice(prefix.length)));
-    const contained: boolean[] = [];
-    for (const name of names) contained.push(await continues(path.join(dir, name), dest));
-    const order = [...names.filter((_, i) => contained[i]), ...names.filter((_, i) => !contained[i])];
-    for (const name of order.slice(0, Math.max(0, names.length - KEPT_COPIES))) await fsp.unlink(path.join(dir, name));
+    const left = (await fsp.readdir(dir)).filter((n) => n.startsWith(prefix))
+      .sort((a, b) => Number(a.slice(prefix.length)) - Number(b.slice(prefix.length))).map((n) => path.join(dir, n));
+    for (const copy of [...left]) {
+      if (left.length <= KEPT_COPIES) return;
+      for (const other of [dest, ...left.filter((c) => c !== copy)]) {
+        if (!(await isContained(copy, other))) continue;
+        await fsp.unlink(copy); left.splice(left.indexOf(copy), 1);
+        break;
+      }
+    }
   } catch { /* best-effort: an extra copy is harmless */ }
 }
 
