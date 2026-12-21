@@ -361,7 +361,7 @@ describe('what is let through from the device\'s answer', () => {
   it('keeps home-network and public-looking addresses that merely look similar to blocked ones', async () => {
     const r = rig();
     const { ws } = await playing(r);
-    const fine = ['a=candidate:1 1 udp 1 192.168.0.60 50000 typ host', 'a=candidate:2 1 udp 1 fd12:3456::9 50000 typ host', 'a=candidate:3 1 udp 1 ::ffff:c0a8:409 50000 typ host', 'a=candidate:4 1 udp 1 100.100.100.201 50000 typ host', 'a=candidate:5 1 udp 1 2001:db8::1 50000 typ host'];
+    const fine = ['a=candidate:1 1 udp 1 192.168.0.60 50000 typ host', 'a=candidate:2 1 udp 1 fd12:3456::9 50000 typ host', 'a=candidate:3 1 udp 1 ::ffff:c0a8:3c 50000 typ host', 'a=candidate:4 1 udp 1 100.100.100.201 50000 typ host', 'a=candidate:5 1 udp 1 2001:db8::1 50000 typ host'];
     ws.say(answerMsg(SDP(...fine)));
     for (const l of fine) expect(answers(r)[0].answer).toContain(l);
   });

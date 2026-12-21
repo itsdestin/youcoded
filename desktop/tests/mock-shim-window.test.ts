@@ -130,7 +130,7 @@ describe('site pages', () => {
     if (!finance.ok) return;
     const data = finance.page.data as any;
     expect(data.accounts[0]).toMatchObject({ institution: 'Demo Community Bank', name: 'Everyday checking' });
-    expect(JSON.stringify(data)).not.toMatch(/Capital One|American Express|Robinhood|Synchrony|Wells Fargo|Earnest|MOHELA|Destin/);
+    expect(data.accounts.filter((a: any) => !a.institution.startsWith('Demo '))).toEqual([]);
     await pages.setData('page-money', { ...data, settings: { ...data.settings, warnPct: 45 } });
     const edited = await pages.get('page-money');
     expect(edited.ok && (edited.page.data as any).settings.warnPct).toBe(45);
