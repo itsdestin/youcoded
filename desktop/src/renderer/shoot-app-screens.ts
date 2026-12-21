@@ -48,7 +48,7 @@ export type AppScreenSetters = {
   // Fakes the main process's onCloseRequest push (App.tsx's own real trigger
   // needs a whole-app quit to race, which a browser tab can't do).
   setQuitPrompt: Setter<{ requestId: string; sessions: number; reason?: 'update' } | null>;
-  // The four useFirstTimeGate() instances App.tsx owns. Each `gate` shows the
+  // The four first-time gates App.tsx holds. Each `gate` shows the
   // dialog only when its kind was never acknowledged before (localStorage) —
   // true by default in a fresh photo-only tab, so `() => {}` (never actually
   // run) is enough to force it open.

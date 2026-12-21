@@ -11,7 +11,7 @@ import { AnchorTip } from './ui';
 // It stays a NAMED COMPONENT rather than being deleted, which is where the spec's
 // wording ("AnchorTip replaces … SkipPermissionsInfoTooltip") is misleading:
 // InfoPopover was a generic primitive and is genuinely superseded, but this is a
-// piece of COPY with two call sites (SessionStrip, ResumeBrowser). Inlining it
+// piece of COPY with two call sites (NewSessionForm, ResumeOptions). Inlining it
 // would fork ~40 lines of safety guidance into two places that could drift apart.
 // The wrapper is the deduplication; AnchorTip is the presentation.
 //
