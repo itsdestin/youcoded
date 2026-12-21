@@ -6,7 +6,9 @@
 //  * the new tab comes to the front ONLY if the old tab was the one on screen. A person looking at a different chat is put back on it: the window's own "select every new tab" had moved them, and the text just waits in the new tab.
 // WHY here and not inside App.tsx: App is far too big to drive in a test; the real message box and these rules are driven together in tests/mesh-move-draft-flow.test.tsx.
 import { carryDraft } from './swap-tab';
-import { noteEnded, noteHandedOver } from './stranded-text';
+import { noteEnded, noteHandedOver, keep as keepStranded } from './stranded-text';
+import { readComposerDraft } from '../components/composer-draft-recovery';
+import { clearRecoveryDraft } from './draft-recovery';
 
 type Box = Parameters<typeof carryDraft>[0];
 export interface HandOverFollow {
@@ -31,7 +33,12 @@ export function createHandOverFollow(): HandOverFollow {
         return { select: null, wait: null };
       }
       const onScreen = wasOnScreen.delete(i.id) || i.selected === i.id;
-      carryDraft(i.box, i.id, i.focusId);
+      // WHY the saved copy when the box cannot be asked (run 19: tries 1, 2, 3, 8 and 9 lost words that were typed but not yet sent): the window may have no message box mounted at this very moment (it shows none between the old tab ending
+      // and the new one appearing), and then nothing is carried. Every change of a draft is saved under its tab's id, so the saved words go to the new tab's box when it appears. Nothing is sent.
+      if (!carryDraft(i.box, i.id, i.focusId)) {
+        const saved = readComposerDraft(`composer:${i.id}`);
+        if (saved && (saved.text.trim() !== '' || (saved.attachments ?? []).length > 0)) { keepStranded(i.focusId, { text: saved.text, paths: saved.attachments ?? [], sent: false }); clearRecoveryDraft(`composer:${i.id}`); }
+      }
       // WHY (run 19 chunk B): a refused send may still hand its words back for the OLD tab after this point; from now on they belong to the new tab
       noteHandedOver(i.id, i.focusId);
       const prev = before.get(i.focusId) ?? null;

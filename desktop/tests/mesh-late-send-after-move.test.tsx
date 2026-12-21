@@ -53,7 +53,7 @@ beforeEach(() => {
   (global as any).ResizeObserver = NoopResizeObserver;
   (window as any).claude = { native: { supported: true, send: vi.fn() }, session: { sendInput: vi.fn(), queue: { action: queueAction } }, skills: { list: vi.fn().mockResolvedValue([]), getFavorites: vi.fn().mockResolvedValue([]), getChips: vi.fn().mockResolvedValue([]), getCuratedDefaults: vi.fn().mockResolvedValue([]) } };
 });
-afterEach(() => { cleanup(); api = null; resetStrandedForTests(); });
+afterEach(() => { cleanup(); api = null; resetStrandedForTests(); queueAction = vi.fn(); });
 
 
 /** The person presses Enter on tab `id`: the box clears at once (as the real send does), and the computer's answer to the enqueue is held until `release` is called. */
@@ -133,4 +133,53 @@ describe('a message sent as the chat moves away is never lost (run 19 chunk B)',
     tab('Y'); tab('W');
     await vi.waitFor(() => expect(boxEl().value).toBe('LATE-MSG-5'));
   });
+});
+
+// The phase table (run 19 chunk B, structural rule). ONE rule for words at every moment of a move: they are either in the box of the tab the person typed in (or its replacement), or accepted by the chat's computer exactly once.
+// Never neither, never twice. The enqueue answers per phase are what the computer says at that moment; a tab swap happens at the phase named.
+describe('phase table: words are in the box or accepted once, at every phase of a move', () => {
+  // an enqueue the computer REFUSED is not an acceptance: only the phases whose answer is `queued` count the words as recorded
+  let took = 0;
+  const inBox = () => boxEl().value;
+  const ACCEPT = { status: 'queued' };
+  const phases: Array<{ name: string; run: (words: string) => Promise<void> }> = [
+    { name: 'before the hold: the computer takes it', run: async (w) => { const s = pressEnter('X', w); took = 1; await s.answer(ACCEPT); } },
+    { name: 'held: refused as moving, before any swap', run: async (w) => { const s = pressEnter('X', w); await s.answer(MOVING); } },
+    { name: 'sealed: old tab gone, replacement not named, answer is moving', run: async (w) => { const s = pressEnter('X', w); act(() => api!.destroyed('X')); await s.answer(MOVING); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W')); } },
+    { name: 'session ended: answer is unavailable after the swap', run: async (w) => { const s = pressEnter('X', w); act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W')); await s.answer(GONE); } },
+    { name: 'watch tab opened: Enter in the watch tab goes the normal route and is accepted', run: async (w) => { act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W')); const s = pressEnter('W', w); took = 1; await s.answer(ACCEPT); } },
+    { name: 'watch tab opened: Enter in the watch tab while the new holder is not ready is refused and kept', run: async (w) => { act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W')); const s = pressEnter('W', w); await s.answer(MOVING); } },
+  ];
+  for (const p of phases) {
+    it(p.name, async () => {
+      took = 0;
+      render(<Harness follow={createHandOverFollow()} />);
+      tab('X');
+      const words = `PHASE ${p.name.slice(0, 12)}`;
+      type(words);
+      await p.run(words);
+      await vi.waitFor(() => expect((inBox() === words ? 1 : 0) + took).toBe(1));   // exactly one place
+    });
+  }
+  it('typed but not yet sent when the tab swaps (box asked for no draft): the words are still in the new tab\'s box', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('TYPED-ONLY');
+    act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    await vi.waitFor(() => expect(inBox()).toBe('TYPED-ONLY'));
+    expect(took).toBe(0);
+  });
+});
+
+describe('the "not sent, back in the box" sentence actually shows (run 19: it never appeared)', () => {
+  for (const [name, hold] of [['answer before the swap', true], ['answer after the swap', false]] as const) {
+    it(name, async () => {
+      render(<Harness follow={createHandOverFollow()} />);
+      tab('X'); type('NOTICE-WORDS');
+      const send = pressEnter('X', 'NOTICE-WORDS');
+      if (!hold) { act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W')); }
+      await send.answer(MOVING);
+      await vi.waitFor(() => expect(boxEl().value).toBe('NOTICE-WORDS'));
+      await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));
+    });
+  }
 });

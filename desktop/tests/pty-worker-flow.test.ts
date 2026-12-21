@@ -18,6 +18,20 @@ const SMALL = { YOUCODED_PTY_FLOW_HIGH: '1000', YOUCODED_PTY_FLOW_LOW: '300', YO
 const dataSent = (w: ReturnType<typeof loadWorker>) =>
   w.fakeProcess.send.mock.calls.filter((c: any[]) => c[0]?.type === 'data').map((c: any[]) => c[0].data as string);
 
+describe('pty-worker output after the app closed its channel', () => {
+  // WHY (two-computer run 19: "Worker stderr ... write EPIPE" when a chat moved away): a last terminal chunk arriving as the app ends the session must not raise an unhandled error.
+  it('drops output quietly when the channel is closed or the send fails with EPIPE', () => {
+    vi.useFakeTimers();
+    const w = loadWorker();
+    w.fakeProcess.send.mockImplementation(() => { const e: any = new Error('write EPIPE'); e.code = 'EPIPE'; throw e; });
+    expect(() => w.emitData('last words')).not.toThrow();
+    w.fakeProcess.connected = false; w.fakeProcess.send.mockClear();
+    expect(() => w.emitData('after close')).not.toThrow();
+    expect(w.fakeProcess.send).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+});
+
 describe('pty-worker output batching', () => {
   afterEach(() => { vi.useRealTimers(); });
 

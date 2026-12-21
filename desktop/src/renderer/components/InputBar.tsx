@@ -162,6 +162,11 @@ function isImagePath(p: string): boolean {
   return IMAGE_EXTS.some((ext) => lower.endsWith(ext));
 }
 
+/** A tab's draft as last saved by its message box (every change is saved under the tab's id), or null when there is none. */
+function savedDraftOf(id: string): { text: string; attachments: Attachment[] } | null {
+  const saved = readComposerDraft(`composer:${id}`);
+  return saved ? { text: saved.text, attachments: (saved.attachments ?? []).map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })) } : null;
+}
 function fileNameFromPath(p: string): string {
   return p.replace(/\\/g, '/').split('/').pop() || p;
 }
@@ -470,9 +475,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     readDraft: (id = sessionId) => id === sessionId ? (inputRef.current?.value ?? text) : (draftsRef.current.get(id)?.text ?? ''),
     hasUnsettledAttachments: (id = sessionId) => (id === sessionId ? attachments : draftsRef.current.get(id)?.attachments ?? []).some((a) => !!a.upload),
     readDraftPayload: (id = sessionId) => {
-      const draft = id === sessionId
-        ? { text: inputRef.current?.value ?? text, attachments }
-        : draftsRef.current.get(id);
+      if (id === sessionId) return { text: inputRef.current?.value ?? text, attachments: settled(attachments) };
+      // WHY the saved copy as the fallback (run 19: words typed in a chat's tab vanished when a move swapped the tab): this box keeps other tabs' drafts in memory only while it stays mounted. When the window unmounts and
+      // remounts the box during the swap, that memory is new and empty, but every change of a draft is also saved under its tab's id, and that copy survives.
+      const draft = draftsRef.current.get(id) ?? savedDraftOf(id);
       return { text: draft?.text ?? '', attachments: settled(draft?.attachments ?? []) };
     },
     transferDraft: (fromId, toId) => {
@@ -480,7 +486,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // conversation ID. Admission changes that key without sending anything.
       const draft = fromId === sessionId
         ? { text: inputRef.current?.value ?? text, attachments }
-        : draftsRef.current.get(fromId);
+        : draftsRef.current.get(fromId) ?? savedDraftOf(fromId);   // the saved copy when this box never held it in memory (see readDraftPayload)
       if (draft) {
         draftsRef.current.set(toId, draft);
         writeComposerDraft(`composer:${toId}`, { text: draft.text, attachments: settled(draft.attachments) });
@@ -682,7 +688,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       const s = takeStranded(sessionId); if (!s) return;
       setText(tokenizeComposeRefs(s.text));
       if (s.paths.length) setAttachments(s.paths.map(path => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })));
-      raiseNotice(sessionId, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' });
+      if (s.sent) raiseNotice(sessionId, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' });
     };
     take();
     window.addEventListener(STRANDED_EVENT, take);

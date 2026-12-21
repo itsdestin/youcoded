@@ -115,10 +115,15 @@ let flowEverPaused = false; // this PTY's read side has been paused at least onc
 // the logic drivable with fake timers in tests/pty-worker-flow.test.ts.
 function nowMs() { return Date.now(); }
 
+// WHY (two-computer run 19: "Worker stderr ... write EPIPE" logged as an ERROR when a chat moved away): the app ends a session by closing this worker's channel, and the terminal can still print a last chunk in the same
+// instant. Sending it then raised an 'error' event nobody listened for, which prints a stack and, worse, looks like a failed write of the person's text. It is the terminal's OUTPUT going to a parent that is already gone:
+// nothing of the person's is in it, and there is no one left to tell. The send is dropped quietly once the channel is closed.
+process.on('error', (e) => { if (!e || (e.code !== 'EPIPE' && e.code !== 'ERR_IPC_CHANNEL_CLOSED')) throw e; });
 function sendBatch(data) {
   unacked += data.length;
   lastSendAt = nowMs();
-  process.send({ type: 'data', data });
+  if (process.connected === false) return;
+  try { process.send({ type: 'data', data }); } catch (e) { if (!e || (e.code !== 'EPIPE' && e.code !== 'ERR_IPC_CHANNEL_CLOSED')) throw e; return; }
   if (!flowPaused && !flowDisabled && unacked >= FLOW_HIGH) pauseFlow();
 }
 

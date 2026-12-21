@@ -5,7 +5,7 @@
 // ended), the old tab's box no longer exists, and the put-back event found no listener: the words were in no box, no bubble, no transcript and no log.
 // This module keeps such words until the tab that replaced the old one is on screen with an empty box, and the box takes them (never over a draft), saying the usual "back in the box" sentence.
 // Nothing here sends anything.
-export interface StrandedText { text: string; paths: string[] }
+export interface StrandedText { text: string; paths: string[]; /** true: a send the computer refused (the person is told it is back in the box); false: a draft that was only being typed (nothing to say) */ sent?: boolean }
 /** Fired when words were kept or moved to another tab, so a box that is already showing that tab can take them. */
 export const STRANDED_EVENT = 'youcoded:stranded-text';
 
@@ -41,7 +41,7 @@ export function currentTabFor(id: string): string {
 export function keep(id: string, s: StrandedText): void {
   const target = currentTabFor(id);
   const have = kept.get(target);
-  kept.set(target, have ? { text: [have.text, s.text].filter((t) => t.trim() !== '').join('\n'), paths: [...new Set([...have.paths, ...s.paths])] } : { text: s.text, paths: [...s.paths] });
+  kept.set(target, have ? { text: [have.text, s.text].filter((t) => t.trim() !== '').join('\n'), paths: [...new Set([...have.paths, ...s.paths])], sent: !!(have.sent || s.sent) } : { text: s.text, paths: [...s.paths], sent: !!s.sent });
   bound(kept); ping();
 }
 

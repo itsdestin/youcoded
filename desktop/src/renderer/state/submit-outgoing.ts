@@ -176,7 +176,10 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     // already and the put-back finds nobody. They wait for the tab that replaced it (state/stranded-text.ts); a refused send in a chat that is NOT moving keeps its existing saved-send recovery.
     const detail: { sessionId: string; text: string; paths: string[]; restored?: boolean } = { sessionId: currentTabFor(o.sessionId), text: o.originalText ?? o.ptyText, paths: [...o.paths] };
     window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail }));
-    if (!detail.restored && (isGone(o.sessionId) || (error instanceof QueueSendNotice && error.moving))) keepStranded(detail.sessionId, { text: detail.text, paths: detail.paths });
+    const movedAway = isGone(o.sessionId) || (error instanceof QueueSendNotice && error.moving);
+    if (!detail.restored && movedAway) keepStranded(detail.sessionId, { text: detail.text, paths: detail.paths, sent: true });
+    // WHY the strip too (run 19 chunk B: the sentence never appeared, even when the words came back): a person whose message did not go because the chat was moving is told, in the chat it was for, in the words every other not-sent message uses
+    else if (detail.restored && movedAway) raiseNotice(detail.sessionId, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' });
   } finally { if(activeSendId)inFlightQueueSends.delete(activeSendId); }
 }
 
