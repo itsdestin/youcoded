@@ -269,9 +269,11 @@ describe("analytics-service setup milestones and the opt-out notice", () => {
     const svc = await importFresh();
     await svc.runAnalyticsOnLaunch(); // fresh install: first_open goes out
     await vi.waitFor(() => expect(to("/app/milestone")).toHaveLength(1));
+    // WHY only a milestone request takes `release`: any other request (a heartbeat) answered at once used to overwrite
+    // it, so release() finished the wrong request and the held milestone never settled (15 s timeout on GitHub, 2026-12-21).
     globalThis.fetch = vi.fn((url: string) => new Promise((resolve) => {
-      release = () => resolve(new Response("{}", { status: 200 }));
-      if (!String(url).endsWith("/app/milestone")) release();
+      const done = () => resolve(new Response("{}", { status: 200 }));
+      if (String(url).endsWith("/app/milestone")) release = done; else done();
     })) as any;
     svc.noteMilestone("first_message");
     await vi.waitFor(() => expect((globalThis.fetch as any).mock.calls.length).toBeGreaterThan(0));
