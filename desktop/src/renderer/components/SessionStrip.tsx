@@ -257,7 +257,7 @@ const STATUS_PILL: Record<SessionStatusColor, string> = {
 // `label` exists for ONE caller: the mock-up page that shows two candidate
 // wordings side by side. Everywhere in the app it is omitted, so STATUS_LABEL
 // stays the single source of the words.
-export function StatusPill({ color, isActive, label }: { color: SessionStatusColor; isActive: boolean; label?: string }) {
+function StatusPill({ color, isActive, label }: { color: SessionStatusColor; isActive: boolean; label?: string }) {
   return (
     <span className={`shrink-0 inline-flex items-center gap-1 pl-1 pr-1.5 py-0.25 rounded-full border text-4xs leading-none text-fg-2 ${STATUS_PILL[color]}`}>
       <SessionDot color={color} isActive={isActive} />

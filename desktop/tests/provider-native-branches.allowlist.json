@@ -40,7 +40,6 @@
   "renderer/components/native-send.ts": 1,
   "renderer/components/tool-views/SessionRefActions.tsx": 1,
   "renderer/dev/workbench/OpenTasksPractice.tsx": 1,
-  "renderer/dev/workbench/compare/registry.tsx": 3,
   "renderer/dev/workbench/fixture-loader.ts": 1,
   "renderer/dev/workbench/seed-chat.ts": 2,
   "renderer/hooks/useSpecialists.ts": 1,

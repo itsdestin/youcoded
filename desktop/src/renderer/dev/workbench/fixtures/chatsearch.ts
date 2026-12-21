@@ -20,14 +20,14 @@ const base = (over: Partial<Ok>): Ok => ({
 });
 
 export const CS_RESUMABLE = 'a3f2aaaa-1111-4111-8111-111111111111';
-export const CS_MISSING_PROJECT = '9c14bbbb-2222-4222-8222-222222222222';
-export const CS_NOT_SYNCED = '1b07cccc-3333-4333-8333-333333333333';
-export const CS_TOMBSTONE = '5e11dddd-4444-4444-8444-444444444444';
-export const CS_NATIVE = '7a21eeee-5555-4555-8555-555555555555';
+const CS_MISSING_PROJECT = '9c14bbbb-2222-4222-8222-222222222222';
+const CS_NOT_SYNCED = '1b07cccc-3333-4333-8333-333333333333';
+const CS_TOMBSTONE = '5e11dddd-4444-4444-8444-444444444444';
+const CS_NATIVE = '7a21eeee-5555-4555-8555-555555555555';
 export const CS_UNTITLED = 'c0deffff-6666-4666-8666-666666666666';
 export const CS_ERR_READ = 'ee0011aa-7777-4777-8777-777777777777';
 
-export const CHATSEARCH_FIXTURE: Ok[] = [
+const CHATSEARCH_FIXTURE: Ok[] = [
   base({ id: CS_RESUMABLE, title: 'Permission ask timeout', tags: ['Follow-Up Needed', 'UI'], complete: true }),
   base({ id: CS_MISSING_PROJECT, title: 'Native runtime parity program', projectName: 'youcoded-dev', originalPath: '/Users/destin/youcoded-dev', lastActive: '2026-07-22T10:00:00.000Z', tags: ['Native Runtime'], missingProject: true, projectSlug: '', projectPath: '' }),
   base({ id: CS_NOT_SYNCED, title: 'Remote hydration hardening', lastActive: '2026-07-19T10:00:00.000Z', notSyncedYet: true }),

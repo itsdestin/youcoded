@@ -33,17 +33,6 @@ describe('SettingsPanel — drawer edges', () => {
     expect(css).toMatch(/\.settings-drawer-header::after\s*\{[^}]*left:\s*16px;[^}]*right:\s*16px;[^}]*linear-gradient\(to right, transparent, var\(--edge-card\) 8%, var\(--edge-card\) 92%, transparent\)/);
   });
 
-  it('preserves the unchanged Today pane of the visual comparison', () => {
-    // WHY: production now carries the selected style; without a scoped reset
-    // the earlier Today/Selected deck would silently compare two Selected panes.
-    const demo = read('../src/renderer/dev/workbench/mockups/SettingsTaperDemo.css');
-    expect(demo).toMatch(/\[data-taper='shipping'\] \.settings-drawer-header\s*\{[^}]*border-bottom:\s*1px solid var\(--edge\)/);
-    expect(demo).toMatch(/\[data-taper='shipping'\] \.settings-drawer-header::after\s*\{[^}]*display:\s*none/);
-    expect(demo).toMatch(/\[data-taper='shipping'\] \.settings-drawer-header h2\s*\{[^}]*font-size:\s*0\.875rem;[^}]*font-weight:\s*700/);
-    expect(demo).toMatch(/\[data-taper='shipping'\] \.settings-drawer-scroll\s*\{[^}]*mask-image:\s*none/);
-    expect(demo).toMatch(/\[data-taper='shipping'\] \.settings-drawer-scroll::before,[\s\S]*?\.settings-drawer-scroll::after\s*\{[^}]*display:\s*block/);
-  });
-
   it('fades scroll content with the app\'s one fade, evenly across the width', () => {
     // WHY: the drawer's body is a .scroll-mask like every other scroll area — the content
     // itself fades, so the real drawer background shows through; no private copy, and no

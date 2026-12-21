@@ -102,17 +102,6 @@ describe('Dialog shell', () => {
     expect(panel().querySelector('.dialog-scroll')).toBeNull();
   });
 
-  it('keeps the review Today pane on the original full-width title and painted fade', () => {
-    // WHY: once the shared Dialog changes, the pre-approval comparison still
-    // needs to show the unchanged old popup rather than two identical panes.
-    const demo = readSource(join(__dirname, '..', 'src', 'renderer', 'dev', 'workbench', 'mockups', 'PopupTaperDemo.css'));
-    expect(demo).toMatch(/\[data-variant='today'\]\) \[role='dialog'\] > \.dialog-header\s*\{[^}]*border-bottom:\s*1px solid var\(--edge\)/);
-    expect(demo).toMatch(/\[data-variant='today'\]\) \[role='dialog'\] > \.dialog-header::after\s*\{[^}]*display:\s*none/);
-    expect(demo).toMatch(/\[data-variant='today'\]\) \[role='dialog'\] > \.dialog-header h2\s*\{[^}]*font-size:\s*0\.875rem;[^}]*font-weight:\s*700/);
-    expect(demo).toMatch(/\[data-variant='today'\]\) \[role='dialog'\] > \.dialog-scroll\s*\{[^}]*mask-image:\s*none/);
-    expect(demo).toMatch(/\[data-variant='today'\]\) \[role='dialog'\] > \.dialog-scroll::before,[\s\S]*?\.dialog-scroll::after\s*\{[^}]*display:\s*block/);
-  });
-
   it('widths are named for what drives them, not t-shirt sizes', () => {
     // The names carry the derivation: a dialog is one of three CONTENT kinds,
     // and each kind's width falls out of reading measure or a control floor.

@@ -17,7 +17,7 @@ import { useTheme } from '../state/theme-context';
 
 // Explainer content — plain language for non-developer users.
 // Uses curly apostrophes and em-dashes intentionally; do not replace with straight quotes or hyphens.
-export const CONTEXT_INFO_SECTIONS: ExplainerSection[] = [
+const CONTEXT_INFO_SECTIONS: ExplainerSection[] = [
   {
     heading: 'Why it matters',
     paragraphs: [
@@ -46,14 +46,14 @@ export const CONTEXT_INFO_SECTIONS: ExplainerSection[] = [
 
 // Card #342: the new first section. Wording is a draft; Destin edits it on the real
 // screen after the build.
-export const CONTEXT_INFO_SIZE: ExplainerSection = {
+const CONTEXT_INFO_SIZE: ExplainerSection = {
   heading: 'Size',
   paragraphs: [
     'Each chat has its own size: how much it can hold before your assistant summarizes it to keep going. A bigger size means fewer summaries, but each message can cost more on a paid account. New chats start at the size set in Assistant settings → Context. In a Claude Code chat, the size is Claude Code’s own auto-compact setting: changing it here also changes new chats with the same model. Local-model chats use the size set in Local models.',
   ],
 };
 
-export const CONTEXT_INFO_INTRO =
+const CONTEXT_INFO_INTRO =
   "Context is your assistant’s short-term memory for this conversation. The percentage shows how much room it has left before it starts forgetting the earliest messages.";
 
 export interface ContextPopupProps {
