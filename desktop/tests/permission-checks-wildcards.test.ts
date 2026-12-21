@@ -131,7 +131,7 @@ describe.runIf(process.platform === 'win32')('PowerShell wildcards', () => {
     'cat *s.json', 'cat *cred*.json', 'cat .*.json', 'cat [.]*.json', 'cat *.local', 'cat *env', 'cat ~/.claude/*.json', 'cat */*.json', 'cd ~/.claude; cat *.json', 'Set-Location ~/.claude; cat *.json', 'sl ~/.claude; cat *.json',
     'cd "$HOME\\.claude"; cat *.json', '$d="$HOME\\.claude"; cat $d\\*.json', 'cat ..\\*.json',
     'gci C:\\Users\\bob *.json -Depth 2 | Get-Content', 'robocopy C:\\Users\\bob D:\\out *.json /s', 'findstr /s token C:\\Users\\*.json', 'xcopy C:\\Users\\*.json D:\\out /s', 'forfiles /p C:\\Users\\bob /s /m *.json /c "cmd /c type @file"',
-    'gci C:\\Users\\bob\\.cl"aud"e *.json | cat', 'gci ~ -Recurse -Include *.json | Get-Content', 'cp *.json out -Recurse', 'cat x\ncat *.json', 'cat C:\\Users\\*.json',
+    'gci C:\\Users\\bob\\.cl"aud"e *.json | cat', 'gci ~ -Recurse -Include *.json | Get-Content', 'cp *.json out -Recurse', 'cat x\ncat *.json', 'cat C:\\Users\\*.json', "cat 'x\u2019;sl C:\\Users\\bob\\.cl*;gc \u2019' *.json",
   ])('%s', (command) => { expect(stop(command)).toBe('secret-maybe'); });
 });
 
