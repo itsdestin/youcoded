@@ -3790,7 +3790,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // One finished reply nobody has opened yet, so the blue "Response Ready" light can be reviewed. The real answer comes from the computer
     // (main/reply-attention.ts); opening the chat clears it here too (attention.presence below).
     sessionSummary: (cb) => {
-      const say = () => cb({ summaries: { 'wb-3': { working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: !unseenOpened } } });
+      const say = () => cb({ summaries: { 'wb-6': { working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: !unseenOpened } } });
       summarySubs.add(say); say();
       return () => { summarySubs.delete(say); };
     },
@@ -4428,7 +4428,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       const perSession: Record<string, { status: string }> = {};
       store.getState().sessions.forEach((x: any, i: number) => { perSession[x.id] = { status: colours[i] ?? 'gray' }; });
       return { anyNeedsAttention: true, perSession };
-    } } } : { attention: { presence: (p: { sessionId: string | null }) => { if (p?.sessionId === 'wb-3' && !unseenOpened) { unseenOpened = true; summarySubs.forEach((say) => say()); } } } }),
+    } } } : { attention: { presence: (p: { sessionId: string | null }) => { if (p?.sessionId === 'wb-6' && !unseenOpened) { unseenOpened = true; summarySubs.forEach((say) => say()); } } } }),
     skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, antigravity, openrouter, claudeCode, network, search, performance: perfMock,
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
     pages: createPagesMock(activeScenario),

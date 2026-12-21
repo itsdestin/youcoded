@@ -92,7 +92,7 @@ export class ReplyAttention {
   /** Read the saved record. Until it lands nothing extra shows blue; replies that finish meanwhile are kept and merged. */
   async start(): Promise<void> {
     let saved: Record<string, number> = {};
-    try { saved = await this.deps.load(); } catch { /* a missing or damaged file means everything was seen */ }
+    try { saved = await this.deps.load(); } catch { /* benign: a missing or damaged file means everything was seen */ }
     if (this.loaded) return;
     this.loaded = true;
     const mine = [...this.unseen];
@@ -184,7 +184,7 @@ export class ReplyAttention {
     const now = this.now();
     if (now - this.lastChimeAt < SOUND_BURST_WINDOW_MS) return;
     this.lastChimeAt = now;
-    try { this.deps.chime(); } catch { /* a sound must never cost anybody the light */ }
+    try { this.deps.chime(); } catch { /* benign: a sound must never cost anybody the light */ }
   }
 
   /** Every conversation somebody is looking at this moment. */

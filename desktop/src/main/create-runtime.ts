@@ -125,7 +125,7 @@ export type RemoteNativeRuntime = Pick<NativeRuntime,
 type TitleAppliedListener = (desktopId: string, title: string) => void;
 
 /** The parts of "is anybody looking?" only the window layer knows. */
-export interface ReplyScreens {
+interface ReplyScreens {
   showing(door: ScreenDoor, id: number): boolean;
   buddySession(): string | null;
   chime(): void;

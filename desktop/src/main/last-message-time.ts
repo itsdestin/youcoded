@@ -43,6 +43,6 @@ export async function readLastMessageAt(file: string): Promise<number | null> {
       fallback ??= at;
     }
     return fallback;
-  } catch { return null; }
+  } catch { return null; } // benign: an unreadable file only means the idle time counts from the reopening
   finally { await fh?.close().catch(() => {}); }
 }

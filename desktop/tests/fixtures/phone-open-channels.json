@@ -7,7 +7,8 @@
  "_added_browser_answer": "2026-10-26: browser:answer (answer the assistant Browser's card from a phone) — Destin, notify-user questions Q-1: \"can we just build in remote browser approvals like every other approval card?\" (card #205). Rebuilt on current code 2026-11-12.",
  "_added_cc_workflows_messaging": "2026-12-09: session:peer-titles (your titles in place of Claude Code's session codes on message cards) and session:workflow-stop (the workflow card's Stop button) — both parts of the cc-workflows-messaging design Destin approved for phones too (deck W-2, C-1); listed for his explicit sign-off on the after-build deck.",
  "_added_set_effort": "2026-12-18: native:set-effort (the model picker's Effort row for a built-in chat, saved per chat) - the same kind of per-chat switch as native:set-context-size, so a phone and the Android app see the same picker; LISTED FOR DESTIN'S EXPLICIT SIGN-OFF (native-reasoning-harness plan, piece 6).",
- "total": 293,
+ "_added_attention_presence": "2026-12-21: attention:presence (a phone tells the computer which chat it is showing, so a reply read there stops being blue everywhere) - Destin, notifications deck e1-Q-10, 2026-11-11: \"Seen anywhere is seen everywhere\" (card #232). It opens, changes and reads nothing else; also listed on the after-build deck for his explicit sign-off.",
+ "total": 294,
  "open": [
   "account:signed-in",
   "account:user",
@@ -34,6 +35,7 @@
   "artifacts:search-content",
   "artifacts:unwatch-project",
   "artifacts:watch-project",
+  "attention:presence",
   "browser:answer",
   "chatgpt:cancel-sign-in",
   "chatgpt:sign-out",

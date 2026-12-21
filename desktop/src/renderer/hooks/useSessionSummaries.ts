@@ -39,7 +39,7 @@ const minute = (ms: number | undefined) => (ms === undefined ? -1 : Math.floor(m
  * The same rows with each one's last message time filled in, for the "10m Idle" pill. A row is copied only when its time moved by a
  * minute, and the list itself is handed back unchanged when none did, so a push about another conversation redraws no row.
  */
-export function withMessageTimes<T extends { id: string; lastMessageAt?: number }>(
+function withMessageTimes<T extends { id: string; lastMessageAt?: number }>(
   rows: T[], summaries: Record<string, SessionSummary> | null, memo: Map<string, { from: T; row: T }>,
 ): T[] {
   if (!summaries) return rows;

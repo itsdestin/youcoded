@@ -278,7 +278,7 @@ export function StatusPill({ color, isActive, label, lastMessageAt }: { color: S
 
 /** "10m", "3h", "2d" — short so the pill never pushes the name off a phone row. Days all the way past a week.
  *  WHY at least 1m (Destin, 2026-12-21: "just show 1m immediately? no bare idle or 0m"). */
-export function formatIdleAge(ms: number): string {
+function formatIdleAge(ms: number): string {
   const mins = Math.max(1, Math.floor(ms / 60000));
   if (mins < 60) return `${mins}m`;
   const hours = Math.floor(mins / 60);
