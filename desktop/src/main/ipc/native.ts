@@ -340,7 +340,7 @@ export const nativeChannels: MainChannelDef[] = [
     handler: async ({ sessionId, kind, id }, ctx) => {
       // WHY first, on every door (computer, Android app, phone): an Antigravity chat's rows are files its own record names
       // (agy/agy-context.ts). Claude's lookup below would open CLAUDE.md or ~/.claude instead, and the assistant host knows nothing of it.
-      const agyFile = ctx.runtime?.agy?.contextFile?.(sessionId, kind, id);
+      const agyFile = await ctx.runtime?.agy?.contextFile?.(sessionId, kind, id);
       if (agyFile !== undefined) return readAgyContextFile(agyFile, ctx.door === 'remote' || !ctx.desktop);
       const host = ctx.runtime?.nativeHost;
       if (ctx.door === 'remote' || !ctx.desktop) {

@@ -30,7 +30,8 @@ describe('the lookup table', () => {
     // WHY a pin: agy updates itself weekly and its doc pages already disagree across versions. A change here must be a decision.
     expect(AGY_LOOKUP.checkedAgainst).toBe('1.6.1');
     expect(AGY_LOOKUP.ruleNames).toEqual(['GEMINI.md', 'AGENTS.md']);
-    expect(AGY_LOOKUP.globalRules.map((p) => p.join('/'))).toEqual(['.gemini/GEMINI.md', '.gemini/AGENTS.md']);
+    // Only ~/.gemini/GEMINI.md: the bundled rules.md names no every-project file, and agy's own /context page names this one.
+    expect(AGY_LOOKUP.globalRules.map((p) => p.join('/'))).toEqual(['.gemini/GEMINI.md']);
   });
 });
 
@@ -85,7 +86,7 @@ describe('project rules: GEMINI.md and AGENTS.md from the chat folder up to the 
 });
 
 describe('every-project rules and settings', () => {
-  it('names ~/.gemini/GEMINI.md and ~/.gemini/AGENTS.md when they exist, and the rules of enabled plugins', async () => {
+  it('names ~/.gemini/GEMINI.md when it exists, and the rules of enabled plugins', async () => {
     const { home, base } = tree({ 'home/.gemini/GEMINI.md': 'g', 'plug/rules/AGENTS.md': 'p', 'off/rules/AGENTS.md': 'o' });
     const disk = await scanAgyDisk(path.join(base), home, [
       { name: 'demo', enabled: true, path: path.join(base, 'plug'), skills: [], rules: ['AGENTS.md'], mcpServers: [], hooks: [] },
@@ -97,8 +98,12 @@ describe('every-project rules and settings', () => {
     ]);
   });
 
-  it('never looks at the uncertain locations (config/ pair) or anything under antigravity-cli except its documented skills folder', async () => {
-    const { home, base } = tree({ 'home/.gemini/config/AGENTS.md': 'x', 'home/.gemini/antigravity-cli/rules/r.md': '---\ntrigger: always_on\n---\n' });
+  it('never claims a location the installed agy does not document: ~/.gemini/AGENTS.md, the config/ pair, config/rules, antigravity-cli/rules', async () => {
+    const always = '---\ntrigger: always_on\n---\n';
+    const { home, base } = tree({
+      'home/.gemini/AGENTS.md': 'x', 'home/.gemini/config/AGENTS.md': 'x', 'home/.gemini/config/GEMINI.md': 'x',
+      'home/.gemini/config/rules/r.md': always, 'home/.gemini/antigravity-cli/rules/r.md': always,
+    });
     expect((await scanAgyDisk(base, home, [])).globalFiles).toEqual([]);
   });
 
@@ -141,6 +146,48 @@ describe('skills on disk', () => {
       ['hello', 'global', 'Say hello'],
     ]);
     expect(disk.skills.find((s) => s.name === 'hello')!.file).toBe(path.join(base, 'plug/skills/hello/SKILL.md'));
+  });
+
+  it('a skill is known by the name in its SKILL.md, and a plugin’s listed skill is found whether agy listed its name or its folder', async () => {
+    const { home, base } = tree({
+      'r/.git/HEAD': 'x',
+      'r/.agents/skills/ship-folder/SKILL.md': skill('deploy', 'Named unlike its folder'),
+      'plug/skills/greet-folder/SKILL.md': skill('hello', 'Listed by name'),
+      'plug/skills/wave/SKILL.md': skill('wave-hand', 'Listed by folder'),
+      'plug/skills/unlisted/SKILL.md': skill('unlisted', 'Not in agy’s list'),
+    });
+    const disk = await scanAgyDisk(path.join(base, 'r'), home, [{ name: 'demo', enabled: true, path: path.join(base, 'plug'), skills: ['hello', 'wave'], rules: [], mcpServers: [], hooks: [] }]);
+    expect(disk.skills.map((s) => s.name)).toEqual(['deploy', 'hello', 'wave-hand']);
+    expect(disk.skills[0].file).toBe(path.join(base, 'r/.agents/skills/ship-folder/SKILL.md'));
+  });
+
+  it('reads skills.json in every .agents folder of the walk and in ~/.gemini/config: entries one level deep, include_only, exclude, inherits', async () => {
+    const { home, base } = tree({
+      'r/.git/HEAD': 'x',
+      // A workspace-relative entry resolves against the folder holding the .agents that declares it, else the repository top.
+      'r/.agents/skills.json': JSON.stringify({ entries: [{ path: 'tools/skills', exclude: ['old'] }], inherits: [{ path: '../shared/team.json', include_only: ['team-a'] }] }),
+      'r/tools/skills/lint/SKILL.md': skill('lint', 'Lint it'),
+      'r/tools/skills/old/SKILL.md': skill('old', 'Excluded'),
+      'r/pkg/.agents/skills.json': JSON.stringify({ entries: [{ path: 'tools/skills', include_only: ['fmt'] }] }),
+      'r/tools/skills/fmt/SKILL.md': skill('fmt', 'Format it (from the repository top)'),
+      'teamskills/team-a/SKILL.md': skill('team-a', 'Inherited'),
+      'teamskills/team-b/SKILL.md': skill('team-b', 'Not included'),
+      'home/.gemini/config/skills.json': JSON.stringify({ entries: [{ path: '~/mine' }, { path: 'relative/ignored' }] }),
+      'home/mine/notes/SKILL.md': skill('notes', 'Global declared'),
+      'home/mine/lint/SKILL.md': skill('lint', 'Loses to the workspace one'),
+      'r/.agents/broken/skills.json': 'not read',
+    });
+    // An inherited config with an absolute entry (written after the tree: it needs the temp folder's own path).
+    fs.mkdirSync(path.join(base, 'shared'));
+    fs.writeFileSync(path.join(base, 'shared/team.json'), JSON.stringify({ entries: [{ path: path.join(base, 'teamskills') }] }));
+    const disk = await scanAgyDisk(path.join(base, 'r/pkg'), home, []);
+    expect(disk.skills.map((s) => [s.name, s.scope])).toEqual([['fmt', 'project'], ['lint', 'project'], ['team-a', 'project'], ['notes', 'global']]);
+    expect(disk.skills.find((s) => s.name === 'lint')!.file).toBe(path.join(base, 'r/tools/skills/lint/SKILL.md'));
+  });
+
+  it('a torn or odd skills.json adds nothing and breaks nothing', async () => {
+    const { home, base } = tree({ 'r/.git/HEAD': 'x', 'r/.agents/skills.json': '{"entries": [', 'home/.gemini/config/skills.json': JSON.stringify({ entries: 'x', inherits: [{ path: 7 }] }) });
+    expect((await scanAgyDisk(path.join(base, 'r'), home, [])).skills).toEqual([]);
   });
 });
 
@@ -200,7 +247,7 @@ describe('the record', () => {
     expect(buildAgyContext(disk, null, {}, []).plugins).toBeUndefined();
   });
 
-  it('once agy lists its commands, shows only the skills agy offers, and the rest of its commands as its own', async () => {
+  it('once agy lists its commands, shows only the skills agy offers, and lists the rest as offered without saying where they come from', async () => {
     const ctx = buildAgyContext(disk, plugins, { commands: [
       { name: 'deploy', description: 'from agy' }, { name: 'hello' }, { name: 'goal', description: 'Run until done.' }, { name: 'agy-customizations', description: 'Guide' },
     ] }, []);
@@ -208,7 +255,7 @@ describe('the record', () => {
       { id: 'deploy', label: 'deploy', description: 'Ship it', scope: 'project' },
       { id: 'hello', label: 'hello', description: 'Say hello', scope: 'global' },
     ]);
-    expect(ctx.engineCommands).toEqual([{ name: 'goal', description: 'Run until done.' }, { name: 'agy-customizations', description: 'Guide' }]);
+    expect(ctx.offeredCommands).toEqual([{ name: 'goal', description: 'Run until done.' }, { name: 'agy-customizations', description: 'Guide' }]);
   });
 
   it('carries the live facts agy reported: model, effort, mode, window, plan and version', async () => {

@@ -441,4 +441,21 @@ describe('an Antigravity chat’s rows, read for a phone and the computer from t
     expect(JSON.stringify(linked)).not.toContain('PRIVATE KEY');
     expect(linked.payload).toEqual({ error: 'kept-on-computer' });
   });
+
+  it('a closed or failed Antigravity chat never reads ~/.claude: its rows answer "not found" on both doors', async () => {
+    const home = tmp();
+    fs.mkdirSync(path.join(home, '.claude'));
+    fs.writeFileSync(path.join(home, '.claude', 'CLAUDE.md'), 'CLAUDE GLOBAL RULES');
+    fs.writeFileSync(path.join(home, 'CLAUDE.md'), 'CLAUDE PROJECT RULES');
+    vi.stubEnv('HOME', home); vi.stubEnv('USERPROFILE', home);
+    // What AgyManager answers for an Antigravity chat it no longer runs: null (asynchronously), never undefined.
+    const runtime = { nativeHost, agy: { contextFile: vi.fn(async () => null) } };
+    for (const kind of ['user', 'project', 'skill']) {
+      const out: any = await ask(phoneCtx({ runtime, remote: { sessionCwd: () => home } }), path.join(home, '.gemini', 'GEMINI.md'), kind);
+      expect(out.payload, kind).toEqual({ error: 'not-found' });
+      const desk = await findChannel('native:session-context-text')!.handler({ sessionId: 'agy-1', kind, id: 'x' }, { door: 'desktop', runtime, broadcast: vi.fn(), desktop: { sessionManager: { getSession: () => ({ cwd: home }) } } } as any);
+      expect(JSON.stringify(desk), kind).not.toContain('CLAUDE');
+      expect(desk, kind).toEqual({ error: 'not-found' });
+    }
+  });
 });

@@ -425,32 +425,33 @@ function splitTools(tools: readonly string[]): { builtIn: string[]; addOns: Arra
   return { builtIn, addOns: [...byAddOn].map(([name, list]) => ({ name, tools: list })) };
 }
 
-/** "1 skill · 2 rules files · 1 add-on" — what an enabled plugin brings, in the Overview's own count words. */
-function pluginContents(pl: { skills: string[]; rules: string[]; mcpServers: string[]; hooks: string[] }): string {
+/** "1 skill · 2 rules files · 1 add-on" — what an enabled plugin brings, in the Overview's own count words (undefined = nothing). */
+function pluginContents(pl: { skills: string[]; rules: string[]; mcpServers: string[]; hooks: string[] }): string | undefined {
   return [countWord(pl.skills.length, 'skill'), countWord(pl.rules.length, 'rules file'), countWord(pl.mcpServers.length, 'add-on'), countWord(pl.hooks.length, 'hook')]
-    .filter(Boolean).join(' · ') || 'Nothing in it';
+    .filter(Boolean).join(' · ') || undefined;
 }
 
 /** Hooks files (Antigravity): commands the engine runs at points in a chat, which can add to what the assistant sees. One row per file,
  *  shaped like a rules card's header (its name, what it holds, Open). Drawn only for a record that carries the list. */
 function HookGroup({ files, scope, openFile }: { files: SessionContext['hookFiles']; scope: 'global' | 'project'; openFile: (p: string) => void | Promise<void> }) {
-  if (!files) return null;
-  const mine = files.filter((f) => f.scope === scope);
+  // WHY nothing at all without a hooks file (no "none" row): the other engines' panels have no Hooks group, so an empty one is new
+  // wording that says nothing a person needs.
+  const mine = (files ?? []).filter((f) => f.scope === scope);
+  if (mine.length === 0) return null;
   return (
     <Group label="Hooks" count={mine.length}>
-      {mine.length === 0 ? <Note title="No hooks file" /> : (
-        <div className="space-y-1.5">
-          {mine.map((f) => (
-            <SettingRow
-              key={f.path}
-              variant="item"
-              title={basename(f.path)}
-              description={f.hooks.length === 0 ? 'No hooks in it' : f.hooks.map((h) => (h.enabled ? h.name : `${h.name} (off)`)).join(', ')}
-              accessory={<Button variant="secondary" size="sm" onClick={() => { void openFile(f.path); }}>Open</Button>}
-            />
-          ))}
-        </div>
-      )}
+      <div className="space-y-1.5">
+        {mine.map((f) => (
+          <SettingRow
+            key={f.path}
+            variant="item"
+            title={basename(f.path)}
+            // "Off", the app's one word for it (as for plugins and add-ons above).
+            description={f.hooks.length === 0 ? undefined : f.hooks.map((h) => (h.enabled ? h.name : `${h.name} (Off)`)).join(', ')}
+            accessory={<Button variant="secondary" size="sm" onClick={() => { void openFile(f.path); }}>Open</Button>}
+          />
+        ))}
+      </div>
     </Group>
   );
 }
@@ -490,6 +491,7 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
   const globalRules = context.globalInstructionFiles ?? (userRules ? [userRules] : []);
   const servers = context.toolServers ?? [];
   const facts = context.engineFacts ?? {};
+  const modelFacts = [facts.effort && `${facts.effort} effort`, facts.mode && `${facts.mode} mode`, facts.plan && `${facts.plan} plan`].filter(Boolean).join(' · ');
   const skillsHidden = context.skillsOffered === false && skills.length > 0;
   const skillsWord = `${skills.length} skill${skills.length === 1 ? '' : 's'}`;
   const toolsWord = `${tools.length} tool${tools.length === 1 ? '' : 's'}`;
@@ -506,7 +508,6 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
     countWord(globalRules.length, 'rules file'),
     countWord(globalSkills.length, 'skill'),
     countWord(tools.length, 'tool'),
-    countWord(servers.length, 'add-on'),
   ].filter(Boolean).join(' · ');
   const projectGiven = [
     countWord(projectFiles.length, 'rules file'),
@@ -622,9 +623,13 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                   description={otherEngine
                     ? 'Writes its own system instructions and picks its own tools'
                     : 'Writes the system instructions and attaches the tools'}
-                  value={engine}
+                  // The engine's own version, when it reported one (Antigravity), beside its name.
+                  value={facts.version ? `${engine} ${facts.version}` : engine}
                 />
-                <SettingRow variant="item" title="Model" value={context.modelLabel ?? 'Unknown'} />
+                {/* WHY the engine's other facts are the Model row's second line, not rows of their own: the Overview must
+                    fit on one screen like Claude Code's, with "Given" (the way into the tabs) in view. Each part only when
+                    the engine said it, in its own words, with the app's existing phrasing ("High effort", "Pro plan"). */}
+                <SettingRow variant="item" title="Model" description={modelFacts || undefined} value={context.modelLabel ?? 'Unknown'} />
                 <SettingRow
                   variant="item"
                   title="Context window"
@@ -635,11 +640,6 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                   // job is to be trusted.
                   value={context.contextWindowTokens ? `${windowLabel(context.contextWindowTokens)} tokens` : otherEngine ? `Set by ${engine}` : 'Unknown'}
                 />
-                {/* What the engine itself reported (Antigravity): each row only when it said, in its own words. */}
-                {facts.effort && <SettingRow variant="item" title="Effort" value={facts.effort} />}
-                {facts.mode && <SettingRow variant="item" title="Mode" value={facts.mode} />}
-                {facts.plan && <SettingRow variant="item" title="Plan" value={facts.plan} />}
-                {facts.version && <SettingRow variant="item" title={`${engine} version`} value={facts.version} />}
               </div>
             </section>
 
@@ -701,13 +701,14 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                   <CappedRows items={globalSkills} render={(sk) => <SkillCard key={sk.id} skill={sk} sessionId={sessionId} openFile={openFile} />} />
                 </div>
               )}
-              {/* The engine's own commands and skills (Antigravity lists them; no folder of yours holds them): one row,
-                  shaped like the "Built into" row of the Tools group below. */}
-              {context.engineCommands && context.engineCommands.length > 0 && (
+              {/* What else the engine offered (Antigravity lists its commands and skills) that no folder the scan reads holds. WHY
+                  "Offered by", never "Built into": some are its own, others may be set up where the scan does not look, and the
+                  panel never states a guess. One fold, shaped like the "Built into" fold of the Tools group below. */}
+              {context.offeredCommands && context.offeredCommands.length > 0 && (
                 <div className="mt-1.5">
-                  <FoldRow title={`Built into ${engine}`} description={countWord(context.engineCommands.length, 'command') ?? undefined}>
+                  <FoldRow title={`Offered by ${engine}`} description={countWord(context.offeredCommands.length, 'command') ?? undefined}>
                     <ul className="space-y-2">
-                      {context.engineCommands.map((c) => (
+                      {context.offeredCommands.map((c) => (
                         <li key={c.name}>
                           <span className="block text-2xs font-medium text-fg">/{c.name}</span>
                           {c.description && <span className="block text-2xs text-fg-muted leading-snug">{c.description}</span>}
@@ -782,9 +783,9 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
                       key={`${sv.source}:${sv.plugin ?? ''}:${sv.name}`}
                       variant="item"
                       title={`${sv.name} add-on`}
-                      description={!sv.enabled ? `Turned off in ${engine}’s settings`
-                        : sv.source === 'youcoded' ? 'YouCoded’s own, added to this chat'
-                          : sv.source === 'plugin' ? `From the “${sv.plugin}” plugin` : `Set up in ${engine}’s settings`}
+                      // WHY so little: "Off" is the app's one word for a switched-off thing, and a plugin's add-on says where it came
+                      // from like a rules file from a folder. Nothing else is claimed.
+                      description={!sv.enabled ? 'Off' : sv.source === 'plugin' ? `From the “${sv.plugin}” plugin` : undefined}
                     />
                   ))}
                 </div>
@@ -799,20 +800,15 @@ function SessionContextPanel({ open, onClose, context, sessionId }: Props & { co
             </Group>
 
             {/* Antigravity's plugins, as its own list printed them. Absent when that list could not be had, rather than "none". */}
-            {context.plugins && (
+            {/* Absent when that list could not be had (or is empty), rather than "none". WHY no fold of contents: a plugin's
+                rules files, skills and add-ons are each already listed above with "From the “X” plugin"; the row counts them. */}
+            {context.plugins && context.plugins.length > 0 && (
               <Group label="Plugins" count={context.plugins.length}>
-                {context.plugins.length === 0 ? <Note title="No plugins" /> : (
-                  <div className="space-y-1.5">
-                    {context.plugins.map((pl) => (
-                      <FoldRow key={pl.name} title={`${pl.name} plugin`} description={pl.enabled ? pluginContents(pl) : 'Turned off'}>
-                        <ul className="space-y-1">
-                          {[...pl.skills.map((x) => `Skill · ${x}`), ...pl.rules.map((x) => `Rules file · ${x}`), ...pl.mcpServers.map((x) => `Add-on · ${x}`), ...pl.hooks.map((x) => `Hook · ${x}`)]
-                            .map((line) => <li key={line} className="text-2xs text-fg-2 break-words">{line}</li>)}
-                        </ul>
-                      </FoldRow>
-                    ))}
-                  </div>
-                )}
+                <div className="space-y-1.5">
+                  {context.plugins.map((pl) => (
+                    <SettingRow key={pl.name} variant="item" title={`${pl.name} plugin`} description={pl.enabled ? pluginContents(pl) : 'Off'} />
+                  ))}
+                </div>
               </Group>
             )}
             <HookGroup files={context.hookFiles} scope="global" openFile={openFile} />

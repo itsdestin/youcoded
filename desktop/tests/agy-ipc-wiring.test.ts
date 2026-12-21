@@ -52,7 +52,8 @@ async function openChat(opts: { resume?: Awaited<ReturnType<AgyManager['resume']
   const sessions: any = new EventEmitter();
   Object.assign(sessions, { createSession: () => { sessions.emit('session-created', info); return info; }, destroySession: vi.fn(() => true), listSessions: () => [], getSession: () => info, sendInput: vi.fn(), resizeSession: vi.fn() });
   const renames: string[] = []; const statuses: any[] = [];
-  const window: any = { isDestroyed: () => false, webContents: { send: (channel: string, _id: string, name: string) => { if (channel === IPC.SESSION_RENAMED) renames.push(name); if (channel === IPC.STATUS_DATA) statuses.push(_id); } } };
+  const sent: Array<{ channel: string; args: unknown[] }> = [];
+  const window: any = { isDestroyed: () => false, webContents: { send: (channel: string, _id: string, name: string, ...rest: unknown[]) => { sent.push({ channel, args: [_id, name, ...rest] }); if (channel === IPC.SESSION_RENAMED) renames.push(name); if (channel === IPC.STATUS_DATA) statuses.push(_id); } } };
   const skills: any = { configStore: { getPackages: () => ({}) }, install: vi.fn(), installMany: vi.fn(), ensureBundledPluginsInstalled: vi.fn(), ensureMigrated: vi.fn() };
   const ipc = { handle: vi.fn(), on: vi.fn() };
   registerWithRuntime(registerIpcHandlers, ipc, sessions, window, skills, undefined, undefined, undefined, undefined, undefined, undefined, undefined, opts.welcomeBack);
@@ -64,8 +65,18 @@ async function openChat(opts: { resume?: Awaited<ReturnType<AgyManager['resume']
   let failed: unknown;
   await call(IPC.SESSION_CREATE, { provider: 'antigravity', cwd: dir, name: info.name, skipPermissions: false, ...(resuming ? { resumeSessionId: CHAT } : {}), ...(opts.agyNoticeAccepted ? { agyNoticeAccepted: true } : {}) }).catch((e: unknown) => { failed = e; });
   if (failed && !opts.resumeFails) throw failed;
-  return { publishers, renames, statuses, call, failed };
+  return { publishers, renames, statuses, call, failed, sent };
 }
+
+describe('an Antigravity chat’s "What the assistant was given" record', () => {
+  it('goes out on the same push as the other engines’ records (which the session record keeps for phones and later windows)', async () => {
+    const { publishers, sent } = await openChat();
+    const record = { assembledBy: 'antigravity', modelLabel: 'Gemini 4 Neon' } as never;
+    sent.length = 0;
+    publishers.context!(CHAT, record);
+    await vi.waitFor(() => expect(sent.filter((m) => m.channel === IPC.NATIVE_SESSION_CONTEXT).map((m) => m.args[0])).toEqual([{ sessionId: CHAT, context: record }]));
+  });
+});
 
 describe('an Antigravity chat in the conversation list', () => {
   it('has one record, under the chat\'s own id, and the name Antigravity gives it lands there', async () => {

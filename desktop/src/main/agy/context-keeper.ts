@@ -15,8 +15,9 @@ import { failureKind } from './helpers';
 export interface AgyContextDeps {
   /** The disk scan, run off the main thread (session-discovery worker). */
   scan(cwd: string, home: string, plugins: AgyPluginInfo[]): Promise<AgyDisk>;
-  /** agy's own plugin list (`agy plugin list --json`); null = it could not be had. */
-  listPlugins(): Promise<AgyPluginInfo[] | null>;
+  /** agy's own plugin list (`agy plugin list --json`) as seen from the chat's folder; null = it could not be had.
+   *  WHY the folder: agy also finds plugins in the project's own `.agents/plugins/` (plugins.md), which a list run elsewhere misses. */
+  listPlugins(cwd: string): Promise<AgyPluginInfo[] | null>;
   /** The home folder agy runs with (tests: a temp one). Default: this user's. */
   home?: string;
 }
@@ -24,7 +25,13 @@ export interface AgyContextDeps {
 /** The side updates this keeper reads; the manager passes every one and the rest are ignored. */
 type SideLike = { kind: string } & Partial<{ commands: AcpCommand[]; size: number; currentModeId: string } & AgyConfigState>;
 
-interface ChatContext { live: AgyLive; modes: Array<{ value: string; name: string }>; disk?: AgyDisk; plugins: AgyPluginInfo[] | null; appServers: string[]; key: string; run: number }
+interface ChatContext {
+  live: AgyLive; modes: Array<{ value: string; name: string }>; disk?: AgyDisk; plugins: AgyPluginInfo[] | null; appServers: string[]; key: string; run: number;
+  /** How to scan again (set by describe): when agy offers a name the last scan did not find (a skill added mid-chat). */
+  again?: () => void;
+  /** Offered names a rescan was already run for, so one unmatched built-in command never causes a second scan. */
+  askedFor: Set<string>;
+}
 
 /** The plan name agy sends with a new conversation (`_meta.antigravity.tier.name`, recorded from 1.5.32 on). */
 export function planOf(setup: AcpSessionSetup | null | undefined): string | undefined {
@@ -39,9 +46,12 @@ export class AgyContextKeeper {
   constructor(private readonly deps: AgyContextDeps, private readonly publish: (sessionId: string, context: SessionContext) => void,
     private readonly log?: (message: string, data?: Record<string, unknown>) => void) {}
 
-  /** A start or resume begins: what an earlier process reported no longer counts. */
+  /** A start or resume begins: what an earlier process reported no longer counts. WHY the last scan is kept: the record already on
+   *  screen names its files, and its rows must keep opening them (never "not found", never another engine's file) until the new
+   *  scan replaces it — also when the start or resume fails. */
   reset(sessionId: string): void {
-    this.chats.set(sessionId, { live: {}, modes: [], plugins: null, appServers: [], key: '', run: ++this.runs });
+    const before = this.chats.get(sessionId);
+    this.chats.set(sessionId, { live: {}, modes: [], plugins: before?.plugins ?? null, appServers: before?.appServers ?? [], key: before?.key ?? '', run: ++this.runs, askedFor: new Set(), ...(before?.disk ? { disk: before.disk } : {}) });
   }
 
   forget(sessionId: string): void { this.chats.delete(sessionId); }
@@ -66,9 +76,19 @@ export class AgyContextKeeper {
       if (update.mode) chat.live.mode = this.modeName(chat, update.mode);
     } else if (update.kind === 'mode' && update.currentModeId) chat.live.mode = this.modeName(chat, update.currentModeId);
     else if (update.kind === 'usage' && typeof update.size === 'number' && update.size > 0) chat.live.window = update.size;
-    else if (update.kind === 'commands' && Array.isArray(update.commands)) chat.live.commands = update.commands;
+    else if (update.kind === 'commands' && Array.isArray(update.commands)) { chat.live.commands = update.commands; this.rescanForNew(chat); }
     else return;
     this.republish(sessionId);
+  }
+
+  /** agy offers a name no scanned folder holds: scan once more, in case it was added after the chat started. Once per name. */
+  private rescanForNew(chat: ChatContext): void {
+    if (!chat.disk || !chat.again || !chat.live.commands) return;
+    const known = new Set(chat.disk.skills.map((s) => s.name));
+    const fresh = chat.live.commands.map((c) => c.name).filter((n) => !known.has(n) && !chat.askedFor.has(n));
+    if (fresh.length === 0) return;
+    for (const n of fresh) chat.askedFor.add(n);
+    chat.again();
   }
 
   /** agy's own name for a mode ("Default", "Plan"), else its id. */
@@ -83,13 +103,21 @@ export class AgyContextKeeper {
     if (!chat) return;
     const run = chat.run;
     const current = () => open() && this.chats.get(sessionId)?.run === run;
+    chat.again = () => { void this.describe(sessionId, cwd, appServers, open); };
     try {
       // WHY the plugin list first: the scan reads each enabled plugin's skills and rules from the folders agy names for them.
-      const plugins = await this.deps.listPlugins().catch(() => null /* benign: the panel leaves plugins out rather than say "none" */);
+      const plugins = await this.deps.listPlugins(cwd).catch((error: unknown) => {
+        // The panel then leaves plugins out rather than say "none"; logged so a changed agy shows up in the field log.
+        this.log?.('antigravity plugin list could not be read', { sessionId, error: failureKind(error) });
+        return null;
+      });
       if (!current()) return;
       const disk = await this.deps.scan(cwd, this.deps.home ?? os.homedir(), plugins ?? []);
       if (!current()) return;
       Object.assign(chat, { plugins, disk, appServers });
+      // WHY marked, not rescanned: this scan is newer than every name offered so far, so a name it did not find (agy's own command,
+      // or a place the scan does not look) would not be found by another one either.
+      for (const c of chat.live.commands ?? []) chat.askedFor.add(c.name);
       this.republish(sessionId);
     } catch (error) {
       this.log?.('antigravity chat context could not be described', { sessionId, error: failureKind(error) });
@@ -105,6 +133,9 @@ export class AgyContextKeeper {
     chat.key = key;
     this.publish(sessionId, context);
   }
+
+  /** Whether this keeper has ever described the chat (kept after its process ends, until the chat is closed). */
+  knows(sessionId: string): boolean { return this.chats.has(sessionId); }
 
   /** The file behind a row of this chat's panel: undefined = not an Antigravity chat this keeper knows, null = no such row. */
   file(sessionId: string, kind: 'project' | 'user' | 'skill', id: string | undefined): string | null | undefined {

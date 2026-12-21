@@ -26,7 +26,7 @@ export const AGY_SESSION_CONTEXT: SessionContext = {
     { id: 'plant-care', label: 'plant-care', description: 'Look up watering and light needs for a plant', scope: 'project' },
   ],
   skillsOffered: true,
-  engineCommands: [
+  offeredCommands: [
     { name: 'goal', description: 'Run until the specified goal is completely finished.' },
     { name: 'plan', description: 'Plan carefully before executing a task.' },
     { name: 'agy-customizations', description: 'Comprehensive guide and reference for the Antigravity Customizations.' },

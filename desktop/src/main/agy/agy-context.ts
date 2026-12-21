@@ -9,8 +9,9 @@
 //    (available_commands_update). The manager collects these as `AgyLive`.
 //  · What agy LISTS through a documented command (exact): `agy plugin list --json` — plugins, on or off, and what each brings.
 //  · What we READ from the same files agy's documentation says it reads (accurate, not exact): GEMINI.md / AGENTS.md from the chat
-//    folder up to the repository top, `.agents/rules/*.md` that are always on, the two every-project files both doc versions name, the
-//    skills folders, the global tool servers and hooks. `scanAgyDisk` below; it runs in the session-discovery worker (performance rule 1).
+//    folder up to the repository top, `.agents/rules/*.md` that are always on, `~/.gemini/GEMINI.md`, the skills folders and the
+//    `skills.json` files that declare more, the global tool servers and the hooks files of every customization root. `scanAgyDisk`
+//    below; it runs in the session-discovery worker (performance rule 1).
 //
 // What is NOT here and never will be: agy's system prompt, its built-in tool list and its memory (all Google's own; reading them would
 // mean opening agy's private store, which the Terms forbid). Credentials are never touched: the scan opens only the named paths below.
@@ -24,10 +25,16 @@ import type { AcpCommand } from './acp-types';
 
 /**
  * Every location the scan reads, in one table, with the agy version it was checked against (bundled `agy-customizations` docs of
- * 1.6.1 plus antigravity.google/docs/rules.md and skills.md, 2026-12-21). WHY one pinned table: agy updates itself weekly and the doc
- * pages already disagree between versions; a change here must be deliberate (pinned by agy-context.test.ts).
- *  - globalRules: only the two files EVERY doc version names. `~/.gemini/config/{AGENTS,GEMINI}.md`, `~/.gemini/config/rules/` and
- *    `~/.gemini/antigravity-cli/rules/` appear in one version and not another, so they are not claimed.
+ * 1.6.1, which win where they speak, plus antigravity.google/docs/skills.md and cli/commands/context, 2026-12-21). WHY one pinned
+ * table: agy updates itself weekly and the doc pages already disagree between versions; a change here must be deliberate (pinned by
+ * agy-context.test.ts).
+ *  - globalRules: the bundled rules.md names NO every-project file. `~/.gemini/GEMINI.md` is kept because agy's own `/context` page
+ *    lists it among the files it loads. Left out: `~/.gemini/AGENTS.md` and `~/.gemini/config/{AGENTS,GEMINI}.md` (one web page
+ *    version each), `~/.gemini/config/rules/` and `~/.gemini/antigravity-cli/rules/` (not in the bundled docs).
+ *  - `.agents/rules.json`: the bundled SKILL.md names it but documents no format, so it is not read.
+ *  - skills.json: documented (json_configs.md) in every `.agents/` folder of the walk and at `~/.gemini/config/skills.json`.
+ *  - hooks.json: in each customization root (hooks.md), and the bundled SKILL.md finds those roots by the same walk as the rules,
+ *    with `~/.gemini/config/` as the global one.
  */
 export const AGY_LOOKUP = {
   checkedAgainst: '1.6.1',
@@ -36,7 +43,9 @@ export const AGY_LOOKUP = {
   customizationDirs: ['.agents', '.agent', '_agents', '_agent'],
   /** The repository top, where the walk up stops (a non-colocated jj repo has only `.jj`). */
   repoMarkers: ['.git', '.jj'],
-  globalRules: [['.gemini', 'GEMINI.md'], ['.gemini', 'AGENTS.md']],
+  globalRules: [['.gemini', 'GEMINI.md']],
+  skillsJson: 'skills.json',
+  globalSkillsJson: ['.gemini', 'config', 'skills.json'],
   globalSkillDirs: [['.gemini', 'config', 'skills'], ['.agents', 'skills'], ['.gemini', 'antigravity-cli', 'skills'], ['.gemini', 'skills']],
   mcpConfig: ['.gemini', 'config', 'mcp_config.json'],
   globalHooks: ['.gemini', 'config', 'hooks.json'],
@@ -139,6 +148,58 @@ async function hookFile(file: string, scope: 'global' | 'project'): Promise<AgyH
   return { path: file, scope, hooks };
 }
 
+/** One `entries` item of a skills.json, ready to scan: the folder (scanned one level deep) and which of its items load. */
+interface SkillsEntry { dir: string; keep: (folder: string, full: string) => boolean }
+
+/** json_configs.md's matching: a value without `/` is an exact folder name; with `/` it is a raw suffix of the item's folder path
+ *  (a leading `/` anchors it on a segment boundary, which a suffix starting with `/` already is). */
+function matches(value: string, folder: string, full: string): boolean {
+  return value.includes('/') ? full.endsWith(value) : folder === value;
+}
+const stringList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0) : []);
+
+/**
+ * The folders a skills.json declares (json_configs.md). Path rules: absolute; `~/` from home; anything else from `base` (the folder
+ * holding the `.agents` that declares it), falling back to the repository top when nothing is there. `inherits` are followed (at most
+ * four deep, never in a circle) and their `include_only`/`exclude` apply on top. A torn or odd file adds nothing.
+ */
+async function skillsJsonEntries(file: string, where: { home: string; base: string | null; repoTop: string | null }, depth = 0, visited = new Set<string>()): Promise<SkillsEntry[]> {
+  if (depth > 4 || visited.has(file)) return [];
+  visited.add(file);
+  const raw = await readJson(file);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+  const cfg = raw as { entries?: unknown; inherits?: unknown };
+  const resolve = async (p: string): Promise<string | null> => {
+    if (path.isAbsolute(p)) return p;
+    if (p.startsWith('~/')) return path.join(where.home, p.slice(2));
+    if (!where.base) return null;
+    const near = path.resolve(where.base, p);
+    if (await isPresent(near) || !where.repoTop) return near;
+    return path.resolve(where.repoTop, p);
+  };
+  const out: SkillsEntry[] = [];
+  for (const e of Array.isArray(cfg.entries) ? cfg.entries : []) {
+    if (!e || typeof e !== 'object' || typeof (e as { path?: unknown }).path !== 'string') continue;
+    const dir = await resolve((e as { path: string }).path);
+    if (!dir) continue;
+    // For entries, include_only names items (or subpaths) under the folder; a value starting with `/` or holding `..` is ignored.
+    const only = stringList((e as { include_only?: unknown }).include_only).filter((v) => !v.startsWith('/') && !v.includes('..'));
+    const exclude = stringList((e as { exclude?: unknown }).exclude);
+    out.push({ dir, keep: (folder, full) => (only.length === 0 || only.some((v) => v === folder || full.endsWith(`/${v}`))) && !exclude.some((v) => matches(v, folder, full)) });
+  }
+  for (const inh of Array.isArray(cfg.inherits) ? cfg.inherits : []) {
+    if (!inh || typeof inh !== 'object' || typeof (inh as { path?: unknown }).path !== 'string') continue;
+    const target = await resolve((inh as { path: string }).path);
+    if (!target) continue;
+    const only = stringList((inh as { include_only?: unknown }).include_only);
+    const exclude = stringList((inh as { exclude?: unknown }).exclude);
+    for (const entry of await skillsJsonEntries(target, { ...where, base: path.dirname(target) }, depth + 1, visited)) {
+      out.push({ dir: entry.dir, keep: (folder, full) => entry.keep(folder, full) && (only.length === 0 || only.some((v) => matches(v, folder, full))) && !exclude.some((v) => matches(v, folder, full)) });
+    }
+  }
+  return out;
+}
+
 /** Scan the disk the way agy's documentation says agy does. Runs in the session-discovery worker. Never throws for a missing or
  *  unreadable file (each is simply not listed). `plugins` = agy's own list (only enabled ones bring anything). */
 export async function scanAgyDisk(cwd: string, home: string, plugins: AgyPluginInfo[]): Promise<AgyDisk> {
@@ -157,24 +218,43 @@ export async function scanAgyDisk(cwd: string, home: string, plugins: AgyPluginI
     ...await filterAsync(on.flatMap((p) => p.rules.map((r) => ({ path: path.join(p.path, 'rules', r), plugin: p.name }))), async (f) => await isFile(f.path) && await once(f.path)),
   ];
 
-  // Skills: nearest first, so a name clash keeps the one agy prefers (workspace over global, rules of skills.md).
+  // Skills, in agy's own order of precedence (bundled SKILL.md): the walk's folders, then the skills.json of that walk, then the global
+  // folders and enabled plugins, then the global skills.json. A name clash keeps the first, as agy does.
   const skills: AgyDiskSkill[] = [];
   const names = new Set<string>();
-  const addSkill = async (dir: string, scope: 'global' | 'project', only?: readonly string[]) => {
-    for (const entry of only ?? await listDir(dir)) {
-      const file = path.join(dir, entry, 'SKILL.md');
-      if (!await isFile(file)) continue;
-      const text = await head(file);
-      const name = frontField(text, 'name') ?? entry;
-      if (names.has(name)) continue;
-      names.add(name);
-      const description = frontField(text, 'description');
-      skills.push({ name, scope, file, ...(description ? { description } : {}) });
+  // WHY by the name in SKILL.md: agy's name for a skill is its frontmatter `name` (skills.md), which need not match its folder.
+  const addOne = async (file: string, folder: string, scope: 'global' | 'project', wanted?: ReadonlySet<string>) => {
+    if (!await isFile(file)) return;
+    const text = await head(file);
+    const name = frontField(text, 'name') ?? folder;
+    // A plugin's list may give either the skill's name or its folder (1.6.1's output does not say which), so either one counts.
+    if (wanted && !wanted.has(name) && !wanted.has(folder)) return;
+    if (names.has(name)) return;
+    names.add(name);
+    const description = frontField(text, 'description');
+    skills.push({ name, scope, file, ...(description ? { description } : {}) });
+  };
+  const addDir = async (dir: string, scope: 'global' | 'project', keep: (folder: string, full: string) => boolean = () => true, wanted?: ReadonlySet<string>) => {
+    for (const folder of await listDir(dir)) {
+      const full = path.join(dir, folder);
+      if (keep(folder, full)) await addOne(path.join(full, 'SKILL.md'), folder, scope, wanted);
     }
   };
-  for (const dir of dirs) for (const c of AGY_LOOKUP.customizationDirs) await addSkill(path.join(dir, c, 'skills'), 'project');
-  for (const parts of AGY_LOOKUP.globalSkillDirs) await addSkill(path.join(home, ...parts), 'global');
-  for (const p of on) await addSkill(path.join(p.path, 'skills'), 'global', p.skills);
+  const repoTop = dirs[dirs.length - 1];
+  for (const dir of dirs) for (const c of AGY_LOOKUP.customizationDirs) await addDir(path.join(dir, c, 'skills'), 'project');
+  for (const dir of dirs) {
+    // json_configs.md: skills.json is honoured in every `.agents/` folder between the chat folder and the project root.
+    for (const entry of await skillsJsonEntries(path.join(dir, '.agents', AGY_LOOKUP.skillsJson), { home, base: dir, repoTop })) {
+      await addDir(entry.dir, 'project', entry.keep);
+    }
+  }
+  for (const parts of AGY_LOOKUP.globalSkillDirs) await addDir(path.join(home, ...parts), 'global');
+  for (const p of on) await addDir(path.join(p.path, 'skills'), 'global', undefined, new Set(p.skills));
+  // WHY no base for the global file: json_configs.md resolves a relative path against "the repository root", which says nothing
+  // certain for a file outside every project, so only absolute and `~/` entries of the global file are read.
+  for (const entry of await skillsJsonEntries(path.join(home, ...AGY_LOOKUP.globalSkillsJson), { home, base: null, repoTop: null })) {
+    await addDir(entry.dir, 'global', entry.keep);
+  }
 
   const mcp = await readJson(path.join(home, ...AGY_LOOKUP.mcpConfig)) as { mcpServers?: Record<string, { disabled?: unknown }> } | null;
   const mcpServers = mcp?.mcpServers && typeof mcp.mcpServers === 'object' && !Array.isArray(mcp.mcpServers)
@@ -235,7 +315,7 @@ export function buildAgyContext(disk: AgyDisk, plugins: AgyPluginInfo[] | null, 
     skills,
     // agy lists its skills to the model itself (name + description, skills.md).
     skillsOffered: true,
-    ...(live.commands ? { engineCommands: live.commands.filter((c) => !onDisk.has(c.name)).map((c) => ({ name: c.name, ...(c.description ? { description: c.description } : {}) })) } : {}),
+    ...(live.commands ? { offeredCommands: live.commands.filter((c) => !onDisk.has(c.name)).map((c) => ({ name: c.name, ...(c.description ? { description: c.description } : {}) })) } : {}),
     // Not ours to list: agy's built-in tools are its own, and a tool server's tools are known only to agy.
     tools: null,
     droppedMcpServers: [],

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { agyRigs, out, res, update, type Step } from './helpers/agy-manager-rig';
+import { agyRigs, err, out, res, update, type Step } from './helpers/agy-manager-rig';
 import { AgyStore } from '../src/main/agy/store';
 import { AgyContextKeeper } from '../src/main/agy/context-keeper';
 import type { AgyDisk, AgyPluginInfo } from '../src/main/agy/agy-context';
@@ -54,13 +54,15 @@ describe('an Antigravity chat publishes what it was given', () => {
     await r.manager.create('yc-1', { cwd: tmp });
     await vi.waitFor(() => expect(r.last()?.engineFacts?.version).toBe('1.6.1'));
     expect(r.scan).toHaveBeenCalledWith(tmp, tmp, PLUGINS);
+    // agy's plugin list is asked from the chat's own folder, so plugins kept in the project are listed too.
+    expect(r.listPlugins).toHaveBeenCalledWith(tmp);
     await vi.waitFor(() => expect(r.last()?.contextWindowTokens).toBe(1_048_576));
     expect(r.last()).toMatchObject({
       assembledBy: 'antigravity', modelLabel: 'Gemini 4 Neon',
       engineFacts: { effort: 'High', mode: 'Default', plan: 'Google AI Pro', version: '1.6.1' },
       projectInstructions: { path: path.join(tmp, 'GEMINI.md') },
       skills: [{ id: 'deploy', label: 'deploy', description: 'Ship it', scope: 'project' }],
-      engineCommands: [{ name: 'goal', description: 'Run until done.' }],
+      offeredCommands: [{ name: 'goal', description: 'Run until done.' }],
       plugins: [{ name: 'demo', enabled: true }],
     });
     expect(r.published.every((p) => p.id === 'yc-1')).toBe(true);
@@ -118,9 +120,69 @@ describe('an Antigravity chat publishes what it was given', () => {
     const r = withContext([started('session/new')]);
     await r.manager.create('yc-6', { cwd: tmp });
     await vi.waitFor(() => expect(r.last()).toBeDefined());
-    expect(r.manager.contextFile('yc-6', 'project', path.join(tmp, 'GEMINI.md'))).toBe(path.join(tmp, 'GEMINI.md'));
-    expect(r.manager.contextFile('yc-6', 'skill', 'deploy')).toBe(DISK.skills[0].file);
-    expect(r.manager.contextFile('yc-6', 'project', '/etc/hostname')).toBeNull();
-    expect(r.manager.contextFile('not-agy', 'project', path.join(tmp, 'GEMINI.md'))).toBeUndefined();
+    expect(await r.manager.contextFile('yc-6', 'project', path.join(tmp, 'GEMINI.md'))).toBe(path.join(tmp, 'GEMINI.md'));
+    expect(await r.manager.contextFile('yc-6', 'skill', 'deploy')).toBe(DISK.skills[0].file);
+    expect(await r.manager.contextFile('yc-6', 'project', '/etc/hostname')).toBeNull();
+    expect(await r.manager.contextFile('not-agy', 'project', path.join(tmp, 'GEMINI.md'))).toBeUndefined();
+  });
+
+  it('a chat whose resume failed, or that this run never opened, still answers as an Antigravity chat (never undefined, which means Claude’s lookup)', async () => {
+    const store = new AgyStore(path.join(tmp, 'home-failed'));
+    await store.create({ v: 1, provider: 'antigravity', sessionId: 'yc-7', acpSessionId: 'S', cwd: tmp, createdAt: Date.now() });
+    await store.create({ v: 1, provider: 'antigravity', sessionId: 'yc-8', acpSessionId: 'T', cwd: tmp, createdAt: Date.now() });
+    const signedOut: Step[] = [out('initialize', 1), res(1), out('session/resume', 2), err(2, -32000, 'Authentication required')];
+    const r = withContext([signedOut], { store });
+    await expect(r.manager.resume('yc-7')).rejects.toMatchObject({ code: 'auth-required' });
+    expect(await r.manager.contextFile('yc-7', 'user', path.join(os.homedir(), '.claude', 'CLAUDE.md'))).toBeNull();
+    expect(await r.manager.contextFile('yc-8', 'project', path.join(tmp, 'CLAUDE.md'))).toBeNull();
+  });
+
+  it('after a resume fails, the record already on screen keeps resolving its own files', async () => {
+    const published: SessionContext[] = [];
+    const keeper = new AgyContextKeeper({ scan: async () => DISK, listPlugins: async () => [], home: tmp }, (_id, c) => published.push(c));
+    keeper.reset('c');
+    await keeper.describe('c', tmp, [], () => true);
+    keeper.reset('c'); // the next start or resume begins (and may fail before any scan)
+    expect(keeper.file('c', 'project', path.join(tmp, 'GEMINI.md'))).toBe(path.join(tmp, 'GEMINI.md'));
+  });
+
+  it('scans again when agy offers a name no folder held (a skill added mid-chat), once per name', async () => {
+    const disks: AgyDisk[] = [DISK, { ...DISK, skills: [...DISK.skills, { name: 'fresh', scope: 'project', file: path.join(tmp, 'fresh/SKILL.md') }] }];
+    const scan = vi.fn(async () => disks[Math.min(scan.mock.calls.length - 1, 1)]);
+    const published: SessionContext[] = [];
+    const keeper = new AgyContextKeeper({ scan, listPlugins: async () => [], home: tmp }, (_id, c) => published.push(c));
+    keeper.reset('c');
+    keeper.noteSide('c', { kind: 'commands', commands: [{ name: 'deploy' }, { name: 'goal' }] });
+    await keeper.describe('c', tmp, [], () => true);
+    expect(scan).toHaveBeenCalledTimes(1); // 'goal' was offered before this scan: another would not find it either
+    keeper.noteSide('c', { kind: 'commands', commands: [{ name: 'deploy' }, { name: 'goal' }, { name: 'fresh' }] });
+    await vi.waitFor(() => expect(published[published.length - 1].skills!.map((sk) => sk.id)).toEqual(['deploy', 'fresh']));
+    expect(scan).toHaveBeenCalledTimes(2);
+    keeper.noteSide('c', { kind: 'commands', commands: [{ name: 'deploy' }, { name: 'goal' }, { name: 'fresh' }] });
+    await new Promise((resolve) => setImmediate(resolve)); // settle: no third scan was started
+    expect(scan).toHaveBeenCalledTimes(2);
+  });
+
+  it('logs a plugin list that failed, instead of dropping it silently', async () => {
+    const log = vi.fn();
+    const keeper = new AgyContextKeeper({ scan: async () => DISK, listPlugins: async () => { throw new Error('spawn agy ENOENT'); }, home: tmp }, () => undefined, log);
+    keeper.reset('c');
+    await keeper.describe('c', tmp, [], () => true);
+    expect(log).toHaveBeenCalledWith('antigravity plugin list could not be read', expect.objectContaining({ sessionId: 'c' }));
+  });
+});
+
+describe('agy plugin list, run for a chat', () => {
+  it('runs in the chat’s folder, and logs a failed or unreadable answer', async () => {
+    const { listAgyPlugins } = await import('../src/main/agy/plugin-list');
+    const log = vi.fn();
+    const run = vi.fn(async (..._args: unknown[]) => ({ code: 0 as number | null, stdout: '[]', stderr: '' }));
+    expect(await listAgyPlugins('/bin/agy', '/work/app', run as never, log)).toEqual([]);
+    expect(run.mock.calls[0][3]).toBe('/work/app');
+    run.mockResolvedValueOnce({ code: 1, stdout: '', stderr: 'boom' });
+    expect(await listAgyPlugins('/bin/agy', '/work/app', run as never, log)).toBeNull();
+    run.mockResolvedValueOnce({ code: 0, stdout: '{"plugins":[]}', stderr: '' });
+    expect(await listAgyPlugins('/bin/agy', '/work/app', run as never, log)).toBeNull();
+    expect(log.mock.calls.map((c) => c[0])).toEqual(['antigravity plugin list failed', 'antigravity plugin list printed an unexpected shape']);
   });
 });

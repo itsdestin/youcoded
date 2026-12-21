@@ -177,7 +177,7 @@ export class AgyManager {
     this.contexts = ctx ? new AgyContextKeeper({
       scan: ctx.scan, ...(ctx.home ? { home: ctx.home } : {}),
       // WHY the chats' own `agy`: the list must come from the very program that runs them.
-      listPlugins: ctx.listPlugins ?? (async () => { const agy = await this.findAgy(); return agy ? listAgyPlugins(agy) : null; }),
+      listPlugins: ctx.listPlugins ?? (async (cwd: string) => { const agy = await this.findAgy(); return agy ? listAgyPlugins(agy, cwd, undefined, deps.log) : null; }),
     }, (sessionId, context) => this.publish.context?.(sessionId, context), deps.log) : null;
     this.permissions = new AgyPermissions({
       appTools: this.appTools,
@@ -459,7 +459,9 @@ export class AgyManager {
       return { agySessionId: host.agySessionId, via, cwd: saved.cwd };
     } catch (error) {
       // WHY namedBy too: it was set before the attempt (a title agy sends while the chat opens must not rename it); a failed open keeps nothing.
-      if (this.hosts.get(sessionId) === host) { this.hosts.delete(sessionId); this.cwds.delete(sessionId); this.namedBy.delete(sessionId); this.contexts?.forget(sessionId); await this.appTools.forget(sessionId); }
+      // WHY the context record is NOT forgotten here: a chat whose resume failed stays on screen with the record it showed before, and
+      // its rows must still resolve through Antigravity's own files (never Claude's lookup). destroy() forgets it when the chat closes.
+      if (this.hosts.get(sessionId) === host) { this.hosts.delete(sessionId); this.cwds.delete(sessionId); this.namedBy.delete(sessionId); await this.appTools.forget(sessionId); }
       await host.destroy();
       throw this.createError(error);
     }
@@ -512,8 +514,10 @@ export class AgyManager {
       onQuestion: (ask) => this.questions.onAsk(sessionId, ask),
       // WHY not from an outdated process: the sign-in changed while it was starting, so its answer is about the one before.
       onSetup: (setup, via) => {
+        if (host.outdated) return;
+        // WHY inside the same check: an outdated process's plan name is about the sign-in before, like its model list.
         this.contexts?.noteEngine(sessionId, { version: host.agentVersion, plan: planOf(setup) });
-        if (!host.outdated) this.onSetup(setup, via);
+        this.onSetup(setup, via);
       },
       onDrift: (what, data) => this.deps.log?.(`antigravity: ${what}`, { sessionId, ...data }),
       ...(this.deps.reporter ? { openReports: (onReport) => this.deps.reporter!.channel.open(onReport) } : {}),
@@ -534,11 +538,20 @@ export class AgyManager {
   }
 
   /**
-   * The file behind one row of an open chat's "What the assistant was given" panel. undefined = not an open Antigravity chat (the caller
-   * answers as for any other chat); null = this chat's record names no such row. The path always comes from our own scan, never the caller.
+   * The file behind one row of an Antigravity chat's "What the assistant was given" panel. null = this chat's record names no such row;
+   * undefined = not an Antigravity chat at all (the caller answers as for any other chat). The path always comes from our own scan,
+   * never the caller. WHY an Antigravity chat never answers undefined (closed process, failed resume, a chat reopened after an app
+   * restart that has not started yet): undefined sends the caller to Claude's lookup, which would show ~/.claude/CLAUDE.md under a
+   * GEMINI.md row. The saved-chats folder settles chats this run never opened.
    */
-  contextFile(sessionId: string, kind: 'project' | 'user' | 'skill', id: string | undefined): string | null | undefined {
-    return this.hosts.has(sessionId) ? this.contexts?.file(sessionId, kind, id) : undefined;
+  async contextFile(sessionId: string, kind: 'project' | 'user' | 'skill', id: string | undefined): Promise<string | null | undefined> {
+    if (this.contexts?.knows(sessionId)) return this.contexts.file(sessionId, kind, id) ?? null;
+    if (this.hosts.has(sessionId)) return null;
+    const saved = await this.deps.store?.locate(sessionId).catch((error: unknown) => {
+      this.deps.log?.('antigravity saved chats could not be listed for a context row', { sessionId, error: failureKind(error) });
+      return null;
+    });
+    return saved ? null : undefined;
   }
 
   /** The plan's limits as last read (every model group), for the status feed; windows past their reset are left out. Null when there are none. */

@@ -142,6 +142,18 @@ describe('createRuntime with a temp folder and a fake platform', () => {
     } finally { discovery.mockRestore(); }
   });
 
+  it('routes an Antigravity chat’s context scan through the off-thread service (without it, no chat would get its record)', async () => {
+    const { sessionDiscovery } = await import('../src/main/session-discovery');
+    const disk = { projectFiles: [], globalFiles: [], skills: [], mcpServers: [], hookFiles: [] };
+    const discovery = vi.spyOn(sessionDiscovery, 'agyContext').mockResolvedValue(disk);
+    try {
+      const scan = (runtime.agy as any).deps.context?.scan;
+      expect(typeof scan).toBe('function');
+      expect(await scan('/work/app', '/home/me', [])).toBe(disk);
+      expect(discovery).toHaveBeenCalledWith('/work/app', '/home/me', []);
+    } finally { discovery.mockRestore(); }
+  });
+
   it('keeps API keys through the platform it was given, in the folder it was given', async () => {
     const ref = await runtime.secretsStore.set('sk-fake-key');
     expect(encrypted).toContain('sk-fake-key');

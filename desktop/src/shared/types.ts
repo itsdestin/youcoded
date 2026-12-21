@@ -873,8 +873,9 @@ export interface SessionContext {
   globalInstructionFiles?: Array<{ path: string; truncated: boolean; note?: string | null; plugin?: string }>;
   /** What the engine itself reported: effort, mode, plan name and its own version, each in its own words. */
   engineFacts?: { effort?: string; mode?: string; plan?: string; version?: string };
-  /** Commands and skills the engine offers that no scanned folder holds (its built-in ones), name and one-liner as it sent them. */
-  engineCommands?: Array<{ name: string; description?: string }>;
+  /** Commands and skills the engine offered that no scanned folder accounts for, name and one-liner as it sent them. WHY no claim of
+   *  origin: they may be built in, or set up somewhere the scan does not look, and the panel never presents a guess as a fact. */
+  offeredCommands?: Array<{ name: string; description?: string }>;
   /** Tool servers (add-ons) this chat was started with. Their tools are the engine's to list, so only the server is named.
    *  `youcoded` = the app's own, passed by us; `settings` = the engine's settings file; `plugin` = brought by `plugin`. */
   toolServers?: Array<{ name: string; source: 'youcoded' | 'settings' | 'plugin'; plugin?: string; enabled: boolean }>;

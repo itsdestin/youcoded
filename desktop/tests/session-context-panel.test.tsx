@@ -228,7 +228,7 @@ describe('an Antigravity chat', () => {
     ],
     globalInstructionFiles: [{ path: '/h/.gemini/GEMINI.md', truncated: false }, { path: '/p/demo/rules/AGENTS.md', truncated: false, plugin: 'demo' }],
     skills: [{ id: 'deploy', label: 'deploy', description: 'Ship it', scope: 'project' }, { id: 'hello', label: 'hello', description: 'Say hello', scope: 'global' }],
-    engineCommands: [{ name: 'goal', description: 'Run until done.' }],
+    offeredCommands: [{ name: 'goal', description: 'Run until done.' }],
     engineFacts: { effort: 'High', mode: 'Default', plan: 'Google AI Pro', version: '1.6.1' },
     toolServers: [{ name: 'youcoded', source: 'youcoded', enabled: true }, { name: 'sqlite', source: 'settings', enabled: false }, { name: 'pmcp', source: 'plugin', plugin: 'demo', enabled: true }],
     plugins: [{ name: 'demo', enabled: true, skills: ['hello'], rules: ['AGENTS.md'], mcpServers: ['pmcp'], hooks: [] }],
@@ -239,31 +239,36 @@ describe('an Antigravity chat', () => {
     show(agy);
     expect(screen.getByText('This chat is running on Antigravity,')).toBeInTheDocument();
     expect(screen.getByText(/This menu may not be 100% accurate/)).toBeInTheDocument();
-    expect(screen.getByText('Antigravity')).toBeInTheDocument();
+    expect(screen.getByText('Antigravity 1.6.1')).toBeInTheDocument();
     expect(screen.getByText('Set by Antigravity')).toBeInTheDocument();
-    for (const v of ['Gemini 4 Neon', 'High', 'Default', 'Google AI Pro', '1.6.1']) expect(screen.getByText(v)).toBeInTheDocument();
-    expect(screen.getByText('Antigravity version')).toBeInTheDocument();
-    expect(screen.getByText('The same in every project · 2 rules files · 1 skill · 3 add-ons')).toBeInTheDocument();
+    expect(screen.getByText('Gemini 4 Neon')).toBeInTheDocument();
+    // The engine's other facts ride the Model row's second line, so the Overview keeps Claude Code's three Engine rows.
+    expect(screen.getByText('High effort · Default mode · Google AI Pro plan')).toBeInTheDocument();
+    for (const gone of ['Effort', 'Mode', 'Plan', 'Antigravity version']) expect(screen.queryByText(gone)).toBeNull();
+    expect(screen.getByText('The same in every project · 2 rules files · 1 skill')).toBeInTheDocument();
     expect(screen.queryByText(/Claude Code/)).toBeNull();
     expect(screen.queryByText('Not everything fit')).toBeNull();
   });
 
-  it('Global: every-project files by origin, its own commands, add-ons by origin, plugins; the prompt and tools as Antigravity’s own', () => {
+  it('Global: every-project files by origin, what else it offered (no claim of origin), add-ons, plugins; the prompt and tools as Antigravity’s own', () => {
     show(agy);
     fireEvent.click(screen.getByRole('tab', { name: 'Global context' }));
     expect(screen.getByText('Read before every chat, in every project')).toBeInTheDocument();
     // The plugin's rules file and its add-on both say where they came from.
     expect(screen.getAllByText('From the “demo” plugin')).toHaveLength(2);
-    expect(screen.getByText('Built into Antigravity')).toBeInTheDocument();
+    expect(screen.getByText('Offered by Antigravity')).toBeInTheDocument();
+    expect(screen.queryByText(/Built into Antigravity/)).toBeNull();
     expect(screen.getByText('Written by Antigravity')).toBeInTheDocument();
     expect(screen.getByText('Chosen by Antigravity')).toBeInTheDocument();
-    expect(screen.getByText('YouCoded’s own, added to this chat')).toBeInTheDocument();
-    expect(screen.getByText('Turned off in Antigravity’s settings')).toBeInTheDocument();
+    expect(screen.getByText('youcoded add-on')).toBeInTheDocument();
+    // "Off" — the app's one word for a switched-off add-on, plugin or hook.
+    expect(screen.getByText('sqlite add-on').closest('[class]')!.parentElement!.textContent).toContain('Off');
     expect(screen.getByText('pmcp add-on')).toBeInTheDocument();
     expect(screen.getByText('demo plugin')).toBeInTheDocument();
     expect(screen.getByText('1 skill · 1 rules file · 1 add-on')).toBeInTheDocument();
-    // No global hooks file: said as a row, not left blank.
-    expect(screen.getByText('No hooks file')).toBeInTheDocument();
+    // No global hooks file: no Hooks group at all (no new "none" wording).
+    expect(screen.queryByText('Hooks')).toBeNull();
+    for (const gone of [/Turned off/, /YouCoded’s own/, /Set up in/, /No hooks/, /Nothing in it/]) expect(screen.queryByText(gone)).toBeNull();
   });
 
   it('Project: the whole chain, every file of the chat’s own folder as this project’s, and the project hooks file', () => {
@@ -274,7 +279,7 @@ describe('an Antigravity chat', () => {
     expect(screen.getAllByText('Read before every chat in this project')).toHaveLength(3);
     expect(screen.queryByText(/“rules” folder/)).toBeNull();
     expect(screen.getByText('hooks.json')).toBeInTheDocument();
-    expect(screen.getByText('lint, gate (off)')).toBeInTheDocument();
+    expect(screen.getByText('lint, gate (Off)')).toBeInTheDocument();
     expect(screen.getByText('deploy')).toBeInTheDocument();
   });
 
@@ -283,5 +288,12 @@ describe('an Antigravity chat', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Global context' }));
     expect(screen.queryByText('Plugins')).toBeNull();
     expect(screen.queryByText('No plugins')).toBeNull();
+  });
+
+  it('a switched-off plugin says "Off", like an add-on', () => {
+    show({ ...agy, plugins: [{ name: 'old', enabled: false, skills: [], rules: [], mcpServers: [], hooks: [] }] });
+    fireEvent.click(screen.getByRole('tab', { name: 'Global context' }));
+    expect(screen.getByText('old plugin')).toBeInTheDocument();
+    expect(screen.getAllByText('Off').length).toBeGreaterThanOrEqual(2); // the plugin and the sqlite add-on
   });
 });
