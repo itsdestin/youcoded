@@ -8,7 +8,7 @@
 //     the app's saved keys, settings or ~/.youcoded;
 //   - the thinking facts, output maximum and context window come from the live OpenRouter catalog row, parsed by the
 //     app's own catalog code (openrouterRow);
-//   - the chat's thinking level is set per run (earlier thinking is always kept; the old "remember thinking" switch is gone).
+//   - the chat's thinking level is set per run (the old "remember thinking" switch is gone).
 // It never imports Electron and never touches userData; the .mjs worker also points HOME at an empty folder.
 import * as fs from 'fs';
 import * as os from 'os';
