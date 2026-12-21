@@ -295,12 +295,17 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     if (c.runtime === 'antigravity') {
       // WHY no choice to apply for the stand-in row: it means "agy's own default", which is what the chat already runs when no list is known.
       if (!c.modelId || !sessionId) { onClose(); return; }
+      const sid = sessionId;
       setNativeError(null);
       setNativeSwapping(true);
       // The same channel native uses (native:switch-model); main routes an Antigravity chat to set_config_option (the FAMILY; the level is left to agy). Allowed mid-turn.
-      const done: NativeSwitchResult = await window.claude.native.switchModel(sessionId, { providerId: 'antigravity', modelId: c.modelId }, false)
+      const done: NativeSwitchResult = await window.claude.native.switchModel(sid, { providerId: 'antigravity', modelId: c.modelId }, false)
         .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: err?.message ?? String(err) }));
       setNativeSwapping(false);
+      // WHY dropped, as the Effort row's answers are: the popup moved to another chat meanwhile, so a failure sentence here would sit under
+      // the other chat's list. A success is still told to the app (onNativeModelChanged is the closure of the first chat's render), but the
+      // popup, now the other chat's, is left open.
+      if (liveSessionRef.current !== sid) { if (done.status === 'switched') onNativeModelChanged?.(c.modelId); return; }
       if (done.status === 'switched') { onNativeModelChanged?.(c.modelId); onClose(); return; }
       setPickerEpoch((n) => n + 1); // the shared picker folded its list on the pick; reopen it under the message
       // Never close on failure: closing reads as "changed", and it did not. Agy's own words ride in `detail`.
@@ -499,12 +504,14 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
       .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: err?.message ?? String(err) }));
     // The popup moved to another chat meanwhile: this answer is not about the chat on screen (its own pick was reset with the switch).
     if (liveSessionRef.current !== sid) return;
-    // Stay open on success: the row already shows the pick, and agy's own update confirms it. Closing the menu before the answer keeps the
-    // pick (the popup stays mounted while closed), so a reopen shows it until agy's report lands. A refusal puts the row back and shows agy's words.
-    if (done.status !== 'switched') {
-      setPickedAgyLevel((cur) => (cur === level ? null : cur));
-      setNativeError(done.status === 'failed' ? done.detail ?? 'Antigravity could not change the effort.' : 'Antigravity could not change the effort.');
-    }
+    // Stay open on success: agy's own update (sent before this answer, host.setEffort) already shows the level. Closing the menu before the
+    // answer keeps the pick (the popup stays mounted while closed), so a reopen shows it until the answer lands. A refusal puts the row back
+    // and shows agy's words.
+    // WHY the pick also ends on success: when agy accepts without reporting (its process is not running, so the level is kept for the next
+    // start; or agy kept its old level), the row must show what agy reports, as the status bar chip does, not a level it never confirmed.
+    setPickedAgyLevel((cur) => (cur === level ? null : cur));
+    if (done.status === 'switched') return;
+    setNativeError(done.status === 'failed' ? done.detail ?? 'Antigravity could not change the effort.' : 'Antigravity could not change the effort.');
   };
 
   /** What the picker should show as the session's current model.

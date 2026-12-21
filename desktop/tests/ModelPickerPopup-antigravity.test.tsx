@@ -195,6 +195,26 @@ describe("the Effort control in an Antigravity chat's popup", () => {
     expect(screen.queryByText(/late refusal/)).toBeNull();
     expect(within(screen.getByLabelText('Effort')).getByRole('tab', { name: 'Medium' })).toHaveAttribute('aria-selected', 'true');
   });
+  it('an accepted level agy never confirms (its process not running, or agy kept its level) gives way to the level agy reports', async () => {
+    const switchModel = vi.fn().mockResolvedValue({ status: 'switched' }); // accepted, and no side update follows
+    applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });
+    mount(switchModel);
+    fireEvent.click(within(await screen.findByLabelText('Effort')).getByRole('tab', { name: 'Extra' }));
+    // The row and the status bar chip (which reads agy's report) agree again once the answer is in.
+    await waitFor(() => expect(within(screen.getByLabelText('Effort')).getByRole('tab', { name: 'High' })).toHaveAttribute('aria-selected', 'true'));
+    expect(screen.queryByText(/could not/)).toBeNull();
+  });
+  it("a model-family switch's late failure for the chat the popup left is dropped, like the Effort row's", async () => {
+    let answer!: (r: unknown) => void;
+    const switchModel = vi.fn(() => new Promise((r) => { answer = r; }));
+    applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });
+    const { update } = mount(switchModel);
+    fireEvent.click(await screen.findByText('Claude Opus 5.5'));
+    await waitFor(() => expect(switchModel).toHaveBeenCalled());
+    update({ sessionId: 'agy-2' });
+    await act(async () => { answer({ status: 'failed', reason: 'error', detail: 'late family refusal for agy-1' }); });
+    expect(screen.queryByText(/late family refusal/)).toBeNull();
+  });
   it("the levels follow agy's next update after a family switch (carbon drops Extra)", async () => {
     applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });
     mount(vi.fn());

@@ -362,6 +362,17 @@ describe('FirstRunManager — setup problems are reported by a fixed word only',
     const chose = noteMilestone.mock.calls.map((c) => c[0] as string).filter((n) => n.startsWith('setup_chose_'));
     expect(chose).toEqual(['setup_chose_openrouter']);
   });
+  // The four Antigravity words (card #374): a rename of the step name or the word template would change or drop them silently.
+  it('Antigravity: its way in is setup_chose_antigravity, and its failures name it (start, timeout, error)', async () => {
+    const agy = (outcome: Outcome, opts: { throwOnSignIn?: string } = {}) => ({ ...fakeAuth(outcome, opts), status: vi.fn(async () => ({ state: 'signed-out' as const })) });
+    const m = managerAtAuth();
+    await m.handleAntigravityLogin(agy('signed-in', { throwOnSignIn: 'could not open the page' }) as any);
+    await m.handleAntigravityLogin(agy('timed-out') as any);
+    await m.handleAntigravityLogin(agy({ error: 'agy exited' } as any) as any);
+    const chose = noteMilestone.mock.calls.map((c) => c[0] as string).filter((n) => n.startsWith('setup_chose_'));
+    expect([...new Set(chose)]).toEqual(['setup_chose_antigravity']);
+    expect(sent()).toEqual(['setup_failed_antigravitystart', 'setup_failed_antigravitytimeout', 'setup_failed_antigravityerror']);
+  });
   it('too little free space → disk', async () => {
     const { checkDiskSpace } = await import('../src/main/prerequisite-installer');
     vi.mocked(checkDiskSpace).mockReturnValueOnce({ sufficient: false, availableMB: 120 } as any);
