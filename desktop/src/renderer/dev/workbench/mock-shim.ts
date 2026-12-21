@@ -13,6 +13,7 @@ import type { MockStore } from './mock-store';
 import type { MarketplaceUser } from '../../../main/marketplace-auth-store';
 // A pure string classifier (no imports but types): the practice Backup & sync shows its real words.
 import { classifyPushError, TIMEOUT_SENTINEL } from '../../../main/sync-error-classifier';
+import { configNotice } from '../../../shared/backup-config-notices';
 import { YOUCODED_COMMANDS, expandWithAliases } from '../../../main/youcoded-commands';
 import { CC_BUILTIN_COMMANDS } from '../../../main/cc-builtin-commands';
 import type {
@@ -218,7 +219,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'syncSpaces.listDevices', 'syncSpaces.renameDevice', 'syncSpaces.removeDevice',
   // Legacy rclone half of Backup & Sync. All real preload channels — hand-written
   // because the catch-all's `[]` is a truthy non-status that crashed the panel.
-  'sync.getStatus', 'sync.getLog', 'sync.force', 'sync.dismissWarning',
+  'sync.getStatus', 'sync.getLog', 'sync.force', 'sync.dismissWarning', 'sync.startFresh',
   'sync.pushBackend', 'sync.updateBackend', 'sync.removeBackend', 'sync.addBackend',
   // The add-a-backup wizard's steps (small-fixes-1), so its two failures can be photographed.
   'sync.setup.checkPrereqs', 'sync.setup.installRclone', 'sync.setup.authGdrive', 'sync.setup.createRepo',
@@ -2640,7 +2641,10 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
           id: 'drive-1', type: 'drive' as const, label: 'Google Drive',
           syncEnabled: true, connected: true,
           config: { DRIVE_ROOT: 'YouCoded/Backup', rcloneRemote: 'gdrive' },
-          lastPushEpoch: Math.floor(SYNC_NOW / 1000) - 300, lastError: null,
+          // `?syncWarn=uploading` (backup fixes 2026-11-18, B-1): the row of a backup whose first upload is running right now
+          // — the backend's own `syncing` flag, never backed up yet.
+          lastPushEpoch: syncWarnMode === 'uploading' ? null : Math.floor(SYNC_NOW / 1000) - 300, lastError: null,
+          syncing: syncWarnMode === 'uploading',
         },
         // `?syncWarn=github` (small-fixes-2): a GitHub backup set up before computers stopped
         // supporting it — its settings still saved, nothing copied since.
@@ -2649,7 +2653,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
           config: { PERSONAL_SYNC_REPO: 'https://github.com/you/claude-sync' },
           lastPushEpoch: Math.floor(SYNC_NOW / 1000) - 600, lastError: null,
         }] : []),
-      ],
+      ].filter(() => syncWarnMode !== 'damaged' && syncWarnMode !== 'write-failed'), // an unusable settings file reads as no backups
       lastSyncEpoch: Math.floor(SYNC_NOW / 1000) - 120,
       backupMeta: {
         last_backup: new Date(SYNC_NOW - 300_000).toISOString(),
@@ -2658,11 +2662,15 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       },
       // `?syncWarn=timeout` (small-fixes-2): the Google Drive backup's "timed out" warning,
       // made by the REAL classifier so its fix button reads whatever main writes ("Try again").
-      warnings: syncWarnMode === 'timeout'
+      warnings: syncWarnMode === 'restored' || syncWarnMode === 'salvaged' || syncWarnMode === 'damaged' || syncWarnMode === 'write-failed'
+        // The real wording (shared with main), as the backend would put it in the list (backup fixes 2026-11-18, B-2).
+        ? [{ ...configNotice(syncWarnMode, 2), createdEpoch: 0 }]
+        : syncWarnMode === 'timeout'
         ? [classifyPushError(TIMEOUT_SENTINEL, 'drive', { id: 'drive-1', type: 'drive', label: 'Google Drive', syncEnabled: true, config: {} } as never)]
         : [],
-      syncInProgress: false,
-      syncingBackendId: null,
+      syncInProgress: syncWarnMode === 'uploading',
+      syncingBackendId: syncWarnMode === 'uploading' ? 'drive-1' : null,
+      copyingBackendIds: syncWarnMode === 'uploading' ? ['drive-1'] : [],
       syncedCategories: ['memory', 'conversations', 'encyclopedia', 'skills', 'system-config'],
       // Keyed by the machineId of each syncSpaces.listDevices row, so the Devices
       // tab prints a real "synced Xm ago" per device instead of falling back.
@@ -2687,6 +2695,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // confirm" for a backup that worked — a fake that lies the other way.
     force: async () => ({ success: true, output: 'Google Drive', error: '' }),
     dismissWarning: async () => ({ ok: true }),
+    startFresh: async () => true,
     pushBackend: async () => ({ success: true, error: '' }),
     updateBackend: async () => ({ ok: true }),
     removeBackend: async () => ({ ok: true }),
@@ -2707,9 +2716,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
         ? { success: false, error: 'The download of the helper tool stopped part way (workbench practice failure).' }
         : { success: true }),
       // `?syncSetup=auth-failed`: the sign-in answers with a reason of its own.
-      authGdrive: async () => (syncSetupMode === 'auth-failed'
+      authGdrive: async (existingRemote?: string) => (syncSetupMode === 'auth-failed'
         ? { success: false, error: 'Google sign-in was closed before it finished (workbench practice failure).' }
-        : { success: true, remoteName: 'gdrive2' }),
+        : { success: true, remoteName: existingRemote ?? 'gdrive2' }),
       createRepo: async (name: string) => (syncSetupMode === 'save-failed'
         ? { success: false, error: `GitHub refused to make the repository ${name}: name already exists on this account (workbench practice failure).` }
         : { success: true, repoUrl: `https://github.com/you/${name}` }),
@@ -3807,6 +3816,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // simply never invoked, matching this channel's unwired-before-Task-9
     // behavior exactly.
     statusData: (cb) => {
+      const backupCopyOn = typeof location !== 'undefined' && new URLSearchParams(location.search).get('backupCopy') === '1';
       // `?autoCompact=standard|other|small|off|fixed` gives the practice Claude Code chat real context numbers (main/claude-auto-compact.ts).
       const ccSize = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('autoCompact');
       const ccUsed = ccSize === 'small' ? 92_000 : 192_736;
@@ -3825,6 +3835,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
           announcement: announcementSwitch(),
           updateStatus: updateStatusSwitch(),
           syncWarnings: [],
+          // `?backupCopy=1`: a backup copy is running (the optional status-bar chip's picture).
+          copyingBackendIds: backupCopyOn ? ['drive-1'] : [],
+          syncInProgress: backupCopyOn,
           contextMap: ccSize ? { 'wb-1': Math.round(100 - (ccUsed / autoCompact.size) * 100) } : {},
           gitBranchMap: {},
           sessionStatsMap: ccSize ? { 'wb-1': ccStats } : fixture.sessionStatsMap,
