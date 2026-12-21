@@ -292,3 +292,28 @@ describe('phase table for assistant (native) chats: in the box with the sentence
     sentence();
   });
 });
+
+describe('the sentence shows only where it was typed (rig f46c8ffa0)', () => {
+  it('a refusal for a watch tab that is not a move (the other device could not take it) still returns the words with the sentence', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X');
+    act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    type('WATCH-REFUSED');
+    const send = pressEnter('W', 'WATCH-REFUSED');
+    await send.answer({ status: 'rejected', message: 'not ready', retryable: true });
+    await vi.waitFor(() => expect(boxEl().value).toBe('WATCH-REFUSED'));
+    await vi.waitFor(() => expect(document.body.textContent).toMatch(/wasn.t sent/i));
+  });
+  it('the sentence of an earlier move is NOT raised again when the tab is later replaced by the other device taking the chat (the taker never sees it)', async () => {
+    render(<Harness follow={createHandOverFollow()} />);
+    tab('X'); type('OLD-MOVE');
+    const send = pressEnter('X', 'OLD-MOVE');
+    act(() => api!.destroyed('X')); act(() => api!.create('W')); act(() => api!.destroyed('X', 'W'));
+    await send.answer(MOVING);                                  // answered after the swap: the sentence is on W
+    await vi.waitFor(() => expect(boxEl().value).toBe('OLD-MOVE'));
+    type('');                                                    // the person clears it; later the OTHER device takes the chat: W is replaced by a local tab
+    act(() => api!.destroyed('W')); act(() => api!.create('L')); act(() => api!.destroyed('W', 'L'));
+    expect(screen.getByTestId('sel')).toHaveTextContent('L');
+    expect(document.body.textContent).not.toMatch(/wasn.t sent/i);
+  });
+});

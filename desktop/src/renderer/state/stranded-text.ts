@@ -15,7 +15,8 @@ export const STRANDED_EVENT = 'youcoded:stranded-text';
 const movedTo = new Map<string, string>();      // a tab that ended in a hand-over -> the tab that replaced it
 const ended = new Set<string>();                 // tabs the engine has ended (a hand-over names their replacement a moment later)
 const kept = new Map<string, StrandedText>();   // tab -> words waiting for it (two for one tab are joined, never one over the other)
-const noticed = new Set<string>();            // tabs that were told "not sent, back in the box" and may still be replaced: the sentence follows them
+const noticed = new Map<string, number>();       // tab -> when (ms)
+const NOTICE_FOLLOWS_MS = 5000;               // a swap follows within a couple of seconds; after that the sentence is old news            // tabs that were told "not sent, back in the box" and may still be replaced: the sentence follows them
 const LIMIT = 50;
 const bound = <T,>(m: Map<string, T>): void => { if (m.size > LIMIT) m.delete(m.keys().next().value as string); };
 const ping = (): void => { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(STRANDED_EVENT)); };
@@ -27,7 +28,7 @@ export function noteEnded(id: string): void { if (id) { ended.add(id); if (ended
 export function isGone(id: string): boolean { return ended.has(id) || movedTo.has(id); }
 
 /** WHY (run 19, rig 715dde35f: the sentence showed in only 1 of 4 returns): a refusal that arrives while the old tab is still on screen puts its sentence on THAT tab, and the tab is then replaced by the watch tab, taking the sentence with it. Remembering it lets the replacement say it again. */
-export function noteNoticed(id: string): void { noticed.add(id); if (noticed.size > LIMIT) noticed.delete(noticed.values().next().value as string); }
+export function noteNoticed(id: string): void { noticed.set(id, Date.now()); if (noticed.size > LIMIT) noticed.delete(noticed.keys().next().value as string); }
 
 /** A tab that is being shown again (a resumed chat reuses its id): it is no longer gone. */
 export function noteStarted(id: string): void { ended.delete(id); movedTo.delete(id); noticed.delete(id); }
@@ -36,7 +37,8 @@ export function noteStarted(id: string): void { ended.delete(id); movedTo.delete
 export function noteHandedOver(id: string, to: string): void {
   if (!id || !to || id === to) return;
   movedTo.set(id, to); bound(movedTo);
-  if (noticed.delete(id)) raiseNotice(to, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' });
+  const at = noticed.get(id); noticed.delete(id);
+  if (at !== undefined && Date.now() - at < NOTICE_FOLLOWS_MS) raiseNotice(to, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' });
   const waiting = kept.get(id);
   if (waiting) { kept.delete(id); keep(to, waiting); }
 }

@@ -177,7 +177,8 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     }
     // WHY the words are kept when no box took them, for a chat that is moving (run 19 chunk B): the window swaps the chat's tab for a watch tab within a fraction of a second of the move, so the box this answer is for may be gone
     // already and the put-back finds nobody. They wait for the tab that replaced it (state/stranded-text.ts); a refused send in a chat that is NOT moving keeps its existing saved-send recovery.
-    putWordsBack({ sessionId: o.sessionId, text: o.originalText ?? o.ptyText, paths: o.paths }, isGone(o.sessionId) || (error instanceof QueueSendNotice && error.moving));
+    // WHY the third value (rig f46c8ffa0: on the desktop the words came back with no sentence): a refusal that only used the app's brief toast (a QueueSendNotice that is not the strip kind) gave the words back silently once the toast went. Any refusal that gives the words back now says the one sentence on the strip.
+    putWordsBack({ sessionId: o.sessionId, text: o.originalText ?? o.ptyText, paths: o.paths }, isGone(o.sessionId) || (error instanceof QueueSendNotice && error.moving), error instanceof QueueSendNotice && !error.strip);
   } finally { if(activeSendId)inFlightQueueSends.delete(activeSendId); }
 }
 
@@ -187,12 +188,17 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
  * A move that is happening ("movedAway") also says the usual "not sent, back in the box" sentence on the tab, and remembers it so the replacement says it again. A refusal for any other reason keeps its own sentences and recovery.
  * WHY one function (rig run 19: the assistant-chat path kept its own copy of this logic and lost the words to a tab that no longer existed): the words end up in a box on the typing device or are recorded once, never neither.
  */
-export function putWordsBack(w: { sessionId: string; text: string; paths: string[] }, movedAway: boolean): boolean {
+export function putWordsBack(w: { sessionId: string; text: string; paths: string[] }, movedAway: boolean, tellIfRestored = false): boolean {
   const detail: { sessionId: string; text: string; paths: string[]; restored?: boolean } = { sessionId: currentTabFor(w.sessionId), text: w.text, paths: [...w.paths] };
   window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT, { detail }));
   if (!detail.restored && movedAway) keepStranded(detail.sessionId, { text: detail.text, paths: detail.paths, sent: true });
   // WHY the strip too (run 19 chunk B: the sentence never appeared, even when the words came back): a person whose message did not go because the chat was moving is told, in the chat it was for, in the words every other not-sent message uses
-  else if (detail.restored && movedAway) { raiseNotice(detail.sessionId, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' }); noteNoticed(detail.sessionId); }
+  else if (detail.restored && (movedAway || tellIfRestored)) {
+    raiseNotice(detail.sessionId, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' });
+    // WHY only while the tab can still be replaced (rig: the laptop, the TAKER, showed this sentence six times): once the answer names the replacement tab (detail.sessionId differs from the tab that sent) the swap is over, and a remembered sentence would be raised again on the next tab that
+    // replaces this one, which on a later move is the OTHER device's takeover. noteHandedOver raises it for a tab at most once and only within a few seconds.
+    if (detail.sessionId === w.sessionId) noteNoticed(detail.sessionId);
+  }
   return !!detail.restored;
 }
 
