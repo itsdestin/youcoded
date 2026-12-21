@@ -91,24 +91,23 @@ async function dropWhatStoppedWorking(): Promise<void> {
   ]);
 }
 
-/** True only when something says so. No answer, a failed one or an empty list proves nothing, and then the choice is kept. */
+/**
+ * True only when something says so. No answer, a failed one or an empty list proves nothing, and then the choice is kept.
+ * WHY a provider that is listed but not ready, and Antigravity signed out, count as "stopped" (final review M6, weighed 2026-12-21 and
+ * kept): this runs only right after setup finished by itself, and the person's first chat must work. A saved choice that cannot start
+ * at that moment would open their first chat on an error; Claude Code, which setup just found working, starts. The cost is that a
+ * passing state (a key being checked, a sign-in that lapsed) also gives way, and the person picks the other assistant again.
+ */
 async function stoppedWorking(choice: ModelChoice): Promise<boolean> {
   if ('providerId' in choice) {
     const providers = await Promise.resolve().then(() => api()?.providers?.list?.()).catch(() => null /* benign: not known */);
     // WHY the provider first: that answer is on this computer; the model list can be slow.
-    // WHY only a provider that is gone, not one listed but not ready (final review M6): not ready can be passing (a key being checked,
-    // the internet back in a moment), and erasing the person's saved default over it cannot be undone by the moment passing.
-    if (Array.isArray(providers) && providers.length) {
-      const listed = providers.find((p) => p?.id === choice.providerId);
-      if (!listed) return true;
-      if (!listed.ready) return false;
-    }
+    if (Array.isArray(providers) && providers.length && !providers.some((p) => p?.id === choice.providerId && p.ready)) return true;
     const models = choice.modelId ? await modelsOf(choice.providerId) : [];
     return models.length > 0 && !models.includes(choice.modelId);
   }
   if (choice.runtime !== 'antigravity') return false; // Claude Code is what setup just found
   // WHY asked afresh: nothing asks Antigravity at launch, and here it is the person's own saved choice.
   const state = (await api()?.antigravity?.status?.({ refresh: true }))?.state;
-  // WHY not signed-out (final review M6): that passes when the person signs in again, and their saved choice should still be there.
-  return state === 'not-installed';
+  return state === 'signed-out' || state === 'not-installed';
 }

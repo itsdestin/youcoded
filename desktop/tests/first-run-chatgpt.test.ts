@@ -789,16 +789,15 @@ describe('FirstRunView completion path (authMode chatgpt)', () => {
       ['Antigravity is signed in', { runtime: 'antigravity' }, {}],
       ['Antigravity cannot say', { runtime: 'antigravity' }, { agy: async () => ({ state: 'unknown' }) }],
       ['Antigravity has not answered', { runtime: 'antigravity' }, { agy: never }],
-      // WHY these stay (final review M6): being signed out passes once the person signs in again; it is not proof the choice is dead.
-      ['its provider is signed out', GPT, { list: async () => OFF, catalog: never }],
-      ['Antigravity is signed out', { runtime: 'antigravity' }, { agy: async () => ({ state: 'signed-out' }) }],
     ])('a saved choice stays: %s', async (_why, choice, bridge) => {
       expect(await after(choice, bridge)).toEqual({ runtime: choice.runtime, remembered: choice.runtime === 'native' ? GPT_MODEL : null, cleared: false });
     });
 
     it.each([
       ['its provider is gone', { ...GPT, providerId: 'gone' }, {}],
+      ['its provider is signed out, with no model list to wait for', GPT, { list: async () => OFF, catalog: never }],
       ['the model is not listed any more', { ...GPT, modelId: 'retired' }, {}],
+      ['Antigravity is signed out', { runtime: 'antigravity' }, { agy: async () => ({ state: 'signed-out' }) }],
       ['Antigravity is not installed', { runtime: 'antigravity' }, { agy: async () => ({ state: 'not-installed' }) }],
     ])('a saved choice that no longer works gives way to Claude Code: %s', async (_why, choice, bridge) => {
       expect(await after(choice, bridge)).toEqual({ runtime: 'claude', remembered: null, cleared: true });
