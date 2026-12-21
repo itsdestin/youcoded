@@ -290,28 +290,11 @@ describe('plugin manifest scan (applyManifestEntries)', () => {
     expect(platformMatches({ platforms: [], platform: 'windows' }, 'windows')).toBe(true);
   });
 
-  it('repairs an untouched entry an older build wrote with the literal placeholder', async () => {
-    const servers: Record<string, unknown> = {
-      gmessages: { type: 'stdio', command: `${PKG}/mcp-servers/gmessages/gmessages`, args: [], env: {} },
-    };
+  it('leaves an existing entry alone, even one holding the literal placeholder', async () => {
+    const stale = { type: 'stdio', command: `${PKG}/mcp-servers/gmessages/gmessages`, args: [], env: {} };
+    const servers: Record<string, unknown> = { gmessages: { ...stale } };
     const r = applyManifestEntries(servers, [{ entries: [gmessages], pluginRoot: root }], { platform: 'linux', isWindows: false });
-    expect(r).toMatchObject({ added: 0, repaired: 1, changed: true });
-    expect((servers.gmessages as { command: string }).command).toBe(`${root}/mcp-servers/gmessages/gmessages`);
-  });
-
-  it('repairs the old entry even when its keys were rewritten in another order', async () => {
-    const servers: Record<string, unknown> = {
-      gmessages: { env: {}, args: [], command: `${PKG}/mcp-servers/gmessages/gmessages`, type: 'stdio' },
-    };
-    const r = applyManifestEntries(servers, [{ entries: [gmessages], pluginRoot: root }], { platform: 'linux', isWindows: false });
-    expect(r.repaired).toBe(1);
-  });
-
-  it('still never overwrites an entry the user changed, even one holding the placeholder', async () => {
-    const custom = { type: 'stdio', command: `${PKG}/mcp-servers/gmessages/gmessages`, args: ['--verbose'], env: {} };
-    const servers: Record<string, unknown> = { gmessages: { ...custom } };
-    const r = applyManifestEntries(servers, [{ entries: [gmessages], pluginRoot: root }], { platform: 'linux', isWindows: false });
-    expect(r).toMatchObject({ added: 0, repaired: 0, changed: false });
-    expect(servers.gmessages).toEqual(custom);
+    expect(r).toMatchObject({ added: 0, changed: false });
+    expect(servers.gmessages).toEqual(stale);
   });
 });

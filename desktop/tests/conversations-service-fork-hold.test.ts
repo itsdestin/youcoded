@@ -22,7 +22,6 @@ const h = vi.hoisted(() => {
       setFlag: vi.fn(async () => {}),
       setTitle: vi.fn(async () => {}),
       setNote: vi.fn(async () => {}),
-      remove: vi.fn(async (_provider: string, _id: string) => true),
       root: vi.fn(() => ''),
     },
     reconcile: vi.fn((_opts: any) => new Promise<number>(() => {})),
@@ -85,7 +84,6 @@ describe('conversations service — fork hold', () => {
     h.store.setFlag.mockReset().mockResolvedValue(undefined as any);
     h.store.setTitle.mockReset().mockResolvedValue(undefined as any);
     h.store.setNote.mockReset().mockResolvedValue(undefined as any);
-    h.store.remove.mockReset().mockResolvedValue(true as any);
     h.reconcile.mockReset().mockImplementation(() => new Promise<number>(() => {}));
     h.mirrorIn.mockReset().mockResolvedValue({ copied: true } as any);
     h.materializeOut.mockReset().mockResolvedValue({ copied: true } as any);

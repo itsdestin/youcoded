@@ -205,8 +205,7 @@
     "heal": 1,
     "get": 1,
     "list": 1,
-    "worker": 1,
-    "remove": 1
+    "worker": 1
   },
   "main/conversations/handoff-attempt.ts": {
     "poll": 4,
@@ -219,7 +218,6 @@
   "main/conversations/lease-client.ts": {
     "tryParseLease": 1,
     "sweepExpiredLeases": 1,
-    "sweepLegacyLeaseDir": 2,
     "enqueueFileOp": 1,
     "acquire": 1,
     "release": 1,
@@ -245,8 +243,6 @@
   },
   "main/conversations/service.ts": {
     "emitConversationMetaChanged": 1,
-    "startConversationStore": 1,
-    "pruneNativePhantomRecords": 1,
     "safeUpsert": 1,
     "noteTranscriptEvent": 3,
     "noteAutomaticTitle": 1,
@@ -1048,7 +1044,6 @@
     "start": 2,
     "stop": 1,
     "configGet": 1,
-    "cleanupStaleBackendErrorFiles": 2,
     "noteBackupSkipped": 2,
     "noteBackupRan": 1,
     "rsyncOrCp": 1,

@@ -18,7 +18,7 @@ const create = vi.fn();
 const browse = vi.fn();
 const defaultsGet = vi.fn();
 
-// jsdom ships no localStorage in this suite (the gap buddy-linux-migration
+// jsdom ships no localStorage in this suite (the gap buddy-boot
 // documents), and RuntimeBinding's remembered binding reads through it.
 const store = new Map<string, string>();
 const localStorageShim = {

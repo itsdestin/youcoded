@@ -4,7 +4,7 @@
 // 2026-09-10-first-run-guide-design.md §1 item 7, §4, §5): which models count
 // as "small", and the once-only acknowledgement flag.
 //
-// jsdom here ships NO localStorage (the same gap buddy-linux-migration.test.ts
+// jsdom here ships NO localStorage (the same gap buddy-boot.test.ts
 // documents), so a real Map-backed one is supplied rather than mocking the
 // thing under test. The docblock on line 1 is needed because the module pulls
 // in PermissionsSection (for the verbatim always-asks list), whose imports

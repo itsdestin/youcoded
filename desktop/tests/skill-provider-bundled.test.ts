@@ -291,10 +291,8 @@ describe('LocalSkillProvider.repairPackageVersions', () => {
     expect(repaired).toEqual([{ id: 'civic-report', from: '1.0.2', to: '0.1.0' }]);
   });
 
-  // Fix (Track B minor hardening review): a record written by the legacy
-  // v1->v2 migration (skill-config-store.ts's migrateV1toV2) defaults its
-  // component path to ~/.claude/plugins/<id> when the old config had no
-  // installPath — a path that does not exist for a marketplace-installed
+  // WHY: a record written by an old config upgrade carries the component path
+  // ~/.claude/plugins/<id> — a path that does not exist for a marketplace-installed
   // plugin. Before this fix, readPluginVersion(pluginComponent.path) on that
   // dead path returned null and the record was skipped forever. It must
   // fall back to resolvePluginDir(id), which also checks the marketplace

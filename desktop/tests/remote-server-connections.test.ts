@@ -580,28 +580,17 @@ describe('RemoteServer — readiness', () => {
     expect(ws.frames.length).toBe(4);
   });
 
-  it('an older page (client:ready with a seq and no version, expecting a chat snapshot) is answered with a degraded snapshot of one refresh notice, not left blank and not looped (tests/old-phone-page.test.ts drives the real old page)', async () => {
+  it('a page saying an old version, or only a seq, gets the ordinary hello: no close, no snapshot', async () => {
     const server = await makeServer();
-    const { ws } = connect(server);
-    const close = vi.spyOn(ws, 'close');
-    ws.emit('message', JSON.stringify({ type: 'client:ready', payload: { seq: 1, reconnect: false, ptyOffsets: {} } }));
-    await tick(); await tick();
-    expect(close).not.toHaveBeenCalled();
-    const hydrate = ws.frames.find((f: any) => f.type === 'chat:hydrate');
-    expect(hydrate.payload).toMatchObject({ degraded: true, seq: 1 });
-  });
-
-  it('a page that says its version is welcome; a page that says an old version is refused', async () => {
-    const server = await makeServer();
-    const a = connect(server);
-    a.ws.emit('message', JSON.stringify({ type: 'client:ready', payload: { reconnect: false, protocolVersion: 2 } }));
-    await tick(); await tick();
-    expect(a.ws.types()).toContain('session:created');
-    const b = connect(server);
-    const close = vi.spyOn(b.ws, 'close');
-    b.ws.emit('message', JSON.stringify({ type: 'client:ready', payload: { protocolVersion: 1 } }));
-    await tick(); await tick();
-    expect(close).toHaveBeenCalledWith(4005, expect.any(String));
+    for (const payload of [{ seq: 1, reconnect: false }, { protocolVersion: 1 }]) {
+      const { ws } = connect(server);
+      const close = vi.spyOn(ws, 'close');
+      ws.emit('message', JSON.stringify({ type: 'client:ready', payload }));
+      await tick(); await tick();
+      expect(close).not.toHaveBeenCalled();
+      expect(ws.types()).toContain('session:created');
+      expect(ws.types()).not.toContain('chat:hydrate');
+    }
   });
 
   it('a second client:ready on one connection is ignored', async () => {
