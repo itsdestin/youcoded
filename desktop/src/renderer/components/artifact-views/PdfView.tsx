@@ -132,7 +132,7 @@ function PdfPages({ bytes, findBarOpen }: { bytes: Uint8Array; findBarOpen?: boo
     <div data-zoomable className="relative h-full">
       <div ref={rootRef} className="scroll-mask absolute inset-0 overflow-auto p-4">
         {Array.from({ length: numPages }, (_, i) => (
-          <PdfPage key={i} doc={docRef} index={i + 1} scale={BASE_SCALE * zoom} fitWidth={zoom <= 1 + 1e-6} />
+          <PdfPage key={i} doc={docRef} index={i + 1} scale={BASE_SCALE * zoom} fitWidth={zoom <= 1 + 1e-6} scroller={rootRef} />
         ))}
       </div>
 
@@ -162,8 +162,10 @@ function PdfPages({ bytes, findBarOpen }: { bytes: Uint8Array; findBarOpen?: boo
  *  gating the LOOP — so it could not re-render at all: a second render into a
  *  live canvas is the pdf.js "Cannot use the same canvas during multiple
  *  render() operations" error. */
-function PdfPage({ doc, index, scale, fitWidth }: {
+function PdfPage({ doc, index, scale, fitWidth, scroller }: {
   doc: React.MutableRefObject<any>;
+  /** The scrolling list: a page draws only while it is within about a screen of what is shown. */
+  scroller: React.RefObject<HTMLDivElement | null>;
   index: number;
   scale: number;
   /** At rest the page is capped to the pane width, exactly as this viewer has
@@ -178,8 +180,47 @@ function PdfPage({ doc, index, scale, fitWidth }: {
   // newest draw (a cancelled render — scale change, unmount — is the expected path and never counts) and cleared by the next
   // successful draw.
   const [failed, setFailed] = useState(false);
+  // WHY drawn only near the view (2026-12-21, freeze sweep card #378): every page used to be drawn at open and again on
+  // every zoom step — a 300-page PDF drew 300 full canvases at once, freezing the window. Each page still takes its exact
+  // size up front (cheap: page size only, no drawing), so the list is as long as before and nothing jumps; the drawing
+  // waits until the page comes within about a screen of the view. Once drawn it stays drawn; a zoom redraws only the
+  // pages near the view, the rest when they are scrolled to. No IntersectionObserver (old WebView, tests): all draw.
+  const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined');
+  const drawnRef = useRef<string>('');
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (typeof IntersectionObserver === 'undefined' || !el) return;
+    const io = new IntersectionObserver(([e]) => setNear(e.isIntersecting), { root: scroller.current, rootMargin: '100% 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [scroller]);
+
+  // A page away from the view still takes its size at the current zoom (setting the size clears an old drawing, which is
+  // redrawn when the page comes near), so the list keeps its true length. A page near the view is sized by its drawing.
+  useEffect(() => {
+    const want = `${scale}|${fitWidth}`;
+    if (near || drawnRef.current === want) return;
+    let cancelled = false;
+    (async () => {
+      const pdf = doc.current;
+      const canvas = canvasRef.current;
+      if (!pdf || !canvas) return;
+      let page: any;
+      try { page = await pdf.getPage(index); } catch { return; } // the drawing effect reports a page that fails to load
+      if (cancelled) return;
+      drawnRef.current = '';
+      const viewport = page.getViewport({ scale });
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      canvas.style.maxWidth = fitWidth ? '100%' : 'none';
+      canvas.style.marginBottom = '8px';
+    })();
+    return () => { cancelled = true; };
+  }, [doc, index, scale, fitWidth, near]);
 
   useEffect(() => {
+    const want = `${scale}|${fitWidth}`;
+    if (!near || drawnRef.current === want) return;
     let cancelled = false;
     (async () => {
       const pdf = doc.current;
@@ -201,7 +242,7 @@ function PdfPage({ doc, index, scale, fitWidth }: {
       taskRef.current = page.render({ canvasContext: ctx, viewport, canvas });
       // A cancelled render rejects — that is the expected path on a scale change,
       // not an error worth surfacing.
-      try { await taskRef.current.promise; if (!cancelled) setFailed(false); }
+      try { await taskRef.current.promise; if (!cancelled) { drawnRef.current = want; setFailed(false); } }
       catch (e) {
         // A cancelled render rejects with this name; anything else is a real draw failure.
         if (!cancelled && (e as { name?: string } | null)?.name !== 'RenderingCancelledException') { console.warn(`[pdf] page ${index} failed to draw:`, e); setFailed(true); }
@@ -211,7 +252,7 @@ function PdfPage({ doc, index, scale, fitWidth }: {
       cancelled = true;
       taskRef.current?.cancel?.();
     };
-  }, [doc, index, scale, fitWidth]);
+  }, [doc, index, scale, fitWidth, near]);
 
   return (
     <>

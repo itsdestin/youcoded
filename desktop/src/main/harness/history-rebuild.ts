@@ -147,6 +147,20 @@ function withoutDiscardedRetryParts(events: TranscriptEvent[]): TranscriptEvent[
   return events.filter((_, index) => !removed.has(index));
 }
 
+/** Every picture path a rebuild of these events would read (user attachments as the model saw them, tool-delivered
+ *  images): the resume path reads them without blocking first (image-support preloadImages). Same fields as rebuildHistory. */
+export function rebuildImagePaths(events: TranscriptEvent[]): string[] {
+  const out: string[] = [];
+  for (const e of events) {
+    const d = (e as { data?: any }).data;
+    if (!d) continue;
+    for (const list of [d.modelAttachments, d.attachments, d.images]) {
+      if (Array.isArray(list)) for (const p of list) if (typeof p === 'string') out.push(p);
+    }
+  }
+  return out;
+}
+
 export function rebuildHistoryWithOrigins(events: TranscriptEvent[], readImage?: RebuildImageReader, thinking?: RebuildThinking): {
   messages: ModelMessage[]; origins: Array<string[] | null>;
 } {

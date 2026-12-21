@@ -172,17 +172,49 @@ export function readImageFromDisk(absPath: string, limits?: ImageLimits): ImageR
   try {
     const st = fs.statSync(absPath);
     if (st.size > MAX_ATTACHMENT_BYTES) return { ok: false, reason: 'too-many-bytes' };
-    const data = fs.readFileSync(absPath);
-    const dims = imageDimensions(data);
-    if (dims && limits && !withinImageLimits(dims, limits)) return { ok: false, reason: 'oversized', ...dims };
-    // WHY (release 1.3.4, deck release-1-4-late L-3: "count from last use"): the startup sweep
-    // (image-prepare sweepStale) deletes shrunk copies untouched for 90 days. Reopening a chat
-    // re-reads its copies HERE, by path, not through the preparer — so without this touch a chat
-    // opened every week still lost its pictures 90 days after they were made. Only our own copies
-    // are touched (never a user's original), and asynchronously so the read stays one stat + one read.
-    if (isImageCacheCopy(absPath)) { const now = new Date(); void fs.promises.utimes(absPath, now, now).catch(() => { /* best-effort */ }); }
-    return { ok: true, mediaType, data, ...(dims ?? {}) };
+    return judgeImage(absPath, mediaType, fs.readFileSync(absPath), limits);
   } catch { return { ok: false, reason: 'missing' }; }
+}
+
+/** What readImageFromDisk decides once it holds the bytes: the pixel gate, and the cache-copy touch. Shared with the
+ *  async preloader below so both readers give the same answer for the same file. */
+function judgeImage(absPath: string, mediaType: string, data: Buffer, limits?: ImageLimits): ImageReadResult {
+  const dims = imageDimensions(data);
+  if (dims && limits && !withinImageLimits(dims, limits)) return { ok: false, reason: 'oversized', ...dims };
+  // WHY (release 1.3.4, deck release-1-4-late L-3: "count from last use"): the startup sweep
+  // (image-prepare sweepStale) deletes shrunk copies untouched for 90 days. Reopening a chat
+  // re-reads its copies HERE, by path, not through the preparer — so without this touch a chat
+  // opened every week still lost its pictures 90 days after they were made. Only our own copies
+  // are touched (never a user's original), and asynchronously so the read stays one stat + one read.
+  if (isImageCacheCopy(absPath)) { const now = new Date(); void fs.promises.utimes(absPath, now, now).catch(() => { /* benign: best-effort touch; a missed one only shortens the copy's life */ }); }
+  return { ok: true, mediaType, data, ...(dims ?? {}) };
+}
+
+/** Pictures read at the same time by preloadImages (a long chat can hold hundreds). */
+const PRELOAD_CONCURRENCY = 4;
+
+/** Reads these pictures WITHOUT blocking the engine, then answers like readImageFromDisk from what it read.
+ *  WHY (2026-12-21, freeze sweep card #378): reopening a chat rebuilt its history with readImageFromDisk, a synchronous
+ *  stat + read of every picture in the conversation — possibly twice (the rebuild and the portable restore) — on the
+ *  thread that serves every window. A chat with many screenshots froze the app while it reopened. The resume path now
+ *  reads them here first, a few at a time, and hands the synchronous rebuild a reader that answers from memory; each
+ *  file is read once. A path the preload did not see falls back to the synchronous reader, so the answer never changes. */
+export async function preloadImages(paths: Iterable<string>, limits?: ImageLimits): Promise<(absPath: string) => ImageReadResult> {
+  const done = new Map<string, ImageReadResult>();
+  const queue = [...new Set(paths)].filter((p) => deliverableImageMediaType(p));
+  const worker = async () => {
+    for (let p = queue.shift(); p !== undefined; p = queue.shift()) {
+      const mediaType = deliverableImageMediaType(p)!;
+      try {
+        const st = await fs.promises.stat(p);
+        if (st.size > MAX_ATTACHMENT_BYTES) { done.set(p, { ok: false, reason: 'too-many-bytes' }); continue; }
+        const data = await fs.promises.readFile(p);
+        done.set(p, judgeImage(p, mediaType, data, limits));
+      } catch { done.set(p, { ok: false, reason: 'missing' }); }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PRELOAD_CONCURRENCY, queue.length) }, worker));
+  return (absPath) => done.get(absPath) ?? readImageFromDisk(absPath, limits);
 }
 
 /** The folder ImagePreparer writes its shrunk copies into (create-runtime: userData/image-cache). */

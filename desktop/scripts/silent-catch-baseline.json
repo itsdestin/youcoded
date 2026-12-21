@@ -464,9 +464,6 @@
     "shrinkBytes": 1,
     "prepareUnguarded": 3
   },
-  "main/harness/image-support.ts": {
-    "readImageFromDisk": 1
-  },
   "main/harness/local-prewarm.ts": {
     "start": 1
   },
