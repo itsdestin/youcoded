@@ -426,6 +426,25 @@ describe('native /compact focus propagation', () => {
     } finally { (globalThis as any).window = previous; }
   });
 
+  it('a connection lost while it compacts is not called a failure: no card, whatever the computer then says comes with its record', async () => {
+    const previous = (globalThis as any).window;
+    const lost = Object.assign(new Error('Lost the connection before the computer answered.'), { outcomeUnknown: true });
+    const compact = vi.fn().mockRejectedValue(lost);
+    (globalThis as any).window = { claude: { capabilities: { sessionRecord: true }, native: { compact } } };
+    try {
+      const dispatch = vi.fn();
+      expect(await runNativeSlashAction({ kind: 'compact' }, { sessionId: 's', dispatch })).toBe(false);
+      expect(dispatch).not.toHaveBeenCalled();
+      (globalThis as any).window.claude.capabilities.sessionRecord = false; // an older computer: the spinner ends with "may have failed"
+      await runNativeSlashAction({ kind: 'compact' }, { sessionId: 's', dispatch });
+      expect(dispatch.mock.calls.map(([a]) => a.type)).toEqual(['COMPACTION_COMPLETE']);
+      (globalThis as any).window.claude.capabilities.sessionRecord = true;
+      compact.mockRejectedValue(new Error('refused')); // any other rejection is still told
+      await runNativeSlashAction({ kind: 'compact' }, { sessionId: 's', dispatch });
+      expect(dispatch).toHaveBeenCalledWith({ type: 'CONTROL_FAILURE_CARD', sessionId: 's', op: 'compact', detail: 'refused' });
+    } finally { (globalThis as any).window = previous; }
+  });
+
   it('scopes legacy IPC cleanup to the captured pending card', async () => {
     const previous = (globalThis as any).window;
     (globalThis as any).window = { claude: { capabilities: { sessionRecord: false }, native: { compact: vi.fn(async () => ({ ok: false, reason: 'interrupted' })) } } };
@@ -462,6 +481,25 @@ describe('native /compact focus propagation', () => {
       compact.mockResolvedValueOnce({ ok: true } as any);
       expect(await retryControlFailure('s', 'compact', dispatch)).toBe(true);
       expect(state.get('s')!.timeline).toEqual([]);
+    } finally { (globalThis as any).window = previous; }
+  });
+
+  // WHY refused and not held: what a press asked for would otherwise run by itself when the connection returns, so a second Clear could
+  // take out what another device had said in between. A typed /clear is refused the same way.
+  it.each(['compact', 'clear'] as const)('Try again pressed while disconnected asks for nothing: the %s card stays and the app says why', async (op) => {
+    const previous = (globalThis as any).window;
+    const command = vi.fn(async () => ({ ok: true }));
+    const said: string[] = [];
+    (globalThis as any).window = {
+      claude: { capabilities: { sessionRecord: true }, native: { [op]: command }, session: { canSend: () => false } },
+      dispatchEvent: (e: CustomEvent) => { said.push(e.detail.message); return true; },
+    };
+    try {
+      const dispatch = vi.fn();
+      expect(await retryControlFailure('s', op, dispatch)).toBe(false);
+      expect(command).not.toHaveBeenCalled();
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(said).toEqual(['Not connected — try again when you reconnect.']);
     } finally { (globalThis as any).window = previous; }
   });
 
@@ -524,7 +562,7 @@ describe('native /compact focus propagation', () => {
     const remote = source('renderer/remote-shim.ts');
     const handler = source('main/ipc/native.ts'); // WHY (2026-09-30 one-core R3-5): one table entry serves both doors
     expect(preload).toMatch(/compact: \(sessionId: string, focus\?: string\) => ipcRenderer\.invoke\(IPC\.NATIVE_COMPACT, \{ sessionId, focus \}\)/);
-    expect(remote).toMatch(/compact: \(sessionId: string, focus\?: string\) => invoke\('native:compact', \{ sessionId, focus \}\)/);
+    expect(remote).toMatch(/compact: \(sessionId: string, focus\?: string\) => invoke\('native:compact', \{ sessionId, focus \}[,)]/);
     expect(handler).toMatch(/name: IPC\.NATIVE_COMPACT, kind: 'handle',\s+handler: async \(\{ sessionId, focus \}, ctx\)/);
   });
 });

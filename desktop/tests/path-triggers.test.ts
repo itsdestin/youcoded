@@ -308,6 +308,16 @@ describe('path-scoped rules', () => {
 });
 
 describe('path-scoped rules with a bracket class', () => {
+  // With a regular expression, the many stars against one long name took longer than anyone would wait.
+  it('a name pattern with many stars and sets is read in one go', async () => {
+    const root = tmpRepo();
+    write(root, '.claude/rules/stars.md', `---\npaths:\n  - "src/${'*a'.repeat(30)}b.ts"\n  - "src/[!x]?[b-d]*.md"\n---\nStars.`);
+    const index = await buildTriggerIndex(root);
+    expect(index.match(path.join(root, 'src', `${'a'.repeat(200)}.ts`))).toEqual([]);
+    expect(index.match(path.join(root, 'src', `${'a'.repeat(200)}b.ts`)).length).toBe(1);
+    expect(['aac.md', 'xac.md', 'aae.md', 'aad-more.md'].map((name) => index.match(path.join(root, 'src', name)).length)).toEqual([1, 0, 0, 1]);
+  });
+
   it('an out-of-order range in paths: is matched literally instead of throwing', async () => {
     const root = tmpRepo();
     write(root, '.claude/rules/odd.md', '---\npaths:\n  - "src/[z-a]/**"\n---\nOdd rule.');

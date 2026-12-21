@@ -6,6 +6,7 @@ import path from 'path';
 import fs from 'fs';
 import https from 'https';
 import { log } from './logger';
+import { withoutInheritedSession } from './inherited-session-env';
 import { sha256Hex } from './file-digest';
 
 /**
@@ -1388,6 +1389,7 @@ export function startOAuthLogin(): OAuthLogin {
   // On an iPhone the sign-in runs in the box, on the same kind of worker a session there uses (claude-box.ts).
   const box = claudeBox();
   const worker = box ? box.startWorker(`sign-in-${Date.now()}`) as ChildProcess : spawn(nodePath, [workerPath], {
+    env: withoutInheritedSession(process.env), // WHY: same as session-manager.ts; the worker passes its environment on
     stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
     windowsHide: true,
   });

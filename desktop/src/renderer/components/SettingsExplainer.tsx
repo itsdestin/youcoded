@@ -36,6 +36,8 @@ export interface ExplainerSection {
   paragraphs?: string[];
   /** Bulleted list of items, each optionally led by a bold term. */
   bullets?: ExplainerBullet[];
+  /** A link under the paragraphs (the Antigravity notice's terms). */
+  link?: React.ReactNode;
 }
 
 interface Props {
@@ -72,6 +74,7 @@ export default function SettingsExplainer({ intro, sections }: Props) {
             {section.paragraphs?.map((p, j) => (
               <p key={j} className="text-xs text-fg-2 leading-relaxed mb-2 last:mb-0">{p}</p>
             ))}
+            {section.link && <p className="text-xs leading-relaxed">{section.link}</p>}
             {section.bullets && (
               <ul className={`space-y-1.5 ${section.paragraphs?.length ? 'mt-2' : ''}`}>
                 {section.bullets.map((b, j) => (

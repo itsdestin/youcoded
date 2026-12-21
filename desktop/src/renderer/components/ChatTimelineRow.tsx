@@ -39,6 +39,7 @@ import { TimelineEntryHint } from './TimelineEntryHint';
 import { archivedTooltip } from '../state/archive-boundary';
 import type { PromptAnswerResult } from '../state/prompt-input';
 import { sendAgain, discardUnsent } from '../state/submit-outgoing';
+import { isClaudeCode } from '../../shared/session-capabilities';
 
 /** What a row may call back into ChatView. Read through a ref at call time so
  *  a row that skipped rendering never holds a stale handler. */
@@ -106,7 +107,10 @@ function renderContent(p: Props): React.ReactNode {
           sendNote={entry.sendNote}
           onSendAgain={entry.sendNote && entry.sendId ? (() => {
             const act = p.actionsRef.current;
-            if (act) sendAgain({ sessionId, sendId: entry.sendId!, provider: p.provider === 'shell' ? undefined : p.provider, content: entry.message.content, attachments: entry.message.attachments, dispatch: act.dispatch });
+            // WHY named providers: a shell has no sends to retry, and a provider added later falls out here instead of taking Claude's retry path.
+            // Antigravity retries through native:send like native (a new send; never an automatic resend - sendAgain is the person's own button).
+            const retryProvider = p.provider === 'native' ? 'native' : p.provider === 'antigravity' ? 'antigravity' : isClaudeCode(p.provider) ? 'claude' : null;
+            if (act && retryProvider) sendAgain({ sessionId, sendId: entry.sendId!, provider: retryProvider, content: entry.message.content, attachments: entry.message.attachments, dispatch: act.dispatch });
           }) : undefined}
           // Discard only for a message the computer provably never got; Dismiss only for "not sure". Both are the person's own press, neither sends.
           onDiscard={entry.sendNote === 'not-sent' && entry.sendId ? (() => {

@@ -1775,6 +1775,30 @@ describe('openrouter:* sign-in channel parity', () => {
   });
 });
 
+describe('antigravity:* channel parity', () => {
+  const CONSTS: Record<string, string> = {
+    'antigravity:status': 'ANTIGRAVITY_STATUS', 'antigravity:sign-in': 'ANTIGRAVITY_SIGN_IN',
+    'antigravity:cancel-sign-in': 'ANTIGRAVITY_CANCEL_SIGN_IN', 'antigravity:sign-out': 'ANTIGRAVITY_SIGN_OUT', 'antigravity:install': 'ANTIGRAVITY_INSTALL',
+    'antigravity:plugin-status': 'ANTIGRAVITY_PLUGIN_STATUS', 'antigravity:plugin-install': 'ANTIGRAVITY_PLUGIN_INSTALL',
+    'antigravity:plugin-remove': 'ANTIGRAVITY_PLUGIN_REMOVE',
+  };
+  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
+  it('is invoked by preload and the remote shim, and registered by the table', () => {
+    for (const [type, name] of Object.entries(CONSTS)) {
+      expect(read('src', 'main', 'preload.ts'), type).toContain(`ipcRenderer.invoke(IPC.${name}`);
+      expect(read('src', 'renderer', 'remote-shim.ts'), type).toContain(`invoke('${type}'`);
+      expectTableEntry('antigravity', name, type);
+    }
+  });
+  // The Google page opens on the computer running YouCoded, and installing runs there too, so a visiting phone or browser is refused every
+  // verb; it may only READ the status (Destin, Q-phone-status 2026-12-18, "both").
+  it('a visiting phone or browser may read the status and is refused every other one', () => {
+    const src = read('src', 'main', 'ipc', 'antigravity.ts');
+    expect(src.match(/desktopOnly: true, refusal: \{ kind: 'reply'/g)).toHaveLength(7);
+    expect(src).toMatch(/name: IPC\.ANTIGRAVITY_STATUS, kind: 'handle',(?! desktopOnly)/);
+  });
+});
+
 describe('chatgpt:* channel parity', () => {
   const TYPES = ['chatgpt:status', 'chatgpt:sign-in', 'chatgpt:cancel-sign-in', 'chatgpt:sign-out'];
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));

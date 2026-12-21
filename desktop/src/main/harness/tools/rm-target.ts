@@ -18,7 +18,12 @@
 // the target from a reader (a script file, `eval`, base64) passes it by
 // construction. Same posture as guards.ts — honest friction, not a boundary.
 import * as path from 'path';
-import { tokenize, expandHome, homeVariable, commandIndex, splitHeredocs, inlineShellScript, baseName, SHELL_FEEDERS, type Op, type Word } from './shell-words';
+import {
+  tokenize, expandHome, homeVariable, commandIndex, splitHeredocs, inlineShellScript, baseName, fromHere, knownFolder, readAs, readingsOf, tooHardToRead,
+  SHELL_FEEDERS, type Op, type Reading, type Word,
+} from '../../../shared/shell-words';
+import { foldersAfter, onTheWayTo, wildcardPaths } from './wildcard-path';
+import { spend, withinLimit } from '../../../shared/work-limit';
 
 export interface RmTargetContext {
   /** The workspace (session) root. Removing it or any folder above it is protected. */
@@ -76,8 +81,12 @@ export function destructiveRmReason(command: string, ctx: RmTargetContext): stri
   return destructiveRmVerdict(command, ctx)?.reason ?? null;
 }
 
-export function destructiveRmVerdict(command: string, ctx: RmTargetContext): RmVerdict | null {
+export const destructiveRmVerdict = (command: string, ctx: RmTargetContext): RmVerdict | null => withinLimit(() => judgeRemovals(command, ctx), () => null);
+
+function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null {
   const win = (ctx.platform ?? process.platform) === 'win32';
+  // WHY null: a command nobody can read is stopped by the saved-permissions floor instead (shell-words.ts tooHardToRead).
+  if (tooHardToRead(command, !win)) return null;
   const P = win ? path.win32 : path.posix;
   const norm = (p: string) => { const r = P.resolve(p); return win ? r.toLowerCase() : r; };
   const home = norm(ctx.home);
@@ -97,13 +106,25 @@ export function destructiveRmVerdict(command: string, ctx: RmTargetContext): RmV
     return null;
   };
 
+  const namesOf = (p: string) => p.split(win ? /[\\/]/ : '/').filter((name) => name !== '');
+  const parents = (p: string): string[] => { const all = [p]; while (P.dirname(all.at(-1)!) !== all.at(-1)) all.push(P.dirname(all.at(-1)!)); return all.slice(0, -1); };
+  const fixed = [...new Set([...system, ...parents(home), ...parents(workspace)])].map(namesOf);
+  const onTheWay = { fixed: onTheWayTo(fixed) };
+  const dotglob = /dotglob|GLOBIGNORE/.test(command);
+  /** The protected folder a wildcard could stand for (`/et?`, `~/proj*` with the workspace in it), or null. */
+  const wildcardFolder = (word: Word, base: string | null): string | null =>
+    wildcardPaths(word, base, ctx.home, { fixed }, dotglob).find((p) => protectedReason(p) !== null) ?? null;
+
   /** Judge one target as literally written (variables already resolved or
    *  removed by the caller). `glob` marks unquoted glob characters. */
   const judgeLiteral = (value: string, glob: boolean[], tilde: boolean, recursive: boolean, base: string | null): RmVerdict | null => {
     let raw = value;
     let contentsOnly = false;
-    // `~/*/` and `dir/` name the same thing without the trailing slash.
-    while (value.length > 1 && /[\\/]$/.test(value)) { value = value.slice(0, -1); glob = glob.slice(0, -1); }
+    // `~/*/` and `dir/` name the same thing without the trailing slash. Cut once: one slash at a time copied the rest for each of them.
+    let length = value.length;
+    while (length > 1 && (value[length - 1] === '/' || value[length - 1] === '\\')) length--;
+    value = value.slice(0, length);
+    glob = glob.slice(0, length);
     if (glob.includes(true)) {
       const segs = value.split(win ? /[\\/]/ : '/');
       const last = segs[segs.length - 1];
@@ -126,10 +147,12 @@ export function destructiveRmVerdict(command: string, ctx: RmTargetContext): RmV
   };
 
   const judgeTarget = (word: Word, recursive: boolean, base: string | null): RmVerdict | null => {
+    spend(40 + 2 * word.value.length + (base?.length ?? 0) / 2);
     // `$PWD` / `${PWD}` is the current folder: read it as `.`.
     const pwd = word.value.match(/^(\$PWD|\$\{PWD(?::?[-?=+][^}]*)?\})(?=$|\/)/);
     const t: Word = pwd
       ? {
+          bare: word.bare && [true, ...word.bare.slice(pwd[0].length)],
           ...word,
           value: `.${word.value.slice(pwd[0].length)}`,
           glob: [false, ...word.glob.slice(pwd[0].length)],
@@ -149,7 +172,11 @@ export function destructiveRmVerdict(command: string, ctx: RmTargetContext): RmV
     // A leading $HOME / ${HOME} is the home folder, not an unknown.
     const hv = homeVariable(t.value);
     const unguarded = t.vars.filter((v) => !v.guarded && !(hv && v.start === 0));
-    if (unguarded.length === 0) return judgeLiteral(t.value, t.glob, t.tilde, recursive, base);
+    if (unguarded.length === 0) {
+      const why = t.loose ? null : judgeLiteral(t.value, t.glob, t.tilde, recursive, base); // a shortened list is not "everything inside"
+      const folder = why || !recursive ? null : wildcardFolder(t, base);
+      return folder ? { reason: `could remove ${protectedReason(folder)}: ${t.value} can stand for it`, kind: 'removal-unknown' } : why;
+    }
     // A bare variable (`rm "$f"`, `rm -f -- "$@"`) removes NOTHING when empty,
     // so it is never asked about. What is dangerous is text AFTER an empty
     // variable: `"$DIR"/` becomes `/`, `$X*` becomes `*`. Judge that empty
@@ -158,8 +185,10 @@ export function destructiveRmVerdict(command: string, ctx: RmTargetContext): RmV
     if (only) return null;
     let value = '';
     const glob: boolean[] = [];
+    let next = 0; // the variables are in order, so each is passed once
     for (let i = 0; i < t.value.length; i++) {
-      if (unguarded.some((v) => i >= v.start && i < v.end)) continue;
+      while (next < unguarded.length && i >= unguarded[next].end) next++;
+      if (next < unguarded.length && i >= unguarded[next].start) continue;
       value += t.value[i];
       glob.push(t.glob[i]);
     }
@@ -170,23 +199,29 @@ export function destructiveRmVerdict(command: string, ctx: RmTargetContext): RmV
     return { reason: `${why.reason} if ${names} is empty (the command reads ${t.value})`, kind: why.kind === 'removal' ? 'removal-if-empty' : why.kind };
   };
 
-  const analyse = (source: string, startBase: string | null): RmVerdict | null => {
+  const analyse = (source: string, startBase: readonly string[], reading: Reading): RmVerdict | null => {
     // Heredoc bodies are text unless a shell runs them (review N9).
     const { text, bodies } = splitHeredocs(source);
-    const { tokens, nested } = tokenize(text, !win);
+    const { tokens, nested } = tokenize(text, !win, reading);
     // Where relative targets resolve: the shell's folder, moved by any `cd`
-    // earlier in the line. null = moved somewhere a reader cannot know.
+    // earlier in the line. Empty = moved somewhere a reader cannot know; several =
+    // a wildcard (`cd ~/proj*`) could stand for any of them, the first as typed.
     // `( … )` is a subshell: a cd inside it does not outlive the `)`.
-    let base: string | null = startBase;
-    const stack: Array<string | null> = [];
+    let bases = startBase;
+    const stack: Array<readonly string[]> = [];
     let words: Word[] = [];
     // Variables this line set to a fresh temp folder (`tmp=$(mktemp -d)`):
     // `cd "$tmp" && rm -rf *` then clears that temp folder, a known place —
     // the everyday idiom must not read as "a folder that can't be known".
     const tempVars = new Set<string>();
     const runCommand = (): RmVerdict | null => {
-      const cmd = words;
+      const typed = words;
       words = [];
+      // `/bin/r?` runs rm, and so does `>/dev/null rm`.
+      for (const cmd of readAs(typed, REMOVERS)) { const why = runForm(cmd); if (why) return why; }
+      return null;
+    };
+    const runForm = (cmd: Word[]): RmVerdict | null => {
       for (const a of cmd) {
         const m = a.value.match(/^([A-Za-z_][A-Za-z0-9_]*)=\$\(mktemp(\s[^)]*)?\)$/);
         if (m) tempVars.add(m[1]);
@@ -198,26 +233,27 @@ export function destructiveRmVerdict(command: string, ctx: RmTargetContext): RmV
       // `bash -c 'rm -rf ~'`, `sudo sh -c -- '…'`, `eval "…"`: the script is a
       // command line of its own, run from this folder (review N1).
       const script = inlineShellScript(name, args);
-      if (script !== null) return analyse(script, base);
+      if (script !== null) return analyse(script, bases, reading);
       if (CHANGE_DIR.has(name)) {
         const dest = args.find((a) => !a.value.startsWith('-') || a.value === '-');
-        if (name === 'popd' || dest?.value === '-') base = null; // the previous folder is not in the text
-        else if (!dest) base = ctx.home;
-        else {
+        const tempName = dest?.value.match(/^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/)?.[1];
+        if (name === 'popd' || dest?.value === '-') bases = []; // the previous folder is not in the text
+        else if (!dest) bases = [ctx.home];
+        else if (tempName && tempVars.has(tempName)) bases = [P.resolve(P.sep, 'tmp', `mktemp-${tempName}`)];
+        else if (dest.vars.length > 0 || dest.subs.length > 0) {
           const to = expandHome(dest.value, dest.tilde, ctx.home);
-          const unknown = (dest.vars.length > 0 || dest.subs.length > 0) && to === dest.value;
-          const tempName = dest.value.match(/^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/)?.[1];
-          if (tempName && tempVars.has(tempName)) base = P.resolve(P.sep, 'tmp', `mktemp-${tempName}`);
-          else if (unknown) base = null;
-          else if (base !== null || P.isAbsolute(to)) base = P.resolve(base ?? ctx.cwd, to);
-        }
+          bases = to === dest.value && !/^\$(?:PWD|\{PWD\})(?=$|\/)/.test(to) ? [] : bases.flatMap((base) => knownFolder(P.resolve(base, fromHere(to, false))) ?? []);
+        } else bases = foldersAfter(dest, bases, ctx.home, onTheWay, dotglob, P);
         return null;
       }
-      if (!REMOVERS.has(name)) return null;
-      let recursive = false;
+      // `find ~ -type f -delete` removes what it starts in. Once it names or picks what goes (`-name '*.log'`), that is what it removes.
+      const search = name === 'find' && args.some((a) => a.value === '-delete') && !args.some((a) => /^-(?!delete$|type$|maxdepth$|mindepth$|depth$|xdev$|mount$|print0?$|[HLPdf]$)[a-z]/i.test(a.value));
+      if (!REMOVERS.has(name) && !search) return null;
+      let recursive = search;
       let endOfFlags = false;
       const targets: Word[] = [];
-      for (const a of args) {
+      const firstFlag = args.findIndex((a) => /^-[^HLP]/.test(a.value));
+      for (const a of search ? args.slice(0, firstFlag) : args) {
         if (!endOfFlags && a.value === '--') { endOfFlags = true; continue; }
         if (!endOfFlags && (a.value.startsWith('-') || (win && /^\/[a-z]$/i.test(a.value)))) {
           if (isRecursiveFlag(a.value)) recursive = true;
@@ -226,8 +262,11 @@ export function destructiveRmVerdict(command: string, ctx: RmTargetContext): RmV
         targets.push(a);
       }
       for (const t of targets) {
-        const why = judgeTarget(t, recursive, base);
-        if (why) return why;
+        for (const [i, base] of (bases.length > 0 ? bases : [null]).entries()) {
+          const why = judgeTarget(t, recursive, base);
+          if (why && i > 0 && why.kind === 'removal') return { reason: why.reason.replace(/^removes/, 'could remove'), kind: 'removal-unknown' }; // only if the wildcard led there
+          if (why) return why;
+        }
       }
       return null;
     };
@@ -236,23 +275,29 @@ export function destructiveRmVerdict(command: string, ctx: RmTargetContext): RmV
       if (!op) { words.push(tok as Word); continue; }
       const why = runCommand();
       if (why) return why;
-      if (op === '(') stack.push(base);
-      else if (op === ')' && stack.length) base = stack.pop()!;
+      if (op === '(') stack.push(bases);
+      else if (op === ')' && stack.length) bases = stack.pop()!;
     }
     const last = runCommand();
     if (last) return last;
     // Substitutions run as commands of their own, from the same folder.
     for (const inner of nested) {
-      const why = analyse(inner, startBase);
+      const why = analyse(inner, startBase, reading);
       if (why) return why;
     }
     for (const h of bodies) {
       if (!SHELL_FEEDERS.has(h.feeder)) continue;
-      const why = analyse(h.body, startBase);
+      const why = analyse(h.body, startBase, reading);
       if (why) return why;
     }
     return null;
   };
 
-  return analyse(command, ctx.shellCwd ?? ctx.cwd);
+  for (const reading of readingsOf(command)) {
+    const why = analyse(command, [ctx.shellCwd ?? ctx.cwd], reading);
+    // `rm -rf !(dist)` leaves one folder, so it is never said for certain that everything goes.
+    if (why && reading === 'bash-extglob') return { reason: why.reason.replace(/^removes/, 'could remove'), kind: why.kind === 'removal' ? 'removal-unknown' : why.kind };
+    if (why) return why;
+  }
+  return null;
 }

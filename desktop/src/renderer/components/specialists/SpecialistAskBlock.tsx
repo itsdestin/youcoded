@@ -62,6 +62,16 @@ export function SpecialistAskBlock({ segment, sessionId, specialistName, compact
   }
 
   const requestId = segment.requestId!;
+  // WHY no buttons here for Antigravity: what is being approved (the whole command, every argument) and a question's choices are drawn by
+  // the card at the bottom of the chat only. Yes beside a short summary would approve what the person has not seen.
+  if (requestId.startsWith('agy:')) {
+    return (
+      <div data-testid="nested-ask" className={compact ? 'space-y-1' : 'border-t border-edge/60 bg-canvas/40'}>
+        {compact && leading}
+        <p className={`${compact ? 'text-2xs leading-snug' : 'px-3 py-2 text-xs'} text-fg-muted`}>Answer at the bottom of the chat.</p>
+      </div>
+    );
+  }
   // Destin's 2026-08-26/27 copy review: the outside-the-folder note is now a
   // full sentence, so the name lands MID-sentence — "The specialist" would
   // read as a capitalised stranger there. Same name, sentence-case default.

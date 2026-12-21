@@ -1,9 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { createRequire } from 'module';
 import path from 'path';
+import fs from 'fs';
+import os from 'os';
+import { spawnSync } from 'child_process';
 
 const require = createRequire(import.meta.url);
-const { applyAppHooks } = require('../scripts/install-hooks.js');
+const { applyAppHooks, stageHookScripts } = require('../scripts/install-hooks.js');
 
 // WHY: write-guard.sh was removed from the app. A registration left in a
 // user's settings.json would point at a missing script and fail on every
@@ -89,5 +92,22 @@ describe('applyAppHooks leaves a user\'s own hooks alone', () => {
     const post = JSON.stringify(settings.hooks.PostToolUse);
     expect(post).toContain('mine.sh');
     expect(post).not.toContain('/old/title-update.sh');
+  });
+});
+
+describe('stageHookScripts', () => {
+  it('the staged hooks run in a home folder that declares its JavaScript as modules', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-hooks-home-'));
+    try {
+      fs.writeFileSync(path.join(home, 'package.json'), '{"type":"module"}');
+      const stableDir = path.join(home, '.claude', 'youcoded-hooks');
+      expect(stageHookScripts({ stamp: '1', stableDir }).hookDir).toBe(stableDir);
+      for (const name of ['relay.js', 'relay-blocking.js']) {
+        // Without the app's private socket name each one ends at once, saying nothing.
+        const { CLAUDE_DESKTOP_PIPE: _none, ...env } = process.env;
+        const run = spawnSync(process.execPath, [path.join(stableDir, name)], { env, input: '{}', encoding: 'utf8' });
+        expect({ name, status: run.status, stderr: run.stderr }).toEqual({ name, status: 0, stderr: '' });
+      }
+    } finally { fs.rmSync(home, { recursive: true, force: true, maxRetries: 3 }); }
   });
 });

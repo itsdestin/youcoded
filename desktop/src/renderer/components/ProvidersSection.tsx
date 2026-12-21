@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 // WHY: phone wording for the remove-key question (2026-11-01 phone test).
 import { deviceNoun } from '../platform';
 import React from 'react';
@@ -573,10 +573,20 @@ function ProviderForm({ initial, onDone, onCancel }: {
   // editing, an empty box keeps the saved key.
   const keyRequired = choice !== null && choice.kind !== 'other' && !(editing && initial?.hasKey);
 
+  // WHY: the form is the last card of a page that usually already fills the window, and picking a service is what makes it grow: without
+  // this the key box and the button appeared out of sight. Only after a pick, so opening a saved provider moves nothing.
+  const lastRowRef = useRef<HTMLDivElement>(null);
+  const [picks, setPicks] = useState(0);
+  useEffect(() => {
+    // Feature-checked: jsdom has no scrollIntoView.
+    if (picks > 0) lastRowRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [picks]);
+
   const pick = (next: string) => {
     const c = choiceFor(next);
     if (!c) return false;
     setValue(next);
+    setPicks((n) => n + 1);
     setError(null);
     // U1 + review-1#R-3 ("name should default to service + API Key"): the name fills
     // itself from what was picked, until the user types one.
@@ -693,7 +703,7 @@ function ProviderForm({ initial, onDone, onCancel }: {
 
           {/* Guide "Buttons": a step's row ends with one filled button, outlined way
               back beside it, both at the right. */}
-          <div className="flex justify-end gap-2 pt-1">
+          <div ref={lastRowRef} className="flex justify-end gap-2 pt-1 scroll-mb-6">
             <Button variant="secondary" size="sm" onClick={onCancel}>Cancel</Button>
             <Button size="sm" onClick={() => void submit()} disabled={busy}>
               {busy ? 'Checking…' : editing ? 'Save' : 'Add provider'}

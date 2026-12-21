@@ -4,6 +4,9 @@ import { nativeStartupBlocked, type NativeStartupState } from '../../../shared/n
 import type { SessionLive } from '../../../shared/session-live-types';
 import { MARKETPLACE_API_HOST } from '../../state/marketplace-api-client';
 import type { ChatGptAccountStatus } from '../../../shared/chatgpt-types';
+import type { AgyAccountStatus } from '../../../shared/agy-account-types';
+import type { AgyReporterStatus } from '../../../shared/agy-notice';
+import { formatAgyError } from '../../../shared/agy-errors';
 import type { ClaudeAccountStatus } from '../../../shared/claude-account-types';
 import type { TranscriptEvent } from '../../../shared/types';
 import type { MockStore } from './mock-store';
@@ -58,6 +61,7 @@ import type { StructuredPatchHunk } from '../../../shared/types';
 // rule rather than a lookalike (it used to grey the last two words, full stop).
 import { splitAtLastSentenceEnd } from '../../../shared/voice-types';
 import { buildCatalog, buildStressCatalog } from './fixtures/marketplace/catalog';
+import { WORKBENCH_AGY_ROWS } from './fixtures/agy-models';
 import { WORKBENCH_INTEGRATIONS, type WorkbenchIntegration } from './fixtures/marketplace/integrations';
 // `?guide=tip:<id>` (below): fire one first-run tip on demand for a photograph.
 import { triggerTip } from '../../components/guide/tips';
@@ -162,7 +166,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'performance.get', 'performance.set',
   // G-1 — real backend as of 2026-08-28; hand-written so the gallery's Bash
   // cards keep their fixture state instead of talking to a real process.
-  'native.killShell', 'on.shellEvent',
+  'native.killShell', 'on.shellEvent', 'on.agySideUpdate',
   // admin-password (2026-09-26) — real backend on all five surfaces
   // (permission-broker.ts's password kind, admin-password-service.ts,
   // ipc-handlers/preload/remote-shim/remote-server);
@@ -527,6 +531,8 @@ const NAMESPACES = [
   // Sign in with ChatGPT (design 2026-09-04) — real on all five surfaces since
   // the backend design of 2026-09-05; typed by shared/chatgpt-types.ts.
   'chatgpt',
+  // Antigravity's Google sign-in (antigravity:* in main).
+  'antigravity',
   // YouCoded Pages (Phase 1 shell) — no real backend yet, registered in mock-only.ts.
   'pages',
   // Web search keys (Tavily / Exa). Real channels (search:* in main); the fake
@@ -866,6 +872,29 @@ function chatgptUsageFixture() {
   };
 }
 
+/** The Antigravity plan's limits, as `agy usage --json` reads them. Groups, names and numbers are the recording's
+ *  (tests/fixtures/agy/usage.json: Gemini 96% / 95% left → 4% / 5% used; the other group untouched, so no reset time); only the reset
+ *  times move with the clock so the bars never read "resetting".
+ *  Where they come from, as in the real app: main holds none at launch (no chat has run), so status:data carries none; the Antigravity card
+ *  asks main for a reading when it opens signed in (providers.refreshAgyUsage below), and that answer is what it draws.
+ *  `?agyUsage=none` = no reading comes (an older agy); `?agyUsage=limit` = the Gemini 5-hour limit used up;
+ *  `?agyUsage=held` = numbers already on status:data at launch (a chat ran earlier). */
+function agyUsagePin(): string | null {
+  return typeof location !== 'undefined' ? new URLSearchParams(location.search).get('agyUsage') : null;
+}
+function agyUsageFixture() {
+  const pin = agyUsagePin();
+  if (pin === 'none') return null;
+  const gemini = ['Gemini 4 Neon', 'Gemini 4 Carbon', 'Gemini 4 Hydrogen', 'Orchestrator (Neon)', 'Orchestrator (Carbon)', 'Orchestrator (Argon)'];
+  return [
+    { name: 'Gemini Models', models: gemini,
+      five_hour: { utilization: pin === 'limit' ? 100 : 4, resets_at: new Date(Date.now() + 4 * 3_600_000 + 22 * 60_000).toISOString() },
+      seven_day: { utilization: 5, resets_at: new Date(Date.now() + 4 * 86_400_000 + 3 * 3_600_000).toISOString() } },
+    { name: 'Claude and GPT models', models: ['Claude Opus 5.5', 'Claude Sonnet 5.5'],
+      five_hour: { utilization: 0, resets_at: '' }, seven_day: { utilization: 0, resets_at: '' } },
+  ];
+}
+
 /** `?openrouter=<state>` — what the OpenRouter key looks like to the card:
  *  verified | rejected | expired | wrong-type | unchecked | none. Absent = the
  *  fixture as it always was (no key reported), so no other deck's baseline
@@ -895,6 +924,9 @@ function chatgptPlanPin(): string | null {
   return (typeof location !== 'undefined' && new URLSearchParams(location.search).get('chatgpt')) || null;
 }
 
+/** Antigravity's first-use notice: already accepted, unless `?agyNotice=needed`. */
+let agyNoticeDone = false;
+const agyNoticeNeeded = () => !agyNoticeDone && typeof location !== 'undefined' && new URLSearchParams(location.search).get('agyNotice') === 'needed';
 function statusBarFixtureFor(scenario: string): { usage: unknown; sessionStatsMap: Record<string, unknown> } | null {
   // Every other scenario used to return null here (no status:data push at all).
   // It now pushes an empty Claude side so the ChatGPT windows can ride along;
@@ -1146,9 +1178,17 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     },
 
     create: async (opts) => {
+      // `?agyNotice=needed`: refused until the first-use notice is accepted, as main does (agy/manager.ts requireNotice).
+      if (opts.provider === 'antigravity' && agyNoticeNeeded()) {
+        if (!opts.agyNoticeAccepted) throw new Error(formatAgyError('notice-required', 'The notice about Antigravity chats has not been accepted on this computer.', 'plugin'));
+        agyNoticeDone = true;
+      }
       // Admission belongs to creation, just like the desktop backend. A race
       // fixture must deny BEFORE it emits a session-created event or adds a row.
       if (opts.resumeSessionId && leaseHolder && !leaseReleased) return { status: 'lease-denied', device: leaseHolder };
+      // The same refusals main sends, so `?antigravity=signed-out|not-installed` also shows a start that fails.
+      if (opts.provider === 'antigravity' && agyStatus.state === 'signed-out') throw new Error(formatAgyError('auth-required', 'Antigravity says you need to sign in.'));
+      if (opts.provider === 'antigravity' && agyStatus.state === 'not-installed') throw new Error(formatAgyError('not-installed', 'Antigravity (agy) is not installed on this computer.'));
       // Deterministic-ish id without Date.now(): the store's length is enough
       // to keep ids unique within a page, and stable across reloads.
       const id = `wb-new-${store.getState().sessions.length + 1}`;
@@ -1463,6 +1503,38 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     },
   };
 
+  // Antigravity's Google sign-in: `?antigravity=signed-out|not-installed|unknown` pins the card; `?signIn=waiting|failed` works as for Claude Code.
+  const agyPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('antigravity') : null;
+  // `?agyInstallHere=0` = a system Google ships no installer for, where YouCoded links Google's install page instead of installing it.
+  const agyInstallHere = typeof location === 'undefined' || new URLSearchParams(location.search).get('agyInstallHere') !== '0';
+  let agyStatus: AgyAccountStatus = { state: agyPin === 'signed-out' || agyPin === 'not-installed' || agyPin === 'unknown' ? agyPin : 'signed-in', ...(agyInstallHere ? { installHere: true as const } : {}) };
+  let agyTimer: ReturnType<typeof setTimeout> | null = null;
+  // YouCoded's plugin inside Antigravity: there by default; `?agyPlugin=removed|waiting` pins "removed" and "comes with the first chat".
+  const pluginPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('agyPlugin') : null;
+  let agyPlugin: AgyReporterStatus = { accepted: pluginPin !== 'waiting', installed: pluginPin === null, enabled: pluginPin === null };
+  const antigravity = {
+    status: async () => agyStatus,
+    signIn: async () => {
+      if (agyTimer) clearTimeout(agyTimer);
+      agyStatus = { state: 'signed-out', signingIn: true };
+      if (signInPin === 'failed') agyTimer = setTimeout(() => { agyStatus = { state: 'signed-out', signInFailed: 'Antigravity ended the sign-in before it finished.' }; }, 300);
+      else if (signInPin !== 'waiting') agyTimer = setTimeout(() => { agyStatus = { state: 'signed-in' }; }, 2500);
+      return true;
+    },
+    cancelSignIn: async () => { if (agyTimer) clearTimeout(agyTimer); agyTimer = null; agyStatus = { state: 'signed-out' }; return true; },
+    signOut: async () => { if (store.refuseWrites) return false; agyStatus = { state: 'signed-out' }; return true; },
+    // Google's installer, faked: `?agyInstall=fail` answers with the installer's own words, as main does.
+    install: async (_opts?: { noticeAccepted?: boolean }) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      if (new URLSearchParams(location.search).get('agyInstall') === 'fail') return { success: false, error: 'Fatal: Could not connect to the release server to download the manifest. Please check your internet connection or firewall settings.' };
+      agyStatus = { state: 'signed-out', installHere: true };
+      return { success: true };
+    },
+    pluginStatus: async () => agyPlugin,
+    installPlugin: async () => { if (store.refuseWrites) return { ok: false as const, reason: 'failed' as const }; agyPlugin = { accepted: true, installed: true, enabled: true }; return { ok: true as const }; },
+    removePlugin: async () => { if (store.refuseWrites) return { ok: false as const, reason: 'failed' as const }; agyPlugin = { accepted: true, installed: false, enabled: false }; return { ok: true as const }; },
+  };
+
   // Card #236 (MOCK_ONLY): the app's own connection check. `?online=0` = offline.
   const network = {
     check: async () => ({ online: typeof location === 'undefined' || new URLSearchParams(location.search).get('online') !== '0' }),
@@ -1519,6 +1591,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   const sameAddress = sameEndpoint;
   let refreshes = 0;
   const providers: Ns<'providers'> = {
+    // WHY its own answer (final review M11): the catch-all answers [], which is not this channel's shape (a status, or null when no
+    // import has run). Nothing draws it yet; null is what a computer that never imported into Antigravity answers.
+    agySkillsStatus: async () => null,
     // The ChatGPT row is keyless: `ready` IS "signed in", derived here so the
     // picker, the Settings row and the runtime selector never disagree.
     list: async () => store.getState().providers.map((p) => {
@@ -1549,7 +1624,11 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       }
       return p;
     }),
-    catalog: async () => store.getState().catalog,
+    // What main answers (agy/manager.ts refreshUsage): a reading while signed in, else what it holds (none here).
+    // WHY written out: the catch-all would answer [] — no reading at all.
+    refreshAgyUsage: async () => (agyStatus.state === 'signed-in' ? agyUsageFixture() : null),
+    // The real reply carries Antigravity's own rows after the others (main/agy/catalog-rows.ts); a few fake ones keep the picker's rows drawable here.
+    catalog: async () => [...store.getState().catalog, ...WORKBENCH_AGY_ROWS],
     upsert: async (config: any) => {
       if (store.refuseWrites) throw new Error('refused');
       const id = config.id ?? `pv-${Math.random().toString(36).slice(2, 8)}`;
@@ -2212,6 +2291,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     send: async (sessionId: string, text: string, _attachments?: string[]) => {
       if (store.refuseWrites) return { status: 'failed', reason: 'not-live' };
       if (sessionId === 'wb-2' && nativeStartupBlocked(startup)) return { status: 'failed', reason: 'initializing' };
+      // `?sendRefused=<reason>`: every send is turned down for that reason, so its notice and the message kept in the box can be seen.
+      const refused = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sendRefused') : null;
+      if (refused) return { status: 'failed', reason: refused as 'card-waiting' };
       // `?queueSends=1`: answer as if the assistant were busy, so typed messages
       // wait in the strip above the message box (Send now / Edit / Cancel).
       // WHY a switch: the strip is renderer-local and a restored chat copy
@@ -2297,6 +2379,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
         ? { path: id, text: '# Workspace\n\n…\n\n[Outlined to fit]', full: '# Workspace\n\nAlways check your work.', truncated: true }
         : kind === 'project' && id === '/workspace/repo/CLAUDE.md'
           ? { path: id, text: '# Project\n\nFollow the task.', full: '# Project\n\nFollow the task.', truncated: false }
+          // An Antigravity chat's files (fixtures/agy-session-context.ts): whole, as Antigravity's panel never shows a cut.
+          : (kind === 'project' || kind === 'user') && /\/(GEMINI|AGENTS)\.md$/.test(id ?? '')
+            ? { path: id!, text: `# ${id!.split('/').slice(-2).join('/')}\n\n- Answer briefly.\n- Ask before deleting anything.`, full: `# ${id!.split('/').slice(-2).join('/')}\n\n- Answer briefly.\n- Ask before deleting anything.`, truncated: false }
           : kind === 'project' ? CONTEXT_TEXT.project
         : kind === 'user' ? CONTEXT_TEXT.user
           : CONTEXT_TEXT.skills[id ?? ''];
@@ -3735,6 +3820,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
         cb({
           usage: fixture.usage,
           chatgptUsage: chatgptUsageFixture(),
+          agyUsage: agyUsagePin() === 'held' ? agyUsageFixture() : null, // see agyUsageFixture: none held at launch by default
+          agyNotice: { needed: agyNoticeNeeded(), plugin: true },
           announcement: announcementSwitch(),
           updateStatus: updateStatusSwitch(),
           syncWarnings: [],
@@ -3838,6 +3925,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // on Ns<'on'> yet (no real channel) — attached separately so the typed
   // members above stay compiler-checked.
   (on as any).specialistEvent = (cb: (e: any) => void) => { specialistSubs.add(cb); return () => { specialistSubs.delete(cb); }; };
+  (on as any).agySideUpdate = (_cb: (e: any) => void) => () => {}; // no Antigravity chat exists in the workbench
   (on as any).shellEvent = (cb: (e: any) => void) => { shellSubs.add(cb); return () => { shellSubs.delete(cb); }; };
 
   // `theme` is absent from useIpc.ts entirely, so NONE of this is
@@ -4332,7 +4420,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       store.getState().sessions.forEach((x: any, i: number) => { perSession[x.id] = { status: colours[i] ?? 'gray' }; });
       return { anyNeedsAttention: true, perSession };
     } } } : {}),
-    skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, openrouter, claudeCode, network, search, performance: perfMock,
+    skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, antigravity, openrouter, claudeCode, network, search, performance: perfMock,
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
     pages: createPagesMock(activeScenario),
     office: createOfficeMock(activeScenario === 'empty'),
@@ -4639,27 +4727,39 @@ function createPagesMock(scenario: string): PagesBridge {
       }
       // WHY (2026-10-21, `shoot --check` failed once under heavy load, then passed): the `#menu-open` screen opens the
       // kit's dropdown INSIDE the page frame on the frame's load event, after the screen already counts as showing. A
-      // busy machine let the check press Escape before the list was open, so Escape closed the whole page. Opening the
-      // list focuses the frame (page-kit.ts openFor), so hold the picture until the frame has focus (cap 8 s).
+      // busy machine let the check press Escape before the list was open, so Escape closed the whole page. The screen's
+      // `frameReady` waits for the list; this hold waits for the page to say it has the keyboard, so Escape goes to the list.
+      // WHY the app gives the focus (2026-12-16): Chrome refuses it to a sandboxed page nobody has pressed in yet, however
+      // often the page asks, so waiting for the page to take it ran out every time. A person's press gives it the same way.
       if (id === 'page-kit-pieces' && (page?.data as { demoMenu?: string } | null)?.demoMenu) {
         const w = window as unknown as { __shootInflight?: number; __shootHoldUntil?: number };
         if (typeof w.__shootInflight === 'number') {
           w.__shootInflight += 1;
-          // WHY 30 s, not 8 (2026-10-22): the frame retries its own focus for up to 30 s (kit-pieces-page.ts), and this hold
-          // ends the moment focus lands, so the longer cap costs nothing on a quiet machine but covers a very busy one.
+          // WHY 30 s, not 8 (2026-10-22): this hold ends the moment the page has the keyboard, so the long cap only matters on a very busy machine.
           w.__shootHoldUntil = performance.now() + 30000;
-          const until = performance.now() + 30000;
-          // WHY the app hands the frame focus (2026-12-16): since Chrome 159 an embedded page cannot take keyboard focus by itself
-          // until a person has clicked in it, so this demo (which opens the list without a click) never got it and every run waited
-          // the full 30 s. A person's click does this in real use. On the frame's `load`: its list has just been opened by then.
-          const handFocus = (e: Event) => { if (e.target instanceof HTMLIFrameElement) e.target.focus(); };
-          document.addEventListener('load', handFocus, true);
-          const poll = () => {
-            if (document.activeElement?.tagName !== 'IFRAME' && performance.now() < until) { setTimeout(poll, 50); return; }
-            document.removeEventListener('load', handFocus, true);
-            w.__shootHoldUntil = 0; w.__shootInflight = (w.__shootInflight ?? 1) - 1;
+          // (Merge: this replaces master's 2026-12-16 focus-on-load hand-off, which the paragraph below explains loses the focus.)
+          // WHY the app gives the focus when the PAGE asks, and the hold ends when the page says it has the keyboard
+          // (2026-12-18, the flake's cause, reproduced 3/3 by focusing the frame the moment it was inserted): a focus given
+          // before the sandboxed page's own document has replaced the frame's first blank one is lost — this side still sees
+          // the frame focused (the old "until activeElement is the IFRAME" ended here), the page never gets the keyboard, and
+          // its list stays open with the keyboard on its body for the whole 30 s. The page asks only once it has loaded and
+          // only while it lacks the keyboard (kit-pieces-page.ts), so this never blurs a frame whose list holds the keyboard.
+          // WHY blur first: focusing an element that is already focused does nothing, and a lost focus looks focused here.
+          // WHY at most every 500 ms: the page asks every 100 ms, so an ask already on its way when the focus arrives must not
+          // blur the frame again (that would close the list it just opened); a real loss is still answered half a second later.
+          let held = true, lastGive = -Infinity;
+          const release = () => { if (!held) return; held = false; window.removeEventListener('message', heard); w.__shootHoldUntil = 0; w.__shootInflight = (w.__shootInflight ?? 1) - 1; };
+          const heard = (e: MessageEvent) => {
+            const type = (e.data as { type?: unknown } | null)?.type;
+            if (type !== 'yc-workbench-frame-keyboard' && type !== 'yc-workbench-frame-wants-keyboard') return;
+            const frame = [...document.querySelectorAll('iframe')].find((f) => f.contentWindow === e.source);
+            if (!frame) return;
+            if (type === 'yc-workbench-frame-keyboard') { release(); return; }
+            if (document.activeElement !== frame) { frame.focus(); lastGive = performance.now(); }
+            else if (performance.now() - lastGive >= 500) { frame.blur(); frame.focus(); lastGive = performance.now(); }
           };
-          setTimeout(poll, 50);
+          window.addEventListener('message', heard);
+          setTimeout(release, 30000);
         }
       }
       return page

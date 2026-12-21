@@ -35,6 +35,14 @@ describe('SessionTerminal', () => {
     expect(mounts.live).toBe(1);
   });
 
+  it('an Antigravity session has no PTY, so it mounts no terminal in chat view and one when terminal view is first selected', () => {
+    const { queryByTestId, rerender, getByTestId } = render(<SessionTerminal sessionId="a1" provider="antigravity" visible={false} />);
+    expect(queryByTestId('terminal')).toBeNull();
+    expect(mounts.count).toBe(0);
+    rerender(<SessionTerminal sessionId="a1" provider="antigravity" visible={true} />);
+    expect(getByTestId('terminal')).toBeTruthy();
+  });
+
   it('a Claude Code session mounts its terminal at once, hidden or not', () => {
     const { getByTestId } = render(<SessionTerminal sessionId="c1" provider="claude" visible={false} />);
     expect(getByTestId('terminal').getAttribute('data-session')).toBe('c1');

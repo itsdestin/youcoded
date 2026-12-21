@@ -19,13 +19,19 @@
 import * as os from 'os';
 import * as path from 'path';
 import {
-  tokenize, expandHome, commandIndex, splitHeredocs, inlineShellScript, baseName,
-  SHELL_FEEDERS, type Op, type Word,
-} from './shell-words';
-import { isProtectedConfigPath, isProtectedConfigDir, mentionsProtectedConfig } from './protected-config';
+  tokenize, expandHome, commandIndex, fromHere, splitHeredocs, inlineShellScript, baseName, readAs, readingsOf,
+  runsUnreadText, tooHardToRead, wordTail, SHELL_FEEDERS, type Op, type Reading, type Word,
+} from '../../../shared/shell-words';
+import { homeForms, isProtectedConfigPath, isProtectedConfigDir, mentionsProtectedConfig, PROTECTED_PLACES } from './protected-config';
+import { foldersAfter, onTheWayTo, wildcardPaths, type WildcardPlaces } from './wildcard-path';
+import { spend, withinLimit } from '../../../shared/work-limit';
 
-export type BashProtectedVerdict = 'write' | 'check';
+export type BashProtectedVerdict = 'write' | 'check' | 'unread';
 interface Ctx { cwd: string; shellCwd?: string; home: string }
+/** What stays the same for one whole command. `seen` holds each word's answer, `folders` where each folder really is. */
+interface Run extends Ctx { homes: string[]; reading: Reading; places: WildcardPlaces; onTheWay: WildcardPlaces; dotglob: boolean; seen: Map<string, boolean>; folders: Map<string, string | null> }
+/** Where the shell may be. The first is the folder as typed; the others are what a wildcard in a `cd` could stand for. Empty: unknown. */
+type Folders = readonly string[];
 
 /** Commands that only look. Anything here is let through UNLESS a flag below makes it write or run something. */
 const READERS = new Set([
@@ -54,7 +60,7 @@ const FEEDERS = new Set(['xargs', 'parallel']);
 /** A sed script that only prints, deletes or quits on a range, or makes one plain substitution. */
 const PLAIN_SED = /^(?:\d+|\$)?(?:,(?:\d+|\$))?!?[pdq=]$|^s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1[gIiMmp0-9]*$/;
 
-const REDIRECT = /^(?:\d+|&)?(>>?\|?|<>)(.*)$/;
+const REDIRECT = /^((?:\d+|&)?(?:>>?\|?|<>))(.*)$/;
 const HEREDOC_WORD = /^\d*<<-?/;
 
 /** A reader that carries a flag which makes it write or run something is treated like a writer:
@@ -104,38 +110,67 @@ function unwrapClobber(text: string): string {
 }
 
 /** Run the whole analysis for one command text. */
-function analyse(source: string, startBase: string | null, ctx: Ctx, depth: number, found: { write: boolean; check: boolean; inProtectedDir: boolean }): void {
-  if (depth > 6 || found.write) return;
+function analyse(source: string, startBase: Folders, ctx: Run, found: { write: boolean; check: boolean; inProtectedDir: boolean }): void {
+  if (found.write) return;
   const { text, bodies } = splitHeredocs(source);
-  const { tokens, nested } = tokenize(unwrapClobber(text), process.platform !== 'win32');
-  let base: string | null = startBase;
-  const stack: Array<string | null> = [];
+  const { tokens, nested } = tokenize(unwrapClobber(text), process.platform !== 'win32', ctx.reading);
+  let bases: Folders = startBase;
+  const stack: Folders[] = [];
   let words: Word[] = [];
 
-  const resolve = (w: { value: string; tilde: boolean }): string | null => {
-    const v = expandHome(w.value, w.tilde, ctx.home);
-    if (/[$`]/.test(v)) return null;
-    if (path.isAbsolute(v)) return v;
-    return base === null ? null : path.resolve(base, v);
+  /** Every path the word may be; empty when it cannot be known. */
+  const resolve = (w: { value: string; tilde: boolean }): string[] => {
+    const v = expandHome(fromHere(w.value, w.tilde), w.tilde, ctx.home);
+    if (/[$`]/.test(v)) return [];
+    spend(40);
+    return path.isAbsolute(v) ? [v] : bases.map((folder) => { spend((folder.length + v.length) / 2); return path.resolve(folder, v); });
+  };
+  const judged = (key: string, judge: () => boolean): boolean => {
+    let hit = ctx.seen.get(key);
+    if (hit === undefined) { hit = judge(); ctx.seen.set(key, hit); }
+    return hit;
   };
   /** Does this word name a control file? As a path (relative to where the shell is, links followed for a write
-   *  target) AND as text — a word like `open('~/.youcoded/permissions.json')` is not a path but still names one. */
-  const hits = (w: { value: string; tilde: boolean }, follow: boolean): boolean => {
-    const abs = resolve(w);
-    if (abs !== null && isProtectedConfigPath(abs, ctx.cwd, follow)) return true;
-    return mentionsProtectedConfig(expandHome(w.value, w.tilde, ctx.home));
+   *  target) AND as text — a word like `open('~/.youcoded/permissions.json')` is not a path but still names one.
+   *  'maybe': only if an earlier `cd` with a wildcard led to the folder it could have. */
+  const hits = (w: { value: string; tilde: boolean }, follow: boolean): 'yes' | 'maybe' | null => {
+    const named = (abs: string) => judged(`${follow} ${abs}`, () => isProtectedConfigPath(abs, ctx.cwd, follow, ctx.homes, ctx.folders));
+    const [typed, ...others] = resolve(w);
+    if (typed !== undefined && named(typed)) return 'yes';
+    const text = expandHome(w.value, w.tilde, ctx.home);
+    if (judged(`text ${text}`, () => mentionsProtectedConfig(text))) return 'yes';
+    return others.some(named) ? 'maybe' : null;
   };
   /** The value after `=` in `of=…`, `--output=…`: the same word can name a path in its tail. */
-  const hitsAny = (w: Word, follow: boolean): boolean => {
-    if (hits(w, follow)) return true;
+  const hitsAny = (w: Word, follow: boolean): 'yes' | 'maybe' | null => {
     const eq = w.value.indexOf('=');
-    return eq > 0 && hits({ value: w.value.slice(eq + 1), tilde: w.value[eq + 1] === '~' }, follow);
+    return hits(w, follow) ?? (eq > 0 ? hits({ value: w.value.slice(eq + 1), tilde: w.value[eq + 1] === '~' }, follow) : null);
   };
+  /** The strongest answer among these words. */
+  const anyHit = (words: Word[], follow: boolean): 'yes' | 'maybe' | null => {
+    let found: 'maybe' | null = null;
+    for (const w of words) { const hit = hitsAny(w, follow); if (hit === 'yes') return hit; found ??= hit; }
+    return found;
+  };
+  /** Could a wildcard in this word stand for a control file or folder? WHY this only ever makes a 'check': the text does not prove which
+   *  file it is, and the card for 'write' says the command changes one. */
+  const wildcardHit = (w: Word): boolean => w.glob.includes(true) && (bases.length > 0 ? bases : [null]).some((folder) =>
+    wildcardPaths(w, folder, ctx.home, ctx.places, ctx.dotglob).some((p) => hits({ value: p, tilde: false }, false) !== null));
+  /** Does this command's own text name a control file anywhere? Read once: it is asked again for every word that cannot be resolved. */
+  let named: boolean | undefined;
+  const sourceNames = (): boolean => (named ??= mentionsProtectedConfig(source) || tokens.some((t) => {
+    if (t.op !== undefined) return false;
+    const eq = /^[A-Za-z_]\w*=/.exec(t.value)?.[0].length ?? 0;
+    // `D='~/.youcode?'; rm $D/x`: a wildcard kept in a variable works when the variable is used, quoted or not.
+    return wildcardHit(eq === 0 ? t : { ...wordTail(t, eq), glob: [...t.value.slice(eq)].map((c) => '*?['.includes(c)), bare: undefined });
+  }));
   /** A target we cannot resolve (`$D/permissions.json`, or a relative name after a `cd` we could not follow) is not
    *  a path we can judge — but when the command's own text names a control folder anywhere (`D=~/.youcoded; rm "$D/x"`)
    *  the old check asked, and so does this. Only a target that is really unresolvable counts. */
-  const unresolved = (w: { value: string; tilde: boolean }): boolean => resolve(w) === null;
-  const markDir = () => { if (base !== null && isProtectedConfigDir(base, ctx.cwd)) found.inProtectedDir = true; };
+  const unresolved = (w: { value: string; tilde: boolean }): boolean =>
+    resolve(w).length === 0 || /[$`]/.test(expandHome(w.value, w.tilde, ctx.home)); // also `$PWD/x`: this only ever adds a question
+  const isControlFolder = (folder: string) => judged(`folder ${folder}`, () => isProtectedConfigDir(folder, ctx.cwd, ctx.homes));
+  const markDir = () => { if (bases.some(isControlFolder)) found.inProtectedDir = true; };
 
   const run = (fed: boolean): void => {
     const cmd = words;
@@ -149,48 +184,54 @@ function analyse(source: string, startBase: string | null, ctx: Ctx, depth: numb
       if (!m) { clean.push(w); continue; }
       let target = m[2];
       let tilde = false;
+      let targetWord = wordTail(w, m[1].length);
       if (target.startsWith('&')) { // `2>&1`, `>&-` duplicate a descriptor; `>&file` writes the file
         if (/^&(?:\d+|-)$/.test(target)) continue;
         target = target.slice(1);
+        targetWord = wordTail(targetWord, 1);
       }
-      if (target === '') { const next = cmd[i + 1]; if (!next) continue; target = next.value; tilde = next.tilde; i++; }
+      if (target === '') { const next = cmd[i + 1]; if (!next) continue; target = next.value; tilde = next.tilde; targetWord = next; i++; }
       else tilde = target.startsWith('~');
-      if (hits({ value: target, tilde }, true)) { found.write = true; return; }
-      if (unresolved({ value: target, tilde }) && mentionsProtectedConfig(source)) found.check = true;
+      const hit = hits({ value: target, tilde }, true);
+      if (hit === 'yes') { found.write = true; return; }
+      if (hit !== null || wildcardHit(targetWord) || (unresolved({ value: target, tilde }) && sourceNames())) found.check = true;
     }
     const w0 = commandIndex(clean);
     if (w0 >= clean.length) return;
     const name = baseName(clean[w0].value);
     const args = clean.slice(w0 + 1);
+    // `/bin/bas? -c '…'` runs the script. (Any other program typed as a wildcard is one we do not know: the last rule below.)
+    for (const form of readAs(clean).slice(1)) {
+      const w = commandIndex(form);
+      const script = w < form.length ? inlineShellScript(baseName(form[w].value), form.slice(w + 1)) : null;
+      if (script !== null) { analyse(script, bases, ctx, found); if (found.write) return; }
+    }
     const prefix = clean.slice(0, w0).map((p) => baseName(p.value));
     const isFed = fed || prefix.some((p) => FEEDERS.has(p)) || FEEDERS.has(name);
 
     const script = inlineShellScript(name, args);
-    if (script !== null) { analyse(script, base, ctx, depth + 1, found); return; }
+    if (script !== null) { analyse(script, bases, ctx, found); return; }
     if (CHANGE_DIR.has(name)) {
       const dest = args.find((a) => !a.value.startsWith('-') || a.value === '-');
-      if (name === 'popd' || dest?.value === '-') base = null;
-      else if (!dest) base = ctx.home;
-      else {
-        const abs = resolve(dest);
-        base = abs;
-      }
+      if (name === 'popd' || dest?.value === '-') bases = [];
+      else bases = dest ? foldersAfter(dest, bases, ctx.home, ctx.onTheWay, ctx.dotglob) : [ctx.home];
       markDir();
       return;
     }
     if (NEUTRAL.has(name)) return;
 
     const plain = args.filter((a) => !a.value.startsWith('-'));
-    const wholeMentions = isFed && mentionsProtectedConfig(source);
+    const wholeMentions = isFed && sourceNames();
     const flagged = READERS.has(name) ? readerWrites(name, args) : false;
     if (READERS.has(name) && !flagged) return;
     markDir();
 
     if (MUTATORS.has(name) || flagged) {
       // `sort -o f`, `find -exec rm {}`: a flagged reader. Every word is a possible target.
-      const target = args.some((a) => hitsAny(a, true));
-      if (target) { if (flagged === 'run') found.check = true; else found.write = true; return; }
-      if ((wholeMentions || args.some((a) => !a.value.startsWith('-') && unresolved(a))) && mentionsProtectedConfig(source)) found.check = true;
+      const target = anyHit(args, true);
+      if (target !== 'yes' && (target !== null || args.some(wildcardHit))) found.check = true;
+      if (target === 'yes') { if (flagged === 'run') found.check = true; else found.write = true; return; }
+      if ((wholeMentions || args.some((a) => !a.value.startsWith('-') && unresolved(a))) && sourceNames()) found.check = true;
       return;
     }
     if (DEST_ONLY.has(name)) {
@@ -201,17 +242,18 @@ function analyse(source: string, startBase: string | null, ctx: Ctx, depth: numb
       else dests = plain.length ? [plain[plain.length - 1]] : [];
       // `rsync --remove-source-files` also removes what it reads.
       if (args.some((a) => a.value === '--remove-source-files')) dests = plain;
-      if (dests.some((d) => hitsAny(d, true))) { found.write = true; return; }
-      if ((wholeMentions || dests.some(unresolved)) && mentionsProtectedConfig(source)) found.check = true;
+      const target = anyHit(dests, true);
+      if (target === 'yes') { found.write = true; return; }
+      if (target !== null || dests.some(wildcardHit) || (wholeMentions || dests.some(unresolved)) && sourceNames()) found.check = true;
       return;
     }
     if (ARCHIVERS.has(name)) {
-      if (args.some((a) => hitsAny(a, true))) found.check = true;
+      if (args.some((a) => hitsAny(a, true) !== null || wildcardHit(a))) found.check = true;
       return;
     }
     // Everything else: interpreters, git, programs we do not know. It asks when it names a control
     // file, or when it runs from inside a control folder (it could open a file there by its bare name).
-    if (args.some((a) => hitsAny(a, false)) || (base !== null && isProtectedConfigDir(base, ctx.cwd))) found.check = true;
+    if (args.some((a) => hitsAny(a, false) !== null || wildcardHit(a)) || bases.some(isControlFolder)) found.check = true;
   };
 
   for (let i = 0; i < tokens.length; i++) {
@@ -220,25 +262,46 @@ function analyse(source: string, startBase: string | null, ctx: Ctx, depth: numb
     if (!op) { words.push(tok as Word); continue; }
     run(false);
     if (found.write) return;
-    if (op === '(') stack.push(base);
-    else if (op === ')' && stack.length) base = stack.pop()!;
+    if (op === '(') stack.push(bases);
+    else if (op === ')' && stack.length) bases = stack.pop()!;
   }
   run(false);
   if (found.write) return;
-  for (const inner of nested) { analyse(inner, startBase, ctx, depth + 1, found); if (found.write) return; }
+  for (const inner of nested) { analyse(inner, startBase, ctx, found); if (found.write) return; }
   for (const h of bodies) {
-    if (SHELL_FEEDERS.has(h.feeder)) { analyse(h.body, startBase, ctx, depth + 1, found); if (found.write) return; continue; }
+    if (SHELL_FEEDERS.has(h.feeder)) { analyse(h.body, startBase, ctx, found); if (found.write) return; continue; }
     if (READERS.has(h.feeder) || MUTATORS.has(h.feeder) || DEST_ONLY.has(h.feeder)) continue; // text handed to cat/tee/…: inert
     if (mentionsProtectedConfig(h.body) || (found.inProtectedDir && !NEUTRAL.has(h.feeder))) found.check = true;
   }
 }
 
 /** The verdict for one Bash command: 'write', 'check', or null (nothing to stop). */
-export function bashProtectedConfigVerdict(command: string, ctx: Ctx): BashProtectedVerdict | null {
+export const bashProtectedConfigVerdict = (command: string, ctx: Ctx): BashProtectedVerdict | null =>
+  withinLimit(() => judgeProtectedConfig(command, ctx), () => 'check');
+
+function judgeProtectedConfig(command: string, ctx: Ctx): BashProtectedVerdict | null {
+  // WHY here: this floor is asked last, and its card ("can't be confirmed as read-only") is true of a command nobody can read.
+  if (tooHardToRead(command, process.platform !== 'win32')) return 'check';
+  const homeNames = ctx.home.split(/[\\/]/).filter((name) => name !== '');
+  const places: WildcardPlaces = {
+    // WHY two typed letters when the folder is not known to be home's: `.*` would otherwise name a project's own `.youcoded` folder.
+    anywhere: PROTECTED_PLACES.map((place) => ({ place, letters: 2 })),
+    fixed: PROTECTED_PLACES.map((place) => [...homeNames, ...place]),
+  };
   const found = { write: false, check: false, inProtectedDir: false };
-  const start = ctx.shellCwd ?? ctx.cwd;
-  analyse(command, start, ctx, 0, found);
-  return found.write ? 'write' : found.check ? 'check' : null;
+  const homes = homeForms(ctx.cwd);
+  const run: Run = {
+    ...ctx, homes, places, reading: 'plain', dotglob: /dotglob|GLOBIGNORE/.test(command), seen: new Map(), folders: new Map(),
+    onTheWay: { anywhere: onTheWayTo(PROTECTED_PLACES).map((place) => ({ place })), fixed: onTheWayTo(places.fixed ?? []) },
+  };
+  for (const reading of readingsOf(command)) {
+    run.reading = reading;
+    analyse(command, [ctx.shellCwd ?? ctx.cwd], run, found);
+    if (found.write) break;
+  }
+  // A download, a file or a variable handed to a shell could do anything. WHY a verdict of its own: the card then says that, not that a
+  // settings file might change.
+  return found.write ? 'write' : found.check ? 'check' : runsUnreadText(command, process.platform !== 'win32') ? 'unread' : null;
 }
 
 /** The floor stop for one tool call, or undefined. WHY here and not in harness-session.ts: that file is
@@ -247,10 +310,10 @@ export function bashProtectedConfigVerdict(command: string, ctx: Ctx): BashProte
  *  call starts. */
 export function protectedConfigStop(
   toolName: string, subject: string | undefined, cwd: string, isBash: boolean, shellCwd?: string,
-): 'protected-config' | 'protected-config-check' | undefined {
+): 'protected-config' | 'protected-config-check' | 'runs-unread' | undefined {
   if (subject === undefined) return undefined;
   if (toolName === 'Write' || toolName === 'Edit') return isProtectedConfigPath(subject, cwd) ? 'protected-config' : undefined;
   if (!isBash) return undefined;
   const v = bashProtectedConfigVerdict(subject, { cwd, shellCwd, home: os.homedir() });
-  return v === 'write' ? 'protected-config' : v === 'check' ? 'protected-config-check' : undefined;
+  return v === 'write' ? 'protected-config' : v === 'check' ? 'protected-config-check' : v === 'unread' ? 'runs-unread' : undefined;
 }

@@ -16,6 +16,7 @@ import { useFirstTimeGate } from './FirstTimeWarning';
 import type { PastSession } from '../../shared/types';
 import type { ModelBinding } from '../../shared/provider-types';
 import { claudeAliasForModelId } from '../../shared/model-ids';
+import { isClaudeCode } from '../../shared/session-capabilities';
 import { getCapabilities } from '../platform';
 
 /** App's resume entry point (App.tsx handleResumeSession). `false` = it did not
@@ -51,7 +52,7 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
   // (`anthropic/claude-sonnet-4.5`), and it would set the Claude alias on no
   // evidence.
   const modelForRow = (s: PastSession): string => {
-    const recorded = s.provider !== 'native' ? s.lastUsedModel?.modelId : undefined;
+    const recorded = isClaudeCode(s.provider) ? s.lastUsedModel?.modelId : undefined; // WHY isClaudeCode: an Antigravity row's model id is not a Claude alias
     return (recorded ? claudeAliasForModelId(recorded) : null) || defaultModel || 'sonnet';
   };
 
@@ -72,12 +73,15 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
       const b = bindingFor(s);
       return b ? { runtime: 'native', providerId: b.providerId, modelId: b.modelId } : null;
     }
+    // WHY its own arm (was: everything else is Claude): an Antigravity row resumes on Antigravity's own agent; no Claude alias is chosen for it.
+    if (s.provider === 'antigravity') return { runtime: 'antigravity' };
     return model ? { runtime: 'claude', alias: model } : null;
   };
 
   const select = (s: PastSession, c: ModelChoice) => {
     if (c.runtime === 'native') setBinding({ sessionId: s.sessionId, binding: { providerId: c.providerId, modelId: c.modelId } });
-    else setModel(c.alias);
+    else if (c.runtime === 'claude') setModel(c.alias);
+    // WHY nothing: the resume picker never offers the Antigravity row (includeAntigravity is off); an Antigravity chat resumes on its own agent.
   };
 
   // Turning Skip permissions ON goes through the first-time warning; Cancel
@@ -117,7 +121,7 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
   // Launch in new window — hidden on remote/Android (single-window).
   // WHY nativeWindows too (2026-11-01 phone test): the remote shim defines openDetached as a no-op, so the phone showed the switch.
   const detachAvailable = allowNewWindow && getCapabilities().nativeWindows && typeof (window as any).claude?.detach?.openDetached === 'function';
-  const dangerous = s.provider !== 'native' && options.dangerous;
+  const dangerous = isClaudeCode(s.provider) && options.dangerous; // WHY isClaudeCode: Skip permissions is a Claude Code switch
   // A native row stays disabled until a model binding exists (manual pick or a
   // prefill auto-select) — never resume with no binding to launch.
   const nativeNeedsPick = s.provider === 'native' && !options.bindingFor(s);
@@ -127,7 +131,8 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
       <div className="p-3 flex flex-col gap-2">
         {/* ONE model control for both runtimes, SCOPED to the row's own
             runtime — a resume cannot move a conversation across runtimes. */}
-        <div onClick={(e) => e.stopPropagation()}>
+        {/* WHY no model control for an Antigravity row: its model is Antigravity's own (the picker for it is slice 3), so there is nothing to choose. */}
+        {s.provider !== 'antigravity' && <div onClick={(e) => e.stopPropagation()}>
           {/* WHY: field captions drop the spaced-caps eyebrow (labels batch,
               guide: no spaced capitals). */}
           <label className="text-xs font-medium text-fg-muted mb-1 block">Model</label>
@@ -138,17 +143,17 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
             key={s.sessionId}
             value={options.choiceFor(s)}
             onSelect={(c) => options.select(s, c)}
-            includeClaude={s.provider !== 'native'}
+            includeClaude={isClaudeCode(s.provider)}
             includeNative={s.provider === 'native'}
             runsOn="host" // resuming runs on the computer, which has the engine
             prefill={s.lastUsedModel}
             onManageModels={() => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))}
           />
-        </div>
+        </div>}
 
         {/* Skip permissions is Claude-Code-only — a native session has no PTY
             permission flow. */}
-        {s.provider !== 'native' && (
+        {isClaudeCode(s.provider) && (
           <>
             <div className="flex items-center justify-between">
               {/* WHY "Skip permissions": sentence case like every other label (Destin, 2026-09-29), and the same words in its aria-label, titles and hints. */}

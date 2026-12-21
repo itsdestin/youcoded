@@ -17,6 +17,7 @@ import type { ReportContext } from './development/ReportDesign';
 import {
   describeRule,
   broadNote,
+  anyTextNote,
   narrowedNote,
   wideDownloadNote,
   ruleKind,
@@ -24,9 +25,11 @@ import {
   RULE_KIND_LABEL,
   type RuleKind,
 } from './permissions/describe-rule';
+import { agyScopeFolder } from '../../shared/agy-rule-scope';
 import { CROSS_PROJECT_SLUG } from '../../shared/permission-types';
 import { BACKUP_WARNING } from './backup-warning-copy';
 import { NeverAskCommands } from './permissions/NeverAskCommands';
+import { useAgySetUp } from '../hooks/useAgySetUp';
 import type {
   NativePermissionMode,
   PermissionRule,
@@ -222,6 +225,9 @@ const MODES: readonly { id: NativePermissionMode; label: string; line: string }[
   },
 ];
 
+/** Said under Full auto: an Antigravity chat's Auto is not this mode, and its list does not apply there. */
+const AGY_AUTO_NOTE = 'In an Antigravity chat, Auto is Antigravity\'s own mode: it decides what to run without asking you, these included.';
+
 /** The hardcoded always-ask list (DESTRUCTIVE_DENY_LIST), in the user's words.
  *  Named by consequence rather than by command, because the deny-list entries
  *  are shell patterns and this screen never shows rule syntax.
@@ -354,6 +360,8 @@ function groupByKind(rules: StoredRule[]): Record<RuleKind, StoredRule[]> {
 // ── The screen ───────────────────────────────────────────────────────────────
 
 export default function PermissionsSection() {
+  // WHY: the Antigravity sentences are only for people who can have Antigravity chats (useAgySetUp).
+  const agySetUp = useAgySetUp();
   const [projects, setProjects] = useState<StoredProject[] | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   // Both of the general ErrorState's actions land on the app's existing
@@ -387,7 +395,11 @@ export default function PermissionsSection() {
     void refresh();
   }, [refresh]);
 
-  const names = projects ? folderNames(projects) : new Map<string, string>();
+  // Antigravity's saved answers are filed apart from native chats' (shared/agy-rule-scope.ts): shown by their folder, and named apart.
+  // WHY named in two goes: both can hold the same folder, and one list would lengthen two names that can never differ.
+  const agyFolder = (p: StoredProject) => agyScopeFolder(p.cwd);
+  const names = projects ? folderNames(projects.filter((p) => agyFolder(p) === null)) : new Map<string, string>();
+  for (const [slug, name] of folderNames((projects ?? []).flatMap((p) => { const cwd = agyFolder(p); return cwd === null ? [] : [{ ...p, cwd }]; }))) names.set(slug, `${name} (Antigravity)`);
   const withRules = (projects ?? []).filter((project) => project.rules.length > 0);
   // Older grants this change narrowed (see describe-rule.ts narrowedNote).
   const narrowedCount = withRules.reduce((n, p) => n + p.rules.filter((r) => narrowedNote(r) !== null).length, 0);
@@ -475,11 +487,16 @@ export default function PermissionsSection() {
                     so an explicit "Always allow" on one of them outranks it. The
                     (i) explainer states that accurately. */}
                 {m.id === 'full-auto' && (
-                  <ul className="mt-1.5 text-2xs text-fg-2 leading-relaxed list-disc pl-4 space-y-1">
-                    {ALWAYS_ASKS.map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
+                  <>
+                    <ul className="mt-1.5 text-2xs text-fg-2 leading-relaxed list-disc pl-4 space-y-1">
+                      {ALWAYS_ASKS.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                    {/* WHY (Antigravity round-2 fault 2): Antigravity's Auto is its own mode and asked about none of the list above (agy 1.6.0
+                        deleted a folder and pushed without a card). Words from the in-chat Auto warning (first-time-warnings.ts). */}
+                    {agySetUp && <p className="mt-1.5 text-2xs text-fg-2 leading-relaxed">{AGY_AUTO_NOTE}</p>}
+                  </>
                 )}
               </div>
             ))}
@@ -490,7 +507,7 @@ export default function PermissionsSection() {
       </div>
 
       {/* ── 1b. Commands that never ask (reference fold, no control) ─────────── */}
-      <NeverAskCommands />
+      <NeverAskCommands agySetUp={agySetUp} />
 
       {/* ── 2. What you already waved through ─────────────────────────────── */}
       <div>
@@ -666,7 +683,7 @@ function FolderCard({
               Your own specialists that you always allow. These apply in every folder.
             </p>
           ) : project.cwd ? (
-            <p className="text-3xs -mt-0.5 text-fg-muted truncate">{project.cwd}</p>
+            <p className="text-3xs -mt-0.5 text-fg-muted truncate">{agyScopeFolder(project.cwd) ?? project.cwd}</p>
           ) : (
             // Says the path is missing rather than inventing one — it just does
             // not explain what is shown instead, which the row already shows.
@@ -840,7 +857,7 @@ function RuleRow({
   // WHY (audit finding 10): an older grant such as "Any curl command" now covers
   // less than it used to. Say so on the row, in plain words, so a later re-ask
   // is not a mystery.
-  const detail = [described.width === 'tool-wide' ? broadNote(rule.tool) : null, narrowedNote(rule), wideDownloadNote(rule), grantedLabel(rule.grantedAt)]
+  const detail = [described.width === 'tool-wide' ? broadNote(rule.tool) : null, anyTextNote(rule), narrowedNote(rule), wideDownloadNote(rule), grantedLabel(rule.grantedAt)]
     .filter(Boolean)
     .join(' · ');
 

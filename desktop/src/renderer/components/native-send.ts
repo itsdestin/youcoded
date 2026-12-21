@@ -23,13 +23,13 @@
 // stays void -- InputBar dispatches USER_PROMPT before calling this at all
 // for that provider.
 
-import type { NativeSendResult } from '../../shared/types';
+import type { NativeSendResult, SessionProvider } from '../../shared/types';
 
 // Overloads let a call site passing the literal 'native' provider get back a
 // plain `Promise<NativeSendResult>` (no stray `| void`) without a cast at the
 // call site — InputBar's native branch awaits the result directly.
 export function sendChatMessage(
-  provider: 'native',
+  provider: 'native' | 'antigravity',
   sessionId: string,
   ptyText: string,
   filePaths?: string[],
@@ -51,21 +51,22 @@ export function sendChatMessage(
 // literal overloads still win for literal arguments, so InputBar's `'native'`
 // call keeps its plain `Promise<NativeSendResult>`.
 export function sendChatMessage(
-  provider: 'claude' | 'native' | undefined,
+  provider: SessionProvider | undefined,
   sessionId: string,
   ptyText: string,
   filePaths?: string[],
   sendId?: string,
 ): Promise<NativeSendResult> | void;
 export function sendChatMessage(
-  provider: 'claude' | 'native' | undefined,
+  provider: SessionProvider | undefined,
   sessionId: string,
   ptyText: string,
   filePaths: string[] = [],
   /** The screen's id for this send (one-core R5-4b): the host notes it, so a phone that loses the answer can ask whether the message arrived. */
   sendId?: string,
 ): Promise<NativeSendResult> | void {
-  if (provider === 'native') {
+  // WHY 'antigravity' rides native:send (main routes it to the agy host - ipc/native.ts sendToAgy): no PTY, one request/answer shape.
+  if (provider === 'native' || provider === 'antigravity') {
     const text = [...filePaths, ptyText].filter(Boolean).join(' ');
     // The paths stay IN the text (dedup invariant above) and are ALSO passed as
     // attachments, so a vision-capable model receives the actual pixels instead

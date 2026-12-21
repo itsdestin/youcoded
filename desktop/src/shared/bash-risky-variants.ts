@@ -17,6 +17,8 @@
 //
 // EXACT grants never reach this module: they match one string byte for byte.
 
+import { spend } from './work-limit';
+
 export type RiskKind =
   | 'sends-data'      // curl/wget that upload or POST
   | 'setup-scripts'   // package installs that run the packages' own scripts
@@ -31,7 +33,7 @@ function plain(token: string): string {
 }
 
 /** Split on whitespace keeping quoted runs together (same shape as the tokenizer in
- *  bash-grant-shapes, kept separate so this module imports nothing). */
+ *  bash-grant-shapes, kept separate so this module reads no other one). */
 function words(command: string): string[] {
   return (command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map(plain);
 }
@@ -220,6 +222,20 @@ const NETWORK_TOOLS = new Set([
 
 // ── text the shell fills in at run time ────────────────────────────────────
 
+/** `{a,b}` or `{1..3}`: a `{` with a `,` or `..` after it before any blank or `}`, and a `}` somewhere after that.
+ *  WHY read once, left to right: as a pattern it tried every `{` with every `,`, so a few thousand of each took seconds. */
+function hasBraceList(text: string): boolean {
+  const lastClose = text.lastIndexOf('}');
+  let open = false;
+  for (let i = 0; i < lastClose; i++) {
+    const c = text[i];
+    if (open && (c === ',' || (c === '.' && text[i + 1] === '.'))) return true;
+    if (c === '{') open = true;
+    else if (c === '}' || /\s/.test(c)) open = false;
+  }
+  return false;
+}
+
 /** Variables (`$X`, `${X}`, `$'…'`), and brace lists (`{-d,x}`) turn into other words
  *  AFTER the command was approved: `curl $A url` can be `curl -d @file url`. Text in
  *  single quotes is literal, so it is not counted. $( and ` are already refused by
@@ -228,7 +244,7 @@ function hasExpansion(subject: string): boolean {
   const unsingle = subject.replace(/'[^']*'/g, "''");
   if (/\$[A-Za-z_{@*#?!$0-9'"-]/.test(unsingle)) return true;
   const unquoted = unsingle.replace(/"[^"]*"/g, '""');
-  return /\{[^}\s]*(,|\.\.)[^}]*\}/.test(unquoted);
+  return hasBraceList(unquoted);
 }
 
 /** Why a WILDCARD Bash grant must not cover this command, or null if it may.
@@ -236,6 +252,7 @@ function hasExpansion(subject: string): boolean {
  *  `pattern` (the grant's own text) is accepted for callers that have it; no rule
  *  needs it today. */
 export function riskyVariant(subject: string, _pattern?: string): RiskKind | null {
+  spend(2 * subject.length);
   const list = words(subject);
   if (list.length === 0) return null;
   // Leading `FOO=1 cmd`: the grant never named the variable, and variables such as

@@ -219,6 +219,13 @@ extraResources:
   - from: resources/voice
     to: voice
     filter: ["**/*"]
+  # WHY a package.json beside the unpacked scripts: a separate Node runs the `.js` files in app.asar.unpacked (the chat's terminal worker, the
+  # hooks) and reads the nearest package.json above them to learn their kind. The Windows installer puts the app inside the person's home
+  # folder; one there that says "type": "module" would stop every Claude Code chat from starting.
+  # WHY a file of its own: the app's package.json must stay inside app.asar, where Electron reads it at start and checks it, and
+  # electron-builder leaves whatever is listed here out of app.asar. Pinned by tests/unpacked-scripts.test.ts.
+  - from: scripts/unpacked-package.json
+    to: app.asar.unpacked/package.json
   - from: office-build/${platform}-${arch}
     to: office
     filter: ["**/*"]

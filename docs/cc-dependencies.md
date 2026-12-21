@@ -2,11 +2,12 @@
 
 This doc tracks every place YouCoded couples to Claude Code's behavior — every silent point of failure when CC changes. It's both a navigational hub for humans and the input to the `review-cc-changes` release agent that maps CC CHANGELOG entries to code that might break.
 
-> **Sibling registries:** `engine-dependencies.md` (bundled llama.cpp) and
-> `provider-dependencies.md` (cloud provider APIs + AI SDK) track the
-> non-Claude backends introduced by the platform roadmap (Phase 0 seam:
-> `SessionProvider = 'claude' | 'native' | 'shell'` — 'shell' is a plain terminal with
-> no assistant in it, added 2026-09-05, and couples to nothing in Claude Code).
+> **Sibling registries:** `engine-dependencies.md` (bundled llama.cpp),
+> `provider-dependencies.md` (cloud provider APIs + AI SDK) and `agy-dependencies.md`
+> (Google's Antigravity CLI) track the non-Claude backends (Phase 0 seam:
+> `SessionProvider = 'claude' | 'native' | 'shell' | 'antigravity'` — 'shell' is a plain
+> terminal with no assistant in it, added 2026-09-05; neither it nor 'antigravity'
+> couples to anything in Claude Code).
 
 ## When to update
 

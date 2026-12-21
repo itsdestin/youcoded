@@ -199,12 +199,20 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/session-context#claude-code-global', 'dialog'), session: 'wb-1', open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }], newIn: 'after' },
   { ...chat('chat/session-context#skill-open-hover', 'dialog', 'fold'), open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }, 'theme-builder Build, preview and publish a community theme', { do: 'hover', target: { role: 'button', label: 'theme-builder Build, preview and publish a community theme' } }] },
   { ...chat('chat/session-context#ancestors', 'dialog'), session: 'wb-2', params: { contextChain: '1' } },
+  // An Antigravity chat (the third engine): Overview, Global and Project, fed the record main publishes for one (fixtures/agy-session-context.ts).
+  { ...chat('chat/session-context#antigravity', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, newIn: 'after' as const },
+  { ...chat('chat/session-context#antigravity-global', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }], newIn: 'after' as const },
+  { ...chat('chat/session-context#antigravity-global-lower', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }, { do: 'scroll', dir: 'down', times: 4 }], newIn: 'after' as const },
+  { ...chat('chat/session-context#antigravity-project', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Project context' } }], newIn: 'after' as const },
   chat('chat/quit-sessions', 'dialog'),
   // Restart to update with chats open (#183 Q-busy): the same prompt, in restart words.
   { ...chat('chat/quit-sessions#update', 'dialog'), params: { quitReason: 'update' } },
   // Each first-run warning, once per kind (localStorage is unwritten on a fresh
   // photo-only tab, so every kind is still un-acknowledged).
-  ...['skip-permissions', 'full-auto', 'small-model'].map((k) => chat(`chat/first-time-warning/${k}`, 'dialog')),
+  ...['skip-permissions', 'full-auto', 'small-model', 'agy-auto', 'antigravity'].map((k) => chat(`chat/first-time-warning/${k}`, 'dialog')),
+  // Where YouCoded adds no plugin, the notice does not name one. No computer reaches it while reporter-plugin.ts INSTALL_ON_WINDOWS is on
+  // (a too-old Antigravity gets the normal notice); pictured because the switch path is kept.
+  { ...chat('chat/first-time-warning/antigravity#no-plugin', 'dialog'), params: { agyPlugin: '0' } },
   chat('chat/files', 'pane'),
   chat('chat/terminal', 'view'),
   // Terminal view on a phone, in each chrome style: the key row above the box and the floating up/down
@@ -283,6 +291,8 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#outside-comments', 'view', 'approval'), session: 'wb-2', params: { seed: 'bubbles-outside-comments', latency: '150' } },
   { ...chat('chat#outside-comments-cc', 'view', 'approval'), session: 'wb-1', params: { seed: 'bubbles-outside-comments-cc', latency: '150' } },
   { ...chat('chat#outside-comments-today-cc', 'view', 'approval'), session: 'wb-1', params: { seed: 'bubbles-outside-comments-today-cc', latency: '150' } },
+  // WHY: YouCoded's own tools (comments, Pages) and a refused new file, as a Claude Code chat names them; the same words show in every chat type.
+  { ...chat('chat#own-tools-cc', 'view', 'conversation'), session: 'wb-1', params: { seed: 'bubbles-own-tools-cc' } },
   { ...chat('chat#outside-comments-phone', 'view', 'approval', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-outside-comments', latency: '150' }, viewport: { width: 390, height: 844 } },
   // WHY: the same recovered history remains readable at every readiness phase.
   ...['opening', 'connecting', 'failed', 'ready'].flatMap(phase => [
@@ -314,6 +324,11 @@ export const CHAT: readonly ScreenEntry[] = [
   // hands over to the app after 1.5 s by design.
   ...['DETECT_PREREQUISITES', 'INSTALL_PREREQUISITES', 'AUTHENTICATE'].map((st) => ({ name: `first-run#${st.toLowerCase().replace(/_/g, '-')}`, tags: ['first-run', 'view'], params: { firstRun: st } })),
   // The sign-in step's second page, one kind opened (deck first-run-2 P2-3).
+  // Antigravity beside the other plans, in its settings card's three states.
+  // WHY sameAs for not-installed: its row reads "Log in with Google Antigravity" exactly as signed-out does (Destin, 2026-12-19: one
+  // name before and after the install, which happens on the press), so the two pictures match on purpose.
+  ...['signed-out', 'not-installed', 'signed-in'].map((st) => ({ name: `first-run#signin-plan-antigravity-${st}`, tags: ['first-run', 'view', 'sign-in'], params: { firstRun: 'AUTHENTICATE', signInPick: 'plan', antigravity: st },
+    ...(st === 'not-installed' ? { sameAs: { name: 'first-run#signin-plan-antigravity-signed-out', why: 'Missing and signed out show the same "Log in with Google Antigravity" row; the install happens on the press.' } } : {}) })),
   { name: 'first-run#signin-payg', tags: ['first-run', 'view'], params: { firstRun: 'AUTHENTICATE', signInPick: 'payg' } },
   // The sign-in choices in the Android app: the free row shows as "Coming soon" and cannot be opened (2026-11-25).
   // Claude Code downloading on a phone after "Log in with Claude" (the box's first start, about 40 s on an iPhone).
@@ -325,6 +340,7 @@ export const CHAT: readonly ScreenEntry[] = [
   { name: 'first-run#installing', tags: ['first-run', 'view'], params: { firstRun: 'INSTALL_PREREQUISITES', prereqs: 'installing' } },
   { name: 'first-run#install-failed', tags: ['first-run', 'view'], params: { firstRun: 'INSTALL_PREREQUISITES', prereqs: 'failed' } },
   { name: 'first-run#authenticate-chatgpt', tags: ['first-run', 'view', 'sign-in'], params: { firstRun: 'AUTHENTICATE', authMode: 'chatgpt' } },
+  { name: 'first-run#authenticate-antigravity', tags: ['first-run', 'view', 'sign-in'], params: { firstRun: 'AUTHENTICATE', authMode: 'antigravity', antigravity: 'signed-out' }, newIn: 'after' as const },
   // Card #236: a sign-in button pressed with no internet — the browser stays closed and the screen says why.
   { name: 'first-run#authenticate-offline', tags: ['first-run', 'view', 'sign-in'], params: { firstRun: 'AUTHENTICATE', signInPick: 'plan', online: '0' }, newIn: 'after' as const },
   // A new user's checklist: Git installing, then Git done at sign-in (?prereqs, mock-shim).
@@ -335,6 +351,9 @@ export const CHAT: readonly ScreenEntry[] = [
   ...['degraded', 'empty'].map((a) => ({ ...chat(`chat/games#${a}`, 'pane', 'games'), params: { signedIn: '1', arcade: a } })),
   // The status bar per kind of session (scenarios built for it).
   ...(['statusbar-cc', 'statusbar-local', 'statusbar-metered', 'statusbar-unpriced', 'statusbar-delegated'] as const).map((sc) => ({ ...chat(`chat#${sc}`, 'view', 'status-bar'), scenario: sc })),
+  // The /usage card of a chat with one edit too large to count (the lines total says so).
+  { ...chat('chat#usage-large-change', 'view'), scenario: 'usage-large-change' as const,
+    open: [{ do: 'type', target: { role: 'textbox', label: 'Message your assistant...' }, text: '/usage' }, '/usage Show native Usage card'] },
   // A read that fails when the screen opens (?fail=<channel>).
   { ...chat('chat/skills#load-failed', 'drawer', 'error-state'), params: { fail: 'skills.list' } },
   { ...chat('chat/tags#load-failed', 'dialog', 'error-state'), params: { fail: 'tags.list' } },

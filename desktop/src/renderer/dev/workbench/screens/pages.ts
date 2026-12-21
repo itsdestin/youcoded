@@ -6,6 +6,7 @@ import { homeVariantEntries } from '../fixtures/home-variants/registry';
 
 const pg = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['pages', ...tags] });
 const PHONE = { width: 390, height: 844 };
+const PICK_AGY: NonNullable<ScreenEntry['open']> = ['Model', { do: 'click', target: { role: 'button', labelStarts: 'Gemini 4 Neon' } }];
 
 export const PAGES: readonly ScreenEntry[] = [
   pg('pages', 'view'),
@@ -26,6 +27,10 @@ export const PAGES: readonly ScreenEntry[] = [
   // browser's white list, with its foot action ("Add another meal…") behind the tapered line.
   // WHY on the kit page: it moved here when the Week planner sample was removed (2026-10-16).
   { ...pg('pages/page/page-kit-pieces#menu-open', 'view', 'kit'), params: { pagesKit: '1', pagesMenu: 'kind' },
+    // WHY the keyboard mark and not just the list: an Escape goes to the page only once the keyboard is really in its frame, and only the frame
+    // itself knows that (the app calls the frame focused a moment sooner). On a busy computer the check's Escape fell in between and closed the
+    // page instead. WHY a mark and not `:focus`: that also depends on the browser tab having the focus (kit-pieces-page.ts sets the mark).
+    frameReady: 'body:has(.yc-menu[role="listbox"]) #k-meal[data-has-keyboard]',
     escapeStepsBack: 'the first Escape closes the open dropdown list inside the page (as the browser list did), so the app stays on the page' },
   { ...pg('pages/focus/page-kit-pieces#phone', 'view', 'kit', 'narrow'), params: { pagesKit: '1' }, viewport: PHONE },
   { ...pg('pages/focus/page-kit-pieces#phone-controls', 'view', 'kit', 'narrow'), params: { pagesKit: 'controls' }, viewport: PHONE },
@@ -123,6 +128,11 @@ export const PAGES: readonly ScreenEntry[] = [
   pg('pages/library/connections', 'dialog'),
   pg('pages/library/edit', 'dialog'),
   pg('pages/create', 'dialog'),
+  // The shared new-chat form on Antigravity: chosen, refused because nobody is signed in, its browser sign-in open, and not installed.
+  { ...pg('pages/create#antigravity', 'dialog'), open: PICK_AGY, newIn: 'after' as const },
+  { ...pg('pages/create#antigravity-signed-out', 'dialog', 'sign-in', 'error-state'), params: { antigravity: 'signed-out' }, open: [...PICK_AGY, 'Create session'], newIn: 'after' as const },
+  { ...pg('pages/create#antigravity-signing-in', 'dialog', 'sign-in'), params: { antigravity: 'signed-out', signIn: 'waiting' }, open: [...PICK_AGY, 'Create session', 'Sign in with Google'], newIn: 'after' as const },
+  { ...pg('pages/create#antigravity-not-installed', 'dialog', 'error-state'), params: { antigravity: 'not-installed' }, open: [...PICK_AGY, 'Create session'], newIn: 'after' as const },
   // At phone size.
   { ...pg('pages#phone', 'view', 'narrow'), viewport: PHONE },
   { ...pg('pages/library#phone', 'view', 'narrow'), viewport: PHONE },

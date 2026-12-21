@@ -94,7 +94,7 @@ describe('ToolBody — malformed (non-string) inputs never crash or leak [object
 
   it('Read: a legitimate offset of 0 still renders the range chip (no falsy-zero trap)', () => {
     const container = renderExpanded(tool('Read', { file_path: '/a/b.ts', offset: 0, limit: 5 }));
-    expect(container.textContent).toContain('lines 0–5');
+    expect(container.textContent).toContain('lines 0–4'); // offset 0, five lines: 0 to 4
   });
 
   it('WebFetch: object-valued url/prompt neither crash new URL() fallback nor render', () => {

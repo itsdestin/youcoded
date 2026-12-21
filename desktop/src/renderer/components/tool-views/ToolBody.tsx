@@ -1,3 +1,4 @@
+import { isAgyAsk } from './AgyAskDetails';
 import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { announceFailed } from '../../utils/announce';
 import { AdminRefusedNote } from '../permissions/AdminRefusedNote';
@@ -52,8 +53,11 @@ function basename(fp: string): string {
 }
 
 function parentDir(fp: string): string {
-  const parts = fp.replace(/\\/g, '/').split('/').filter(Boolean);
-  return parts.slice(0, -1).join('/');
+  const norm = fp.replace(/\\/g, '/');
+  const dir = norm.split('/').filter(Boolean).slice(0, -1).join('/');
+  // WHY the leading slash is kept (as DeliverablesCard's parentDir): "home/destin/youcoded-dev/youcoded/" reads as a folder inside the
+  // project, which a file outside it is not (owner's dev window, 2026-12-18).
+  return norm.startsWith('/') && dir ? `/${dir}` : dir;
 }
 
 // Reveal literal \n / \" that JSON.stringify would otherwise hide, and collapse
@@ -177,7 +181,9 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
   const labelPath = artifact.kind === 'internal' ? artifact.path : fp;
   const name = basename(labelPath);
   const dir = parentDir(labelPath);
-  const projectRoot = deriveProjectRoot(fp, artifact);
+  // WHY the chat's folder for a file outside it: that is where the record of it is kept, and the thumbnail's read needs it. With '' the
+  // read found nothing and the square stayed blank.
+  const projectRoot = artifact.kind === 'internal' ? deriveProjectRoot(fp, artifact) : (cwd ?? '');
 
   const open = () => {
     if (!sessionId) return; // per-session drawer needs a session to scope to
@@ -286,6 +292,11 @@ function ErrorBlock({ error }: { error: string }) {
 // to components/diff/UnifiedDiff so the artifact-pane conflict view renders the
 // SAME diff (spec 2026-07-20 §6); the old hand-rolled LCS fallback is now jsdiff.
 
+/** Over a change the app did not compare because of its size (agy/changed-lines.ts): below it is the call's own text, and no number. */
+function LargeChangeNote({ tool }: { tool: ToolCallState }) {
+  return tool.structuredPatch?.some((h) => h.tooLarge) ? <div className="text-xs text-fg-muted">Large change — added and removed lines are not counted.</div> : null;
+}
+
 function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
   // Fix: an object file_path crashed basename() in PathHeader; object old/new
   // strings crashed the diff (jsdiff expects strings).
@@ -293,6 +304,10 @@ function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
   const oldStr = asString(tool.input.old_string);
   const newStr = asString(tool.input.new_string);
   const replaceAll = tool.input.replace_all as boolean | undefined;
+  // One call with several changes to the file, in the shape of Claude Code's MultiEdit (Antigravity: agy/acp-translator.ts severalEdits).
+  // WHY without one that only says "too large": it has no lines, so the diff is drawn from the call's own text, as while the edit runs.
+  const patch = tool.structuredPatch?.some((h) => h.tooLarge) ? undefined : tool.structuredPatch;
+  const changes = Array.isArray(tool.input.edits) ? tool.input.edits as Array<{ old_string?: unknown; new_string?: unknown } | null> : [];
 
   return (
     <div className="space-y-2">
@@ -301,8 +316,14 @@ function EditView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
         sessionId={sessionId}
         chips={replaceAll ? <Chip tone="warn">Replace all</Chip> : null}
       />
+      <LargeChangeNote tool={tool} />
       {(oldStr || newStr) ? (
-        <UnifiedDiff oldStr={oldStr} newStr={newStr} structuredPatch={tool.structuredPatch} />
+        <UnifiedDiff oldStr={oldStr} newStr={newStr} structuredPatch={patch} />
+      ) : changes.length && patch?.length ? (
+        <UnifiedDiff oldStr="" newStr="" structuredPatch={patch} />
+      ) : changes.length ? (
+        // WHY one box each: where each change sits in the file is known only once the edit is done.
+        changes.map((c, i) => <UnifiedDiff key={i} oldStr={asString(c?.old_string)} newStr={asString(c?.new_string)} />)
       ) : (
         <div className="text-xs text-fg-muted italic">No change content.</div>
       )}
@@ -346,6 +367,7 @@ function WriteView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
           </>
         }
       />
+      <LargeChangeNote tool={tool} />
       {content ? (
         <div className="rounded-sm overflow-hidden border border-green-400/30 bg-green-400/10">
           <CollapsibleBlock maxLines={20}>{content}</CollapsibleBlock>
@@ -713,7 +735,7 @@ function ReadView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string
   if (rows.length > 0) {
     rangeLabel = `lines ${rows[0].lineNo}–${rows[rows.length - 1].lineNo}`;
   } else if (offset != null && limit != null) {
-    rangeLabel = `lines ${offset}–${offset + limit}`;
+    rangeLabel = `lines ${offset}–${offset + limit - 1}`; // WHY - 1: see ToolCard's Read heading
   }
 
   return (
@@ -784,7 +806,7 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   // 'Agent'/'Task' cases below), so read whichever this call carries — without
   // the second name a native `explorer` specialist rendered a chip that said
   // "general-purpose", which is a wrong label, not just a missing one.
-  const subagent = asString(tool.input.subagent_type) || asString(tool.input.agent) || 'general-purpose';
+  const subagent = asString(tool.input.subagent_type) || asString(tool.input.agent) || (tool.input.subagent_type === '' ? '' : 'general-purpose'); // '' = said to have no kind (Antigravity)
 
   // Specialists 1c — a native Task card knows more than a CC Agent card: its
   // run record (title, real status, background flag, model), the roster entry
@@ -812,7 +834,7 @@ function AgentView({ tool, sessionId }: { tool: ToolCallState; sessionId?: strin
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2 flex-wrap">
-        <Chip tone={tone}>{subagent}</Chip>
+        {subagent && <Chip tone={tone}>{subagent}</Chip>}
         {title && <span className="text-xs font-medium text-fg-2">{title}</span>}
         {!title && taskId && target?.title && <span className="text-xs font-medium text-fg-2">{target.title}</span>}
         {charter && !taskId && (
@@ -872,6 +894,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   children?: React.ReactNode;
 }) {
   const prompt = asString(tool.input.prompt);
+  const agyAsk = isAgyAsk(tool);
   const segments = tool.subagentSegments || [];
   const isNative = tool.toolName === 'Task';
   const run = isNative ? tool.specialistRun : undefined;
@@ -917,7 +940,8 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   // A CC background helper's report is the <result> of its end notice; until
   // then there is none — the receipt ("Async agent launched… internal ID, do
   // not mention to user") is Claude Code's note to the model, never a report.
-  const ccReport = ccBg ? (ccBg.result ?? (ccBg.status === 'completed' ? undefined : ccBg.summary)) : undefined;
+  // Why an Antigravity sub-agent is not called finished is the app's own line (`ending`), never its report.
+  const ccReport = ccBg ? (ccBg.result ?? (ccBg.status === 'completed' || ccBg.ending ? undefined : ccBg.summary)) : undefined;
   // A report the host marks as an earlier run's is shown as such, not as this run's outcome.
   const stale = !!run && specialistFacts(run).reportStale;
   const report = tool.specialistReport
@@ -944,10 +968,14 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
   return (
     <>
       {prompt && (
-        <AgentSection title={taskId ? 'Message' : 'Briefing'} defaultOpen={false} {...acc('briefing')}>
-          <div className="text-sm text-fg-dim">
-            <MarkdownContent content={prompt} />
-          </div>
+        // WHY open, and as plain text, while Antigravity asks: these instructions are what is being approved, and formatting would drop parts
+        // of them (a hidden comment, the address behind a link). The key folds it again once answered.
+        <AgentSection key={agyAsk ? 'ask' : 'briefing'} title={taskId ? 'Message' : 'Briefing'} defaultOpen={agyAsk} {...acc('briefing')}>
+          {agyAsk ? <CollapsibleBlock maxLines={20}>{prompt}</CollapsibleBlock> : (
+            <div className="text-sm text-fg-dim">
+              <MarkdownContent content={prompt} />
+            </div>
+          )}
         </AgentSection>
       )}
       {segments.length > 0 && (
@@ -961,6 +989,7 @@ export function AgentSections({ tool, sessionId, targetTitle, suppressAsk = fals
         </AgentSection>
       )}
       {children}
+      {ccBg?.ending && <div className="text-xs text-fg-muted">{ccBg.summary}</div>}
       {report && !hideLaunchAck && (
         <AgentSection title={report.title} defaultOpen={true} {...acc('report')}>
           <div className="text-sm text-fg-dim">
@@ -1296,7 +1325,7 @@ function WorkflowView({ tool, sessionId }: { tool: ToolCallState; sessionId?: st
 function RawFallbackView({ tool }: { tool: ToolCallState }) {
   // ExitPlanMode renders its plan in a separate bubble — strip to avoid dupe.
   const input = tool.toolName === 'ExitPlanMode'
-    ? Object.fromEntries(Object.entries(tool.input).filter(([k]) => k !== 'plan'))
+    ? Object.fromEntries(Object.entries(tool.input).filter(([k]) => k !== 'plan' && k !== 'answerInChat')) // the second is the card's own heading marker
     : tool.input;
 
   const formatted = Object.entries(input).length
@@ -1358,6 +1387,8 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
         </div>
       );
     }
+    // WHY the plain list: a server can name its tool like one the app draws specially, and that view would leave arguments out.
+    if (isAgyAsk(tool) && tool.toolName.startsWith('mcp__')) return <RawFallbackView tool={tool} />;
     switch (tool.toolName) {
       case 'Edit':
         return <EditView tool={tool} sessionId={sessionId} />;

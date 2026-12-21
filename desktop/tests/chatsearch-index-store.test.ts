@@ -314,3 +314,17 @@ describe('acquireBuildLock', () => {
     }
   });
 });
+
+describe('refreshTurns for an Antigravity chat', () => {
+  it('finds the words a person said in a chat saved in our own lane', async () => {
+    const { AgyStore } = await import('../src/main/agy/store');
+    const store = new AgyStore(tmp);
+    await store.create({ v: 1, provider: 'antigravity', sessionId: 'agy-chat', acpSessionId: 'S', cwd: '/work/proj', createdAt: 1 });
+    await store.append('/work/proj', { type: 'user-message', sessionId: 'agy-chat', uuid: 'u1', timestamp: Date.parse('2026-07-26T18:04:11.000Z'), data: { text: 'where is the zebra report' } } as never);
+    await store.append('/work/proj', { type: 'assistant-text', sessionId: 'agy-chat', uuid: 'u2', timestamp: 2, data: { text: 'in the reports folder', partId: 'p' } } as never);
+    const stats = await refreshTurns({ dir, provider: 'antigravity', lane: 'antigravity', conversations: [{ id: 'agy-chat', transcriptPath: store.pathFor('/work/proj', 'agy-chat') }] });
+    const turns = fs.readFileSync(turnsPath(dir, 'antigravity'), 'utf8').split('\n').filter(Boolean).map(decodeTurnLine);
+    expect(turns.map((t) => t!.text)).toEqual(['where is the zebra report']);
+    expect(stats.get('agy-chat')).toMatchObject({ turnCount: 1 });
+  });
+});

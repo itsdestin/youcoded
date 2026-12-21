@@ -36,14 +36,17 @@ function renderPicker() {
   const onClose = vi.fn();
   const onNativeModelChanged = vi.fn();
   const onNativeSummaryPending = vi.fn();
-  render(
+  const el = (sessionId: string) => (
     <EscCloseProvider>
-      <ModelPickerPopup open onClose={onClose} sessionId="s1" currentModel={null} onSelectModel={() => {}}
+      <ModelPickerPopup open onClose={onClose} sessionId={sessionId} currentModel={null} onSelectModel={() => {}}
         provider="native" currentModelId="big-model" onNativeModelChanged={onNativeModelChanged}
         onNativeSummaryPending={onNativeSummaryPending} sendPtyCommand={() => true} />
-    </EscCloseProvider>,
+    </EscCloseProvider>
   );
-  return { onClose, onNativeModelChanged, onNativeSummaryPending };
+  const { rerender } = render(el('s1'));
+  // The person moves to another chat: the same mounted popup now belongs to it, as in the app.
+  const moveTo = (sessionId: string) => rerender(el(sessionId));
+  return { onClose, onNativeModelChanged, onNativeSummaryPending, moveTo };
 }
 
 // The picker opens on favourites; search reaches the whole catalogue.
@@ -61,7 +64,7 @@ describe('model switch popup (U11)', () => {
     bridge(switchModel);
     const { onClose, onNativeModelChanged } = renderPicker();
     await pickSmall();
-    await waitFor(() => expect(onNativeModelChanged).toHaveBeenCalledWith('small-model'));
+    await waitFor(() => expect(onNativeModelChanged).toHaveBeenCalledWith('small-model', 's1'));
     expect(onClose).toHaveBeenCalled();
     expect(switchModel).toHaveBeenCalledWith('s1', { providerId: 'cloud', modelId: 'small-model' }, false);
     expect(screen.queryByText(/too long for/)).toBeNull();
@@ -125,7 +128,7 @@ describe('model switch popup (U11)', () => {
     const { onClose, onNativeModelChanged, onNativeSummaryPending } = renderPicker();
     await pickSmall();
     fireEvent.click(await screen.findByRole('button', { name: 'Summarize and switch' }));
-    await waitFor(() => expect(onNativeModelChanged).toHaveBeenCalledWith('small-model'));
+    await waitFor(() => expect(onNativeModelChanged).toHaveBeenCalledWith('small-model', 's1'));
     expect(switchModel).toHaveBeenLastCalledWith('s1', { providerId: 'cloud', modelId: 'small-model' }, true);
     const operationId = onNativeSummaryPending.mock.calls[0]?.[2];
     expect(operationId).toEqual(expect.any(String));
@@ -164,6 +167,94 @@ describe('model switch popup (U11)', () => {
     await waitFor(() => expect(onNativeSummaryPending.mock.calls).toEqual([['s1', true, expect.stringMatching(/^compact-switch-/)], ['s1', false, onNativeSummaryPending.mock.calls[0]?.[2]]]));
     expect(onNativeModelChanged).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog', { name: 'Switch model' })).toBeNull();
+  });
+});
+
+describe('a late answer after the person moved to another chat', () => {
+  beforeEach(() => { try { window.localStorage?.clear(); } catch { /* no storage in this env */ } });
+  afterEach(() => { cleanup(); delete (window as any).claude; });
+
+  const pending = () => {
+    let answer!: (v: unknown) => void;
+    return { promise: new Promise((resolve) => { answer = resolve; }), answer: (v: unknown) => answer(v) };
+  };
+
+  it('a late failure neither shows under, nor closes, the other chat’s popup', async () => {
+    const late = pending();
+    bridge(vi.fn().mockReturnValueOnce(late.promise));
+    const { onClose, onNativeModelChanged, moveTo } = renderPicker();
+    await pickSmall();
+    moveTo('s2');
+    await act(async () => { late.answer({ status: 'failed', reason: 'error', detail: 'refused for s1' }); });
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onNativeModelChanged).not.toHaveBeenCalled();
+  });
+
+  it('a late "summarize first?" question is not asked under the other chat’s popup', async () => {
+    const late = pending();
+    bridge(vi.fn().mockReturnValueOnce(late.promise));
+    const { onClose, moveTo } = renderPicker();
+    await pickSmall();
+    moveTo('s2');
+    await act(async () => { late.answer({ status: 'needs-summary' }); });
+    expect(screen.queryByRole('dialog', { name: 'Switch model' })).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a late success is reported for the chat it was made in, and leaves the other chat’s popup open', async () => {
+    const late = pending();
+    bridge(vi.fn().mockReturnValueOnce(late.promise));
+    const { onClose, onNativeModelChanged, moveTo } = renderPicker();
+    await pickSmall();
+    moveTo('s2');
+    await act(async () => { late.answer({ status: 'switched' }); });
+    expect(onNativeModelChanged).toHaveBeenCalledWith('small-model', 's1');
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('a "summarize first?" question already on screen leaves with its chat, whether asked or summarizing', async () => {
+    for (const summarizing of [false, true]) {
+      const late = pending();
+      bridge(vi.fn().mockResolvedValueOnce({ status: 'needs-summary' }).mockReturnValueOnce(late.promise));
+      const { onClose, moveTo } = renderPicker();
+      await pickSmall();
+      expect(await screen.findByRole('dialog', { name: 'Switch model' })).toBeInTheDocument();
+      if (summarizing) fireEvent.click(screen.getByRole('button', { name: 'Summarize and switch' }));
+      moveTo('s2');
+      expect(screen.queryByRole('dialog', { name: 'Switch model' })).toBeNull();
+      await act(async () => { late.answer({ status: 'failed', reason: 'cannot-fit' }); });
+      expect(screen.queryByRole('dialog', { name: 'Switch model' })).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
+
+  it('an error line from one chat does not stay under the next chat', async () => {
+    bridge(vi.fn().mockResolvedValueOnce({ status: 'failed', reason: 'error', detail: 'nope' }));
+    const { moveTo } = renderPicker();
+    await pickSmall();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    moveTo('s2');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('Summarize and switch: a late failure or success after moving neither shows its sentence nor closes the popup', async () => {
+    for (const ending of [{ status: 'failed', reason: 'cannot-fit' }, { status: 'switched', summarized: true }]) {
+      const late = pending();
+      bridge(vi.fn().mockResolvedValueOnce({ status: 'needs-summary' }).mockReturnValueOnce(late.promise));
+      const { onClose, onNativeModelChanged, moveTo } = renderPicker();
+      await pickSmall();
+      fireEvent.click(await screen.findByRole('button', { name: 'Summarize and switch' }));
+      moveTo('s2');
+      await act(async () => { late.answer(ending); });
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.queryByRole('dialog', { name: 'Switch model' })).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      if (ending.status === 'switched') expect(onNativeModelChanged).toHaveBeenCalledWith('small-model', 's1');
+      cleanup();
+    }
   });
 });
 

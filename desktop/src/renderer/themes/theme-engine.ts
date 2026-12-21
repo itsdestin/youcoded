@@ -401,11 +401,11 @@ function deriveLink(base: string, canvas: string, panel: string, inset: string):
 export const BRAND_BASE: Record<'light' | 'dark', Record<string, string>> = {
   light: {
     claude: '#C2410C', openai: '#047857', google: '#1D4ED8', qwen: '#6D28D9', kimi: '#0E7490',
-    deepseek: '#1D4ED8', meta: '#0064E0', mistral: '#C2410C', cohere: '#9F1239', perplexity: '#0F766E',
+    deepseek: '#1D4ED8', meta: '#0064E0', mistral: '#C2410C', cohere: '#9F1239', perplexity: '#0F766E', antigravity: '#1A5FD8',
   },
   dark: {
     claude: '#FB923C', openai: '#10A37F', google: '#60A5FA', qwen: '#A78BFA', kimi: '#22D3EE',
-    deepseek: '#60A5FA', meta: '#38BDF8', mistral: '#FB923C', cohere: '#F59E0B', perplexity: '#2DD4BF',
+    deepseek: '#60A5FA', meta: '#38BDF8', mistral: '#FB923C', cohere: '#F59E0B', perplexity: '#2DD4BF', antigravity: '#4D94FF',
   },
 };
 

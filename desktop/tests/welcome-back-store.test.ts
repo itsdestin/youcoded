@@ -87,6 +87,14 @@ describe('createWelcomeBackStore', () => {
     expect(store.offerIds()).toEqual(['good-1']);
   });
 
+  it('keeps an Antigravity chat on the list to offer, as it keeps Claude Code and built-in ones', async () => {
+    const seeded = { version: 1, open: { 'desktop-1': { conversationId: 'agy-1', provider: 'antigravity' } }, offer: [{ conversationId: 'agy-2', provider: 'antigravity' }] };
+    const { fs } = createFakeFs(JSON.stringify(seeded));
+    const store = createWelcomeBackStore(FILE, fs);
+    await store.ready;
+    expect(store.offerIds()).toEqual(['agy-2']);
+  });
+
   describe('track / remap / untrack', () => {
     let fake: ReturnType<typeof createFakeFs>;
     let store: ReturnType<typeof createWelcomeBackStore>;

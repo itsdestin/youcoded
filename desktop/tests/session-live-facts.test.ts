@@ -465,6 +465,20 @@ describe('/model, /compact and /clear', () => {
   });
 });
 
+describe('an Antigravity compaction', () => {
+  it('is never ended by silence: agy says nothing until it is done, and its own owner always reports the end', () => {
+    let t = 1_000_000;
+    const timers: Array<() => void> = [];
+    const h = host({ claude: false, now: () => t, setTimer: (fn: () => void) => { timers.push(fn); return timers.length; }, clearTimer: () => {} });
+    h.live.noteNativeCompaction({ sessionId: S, phase: 'start', id: 'op', startedAt: t, ownerEnds: true });
+    t += COMPACT_IDLE_LIMIT_MS * 3; timers.shift()?.();
+    expect(h.records.isCompacting(S)).toBe(true);
+    expect(h.lives().map((l) => l.kind)).toEqual(['compact-start']);
+    h.live.noteNativeCompaction({ sessionId: S, phase: 'end', id: 'op', outcome: 'failed' });
+    expect(h.records.isCompacting(S)).toBe(false);
+  });
+});
+
 describe('a /compact Claude Code is still running', () => {
   it('is not called failed while Claude Code has not answered it, and is once it has answered and gone quiet', () => {
     let t = 1_000_000;

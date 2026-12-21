@@ -17,7 +17,9 @@
 // Identity: every request carries the app's run token (a secret in the 0600
 // config, never on argv) AND the desktop session id Claude Code inherited
 // (CLAUDE_DESKTOP_SESSION_ID, set by pty-worker.js). Main accepts the call only
-// for a live Claude Code session. A command the session's own Bash runs could
+// for a live Claude Code session. An Antigravity chat never gets the run token:
+// it has its own (issueChatToken), good for that one chat until it closes,
+// because Antigravity keeps what it is given in its saved chats. A command the session's own Bash runs could
 // read both — it is the same session, under the same Browser asks, so it gains
 // nothing a model in that session lacks.
 //
@@ -32,6 +34,7 @@ import { randomBytes, timingSafeEqual } from 'crypto';
 import { BROWSER_MCP_INSTRUCTIONS, BROWSER_TOOL_NAMES, browserToolsAsMcp } from './browser-tool-specs';
 import type { RunResult } from './browser-tool-runners';
 import { relistenIfDeleted } from '../socket-repair';
+import type { ToolServerConfig } from '../agy/tool-files';
 
 export const BROWSER_MCP_DIR = 'claude-code-browser-mcp';
 /** Env names the deployed config passes to the script. */
@@ -167,6 +170,10 @@ export interface RelayAttachment {
   configPath: string;
   allowedTools: string[];
   serverId: string;
+  /** What the config file holds (the run token included: never log it). */
+  servers: Record<string, ToolServerConfig>;
+  /** Gives one chat its own token (the relay server). Absent = only Claude Code chats can be served. */
+  chatTokens?: Pick<BrowserRelayServer, 'issueChatToken' | 'revokeChatToken'>;
 }
 
 export interface RelayServerOptions {
@@ -194,12 +201,20 @@ export async function relaySocketPath(platform: NodeJS.Platform, socketDir?: str
   return p;
 }
 
+function sameToken(given: unknown, expected: string | undefined): boolean {
+  if (typeof given !== 'string' || !expected) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 export class BrowserRelayServer {
   private server: net.Server | null = null;
   // Servers replaced by ensureListening(): kept open until stop() (see there).
   private retired: net.Server[] = [];
   readonly token = randomBytes(24).toString('hex');
   socketPath = '';
+  private readonly chatTokens = new Map<string, string>();
 
   constructor(private readonly opts: RelayServerOptions) {}
 
@@ -229,11 +244,15 @@ export class BrowserRelayServer {
     this.opts.log?.('WARN', 'relay socket file was missing (something deleted it) — re-created it', { path: this.socketPath });
   }
 
-  private tokenOk(given: unknown): boolean {
-    if (typeof given !== 'string') return false;
-    const a = Buffer.from(given);
-    const b = Buffer.from(this.token);
-    return a.length === b.length && timingSafeEqual(a, b);
+  /** A token for ONE chat that has no run token (Antigravity). A chat opened again gets a new one and the old one stops working. */
+  issueChatToken(sessionId: string): string {
+    const token = randomBytes(24).toString('hex');
+    this.chatTokens.set(sessionId, token);
+    return token;
+  }
+  /** The chat closed. WHY the token too: a late close must not end the access of the same chat opened again. */
+  revokeChatToken(sessionId: string, token: string): void {
+    if (this.chatTokens.get(sessionId) === token) this.chatTokens.delete(sessionId);
   }
 
   private onConnection(sock: net.Socket): void {
@@ -259,9 +278,10 @@ export class BrowserRelayServer {
       handled = true;
       let req: { token?: unknown; session?: unknown; tool?: unknown; args?: unknown };
       try { req = JSON.parse(buf.slice(0, nl)); } catch { reply({ text: 'Unreadable request.', isError: true }); return; }
-      if (!this.tokenOk(req.token)) { reply({ text: 'Not allowed.', isError: true }); return; }
       const sessionId = typeof req.session === 'string' ? req.session : '';
-      if (!sessionId || !this.opts.isClaudeSession(sessionId)) {
+      const ownToken = sameToken(req.token, this.chatTokens.get(sessionId));
+      if (!ownToken && !sameToken(req.token, this.token)) { reply({ text: 'Not allowed.', isError: true }); return; }
+      if (!sessionId || (!ownToken && !this.opts.isClaudeSession(sessionId))) {
         reply({ text: 'The browser is only available to conversations running in this YouCoded window.', isError: true });
         return;
       }
@@ -297,7 +317,8 @@ export async function deployBrowserRelay(baseDir: string, nodePath: string, sock
   const serverId = `youcoded-browser-${randomBytes(4).toString('hex')}`;
   const dir = path.join(root, serverId);
   await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
-  const scriptPath = path.join(dir, 'browser-mcp.js');
+  // WHY `.cjs`: see claude-code-mcp.ts (a home folder that declares its JavaScript as modules).
+  const scriptPath = path.join(dir, 'browser-mcp.cjs');
   const toolsPath = path.join(dir, 'tools.json');
   const configPath = path.join(dir, 'mcp-config.json');
   await fs.promises.writeFile(scriptPath, BROWSER_RELAY_JS, 'utf8');
@@ -314,7 +335,7 @@ export async function deployBrowserRelay(baseDir: string, nodePath: string, sock
   };
   await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), { encoding: 'utf8', mode: 0o600 });
   if (os.platform() !== 'win32') await fs.promises.chmod(configPath, 0o600).catch(() => undefined);
-  return { configPath, serverId, allowedTools: BROWSER_TOOL_NAMES.map((n) => `mcp__${serverId}__${n}`) };
+  return { configPath, serverId, servers: config.mcpServers, allowedTools: BROWSER_TOOL_NAMES.map((n) => `mcp__${serverId}__${n}`) };
 }
 
 // ── this app run's attachment (set once at startup by main.ts) ──────────────
@@ -327,3 +348,20 @@ export function setBrowserRelayAttachment(a: RelayAttachment | null): void { att
  *  relay isn't ready (that session starts without the Browser). */
 export function browserRelayAttachment(): RelayAttachment | null { return attachment; }
 
+/** The servers with the Browser's run token replaced by one for this chat alone. Without a way to make one the Browser is left out:
+ *  the run token opens every Claude Code chat's Browser and must never leave Claude Code's own config. */
+export function withOwnBrowserToken(servers: Record<string, ToolServerConfig>, sessionId: string): { servers: Record<string, ToolServerConfig>; release: () => void } {
+  const relay = attachment;
+  const browser = relay && servers[relay.serverId];
+  if (!relay || !browser) return { servers, release: () => undefined };
+  if (!relay.chatTokens) {
+    const { [relay.serverId]: _left, ...rest } = servers;
+    return { servers: rest, release: () => undefined };
+  }
+  const { chatTokens } = relay;
+  const token = chatTokens.issueChatToken(sessionId);
+  return {
+    servers: { ...servers, [relay.serverId]: { ...browser, env: { ...browser.env, [ENV_TOKEN]: token } } },
+    release: () => chatTokens.revokeChatToken(sessionId, token),
+  };
+}

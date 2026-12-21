@@ -40,6 +40,10 @@ const renderCard = (tool: ToolCallState) =>
   render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>);
 
 describe('passwordless admin approval choices', () => {
+  it.each(['sudo bash', 'sudo -s'])('are not offered for %s, which runs whatever it is given', (command) => {
+    renderCard(stopTool({ input: { command }, floorStop: 'admin' }));
+    expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull();
+  });
   it.each([
     ['command', 'Only this exact command'], ['full-auto', 'Always allow in Full Auto'], ['session', 'Allow all for this session'],
   ])('sends only the chosen %s scope after the final confirmation', async (scope, label) => {
@@ -178,6 +182,28 @@ describe('full-auto safety stop', () => {
     renderCard(stopTool({ input: {} }));
     expect(screen.getByText('Stopped before a risky command')).toBeTruthy();
     expect(screen.getByText('Full auto still stops here.')).toBeTruthy();
+  });
+});
+
+// WHY (2026-12-17): the always-asks list now reads each command of a longer line, so Full auto stops on more of them. The stop must still
+// name what it stopped, from the same matcher, and a command too long to read to the end still gets a stop it can draw.
+describe('full-auto stop for a listed command inside a longer line', () => {
+  it.each([
+    ['npm test\ngit push', 'Stopped before pushing code'], ['npm test&&git push origin main', 'Stopped before pushing code'],
+    ['cd build;rm -rf out', 'Stopped before deleting files'], ['(cd a && rm -f x)', 'Stopped before deleting files'], ['git reset -q --hard HEAD~1', 'Stopped before undoing commits'],
+  ])('%j names its family', (command, header) => {
+    renderCard(stopTool({ input: { command } }));
+    expect(screen.getByText(header)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Run it' })).toBeTruthy();
+  });
+
+  it('a command past the reading limit still stops with a card that can be read and answered', () => {
+    const command = `ls ${'a '.repeat(150_000)}; git push`;
+    renderCard(stopTool({ input: { command }, floorStop: 'protected-config-check' }));
+    expect(screen.getByText(/^Stopped/)).toBeTruthy();
+    expect(screen.getByText(/^Full auto still stops here/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Always allow' })).toBeNull();
   });
 });
 

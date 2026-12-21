@@ -67,6 +67,17 @@ import { SessionRecords } from './session-record';
 import { setOutsideCommentsModeLookup } from './cc-outside-comments';
 import { setBrowserModeLookup } from './assistant-browser/browser-client';
 import { AudienceFills } from './audience-fill';
+import { AgyManager } from './agy/manager';
+import { AgySkillsSync } from './agy/skills-sync';
+import { AgyUsageReader } from './agy/usage';
+import { AgyReporterPlugin } from './agy/reporter-plugin';
+import { AgyReportChannel } from './agy/report-channel';
+import { onPluginRegistryChanged } from './claude-code-registry';
+import { AgyModelCache, AGY_MODELS_FILE } from './agy/model-cache';
+import { AGY_LAST_STATE_FILE } from './agy/last-state';
+import { AgyStore } from './agy/store';
+import { AgyOrphanGroups, AGY_GROUPS_DIR } from './agy/orphan-groups';
+import { log } from './logger';
 
 export interface CreateRuntimeDeps {
   /** The profile folder (Electron's userData in the app). Every private file lives under it. */
@@ -78,6 +89,8 @@ export interface CreateRuntimeDeps {
   /** main.ts's Sign in with ChatGPT account (its file reader stays alive under the kill
    *  switch; the switch itself is applied HERE, exactly as registerIpcHandlers did). */
   chatgptAuth?: ChatGptAuth | null;
+  /** False only for the installed app; absent = a test copy or the phone backend, which may not change the computer's Antigravity sign-in. */
+  agyAccountLocked?: boolean;
   /** The session list, read for names only (title checks). Structural so this file needs
    *  no import of session-manager (which pulls in Electron). */
   sessionManager: {
@@ -92,7 +105,7 @@ export interface CreateRuntimeDeps {
 
 /** The slice of the runtime the phone door (RemoteServer) reads. */
 export type RemoteNativeRuntime = Pick<NativeRuntime,
-  'nativeHost' | 'providerRegistry' | 'modelCatalog' | 'engineManager' | 'modelManager' | 'searchKeyStore'
+  'nativeHost' | 'agy' | 'providerRegistry' | 'modelCatalog' | 'engineManager' | 'modelManager' | 'searchKeyStore'
   | 'searchService' | 'permissionStore' | 'stepGuardSettings' | 'contextSettings' | 'specialistCatalog'
   | 'chatgptAuth' | 'claudeAccount' | 'openRouterSignIn' | 'resolvePortableModel'
   // WHY sessionState (2026-09-30 one-core R3-7): the artifact channels match a session's files to its conversation
@@ -127,6 +140,8 @@ export interface NativeRuntime {
   imagePreparer: ImagePreparer;
   specialistCatalog: SpecialistCatalog;
   nativeHost: NativeSessionHost;
+  /** Antigravity (`agy`) chats: no PTY, no native host. Owned here so the computer's door and a phone's reach the same instance. */
+  agy: AgyManager;
   modelManager: ModelManager;
   namingSettings: NamingSettings;
   sessionNamer: ReturnType<typeof createSessionNamer>;
@@ -705,25 +720,53 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // The Browser's form-submit ask is skipped only in Full Auto, so it reads the same live mode.
   setBrowserModeLookup((sessionId) => records.facts(sessionId)?.permissionMode);
 
+  // WHY remembered rules read the SAME store native writes: one "Always allow" list per project, one place to revoke it.
+  // Slice 4: the user's Claude skills follow them into Antigravity. `agy` below is the SAME lookup chats use; the sync only ever
+  // runs for someone who has started an Antigravity chat (see skills-sync.ts), so a Claude-only user's disk is never touched.
+  // The `.youcoded` folder is nativeHome.root.
+  let agyForSkills: AgyManager | null = null;
+  const skillsSync = new AgySkillsSync({ resolveAgy: async () => agyForSkills?.findAgy() ?? null, youcodedDir: nativeHome.root, log: (message, data) => log('WARN', 'AGY', message, data) });
+  const offRegistry = onPluginRegistryChanged(() => skillsSync.noteSkillsChanged());
+  // WHY the same late `agy` lookup as the skills sync: the limits must come from the very program the chats run.
+  const agyUsage = new AgyUsageReader({ findAgy: async () => agyForSkills?.findAgy() ?? null, log: (message, data) => log('WARN', 'AGY', message, data) });
+  // Sub-agent and web-search detail for Antigravity chats. Like the skills sync, it touches nothing until someone starts such a chat.
+  const agyReports = new AgyReportChannel(undefined, undefined, (message, data) => log('WARN', 'AGY', message, data));
+  const agyReporter = new AgyReporterPlugin({ resolveAgy: async () => agyForSkills?.findAgy() ?? null, youcodedDir: nativeHome.root, homeDir: os.homedir(), log: (message, data) => log('WARN', 'AGY', message, data) });
+  // WHY only the store is given the home folder: it adds `.youcoded` itself. Every other file goes straight into nativeHome.root, which is that folder.
+  const agy = new AgyManager({ accountLocked: deps.agyAccountLocked, dataDir: userDataDir, usage: agyUsage, skills: skillsSync, reporter: { plugin: agyReporter, channel: agyReports }, store: new AgyStore(path.dirname(nativeHome.root)), modelCache: new AgyModelCache(path.join(nativeHome.root, AGY_MODELS_FILE)), lastStateFile: path.join(nativeHome.root, AGY_LAST_STATE_FILE), orphanGroups: new AgyOrphanGroups(path.join(nativeHome.root, AGY_GROUPS_DIR)), log: (message, data) => log('WARN', 'AGY', message, data), rules: { rulesFor: (cwd) => permissionStore.rulesFor(cwd), remember: (cwd, rule) => permissionStore.remember(cwd, rule) },
+    // "What the assistant was given": the disk half is read in the discovery worker, never on the thread that serves every window.
+    context: { scan: (cwd, home, plugins) => sessionDiscovery.agyContext(cwd, home, plugins) } });
+
+  agyForSkills = agy;
+
+  // WHY a delayed, unref'd sweep: it is a crash backstop (tool children of an `agy` the last run never got to close), so it must not
+  // delay the first screen; it only ever signals groups whose leader is already gone (orphan-groups.ts).
+  setTimeout(() => { void agy.sweepOrphans(); }, 5000).unref();
+
   return {
     nativeHome, permissionStore, stepGuardSettings, contextSettings, secretsStore, engineManager,
     chatgptAuth: chatgptForUi, providerRegistry, openRouterSignIn, modelCatalog, claudeAccount,
-    searchKeyStore, searchService, imagePreparer, specialistCatalog, nativeHost, modelManager, namingSettings,
+    searchKeyStore, searchService, imagePreparer, specialistCatalog, nativeHost, agy, modelManager, namingSettings,
     sessionNamer, applyAutomaticTitle, queueTitle, publishNamingMode, resolvePortableModel,
     stampProviderTypes, sessionState, records, fills,
     onTitleApplied: (listener) => { titleListeners.push(listener); },
     cleanup: () => {
       openRouterSignIn.dispose();
+      offRegistry();
+      skillsSync.dispose();
+      agyReports.stop();
       // WHY: quit must wait for native transcript flush/MCP teardown as well as
       // engine stop. Start both now, isolating failures so neither skips the other.
       const nativeStopped = nativeHost.destroyAll().catch(() => {});
+      // WHY here: quit must leave no `agy acp` child behind.
+      const agyStopped = agy.destroyAll().catch(() => { /* benign: quit proceeds; a chat that would not close is reaped with the app */ });
       stopAdminPassword(); // refuse open password asks; final forget sweep
       // Awaited by the caller: never leave an orphaned llama-server on quit.
       const engineStopped = engineManager.stopAll().catch(() => {});
       sessionState.dispose();
       records.clear();
       fills.clear();
-      return Promise.all([nativeStopped, engineStopped]).then(() => {});
+      return Promise.all([nativeStopped, agyStopped, engineStopped]).then(() => {});
     },
   };
 }
