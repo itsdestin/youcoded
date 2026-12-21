@@ -192,7 +192,10 @@ describe('the welcome screen', () => {
     await plans();
     await screen.findByText('Install Antigravity');
     antigravity.status.mockResolvedValue({ state: 'signed-out' });
-    act(() => { window.dispatchEvent(new Event('focus')); });
+    // WHY repeated until heard: the button is drawn a moment before the screen starts listening for the window coming back, and on a busy machine
+    // a single early signal was lost (2026-12-21). It listens only while Antigravity is missing, so the repeats stop by themselves.
+    const before = antigravity.status.mock.calls.length;
+    await waitFor(() => { act(() => { window.dispatchEvent(new Event('focus')); }); expect(antigravity.status.mock.calls.length).toBeGreaterThan(before); });
     expect(await screen.findByText('Log in with Google Antigravity')).toBeTruthy();
   });
   it('is not offered where the app cannot run it', async () => {
