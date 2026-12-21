@@ -472,3 +472,21 @@ describe('rig M4: the watch tab could not be opened at all (refused "gone")', ()
     expect(document.querySelector('textarea')).toBeNull();
   });
 });
+
+describe('rig N7: words typed as the tab swap happens are not lost', () => {
+  it('typing lands in the old box in the same instant the replacement is named: the words (and the carried ones) are in the new tab, once', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X'); type('BASE');
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W'));
+    act(() => { api!.destroyed('X', 'W'); fireEvent.change(boxEl(), { target: { value: 'BASE plus more' } }); });
+    await vi.waitFor(() => expect(boxEl().value).toBe('BASE plus more'));
+    expect(screen.getByTestId('sel')).toHaveTextContent('W');
+  });
+  it('the box was empty at the carry and the person types in the same instant: the new words arrive', async () => {
+    render(<Harness follow={createHandOverFollow()} only />);
+    tab('X');
+    act(() => api!.destroyed('X', undefined, true)); act(() => api!.create('W'));
+    act(() => { api!.destroyed('X', 'W'); fireEvent.change(boxEl(), { target: { value: 'ONLY-NEW' } }); });
+    await vi.waitFor(() => expect(boxEl().value).toBe('ONLY-NEW'));
+  });
+});

@@ -47,7 +47,7 @@ import { buildOutgoingMessage } from './outgoing-message';
 import { sendToClaudeCode, sendToNative, putWordsBack, retainFailedOutgoing, canDrawSendNow, RESTORE_UNSENT_EVENT, LATE_DELIVERED_EVENT } from '../state/submit-outgoing';
 import { sendClaudeCommand } from '../state/claude-control';
 import { clearRecoveryDraft } from '../state/draft-recovery';
-import { registerComposer, mergeWords, isGone } from '../state/stranded-text';
+import { registerComposer, mergeWords, isGone, isReplacementOf } from '../state/stranded-text';
 import { raiseNotice } from '../state/raise-notice';
 import { MESSAGE_NOT_SENT_BACK_IN_BOX } from '../utils/notice-words';
 import { readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
@@ -373,7 +373,11 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       text: saved.text, attachments: (saved.attachments ?? []).map((path) =>
         ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) })),
     } : recovered ? {text:tokenizeComposeRefs(recovered.text),attachments:recovered.files.map(path=>({path,name:fileNameFromPath(path),isImage:isImagePath(path)}))} : undefined);
-    setText(restored?.text ?? '');
+    // WHY (rig N7: words typed a moment after the tab swap began were nowhere): the carry reads the old tab's box when the replacement is NAMED, but typing can still land in the old box between that and this switch. This runs as the box leaves the old tab; if
+    // the tab it goes to REPLACES the old one, whatever the old box holds now (read from the box itself, just above) comes along: the longer of what was carried and what is in the box, never both.
+    let nextText = restored?.text ?? '';
+    if (isReplacementOf(prev, sessionId) && outgoingText.trim()) nextText = !nextText.trim() ? outgoingText : outgoingText.includes(nextText) ? outgoingText : mergeWords(nextText, outgoingText);
+    setText(nextText);
     setAttachments(restored?.attachments ?? []);
     draftStorageSession.current=sessionId;prevSessionRef.current = sessionId;
   // ESLint needs `--` before the reason; without it the whole trailing phrase is

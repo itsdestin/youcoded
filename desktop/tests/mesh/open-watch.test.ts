@@ -64,3 +64,14 @@ describe('rig M4: the open refused as "gone" right after a hand-over', () => {
     expect(asks).toBe(16);
   });
 });
+
+describe('retries are visible in the log (rig: "no log line when the open retries")', () => {
+  it('says the reason and the attempt number each time it asks again, and nothing for the open that works first time', async () => {
+    const seen: Array<[string, number]> = []; let asks = 0;
+    expect(await openWatchRetrying(async () => (++asks < 3 ? { ok: false as const, reason: 'gone' } : { ok: true as const }), async () => undefined, 6, () => false, undefined, (r, n) => seen.push([r, n]))).toBe(true);
+    expect(seen).toEqual([['gone', 1], ['gone', 2]]);
+    const none: Array<[string, number]> = [];
+    await openWatchRetrying(async () => ({ ok: true as const }), async () => undefined, 6, () => false, undefined, (r, n) => none.push([r, n]));
+    expect(none).toEqual([]);
+  });
+});

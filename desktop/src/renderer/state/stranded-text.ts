@@ -59,6 +59,9 @@ export function noteHandedOver(id: string, to: string): void {
   if (at !== undefined && Date.now() - at < NOTICE_FOLLOWS_MS) raiseNotice(to, 'warn', 'send-restored', MESSAGE_NOT_SENT_BACK_IN_BOX, { leave: 'resolved' });
 }
 
+/** True when `to` is the tab that replaced `id` in a hand-over (or in the replacement of a watch tab). */
+export function isReplacementOf(id: string, to: string): boolean { return currentTabFor(id) === to && id !== to; }
+
 /** Where words meant for tab `id` belong now: the tab that replaced it (following a chain of hand-overs), else `id` itself. */
 export function currentTabFor(id: string): string {
   let at = id;
