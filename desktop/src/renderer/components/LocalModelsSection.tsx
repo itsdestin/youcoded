@@ -168,18 +168,13 @@ const isRecommendedQuant = (quant: string) => RECOMMENDED_QUANTS.has(quant.toUpp
 
 const key = (repo: string, quant: string) => `${repo}::${quant}`;
 
-export default function LocalModelsSection({ embedded = false }: { embedded?: boolean } = {}) {
+export default function LocalModelsSection() {
   // Gate the ENTIRE section on native support (same pattern as ProvidersSection).
   const supported = window.claude?.native?.supported === true;
   if (!supported) return null;
 
   return (
     <section>
-      {!embedded && (
-        // WHY SectionLabel (fix batch 2): the guide's small label, normal case.
-        <SectionLabel className="mb-2">Local models</SectionLabel>
-      )}
-
       <div className="space-y-4">
         {/* Engine controls (install / backend / context length). */}
         <EngineCard showDetails />

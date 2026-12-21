@@ -44,14 +44,6 @@ const openModelProviders = () => window.dispatchEvent(new CustomEvent('youcoded:
 // Effort and fast are YouCoded-local state (Claude Code doesn't transcribe
 // them) — we trust the popup as source of truth and forward to PTY on change.
 
-// Labels are model-class only (no version numbers) by design.
-const MODELS: { id: ModelAlias; label: string }[] = [
-  { id: 'haiku', label: 'Haiku' },
-  { id: 'sonnet', label: 'Sonnet' },
-  { id: 'opus[1m]', label: 'Opus' },
-  { id: 'fable', label: 'Fable' },
-];
-
 // WHY (2026-12 hygiene): the per-model "info" tooltip (MODEL_INFO + ModelInfoTooltip) was removed;
 // nothing rendered it since the picker moved to model/ModelPicker.
 
@@ -175,8 +167,6 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   // alias + effort + fast controls. Hooks live here unconditionally (before any
   // early return) to keep hook order stable across provider values.
   const [catalog, setCatalog] = useState<Array<{ id: string; providerId: string; label: string; agy?: { current?: boolean; levels?: Array<{ value: string; name: string }>; defaultLevel?: string } }>>([]);
-  const [providerLabels, setProviderLabels] = useState<Record<string, string>>({});
-  const [nativeSearch, setNativeSearch] = useState('');
   const [nativeBinding, setNativeBinding] = useState<{ providerId: string; modelId: string } | null>(null);
   // Inline error when a model swap (setBinding) fails — the popup stays open so
   // the user knows the swap did NOT take effect (don't close as if it succeeded).
@@ -219,7 +209,6 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   // WHY agy too: its error line (a refused family or level) would otherwise still show on the next open.
   useEffect(() => {
     if (!open || (!isNative && !isAgy)) return;
-    setNativeSearch('');
     setNativeError(null);
     setNativeSwapping(false);
     setSwitchPrompt(null);
@@ -234,12 +223,6 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     // after the next has begun and highlight that chat's model here (review, 2026-12-20). Answers after cleanup are dropped.
     let stale = false;
     window.claude.providers.catalog().catch(() => []).then((cat) => { if (!stale) setCatalog(Array.isArray(cat) ? cat : []); });
-    window.claude.providers.list().catch(() => []).then((list) => {
-      if (stale) return;
-      const labels: Record<string, string> = {};
-      if (Array.isArray(list)) for (const p of list) if (p?.id) labels[p.id] = p.label ?? p.id;
-      setProviderLabels(labels);
-    });
     (window.claude.native.sessionsList?.() ?? Promise.resolve([])).catch(() => []).then((sessions) => {
       if (stale) return;
       // Current binding for the highlighted row — sessionsList carries the

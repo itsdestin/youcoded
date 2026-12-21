@@ -15,8 +15,8 @@ import { hasNoPty } from '../../shared/session-capabilities';
 // A native session's terminal now mounts the first time its terminal view is
 // actually selected (Ctrl+` still reaches it; the header hides the toggle) and
 // stays mounted from then on, exactly as before. Claude Code and shell
-// sessions are UNCHANGED: they mount at once, because usePromptDetector and
-// useAttentionClassifier read the xterm buffer from session start and
+// sessions are UNCHANGED: they mount at once, because usePromptDetector
+// reads the xterm buffer from session start and
 // TerminalView's signalReady is what releases the PTY output buffered before
 // the first mount.
 export function SessionTerminal({ sessionId, provider, visible }: {

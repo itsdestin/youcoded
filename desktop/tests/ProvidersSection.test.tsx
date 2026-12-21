@@ -23,7 +23,7 @@ afterEach(() => { cleanup(); delete (Element.prototype as any).scrollIntoView; }
 
 describe('adding a provider', () => {
   it('picking a service brings the fields and buttons it adds into view, down to the last row', async () => {
-    render(<ProvidersSection />);
+    render(<ProvidersSection embedded="cloud" />);
     fireEvent.click(await screen.findByRole('button', { name: /Add provider/ }));
     const box = screen.getByRole('combobox', { name: 'Provider' });
     fireEvent.change(box, { target: { value: 'anthropic' } });
@@ -34,7 +34,7 @@ describe('adding a provider', () => {
   });
 
   it('opening a saved provider to edit it moves nothing', async () => {
-    render(<ProvidersSection />);
+    render(<ProvidersSection embedded="cloud" />);
     fireEvent.click(await screen.findByRole('button', { name: /Edit/ }));
     await screen.findByLabelText(/API key/);
     expect(scrolled).toEqual([]);

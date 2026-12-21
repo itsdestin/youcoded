@@ -445,13 +445,12 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 
 ### PTY attention classifier (desktop and Android backend)
 
-- **What:** desktop and rebuilt standalone Android use the same backend-owned classifier in `main/session-screens.ts`. It reads the host's headless terminal, runs shared `StuckTracker` / `classifyBuffer`, and publishes changed attention through `session:live`. Both advertise `capabilities.sessionRecord: true`, so their screens do not run the renderer classifier. `useAttentionClassifier` is a capability-gated fallback requiring terminal-screen access **and no session record**, not a separate Android implementation.
+- **What:** desktop and rebuilt standalone Android use the same backend-owned classifier in `main/session-screens.ts`. It reads the host's headless terminal, runs shared `StuckTracker` / `classifyBuffer`, and publishes changed attention through `session:live`. Both advertise `capabilities.sessionRecord: true`, so their screens do not run the renderer classifier.
 - **CLI patterns:** `classifyBuffer` matches spinner glyphs (✻✽✢✳✶*⏺◉·) followed by `<Gerund>…`; it does not require a seconds-counter/escape-key suffix. A separate `COUNTER_RE` remains: advancing counters also count as liveness.
 - **CC-coupled files:**
   - `desktop/src/main/session-screens.ts` (host-owned sampling/publication)
   - `desktop/src/shared/stuck-tracker.ts` (liveness tracking)
   - `desktop/src/shared/attention-classifier.ts` (patterns)
-  - `desktop/src/renderer/hooks/useAttentionClassifier.ts` (capability-gated fallback)
   - `desktop/tests/attention-classifier.test.ts` (parity-fixtures section) + `shared-fixtures/attention-classifier/` (regression coverage)
 - **Why coupled:** Patterns must match Claude Code's CLI output. Visual changes to the Ink UI (spinner glyph, prompt copy, error banner color) can break classification silently.
 - **Review trigger:** Any Claude Code CHANGELOG entry mentioning TUI / Ink / prompt / spinner / progress updates.

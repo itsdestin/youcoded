@@ -327,7 +327,7 @@ describe('field surface', () => {
   });
 
   it('keeps a disabled affordance', () => {
-    // Disabled fields already exist (EngineCard, InputBar, ReportReviewButton).
+    // Disabled fields already exist (EngineCard, InputBar).
     expect(FIELD).toContain('disabled:opacity-50');
   });
 

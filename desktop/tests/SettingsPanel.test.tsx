@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
-// SettingsPanel — the Remote access section: the mock panel's controls, the setup banner and
+// SettingsPanel — the Remote access section: the panel's controls, the setup banner and
 // the end-of-setup check.
 import { afterEach, expect, it, vi, describe } from 'vitest';
 import React from 'react';
 import { readFileSync } from 'node:fs';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type { RemoteAccessView } from '../src/renderer/components/remote/preview-types';
 import {
-  RemoteAccessMockPanel,
+  RemoteButton,
   renderPrerequisite,
   renderSetupProgress,
   type SetupCheck,
@@ -33,17 +32,6 @@ describe('SettingsPanel — drawer edges', () => {
     expect(css).toMatch(/\.settings-drawer-header::after\s*\{[^}]*left:\s*16px;[^}]*right:\s*16px;[^}]*linear-gradient\(to right, transparent, var\(--edge-card\) 8%, var\(--edge-card\) 92%, transparent\)/);
   });
 
-  it('preserves the unchanged Today pane of the visual comparison', () => {
-    // WHY: production now carries the selected style; without a scoped reset
-    // the earlier Today/Selected deck would silently compare two Selected panes.
-    const demo = read('../src/renderer/dev/workbench/mockups/SettingsTaperDemo.css');
-    expect(demo).toMatch(/\[data-taper='shipping'\] \.settings-drawer-header\s*\{[^}]*border-bottom:\s*1px solid var\(--edge\)/);
-    expect(demo).toMatch(/\[data-taper='shipping'\] \.settings-drawer-header::after\s*\{[^}]*display:\s*none/);
-    expect(demo).toMatch(/\[data-taper='shipping'\] \.settings-drawer-header h2\s*\{[^}]*font-size:\s*0\.875rem;[^}]*font-weight:\s*700/);
-    expect(demo).toMatch(/\[data-taper='shipping'\] \.settings-drawer-scroll\s*\{[^}]*mask-image:\s*none/);
-    expect(demo).toMatch(/\[data-taper='shipping'\] \.settings-drawer-scroll::before,[\s\S]*?\.settings-drawer-scroll::after\s*\{[^}]*display:\s*block/);
-  });
-
   it('fades scroll content with the app\'s one fade, evenly across the width', () => {
     // WHY: the drawer's body is a .scroll-mask like every other scroll area — the content
     // itself fades, so the real drawer background shows through; no private copy, and no
@@ -56,18 +44,35 @@ describe('SettingsPanel — drawer edges', () => {
 describe('SettingsPanel — remote access panel', () => {
   afterEach(cleanup);
   const address = 'https://home-laptop.example-tailnet.ts.net';
-  function mount(stage: RemoteAccessView['stage'], prerequisite?: RemoteAccessView['prerequisite']) {
-    const onAction = vi.fn();
-    const view: RemoteAccessView = {
-      stage, address, prerequisite,
-      devices: [{ id: 'phone', name: 'My phone', online: true }, { id: 'tablet', name: 'My tablet', online: false }],
-    };
-    render(<RemoteAccessMockPanel view={view} onAction={onAction} />);
-    return onAction;
+  const phone = { id: 'phone', name: 'My phone', online: true, createdAt: 0, lastSeenAt: 0 };
+  const tablet = { id: 'tablet', name: 'My tablet', online: false, createdAt: 0, lastSeenAt: 0 };
+  function mount(clients: React.ComponentProps<typeof RemoteButton>['clients'] = [phone, tablet]) {
+    const fns = { onSetPassword: vi.fn(), onSetKeepAwake: vi.fn(), onUnpairDevice: vi.fn(), onSetShowAddDevice: vi.fn() };
+    const noop = () => {};
+    function Panel() {
+      const [newPassword, setNewPassword] = React.useState('');
+      const [showAddDevice, setShowAddDevice] = React.useState(false);
+      return <RemoteButton
+        config={{ enabled: true, port: 9900, hasPassword: true, keepAwakeHours: 4, clientCount: clients.length }}
+        tailscale={{ installed: true, connected: true, state: 'running', ip: '100.82.14.7', hostname: 'home-laptop', url: address }}
+        status={{ state: 'listening', port: 9900, clientCount: clients.length }}
+        clients={clients} loading={false} hasActiveSession={false}
+        newPassword={newPassword} onSetNewPassword={setNewPassword} passwordStatus="idle"
+        copied={false} showSetupQR={false} showAddDevice={showAddDevice}
+        onSetShowAddDevice={v => { fns.onSetShowAddDevice(v); setShowAddDevice(v); }}
+        enableError="" setupStatus="idle" setupError="" setupCheck={null}
+        onToggleEnabled={noop} onRunSetup={noop} onConfirmSetup={noop} onCancelSetup={noop} onCopyLink={noop}
+        onSetShowSetupQR={noop} onReportIssue={noop}
+        onSetPassword={fns.onSetPassword} onSetKeepAwake={fns.onSetKeepAwake} onUnpairDevice={fns.onUnpairDevice}
+      />;
+    }
+    render(<Panel />);
+    fireEvent.click(screen.getByRole('button', { name: /Remote access/ }));
+    return fns;
   }
 
   it('password field states the length hint and the disconnect warning, with no Generate button', () => {
-    mount('ready');
+    mount();
     // Destin removed Generate (fix batch 1, B1-5: "the generate button should just be removed").
     expect(screen.queryByRole('button', { name: 'Generate' })).toBeNull();
     // Set is the small FILLED button inside the field (decisions.md P-5), not outlined.
@@ -78,15 +83,15 @@ describe('SettingsPanel — remote access panel', () => {
   });
 
   it('preserves the panel: enabled, password, keep awake, full-width Add device and Info', () => {
-    mount('ready');
+    const fns = mount();
     expect(screen.getByRole('switch', { name: 'Remote access server enabled' })).toBeTruthy();
     const password = screen.getByLabelText('Remote access password');
     fireEvent.change(password, { target: { value: 'preview-secret' } });
     fireEvent.click(screen.getByRole('button', { name: 'Set' }));
-    expect((password as HTMLInputElement).value).toBe('');
+    expect(fns.onSetPassword).toHaveBeenCalled();
     for (const name of ['Off', '1h', '4h', '8h', '24h']) expect(screen.getByRole('tab', { name })).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: '8h' }));
-    expect(screen.getByRole('tab', { name: '8h' }).getAttribute('aria-selected')).toBe('true');
+    expect(fns.onSetKeepAwake).toHaveBeenCalledWith(8);
     const add = screen.getByRole('button', { name: 'Add device' });
     expect(add.className).toContain('w-full');
     fireEvent.click(add);
@@ -97,53 +102,8 @@ describe('SettingsPanel — remote access panel', () => {
     expect(shown.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('draws every setup stage with the banner it already has, never a bespoke panel', () => {
-    // WHY these three assertions: round-2 review rejected a replacement screen. A stage is a
-    // status strip, a warning callout or an ErrorState — the shapes the banner already uses.
-    const setup = mount('setup');
-    expect(screen.getByText('Not set up yet.')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Set up' }));
-    expect(setup).toHaveBeenCalledWith({ type: 'consent' });
-    cleanup();
-
-    mount('checking');
-    expect(screen.getByText(/Checking this computer/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Approve and continue' })).toBeNull();
-  });
-
-  it('names the missing prerequisite instead of one generic setup button', () => {
-    const install = mount('setup', 'not-installed');
-    fireEvent.click(screen.getByRole('button', { name: 'Install Tailscale' }));
-    expect(install).toHaveBeenCalledWith({ type: 'prerequisite' });
-    cleanup();
-    const signIn = mount('setup', 'sign-in-required');
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect(signIn).toHaveBeenCalledWith({ type: 'prerequisite' });
-  });
-
-  it('keeps browser encryption behind its own screen, and explains it there', () => {
-    // Destin, round 4: "this whole browser protection menu should be hidden behind a second
-    // level popup". The main panel shows a row and its state, nothing more.
-    const action = mount('ready');
-    expect(screen.getByText('Advanced')).toBeTruthy();
-    expect(screen.queryByText(/public list of issued certificates/)).toBeNull();
-
-    fireEvent.click(screen.getByText('Browser encryption'));
-
-    // The gain is named concretely, because "more secure" would be false: both levels are
-    // encrypted. The cost is stated as permanent, and the website step before it is taken.
-    expect(screen.getByText(/already private either way/)).toBeTruthy();
-    expect(screen.getByText(/microphone, copy buttons and the font picker/)).toBeTruthy();
-    expect(screen.getByText(/cannot be undone/i)).toBeTruthy();
-    expect(screen.getByText(/public list of issued certificates/)).toBeTruthy();
-    expect(screen.getByText(/YouCoded cannot\s+do that part for you/)).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('switch', { name: 'Browser encryption' }));
-    expect(action).toHaveBeenCalledWith({ type: 'advanced' });
-  });
-
   it('keeps offline devices, marks them, and confirms unpairing before acting', () => {
-    const action = mount('ready');
+    const fns = mount();
     expect(screen.getByText('Offline')).toBeTruthy();
     // WHY: the shipped row hardcodes a green dot for every connected client. Only the online
     // device and the panel's own ready dot may be green — never the remembered offline device.
@@ -153,20 +113,15 @@ describe('SettingsPanel — remote access panel', () => {
     // match this selector counts, not a regression.
     expect(document.querySelectorAll('.bg-green-400').length).toBe(3);
     fireEvent.click(screen.getByRole('button', { name: 'Unpair My tablet' }));
-    expect(action).not.toHaveBeenCalled();
+    expect(fns.onUnpairDevice).not.toHaveBeenCalled();
     expect(screen.getByText(/pair again/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm unpair' }));
-    expect(action).toHaveBeenCalledWith({ type: 'revoke', deviceId: 'tablet' });
+    expect(fns.onUnpairDevice).toHaveBeenCalledWith('tablet');
     expect(screen.queryByText('Skip password on Tailscale')).toBeNull();
   });
 
   it('keeps a phone signed out after 90 unused days as a muted row that Remove clears with no confirm', () => {
-    const onAction = vi.fn();
-    const view: RemoteAccessView = {
-      stage: 'ready', address, prerequisite: 'ready',
-      devices: [{ id: 'phone', name: 'My phone', online: true }, { id: 'old', name: 'Old phone', online: false, lastSeenAt: Date.UTC(2026, 6, 20), expired: true }],
-    };
-    render(<RemoteAccessMockPanel view={view} onAction={onAction} />);
+    const fns = mount([phone, { ...tablet, id: 'old', name: 'Old phone', lastSeenAt: Date.UTC(2026, 6, 20), expired: true }]);
     expect(screen.getByText('Signed out after 90 days unused')).toBeTruthy();
     // Not described as Offline / Last used: it is signed out, not merely away.
     expect(screen.queryByText(/Offline · Last used/)).toBeNull();
@@ -174,18 +129,16 @@ describe('SettingsPanel — remote access panel', () => {
     // Unpair's "pair again" confirm does not apply: the phone is already signed out.
     expect(screen.queryByRole('button', { name: 'Unpair Old phone' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Remove Old phone' }));
-    expect(onAction).toHaveBeenCalledWith({ type: 'revoke', deviceId: 'old' });
+    expect(fns.onUnpairDevice).toHaveBeenCalledWith('old');
   });
 
-  it('reports a failed check without inventing a cause', () => {
-    const action = mount('conflict');
-    expect(screen.getByText(/another service/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(action).toHaveBeenCalledWith({ type: 'check' });
-    cleanup();
-    mount('error');
-    expect(screen.getByRole('button', { name: 'Report bug' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Diagnose with the assistant' })).toBeTruthy();
+  // The bug report opens above this popup, outside its panel: a press there must not close it.
+  it('closes from its scrim, not from a press elsewhere on the page', () => {
+    mount();
+    fireEvent.mouseDown(document.body);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    fireEvent.click(document.querySelector('.layer-scrim')!);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
 

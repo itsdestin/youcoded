@@ -32,10 +32,7 @@ const ALLOWED_ADOPTERS = new Set([
   // guide lists its spaced-caps conflict-diff label as a known deviation, not an exemption, and
   // it is now the shared SectionLabel. Closed list — it may only shrink.)
   // dev/** is workbench-only, never in the shipped bundle — exempt.
-  'dev/workbench/compare/permission-modes.ts',
   'dev/workbench/WorkbenchToolbar.tsx',
-  'dev/workbench/compare/registry.tsx',
-  'dev/workbench/mockups/CardAnatomyDemo.tsx',
 ]);
 
 function walk(dir: string): string[] {

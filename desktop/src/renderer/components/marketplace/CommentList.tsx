@@ -3,14 +3,8 @@
 // (2026-08-27, decision #4) replaced star reviews with one-tap thumbs plus
 // an open comment thread: same row, no stars — and NO report control.
 //
-// There is deliberately no Report button here (spec §5). It is not merely that
-// the backend is missing: the inherited ReportReviewButton files a report keyed
-// to (rating_user_id, rating_plugin_id), so "report this comment" would file a
-// complaint against that person's STAR RATING, and an admin resolving it
-// (DELETE /admin/ratings/...) would hide their rating while the comment stayed
-// up. A mis-aimed button, not a dead one. Takedown in v1 is the admin route
-// DELETE /admin/comments/:id; a real reporting flow needs a reports schema that
-// can key to a comment id (ROADMAP).
+// There is deliberately no Report button here (spec §5): the reports schema cannot key to a
+// comment id. Takedown is the admin route DELETE /admin/comments/:id.
 //
 //   - Fetches via apiClient.listComments() on mount and whenever refreshKey changes
 //   - LoadingState / EmptyState / error, populated list

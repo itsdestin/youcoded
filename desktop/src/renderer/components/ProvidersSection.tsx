@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 // WHY: phone wording for the remove-key question (2026-11-01 phone test).
 import { deviceNoun } from '../platform';
 import React from 'react';
-import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, Chip, CloseButton, ErrorState, FieldError, FoldRow, SectionLabel, TextInput, Toggle, TypeableSelect } from './ui';
+import { Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, Chip, CloseButton, ErrorState, FieldError, FoldRow, TextInput, Toggle, TypeableSelect } from './ui';
 import type { SelectOption } from './ui/Select';
 import { isLocalEndpoint, type ProviderStatus, type ProviderConfig, type ServiceEntry } from '../../shared/provider-types';
 import { ScreenMark, useScreenOpen } from '../shoot-mode';
@@ -123,18 +123,10 @@ function stateWord(p: ProviderStatus): string {
   return 'Needs API key';
 }
 
-// `embedded`: rendered inside the Model Providers popup's "OpenRouter/API"
-// section, which supplies its own heading + a dedicated OpenRouter connect flow
-// and already gates on native support — so we drop the standalone <h3> AND hide
-// BOTH the local-engine row (managed in Local Models) and the openrouter row
-// (managed by the section's own Connect-to-OpenRouter control). What's left is
-// the "add your own API provider" list.
-// `embedded`: which GROUP of the Model Providers popup this list is inside.
-// 'cloud' = the API-key providers and custom endpoints on other machines, under
-// the OpenRouter card; 'local' = custom endpoints on this computer (Ollama, LM
-// Studio), under Local Models. Only the cloud list offers "Add provider" — a
-// local endpoint added there files itself under Local Models once saved.
-export default function ProvidersSection({ embedded = false }: { embedded?: false | 'cloud' | 'local' } = {}) {
+// `embedded`: which list this is. 'cloud' = the API-key providers and custom endpoints on other
+// machines; 'local' = custom endpoints on this computer (Ollama, LM Studio). The local engine,
+// OpenRouter and ChatGPT have their own cards. Only the cloud list offers "Add provider".
+export default function ProvidersSection({ embedded }: { embedded: 'cloud' | 'local' }) {
   // Gate the ENTIRE section on native support — hidden in production until
   // Phase 2 ungates. Read once (it's a static boolean, no IPC round-trip).
   const supported = window.claude?.native?.supported === true;
@@ -169,12 +161,9 @@ export default function ProvidersSection({ embedded = false }: { embedded?: fals
 
   if (!supported) return null;
 
-  // Embedded, the rows the popup draws as its own cards (local engine,
-  // OpenRouter, ChatGPT) are hidden, and custom endpoints split by address:
-  // this computer → the 'local' list, anywhere else → the 'cloud' list.
+  // Rows drawn as their own cards are hidden, and custom endpoints split by address.
   const visibleRows = rows === null
     ? null
-    : !embedded ? rows
     : rows.filter((p) => {
         if (p.type === 'local-engine' || p.type === 'openrouter' || p.type === 'chatgpt') return false;
         const local = p.type === 'openai-compatible' && isLocalEndpoint(p.baseUrl);
@@ -184,11 +173,6 @@ export default function ProvidersSection({ embedded = false }: { embedded?: fals
 
   return (
     <section>
-      {/* SectionLabel: the design guide's section heading. */}
-      {!embedded && (
-        <SectionLabel className="mb-3">Providers</SectionLabel>
-      )}
-
       {visibleRows === null ? (
         // Loading — quiet skeleton (a single muted line) rather than a spinner.
         <p className="text-2xs text-fg-muted px-1">Loading…</p>

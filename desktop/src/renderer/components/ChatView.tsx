@@ -31,7 +31,6 @@ import { useTapOutsideClosesKeyboard } from '../hooks/use-tap-outside-closes-key
 import { keyboardContentLift } from '../state/keyboard-lift';
 import { SessionContextBanner } from './SessionContextBanner';
 import SessionContextPopup from './SessionContextPopup';
-import { useAttentionClassifier } from '../hooks/useAttentionClassifier';
 import { useTheme } from '../state/theme-context';
 import ChatEdgeFade from './ChatEdgeFade';
 import { useOneShotWindow } from '../hooks/use-one-shot-window';
@@ -97,8 +96,7 @@ interface Props {
    *  active session's ChatView receives this — App passes null otherwise. When
    *  present it takes precedence over the artifact drawer in the right slot. */
   gamePane?: React.ReactNode;
-  /** Runtime backend — forwarded to useAttentionClassifier so it
-   *  short-circuits for sessions without a PTY (native harness). */
+  /** Runtime backend of this session. */
   provider?: SessionProvider;
   /** Opens Settings → Model Providers. Threaded to the AttentionBanner so a
    *  provider-config error bubble (missing/disabled key) can jump the user
@@ -346,18 +344,6 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- see above: deliberately not per streamed word
     [narrowView, state.timeline]);
   const streamingTurnId = state.currentTurnId ? presentation.tailTurnIds.get(state.currentTurnId) ?? state.currentTurnId : null;
-
-  // PTY-buffer classifier drives the attention banner. Replaces the old
-  // 30s thinking-timeout watchdog + TERMINAL_ACTIVITY heartbeat — the hook
-  // reads the xterm buffer directly and decides 'ok' vs. 'stuck'/'shell-idle'/etc.
-  useAttentionClassifier(sessionId, {
-    isThinking: state.isThinking,
-    hasRunningTools,
-    hasAwaitingApproval,
-    visible,
-    currentAttentionState: state.attentionState,
-    provider,
-  });
 
   // Scroll to bottom on tab switch / mount. The follow-up ResizeObserver below
   // handles the chrome-height race (input bar can differ per session).

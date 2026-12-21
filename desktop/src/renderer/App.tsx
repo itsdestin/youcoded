@@ -60,7 +60,7 @@ import BrowserPanel from './components/browser/BrowserPanel';
 import { useBrowserRightPane } from './hooks/use-browser-right-pane';
 import TerminalRightSlot from './components/TerminalRightSlot';
 import { ChatProvider, useChatDispatch, useChatStore, useSessionIsThinking } from './state/chat-context';
-import { installTranscriptBatcher, flushTranscriptActions, routeTranscriptShrink } from './state/transcript-batch';
+import { installTranscriptBatcher, flushTranscriptActions } from './state/transcript-batch';
 import { attachTranscriptFeed, attachSessionLiveFeed } from './state/screen-feed';
 import { useDropEndedSessionsOnReconnect, withAnnouncedName } from './state/session-list-sync';
 import {
@@ -1175,9 +1175,6 @@ function AppInner() {
   useAttentionSound(sessions, sessionStatuses, !!sessionSummaries);
   // Remote attention diffing: tracks the last-seen attentionMap from status:data
   // so we only dispatch ATTENTION_STATE_CHANGED when a session's state actually flips.
-  // On desktop, useAttentionClassifier already handles this locally (no-op here because
-  // the reducer is idempotent for same-value transitions and the diff prevents redundant
-  // dispatches). On remote browsers the classifier doesn't run, so this is the only path.
   const prevAttentionRef = useRef<Record<string, string>>({});
   // Perf: last status:data payload (serialized). Main pushes every 10s even
   // when nothing changed; without this guard the unconditional setStatusData
@@ -1637,15 +1634,6 @@ function AppInner() {
       onLiveActivity: (sid) => firstPages.noteLiveActivity(sid),
     });
 
-    // Backup completion path: file-shrink detection. Primary detection now
-    // runs through the 'compact-summary' transcript event above (canonical
-    // isCompactSummary field). Shrink is still wired so we recover correctly
-    // if Claude Code's future behavior changes to rewrite/truncate the JSONL.
-    const shrinkHandler = (window.claude.on as any).transcriptShrink?.((payload: { sessionId: string }) => {
-      // Batched like every other transcript action (see routeTranscriptShrink).
-      routeTranscriptShrink(payload, transcriptRouteDeps);
-    });
-
     // One-core R5-4a: the shared lines and live facts from the computer's record: the queue of waiting messages, the model label, the
     // model-switch and "Conversation cleared" dividers, the compaction spinner and prompt cards. Every screen draws them from here and none
     // infers them (a host with no record, such as an older computer, keeps inferring: capabilities.sessionRecord; the Android app runs the shared backend and has one).
@@ -1724,9 +1712,6 @@ function AppInner() {
       }));
 
       // Diff attentionMap and dispatch per-session when state flips.
-      // On desktop, useAttentionClassifier already does this from the xterm buffer —
-      // the reducer's same-value guard and the diff here make this a no-op locally.
-      // On remote browsers the classifier never runs, so this is the only attention path.
       const incoming = (data?.attentionMap ?? {}) as Record<string, string>;
       const prev = prevAttentionRef.current;
       for (const [sessionId, state] of Object.entries(incoming)) {
@@ -1916,7 +1901,6 @@ function AppInner() {
       if (movedHandler) window.claude.off('session:moved', movedHandler);
       window.claude.off('status:data', statusHandler);
       transcriptOff();
-      if (shrinkHandler) window.claude.off('transcript:shrink', shrinkHandler);
       liveOff();
       if (uiActionHandler) window.claude.off('ui:action:received', uiActionHandler);
       if (promptShowHandler) window.claude.off('prompt:show', promptShowHandler);

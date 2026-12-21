@@ -1,18 +1,9 @@
 import type { SessionProvider } from '../../shared/types';
-import React, { useContext } from 'react';
+import React from 'react';
 import { Button } from './ui/Button';
 import { useOptionalChatStore } from '../state/chat-context';
 import { stopTurn, turnWatchOf } from '../state/phone-actions';
 import { usePendingKeys } from '../state/pending-action';
-
-/** How the button moves while the turn is working. Three candidates are under
- *  review (docs/archive/design/2026-09-10-stop-button-alive/); the workbench's
- *  compare view mounts one pane per value, the same way VoiceStyleContext lets
- *  the mic's motions sit side by side. The context default is what the app shows. */
-export type StopMotion = 'halo' | 'orbit' | 'glow';
-// 'glow' picked on the live deck (L-1, 2026-09-10); halo/orbit stay reachable only
-// through the workbench compare view's round-1 record, like the mic's alternatives.
-export const StopMotionContext = React.createContext<StopMotion>('glow');
 
 interface StopButtonProps {
   sessionId: string;
@@ -48,7 +39,6 @@ interface StopButtonProps {
  * Claude Code sessions get the same single ESC byte the physical key sends.
  */
 export default function StopButton({ sessionId, provider, visible, live = false }: StopButtonProps) {
-  const motion = useContext(StopMotionContext);
   // One-core R6-2: on a phone (and on every screen for Antigravity) the stop is drawn at once ("stopping": still, and not pressable twice) and the computer's own end of the turn takes it away.
   const store = useOptionalChatStore();
   const stopping = usePendingKeys('stop:').has(`stop:${sessionId}`);
@@ -63,13 +53,12 @@ export default function StopButton({ sessionId, provider, visible, live = false 
       // WHY round (deck Q-3, 2026-09-10): Stop and Send were two identical filled
       // squares side by side. Round tells them apart even with motion off, and
       // matches the mic — the other control in the box that shows something live.
-      // `relative` anchors the orbit candidate's ring (a ::before outside the box).
       // Motion classes live in globals.css beside the mic's, with both
       // Reduced-Effects gates.
       // WHY 24px, not size="icon"'s 28 (live deck L-1, 2026-09-10: "make the button
       // and glow circumference a bit smaller"). w-/h- replace the size's classes via
       // mergeClasses; `coarse-hit` stays, so the touch target does not shrink.
-      className={`relative shrink-0 rounded-full w-6 h-6 ${live && !stopping ? `stop-live stop-live--${motion}` : ''}`}
+      className={`relative shrink-0 rounded-full w-6 h-6 ${live && !stopping ? 'stop-live stop-live--glow' : ''}`}
       data-live={live && !stopping ? 'true' : 'false'}
       data-stopping={stopping ? 'true' : undefined}
     >

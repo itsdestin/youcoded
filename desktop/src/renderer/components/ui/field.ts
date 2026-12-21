@@ -36,7 +36,7 @@ export const FIELD =
   `${FIELD_SURFACE} ${FIELD_TEXT} ` +
   'focus:outline-none focus:border-accent ' +
   // Disabled fields already exist (EngineCard's context-length input, InputBar's
-  // composer, ReportReviewButton) and would otherwise lose their affordance.
+  // composer) and would otherwise lose their affordance.
   'disabled:opacity-50 disabled:cursor-not-allowed';
 
 /** Hover and press for a field that is a BUTTON — a Select, the model picker, the
