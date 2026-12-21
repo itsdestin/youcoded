@@ -131,6 +131,15 @@ describe('SettingsPanel — remote access panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Old phone' }));
     expect(fns.onUnpairDevice).toHaveBeenCalledWith('old');
   });
+
+  // The bug report opens above this popup, outside its panel: a press there must not close it.
+  it('closes from its scrim, not from a press elsewhere on the page', () => {
+    mount();
+    fireEvent.mouseDown(document.body);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    fireEvent.click(document.querySelector('.layer-scrim')!);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
 });
 
 describe('SettingsPanel — remote setup flow', () => {

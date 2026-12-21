@@ -43,7 +43,6 @@ import type { BuddyHelperStatus, BuddyStyle } from '../../shared/types';
 import { BuddyStyleRow, readBuddyStyle, saveBuddyStyle, trayPlaceName } from './BuddyStyleRow';
 import { Button, CARD_LEVEL_1, CloseButton, Slider, TextInput, InputGroup, LoadingState, RadioGroup, SegmentedTabs, Dialog, SettingRow, RowStatus, Callout, StatusStrip, ErrorState, FieldError, SectionLabel, FieldRow } from './ui';
 import { plainMessage, isUnsupportedHere } from '../utils/ipc-error';
-import { announceFailed } from '../utils/announce';
 import { useRemoteSaves, usePasswordFailed } from '../hooks/useRemoteSaves';
 import { useDefaultsSaver } from '../hooks/useDefaultsSaver';
 import { useGuideReset } from './guide/guide-events';
@@ -200,15 +199,6 @@ interface Props {
   // phone or in the browser, so those variants leave it undefined and the row
   // just closes the popup.
   onShowMeAround?: () => void;
-}
-
-function timeAgo(timestamp: number): string {
-  const seconds = Math.floor((Date.now() - timestamp) / 1000);
-  if (seconds < 60) return 'just now';
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  const hours = Math.floor(minutes / 60);
-  return `${hours}h ago`;
 }
 
 // ─── Keyboard Shortcuts reference popup ──────────────────────────────────────
@@ -632,7 +622,6 @@ const SOUND_CATEGORY_META: Record<SoundCategory, { label: string; description: s
 function SoundButton() {
   const [open, setOpen] = useState(false);
   useScreenOpen('settings/sound', () => setOpen(true)); // photo-only build: `shoot` opens it by name
-  const popupRef = useRef<HTMLDivElement>(null);
   // Which notification the shared sound list is currently editing.
   const [soundCategory, setSoundCategory] = useState<SoundCategory>('attention');
   const [muted, setMuted] = useState(() => {
@@ -644,16 +633,6 @@ function SoundButton() {
       return isNaN(v) ? 0.3 : Math.max(0, Math.min(1, v));
     } catch { return 0.3; }
   });
-
-  // Close on outside click
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (popupRef.current && !popupRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
 
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -704,7 +683,6 @@ function SoundButton() {
         onClose={() => setOpen(false)}
         title="Sound & notifications"
         size="panel"
-        panelRef={popupRef}
       >
                 {/* Master volume */}
                 <section>
@@ -783,18 +761,8 @@ function ThemeButton({ onSendInput, onRunCommand, onOpenMarketplace, onPublishTh
   // this header was removed (appearance-questions AQ-1, 2026-10-01).
   const [showInfo, setShowInfo] = useState(false);
   useScreenOpen('settings/appearance/about', () => setShowInfo(true));
-  const popupRef = useRef<HTMLDivElement>(null);
 
   const { canvas, panel, inset, accent } = activeTheme.tokens;
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (popupRef.current && !popupRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
 
   return (
     <>
@@ -834,7 +802,6 @@ function ThemeButton({ onSendInput, onRunCommand, onOpenMarketplace, onPublishTh
         // as a document made it 600px wide for content that needed none of it.
         size="panel"
         fill
-        panelRef={popupRef}
       >
         {showInfo && <ScreenMark name="settings/appearance/about" />}
         <ThemeScreen
@@ -908,7 +875,6 @@ export function BuddyButton() {
   const [dismissed, setDismissed] = useState(false);
   const [open, setOpen] = useState(false);
   useScreenOpen('settings/buddy', () => setOpen(true)); // photo-only build: `shoot` opens it by name
-  const popupRef = useRef<HTMLDivElement>(null);
   // Gates the KDE helper lookup below. The real OS platform, not the app-shell
   // 'electron'/'android'/'browser' axis in ../platform, because it must not fire
   // on Windows or macOS desktop builds.
@@ -1003,15 +969,6 @@ export function BuddyButton() {
   // `buddy:overlay-keep-above` channel and kwin-keep-above.ts) were deleted with the
   // never-reachable one-window buddy overlay on 2026-09-16. The helper script
   // sets keepAbove on the buddy window itself.
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (popupRef.current && !popupRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
 
   // WHY a generation counter (B5 review, F7): switching on now AWAITS main,
   // which itself awaits a DBus round trip before creating the window. Two quick
@@ -1216,7 +1173,6 @@ export function BuddyButton() {
         title="Buddy floater"
         size="prompt"
         scrollBody={false}
-        panelRef={popupRef}
       >
             {/* K2: this popup was the worst offender in the app — it used TWO
                 different description placements within itself (one <p> below the
@@ -1596,15 +1552,6 @@ export function RemoteButton(props: RemoteButtonProps) {
 
   useEffect(() => {
     if (!open) setShowInfo(false);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (popupRef.current && !popupRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
   }, [open]);
 
   const hasClients = clients.length > 0;
@@ -2425,7 +2372,6 @@ export function ConnectToDesktopButton() {
 function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketplace, onPublishTheme, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled }: { open: boolean; onClose: () => void; onSendInput: (text: string) => void; onRunCommand?: (command: string) => void; onOpenThemeMarketplace?: () => void; onPublishTheme?: (slug: string) => void; syncAutoOpen?: boolean; onSyncAutoOpenHandled?: () => void; providersAutoOpen?: boolean; onProvidersAutoOpenHandled?: () => void }) {
   // Read at startup and refreshed quietly on each open, so opening never flashes "Loading..." (android-settings-data.ts).
   const { loading, aboutInfo, defaults, setDefaults } = useAndroidSettingsData(open);
-  const [remoteConnected, setRemoteConnected] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
   const [showDonateConfirm, setShowDonateConfirm] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
@@ -2435,22 +2381,6 @@ function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketpla
   const [showContribute, setShowContribute] = useState(false);
 
   const claude = (window as any).claude;
-
-  // Sync remote connection state
-  useEffect(() => {
-    // WHY: the unsubscribe used to be returned from the .then callback, which React ignores, so listeners leaked.
-    // Keep it and call it on unmount (and skip subscribing if we unmounted before the import finished).
-    let live = true;
-    let unsub: (() => void) | undefined;
-    import('../platform').then(({ isRemoteMode, onConnectionModeChange }) => {
-      if (!live) return;
-      setRemoteConnected(isRemoteMode());
-      unsub = onConnectionModeChange((mode) => {
-        setRemoteConnected(mode === 'remote');
-      });
-    });
-    return () => { live = false; unsub?.(); };
-  }, []);
 
   // Card #134 r4: see useDefaultsSaver.
   const handleDefaultsChange = useDefaultsSaver(defaults, setDefaults, (updates) => claude.defaults?.set?.(updates));
