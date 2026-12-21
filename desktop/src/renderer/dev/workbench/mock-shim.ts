@@ -66,7 +66,6 @@ import { WORKBENCH_INTEGRATIONS, type WorkbenchIntegration } from './fixtures/ma
 // `?guide=tip:<id>` (below): fire one first-run tip on demand for a photograph.
 import { triggerTip } from '../../components/guide/tips';
 import { isNoFolderCwd } from '../../../shared/no-folder';
-import { createRemoteAccessPreview } from './fixtures/remote-access';
 import { folderPageFromRecords } from '../../../shared/artifacts/folder-page';
 // Doc comments (T5, design docs/active/specs/2026-09-26-doc-comments-build-
 // design.md §7): the real `docComments:*` channels are hand-written here so
@@ -3006,8 +3005,13 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // Ns<'remote'> (Partial<Window['claude']['remote']>) rejects this literal: the real
   // setConfig/setPassword resolve to void, but the mock returns the updated config so
   // a filmed take can show the change take effect without a second round trip.
-  const previewState = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('remotePreview') : null;
-  const preview = previewState ? createRemoteAccessPreview(previewState) : undefined;
+  // `?remoteDevices=paired|expired` shows Remote access set up with devices; `expired` adds a phone signed out after 90 unused days.
+  const deviceSwitch = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('remoteDevices') : null;
+  const pairedDevices = [
+    { id: 'phone', name: 'My phone', online: true, createdAt: 0, lastSeenAt: 0 },
+    { id: 'tablet', name: 'My tablet', online: false, createdAt: 0, lastSeenAt: Date.UTC(2026, 9, 12) },
+    ...(deviceSwitch === 'expired' ? [{ id: 'old-phone', name: 'Old phone', online: false, createdAt: 0, lastSeenAt: Date.UTC(2026, 6, 20), expired: true }] : []),
+  ];
   // ── Remote access batch 2 mockup (questions deck 2026-09-10, Q-3) ──
   // `?connection=remote&conversation=reconnecting|incomplete` puts the phone's
   // copy of the conversation in the state the strip above the chat describes.
@@ -3034,9 +3038,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     return { ok: true };
   };
 
-  const remote = remoteSwitch || preview || isRemoteMode() ? {
-    // MOCK_ONLY: an explicit preview API, never a real transport or host operation.
-    ...(preview ? { preview: () => preview } : {}),
+  const remote = remoteSwitch || deviceSwitch || isRemoteMode() ? {
     rehydrate,
     getConfig: async () => remoteConfig,
     setConfig: async (updates: Partial<typeof remoteConfig>) => { remoteConfig = { ...remoteConfig, ...updates }; return remoteConfig; },
@@ -3047,7 +3049,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     getStatus: async () => ({ state: 'listening', port: 7842, clientCount: remoteClients.length }),
     onStatus: () => () => {},
     devices: {
-      list: async () => remoteClients.map((c, i) => ({ id: c.id, name: i === 0 ? 'My phone' : 'My tablet', online: i === 0, createdAt: 0, lastSeenAt: 0 })),
+      list: async () => deviceSwitch ? pairedDevices : remoteClients.map((c, i) => ({ id: c.id, name: i === 0 ? 'My phone' : 'My tablet', online: i === 0, createdAt: 0, lastSeenAt: 0 })),
       rename: async () => true,
       unpair: async () => true,
     },

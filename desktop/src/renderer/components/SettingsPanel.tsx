@@ -8,7 +8,6 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { lastUsedText } from './remote/last-used';
 import { DEVICE_EXPIRY_DAYS } from '../../shared/remote-close-codes';
 import { createPortal } from 'react-dom';
-import type { RemoteAccessView, RemoteAccessAction, RemoteAccessPreview } from './remote/preview-types';
 import { QRCodeSVG } from 'qrcode.react';
 import { isAndroid, getCapabilities, useCurrentPlatform } from '../platform';
 import { prefersTouchInput } from '../utils/touch-input';
@@ -1330,68 +1329,6 @@ export function BuddyButton() {
 // ─── Remote settings popup button ─────────────────────────────────────────
 
 /**
- * The mock secure-setup stages, drawn with the banner's OWN vocabulary — a status strip for
- * a state, a warning callout for something to read first, an ErrorState for a failure.
- * WHY no bespoke panel: round-2 review rejected one for not looking like the app.
- */
-function renderPreviewSetup(view: RemoteAccessView, act: (action: RemoteAccessAction) => void) {
-  if (view.stage === 'checking') {
-    return <StatusStrip tone="busy" detail="Keep YouCoded open">Checking this computer&apos;s connection…</StatusStrip>;
-  }
-  if (view.stage === 'checked') {
-    // Straight through to the real one — see the note on RemoteAccessView.check.
-    return renderSetupProgress('checked', '', view.check ?? null, () => act({ type: 'check' }), () => act({ type: 'report' }), () => {}, () => {});
-  }
-  if (view.stage === 'conflict') {
-    return (
-      <ErrorState
-        mode="recoverable"
-        message="Tailscale is already using this address for another service. Nothing was replaced. Check that service before trying again."
-        onRetry={() => act({ type: 'check' })}
-        variant="inline"
-      />
-    );
-  }
-  if (view.stage === 'error') {
-    return (
-      <ErrorState
-        mode="general"
-        title="Unable to check the connection."
-        explainer="We don't know why yet. Diagnose sends the log to Claude to find out."
-        onReportBug={() => act({ type: 'report' })}
-        onDiagnose={() => act({ type: 'diagnose' })}
-      />
-    );
-  }
-  if (view.stage === 'disabled') {
-    return (
-      <StatusStrip tone="idle" action={<Button size="sm" onClick={() => act({ type: 'check' })}>Turn on</Button>}>
-        Remote access is off.
-      </StatusStrip>
-    );
-  }
-  if (view.prerequisite === 'not-installed') {
-    return (
-      <StatusStrip tone="idle" action={<Button size="sm" onClick={() => act({ type: 'prerequisite' })}>Install Tailscale</Button>}>
-        Not set up yet.
-      </StatusStrip>
-    );
-  }
-  if (view.prerequisite === 'sign-in-required') {
-    return (
-      <StatusStrip tone="warn" action={<Button size="sm" onClick={() => act({ type: 'prerequisite' })}>Sign in</Button>}>
-        Tailscale is installed, but you&apos;re not signed in yet.
-      </StatusStrip>
-    );
-  }
-  return (
-    <StatusStrip tone="idle" action={<Button size="sm" onClick={() => act({ type: 'consent' })}>Set up</Button>}>
-      Not set up yet.
-    </StatusStrip>
-  );
-}
-
-/**
  * The server's reason, said in words. WHY not just show what came back: a beta tester
  * reading `listen EADDRINUSE: address already in use 100.82.14.7:9900` had no idea what
  * was wrong or what to do, and the error standard asks for detail that is accurate AND
@@ -1561,8 +1498,6 @@ export function renderSetupProgress(
 }
 
 interface RemoteButtonProps {
-  mockView?: RemoteAccessView;
-  mockAction?: (action: RemoteAccessAction) => void;
   config: RemoteConfig | null;
   tailscale: TailscaleInfo | null;
   clients: RemoteDeviceRow[];
@@ -1602,7 +1537,8 @@ interface RemoteButtonProps {
   onReportIssue: (context?: ReportContext) => void;
 }
 
-function RemoteButton(props: RemoteButtonProps) {
+// Exported for SettingsPanel.test.tsx.
+export function RemoteButton(props: RemoteButtonProps) {
   // WHY the controls stay and are disabled rather than hidden: host administration is
   // refused over the remote socket, so leaving them live means a phone taps them and gets
   // an error every time; hiding them contradicts contract row R4, which promises Enabled,
@@ -1620,28 +1556,20 @@ function RemoteButton(props: RemoteButtonProps) {
     });
     return () => { live = false; unsub?.(); };
   }, []);
-  let {
+  const {
   config, tailscale, clients, loading,
   newPassword, passwordStatus, copied, showSetupQR, showAddDevice,
   onSetNewPassword, onSetPassword, onToggleEnabled, enableError,
   onSetKeepAwake, saveNotices, onRunSetup, onConfirmSetup, onCancelSetup, setupStatus, setupError, setupCheck, onUnpairDevice, status, onCopyLink,
   onSetShowSetupQR, onSetShowAddDevice, onReportIssue,
   } = props;
-  const [open, setOpen] = useState(!!props.mockView);
+  const [open, setOpen] = useState(false);
   useScreenOpen('settings/remote', () => setOpen(true)); // photo-only build: `shoot` opens it by name
-  const [mockPassword, setMockPassword] = useState('');
-  const [mockSaved, setMockSaved] = useState(false);
-  const [mockAwake, setMockAwake] = useState(4); // WHY 4: matches the Before capture's fixture, so the deck shows only the changes under review
-  const [mockAdd, setMockAdd] = useState(false);
   const [revoking, setRevoking] = useState<string | null>(null);
   // showInfo flips the popup body to the plain-language explainer view.
   // Reset to false whenever the popup re-opens so users always start on the
   // main settings, not whichever screen they last viewed.
   const [showInfo, setShowInfo] = useState(false);
-  // Browser encryption gets its OWN screen inside this dialog rather than sitting inline
-  // (Destin, round 4: "this whole browser protection menu should be hidden behind a second
-  // level popup"). The main panel stays short; the explanation gets the room it needs.
-  const [showEncryption, setShowEncryption] = useState(false);
   const popupRef = useRef<HTMLDivElement>(null);
   // WHY: Dialog owns one scroll region and keeps its position across a view swap, so a
   // sub-screen opened from the bottom of a long panel started scrolled past its own first
@@ -1649,7 +1577,7 @@ function RemoteButton(props: RemoteButtonProps) {
   useEffect(() => {
     const region = popupRef.current?.querySelector('.dialog-scroll');
     if (region) region.scrollTop = 0;
-  }, [showEncryption, showInfo]);
+  }, [showInfo]);
   // No scroll ref here any more — Dialog owns the scroll region and its edge
   // fades for both views.
 
@@ -1679,78 +1607,12 @@ function RemoteButton(props: RemoteButtonProps) {
     return () => document.removeEventListener('mousedown', handler);
   }, [open]);
 
-  // WHY this explicit MOCK_ONLY gate: reviewed mockups must not replace real host settings before the contract/backend exists.
-  const previewApi = (window.claude?.remote as unknown as { preview?: () => RemoteAccessPreview } | undefined)?.preview;
-  const servicePreview = typeof previewApi === 'function' ? previewApi() : undefined;
-  const preview = props.mockView && props.mockAction ? { act: props.mockAction } : servicePreview;
-  const storedView = React.useSyncExternalStore(
-    servicePreview?.subscribe ?? (() => () => {}), servicePreview?.getView ?? (() => null),
-  );
-  const previewView = props.mockView ?? storedView;
-  // WHY reuse the original body: mock review must retain familiar controls, while every write stays local.
-  if (previewView && preview) {
-    loading = false;
-    // WHY these are derived rather than hardcoded: a beta tester read three controls that
-    // disagreed with each other — "Not set up yet." above "Status: Connected", an Enabled
-    // switch already on for a machine with no Tailscale, an IP shown while signed out, a
-    // "Change password..." placeholder before any password existed, and devices marked
-    // Online under "Remote access is off." Every one was the MOCK contradicting itself,
-    // not the panel, and a mockup that lies is worse than no mockup: it is what the review
-    // decks are cut from.
-    const ready = previewView.prerequisite === 'ready' || !previewView.prerequisite;
-    const working = previewView.stage === 'ready'
-      || (previewView.stage === 'checked' && !!previewView.check?.listening);
-    config = {
-      enabled: previewView.stage !== 'disabled' && previewView.stage !== 'setup' && ready,
-      hasPassword: ready,
-      port: 9900, keepAwakeHours: mockAwake,
-      clientCount: previewView.stage === 'disabled' ? 0 : previewView.devices.length,
-    };
-    tailscale = {
-      installed: previewView.prerequisite !== 'not-installed',
-      connected: ready,
-      state: previewView.prerequisite === 'not-installed' ? 'not-installed'
-        : previewView.prerequisite === 'sign-in-required' ? 'signed-out'
-          : 'running',
-      // No address until the network is actually up, and ONE address throughout: the mock
-      // used to answer a bare IP here and a different tailnet hostname in Add device, with
-      // nothing saying they were the same machine.
-      ip: ready ? '100.82.14.7' : null,
-      hostname: ready ? 'home-laptop' : null,
-      url: working ? previewView.address : null,
-    };
-    newPassword = mockPassword; passwordStatus = mockSaved ? 'saved' : 'idle';
-    onSetNewPassword = value => { setMockPassword(value); setMockSaved(false); };
-    onSetPassword = () => { if (mockPassword.trim()) { setMockSaved(true); setMockPassword(''); } };
-    onSetKeepAwake = setMockAwake;
-    onToggleEnabled = () => preview.act({ type: previewView.stage === 'disabled' ? 'check' : 'disable' });
-    showAddDevice = mockAdd && working; onSetShowAddDevice = setMockAdd;
-    onRunSetup = () => preview.act({ type: 'prerequisite' });
-    onCopyLink = () => { void navigator.clipboard.writeText(previewView.address); };
-    enableError = '';
-  }
-  const deviceRows: RemoteDeviceRow[] = previewView
-    ? previewView.devices.map(d => ({
-        id: d.id, name: d.name,
-        // Nothing is Online while the listener is off — that combination is not a state
-        // the real host can produce, and it read as "off, but still connected".
-        online: d.online && previewView.stage !== 'disabled',
-        createdAt: 0, lastSeenAt: d.lastSeenAt ?? 0,
-        expired: d.expired,
-      }))
-    : clients;
-  const unpair = (deviceId: string) => {
-    if (previewView && preview) preview.act({ type: 'revoke', deviceId });
-    else onUnpairDevice(deviceId);
-  };
-  const hasClients = deviceRows.length > 0;
+  const hasClients = clients.length > 0;
   // WHY this reads `status` and not `config.enabled`: the indicator used to go green
   // because the switch was on, so a server whose port never bound still reported Connected
   // and the reason was only in a log nobody sees.
   const listening = status?.state === 'listening';
-  const isFullyConnected = previewView
-    ? previewView.stage === 'ready' || (previewView.stage === 'checked' && !!previewView.check?.listening)
-    : listening && tailscale?.installed && tailscale?.connected;
+  const isFullyConnected = listening && tailscale?.installed && tailscale?.connected;
   const statusText = loading
     ? 'Loading...'
     : status?.state === 'failed'
@@ -1759,7 +1621,7 @@ function RemoteButton(props: RemoteButtonProps) {
         ? 'Disabled'
         : isFullyConnected
           ? hasClients
-            ? `Connected · ${deviceRows.filter(d => d.online).length} online`
+            ? `Connected · ${clients.filter(d => d.online).length} online`
             : 'Connected'
           : tailscale?.installed
             ? 'Tailscale not connected'
@@ -1769,14 +1631,7 @@ function RemoteButton(props: RemoteButtonProps) {
   // showed a separate "Tailscale" tag next to the title whenever installed;
   // folding it into the subtitle only when it adds information (fully
   // connected) avoids a redundant "Tailscale not connected · Tailscale".
-  const previewLabels = { setup: 'Set up secure access', consent: 'Ready to connect', checking: 'Checking connection…', checked: 'Setup checked', ready: 'Ready to connect', conflict: 'Address in use', error: 'Check failed', disabled: 'Remote access is off' };
-  // WHY `checked` cannot be one label: it is the state that carries an ANSWER, and the
-  // answer can be no. A single "Setup checked" meant the settings list read as finished
-  // while the panel inside showed the failure — the row is where a problem gets noticed.
-  const previewSubtitle = previewView?.stage === 'checked'
-    ? (previewView.check?.listening ? 'Connected' : 'Not running')
-    : previewView ? previewLabels[previewView.stage] : '';
-  const subtitle = previewView ? previewSubtitle : isFullyConnected ? `${statusText} · Tailscale` : statusText;
+  const subtitle = isFullyConnected ? `${statusText} · Tailscale` : statusText;
 
   return (
     <>
@@ -1811,70 +1666,19 @@ function RemoteButton(props: RemoteButtonProps) {
       <Dialog screen="settings/remote"
         open={open}
         onClose={() => setOpen(false)}
-        title={showInfo ? 'About Remote access' : showEncryption ? 'Browser encryption' : 'Remote access'}
-        onBack={showInfo ? () => setShowInfo(false) : showEncryption ? () => setShowEncryption(false) : undefined}
-        // WHY: Workbench catch-all APIs can return a truthy Promise; only a rendered preview view replaces the legacy Info action.
-        headerActions={showInfo || showEncryption ? undefined : <InfoIconButton onClick={() => setShowInfo(true)} />}
+        title={showInfo ? 'About Remote access' : 'Remote access'}
+        onBack={showInfo ? () => setShowInfo(false) : undefined}
+        headerActions={showInfo ? undefined : <InfoIconButton onClick={() => setShowInfo(true)} />}
         size="panel"
         fill
         panelRef={popupRef}
       >
-            {showEncryption && previewView && preview ? (
-              // pb-9 clears the scroll region's 36px bottom fade. Without it this screen's
-              // one primary action sat under the gradient, half-cut at 1440x900 and out of
-              // sight in a short window — a tester clicked around it and never found it.
-              <div className="space-y-4 text-sm pb-9">
-                <p className="text-fg-2">
-                  Your connection is already private either way — Tailscale encrypts everything
-                  between your devices.
-                </p>
-                <div>
-                  {/* WHY SectionLabel, not an h4 eyebrow (fix batch 1, 2026-09-24):
-                      design guide small label — normal case, no letter-spacing;
-                      also retires the app's one non-canonical h4-as-label. */}
-                  <SectionLabel className="mb-2">What this adds</SectionLabel>
-                  <p className="text-fg-2 text-xs">
-                    A certificate, so your phone&apos;s browser can verify the connection. Browsers only
-                    allow the microphone, copy buttons and the font picker on a connection they can
-                    verify, so turning this on is what makes those work on a phone.
-                  </p>
-                </div>
-                <Callout tone="warning" title={previewView.browserEncryption === 'on' ? 'Already done:' : 'This cannot be undone:'}>
-                  {previewView.browserEncryption === 'on'
-                    ? 'This computer\u2019s name is now on a public list of issued certificates. Turning this off does not remove it, and renaming the computer does not either. Only the name is public. Your conversations and files are not.'
-                    : 'This computer\u2019s name is added to a public list of issued certificates. The list is permanent: turning this off later does not remove it, and renaming the computer does not either. Only the name is public. Your conversations and files are not.'}
-                </Callout>
-                <div>
-                  <SectionLabel className="mb-2">You will also need</SectionLabel>
-                  <p className="text-fg-2 text-xs">
-                    To turn on certificates for your Tailscale account, on their website. YouCoded cannot
-                    do that part for you.
-                  </p>
-                </div>
-                <SettingRow
-                  variant="item"
-                  title="Browser encryption"
-                  description={previewView.browserEncryption === 'on'
-                    ? 'On — your phone can use the microphone, copy buttons and font picker.'
-                    : 'Off'}
-                  control={<Toggle
-                    enabled={previewView.browserEncryption === 'on'}
-                    onToggle={() => preview.act({ type: 'advanced' })}
-                    label="Browser encryption"
-                  />}
-                />
-                {previewView.stage === 'consent' && (
-                  <Button onClick={() => preview.act({ type: 'check' })} className="w-full">
-                    I understand — continue
-                  </Button>
-                )}
-              </div>
-            ) : showInfo ? (previewView ? <p className="text-xs text-fg-2">On your phone: install Tailscale and sign in to the same account. Then tap Add device here and scan the code. A paired phone can use the assistant, not just read conversations — so keep this computer awake while you are away from it.</p> : (
+            {showInfo ? (
               <SettingsExplainer
                 intro={REMOTE_ACCESS_EXPLAINER.intro}
                 sections={REMOTE_ACCESS_EXPLAINER.sections}
               />
-            )) : (
+            ) : (
             <div className="space-y-4">
                 {loading ? (
                   <LoadingState what="remote access" />
@@ -1888,7 +1692,7 @@ function RemoteButton(props: RemoteButtonProps) {
                         tying them together. One card, headed like "Server",
                         settles it — the status strip's own bg-inset already
                         reads as level-2 nested inside. */}
-                    {(previewView ? previewView.stage !== 'ready' && previewView.stage !== 'consent' : !hasClients) && (
+                    {!hasClients && (
                       <section>
                         <SectionLabel className="mb-2">Status</SectionLabel>
                         <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
@@ -1899,8 +1703,7 @@ function RemoteButton(props: RemoteButtonProps) {
                         {/* WHY setup-in-motion is tested BEFORE the ready branch: the end-of-setup
                             check is the last thing the user sees, and the moment Tailscale comes up
                             the branch below it would take over and hide the answer. */}
-                        {previewView && preview ? renderPreviewSetup(previewView, preview.act)
-                          : setupStatus !== 'idle' ? renderSetupProgress(setupStatus, setupError, setupCheck, onRunSetup, onReportIssue, onCancelSetup, onConfirmSetup)
+                        {setupStatus !== 'idle' ? renderSetupProgress(setupStatus, setupError, setupCheck, onRunSetup, onReportIssue, onCancelSetup, onConfirmSetup)
                           : tailscale?.installed && tailscale.url && config?.hasPassword ? (
                           showSetupQR ? (
                             <div className="mt-2">
@@ -2060,15 +1863,8 @@ function RemoteButton(props: RemoteButtonProps) {
                         no variant. Destin's call (spec §11.8 A): plain `secondary`. Unlike the
                         orange billing button, nothing here is a warning — the blue was decorative,
                         not signal. */}
-                    {(previewView || (tailscale?.installed && tailscale?.connected && tailscale?.url && config?.hasPassword)) && (
+                    {tailscale?.installed && tailscale?.connected && tailscale?.url && config?.hasPassword && (
                       <Button
-                        // WHY consent counts as ready: the default setup is complete and
-                        // pairing works; the optional level is only being considered. And
-                        // WHY a listening `checked` counts: that screen tells the user in
-                        // so many words to pair a device below, and a tester clicked this
-                        // button four times before accepting it was dead.
-                        disabled={!!previewView && previewView.stage !== 'ready' && previewView.stage !== 'consent'
-                          && !(previewView.stage === 'checked' && previewView.check?.listening)}
                         onClick={() => { onSetShowAddDevice(!showAddDevice); setJustOpenedAddDevice(!showAddDevice); }}
                         variant="secondary"
                         className="w-full py-2"
@@ -2086,10 +1882,8 @@ function RemoteButton(props: RemoteButtonProps) {
                         <SectionLabel className="mb-2">Devices</SectionLabel>
 
                         <div className="space-y-2">
-                          {deviceRows.map(row => (
-                            // K6: an item list is a K2 row with a status dot in the icon
-                            // slot. One shape for the mockup and the real panel — a preview
-                            // that renders differently is not evidence about the app.
+                          {clients.map(row => (
+                            // K6: an item list is a K2 row with a status dot in the icon slot.
                             <SettingRow
                               key={row.id}
                               variant="item"
@@ -2110,11 +1904,11 @@ function RemoteButton(props: RemoteButtonProps) {
                               // read it. The refusal is a rejection now, and the button is not
                               // offered here at all.
                               control={row.expired
-                                ? <Button variant="ghost" size="sm" disabled={hostOnly} aria-label={`Remove ${row.name}`} onClick={() => unpair(row.id)}>Remove</Button>
+                                ? <Button variant="ghost" size="sm" disabled={hostOnly} aria-label={`Remove ${row.name}`} onClick={() => onUnpairDevice(row.id)}>Remove</Button>
                                 : revoking === row.id
                                 ? <div className="flex gap-1">
                                     <Button variant="ghost" size="sm" onClick={() => setRevoking(null)}>Cancel</Button>
-                                    <Button variant="danger-outline" size="sm" onClick={() => { unpair(row.id); setRevoking(null); }}>Confirm unpair</Button>
+                                    <Button variant="danger-outline" size="sm" onClick={() => { onUnpairDevice(row.id); setRevoking(null); }}>Confirm unpair</Button>
                                   </div>
                                 : <Button variant="ghost" size="sm" disabled={hostOnly} aria-label={`Unpair ${row.name}`} onClick={() => setRevoking(row.id)}>Unpair</Button>}
                             />
@@ -2145,21 +1939,6 @@ function RemoteButton(props: RemoteButtonProps) {
                         <Button variant="secondary" onClick={onCopyLink} className="w-full mt-2">
                           {copied ? 'Copied!' : 'Copy link'}
                         </Button>
-                      </section>
-                    )}
-
-                    {/* The optional second level. It sits BELOW the working setup, as its own
-                        eyebrow section, because the default is complete on its own — this is
-                        an upgrade, not an unfinished step (Destin, 2026-09-10). */}
-                    {previewView && preview && (previewView.stage === 'ready' || previewView.stage === 'consent') && (
-                      <section>
-                        <SectionLabel className="mb-2">Advanced</SectionLabel>
-                        <SettingRow
-                          variant="item"
-                          title="Browser encryption"
-                          description={previewView.browserEncryption === 'on' ? 'On' : 'Off'}
-                          onClick={() => setShowEncryption(true)}
-                        />
                       </section>
                     )}
 
@@ -2216,20 +1995,17 @@ function RemoteButton(props: RemoteButtonProps) {
                           <p className="text-xs text-fg-muted mb-2">
                             Tailscale is not installed. It creates a secure private network so you can access YouCoded from anywhere.
                           </p>
-                          {/* WHY hidden in the preview: the setup banner above already offers
-                              Install, and two identical actions in one dialog is the duplicate
-                              this review is meant to remove, not reproduce. */}
                           {/* WHY w-full (fix batch 1, 2026-09-24): the one action
                               alone on its own row — design guide "a lone action
                               is full width". */}
-                          {!previewView && <Button
+                          <Button
                             variant="secondary"
                             className="w-full"
                             onClick={onRunSetup}
                             disabled={setupStatus === 'installing' || setupStatus === 'authenticating'}
                           >
                             {setupStatus === 'installing' ? 'Installing...' : setupStatus === 'authenticating' ? 'Authenticating...' : 'Install Tailscale'}
-                          </Button>}
+                          </Button>
                         </div>
                       )}
                     </section>
@@ -2243,12 +2019,6 @@ function RemoteButton(props: RemoteButtonProps) {
 }
 
 // ─── Tier selector popup ───────────────────────────────────────────────────
-
-/** Same dialog and body as Settings; the candidate provides no real settings callbacks. */
-export function RemoteAccessMockPanel({ view, onAction }: { view: RemoteAccessView; onAction: (action: RemoteAccessAction) => void }) {
-  const noop = () => {};
-  return <RemoteButton mockView={view} mockAction={onAction} config={null} tailscale={null} clients={[]} loading={false} hasActiveSession={false} newPassword="" passwordStatus="idle" copied={false} showSetupQR={false} showAddDevice={false} onSetNewPassword={noop} onSetPassword={noop} onToggleEnabled={noop} enableError="" onSetKeepAwake={noop} onRunSetup={noop} onConfirmSetup={noop} onCancelSetup={noop} setupStatus="idle" setupError="" setupCheck={null} onUnpairDevice={noop} status={null} onCopyLink={noop} onSetShowSetupQR={noop} onSetShowAddDevice={noop} onReportIssue={noop} />;
-}
 
 // WHY there is no "Package tier" row any more (Destin, 2026-12-07): the old Android app installed extra programs per
 // tier; since the 2026-10-14 rebuild neither phone could act on the choice (both answered "Core" and installed

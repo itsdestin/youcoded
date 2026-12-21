@@ -105,9 +105,6 @@ export const MOCK_ONLY: ReadonlyArray<{ channel: string; feature: string }> = [
   // The workbench builds its conversations by replaying fixtures through the real reducer and handing the result to App whole. A real
   // screen never gets a seed: it is filled from the computer's record (session.open, one-core R5-2). Stays as long as the workbench does.
   { channel: 'on.seedChat', feature: 'Dev workbench: conversations seeded from fixtures' },
-  // Browser encryption is an approved design with no backend: the Advanced section and its
-  // screen render only under the workbench preview. Delete this row when it ships.
-  { channel: 'remote.preview', feature: 'Remote access secure setup — UI mockup only' },
   // Card #236 (sign-in expiry + no internet): its three rows (`claudeCode.signIn`, `claudeCode.cancelSignIn`,
   // `network.check`) are GONE (2026-11-18) — main + preload + remote-shim carry the real channels
   // (main/claude-sign-in.ts, main/network-check.ts); the fakes in mock-shim.ts stay so the workbench can
