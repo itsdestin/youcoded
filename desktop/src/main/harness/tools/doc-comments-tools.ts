@@ -129,7 +129,7 @@ function describeError(result: { ok: false; error?: unknown }): string {
  * see permission-auto-approve.ts's own header). For an ABSOLUTE path, neither
  * limit applies — `realpathSync` is a single bounded syscall on a path this
  * tool call touches at most a few times per assistant turn (the same
- * "tiny and rare" class as skill-scanner.ts's/conversations/symlink-sweep.ts's
+ * "tiny and rare" class as skill-scanner.ts's
  * own allowlisted `fs.lstatSync` calls), so it's resolved here, following any
  * symlink, before the format decision — a `.txt`-named symlink pointing at a
  * real `.docx` is judged (and, via `permissionSubject` returning the
