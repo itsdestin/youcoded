@@ -155,6 +155,48 @@ describe('github-client token custody', () => {
       await c.getToken();
       expect(exec).toHaveBeenCalledTimes(2);
     });
+    it('an account switch in gh (its settings file changed) is noticed at once, not after ten minutes', async () => {
+      const ghDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gh-cfg-'));
+      fs.writeFileSync(path.join(ghDir, 'hosts.yml'), 'github.com:\n  user: first\n');
+      let token = 'gho_first';
+      const exec = vi.fn(async () => ({ stdout: `${token}\n`, stderr: '' }));
+      const c = createGithubClient({ storageDir: tmp, safeStorage: fakeSafeStorage(), execFn: exec, ghConfigDir: ghDir });
+      await expect(c.getToken()).resolves.toMatchObject({ token: 'gho_first' });
+      token = 'gho_second';
+      fs.writeFileSync(path.join(ghDir, 'hosts.yml'), 'github.com:\n  user: second-account\n');   // `gh auth switch` rewrites this file
+      c.invalidate();   // (the one-minute memory is not under test here: this drops only it... )
+      await expect(c.getToken()).resolves.toMatchObject({ token: 'gho_second' });
+      fs.rmSync(ghDir, { recursive: true, force: true });
+    });
+    it('the ten-minute memory alone notices a changed settings file', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const ghDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gh-cfg-'));
+      fs.writeFileSync(path.join(ghDir, 'hosts.yml'), 'a');
+      let token = 'gho_first';
+      const exec = vi.fn(async () => ({ stdout: `${token}\n`, stderr: '' }));
+      const c = createGithubClient({ storageDir: tmp, safeStorage: fakeSafeStorage(), execFn: exec, ghConfigDir: ghDir });
+      await c.getToken();
+      vi.setSystemTime(Date.now() + 2 * 60_000);   // past the one-minute memory, inside the ten-minute one
+      await c.getToken();
+      expect(exec).toHaveBeenCalledTimes(1);       // settings unchanged: remembered
+      token = 'gho_second';
+      fs.writeFileSync(path.join(ghDir, 'hosts.yml'), 'a longer file than before');
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      await expect(c.getToken()).resolves.toMatchObject({ token: 'gho_second' });
+      expect(exec).toHaveBeenCalledTimes(2);
+      fs.rmSync(ghDir, { recursive: true, force: true });
+    });
+    it('GitHub saying 401 drops what gh said', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const exec = ghExec('gho_gh_cli_token');
+      const fetchFn = vi.fn(async () => ({ status: 401, json: async () => ({}) })) as never;
+      const c = createGithubClient({ storageDir: tmp, safeStorage: fakeSafeStorage(), execFn: exec, fetchFn });
+      await c.getToken();
+      await expect(c.api('GET', '/user')).rejects.toMatchObject({ syncErrorCode: GITHUB_AUTH_ERROR_CODE });
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      await c.getToken();
+      expect(exec).toHaveBeenCalledTimes(2);
+    });
     it('connecting an app token or signing out drops what gh said', async () => {
       const exec = ghExec('gho_gh_cli_token');
       const c = createGithubClient({ storageDir: tmp, safeStorage: fakeSafeStorage(), execFn: exec });

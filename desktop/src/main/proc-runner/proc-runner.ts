@@ -47,10 +47,13 @@ interface Pending { resolve(o: RunOutcome): void }
 interface Helper { child: ChildProcess; pending: Map<number, Pending>; ready: Promise<boolean> }
 let helper: Helper | null = null;
 let starting: Promise<Helper | null> | null = null;
+/** The helper process that `starting` is about, so an old helper's late exit never clears a NEWER start. */
+let startingFor: ChildProcess | null = null;
 let noHelperUntil = 0;
 const deaths: number[] = [];
 let nextId = 1;
 
+/** Only for tests that switch which helper script runs, and the start-up path below (a helper that never said ready has no program running). Not used when the app exits: an exiting app lets the helper finish what it is running (helper-entry.ts). */
 function stopHelperNow(): void {
   const h = helper; helper = null; starting = null;
   if (h) { try { h.child.kill('SIGKILL'); } catch { /* benign: already gone */ } }
@@ -80,6 +83,7 @@ async function ensureHelper(): Promise<Helper | null> {
     const pending = new Map<number, Pending>();
     let markReady: (ok: boolean) => void = () => undefined;
     const ready = new Promise<boolean>((r) => { markReady = r; });
+    startingFor = child;
     const h: Helper = { child, pending, ready };
     child.on('message', (m: { t: string; id?: number; outcome?: RunOutcome }) => {
       if (m.t === 'ready') { markReady(true); return; }
@@ -91,10 +95,14 @@ async function ensureHelper(): Promise<Helper | null> {
         p.resolve({ ...o, stdout: Buffer.from(o.stdout.buffer, o.stdout.byteOffset, o.stdout.byteLength), stderr: Buffer.from(o.stderr.buffer, o.stderr.byteOffset, o.stderr.byteLength) });
       }
     });
+    let diedOnce = false;
     const died = (): void => {
+      // WHY once per helper: a dying process reports both 'error' and 'exit' (or either twice); counting each would give up on a healthy replacement
+      if (diedOnce) return; diedOnce = true;
       markReady(false);
       if (helper === h) helper = null;
-      if (starting) starting = null;
+      // WHY only this helper's own start: a late event from an old helper must not wipe the start of a newer one
+      if (startingFor === child) { starting = null; startingFor = null; }
       const now = Date.now(); deaths.push(now);
       while (deaths.length && now - deaths[0] > DEATH_WINDOW_MS) deaths.shift();
       if (deaths.length >= DEATHS_BEFORE_GIVING_UP) giveUpFor(RETRY_AFTER_FAILURE_MS);
@@ -108,7 +116,7 @@ async function ensureHelper(): Promise<Helper | null> {
     child.unref(); (child as ChildProcess & { channel?: { unref?: () => void } }).channel?.unref?.();
     const timer = setTimeout(() => markReady(false), READY_MS);
     const ok = await ready; clearTimeout(timer);
-    starting = null;
+    if (startingFor === child) { starting = null; startingFor = null; }
     if (!ok) { giveUpFor(RETRY_AFTER_FAILURE_MS); try { child.kill('SIGKILL'); } catch { /* benign: already gone */ } return null; }
     helper = h;
     return h;
@@ -123,16 +131,19 @@ export async function runProcess(spec: RunSpec, signal?: AbortSignal): Promise<R
   // WHY answered without starting anything: a call whose owner already gave up must not run at all (the in-process path used to start the program and stop it at once; the result is the same, minus the start)
   if (signal?.aborted) return { code: null, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), killed: 'abort' };
   const h = await ensureHelper();
+  // WHY checked again: the helper can take a while to start (the first call of the run), and the owner may have given up in that time
+  if (signal?.aborted) return { code: null, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), killed: 'abort' };
   if (!h) return runHere(full, signal);
   const id = nextId++;
   let onAbort: (() => void) | null = null;
   try {
     return await new Promise<RunOutcome>((resolve) => {
       h.pending.set(id, { resolve });
+      // WHY the order: the run is sent first and the stop listener is added after it, so a stop can never reach the helper before the thing it stops (the helper ignores a stop for a call it has not heard of)
+      try { h.child.send({ t: 'run', id, spec: full }); }
+      catch { h.pending.delete(id); resolve({ code: null, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), killed: null, lost: true }); return; }
       onAbort = (): void => { try { h.child.send({ t: 'cancel', id }); } catch { /* benign: the helper is gone; its pending calls were already ended */ } };
       if (signal) { if (signal.aborted) onAbort(); else signal.addEventListener('abort', onAbort, { once: true }); }
-      try { h.child.send({ t: 'run', id, spec: full }); }
-      catch { h.pending.delete(id); resolve({ code: null, signal: null, stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), killed: null, lost: true }); }
     });
   } finally { if (signal && onAbort) signal.removeEventListener('abort', onAbort); }
 }
@@ -161,10 +172,10 @@ async function execOutcome(file: string, args: string[], o: ExecOpts): Promise<{
 }
 
 function judge(x: Awaited<ReturnType<typeof execOutcome>>, out: string | Buffer, err: string | Buffer): void {
-  const { r, fail, cmd, maxBuffer } = x;
+  const { r, fail, cmd } = x;
   if (r.spawnError) fail(r.spawnError.message, r.spawnError.code ?? null, out, err);
   if (r.lost) fail(`Command failed: ${cmd}\nthe helper that was running it stopped`, null, out, err);
-  if (r.killed === 'size') fail(`${r.stdout.length > maxBuffer ? 'stdout' : 'stderr'} maxBuffer length exceeded`, 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', out, err);
+  if (r.killed === 'size') fail(`${r.overflow ?? 'stdout'} maxBuffer length exceeded`, 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', out, err);
   if (r.killed || r.code !== 0) fail(`Command failed: ${cmd}\n${err.toString()}`, r.killed ? null : r.code, out, err);
 }
 

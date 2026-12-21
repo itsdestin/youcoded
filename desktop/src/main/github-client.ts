@@ -38,6 +38,7 @@
  */
 
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { execFileViaRunner } from './proc-runner/proc-runner';
 import { resolveCommand } from './prerequisite-installer';
@@ -100,6 +101,8 @@ export interface GithubClientOpts {
   safeStorage?: SafeStorageLike | null;
   fetchFn?: FetchLike;
   execFn?: ExecFn;
+  /** Where `gh` keeps its settings (its hosts.yml says which account is signed in). Default: GH_CONFIG_DIR, then gh's own per-system folder. Tests point it at a temp folder. */
+  ghConfigDir?: string;
   log?: (m: string) => void;
 }
 
@@ -182,7 +185,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
 
   let cache: { value: GithubTokenInfo | null; at: number } | null = null;
   // The last answer from `gh` (a token, or null for "gh has none"), kept longer than `cache`: see GH_TOKEN_CACHE_MS.
-  let ghCache: { value: string | null; at: number } | null = null;
+  let ghCache: { value: string | null; at: number; stamp: string } | null = null;
   // WHY: bumped whenever the token changes (connect/disconnect). A lookup that
   // started before the bump must not write its stale answer into the cache.
   let cacheGen = 0;
@@ -218,13 +221,25 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
     }
   }
 
+  /** A cheap fingerprint of which GitHub account `gh` is signed in as: the size and time of its hosts.yml (rewritten by `gh auth login`, `switch` and `logout`). One small file check, no program started. */
+  async function ghAuthStamp(): Promise<string> {
+    const dir = opts.ghConfigDir ?? process.env.GH_CONFIG_DIR
+      ?? (process.env.XDG_CONFIG_HOME ? path.join(process.env.XDG_CONFIG_HOME, 'gh')
+        : process.platform === 'win32' && process.env.APPDATA ? path.join(process.env.APPDATA, 'GitHub CLI')
+          : path.join(os.homedir(), '.config', 'gh'));
+    try { const st = await fs.promises.stat(path.join(dir, 'hosts.yml')); return `${st.mtimeMs}:${st.size}`; }
+    catch { return 'none'; }   // benign: no hosts file (gh not signed in, or not installed) is itself a state
+  }
+
   async function cachedGhToken(): Promise<string | null> {
     const g = ghCache;
-    if (g && g.value !== null && Date.now() - g.at < GH_TOKEN_CACHE_MS) return g.value;
+    // WHY the stamp is part of "fresh": the ten-minute memory must not outlive an account switch. When gh's own settings file changed (a sign-in, a switch, a sign-out), the answer is asked for again.
+    if (g && g.value !== null && Date.now() - g.at < GH_TOKEN_CACHE_MS && (await ghAuthStamp()) === g.stamp) return g.value;
     // WHY only a FOUND token is remembered for the long time: "gh has none" is asked again at the normal pace, so signing in to gh is noticed within a minute as before
     const gen = cacheGen;
+    const stamp = await ghAuthStamp();   // taken BEFORE asking: a change that lands during the ask shows up as a mismatch next time
     const t = await ghToken();
-    if (gen === cacheGen) ghCache = t !== null ? { value: t, at: Date.now() } : null;
+    if (gen === cacheGen) ghCache = t !== null ? { value: t, at: Date.now(), stamp } : null;
     return t;
   }
 
@@ -321,7 +336,8 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
     // 401 with a token = the credential is dead — every caller wants the same
     // typed "reconnect" signal, so centralize it. (Anonymous 401s can't happen;
     // anonymous rate-limit rejections are 403 and stay caller-interpreted.)
-    if (out.status === 401 && info) throw authExpiredError();
+    // WHY the memory is dropped too: a token GitHub calls dead must not be handed out again from a cache
+    if (out.status === 401 && info) { invalidate(); throw authExpiredError(); }
     return out;
   }
 
@@ -339,7 +355,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
 
     const created = await rest(token, 'POST', '/user/repos', { name, private: true });
     if (created.status === 201 && created.json?.clone_url) return String(created.json.clone_url);
-    if (created.status === 401) throw authExpiredError();
+    if (created.status === 401) { invalidate(); throw authExpiredError(); }
 
     // 422 = validation failed, in practice "name already exists on this
     // account". That is SUCCESS for us (same contract as the old gh path): the
@@ -348,7 +364,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
     // looking the repo up rather than trusting the message text.
     if (created.status === 422) {
       const user = await rest(token, 'GET', '/user');
-      if (user.status === 401) throw authExpiredError();
+      if (user.status === 401) { invalidate(); throw authExpiredError(); }
       const login = user.json?.login ? String(user.json.login) : null;
       if (login) {
         const existing = await rest(token, 'GET', `/repos/${login}/${encodeURIComponent(name)}`);

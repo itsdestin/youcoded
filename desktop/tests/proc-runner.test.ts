@@ -118,16 +118,41 @@ describe('through the helper process', () => {
     expect(starts).toBe(0);
   });
 
-  it('ends by itself, taking what it started with it, when the app goes away', async () => {
-    const marker = path.join(os.tmpdir(), `yc-proc-orphan-${process.pid}`); fs.rmSync(marker, { force: true });
+  it('when the app goes away it takes no new work, lets what is running finish (never stops it), then ends', async () => {
+    const marker = path.join(os.tmpdir(), `yc-proc-finish-${process.pid}`); fs.rmSync(marker, { force: true });
     const h = spawn(node, [script], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], serialization: 'advanced' });
     await new Promise<void>((r) => h.once('message', () => r()));
-    h.send({ t: 'run', id: 1, spec: { file: node, args: js(`require("fs").writeFileSync(${JSON.stringify(marker)},"up");setTimeout(()=>{},60000)`), env: { PATH: process.env.PATH }, killSignal: 'SIGKILL' } });
-    await vi_waitFor(() => fs.existsSync(marker));
+    const started = path.join(os.tmpdir(), `yc-proc-started-${process.pid}`); fs.rmSync(started, { force: true });
+    h.send({ t: 'run', id: 1, spec: { file: node, args: js(`require("fs").writeFileSync(${JSON.stringify(started)},"up");setTimeout(()=>require("fs").writeFileSync(${JSON.stringify(marker)},"finished"),700)`), env: { PATH: process.env.PATH } } });
+    await vi_waitFor(() => fs.existsSync(started));
     const exited = new Promise<void>((r) => h.once('exit', () => r()));
     h.disconnect();
     await exited;
-    fs.rmSync(marker, { force: true });
+    expect(fs.readFileSync(marker, 'utf8')).toBe('finished');   // the program was allowed to finish, and only then did the helper end
+    fs.rmSync(marker, { force: true }); fs.rmSync(started, { force: true });
+  });
+
+  it('a helper with nothing running ends at once when the app goes away', async () => {
+    const h = spawn(node, [script], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], serialization: 'advanced' });
+    await new Promise<void>((r) => h.once('message', () => r()));
+    const exited = new Promise<void>((r) => h.once('exit', () => r()));
+    h.disconnect();
+    await exited;
+  });
+
+  it('a stop that arrives while the helper is still starting up is not lost: the program never runs', async () => {
+    useHelperScriptForTests(script);   // a cold start: no helper is up
+    const marker = path.join(os.tmpdir(), `yc-proc-cold-${process.pid}`); fs.rmSync(marker, { force: true });
+    const ac = new AbortController();
+    const pending = runProcess({ file: node, args: js(`require("fs").writeFileSync(${JSON.stringify(marker)},"ran");setTimeout(()=>{},4000)`) }, ac.signal);
+    ac.abort();   // while ensureHelper() is still waiting for the helper to say it is ready
+    const r = await pending;
+    expect(r.killed).toBe('abort'); expect(fs.existsSync(marker)).toBe(false);
+    // and a stop that comes after the run was sent still reaches the program
+    const ac2 = new AbortController();
+    const running = runProcess({ file: node, args: js('setTimeout(()=>{},60000)'), killSignal: 'SIGKILL' }, ac2.signal);
+    setTimeout(() => ac2.abort(), 100);
+    expect((await running).killed).toBe('abort');
   });
 });
 
@@ -159,6 +184,12 @@ describe('execFileViaRunner gives the same results and errors as promisify(execF
   it('too much output', async () => {
     const a = await execFileViaRunner(node, js('process.stdout.write("x".repeat(100000))'), { maxBuffer: 1_000_000 }); expect(a.stdout.length).toBe(100000);
     await expect(execFileViaRunner(node, js('process.stdout.write("x".repeat(5000000))'), { maxBuffer: 1000 })).rejects.toMatchObject({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
+  });
+  it('too much output is cut at the limit, as execFile cuts it', async () => {
+    const big = js('process.stdout.write("x".repeat(5000))');
+    const real = await realExecFile(node, big, { encoding: 'utf8', maxBuffer: 1000 }).catch((e: { stdout: string }) => e.stdout);
+    const mine = await execFileViaRunner(node, big, { maxBuffer: 1000 }).catch((e: { stdout: string }) => e.stdout);
+    expect(typeof mine).toBe('string'); expect((mine as string).length).toBe((real as string).length); expect((mine as string).length).toBe(1000);
   });
   it('a program that is not there', async () => {
     const real = await realExecFile('yc-no-such-program-anywhere', []).catch((e: { code: unknown }) => e.code);

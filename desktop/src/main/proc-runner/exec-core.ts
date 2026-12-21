@@ -47,6 +47,8 @@ export interface RunOutcome {
   killed: KillCause | null;
   /** The program could not be started (git missing, a bad folder): Node's error name and text. */
   spawnError?: { code?: string; errno?: number; message: string };
+  /** With `killed: 'size'`: which stream went over its limit. */
+  overflow?: 'stdout' | 'stderr';
   /** Only set by the client: the helper process died while this call was running. The program's own result is unknown. */
   lost?: boolean;
 }
@@ -79,9 +81,9 @@ export function startRun(spec: RunSpec): Running {
 
   const done = new Promise<RunOutcome>((resolve) => {
     const out = new Collector(spec.tailBytes); const err = new Collector(spec.tailBytes);
-    let settled = false;
+    let settled = false; let overflowed: 'stdout' | 'stderr' | undefined;
     let timer: NodeJS.Timeout | undefined; let idle: NodeJS.Timeout | undefined;
-    const outcome = (extra: Partial<RunOutcome>): RunOutcome => ({ code: null, signal: null, stdout: out.value(), stderr: err.value(), killed: killedBy, ...extra });
+    const outcome = (extra: Partial<RunOutcome>): RunOutcome => ({ code: null, signal: null, stdout: out.value(), stderr: err.value(), killed: killedBy, ...(overflowed ? { overflow: overflowed } : {}), ...extra });
     const settle = (o: RunOutcome): void => { if (settled) return; settled = true; clearTimeout(timer); clearTimeout(idle); resolve(o); };
     const armIdle = (): void => { if (!spec.idleMs) return; clearTimeout(idle); idle = setTimeout(() => stopWith('idle'), spec.idleMs); };
     try {
@@ -91,11 +93,19 @@ export function startRun(spec: RunSpec): Running {
     const c = child;
     if (spec.timeoutMs) timer = setTimeout(() => stopWith('timeout'), spec.timeoutMs);
     armIdle();
-    c.stdout?.on('data', (d: Buffer) => { armIdle(); out.push(d); if (!spec.tailBytes && spec.maxStdout !== undefined && out.size > spec.maxStdout) stopWith('size'); });
+    c.stdout?.on('data', (d: Buffer) => {
+      if (killedBy) return;   // already being stopped: what arrives now is not part of the answer
+      armIdle();
+      if (!spec.tailBytes && spec.maxStdout !== undefined && out.size + d.length > spec.maxStdout) {
+        // WHY cut at the limit (as execFile does): the chunk that crosses it is kept only up to the limit, so a caller sees at most `maxStdout` bytes
+        out.push(d.subarray(0, spec.maxStdout - out.size)); overflowed = 'stdout'; stopWith('size'); return;
+      }
+      out.push(d);
+    });
     c.stderr?.on('data', (d: Buffer) => {
       armIdle();
       if (!spec.tailBytes && spec.maxStderr !== undefined && err.size + d.length > spec.maxStderr) {
-        if (spec.stderrOverflow === 'kill') { err.push(d); stopWith('size'); }
+        if (spec.stderrOverflow === 'kill') { if (!killedBy) { err.push(d.subarray(0, spec.maxStderr - err.size)); overflowed = 'stderr'; stopWith('size'); } }
         else if (err.size < spec.maxStderr) err.push(d);   // 'drop': the first chunk past the limit is kept whole (as the carrier always did), the rest dropped
         return;
       }

@@ -10,20 +10,26 @@ type In = { t: 'run'; id: number; spec: RunSpec } | { t: 'cancel'; id: number };
 const running = new Map<number, Running>();
 const send = (m: unknown): void => { try { process.send?.(m); } catch { /* benign: the app is gone; the disconnect handler below ends this process */ } };
 
+let closing = false;
+const exitWhenIdle = (): void => { if (closing && running.size === 0) process.exit(0); };
+
 process.on('message', (raw: In) => {
+  if (closing) return;   // the app is gone: no new work (nobody could receive its answer)
   if (raw.t === 'cancel') { running.get(raw.id)?.cancel(); return; }
   if (raw.t !== 'run') return;
   const { id, spec } = raw;
   const r = startRun(spec);
   running.set(id, r);
-  void r.done.then((outcome: RunOutcome) => { running.delete(id); send({ t: 'done', id, outcome }); });
+  void r.done.then((outcome: RunOutcome) => { running.delete(id); send({ t: 'done', id, outcome }); exitWhenIdle(); });
 });
 
-// WHY: when the app goes away (closed, crashed, killed) nothing is left running for it. A git call that outlived the app would hold a lock file in the
-// person's folder with nobody to wait for it.
+// WHY it lets running programs finish and does NOT stop them (as the app always behaved: git was a child of the app and kept going when the app closed): a commit or push cut off in the middle can leave a
+// lock file or a half-written state in the person's folder. It takes no new work, ends as soon as the last program is done, and gives up waiting after this long, leaving any program still running to finish alone.
+const GRACE_MS = 30_000;
 process.on('disconnect', () => {
-  for (const r of running.values()) r.cancel();
-  setTimeout(() => process.exit(0), 200).unref();
+  closing = true;
+  exitWhenIdle();
+  setTimeout(() => process.exit(0), GRACE_MS).unref();
 });
 
 send({ t: 'ready' });
