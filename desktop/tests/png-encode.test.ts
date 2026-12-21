@@ -16,9 +16,11 @@ vi.mock('worker_threads', async (orig) => {
   class Worker extends real.Worker {
     constructor(file: string, opts: any) {
       const js = ts.transpileModule(f.readFileSync(file.replace(/\.js$/, '.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-      const out = p.join(f.mkdtempSync(p.join(o.tmpdir(), 'png-worker-')), 'w.cjs');
+      const dir = f.mkdtempSync(p.join(o.tmpdir(), 'png-worker-'));
+      const out = p.join(dir, 'w.cjs');
       f.writeFileSync(out, js);
       super(out, opts);
+      this.once('exit', () => f.rmSync(dir, { recursive: true, force: true }));
     }
   }
   return { ...real, default: { ...real, Worker }, Worker };
