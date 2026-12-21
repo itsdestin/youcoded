@@ -5,7 +5,24 @@ import fs from 'fs';
 import path from 'path';
 import { PNG } from 'pngjs';
 import { encodePng } from '../src/main/png-encode-worker';
-import { imageToPng } from '../src/main/png-encode';
+import { colourChunks, imageToPng } from '../src/main/png-encode';
+
+// The real worker thread runs in these tests: the only stand-in is the compiled file, built here from the source next to the
+// name the app asks for, so a renamed or broken worker fails instead of quietly using the slow route.
+vi.mock('worker_threads', async (orig) => {
+  const real: any = await orig();
+  const f = await import('fs'), o = await import('os'), p = await import('path');
+  const ts = (await import('typescript')).default;
+  class Worker extends real.Worker {
+    constructor(file: string, opts: any) {
+      const js = ts.transpileModule(f.readFileSync(file.replace(/\.js$/, '.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+      const out = p.join(f.mkdtempSync(p.join(o.tmpdir(), 'png-worker-')), 'w.cjs');
+      f.writeFileSync(out, js);
+      super(out, opts);
+    }
+  }
+  return { ...real, default: { ...real, Worker }, Worker };
+});
 
 const picture = (w: number, h: number, alpha: (i: number) => number) => {
   const bgra = new Uint8Array(w * h * 4);
@@ -40,7 +57,21 @@ describe('encodePng', () => {
 });
 
 describe('imageToPng', () => {
-  const image = (over = {}) => ({ toBitmap: () => Buffer.alloc(16, 255), getSize: () => ({ width: 2, height: 2 }), toPNG: vi.fn(() => Buffer.from('old')), ...over }) as any;
+  const image = (over = {}) => ({ toBitmap: () => Buffer.alloc(16, 255), getSize: () => ({ width: 2, height: 2 }), toPNG: vi.fn(() => Buffer.from('old')), crop: () => ({ toPNG: () => Buffer.alloc(0) }), ...over }) as any;
+  it('really runs in a worker thread', async () => {
+    const img = image();
+    const out = PNG.sync.read(await imageToPng(img));
+    expect([out.width, out.height, out.data[0]]).toEqual([2, 2, 255]);
+    expect(img.toPNG).not.toHaveBeenCalled();
+  });
+  it('carries the colour description over, and nothing else', async () => {
+    const piece = (type: string, n: number) => { const b = Buffer.alloc(12 + n, 7); b.writeUInt32BE(n, 0); b.write(type, 4, 'latin1'); return b; };
+    const small = Buffer.concat([Buffer.alloc(8), piece('IHDR', 13), piece('iCCP', 30), piece('tEXt', 9), piece('IDAT', 5), piece('sRGB', 1)]);
+    expect(colourChunks(small).equals(piece('iCCP', 30))).toBe(true);
+    const png = encodePng({ bgra: new Uint8Array(4).fill(255), width: 1, height: 1, colour: colourChunks(small) });
+    expect(png.indexOf('iCCP')).toBeLessThan(png.indexOf('IDAT'));
+    expect(png.indexOf('iCCP')).toBeGreaterThan(0);
+  });
   it('uses the background route and never the slow one', async () => {
     const img = image();
     expect((await imageToPng(img, async () => Buffer.from('new'))).toString()).toBe('new');
@@ -59,5 +90,6 @@ it('nothing else in the engine compresses a picture on its own thread', () => {
   const callers = (fs.readdirSync(root, { recursive: true }) as string[])
     .filter((f) => f.endsWith('.ts') && /\.(toPNG|toDataURL)\(/.test(fs.readFileSync(path.join(root, f), 'utf8').replace(/\/\/.*$/gm, '')))
     .map((f) => f.split(path.sep).join('/'));
-  expect(callers).toEqual(['png-encode.ts']); // use imageToPng() instead
+  expect(callers).toEqual(['png-encode.ts']); // (its own calls: a one-pixel picture, and the fallback)
+  // use imageToPng() instead
 });

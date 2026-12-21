@@ -3,6 +3,7 @@
 // styles.css / game.js rendered unstyled and inert — srcDoc frames have no
 // base URL, so relative refs can never load without inlining).
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import * as platform from '../src/renderer/platform';
 import { inlineLocalAssets, resolveRelativeRef } from '../src/renderer/components/artifact-views/html-inline-assets';
 
 const readBinary = vi.fn();
@@ -99,6 +100,15 @@ describe('inlineLocalAssets stays light on a page with many pictures (card #378)
     const srcs = Array.from(new DOMParser().parseFromString(out, 'text/html').images).map((e) => e.getAttribute('src'));
     expect(srcs).toEqual(Array.from({ length: 12 }, (_, i) => `data:image/png;base64,${btoa(`/s/p${i}.png`)}`));
     expect(most).toBe(4);
+  });
+
+  it('asks for everything at once from a phone or remote browser, where each round trip is slow', async () => {
+    vi.spyOn(platform, 'isRemoteMode').mockReturnValue(true);
+    let open = 0, most = 0;
+    readBinary.mockImplementation(async () => { most = Math.max(most, ++open); await new Promise((r) => setTimeout(r, 1)); open--; return { ok: false }; });
+    await inlineLocalAssets(Array.from({ length: 12 }, (_, i) => `<img src="p${i}.png">`).join(''), '/s/index.html');
+    vi.restoreAllMocks();
+    expect(most).toBe(12);
   });
 
   it('stops reading once the preview is closed', async () => {

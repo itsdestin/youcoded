@@ -7,7 +7,7 @@ import { parentPort, workerData, isMainThread } from 'worker_threads';
 import { crc32, deflateSync } from 'zlib';
 
 /** `bgra`: what nativeImage.toBitmap() gives — 4 bytes a pixel, blue first, colours already multiplied by their opacity. */
-export interface PngJob { bgra: Uint8Array; width: number; height: number }
+export interface PngJob { bgra: Uint8Array; width: number; height: number; /** ready-made colour description pieces, copied in as they are */ colour?: Uint8Array }
 
 function chunk(type: string, data: Uint8Array): Buffer {
   const out = Buffer.alloc(12 + data.length);
@@ -18,7 +18,7 @@ function chunk(type: string, data: Uint8Array): Buffer {
   return out;
 }
 
-export function encodePng({ bgra, width, height }: PngJob): Buffer {
+export function encodePng({ bgra, width, height, colour }: PngJob): Buffer {
   if (!(width > 0 && height > 0) || bgra.length !== width * height * 4) throw new Error('pixel count does not match the size');
   // A picture with no see-through pixel (every screenshot) is stored without the opacity channel: a quarter less to compress.
   let opaque = true;
@@ -63,7 +63,7 @@ export function encodePng({ bgra, width, height }: PngJob): Buffer {
   head[9] = opaque ? 2 : 6; // colour, or colour with opacity
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk('IHDR', head), chunk('IDAT', deflateSync(raw, { level: 6 })), chunk('IEND', new Uint8Array(0)),
+    chunk('IHDR', head), colour ?? new Uint8Array(0), chunk('IDAT', deflateSync(raw, { level: 6 })), chunk('IEND', new Uint8Array(0)),
   ]);
 }
 

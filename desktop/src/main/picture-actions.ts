@@ -85,8 +85,9 @@ export async function runPictureAction(action: unknown, src: unknown, window: Br
     if (action === 'copy') {
       const img = nativeImage.createFromBuffer(pic.bytes);
       if (img.isEmpty()) return { ok: false, reason: 'not-a-picture' };
-      // WHY (card #378): a PNG is copied as it is; anything else is compressed in the background, not on the engine's thread.
-      const png = pic.kind.type === 'image/png' ? pic.bytes : await imageToPng(img);
+      // WHY not toPNG(): it compresses on the engine's thread (card #378). WHY a PNG is redrawn too: the bytes come from a
+      // website, and only a picture we drew ourselves goes onto the clipboard.
+      const png = await imageToPng(img);
       // WHY write([ClipboardItem]) and not writeImage: Electron 44 removed the synchronous clipboard calls (see shell.ts CLIPBOARD_SAVE_IMAGE).
       await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })]);
       return { ok: true };

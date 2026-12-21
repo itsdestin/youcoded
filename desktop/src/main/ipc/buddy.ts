@@ -130,6 +130,9 @@ async function captureDesktop(): Promise<string | null> {
       height: Math.round(targetDisplay.size.height * sf),
     };
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize });
+    // WHY shown again here and not only in `finally` (card #378): the picture is taken, so the buddy need not stay invisible
+    // while it is compressed and saved.
+    for (const w of buddyWindows) if (!w.isDestroyed()) w.setOpacity(1);
     // Match by display_id. On Electron, display_id is a stringified
     // number equal to Electron's display.id — but on some Linux setups
     // it comes back empty, so we fall back to the first screen source

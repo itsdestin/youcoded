@@ -17,8 +17,11 @@
 //   MAX_ASSETS refs are inlined (a runaway page degrades to partial styling,
 //   not a hung preview).
 
+import { isAndroid, isRemoteMode } from '../../platform';
+
 const MAX_ASSETS = 40;
-/** Files read at the same time. WHY (card #378): all 40 at once held every file in memory together and queued behind one another. */
+/** Files read at the same time on this computer, so their arrivals do not pile into one freeze (card #378). A phone or remote
+ *  browser asks for all of them at once instead: there each round trip is slow, and waiting in fours would show the page later. */
 const MAX_READS = 4;
 
 // WHY a file-type check per kind of reference (2026-10-30 audit F1): the HTML file chooses the path, so `<link rel=stylesheet
@@ -155,7 +158,7 @@ export async function inlineLocalAssets(html: string, htmlAbsPath: string, stopp
     if (jobs.length === 0) return html;
     let next = 0;
     const lane = async () => { while (next < jobs.length && !stopped()) await jobs[next++](); };
-    await Promise.all(Array.from({ length: MAX_READS }, lane));
+    await Promise.all(Array.from({ length: isRemoteMode() || isAndroid() ? jobs.length : MAX_READS }, lane));
     if (stopped()) return html;
     const doctype = /^\s*<!doctype/i.test(html) ? '<!DOCTYPE html>\n' : '';
     // A data: address made here holds only letters, digits and + / = : ; , so it needs no escaping inside the attribute.
