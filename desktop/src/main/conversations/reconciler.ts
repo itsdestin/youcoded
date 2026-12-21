@@ -18,7 +18,7 @@ import path from 'node:path';
 import { readSessionTranscriptMeta, readSessionTranscriptMetaCached } from '../session-browser';
 import { ccProjectSlug } from '../slug-encoding';
 import { firstCwd, isForeignCwd } from '../transcript-cwd';
-import { classifyPair, heldForkIds, holdDivergedChat } from './slug-repair-state';
+import { heldForkIds, holdIfMisfiledAndDiverged } from './slug-repair-state';
 import { transcriptSkipReason, MIN_TRANSCRIPT_BYTES } from './lane-guards';
 import type { ConversationStore } from './conversation-store';
 import type { ConversationRecord } from './store-core';
@@ -87,20 +87,6 @@ const transcriptRefFor = (projectName: string, sessionId: string) => `claude/tra
 
 function recordNames(rec: ConversationRecord, f: KnownFolder): boolean {
   return rec.originalPath === f.folder && rec.projectName === f.name && rec.transcriptRef === transcriptRefFor(f.name, rec.id);
-}
-
-/** Renaming a record moves its sync copy to another name. True when a copy under the old or new name
- *  holds messages this computer's transcript lacks, and vice versa. */
-async function divergedCopies(spaceRoot: string, jsonlPath: string, sessionId: string, names: string[]): Promise<string[]> {
-  const copies: string[] = [];
-  let forked = false;
-  for (const name of names) {
-    const copy = path.join(spaceRoot, transcriptRefFor(name, sessionId));
-    try { await fs.promises.access(copy); } catch { continue; } // benign: no copy under this name
-    copies.push(copy);
-    if (await classifyPair(copy, jsonlPath) === 'fork') forked = true;
-  }
-  return forked ? [jsonlPath, ...copies] : [];
 }
 
 // Exact folder name when this device knows the folder; else an existing record's
@@ -218,13 +204,8 @@ export async function reconcile(opts: ReconcileOpts): Promise<number> {
 
         // Where the chat ran, from its own transcript: a terminal session has no other source for it.
         const home = held.has(sessionId) ? null : await folderOfChat(jsonlPath, existing, candidates);
-        if (home && existing?.projectName && existing.projectName !== home.name) {
-          const diverged = await divergedCopies(opts.store.root(), jsonlPath, sessionId, [existing.projectName, home.name]);
-          if (diverged.length) { // hold, and leave the record and both copies as they are
-            await holdDivergedChat(opts.store, sessionId, diverged);
-            continue;
-          }
-        }
+        // Held: leave the record and both copies as they are.
+        if (home && existing && await holdIfMisfiledAndDiverged(opts.store, opts.store.root(), existing, jsonlPath, home.name)) continue;
         const projectName = home?.name ?? resolveProjectName(existing, slug, candidates);
         const location = home ? { originalPath: home.folder } : {};
 

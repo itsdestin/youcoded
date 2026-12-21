@@ -7,6 +7,7 @@ import os from 'os';
 import path from 'path';
 import { log } from '../logger';
 import type { ConversationStore } from './conversation-store';
+import type { ConversationRecord } from './store-core';
 
 export interface SurfacedFork {
   id: string;
@@ -106,4 +107,26 @@ export async function classifyPair(wrongCopy: string, correctCopy: string):
   }
   if (wrongOnly === 0) return 'wrong-is-subset';
   return [...c.keys()].every((u) => w.has(u)) ? 'wrong-is-superset' : 'fork';
+}
+
+/** The one hold test for a misfiled record (wrong project name, or no location): does a synced copy
+ *  under either name differ from the local transcript? Holds the chat and returns true if so. Asked by
+ *  the scan before it corrects a record, and by the download sync before it writes the transcript,
+ *  because neither is guaranteed to run first. `folderName` is the folder the transcript sits under. */
+export async function holdIfMisfiledAndDiverged(
+  store: ConversationStore, spaceRoot: string, rec: ConversationRecord, localFile: string, folderName: string,
+): Promise<boolean> {
+  if (rec.provider !== 'claude' || !rec.projectName) return false;
+  if (rec.originalPath && rec.projectName === folderName) return false;
+  const copies: string[] = [];
+  let forked = false;
+  const named = [rec.projectName, folderName].map((n) => `claude/transcripts/${n}/${rec.id}.jsonl`);
+  for (const ref of new Set([rec.transcriptRef, ...named].filter(Boolean))) { // transcriptRef: what a download copies
+    const copy = path.join(spaceRoot, ref);
+    try { await fs.promises.access(copy); } catch { continue; } // benign: no copy under this name
+    copies.push(copy);
+    if (await classifyPair(copy, localFile) === 'fork') forked = true;
+  }
+  if (forked) await holdDivergedChat(store, rec.id, [localFile, ...copies]);
+  return forked;
 }

@@ -21,7 +21,7 @@ import { reconcile } from './reconciler';
 // Fix (fork hold): read from the leaf module, NOT from ./slug-repair — that
 // module imports getConversationStore from THIS file, so importing it back
 // here would be a cycle. See heldForkIds' WHY in slug-repair-state.ts.
-import { heldForkIds } from './slug-repair-state';
+import { heldForkIds, holdIfMisfiledAndDiverged } from './slug-repair-state';
 import { laneMatches } from './lane-guards';
 import { containedTranscriptPath } from './transcript-path';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
@@ -691,9 +691,11 @@ async function materializeSweepBody(): Promise<void> {
       // id, or a takeover) can land in that gap. Re-checking liveness right
       // before the rename closes it; see materializeOut's WHY for the full
       // shape.
+      const localPath = localJsonlPath(local, rec.id, sessionProvider);
+      if (await holdIfMisfiledAndDiverged(s, s.root(), rec, localPath, path.basename(local))) continue;
       await materializeOut({
         spaceTranscriptPath: src,
-        localJsonlPath: localJsonlPath(local, rec.id, sessionProvider),
+        localJsonlPath: localPath,
         shouldCommit: () => !sessions.has(rec.id) && !handoffPins.has(rec.id),
       });
     } catch { /* per-record isolation — one bad copy must not abort the sweep */ }
@@ -802,6 +804,7 @@ export async function materializeOne(id: string, cwd?: string): Promise<void> {
     // WHY shouldCommit: same gap as materializeSweep above — a resume
     // (takeover.ts:220 resumes right after this call) can land between the
     // check above and the rename.
+    if (await holdIfMisfiledAndDiverged(s, s.root(), rec, localPath, path.basename(local))) return;
     await materializeOut({ spaceTranscriptPath: src, localJsonlPath: localPath, shouldCommit: () => !sessions.has(id) && !handoffPins.has(id) });
   } catch { /* grow-only copy failed — startup sweep catches up */ }
 }
