@@ -1373,8 +1373,8 @@ and one way a long task could never finish.
   (`thinkingBudgetFor`, `output-cap.ts`): none in practice — thinking may use
   everything except a quarter of the cap (≥1,024) kept for the answer (Destin,
   2026-12-19: no other local tool limits thinking); a cap too small for that
-  sends `enable_thinking:false`. An explicit Low/Medium/High uses that level's
-  budget (`wire.ts` `budgetFor`, ≤ half the cap).
+  sends `enable_thinking:false`. Any other explicit level (Minimal to XHigh) uses
+  that level's budget (`wire.ts` `budgetFor`, ≤ half the cap).
 - **A reply cut off at that cap** (`finishReason: 'length'`, no runnable tool
   call) is recovered inside the turn, at most twice (`truncation-recovery.ts`):
   text gets an app-generated "continue exactly where you stopped"; a tool call
@@ -1382,7 +1382,8 @@ and one way a long task could never finish.
   before) and the model is told to split the work. A step that spent its whole
   allowance thinking: plain-text thinking (DeepSeek, local, custom) is carried
   into the next request with "stop deliberating"; signed thinking (Claude,
-  ChatGPT) retries once with thinking off and a raised cap
+  ChatGPT, Gemini, signed OpenRouter blocks) retries once with thinking off (or
+  at the model's lowest level when it cannot be switched off) and a raised cap
   (`boostedOutputCap`) unless that would resend the identical request; a
   second such cut-off ends as `thinking_exhausted`.
 - **Thinking and effort** (youcoded#864, `harness/reasoning/`): `facts.ts`
@@ -1394,8 +1395,9 @@ and one way a long task could never finish.
   chat's choice "auto" means "the model's default": nothing about effort is
   sent when the model publishes a default level or has no levels (only a
   request for thinking summaries), and nothing at all when it defaults to off;
-  otherwise Medium, or the nearest level it has, is sent (`planFor`). `effort.ts` clamps a level downward, never
-  up or to off; `session-policy.ts` retries once at a level the provider's
+  otherwise Medium is sent, clamped to what the model has (`planFor`). `effort.ts`
+  clamps an unsupported level to the nearest weaker one — never to off, and up
+  only to the weakest level when nothing weaker exists; `session-policy.ts` retries once at a level the provider's
   refusal lists; `store.ts` keeps each chat's level in
   `~/.youcoded/effort-levels.json`. The picker row reads `useNativeEffort`
   (`hooks/useNativeSessionUsage.ts`) and shows only the model's own levels.
