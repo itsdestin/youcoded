@@ -7,6 +7,7 @@ import { Toggle } from './settings-toggle';
 import { Button, CARD_LEVEL_1, Dialog, FoldRow, SectionLabel, SettingRow, ErrorState } from './ui';
 import { formatVersionLine } from '../../shared/version-line';
 import { phoneOs } from '../android-page';
+import { iosSourceUrl } from '../../shared/ios-source';
 
 // Shared About popup for Desktop and Android settings. Previously this was an
 // inline collapsible inside SettingsPanel on both platforms, which didn't match
@@ -242,6 +243,12 @@ export default function AboutPopup({ open, onClose, platform, version, build, ch
                   ))}
                 </div>
               </FoldRow>
+              {/* WHY (legal review 2026-12-21, item 1): the GPL parts of the iPhone app (Linux kernel, BusyBox) need their exact
+                  source offered to every recipient. One outlined button, the same kind as the policy links below, goes to
+                  this build's source release. */}
+              {ios && (
+                <Button variant="secondary" size="sm" className="w-full" onClick={() => void window.claude.shell.openExternal(iosSourceUrl(version, build))}>Source code for the Linux parts</Button>
+              )}
             </div>
           </section>
           {/* WHY at the bottom, buttons full width (nothing-bare#NB-2, Destin: text

@@ -38,6 +38,9 @@ jobs:
     name: Build, sign and upload to TestFlight
     runs-on: macos-15
     timeout-minutes: 60
+    # WHY outputs: the `source` job below publishes the open-source code of THIS build under its version and build number.
+    outputs:
+      version: ${{ steps.stamp.outputs.version }}
     # The same protected environment as the Mac app's signing: the Apple API key lives there and nowhere else.
     environment: macos-signing
     env:
@@ -75,6 +78,7 @@ jobs:
       # WHY the ending is cut: Apple only takes a version of plain numbers (1.4.0), never "1.4.0-beta.2". Two builds of
       # one version are told apart by the build number above.
       - name: Stamp version
+        id: stamp
         env:
           BETA_VERSION: ${{ steps.beta.outputs.version }}
         run: |
@@ -84,6 +88,7 @@ jobs:
           [[ "$NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "\"$NAME\" is not a version Apple accepts" >&2; exit 1; }
           node -e "var p='desktop/package.json',fs=require('fs'),j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.argv[1];fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')" "$NAME"
           echo "iPhone version $NAME, build $YOUCODED_IOS_BUILD_NUMBER"
+          echo "version=$NAME" >> "$GITHUB_OUTPUT"
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Build the page, the backend bundle and the Xcode project
@@ -136,3 +141,62 @@ jobs:
             -exportPath "$RUNNER_TEMP/export" \
             "${AUTH[@]}" | tail -40
           echo "Uploaded build $YOUCODED_IOS_BUILD_NUMBER. It appears in TestFlight after Apple finishes processing it (usually 10-30 minutes)."
+
+  # The open-source code inside this build (the GPL Linux kernel and BusyBox, Alpine's packages, MPL Pyodide), attached to a
+  # GitHub release named ios-source-<version>-<build>. Legal review 2026-12-21, item 1: the GPL makes us hand out the exact
+  # matching source for every build we distribute, TestFlight builds included. What it makes: ios/source-bundle/.
+  # WHY its own job, after the upload: fetching source from kernel.org, Alpine and GitHub can fail for reasons that have
+  # nothing to do with the app, and a failure there must never stop (or un-do) the TestFlight upload. It is loud instead:
+  # the run turns red, the failure step writes an error, and a push notification goes out when NTFY_TOPIC is set.
+  # "Re-run failed jobs" runs only this job again, with the same version and build number.
+  # WHY a prerelease that is never "latest": the desktop updater and the site read the releases list; this release carries no
+  # installer, so it must never look like a new app version.
+  source:
+    name: Publish the open-source code of this build
+    needs: upload
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # create the release and upload its files
+    env:
+      VERSION: ${{ needs.upload.outputs.version }}
+      BUILD: ${{ github.run_number }}
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
+        with:
+          node-version: 22
+      # Lets the script read the package list out of the Alpine image itself. Optional: without it the script rebuilds the
+      # list from the image's recipe and says so in the README.
+      - name: Install erofs-utils
+        continue-on-error: true
+        run: sudo apt-get update && sudo apt-get install -y erofs-utils
+      - name: Gather the source
+        run: |
+          set -euo pipefail
+          [ -n "$VERSION" ] || { echo "the upload job gave no version" >&2; exit 1; }
+          node ios/source-bundle/build.mjs --out "$RUNNER_TEMP/source" --version "$VERSION" --build "$BUILD" --repo-sha "$GITHUB_SHA" --repo-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+      - name: Attach it to the release ios-source-<version>-<build>
+        run: |
+          set -euo pipefail
+          TAG="ios-source-$VERSION-$BUILD"
+          cd "$RUNNER_TEMP/source"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ./* --clobber
+          else
+            gh release create "$TAG" ./* --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "iPhone $VERSION (build $BUILD): source for the open-source parts" --notes-file README.md
+          fi
+          echo "Source bundle: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Say loudly that the source is missing
+        if: failure()
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+        run: |
+          MSG="iPhone build $VERSION ($BUILD) is on TestFlight but its open-source code was NOT published. Re-run the failed job in this run."
+          echo "::error::$MSG"
+          echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
+          [ -z "${NTFY_TOPIC:-}" ] || curl -fsS -H "Title: YouCoded licence duty" -H "Priority: high" -d "$MSG" "https://ntfy.sh/$NTFY_TOPIC" || true

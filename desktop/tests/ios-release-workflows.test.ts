@@ -2,10 +2,12 @@
 // How the iPhone app is built and handed out (docs/ios-runtime.md, "Signing, TestFlight and the two copies").
 // WHY pinned: until 2026-12-16 all of it started from pushes to one working branch, so it would have gone silently dead
 // the day that branch was deleted, and the test iPhone's hardware ID was printed in public build logs.
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { readSource } from './helpers/guard-scope';
+import { iosSourceTag } from '../src/shared/ios-source';
 
 const root = join(__dirname, '..', '..');
 const text = (name: string) => readSource(join(root, '.github', 'workflows', `${name}.yml`));
@@ -48,5 +50,34 @@ describe('iPhone builds', () => {
     expect(cable).not.toContain('vars.IOS_TEST_DEVICE_UDID');
     expect(cable.match(/secrets\.IOS_TEST_DEVICE_UDID/g)).toHaveLength(1);
     expect(workflow('ios-cable').jobs.build.env).not.toHaveProperty('IOS_TEST_DEVICE_UDID');
+  });
+
+  // GPL source offer (legal review 2026-12-21, item 1): every build uploaded to TestFlight gets its source published.
+  it('every TestFlight build gets a source release, and a source failure can never stop the upload', () => {
+    const w = workflow('ios-testflight');
+    const src = w.jobs.source;
+    expect(src.needs).toBe('upload'); // runs after the upload, so it cannot hold it back
+    expect(w.jobs.upload.needs).toBeUndefined();
+    expect(w.jobs.upload.outputs.version).toContain('steps.stamp.outputs.version');
+    const runs = src.steps.map((s: any) => s.run ?? '').join('\n');
+    expect(runs).toContain('ios/source-bundle/build.mjs');
+    // Named from the version and build number, the same name the About screen links (src/shared/ios-source.ts).
+    expect(runs).toContain('TAG="ios-source-$VERSION-$BUILD"');
+    expect(src.env.BUILD).toBe('${{ github.run_number }}'); // the build number the app carries (YOUCODED_IOS_BUILD_NUMBER)
+    expect(w.jobs.upload.env.YOUCODED_IOS_BUILD_NUMBER).toBe('${{ github.run_number }}');
+    // Never the repo's "latest" release: the updater and the site read that.
+    expect(runs).toContain('--prerelease --latest=false');
+    // Loud: a failure step exists and runs on failure.
+    expect(src.steps.some((s: any) => s.if === 'failure()' && /::error::/.test(s.run))).toBe(true);
+    expect(src.permissions).toEqual({ contents: 'write' });
+    expect(src.environment).toBeUndefined(); // no signing secrets anywhere near it
+  });
+
+  it('the licence texts go into the app, and the About link and the release name agree', () => {
+    const build = readSource(join(root, 'ios', 'build-resources.sh'));
+    expect(build).toContain('runtime/box/licenses/*');
+    for (const f of ['GPL-2.0.txt', 'MPL-2.0.txt', 'Apache-2.0.txt', 'NOTICE.txt']) expect(existsSync(join(root, 'ios', 'runtime', 'box', 'licenses', f)), f).toBe(true);
+    expect(iosSourceTag('1.4.0', '57')).toBe('ios-source-1.4.0-57');
+    expect(readSource(join(root, 'desktop', 'src', 'renderer', 'components', 'AboutPopup.tsx'))).toContain('iosSourceUrl(version, build)');
   });
 });
