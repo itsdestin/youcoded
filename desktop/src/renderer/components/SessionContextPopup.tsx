@@ -446,8 +446,8 @@ function HookGroup({ files, scope, openFile }: { files: SessionContext['hookFile
             key={f.path}
             variant="item"
             title={basename(f.path)}
-            // "Off", the app's one word for it (as for plugins and add-ons above).
-            description={f.hooks.length === 0 ? undefined : f.hooks.map((h) => (h.enabled ? h.name : `${h.name} (Off)`)).join(', ')}
+            // "off", the app's one word for it (as for plugins and add-ons above), lower-case inside brackets as in running text.
+            description={f.hooks.length === 0 ? undefined : f.hooks.map((h) => (h.enabled ? h.name : `${h.name} (off)`)).join(', ')}
             accessory={<Button variant="secondary" size="sm" onClick={() => { void openFile(f.path); }}>Open</Button>}
           />
         ))}

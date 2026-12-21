@@ -147,6 +147,8 @@ export interface AgyCreateOptions { cwd: string; modelId?: string; effort?: stri
 export class AgyManager {
   private readonly hosts = new Map<string, AgyHost>();
   private readonly cwds = new Map<string, string>();
+  /** Every chat this run started or reopened (until it is closed): the Antigravity chats a panel row can belong to. */
+  private readonly known = new Set<string>();
   private readonly permissions: AgyPermissions;
   private readonly questions: AgyQuestions;
   private readonly appTools: AgyAppTools;
@@ -381,6 +383,7 @@ export class AgyManager {
   /** Runs one start. `tools` sets the chat's tools up, or throws when the chat was closed at any point since the start began. */
   private async whileOpening<T>(sessionId: string, start: (tools: (cwd: string) => Promise<AgyChatTools>) => Promise<T>): Promise<T> {
     if (this.hosts.has(sessionId) || this.opening.has(sessionId)) throw new AgyAlreadyOpenError();
+    this.known.add(sessionId);
     const mark = { closed: false };
     this.opening.set(sessionId, mark);
     try {
@@ -540,18 +543,15 @@ export class AgyManager {
   /**
    * The file behind one row of an Antigravity chat's "What the assistant was given" panel. null = this chat's record names no such row;
    * undefined = not an Antigravity chat at all (the caller answers as for any other chat). The path always comes from our own scan,
-   * never the caller. WHY an Antigravity chat never answers undefined (closed process, failed resume, a chat reopened after an app
-   * restart that has not started yet): undefined sends the caller to Claude's lookup, which would show ~/.claude/CLAUDE.md under a
-   * GEMINI.md row. The saved-chats folder settles chats this run never opened.
+   * never the caller. WHY an Antigravity chat never answers undefined (closed process, failed resume): undefined sends the caller to
+   * Claude's lookup, which would show ~/.claude/CLAUDE.md under a GEMINI.md row. WHY only chats this run started or reopened, and no
+   * look at the saved-chats folder: a record is published only by this run's keeper (records are kept in memory), so a chat with an
+   * Antigravity panel on screen is always one of them; and every Claude Code or built-in panel's row press asks here first, so it must
+   * not cost a folder scan.
    */
   async contextFile(sessionId: string, kind: 'project' | 'user' | 'skill', id: string | undefined): Promise<string | null | undefined> {
     if (this.contexts?.knows(sessionId)) return this.contexts.file(sessionId, kind, id) ?? null;
-    if (this.hosts.has(sessionId)) return null;
-    const saved = await this.deps.store?.locate(sessionId).catch((error: unknown) => {
-      this.deps.log?.('antigravity saved chats could not be listed for a context row', { sessionId, error: failureKind(error) });
-      return null;
-    });
-    return saved ? null : undefined;
+    return this.hosts.has(sessionId) || this.known.has(sessionId) ? null : undefined;
   }
 
   /** The plan's limits as last read (every model group), for the status feed; windows past their reset are left out. Null when there are none. */
@@ -843,10 +843,12 @@ export class AgyManager {
   async destroy(sessionId: string): Promise<void> {
     const opening = this.opening.get(sessionId);
     if (opening) opening.closed = true;
+    // WHY before the open-host check: a chat whose resume failed has no host, and closing it must still let its record go.
+    this.known.delete(sessionId);
+    this.contexts?.forget(sessionId);
     const host = this.hosts.get(sessionId);
     if (!host) return;
     this.hosts.delete(sessionId);
-    this.contexts?.forget(sessionId);
     // WHY: a read waiting for its minute would otherwise start agy after the last chat has closed.
     if (this.hosts.size === 0) this.deps.usage?.stopWaiting();
     // WHY started now and awaited below: the secrets stop working at once; only removing the file takes time.

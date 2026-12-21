@@ -5144,9 +5144,10 @@ function AppInner() {
         // the header reflects a mid-session swap (SessionInfo.model is the pill's
         // source; setBinding is in-memory, so we must update it here).
         currentModelId={currentSession?.provider === 'native' || currentSession?.provider === 'antigravity' ? currentSession?.model : undefined}
-        onNativeModelChanged={(modelId) => {
-          if (!sessionId) return;
-          setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, model: modelId } : s)));
+        // WHY the chat comes from the popup: a switch can answer after the user moved to another chat, and the model belongs to the
+        // chat it was switched in, never whichever chat is on screen by then.
+        onNativeModelChanged={(modelId, switchedSid) => {
+          setSessions((prev) => prev.map((s) => (s.id === switchedSid ? { ...s, model: modelId } : s)));
         }}
         // U11 Summarize and switch: the chat's usual compacting card. The switch
         // call's answer ends it (awaitsResult), never the 3-minute watchdog.

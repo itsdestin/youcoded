@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, screen, waitFor, within, act } from '@testing-library/react';
@@ -59,7 +61,7 @@ describe('the model popup for an Antigravity chat', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Claude Opus 5\.5/ }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(switchModel).toHaveBeenCalledWith('agy-1', { providerId: 'antigravity', modelId: 'claude-opus-5-5' }, false);
-    expect(onNativeModelChanged).toHaveBeenCalledWith('claude-opus-5-5');
+    expect(onNativeModelChanged).toHaveBeenCalledWith('claude-opus-5-5', 'agy-1');
     expect(sendPtyCommand).not.toHaveBeenCalled(); // never a /model typed into a PTY
   });
 
@@ -214,6 +216,23 @@ describe("the Effort control in an Antigravity chat's popup", () => {
     update({ sessionId: 'agy-2' });
     await act(async () => { answer({ status: 'failed', reason: 'error', detail: 'late family refusal for agy-1' }); });
     expect(screen.queryByText(/late family refusal/)).toBeNull();
+  });
+  it("a model-family switch's late SUCCESS is told to the app for the chat it was made in, never the chat now on screen", async () => {
+    let answer!: (r: unknown) => void;
+    const switchModel = vi.fn(() => new Promise((r) => { answer = r; }));
+    applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });
+    const { update, onNativeModelChanged, onClose } = mount(switchModel);
+    fireEvent.click(await screen.findByText('Claude Opus 5.5'));
+    await waitFor(() => expect(switchModel).toHaveBeenCalled());
+    update({ sessionId: 'agy-2' });
+    await act(async () => { answer({ status: 'switched' }); });
+    expect(onNativeModelChanged).toHaveBeenCalledWith('claude-opus-5-5', 'agy-1');
+    expect(onClose).not.toHaveBeenCalled(); // the popup is the other chat's now
+  });
+  it('the app sets a switched model on the chat named in the answer, not on the chat on screen', () => {
+    const app = readFileSync(join(__dirname, '../src/renderer/App.tsx'), 'utf8');
+    const handler = app.slice(app.indexOf('onNativeModelChanged={'), app.indexOf('onNativeSummaryPending={'));
+    expect(handler).toMatch(/\(modelId, (\w+)\) => \{[\s\S]*s\.id === \1 \?/);
   });
   it("the levels follow agy's next update after a family switch (carbon drops Extra)", async () => {
     applyAgySideUpdate({ sessionId: 'agy-1', update: config('gemini-4-neon', 'Gemini 4 Neon', ['low', 'medium', 'high', 'xhigh'], 'high') });

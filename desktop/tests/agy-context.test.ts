@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { AGY_LOOKUP, agyContextFile, buildAgyContext, parseAgyPluginList, scanAgyDisk, type AgyDisk } from '../src/main/agy/agy-context';
+import { AGY_LOOKUP, agyContextFile, buildAgyContext, parseAgyPluginList, scanAgyDisk, skillsEntryIncludes, skillsItemMatches, type AgyDisk } from '../src/main/agy/agy-context';
 import { runDiscoveryJob } from '../src/main/session-discovery-worker';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-agy-ctx-'));
@@ -183,6 +183,35 @@ describe('skills on disk', () => {
     const disk = await scanAgyDisk(path.join(base, 'r/pkg'), home, []);
     expect(disk.skills.map((s) => [s.name, s.scope])).toEqual([['fmt', 'project'], ['lint', 'project'], ['team-a', 'project'], ['notes', 'global']]);
     expect(disk.skills.find((s) => s.name === 'lint')!.file).toBe(path.join(base, 'r/tools/skills/lint/SKILL.md'));
+  });
+
+  it.skipIf(process.platform === 'win32')('a SKILL.md reached through skills.json must really be inside the folder that declared it (no link out)', async () => {
+    const { home, base } = tree({
+      'r/.git/HEAD': 'x',
+      'r/.agents/skills.json': JSON.stringify({ entries: [{ path: 'declared' }] }),
+      'r/declared/fine/SKILL.md': skill('fine', 'A real file'),
+      'secret/id_rsa': '-----BEGIN PRIVATE KEY-----',
+    });
+    fs.mkdirSync(path.join(base, 'r/declared/sneaky'));
+    fs.symlinkSync(path.join(base, 'secret/id_rsa'), path.join(base, 'r/declared/sneaky/SKILL.md'));
+    const disk = await scanAgyDisk(path.join(base, 'r'), home, []);
+    expect(disk.skills.map((sk) => sk.name)).toEqual(['fine']);
+    expect(agyContextFile(disk, 'skill', 'sneaky')).toBeNull();
+  });
+
+  it('skills.json folder filters match on Windows paths too (the docs write `/`, Windows paths use `\\`)', () => {
+    const win = path.win32;
+    const full = win.join('C:\\repo', 'my-team', 'experimental-skill');
+    expect(skillsItemMatches('team/experimental-skill', 'experimental-skill', full, win.sep)).toBe(true); // raw suffix
+    expect(skillsItemMatches('/team/experimental-skill', 'experimental-skill', full, win.sep)).toBe(false); // anchored: "my-team" is not "team"
+    expect(skillsItemMatches('/my-team/experimental-skill', 'experimental-skill', full, win.sep)).toBe(true);
+    expect(skillsItemMatches('experimental-skill', 'experimental-skill', full, win.sep)).toBe(true); // plain name
+    expect(skillsEntryIncludes('my-team/experimental-skill', 'experimental-skill', full, win.sep)).toBe(true);
+    expect(skillsEntryIncludes('team/experimental-skill', 'experimental-skill', full, win.sep)).toBe(false); // segment boundary
+    // And the same answers with this computer's own separator.
+    const here = path.join(path.sep, 'repo', 'my-team', 'experimental-skill');
+    expect(skillsItemMatches('/my-team/experimental-skill', 'experimental-skill', here)).toBe(true);
+    expect(skillsEntryIncludes('team/experimental-skill', 'experimental-skill', here)).toBe(false);
   });
 
   it('a torn or odd skills.json adds nothing and breaks nothing', async () => {

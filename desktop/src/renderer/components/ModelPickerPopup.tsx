@@ -88,7 +88,9 @@ interface Props {
   currentModelId?: string;
   /** Native only — called after a successful setBinding so App can refresh its
    *  record of the session's model (the header pill sources SessionInfo.model). */
-  onNativeModelChanged?: (modelId: string) => void;
+  /** A switch went through. WHY the chat is named: the answer can land after the popup moved to another chat, and the model belongs to
+   *  the chat it was switched in, never the one on screen by then. */
+  onNativeModelChanged?: (modelId: string, sessionId: string) => void;
   /** Native only (U11) — raise (true) or drop (false) the chat's "compacting"
    *  card around a Summarize-and-switch, so the chat shows the summary running
    *  and its marker lands when it commits. App owns the reducer dispatch. */
@@ -303,10 +305,10 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
         .catch((err: any): NativeSwitchResult => ({ status: 'failed', reason: 'error', detail: err?.message ?? String(err) }));
       setNativeSwapping(false);
       // WHY dropped, as the Effort row's answers are: the popup moved to another chat meanwhile, so a failure sentence here would sit under
-      // the other chat's list. A success is still told to the app (onNativeModelChanged is the closure of the first chat's render), but the
-      // popup, now the other chat's, is left open.
-      if (liveSessionRef.current !== sid) { if (done.status === 'switched') onNativeModelChanged?.(c.modelId); return; }
-      if (done.status === 'switched') { onNativeModelChanged?.(c.modelId); onClose(); return; }
+      // the other chat's list. A success is still told to the app, naming the chat it was switched in (so the model lands there, never on
+      // the chat now on screen), but the popup, now the other chat's, is left open.
+      if (liveSessionRef.current !== sid) { if (done.status === 'switched') onNativeModelChanged?.(c.modelId, sid); return; }
+      if (done.status === 'switched') { onNativeModelChanged?.(c.modelId, sid); onClose(); return; }
       setPickerEpoch((n) => n + 1); // the shared picker folded its list on the pick; reopen it under the message
       // Never close on failure: closing reads as "changed", and it did not. Agy's own words ride in `detail`.
       setNativeError(done.status === 'failed'
@@ -316,9 +318,11 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     }
     setNativeError(null);
     setNativeSwapping(true);
+    // Pinned, as in the Antigravity arm: the answer belongs to the chat the pick was made in.
+    const switchSid = sessionId!;
     // U11: the fit-checked switch. A chat the chosen model cannot hold is not
     // switched; the answer is a question for the user instead.
-    const result = await requestSwitch(c, false);
+    const result = await requestSwitch(c, false, switchSid);
     setNativeSwapping(false);
     if (result.status !== 'switched') setPickerEpoch((n) => n + 1);
     if (result.status === 'needs-summary') {
@@ -330,7 +334,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
       setNativeError(switchFailureMessage(result.reason, labelFor(currentModelId ?? nativeBinding?.modelId), labelFor(c.modelId), result.detail));
       return;
     }
-    onNativeModelChanged?.(c.modelId);
+    onNativeModelChanged?.(c.modelId, switchSid);
     onClose();
   };
 
@@ -367,7 +371,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
       // Honor what actually happened even if the user closed the popup a
       // moment too late: the pill must name the model the chat is really on.
       setSwitchPrompt(null);
-      onNativeModelChanged?.(prompt.choice.modelId);
+      onNativeModelChanged?.(prompt.choice.modelId, sid);
       onClose();
       return;
     }

@@ -61,7 +61,7 @@ describe('model switch popup (U11)', () => {
     bridge(switchModel);
     const { onClose, onNativeModelChanged } = renderPicker();
     await pickSmall();
-    await waitFor(() => expect(onNativeModelChanged).toHaveBeenCalledWith('small-model'));
+    await waitFor(() => expect(onNativeModelChanged).toHaveBeenCalledWith('small-model', 's1'));
     expect(onClose).toHaveBeenCalled();
     expect(switchModel).toHaveBeenCalledWith('s1', { providerId: 'cloud', modelId: 'small-model' }, false);
     expect(screen.queryByText(/too long for/)).toBeNull();
@@ -125,7 +125,7 @@ describe('model switch popup (U11)', () => {
     const { onClose, onNativeModelChanged, onNativeSummaryPending } = renderPicker();
     await pickSmall();
     fireEvent.click(await screen.findByRole('button', { name: 'Summarize and switch' }));
-    await waitFor(() => expect(onNativeModelChanged).toHaveBeenCalledWith('small-model'));
+    await waitFor(() => expect(onNativeModelChanged).toHaveBeenCalledWith('small-model', 's1'));
     expect(switchModel).toHaveBeenLastCalledWith('s1', { providerId: 'cloud', modelId: 'small-model' }, true);
     const operationId = onNativeSummaryPending.mock.calls[0]?.[2];
     expect(operationId).toEqual(expect.any(String));

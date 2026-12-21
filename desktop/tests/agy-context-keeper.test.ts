@@ -126,15 +126,26 @@ describe('an Antigravity chat publishes what it was given', () => {
     expect(await r.manager.contextFile('not-agy', 'project', path.join(tmp, 'GEMINI.md'))).toBeUndefined();
   });
 
-  it('a chat whose resume failed, or that this run never opened, still answers as an Antigravity chat (never undefined, which means Claude’s lookup)', async () => {
+  it('a chat whose resume failed still answers as an Antigravity chat (never undefined, which means Claude’s lookup), until it is closed', async () => {
     const store = new AgyStore(path.join(tmp, 'home-failed'));
     await store.create({ v: 1, provider: 'antigravity', sessionId: 'yc-7', acpSessionId: 'S', cwd: tmp, createdAt: Date.now() });
-    await store.create({ v: 1, provider: 'antigravity', sessionId: 'yc-8', acpSessionId: 'T', cwd: tmp, createdAt: Date.now() });
     const signedOut: Step[] = [out('initialize', 1), res(1), out('session/resume', 2), err(2, -32000, 'Authentication required')];
     const r = withContext([signedOut], { store });
     await expect(r.manager.resume('yc-7')).rejects.toMatchObject({ code: 'auth-required' });
     expect(await r.manager.contextFile('yc-7', 'user', path.join(os.homedir(), '.claude', 'CLAUDE.md'))).toBeNull();
-    expect(await r.manager.contextFile('yc-8', 'project', path.join(tmp, 'CLAUDE.md'))).toBeNull();
+    await r.manager.destroy('yc-7');
+    expect(await r.manager.contextFile('yc-7', 'user', path.join(os.homedir(), '.claude', 'CLAUDE.md'))).toBeUndefined();
+  });
+
+  it('a row press in another engine’s panel never reads the saved Antigravity chats', async () => {
+    const store = new AgyStore(path.join(tmp, 'home-other'));
+    await store.create({ v: 1, provider: 'antigravity', sessionId: 'yc-9', acpSessionId: 'S', cwd: tmp, createdAt: Date.now() });
+    const list = vi.spyOn(store, 'list');
+    const locate = vi.spyOn(store, 'locate');
+    const r = withContext([started('session/new')], { store });
+    expect(await r.manager.contextFile('claude-chat', 'project', path.join(tmp, 'CLAUDE.md'))).toBeUndefined();
+    expect(list).not.toHaveBeenCalled();
+    expect(locate).not.toHaveBeenCalled();
   });
 
   it('after a resume fails, the record already on screen keeps resolving its own files', async () => {
@@ -146,21 +157,47 @@ describe('an Antigravity chat publishes what it was given', () => {
     expect(keeper.file('c', 'project', path.join(tmp, 'GEMINI.md'))).toBe(path.join(tmp, 'GEMINI.md'));
   });
 
-  it('scans again when agy offers a name no folder held (a skill added mid-chat), once per name', async () => {
-    const disks: AgyDisk[] = [DISK, { ...DISK, skills: [...DISK.skills, { name: 'fresh', scope: 'project', file: path.join(tmp, 'fresh/SKILL.md') }] }];
-    const scan = vi.fn(async () => disks[Math.min(scan.mock.calls.length - 1, 1)]);
+  it('when agy offers a name no folder held (a skill added mid-chat), ADDS that skill only, once per name, reusing the plugin list', async () => {
+    const later: AgyDisk = {
+      ...DISK,
+      // What a later scan sees: the new skill, but also a rules file and a skill description that changed since the chat started.
+      projectFiles: [path.join(tmp, 'GEMINI.md'), path.join(tmp, 'NEW-AGENTS.md')],
+      skills: [{ ...DISK.skills[0], description: 'edited since' }, DISK.skills[1], { name: 'fresh', scope: 'project', file: path.join(tmp, 'fresh/SKILL.md') }],
+    };
+    const scan = vi.fn(async () => (scan.mock.calls.length === 1 ? DISK : later));
+    const listPlugins = vi.fn(async () => [] as AgyPluginInfo[]);
     const published: SessionContext[] = [];
-    const keeper = new AgyContextKeeper({ scan, listPlugins: async () => [], home: tmp }, (_id, c) => published.push(c));
+    const keeper = new AgyContextKeeper({ scan, listPlugins, home: tmp }, (_id, c) => published.push(c));
     keeper.reset('c');
     keeper.noteSide('c', { kind: 'commands', commands: [{ name: 'deploy' }, { name: 'goal' }] });
     await keeper.describe('c', tmp, [], () => true);
     expect(scan).toHaveBeenCalledTimes(1); // 'goal' was offered before this scan: another would not find it either
     keeper.noteSide('c', { kind: 'commands', commands: [{ name: 'deploy' }, { name: 'goal' }, { name: 'fresh' }] });
     await vi.waitFor(() => expect(published[published.length - 1].skills!.map((sk) => sk.id)).toEqual(['deploy', 'fresh']));
+    const last = published[published.length - 1];
+    // "Started with": the start's rules files and the start's description of an earlier skill are kept.
+    expect(last.projectInstructionFiles!.map((f) => f.path)).toEqual([path.join(tmp, 'GEMINI.md')]);
+    expect(last.skills![0].description).toBe('Ship it');
     expect(scan).toHaveBeenCalledTimes(2);
+    expect(listPlugins).toHaveBeenCalledTimes(1); // the start's list was enough to place it
     keeper.noteSide('c', { kind: 'commands', commands: [{ name: 'deploy' }, { name: 'goal' }, { name: 'fresh' }] });
     await new Promise((resolve) => setImmediate(resolve)); // settle: no third scan was started
     expect(scan).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks agy for its plugin list again only when the start’s list cannot place a newly offered name', async () => {
+    const pluginSkill: AgyDisk = { ...DISK, skills: [...DISK.skills, { name: 'plug-new', scope: 'global', file: '/p/new/skills/plug-new/SKILL.md' }] };
+    const scan = vi.fn(async (_cwd: string, _home: string, plugins: AgyPluginInfo[]) => (plugins.some((p) => p.name === 'new') ? pluginSkill : DISK));
+    const listPlugins = vi.fn(async () => [] as AgyPluginInfo[]);
+    const published: SessionContext[] = [];
+    const keeper = new AgyContextKeeper({ scan, listPlugins, home: tmp }, (_id, c) => published.push(c));
+    keeper.reset('c');
+    await keeper.describe('c', tmp, [], () => true);
+    listPlugins.mockResolvedValueOnce([{ name: 'new', enabled: true, path: '/p/new', skills: ['plug-new'], rules: [], mcpServers: [], hooks: [] }]);
+    keeper.noteSide('c', { kind: 'commands', commands: [{ name: 'deploy' }, { name: 'plug-new' }] });
+    await vi.waitFor(() => expect(published[published.length - 1].skills!.map((sk) => sk.id)).toEqual(['deploy', 'plug-new']));
+    expect(listPlugins).toHaveBeenCalledTimes(2);
+    expect(published[published.length - 1].plugins).toEqual([]); // the record's plugin list is still the start's
   });
 
   it('logs a plugin list that failed, instead of dropping it silently', async () => {

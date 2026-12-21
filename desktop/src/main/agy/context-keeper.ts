@@ -27,8 +27,8 @@ type SideLike = { kind: string } & Partial<{ commands: AcpCommand[]; size: numbe
 
 interface ChatContext {
   live: AgyLive; modes: Array<{ value: string; name: string }>; disk?: AgyDisk; plugins: AgyPluginInfo[] | null; appServers: string[]; key: string; run: number;
-  /** How to scan again (set by describe): when agy offers a name the last scan did not find (a skill added mid-chat). */
-  again?: () => void;
+  /** How to look for newly offered names (set by describe): a skill added mid-chat. */
+  again?: (names: string[]) => void;
   /** Offered names a rescan was already run for, so one unmatched built-in command never causes a second scan. */
   askedFor: Set<string>;
 }
@@ -88,7 +88,48 @@ export class AgyContextKeeper {
     const fresh = chat.live.commands.map((c) => c.name).filter((n) => !known.has(n) && !chat.askedFor.has(n));
     if (fresh.length === 0) return;
     for (const n of fresh) chat.askedFor.add(n);
-    chat.again();
+    chat.again(fresh);
+  }
+
+  /**
+   * Find the skills behind names agy offered after the chat started, and ADD them to the record. WHY only add: the record says what the
+   * chat STARTED with, so its rules files, hooks, add-ons, plugins and earlier skills stay as the start scan found them, even if a file
+   * changed since. WHY the plugin list only when still needed: the start's list is reused first; only a name it cannot place (perhaps a
+   * plugin installed mid-chat) asks agy once more, and even then only that plugin's skill is added.
+   */
+  private async addSkills(sessionId: string, cwd: string, names: string[], current: () => boolean): Promise<void> {
+    const home = this.deps.home ?? os.homedir();
+    const wanted = new Set(names);
+    const take = (found: AgyDisk) => {
+      const chat = this.chats.get(sessionId);
+      if (!chat?.disk) return;
+      const have = new Set(chat.disk.skills.map((sk) => sk.name));
+      const added = found.skills.filter((sk) => wanted.has(sk.name) && !have.has(sk.name));
+      if (added.length === 0) return;
+      chat.disk = { ...chat.disk, skills: [...chat.disk.skills, ...added] };
+      for (const sk of added) wanted.delete(sk.name);
+    };
+    try {
+      const chat = this.chats.get(sessionId);
+      if (!chat) return;
+      const first = await this.deps.scan(cwd, home, chat.plugins ?? []);
+      if (!current()) return;
+      take(first);
+      if (wanted.size > 0) {
+        const plugins = await this.deps.listPlugins(cwd).catch((error: unknown) => {
+          this.log?.('antigravity plugin list could not be read', { sessionId, error: failureKind(error) });
+          return null;
+        });
+        if (!current()) return;
+        if (!plugins) { this.republish(sessionId); return; }
+        const second = await this.deps.scan(cwd, home, plugins);
+        if (!current()) return;
+        take(second);
+      }
+      this.republish(sessionId);
+    } catch (error) {
+      this.log?.('antigravity chat context could not be described', { sessionId, error: failureKind(error) });
+    }
   }
 
   /** agy's own name for a mode ("Default", "Plan"), else its id. */
@@ -103,7 +144,7 @@ export class AgyContextKeeper {
     if (!chat) return;
     const run = chat.run;
     const current = () => open() && this.chats.get(sessionId)?.run === run;
-    chat.again = () => { void this.describe(sessionId, cwd, appServers, open); };
+    chat.again = (names) => { void this.addSkills(sessionId, cwd, names, current); };
     try {
       // WHY the plugin list first: the scan reads each enabled plugin's skills and rules from the folders agy names for them.
       const plugins = await this.deps.listPlugins(cwd).catch((error: unknown) => {

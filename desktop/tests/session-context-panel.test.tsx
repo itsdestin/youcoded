@@ -279,7 +279,7 @@ describe('an Antigravity chat', () => {
     expect(screen.getAllByText('Read before every chat in this project')).toHaveLength(3);
     expect(screen.queryByText(/“rules” folder/)).toBeNull();
     expect(screen.getByText('hooks.json')).toBeInTheDocument();
-    expect(screen.getByText('lint, gate (Off)')).toBeInTheDocument();
+    expect(screen.getByText('lint, gate (off)')).toBeInTheDocument();
     expect(screen.getByText('deploy')).toBeInTheDocument();
   });
 

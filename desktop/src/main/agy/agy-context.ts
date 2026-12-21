@@ -121,6 +121,14 @@ async function walkUp(cwd: string): Promise<string[]> {
   }
 }
 
+/** Whether `file`'s real path lies inside `folder`'s real path (both with links resolved). False when either cannot be resolved. */
+async function insideRealFolder(file: string, folder: string): Promise<boolean> {
+  try {
+    const [rf, rd] = await Promise.all([fsp.realpath(file), fsp.realpath(folder)]);
+    return rf.startsWith(rd + path.sep);
+  } catch { return false; /* benign: unresolvable = not provably inside, so not listed */ }
+}
+
 async function realOr(p: string): Promise<string> { try { return await fsp.realpath(p); } catch { return p; /* benign: compared by its own name */ } }
 
 /** The `.agents/rules/*.md` of one folder that agy puts in every chat. WHY only `always_on`: `model_decision` gives agy a path and a
@@ -151,10 +159,16 @@ async function hookFile(file: string, scope: 'global' | 'project'): Promise<AgyH
 /** One `entries` item of a skills.json, ready to scan: the folder (scanned one level deep) and which of its items load. */
 interface SkillsEntry { dir: string; keep: (folder: string, full: string) => boolean }
 
-/** json_configs.md's matching: a value without `/` is an exact folder name; with `/` it is a raw suffix of the item's folder path
- *  (a leading `/` anchors it on a segment boundary, which a suffix starting with `/` already is). */
-function matches(value: string, folder: string, full: string): boolean {
-  return value.includes('/') ? full.endsWith(value) : folder === value;
+/** json_configs.md's matching for `exclude` and an inherit's `include_only`: a value without `/` is an exact folder name; with `/` it is a
+ *  raw suffix of the item's folder path (a leading `/` anchors it on a segment boundary, which a suffix starting with a separator already
+ *  is). WHY the value's `/` turned into the system's separator: the docs write paths with `/`, while the scan's paths use `\` on Windows,
+ *  where a plain `/` suffix would never match. `sep` is a parameter only so a test can check the Windows form on any computer. */
+export function skillsItemMatches(value: string, folder: string, full: string, sep: string = path.sep): boolean {
+  return value.includes('/') ? full.endsWith(value.split('/').join(sep)) : folder === value;
+}
+/** An entry's `include_only`: an item name, or a subpath under the entry (no leading `/`), matched on a segment boundary. */
+export function skillsEntryIncludes(value: string, folder: string, full: string, sep: string = path.sep): boolean {
+  return value === folder || full.endsWith(sep + value.split('/').join(sep));
 }
 const stringList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0) : []);
 
@@ -185,7 +199,7 @@ async function skillsJsonEntries(file: string, where: { home: string; base: stri
     // For entries, include_only names items (or subpaths) under the folder; a value starting with `/` or holding `..` is ignored.
     const only = stringList((e as { include_only?: unknown }).include_only).filter((v) => !v.startsWith('/') && !v.includes('..'));
     const exclude = stringList((e as { exclude?: unknown }).exclude);
-    out.push({ dir, keep: (folder, full) => (only.length === 0 || only.some((v) => v === folder || full.endsWith(`/${v}`))) && !exclude.some((v) => matches(v, folder, full)) });
+    out.push({ dir, keep: (folder, full) => (only.length === 0 || only.some((v) => skillsEntryIncludes(v, folder, full))) && !exclude.some((v) => skillsItemMatches(v, folder, full)) });
   }
   for (const inh of Array.isArray(cfg.inherits) ? cfg.inherits : []) {
     if (!inh || typeof inh !== 'object' || typeof (inh as { path?: unknown }).path !== 'string') continue;
@@ -194,7 +208,7 @@ async function skillsJsonEntries(file: string, where: { home: string; base: stri
     const only = stringList((inh as { include_only?: unknown }).include_only);
     const exclude = stringList((inh as { exclude?: unknown }).exclude);
     for (const entry of await skillsJsonEntries(target, { ...where, base: path.dirname(target) }, depth + 1, visited)) {
-      out.push({ dir: entry.dir, keep: (folder, full) => entry.keep(folder, full) && (only.length === 0 || only.some((v) => matches(v, folder, full))) && !exclude.some((v) => matches(v, folder, full)) });
+      out.push({ dir: entry.dir, keep: (folder, full) => entry.keep(folder, full) && (only.length === 0 || only.some((v) => skillsItemMatches(v, folder, full))) && !exclude.some((v) => skillsItemMatches(v, folder, full)) });
     }
   }
   return out;
@@ -223,8 +237,12 @@ export async function scanAgyDisk(cwd: string, home: string, plugins: AgyPluginI
   const skills: AgyDiskSkill[] = [];
   const names = new Set<string>();
   // WHY by the name in SKILL.md: agy's name for a skill is its frontmatter `name` (skills.md), which need not match its folder.
-  const addOne = async (file: string, folder: string, scope: 'global' | 'project', wanted?: ReadonlySet<string>) => {
+  const addOne = async (file: string, folder: string, scope: 'global' | 'project', wanted?: ReadonlySet<string>, root?: string) => {
     if (!await isFile(file)) return;
+    // WHY (a folder a skills.json names): such a file can be anywhere a project points, and its text can be read from the panel (also
+    // on a phone). Like Claude Code's skills check, its real path, links resolved, must stay inside the real folder that declared it,
+    // so a SKILL.md that is a link to some other file is not listed (and so never read).
+    if (root && !await insideRealFolder(file, root)) return;
     const text = await head(file);
     const name = frontField(text, 'name') ?? folder;
     // A plugin's list may give either the skill's name or its folder (1.6.1's output does not say which), so either one counts.
@@ -234,10 +252,10 @@ export async function scanAgyDisk(cwd: string, home: string, plugins: AgyPluginI
     const description = frontField(text, 'description');
     skills.push({ name, scope, file, ...(description ? { description } : {}) });
   };
-  const addDir = async (dir: string, scope: 'global' | 'project', keep: (folder: string, full: string) => boolean = () => true, wanted?: ReadonlySet<string>) => {
+  const addDir = async (dir: string, scope: 'global' | 'project', keep: (folder: string, full: string) => boolean = () => true, wanted?: ReadonlySet<string>, declared = false) => {
     for (const folder of await listDir(dir)) {
       const full = path.join(dir, folder);
-      if (keep(folder, full)) await addOne(path.join(full, 'SKILL.md'), folder, scope, wanted);
+      if (keep(folder, full)) await addOne(path.join(full, 'SKILL.md'), folder, scope, wanted, declared ? dir : undefined);
     }
   };
   const repoTop = dirs[dirs.length - 1];
@@ -245,7 +263,7 @@ export async function scanAgyDisk(cwd: string, home: string, plugins: AgyPluginI
   for (const dir of dirs) {
     // json_configs.md: skills.json is honoured in every `.agents/` folder between the chat folder and the project root.
     for (const entry of await skillsJsonEntries(path.join(dir, '.agents', AGY_LOOKUP.skillsJson), { home, base: dir, repoTop })) {
-      await addDir(entry.dir, 'project', entry.keep);
+      await addDir(entry.dir, 'project', entry.keep, undefined, true);
     }
   }
   for (const parts of AGY_LOOKUP.globalSkillDirs) await addDir(path.join(home, ...parts), 'global');
@@ -253,7 +271,7 @@ export async function scanAgyDisk(cwd: string, home: string, plugins: AgyPluginI
   // WHY no base for the global file: json_configs.md resolves a relative path against "the repository root", which says nothing
   // certain for a file outside every project, so only absolute and `~/` entries of the global file are read.
   for (const entry of await skillsJsonEntries(path.join(home, ...AGY_LOOKUP.globalSkillsJson), { home, base: null, repoTop: null })) {
-    await addDir(entry.dir, 'global', entry.keep);
+    await addDir(entry.dir, 'global', entry.keep, undefined, true);
   }
 
   const mcp = await readJson(path.join(home, ...AGY_LOOKUP.mcpConfig)) as { mcpServers?: Record<string, { disabled?: unknown }> } | null;
