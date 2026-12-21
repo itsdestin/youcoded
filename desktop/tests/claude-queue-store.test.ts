@@ -107,6 +107,21 @@ describe('private Claude queue journal storage', () => {
     expect((await storage.load()).map(r => r.queueId)).toEqual([id]);
     expect(await readFile(bad + '.unreadable', 'utf8')).toBe('{bad');
   });
+  it('sets aside the older of two files claiming one conversation, so the queues still start', async () => {
+    const { root, storage, q, id } = await fixture(); const dir = join(root, 'claude-queues');
+    await enqueue(q, id, { sendId: 'kept', originalText: 'kept', attachments: [], displayContent: 'kept' }); // an empty queue is retired on restore
+    const other = randomUUID(); const copy = join(dir, other + '.json');
+    await writeFile(copy, (await readFile(join(dir, id + '.json'), 'utf8')).replaceAll(id, other));
+    await fs.utimes(copy, new Date(0), new Date(0));
+    await new ClaudeQueue({ storage }).restore();
+    expect((await storage.load()).map(r => r.queueId)).toEqual([id]);
+    expect(await readFile(copy + '.unreadable', 'utf8')).toContain(other);
+  });
+  it.skipIf(process.platform === 'win32')('sets a symlinked queue file aside and loads the others', async () => {
+    const { root, storage, id } = await fixture(); const dir = join(root, 'claude-queues');
+    await fs.symlink(join(dir, id + '.json'), join(dir, randomUUID() + '.json'));
+    expect((await storage.load()).map(r => r.queueId)).toEqual([id]);
+  });
   it('never loads malformed, oversized and unknown-version journals or overwrites their bytes', async () => {
     const { root, storage, id } = await fixture(); const file = join(root, 'claude-queues', id + '.json');
     for (const body of ['{bad', JSON.stringify({ version: 900 }), ' '.repeat(ClaudeQueueStore.MAX_BYTES + 1)]) {

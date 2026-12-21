@@ -90,26 +90,35 @@ export class ClaudeQueueStore implements QueueStorage {
   }
   async load(): Promise<QueueJournal[]> {
     await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const records: QueueJournal[] = []; const entries = await fs.opendir(this.directory);
+    const found: { record: QueueJournal; name: string; modified: number }[] = []; const entries = await fs.opendir(this.directory);
     for await (const entry of entries) {
       if (!entry.name.endsWith('.json')) continue; // lock/temp siblings are not committed journals
-      let record: QueueJournal | null;
       try {
         if (!entry.isFile()) throw Error('Invalid queue store entry');
-        record = await this.loadOne(entry.name.slice(0, -5));
+        const record = await this.loadOne(entry.name.slice(0, -5));
+        if (record) found.push({ record, name: entry.name, modified: (await fs.stat(join(this.directory, entry.name))).mtimeMs });
       } catch (e) {
         // A filesystem error (a locked file) may pass, so the whole start is retried. Unusable content never will:
         // set that one file aside, kept, or it would disable queued messages for every chat.
         if ((e as NodeJS.ErrnoException).syscall) throw e;
-        await fs.rename(join(this.directory, entry.name), join(this.directory, entry.name + '.unreadable'));
-        log('WARN', 'ClaudeQueue', 'Unreadable queue file set aside', { file: entry.name, error: String(e) });
-        continue;
+        await this.setAside(entry.name, String(e));
       }
-      if (!record) continue;
+    }
+    // Two files claiming one conversation would stop every queue: the newest keeps it.
+    const records: QueueJournal[] = []; const claimed = new Set<string>();
+    for (const { record, name } of found.sort((a, b) => b.modified - a.modified)) {
+      const keys = record.aliases.map(a => JSON.stringify(a));
+      if (keys.some(k => claimed.has(k))) { await this.setAside(name, 'another queue holds this conversation'); continue; }
+      for (const k of keys) claimed.add(k);
       if (records.length >= ClaudeQueueStore.MAX_QUEUES) throw Error('Queue registry full');
       records.push(record);
     }
     return records;
+  }
+  /** Kept on disk, never loaded again. */
+  private async setAside(name: string, why: string): Promise<void> {
+    await fs.rename(join(this.directory, name), join(this.directory, name + '.unreadable'));
+    log('WARN', 'ClaudeQueue', 'Queue file set aside', { file: name, error: why });
   }
   private async loadOne(key: string): Promise<QueueJournal | null> {
     const raw = await this.read(this.file(key));
