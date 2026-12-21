@@ -5018,8 +5018,9 @@ export class NativeSessionHost extends EventEmitter {
     // compaction that ends WITHOUT one needs an explicit end.
     const operation = { id: randomUUID(), startedAt: Date.now() };
     entry.compactionOperation = operation;
-    this.emit('compaction', { sessionId, phase: 'start', ...operation });
     try {
+      // Inside the try: a listener that throws must not leave the chat marked as summarizing.
+      this.emit('compaction', { sessionId, phase: 'start', ...operation });
       const result = await entry.session.compactNow(focus, targetContextLength);
       // Failed candidates do not rewrite history or publish a checkpoint.
       if (result.ok) this.publishAcceptedHistory(sessionId, entry, 'compaction');
