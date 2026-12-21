@@ -264,10 +264,8 @@ import { retainedRuleMessages } from './injection/retained-rule-visibility';
 import { mcpToolsFor, estimateToolSchemaTokens } from './mcp/mcp-tools';
 import type { ReadyServer } from './mcp/mcp-manager';
 import {
-  costForUsage, costForSteps, preferredCostUsd, providerCostFromMetadata, servedByFromMetadata, costDisagreement,
-  COST_DISAGREEMENT_THRESHOLD, addComparableTurn, sessionCostDisagreement, modelCostDisagreements,
-  NO_SESSION_COST_TOTALS, COST_GAP_RELOG_FACTOR,
-  type ModelPricing, type SessionCostTotals,
+  costForUsage, costForSteps, preferredCostUsd, providerCostFromMetadata, servedByFromMetadata,
+  type ModelPricing,
 } from './pricing';
 import { log } from '../logger';
 // Limits and honest-numbers pieces (plan 2026-12-18 §2/§4/§5). Logic lives in these modules; this file only calls them.
@@ -824,32 +822,6 @@ export class HarnessSession extends EventEmitter {
   // is a full prefill" (first step, or history rewritten by compaction, which
   // invalidates the cached prefix).
   private lastStepPromptTokens = 0;
-  /** Running pair for the SESSION-wide cost self-check. The per-turn
-   *  check can never fire on a cheap model — a whole turn there costs a
-   *  fraction of the comparison floor — but these sums cross it, so a
-   *  systematic pricing error shows up where no single turn could show it.
-   *  Only turns that had BOTH figures are folded in, so the two sums always
-   *  cover exactly the same turns (see pricing.ts for why that matters).
-   *
-   *  Deliberately NOT reset by /clear or resume: this measures OUR pricing
-   *  arithmetic against the provider's bill, which is a property of the code,
-   *  not of the conversation. On resume it simply starts again from the turns
-   *  this process runs — the check is continuous, not a per-session report. */
-  private sessionCostTotals: SessionCostTotals = NO_SESSION_COST_TOTALS;
-  /** The gap the last session line reported, or null if none has been logged.
-   *
-   *  NOT a one-shot flag (which is what this was until the review of 51e8b80e).
-   *  Once the sums disagree they keep disagreeing, so repeating an identical
-   *  warning every turn would bury the finding — but stopping after one line
-   *  goes permanently DEAF on a cheap model, where the per-turn line is below
-   *  the comparison floor forever and can report nothing later either. Keeping
-   *  the last figure lets the next line fire only when the gap has got
-   *  materially WORSE (COST_GAP_RELOG_FACTOR), which is a different fault
-   *  rather than a repeat of the reported one. */
-  private lastLoggedSessionCostGap: number | null = null;
-  /** The same relog ladder, per model — see `SessionCostTotals.byModel` for
-   *  why the session line alone goes deaf across a model swap (2026-09-16). */
-  private lastLoggedModelCostGap = new Map<string, number>();
   binding: ModelBinding;
   /** Identity stamped by the provider factory (provider/model/non-secret account).
    * A refreshed account can change this without a host setBinding call. */
@@ -3675,86 +3647,14 @@ export class HarnessSession extends EventEmitter {
       // wall-clock only when no step ever produced output, where the ratio is 0
       // either way and the fallback just avoids dividing by zero.
       const seconds = Math.max((generationMs || (Date.now() - startedAt)) / 1000, 0.001);
-      // Hoisted out of the emit below so the same number can be checked against
-      // the provider's own before it ships.
-      // `costUsd` here is OUR estimate (tier-aware, per request); the figure shown to the user prefers the provider's own
-      // (shownCostUsd below). The self-check keeps comparing the estimate with the provider's number.
+      // `costUsd` is OUR estimate (tier-aware, per request); the figure shown to the user
+      // prefers the provider's own (shownCostUsd below).
       const costUsd = turnFree ? null : costForSteps(turnStepUsages, turnUsage, turnPricing);
       // Published ONLY when every counted step reported one — see the counters'
       // declaration for why a partially-covered turn reports nothing.
       const providerCostUsd = stepsCounted > 0 && stepsWithProviderCost === stepsCounted
         ? turnProviderCostUsd
         : undefined;
-      // Our arithmetic, checked against the only authority there is. This is a
-      // DIAGNOSTIC line in ~/.claude/desktop.log and nothing else: a gap is a
-      // bug for us to fix, not something to put in front of a user, so no
-      // transcript event and no UI. `costDisagreement` returns null — never a
-      // number — whenever there is nothing honest to compare (no provider
-      // figure, no rate card of ours, or a bill too small for the ratio to
-      // mean anything), so silence here is never a claim that the two agreed.
-      // The message states only what was observed; it names no cause, because
-      // none has been established (docs/error-message-standards.md).
-      const costGap = costDisagreement(costUsd, providerCostUsd);
-      if (costGap !== null && costGap > COST_DISAGREEMENT_THRESHOLD) {
-        log('WARN', 'HarnessSession', 'our cost figure and the provider\u2019s own disagree for this turn', {
-          sessionId: this.opts.sessionId,
-          model: turnModelId,
-          ourCostUsd: costUsd,
-          providerCostUsd,
-          relativeGap: Number(costGap.toFixed(4)),
-        });
-      }
-      // ...and the same comparison across the whole session. The
-      // per-turn line above localises a fault to ONE turn but is silent
-      // forever on a cheap model, where a whole turn costs a third of the
-      // floor; these sums cross the floor after a handful of turns, so a
-      // systematic pricing error finally becomes visible. Only turns that had
-      // BOTH figures are in either sum, so a session that mixed a reporting
-      // provider with a silent one never puts part of a bill next to all of
-      // our arithmetic. Same rules as above: diagnostic only, no UI, and the
-      // message states what was observed without naming a cause.
-      this.sessionCostTotals = addComparableTurn(this.sessionCostTotals, costUsd, providerCostUsd, turnModelId);
-      const sessionCostGap = sessionCostDisagreement(this.sessionCostTotals);
-      // Logged the first time the sums cross the threshold, and again only once
-      // the gap has multiplied since the last line — see the field and
-      // COST_GAP_RELOG_FACTOR for why neither "every turn" nor "once, ever" is
-      // safe here.
-      if (sessionCostGap !== null && sessionCostGap > COST_DISAGREEMENT_THRESHOLD
-          && (this.lastLoggedSessionCostGap === null
-              || sessionCostGap >= this.lastLoggedSessionCostGap * COST_GAP_RELOG_FACTOR)) {
-        this.lastLoggedSessionCostGap = sessionCostGap;
-        log('WARN', 'HarnessSession', 'our cost figures and the provider\u2019s own disagree across this session', {
-          sessionId: this.opts.sessionId,
-          // The LATEST turn's model, not "the model these totals are for": a
-          // session can swap models mid-flight, so the sums may span several.
-          modelOfLatestTurn: this.binding.modelId,
-          comparableTurns: this.sessionCostTotals.turns,
-          ourCostUsd: this.sessionCostTotals.ourUsd,
-          providerCostUsd: this.sessionCostTotals.theirUsd,
-          relativeGap: Number(sessionCostGap.toFixed(4)),
-        });
-      }
-      // ...and once more PER MODEL, so a mis-priced cheap model is not hidden
-      // behind a correctly-priced one that ran most of the session (the
-      // dilution the session sum cannot see — `SessionCostTotals.byModel`).
-      // Only once a SECOND model has entered the pair: on a single-model
-      // session the per-model figures ARE the session figures, and the line
-      // above already said it. Same ladder, kept per model, same
-      // diagnostic-only posture.
-      const multiModel = Object.keys(this.sessionCostTotals.byModel).length > 1;
-      for (const { modelId, gap, totals } of multiModel ? modelCostDisagreements(this.sessionCostTotals) : []) {
-        const last = this.lastLoggedModelCostGap.get(modelId);
-        if (last !== undefined && gap < last * COST_GAP_RELOG_FACTOR) continue;
-        this.lastLoggedModelCostGap.set(modelId, gap);
-        log('WARN', 'HarnessSession', 'our cost figures and the provider’s own disagree for one of this session’s models', {
-          sessionId: this.opts.sessionId,
-          model: modelId,
-          comparableTurns: totals.turns,
-          ourCostUsd: totals.ourUsd,
-          providerCostUsd: totals.theirUsd,
-          relativeGap: Number(gap.toFixed(4)),
-        });
-      }
       usageReported = true;   // whatever happens after this, these tokens are reported
       this.emitEvent('turn-complete', {
         // The model that RAN this turn — snapshotted at turn start (see
@@ -3791,7 +3691,7 @@ export class HarnessSession extends EventEmitter {
           // {"costUsd": 7, "free": true}: a turn billed $7 that also cost
           // nothing to run. Free means free; a bill is never stamped on it.
           // WHY the provider's figure when there is one (plan §5; opencode's usage module): it is what was actually billed
-          // (routing, peak pricing, caching); our estimate is the fallback. providerCostUsd below still ships so the two compare.
+          // (routing, peak pricing, caching); our estimate is the fallback.
           costUsd: shownCostUsd(costUsd),
           // Reported separately from costUsd because "free to run" and "no
           // published price" are different facts with different wording — see
