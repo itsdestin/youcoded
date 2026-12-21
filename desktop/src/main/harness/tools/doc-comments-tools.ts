@@ -1,5 +1,5 @@
 // The assistant's six document-comment tools — T8 of the doc-comments build
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §5). Native
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §5). Native
 // harness surface: in-process, importing the real doc-comments-store/
 // doc-comments-dispatch modules directly, same as edit.ts imports fs
 // directly (§5's own architecture note — a tool call is not scoped to an

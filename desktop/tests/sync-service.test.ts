@@ -514,3 +514,35 @@ describe('SyncService push with only GitHub backups', () => {
     expect(fs.existsSync(path.join(tmpHome, '.claude', 'backup-meta.json'))).toBe(false);
   });
 });
+
+// A failing Drive/iCloud cycle must not refresh the global marker, or the "Extra backups are
+// stale" warning (which reads the marker's age) could never fire.
+describe('SyncService push marker only moves on a successful backup', () => {
+  const tmpHome = path.join(os.tmpdir(), `sync-service-marker-${process.pid}-${Date.now()}`);
+  const markerPath = path.join(tmpHome, '.claude', 'toolkit-state', '.sync-marker');
+  beforeEach(() => {
+    fs.mkdirSync(path.join(tmpHome, '.claude', 'toolkit-state'), { recursive: true });
+    setClaudeDirForTests(tmpHome);
+  });
+  afterEach(() => { vi.restoreAllMocks(); try { fs.rmSync(tmpHome, { recursive: true, force: true }); } catch {} });
+
+  const run = async (driveResult: () => Promise<number>) => {
+    const svc = new SyncService(tmpHome);
+    vi.spyOn(svc as any, 'getBackendInstances').mockReturnValue([{ id: 'd-1', type: 'drive', syncEnabled: true, label: 'Drive', config: {} }]);
+    vi.spyOn(svc as any, 'pushDrive').mockImplementation(driveResult);
+    await svc.push({ force: true });
+  };
+
+  it('leaves the marker alone when the backup reports errors', async () => {
+    await run(async () => 1);
+    expect(fs.existsSync(markerPath)).toBe(false);
+  });
+  it('leaves the marker alone when the backup throws', async () => {
+    await run(async () => { throw new Error('token expired'); });
+    expect(fs.existsSync(markerPath)).toBe(false);
+  });
+  it('writes the marker when the backup succeeds', async () => {
+    await run(async () => 0);
+    expect(fs.existsSync(markerPath)).toBe(true);
+  });
+});

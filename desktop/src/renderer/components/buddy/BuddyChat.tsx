@@ -11,10 +11,9 @@ import { useChromeMeasurements } from '../../hooks/useChromeMeasurements';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { BuddyWelcome } from './BuddyWelcome';
 import { useBuddyFeed } from './useBuddyFeed';
+import { useStaleSends } from '../../hooks/useStaleSends';
 import { CompactSurfaceContext, type CompactSurface } from '../../state/compact-surface-context';
-import { Toast } from '../ui';
 import { useBlockedSend } from '../../hooks/useBlockedSend';
-import type { BlockedSendToast } from '../../utils/blocked-send-toast';
 import { useChatStore } from '../../state/chat-context';
 import type { SessionChatState } from '../../state/chat-types';
 
@@ -35,6 +34,9 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   const compactSurface = useMemo<CompactSurface>(() => ({ tools }), [tools]);
   const [viewedSession, setViewedSession] = useState<string | null>(null);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  // WHY: an empty list before the first load and an empty list after the last session closed look the same, so
+  // track whether the directory has answered at least once.
+  const [directoryLoaded, setDirectoryLoaded] = useState(false);
   // WHY the shared hook (#S-1): it PULLS the summary on mount, then listens. The buddy used to only
   // listen, so every dot was grey until something changed somewhere.
   const summary = useAttentionSummary();
@@ -49,6 +51,8 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   const [artifactStore] = useState(() => createArtifactStore());
 
   useBuddyFeed(viewedSession);
+  // A message sent from the buddy is drawn in THIS window's own chat store, so it needs its own give-up clock (stale-sends.ts).
+  useStaleSends();
 
   const select = useCallback((sid: string | null) => {
     setViewedSession(sid);
@@ -71,6 +75,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         }
       }
       setSessions(all);
+      setDirectoryLoaded(true);
     };
     void load();
     const unsub = window.claude.detach.onDirectoryUpdated(load);
@@ -89,10 +94,12 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   useEffect(() => {
     // The remembered session is gone (closed, or never set): move to another, or to the welcome screen.
     if (viewedSession && sessions.some((s) => s.id === viewedSession)) return;
-    if (viewedSession && sessions.length === 0) return; // directory not loaded yet
+    // WHY: only wait while the directory has not loaded; after that, an empty list means the last session closed
+    // and the buddy must fall back to its welcome screen.
+    if (viewedSession && sessions.length === 0 && !directoryLoaded) return; // directory not loaded yet
     const next = sessions[0]?.id ?? null;
     if (next !== viewedSession) select(next);
-  }, [sessions, viewedSession, select]);
+  }, [sessions, viewedSession, select, directoryLoaded]);
 
   // The main window's colours, keyed for SessionStrip.
   const statuses = useMemo(() => {
@@ -138,10 +145,9 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     chatStateRef.current = chatStore.getState();
     return chatStore.subscribeAll(() => { chatStateRef.current = chatStore.getState(); });
   }, [chatStore]);
-  const [toast, setToast] = useState<BlockedSendToast | null>(null);
+  // The buddy shows one chat, so held back goes to its strip (no floating notice: Destin, wording pass).
   const { showBlockedSend } = useBlockedSend({
     chatState: chatStateRef,
-    showToast: setToast,
     openTerminal: () => { void window.claude.buddy?.openMain?.(); },
   });
   const onSendBlocked = useCallback((retry: () => void, block: Parameters<typeof showBlockedSend>[1]) => {
@@ -195,7 +201,6 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float buddy-chat-bottom">
           <InputBar sessionId={viewedSession} compact onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
         </div>
-        {toast && <Toast message={toast.message} durationMs={toast.durationMs} actions={toast.actions} onDismiss={() => setToast(null)} />}
       </div>
       </CompactSurfaceContext.Provider>
     </ArtifactProvider>

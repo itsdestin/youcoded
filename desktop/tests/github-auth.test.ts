@@ -279,6 +279,19 @@ function makeFakeChild(exitCode: number | null) {
 }
 
 describe('completeLogin', () => {
+  test('an async stdin error event rejects instead of going unhandled', async () => {
+    const stdinListeners: Record<string, (e: Error) => void> = {};
+    const child: SpawnedProcess = {
+      stdin: {
+        write: () => true,
+        end: () => { setTimeout(() => stdinListeners['error']?.(new Error('EPIPE')), 0); },
+        on: (ev: string, cb: (e: Error) => void) => { stdinListeners[ev] = cb; },
+      },
+      on: () => {},
+    };
+    await expect(completeLogin('gho_x', () => child)).rejects.toThrow('Failed to send credential to gh');
+  });
+
   test('writes token+newline, closes stdin, resolves on exit 0', async () => {
     const fake = makeFakeChild(0);
     const spawnFn: SpawnFn = () => fake.child;
@@ -421,5 +434,21 @@ describe('installGh', () => {
       return { success: true };
     });
     expect(called).toBe(1);
+  });
+});
+
+describe('pollForToken cancel handling', () => {
+  test('reports cancelled when aborted during an in-flight request', async () => {
+    const ac = new AbortController();
+    const fetchFn: any = () => { ac.abort(); return Promise.reject(new Error('aborted')); };
+    await expect(pollForToken('d', { intervalMs: 0, expiresAt: Date.now() + 1e6, fetchFn, sleepFn: async () => {}, signal: ac.signal }))
+      .rejects.toThrow('cancelled');
+  });
+  test('cancels immediately during the sleep', async () => {
+    const ac = new AbortController();
+    const sleepFn = () => new Promise<void>(() => {});
+    const p = pollForToken('d', { intervalMs: 5000, expiresAt: Date.now() + 1e6, sleepFn, signal: ac.signal });
+    ac.abort();
+    await expect(p).rejects.toThrow('cancelled');
   });
 });

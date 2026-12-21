@@ -77,10 +77,18 @@ export function usePartyGame(
       party: 'connectfour',
       room: code,
       username,
+      // WHY: the server ended the room (idle, time limit, another device...) or no pass could be had. Without
+      // this the screen sat on Joining/Waiting, or let the player keep moving on a board nobody receives.
+      // The dead connection is dropped and our presence goes back to idle; the screen shows the reason.
+      onEnded: (message) => {
+        clientRef.current = null;
+        dispatch({ type: 'ROOM_ENDED', message });
+        lobbyStatusUpdate('idle');
+      },
       onMessage: (data) => {
         switch (data.type) {
           case 'player-joined': {
-            if (data.username === username) break;
+            // WHY: the room never sends a player their own messages (it relays to the OTHER seat only), and names are not unique, so a same-name opponent must not be mistaken for an echo of ourselves.
 
             // If this is a reconnection of our known opponent, don't reset the board.
             // Check opponentRef regardless of data.reconnect — the server only sets
@@ -108,9 +116,7 @@ export function usePartyGame(
           }
 
           case 'player-left': {
-            if (data.username !== username) {
-              dispatch({ type: 'OPPONENT_DISCONNECTED' });
-            }
+            dispatch({ type: 'OPPONENT_DISCONNECTED' }); // WHY: only the other seat's departure is ever relayed here.
             break;
           }
 
@@ -123,7 +129,10 @@ export function usePartyGame(
           }
 
           case 'move': {
-            if (data.username === username) break;
+            // WHY: the room never sends a player their own messages (it relays to the OTHER seat only), and names are not unique, so a same-name opponent must not be mistaken for an echo of ourselves.
+            // WHY: the room only relays, so a modified opponent could drop a piece for OUR colour on our turn.
+            // A received move is only valid when it is the opponent's turn.
+            if (turnRef.current === myColorRef.current) break;
             const playerNum = turnRef.current === 'red' ? 1 : 2;
             const result = dropPiece(boardRef.current, data.column, playerNum);
             if (!result) break;
@@ -162,9 +171,7 @@ export function usePartyGame(
           }
 
           case 'chat': {
-            if (data.username !== username) {
-              dispatch({ type: 'CHAT_MESSAGE', from: data.username, text: data.text });
-            }
+            dispatch({ type: 'CHAT_MESSAGE', from: data.username, text: data.text });
             break;
           }
 
@@ -184,8 +191,9 @@ export function usePartyGame(
                 turnSeat: 0,
               });
             } else {
-              // Opponent wants a rematch; we haven't agreed yet
-              dispatch({ type: 'REMATCH_REQUESTED' });
+              // Opponent wants a rematch; we haven't agreed yet. WHY a separate action:
+              // REMATCH_REQUESTED means "we asked" and would disable our Accept button.
+              dispatch({ type: 'OPPONENT_REMATCH_REQUESTED' });
             }
             break;
           }
@@ -264,10 +272,27 @@ export function usePartyGame(
 
   const requestRematch = useCallback(() => {
     if (!clientRef.current || !playerName) return;
-    rematchRequestedRef.current = true;
     clientRef.current.send({ type: 'rematch', username: playerName });
+    if (state.opponentWantsRematch && opponentRef.current) {
+      // The opponent asked first and is already waiting, so our message is the "yes" on
+      // their side. WHY start here too: the relay only forwards to the OTHER player, so
+      // we never hear our own message; without this the accepter would sit waiting.
+      const board = createBoard();
+      boardRef.current = board;
+      myColorRef.current = myColorRef.current === 'red' ? 'yellow' : 'red';
+      turnRef.current = 'red';
+      dispatch({
+        type: 'GAME_START',
+        seat: seatOf(myColorRef.current),
+        opponent: opponentRef.current,
+        play: playOf(board, null),
+        turnSeat: 0,
+      });
+      return;
+    }
+    rematchRequestedRef.current = true;
     dispatch({ type: 'REMATCH_REQUESTED' });
-  }, [playerName, dispatch]);
+  }, [playerName, dispatch, state.opponentWantsRematch]);
 
   const leaveGame = useCallback(() => {
     if (clientRef.current && playerName) {

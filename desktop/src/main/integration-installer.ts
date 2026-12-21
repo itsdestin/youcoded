@@ -45,6 +45,9 @@ function currentPlatform(): "darwin" | "linux" | "win32" | "unknown" {
   return "unknown";
 }
 
+/** A plugin folder that an uninstall tried to delete and could not (card #134 round 4); carries the real reason. */
+export class IntegrationUninstallError extends Error {}
+
 export class IntegrationInstaller {
   private deps: IntegrationInstallerDeps;
 
@@ -176,17 +179,28 @@ export class IntegrationInstaller {
   }
 
   async uninstall(slug: string): Promise<IntegrationState> {
-    const manifest = this.readManifest();
     // Best-effort plugin removal. If the catalog lookup fails we still clear
     // the manifest so the UI isn't stuck with an "installed" label.
     try {
       const catalog = await this.listCatalog();
       const entry = (catalog.integrations || []).find((e) => e.slug === slug);
       if (entry?.setup.type === "plugin" && entry.setup.pluginId) {
-        await uninstallPlugin(entry.setup.pluginId);
+        const outcome = await uninstallPlugin(entry.setup.pluginId);
+        // Card #134 round 4: a delete that was attempted and left the folder behind used to be ignored, the manifest was cleared and
+        // the page closed as if it worked. Now the manifest stays (it IS still installed) and the caller sees the failure.
+        // (A refused id or an already-missing folder still clears, as before.)
+        if (outcome && outcome.ok === false && outcome.reason === "delete-failed") {
+          throw new IntegrationUninstallError(`its folder could not be deleted${outcome.detail ? ` (${outcome.detail})` : ''}`);
+        }
       }
-    } catch { /* ignore — clear state below regardless */ }
+    } catch (err) {
+      if (err instanceof IntegrationUninstallError) throw err;
+      /* ignore — clear state below regardless */
+    }
 
+    // WHY: re-read here, after the awaits above. A copy read at the start could
+    // be stale, and writing it back would erase another integration's install.
+    const manifest = this.readManifest();
     delete manifest[slug];
     this.writeManifest(manifest);
     return { slug, installed: false, connected: false };

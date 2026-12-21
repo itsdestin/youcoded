@@ -24,7 +24,7 @@ export type SessionLiveBody =
   /** History may be open while optional tool connections are not ready for a turn. */
   | { kind: 'native-startup'; state: NativeStartupState }
   /** The queue as it is NOW (a snapshot, so a screen that missed events is right after the next one). Native sessions only. */
-  | { kind: 'queue'; queue: QueuedItem[]; queueIdentity?: { queueId: string; sendEpoch: string }; paused?: boolean; /** Recent sends and the transcript line each became (Claude Code queue). */ bound?: { sendId: string; uuid: string }[] }
+  | { kind: 'queue'; queue: QueuedItem[]; queueIdentity?: { queueId: string; sendEpoch: string }; paused?: boolean; /** Recent sends and the transcript line each became (Claude Code queue). */ bound?: { sendId: string; uuid: string }[]; /** Sends Claude Code has, or is being given, that the strip does not list (card #354). */ sending?: string[] }
   /** The session's model changed: the raw model id or alias the chip is drawn from. */
   | { kind: 'model'; model: string }
   /** The thin "Model switched to Opus" divider. `id` is deterministic, so a replay cannot draw it twice. */
@@ -67,7 +67,16 @@ export type SessionLiveBody =
    * The videos this conversation is making (or just finished or lost), card 267 task 7. WHY a session fact: the poller lives in main and runs minutes after
    * the tool call returned; every window and a phone draw the job card from this list, and a window that opens later gets it replayed.
    */
-  | { kind: 'media-jobs'; jobs: MediaJobFact[] };
+  | { kind: 'media-jobs'; jobs: MediaJobFact[] }
+  /**
+   * A running Claude Code workflow's progress, read by the computer from Claude Code's own record (main/workflow-watcher.ts): which
+   * helpers started, finished or stopped, and what each is doing. A snapshot, keyed by the Workflow call's id, sent only when it
+   * changed. WHY a session fact (deck cc-workflows-messaging A-4, A-5): the card and the Workflow chip must read the same on the
+   * computer and on a phone, and a screen that opens mid-run must get the current state (record.liveFill).
+   */
+  | { kind: 'workflow'; toolUseId: string; progress: import('./workflow-plan').WorkflowProgress }
+  /** What a Claude Code conversation has running in the background now (shared/running-work.ts). A snapshot: it replaces the last one. */
+  | { kind: 'running-work'; work: import('./running-work').RunningWork };
 
 export type SessionLive = { sessionId: string } & SessionLiveBody;
 

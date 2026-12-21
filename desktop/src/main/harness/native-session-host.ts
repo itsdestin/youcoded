@@ -1,4 +1,4 @@
-// NativeSessionHost (Phase 1 Plan A, Task 9) — the registry of live
+// NativeSessionHost — the registry of live
 // HarnessSessions plus the persistence glue that turns their transcript-event
 // stream into (a) forwarded renderer/remote events and (b) coalesced on-disk
 // records. It is the ONE place the two serialization contracts from earlier
@@ -13,15 +13,17 @@
 // event arrives we forward it to the renderer SYNCHRONOUSLY (UI latency must
 // not wait on disk) AND enqueue the append on the per-session chain. A renderer
 // crash losing an unpersisted event is acceptable; a stuttering UI is not.
+import { trackWrite } from './tracked-write';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import * as path from 'path';
 import { stampSubagent } from '../../shared/types';
-import type { TranscriptEvent, EventOf, StampableEvent, NativeSendResult, NativeSwitchResult, NativeSwitchFailure, SpecialistsEvent, HookEvent, DelegatedModelsView, SpecialistRunView, ShellEvent, ShellRunView, InjectedMeta, SessionContext, SessionContextText } from '../../shared/types';
+import type { TranscriptEvent, EventOf, StampableEvent, NativeSendResult, NativeSwitchResult, NativeSwitchFailure, NativeContextSizeResult, SpecialistsEvent, HookEvent, DelegatedModelsView, SpecialistRunView, ShellEvent, ShellRunView, InjectedMeta, SessionContext, SessionContextText } from '../../shared/types';
 import { readPersistedShells, ShellSidecar } from './shell-sidecar';
 import { ShellRegistry, persistedRunViews, formatFinishedNotice, formatLongRunningNotice, shellListLines, NOTICE_TAIL_LINES, type ShellRun } from './shell-registry';
 import type { ModelBinding } from '../../shared/provider-types';
 import { HarnessSession, type ModelFactory, type HarnessSessionOpts, type AcceptedHistorySnapshot } from './harness-session';
+import { helperCutOffNote } from './truncation-recovery';
 import type { AcceptedHistoryStore } from './accepted-history-store';
 import { rebuildHistoryWithOrigins, restorePortableHistory, hasUnpairedToolCalls } from './history-rebuild';
 import { compactionSourceDigest, withLiveCompactionOperation } from './compaction-record';
@@ -42,7 +44,7 @@ import { rulesForMode, sameRule, isCrossProjectRule, CROSS_PROJECT_SLUG, DESTRUC
 import { assembleSystemPrompt, assembleSystemPromptParts, gitSnapshotAsync } from './prompt-assembly';
 import { prepareProjectInstructions, type ProjectInstructionFile } from './injection/project-instructions';
 import { resolveProfile, effectiveContextForModel, IMAGE_LIMITS_DEFAULT, type CapabilityProfile, type ProfileProviderType, type ImageLimits } from './capability-profile';
-import { CORE_TOOLS } from './tools';
+import { deviceTools } from './tools';
 import type { ToolServices, SpecialistReservation, SpecialistSpawnOpts, SpecialistManageOutcome, SpecialistResumeOutcome } from './tools/types';
 import { timeSessionSetup } from '../session-setup-timing';
 import { createSkillCatalog, SkillNotFound, type SkillCatalog } from './skills/skill-catalog';
@@ -58,6 +60,14 @@ import { DelegationLedger, OWNER, RAW_REPORT_CAP_CHARS, isOwnerAlive, toRunView,
 import { DelegatedModels, delegatedModelsView, type DelegatedTier } from './specialists/delegated-models';
 import type { NativeHome } from '../native-home';
 import { PermissionModeStore } from './permission-mode-store';
+import { ContextSizeStore } from './context-size-store';
+import { EffortStore } from './reasoning/store';
+import { planFor } from './reasoning/wire';
+import { clampLevel } from './reasoning/effort';
+import type { SessionReasoningWiring } from './reasoning/session-policy';
+import type { ChatEffort, EffortChoices, ReasoningFacts } from '../../shared/reasoning-types';
+import { isChatEffort } from '../../shared/reasoning-types';
+import { CONTEXT_MODE_NOMINAL, type ContextMode } from '../../shared/context-preferences';
 import { hasAdminApproval } from '../../shared/admin-approval';
 import { computeReportBudget } from './specialists/report-budget';
 import { truncateOutput, composeNotice } from './tools/truncate';
@@ -114,10 +124,13 @@ const NOOP_REMEMBERED_STORE: RememberedRuleStore = {
 type SendUnit = { text: string; attachments: string[]; modelAttachments?: ModelAttachment[] };
 
 const SEND_QUEUE_LIMIT = 10;
+/** Waits between later tries to learn a chat's thinking levels when the saved model list was not
+ *  ready at open (refreshEffort). About three minutes in all, then the next model switch tries again. */
+export const EFFORT_FACTS_RETRY_MS = [2_000, 8_000, 30_000, 120_000] as const;
 /** Resume could not read the saved conversation. No cause named: a lock, EMFILE and a bad disk look alike. */
 export const TRANSCRIPT_UNREADABLE_MESSAGE = "This conversation's saved data couldn't be read just now. Try again in a moment.";
 
-// Specialists (Task 7) — the ONLY child transcript event types that are
+// Specialists — the ONLY child transcript event types that are
 // re-emitted as stamped DISPLAY copies under the parent's session id.
 //
 // WHY exactly these three and nothing else: they are precisely what the
@@ -130,7 +143,7 @@ export const TRANSCRIPT_UNREADABLE_MESSAGE = "This conversation's saved data cou
 // usage to the parent. A stamped `session-error` would render the parent's
 // session as failed when only the child failed. `user-message` would put the
 // child's brief in the parent's timeline as if the user had typed it.
-// Exported (Task 9) so restart-recovery card replay can filter against the
+// Exported so restart-recovery card replay can filter against the
 // exact same set the live path uses, and so tests can assert against it
 // directly rather than duplicating the literal list.
 //
@@ -162,7 +175,7 @@ function isSubagentDisplayEvent(e: TranscriptEvent): e is StampableEvent {
 }
 
 /**
- * Card replay (Task 9) — pure splice function, exported for direct testing.
+ * Card replay — pure splice function, exported for direct testing.
  * For each ledger record, filters its child's own events to the display-safe
  * subset and stamps them EXACTLY the way the live child listener does below
  * (createChild's 'transcript-event' subscription: same sessionId override,
@@ -244,7 +257,7 @@ const EMPTY_REPORT_NUDGE = 'Your final message is your report — reply with you
 // session storage is.
 const SPECIALIST_REPORT_SPILL_SUBDIR = 'specialist-reports';
 
-// Task 1 (plan 1b) — the placeholder value activeWriterChild holds for a
+// Task 1 — the placeholder value activeWriterChild holds for a
 // writer reservation between reserveSpecialist() (which must set the lock
 // SYNCHRONOUSLY, before the real child exists) and bindReservation() (which
 // swaps it for the real childId once createChild mints one, a few awaits
@@ -286,7 +299,7 @@ export interface SpecialistRunError extends Error {
 interface LiveEntry {
   session: HarnessSession;
   cwd: string;
-  // 2026-09-16 (docs/roadmap/local-models.md): a LOCAL model's helper cap is
+  // 2026-09-16 (docs/archive/design/2026-10-05-roadmap-triage/ledger/local-models.md): a LOCAL model's helper cap is
   // read from the engine's slot count, and asking about a model that is not
   // loaded yet would load it — so at create/resume/swap the reading is
   // usually "unknown" and the profile falls to the one-helper floor. The
@@ -352,7 +365,7 @@ interface LiveEntry {
   injectedReports?: Set<string>;
   deliveryDraining?: boolean;
   noticeReceipts?: number;
-  // Specialists (plan 1a): set ONLY on a child minted by createChild. It is the
+  // Specialists: set ONLY on a child minted by createChild. It is the
   // back-pointer that lets destroy() de-register this child from its parent's
   // childrenOf set without re-reading the header off disk (see childrenOf).
   parentSessionId?: string;
@@ -421,7 +434,7 @@ export class NativeSessionHost extends EventEmitter {
   private modelRefs = new Map<string, Set<string>>();
   private onModelReleased?: (modelId: string) => void;
 
-  // One broker for all native sessions (spec §2.4). Its 'hook-event's are
+  // One broker for all native sessions. Its 'hook-event's are
   // re-emitted on this host so ipc-handlers forwards them on the SAME channel
   // as native transcript events (which is the SAME channel CC hook events ride).
   private broker = new PermissionBroker();
@@ -469,6 +482,19 @@ export class NativeSessionHost extends EventEmitter {
   // restores it instead of silently falling back to the preset default.
   private modeFor = new Map<string, NativePermissionMode>();
   private modeStore?: PermissionModeStore;
+  // Card #342: each ChatGPT/OpenRouter chat's own size (standard/medium/long = the
+  // popup's 250k/500k/1M), in memory for live chats and saved per chat on disk.
+  private contextModeFor = new Map<string, ContextMode>();
+  private contextSizes?: ContextSizeStore;
+  // Per-chat thinking level (src/main/harness/reasoning/): in memory for live chats, saved per chat on
+  // disk the same way the size is. Absent = Auto (a new chat). Specialists read their PARENT's entry.
+  private effortFor = new Map<string, ChatEffort>();
+  private efforts?: EffortStore;
+  // What the catalogs say about each model's thinking, loaded once per model and read synchronously
+  // when a session record is built (the record is assembled synchronously in several places).
+  private reasoningFacts = new Map<string, ReasoningFacts | null>();
+  private contextSizeWrites = new Set<Promise<void>>(); // size saves still in flight; resume waits for them
+  private effortWrites = new Set<Promise<void>>(); // thinking-level saves still in flight; resume waits for them too
 
   // Per-session in-memory copy of "Always allow" rules remembered THIS session.
   // WHY memory is the source of session-truth: the disk persist (PermissionStore)
@@ -480,7 +506,7 @@ export class NativeSessionHost extends EventEmitter {
   // Disk remains the cross-session record; this is per-run and dropped on destroy.
   private rememberedFor = new Map<string, PermissionRule[]>();
 
-  // Specialists (plan 1a): parent session id → its live specialist children.
+  // Specialists: parent session id → its live specialist children.
   // Maintained by createChild() and by destroy() (which de-registers a child as
   // it tears it down). WHY a map rather than re-reading headers at teardown:
   // destroy()/interrupt()/quiesce() must find a session's children WITHOUT disk
@@ -520,20 +546,20 @@ export class NativeSessionHost extends EventEmitter {
   // concurrency gate. In-memory only: a fresh conversation gets a fresh budget.
   private specialistSpawnCounts = new Map<string, number>();
 
-  // Task 2 (plan 1b) — the durable delegation-ledger sidecar
+  // Task 2 — the durable delegation-ledger sidecar
   // (delegation-ledger.ts). undefined whenever no NativeHome was injected
   // (most existing test constructions, which have no reason to touch disk for
   // this) — every call site below guards on `this.ledger` and no-ops in that
   // case, so recording is best-effort in tests but MANDATORY in production
   // (ipc-handlers.ts always injects the shared nativeHome).
   private ledger?: DelegationLedger;
-  // Task 4 (plan 1b) — the same NativeHome the ledger wraps, held directly too
+  // Task 4 — the same NativeHome the ledger wraps, held directly too
   // for writeSessionArtifact (the oversized-report spill file), which is
   // outside DelegationLedger's own persistence contract (JSON sidecars only).
   // undefined under the identical condition `ledger` is.
   private nativeHome?: NativeHome;
 
-  // Task 4 (plan 1b) — parent session ids with at least one background
+  // Task 4 — parent session ids with at least one background
   // specialist report waiting to be injected. Drained by runTurns' own tail
   // (after its queue-drain loop, before entry.inFlight = false) and by
   // queueDelivery() itself when the parent is already idle. A Set, not a
@@ -833,7 +859,7 @@ export class NativeSessionHost extends EventEmitter {
     const delivered = entry.session.postSteer(text);
     const parentCwd = this.live.get(parentId)?.cwd;
     if (this.ledger && parentCwd) {
-      // Review finding fix (Task 5): the Global Constraints' flat 2,000-char
+      // Review finding fix: the Global Constraints' flat 2,000-char
       // note cap was only checked in steerFromUser (the human's send-a-note
       // box). The model's own task_id steer call reaches this method
       // directly via `from: 'assistant'` with nothing bounding it, and EVERY
@@ -871,7 +897,7 @@ export class NativeSessionHost extends EventEmitter {
     return { status: 'ok', title, description };
   }
 
-  /** Task 5 (plan 1c) — the user-facing "send a note" surface (mid-run steer
+  /** Task 5 — the user-facing "send a note" surface (mid-run steer
    *  from the card, not the model's own task_id steer). Never throws: every
    *  refusal is a plain-English string the renderer shows verbatim, so it
    *  must read as a sentence a non-developer would understand, never a status
@@ -894,7 +920,7 @@ export class NativeSessionHost extends EventEmitter {
     return { ok: true };
   }
 
-  /** Task 5 (plan 1c) — the user-facing "stop this helper" surface, the same
+  /** Task 5 — the user-facing "stop this helper" surface, the same
    *  outcome-to-plain-English mapping as steerFromUser above (see its own
    *  comment for why this never throws). No length/emptiness to validate —
    *  interruptSpecialist itself has no input beyond the child to act on. */
@@ -905,7 +931,7 @@ export class NativeSessionHost extends EventEmitter {
     return { ok: true };
   }
 
-  /** Task 8 (plan 1c) — Settings' two model-tier rows. `delegatedModels` is
+  /** Task 8 — Settings' two model-tier rows. `delegatedModels` is
    *  only wired when this host was built with a real NativeHome (ipc-handlers'
    *  production wiring always does; a bare test construction gets neither
    *  tiers to designate nor a store to read them from) — that case reads as
@@ -1017,7 +1043,7 @@ export class NativeSessionHost extends EventEmitter {
     const header = await this.store.readHeaderAsync(opts.childId, workDir);
     if (!header) throw new Error(`Cannot resume specialist ${opts.childId}: its transcript could not be read.`);
     const agentType = header.agentType ?? record.agentType;
-    // Task 4 (plan 1c) — resolved against the PARENT's own per-cwd roster
+    // Task 4 — resolved against the PARENT's own per-cwd roster
     // (never the bare built-in lookup): the parent's cwd is where its
     // specialists folders live, and ensureFresh(parent.cwd) has already run
     // at least once by the time any session is live (create()/resume() both
@@ -1042,7 +1068,8 @@ export class NativeSessionHost extends EventEmitter {
 
     const preset = resolvePreset(this.presetIdFor.get(parentId));
     const binding = header.binding;
-    const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding);
+    // Card #342: a helper runs at its parent chat's size.
+    const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding, this.contextModeFor.get(parentId));
     const title = header.title ?? record.title;
 
     const [gitSnapshot, triggers, projectInstructionFiles] = await Promise.all([gitSnapshotAsync(workDir), buildTriggerIndex(workDir), prepareProjectInstructions(workDir, profile.injectionBudgetTokens)]);
@@ -1208,7 +1235,7 @@ export class NativeSessionHost extends EventEmitter {
         delivered: false,
         owner: OWNER,
         missedSteers: [],
-        // Task 5 (plan 1c) — whatever task.ts resolved this run's model to
+        // Task 5 — whatever task.ts resolved this run's model to
         // (or undefined, for a bare test/one-off construction that never
         // wires ctx.binding). Stamped at spawn time so it's on the record
         // from the child's very first ledger row, not backfilled later.
@@ -1251,7 +1278,7 @@ export class NativeSessionHost extends EventEmitter {
       // has finished, `run` is a value this method owns, so a bookkeeping
       // failure below can no longer discard work the child genuinely produced.
       const run = await this.runSpecialist(childId, opts.prompt);
-      // The child's spend is the parent's spend (spec §2). runSpecialist has
+      // The child's spend is the parent's spend. runSpecialist has
       // summed `usage` across the child's turns since plan 1b — until now it
       // was returned and thrown away, which is why a session that delegated all
       // its work reported almost nothing.
@@ -1446,7 +1473,7 @@ export class NativeSessionHost extends EventEmitter {
     attempt(0);
   }
 
-  /** Report one delegated run's spend to the parent that paid for it (spec §2).
+  /** Report one delegated run's spend to the parent that paid for it.
    *
    *  Called from BOTH of runDelegation's exits. It used to be inlined on the
    *  success path only, so a specialist that was STOPPED or hit a provider
@@ -1514,7 +1541,7 @@ export class NativeSessionHost extends EventEmitter {
    *  itself out into runDelegation, shared with the background path below).
    *
    *  The whole foreground delegation flow lives here: createChild mints the
-   *  cold-started child (Task 5), runDelegation delivers `opts.prompt` as its
+   *  cold-started child, runDelegation delivers `opts.prompt` as its
    *  first user turn and returns its last message, and this method wraps that
    *  message with a header + transcript pointer after capping it against the
    *  parent's remaining headroom. The Task tool (tools/task.ts) is what the
@@ -1527,7 +1554,7 @@ export class NativeSessionHost extends EventEmitter {
   // tools/types.ts) is passed straight through to createChild below.
   async spawnSpecialist(parentId: string, opts: SpecialistSpawnOpts): Promise<{ childId: string; report: string }> {
     const { childId, title } = await this.createChild(parentId, opts);
-    // Task 1 (plan 1b): the writer lock (if this reservation asked for one)
+    // Task 1: the writer lock (if this reservation asked for one)
     // was already SET synchronously by reserveSpecialist, before tools/task.ts
     // ever awaited this call — this just swaps the RESERVED_WRITER placeholder
     // for the real childId now that one exists. Ownership of the RELEASE moved
@@ -1782,11 +1809,10 @@ export class NativeSessionHost extends EventEmitter {
     this.shellRegistries.set(sessionId, registry);
     if (sidecar && this.nativeHome && cwd) {
       this.shellSidecars.set(sessionId, sidecar);
-      // D2/D3: bring in what the last run saved (finished outcomes; still-running
-      // process groups re-attached). Async; screens get each record as a change
-      // event and session:open waits for this before answering.
+      // D2/D3: bring in what the last run saved (finished outcomes; re-attached process groups). Async; session:open waits for
+      // this before answering. WHY (card #220): registry.restoreReady makes the assistant's command lookups wait too.
       const home = this.nativeHome;
-      this.shellRestores.set(sessionId, readPersistedShells(home, cwd, sessionId)
+      this.shellRestores.set(sessionId, registry.restoreReady = readPersistedShells(home, cwd, sessionId)
         .then((records) => registry.restoreFrom(records))
         .then(() => undefined)
         .catch((err) => log('WARN', 'NativeSessionHost', 'could not restore saved background commands', { sessionId, error: String(err) })));
@@ -1813,7 +1839,7 @@ export class NativeSessionHost extends EventEmitter {
     );
   }
 
-  /** G-1 (spec §4.4): a finished run becomes a notice at the next idle
+  /** G-1: a finished run becomes a notice at the next idle
    *  boundary. KillShell's own result is its notice (no second one);
    *  'conversation-closed' and 'app-quit' have no session left to tell. A
    *  user Stop IS reported — the model must learn its server is gone. */
@@ -1881,7 +1907,7 @@ export class NativeSessionHost extends EventEmitter {
    *  (Task 10) so the caller can persist a NEWLY-created truncation-time spill
    *  to the ledger — a failed/missing-specialist body has none to give.
    *
-   *  `cwd` (Task 4, plan 1c): the LIVE parent entry's cwd, passed by the
+   *  `cwd`: the LIVE parent entry's cwd, passed by the
    *  caller rather than re-derived here — resolves rec.agentType against the
    *  parent's OWN per-cwd roster (a project's specialists folders live at
    *  its cwd, not at some default), instead of the bare built-in lookup. */
@@ -1966,14 +1992,14 @@ export class NativeSessionHost extends EventEmitter {
     const parentId = entry.parentSessionId;
     const parentCwd = parentId ? this.live.get(parentId)?.cwd : undefined;
 
-    // ---- Task 7 (plan 1b, spec §3): heartbeat staleness, flags-never-kills --
+    // ---- Task 7: heartbeat staleness, flags-never-kills --
     // Liveness is heartbeat-based, not wall-clock: a slow local model doing a
     // long prefill emits text-less `assistant-thinking` heartbeats that count
     // as activity below (session-store.ts drops them from disk, but the
     // emitter still fires), so it is never flagged. `stale` only ever informs
     // the Task 5 status block and the ledger — nothing here aborts,
     // interrupts, or fails the child; the user's interrupt and the model's own
-    // `interrupt: true` (Task 6) are the only things that ever end a run.
+    // `interrupt: true` are the only things that ever end a run.
     let lastActivityAt = Date.now();
     const openTools = new Set<string>();      // toolUseIds with no tool-result yet
     let isStale = false;                      // mirrors the ledger's `stale` field
@@ -2032,6 +2058,7 @@ export class NativeSessionHost extends EventEmitter {
     // once per child even if a third compaction fires later in the same run.
     let autoCompactionCount = 0;
     let steered = false;
+    let lastStopReason = '';
 
     const onEvent = (event: TranscriptEvent) => {
       // Task 7: ANY event is activity — including a text-less
@@ -2060,6 +2087,7 @@ export class NativeSessionHost extends EventEmitter {
           break;
         case 'turn-complete':
           addSpend(event.data.usage);
+          lastStopReason = String(event.data.stopReason ?? '');   // WHY: tells the parent when the helper was cut off
           break;
         // An abandoned turn is billed like any other: since 2026-09-16 the
         // harness carries what the completed steps spent on BOTH of these
@@ -2088,7 +2116,7 @@ export class NativeSessionHost extends EventEmitter {
             autoCompactionCount += 1;
             if (autoCompactionCount === 2 && !steered) {
               steered = true;
-              // Injection is a MESSAGE, never a prompt edit — postSteer (Task 3)
+              // Injection is a MESSAGE, never a prompt edit — postSteer
               // queues this as a <steer> user-role history entry drained at the
               // next turn-loop iteration boundary, same as any other course
               // correction. A false return (no turn in flight) is fine to
@@ -2144,8 +2172,12 @@ export class NativeSessionHost extends EventEmitter {
         report = reportSoFar();
       }
       if (report === null) {
-        throw new Error(`the specialist finished without producing a report — no final message, even after one reminder (specialist session ${childId}).`);
+        // WHY the cause: silence after a cut-off is not the helper declining to answer.
+        const why = lastStopReason === 'max_tokens' ? ' It was cut off at its reply length limit.' : lastStopReason === 'thinking_exhausted' ? ' It used up its whole reply allowance thinking.' : '';
+        throw new Error(`the specialist finished without producing a report — no final message, even after one reminder.${why} (specialist session ${childId}).`);
       }
+      // WHY: a helper cut off at its reply limit used to hand back a half report as if it were whole.
+      report += helperCutOffNote(lastStopReason) ?? '';
       // +1 for the step that produced the final message (see SpecialistRunResult).
       return { report, steps: steps + 1, usage };
     } catch (err) {
@@ -2176,7 +2208,7 @@ export class NativeSessionHost extends EventEmitter {
    *  afford, and point somewhere real for anything that got cut. 1a's footer
    *  named the child's own session id — nothing in this harness can Read a
    *  transcript by session id, so a model told to "read" it hit a dead end.
-   *  Task 10 (plan 1b) fixes that: when the cap truncates the body, the FULL
+   *  Task 10 fixes that: when the cap truncates the body, the FULL
    *  text is spilled to sessions/<slug>/specialist-reports/<childId>.report.md
    *  (NativeHome.writeSessionArtifact, narrowed to this subdirectory — see
    *  SPECIALIST_REPORT_SPILL_SUBDIR's own WHY — by Important 5, final review)
@@ -2334,7 +2366,7 @@ export class NativeSessionHost extends EventEmitter {
   constructor(
     private store: SessionStore,
     private modelFactory: ModelFactory,
-    // Fix pass 2 (Task 13): ONE closure now answers both the context window
+    // Fix pass 2: ONE closure now answers both the context window
     // AND the engine's real parallel-slot count, from ONE call. Before this,
     // contextLengthFor and a separate slotCountFor closure shared one /props
     // reading through a variable scoped at the ipc-handlers.ts wiring site
@@ -2350,9 +2382,12 @@ export class NativeSessionHost extends EventEmitter {
     // window is then assumed small (capability-profile assumedContextWindow). Carried on this call,
     // not a setter, so no session can be resolved before the fact is known. `maxOutputTokens`
     // (optional, 2026-10-21): the catalog's published per-reply output maximum (providers/output-cap.ts).
-    private contextAndSlotsFor: (binding: ModelBinding) => Promise<{ contextLength: number | null; totalSlots: number | null; onThisComputer?: boolean; maxOutputTokens?: number | null }>,
+    // Card #342: `mode` is the chat's own saved size; the answer's `contextMode` is the size
+    // actually used (the default for new chats when none was passed), absent for providers
+    // whose size the user does not choose here (local, Anthropic API, custom endpoints).
+    private contextAndSlotsFor: (binding: ModelBinding, mode?: ContextMode) => Promise<{ contextLength: number | null; totalSlots: number | null; onThisComputer?: boolean; maxOutputTokens?: number | null; contextMode?: ContextMode }>,
     // Resolves a binding's provider TYPE (local-engine / openrouter / anthropic /
-    // …) so the host can pick the right CapabilityProfile (Task 5). A binding
+    // …) so the host can pick the right CapabilityProfile. A binding
     // whose provider is unknown returns null → resolveContextAndProfile falls back
     // to a cloud-safe default. Positioned right after contextAndSlotsFor because
     // the two are resolved together for every create/resume/swap.
@@ -2380,7 +2415,7 @@ export class NativeSessionHost extends EventEmitter {
     // after contextAndSlotsFor: all three are resolved together for every
     // create/resume/swap.
     private visionSupportFor: (binding: ModelBinding) => Promise<boolean | null>,
-    // Fourth per-binding catalog fact (Task 11), resolved at the same three
+    // Fourth per-binding catalog fact, resolved at the same three
     // moments as its siblings above (create / resume / swap): what the bound
     // model costs. Returns null when the catalog has no published price for it
     // — never a zero, which would tell the user a metered turn was free.
@@ -2390,7 +2425,7 @@ export class NativeSessionHost extends EventEmitter {
     // null is not a guess — it is the honest "we don't know a rate", and the
     // cost chip stays absent rather than showing a made-up number.
     private pricingFor: (binding: ModelBinding) => Promise<ModelPricing | null> = async () => null,
-    // Remembered "Always allow" rules, scoped per project (Task 12). Defaults to
+    // Remembered "Always allow" rules, scoped per project. Defaults to
     // a no-op so the many existing 5-arg test constructions (store, modelFactory,
     // contextAndSlotsFor, providerTypeFor, visionSupportFor — these five have no
     // defaults) still compile; the real wiring (ipc-handlers) injects a
@@ -2400,7 +2435,7 @@ export class NativeSessionHost extends EventEmitter {
     // other injected functions/values above). Feeds the <env> block of the
     // once-per-session assembled system prompt.
     private appVersion: string = '0.0.0-dev',
-    // Runtime services threaded into every session's ToolContext (spec §3.2) —
+    // Runtime services threaded into every session's ToolContext —
     // WebSearch reads toolServices.search. Optional + LAST (of the pre-Task-6c
     // params) so existing 5/6/7-arg test constructions (the 5 required params,
     // optionally followed by permissionStore and/or appVersion) still compile;
@@ -2422,7 +2457,7 @@ export class NativeSessionHost extends EventEmitter {
     // generations of one RESUMED session (same id, different lease) from
     // releasing each other's connections. See McpLease in mcp-manager.ts.
     private mcpManager?: { destroyAll(): Promise<void>; acquire(sessionId: string, opts?: { retryFailed?: boolean }): Promise<McpLease> },
-    // Task 2 (plan 1b) — backs the DelegationLedger this constructor builds
+    // Task 2 — backs the DelegationLedger this constructor builds
     // below. Takes a NativeHome rather than a pre-built DelegationLedger so
     // this file doesn't need to know delegation-ledger.ts's own construction
     // details beyond "give it a home". Optional + LAST, same reasoning as
@@ -2431,7 +2466,7 @@ export class NativeSessionHost extends EventEmitter {
     // recording, not a NativeHome pointed at a real home dir by accident);
     // the real wiring (ipc-handlers.ts) always passes the shared nativeHome.
     nativeHome?: NativeHome,
-    // Task 4 (plan 1c) — the per-cwd specialist catalog: three folders read
+    // Task 4 — the per-cwd specialist catalog: three folders read
     // per project folder (personal, ~/.claude/agents, <cwd>/.claude/agents),
     // merged with the four built-ins into one roster. Optional + LAST, same
     // reasoning as every other trailing param above: the default here has no
@@ -2459,6 +2494,10 @@ export class NativeSessionHost extends EventEmitter {
       acceptedHistory?: AcceptedHistoryStore;
       continuationIdentityFor?: (binding: ModelBinding) => string;
     } = {},
+    // What the model catalogs say about one model's thinking (levels, default, off-switch); null = not
+    // said. Last and optional like every addition above, so existing constructions are untouched
+    // and a host without it simply never sends anything about thinking.
+    private reasoningFactsLookup: (binding: ModelBinding) => Promise<ReasoningFacts | null> = async () => null,
   ) {
     super();
     // Re-emit broker asks/expirations so ipc-handlers can forward them to the
@@ -2486,6 +2525,8 @@ export class NativeSessionHost extends EventEmitter {
     this.nativeHome = nativeHome;
     this.delegatedModels = nativeHome ? new DelegatedModels(nativeHome) : undefined;
     this.modeStore = nativeHome ? new PermissionModeStore(nativeHome) : undefined;
+    this.contextSizes = nativeHome ? new ContextSizeStore(nativeHome) : undefined;
+    this.efforts = nativeHome ? new EffortStore(nativeHome) : undefined;
   }
 
   /** Route a renderer/remote permission response to the broker. Returns false
@@ -2758,7 +2799,7 @@ export class NativeSessionHost extends EventEmitter {
    *  mid-session mode flip (setPermissionMode) — and any newly-remembered rule —
    *  takes effect on the NEXT gated tool.
    *
-   *  `opts.specialistScope` (Task 11): a child's parentDecide passes its own
+   *  `opts.specialistScope`: a child's parentDecide passes its own
    *  agentType here. A specialist-keyed remembered rule must never widen the
    *  ROOT session's own permissions, and must never apply to a DIFFERENT
    *  specialist type — that is the whole reason rule identity grew a
@@ -2817,18 +2858,18 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Resolve BOTH the clamped context window AND the capability profile for a
    *  binding, together (create/resume/swap all need the pair). The context is the
-   *  engine's real loaded window (Task 4) clamped to a known model's trained
+   *  engine's real loaded window clamped to a known model's trained
    *  ceiling (Task 5's registry clamp); the profile is resolved from the binding's
    *  provider type + model id + that clamped context. An unknown provider type
    *  falls back to 'openrouter' — the cloud-safe default (full posture). */
-  private async resolveContextAndProfile(binding: ModelBinding): Promise<{ contextLength: number | null; profile: CapabilityProfile; pricing: ModelPricing | null; free: boolean; slotsUnknown: boolean }> {
-    // Fix pass 2 (Task 13): ONE call gets both the context window and the
+  private async resolveContextAndProfile(binding: ModelBinding, mode?: ContextMode): Promise<{ contextLength: number | null; profile: CapabilityProfile; pricing: ModelPricing | null; free: boolean; slotsUnknown: boolean; contextMode?: ContextMode }> {
+    // Fix pass 2: ONE call gets both the context window and the
     // engine's real slot count — see the contextAndSlotsFor constructor
     // param's comment for why this replaces two separately-injected closures
     // that used to share one /props reading through a variable at the
     // ipc-handlers.ts wiring site. There is nothing left to order: this is
     // the single await that produces both values for this binding.
-    const { contextLength: raw, totalSlots, onThisComputer, maxOutputTokens } = await this.contextAndSlotsFor(binding);
+    const { contextLength: raw, totalSlots, onThisComputer, maxOutputTokens, contextMode } = await this.contextAndSlotsFor(binding, mode);
     const discoveredSlots = totalSlots ?? undefined;
     const type = (await this.providerTypeFor(binding)) ?? 'openrouter';     // unknown → cloud-safe default
     // The registry ceiling (effectiveContextForModel) is a LOCAL-model concern: it
@@ -2854,7 +2895,7 @@ export class NativeSessionHost extends EventEmitter {
       totalSlots: discoveredSlots,
       onThisComputer,
     });
-    // Task 11 (spec §5): the price this binding runs at, and whether it costs
+    // Task 11: the price this binding runs at, and whether it costs
     // anything at all. Resolved here so create/resume/swap all get it from the
     // one place that already resolves the binding's other catalog facts.
     const pricing = await this.pricingFor(binding);
@@ -2869,7 +2910,7 @@ export class NativeSessionHost extends EventEmitter {
     // the model was not loaded when asked (engine-manager's status-first
     // read never loads one). LiveEntry.refreshSlotsAfterTurn's WHY.
     const slotsUnknown = type === 'local-engine' && totalSlots == null;
-    return { contextLength, profile, pricing, free, slotsUnknown };
+    return { contextLength, profile, pricing, free, slotsUnknown, contextMode };
   }
 
   /** LiveEntry.refreshSlotsAfterTurn's action: re-read the engine now that a
@@ -2891,7 +2932,7 @@ export class NativeSessionHost extends EventEmitter {
   private async refreshLocalSlots(sessionId: string, entry: LiveEntry): Promise<void> {
     try {
       const binding = entry.session.binding;
-      const r = await this.resolveContextAndProfile(binding);
+      const r = await this.resolveContextAndProfile(binding, this.contextModeFor.get(sessionId));
       if (this.live.get(sessionId) !== entry) return;   // destroyed while we asked
       // A picker swap landed while we were asking (host setBinding has no
       // in-flight gate): the reading is for the OLD model and setBinding
@@ -2940,8 +2981,8 @@ export class NativeSessionHost extends EventEmitter {
       // same convention as `shells` above.
       ...(this.adminPasswordEnvValue ? { adminPasswordEnv: this.adminPasswordEnvValue } : {}),
       ...(this.adminPasswordService ? { adminPasswordService: this.adminPasswordService } : {}),
-      tools: CORE_TOOLS,
-      // Task 4 (plan 1c) — this project folder's roster, read live off the
+      tools: deviceTools(),
+      // Task 4 — this project folder's roster, read live off the
       // catalog's in-memory state at every roster()/list()/resolve() call
       // (catalog.ts's own contract), never a snapshot frozen here. Callers
       // (create()/resume()) must have already awaited
@@ -2954,7 +2995,7 @@ export class NativeSessionHost extends EventEmitter {
       // Callers await buildTriggerIndex beside the git line (async since B8,
       // 2026-09-24 — the walk used to freeze every window) and pass it in.
       triggers,
-      // Task 10 (plan 1b): the ONE root a ROOT session is allowed to Read
+      // Task 10: the ONE root a ROOT session is allowed to Read
       // without an external_directory ask — this PROJECT's
       // sessions/<slug>/specialist-reports/ subdirectory, the exact place
       // writeSessionArtifact spills an oversized specialist report to (Fix,
@@ -3094,7 +3135,9 @@ export class NativeSessionHost extends EventEmitter {
       },
       ready: () => {
         try {
-          const context = this.buildSessionContext(entry);
+          // Card #342: the size choice rides on every copy of the record, so this re-publish
+          // compares like with like and sends nothing new when only the tools settled.
+          const context = { ...this.buildSessionContext(entry), contextSize: this.contextSizeInfo(sessionId, entry), effort: this.effortInfo(sessionId, entry) };
           if (JSON.stringify(context) !== JSON.stringify(entry.sessionContext)) {
             entry.sessionContext = context; this.emit('session-context', { sessionId, context });
           }
@@ -3105,7 +3148,7 @@ export class NativeSessionHost extends EventEmitter {
     });
   }
 
-  /** Task 5 (plan 1b): one line per NON-DELIVERED delegation for `sessionId`
+  /** Task 5: one line per NON-DELIVERED delegation for `sessionId`
    *  (its parent), or null when there's nothing to report. "Zero cost" here
    *  is about the MODEL's context window, not disk I/O: a null return injects
    *  nothing, so a session that never delegates never pays a status line —
@@ -3207,7 +3250,7 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Record ONE remembered "Always allow" under `sessionId`'s in-memory bucket
    *  (synchronously, deduping on the full sameRule identity) and fire-and-forget
-   *  persist it to disk. Shared by two callers (Task 11):
+   *  persist it to disk. Shared by two callers:
    *   - wire()'s 'remember-rule' listener, for a ROOT session's own grant
    *     (`rule.specialist` absent — HarnessSession has no concept of being a
    *     child, it just emits {tool, pattern?, action}).
@@ -3433,9 +3476,12 @@ export class NativeSessionHost extends EventEmitter {
     // WHY the closure: the pixel gate is the SESSION's provider limits, and the
     // reader is the one place every resume path agrees on what is too big.
     const readImage = (p: string) => readImageFromDisk(p, session.profileSnapshot.imageLimits);
-    const rebuilt = rebuildHistoryWithOrigins(persisted, readImage);
+    // WHY (thinking rule 7): plain-text thinking is rebuilt from the saved chat; the session says
+    // whether this route and setting allow it (signed thinking comes back only from the private sidecar).
+    const thinking = session.thinkingRebuildMode();
+    const rebuilt = rebuildHistoryWithOrigins(persisted, readImage, thinking);
     const portable = restorePortableHistory(persisted, readImage,
-      reason => this.logContinuation(sessionId, `portable-${reason}`, 'restore'));
+      reason => this.logContinuation(sessionId, `portable-${reason}`, 'restore'), thinking);
     if (portable) this.restoredCompactionGeneration.set(session, portable.generation);
     if (store) {
       let identity: string | undefined;
@@ -3488,7 +3534,7 @@ export class NativeSessionHost extends EventEmitter {
       });
       return;
     }
-    // Ordinary reconstruction (spec §2.5): seed persisted UUIDs after the last
+    // Ordinary reconstruction: seed persisted UUIDs after the last
     // clear so cross-device, legacy and fallback histories become durable again
     // at their next publication.
     session.seedHistory(rebuilt.messages, { restoreMode: 'reconstructed',
@@ -3549,8 +3595,12 @@ export class NativeSessionHost extends EventEmitter {
     // Never fatal: this describes the already-captured instructions and tool
     // set; a missing explanation must not stop a chat from opening.
     try {
-      entry.sessionContext = this.buildSessionContext(entry);
+      // Card #342: the chat's size choice rides on the same record, so every screen
+      // (the phone too) draws the Context popup from it.
+      entry.sessionContext = { ...this.buildSessionContext(entry), contextSize: this.contextSizeInfo(sessionId, entry), effort: this.effortInfo(sessionId, entry) };
       this.emit('session-context', { sessionId, context: entry.sessionContext });
+      // The picker's thinking row needs the model's facts, which load without blocking the open.
+      void this.refreshEffort(sessionId, entry);
     } catch (err) {
       log('ERROR', 'NativeSessionHost', 'could not describe the session context', { sessionId, error: String(err) });
     }
@@ -3620,8 +3670,10 @@ export class NativeSessionHost extends EventEmitter {
   private republishWindow(sessionId: string, entry: LiveEntry): void {
     const prev = entry.sessionContext;
     if (!prev) return;
-    const next: SessionContext = { ...prev, modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens };
-    if (next.modelLabel === prev.modelLabel && next.contextWindowTokens === prev.contextWindowTokens) return;
+    const next: SessionContext = { ...prev, modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens, contextSize: this.contextSizeInfo(sessionId, entry), effort: this.effortInfo(sessionId, entry) };
+    if (next.modelLabel === prev.modelLabel && next.contextWindowTokens === prev.contextWindowTokens
+      && JSON.stringify(next.contextSize) === JSON.stringify(prev.contextSize)
+      && JSON.stringify(next.effort) === JSON.stringify(prev.effort)) return;
     entry.sessionContext = next;
     this.emit('session-context', { sessionId, context: next });
   }
@@ -3677,8 +3729,10 @@ export class NativeSessionHost extends EventEmitter {
     const harness = stepGuard === null
       ? preset.manifest
       : { ...preset.manifest, limits: { ...preset.manifest.limits, maxSteps: stepGuard } };
-    const { contextLength, profile, pricing, free, slotsUnknown } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(opts.binding));
+    const { contextLength, profile, pricing, free, slotsUnknown, contextMode } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(opts.binding));
     this.assertStartup(start);
+    // Card #342: a new chat starts at the default for new chats and keeps it from now on.
+    this.rememberContextMode(opts.sessionId, contextMode, null);
     await this.store.create({
       v: 1,
       sessionId: opts.sessionId,
@@ -3692,7 +3746,7 @@ export class NativeSessionHost extends EventEmitter {
     // The preset seeds the STARTING mode; an explicit setPermissionMode always
     // wins — modeFor is never overwritten here (plan decision 3).
     this.seedMode(opts.sessionId, preset.defaultMode);
-    // Task 4 (plan 1c) — read this project folder's specialist catalog BEFORE
+    // Task 4 — read this project folder's specialist catalog BEFORE
     // toolWiring() ever calls this.specialistCatalog.roster(cwd) below: that
     // call reads live in-memory state, and roster()'s own contract says it
     // must not be called before ensureFresh() has resolved at least once for
@@ -3712,6 +3766,7 @@ export class NativeSessionHost extends EventEmitter {
       // must release its own connection generation without waiting for a handshake.
       session = new HarnessSession(
         { sessionId: opts.sessionId, cwd: opts.cwd, harness, binding: opts.binding, contextLength, profile, pricing, free,
+          reasoning: this.reasoningWiring(opts.sessionId),
           assertReady: () => { if (!start.value.isReady) throw new Error('This conversation is not ready to send yet.'); },
           commitCompaction: proposal => this.commitCompaction(opts.sessionId, session, proposal),
           takeReadyBusyMessage: () => this.takeReadyBusyMessage(opts.sessionId, session),
@@ -3745,7 +3800,7 @@ export class NativeSessionHost extends EventEmitter {
    *  consumed yet: this call mints the child IDLE. Task 7's runSpecialist()
    *  delivers the prompt as the child's first user turn and stamps display
    *  copies of its events with parentToolCallId. They sit in the signature now
-   *  so the Task tool (Task 6), which is written against this contract, has one
+   *  so the Task tool, which is written against this contract, has one
    *  call site rather than two.
    *
    *  Returns the child's id; throws (never returns a half-built child) when the
@@ -3785,7 +3840,8 @@ export class NativeSessionHost extends EventEmitter {
     // to the parent's own binding exactly as every pre-Task-14 child did.
     const preset = resolvePreset(this.presetIdFor.get(parentId));
     const binding = opts.binding ?? parent.session.binding;
-    const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding);
+    // Card #342: a helper runs at its parent chat's size.
+    const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding, this.contextModeFor.get(parentId));
 
     // Task 8 (1a naming easter egg): drawn HERE, before the session is built,
     // rather than after as plan 1a originally had it — plan 1b's Task 8
@@ -3850,7 +3906,7 @@ export class NativeSessionHost extends EventEmitter {
     binding: ModelBinding, contextLength: number | null, profile: CapabilityProfile,
     // A specialist can run on a DIFFERENT model from its parent, so it carries
     // its own price — that is the whole reason a free local parent can still
-    // ring up real money through a metered specialist (spec §5).
+    // ring up real money through a metered specialist.
     pricing: ModelPricing | null, free: boolean,
     parentToolCallId: string, preset: ResolvedPreset, parent: LiveEntry,
     // The child's <env> git line and trigger index, awaited by the caller off the main thread (C3, B8).
@@ -3867,6 +3923,8 @@ export class NativeSessionHost extends EventEmitter {
     session = new HarnessSession(
       {
         sessionId: childId, cwd: workDir, binding, contextLength, profile, pricing, free,
+        // A specialist doing real work keeps the CHAT's thinking level (Destin, 2026-12-18).
+        reasoning: this.reasoningWiring(parentId),
         commitCompaction: proposal => this.commitCompaction(childId, session, proposal),
 // WHY: specialist work is bounded by its narrow tool set, parent-managed
         // lifecycle controls, and the delegation spawn backstop—not an arbitrary
@@ -3875,7 +3933,7 @@ export class NativeSessionHost extends EventEmitter {
         // TOOLS: the spawn-time effective list, filtered from CORE_TOOLS.
         // Task stays absent by definition (depth 1); Bash companions are usable
         // only when Bash is in that definition, never through an unrelated grant.
-        tools: CORE_TOOLS.filter((t) => allowed.has(t.name)),
+        tools: deviceTools().filter((t) => allowed.has(t.name)),
         // G-1: children get their OWN registry; their runs die with the child
         // under 'conversation-closed' when destroyChildrenOf tears them down.
         shells: this.shellsFor(childId),
@@ -3887,7 +3945,7 @@ export class NativeSessionHost extends EventEmitter {
         runningCalls: this.runningCalls,
         ...(this.adminPasswordEnvValue ? { adminPasswordEnv: this.adminPasswordEnvValue } : {}),
         ...(this.adminPasswordService ? { adminPasswordService: this.adminPasswordService } : {}),
-        // COLD START (spec §1): the specialist body replaces the preset body, and
+        // COLD START: the specialist body replaces the preset body, and
         // the <env> block describes the CHILD's work directory. Nothing from the
         // parent's conversation crosses over — the brief in the first user turn
         // is the entire context the child gets.
@@ -3919,7 +3977,7 @@ export class NativeSessionHost extends EventEmitter {
         // definition. Built against the PARENT's id AND the PARENT's cwd, never
         // workDir — buildDecide keys the session's live permission mode by id and
         // remembered "Always allow" rules by cwd, and those grants follow the
-        // project, not a subtree of it. `specialistScope` (Task 11) is this
+        // project, not a subtree of it. `specialistScope` is this
         // child's OWN agentType — see buildDecide's own comment for why a
         // specialist-keyed rule must be scoped to this exact value.
         decide: buildChildDecide({
@@ -3937,7 +3995,7 @@ export class NativeSessionHost extends EventEmitter {
           // that were always true — it isn't on path (2).
           envelopeGranted: true,
         }),
-        // ASKS (plan 1b Task 8): routed through the PARENT's broker under the
+        // ASKS: routed through the PARENT's broker under the
         // PARENT's sessionId — never the child's own (no window owns a raw
         // child id, so an ask emitted under it would never resolve; see
         // child-ask-router.ts). The child waits for the person's answer with
@@ -3961,7 +4019,7 @@ export class NativeSessionHost extends EventEmitter {
           remember: (rule) => this.rememberRule(parentId, parent.cwd, rule),
         }),
         ...(this.toolServices ? { toolServices: this.toolServices } : {}),
-        // BELT-AND-SUSPENDERS (Task 6): syncTaskTool's SECOND, independent
+        // BELT-AND-SUSPENDERS: syncTaskTool's SECOND, independent
         // gate against depth-2 delegation. allowedTools filtering above
         // already keeps 'Task' out of a child's tool set structurally (no
         // SpecialistDefinition lists it) — this flag means a bug in that
@@ -4004,6 +4062,11 @@ export class NativeSessionHost extends EventEmitter {
       handoffParentEntry: this.live.get(parentId),
     };
     this.live.set(childId, entry);
+    // Card #342 (review F4): the helper keeps its parent's size under its OWN id, in memory
+    // only, so a later model change or slot refresh on it does not fall back to the default
+    // and save that under the helper's id.
+    const parentMode = this.contextModeFor.get(parentId);
+    if (parentMode) this.contextModeFor.set(childId, parentMode);
     this.retainModel(childId, binding.modelId);
     let siblings = this.childrenOf.get(parentId);
     if (!siblings) { siblings = new Set(); this.childrenOf.set(parentId, siblings); }
@@ -4033,7 +4096,7 @@ export class NativeSessionHost extends EventEmitter {
       // child's own chain, against the child's own transcript — same contract
       // as wire()'s, so a resumed specialist continues its own conversation.
       if (CONTINUATION_BOUNDARY.has(event.type)) this.publishAcceptedHistory(childId, entry, 'turn-boundary');
-      // (2) DISPLAY (Task 7) — a stamped COPY, for what the renderer's
+      // (2) DISPLAY — a stamped COPY, for what the renderer's
       // subagent card consumes and NOTHING else (see isSubagentDisplayEvent /
       // SUBAGENT_DISPLAY_TYPES for what a stamped turn-complete would break,
       // and plan 1c's addition of text-bearing assistant-thinking).
@@ -4048,7 +4111,7 @@ export class NativeSessionHost extends EventEmitter {
   }
 
   /**
-   * Restart recovery (Task 9) — reconcile this parent's delegation ledger
+   * Restart recovery — reconcile this parent's delegation ledger
    * against reality the moment its session becomes live again. Three
    * independent passes, each individually guarded (a bookkeeping failure here
    * must never cost the user their session — the standing rule every other
@@ -4213,14 +4276,27 @@ export class NativeSessionHost extends EventEmitter {
     // the header. Profiling header.binding here would size the context window and
     // tool posture for the wrong model on every overridden resume.
     const binding = bindingOverride ?? header.binding;
-    const { contextLength, profile, pricing, free, slotsUnknown } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(binding));
+    // Card #342: a reopened chat runs at its OWN saved size, whatever the default is now.
+    // A chat from before sizes were saved has none: it takes today's default once and
+    // keeps it (walkthrough choice "Chats started before this update…").
+    // WHY wait: the size is saved in the background, so a chat closed and reopened at once could read
+    // the file before its save landed and silently move to the default. Waited for here, not in
+    // destroy(): a save stuck behind another process's lock must never use up the app's quit time.
+    if (this.contextSizeWrites.size) await Promise.all([...this.contextSizeWrites]);
+    // The same for the thinking level (review, 2026-12-20): a level picked just before closing must not be lost to a
+    // reopen that reads the file before its save landed.
+    if (this.effortWrites.size) await Promise.all([...this.effortWrites]);
+    this.assertStartup(start);
+    const savedMode = this.contextSizes?.get(sessionId) ?? null;
+    const { contextLength, profile, pricing, free, slotsUnknown, contextMode } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(binding, savedMode ?? undefined));
+    this.rememberContextMode(sessionId, contextMode ?? savedMode ?? undefined, savedMode);
     this.assertStartup(start);
     // Seed the STARTING mode: the user's saved choice for this conversation,
     // else the preset default (an explicit setPermissionMode always wins).
     // WHY the saved choice: without it, "Ask first" on a Coder conversation
     // silently became Auto-edit again after every resume.
     this.seedMode(sessionId, this.modeStore?.get(sessionId) ?? preset.defaultMode);
-    // Task 4 (plan 1c) — same reasoning as create()'s own call: awaited BEFORE
+    // Task 4 — same reasoning as create()'s own call: awaited BEFORE
     // toolWiring() reads this.specialistCatalog.roster(cwd) below, so a
     // resumed session's first turn never ships an empty roster either.
     await timeSessionSetup('native-specialists', () => this.specialistCatalog.ensureFresh(cwd));
@@ -4240,6 +4316,7 @@ export class NativeSessionHost extends EventEmitter {
       session = new HarnessSession(
         // `binding` (not header.binding) — same override reason as above.
         { sessionId, cwd, harness, binding, contextLength, profile, pricing, free,
+          reasoning: this.reasoningWiring(sessionId),
           assertReady: () => { if (!start.value.isReady) throw new Error('This conversation is not ready to send yet.'); },
           commitCompaction: proposal => this.commitCompaction(sessionId, session, proposal),
           takeReadyBusyMessage: () => this.takeReadyBusyMessage(sessionId, session),
@@ -4247,7 +4324,7 @@ export class NativeSessionHost extends EventEmitter {
           ...this.toolWiring(sessionId, cwd, preset, profile, gitSnapshot, triggers, projectInstructionFiles, skillCatalog) },
         this.modelFactory,
       );
-      // Full history rebuild (spec §2.5): rebuildHistory reconstructs the assistant
+      // Full history rebuild: rebuildHistory reconstructs the assistant
       // tool-call + tool-result pairs too (the old eventsToMessages dropped every
       // tool event, so a resumed tool turn lost its tool context). seedHistory
       // already clears readRegistry + todos (the reset-on-resume ruling) — those
@@ -4377,7 +4454,7 @@ export class NativeSessionHost extends EventEmitter {
     return this.live.get(sessionId)?.session.imageLimits ?? IMAGE_LIMITS_DEFAULT;
   }
 
-  /** Cancel/edit a queued-but-not-yet-sent message (Task 11). Sync findIndex +
+  /** Cancel/edit a queued-but-not-yet-sent message. Sync findIndex +
    *  splice — the check-and-remove is atomic against the single-threaded drain
    *  loop, which only ever consumes the FRONT of `queue` via shift() (see
    *  runTurns): once splice() has run here, that entry can never be shifted
@@ -4625,7 +4702,7 @@ export class NativeSessionHost extends EventEmitter {
       // — it never goes through formatSpecialistReport's budget math, so it
       // isn't a "reporter" competing for headroom in the sense this count means.
       // Includes the in-memory fallback lane's own 'completed' entries for
-      // this parent (Task 4 fix-pass 2) — those are just as much competing
+      // this parent — those are just as much competing
       // for the same headroom in this pass as a ledger-backed one is.
       //
       // Fix (Task 4 fix pass 4, Finding 5): `this.ledger.listFor(...)` reads
@@ -4659,7 +4736,7 @@ export class NativeSessionHost extends EventEmitter {
       while (this.pendingDeliveryParents.has(sessionId)) {
         if (this.live.get(sessionId) !== entry || !this.entryReady(entry) || entry.quiescing || entry.holdDeliveries) break;
         const claimVersion = entry.deliveryVersion;
-        // Fix (Task 4 fix pass 3): claimUndelivered itself can throw under the
+        // Fix: claimUndelivered itself can throw under the
         // exact systemic failure (disk full, corrupt sidecar, lock
         // exhaustion) the in-memory fallback lane exists to survive — and it
         // runs at the TOP of every iteration, before the fallback lane below
@@ -4775,15 +4852,15 @@ export class NativeSessionHost extends EventEmitter {
               await this.releaseClaimSafely(entry.cwd, sessionId, rec.childId, rec.deliveryClaimId);
               break;
             }
-            await this.ledger.confirmDelivered(entry.cwd, sessionId, rec.childId, rec.runNumber ?? 1); // only now is it delivered
+            await trackWrite(entry.handoffChildDrains ??= new Set(), this.ledger.confirmDelivered(entry.cwd, sessionId, rec.childId, rec.runNumber ?? 1)); // only now is it delivered. WHY (card #266): destroyEntry awaits this set, so a quit cannot drop the flag and re-deliver on resume
             // A ledger write CAN still land after all — the in-memory
-            // fallback (Task 4 fix-pass 2) only exists for the window where
+            // fallback only exists for the window where
             // it didn't; clean up any leftover entry for the same run so it
             // can never be double-delivered by the fallback lane below.
             this.clearFallbackForRun(sessionId, rec);
             continue; // more ledger records may remain — try the ledger again before falling to the fallback lane
           } catch (err) {
-            // Fix (Task 4 fix pass 3): releaseClaimSafely (not a bare await)
+            // Fix: releaseClaimSafely (not a bare await)
             // — this catch already fires from a genuine failure (runNotice or
             // confirmDelivered threw); a SECOND throw from the release call
             // itself must not escape and skip the `break` below, which is
@@ -4890,7 +4967,7 @@ export class NativeSessionHost extends EventEmitter {
    *  succeeds: every one of them exits the delivery `while` loop outright: the
    *  fallback lane is only ever reached through the DIFFERENT branch at the
    *  top of that loop (where `rec` came back null), never by falling through
-   *  from here. And runTurns' own outer try/finally (fix pass 3) already
+   *  from here. And runTurns' own outer try/finally already
    *  guarantees `entry.inFlight` clears even if this were a bare, unguarded
    *  `await this.ledger.releaseClaim(...)`. So this helper is not load-bearing
    *  for either of those.
@@ -5118,7 +5195,7 @@ export class NativeSessionHost extends EventEmitter {
     return this.live.get(sessionId)?.session.retryStalledStep() ?? false;
   }
 
-  /** Takeover/teardown quiesce (Task 9). STRONGER than interrupt() and ONLY for
+  /** Takeover/teardown quiesce. STRONGER than interrupt() and ONLY for
    *  takeover/teardown — never the user-facing Stop button (that's interrupt()).
    *
    *  WHY stronger: interrupt() aborts only the CURRENT turn and lets the M1 FIFO
@@ -5160,7 +5237,7 @@ export class NativeSessionHost extends EventEmitter {
     entry.quiescing = true;
     entry.queue.length = 0;                        // (1) no post-flush turn can start
     this.announceQueue(sessionId);                 // (the strip empties on every screen)
-    // (1b) Tear down specialist children before quiescing this session: a
+    // Tear down specialist children before quiescing this session: a
     // running child keeps appending to ITS file and keeps the parent's Task call
     // pending, both of which contradict what quiesce promises the caller (no
     // further work for this session once it resolves). Safe to await here —
@@ -5190,11 +5267,166 @@ export class NativeSessionHost extends EventEmitter {
    * the new one, and switches only if that commits. Every failure leaves the
    * session on its current model with its history as it was.
    */
+  /** Card #342: keep a chat's size in memory, and save it when it differs from what is
+   *  already saved (`saved`: the value read from disk, or null for none). Best-effort,
+   *  like the permission mode: the size is live in memory, so a failed save only
+   *  means a later reopen starts from the default for new chats. */
+  private rememberContextMode(sessionId: string, mode: ContextMode | undefined, saved: ContextMode | null): void {
+    if (!mode) return;
+    this.contextModeFor.set(sessionId, mode);
+    if (mode === saved) return;
+    if (!this.contextSizes) return;
+    trackWrite(this.contextSizeWrites, this.contextSizes.set(sessionId, () => this.contextModeFor.get(sessionId) ?? mode)).catch((err) => {
+      log('WARN', 'NativeSessionHost', 'could not save the chat\u2019s context size; a reopen will start from the default', { sessionId, error: String(err) });
+    });
+  }
+
+  // ---- Thinking level per chat (src/main/harness/reasoning/) -------------------------------------
+
+  /** This chat's saved thinking choice: in memory once read, else the saved one, else Auto (a new chat). */
+  private effortOf(sessionId: string): ChatEffort {
+    const known = this.effortFor.get(sessionId);
+    if (known) return known;
+    const saved = this.efforts?.get(sessionId) ?? 'auto';
+    // WHY only for a live chat: a specialist still running after its parent closed reads the parent's level here,
+    // and caching it would put back the entry close() removed (review, 2026-12-20).
+    if (this.live.has(sessionId)) this.effortFor.set(sessionId, saved);
+    return saved;
+  }
+
+  /** What a session hands its request builder: the model's facts and this chat's CURRENT choice, read
+   *  at request time so a picker change applies to the very next step. `ownerId` is the chat whose
+   *  choice applies (a specialist passes its parent's). */
+  private reasoningWiring(ownerId: string): SessionReasoningWiring {
+    return {
+      factsFor: (binding) => this.loadReasoningFacts(binding),
+      chatEffort: () => this.effortOf(ownerId),
+    };
+  }
+
+  private async loadReasoningFacts(binding: ModelBinding): Promise<ReasoningFacts | null> {
+    const key = `${binding.providerId}\u0000${binding.modelId}`;
+    const cached = this.reasoningFacts.get(key);
+    if (cached) return cached;
+    let facts: ReasoningFacts | null = null;
+    try { facts = await this.reasoningFactsLookup(binding); } catch { facts = null; }
+    // Only a real answer is kept: "not said" may just mean the catalog had not loaded yet.
+    if (facts) this.reasoningFacts.set(key, facts);
+    return facts;
+  }
+
+  /** What the picker's Effort row needs for one chat. `chosen` is what is actually SENT: a saved level
+   *  the current model cannot take is shown as the level it is clamped to (never to off), so the
+   *  chip never claims a level the request does not use. The saved choice itself is kept, so moving
+   *  back to a model that takes it restores it. */
+  private effortInfo(sessionId: string, entry: LiveEntry): EffortChoices | null {
+    const b = entry.session.binding;
+    const facts = this.reasoningFacts.get(`${b.providerId}\u0000${b.modelId}`);
+    const saved = this.effortOf(sessionId);
+    // Nothing known about the model: nothing is sent, so nothing is claimed.
+    if (!facts) return { chosen: 'auto', levels: [], canTurnOff: false };
+    const plan = planFor(facts, saved);
+    // "auto" (a new chat) is shown as the level it really uses: the provider's published default.
+    // Only a model with no level list (a plain on/off switch) keeps "auto", which the picker labels "On".
+    const chosen: ChatEffort = plan.kind === 'off' ? 'off' : plan.kind === 'level' ? plan.level
+      : facts.defaultsOff && facts.canTurnOff ? 'off'
+      : facts.defaultLevel && facts.levels.length > 0 ? clampLevel(facts.defaultLevel, facts.levels) : 'auto';
+    return { chosen, levels: facts.levels, canTurnOff: facts.canTurnOff };
+  }
+
+  /** Load the facts, then re-send the record so the row appears on every screen. */
+  private async refreshEffort(sessionId: string, entry: LiveEntry): Promise<void> {
+    try {
+      const binding = entry.session.binding;
+      let facts = await this.loadReasoningFacts(binding);
+      // WHY ask again: the lookup reads only the saved model list, and that list may still be
+      // loading (first launch, or a list saved by an older version being fetched again). One try
+      // at open left the Effort row hidden for the whole chat (seen in the dev copy, 2026-12-19).
+      // Each retry is a memory read; it stops once the chat closes or changes model.
+      for (const wait of EFFORT_FACTS_RETRY_MS) {
+        if (facts) break;
+        await new Promise<void>((r) => { const t = setTimeout(r, wait); t.unref?.(); });
+        const now = entry.session.binding;
+        if (this.live.get(sessionId) !== entry || now.providerId !== binding.providerId || now.modelId !== binding.modelId) return;
+        facts = await this.loadReasoningFacts(binding);
+      }
+      if (this.live.get(sessionId) === entry) this.republishWindow(sessionId, entry);
+    } catch (err) { log('WARN', 'NativeSessionHost', 'could not describe the chat\u2019s thinking choices', { sessionId, error: String(err) }); }
+  }
+
+  /** The picker's Effort row. Applies at once (the next step reads it) and is saved for this chat.
+   *  The caller offers only levels the model supports; an unsupported one is still safe, since the
+   *  request clamps it. Best-effort save, like the permission mode. */
+  async setEffort(sessionId: string, effort: unknown): Promise<{ status: 'changed' } | { status: 'failed'; reason: 'not-live' | 'error'; detail?: string }> {
+    const entry = this.live.get(sessionId);
+    if (!entry) return { status: 'failed', reason: 'not-live' };
+    if (!isChatEffort(effort)) return { status: 'failed', reason: 'error', detail: 'Unknown thinking level.' };
+    this.effortFor.set(sessionId, effort);
+    if (this.efforts) trackWrite(this.effortWrites, this.efforts.set(sessionId, () => this.effortFor.get(sessionId) ?? effort)).catch((err) => {
+      log('WARN', 'NativeSessionHost', 'could not save the chat\u2019s thinking level; a reopen will start on the model\u2019s default', { sessionId, error: String(err) });
+    });
+    this.republishWindow(sessionId, entry);
+    return { status: 'changed' };
+  }
+
+  /** What the Context popup needs about a chat's size. `chosen` only for a chat whose
+   *  size the user picks (ChatGPT, OpenRouter); `capped` when the model holds less than
+   *  the size picked by name (1M picked, the model holds 400k). `local` for a model on
+   *  this computer (its size is set in Local models); `fixed` for every other provider. */
+  private contextSizeInfo(sessionId: string, entry: LiveEntry): SessionContext['contextSize'] {
+    const mode = this.contextModeFor.get(sessionId);
+    const type = entry.session.profileSnapshot.providerType;
+    if (type === 'local-engine') return { kind: 'local' };
+    if (!mode || (type !== 'chatgpt' && type !== 'openrouter')) return { kind: 'fixed' };
+    const window = entry.session.contextWindowTokens;
+    return { kind: 'chosen', mode, capped: window != null && window < CONTEXT_MODE_NOMINAL[mode] };
+  }
+
+  /** Card #342: change ONE chat's size from the Context popup. Mirrors switchModel: a
+   *  size the chat already fits in applies at once (the next message uses it); a size
+   *  smaller than the chat holds answers 'needs-summary' and changes nothing until the
+   *  user presses Summarize, which runs the same summary as Compact first. Every
+   *  failure leaves the size as it was. A summary cannot start while a reply is running
+   *  (compact answers 'turn-in-flight'); the popup says to wait. */
+  async setContextSize(sessionId: string, mode: ContextMode, summarize = false): Promise<NativeContextSizeResult> {
+    const entry = this.live.get(sessionId);
+    if (!entry) return { status: 'failed', reason: 'not-live' };
+    if (!this.entryReady(entry)) return { status: 'failed', reason: 'error', detail: 'This conversation has not finished starting.' };
+    const type = entry.session.profileSnapshot.providerType;
+    if (type !== 'chatgpt' && type !== 'openrouter') return { status: 'failed', reason: 'not-adjustable' };
+    // Review F6: the size the chat already has is not re-applied (a re-bind fences history for nothing).
+    if (this.contextModeFor.get(sessionId) === mode) return { status: 'changed' };
+    const binding = entry.session.binding;
+    const { contextLength } = await this.resolveContextAndProfile(binding, mode);
+    if (this.live.get(sessionId) !== entry) return { status: 'failed', reason: 'not-live' };
+    const fit = entry.session.fitForWindow(contextLength);
+    if (fit === 'too-small') return { status: 'failed', reason: 'too-small' };
+    let summarized = false;
+    if (fit === 'needs-summary') {
+      if (!summarize) return { status: 'needs-summary' };
+      const compacted = await this.compact(sessionId, undefined, contextLength ?? undefined);
+      if (!compacted.ok) return { status: 'failed', reason: compacted.reason as NativeSwitchFailure };
+      summarized = true;
+    }
+    // Same re-resolve path as a model switch, so the profile, the window and every
+    // screen's record move together. setBinding reads the mode from contextModeFor.
+    const previous = this.contextModeFor.get(sessionId) ?? null;
+    this.contextModeFor.set(sessionId, mode);
+    const applied = await this.setBinding(sessionId, binding);
+    if (!applied) {
+      if (previous) this.contextModeFor.set(sessionId, previous); else this.contextModeFor.delete(sessionId);
+      return { status: 'failed', reason: 'not-live' };
+    }
+    this.rememberContextMode(sessionId, mode, previous);
+    return summarized ? { status: 'changed', summarized: true } : { status: 'changed' };
+  }
+
   async switchModel(sessionId: string, binding: ModelBinding, summarize = false): Promise<NativeSwitchResult> {
     const entry = this.live.get(sessionId);
     if (!entry) return { status: 'failed', reason: 'not-live' };
     if (!this.entryReady(entry)) return { status: 'failed', reason: 'error', detail: 'This conversation has not finished starting.' };
-    const { contextLength } = await this.resolveContextAndProfile(binding);
+    // Card #342: switching model keeps the chat's chosen size.
+    const { contextLength } = await this.resolveContextAndProfile(binding, this.contextModeFor.get(sessionId));
     if (this.live.get(sessionId) !== entry) return { status: 'failed', reason: 'not-live' };
     const fit = entry.session.fitForWindow(contextLength);
     if (fit === 'too-small') return { status: 'failed', reason: 'too-small' };
@@ -5219,12 +5451,18 @@ export class NativeSessionHost extends EventEmitter {
     // Re-resolve BOTH context + profile on a swap: a cloud → small-local swap
     // (or vice versa) crosses capability tiers, so the driver must pick up the
     // new doom-loop window / tool posture on the next turn.
-    const { contextLength, profile, pricing, free, slotsUnknown } = await this.resolveContextAndProfile(binding);
+    // Card #342: the chat keeps its chosen size across a model switch. A chat that
+    // started on a model without a choosable size (local) gets the default the
+    // first time it moves to ChatGPT or OpenRouter, and keeps it.
+    const { contextLength, profile, pricing, free, slotsUnknown, contextMode } = await this.resolveContextAndProfile(binding, this.contextModeFor.get(sessionId));
     if (this.live.get(sessionId) !== entry || !this.entryReady(entry)) return false;
+    if (contextMode && !this.contextModeFor.has(sessionId)) this.rememberContextMode(sessionId, contextMode, null);
     entry.session.setBinding(binding, contextLength, profile, pricing, free);
     entry.refreshSlotsAfterTurn = slotsUnknown;
     // One-core R5-4a: the model label changes on every screen the moment the host swaps (it used to change only on the screen that picked).
     this.emit('model-changed', { sessionId, model: binding.modelId });
+    // The picker's thinking row must describe the NEW model, so its facts load before the record goes out.
+    await this.loadReasoningFacts(binding);
     this.republishWindow(sessionId, entry);
     // Cache Stage 4: a model swap changes the assembled prefix (and, for a
     // ChatGPT account swap, the identity the ciphertext was accepted under),
@@ -5349,7 +5587,7 @@ export class NativeSessionHost extends EventEmitter {
     }
   }
 
-  /** Task 9 (plan 1c) — every run record for `sessionId`'s (as PARENT) live
+  /** Task 9 — every run record for `sessionId`'s (as PARENT) live
    *  specialist delegations, projected through the SAME toRunView the
    *  ledger's own change listener uses to build the specialists:event push
    *  (see the 'specialists-event' emit in the constructor above). A renderer
@@ -5452,7 +5690,7 @@ export class NativeSessionHost extends EventEmitter {
     // reused/new set of children under this parent id (there isn't one in
     // practice, but nothing here should assume it) starts the pool fresh.
     this.takenNamesOf.delete(sessionId);
-    // Task 2 (plan 1b): captured before the loop below — `sessionId`'s live
+    // Task 2: captured before the loop below — `sessionId`'s live
     // entry is still present here (this is called from destroy()/quiesce()
     // BEFORE either drops the parent's own live entry).
     const parentCwd = this.live.get(sessionId)?.cwd;
@@ -5554,6 +5792,8 @@ export class NativeSessionHost extends EventEmitter {
     // racing one).
     await this.destroyChildrenOf(sessionId);
     if (entry?.handoffChildDrains?.size) await Promise.all([...entry.handoffChildDrains]);
+    // WHY (R-4): a waiting report's id outlived its chat; cleared after children (they may queue one); reopen re-queues it from the ledger
+    this.pendingDeliveryParents.delete(sessionId);
     // G-1 (D2): closing the conversation kills its background commands and
     // says so on the card. The holder-takeover and session-exit paths pass
     // keepShells — the conversation is still open, just somewhere else — and
@@ -5605,16 +5845,25 @@ export class NativeSessionHost extends EventEmitter {
     // WHY: publication runs on that same chain. Only now can its parsed history
     // be released without a late publisher refilling it; never remove the manifest.
     await this.continuation.acceptedHistory?.releaseSession(sessionId);
+    // WHY: session.destroy() already ran above, so the chat is dead either way. A failed
+    // final flush must not skip the cleanup below (live-map entry, model reference, MCP
+    // lease), or a dead zombie entry and its leases leak. We remember the error, finish
+    // the cleanup, then rethrow at the end.
+    let disposeError: unknown;
+    let disposeFailed = false;
     try { await this.store.dispose(sessionId); } // flush the buffered open part
     catch (error) {
+      disposeFailed = true; disposeError = error;
       // WHY: a completed child is already absent from childrenOf here. Carry
       // its failed teardown into the captured parent generation before rethrow.
       entry.handoffPersistenceFailed = true;
       if (entry.handoffParentEntry) entry.handoffParentEntry.handoffPersistenceFailed = true;
-      throw error;
     }
     this.live.delete(sessionId);
-    // Fix (Task 4 fix pass 3): drop any in-memory fallback reports still
+    // Card #342 (review F5): the size is on disk; a reopen reads it from there.
+    this.contextModeFor.delete(sessionId);
+    this.effortFor.delete(sessionId);
+    // Fix: drop any in-memory fallback reports still
     // queued for this parent. They can only ever be delivered by THIS
     // parent's own runTurns idle boundary (drainDeliveries reads
     // `this.live.get(sessionId)`, which is now gone) — leaving them in the
@@ -5652,14 +5901,15 @@ export class NativeSessionHost extends EventEmitter {
     // (The childApprovedAsks sweep that sat here went away with the map itself:
     // helper asks no longer time out, so there are no late approvals to park.)
     this.releaseModel(sessionId, modelId); // last session gone → unload it (#1)
-    // Release THIS generation's MCP lease (Task 6), LAST — orthogonal to the
+    // Release THIS generation's MCP lease, LAST — orthogonal to the
     // transcript/live-map teardown above (releasing never touches either), so
     // ordering it after doesn't affect that invariant. `entry` was captured at
     // the top of this method, before any await, so a resume() for this same
     // sessionId racing us installs its own LiveEntry with its own lease and
     // this call cannot reach it. No-ops harmlessly when this session never
     // acquired anything (no manager wired, or acquisition failed).
-    await entry.toolStartup?.dispose();
+    try { await entry.toolStartup?.dispose(); }
+    finally { if (disposeFailed) throw disposeError; } // WHY: caller still learns the flush failed
   }
 
   private destroyingAll: Promise<void> | undefined;
@@ -5681,7 +5931,11 @@ export class NativeSessionHost extends EventEmitter {
       // keepShells: the app-quit sweep below kills EVERY registry with the
       // honest reason, including orphans from earlier takeovers that no live
       // session still points at.
-      await this.destroy(id, { keepShells: true });
+      // WHY: destroy() rethrows when a chat's last transcript write fails (disk
+      // full, locked file). One bad chat must not stop the quit sweep, or the
+      // other chats, background commands and MCP server processes are never cleaned up.
+      try { await this.destroy(id, { keepShells: true }); }
+      catch (err) { log('WARN', 'NativeSessionHost', 'destroy on quit failed', { sessionId: id, error: String(err) }); }
     }
     // G-1 (D2): app quit stops every background command with the honest
     // reason. SIGKILL at once: the process is exiting and a deferred
@@ -5707,7 +5961,7 @@ export class NativeSessionHost extends EventEmitter {
     ]);
     this.shellSidecars.clear();
     this.shellRestores.clear();
-    // Fix (Task 4 fix pass 3): belt-and-suspenders sweep on top of the
+    // Fix: belt-and-suspenders sweep on top of the
     // per-session cleanup destroy() now does above. Covers the one case that
     // loop can't: a fallback entry whose parent's destroy() already ran
     // BEFORE spawnSpecialistBackground's async `.then` handler got around to

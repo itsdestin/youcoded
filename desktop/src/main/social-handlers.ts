@@ -17,7 +17,7 @@ import type {
 // handler-utils.ts so the renderer sees ONE consistent ApiResult error contract
 // across account:* and social:* — .status must survive the contextBridge.
 import { wrap, makeClearSessionOn401, setSessionLostListener } from "./handler-utils";
-// Platform-owned presence socket (Task 6). The account session token and the
+// Platform-owned presence socket. The account session token and the
 // WebSocket live in the main process; the renderer only ever sees relayed
 // social:presence-event pushes and expresses desired connection state.
 import { createPresenceSocket, probeHiddenPresence, wakeEvidence, HUMAN_INPUT_TYPES, type PresenceSocket } from "./presence-socket";
@@ -101,7 +101,7 @@ export function startSocial(
 ): void {
   // Relay one presence event to every renderer window AND every remote browser.
   // The event objects are opaque here (server protocol frames + synthetic
-  // connection-state events) — the renderer (Task 7) interprets them.
+  // connection-state events) — the renderer interprets them.
   const broadcastPresenceEvent = (ev: Record<string, unknown>) => {
     // Replicated from ipc-handlers.ts's local send() closure (not exported).
     if (windowRegistry) {
@@ -281,7 +281,7 @@ export function startSocial(
     unblock: (userId) => wrap(() => client.unblock(userId)).then(clearSessionOn401),
     listBlocks: () => wrap(() => client.listBlocks()).then(clearSessionOn401),
 
-    // ── Presence socket (Task 6) ──
+    // ── Presence socket ──
     // These express desired state / send one message; they never return data — the socket relays everything back
     // asynchronously via social:presence-event.
     // `hidden` = incognito on THIS device (see HIDDEN MODE in presence-socket.ts). Guard 1 lives

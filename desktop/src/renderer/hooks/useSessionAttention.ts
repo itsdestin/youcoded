@@ -28,7 +28,7 @@ export function attentionDotColor(state: AttentionState): 'red' | 'amber' | null
  * not hold. The summary carries exactly the inputs the derivation in `useSessionAttention` reads (an ask waiting, the attention state,
  * a turn in flight, any history), and this applies the SAME priority: red (needs a decision) -> amber (may be wrong) -> green
  * (working) -> blue (unseen activity) -> gray. Only blue is not in the summary: it depends on what THIS screen has looked at, so the
- * caller says `unseen`. tests/session-summary-dots.test.ts drives every state through the real chat reducer and through this and
+ * caller says `unseen`. tests/session-summary-dots.test.tsx drives every state through the real chat reducer and through this and
  * requires the same colour.
  */
 export function statusFromSummary(summary: SessionSummary, unseen: boolean): SessionStatusColor {
@@ -51,6 +51,22 @@ export function viewedAfterSummaries(prev: ReadonlySet<string>, summaries: Recor
     if (summary.working && prev.has(id)) { next ??= new Set(prev); next.delete(id); }
   }
   return next ?? prev;
+}
+
+/**
+ * A red dot for every chat that has a failure its owner has not seen (waiting-notice T2). Pure, and applied AFTER the other merges.
+ * Hands back the same map when there is nothing to add, so an unchanged list costs nothing.
+ */
+export function withFailureDots(base: Map<string, SessionStatusColor>, unseenFailureIds: ReadonlySet<string>): Map<string, SessionStatusColor> {
+  if (unseenFailureIds.size === 0) return base;
+  let m: Map<string, SessionStatusColor> | undefined;
+  for (const id of unseenFailureIds) {
+    // Only chats this window lists: a failure for a chat that has since closed must not invent a dot.
+    if (!base.has(id) || base.get(id) === 'red') continue;
+    m ??= new Map(base);
+    m.set(id, 'red');
+  }
+  return m ?? base;
 }
 
 /**

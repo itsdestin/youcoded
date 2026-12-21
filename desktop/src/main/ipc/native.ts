@@ -20,6 +20,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { IPC } from '../../shared/backend-contract';
+import { isContextMode } from '../../shared/context-preferences';
 import { findProjectInstructionsPath, locateContextFile, readWholeContextFile } from '../claude-code-context';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { noteModelUsed } from '../conversations/service';
@@ -86,7 +87,8 @@ async function insideSkillsRoot(realFile: string, cwd: string | undefined): Prom
   return false;
 }
 
-/** The one place the YOUCODED_NATIVE=0 kill switch is read in main (one-core R3-5, audit M6).
+/** The guard for the context-preference channels. NOT the only reader of the YOUCODED_NATIVE=0 kill switch:
+ *  preload.ts (three places), remote-server.ts and create-runtime.ts (ChatGPT) also read their switches (corrected 2026-12 hygiene; the old comment said "the one place").
  *  WHY it still guards only the context-preference channels: that is all the switch has ever refused in
  *  main (the renderer hides the rest via `native.supported`), and refusing more here would change what an
  *  existing session can do under the switch. */
@@ -187,6 +189,29 @@ export const nativeChannels: MainChannelDef[] = [
       } catch (err: any) { return { status: 'failed' as const, reason: 'error' as const, detail: err?.message ?? String(err) }; }
     },
   }),
+  // Card #342: one chat's size from the Context popup. An unknown size is refused here, so
+  // the host only ever sees standard / medium / long.
+  defineChannel({
+    name: IPC.NATIVE_SET_CONTEXT_SIZE, kind: 'handle',
+    handler: async ({ sessionId, mode, summarize }, ctx) => {
+      try {
+        if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
+        if (!isContextMode(mode)) return { status: 'failed' as const, reason: 'error' as const, detail: 'Unknown context size.' };
+        return await ctx.runtime.nativeHost.setContextSize(sessionId, mode, summarize === true);
+      } catch (err: any) { return { status: 'failed' as const, reason: 'error' as const, detail: err?.message ?? String(err) }; }
+    },
+  }),
+  // The model picker's Effort row: how hard the model thinks in ONE chat, remembered for that chat.
+  // An unknown value is refused by the host, so only a level, "off" or "auto" is ever stored.
+  defineChannel({
+    name: IPC.NATIVE_SET_EFFORT, kind: 'handle',
+    handler: async ({ sessionId, effort }, ctx) => {
+      try {
+        if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
+        return await ctx.runtime.nativeHost.setEffort(sessionId, effort);
+      } catch (err: any) { return { status: 'failed' as const, reason: 'error' as const, detail: err?.message ?? String(err) }; }
+    },
+  }),
   defineChannel({
     name: IPC.NATIVE_SET_BINDING, kind: 'handle',
     handler: async ({ sessionId, binding }, ctx) => {
@@ -210,6 +235,7 @@ export const nativeChannels: MainChannelDef[] = [
     handler: ({ patch }, ctx) => requireNativeEnabled(ctx).contextSettings.update(patch),
   }),
   defineChannel({ name: IPC.NATIVE_GET_STEP_GUARD, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.read() : null }),
+  // Default ON when there is no runtime to ask.
   defineChannel({ name: IPC.NATIVE_SET_STEP_GUARD, kind: 'handle', handler: ({ value }, ctx) => ctx.runtime ? ctx.runtime.stepGuardSettings.update(value) : null }),
 
   // ── Reading what is there ───────────────────────────────────────────────────

@@ -1,4 +1,4 @@
-// ModelSearch (Task 14) — read-only lookup over the live model catalog, so the
+// ModelSearch — read-only lookup over the live model catalog, so the
 // orchestrating model can name a SPECIFIC model id for a Task delegation when
 // the user asked for one. It attaches only alongside Task (harness-session.ts's
 // syncTaskTool, same canDelegate && !isSpecialistChild gate) and reads public

@@ -77,7 +77,7 @@ export type FetchLike = (
 
 /** Minimal subset of a spawned child process — real `ChildProcess` satisfies it. */
 export interface SpawnedProcess {
-  stdin: { write(chunk: string): unknown; end(): void } | null;
+  stdin: { write(chunk: string): unknown; end(): void; on?(event: 'error', cb: (err: Error) => void): unknown } | null;
   on(event: 'close', cb: (code: number | null) => void): void;
   on(event: 'error', cb: (err: Error) => void): void;
   on(event: string, cb: (arg: any) => void): void;
@@ -264,7 +264,14 @@ export async function pollForToken(
 
     // Wait the polling interval BEFORE hitting the endpoint — GitHub rejects
     // polls that arrive faster than `interval` with slow_down.
-    await sleepFn(interval);
+    // WHY: race the sleep against the abort signal so Cancel takes effect at
+    // once instead of after the full (5s+) polling wait.
+    await new Promise<void>((resolve, reject) => {
+      const sig = opts.signal;
+      const onAbort = () => resolve();
+      if (sig) sig.addEventListener('abort', onAbort, { once: true });
+      sleepFn(interval).then(resolve, reject).finally(() => sig?.removeEventListener('abort', onAbort));
+    });
 
     // Re-check abort after the (possibly long) sleep before spending a request.
     if (opts.signal?.aborted) throw new Error('cancelled');
@@ -285,6 +292,9 @@ export async function pollForToken(
         signal: opts.signal,
       });
     } catch {
+      // WHY: an abort mid-request makes fetch throw; that is the user
+      // cancelling, not a network failure.
+      if (opts.signal?.aborted) throw new Error('cancelled');
       throw new Error('network');
     }
 
@@ -357,6 +367,11 @@ export function completeLogin(
       else reject(new Error(`gh auth login exited with code ${code ?? 'unknown'}`));
     });
 
+    // WHY: if gh exits before reading the token, the write fails later with an
+    // asynchronous EPIPE 'error' event on stdin; the try/catch below cannot see
+    // it and, unhandled, it would crash the app. Reject with the same message
+    // the synchronous failure already uses (never include the token).
+    child.stdin?.on?.('error', () => reject(new Error('Failed to send credential to gh')));
     try {
       child.stdin?.write(token + '\n');
       child.stdin?.end(); // CLOSE stdin or gh hangs forever waiting for EOF.

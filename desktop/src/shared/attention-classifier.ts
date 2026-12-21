@@ -106,7 +106,9 @@ export interface ClassifierResult {
 // (banner shows wrong state during 1/Nth of thinking time) — but the new
 // COUNTER_RE fallback below catches CC alive even when the glyph doesn't
 // match. To verify, run `node test-conpty/test-attention-states.mjs`.
-const SPINNER_RE = /^([✻✽✢✳✶*⏺◉·])\s+[A-Za-z][A-Za-z +\-]*…/;
+// WHY exported (2026-12 hygiene): test-conpty/test-attention-false-match.mjs imports it
+// instead of keeping a hand copy that had drifted from this pattern.
+export const SPINNER_RE = /^([✻✽✢✳✶*⏺◉·])\s+[A-Za-z][A-Za-z +\-]*…/;
 
 // Paren-wrapped seconds counter. Matches "(7s · ...)", "(1m 52s · ...)",
 // "(running stop hook · 3s · ...)" — any parenthesized substring containing

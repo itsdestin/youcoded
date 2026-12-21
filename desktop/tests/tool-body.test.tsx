@@ -8,6 +8,7 @@ import React from 'react';
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import ToolBody from '../src/renderer/components/tool-views/ToolBody';
+import ToolCard from '../src/renderer/components/ToolCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { ToolCallState } from '../src/shared/types';
 import { installFiringIntersectionObserver } from './helpers/firing-intersection-observer';
@@ -74,5 +75,57 @@ describe('command output block', () => {
     expect(pre().className).not.toContain('scroll-box-cap');
     fireEvent.click(screen.getByText(/^Show \d+ more lines$/));
     expect(pre().className).toContain('scroll-box-cap');
+  });
+});
+
+describe('a Claude Code Workflow card', () => {
+  // Real shapes (Claude Code 2.1.336): the launch receipt is a note to the model; the result is the script's
+  // return value, JSON-encoded, from the workflow's <task-notification>.
+  const SCRIPT = "export const meta = { name: 'demo-wf', description: 'Two quick checks', phases: [{ title: 'Check' }] }\nreturn { ok: true }";
+  const RECEIPT = 'Workflow launched in background. Task ID: w0jp1p0s1\nTranscript dir: /tmp/x\nRun ID: wf_b5cf32f6-95c';
+  const wf = (ccBackground?: ToolCallState['ccBackground']) =>
+    ({ ...tool('Workflow', { script: SCRIPT }, RECEIPT), ...(ccBackground ? { ccBackground } : {}) } as ToolCallState);
+
+  it('shows its result when it ends, never the raw script or the launch receipt', () => {
+    const c = renderBody(wf({ taskId: 'w0jp1p0s1', status: 'completed', result: '{"checks":["a passed","b passed"]}' }));
+    expect(c.textContent).toContain('Two quick checks');
+    expect(c.textContent).toContain('Result');
+    expect(c.textContent).toContain('a passed');
+    expect(c.textContent).not.toContain('Workflow launched in background');
+    expect(c.textContent).not.toContain('export const meta');
+  });
+
+  it('while it runs, shows its steps and Stop, with the script one click away', () => {
+    const c = renderBody(wf({ taskId: 'w0jp1p0s1', status: 'running' }));
+    expect(c.textContent).toContain('1. Check');
+    expect(screen.getByRole('button', { name: 'Stop the workflow' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Script/ }));
+    expect(c.textContent).toContain('export const meta');
+  });
+
+  it('a result of named short answers reads as a list, not code', () => {
+    const c = renderBody(wf({ taskId: 'w0jp1p0s1', status: 'completed', result: '{"build":"Installer built","tests":"5,216 passed"}' }));
+    expect(c.textContent).toContain('build: Installer built');
+    expect(c.textContent).not.toContain('{');
+  });
+
+  it('while it waits for your OK, lists every step it would run', () => {
+    const c = renderBody({ ...wf(), status: 'awaiting-approval' } as ToolCallState);
+    expect(c.textContent).toContain('Claude wants to run a workflow');
+    expect(c.textContent).toContain('1. Check');
+  });
+
+  // The steps are what the user is agreeing to: the whole card arrives open, not as a folded Yes/No.
+  it('the card waiting for your OK arrives open, with its steps showing', () => {
+    (window as any).claude = { on: {} };
+    const { container } = render(<ChatProvider><ToolCard tool={{ ...wf(), status: 'awaiting-approval' } as ToolCallState} sessionId="s1" /></ChatProvider>);
+    expect(container.textContent).toContain('1. Check');
+  });
+
+  it('a stopped workflow with no result says how it ended', () => {
+    // Real summary (Claude Code 2.1.340): 'Task "<description>" was stopped by the user'.
+    const c = renderBody(wf({ taskId: 'w0jp1p0s1', status: 'stopped', summary: 'Task "Two quick checks" was stopped by the user' }));
+    expect(c.textContent).toContain('Stopped. Helpers that had finished kept their results.');
+    expect(c.textContent).not.toContain('Task "Two quick checks"');
   });
 });

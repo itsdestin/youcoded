@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
+import { announceFailed } from '../../utils/announce';
 import { AdminRefusedNote } from '../permissions/AdminRefusedNote';
 import { ToolCallState, type ShellRunView } from '../../../shared/types';
 import { UnifiedDiff, FILE_BOX_CHUNK } from '../diff/UnifiedDiff';
@@ -26,6 +27,8 @@ import ChatsearchShowCard from './ChatsearchShowCard';
 // string methods / React child rendering, or renders "[object Object]".
 // asString (from the PR #295 ToolCard fix) treats non-strings as absent.
 import { asString } from '../../utils/tool-input';
+import { WorkflowStepsList, WorkflowStop } from './WorkflowSteps';
+import { useWorkflowProgress, workflowRunView } from '../../hooks/useWorkflowRuns';
 // G-1: the running-in-the-background strip and its Stop button.
 import { StatusStrip, Button, Tooltip } from '../ui';
 import SpecialistModelUnavailable, { parseSpecialistModelUnavailable } from '../SpecialistModelUnavailable';
@@ -152,9 +155,11 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
   // when ITS session's file list changes, not when any session writes a file.
   const sessionArts = useArtifactSelectorOptional((s) => s.sessionArtifacts?.[sessionId ?? '']);
   const artifactDispatch = useArtifactDispatchOptional();
+  // WHY: the session folder lets the matcher reject same-named files elsewhere.
+  const cwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
   const artifact = useMemo(
-    () => matchSessionArtifact(sessionArts ?? [], fp),
-    [sessionArts, fp],
+    () => matchSessionArtifact(sessionArts ?? [], fp, cwd),
+    [sessionArts, fp, cwd],
   );
 
   if (!artifact) {
@@ -167,7 +172,7 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
   }
 
   // For internal artifacts, prefer the project-relative path for the labels so
-  // the folder line stays short (e.g. "docs/specs/") instead of the full
+  // the folder line stays short (e.g. "docs/specs", a folder name) instead of the full
   // absolute path. External artifacts use the absolute path as-is.
   const labelPath = artifact.kind === 'internal' ? artifact.path : fp;
   const name = basename(labelPath);
@@ -408,7 +413,11 @@ function ShellView({ tool, commandField, sessionId }: {
       const r = await window.claude.native.killShell(sessionId, run.shellId);
       // A refusal (already ended, unknown id) must not leave "Stopping…" up forever.
       if (!r.ok) setStopping(false);
-    } catch (err) { console.error('KillShell failed:', err); setStopping(false); }
+    } catch (err) {
+      // Card #134 round 4: a request that itself failed used to leave only a console line. A host REFUSAL (not-running, unknown,
+      // not-live) is deliberately still quiet: those mean the task is already over, so "Couldn't stop" would be false.
+      announceFailed('stop this task', err); setStopping(false);
+    }
   }, [run, sessionId]);
 
   // Description is already shown as the collapsed-header label (see
@@ -1191,7 +1200,98 @@ function WebSearchView({ tool }: { tool: ToolCallState }) {
   );
 }
 
+// --- Claude Code Workflow ---
+
+/** A workflow's final value as something to read: Claude Code's <result> is the script's return value
+ *  JSON-encoded — a plain string reads as text, anything else as pretty JSON in a code block. */
+function workflowResultText(raw: string): string {
+  try {
+    const v = JSON.parse(raw);
+    if (typeof v === 'string') return v;
+    // A flat object of short answers ({ build: "Installer built", tests: "5,216 passed" }) reads as a list of
+    // named lines; anything nested stays code, since flattening it would invent structure.
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const entries = Object.entries(v);
+      if (entries.length && entries.every(([, x]) => x === null || ['string', 'number', 'boolean'].includes(typeof x))) {
+        return entries.map(([k, x]) => `- **${k}**: ${String(x)}`).join('\n');
+      }
+    }
+    return '```json\n' + JSON.stringify(v, null, 2) + '\n```';
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * WHY (Destin, 2026-12-04: "youcoded doesn't really know how to handle claudes workflows"): a Workflow card fell to
+ * RawFallbackView — the whole script dumped as JSON, then Claude Code's launch receipt ("Workflow launched in
+ * background. Task ID … Transcript dir …", a note to the model), and the workflow's actual result, which arrives
+ * later in its <task-notification> (ccBackground.result), was never shown. This shows the result, or how it ended,
+ * and keeps the script one click away. Live per-step progress is a separate, designed surface.
+ */
+function WorkflowView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
+  const progress = useWorkflowProgress(sessionId, tool.toolUseId);
+  const run = useMemo(() => workflowRunView(tool, progress), [tool, progress]);
+  const bg = tool.ccBackground;
+  const script = asString(tool.input.script);
+  const helperCount = run.steps.reduce((n, s) => n + s.helpers.length, 0);
+  const result = bg?.result ? workflowResultText(bg.result) : undefined;
+  const scriptFold = script && (
+    <AgentSection title="Script" defaultOpen={false}>
+      <CollapsibleBlock maxLines={40}>{script}</CollapsibleBlock>
+    </AgentSection>
+  );
+  // Waiting for approval (deck W-2 "Full list", C-7): every step and helper the script names, showing at once.
+  if (tool.status === 'awaiting-approval') {
+    return (
+      <div className="space-y-2">
+        <div className="text-sm text-fg-2">
+          Claude wants to run a workflow{helperCount > 0 ? `: ${helperCount} ${helperCount === 1 ? 'helper' : 'helpers'} in ${run.steps.length} ${run.steps.length === 1 ? 'step' : 'steps'}` : ''}.
+        </div>
+        {run.description && <div className="text-sm text-fg-dim">{run.description}</div>}
+        {run.steps.length > 0 && <WorkflowStepsList steps={run.steps} parallelNote />}
+        {scriptFold}
+      </div>
+    );
+  }
+  const running = run.state === 'running' && !tool.error;
+  return (
+    <div className="space-y-2">
+      {run.description && <div className="text-sm text-fg-dim">{run.description}</div>}
+      {running && (
+        <>
+          {run.steps.length > 0
+            ? <WorkflowStepsList steps={run.steps} />
+            : <div className="text-xs text-fg-muted">Starting…</div>}
+          <WorkflowStop sessionId={sessionId} name={run.name} />
+        </>
+      )}
+      {!running && (result
+        ? (
+          <AgentSection title={run.state === 'failed' ? 'Result — failed' : 'Result'} defaultOpen={true}>
+            <div className="text-sm text-fg-dim"><MarkdownContent content={result} /></div>
+          </AgentSection>
+        )
+        // Claude Code's own words for how it ended, when it gave any; a stop it reported no words for says so plainly.
+        // WHY stopped first: Claude Code's own summary for a stop reads 'Task "X" was stopped by the user';
+        // the approved card says what happened to the helpers' work instead.
+        : run.state === 'stopped' ? <div className="text-xs text-fg-muted">Stopped. Helpers that had finished kept their results.</div>
+        : bg?.summary ? <div className="text-xs text-fg-muted">{bg.summary}</div>
+        : null)}
+      {/* After the end, the steps stay one click away (only when this screen saw them run). */}
+      {!running && progress && run.steps.length > 0 && (
+        <AgentSection title="Steps" defaultOpen={false}>
+          <WorkflowStepsList steps={run.steps} />
+        </AgentSection>
+      )}
+      {scriptFold}
+      {tool.error && <ErrorBlock error={tool.error} />}
+    </div>
+  );
+}
+
 // --- Raw fallback ---
+
 
 function RawFallbackView({ tool }: { tool: ToolCallState }) {
   // ExitPlanMode renders its plan in a separate bubble — strip to avoid dupe.
@@ -1308,6 +1408,8 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
       case 'Agent':
       case 'Task':
         return <AgentView tool={tool} sessionId={sessionId} />;
+      case 'Workflow':
+        return <WorkflowView tool={tool} sessionId={sessionId} />;
       case 'Grep':
         return <GrepView tool={tool} />;
       case 'Glob':

@@ -3,7 +3,7 @@
 // 1. getDeviceIdentity(userData) — per-INSTALL, for LEASE coordination.
 //    userData-scoped ON PURPOSE: the dev instance and built app share ~/.claude but
 //    have separate userData, so they get distinct ids and leases coordinate them
-//    cross-process (spec §3.4). Do not "fix" this to be machine-scoped.
+//    cross-process. Do not "fix" this to be machine-scoped.
 //
 // 2. getMachineIdentity(builtAppUserData) — per-MACHINE, for the DEVICE REGISTRY.
 //    "Your devices" means physical machines, so every profile on one machine must

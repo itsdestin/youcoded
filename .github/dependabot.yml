@@ -1,6 +1,6 @@
 version: 2
 
-# Design + decisions: youcoded-dev/docs/active/specs/2026-07-23-dependabot-design.md
+# Design + decisions: youcoded-dev/docs/archive/specs/2026-07-23-dependabot-design.md
 # Cadence for every entry: weekly, max 5 open PRs, minor/patch grouped into ONE
 # PR per ecosystem; majors stay individual so a bad one is reviewed/reverted alone.
 

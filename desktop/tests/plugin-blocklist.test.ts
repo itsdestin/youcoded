@@ -22,13 +22,14 @@ const hooks = vi.hoisted(() => ({ removePluginHooks: vi.fn(async () => 0), recon
 vi.mock('../src/main/hook-reconciler', async (orig) => ({ ...(await orig<object>()), ...hooks }));
 const mcp = vi.hoisted(() => ({ removePluginMcpServers: vi.fn(async () => []), reconcileMcp: vi.fn(async () => ({})) }));
 vi.mock('../src/main/mcp-reconciler', async (orig) => ({ ...(await orig<object>()), ...mcp }));
-vi.mock('../src/main/plugin-installer', async (orig) => ({ ...(await orig<object>()), uninstallPlugin: vi.fn(async () => true) }));
+vi.mock('../src/main/plugin-installer', async (orig) => ({ ...(await orig<object>()), uninstallPlugin: vi.fn(async () => ({ ok: true })) }));
 vi.mock('../src/main/logger', () => ({ log: vi.fn() }));
 
 import { parseBlocklist, fetchBlocklist } from '../src/main/plugin-blocklist';
 import { removePluginHooksInto } from '../src/main/hook-reconciler';
 import { removeManifestEntries } from '../src/main/mcp-reconciler';
 import { LocalSkillProvider } from '../src/main/skill-provider';
+import * as installer from '../src/main/plugin-installer';
 
 const answer = (body: unknown, ok = true) => vi.fn(async () => ({ ok, json: async () => body }) as unknown as Response);
 const offline = vi.fn(async () => { throw new Error('offline'); }) as unknown as typeof fetch;
@@ -151,6 +152,18 @@ describe('LocalSkillProvider off-switch', () => {
     expect(packages['tab-tidy'].turnedOff).toBeUndefined();
   });
 
+  it('retries registering a restored plugin whose first registration failed', async () => {
+    await p.enforceBlocklist(answer({ blocked: [{ id: 'tab-tidy' }] }) as unknown as typeof fetch);
+    reg.register.mockRejectedValueOnce(new Error('settings locked'));
+    await p.enforceBlocklist(answer({ blocked: [] }) as unknown as typeof fetch);
+    expect(packages['tab-tidy'].turnedOff).toBe(true); // failed: still marked off
+    reg.register.mockClear();
+    const r = await p.enforceBlocklist(answer({ blocked: [] }) as unknown as typeof fetch);
+    expect(reg.register).toHaveBeenCalledWith({ id: 'tab-tidy', installPath: pluginDir(), version: '1.0.0' });
+    expect(r.turnedOn).toEqual(['tab-tidy']);
+    expect(packages['tab-tidy'].turnedOff).toBeUndefined();
+  });
+
   it('refuses install and update, hides it from the store, and marks it in the Library', async () => {
     await p.enforceBlocklist(answer({ blocked: [{ id: 'tab-tidy' }] }) as unknown as typeof fetch);
     expect(await p.install('tab-tidy')).toEqual({ status: 'failed', error: 'This plugin was turned off because it was found to be unsafe.' });
@@ -171,5 +184,36 @@ describe('LocalSkillProvider off-switch', () => {
     expect(reg.unregister).not.toHaveBeenCalled();
     expect(fs.existsSync(pluginDir())).toBe(true);
     delete process.env.YOUCODED_PROFILE;
+  });
+});
+
+// Card #134 round 4: Uninstall fails ONLY when a delete was attempted and the folder is still there.
+describe('LocalSkillProvider uninstall outcomes', () => {
+  let p: LocalSkillProvider; let removeEntry: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    p = new LocalSkillProvider();
+    vi.spyOn(p, 'resolveUninstallTarget').mockResolvedValue('tab-tidy');
+    removeEntry = vi.spyOn(p.configStore, 'removePluginInstall').mockImplementation(() => {});
+  });
+  it('a refused id (or a folder already gone) still clears the entry: no failure', async () => {
+    vi.mocked(installer.uninstallPlugin).mockResolvedValueOnce({ ok: false, reason: 'id-refused' });
+    expect(await p.uninstall('x')).toEqual({ type: 'plugin' });
+    expect(removeEntry).toHaveBeenCalledWith('tab-tidy');
+  });
+  it('a delete that left the folder keeps the plugin listed and says so, truthfully about Claude Code', async () => {
+    vi.mocked(installer.uninstallPlugin).mockResolvedValueOnce({ ok: false, reason: 'delete-failed', unregistered: true, detail: 'it is in use by another program' });
+    const r = await p.uninstall('x');
+    expect(r.failed).toBe('Claude Code no longer loads it, but its folder could not be deleted (it is in use by another program). Try again to finish removing it');
+    expect(r.failed).not.toMatch(/fully removed/);
+    expect(r.reload).toBe(true);
+    expect(removeEntry).not.toHaveBeenCalled();
+    vi.mocked(installer.uninstallPlugin).mockResolvedValueOnce({ ok: false, reason: 'delete-failed', unregistered: false, detail: 'it is in use by another program' });
+    const again = await p.uninstall('x');
+    expect(again.failed).toBe('its folder could not be deleted (it is in use by another program). Try again to finish removing it');
+    expect(again.reload).toBe(false);
+    // An error we cannot explain gives no reason at all, rather than a raw one.
+    vi.mocked(installer.uninstallPlugin).mockResolvedValueOnce({ ok: false, reason: 'delete-failed', unregistered: false, detail: '' });
+    expect((await p.uninstall('x')).failed).toBe('its folder could not be deleted. Try again to finish removing it');
   });
 });

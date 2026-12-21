@@ -62,6 +62,20 @@ describe('ModelPicker — a failed provider load is not "no providers set up"', 
     expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
   });
 
+  // iPhone sweep F-5: setup finished offline saved the key but the catalogue could not load.
+  it('a saved provider whose models are not loaded yet says so, never "none set up"', async () => {
+    bridge(
+      vi.fn().mockResolvedValue([{ id: 'openrouter', type: 'openrouter', label: 'OpenRouter', ready: true }]),
+      vi.fn().mockResolvedValue([]),
+    );
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+    await openPanel();
+
+    expect(await screen.findByText(/provider is saved, but its list of models could not be loaded/i)).toBeInTheDocument();
+    expect(screen.queryByText('You have not set up any model providers.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+
   it('Retry loads again, and a real empty result may then say none are set up', async () => {
     const list = vi.fn().mockRejectedValueOnce(new Error('not readable')).mockResolvedValue([]);
     bridge(list, vi.fn().mockResolvedValue([]));
@@ -763,6 +777,84 @@ describe('ModelPicker — inline layout', () => {
   });
 });
 
+// Destin (2026-12-14): clicking a filter chip with no search typed showed "No
+// favorites yet" — the chips only narrowed the favourites+bands pool, so a
+// provider whose models were never starred looked empty. A chip is a filter
+// intent: it reaches the whole catalogue, favourites still sorting first.
+describe('ModelPicker — a filter chip reaches every model, not just favourites', () => {
+  beforeEach(() => {
+    (globalThis as any).window = (globalThis as any).window ?? {};
+    localStorage.clear();
+  });
+  afterEach(() => { cleanup(); vi.restoreAllMocks(); delete (window as any).claude; });
+
+  const OR = { id: 'or', type: 'openrouter', label: 'OpenRouter', ready: true };
+
+  function modelRows(): string[] {
+    // Inline layout draws no portal marker (the rows are ordinary descendants),
+    // so the fallback is the whole body — which also covers the portaled filter
+    // popover; its chips carry no ' · ' and cannot be mistaken for model rows.
+    return [...document.querySelectorAll('button')]
+      .filter((button) => button.textContent?.includes(' · '))
+      .map((button) => button.textContent?.replace(/\s+/g, ' ').trim() ?? '');
+  }
+
+  it('a source chip lists that provider\'s unstarred models instead of "No favorites yet"', async () => {
+    (globalThis as any).window.claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn().mockResolvedValue([OR]), catalog: vi.fn().mockResolvedValue([
+        { id: '~openai/gpt-5', providerId: 'or', label: 'GPT-5' },
+        { id: '~qwen/qwen-3', providerId: 'or', label: 'Qwen 3' },
+      ]) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} defaultOpen layout="inline" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Filter and sort' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'OpenRouter' }));
+
+    // No favourites exist: before the fix this showed the favourites empty
+    // message and zero rows; both of the provider's models must be listed.
+    await waitFor(() => expect(modelRows().sort()).toEqual(['GPT-5 · OpenRouter', 'Qwen 3 · OpenRouter']));
+    expect(screen.queryByText('No favorites yet. Search for a model, then star it to keep it here.')).toBeNull();
+  });
+
+  it('keeps favourites sorting first inside a chip\'s full-provider result', async () => {
+    localStorage.setItem('youcoded-model-favorites', JSON.stringify(['or:~qwen/qwen-3']));
+    (globalThis as any).window.claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn().mockResolvedValue([OR]), catalog: vi.fn().mockResolvedValue([
+        { id: '~openai/gpt-5', providerId: 'or', label: 'GPT-5' },
+        { id: '~qwen/qwen-3', providerId: 'or', label: 'Qwen 3' },
+      ]) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} defaultOpen layout="inline" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Filter and sort' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'OpenRouter' }));
+
+    await waitFor(() => expect(modelRows()).toEqual(['Qwen 3 · OpenRouter', 'GPT-5 · OpenRouter']));
+  });
+
+  it('a chip whose filter matches nothing says so, not "No favorites yet"', async () => {
+    (globalThis as any).window.claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn().mockResolvedValue([OR]), catalog: vi.fn().mockResolvedValue([
+        // A recommended row exists (so the install has pickable models — the
+        // "no providers" block never draws), but it is not local, so the
+        // "Runs on this device" chip matches nothing.
+        { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek Pro' },
+      ]) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} defaultOpen layout="inline" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Filter and sort' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Runs on this device' }));
+
+    expect(await screen.findByText('No models match.')).toBeInTheDocument();
+    expect(screen.queryByText('No favorites yet. Search for a model, then star it to keep it here.')).toBeNull();
+  });
+});
+
 // ── The chat's model menu for a Claude Code session ─────────────────────────
 // ui-model-picker#MP-1 (Destin, 2026-09-29): a Claude Code session only ever has
 // its four models, so the menu shows them all with no search field; and "Manage
@@ -797,6 +889,18 @@ describe('ModelPicker — flat, no search (Claude Code menu)', () => {
     expect(screen.queryByRole('textbox', { name: 'Search all models' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Manage models/ }));
     expect(onManage).toHaveBeenCalled();
+  });
+
+  // Destin asked for it to scroll with the models as their final row, not sit pinned under the list.
+  it('puts Manage models inside the scrolling list, as its last row', async () => {
+    render(
+      <ModelPicker value={{ runtime: 'claude', alias: 'sonnet' }} onSelect={() => {}} includeClaude includeNative={false}
+        defaultOpen layout="flat" hideSearch onManageModels={() => {}} />,
+    );
+    const manage = await screen.findByRole('button', { name: /Manage models/ });
+    const scroller = manage.closest('.overflow-y-auto');
+    expect(scroller).not.toBeNull();
+    expect(scroller!.lastElementChild).toBe(manage);
   });
 });
 
@@ -955,5 +1059,41 @@ describe('ModelPicker — Check for new models on an empty search', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Check for new models' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: /Check for new models|Checking/ })).toBeNull());
     expect(screen.queryByText(/Couldn't reach/)).toBeNull();
+  });
+});
+
+// ── The keyboard on a phone ──────────────────────────────────────────────────
+/**
+ * Destin, 2026-12-14, on his iPhone: tapping the model search made the keyboard appear and "close" the panel. Measured on
+ * the phone, it never closed: the page does not resize for the keyboard, so the panel opened BELOW the Model button, where
+ * the keyboard then sat. The panel must be placed by the VISIBLE height (visualViewport), not the layout height.
+ */
+describe('ModelPicker — placed in the visible area when a keyboard shortens it', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+  it('opens upward when the keyboard leaves no room below the button, and moves when the visible area changes', async () => {
+    (globalThis as any).window.claude = {
+      capabilities: DESKTOP_WINDOW_CAPABILITIES,
+      providers: { list: vi.fn().mockResolvedValue([]), catalog: vi.fn().mockResolvedValue([]) },
+      models: { onDownloadProgress: () => () => {} },
+    };
+    const listeners = new Set<() => void>();
+    const vv = { height: 800, offsetTop: 0, addEventListener: (_: string, f: () => void) => listeners.add(f), removeEventListener: (_: string, f: () => void) => listeners.delete(f) };
+    Object.defineProperty(window, 'innerHeight', { value: 800, configurable: true });
+    Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true });
+    const rect = { top: 300, bottom: 340, left: 20, right: 360, width: 340, height: 40, x: 20, y: 300, toJSON: () => ({}) };
+    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(rect as DOMRect);
+    try {
+      render(<ModelPicker value={null} onSelect={() => {}} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
+      const panel = () => document.querySelector('[data-model-picker-portal]') as HTMLElement;
+      await waitFor(() => expect(panel()).not.toBeNull());
+      // Room below (800 high): the panel hangs under the button.
+      expect(panel().style.top).toBe('344px');
+      // The keyboard rises: the visible area is 380 high, so under the button is only 32px. The panel goes above it.
+      await act(async () => { vv.height = 380; listeners.forEach((f) => f()); });
+      await waitFor(() => expect(panel().style.top).toBe(''));
+      expect(panel().style.bottom).toBe('504px'); // 800 - 300 + 4
+    } finally { spy.mockRestore(); }
   });
 });

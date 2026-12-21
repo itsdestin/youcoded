@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Edit/delete build (E-1..E-6, docs/active/design/2026-09-24-doc-comments/
+// Edit/delete build (E-1..E-6, docs/archive/design/2026-09-24-doc-comments/
 // doc-comments.edit-delete.questions.answers.json): CommentCard's and
 // HighlightHoverCard's own Edit/Delete icons, inline editor and inline
 // delete-confirm (components/comments/CommentActions.tsx, shared by both).

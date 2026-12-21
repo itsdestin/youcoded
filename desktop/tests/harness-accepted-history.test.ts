@@ -1,5 +1,5 @@
 // HarnessSession's accepted-history bookkeeping (cache Stage 4, architecture doc
-// docs/active/plans/2026-09-09-cache-stage4-architecture.md → "Capture").
+// docs/archive/plans/2026-09-09-cache-stage4-architecture.md → "Capture").
 //
 // These drive a REAL HarnessSession over scripted models, because the thing
 // under test is not the bookkeeping class (accepted-history-capture.test.ts pins
@@ -173,7 +173,7 @@ describe('HarnessSession accepted history', () => {
     expect(session.firstEventForCut(1)).toBe(uuidOfText(events, 'visible partial'));
   });
 
-  it('does not start a retained plain-text assistant message at discarded reasoning', async () => {
+  it('a reply whose thinking is kept starts its retained message at that thinking', async () => {
     const model = modelFromStreams([
       () => completingStream(...reasoningChunks('r', 'secret reasoning'),
         ...textChunks('t', 'visible answer'), finishChunk('stop')),
@@ -183,8 +183,10 @@ describe('HarnessSession accepted history', () => {
     await session.send('go');
     const message = session.acceptedHistory().messages[1];
     expect(JSON.stringify(message.content)).toContain('visible answer');
-    expect(JSON.stringify(message.content)).not.toContain('secret reasoning');
-    expect(session.firstEventForCut(1)).toBe(uuidOfText(events, 'visible answer'));
+    expect(JSON.stringify(message.content)).toContain('secret reasoning');
+    const reasoning = events.find((e) => e.type === 'assistant-thinking' && e.data.text === 'secret reasoning')!;
+    // Thinking is always kept for the same model now (no setting), so it is part of the retained message and the cut point.
+    expect(session.firstEventForCut(1)).toBe(reasoning.uuid);
   });
 
   it('a steer and a rule injection each bump the revision without adding a uuid', async () => {
@@ -272,7 +274,7 @@ describe('HarnessSession accepted history', () => {
     const summary = events.find(e => e.type === 'compact-summary')!;
     expect(summary).toBeDefined();
     expect(pruned.acceptedHistory().transformation).toEqual({ kind: 'summary', summaryEventUuid: summary.uuid });
-    expect(JSON.stringify(pruned.acceptedHistory().messages)).toContain('## Goal');
+    expect(JSON.stringify(pruned.acceptedHistory().messages)).toContain('## Objective');
     expect(JSON.stringify(pruned.acceptedHistory().messages)).not.toContain('y'.repeat(20_000));
 
     const noOpEvents: TranscriptEvent[] = [];

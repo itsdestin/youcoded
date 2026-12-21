@@ -54,6 +54,8 @@ const OPEN_ASKS_MAX = 200;
 const SEEN_UUIDS_MAX = 512;
 /** Send ids a session's record remembers (the lost-send check, R5-4b). Past this the oldest are let go, and an id not found can no longer be called "not received". */
 const SENDS_MAX = 500;
+/** Workflows whose latest progress a session's record keeps for a late screen (deck C-6: two at once is rare). */
+const WORKFLOWS_KEPT = 8;
 /** Ids of sessions that ended, so a late event cannot resurrect a dead session's record. */
 const TOMBSTONES_MAX = 256;
 
@@ -160,7 +162,13 @@ export type ResumeDecision =
 /** An open prompt card, as the `session:live` event that raised it (so a screen that opens later is handed the same event). */
 type OpenPrompt = Extract<SessionLive, { kind: 'prompt-show' }>;
 
-interface OpenAsk { event: unknown; /** Claude Code closed its hook but its own menu may still wait. */ expired: boolean }
+interface OpenAsk {
+  event: unknown;
+  /** Claude Code closed its hook but its own menu may still wait. */
+  expired: boolean;
+  /** Asked from inside a helper agent (the hook payload carries `agent_id`), not by the conversation itself. */
+  fromAgent: boolean;
+}
 
 /** One entry of the fill tail: a recent push, with a streaming part's deltas merged. */
 interface TailEntry { type: string; payload: unknown; bytes: number; /** true once `payload` is this file's own clone (safe to grow). */ owned: boolean }
@@ -211,6 +219,10 @@ interface Rec {
   mediaJobs: MediaJobFact[];
   /** The `permission_mode` the newest hook event carried (Claude Code's own word), or null. Read beside the scraped mode by the media Full Auto gate. */
   hookPermissionMode: string | null;
+  /** The latest progress of each workflow this session ran (session-live `workflow`), newest last, at most WORKFLOWS_KEPT. */
+  workflows?: Map<string, unknown>;
+  /** What runs in the background now (session-live `running-work`): a chat opened later must not start out saying "finished". */
+  runningWork?: unknown;
   queueSnapshot?: import('../shared/session-live-types').SessionLiveBody & {kind:'queue'};
   /** The "Started with …" record as last published (native:session-context). WHY: a Claude Code session has no host to ask, so a fill
    *  (whose SESSION_FILL_RESET clears the screen's copy) could only get it back from here — without this the banner vanished on open. */
@@ -311,7 +323,20 @@ export class SessionRecords {
   }
 
   private screenNeedKey(rec: Rec): string {
-    return `${rec.facts.working ? 1 : 0}|${rec.runningTools.size > 0 ? 1 : 0}|${this.liveAskCount(rec)}|${rec.started ? 1 : 0}|${rec.prompts.size}|${rec.asks.size > 0 ? 1 : 0}`;
+    return `${rec.facts.working ? 1 : 0}|${rec.runningTools.size > 0 ? 1 : 0}|${this.liveAskCount(rec)}|${rec.started ? 1 : 0}|${rec.prompts.size}|${rec.asks.size > 0 ? 1 : 0}|${this.holdsMessageBox(rec) ? 1 : 0}`;
+  }
+
+  /** A question of the conversation's OWN is open (live or kept), or a password ask: Claude Code's menu for it may own the
+   *  message box, so nothing automated may type.
+   *  A helper agent's question is let through ONLY while the app's hook still holds it (not kept) AND no turn runs (card #278):
+   *  measured on CLI 2.1.327, Claude Code draws no menu for a background helper's ask while a hook holds it, so the box stays
+   *  live and the person typed straight into it. A KEPT helper ask (hook closed) is drawn over the box at once, and during a
+   *  turn the helper may be a foreground one (not measured) — both still hold, so the safety never rests on the screen
+   *  reading alone in the instant before a newly drawn menu is parsed (review of #278). */
+  private holdsMessageBox(rec: Rec): boolean {
+    if (rec.passwordAsks.size > 0) return true;
+    for (const a of rec.asks.values()) if (!a.fromAgent || a.expired || rec.facts.working) return true;
+    return false;
   }
 
   /** Asks that are really waiting on the person: a kept ask (Claude Code closed its hook) is not, the card the screen draws is a separate matter. */
@@ -330,12 +355,15 @@ export class SessionRecords {
    *  - `cards`: prompt cards open;
    *  - `permissionCard`: a permission/question/plan ask is open for this turn, LIVE OR KEPT (Claude Code closed its hook but its menu may still wait). A
    *    pop-up nobody named gets a generic card only when this is false: the menu on screen belongs to the permission card (master's popups rule).
+   *  - `holdsMessageBox`: a question of the conversation's own (live or kept) or a password ask is open; a helper agent's counts only once kept or
+   *    while a turn runs (holdsMessageBox — why). The queue
+   *    reads this, not `asking`/`permissionCard` (card #278: a background helper's question held every queued message until the next turn ended).
    * The stuck check runs only while `working && !toolRunning && !asking` — the same gate the renderer's hook used.
    */
-  screenNeed(sessionId: string): { working: boolean; toolRunning: boolean; asking: boolean; started: boolean; cards: number; permissionCard: boolean } | null {
+  screenNeed(sessionId: string): { working: boolean; toolRunning: boolean; asking: boolean; started: boolean; cards: number; permissionCard: boolean; holdsMessageBox: boolean } | null {
     const rec = this.records.get(sessionId);
     if (!rec) return null;
-    return { working: rec.facts.working, toolRunning: rec.runningTools.size > 0, asking: this.liveAskCount(rec) > 0, started: rec.started, cards: rec.prompts.size, permissionCard: rec.asks.size > 0 };
+    return { working: rec.facts.working, toolRunning: rec.runningTools.size > 0, asking: this.liveAskCount(rec) > 0, started: rec.started, cards: rec.prompts.size, permissionCard: rec.asks.size > 0, holdsMessageBox: this.holdsMessageBox(rec) };
   }
 
   /** Called whenever what `screenNeed` reports changes for a session (and once when the session is dropped). One listener: main/session-screens.ts. */
@@ -731,6 +759,9 @@ export class SessionRecords {
     if (rec.mediaAsk) out.push({ type: 'session:live', payload: { sessionId, kind: 'media-ask', ask: rec.mediaAsk } });
     // The videos being made: a window that opens now must draw their job cards (card 267 task 7).
     if (rec.mediaJobs.length) out.push({ type: 'session:live', payload: { sessionId, kind: 'media-jobs', jobs: rec.mediaJobs } });
+    // Each workflow's latest progress: a screen opened mid-run draws its steps at once (deck cc-workflows-messaging A-4).
+    for (const [toolUseId, progress] of rec.workflows ?? []) out.push({ type: 'session:live', payload: { sessionId, kind: 'workflow', toolUseId, progress } });
+    if (rec.runningWork) out.push({ type: 'session:live', payload: { sessionId, kind: 'running-work', work: rec.runningWork } });
     if (rec.inputBlockSeen) out.push({ type: 'session:live', payload: { sessionId, kind: 'input-block', block: rec.inputBlock } });
     return out;
   }
@@ -851,7 +882,9 @@ export class SessionRecords {
     const stamped = !!d.parentAgentToolUseId;
     switch (ev.type) {
       case 'user-message':
-        if (!d.text || stamped || !this.firstTime(rec, ev.uuid)) return;
+        // WHY attachedFiles counts as a message: a picture sent with no words is text '' plus its files (claude-queue-wire.ts),
+        // and it starts a turn like any other message — skipping it left the conversation reading "not working" while Claude replied.
+        if ((!d.text && !(Array.isArray(d.attachedFiles) && d.attachedFiles.length)) || stamped || !this.firstTime(rec, ev.uuid)) return;
         f.hasHistory = true;
         if (d.slashCommand) return; // a slash command starts no turn (reducer)
         // WHY before the turn facts and separate from turnUserUuid: see SessionFacts.humanUserUuid.
@@ -977,6 +1010,17 @@ export class SessionRecords {
       case 'browser-ask':
         rec.browserAsk = live.prompt && typeof live.prompt === 'object' && typeof live.prompt.id === 'string' ? (live.prompt as BrowserPrompt) : null;
         return;
+      case 'running-work':
+        if (live.work && Array.isArray(live.work.items)) rec.runningWork = live.work;
+        return;
+      case 'workflow': {
+        if (typeof live.toolUseId !== 'string' || !live.progress || typeof live.progress !== 'object') return;
+        const w = rec.workflows ?? (rec.workflows = new Map());
+        w.delete(live.toolUseId);
+        w.set(live.toolUseId, live.progress);
+        while (w.size > WORKFLOWS_KEPT) w.delete(w.keys().next().value as string);
+        return;
+      }
       default:
         return;
     }
@@ -988,7 +1032,10 @@ export class SessionRecords {
     switch (ev.type) {
       case 'PermissionRequest':
         if (rec.asks.size >= OPEN_ASKS_MAX && !rec.asks.has(id)) return;
-        rec.asks.set(id, { event: ev, expired: false });
+        // WHY fromAgent (card #278): Claude Code stamps `agent_id` on a hook only when it fires inside a helper agent
+        // (cc-dependencies.md). A background helper's question does not take the conversation's message box, so the queue
+        // must not wait on it; screenNeed reports it apart from the conversation's own questions.
+        rec.asks.set(id, { event: ev, expired: false, fromAgent: typeof asObject(ev.payload).agent_id === 'string' && asObject(ev.payload).agent_id !== '' });
         rec.facts.attention = 'ok'; // the reducer's PERMISSION_REQUEST writes ok
         return;
       case 'PasswordRequest':

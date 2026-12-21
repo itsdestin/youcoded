@@ -53,6 +53,17 @@ describe('ProviderRegistry', () => {
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
+  it('OpenRouter remembers how it was connected, shows it on the list, and keeps it across a row edit', async () => {
+    const via = async () => (await reg.list()).find((p) => p.id === 'openrouter')?.connectedVia;
+    expect(await via()).toBeUndefined(); // older connections: unknown
+    await reg.setKey('openrouter', 'sk-or-typed');
+    expect(await via()).toBe('key'); // the key window
+    await reg.setKey('openrouter', 'sk-or-browser', 'browser');
+    expect(await via()).toBe('browser'); // Sign in with OpenRouter
+    await reg.upsert({ id: 'openrouter', type: 'openrouter', label: 'OpenRouter', enabled: true });
+    expect(await via()).toBe('browser'); // an edit must not forget it
+  });
+
   it('endpointKey answers the saved key, and undefined for a provider without one or an unknown id', async () => {
     const id = await reg.upsert({ type: 'openai-compatible', label: 'Mine', baseUrl: 'https://x.example.com/v1', enabled: true });
     expect(await reg.endpointKey(id)).toBeUndefined();
@@ -143,10 +154,16 @@ describe('ProviderRegistry', () => {
   // attached to THIS branch only, and pricing.ts is emphatic that a provider
   // which reports nothing must read as nothing rather than as $0 — so a stray
   // extractor on a provider that never fills it in would be worse than none.
-  it('openrouter asks the SDK to read the provider’s own cost off the wire', async () => {
+  it('openrouter uses the official plug-in, which reports the provider’s own cost itself', async () => {
     await reg.setKey('openrouter', 'sk-or-abc');
     const model = await reg.languageModel({ providerId: 'openrouter', modelId: 'openai/gpt-4o' });
-    expect((model as any).config.metadataExtractor).toBe(openRouterCostExtractor);
+    // The plug-in (not createOpenAICompatible) so reasoning_details round-trip; it needs no metadata extractor.
+    expect(model.constructor.name).toBe('OpenRouterChatLanguageModel');
+    expect((model as any).config.metadataExtractor).toBeUndefined();
+    // Request headers are unchanged: the key plus the attribution headers we always sent.
+    const headers = (model as any).config.headers();
+    expect(headers.Authorization).toBe('Bearer sk-or-abc');
+    expect(headers['X-Title']).toBeDefined();
   });
 
   // A custom endpoint DOES carry an extractor since 2026-10-20 — the one that
@@ -483,7 +500,7 @@ describe('ProviderRegistry', () => {
     }
 
     /** A Responses-API SSE body in the shapes the Phase 0 probe recorded
-     *  (docs/active/investigations/2026-09-05-chatgpt-phase0-findings.md):
+     *  (docs/archive/investigations/2026-09-05-chatgpt-phase0-findings.md):
      *  response.created → output_item.added → output_text.delta →
      *  output_item.done → response.completed with the usage block. */
     function responsesStream(o: { text?: string; toolCall?: { name: string; args: string } }): string {

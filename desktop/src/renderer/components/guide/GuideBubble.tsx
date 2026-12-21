@@ -8,7 +8,7 @@
 // on 2026-09-04. Here the tail points RIGHT, at the buddy, instead of up at a
 // control; a ringed control (GuideRing) does the pointing at the screen.
 //
-// Design: docs/active/specs/2026-09-10-first-run-guide-design.md §3.
+// Design: docs/archive/specs/2026-09-10-first-run-guide-design.md §3.
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { OverlayPanel, CONTENT_Z } from '../overlays/Overlay';
@@ -74,8 +74,7 @@ export default function GuideBubble({ eyebrow, children, buttons, pose, label, o
             borderRadius: 'var(--radius-lg)',
           }}
         >
-          {/* WHY: drop the spaced-caps eyebrow (labels batch, guide: no
-              spaced capitals). Kept a plain span, not SectionLabel — this
+          {/* WHY: sentence case, no spaced capitals (design guide). Kept a plain span, not SectionLabel — this
               sits on the bubble's accent fill, not the muted-grey surfaces
               SectionLabel assumes. */}
           {/* WHY the ✕ (decisions "Applied from earlier rules": the guided tour gets a ✕;

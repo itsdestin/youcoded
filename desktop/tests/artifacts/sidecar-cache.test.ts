@@ -16,7 +16,7 @@ import sample from '../../../shared-fixtures/artifacts/sample-sidecar.json';
 // burst those parses pile up — the core dump held 477 copies ≈ 3.0 GB. The
 // shared read below bounds that to ONE parsed copy per project, however many
 // callers ask at once, and to ZERO extra parses after a write the app itself
-// just made. Full evidence: docs/active/investigations/2026-08-27-artifacts-sidecar-oom-crash.md.
+// just made. Full evidence: docs/archive/investigations/2026-08-27-artifacts-sidecar-oom-crash.md.
 
 const sidecarReads = (spy: { mock: { calls: unknown[][] } }) =>
   spy.mock.calls.filter((c) => String(c[0]).endsWith('artifacts.json')).length;

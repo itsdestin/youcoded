@@ -1,7 +1,7 @@
 // The Browser tools for NATIVE sessions — thin adapters. Names, schemas and
 // descriptions come from assistant-browser/browser-tool-specs.ts and the work
 // happens in the Browser's worker (browser-tool-runners.ts), so a native session
-// and a Claude Code session get the same results byte for byte (spec §2).
+// and a Claude Code session get the same results byte for byte.
 //
 // Conditional (CONDITIONAL_TOOL_NAMES): attached by harness-session.ts's
 // syncBrowserTools only when the host injected `services.browser` (desktop),

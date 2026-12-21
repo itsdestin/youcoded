@@ -1,11 +1,12 @@
-import { execFile, execSync, spawn, ExecFileOptions } from 'child_process';
+import { claudeBox } from './claude-box';
+import { execFile, execSync, spawn, ExecFileOptions, type ChildProcess } from 'child_process';
 import { promisify } from 'util';
 import os from 'os';
 import path from 'path';
 import fs from 'fs';
 import https from 'https';
-import crypto from 'crypto';
 import { log } from './logger';
+import { sha256Hex } from './file-digest';
 
 /**
  * ANSI CSI/OSC/SGR stripper.
@@ -93,20 +94,20 @@ export interface DetectionResult {
 
 // WHY 22 (2026-10-03): Node 20 stopped getting security fixes in April 2026. 22 is supported to
 // April 2027 and still runs on macOS 11+ — Node 24 needs macOS 13.5, which would strand older Macs.
-// WHY 22.23.4 (2026-10-30): security release of the 22 line (Brotli decoder fix); hashes re-copied from its SHASUMS256.txt.
-const NODE_VERSION = 'v22.23.4';
+// WHY 22.24.0 (2026-12-19): newest security release of the 22 line; hashes re-copied from its SHASUMS256.txt.
+const NODE_VERSION = 'v22.24.0';
 // From https://nodejs.org/dist/<NODE_VERSION>/SHASUMS256.txt — bump together.
 const NODE_WIN_SHA256 = {
-  x64: 'cbc74b5e0982c9dbb41525fd8fb5dcd32fbee237863f7829072f4639a1ce5f20',
-  arm64: 'a8b8cd79cbbb3062435f449591d98dd63730bbbf30ce2d7cc3a6376c236cb111',
+  x64: '4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366',
+  arm64: '05f458a6f16a9f035b1ee8e007416892b081fc3e3ce89f8f60feba99a8efae61',
 } as const;
 // WHY checked on macOS/Linux too: the tarball used to be unpacked without any check, so a
 // corrupted or tampered download became the Node every Claude Code session runs.
 const NODE_TARBALL_SHA256: Record<string, string> = {
-  'darwin-arm64': 'c9e1dbc748b33ed2d14f42445191ecaf14c56259c7a9a26d0042c49ec2b66428',
-  'darwin-x64': 'efcc2b0db6f94bf53eddb038fe2b370277a042bd29e4f19b8f8e23598795b819',
-  'linux-arm64': 'f7a1e486dbc8b286847815b477d4fb5e9fb963ed4489c3e1588853d685f589f9',
-  'linux-x64': 'b8492284c76a54baf58d61668dd0e41ee0fc98adabf9503d30f05d08f55b4406',
+  'darwin-arm64': '3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b',
+  'darwin-x64': 'c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741',
+  'linux-arm64': 'c43161714546e5d65752727747aa2cec49248b03429bc26d406a8c1b097cee85',
+  'linux-x64': '041b90ba23e6cdf953295aa9eb437e4eba1e161eb492d52b63c1860ae428a463',
 };
 // Pinned, NOT "latest": the download URL interpolates the version into the
 // asset filename (gh_<ver>_macOS_arm64.zip), so there is no /latest/ URL that
@@ -148,7 +149,7 @@ function userLocalNodeDir(): string {
  * tarball extraction, which uses `--strip-components=1` into `userLocalNodeDir()`
  * and would clobber anything else living there on a Node reinstall.
  */
-function userLocalToolsBinDir(): string {
+export function userLocalToolsBinDir(): string {
   return path.join(youcodedDataDir(), 'bin');
 }
 
@@ -166,12 +167,15 @@ function userLocalToolsBinDir(): string {
 // GitHub release (`gh api repos/git-for-windows/git/releases/latest`).
 // ---------------------------------------------------------------------------
 
+// WHY 2.56.1.2 (2026-12-19): 2.56.1 fixed seven security flaws. The fourth number is Git for Windows' own respin
+// (tag .windows.2); it is part of the download's file name. Keep `version` on the line right after the brace:
+// scripts/security-watch.mjs reads it there.
 const PORTABLE_GIT = {
-  version: '2.56.0',
-  tag: 'v2.56.0.windows.1',
+  version: '2.56.1.2',
+  tag: 'v2.56.1.windows.2',
   sha256: {
-    x64: 'eceb5e061aa90df2f69ddd3e90f0030e1b8037a7829934bc40e4be1caa1accc1',
-    arm64: 'edd9bd32aefa5d2bd4b938c38c18ceca306a7f6b29a6951cd6a4bb16d9d28d8f',
+    x64: '61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391',
+    arm64: '6f417e0941afd7fb2db81ffea2984bb77b8df23e595cb183bc38fb3b6d43e30e',
   },
 } as const;
 
@@ -209,17 +213,6 @@ async function pathExists(p: string): Promise<boolean> {
   try { await fs.promises.access(p); return true; } catch { return false; }
 }
 
-/** SHA-256 of a file, as lowercase hex, without reading it all into memory. */
-function sha256File(file: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    fs.createReadStream(file)
-      .on('data', (chunk) => hash.update(chunk))
-      .on('end', () => resolve(hash.digest('hex')))
-      .on('error', reject);
-  });
-}
-
 /** Download, verify and unpack portable Git. Windows only. */
 async function installPortableGit(): Promise<void> {
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
@@ -233,7 +226,7 @@ async function installPortableGit(): Promise<void> {
   try {
     // WHY verify: we are about to RUN this file. A pinned hash means a swapped
     // or corrupted download is refused instead of executed.
-    const actual = await sha256File(tmp);
+    const actual = await sha256Hex(tmp);
     if (actual !== PORTABLE_GIT.sha256[arch]) {
       throw new Error('The Git download did not match its expected fingerprint. Check your connection and try again.');
     }
@@ -322,7 +315,7 @@ function prependToProcessPath(dir: string): void {
  * interactive shells (and PTY sessions the app spawns) see the new bin dir.
  * Best-effort — failures on any single file are logged, not fatal.
  */
-function persistPathToShellProfiles(dir: string): void {
+export function persistPathToShellProfiles(dir: string): void {
   if (process.platform === 'win32') return;
   const home = os.homedir();
   const bashLine = `export PATH="${dir}:$PATH"`;
@@ -337,11 +330,21 @@ function persistPathToShellProfiles(dir: string): void {
   const usesFish =
     (process.env.SHELL ?? '').endsWith('/fish') || fs.existsSync(fishConfig);
 
-  const targets: Array<{ file: string; line: string }> = [
-    { file: path.join(home, '.zshrc'), line: bashLine },
-    { file: path.join(home, '.bash_profile'), line: bashLine },
-    { file: path.join(home, '.bashrc'), line: bashLine },
-  ];
+  // WHY: creating ~/.bash_profile (or ~/.bash_login) when absent makes login
+  // bash stop reading ~/.profile, silently dropping the user's own PATH,
+  // aliases and ~/.bashrc. So bash files are only appended to when they exist;
+  // if no file login bash reads exists, we create ~/.profile instead (bash
+  // reads it, and it shadows nothing). ~/.zshrc shadows nothing, so it is still
+  // created for zsh users (macOS default, or $SHELL is zsh) — zsh never reads
+  // ~/.profile.
+  const h = (n: string) => path.join(home, n);
+  const usesZsh = process.platform === 'darwin' || (process.env.SHELL ?? '').endsWith('/zsh');
+  const bashLoginFile = ['.bash_profile', '.bash_login', '.profile'].map(h).find((f) => fs.existsSync(f));
+  const targets: Array<{ file: string; line: string }> = [];
+  if (usesZsh || fs.existsSync(h('.zshrc'))) targets.push({ file: h('.zshrc'), line: bashLine });
+  // The one file login bash actually reads (created as ~/.profile if none).
+  targets.push({ file: bashLoginFile ?? h('.profile'), line: bashLine });
+  if (fs.existsSync(h('.bashrc'))) targets.push({ file: h('.bashrc'), line: bashLine });
   if (usesFish) {
     targets.push({ file: fishConfig, line: `set -gx PATH "${dir}" $PATH` });
   }
@@ -350,7 +353,10 @@ function persistPathToShellProfiles(dir: string): void {
     try {
       let existing = '';
       try { existing = fs.readFileSync(file, 'utf8'); } catch { /* file doesn't exist — that's fine */ }
-      if (existing.includes(PATH_MARKER)) continue;
+      // WHY: skip only when THIS folder's line is already there. The marker is
+      // shared by every folder we add, so checking it alone made the GitHub CLI
+      // folder get skipped after Node's setup had already written the marker.
+      if (existing.includes(line)) continue;
       // mkdir -p the parent so ~/.config/fish/ is created for a fish user who
       // has never written a config.fish. No-op for the home-dir profiles.
       fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -588,40 +594,84 @@ export function resolveCommand(cmd: string): string {
 }
 
 /**
- * Download a file via HTTPS, following 301/302 redirects.
+ * Download a file via HTTPS, following redirects (301/302/307/308).
  * Returns a Promise that resolves when writing is complete.
  */
-function downloadFile(url: string, dest: string): Promise<void> {
+// WHY exported: lets tests drive it with a fake connection.
+export function downloadFile(url: string, dest: string): Promise<void> {
+  // WHY: if the connection goes quiet this long, give up instead of spinning forever.
+  const STALL_MS = 60_000;
+  const MAX_REDIRECTS = 5;
   return new Promise((resolve, reject) => {
-    const request = (targetUrl: string) => {
-      https.get(targetUrl, (res) => {
-        // Follow redirects
-        if (
-          (res.statusCode === 301 || res.statusCode === 302) &&
-          res.headers.location
-        ) {
-          request(res.headers.location);
-          return;
-        }
+    let settled = false;
+    // WHY: every failure path ends here so the half-written file is removed and the
+    // promise always settles exactly once.
+    let current: fs.WriteStream | undefined; // the open download file, so a late request error (a stall mid-body) cleans it up the same way
+    const fail = (err: Error, file: fs.WriteStream | undefined = current) => {
+      if (settled) return;
+      settled = true;
+      // WHY wait for the stream's close (CI 2026-12-13, prerequisite-download test): a write stream opens its file
+      // asynchronously, so unlinking right away can run BEFORE the open and the open then recreates the half-written
+      // file. destroy() finishes any pending open before 'close', so unlinking there always removes it.
+      if (file && !file.closed) { file.once('close', () => fs.unlink(dest, () => {})); file.destroy(); }
+      else fs.unlink(dest, () => {}); // best-effort cleanup
+      reject(err);
+    };
+    const request = (targetUrl: string, hops: number) => {
+      let req: ReturnType<typeof https.get>;
+      try {
+        req = https.get(targetUrl, { timeout: STALL_MS }, (res) => {
+          const code = res.statusCode;
+          if ((code === 301 || code === 302 || code === 307 || code === 308) && res.headers.location) {
+            res.resume(); // drop the redirect body
+            if (hops >= MAX_REDIRECTS) {
+              fail(new Error(`Too many redirects downloading ${url}`));
+              return;
+            }
+            let next: string;
+            try {
+              // WHY: a relative Location would otherwise make https.get throw inside this callback.
+              next = new URL(res.headers.location, targetUrl).toString();
+            } catch (err) {
+              fail(err as Error);
+              return;
+            }
+            request(next, hops + 1);
+            return;
+          }
 
-        if (res.statusCode !== 200) {
-          reject(new Error(`HTTP ${res.statusCode} downloading ${targetUrl}`));
-          return;
-        }
+          if (code !== 200) {
+            res.resume();
+            fail(new Error(`HTTP ${code} downloading ${targetUrl}`));
+            return;
+          }
 
-        const file = fs.createWriteStream(dest);
-        res.pipe(file);
-        file.on('finish', () => {
-          file.close(() => resolve());
+          const file = fs.createWriteStream(dest);
+          current = file;
+          // WHY: a mid-download connection reset is emitted on the response; with no
+          // listener it crashed the main process.
+          res.on('error', (err) => fail(err, file));
+          res.on('aborted', () => fail(new Error('Download connection was interrupted'), file));
+          res.pipe(file);
+          file.on('finish', () => {
+            file.close(() => {
+              if (settled) return;
+              settled = true;
+              resolve();
+            });
+          });
+          file.on('error', (err) => fail(err));
         });
-        file.on('error', (err) => {
-          fs.unlink(dest, () => {}); // best-effort cleanup
-          reject(err);
-        });
-      }).on('error', reject);
+      } catch (err) {
+        fail(err as Error);
+        return;
+      }
+      // WHY: idle timeout covers stalls before and during the body.
+      req.on('timeout', () => req.destroy(new Error(`Download stalled: ${targetUrl}`)));
+      req.on('error', fail);
     };
 
-    request(url);
+    request(url, 0);
   });
 }
 
@@ -668,6 +718,14 @@ export async function detectGit(): Promise<DetectionResult> {
 
 /** Detect Claude Code CLI. */
 export async function detectClaude(): Promise<DetectionResult> {
+  // On an iPhone, Claude Code lives in the box, which installs it itself (claude-box.ts): ask it there.
+  const box = claudeBox();
+  if (box) {
+    try {
+      const version = (await box.runClaude(['--version'])).stdout.trim();
+      return { installed: true, version, path: 'claude' };
+    } catch (err) { return { installed: false, error: String(err) }; }
+  }
   // Resolve via PATH first (covers npm/global installs and a propagated PATH).
   // Fall back to the native installer's known absolute path so a brand-new
   // install is recognized even when its bin dir hasn't propagated to this
@@ -695,9 +753,9 @@ export async function detectClaude(): Promise<DetectionResult> {
 /** Detect whether Claude Code is authenticated. */
 export async function detectAuth(): Promise<DetectionResult> {
   try {
-    const claudePath = resolveClaudeCommand();
-    const { stdout } = await runCommand(claudePath, ['auth', 'status']);
-    // claude auth status exits 0 even when not logged in — parse the JSON
+    const box = claudeBox();
+    const { stdout } = box ? await box.runClaude(['auth', 'status']) : await runCommand(resolveClaudeCommand(), ['auth', 'status']);
+    // claude auth status prints JSON either way (older CLIs exit 0 when logged out, newer exit 1 — see the catch)
     const parsed = JSON.parse(stdout.trim());
     if (parsed.loggedIn === true) {
       log('INFO', 'prereq', 'Auth status: authenticated', { email: parsed.email });
@@ -705,6 +763,12 @@ export async function detectAuth(): Promise<DetectionResult> {
     }
     return { installed: false, error: 'Not logged in' };
   } catch (err) {
+    // WHY: newer CLIs (2.1.327) exit 1 when logged out, so the JSON rides on the error.
+    // Same answer as above, not a raw "Command failed" string.
+    const out = (err as { stdout?: unknown } | null)?.stdout;
+    if (typeof out === 'string') {
+      try { if (JSON.parse(out.trim()).loggedIn === false) return { installed: false, error: 'Not logged in' }; } catch { /* not JSON: fall through */ }
+    }
     return { installed: false, error: String(err) };
   }
 }
@@ -776,7 +840,7 @@ export async function installNode(): Promise<{ success: boolean; error?: string 
       const tmpZip = path.join(os.tmpdir(), zipName);
       await downloadFile(`https://nodejs.org/dist/${NODE_VERSION}/${zipName}`, tmpZip);
       try {
-        if ((await sha256File(tmpZip)) !== NODE_WIN_SHA256[arch]) {
+        if ((await sha256Hex(tmpZip)) !== NODE_WIN_SHA256[arch]) {
           throw new Error('The Node.js download did not match its expected fingerprint. Check your connection and try again.');
         }
         const installDir = userLocalNodeDir();
@@ -824,7 +888,7 @@ export async function installNode(): Promise<{ success: boolean; error?: string 
         `https://nodejs.org/dist/${NODE_VERSION}/${tarName}`,
         tmpTar,
       );
-      if ((await sha256File(tmpTar)) !== NODE_TARBALL_SHA256[`${process.platform}-${arch}`]) {
+      if ((await sha256Hex(tmpTar)) !== NODE_TARBALL_SHA256[`${process.platform}-${arch}`]) {
         fs.unlink(tmpTar, () => {});
         return { success: false, error: 'The Node.js download did not match its expected fingerprint. Check your connection and try again.' };
       }
@@ -928,6 +992,10 @@ export async function ensureNode(): Promise<{ success: boolean; error?: string }
   // WHY remember a found Node: this runs before EVERY Claude Code / Terminal
   // session start, and detectNode spawns `node --version` each time.
   if (nodeFound) return { success: true };
+  // WHY (iPhone, build 20: "Node.js is needed for this kind of session and couldn't be installed"): Node is wanted
+  // here to run the session's worker program and Claude Code's helpers. With the box (claude-box.ts) the worker is a
+  // thread of the app and the box has its own Node, so there is nothing to find or install on the phone.
+  if (claudeBox()) return { success: true };
   if ((await detectNode()).installed) { nodeFound = true; return { success: true }; }
   if (!nodeInstallInFlight) {
     nodeInstallInFlight = installNode()
@@ -1051,7 +1119,7 @@ export async function installGhUserLocal(): Promise<{ success: boolean; error?: 
 
       // Check the fingerprint BEFORE anything is unpacked or run.
       const expected = GH_ARCHIVE_SHA256[`${stem}.${ext}`];
-      if (!expected || (await sha256File(archivePath)) !== expected) {
+      if (!expected || (await sha256Hex(archivePath)) !== expected) {
         fs.unlink(archivePath, () => {});
         return {
           success: false,
@@ -1133,7 +1201,7 @@ export async function installGhUserLocal(): Promise<{ success: boolean; error?: 
  * Bootstrap shape (verified 2026-04-28):
  * - https://claude.ai/install.ps1 → bootstrap.ps1 → downloads claude-<v>-<plat>.exe
  *   from downloads.claude.ai → runs `claude install` to wire up PATH (HKCU).
- * - https://claude.ai/install.sh → bootstrap.sh → same shape for POSIX.
+ * - https://claude.ai/install.sh → its POSIX bootstrap script → same shape for POSIX.
  * Both bootstraps are non-interactive, require no admin/sudo, and exit 0 on
  * success / 1 on failure with a descriptive message on stderr.
  */
@@ -1203,6 +1271,13 @@ async function runClaudeBootstrap(): Promise<void> {
 const CLAUDE_INSTALL_LOCK_RETRIES = 3;
 
 export async function installClaude(): Promise<{ success: boolean; error?: string }> {
+  // WHY (iPhone): the box installs Claude Code itself as it starts (claude-box.ts). This is the one place a fresh
+  // phone's box is started for setup ("Log in with Claude", Destin 2026-12-13): installing is that start.
+  const box = claudeBox();
+  if (box) {
+    try { await box.ensure(); return { success: true }; }
+    catch (e) { return { success: false, error: String((e as Error)?.message ?? e) }; }
+  }
   try {
     log('INFO', 'prereq', 'Installing Claude Code via native installer...');
 
@@ -1266,6 +1341,29 @@ export async function installClaude(): Promise<{ success: boolean; error?: strin
 }
 
 
+/** What a running login hands back. `waitForUrl` settles as soon as the link is printed, the CLI
+ *  quits, or `timeoutMs` passes — whichever comes first (null when no link). */
+export interface OAuthLogin {
+  readonly url: string | null;
+  kill: () => void;
+  onExit: (cb: (code: number | null) => void) => void;
+  waitForUrl: (timeoutMs: number) => Promise<string | null>;
+}
+
+/** Where system Node can read pty-worker.js. WHY it decides by looking, not by a flag (1.3.4 bug):
+ *  the installed app keeps this file inside `app.asar`, which only Electron can read, plus a readable
+ *  copy in `app.asar.unpacked`. The path used to switch only when the caller passed `isPackaged`;
+ *  "Sign in again" (claude-sign-in.ts, 1.3.4) never passed it, so in every installed app the worker
+ *  could not start and people saw "Could not get login URL from Claude Code." Checking for the
+ *  unpacked copy needs no Electron (this module also loads in the native runtime and on Android,
+ *  where there is no asar and the plain path is right) and no caller can forget it. */
+export function resolvePtyWorkerPath(dir: string = __dirname, exists: (p: string) => boolean = fs.existsSync): string {
+  const workerPath = path.join(dir, 'pty-worker.js');
+  const unpacked = workerPath.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
+  return unpacked !== workerPath && exists(unpacked) ? unpacked : workerPath;
+}
+
+
 /**
  * Start OAuth login by spawning `claude auth login` inside a PTY.
  *
@@ -1281,28 +1379,30 @@ export async function installClaude(): Promise<{ success: boolean; error?: strin
  * The CLI process is kept alive — it waits for the OAuth callback.
  * Call pollAuthStatus() to detect when login completes.
  */
-// WHY `isPackaged` is a parameter (2026-09-29 one-core R1): this module is imported by the native
-// runtime (ClaudeAccount uses resolveCommand), and the runtime must load without Electron. The
-// one caller, first-run.ts, already runs inside Electron and passes `app.isPackaged`.
-export function startOAuthLogin(isPackaged = false): { url: string | null; kill: () => void } {
+export function startOAuthLogin(): OAuthLogin {
   const claudePath = resolveClaudeCommand();
-
-  // Locate pty-worker.js the same way SessionManager does — in packaged builds
-  // it lives under app.asar.unpacked/ so the system node can read it.
-  let workerPath = path.join(__dirname, 'pty-worker.js');
-  if (isPackaged) {
-    const unpacked = workerPath.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
-    if (fs.existsSync(unpacked)) workerPath = unpacked;
-  }
+  const workerPath = resolvePtyWorkerPath();
   let nodePath = 'node';
   try { if (whichSync) nodePath = whichSync('node'); } catch { /* use bare 'node' */ }
 
-  const worker = spawn(nodePath, [workerPath], {
+  // On an iPhone the sign-in runs in the box, on the same kind of worker a session there uses (claude-box.ts).
+  const box = claudeBox();
+  const worker = box ? box.startWorker(`sign-in-${Date.now()}`) as ChildProcess : spawn(nodePath, [workerPath], {
     stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
     windowsHide: true,
   });
 
   let authUrl: string | null = null;
+  // WHY (card #236): the sign-in-again flow needs to know the login finished cleanly, because an
+  // expired login still reads "signed in" to `claude auth status`.
+  const exitListeners: Array<(code: number | null) => void> = [];
+  // WHY (sign-in fix): callers used to sleep a fixed 1.5 s and then read `url`; a slow CLI start
+  // (cold boot, just updated) printed the link later and the sign-in failed although it was fine.
+  // `link` settles ONCE: with the link the moment it is printed, or null as soon as the process is
+  // gone (it can never print one after that). Later settles are no-ops.
+  let settleLink: (url: string | null) => void = () => {};
+  const link = new Promise<string | null>((r) => { settleLink = r; });
+  const gone = () => settleLink(null);
   let buffer = '';                 // accumulated stdout (ANSI-stripped) for regex matches across chunks
   const DIAG_MAX = 2000;           // cap diagnostic log volume
   let diagBuf = '';
@@ -1317,7 +1417,11 @@ export function startOAuthLogin(isPackaged = false): { url: string | null; kill:
 
   worker.on('error', (err) => {
     log('ERROR', 'prereq', 'OAuth worker spawn failed', { error: String(err) });
+    gone(); // a worker that could not start will never print a link — don't wait out the cap
   });
+  // WHY 'close', not 'exit': 'close' fires after the worker's output is fully delivered, so a link
+  // printed just before it quit has already settled `link` and is not lost.
+  worker.on('close', gone);
 
   worker.on('message', (msg: any) => {
     if (msg.type === 'data') {
@@ -1329,9 +1433,12 @@ export function startOAuthLogin(isPackaged = false): { url: string | null; kill:
         if (m) {
           authUrl = m[0];
           log('INFO', 'prereq', 'OAuth URL captured', { url: authUrl });
+          settleLink(authUrl);
         }
       }
     } else if (msg.type === 'exit') {
+      gone(); // the CLI quit (its earlier output arrived first, so a printed link already counted)
+      for (const cb of exitListeners) { try { cb(typeof msg.exitCode === 'number' ? msg.exitCode : null); } catch { /* a listener must not break the worker */ } }
       log('WARN', 'prereq', 'OAuth CLI exited', {
         exitCode: msg.exitCode,
         authUrlCaptured: Boolean(authUrl),
@@ -1359,6 +1466,12 @@ export function startOAuthLogin(isPackaged = false): { url: string | null; kill:
 
   return {
     get url() { return authUrl; },
+    onExit: (cb: (code: number | null) => void) => { exitListeners.push(cb); },
+    waitForUrl: (timeoutMs: number) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const cap = new Promise<null>((r) => { timer = setTimeout(() => r(null), timeoutMs); });
+      return Promise.race([link, cap]).finally(() => clearTimeout(timer));
+    },
     kill: () => {
       try { worker.send({ type: 'kill' }); } catch {}
       try { worker.kill(); } catch {}

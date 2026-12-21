@@ -19,8 +19,8 @@ export interface InteractivePrompt {
   title: string;
   description?: string; // Contextual text explaining the prompt (e.g., resume trade-offs)
   // `input` is the keystroke(s) that pick this option — a bare digit for CC's
-  // numbered menus. `submitInput` is a rare SECOND write (Android's native
-  // detector / older builds only); arrows and `\r` must never share one write.
+  // numbered menus. `submitInput` is a rare SECOND write (older builds' state
+  // only; nothing in this build creates it); arrows and `\r` must never share one write.
   // `pick` = a menu with no printed numbers: answered by verified navigation
   // (state/ink-menu-driver.ts), never by a fixed keystroke. See
   // parser/ink-select-parser.menuToButtons.
@@ -48,7 +48,9 @@ export type AssistantTurnSegment =
       // Native runtime streams text as per-token deltas merged by partId
       // (same semantics as reasoning). CC's transcript path sends whole
       // blocks with no partId — those keep appending as separate segments.
-      partId?: string; sourceUuid?: string; sourceTimestamp?: number; lastSourceUuid?: string; lastSourceTimestamp?: number }
+      partId?: string; sourceUuid?: string; sourceTimestamp?: number; lastSourceUuid?: string; lastSourceTimestamp?: number;
+      /** Claude Code's error label when CC wrote this text itself (card #236). */
+      apiError?: string }
   // Reasoning / extended-thinking content with a text payload. The native
   // harness (Phase 2) streams these for thinking models; CC's transcript
   // path may also carry thinking text in future. Rendered as a collapsible
@@ -123,6 +125,12 @@ export interface AssistantTurn {
  *  predicate: a minted turn the gates drop, or a droppable turn that mints,
  *  is exactly the divergence that shipped the empty_response footer as dead
  *  code once (PR #324 review). */
+/** Endings where the task is not done and the chat offers Keep going (the same row as the step limit):
+ *  the step limit, a reply cut off at its length limit, thinking that used the whole allowance, an empty reply. */
+export function canKeepGoing(reason: string | null | undefined): boolean {
+  return reason === 'max_steps' || reason === 'max_tokens' || reason === 'thinking_exhausted' || reason === 'empty_response';
+}
+
 export function abnormalStopReason(reason: string | null | undefined): boolean {
   return !!reason && reason !== 'end_turn';
 }
@@ -267,7 +275,10 @@ export type TimelineEntry =
   // bubble, so a note can never outlive the doubt it describes.
   // `sendTransport: 'queue'` = a Claude Code send handed to the host queue (never given the terminal's retry Enter); `boundUuid` = the transcript line the
   // host says it became, so the bubble is confirmed by identity even when Claude Code recorded different words.
-  | { kind: 'user'; message: ChatMessage; pending?: boolean; injected?: string; injectedMeta?: InjectedMeta; uuid?: string; sendId?: string; sendTransport?: 'direct' | 'pty' | 'queue'; boundUuid?: string; sendNote?: 'unsure' | 'not-sent'; sendNoteDismissed?: boolean; sendRefused?: true }
+  // `sendStale` (2026-11-18): the screen gave up waiting for this bubble's echo (stale-sends.ts). It stays pending, so a late echo still
+  // confirms it, but it is no longer held at the bottom under every later reply (appendAbovePending). `sentAfterTurn`: the reply it was
+  // drawn after ('' = none), where a settled bubble goes back to (local-user-message.ts).
+  | { kind: 'user'; message: ChatMessage; pending?: boolean; injected?: string; injectedMeta?: InjectedMeta; uuid?: string; sendId?: string; sendTransport?: 'direct' | 'pty' | 'queue'; boundUuid?: string; sendNote?: 'unsure' | 'not-sent'; sendNoteDismissed?: boolean; sendRefused?: true; sendStale?: true; sendAccepted?: true; sentAfterTurn?: string }
   | { kind: 'assistant-turn'; turnId: string; afterMarkerId?: string }
   | { kind: 'prompt'; prompt: InteractivePrompt }
   // /cost and /usage render a snapshot card inline. Permanent (not dismissible).
@@ -282,7 +293,15 @@ export type TimelineEntry =
   // Spinner card while /compact (or resume-from-summary) is running
   | { kind: 'compacting'; id: string; startedAt: number }
   // /copy picker when the target turn has multiple copyable blocks
-  | { kind: 'copy-picker'; id: string; options: CopyPickerOption[] };
+  | { kind: 'copy-picker'; id: string; options: CopyPickerOption[] }
+  // "Couldn't compact / clear this conversation" card (waiting-notice T4). DATA ONLY: the words and the Try again button are drawn
+  // by the renderer from `op`, so the entry holds nothing that cannot be serialised. `detail` is the computer's own reason, shown only
+  // folded under "Details". On screen only: it is never written to the record and never copied between screens (serializeChatState).
+  | { kind: 'control-failure'; id: string; op: ControlFailureOp; why?: ControlFailureWhy; detail?: string };
+
+export type ControlFailureOp = 'compact' | 'clear';
+/** The two compact failures with their own approved sentence; anything else is the plain "Couldn't …" line. */
+export type ControlFailureWhy = 'summary-failed' | 'interrupted';
 
 export interface SessionChatState {
   timeline: TimelineEntry[];
@@ -513,6 +532,15 @@ export interface SessionChatState {
   browserAsk?: import('../../shared/browser-types').BrowserPrompt | null;
   /** The media money card this conversation is waiting on (host's `session:live media-ask`, card #267), or null/absent = none. Every window and a phone draw the same card from it. */
   mediaAsk?: import('../../shared/media-types').MediaAskFact | null;
+  /** What became of each message Claude sent to another session, by SendMessage's `msg_id` (state/peer-delivery-fact.ts).
+   *  A map, not a field on the card: a newer history page's notice can arrive before the older page holding the card. Absent = none. */
+  peerDeliveries?: Record<string, import('../../shared/peer-delivery').PeerDeliveryState>;
+  /** Each workflow's latest progress, by its Workflow call's id (host's `session:live workflow`). Live only: a finished
+   *  workflow's card reads its result from ccBackground. Absent = none seen. */
+  workflowRuns?: Record<string, import('../../shared/workflow-plan').WorkflowProgress>;
+  /** What Claude Code has running in the background now (host's `session:live running-work`, state/running-work-fact.ts),
+   *  whether or not its card is loaded. Absent = the computer has not said (a native chat, or an older Claude Code). */
+  runningWork?: import('../../shared/running-work').RunningWork;
 }
 
 export function createSessionChatState(): SessionChatState {
@@ -565,10 +593,18 @@ export type ChatAction =
   | { type: 'CHAT_STATE_SEEDED'; sessions: SerializedChatState }
   /** A session is about to be filled from a fresh page (main/session-open.ts): start it over, keeping rows this screen queued. */
   | { type: 'SESSION_FILL_RESET'; sessionId: string }
+  /** /compact or /clear failed after it ran: draw the failure card in this chat (replaces an earlier card for the same op). */
+  | { type: 'CONTROL_FAILURE_CARD'; sessionId: string; op: ControlFailureOp; why?: ControlFailureWhy; detail?: string }
+  /** The card's job is over (Try again worked): take it out. */
+  | { type: 'CONTROL_FAILURE_CLEARED'; sessionId: string; op: ControlFailureOp }
   /** The computer's record says a turn is in flight and the page-filled copy does not show it. Only turns the indicator on. */
   | { type: 'SESSION_WORKING_SYNCED'; sessionId: string; working: boolean }
   | { type: 'SESSION_INIT'; sessionId: string }
   | { type: 'SESSION_REMOVE'; sessionId: string }
+  /** A past chat read on the phone became a running chat (App, past tab): its timeline moves to the new
+   *  session's id as it is, so the screen does not empty and refill (Destin, 2026-12-07: "the transition
+   *  from resumable to active should feel pretty much seamless"). */
+  | { type: 'SESSION_STATE_MOVE'; from: string; to: string }
   | {
       type: 'USER_PROMPT';
       sessionId: string;
@@ -581,6 +617,10 @@ export type ChatAction =
       sendId?: string;
       /** Direct/uncertain sends must never receive the terminal's automatic Enter retry. */
       sendTransport?: 'direct' | 'pty' | 'queue';
+      /** The bubble only, no turn: a past chat's first message, drawn before the chat is running (Destin,
+       *  2026-12-07: "the thinkign spinner definitely doesn't make sense to show if the session isnt active").
+       *  The restarted chat's real send of the same sendId starts the turn. */
+      noTurn?: boolean;
     }
   | { type: 'SEND_TRANSPORT'; sessionId: string; sendId: string; transport: 'direct' | 'pty' }
   | {
@@ -603,6 +643,15 @@ export type ChatAction =
       dismissed?: true;
     }
   | {
+      // The screen stopped waiting for these sent bubbles' echo (stale-sends.ts): each is settled, noted or released from the bottom.
+      type: 'SENDS_STALE';
+      sessionId: string;
+      /** `message.id` of each stale bubble (not every bubble has a sendId). */
+      messageIds: string[];
+      /** The clock the hook judged ages by, so the reducer stays pure. */
+      now: number;
+    }
+  | {
       // "Send again": the unconfirmed bubble goes, and the same words go out as a new send with its own bubble (one-core R5-4b).
       type: 'SEND_DISCARD';
       sessionId: string;
@@ -616,6 +665,10 @@ export type ChatAction =
       queue: QueuedItem[];
       /** Recent Claude Code queue sends and the transcript line each became. */
       bound?: { sendId: string; uuid: string }[];
+      /** Sends being delivered that the strip does not list: a strip row that leaves into this list becomes a chat bubble at once. */
+      sending?: string[];
+      /** When this screen received the snapshot (the reducer stays pure); the time a strip row's new bubble is stamped with. */
+      at?: number;
     }
   | {
       // The host took back a "Model switched to X" divider because Claude Code refused the switch (one-core R5-4a review).
@@ -642,6 +695,12 @@ export type ChatAction =
       sessionId: string;
       queueId: string;
     }
+  /** The host's `session:live workflow`: a running workflow's progress (state/workflow-progress-fact.ts). */
+  | { type: 'WORKFLOW_PROGRESS'; sessionId: string; toolUseId: string; progress: import('../../shared/workflow-plan').WorkflowProgress }
+  /** The host's `session:live running-work`: what runs in the background now (state/running-work-fact.ts). */
+  | { type: 'RUNNING_WORK_CHANGED'; sessionId: string; work: import('../../shared/running-work').RunningWork }
+  /** Claude Code's notice of what became of a message Claude sent to another session (state/peer-delivery-fact.ts). */
+  | { type: 'PEER_DELIVERY'; sessionId: string; msgId: string; state: import('../../shared/peer-delivery').PeerDeliveryState }
   /** The host's `session:live browser-ask`: the Browser's card for this conversation, or null once it closes. */
   | { type: 'BROWSER_ASK_CHANGED'; sessionId: string; prompt: import('../../shared/browser-types').BrowserPrompt | null }
   /** The host's `session:live media-ask`: the money card for this conversation, or null once it is answered, stopped or withdrawn. */
@@ -958,6 +1017,8 @@ export type ChatAction =
       // Native runtime: per-token delta id. Same partId → merge into the last
       // text segment (mirrors reasoning). CC omits it → whole-block append.
       partId?: string;
+      /** Claude Code's error label on a reply CC wrote itself (card #236). */
+      apiError?: string;
       parentAgentToolUseId?: string;
       agentId?: string;
     }
@@ -1183,6 +1244,8 @@ export type ChatAction =
       // compactionPending flag to satisfy the stale-event guard, so this bypasses
       // it to insert the marker. CC's paths never set it.
       auto?: boolean;
+      /** Claude Code's own record of who started it; 'auto' is named in the divider so it never looks like something the user did. */
+      ccTrigger?: 'auto' | 'manual';
       // Native compaction: the kept tail's first user message (see SystemMarker).
       retainedFromUuid?: string | null;
     }
@@ -1289,6 +1352,9 @@ export interface SerializedSessionChatState {
   backgroundCommands?: import('./background-commands').BackgroundCommands;
   browserAsk?: import("../../shared/browser-types").BrowserPrompt | null;
   mediaAsk?: import("../../shared/media-types").MediaAskFact | null;
+  peerDeliveries?: Record<string, import('../../shared/peer-delivery').PeerDeliveryState>;
+  workflowRuns?: Record<string, import('../../shared/workflow-plan').WorkflowProgress>;
+  runningWork?: import('../../shared/running-work').RunningWork;
 }
 
 export interface SerializedChatState {
@@ -1301,7 +1367,8 @@ export function serializeChatState(state: ChatState): SerializedChatState {
     sessions.push([
       sessionId,
       {
-        timeline: s.timeline,
+        // WHY filtered: the failure card is on-screen only (waiting-notice T4); a copy handed to another screen must not carry it.
+        timeline: s.timeline.some((e) => e.kind === 'control-failure') ? s.timeline.filter((e) => e.kind !== 'control-failure') : s.timeline,
         toolCalls: Array.from(s.toolCalls.entries()),
         toolGroups: Array.from(s.toolGroups.entries()),
         assistantTurns: Array.from(s.assistantTurns.entries()),
@@ -1336,6 +1403,9 @@ export function serializeChatState(state: ChatState): SerializedChatState {
         backgroundCommands: s.backgroundCommands,
         browserAsk: s.browserAsk ?? null,
         mediaAsk: s.mediaAsk ?? null,
+        ...(s.peerDeliveries ? { peerDeliveries: s.peerDeliveries } : {}),
+        ...(s.workflowRuns ? { workflowRuns: s.workflowRuns } : {}),
+        ...(s.runningWork ? { runningWork: s.runningWork } : {}),
       },
     ]);
   }
@@ -1410,6 +1480,9 @@ export function deserializeChatState(s: SerializedChatState): ChatState {
       ccBackgroundOutcomes: ser.ccBackgroundOutcomes ?? {},
       // Older hosts predate the command list — start empty.
       backgroundCommands: ser.backgroundCommands ?? {},
+      ...(ser.peerDeliveries ? { peerDeliveries: ser.peerDeliveries } : {}),
+      ...(ser.workflowRuns ? { workflowRuns: ser.workflowRuns } : {}),
+      ...(ser.runningWork ? { runningWork: ser.runningWork } : {}),
     });
   }
   return result;

@@ -1,4 +1,5 @@
 import type { NativePermissionMode } from '../../../shared/permission-types';
+import { APP_VERSION } from '../../app-version';
 import { nativeStartupBlocked, type NativeStartupState } from '../../../shared/native-startup';
 import type { SessionLive } from '../../../shared/session-live-types';
 import { MARKETPLACE_API_HOST } from '../../state/marketplace-api-client';
@@ -9,8 +10,10 @@ import type { MockStore } from './mock-store';
 import type { MarketplaceUser } from '../../../main/marketplace-auth-store';
 // A pure string classifier (no imports but types): the practice Backup & sync shows its real words.
 import { classifyPushError, TIMEOUT_SENTINEL } from '../../../main/sync-error-classifier';
+import { YOUCODED_COMMANDS, expandWithAliases } from '../../../main/youcoded-commands';
+import { CC_BUILTIN_COMMANDS } from '../../../main/cc-builtin-commands';
 import type {
-  InstalledLocalModel, DownloadProgress, ModelSettingsWrite, StoredModelSettings,
+  InstalledLocalModel, ModelFolderInfo, DownloadProgress, ModelSettingsWrite, StoredModelSettings,
 } from '../../../shared/model-manager-types';
 import type { DelegatedModelsView } from '../../../shared/types';
 import { RUNS } from './specialist-runs';
@@ -97,7 +100,7 @@ const WORKBENCH_MARKDOWN_HEAD = [
 ].join('\n');
 const WORKBENCH_TEXT_HEADS: Record<string, string> = {
   txt: 'Call Sam about the venue\nOrder 40 chairs\nConfirm catering by Fri\nPrint name tags',
-  json: '{\n  "name": "youcoded",\n  "version": "1.3.0",\n  "private": true\n}',
+  json: `{\n  "name": "youcoded",\n  "version": "${APP_VERSION || '0.0.0'}",\n  "private": true\n}`,
   csv: 'item,qty,cost\nchairs,40,320\ntables,8,560\ncatering,1,1400',
   ts: 'interface Attachment {\n  path: string;\n  name: string;\n}',
 };
@@ -118,7 +121,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'session.list', 'session.create', 'session.browse', 'session.destroy',
   'session.setFlag', 'session.setTag', 'session.setNote', 'session.getMeta',
   'session.sendInput', 'session.respondToPermission', 'session.handoff', 'on.transcriptEvent', 'on.hookEvent',
-  'native.send', 'native.setBinding', 'native.switchModel', 'native.startupAction', 'on.sessionLive',
+  'native.send', 'native.setBinding', 'native.switchModel', 'native.setContextSize', 'native.setEffort', 'native.startupAction', 'on.sessionLive',
   'providers.list', 'providers.catalog', 'providers.test', 'providers.setKey', 'models.memoryCheck',
   // Custom providers (2026-10-20): upsert/remove mirror real channels; services and
   // refreshCatalog are designed ahead of their backend (mock-only.ts).
@@ -134,7 +137,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'models.detectEndpoints',
   'engine.status', 'engine.models', 'engine.install', 'engine.restart', 'engine.setContext',
   'engine.onInstallProgress', 'engine.onStatusChanged', 'engine.onModelsChanged',
-  // Local-engine upgrades (2026-09-05, docs/active/design/2026-09-04-local-engine-upgrades).
+  // Local-engine upgrades (2026-09-05, docs/archive/design/2026-09-04-local-engine-upgrades).
   // Real channels given fixture data so the redesigned panel has something to show:
   'models.quants', 'models.search', 'models.download', 'models.setBackend',
   // Also real now, and kept fake here so the workbench can walk the flows without a
@@ -163,7 +166,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'native.killShell', 'on.shellEvent',
   // admin-password (2026-09-26) — real backend on all five surfaces
   // (permission-broker.ts's password kind, admin-password-service.ts,
-  // ipc-handlers/preload/remote-shim/remote-server/SessionService.kt);
+  // ipc-handlers/preload/remote-shim/remote-server);
   // hand-written so the gallery's password card can be reviewed with no
   // real sudo, socket or askpass helper.
   'native.submitAdminPassword',
@@ -254,6 +257,8 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   // Home's row actions (card #143) — real channels (office:rename / duplicate / forget-recent); faked here for the workbench.
   'office.rename', 'office.duplicate', 'office.forgetRecent',
   'appearance.set', 'appearance.broadcast', 'appearance.onSync',
+  // The slash-command list the "/" drawer shows (the real lists, so a native chat's missing Claude Code commands can be photographed).
+  'commands.list',
   'skills.listMarketplace', 'skills.list', 'skills.getFavorites', 'skills.setFavorite', 'skills.getFeatured',
   'marketplace.getPackages', 'theme.marketplace',
   // Marketplace integrations (2026-10-04) — real preload channels; faked so the integration
@@ -601,12 +606,12 @@ function applyStallSwitch(impls: Record<string, Record<string, unknown>>): void 
   }
 }
 
-/** `?update=available` — the status pill's update, which no scenario otherwise sends.
+/** `?update=none` — up to date (the chip still shows). `?update=available` — the status pill's update, which no scenario otherwise sends.
  *  `?update=ready` (#183): the update already downloaded in the background and waiting for a
  *  restart; `?update=ready-password` the same on a computer where installing asks for a
  *  password (a Linux package, or a Mac account that is not an administrator). */
 function updateStatusSwitch(): {
-  current: string; latest: string; update_available: true; download_url: string;
+  current: string; latest: string; update_available: boolean; download_url: string;
   downloaded?: boolean; needs_password?: boolean; installs_on_quit?: boolean;
 } | null {
   const mode = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('update');
@@ -618,6 +623,13 @@ function updateStatusSwitch(): {
     downloaded: true,
     needs_password: mode === 'ready-password',
     installs_on_quit: mode === 'ready',
+  };
+  // ?update=none: up to date, so the chip opens the full release notes (no Update button).
+  if (mode === 'none') return {
+    current: APP_VERSION,
+    latest: APP_VERSION,
+    update_available: false,
+    download_url: `https://github.com/itsdestin/youcoded/releases/tag/v${APP_VERSION}`,
   };
   if (mode !== 'available') return null;
   return {
@@ -646,7 +658,10 @@ export function createMockShim(store: MockStore): Window['claude'] {
     // WHY explicit host answers: the conservative defaults describe an old host,
     // not the current backend whose account/settings this fixture displays.
     capabilities: isRemoteMode() ? { ...REMOTE_SCREEN_CAPABILITIES, sessionRecord: true, nativeSessions: true, chatgptAccount: true }
-      : getPlatform() === 'android' ? { ...ANDROID_LOCAL_CAPABILITIES } : { ...DESKTOP_WINDOW_CAPABILITIES },
+      : getPlatform() === 'android'
+        // `?pages=0`: the iPhone's first App Store version, where Pages are hidden and Marketplace takes their tab.
+        ? { ...ANDROID_LOCAL_CAPABILITIES, ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('pages') === '0' ? { pages: false } : {}) }
+        : { ...DESKTOP_WINDOW_CAPABILITIES },
     protocolVersion: PROTOCOL_VERSION,
     devLabel: 'Session Naming · Workbench',
     sessionNaming: createNamingPreview((id, title) => {
@@ -1219,8 +1234,13 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // makes for Claude Code sessions ('\r', '\x1b') never start a script.
     canSend: () => true,
     sendInput: (sessionId: string, text: string) => startReply(sessionId, text, true),
+    // Your titles for Claude Code's session codes (main/peer-sessions.ts), for the sample messages between sessions.
+    peerTitles: async () => ({ 'youcoded-dev-eb': 'Mesh build', 'youcoded-dev-6d': 'Store pages', 'youcoded-dev-41': 'Release notes' }),
     // Workbench has no Claude process: exercise the existing scripted fallback, never pretend a real mod is ready.
-    control: async () => ({ status: 'unavailable' as const }),
+    // `?autoFit=busy`: the Claude Code size change is refused because a reply is being written.
+    control: async (_sessionId, request) => (request.kind === 'command' && request.command === 'autocompact'
+      ? (new URLSearchParams(location.search).get('autoFit') === 'busy' ? { status: 'rejected' as const, message: 'turn-in-flight' } : { status: 'accepted' as const, requestId: 'wb' })
+      : { status: 'unavailable' as const }),
     queue: { action: async () => ({ status: 'unavailable' as const }) },
     // No main process here: the screen verdict has no automated writer to gate.
     reportInputBlocked: () => {},
@@ -1337,6 +1357,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     chatgptPin === 'official' ? { state: 'signed-in', email: 'destin@example.com', plan: '', usage: null, route: 'official' }
     : chatgptPin === 'reauth' ? { state: 'signed-out', reauth: true }
     : chatgptPin === 'signed-out' ? { state: 'signed-out' }
+    : chatgptPin === 'expired' ? { state: 'signed-out', expired: true } // card #236
     : chatgptPin === 'waiting' ? { state: 'waiting' }
     : chatgptPin === 'blocked' ? { state: 'blocked', email: 'destin@example.com', reason: 'Your workspace admin has turned off Codex for this account.' }
     : chatgptPin === 'free' ? CHATGPT_SIGNED_IN_FREE
@@ -1414,8 +1435,29 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     : claudeCodePin === 'not-installed' ? { state: 'not-installed' }
     : claudeCodePin === 'unknown' ? { state: 'unknown' }
     : claudeCodePin === 'apikey' ? { state: 'signed-in', apiKey: true }
-    : { state: 'signed-in', email: 'destin@example.com', plan: 'max', apiKey: false };
-  const claudeCode = { status: async () => claudeCodeStatus,
+    // Card #236: a sign-in that has run out (the CLI still says loggedIn; replies fail).
+    : claudeCodePin === 'expired' ? { state: 'signed-in', email: 'destin@example.com', plan: 'max', apiKey: false, expiresAt: '2026-11-16T08:29:49.037Z', expired: true }
+    : { state: 'signed-in', email: 'destin@example.com', plan: 'max', apiKey: false, expiresAt: '2026-11-23T08:29:49.037Z' };
+  // `?signIn=waiting` pins a started sign-in on "finish in your browser"; unpinned it
+  // finishes after 2.5 s, like the ChatGPT and OpenRouter fakes above.
+  const signInPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('signIn') : null;
+  let claudeSignInTimer: ReturnType<typeof setTimeout> | null = null;
+  // WHY `?signIn=failed` (overnight bug hunt, 2026-12-10): pictures the "Signing in failed." card that main
+  // reports when Claude Code's login process exits early — same words as main's SIGN_IN_ENDED_MESSAGE.
+  let claudeSignInFailed: string | null = null;
+  const claudeCode = { status: async () => (claudeSignInFailed ? { ...claudeCodeStatus, signInFailed: claudeSignInFailed } : claudeCodeStatus),
+    // Card #236 (MOCK_ONLY): the first-launch browser sign-in, offered again from the chat and Settings.
+    signIn: async () => {
+      if (claudeSignInTimer) clearTimeout(claudeSignInTimer);
+      claudeSignInFailed = null;
+      if (signInPin === 'failed') {
+        claudeSignInTimer = setTimeout(() => { claudeSignInFailed = 'Claude Code ended the sign-in before it finished.'; }, 300);
+      } else if (signInPin !== 'waiting') {
+        claudeSignInTimer = setTimeout(() => { claudeCodeStatus = { state: 'signed-in', email: 'destin@example.com', plan: 'max', apiKey: false, expiresAt: '2026-12-17T08:29:49.037Z' }; }, 2500);
+      }
+      return true;
+    },
+    cancelSignIn: async () => { if (claudeSignInTimer) clearTimeout(claudeSignInTimer); claudeSignInTimer = null; return true; },
     // First-run local models (F-5): a short wait, then installed but signed out —
     // what a real install leaves behind before the Claude sign-in.
     install: async () => {
@@ -1423,6 +1465,11 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       claudeCodeStatus = { state: 'signed-out' };
       return true;
     },
+  };
+
+  // Card #236 (MOCK_ONLY): the app's own connection check. `?online=0` = offline.
+  const network = {
+    check: async () => ({ online: typeof location === 'undefined' || new URLSearchParams(location.search).get('online') !== '0' }),
   };
 
   // Web search backends: two rows, neither keyed, as a fresh install has them.
@@ -1455,6 +1502,12 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       gpuList: twoGpus ? ['AMD Radeon 8060S (built in)', 'NVIDIA GeForce RTX 4070 Laptop GPU'] : ['AMD Radeon 8060S (built in)'],
     }),
     set: async (value: boolean) => { if (store.refuseWrites) throw new Error('refused'); preferPowerSaving = value; return { ok: true as const }; },
+    // `?lighterOffer=1` plays a computer drawing without its graphics chip (the Reduce visual effects offer).
+    drawing: async (opts?: { claim?: boolean }) => {
+      const withoutGpu = typeof location !== 'undefined' && new URLSearchParams(location.search).get('lighterOffer') === '1';
+      return opts?.claim ? { withoutGpu, claimed: withoutGpu } : { withoutGpu };
+    },
+    onDrawingChanged: (_cb: (state: { withoutGpu: boolean }) => void) => () => {},
   };
 
   // A key saved through the fake Connect dialog, so the card re-reads as
@@ -1619,6 +1672,10 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       lastLoadError: "error: option '--tempp' not recognized in preset 'Qwen3.5-9B-Q8_0'",
     },
   };
+  // Card #333: the folders the fake machine reads models from (the app's own, then any added).
+  const workbenchFolders: ModelFolderInfo[] = [
+    { path: '~/.youcoded/models', name: 'This computer', builtIn: true, connected: true, modelCount: 2, isDownloadTarget: true },
+  ];
   const LOCAL_MODELS: InstalledLocalModel[] = [
     {
       id: 'Qwen3.5-9B-Q8_0',
@@ -1702,6 +1759,18 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
           // Main attaches this to EVERY non-fits verdict (R8). Without it the
           // fake's "tight" row draws a bubble the real app never draws.
           ...(fit === 'fits' ? {} : { advice: "Lower this model's context length in its Settings to shrink this." }),
+          // The machine-side numbers the fit pill's bubble shows: a 32 GB laptop
+          // with an 8 GB graphics card. `why` mirrors main's wording per tier.
+          memory: {
+            needBytes: modelBytes + (vision ?? 0) + 1_744_830_464 + 536_870_912,
+            gpuBytes: 8_589_934_592, freeNowBytes: 21_474_836_480, loadedBytes: 0,
+            roomBytes: 8_589_934_592, totalBytes: 34_359_738_368,
+            why: fit === 'fits'
+              ? 'It needs this much and the graphics chip has 8.6 GB to give it, so it runs entirely there.'
+              : fit === 'tight'
+                ? "It needs more than the graphics chip's 8.6 GB, so the rest runs on the main processor, which is slower."
+                : 'It needs more than the 34.4 GB this computer can give it.',
+          },
         } },
       });
       const f16 = row('F16', 'Full precision — largest, slowest', 8_050_000_000, 'tight', 'Will be tight — close other apps first');
@@ -1771,7 +1840,24 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       if (m) setTimeout(() => { m.vision = 'ready'; }, 800);
       return { downloadId: 'wb-vision-1' };
     },
-    delete: async () => true,
+    delete: async (_id?: string, _shownFiles?: string[]) => true,
+    // Card #333: model folders. Held in memory so the workbench can add, remove and choose the download one.
+    folders: async (_probe?: boolean) => workbenchFolders.map((f) => ({ ...f })),
+    addFolder: async (path: string) => {
+      if (!workbenchFolders.some((f) => f.path === path)) {
+        workbenchFolders.push({ path, name: path.split('/').filter(Boolean).pop() ?? path, builtIn: false, connected: true, modelCount: 0, isDownloadTarget: false });
+      }
+      return workbenchFolders.map((f) => ({ ...f }));
+    },
+    removeFolder: async (path: string) => {
+      const i = workbenchFolders.findIndex((f) => f.path === path && !f.builtIn);
+      if (i >= 0) { const [gone] = workbenchFolders.splice(i, 1); if (gone.isDownloadTarget) workbenchFolders[0].isDownloadTarget = true; }
+      return workbenchFolders.map((f) => ({ ...f }));
+    },
+    setDownloadFolder: async (path: string | null) => {
+      for (const f of workbenchFolders) f.isDownloadTarget = path === null ? f.builtIn : f.path === path;
+      return workbenchFolders.map((f) => ({ ...f }));
+    },
     onDownloadProgress: (cb: (p: DownloadProgress) => void) => {
       progressListeners.add(cb);
       return () => { progressListeners.delete(cb); };
@@ -1827,7 +1913,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // Local-engine upgrades (2026-09-05): the `stress` scenario shows the engine RUNNING on an
   // AMD laptop with a ROCm switch on offer — the states the design deck photographs. Every
   // other scenario keeps the quiet stopped card the landing-page loop (row8) films.
-  let speed = { speculative: true, compressCache: true };
+  let speed = { speculative: true, compressCache: false };   // the shipped defaults (engine-config.ts)
   let prereqChecks = 0;
   let currentBackend: 'vulkan' | 'rocm' | 'cuda' | 'cpu' | 'metal' = 'vulkan';
   // An engine-wide change that is saved but has not reached the engine yet, and
@@ -2148,6 +2234,11 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       setTimeout(() => startReply(sessionId, text, true), getLatency() + 50);
       return { status: 'sent' };
     },
+    // /skill-name in a native chat. Only `/review` is refused, the way the real catalog refuses a bare name two plugins share
+    // (the `?skillStates=1` fixtures list both), so the "which one did you mean?" question can be raised the way a person raises it.
+    invokeSkill: async (_sessionId: string, skill: string) => skill === 'review'
+      ? { ok: false as const, reason: 'ambiguous', detail: "Several plugins provide a skill called 'review': alpha-tools:review, beta-tools:review. Use the full name to pick one." }
+      : { ok: true as const },
     // Pretend the waiting message was found; the real host decides in main.
     queueRemove: async () => true,
     queueSendNow: async () => true,
@@ -2168,6 +2259,17 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // U11 model-switch popup. `?switchFit=summary` makes every pick ask first
     // (so the popup can be reviewed); `?switchFit=working` also leaves the
     // summary running forever, `?switchFit=error` makes it fail. Default: fits.
+    // Card #342: the Context popup's size switch. `?sizeFit=summary` makes a smaller size
+    // ask first; `?sizeFit=busy` makes Summarize answer "wait for the reply". Default: fits.
+    setContextSize: async (_sessionId: string, _mode: string, summarize?: boolean) => {
+      const fit = new URLSearchParams(location.search).get('sizeFit');
+      if (fit && !summarize) return { status: 'needs-summary' };
+      if (fit === 'busy') return { status: 'failed', reason: 'turn-in-flight' };
+      return summarize ? { status: 'changed', summarized: true } : { status: 'changed' };
+    },
+    // The Effort row (native chats). Real backend saves per chat and republishes the session record;
+    // the workbench has no record stream, so the picker keeps its own choice (ModelPickerPopup) and this just answers.
+    setEffort: async (_sessionId: string, _effort: string) => ({ status: 'changed' }),
     switchModel: async (sessionId: string, b: { providerId: string; modelId: string }, summarize?: boolean) => {
       const fit = new URLSearchParams(location.search).get('switchFit');
       if (fit && !summarize) return { status: 'needs-summary' };
@@ -3381,6 +3483,16 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // the same browser profile, and a review shot taken after one came back with
   // the tour over the surface it meant to photograph (2026-09-10).
   const guideFlag = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('guide') : null;
+  // `?layout=default|floating|float` seeds the user's own Layout choice (Settings → Appearance: Framed, Floating bars,
+  // Minimalist) before the app boots, so one theme can be photographed in each layout (phone-page-surface review, 2026-12-14).
+  // With no flag the choice is cleared, as the guide flag above is, so a shot never inherits the last one.
+  const layoutFlag = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('layout') : null;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      if (layoutFlag === 'default' || layoutFlag === 'floating' || layoutFlag === 'float') localStorage.setItem('youcoded-look-overrides', JSON.stringify({ chromeStyle: layoutFlag }));
+      else localStorage.removeItem('youcoded-look-overrides');
+    } catch { /* benign: a blocked storage just leaves the theme's own layout */ }
+  }
   if (typeof localStorage !== 'undefined') {
     try {
       if (guideFlag === 'tour') localStorage.setItem('youcoded-guide-pending', '1');
@@ -3444,11 +3556,17 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
         ? [{ name: 'claude', displayName: 'Claude Code', status: 'installing' }]
         : []),
       overallProgress: setupChecklist?.overallProgress ?? 100,
+      // Card #236: `?online=0` on the sign-in step = a sign-in button pressed with no internet.
+      ...(firstRunStep === 'AUTHENTICATE' && firstRunParams.get('online') === '0' ? { lastError: 'No internet connection. Connect, then try again.', lastErrorOffline: true } : {}),
       ...(prereqsPin === 'failed' ? { lastError: 'Error: HTTP 503 downloading https://github.com/git-for-windows/git/releases/download/v2.56.0.windows.1/PortableGit-2.56.0-64-bit.7z.exe' } : {}),
       statusMessage: '',
       // `?authMode=chatgpt|oauth|apikey` pins the sign-in screen's in-flight
       // state (design 2026-09-04: the ChatGPT round-trip has its own waiting copy).
       authMode: (typeof location !== 'undefined' && new URLSearchParams(location.search).get('authMode')) || 'none',
+      // `?claudeStage=ready|download`: the iPhone box's first-start progress on the installing card (42% downloaded).
+      ...(firstRunParams.get('claudeStage') === 'ready' ? { claudeInstall: { stage: 'ready' } }
+        : firstRunParams.get('claudeStage') === 'download' ? { claudeInstall: { stage: 'download', ratio: 0.42, mb: 119 } }
+        : firstRunParams.get('claudeStage') === 'tools' ? { claudeInstall: { stage: 'tools', toolsDone: 14, toolsTotal: 38 } } : {}),
       authComplete: true,
     }),
   };
@@ -3608,6 +3726,14 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // simply never invoked, matching this channel's unwired-before-Task-9
     // behavior exactly.
     statusData: (cb) => {
+      // `?autoCompact=standard|other|small|off|fixed` gives the practice Claude Code chat real context numbers (main/claude-auto-compact.ts).
+      const ccSize = new URLSearchParams(typeof location === 'undefined' ? '' : location.search).get('autoCompact');
+      const ccUsed = ccSize === 'small' ? 92_000 : 192_736;
+      const autoCompact = ccSize === 'other' ? { size: 600_000, modelWindow: 1_000_000, enabled: true }
+        : ccSize === 'small' ? { size: 200_000, modelWindow: 200_000, enabled: true }
+          : ccSize === 'off' ? { size: 1_000_000, modelWindow: 1_000_000, enabled: false }
+            : { size: 400_000, modelWindow: 1_000_000, enabled: true, ...(ccSize === 'fixed' ? { fixed: true } : {}) };
+      const ccStats = { contextTokens: autoCompact.size, contextUsedTokens: ccUsed, autoCompact };
       const fixture = statusBarFixtureFor(activeScenario);
       if (fixture) {
         cb({
@@ -3616,9 +3742,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
           announcement: announcementSwitch(),
           updateStatus: updateStatusSwitch(),
           syncWarnings: [],
-          contextMap: {},
+          contextMap: ccSize ? { 'wb-1': Math.round(100 - (ccUsed / autoCompact.size) * 100) } : {},
           gitBranchMap: {},
-          sessionStatsMap: fixture.sessionStatsMap,
+          sessionStatsMap: ccSize ? { 'wb-1': ccStats } : fixture.sessionStatsMap,
         });
       }
       return () => {};
@@ -3794,6 +3920,18 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     .filter((s) => !studentSwitch || !DEVELOPER_BUNDLES.includes(s.pluginName))
     .filter((s) => turnedOffSwitch || !('blocked' in s))
     .map((s) => ({ ...s }));
+  // `?skillStates=1` (waiting-notice T5): a short list with one skill whose prompt is plain words (greyed in a built-in chat),
+  // one whose instructions can't be read (greyed in every chat), and two that share the name "Review" (the "which one?" question).
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('skillStates') === '1') {
+    const base = { category: 'work', source: 'plugin', type: 'plugin', visibility: 'published', installedAt: '2026-08-01T12:00:00Z' };
+    installedSkills = [
+      ...installedSkills.slice(0, 2),
+      { ...base, id: 'quick-journal', displayName: 'Quick Journal', description: 'Write a short entry about your day.', prompt: "let's journal" },
+      { ...base, id: 'broken-notes', displayName: 'Broken Notes', description: 'Turn rough notes into a tidy summary.', prompt: '/broken-notes', unreadable: true },
+      { ...base, id: 'alpha-tools:review', displayName: 'Review', description: 'Read a draft and point out what to fix.', prompt: '/alpha-tools:review', pluginName: 'alpha-tools' },
+      { ...base, id: 'beta-tools:review', displayName: 'Review', description: 'Check a pull request before it merges.', prompt: '/beta-tools:review', pluginName: 'beta-tools' },
+    ];
+  }
   const installedPackages: Record<string, any> = JSON.parse(JSON.stringify(INSTALLED_PACKAGES));
   if (!turnedOffSwitch) delete installedPackages['tab-tidy'];
   // Quick chips are a STATEFUL mock, not a canned read: the editor writes
@@ -3935,7 +4073,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // The buddy floater. Every one of these mirrors preload.ts, including the
   // three Linux/KDE helper calls — those had no real backend while the popup was
   // being designed and came off MOCK_ONLY on 2026-09-04 when it landed
-  // (docs/active/design/2026-09-04-linux-buddy-helper/). The fakes below stay so
+  // (docs/archive/design/2026-09-04-linux-buddy-helper/). The fakes below stay so
   // the workbench can still show every state without a KDE desktop.
   //
   // ?buddyHelper= picks which desktop the workbench is pretending to be. All
@@ -4094,8 +4232,15 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       ],
       fromCache: false,
     }) : ({
-      markdown: '## 1.3.0\n\n- Clearer messages when something goes wrong.',
-      entries: [{ version: '1.3.0', date: '2026-09-11', body: '- Clearer messages when something goes wrong.' }],
+      // WHY the real file's top lines (title, intro, empty [Unreleased]): the no-update view once
+      // drew them at the top of the notes (Destin, 2026-11-22); keeping them here shows that they
+      // stay hidden.
+      markdown: '# Changelog\n\nAll notable changes to YouCoded are documented in this file.\n\n## [Unreleased]\n\n## [1.3.4] — 2026-11-19\n\nA rebuilt buddy, a much smoother app, Office Home and faster local models.\n\n## [1.3.3] — 2026-11-02\n\n- Fixes for the file viewer.\n\n## [1.3.0] — 2026-09-11\n\n- Clearer messages when something goes wrong.',
+      entries: [
+        { version: '1.3.4', date: '2026-11-19', body: 'A rebuilt buddy, a much smoother app, Office Home and faster local models.' },
+        { version: '1.3.3', date: '2026-11-02', body: '- Fixes for the file viewer.' },
+        { version: '1.3.0', date: '2026-09-11', body: '- Clearer messages when something goes wrong.' },
+      ],
       fromCache: false,
     }),
     getCachedDownload: async () => updateInstall ? { filePath: '/tmp/youcoded-1.3.0.pacman', version: '1.3.0' } : null,
@@ -4175,6 +4320,13 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
         return { ok: true as const, value: { id: v.id, hidden: v.hidden } };
       },
     },
+    // WHY only behind ?pastedPicture=1 (card #134): the phone-paste review screen needs a picture to land in the message box,
+    // and the workbench has no clipboard or file picker. Both routes answer with the same practice picture path.
+    ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('pastedPicture') === '1' ? { dialog: {
+      openFile: async () => ['/home/you/uploads/pasted-image.png'],
+      openFolder: async () => null, openSound: async () => null, readTranscriptMeta: async () => null,
+      saveClipboardImage: async () => '/home/you/uploads/pasted-image.png',
+    } } : {}),
     session, providers, permissions, models, engine, defaults, native, detach, tags, on, theme, firstRun,
     terminal, artifacts, syncSpaces, sync, project, account, social, appearance, specialists, shell,
     // WHY only on the buddy chat view (buddy rebuild, 2026-10-25): the buddy draws every dot from main's merged summary, and its
@@ -4185,7 +4337,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       store.getState().sessions.forEach((x: any, i: number) => { perSession[x.id] = { status: colours[i] ?? 'gray' }; });
       return { anyNeedsAttention: true, perSession };
     } } } : {}),
-    skills, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, openrouter, claudeCode, search, performance: perfMock,
+    skills, commands: { list: async () => [...expandWithAliases(YOUCODED_COMMANDS), ...CC_BUILTIN_COMMANDS].map((c) => ({ ...c })) }, marketplace, folders, fs, modes, git, chatsearch, window: windowNs, arcade, buddy, voice, chatgpt, openrouter, claudeCode, network, search, performance: perfMock,
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
     pages: createPagesMock(activeScenario),
     office: createOfficeMock(activeScenario === 'empty'),
@@ -4498,11 +4650,14 @@ function createPagesMock(scenario: string): PagesBridge {
         const w = window as unknown as { __shootInflight?: number; __shootHoldUntil?: number };
         if (typeof w.__shootInflight === 'number' && !homeFirstAnswer) {
           w.__shootInflight += 1;
-          w.__shootHoldUntil = performance.now() + 8000;
+          // WHY 30 s, not 8 (2026-11-18, load-flaky-tests): at load 58-149 the house's first answer took longer than 8 s, the hold
+          // gave up and `page-home` was shot "Loading your rooms…", tripping the look-alike check. The hold ends the moment the
+          // answer lands (homeFirstAnswer, +250 ms), so the longer cap costs nothing on a quiet machine (same reasoning as below).
+          w.__shootHoldUntil = performance.now() + 30000;
           let held = true;
           const release = () => { if (!held) return; held = false; homeFirstAnswer = null; w.__shootHoldUntil = 0; w.__shootInflight = (w.__shootInflight ?? 1) - 1; };
           homeFirstAnswer = () => { setTimeout(release, 250); };
-          setTimeout(release, 8000);
+          setTimeout(release, 30000);
         }
       }
       // WHY (2026-10-21, `shoot --check` failed once under heavy load, then passed): the `#menu-open` screen opens the
@@ -4517,8 +4672,14 @@ function createPagesMock(scenario: string): PagesBridge {
           // ends the moment focus lands, so the longer cap costs nothing on a quiet machine but covers a very busy one.
           w.__shootHoldUntil = performance.now() + 30000;
           const until = performance.now() + 30000;
+          // WHY the app hands the frame focus (2026-12-16): since Chrome 159 an embedded page cannot take keyboard focus by itself
+          // until a person has clicked in it, so this demo (which opens the list without a click) never got it and every run waited
+          // the full 30 s. A person's click does this in real use. On the frame's `load`: its list has just been opened by then.
+          const handFocus = (e: Event) => { if (e.target instanceof HTMLIFrameElement) e.target.focus(); };
+          document.addEventListener('load', handFocus, true);
           const poll = () => {
             if (document.activeElement?.tagName !== 'IFRAME' && performance.now() < until) { setTimeout(poll, 50); return; }
+            document.removeEventListener('load', handFocus, true);
             w.__shootHoldUntil = 0; w.__shootInflight = (w.__shootInflight ?? 1) - 1;
           };
           setTimeout(poll, 50);

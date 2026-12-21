@@ -10,7 +10,7 @@
 // It runs in a browser tab and in an Android WebView, so there are no Node
 // APIs here — only what a web page has.
 //
-// Design: docs/active/specs/2026-09-05-voice-prompting-technical-design.md
+// Design: docs/archive/specs/2026-09-05-voice-prompting-technical-design.md
 // ("Renderer"). Contract rows R11, R14.
 
 /** What the operating system says about microphone permission (the bridge's answer). */

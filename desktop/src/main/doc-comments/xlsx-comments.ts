@@ -43,6 +43,9 @@ import { DOMParser } from 'linkedom';
 import type { CellSelector, CommentAuthor, CommentReply, CommentSelector, PersistedComment } from '../../shared/doc-comments-types';
 import { checkNamedEntriesWithinCeiling, decompressBounded } from './zip-size-guard';
 import { writeFileMutation } from './write-pipeline';
+// WHY (launch speed, 2026-12-01): the thread-id helpers + cell check live in their own tiny file so
+// live-comments.ts can use them without loading this whole module (jszip + linkedom) at startup.
+import { buildXlsxThreadId, isValidCellAddress, parseXlsxThreadId } from './xlsx-thread-id';
 import { stripIllegalXmlChars } from './xml-text-safety';
 
 // Not exported (same convention as docx-comments.ts's DocxReadError): nothing
@@ -236,15 +239,6 @@ function commentAuthorToDisplayName(author: CommentAuthor): string {
   return 'Unknown';
 }
 
-// A1-style reference, 1-3 letters then 1-7 digits — generous enough for any
-// real worksheet (Excel's own max column is XFD, max row 1,048,576) while
-// still rejecting a malformed or empty string outright.
-const CELL_ADDRESS_RE = /^[A-Z]{1,3}[1-9][0-9]{0,6}$/;
-
-function isValidCellAddress(addr: string): boolean {
-  return CELL_ADDRESS_RE.test(addr);
-}
-
 /** `"B5"` -> `{col: 2, row: 5}`, BOTH 1-based (Excel-native) — the shape the
  *  VML shape's `<x:Anchor>` default-rect math and `<x:Row>`/`<x:Column>`
  *  (which subtract 1 themselves) both need. Caller must already have
@@ -264,28 +258,6 @@ function parseCellRef(addr: string): { col: number; row: number } {
 // The app-level thread id — §4.2's corrected, GUID-embedding scheme (design
 // review 1, F1; parse regex pre-written by design review round 2, F2).
 // -----------------------------------------------------------------------
-
-/** Pre-written regex (design review round 2, F2) — parse from the LEFT,
- *  splitting on exactly the first TWO hyphens; the remainder (group 3),
- *  regardless of how many hyphens it itself contains, is the GUID verbatim,
- *  NEVER itself split further. A naive `id.split('-')` would destructure only
- *  the GUID's own first hyphen-delimited segment, silently truncating it.
- *  `shared-fixtures/doc-comments/id-parse-test-vectors.json` is the shared
- *  contract both this module and a future Kotlin port (T18/T19) read
- *  directly in their own pinning tests. */
-const XLSX_THREAD_ID_RE = /^xt-(\d+)-([^-]+)-(.+)$/;
-
-export function parseXlsxThreadId(id: string): { sheetId: number; cell: string; guid: string } | null {
-  const m = XLSX_THREAD_ID_RE.exec(id);
-  if (!m) return null;
-  const sheetId = Number.parseInt(m[1], 10);
-  if (Number.isNaN(sheetId) || !isValidCellAddress(m[2])) return null;
-  return { sheetId, cell: m[2], guid: m[3] };
-}
-
-export function buildXlsxThreadId(sheetId: number, cell: string, guidBraced: string): string {
-  return `xt-${sheetId}-${cell}-${guidBraced.replace(/[{}]/g, '')}`;
-}
 
 // -----------------------------------------------------------------------
 // Small, format-agnostic path helpers — OOXML relationship `Target`s are
@@ -307,8 +279,12 @@ function basenameOfPart(p: string): string {
  *  lives in, normalizing `..`/`.` segments — the general form of what OOXML
  *  relationship resolution always does, used for both workbook.xml.rels
  *  (base `xl`) and a worksheet's own rels (base `xl/worksheets`). */
-function resolveRelTarget(baseDir: string, target: string): string {
-  const segments = [...baseDir.split('/'), ...target.split('/')].filter((s) => s.length > 0);
+export function resolveRelTarget(baseDir: string, target: string): string {
+  // WHY: a leading '/' means package-root-relative in OOXML (openpyxl/SheetJS write
+  // these). Without this the base dir was prepended, giving 'xl/xl/worksheets/...'
+  // and the workbook's comments silently vanished.
+  const base = target.startsWith('/') ? [] : baseDir.split('/');
+  const segments = [...base, ...target.split('/')].filter((s) => s.length > 0);
   const out: string[] = [];
   for (const seg of segments) {
     if (seg === '.') continue;
@@ -1462,9 +1438,18 @@ function cleanupEmptyCommentPartsIfNeeded(archive: XlsxArchive, ctx: WorksheetCo
   if (ctx.vmlPartPath) archive.zip.remove(ctx.vmlPartPath);
   if (ctx.threadedPartPath) archive.zip.remove(ctx.threadedPartPath);
 
+  // WHY: header/footer pictures use the same vmlDrawing relationship type as
+  // the comments drawing. Only drop the one `<legacyDrawing>` points at, or the
+  // header picture's link is lost while `<legacyDrawingHF>` still references it
+  // and Excel reports the file as corrupt.
+  const commentsVmlRelId = elementsByTag(ctx.worksheetDoc, 'legacyDrawing')[0]?.getAttribute('r:id') ?? null;
   for (const el of elementsByTag(ctx.relsDoc, 'Relationship')) {
     const type = el.getAttribute('Type');
-    if (type === COMMENTS_REL_TYPE || type === VML_REL_TYPE || type === THREADED_COMMENT_REL_TYPE) {
+    if (
+      type === COMMENTS_REL_TYPE ||
+      type === THREADED_COMMENT_REL_TYPE ||
+      (type === VML_REL_TYPE && el.getAttribute('Id') === commentsVmlRelId)
+    ) {
       el.parentNode?.removeChild(el as unknown as Node);
     }
   }

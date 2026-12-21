@@ -1,4 +1,4 @@
-// PermissionBroker (Phase 2 Plan A, Task 8) — owns pending native permission
+// PermissionBroker — owns pending native permission
 // asks. Emits 'hook-event' with the SAME shape hook-relay produces (type +
 // sessionId + payload + timestamp; payload uses CC's snake_case field names
 // tool_name / tool_input / _requestId) so hook-dispatcher → ToolCard render a
@@ -56,7 +56,7 @@ export interface AskRequest {
   /** Rides the hook-event payload so the permission card can label which
    *  specialist raised the ask. Consuming this on the renderer side is a
    *  follow-up task — this one only threads the data through structurally.
-   *  `parentToolCallId` (Task 6, 1c) is the Task-tool call that spawned this
+   *  `parentToolCallId` is the Task-tool call that spawned this
    *  specialist — the renderer needs it to nest the routed row under the
    *  right specialist card instead of just labelling it. */
   specialist?: { childId: string; agentType: string; title: string; parentToolCallId: string };
@@ -224,7 +224,7 @@ export class PermissionBroker extends EventEmitter {
       // (src/renderer/state/hook-dispatcher.ts): tool_name, tool_input,
       // _requestId. denyListed rides along for the Task 13 warning, `external`
       // the same way so ToolCard can hide Always-allow, and `specialist`
-      // (Task 8) so a future card revision can label which child raised it.
+      // so a future card revision can label which child raised it.
       const announcement = {
         sessionId: req.sessionId,
         type: 'PermissionRequest' as const,

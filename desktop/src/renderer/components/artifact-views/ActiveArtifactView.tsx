@@ -1,6 +1,8 @@
 // ActiveArtifactView — shared component for viewing and editing a single artifact.
 // Extracted from SessionDrawer.tsx (Task 7.2) so both SessionDrawer and ProjectView
 // can use it identically without duplicating the edit state + conflict-detection logic.
+import { announceFailed } from '../../utils/announce';
+import { plainMessage } from '../../utils/ipc-error';
 import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, forwardRef, useImperativeHandle, Suspense } from 'react';
 import { getViewer, getEditViewer, rendersFromBytesOnly, isTextContentViewer, isCodeEditorViewer, isCommentableBinaryViewer } from './RendererRegistry';
 import { PartialFileBanner } from './PartialFileBanner';
@@ -553,9 +555,14 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     const saveOpts: { baseMtimeMs?: number; confirmed?: boolean } = {};
     if (!opts?.force && mtimeRef.current !== null) saveOpts.baseMtimeMs = mtimeRef.current;
     if (tier === 'needs-confirm') saveOpts.confirmed = true; // dialog shown at startEdit
-    const res = await (window.claude as any).artifacts.save(
-      projectRoot, projectId, projectName, artifact.id, draft, sessionId, saveOpts
-    );
+    // A REJECTED save (the handler rethrows write errors) used to do nothing: the editor stayed open and no banner appeared (card #134).
+    // It is a failed save like an answered one - the same "Save failed: <real reason>" banner, and the editor and draft stay as they are.
+    let res: any;
+    try {
+      res = await (window.claude as any).artifacts.save(
+        projectRoot, projectId, projectName, artifact.id, draft, sessionId, saveOpts
+      );
+    } catch (e) { res = { ok: false, error: plainMessage(e, 'the file could not be written') }; }
     if (res && res.ok) {
       if (typeof res.mtimeMs === 'number') mtimeRef.current = res.mtimeMs;
       clearDraft(draftKey(projectRoot, artifact.id));
@@ -576,7 +583,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (res && res.error === 'conflict') {
       // Disk moved under the token — surface the conflict UI instead of
       // silently clobbering whatever was written (spec §12.9).
-      const disk = await (window.claude as any).artifacts.get(projectRoot, artifact.id);
+      // WHY: a failed re-read must land in the 'could not be re-read' banner below, not reject handleSave (Keep mine never catches it).
+      let disk: any = null;
+      try { disk = await (window.claude as any).artifacts.get(projectRoot, artifact.id); } catch { disk = null; } // benign: null falls through to the visible 'could not be re-read' message
       if (disk && disk.ok && !disk.orphan) {
         if (typeof disk.mtimeMs === 'number') mtimeRef.current = disk.mtimeMs;
         setConflict({ disk: disk.content ?? '' });
@@ -608,7 +617,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       setSaveError('This file changed while you had it open, so the checkbox wasn\'t saved. It now shows the latest version.');
       return;
     }
-    const res = await (window.claude as any).artifacts.save(projectRoot, projectId, projectName, artifact.id, next, sessionId, { baseMtimeMs: disk.mtimeMs });
+    let res: any;
+    try { res = await (window.claude as any).artifacts.save(projectRoot, projectId, projectName, artifact.id, next, sessionId, { baseMtimeMs: disk.mtimeMs }); }
+    catch (e) { res = { ok: false, error: plainMessage(e, 'the file could not be written') }; } // same as above: a rejection is a failed save
     if (res && res.ok) {
       if (typeof res.mtimeMs === 'number') mtimeRef.current = res.mtimeMs;
       setSaveError(null);
@@ -621,7 +632,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       return;
     }
     if (res && res.error === 'conflict') {
-      const again = await (window.claude as any).artifacts.get(projectRoot, artifact.id);
+      // WHY: if this re-read fails, still show the 'checkbox wasn't saved' message below instead of rejecting silently.
+      let again: any = null;
+      try { again = await (window.claude as any).artifacts.get(projectRoot, artifact.id); } catch { again = null; } // benign: the message below is still shown
       if (again && again.ok && !again.orphan) { if (onDiskRead) onDiskRead(again); else onContentChange(again.content ?? ''); }
       setSaveError('This file changed while you had it open, so the checkbox wasn\'t saved. It now shows the latest version.');
       return;
@@ -679,8 +692,14 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   // conditionally-called hook (React error + a lint failure).
   const loadFull = useCallback(() => {
     const scope = readScope.current;
-    (window.claude as any).artifacts.get(projectRoot, artifact.id, { full: true })
-      .then((res: any) => { if (scope.active && onDiskRead) onDiskRead(res); });
+    // Card #134 round 4: a refused or rejected read used to do nothing at all (the banner just stayed). Only the current file's
+    // read speaks (scope.active), and a deliberate "file moved" answer (orphan) is not a failure.
+    Promise.resolve((window.claude as any).artifacts.get(projectRoot, artifact.id, { full: true }))
+      .then((res: any) => {
+        if (!scope.active) return;
+        if (res && res.ok === false && !res.orphan) { announceFailed('load the whole file', res.error); return; }
+        if (onDiskRead) onDiskRead(res);
+      }, (e: unknown) => { if (scope.active) announceFailed('load the whole file', e); });
   }, [projectRoot, artifact.id, onDiskRead]);
 
   // Expose edit control to the host header (SessionDrawer).

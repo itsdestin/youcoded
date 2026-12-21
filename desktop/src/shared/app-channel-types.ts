@@ -80,6 +80,7 @@ export interface AppChannelTypes {
   'app:restart': { request: void; response: Nothing };
   'performance:get-config': { request: void; response: PerformanceConfigSnapshot };
   'performance:set-config': { request: { preferPowerSaving: boolean }; response: { ok: true } };
+  'performance:drawing': { request: { claim?: boolean }; response: { withoutGpu: boolean; claimed?: boolean } };
   'attention:report': { request: AttentionReport; response: Nothing };
   'attention:get-summary': { request: void; response: AttentionSummary };
   'remote:attention-changed': { request: { sessionId: string; state: string }; response: Nothing };

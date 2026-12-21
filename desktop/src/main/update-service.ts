@@ -6,6 +6,7 @@
 // reads getUpdateStatus(). One lazily-built service (it needs Electron's app paths, so it cannot be
 // built at import time) serves both. The code below is moved unchanged except where marked.
 import fs from 'fs';
+import { hostOs } from './headless/host-bridge';
 import os from 'os';
 import path from 'path';
 import https from 'https';
@@ -19,6 +20,7 @@ import { computeInstallFacts, macBundleOf, type InstallFacts } from './update-in
 import { isValidStagedName, stagedPathFor, stageAppImage, stageMacApp, removeStagedByName, removeStaleGoFiles, sweepStaging, runCommand, runWithTimeout, parseDesignatedRequirement, type StagedPathContext } from './update-staging';
 import { runExitPlan, readAttempt, macGoPaths, macHelperArgv, macRootStartArgs, type ExitPlan } from './update-exit';
 import { internalAppQuit } from './internal-quit';
+import { relaunchApp } from './linux-relaunch';
 import { readReleaseStatus, selectRelease, type UpdateStatus } from './update-release-status';
 import { linuxInstallKind, primeLinuxInstallKind } from './linux-install-kind';
 import { UpdateSettings } from './update-settings';
@@ -38,6 +40,12 @@ function createUpdateService() {
   let afterCheck: Promise<void> = Promise.resolve();
   let lastReleaseCheck = 0;
   const RELEASE_CHECK_INTERVAL = 30 * 60 * 1000; // 30 minutes
+  // WHY: a failed check (502 page, timeout, offline) never stamps lastReleaseCheck, so every ~10 s
+  // status poll started another GitHub request. Poll-driven checks are now spaced at least this far
+  // apart whatever the outcome. Deliberate callers (beta toggle, restart) call fetchLatestRelease
+  // directly and are NOT throttled, so they still get their own fresh request.
+  const RELEASE_RETRY_INTERVAL = 2 * 60 * 1000; // 2 minutes
+  let lastPollAttempt = 0;
 
   // WHY its own NativeHome and not the shared `nativeHome` below: that const is
   // declared ~600 lines further down, and the first update check fires before it
@@ -52,8 +60,11 @@ function createUpdateService() {
     // newest STABLE release and omits pre-releases entirely. A stable install
     // must keep seeing exactly that — it is what stops ordinary users being
     // pulled onto beta software. Only the beta channel pays for the listing.
+    // WHY 100, not 20 (2026-12-21): every iPhone TestFlight build now adds an `ios-source-*` release (the GPL
+    // source bundle) with no installers, so a run of iPhone builds could push the newest desktop beta out of a
+    // short page. 100 is GitHub's page maximum.
     return updateSettings.resolve(app.getVersion())
-      ? { url: 'https://api.github.com/repos/itsdestin/youcoded/releases?per_page=20', listing: true }
+      ? { url: 'https://api.github.com/repos/itsdestin/youcoded/releases?per_page=100', listing: true }
       : { url: 'https://api.github.com/repos/itsdestin/youcoded/releases/latest', listing: false };
   }
 
@@ -66,11 +77,17 @@ function createUpdateService() {
       }, (res) => {
         if (res.statusCode === 301 || res.statusCode === 302) {
           // Follow redirect (GitHub sometimes redirects)
-          https.get(res.headers.location!, { headers: { 'User-Agent': 'YouCoded', 'Accept': 'application/vnd.github.v3+json' }, timeout: 10000 }, (rRes) => {
+          const rReq = https.get(res.headers.location!, { headers: { 'User-Agent': 'YouCoded', 'Accept': 'application/vnd.github.v3+json' }, timeout: 10000 }, (rRes) => {
+            // WHY: a body that errors mid-stream must settle the promise instead of hanging.
+            rRes.on('error', () => { resolve(); });
             let body = '';
             rRes.on('data', (chunk: Buffer) => { body += chunk.toString(); });
             rRes.on('end', () => { void primeLinuxInstallKind().finally(() => { if (parseReleaseResponse(body, listing)) afterCheck = onCheckSucceeded().catch(() => {}); resolve(); }); });
-          }).on('error', () => { resolve(); });
+          });
+          rReq.on('error', () => { resolve(); });
+          // WHY: the redirect hop had a timeout option but no listener, so a stalled hop never
+          // resolved and kept its socket open. Destroy it like the first hop does.
+          rReq.on('timeout', () => { rReq.destroy(); resolve(); });
           return;
         }
         let body = '';
@@ -120,8 +137,14 @@ function createUpdateService() {
   }
 
   function getUpdateStatus() {
+    // WHY never an update on an iPhone (2026-11-25, card #89): an iPhone app can only be updated by Apple (the App
+    // Store or TestFlight), which tells the person itself. The GitHub release this check reads holds computer and
+    // Android installers; offering one of those on an iPhone is a button that can do nothing.
+    if (hostOs() === 'ios') return currentOnlyStatus();
     // Return cached value, kick off background refresh if stale
-    if (Date.now() - lastReleaseCheck > RELEASE_CHECK_INTERVAL) {
+    const now = Date.now();
+    if (now - lastReleaseCheck > RELEASE_CHECK_INTERVAL && now - lastPollAttempt > RELEASE_RETRY_INTERVAL) {
+      lastPollAttempt = now;
       fetchLatestRelease().catch(() => {});
     }
     // WHY currentOnlyStatus, not a shorter literal: before the first check finishes the answer must have the SAME
@@ -154,13 +177,16 @@ function createUpdateService() {
   }
 
   function betaChannelState(): UpdateBetaChannelState {
+    // WHY (2026-12-12 iPhone sweep): an iPhone app is updated only by Apple (App Store / TestFlight), like
+    // getUpdateStatus above, so "Get beta builds" there was a switch that changed nothing. Saying so hides the row.
+    if (hostOs() === 'ios') return { betaChannel: null, effective: false, unsupported: true };
     const saved = updateSettings.read().betaChannel;
     return { betaChannel: saved, effective: updateSettings.resolve(app.getVersion()) };
   }
 
   // -------------------------------------------------------------------------
   // In-app update installer — download + launch the platform installer.
-  // Spec: docs/superpowers/specs/2026-04-22-in-app-update-installer-design.md
+  // Spec: docs/archive/specs/2026-04-22-in-app-update-installer-design.md
   // -------------------------------------------------------------------------
   const updateCacheDir = path.join(app.getPath('userData'), 'update-cache');
 
@@ -201,7 +227,7 @@ function createUpdateService() {
     },
     // WHY safeOpenExternal (audit F7): the fallback address comes from update metadata, so only a web address may be opened.
     shellOpenExternal: async (url: string) => { await safeOpenExternal(url); },
-    appRelaunch: () => app.relaunch(),
+    appRelaunch: () => relaunchApp(), // not app.relaunch(): on Linux that blocks password prompts (linux-relaunch.ts)
     fallbackDownloadUrl: () => cachedUpdateStatus?.download_url ?? '',
     // production reads process.env.APPIMAGE (Linux only); tests pass an override.
   });
@@ -326,9 +352,12 @@ function createUpdateService() {
       return { code: 'verify-failed' };
     }
   }
-  async function verifyBeforeLaunch(filePath: string): Promise<UpdateInstallErrorCode | null> {
+  // WHY returns `transient` too: a failed fetch of the signed file (offline, 403, 5xx) says nothing about the
+  // download itself, so the caller must be able to tell it apart and keep the installer.
+  async function verifyBeforeLaunch(filePath: string): Promise<{ code: UpdateInstallErrorCode | null; transient?: boolean }> {
     const status = cachedUpdateStatus;
-    return (await verifyAgainstRelease(filePath, { tag: status?.tag, manifestUrl: status?.manifest_url, signatureUrl: status?.signature_url })).code;
+    const result = await verifyAgainstRelease(filePath, { tag: status?.tag, manifestUrl: status?.manifest_url, signatureUrl: status?.signature_url });
+    return { code: result.code, transient: (result as { transient?: boolean }).transient };
   }
 
   // --- "Install updates automatically" (#183, design §1) ---
@@ -460,9 +489,10 @@ function createUpdateService() {
     // Gate: never run an installer we can't prove is genuine (2026-09-10 security
     // review #7). On verify-failed, delete the cached file so a Retry re-downloads
     // a clean copy rather than re-verifying the same corrupt bytes.
-    const verifyError = await verifyBeforeLaunch(payload.filePath);
+    const { code: verifyError, transient } = await verifyBeforeLaunch(payload.filePath);
     if (verifyError) {
-      if (verifyError === 'verify-failed' || verifyError === 'older-than-installed') { try { await fs.promises.unlink(payload.filePath); } catch { /* ignore */ } }
+      // WHY `!transient`: a network blip while fetching the signed file must not delete a good 150 MB download.
+      if (!transient && (verifyError === 'verify-failed' || verifyError === 'older-than-installed')) { try { await fs.promises.unlink(payload.filePath); } catch { /* ignore */ } }
       return { success: false as const, error: verifyError };
     }
     const result = await launchInstaller({ jobId: payload.jobId, filePath: payload.filePath });

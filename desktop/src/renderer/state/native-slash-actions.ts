@@ -16,27 +16,27 @@ import type React from 'react';
 import { getCapabilities } from '../platform';
 import type { ChatAction } from './chat-types';
 import type { NativeSlashAction, DispatcherResult } from './slash-command-dispatcher';
+import type { SessionChatState } from './chat-types';
+import { clearChatNotice } from './chat-notice-store';
+import { raiseBusy, raiseNotice, raiseNotRunning, raiseWhichSkill, browseSkillsAction } from './raise-notice';
+import { busyWith, notRunning, NOTHING_TO_COMPACT, NOT_AN_INSTALLED_SKILL, SKILL_UNREADABLE, skillAmbiguous, skillFailed } from '../utils/notice-words';
 
 /** User-facing copy per refusal reason. Specific and accurate — never a guessed
  *  cause (docs/error-message-standards.md). Keys mirror NativeSessionHost.compact
  *  and HarnessSession.compactNow. */
-const COMPACT_REFUSAL: Record<string, string> = {
-  'turn-in-flight':
-    "Can't compact while your assistant is still working. Stop the current turn (or wait for it to finish) and try again.",
-  'nothing-to-compact':
-    'Nothing to compact yet — there needs to be at least a couple of exchanges before there’s anything to summarize.',
-  // WHY: failed summaries no longer rewrite or prune accepted history; do not
-  // promise space was freed when the model's context remains unchanged.
-  'summary-failed':
-    'The model couldn’t write a usable summary, so the conversation was left intact. Try again later.',
-  'not-live': "This session isn't running, so there's nothing to compact.",
-  'interrupted': 'Compaction stopped. The conversation was left as it was.',
-};
+// WHY the failures are not here any more (waiting-notice T2/T4): "busy", "nothing to compact" and "not running" are can't-do-now
+// notices on the chat's strip; compact / clear failing AFTER they ran is a red card in the chat itself (CONTROL_FAILURE_CARD),
+// worded by controlFailureWords. Only the two reasons with their own sentence are recognised.
+const COMPACT_KNOWN_WHY = { 'summary-failed': true, 'interrupted': true } as const;
+
+/** Stop for a built-in assistant chat (the Stop button on a "still working" notice). */
+const stopTurn = (sessionId: string): void => { window.claude.native.interrupt(sessionId); };
 
 export interface NativeActionDeps {
   sessionId: string;
   dispatch: React.Dispatch<ChatAction>;
-  onToast?: (message: string) => void;
+  /** Reads a chat's state, so a "still working" notice knows when the reply ends. */
+  getSession?: (sessionId: string) => SessionChatState | undefined;
   /** Legacy hosts only: capture the screen's pending card before awaiting IPC. */
   compactionOperationId?: string;
 }
@@ -50,10 +50,10 @@ export interface NativeActionDeps {
  */
 export async function runNativeSlashAction(
   action: NativeSlashAction,
-  { sessionId, dispatch, onToast, compactionOperationId }: NativeActionDeps,
+  { sessionId, dispatch, getSession, compactionOperationId }: NativeActionDeps,
 ): Promise<boolean> {
-  if (action.kind === 'clear') return runNativeClear({ sessionId, onToast });
-  if (action.kind === 'invoke-skill') return runNativeSkill(action.skill, action.args, { sessionId, onToast });
+  if (action.kind === 'clear') return runNativeClear({ sessionId, dispatch, getSession });
+  if (action.kind === 'invoke-skill') return runNativeSkill(action.skill, action.args, { sessionId, getSession });
   if (action.kind !== 'compact') return false;
 
   const hostOwned = getCapabilities().sessionRecord;
@@ -88,22 +88,17 @@ export async function runNativeSlashAction(
       aborted: true,
     });
 
-  const known = COMPACT_REFUSAL[result.reason];
-  onToast?.(
-    known ??
-      // Unknown reason: pass the real detail through when we have one, and stay
-      // non-committal when we don't, rather than asserting a cause.
-      (result.detail ? `Couldn't compact: ${result.detail}` : "Couldn't compact this conversation."),
-  );
+  // Can't-do-now refusals: the chat's strip, with the words shared by every notice that means the same thing.
+  if (result.reason === 'turn-in-flight') { raiseBusy(sessionId, 'compact-busy', busyWith('compact'), { getSession, stop: () => stopTurn(sessionId) }); return false; }
+  if (result.reason === 'nothing-to-compact') { raiseNotice(sessionId, 'warn', 'compact-nothing', NOTHING_TO_COMPACT); return false; }
+  if (result.reason === 'not-live') { raiseNotRunning(sessionId, 'compact-not-live', notRunning('compact'), getSession); return false; }
+  // WHY a card in the chat (deck L-sort-failed): the command is already in the chat, so its failure belongs where the summary would
+  // have gone, and stays until Try again works or the next message is sent. The computer's own reason is kept for Details only.
+  const why = (COMPACT_KNOWN_WHY as Record<string, true>)[result.reason] ? (result.reason as 'summary-failed' | 'interrupted') : undefined;
+  dispatch({ type: 'CONTROL_FAILURE_CARD', sessionId, op: 'compact', ...(why ? { why } : {}), ...(!why && result.detail ? { detail: result.detail } : {}) });
   return false;
 }
 
-/** Copy for a refused /clear. Same discipline as COMPACT_REFUSAL above. */
-const CLEAR_REFUSAL: Record<string, string> = {
-  'turn-in-flight':
-    "Can't clear while your assistant is still working. Stop the current turn (or wait for it to finish) and try again.",
-  'not-live': "This session isn't running, so there's nothing to clear.",
-};
 
 /**
  * /clear for a native session — a context BARRIER, not a deletion.
@@ -121,7 +116,7 @@ const CLEAR_REFUSAL: Record<string, string> = {
  * when the durable `context-clear` event comes back, which means a refused clear
  * leaves the conversation exactly as it was.
  */
-async function runNativeClear({ sessionId, onToast }: Omit<NativeActionDeps, 'dispatch'>): Promise<boolean> {
+async function runNativeClear({ sessionId, dispatch, getSession }: Omit<NativeActionDeps, 'compactionOperationId'>): Promise<boolean> {
   let result: { ok: true } | { ok: false; reason: string; detail?: string };
   try {
     result = await window.claude.native.clear(sessionId);
@@ -131,34 +126,21 @@ async function runNativeClear({ sessionId, onToast }: Omit<NativeActionDeps, 'di
 
   if (result.ok) return true;
 
-  const known = CLEAR_REFUSAL[result.reason];
-  onToast?.(
-    known ??
-      (result.detail ? `Couldn't clear: ${result.detail}` : "Couldn't clear this conversation."),
-  );
+  if (result.reason === 'turn-in-flight') { raiseBusy(sessionId, 'clear-busy', busyWith('clear'), { getSession, stop: () => stopTurn(sessionId) }); return false; }
+  if (result.reason === 'not-live') { raiseNotRunning(sessionId, 'clear-not-live', notRunning('clear'), getSession); return false; }
+  dispatch({ type: 'CONTROL_FAILURE_CARD', sessionId, op: 'clear', ...(result.detail ? { detail: result.detail } : {}) });
   return false;
 }
 
-/** Copy for a refused /skill-name. Same discipline as the maps above.
- *
- *  `not-a-skill` covers TWO real cases with one honest sentence, because the
- *  dispatcher cannot tell them apart: the user typed a skill that isn't
- *  installed, OR they typed a Claude Code command (/doctor, /login) that has no
- *  YouCoded-runtime equivalent. Claiming either one specifically would be a
- *  guess, so the copy states what we know and points at what to do next. */
-const SKILL_REFUSAL: Record<string, string> = {
-  'not-a-skill':
-    "That isn't an installed skill, and it isn't a command YouCoded-runtime sessions support yet. Browse the marketplace to install skills.",
-  'unreadable':
-    "That skill is installed, but its instructions couldn't be read. Reinstalling it from the marketplace usually fixes this.",
-  // Deliberately falls through to the error's own detail below, which names the
-  // conflicting ids — a generic sentence here would hide the one thing the user
-  // needs in order to pick.
-  'ambiguous': '',
-  'turn-in-flight':
-    "Can't start a skill while your assistant is still working. Stop the current turn (or wait for it to finish) and try again.",
-  'not-live': "This session isn't running, so there's nothing to run the skill in.",
-};
+/** More buttons than this would not fit the strip; past it the sentence naming the choices is shown instead. */
+const MAX_WHICH_CHOICES = 4;
+/** Full ids of installed skills whose bare name is `name` (plugin:name). Empty when the list can't be read. */
+async function sameNamedSkillIds(name: string): Promise<string[]> {
+  try {
+    const all: Array<{ id: string }> = (await window.claude.skills.list()) ?? [];
+    return all.map((s) => s.id).filter((id) => id.slice(id.lastIndexOf(':') + 1) === name);
+  } catch { return []; }
+}
 
 /** Load a skill's instructions into the conversation as one turn.
  *
@@ -168,7 +150,7 @@ const SKILL_REFUSAL: Record<string, string> = {
 async function runNativeSkill(
   skill: string,
   args: string | undefined,
-  { sessionId, onToast }: Omit<NativeActionDeps, 'dispatch'>,
+  { sessionId, getSession }: Omit<NativeActionDeps, 'dispatch' | 'compactionOperationId'>,
 ): Promise<boolean> {
   let result: { ok: true } | { ok: false; reason: string; detail?: string };
   try {
@@ -180,12 +162,33 @@ async function runNativeSkill(
 
   if (result.ok) return true;
 
-  // An empty entry means "prefer the specific detail" (see 'ambiguous').
-  const known = SKILL_REFUSAL[result.reason] || undefined;
-  onToast?.(
-    known ??
-      (result.detail ? `Couldn't run /${skill}: ${result.detail}` : `Couldn't run /${skill}.`),
-  );
+  // WHY these are strip notices now (waiting-notice T2): each is about THIS chat. 'not-a-skill' covers two real cases with one honest
+  // sentence (a skill that isn't installed, OR a Claude Code command with no YouCoded-runtime equivalent), because the dispatcher
+  // cannot tell them apart; it now carries the button to go and install one.
+  switch (result.reason) {
+    case 'not-a-skill': raiseNotice(sessionId, 'warn', 'skill-not-a-skill', NOT_AN_INSTALLED_SKILL, { actions: [browseSkillsAction()] }); return false;
+    case 'turn-in-flight': raiseBusy(sessionId, 'skill-busy', busyWith('start a skill'), { getSession, stop: () => stopTurn(sessionId) }); return false;
+    case 'not-live': raiseNotRunning(sessionId, 'skill-not-live', notRunning('run the skill in'), getSession); return false;
+  }
+  // WHY the clear on success (review F1): "Try again" re-runs the skill, and when that works the red "Couldn't run /x" must go at once;
+  // otherwise it sat there until you typed. The key makes sure only THIS notice is removed, never a newer one a failed retry just raised.
+  const retryFor = (key: string) => ({ label: 'Try again', primary: true, onClick: () => { void runNativeSkill(skill, args, { sessionId, getSession }).then((ok) => { if (ok) clearChatNotice(sessionId, key); }); } });
+  if (result.reason === 'unreadable') { raiseNotice(sessionId, 'error', 'skill-unreadable', SKILL_UNREADABLE, { actions: [retryFor('skill-unreadable')] }); return false; }
+  // Two skills with one name: ask which one (waiting-notice T5) when the installed list can name them; otherwise fall back to the
+  // sentence that names the choices. WHY the list is read here, not taken from the refusal: the refusal's own text is the computer's
+  // sentence, and this keeps the choices as real ids a button can run.
+  if (result.reason === 'ambiguous') {
+    const ids = await sameNamedSkillIds(skill);
+    if (ids.length >= 2 && ids.length <= MAX_WHICH_CHOICES) {
+      raiseWhichSkill(sessionId, skill, ids, (fullId) => { void runNativeSkill(fullId, args, { sessionId, getSession }); });
+      return false;
+    }
+  }
+  // Two skills with one name is the only detail worth showing (it names the choices). Any other detail is the computer's own
+  // technical text: it goes to the console, never the screen (review A5).
+  if (result.reason === 'ambiguous' && result.detail) { raiseNotice(sessionId, 'error', 'skill-error-detail', skillAmbiguous(skill, result.detail)); return false; }
+  if (result.detail) console.warn(`[skill] /${skill} failed:`, result.reason, result.detail);
+  raiseNotice(sessionId, 'error', 'skill-failed', skillFailed(skill), { actions: [retryFor('skill-failed')] });
   return false;
 }
 

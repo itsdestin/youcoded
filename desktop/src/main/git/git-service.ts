@@ -92,7 +92,31 @@ async function worktreeAddCounts(abs: string): Promise<GitFileCounts> {
   } catch { return { added: 0, removed: 0 }; }
 }
 
-export async function gitFileStatus(projectRoot: string, relPath: string): Promise<GitFileStatusResult> {
+// WHY one run at a time per file (hitch audit 2026-11-27): one answer costs three git processes, and starting a
+// process from the large main process blocked it for 0.4-0.6 s in the owner's stall profiles. The footer asks again on
+// every artifacts:changed / git:changed, so a burst of edits from busy sessions queued a full run per event. Now a
+// request that arrives while a run for the same file is going joins ONE follow-up run, which starts after the current
+// one ends — so it still sees every change made before it asked, and a burst costs at most two runs.
+const fileStatusRuns = new Map<string, { running: Promise<GitFileStatusResult>; next?: Promise<GitFileStatusResult> }>();
+
+export function gitFileStatus(projectRoot: string, relPath: string): Promise<GitFileStatusResult> {
+  const key = `${projectRoot}\0${relPath}`;
+  const slot = fileStatusRuns.get(key);
+  if (!slot) return startFileStatusRun(key, projectRoot, relPath);
+  // benign: the current run's error already reaches ITS caller through `running`; here it only gates when the follow-up starts.
+  slot.next ??= slot.running.catch(() => undefined).then(() => startFileStatusRun(key, projectRoot, relPath));
+  return slot.next;
+}
+
+function startFileStatusRun(key: string, projectRoot: string, relPath: string): Promise<GitFileStatusResult> {
+  const running = computeGitFileStatus(projectRoot, relPath);
+  fileStatusRuns.set(key, { running });
+  const settle = () => { if (fileStatusRuns.get(key)?.running === running && !fileStatusRuns.get(key)?.next) fileStatusRuns.delete(key); };
+  running.then(settle, settle);
+  return running;
+}
+
+async function computeGitFileStatus(projectRoot: string, relPath: string): Promise<GitFileStatusResult> {
   const loc = await locate(projectRoot, relPath);
   if (loc === 'outside') return { ok: false, error: 'path-outside-project', ...NOT_REPO };
   if (!loc) return { ok: true, ...NOT_REPO };
@@ -283,9 +307,19 @@ export async function gitUnstage(projectRoot: string, relPath: string): Promise<
   return first;
 }
 
-export async function gitCommit(projectRoot: string, message: string): Promise<GitOpResult> {
+export async function gitCommit(projectRoot: string, message: string, relPath?: string): Promise<GitOpResult> {
   if (!message.trim()) return { ok: false, error: 'empty-commit-message' };
-  const repoRoot = await resolveRepoRoot(projectRoot);
+  // WHY relPath: stage/unstage put the file in the repo that contains the FILE (possibly a
+  // nested repo such as a worktree folder), so the commit must run in that same repo, not
+  // the outer project's. Without a path we keep the old project-root behaviour.
+  let repoRoot: string | null;
+  if (relPath) {
+    const loc = await locate(projectRoot, relPath);
+    if (loc === 'outside') return { ok: false, error: 'path-outside-project' };
+    repoRoot = loc ? loc.repoRoot : null;
+  } else {
+    repoRoot = await resolveRepoRoot(projectRoot);
+  }
   if (!repoRoot) return { ok: false, error: 'not-a-git-repository' };
   const r = await execGit(repoRoot, ['commit', '-m', message]);
   return r.code === 0 ? { ok: true } : { ok: false, error: r.stderr.trim() || r.stdout.trim() || `git exited with code ${r.code}` };
@@ -313,8 +347,19 @@ export async function gitDiscard(projectRoot: string, relPath: string): Promise<
     // Staged-new (or unborn HEAD): there is no committed copy to restore, and
     // `checkout HEAD` would fail with a pathspec error. Unstage with
     // rm --cached (works before the first commit too), then trash.
+    // WHY: a staged rename shows only under its new path. The path-limited status
+    // above can't pair it with the old file (the old path is outside the filter),
+    // so look at the whole repo to find the old path and bring that file back too.
+    const full = await execGit(loc.repoRoot, ['status', '--porcelain=v2', '-z', '--untracked-files=no']);
+    const origPath = full.code === 0
+      ? parsePorcelainV2(full.stdout).files.find((f) => f.path === loc.rel)?.origPath
+      : undefined;
     const rm = await execGit(loc.repoRoot, ['rm', '--cached', '--force', '--', loc.rel]);
     if (rm.code !== 0) return { ok: false, error: errText(rm) };
+    if (origPath) {
+      const back = await execGit(loc.repoRoot, ['checkout', 'HEAD', '--', origPath]);
+      if (back.code !== 0) return { ok: false, error: errText(back) };
+    }
     return trash();
   }
   // Tracked with a HEAD copy: restore BOTH index and worktree copy to HEAD.

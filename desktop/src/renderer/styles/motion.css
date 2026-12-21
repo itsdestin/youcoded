@@ -5,8 +5,8 @@
    out-rank it on SPECIFICITY, never on order — every such rule below does, and
    says so.
 
-   WHY a separate file (2026-09-18): globals.css sits at its line budget
-   (desktop/line-budgets.json), and the premium-motion work adds arrivals, hover
+   WHY a separate file (2026-09-18): globals.css is already very long, and the
+   premium-motion work adds arrivals, hover
    and press states and pane transitions. The vocabulary itself — the --dur-* and
    --ease-* tokens, and the original `.switch-arrival` — stays in globals.css,
    pinned by tests/animation-frame-budget.test.ts.
@@ -175,3 +175,9 @@
 [data-wallpaper] .solid-accent.bg-accent:active:not(:disabled) {
   background-color: color-mix(in oklab, var(--accent) 80%, var(--panel));
 }
+
+/* ── The update chip's pulse ─────────────────────────────────────────────────
+   WHY (Destin, 2026-12-12, lighter-effects deck Q-6: "stop"): the pulse runs for days in always-visible chrome,
+   8 redraws a second; on a computer drawing without a graphics chip each redraw re-frosts every glass surface it
+   touches. Reduced effects stops it; the chip keeps its amber tint, so an update still shows. */
+html[data-reduced-effects] .update-chip-glow { animation: none !important; }

@@ -8,7 +8,7 @@
  *   5. Internal paths → relative POSIX-style
  *   6. External paths → absolute canonical
  *   7. Strip trailing slashes
- *   8. Unicode NFC normalization
+ *   8. Unicode form is left exactly as given (no NFC/NFD rewrite)
  *
  * Known v1 limitation: a bare `/` input returns `.`. Not a problem in practice
  * because artifact paths are always files (nested), never bare roots. Worth
@@ -26,8 +26,9 @@ export function canonicalize(rawPath: string, projectRoot: string | null): strin
   // 2. Lowercase drive letter
   p = p.replace(/^([A-Z]):/, (_, d) => d.toLowerCase() + ':');
 
-  // 8. NFC normalize
-  p = p.normalize('NFC');
+  // 8. WHY: no NFC rewrite. Ids built from here are turned back into disk paths
+  // to open/save; Linux and Windows treat a Mac-made (decomposed) accented name as
+  // different from the composed one, so rewriting it made real files unopenable.
 
   // 7. Strip trailing slashes (but keep root '/' or 'c:/')
   if (p.length > 1 && !p.endsWith(':/')) {

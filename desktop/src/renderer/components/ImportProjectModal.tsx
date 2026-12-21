@@ -141,11 +141,11 @@ export default function ImportProjectModal({ sourcePath, defaultName, onClose, o
               id="import-project-name"
               value={name}
               onChange={e => setName(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter') void confirm(); }}
+              onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void confirm(); }}
               className="w-full"
               autoFocus
             />
-            {/* WHY FieldError (guide: no red/coloured body text for messages);
+            {/* FieldError: the design guide's error line;
                 it already carries role="alert" itself. */}
             {error && <FieldError as="div" className="mt-1.5">{error}</FieldError>}
           </div>

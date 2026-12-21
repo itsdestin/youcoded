@@ -7,7 +7,7 @@ import { Tooltip } from './Tooltip';
  * K2 — the setting row.
  *
  * The universal row: anything with a label and a control is this. Supersedes
- * `components/SettingsRow.tsx` (which was nav-only, required an icon, and
+ * the deleted `components/SettingsRow.tsx` (which was nav-only, required an icon, and
  * hard-coded a chevron) and the five hand-rolled shapes scattered through the
  * settings family.
  *
@@ -123,6 +123,10 @@ export type SettingRowProps = {
   value?: React.ReactNode;
   /** Sits between the text column and the control — e.g. Backup & sync's badge. */
   accessory?: React.ReactNode;
+  /** Renders under the description, inside the text column. For a control too wide to sit beside the text on a phone
+   *  (a dropdown) — pass it here INSTEAD of `control` on narrow screens. WHY its own slot: the description is a <p>,
+   *  which cannot hold a dropdown. */
+  below?: React.ReactNode;
   /**
    * Whole-row click. Renders a <button> with a chevron, so the row must not
    * contain another interactive element — pass `control` or `onSelect` instead
@@ -174,6 +178,7 @@ export function SettingRow({
   control,
   value,
   accessory,
+  below,
   onClick,
   selected,
   onSelect,
@@ -239,6 +244,7 @@ export function SettingRow({
             {description}
           </p>
         )}
+        {below}
       </div>
       {accessory}
       {value !== undefined && (

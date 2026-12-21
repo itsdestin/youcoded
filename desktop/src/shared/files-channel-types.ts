@@ -87,7 +87,7 @@ export interface FilesChannelTypes {
   'git:commit-file-diff': { request: { projectRoot: string; sha: string; relPath: string; prevPath?: string }; response: Answer<typeof GitService.gitCommitFileDiff> };
   'git:stage': { request: { projectRoot: string; relPath: string }; response: { ok: boolean; error?: string } };
   'git:unstage': { request: { projectRoot: string; relPath: string }; response: { ok: boolean; error?: string } };
-  'git:commit': { request: { projectRoot: string; message: string }; response: { ok: boolean; error?: string } };
+  'git:commit': { request: { projectRoot: string; message: string; relPath?: string }; response: { ok: boolean; error?: string } };
   'git:discard': { request: { projectRoot: string; relPath: string }; response: { ok: boolean; error?: string } };
   'git:watch': { request: { projectRoot: string }; response: { ok: boolean } };
   'git:unwatch': { request: { projectRoot: string }; response: { ok: boolean } };

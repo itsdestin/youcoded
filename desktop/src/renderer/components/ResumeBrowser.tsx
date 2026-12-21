@@ -2,6 +2,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallba
 import { memoWhileClosed } from './memo-while-closed';
 import { createPortal } from 'react-dom';
 import { Scrim, OverlayPanel, CONTENT_Z } from './overlays/Overlay';
+import { ScreenNotice, type ScreenNoticeData } from './ScreenNotice';
 import { Button, Dialog, Toggle, LoadingState, EmptyState, ErrorState, FilterChip, FilterMenuChip, Checkbox, CheckboxMark, SearchFilterPill, SectionLabel, SettingRow } from './ui';
 import SessionRenameDialog from './SessionRenameDialog';
 import { namingApi } from './assistant-settings/naming-api';
@@ -270,6 +271,10 @@ interface Props {
   /** Present = the Welcome back screen: the same browser, limited to the
    *  conversations that were open when the app last closed. */
   welcomeBack?: WelcomeBackMode;
+  /** A failure raised by this screen's own actions (a resume that failed, a handoff that isn't available), shown on the screen
+   *  itself and never in an unrelated chat's strip (Destin, waiting-notice deck R-screen). */
+  notice?: ScreenNoticeData | null;
+  onNoticeDismiss?: () => void;
 }
 
 /** What one Resume press on Welcome back did. `needModel`: rows skipped because
@@ -360,7 +365,7 @@ const PreviewLayer = React.memo(function PreviewLayer({ id, provider, title, pro
   );
 });
 
-function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermissions, welcomeBack }: Props) {
+function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermissions, welcomeBack, notice, onNoticeDismiss }: Props) {
   const wb = welcomeBack;
   // Welcome back: which rows are ticked, and which already launched from this
   // screen (they leave the list — they are open tabs now).
@@ -624,10 +629,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   //  · narrow — a 390px screen cannot hold a list AND a transcript. 640px is
   //    the app's one breakpoint (.claude/rules/narrow-viewport.md); do not
   //    invent a second.
-  //  · Android — `chatsearch:read` answers not-implemented-on-mobile there
-  //    (SessionService.kt), so the panel could only ever show an error. Phones
-  //    are already excluded by the width test; this is for a tablet wide enough
-  //    to pass it. The list is fully usable without the panel, which is what
+  //  · the phone app — onePaneLayout() (device.ts) forces one column there
+  //    even on a foldable or tablet wide enough to pass the width test. The
+  //    list is fully usable without the panel, which is what
   //    makes hiding it legitimate rather than a narrow "fix" that removes the
   //    only route to something.
   const previewOn = !onePaneLayout(narrowViewport);   // device.ts
@@ -779,6 +783,40 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     document.addEventListener('click', swallow, true);
     return () => document.removeEventListener('click', swallow, true);
   }, []);
+  // WHY: a press that closes a menu may never produce a click (right-click,
+  // drag off and release, scroll-bar press, touch scroll). Without a reset the
+  // flag stayed armed and ate the user's next real click. A click, when there
+  // is one, arrives right after the release, so the flag is cleared just after
+  // mouseup or contextmenu. A press that never releases (scroll bar, release
+  // outside the window) is cleared by the NEXT press or key, which proves the
+  // old press is over. No timer for mouse presses: a timer from the press
+  // would expire during a slow press and let the release click through.
+  // A touch tap has no such tell (its mouse events are made up after the
+  // touch), so touch keeps a short timer.
+  const armSwallow = (armedBy: Event) => {
+    swallowNextClick.current = true;
+    const isTouch = armedBy.type === 'touchstart';
+    const disarm = () => {
+      document.removeEventListener('mouseup', onUp, true);
+      document.removeEventListener('contextmenu', disarm, true);
+      document.removeEventListener('mousedown', onNextPress, true);
+      document.removeEventListener('touchstart', onNextTouch, true);
+      document.removeEventListener('keydown', disarm, true);
+      clearTimeout(timer);
+      swallowNextClick.current = false;
+    };
+    const onUp = () => { setTimeout(disarm, 0); };
+    // Touch taps are followed by a made-up mousedown for the same tap; ignore it.
+    const onNextPress = (e: Event) => { if (e !== armedBy && !isTouch) disarm(); };
+    const onNextTouch = (e: Event) => { if (e !== armedBy) disarm(); };
+    const timer = isTouch ? setTimeout(disarm, 1000) : undefined; // WHY: touch-only fallback
+    document.addEventListener('mouseup', onUp, true);
+    document.addEventListener('contextmenu', disarm, true);
+    document.addEventListener('mousedown', onNextPress, true);
+    // WHY passive: this listener never cancels the touch, and a passive one cannot make a scroll wait for it.
+    document.addEventListener('touchstart', onNextTouch, { capture: true, passive: true });
+    document.addEventListener('keydown', disarm, true);
+  };
   useEffect(() => {
     if (!openPill) return;
     const handler = (e: Event) => {
@@ -787,7 +825,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       if (projectsDropdownRef.current?.contains(target)) return;
       if (tagsDropdownRef.current?.contains(target)) return;
       // Inside the phone panel the panel itself stays; the click is still spent.
-      swallowNextClick.current = true;
+      armSwallow(e);
       setOpenPill(null);
     };
     document.addEventListener('mousedown', handler);
@@ -807,7 +845,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       if (filtersPopoverRef.current?.contains(target)) return;
       if (projectsDropdownRef.current?.contains(target)) return;
       if (tagsDropdownRef.current?.contains(target)) return;
-      swallowNextClick.current = true;
+      armSwallow(e);
       setFiltersOpen(false);
       setOpenPill(null);
     };
@@ -1870,6 +1908,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
             </>)}
             {/* WHY no divider element: ResumeBrowser.css draws the tapered line on [data-resume-header] (R-1, 2026-09-23). */}
           </div>
+
+          {/* WHY here (R-screen): between the filters and the list, where the person is looking when a Resume press fails. */}
+          {notice && <ScreenNotice className="px-4 pb-2" notice={notice} onDismiss={onNoticeDismiss} />}
 
           {/* Session list */}
           {/* No flex-1: OverlayPanel only has max-h (indefinite height), which breaks

@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Button } from '../ui';
+import { Button, ErrorState } from '../ui';
 import { ProviderIcon } from '../ProviderIcon';
-import { deviceNoun } from '../../platform';
+import { deviceNoun, getCapabilities } from '../../platform';
 
 /**
  * The sign-in step, explained (first-run deck L-3, Destin 2026-10-04: "walk the users
@@ -24,24 +24,33 @@ interface Group {
   summary: string;
   facts: { kind: FactKind; text: string }[];
   ways: { id: WayIn; label: string }[];
+  /** A plain sentence under the buttons, for something this device cannot offer. */
+  note?: string;
+  /** Shown but not pressable: the row's line under the title says why. */
+  unavailable?: boolean;
 }
 
 // WHY these words: every fact is something the user can check for themselves, and none
 // claims what a company does with their messages beyond "it goes to them" — the
 // error-message rule's "never invent a cause" applied to promises.
-function groups(chatGpt: boolean): Group[] {
+// WHY `claude` (2026-11-25, iPhone app, card #89): a Claude plan is used through Claude Code, a program, and an iPhone
+// cannot start programs. Since 2026-12-10 an iPhone on iOS 27 runs Claude Code in "the box" (capabilities.claudeCode);
+// on an older iPhone, offering "Log in with Claude" would end in an install that can never succeed, so the button is
+// left out there and one sentence says where a Claude plan does work.
+function groups(chatGpt: boolean, claude: boolean): Group[] {
   return [
     {
       id: 'plan',
       title: 'A plan you already pay for',
       badge: 'No extra cost',
-      summary: 'Use your Claude or ChatGPT subscription.',
+      summary: claude ? 'Use your Claude or ChatGPT subscription.' : 'Use your ChatGPT subscription.',
       facts: [
         { kind: 'cost', text: 'Included in your plan. Its usage limits apply.' },
-        { kind: 'privacy', text: 'Messages go to Anthropic or OpenAI, as in their own apps.' },
+        { kind: 'privacy', text: claude ? 'Messages go to Anthropic or OpenAI, as in their own apps.' : 'Messages go to OpenAI, as in its own app.' },
         { kind: 'good', text: 'The strongest models.' },
       ],
-      ways: [{ id: 'claude', label: 'Log in with Claude' }, ...(chatGpt ? [{ id: 'chatgpt' as const, label: 'Log in with ChatGPT' }] : [])],
+      ways: [...(claude ? [{ id: 'claude' as const, label: 'Log in with Claude' }] : []), ...(chatGpt ? [{ id: 'chatgpt' as const, label: 'Log in with ChatGPT' }] : [])],
+      ...(claude ? {} : { note: 'A Claude plan works through Claude Code, which runs on a computer. To use yours here, connect this iPhone to YouCoded on your computer after setup.' }),
     },
     {
       id: 'payg',
@@ -113,7 +122,14 @@ function Facts({ facts }: { facts: Group['facts'] }) {
 
 // WHY the Button primitive with brand classes: every control goes through its primitive;
 // `brand-way` (brand.css) gives the white, logo-led sign-in button its look.
-function Ways({ ways, onPick }: { ways: Group['ways']; onPick: (w: WayIn) => void }) {
+function Ways({ ways, onPick, offline, lastWay }: { ways: Group['ways']; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null }) {
+  // Card #236 (review R-16): with no internet the login buttons are no use, so the notice
+  // takes their place — the guide's "a failed action replaces the buttons it came from".
+  // Try again repeats the sign-in that was pressed.
+  if (offline) {
+    const again = ways.find((w) => w.id === lastWay)?.id ?? ways[0].id;
+    return <ErrorState message="No internet connection. Connect, then try again." onRetry={() => onPick(again)} />;
+  }
   return (
     <div className="flex flex-col gap-2 max-sm:gap-1.5">
       {ways.map((w) => (
@@ -139,7 +155,7 @@ function Head({ g, big = false }: { g: Group; big?: boolean }) {
 }
 
 /** Pick a kind first, then its facts and buttons on a second page. */
-function Guided({ list, onPick, initial }: { list: Group[]; onPick: (w: WayIn) => void; initial: Group['id'] | null }) {
+function Guided({ list, onPick, initial, offline, lastWay }: { list: Group[]; onPick: (w: WayIn) => void; initial: Group['id'] | null; offline?: boolean; lastWay?: WayIn | null }) {
   const [open, setOpen] = useState<Group['id'] | null>(initial);
   const g = list.find((x) => x.id === open);
   if (g) {
@@ -148,13 +164,29 @@ function Guided({ list, onPick, initial }: { list: Group[]; onPick: (w: WayIn) =
         <button type="button" onClick={() => setOpen(null)} className="self-start text-sm text-fg-dim hover:text-fg transition-colors">‹ All options</button>
         <Head g={g} big />
         <Facts facts={g.facts} />
-        <Ways ways={g.ways} onPick={onPick} />
+        <Ways ways={g.ways} onPick={onPick} offline={offline} lastWay={lastWay} />
+        {g.note && <p className="text-sm text-fg-dim leading-snug">{g.note}</p>}
       </section>
     );
   }
   return (
     <div className="w-full flex flex-col gap-3 max-sm:gap-2">
-      {list.map((x) => (
+      {list.map((x) => x.unavailable ? (
+        // WHY a row that cannot be pressed (Destin, 2026-11-25): on a phone every other choice costs money, and
+        // dropping the free row hid that a free way exists at all; a greyed "Coming soon" row says it is on its way.
+        // Its badge stays visible on a narrow screen: it is the row's whole point.
+        <div key={x.id} aria-disabled="true" className="brand-card w-full p-5 max-sm:p-3.5 text-left flex items-center gap-4 max-sm:gap-3 select-none">
+          {/* WHY dim colours, not a whole-row opacity (review): opacity on top of the dim summary text fell under readable contrast. */}
+          <span className="flex -space-x-1 shrink-0 w-12 justify-center text-fg opacity-50">
+            {x.ways.map((w) => <span key={w.id} className="brand-way-chip"><WayIcon id={w.id} /></span>)}
+          </span>
+          <span className="flex-1 min-w-0">
+            <span className="block brand-heading text-lg max-sm:text-base text-fg-dim">{x.title}</span>
+            <span className="block text-sm max-sm:text-sm-tight text-fg-dim">{x.summary}</span>
+          </span>
+          <span className="brand-badge shrink-0">{x.badge}</span>
+        </div>
+      ) : (
         <button key={x.id} type="button" onClick={() => setOpen(x.id)} className="brand-card brand-card--press w-full p-5 max-sm:p-3.5 text-left flex items-center gap-4 max-sm:gap-3">
           <span className="flex -space-x-1 shrink-0 w-12 justify-center text-fg">
             {x.ways.map((w) => <span key={w.id} className="brand-way-chip"><WayIcon id={w.id} /></span>)}
@@ -172,13 +204,21 @@ function Guided({ list, onPick, initial }: { list: Group[]; onPick: (w: WayIn) =
   );
 }
 
-export function SignInChoices({ chatGpt, onPick }: { chatGpt: boolean; onPick: (w: WayIn) => void }) {
-  // WHY the local-model row is dropped on a phone: the phone cannot run a model (the old page spun on "Checking this
-  // computer…" forever), so offering it only leads to a dead end (2026-11-01 test, #11). A phone paired to a computer
-  // is not 'phone' here, so that case is unchanged.
+export function SignInChoices({ chatGpt, onPick, offline, lastWay }: { chatGpt: boolean; onPick: (w: WayIn) => void; offline?: boolean; lastWay?: WayIn | null }) {
+  // WHY the local-model row cannot be opened on a phone: the phone cannot run a model yet (the old page spun on
+  // "Checking this computer…" forever, 2026-11-01 test, #11), so it shows as "Coming soon" instead (2026-11-25).
+  // A phone paired to a computer is not 'phone' here, so that case is unchanged.
   // `?signInPick=<kind>` is the workbench's photo switch for the second page; the real
   // app's address never carries it, so it always opens on the three rows.
   const pick = new URLSearchParams(location.search).get('signInPick') as Group['id'] | null;
-  const list = groups(chatGpt).filter((g) => !(g.id === 'local' && deviceNoun() === 'phone'));
-  return <Guided list={list} onPick={onPick} initial={pick} />;
+  const phone = deviceNoun() === 'phone';
+  // Merged 2026-12-07 (main line + iPhone branch): the main line shows local models on a phone as a "Coming soon"
+  // row that cannot be pressed; the iPhone branch drops a group left with no way in at all (the plan row on an
+  // iPhone with ChatGPT sign-in switched off). Both hold: the "Coming soon" row stays, an empty pressable row goes.
+  const list = groups(chatGpt, getCapabilities().claudeCode)
+    .map((g): Group => (g.id === 'local' && phone
+      ? { ...g, title: 'Free on this phone', badge: 'Coming soon', summary: 'Local models not yet available on mobile', unavailable: true }
+      : g))
+    .filter((g) => g.unavailable || g.ways.length > 0);
+  return <Guided list={list} onPick={onPick} initial={pick} offline={offline} lastWay={lastWay} />;
 }

@@ -17,9 +17,9 @@ const tokens = { canvas: '#111111', accent: '#ff0066', fg: '#eeeeee' } as unknow
 const community = { slug: 'meadow-mist', name: 'Meadow Mist', source: 'community', tokens } as unknown as LoadedTheme;
 const LIBRARY = 'https://raw.githubusercontent.com/itsdestin/wecoded-themes/main/themes/meadow-mist/preview.png';
 
-function card(fallbackPreview?: string) {
+function card(fallbackPreview?: string, previewPending?: boolean) {
   return render(
-    <ThemeCard theme={community} active={false} favorite onSelect={() => {}} onToggleFavorite={() => {}} fallbackPreview={fallbackPreview} />,
+    <ThemeCard theme={community} active={false} favorite onSelect={() => {}} onToggleFavorite={() => {}} fallbackPreview={fallbackPreview} previewPending={previewPending} />,
   );
 }
 
@@ -40,6 +40,24 @@ describe('ThemeCard preview', () => {
     fireEvent.error(container.querySelector('img')!);
     fireEvent.error(container.querySelector('img')!);
     expect(container.querySelector('img')).toBeNull();
+  });
+
+  // 2026-12-09 ("all of the theme cards pop-in"): before the library answers, a missing
+  // own picture must not flash the gradient that the library's picture then replaces.
+  it('shows a plain frame, not the gradient, while the library has not answered', () => {
+    const { container, rerender } = card(undefined, true);
+    fireEvent.error(container.querySelector('img')!);
+    const frame = container.querySelector('.aspect-video > div') as HTMLElement;
+    expect(frame.style.background).toBe('');
+    rerender(<ThemeCard theme={community} active={false} favorite onSelect={() => {}} onToggleFavorite={() => {}} fallbackPreview={LIBRARY} previewPending={false} />);
+    expect(container.querySelector('img')?.getAttribute('src')).toBe(LIBRARY);
+  });
+
+  it('draws the gradient once the library has answered without a picture', () => {
+    const { container } = card(undefined, false);
+    fireEvent.error(container.querySelector('img')!);
+    const frame = container.querySelector('.aspect-video > div') as HTMLElement;
+    expect(frame.style.background).toMatch(/linear-gradient/);
   });
 
   it('keeps the star visible without hovering (touch has no hover)', () => {

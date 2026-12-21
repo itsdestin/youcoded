@@ -1,3 +1,4 @@
+import { claudeBox } from './claude-box';
 import { spawn, execFile, ChildProcess } from 'child_process';
 import type { ClaudeControlBridge } from './claude-control-bridge';
 import type { QueueWorkerCommand } from './claude-queue-transport';
@@ -11,6 +12,7 @@ import { SessionInfo, SessionProvider } from '../shared/types';
 import type { ModelBinding } from '../shared/provider-types';
 import { EventEmitter } from 'events';
 import { log } from './logger';
+import { SessionCleanup, type CleanupFn } from './session-cleanup';
 import { NEW_SESSION } from '../shared/session-title';
 import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaultMode, refreshProjectDefaultMode } from './claude-start-mode';
 import { deployClaudeCodeLinkMcp } from './claude-code-mcp';
@@ -162,6 +164,9 @@ export function supportsClaudeControlVersion(value: string): boolean {
 
 function detectClaudeMods(): Promise<boolean> {
   if (process.env.YOUCODED_CC_MODS === '0') return Promise.resolve(false);
+  // In the box the control channel (a local web address of this backend) is out of Claude Code's reach, so it is
+  // not attached there and the terminal-controls path is used, as on an older Claude Code.
+  if (claudeBox()) return Promise.resolve(false);
   return new Promise((resolve) => {
     execFile('claude', ['--version'], { timeout: 5000, maxBuffer: 4096, windowsHide: true, encoding: 'utf8' }, (error, stdout) => {
       resolve(!error && supportsClaudeControlVersion(stdout));
@@ -174,6 +179,8 @@ interface ManagedSession {
   /** Undefined on the unchanged legacy/shell path; false while an enabled bridge launch awaits PTY spawn. */
   ptyReady?: boolean;
   controlPreparing?: boolean;
+  /** True once launch() has handed 'spawn' to the worker. Before that, no terminal can exist. */
+  spawnSent?: boolean;
   controlsAttached?: boolean;
   pendingResize?: { cols: number; rows: number };
   // Native sessions have NO PTY worker — their turn loop lives in a
@@ -202,6 +209,12 @@ export class SessionManager extends EventEmitter {
   private readonly controlOptions: SessionManagerOptions;
   private controlSupport?: Promise<boolean>;
   private queueWorkerCalls = 0;
+  // WHY (R-4): one list of per-chat tidy-ups, run when the chat ends on ANY exit path below
+  // (destroy, worker crash, spawn failure, channel closed). Owners sign up with onSessionClose().
+  readonly cleanup = new SessionCleanup();
+
+  /** Run `fn` when chat `id` ends. Returns an un-register function. */
+  onSessionClose(id: string, fn: CleanupFn): () => void { return this.cleanup.register(id, fn); }
 
   constructor(options: SessionManagerOptions = {}) {
     super();
@@ -228,6 +241,17 @@ export class SessionManager extends EventEmitter {
 
   setPipeName(name: string) {
     this.pipeName = name;
+  }
+
+  /** WHY (launch speed, 2026-12-01): the phone's backend opens its door before its start-up chores (hook scripts,
+   *  settings, MCP servers) finish, so the app can list chats ~0.25 s sooner. A terminal must still never start before
+   *  those chores are done: Claude Code reads the settings and hook scripts when it starts, and the hook socket name
+   *  (setPipeName) is only final once the relay is up. Sessions created meanwhile exist at once but start their
+   *  program when this settles; input waits on ptyReady as it already does while controls are prepared. */
+  private launchGate: Promise<unknown> | null = null;
+  setLaunchGate(gate: Promise<unknown>): void {
+    this.launchGate = gate;
+    void gate.catch(() => {}).finally(() => { if (this.launchGate === gate) this.launchGate = null; }); // benign: the gate's owner logs its own failures; this only forgets the gate
   }
 
   /**
@@ -320,6 +344,8 @@ export class SessionManager extends EventEmitter {
     // no session id for hooks to correlate, so nothing watches a transcript for
     // it because there is no transcript).
     const isShell = provider === 'shell';
+    // On an iPhone, Claude Code runs in "the box" (claude-box.ts). Null on every computer and on Android.
+    const box = isShell ? null : claudeBox();
     // The validator cannot be skipped. Every shell session must carry the token
     // prepareRunInTerminal mints, so there is no second way to open one: a
     // remote client's JSON payload cannot contain a Symbol, and a new call site
@@ -352,7 +378,9 @@ export class SessionManager extends EventEmitter {
         args.push('--model', opts.model);
       }
       // Short name: a socket path is capped near 108 characters, and the phone's app folder is already ~50 of them.
-      if (this.controlOptions.claudeMessagingSocketDir) {
+      // WHY not in the box: the socket's folder is the phone's temp folder, which the box cannot see (only the home
+      // folder is shared), and Claude Code would fail to create it.
+      if (this.controlOptions.claudeMessagingSocketDir && !box) {
         args.push('--messaging-socket-path', path.join(this.controlOptions.claudeMessagingSocketDir, `ccmsg-${id.slice(0, 8)}.sock`));
       }
       // Attach this session's app-owned MCP servers. Claude Code's
@@ -434,7 +462,9 @@ export class SessionManager extends EventEmitter {
       // (a second permission card would double-ask, the Browser precedent). Null until startup finished.
       const mediaRelay = mediaRelayAttachment();
       if (mediaRelay) { mcpConfigPaths.push(mediaRelay.configPath); allowedToolNames.push(...mediaRelay.allowedTools); }
-      if (mcpConfigPaths.length) args.push('--mcp-config', ...mcpConfigPaths);
+      // WHY not in the box (yet): each of these helpers is started by Claude Code with this backend's own Node and
+      // talks back to the backend over a local socket; neither exists inside the box until a tunnel is built for them.
+      if (mcpConfigPaths.length && !box) args.push('--mcp-config', ...mcpConfigPaths);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);
       // The docx/xlsx pending-mutation queue's main-process half (T9b) is
       // started/stopped from ipc-handlers.ts's own `doc-comments-mcp-
@@ -459,7 +489,9 @@ export class SessionManager extends EventEmitter {
         log('ERROR', 'SessionManager', 'Unpacked worker not found, using asar path', { path: unpackedPath });
       }
     }
-    const worker = spawn(nodePath, [workerPath], {
+    // A box session's worker is a thread of the app running this same pty-worker.js (ios/runtime/box/); it looks
+    // like the worker program to everything below.
+    const worker = box ? box.startWorker(id) as ChildProcess : spawn(nodePath, [workerPath], {
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });
@@ -489,7 +521,8 @@ export class SessionManager extends EventEmitter {
     };
 
     const preparingControls = !isShell && !!this.controlOptions.claudeControls;
-    const session: ManagedSession = { info, worker, ...(preparingControls ? { ptyReady: false, controlPreparing: true } : {}), ...(opts.resumeSessionId ? { resumedConversation: opts.resumeSessionId } : {}) };
+    const gate = this.launchGate; // see setLaunchGate
+    const session: ManagedSession = { info, worker, ...(preparingControls ? { ptyReady: false, controlPreparing: true } : gate ? { ptyReady: false } : {}), ...(opts.resumeSessionId ? { resumedConversation: opts.resumeSessionId } : {}) };
     this.sessions.set(id, session);
     // WHY: session-created observers immediately construct the host's screen
     // reader. Publish the same geometry we send to the worker BEFORE that event;
@@ -510,6 +543,8 @@ export class SessionManager extends EventEmitter {
         this.sessions.get(id)!.info.status = 'destroyed';
         this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
         this.emit('session-exit', id, 1);
+        // WHY (R-4): the registry runs right after the exit event on every exit path
+        this.cleanup.closeSession(id);
       }
     });
 
@@ -556,9 +591,12 @@ export class SessionManager extends EventEmitter {
     // it the command would never be typed and the terminal would sit blank
     // forever with no hint of what the user was meant to run. Waiting is still
     // the rule; this only decides how long "waiting" lasts.
-    const commandFallbackTimer = pendingCommand === null
-      ? undefined
-      : setTimeout(flushCommand, SessionManager.COMMAND_FALLBACK_MS);
+    // WHY started at launch, not here (review 2026-12-01): the phone's launch gate can hold the spawn back; a clock
+    // started at creation could run out first and type the command into a worker with no terminal yet, losing it.
+    let commandFallbackTimer: ReturnType<typeof setTimeout> | undefined;
+    const startCommandFallback = () => {
+      if (pendingCommand !== null && commandFallbackTimer === undefined) commandFallbackTimer = setTimeout(flushCommand, SessionManager.COMMAND_FALLBACK_MS);
+    };
 
     worker.on('message', (msg: any) => {
       switch (msg.type) {
@@ -611,6 +649,8 @@ export class SessionManager extends EventEmitter {
           // WHY `stoppedAtExit`: if the process 'exit' event came first, the handoff entry is already gone, but a signal code from the
           // deliberately stopped PTY (e.g. 143) must still read as a clean stop, not as a crash.
           this.emit('session-exit', id, deliberate || stoppedAtExit ? 0 : msg.exitCode);
+          // WHY (R-4): the registry runs right after the exit event on every exit path
+          this.cleanup.closeSession(id);
           this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
           break;
       }
@@ -652,6 +692,8 @@ export class SessionManager extends EventEmitter {
         const exitingSession = this.sessions.get(id)!;
         exitingSession.info.status = 'destroyed';
         this.emit('session-exit', id, deliberateStop ? 0 : 1);
+        // WHY (R-4): the registry runs right after the exit event on every exit path
+        this.cleanup.closeSession(id);
         this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
       };
       channelClosed = decide;
@@ -678,25 +720,32 @@ export class SessionManager extends EventEmitter {
           sessionId: isShell ? '' : id, pipeName: isShell ? '' : this.pipeName,
           ...(attachment ? { controlEnv: attachment.env } : {}),
         });
+        // WHY: from here the worker may start a live terminal at any moment, even before 'spawned' comes back.
+        session.spawnSent = true;
+        startCommandFallback();
       } catch {
         // The existing error callback handles failed workers; never report an input receipt meanwhile.
         if (preparingControls) this.destroySession(id);
       }
     };
-    if (preparingControls) {
-      // WHY asynchronous: staging and version discovery must not block every window;
-      // createSession still claims ownership synchronously, while input is gated until spawned.
-      this.controlSupport ??= (this.controlOptions.detectClaudeMods ?? detectClaudeMods)().catch(() => false);
-      void this.controlSupport.then(async (supported) => {
-        if (!this.sessions.has(id) || workerGone || this.handoffStopping.has(id)) return;
-        const attachment = supported ? await this.controlOptions.claudeControls!.prepare(id) : null;
-        launch(attachment);
-      }).catch((error) => {
-        log('WARN', 'SessionManager', 'Direct Claude controls unavailable; retaining terminal controls', { error: String(error) });
-        this.controlOptions.claudeControls?.closeSession(id);
-        launch(null);
-      });
-    } else launch();
+    const start = () => {
+      if (preparingControls) {
+        // WHY asynchronous: staging and version discovery must not block every window;
+        // createSession still claims ownership synchronously, while input is gated until spawned.
+        this.controlSupport ??= (this.controlOptions.detectClaudeMods ?? detectClaudeMods)().catch(() => false); // benign: unknown support means the terminal-controls path, as before
+        void this.controlSupport.then(async (supported) => {
+          if (!this.sessions.has(id) || workerGone || this.handoffStopping.has(id)) return;
+          const attachment = supported ? await this.controlOptions.claudeControls!.prepare(id) : null;
+          launch(attachment);
+        }).catch((error) => {
+          log('WARN', 'SessionManager', 'Direct Claude controls unavailable; retaining terminal controls', { error: String(error) });
+          this.controlOptions.claudeControls?.closeSession(id);
+          launch(null);
+        });
+      } else launch();
+    };
+    // A gate's failure is logged by whoever set it; the program starts either way, as it did when the chores were awaited.
+    if (gate) void gate.catch(() => {}).then(start); else start(); // benign: failure is logged by the gate's owner; start runs either way
 
     return info;
   }
@@ -711,6 +760,14 @@ export class SessionManager extends EventEmitter {
       return Promise.resolve({ status: 'unknown' });
     }
     const worker = session.worker;
+    if (!session.spawnSent) {
+      // WHY: 'spawn' was never sent (launch gate or control prepare still pending), so no terminal exists and the
+      // worker will never report an exit. Waiting would only time out as 'unknown' and wrongly block the
+      // conversation. launch() skips once the session is gone, so no writer can appear later.
+      this.destroySession(id);
+      this.emit('session-stopped', id);
+      return Promise.resolve({ status: 'stopped' });
+    }
     // WHY: fence inputs synchronously before asking the worker to kill. A timeout
     // leaves the fence in place until a genuine exit/ordinary teardown, not a
     // writable session whose shutdown status is still unknown.
@@ -746,6 +803,8 @@ export class SessionManager extends EventEmitter {
     // Uniform teardown: native sessions (no worker) still emit session-exit so
     // downstream cleanup (window release, remote broadcast) runs identically.
     this.emit('session-exit', id, 0);
+    // WHY (R-4): the registry runs right after the exit event on every exit path
+    this.cleanup.closeSession(id);
     if (session.worker) {
       try {
         session.worker.send({ type: 'kill' });

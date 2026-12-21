@@ -14,6 +14,7 @@
 // remote caller passes them. Over the ceiling the answer is
 // `{ ok:false, error:'too-large', sizeBytes, limitBytes }` decided from `stat`
 // alone — never a prefix, never a read (§9).
+import { isUtf8 } from 'buffer';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -34,6 +35,16 @@ import { trackedArtifacts } from './visible-artifacts';
 import { invalidateSidecarIdCache } from './project-watcher';
 import { searchProjectContent } from './content-search';
 import { listFolderPage } from './folder-listing';
+
+/**
+ * String-level "is this path the root or inside it" check (both already resolved).
+ * WHY: a drive root ("/" or "C:\\") already ends in the separator, so appending
+ * another one made the prefix unmatchable and every file in such a project was
+ * refused as not found.
+ */
+export function isWithinRoot(resolved: string, root: string, sep: string = path.sep): boolean {
+  return resolved === root || resolved.startsWith(root.endsWith(sep) ? root : root + sep);
+}
 import type { FolderPage, FolderSort } from '../../shared/artifacts/folder-page';
 import { readFolders } from '../saved-folders';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
@@ -106,11 +117,20 @@ async function repairSidecar(projectRoot: string): Promise<void> {
  *  also matches versions an EARLIER desktop session of the same conversation
  *  wrote — a resume runs under a new desktop id. */
 export async function listSessionFiles(sessionId: string, projectRoot: string, conversationId?: string) {
+  // WHY the "past:" is taken off (seen on Destin's iPhone, 2026-12-11, build 46: Session files stayed empty on a chat
+  // that was not open, though colors.txt was recorded under its conversation): a chat shown but not yet continued
+  // has no session, and the screen names its tab "past:<conversation id>" (renderer/state/past-chat-reader.ts). The
+  // panel and the chat view ask with that tab name, which matched nothing.
+  if (sessionId.startsWith('past:')) sessionId = sessionId.slice('past:'.length);
   await repairSidecar(projectRoot);
   const sidecar = await readSidecarShared(projectRoot);
   if (!sidecar || 'corrupted' in sidecar) return { ok: true, artifacts: [] };
   const result = sidecar.artifacts.filter((a) =>
     a.versions.some((v) => v.sessionId === sessionId
+      // WHY also the id itself as a conversation's (Destin, 2026-12-11: "we should make the session files button
+      // work" on a chat that is not open): an inactive chat has no desktop session, so the page asks with the
+      // conversation's own id, which is what its versions were stamped with.
+      || v.conversationId === sessionId
       || (!!conversationId && v.conversationId === conversationId))
   );
   return { ok: true, artifacts: result };
@@ -470,7 +490,7 @@ export async function readArtifactText(
     // guard) so this can't be used to read arbitrary files.
     const resolved = path.resolve(projectRoot, artifactId);
     const root = path.resolve(projectRoot);
-    if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+    if (!isWithinRoot(resolved, root)) {
       return { ok: false, error: 'artifact-not-found' };
     }
     fullPath = resolved;
@@ -542,6 +562,10 @@ export async function readArtifactText(
     // soup — return binary:true + null content so the renderer routes to the
     // binary fallback instead of a garbage text view.
     binary = looksBinary(buf.subarray(0, 8192));
+    // WHY: a file that is not valid UTF-8 (Latin-1 / Windows-1252 text) would decode with
+    // replacement characters, and saving that text would permanently overwrite the original
+    // bytes. Treating it as binary keeps it read-only through the existing fallback.
+    if (!binary && !isUtf8(buf)) binary = true;
     if (!binary) content = buf.toString('utf8');
   } catch (e: any) {
     if (e.code !== 'ENOENT') throw e;

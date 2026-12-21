@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { memoWhileClosed } from './memo-while-closed';
 import { createPortal } from 'react-dom';
 import type { ModelAlias } from './StatusBar';
@@ -9,6 +9,27 @@ import ModelPicker, { type ModelChoice } from './model/ModelPicker';
 import ModelSwitchPrompt, { switchFailureMessage, type ModelSwitchPromptState } from './ModelSwitchPrompt';
 import type { NativeSwitchResult } from '../../shared/types';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
+import { reportFailure } from '../utils/report-failure';
+import { useNativeEffort } from '../hooks/useNativeSessionUsage';
+import { REASONING_LEVELS, type ChatEffort } from '../../shared/reasoning-types';
+
+// WHY a memoised list: picking an Effort level re-renders this popup, and the model list under it (every row,
+// icon and tooltip) was redrawn each time though nothing in it changed, which made each click feel slow
+// (Destin, 2026-12-19: "feels really laggy"). It now redraws only when what it shows changes. `value` is
+// compared by content because the popup builds a fresh object each render; the handlers passed are stable.
+const sameChoice = (a: ModelChoice | null, b: ModelChoice | null) =>
+  a === b || (!!a && !!b && a.runtime === b.runtime && (a.runtime === 'claude'
+    ? a.alias === (b as typeof a).alias
+    : a.providerId === (b as typeof a).providerId && a.modelId === (b as typeof a).modelId));
+const QuietModelPicker = memo(ModelPicker, (prev, next) => {
+  const keys = new Set([...Object.keys(prev), ...Object.keys(next)]) as Set<keyof typeof prev>;
+  for (const k of keys) {
+    if (k === 'value') { if (!sameChoice(prev.value ?? null, next.value ?? null)) return false; }
+    else if (prev[k] !== next[k]) return false;
+  }
+  return true;
+});
+const openModelProviders = () => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'));
 
 // Model + effort + fast picker. Replaces the cycle-only status bar chip with
 // a full picker. Invoked by:
@@ -27,102 +48,19 @@ const MODELS: { id: ModelAlias; label: string }[] = [
   { id: 'fable', label: 'Fable' },
 ];
 
-const MODEL_INFO: Record<ModelAlias, { tagline: string; pros: string[]; cons: string[] }> = {
-  haiku: {
-    tagline: 'Fast & lightweight',
-    pros: ['Fastest responses', 'Great for quick tasks', 'Lighter on capacity'],
-    cons: ['Less capable on complex reasoning'],
-  },
-  sonnet: {
-    tagline: 'Balanced everyday model',
-    pros: ['Strong reasoning & quality', 'Fast enough for most work', 'Versatile across tasks'],
-    cons: ['Not as deep as Opus for complex analysis'],
-  },
-  'opus[1m]': {
-    tagline: 'Powerful — 1M context',
-    pros: ['Deep reasoning & analysis', '1 million token context window', 'Great for complex multi-step tasks'],
-    cons: ['Slower responses', 'Uses more plan capacity'],
-  },
-  fable: {
-    tagline: 'Most capable — hardest tasks',
-    pros: ['Best reasoning & long-horizon work', '1 million token context window', 'Strongest at agentic coding'],
-    cons: ['Slowest responses', 'Uses the most plan capacity'],
-  },
-};
-
-// Fix: use portal so tooltip renders above all overflow:auto scroll containers
-export function ModelInfoTooltip({ model }: { model: ModelAlias }) {
-  const info = MODEL_INFO[model];
-  const [visible, setVisible] = useState(false);
-  const [pos, setPos] = useState({ x: 0, y: 0 });
-  const ref = useRef<HTMLSpanElement>(null);
-
-  const handleEnter = () => {
-    if (ref.current) {
-      const rect = ref.current.getBoundingClientRect();
-      setPos({ x: rect.left + rect.width / 2, y: rect.top });
-    }
-    setVisible(true);
-  };
-
-  return (
-    <span
-      ref={ref}
-      className="inline-flex items-center ml-1 cursor-default"
-      onMouseEnter={handleEnter}
-      onMouseLeave={() => setVisible(false)}
-      // Stop click from bubbling so hovering the icon doesn't trigger the outer model button twice
-      onClick={(e) => e.stopPropagation()}
-    >
-      {/* ⓘ icon */}
-      <svg
-        className="w-3 h-3 opacity-40 hover:opacity-75 transition-opacity shrink-0"
-        fill="none"
-        viewBox="0 0 24 24"
-        stroke="currentColor"
-        strokeWidth={2}
-        aria-hidden
-      >
-        <circle cx="12" cy="12" r="9" />
-        <path strokeLinecap="round" strokeLinejoin="round" d="M12 11v5" />
-        <circle cx="12" cy="8" r="0.5" fill="currentColor" />
-      </svg>
-
-      {/* Tooltip rendered to document.body so overflow containers don't clip it */}
-      {visible && createPortal(
-        <div
-          style={{ left: pos.x, top: pos.y - 10, transform: 'translate(-50%, -100%)' }}
-          className="fixed z-[9999] w-52 pointer-events-none"
-        >
-          <div className="bg-panel border border-edge rounded-lg shadow-lg p-3 text-left">
-            <p className="text-xs font-semibold text-fg mb-2">{info.tagline}</p>
-            <div className="space-y-1">
-              {info.pros.map((pro) => (
-                <div key={pro} className="flex items-start gap-1.5 text-2xs text-fg-2 leading-snug">
-                  <span className="text-green-400 shrink-0 font-bold mt-px">✓</span>
-                  <span>{pro}</span>
-                </div>
-              ))}
-            </div>
-            {info.cons.length > 0 && (
-              <div className="space-y-1 mt-2 pt-2 border-t border-edge-dim">
-                {info.cons.map((con) => (
-                  <div key={con} className="flex items-start gap-1.5 text-2xs text-fg-muted leading-snug">
-                    <span className="shrink-0 mt-px">·</span>
-                    <span>{con}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>,
-        document.body,
-      )}
-    </span>
-  );
-}
+// WHY (2026-12 hygiene): the per-model "info" tooltip (MODEL_INFO + ModelInfoTooltip) was removed;
+// nothing rendered it since the picker moved to model/ModelPicker.
 
 const EFFORT_LEVELS = ['low', 'medium', 'high', 'max', 'auto'] as const;
+// Built-in chats' Effort row: Off (where the model allows it), then only the levels the model has,
+// weakest first. A model with no level list is a plain switch: Off and On ("auto" sends nothing, so the
+// model thinks as it does by default). Kept short so even six options fit the menu's width.
+const LEVEL_LABEL: Record<string, string> = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'XHigh', max: 'Max' };
+function nativeEffortTabs(e: { levels: readonly string[]; canTurnOff: boolean }): { id: string; label: string }[] {
+  const off = e.canTurnOff ? [{ id: 'off', label: 'Off' }] : [];
+  if (e.levels.length === 0) return [...off, { id: 'auto', label: 'On' }];
+  return [...off, ...REASONING_LEVELS.filter((l) => e.levels.includes(l)).map((l) => ({ id: l, label: LEVEL_LABEL[l] }))];
+}
 type EffortLevel = typeof EFFORT_LEVELS[number];
 
 // `max` effort is only accepted by the top-tier models (Opus 1M + Fable);
@@ -157,13 +95,28 @@ interface Props {
    *  answer the menu instead of running the command (stray-Enter fix,
    *  youcoded#110). Returns false when the send was refused. */
   sendPtyCommand: (text: string) => boolean;
+  /** Set while the chat on screen is not running (an inactive chat, before it is continued): a pick is handed here
+   *  to be kept for when it is continued, instead of switching a running assistant. */
+  onPickForLater?: (c: ModelChoice) => void;
 }
 
-function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectModel, provider, currentModelId, onNativeModelChanged, onNativeSummaryPending, sendPtyCommand }: Props) {
+function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectModel, provider, currentModelId, onNativeModelChanged, onNativeSummaryPending, sendPtyCommand, onPickForLater }: Props) {
   useEscClose(open, onClose);
   const [fast, setFast] = useState(false);
   const [effort, setEffort] = useState<EffortLevel>('auto');
+  // WHY latest-value refs (review of R-1 batch 1): a save that fails late must only undo ITS OWN change. If the
+  // person flipped the switch again meanwhile, rolling back would overwrite their newer choice.
+  const latestFast = useRef(false);
+  const latestEffort = useRef<EffortLevel>('auto');
   const [loaded, setLoaded] = useState(false);
+  // A built-in chat's own thinking choices (the host's session record) and what was just picked. The pick is
+  // shown at once and dropped when the host's record catches up, so a slow save never makes the row lag.
+  const nativeEffort = useNativeEffort(provider === 'native' ? sessionId : null);
+  const [pickedEffort, setPickedEffort] = useState<ChatEffort | null>(null);
+  // Stable handle for the memoised list (above); it always calls the latest applyChoice.
+  const applyChoiceRef = useRef<(c: ModelChoice) => Promise<void>>(async () => {});
+  const onPickModel = useCallback((c: ModelChoice) => { void applyChoiceRef.current(c); }, []);
+  useEffect(() => { setPickedEffort(null); }, [nativeEffort?.chosen, sessionId]);
   // Enabling fast mode is a paid action (API billing, not Pro/Max subscription) —
   // gate behind an explicit confirmation popup so it can't be flipped accidentally.
   const [fastConfirmOpen, setFastConfirmOpen] = useState(false);
@@ -241,21 +194,27 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
 
   useEffect(() => {
     if (!open || provider !== 'native') return;
-    Promise.all([
-      window.claude.providers.catalog().catch(() => []),
-      window.claude.providers.list().catch(() => []),
-      (window.claude.native.sessionsList?.() ?? Promise.resolve([])).catch(() => []),
-    ]).then(([cat, list, sessions]) => {
-      setCatalog(Array.isArray(cat) ? cat : []);
+    // WHY separately: the provider-name list can take about a second on the first open after launch, and
+    // waiting for all three left the menu empty that long. Each part now fills in as soon as it arrives.
+    // WHY `stale`: the three answers land separately now, so one meant for a previous open or another chat could land
+    // after the next has begun and highlight that chat's model here (review, 2026-12-20). Answers after cleanup are dropped.
+    let stale = false;
+    window.claude.providers.catalog().catch(() => []).then((cat) => { if (!stale) setCatalog(Array.isArray(cat) ? cat : []); });
+    window.claude.providers.list().catch(() => []).then((list) => {
+      if (stale) return;
       const labels: Record<string, string> = {};
       if (Array.isArray(list)) for (const p of list) if (p?.id) labels[p.id] = p.label ?? p.id;
       setProviderLabels(labels);
+    });
+    (window.claude.native.sessionsList?.() ?? Promise.resolve([])).catch(() => []).then((sessions) => {
+      if (stale) return;
       // Current binding for the highlighted row — sessionsList carries the
       // per-session header binding keyed by sessionId.
       const row = Array.isArray(sessions) ? sessions.find((s: any) => s?.sessionId === sessionId) : null;
       const b = row?.binding;
       setNativeBinding(b && b.providerId && b.modelId ? { providerId: b.providerId, modelId: b.modelId } : null);
     }).catch(() => {});
+    return () => { stale = true; };
   }, [open, provider, sessionId, reload]);
 
   // Load persisted state when opening. We don't live-sync with external changes
@@ -270,8 +229,10 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
       return;
     }
     api.get().then((m: { fast?: boolean; effort?: string }) => {
+      latestFast.current = !!m?.fast;
       setFast(!!m?.fast);
       if (m?.effort && (EFFORT_LEVELS as readonly string[]).includes(m.effort)) {
+        latestEffort.current = m.effort as EffortLevel;
         setEffort(m.effort as EffortLevel);
       }
       setLoaded(true);
@@ -295,6 +256,13 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
    *  is written out anyway because a scoping bug should mis-render, not
    *  mis-dispatch. */
   const applyChoice = async (c: ModelChoice) => {
+    if (onPickForLater) {
+      onPickForLater(c);
+      // The same rule as a live switch: max effort only exists on the top models.
+      if (c.runtime === 'claude' && effort === 'max' && !MAX_EFFORT_MODELS.includes(c.alias as ModelAlias)) updateEffort('auto');
+      onClose();
+      return;
+    }
     if (c.runtime === 'claude') {
       handleModelSelect(c.alias as ModelAlias);
       onClose();
@@ -319,6 +287,8 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     onNativeModelChanged?.(c.modelId);
     onClose();
   };
+
+  applyChoiceRef.current = applyChoice;
 
   const requestSwitch = async (c: Extract<ModelChoice, { runtime: 'native' }>, summarize: boolean, sid = sessionId!): Promise<NativeSwitchResult> => {
     try {
@@ -378,9 +348,19 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     // state writes keeps the toggle truthful when the command never reached
     // CC. Mirrors the guarded /model path in App.onSelectModel.
     if (sessionId && !sendPtyCommand(`/fast ${v ? 'on' : 'off'}\r`)) return;
+    latestFast.current = v;
     setFast(v);
     const api = (window.claude as any).modes;
-    api?.set({ fast: v }).catch(() => {});
+    // WHY roll back + say so (R-1, Destin H-3: on/off settings snap back to the real value with a message): the
+    // switch used to flip and a failed save was swallowed, so it read ON until the next launch put it back to OFF.
+    Promise.resolve(api?.set({ fast: v })).catch((cause: unknown) => {
+      if (latestFast.current === v) {
+        latestFast.current = !v; setFast(!v);
+        // WHY tell Claude Code too: it already got `/fast <v>`, so without this the switch says one thing and Claude Code does another.
+        if (sessionId) sendPtyCommand(`/fast ${v ? 'off' : 'on'}\r`);
+      }
+      reportFailure({ what: 'save Fast mode', cause, where: 'ModelPickerPopup.applyFast', show: 'toast' });
+    });
   };
 
   const handleFastToggle = () => {
@@ -397,9 +377,33 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     // Guarded like applyFast above — don't let /effort answer a live Ink
     // prompt, and don't record a level CC never received.
     if (sessionId && !sendPtyCommand(`/effort ${level}\r`)) return;
+    const before = effort;
+    latestEffort.current = level;
     setEffort(level);
     const api = (window.claude as any).modes;
-    api?.set({ effort: level }).catch(() => {});
+    // WHY roll back + say so: same as applyFast (R-1, Destin H-3).
+    Promise.resolve(api?.set({ effort: level })).catch((cause: unknown) => {
+      if (latestEffort.current === level) {
+        latestEffort.current = before; setEffort(before);
+        // WHY: same as applyFast — put Claude Code back on the level the screen now shows.
+        if (sessionId) sendPtyCommand(`/effort ${before}\r`);
+      }
+      reportFailure({ what: 'save the effort level', cause, where: 'ModelPickerPopup.updateEffort', show: 'toast' });
+    });
+  };
+
+  // Built-in chats: choose how hard THIS chat's model thinks. Only what the model supports can be picked;
+  // the host keeps it per chat and the next step uses it. A failed save puts the row back and says so.
+  const updateNativeEffort = (level: ChatEffort) => {
+    if (!sessionId) return;
+    const before = pickedEffort ?? nativeEffort?.chosen ?? 'auto';
+    setPickedEffort(level);
+    Promise.resolve(window.claude.native.setEffort(sessionId, level)).then((r: any) => {
+      if (r?.status === 'failed') throw new Error(r.detail ?? 'The chat did not accept the change.');
+    }).catch((cause: unknown) => {
+      setPickedEffort(before);
+      reportFailure({ what: 'save the thinking level', cause, where: 'ModelPickerPopup.updateNativeEffort', show: 'toast' });
+    });
   };
 
   if (!open) return null;
@@ -485,10 +489,10 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
         ) : (
           <>
             <div className="p-3 pb-2">
-              <ModelPicker
+              <QuietModelPicker
                 key={pickerEpoch}
                 value={isNative ? nativeValue : (currentModel ? { runtime: 'claude', alias: currentModel } : null)}
-                onSelect={(c) => { void applyChoice(c); }}
+                onSelect={onPickModel}
                 includeClaude={!isNative}
                 includeNative={isNative}
                 runsOn="host" // the conversation lives on the computer; a phone switching its model is executed there
@@ -496,12 +500,30 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
                 layout="flat"
                 pinSelectedToTop
                 hideSearch={!isNative}
-                onManageModels={() => window.dispatchEvent(new CustomEvent('youcoded:open-model-providers'))}
+                onManageModels={openModelProviders}
               />
-              {/* WHY FieldError (guide: no red/coloured body text for messages) */}
+              {/* FieldError: the design guide's error line */}
               {nativeError && <FieldError as="p" className="mt-2">{nativeError}</FieldError>}
               {nativeSwapping && <p className="text-xs text-fg-muted mt-2">Switching…</p>}
             </div>
+
+            {/* Built-in chats: the Effort row. Only the levels THIS model has are listed (Destin, 2026-12-19:
+                "only display the levels actually supported for any individual model"), Off only where the
+                model can stop thinking, and no "Auto": a new chat shows the level it really uses highlighted
+                (the host reports it). A model with no levels, only on/off, gets "Off" and "On". */}
+            {isNative && nativeEffort && (nativeEffort.levels.length > 0 || nativeEffort.canTurnOff) && (
+              <div className="px-3 pt-1 pb-3 space-y-1.5">
+                <span className="block text-xs font-medium text-fg">Effort</span>
+                <SegmentedTabs
+                  variant="nested"
+                  snug
+                  aria-label="Effort"
+                  value={pickedEffort ?? nativeEffort.chosen}
+                  onChange={(id) => updateNativeEffort(id as ChatEffort)}
+                  tabs={nativeEffortTabs(nativeEffort)}
+                />
+              </div>
+            )}
 
             {/* Effort and Fast: Claude Code only (see above). WHY plain, not
                 cards (ui-model-picker-3#MP3-1: "i liked effort being a bare

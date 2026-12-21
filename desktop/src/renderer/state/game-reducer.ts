@@ -153,6 +153,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         record: null,
         chatMessages: [],
         rematchRequested: false,
+        opponentWantsRematch: false,
         opponentDisconnected: false,
       };
 
@@ -198,6 +199,16 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         partyError: 'That room is full. Try a different code.',
       };
 
+    case 'ROOM_ENDED': {
+      // WHY only on a room screen: a late close from a room the player already left (Cancel, Back) must not
+      // pop a notice onto the lobby. The screen itself stays, so Back/Try again still know what to clean up.
+      // Not on the result screen either: a finished game left open for 30 minutes gets the idle close, and
+      // swapping the win/lose screen for an error would make a normal ending look like a failure.
+      const inRoom = state.screen === 'waiting' || state.screen === 'joining'
+        || state.screen === 'playing';
+      return inRoom ? { ...state, roomEnded: action.message } : state;
+    }
+
     case 'TOGGLE_PANEL':
       return { ...state, panelOpen: !state.panelOpen };
 
@@ -220,8 +231,10 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         challengeCode: null,
         challengeGame: null,
         rematchRequested: false,
+        opponentWantsRematch: false,
         opponentDisconnected: false,
         partyError: null,
+        roomEnded: null,
       };
 
     case 'CHALLENGE_RECEIVED':
@@ -296,6 +309,12 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
 
     case 'REMATCH_REQUESTED':
       return { ...state, rematchRequested: true };
+
+    // WHY separate from REMATCH_REQUESTED: that one means "WE asked". Reusing it for the
+    // opponent's ask made the second player's button read "Rematch requested" and go grey,
+    // so they could never accept.
+    case 'OPPONENT_REMATCH_REQUESTED':
+      return { ...state, opponentWantsRematch: true };
 
     case 'RESET':
       return createInitialGameState();

@@ -108,6 +108,22 @@ describe('get', () => {
     expect(JSON.parse(await fs.readFile(path.join(dir, 'data.json'), 'utf8')).data).toBe('new');
   });
 
+  it('keeps a data.json conflict copy when the lock cannot be taken (newer data not lost)', async () => {
+    const dir = await writePage(personal, 'planner');
+    await fs.writeFile(path.join(dir, 'data.json'), JSON.stringify({ savedAt: '2026-09-17T10:00:00Z', data: 'old' }));
+    const copy = path.join(dir, 'data (from laptop, 2026-09-17).json');
+    await fs.writeFile(copy, JSON.stringify({ savedAt: '2026-09-17T11:00:00Z', data: 'new' }));
+    // Another writer holds the lock, so the fold times out and writes nothing.
+    await fs.mkdir(path.join(dir, 'data.json.lock'));
+    await store.get('personal:planner');
+    await expect(fs.stat(copy)).resolves.toBeTruthy();
+    // Lock released: the next read folds it in and removes the copy.
+    await fs.rmdir(path.join(dir, 'data.json.lock'));
+    const r = await store.get('personal:planner');
+    if (r.ok) expect(r.page.data).toBe('new');
+    await expect(fs.stat(copy)).rejects.toBeTruthy();
+  }, 15000);
+
   it('keeps the checked-out page.html on a conflict (remote wins) and removes our copy', async () => {
     const dir = await writePage(personal, 'planner', { html: '<html>theirs</html>' });
     await fs.writeFile(path.join(dir, 'page (from laptop, 2026-09-17).html'), '<html>ours</html>');

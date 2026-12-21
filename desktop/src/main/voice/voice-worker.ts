@@ -25,7 +25,7 @@
 // text rule: see `splitAtLastSentenceEnd` in shared/voice-types.ts, which is THE
 // implementation of that rule and is imported here rather than repeated.
 //
-// Design: docs/active/specs/2026-09-05-voice-prompting-technical-design.md
+// Design: docs/archive/specs/2026-09-05-voice-prompting-technical-design.md
 //         → "Main — src/main/voice/" → voice-worker.ts.
 import * as path from 'path';
 import { createRequire } from 'module';

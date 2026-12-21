@@ -1,6 +1,6 @@
 # YouCoded Privacy Policy
 
-**Effective date:** November 5, 2026
+**Effective date:** December 21, 2026
 
 YouCoded is made and published by **Destin's Adventures, LLC**, an Arizona limited liability company. It is not affiliated with Anthropic or any other commercial entity. This page explains, in plain words, what information the YouCoded app sends off your device, who gets it, how long it is kept, and what you can switch off.
 
@@ -46,9 +46,11 @@ If you find something in the app that contradicts this list, treat it as a priva
 - The app version, whether it is the desktop or Android app, and on desktop the system family (Windows, macOS or Linux).
 - On computers that YouCoded's own developers mark as a *team device*, a `team` flag, so their use is left out of the counts.
 
+**The iPhone app sends none of this**, neither the daily count nor the two one-time messages below.
+
 **Two one-time messages:**
 
-- **Setup progress, on a new install only.** Once each, with the same code, version and platform: that the app was opened for the first time, that setup finished, that a first message was sent, and, if a setup step failed, that step's name (for example `node`). Never the error text, file paths or anything you typed. Installs from before this was added never send them.
+- **Setup progress, on a new install only.** Once each, with the same code, version and platform: that the app was opened for the first time, that the sign-in screen was reached, which way in was chosen (for example `claude`, `key` or `local`), that setup finished, that a first chat opened, that a first message was sent, and, if a setup step failed or was cancelled, a one-word name for it (for example `node`, `keyrejected` or `cancelled`). Never the error text, file paths or anything you typed. Installs from before this was added never send them.
 - **Turning the count off.** When you switch it off, the app sends one last notice saying so, with the version and platform but **without** the device code, and then nothing more.
 
 **What our server adds:** Your country and region (for example, US state), worked out by Cloudflare from your internet address.
@@ -73,7 +75,7 @@ Signing in is optional. You need it for reviews, likes, friends, games leaderboa
 
 - Your GitHub numeric ID and username, your display name and avatar picture link, and the handle you pick for YouCoded.
 - When the account was created, and one "last seen" time (see 3.4).
-- A sign-in record for each device you are signed in on (a scrambled form of its sign-in key, when it was created and last used). A sign-in ends after 90 days without use, and in any case 365 days after it began, even if you use it daily. The next app update adds a button to sign out of every device at once.
+- A sign-in record for each device you are signed in on (a scrambled form of its sign-in key, when it was created and last used). A sign-in ends after 90 days without use, and in any case 365 days after it began, even if you use it daily. The Sign out everywhere button in your account settings signs out every device at once.
 - While you are in the middle of signing in (about 15 minutes), a scrambled, time-limited marker of your internet address, used only to limit sign-in attempts. It is deleted when the sign-in attempt expires.
 
 **How long:** Until you delete your account. In the app: Settings → Account → Delete account. It removes your account and everything listed in 3.2 to 3.6 straight away. You can download a copy first with Settings → Account → Download my data.
@@ -87,7 +89,7 @@ Signing in is optional. You need it for reviews, likes, friends, games leaderboa
 - **Installs.** Which marketplace plugins you have installed, linked to your account. The app reports this as you install, and re-reports your full list when you sign in. Counts shown in the marketplace are totals built from these records. *(An earlier version of this policy said install counts were not tied to a user. That was wrong for signed-in users.)*
 - **Reviews, comments and thumbs.** Your star ratings, written reviews, comments and thumbs up or down on plugins, with the time. Reviews and comments are public. They show your display name and handle.
 - **Theme likes.** Which themes you liked.
-- **Reports.** If you report someone else's review: who, which plugin, your reason, and the result.
+- **Reports.** If you report someone else's review: who, which plugin, your reason, and the result. If you report a marketplace item (a skill, plugin or theme): which item, your reason, and the result. Choosing to hide everything from one maker is not sent to us; that list stays on your device.
 - **Automatic safety check on reviews and comments.** The text of each review or comment is sent to Cloudflare's AI service (a safety model) to decide if it should be hidden pending review. Hidden items can be seen by you and by the project owner.
 
 **How long:** Until you delete your account (reviews, likes, installs and so on are deleted with it). Reports you filed are deleted with your account too.
@@ -124,7 +126,7 @@ Cross-device sync is optional and has to be switched on. It needs a YouCoded acc
 
 **What the YouCoded server receives for this (a "live signal" connection, only while sync is on and you are signed in):**
 
-- **Your computer's name** (the name your operating system gives it, such as "Destin's Z13" or "Sam's MacBook"). *This often contains a person's real name.* It is shown on your other devices in "Your devices".
+- **Your computer's name** (the name your operating system gives it, such as "Alex's laptop" or "Sam's MacBook"). *This often contains a person's real name.* It is shown on your other devices in "Your devices".
 - **A device ID** (a random ID the app creates for that computer).
 - **Which sessions are open and which computer is holding each** (session IDs, the holding computer's name and ID, and a five-minute timer). This prevents two computers from continuing the same conversation at once and corrupting it.
 - **A "something changed here" signal.** It carries the name of the sync repository that changed. For a project folder, that name is built from the **project's folder name** (lowercased and tidied) plus a short code, so a project called "Tax Return 2026" shows as "tax-return-2026" plus a code. For your Personal sync, it is a fixed name.
@@ -145,6 +147,8 @@ When you turn on sync or backup, copies of your data go to places **you** own:
 - **Private GitHub repositories in your GitHub account** hold your synced spaces: your Personal space (which includes your conversation history, notes and the "Your devices" list with computer names) and each synced project folder. The repository names include your project folder names. Files over 50 MB, hidden build folders, and files that look like secrets (`.env`, `*.key`, `*.pem` and similar) are not synced.
 - **Google Drive or iCloud**, if you choose them, hold daily backup copies of the same spaces.
 
+Sync and backup are not available in the iPhone app.
+
 YouCoded's servers are not a destination. But please remember: your **conversations are part of the Personal space**, so once sync is on they sit in your private GitHub repository and become subject to GitHub's terms and your GitHub account's security. Keep your GitHub account protected. The sign-in the app stores to do this (a GitHub token with permission to read and write your repositories) stays on your device.
 
 ### 3.8 Bug reports and feedback (only when you send one)
@@ -153,15 +157,17 @@ YouCoded's servers are not a destination. But please remember: your **conversati
 
 Optionally, an "improve my wording" button sends your description and log excerpt to Anthropic (through Claude Code on your device, under your own Anthropic account) to tidy the text.
 
+**iPhone test version (TestFlight).** If you test the iPhone app through Apple's TestFlight, you can send us feedback, screenshots and crash reports there. They reach us through Apple and may include your email address (if you share it), your device and iOS version, and anything visible in a screenshot. We use them only to fix and improve YouCoded. Apple handles TestFlight under its own privacy policy. Please do not include anything private in a screenshot.
+
 ### 3.9 Background lookups that carry nothing about you
 
 These fetch public files. They do not send anything about you beyond what any web request carries (your internet address, and the app or browser name). The servers (mainly GitHub and Cloudflare) can log those requests under their own policies.
 
-- **Updates (desktop).** Soon after launch and from time to time, the app asks GitHub for the newest version. By default it downloads and installs updates in the background, checking each download against a signed file. You can turn automatic installing off in the update popup or in Settings. The Android app does not update itself.
+- **Updates (desktop).** Soon after launch and from time to time, the app asks GitHub for the newest version. By default it downloads and installs updates in the background, checking each download against a signed file. You can turn automatic installing off in the update popup or in Settings. The Android app does not update itself, and the iPhone app is updated only by Apple (the App Store or TestFlight).
 - **Announcements and changelog.** An announcement file is fetched from GitHub at launch and hourly while the app runs, and the changelog when you open it.
 - **Marketplace, themes, integrations, model lists, search settings.** Public lists and files from `raw.githubusercontent.com` and `api.youcoded.ai` (marketplace), plus public model lists from `models.dev` and OpenRouter.
 - **Theme fonts.** If a theme uses a Google web font in the document editors, the app downloads the font from Google Fonts.
-- **Setup downloads.** First-run setup downloads Claude Code (from claude.ai), Node.js (nodejs.org), the GitHub command line tool and Git for Windows (from GitHub), and on Android runtime packages (Termux mirrors). Voice input and local-AI models are downloaded from Hugging Face, npm and GitHub, only if you choose them.
+- **Setup downloads.** First-run setup downloads Claude Code (from claude.ai), Node.js (nodejs.org), and the GitHub command line tool and Git for Windows (from GitHub). The Android app carries Claude Code and the programs it needs inside the app and downloads none of them at setup. The iPhone app runs Claude Code inside a small Linux system that is part of the app; the first time that starts, it downloads Claude Code (from claude.ai) and a few standard programs such as Git and Python (from Alpine Linux's public package servers). Voice input and local-AI models are downloaded from Hugging Face, npm and GitHub, only if you choose them.
 
 ### 3.10 Features you choose that talk to other companies
 
@@ -181,6 +187,8 @@ If you turn on remote access, your device serves the app to a browser on your ne
 
 The top-level landing page at `https://youcoded.ai/` sends a visit and cumulative counts of instruction opens and final installer-link clicks to `api.youcoded.ai`. Opening iOS instructions counts as an instruction open, not a download. Installer variants are grouped into Windows, macOS, Linux, and Android. Clicks do not prove download completion or installation. There is no periodic website heartbeat.
 
+The website's installer buttons go through a link on our server (`api.youcoded.ai/dl`), which adds one to a count for that day, system (Windows, macOS, Linux or Android) and registered campaign, then sends your browser straight on to the same file on GitHub. Only the count is stored: not your address, browser, visit or the file name. Automated programs, link previews and repeated presses from one address are not counted. Updates inside the app go to GitHub directly and are never counted here.
+
 Attribution uses an owner-registered source/campaign pair from the link and a referring hostname, never the full referring URL or other query parameters. Invalid or unregistered pairs are untagged. Website analytics do not send message content, app device hashes, account identifiers, inferred visitor platform, or geography. Hosting and security providers still process network requests and may keep operational logs under their own policies; this is not a promise of no server logs.
 
 Each page creates a random identifier in JavaScript memory. It is transmitted for initial admission, but the server stores only a secret-keyed HMAC-derived page key, not the raw random identifier. An opaque server capability lets the same open page update its cumulative counts without double-counting retries. This correlates updates from that page, including across midnight, but does not identify returning visitors across reloads or tabs. Reloading the page in the same tab continues the same visit: the opaque capability and that visit's counts so far (never the random identifier) are kept in that tab's sessionStorage, which the browser deletes when the tab closes, so refreshing does not count as a new visit. A new tab or a later visit starts a new, unconnected visit. Restoring the same document from the browser's back/forward cache also retains the same visit. No website journey identifier is saved in cookies, localStorage, or a URL. One visit counts at most five installer-link clicks.
@@ -199,7 +207,7 @@ Each has its own policy for what it does with the data it receives:
 - **GitHub** hosts the app's source code and releases, the marketplace and theme lists, and the sign-in; and it holds your private sync repositories and any bug report you send. [GitHub's privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 - **Anthropic**, **OpenAI**, **Google**, **OpenRouter** (and the models behind it) and other AI providers you choose receive your prompts. [Anthropic](https://www.anthropic.com/privacy), [OpenAI](https://openai.com/consumer-privacy/), [OpenRouter data collection](https://openrouter.ai/docs/guides/privacy/data-collection).
 - **Google (Drive, Fonts)**, **Apple (iCloud)** if you choose them.
-- **Hugging Face, npm, Node.js, Termux**: download sources for optional components.
+- **Hugging Face, npm, Node.js**: download sources for optional components.
 - **Exa, Tavily, DuckDuckGo, Plaid** and any MCP servers or integrations you connect.
 
 YouCoded does not sell data, run ads, or have commercial data partners. Within YouCoded, only the project owner can read the server's data.

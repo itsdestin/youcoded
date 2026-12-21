@@ -1,5 +1,5 @@
 // The Browser panel's place in the chat's ONE right-side slot (2026-10-13; spec
-// docs/active/specs/2026-10-13-assistant-browser-design.md §1). Lifted out of App.
+// docs/archive/specs/2026-10-13-assistant-browser-design.md §1). Lifted out of App.
 //
 // Same rule as Session Files and Games: opening one pane closes the others.
 // And the first time a conversation's hidden browser shows pages this run, its

@@ -82,6 +82,8 @@ import {
   type PermissionModeDef,
 } from './permission-modes';
 import type { CompareSurface } from './types';
+// Context popup redesign (card #342): three arrangements of the popup body.
+import { CONTEXT_POPUP_CANDIDATES, CONTEXT_POPUP_R2, CONTEXT_POPUP_R3, CONTEXT_POPUP_R4, CONTEXT_POPUP_R5, CONTEXT_POPUP_R6, CONTEXT_POPUP_R7 } from './context-popup';
 // session-strip-motion / session-switch-arrival: the REAL SessionStrip in a
 // demo host, so its motion is felt rather than watched. Every round has been
 // picked (2026-09-02) and each candidate now renders what shipped; they once
@@ -105,6 +107,8 @@ import { FoldDemo, SettingErrorDemo, FollowUpDemo, ItemStatusDemo, InboxButtonDe
 import { ProjectPopupTaperDemo } from '../mockups/ProjectPopupTaperDemo';
 import { MarketplaceFileTaperDemo, TagEditorTaperDemo } from '../mockups/CustomPopupTaperDemo';
 import { MarketplaceDetailHeaderDemo } from '../mockups/MarketplaceDetailHeaderDemo';
+import { ReportDialogDesign, HiddenMakersButtonDesign } from '../mockups/ReportDialogDesigns';
+import { ClaudeInstallDesign } from '../mockups/ClaudeInstallProgress';
 import { ResumeShellDemo } from '../mockups/ResumeShellDemo';
 // The REAL derivation the shipping card will use — a candidate that hardcoded
 // its options would be comparing wording against something that cannot happen.
@@ -1582,7 +1586,7 @@ function ModeRow({ m, value, onChange }: { m: PermissionModeDef } & ModeControlP
 }
 
 // ── Round 1: the three controls that already exist ───────────────────────────
-// Verbatim in behaviour and copy from VariantC.tsx's `?mc=1|2|3` scaffold, so
+// Verbatim in behaviour and copy from the old VariantC candidate's `?mc=1|2|3` scaffold (a file that no longer exists), so
 // the lineage starts from something real rather than from a blank page. The one
 // change is the prop names — `value`/`onChange` instead of `mode`/`onChange` —
 // because a control that owns a value is what the next round is arguing about.
@@ -4577,6 +4581,52 @@ const ALL_SURFACES: CompareSurface[] = [
     ],
   },
   {
+    // iPhone round walkthrough (2026-12-13): Destin, on the shipped dialog, "this is super clunky, we can do better".
+    id: 'report-item-dialog',
+    label: 'Marketplace — report an item',
+    question: 'Which Report dialog should a marketplace item open?',
+    frame: 'canvas',
+    paneWidth: 340,
+    rounds: [
+      { n: 1, basis: 'App Dialog, SettingRow, Button, Textarea and OverlayPanel; Sign in and Send only move the mockup on.', candidates: [
+        { id: 'choices-out', label: 'Two choices · signed out', note: 'Report or Hide as two rows; Report opens a short page.', render: () => <ReportDialogDesign design="choices" signedIn={false} /> },
+        { id: 'quiet-hide-out', label: 'Report first · signed out', note: 'One Sign in to report button; hiding is a quiet button under it.', render: () => <ReportDialogDesign design="quiet-hide" signedIn={false} /> },
+        { id: 'sheet-out', label: 'Bottom sheet · signed out', note: 'Big stacked choices rising from the bottom of the phone.', render: () => <ReportDialogDesign design="sheet" signedIn={false} /> },
+        { id: 'choices-in', label: 'Two choices · signed in', note: '', render: () => <ReportDialogDesign design="choices" signedIn /> },
+        { id: 'quiet-hide-in', label: 'Report first · signed in', note: '', render: () => <ReportDialogDesign design="quiet-hide" signedIn /> },
+        { id: 'sheet-in', label: 'Bottom sheet · signed in', note: '', render: () => <ReportDialogDesign design="sheet" signedIn /> },
+      ] },
+    ],
+  },
+  {
+    // Destin (2026-12-13): "help me prep a progress bar for this download" (Claude Code's first download on a phone).
+    id: 'claude-install-progress',
+    label: 'Setup — Claude Code downloading',
+    question: 'How should the card show Claude Code downloading?',
+    frame: 'canvas',
+    paneWidth: 320,
+    rounds: [
+      { n: 1, basis: "Setup's brand card and gradient bar; the app's StatusStrip and ProgressBar. Stages loop, sped up.", candidates: [
+        { id: 'brand-bar', label: "Setup's bar", note: 'One line naming the stage, the gradient bar, MB while downloading.', render: () => <ClaudeInstallDesign design="brand-bar" /> },
+        { id: 'steps', label: 'Three steps', note: 'Getting ready, Downloading, Opening sign-in, each ticked off; the one under way has the bar.', render: () => <ClaudeInstallDesign design="steps" /> },
+        { id: 'strip', label: 'Download strip', note: "The app's other downloads: thin bar with a percent, seconds left under it.", render: () => <ClaudeInstallDesign design="strip" /> },
+      ] },
+    ],
+  },
+  {
+    // Destin (2026-12-13): "maybe a separate button all the way at the very bottom of the marketplace page".
+    id: 'hidden-makers-button',
+    label: 'Marketplace — hidden makers button',
+    question: 'A button at the bottom of the marketplace that lists hidden makers?',
+    frame: 'canvas',
+    paneWidth: 340,
+    rounds: [
+      { n: 1, basis: 'App Button, Dialog and SettingRow.', candidates: [
+        { id: 'button', label: 'Bottom button', note: 'Hidden makers (2) at the foot of the main page; opens the list with Show again.', render: () => <HiddenMakersButtonDesign /> },
+      ] },
+    ],
+  },
+  {
     id: 'marketplace-detail-header',
     label: 'Marketplace detail — shared outer header',
     question: 'Should the outer Marketplace Details shell use the same edge treatment as approved popups, for skills and themes?',
@@ -7074,6 +7124,23 @@ function VoiceNoticeDemo({ notice }: { notice: VoiceNotice }) {
 }
 
 export const COMPARE_SURFACES: CompareSurface[] = [
+  {
+    id: 'context-popup',
+    label: 'Context popup',
+    question: 'How should the Context popup be arranged, now that it holds this chat\'s size?',
+    frame: 'panel',
+    // WHY 340: the popup's real width today (Dialog size "prompt"); the layout must hold there.
+    paneWidth: 340,
+    rounds: [
+      { n: 1, basis: 'Today\'s popup plus a per-chat size control (deck context-popup, ground rules).', candidates: CONTEXT_POPUP_CANDIDATES },
+      { n: 2, basis: 'R1 rejected as too much dead space; denser rows, controls at the right of their rows.', candidates: CONTEXT_POPUP_R2 },
+      { n: 3, basis: 'R2 judged worse; R1 again with only the reading tightened to one line.', candidates: CONTEXT_POPUP_R3 },
+      { n: 4, basis: 'R3 B+C: one top card (used → size strip → Clear | Compact); three ways to draw what is used.', candidates: CONTEXT_POPUP_R4 },
+      { n: 5, basis: 'R4 ring liked but busy/repetitive: each fact said once.', candidates: CONTEXT_POPUP_R5 },
+      { n: 6, basis: 'Picked ring-row; bigger ring with used/size, smaller strip and buttons, header; boxed vs bare status bar.', candidates: CONTEXT_POPUP_R6 },
+      { n: 7, basis: 'Ring = switcher height; ring shows % or stacked count per the status bar choice.', candidates: CONTEXT_POPUP_R7 },
+    ],
+  },
   {
     id: 'stop-button-alive',
     label: 'Message box — stop button while replying',

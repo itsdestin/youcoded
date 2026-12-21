@@ -19,6 +19,7 @@
 import fs from 'fs';
 import crypto from 'crypto';
 import { UpdateInstallError } from './update-installer';
+import { sha256Hex } from './file-digest';
 
 export interface ReleaseAsset {
   name: string;
@@ -78,13 +79,8 @@ export function verifyManifestSignature(manifestBytes: Buffer, signature: Buffer
 
 /** SHA-256 of a file, streamed so a 150 MB installer isn't held in memory. */
 export function hashFileSha256(filePath: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    const stream = fs.createReadStream(filePath);
-    stream.on('error', reject);
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('hex')));
-  });
+  // WHY a wrapper: update-service and the updater tests import this name; the streaming itself lives in file-digest.ts.
+  return sha256Hex(filePath);
 }
 
 /** Normalize a version/tag: drop a leading `v` and surrounding whitespace. */

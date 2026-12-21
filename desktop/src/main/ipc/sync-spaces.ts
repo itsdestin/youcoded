@@ -60,13 +60,13 @@ export const syncSpacesChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.SYNC_SPACES_REMOVE_PROJECT, kind: 'handle', handler: (p) => syncSpacesRemoveProject(String(p?.name ?? '')) }),
   defineChannel({ name: IPC.SYNC_SPACES_SET_PROJECT_DESCRIPTION, kind: 'handle', handler: (p) => syncSpacesSetProjectDescription(String(p?.name ?? ''), String(p?.description ?? '')) }),
 
-  // Conversation-lease takeover (Plan 2b Task 9): thin passthroughs to the lease client (query) and
+  // Conversation-lease takeover: thin passthroughs to the lease client (query) and
   // the requester flow (takeover / force).
   defineChannel({ name: IPC.SYNC_SPACES_LEASE_QUERY, kind: 'handle', handler: async (p) => (await wiring()?.client.query(String(p?.claudeSessionId ?? ''))) ?? { held: false, source: 'none' } }),
   defineChannel({ name: IPC.SYNC_SPACES_LEASE_TAKEOVER, kind: 'handle', handler: async (p) => ((await wiring()?.requester.takeover(String(p?.claudeSessionId ?? ''))) ?? { outcome: 'error' }) as { outcome: 'ready' | 'timeout' | 'error' | 'undeliverable' } }),
   defineChannel({ name: IPC.SYNC_SPACES_LEASE_FORCE, kind: 'handle', handler: async (p) => (await wiring()?.requester.force(String(p?.claudeSessionId ?? ''))) ?? { ok: false } }),
 
-  // Device registry (Plan 2b spec §10a): the "Your devices" list. self:true marks the current machine.
+  // Device registry: the "Your devices" list. self:true marks the current machine.
   defineChannel({
     name: IPC.SYNC_SPACES_LIST_DEVICES, kind: 'handle',
     handler: () => {
@@ -82,9 +82,11 @@ export const syncSpacesChannels: MainChannelDef[] = [
     name: IPC.SYNC_SPACES_RENAME_DEVICE, kind: 'handle',
     handler: async (p) => {
       const pr = getManagedRoots()?.personalRoot;
-      if (!pr) return { ok: false };
+      // Card #134 round 4: the failure answered a bare { ok:false }, so the screen's "Couldn't rename this device" box had no reason to show
+      // under Details; the catch below now passes the real error message.
+      if (!pr) return { ok: false }; // a test pins this bare answer for a phone with no managed folders
       try { await renameDevice(pr, String(p?.id ?? ''), String(p?.name ?? '')); return { ok: true }; }
-      catch { return { ok: false }; }
+      catch (e) { return { ok: false, error: e instanceof Error && e.message ? e.message : undefined }; }
     },
   }),
   defineChannel({

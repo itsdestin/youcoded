@@ -6,7 +6,11 @@ import { z } from 'zod';
 import { defineTool, SEARCH_TIMEOUT_MS } from './registry';
 import { resolveP, toPosix, shellCwdMissHint, lunaPathRefused } from './guards';
 
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next']);
+// WHY venv + __pycache__ (2026-12-07 harness review): in a Python project `*.py`
+// walked a virtual environment's thousands of installed-library files, which
+// crowded the project's own files out of the 2,000-result list. Both names are
+// never hand-written source. (`.venv` is already skipped as a hidden folder.)
+const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'venv', '__pycache__']);
 /** How many matches we RETURN. */
 const RESULT_LIMIT = 2_000;
 /** How many we are willing to hold in memory while walking. Far above any real
@@ -38,7 +42,7 @@ const WALK_CEILING = 50_000;
 // non-nested only — the same restriction ripgrep's own globset enforced
 // pre-15.0.0, so a plain extension list (the reported bug shape) is fully
 // supported. See
-// docs/active/investigations/2026-08-10-harness-search-tools-prior-art.md item 1.
+// docs/archive/investigations/2026-08-10-harness-search-tools-prior-art.md item 1.
 //
 // Fix (review-claims-verified.md, "what's actually worth fixing" #8, follow-up
 // pass): the item-1 fix above originally fell back on "a nested construct
@@ -116,7 +120,7 @@ export function hasNestedBrace(pattern: string): boolean {
   return false;
 }
 
-// Ledger G-8 (docs/active/investigations/2026-08-26-native-tools-vs-other-harnesses.md
+// Ledger G-8 (docs/archive/investigations/2026-08-26-native-tools-vs-other-harnesses.md
 // §6/§8): the matcher anchors the pattern to the ROOT-relative path, so a bare
 // "*.ts" only ever matched files sitting directly in the search root — while
 // every model expects Claude Code's answer ("*.ts" finds nested files too;
@@ -172,7 +176,7 @@ export const GlobTool = defineTool({
   // timeoutMs: see SEARCH_TIMEOUT_MS (registry.ts) — a walk into a huge tree or
   // a network mount must end with an answer, not hang the turn.
   caps: { maxChars: 30_000, timeoutMs: SEARCH_TIMEOUT_MS },
-  // Static fallback for composeNotice's no-bounds branch (Task 19): a result
+  // Static fallback for composeNotice's no-bounds branch: a result
   // list can sit under WALK_CEILING/RESULT_LIMIT (so `bounds` stays undefined —
   // nothing was withheld at the FILE-COUNT level) while still exceeding
   // `maxChars` on sheer path length (e.g. 2,000 long paths). Verbatim copy of

@@ -1,4 +1,4 @@
-// Which network addresses a picture download may reach (finish plan Task 1, fix round 1).
+// Which network addresses a picture download may reach.
 // WHY: a web address in a document (typed into "Image from URL", or in pasted web content) makes
 // MAIN fetch it. Main can reach this machine and the local network — a router page, a printer, a
 // dev server, a cloud metadata endpoint — so only public internet addresses are allowed. The
@@ -60,7 +60,7 @@ const v4 = (hi: number, lo: number) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo &
 
 /** The IPv4 address an IPv6 address carries, when it is one of the forms that route to it:
  *  NAT64 (64:ff9b::/96, last 32 bits), 6to4 (2002::/16, bits 16-47) and the old IPv4-compatible
- *  form (::/96). WHY (fix round 2): each reaches that IPv4 address, so it must be judged by it —
+ *  form (::/96). WHY: each reaches that IPv4 address, so it must be judged by it —
  *  64:ff9b::7f00:1 or 2002:7f00:1:: is this machine as much as 127.0.0.1 is. */
 function embeddedV4(v6: string): string | null {
   const g = hextets(v6);

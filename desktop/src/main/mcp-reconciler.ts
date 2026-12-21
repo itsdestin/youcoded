@@ -1,5 +1,6 @@
 import { app } from 'electron';
 import { atomicWrite } from './atomic-write';
+import { mutateFileUnderLock } from './artifacts/cas-write';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -116,6 +117,9 @@ export function platformMatches(
   }
   const declared = entry.platform;
   if (!declared || declared === 'all') return true;
+  // WHY: a non-string `platform` (e.g. 5) would throw in normalizePlatform and take down the
+  // whole scan; treat it as "no match" so only that entry is skipped.
+  if (typeof declared !== 'string') return false;
   return normalizePlatform(declared) === current;
 }
 
@@ -135,12 +139,19 @@ export function expandTokens(s: string, pluginRoot: string): string {
   return s.replace(PLUGIN_ROOT_TOKENS, () => pluginRoot);
 }
 
+// WHY: manifests come from third-party plugins; `servers` may be an object or string. Always
+// return an array of object entries so one bad manifest cannot throw in the scan or in uninstall.
+export function parseManifestEntries(data: any): McpManifestEntry[] {
+  const raw = Array.isArray(data) ? data : data?.servers;
+  return Array.isArray(raw) ? raw.filter((e) => e && typeof e === 'object') : [];
+}
+
 function readManifest(pluginDir: string): { entries: McpManifestEntry[]; pluginRoot: string } | null {
   const p = path.join(pluginDir, 'mcp-manifest.json');
   if (!fs.existsSync(p)) return null;
   try {
     const data = JSON.parse(fs.readFileSync(p, 'utf8'));
-    const entries: McpManifestEntry[] = Array.isArray(data) ? data : (data.servers ?? []);
+    const entries = parseManifestEntries(data);
     return { entries, pluginRoot: pluginDir };
   } catch {
     return null;
@@ -201,6 +212,48 @@ async function writeClaudeJsonAtomic(data: ClaudeJson): Promise<void> {
   await atomicWrite(CLAUDE_JSON, JSON.stringify(data, null, 2), { mode: 0o600 });
 }
 
+/** Read ~/.claude.json fresh INSIDE the cross-process lock, let `edit` change it in place (return
+ *  true to write), and write it back. Returns false when it could not run (file unreadable, or lock
+ *  not obtained) — the same "abort, never write" outcome as readClaudeJsonFrom's null.
+ *  WHY: the old read-then-write-later left a window (secret decryption can be slow) in which
+ *  Claude Code's own updates to the file were overwritten by our stale copy. */
+async function mutateClaudeJson(edit: (claudeJson: ClaudeJson) => boolean): Promise<boolean> {
+  let readable = true;
+  const locked = await mutateFileUnderLock(CLAUDE_JSON, (onDisk) => {
+    let parsed: ClaudeJson = {};
+    if (onDisk !== null) {
+      try { parsed = JSON.parse(onDisk); } catch (err) {
+        readable = false;
+        log('ERROR', 'mcp-reconciler', 'unable to read an existing ~/.claude.json — aborting MCP reconcile rather than risk overwriting it', {
+          path: CLAUDE_JSON, error: String(err),
+        });
+        return null;
+      }
+    }
+    // WHY we write here and return null: mutateFileUnderLock's own write has no file mode, and this
+    // file holds decrypted MCP keys (must stay 0600). We are still inside the lock at this point.
+    return edit(parsed) ? writeClaudeJsonAtomic(parsed).then(() => null) : null;
+  });
+  return locked && readable;
+}
+
+/** Marks one folder as trusted in Claude Code's own record (~/.claude.json → projects[dir].hasTrustDialogAccepted),
+ *  so Claude Code does not open with "Do you trust the files in this folder?" there. ONLY for a folder the app made
+ *  and owns. WHY (Destin's iPhone, 2026-12-11; his "ok, thats fine" to skipping it): a chat started with no folder
+ *  runs in the app's own empty folder, and the question named it "DC467A9C-8", which nobody could answer
+ *  knowingly. Same lock and whole-file write as the MCP reconcile. Returns false when it could not be written:
+ *  Claude Code then simply asks, as before. cc-dependencies.md → "Folder trust record". */
+export async function trustAppOwnedFolder(dir: string): Promise<boolean> {
+  return mutateClaudeJson((claudeJson) => {
+    const all = (claudeJson as { projects?: Record<string, Record<string, unknown>> });
+    const projects = all.projects ?? (all.projects = {});
+    const entry = projects[dir] ?? (projects[dir] = {});
+    if (entry.hasTrustDialogAccepted === true) return false;
+    entry.hasTrustDialogAccepted = true;
+    return true;
+  }).catch(() => false); // benign: not written means Claude Code asks its trust question, as it did before
+}
+
 /** Convert a manifest entry to the shape Claude Code expects in .claude.json. */
 function buildServerConfig(
   entry: McpManifestEntry,
@@ -216,12 +269,14 @@ function buildServerConfig(
   const rawCommand = isWindows && entry.command_windows
     ? entry.command_windows
     : entry.command;
-  if (!rawCommand) return null;
+  // WHY: a non-string command would throw in expand(); skip such an entry instead.
+  if (!rawCommand || typeof rawCommand !== 'string') return null;
   const config: Record<string, unknown> = {
     type: 'stdio',
     command: expand(rawCommand, pluginRoot),
   };
-  if (entry.args) config.args = entry.args.map(a => expand(a, pluginRoot));
+  // WHY: `args` as a string would throw on .map; ignore non-array args and non-string items.
+  if (Array.isArray(entry.args)) config.args = entry.args.filter((a): a is string => typeof a === 'string').map(a => expand(a, pluginRoot));
   if (entry.env) config.env = entry.env;
   return config;
 }
@@ -257,7 +312,7 @@ export function applyManifestEntries(
   let skippedManual = 0;
   for (const { entries, pluginRoot } of manifests) {
     for (const entry of entries) {
-      if (!entry || !entry.name) continue;
+      if (!entry || typeof entry.name !== 'string' || !entry.name) continue;
       if (!platformMatches(entry, platform)) { skippedPlatform++; continue; }
       if (!entry.auto) { skippedManual++; continue; }
       const config = buildServerConfig(entry, pluginRoot, isWindows);
@@ -446,8 +501,9 @@ export function removeManifestEntries(
   manifest: { entries: McpManifestEntry[]; pluginRoot: string },
 ): string[] {
   const removed: string[] = [];
-  for (const entry of manifest.entries) {
-    if (!entry || !entry.name || !(entry.name in servers)) continue;
+  // WHY: guard here too so any caller passing a non-array cannot throw during uninstall.
+  for (const entry of Array.isArray(manifest.entries) ? manifest.entries : []) {
+    if (!entry || typeof entry.name !== 'string' || !entry.name || !(entry.name in servers)) continue;
     const existing = servers[entry.name];
     const candidates = [false, true].flatMap((isWindows) => [
       buildServerConfig(entry, manifest.pluginRoot, isWindows),
@@ -469,13 +525,16 @@ export function removePluginMcpServers(pluginDir: string): Promise<string[]> {
     let entries: McpManifestEntry[];
     try {
       const data = JSON.parse(await fs.promises.readFile(path.join(pluginDir, 'mcp-manifest.json'), 'utf8'));
-      entries = Array.isArray(data) ? data : (data.servers ?? []);
+      entries = parseManifestEntries(data);
     } catch { return []; }
-    const claudeJson = await readClaudeJson();
-    if (claudeJson === null || !isPlainObject(claudeJson.mcpServers)) return [];
-    const servers = claudeJson.mcpServers;
-    const removed = removeManifestEntries(servers, { entries, pluginRoot: pluginDir });
-    if (removed.length > 0) await writeClaudeJsonAtomic(claudeJson);
+    // WHY read-modify-write under the file lock: Claude Code writes this same file constantly;
+    // reading, then writing later from that stale copy, silently dropped its newer changes.
+    let removed: string[] = [];
+    await mutateClaudeJson((claudeJson) => {
+      if (!isPlainObject(claudeJson.mcpServers)) return false;
+      removed = removeManifestEntries(claudeJson.mcpServers, { entries, pluginRoot: pluginDir });
+      return removed.length > 0;
+    });
     return removed;
   };
   const run = reconcileChain.then(job, job);
@@ -485,44 +544,45 @@ export function removePluginMcpServers(pluginDir: string): Promise<string[]> {
 
 async function reconcileMcpNow(): Promise<ReconcileMcpResult> {
   const manifests = listManifests();
-  const claudeJson = await readClaudeJson();
-  if (claudeJson === null) {
-    // Fix (Finding 2): abort rather than proceed from `{}` — see
-    // readClaudeJsonFrom's comment. Returning a result (never throwing) keeps
-    // this from blocking the rest of app startup / a plugin install, which
-    // both call reconcileMcp() and only log its outcome.
-    return { added: 0, skippedPlatform: 0, skippedManual: 0, manifestCount: manifests.length, skippedCollisions: [], aborted: true };
-  }
-  const servers = (claudeJson.mcpServers as Record<string, unknown>) || {};
 
-  // Legacy path (decomposition v3 §9.3): plugin-bundled servers declared in
-  // mcp-manifest.json. Additive-only — never removed, and never overwritten
-  // except the one never-worked `${PACKAGE_DIR}` repair documented on
-  // applyManifestEntries. Folding this into the registry (one ownership rule
-  // for both sources) was considered and deliberately deferred — see
-  // task-7-report.md.
-  const { added, skippedPlatform, skippedManual, changed: manifestChanged } =
-    applyManifestEntries(servers, manifests);
-  claudeJson.mcpServers = servers;
-
-  // New path (Task 7): project the YouCoded-owned MCP registry on top. A
-  // fresh, cheap NativeHome/SecretsStore pair — same construction ipc-
-  // handlers.ts already uses for ProviderRegistry; no shared connections to
-  // pool here (that's McpManager's job for LIVE sessions), just a read.
+  // WHY resolve BEFORE reading ~/.claude.json: secret decryption can be slow (a keyring prompt),
+  // and the file used to be read first, so Claude Code's updates during the wait were overwritten
+  // by our stale copy. Now the read -> change -> write happens in one short step under the lock.
+  // A fresh, cheap NativeHome/SecretsStore pair — same construction ipc-handlers.ts uses for
+  // ProviderRegistry; no shared connections to pool here, just a read.
   const registry = new McpRegistry(new NativeHome(), new SecretsStore(app.getPath('userData'), getSecretStorage()));
   const resolved = await registry.resolveAllEnabled();
-  const { claudeJson: projected, skippedCollisions } = projectToClaudeJson(claudeJson, resolved);
 
-  // added/skippedPlatform/skippedManual intentionally keep their ORIGINAL
-  // meaning (manifest-scan counts only) rather than being redefined to
-  // include registry churn — the registry re-projects its owned entries on
-  // every call by design, so counting that as "added" every launch would be
-  // misleading telemetry, not a bug fix.
-  const mcpServersChanged = JSON.stringify(claudeJson.mcpServers) !== JSON.stringify(projected.mcpServers);
-  const ownershipChanged = JSON.stringify(claudeJson._youcodedOwnedMcpServers ?? []) !== JSON.stringify(projected._youcodedOwnedMcpServers ?? []);
+  let added = 0, skippedPlatform = 0, skippedManual = 0;
+  let skippedCollisions: ReconcileMcpResult['skippedCollisions'] = [];
+  const ok = await mutateClaudeJson((claudeJson) => {
+    const servers = (claudeJson.mcpServers as Record<string, unknown>) || {};
 
-  if (manifestChanged || mcpServersChanged || ownershipChanged) {
-    await writeClaudeJsonAtomic(projected);
+    // Legacy path (decomposition v3 §9.3): plugin-bundled servers declared in
+    // mcp-manifest.json. Additive-only — never removed, and never overwritten
+    // except the one never-worked `${PACKAGE_DIR}` repair documented on
+    // applyManifestEntries.
+    const m = applyManifestEntries(servers, manifests);
+    ({ added, skippedPlatform, skippedManual } = m);
+    claudeJson.mcpServers = servers;
+
+    // New path: project the YouCoded-owned MCP registry on top.
+    const p = projectToClaudeJson(claudeJson, resolved);
+    skippedCollisions = p.skippedCollisions;
+
+    // added/skippedPlatform/skippedManual keep their ORIGINAL meaning (manifest-scan counts only).
+    const mcpServersChanged = JSON.stringify(claudeJson.mcpServers) !== JSON.stringify(p.claudeJson.mcpServers);
+    const ownershipChanged = JSON.stringify(claudeJson._youcodedOwnedMcpServers ?? []) !== JSON.stringify(p.claudeJson._youcodedOwnedMcpServers ?? []);
+    if (!(m.changed || mcpServersChanged || ownershipChanged)) return false;
+    // Hand the projected result back to be written by replacing the contents in place.
+    for (const k of Object.keys(claudeJson)) delete claudeJson[k];
+    Object.assign(claudeJson, p.claudeJson);
+    return true;
+  });
+  if (!ok) {
+    // Abort rather than proceed from `{}` (unreadable file) or without the lock — returning a
+    // result (never throwing) keeps this from blocking app startup / a plugin install.
+    return { added: 0, skippedPlatform: 0, skippedManual: 0, manifestCount: manifests.length, skippedCollisions: [], aborted: true };
   }
   return { added, skippedPlatform, skippedManual, manifestCount: manifests.length, skippedCollisions, aborted: false };
 }

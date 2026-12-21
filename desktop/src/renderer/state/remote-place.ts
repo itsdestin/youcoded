@@ -6,7 +6,7 @@
 // what you were reading. The rules are tested here (tests/remote-place.test.ts).
 // (The second rule this file held, when a phone may load history of its own, went with the
 // snapshot it waited for: every screen fills from the computer's record, one-core R5-2.)
-// App's own use of them was pinned in tests/remote-place-app-wiring.test.ts, an exact-line
+// App's own use of them was pinned in the since-deleted tests/remote-place-app-wiring.test.ts, an exact-line
 // source pin with no behaviour value; deleted 2026-09-16 (Plan B Task 4) with no replacement —
 // App still cannot be mounted in a unit test, so that wiring stays covered only by this file's
 // pure-function tests plus manual/E2E verification.

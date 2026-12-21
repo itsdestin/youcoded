@@ -7,6 +7,9 @@ import { Dialog, SectionLabel, SettingRow, Toggle } from './ui';
 import { AutoInstallRow, BetaChannelRow } from './BetaChannelToggle';
 import { useEscClose } from '../hooks/use-esc-close';
 import { useGuideReset } from './guide/guide-events';
+import { guideOffHere } from './guide/guide-state';
+import { openUrl } from '../open-url';
+import { getCapabilities } from '../platform';
 
 interface Props {
   open: boolean;
@@ -21,7 +24,10 @@ interface Props {
 
 const COMMUNITY_URL = 'https://www.reddit.com/r/youcoded/';
 const KNOWN_ISSUES_URL = 'https://github.com/itsdestin/youcoded/issues';
-const ROADMAP_URL = 'https://github.com/itsdestin/youcoded-dev/blob/master/ROADMAP.md';
+// WHY: the old target (youcoded-dev's ROADMAP.md) was deleted 2026-10-15 and 404'd.
+// youcoded.ai/roadmap is generated from the app repo's ROADMAP.md ("coming soon"
+// until the public roadmap, card #174, is built — Destin, 2026-12-09).
+const ROADMAP_URL = 'https://youcoded.ai/roadmap';
 
 // The switch that arms the new-user tips (design §4). '1' is on; anything else,
 // or no key, is off. The wizard hand-off writes it; this row sets and clears it.
@@ -73,7 +79,8 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
     <Dialog screen="settings/help" open onClose={onClose} size="panel" title="Help & feedback">
       {/* data-guide-anchor: the tour's last stop rings this page. */}
       <div className="space-y-4" data-guide-anchor="help-popup">
-        <section>
+        {/* The phone has neither the tour nor tips (guide-state.ts guideOffHere): the section would be empty. */}
+        {!guideOffHere() && <section>
           <SectionLabel className="mb-2">Getting started</SectionLabel>
           <div className="space-y-2">
             {/* Only where a tour exists (desktop): a row that visibly does nothing
@@ -99,7 +106,7 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
               }
             />
           </div>
-        </section>
+        </section>}
         <section>
           <SectionLabel className="mb-2">Questions and feedback</SectionLabel>
           <div className="space-y-2">
@@ -108,7 +115,7 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
               title="Community on Reddit"
               description="Questions, ideas, other users"
               // Stays open behind the browser, like Known issues (Destin, review deck Q-1: all three the same).
-              onClick={() => { window.open(COMMUNITY_URL, '_blank'); }}
+              onClick={() => { openUrl(COMMUNITY_URL); }}
             />
             <SettingRow
               icon={<BugIcon />}
@@ -122,7 +129,7 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
               description="Browse open issues on GitHub"
               // WHY no onClose (card #142, Destin overnight deck C-9, 2026-11-13: "keep Help open behind"): the page opens in the browser,
               // and a Help window that vanished made the click look like it did nothing when the browser opened out of sight.
-              onClick={() => { window.open(KNOWN_ISSUES_URL, '_blank'); }}
+              onClick={() => { openUrl(KNOWN_ISSUES_URL); }}
             />
             {/* WHY noopener: a public page, opened the way Development opened it. */}
             <SettingRow
@@ -130,11 +137,13 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
               title="Roadmap"
               description="See what's planned on GitHub"
               // Stays open behind the browser, like Known issues (Destin, review deck Q-1).
-              onClick={() => { window.open(ROADMAP_URL, '_blank', 'noopener,noreferrer'); }}
+              onClick={() => { openUrl(ROADMAP_URL); }}
             />
           </div>
         </section>
-        <section>
+        {/* WHY hidden without programs: Contribute downloads YouCoded's code with git, which an iPhone cannot run, so
+            it ended in "The download didn't finish" (2026-12 iPhone sweep). */}
+        {getCapabilities().programs && <section>
           <SectionLabel className="mb-2">Help build YouCoded</SectionLabel>
           <div className="space-y-2">
             <SettingRow
@@ -144,11 +153,14 @@ export function HelpPopup({ open, onClose, onShowMeAround, onOpenBug, onOpenCont
               onClick={() => { onOpenContribute(); onClose(); }}
             />
           </div>
-        </section>
+        </section>}
         {/* #183: the two update switches get their own group (auto-updates-review#Q-group,
             "own-group"): automatic updates are not about helping build YouCoded, and
             "Updates" is the name the update popup already gives the same two rows. */}
-        <section>
+        {/* WHY the group hides itself when empty (2026-12-12 iPhone sweep): each row draws nothing where the host has
+            no such setting (the iPhone has neither: Apple updates the app), which left an "Updates" heading over
+            nothing. The rows ask the host themselves, so the group follows what they drew. */}
+        <section className="has-[>div:empty]:hidden">
           <SectionLabel className="mb-2">Updates</SectionLabel>
           <div className="space-y-2">
             <BetaChannelRow variant="nav" icon={<FlaskIcon />} />

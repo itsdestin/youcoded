@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The app's OWN Claude Code hooks (relay, permission relay, auto-title,
-// write-guard, statusline): where their scripts are staged and what their
+// statusline): where their scripts are staged and what their
 // settings.json entries look like.
 //
 // WHY this file exports functions instead of running on require (2026-09-16
@@ -70,12 +70,9 @@ function stageHookScripts({ stamp, srcDir = HOOK_SRC_DIR, stableDir = stableHook
       fs.cpSync(path.join(srcDir, file), path.join(stableDir, file), { recursive: true });
       if (file.endsWith('.sh')) fs.chmodSync(path.join(stableDir, file), 0o755);
     }
-    // Legal: usage-fetch.js (read the Claude.ai OAuth token, called Anthropic's
-    // usage API) is no longer bundled — Anthropic's Claude Code terms forbid
-    // third-party apps from using that token. The copy loop above only adds and
-    // overwrites, so remove the copy earlier app versions staged here; nothing
-    // runs it any more, but no token-reading code should be left on disk.
-    // Mirrors Bootstrap.kt on Android.
+    // usage-fetch.js is no longer bundled (legal reason: tests/statusline-rate-limits.test.ts).
+    // The copy loop above only adds and overwrites, so remove the copy earlier
+    // app versions staged here; no token-reading code should be left on disk.
     try { fs.rmSync(path.join(stableDir, 'usage-fetch.js'), { force: true }); } catch { /* best effort */ }
     // Trust the stable dir only if the critical script actually landed; stamp
     // it only then, so a half-failed copy is retried next launch.
@@ -104,18 +101,36 @@ const FIRE_AND_FORGET_EVENTS = [
   'SubagentStop',
 ];
 
-// Replace the entry at `idx` (or append) — counting a replacement whose
-// command actually differed, which is what "a stale hook path" means for the
-// app's own entries. Replaces the launch-time pre-scan that only produced a
-// log line.
-function upsert(list, idx, entry, stats) {
-  if (idx >= 0) {
-    // Update in place — preserves position relative to other hooks
-    if (JSON.stringify(list[idx]) !== JSON.stringify(entry)) stats.repaired++;
-    list[idx] = entry;
-  } else {
-    list.push(entry);
-  }
+// WHY basename match, not substring: 'relay.js' also appears inside a user's
+// own 'node ~/bin/notify-relay.js'. Requiring a path separator/quote/space right
+// before the name means only a script actually called relay.js (the app's) matches.
+const isAppRelay = (h) => typeof h?.command === 'string' && /(^|[\\/\s"'])relay\.js["']?\s*$/.test(h.command);
+const isAppBlockingRelay = (h) => typeof h?.command === 'string' && /(^|[\\/\s"'])relay-blocking\.js["']?\s*$/.test(h.command);
+const isAppTitle = (h) => typeof h?.command === 'string' && /[\\/]title-update(\.sh)?["']?\s*$/.test(h.command);
+
+// Drop only the app's own hooks from a matcher group; a group goes away only
+// once nothing else is left in it.
+function stripAppHooks(group, isApp) {
+  if (!group || !Array.isArray(group.hooks) || !group.hooks.some(isApp)) return [group];
+  const kept = group.hooks.filter((h) => !isApp(h));
+  return kept.length ? [{ ...group, hooks: kept }] : [];
+}
+
+// Put the app's entry where its old hook was (or append), counting a change
+// as a repair. WHY per hook, not per group: a user's own hook may share the
+// app's matcher group; it must survive, and any duplicate app hooks in later
+// groups are removed so the app is registered exactly once.
+function upsert(list, isApp, entry, stats) {
+  const before = JSON.stringify(list);
+  const idx = list.findIndex((g) => g?.hooks?.some?.(isApp));
+  const rebuilt = [];
+  list.forEach((g, i) => {
+    if (i === idx) rebuilt.push(entry);
+    rebuilt.push(...stripAppHooks(g, isApp));
+  });
+  if (idx < 0) rebuilt.push(entry);
+  list.splice(0, list.length, ...rebuilt);
+  if (idx >= 0 && JSON.stringify(list) !== before) stats.repaired++;
 }
 
 // Mutate `settings` (the parsed ~/.claude/settings.json) so every app-owned
@@ -135,12 +150,8 @@ function applyAppHooks(settings, hookDir, srcDir = HOOK_SRC_DIR) {
       settings.hooks[event] = [];
     }
 
-    // Find any existing relay hook (may have a stale path from a previous install)
-    const existingIdx = settings.hooks[event].findIndex((matcher) =>
-      matcher.hooks?.some((h) => h.command?.includes('relay.js') && !h.command?.includes('relay-blocking.js'))
-    );
-
-    upsert(settings.hooks[event], existingIdx, {
+    // Replaces any existing app relay hook (may have a stale path from a previous install)
+    upsert(settings.hooks[event], isAppRelay, {
       matcher: '',
       hooks: [{ type: 'command', command: expectedRelayCmd, timeout: 10 }],
     }, stats);
@@ -155,15 +166,9 @@ function applyAppHooks(settings, hookDir, srcDir = HOOK_SRC_DIR) {
   }
 
   // Remove any old fire-and-forget relay for PermissionRequest
-  settings.hooks['PermissionRequest'] = settings.hooks['PermissionRequest'].filter((matcher) =>
-    !matcher.hooks?.some((h) => h.command?.includes('relay.js') && !h.command?.includes('relay-blocking.js'))
-  );
+  settings.hooks['PermissionRequest'] = settings.hooks['PermissionRequest'].flatMap((g) => stripAppHooks(g, isAppRelay));
 
-  const existingBlockingIdx = settings.hooks['PermissionRequest'].findIndex((matcher) =>
-    matcher.hooks?.some((h) => h.command?.includes('relay-blocking.js'))
-  );
-
-  upsert(settings.hooks['PermissionRequest'], existingBlockingIdx, {
+  upsert(settings.hooks['PermissionRequest'], isAppBlockingRelay, {
     matcher: '',
     hooks: [{ type: 'command', command: expectedBlockingCmd, timeout: 10800 }],
   }, stats);
@@ -177,35 +182,26 @@ function applyAppHooks(settings, hookDir, srcDir = HOOK_SRC_DIR) {
     settings.hooks['PostToolUse'] = [];
   }
 
-  const existingTitleIdx = settings.hooks['PostToolUse'].findIndex((matcher) =>
-    matcher.hooks?.some((h) => h.command?.includes('title-update'))
-  );
-
-  upsert(settings.hooks['PostToolUse'], existingTitleIdx, {
+  upsert(settings.hooks['PostToolUse'], isAppTitle, {
     matcher: '',
     hooks: [{ type: 'command', command: `bash ${JSON.stringify(activeTitlePath)}`, timeout: 10 }],
   }, stats);
 
-  // --- Write-guard hook ---
-  // PreToolUse on Write|Edit matchers. Blocks concurrent writes to tracked
-  // files when another active Claude session last modified them. Absorbed
-  // from youcoded-core as part of toolkit deprecation (2026-04).
-  const rawWriteGuardPath = path.join(srcDir, 'write-guard.sh');
-  const unpackedWriteGuardPath = rawWriteGuardPath.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
-  const activeWriteGuardPath = fs.existsSync(unpackedWriteGuardPath) ? unpackedWriteGuardPath : rawWriteGuardPath;
-
-  if (!settings.hooks['PreToolUse']) {
-    settings.hooks['PreToolUse'] = [];
+  // --- Write-guard hook (retired) ---
+  // WHY: write-guard.sh was deleted from the app, so a registration left in
+  // settings.json would point at a missing script and fail on every Write/Edit.
+  // Strip any earlier registration instead of re-adding it.
+  // WHY per hook, not per group: a user's own hook may share the matcher group;
+  // only write-guard's entry goes, and a group is dropped only once it is empty.
+  // Non-array / null shapes are left alone rather than throwing mid-install.
+  if (Array.isArray(settings.hooks['PreToolUse'])) {
+    const isWriteGuard = (h) => typeof h?.command === 'string' && h.command.includes('write-guard.sh');
+    settings.hooks['PreToolUse'] = settings.hooks['PreToolUse'].flatMap((matcher) => {
+      if (!matcher || !Array.isArray(matcher.hooks) || !matcher.hooks.some(isWriteGuard)) return [matcher];
+      const kept = matcher.hooks.filter((h) => !isWriteGuard(h));
+      return kept.length ? [{ ...matcher, hooks: kept }] : [];
+    });
   }
-
-  const existingWriteGuardIdx = settings.hooks['PreToolUse'].findIndex((matcher) =>
-    matcher.hooks?.some((h) => h.command?.includes('write-guard.sh'))
-  );
-
-  upsert(settings.hooks['PreToolUse'], existingWriteGuardIdx, {
-    matcher: 'Write|Edit',
-    hooks: [{ type: 'command', command: `bash ${JSON.stringify(activeWriteGuardPath)}`, timeout: 10 }],
-  }, stats);
 
   // --- Remove done-sound.sh (app handles completion sounds natively) ---
   if (settings.hooks['Stop']) {

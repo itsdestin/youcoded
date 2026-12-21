@@ -16,6 +16,7 @@ import { CaptionButtons, MacTrafficLights, ProjectsButton, SettingsGearButton, s
 import { PagesButton, PinnedPageButtons } from './pages/PagesButton';
 import { ON_INSET_CONTROL } from './header/control-states';
 import { useWallpaperHeaderInk } from '../hooks/use-wallpaper-header-ink';
+import { usePhonePlaces, PhonePlaceTop, PhonePlaceFoot } from './header/phone-place-nav';
 
 export interface ScreenBandProps {
   settingsOpen: boolean;
@@ -24,7 +25,7 @@ export interface ScreenBandProps {
   settingsDangerBadge?: boolean;
   /** Which destination this screen is; a focused pinned page lights its own
    *  pinned button instead (PinnedPageButtons reads that from state). */
-  active: 'pages' | 'projects' | null;
+  active: 'pages' | 'projects' | 'marketplace' | null;
   title: React.ReactNode;
   /** The screen's own icon, drawn before the title (decisions "Full-screen
    *  titles", H-1: "centered, small, with the screen's icon"). */
@@ -43,6 +44,15 @@ export function ScreenBand({ settingsOpen, onToggleSettings, settingsBadge, sett
   // as the chat header. The chat's bottom controls are hidden under a screen and
   // belong to the chat header's own instance, so this one leaves them alone.
   useWallpaperHeaderInk(headerRef, { inkBottom: false });
+  // Phone layout: a place is a page of the ☰ menu, its head at the top and its tile row at the foot (phone-place-nav).
+  if (usePhonePlaces()) {
+    return (
+      <>
+        <PhonePlaceTop title={title} onClose={onBack} extra={extra} />
+        <PhonePlaceFoot current={active} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge} floating />
+      </>
+    );
+  }
   return (
     <div
       ref={headerRef}

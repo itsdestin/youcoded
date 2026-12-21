@@ -34,10 +34,12 @@ import type { SessionLiveFacts } from '../session-live';
 import type { SessionScreens } from '../session-screens';
 import { openSession, openPtyOnly, type NativeLive } from '../session-open';
 import { isSendId, SEND_OUTCOMES_MAX_IDS } from '../../shared/send-outcome-types';
-import { isClaudeControlRequest, type ClaudeControlRequest, type ClaudeControlResult } from '../../shared/claude-control-types';
+import { autoCompactSizes } from '../claude-auto-compact';
+import { AUTO_COMPACT_BUSY, isClaudeControlRequest, type ClaudeControlRequest, type ClaudeControlResult } from '../../shared/claude-control-types';
 import type { SessionRecords } from '../session-record';
 import { readTranscriptPage } from '../transcript-page';
 import { menuAnswerLock } from '../menu-answer-lock';
+import { stopWorkflow } from '../../shared/workflow-stop-driver';
 import { shareInFlight } from '../share-in-flight';
 import { perfMark } from '../perf-marks';
 import { getConversationStore, noteFlagChanged, noteSessionNote, emitConversationMetaChanged } from '../conversations/service';
@@ -45,6 +47,7 @@ import type { SessionManager } from '../session-manager';
 import type { NativeSessionHost } from '../harness/native-session-host';
 import type { WindowRegistry } from '../window-registry';
 import type { WelcomeBackStore } from '../welcome-back-store';
+import { loadPeerTitles } from '../peer-sessions';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
 
@@ -192,7 +195,8 @@ function nativeLiveFor(host: NativeSessionHost, sessionId: string): NativeLive |
 /** Also used for late mod receipts after an invoke timed out; these updates are idempotent. */
 export function recordClaudeControlResult(records: Pick<SessionRecords, 'noteSend' | 'noteSendRefused'> | undefined, sessionId: string, request: ClaudeControlRequest, result: ClaudeControlResult, mayClearRefusal = true): void {
   if (!records || request.kind !== 'send-text') return;
-  if (result.status === 'accepted') records.noteSend(sessionId, request.sendId);
+  // WHY noteMilestone (2026-11-25): a control send-text bypasses `session:input`, so it counted as no message.
+  if (result.status === 'accepted') { records.noteSend(sessionId, request.sendId); noteMilestone('first_message'); }
   else if (mayClearRefusal && (result.status === 'rejected' || result.status === 'unavailable')) records.noteSendRefused(sessionId, request.sendId);
 }
 
@@ -210,6 +214,8 @@ const sessionEntries: MainChannelDef[] = [
       // Stamped only AFTER the session really exists, so a failed start does not move a folder. The call below still runs
       // synchronously (the window must claim the session before the first await).
       const started = boundOps.createSession(ctx.sender ?? null, opts);
+      // Card #374: the first chat that really opens is "assistant ready", the step between setup and a first message.
+      void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteMilestone('setup_ready'); }, () => {});
       if (typeof opts?.cwd === 'string' && opts.cwd && !opts.resumeSessionId) {
         const cwd = opts.cwd;
         void Promise.resolve(started).then((info: any) => { if (info && typeof info.id === 'string' && info.id) noteFolderUsed(cwd); }, () => {});
@@ -271,6 +277,9 @@ const sessionEntries: MainChannelDef[] = [
       // WHY: old remote bundles may still request mods Stop. Prove no dispatch so their existing Escape fallback is safe.
       if (request.kind === 'stop') return { status: 'unavailable' };
       const o = ops(); const records = ctx.runtime?.records;
+      const newSize = request.kind === 'command' && request.command === 'autocompact' ? Number(request.args) : null;
+      // WHY refused here and not queued: Claude Code would hold the command until the reply ends, with nothing on screen saying so.
+      if (newSize !== null && (records?.facts(sessionId)?.working || o.liveFacts?.isCompacting(sessionId))) return { status: 'rejected', message: AUTO_COMPACT_BUSY };
       // WHY: rejecting a conflicting reuse of an ID must not erase the original operation's uncertainty.
       const newPending = request.kind === 'send-text' ? records?.noteSendPending(sessionId, request.sendId) : false;
       if (request.kind === 'command' && o.sessionManager.isControlReady(sessionId)) o.liveFacts?.directCommandStarted(sessionId, request);
@@ -279,6 +288,7 @@ const sessionEntries: MainChannelDef[] = [
       catch { result = { status: 'unknown', message: 'Claude did not confirm this action. Check the conversation before trying again.' }; }
       recordClaudeControlResult(records, sessionId, request, result, newPending === true);
       o.liveFacts?.directCommandFinished(sessionId, request, result);
+      if (newSize !== null && result.status === 'accepted') autoCompactSizes.noteSet(sessionId, newSize);
       return result;
     },
   }),
@@ -344,8 +354,12 @@ const sessionEntries: MainChannelDef[] = [
       // it is entered in the map only after its native start finishes; browsing in that window offered the
       // brand-new conversation as resumable. The old phone lookup excluded every live id; this keeps that for
       // native ids only (a Claude desktop id matches no transcript, and the tests pin it stays out).
+      // WHY provider, not nativeHost.isNativeSessionId (hitch audit 2026-11-27): that fell back to a synchronous
+      // scan of the whole native sessions folder once PER open session on every browse. An open session's
+      // SessionInfo is stamped provider:'native' at creation, before its native start finishes — so this also
+      // covers the start-up window the WHY above describes, with no disk read at all.
       for (const live of sessionManager.listSessions()) {
-        if (nativeHost.isNativeSessionId(live.id)) activeIds.add(live.id);
+        if (live.provider === 'native') activeIds.add(live.id);
       }
       // Native rows join the SAME enrichment pass Claude Code rows get (flags/tags/note/device/title
       // precedence, lastUsedModel); NativeSessionHost stays the one source of truth for what exists.
@@ -591,6 +605,34 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({ name: IPC.SESSION_NAMING_GET, kind: 'handle', handler: () => ops().naming.get() as any }),
   defineChannel({ name: IPC.SESSION_NAMING_SET, kind: 'handle', handler: ({ value }) => ops().naming.set(value) as any }),
   defineChannel({ name: IPC.SESSION_NAMING_TITLE, kind: 'handle', handler: ({ sessionId, fallback }) => ops().naming.title(String(sessionId ?? ''), String(fallback ?? '')) as any }),
+  // Your titles for Claude Code's session codes (deck cc-workflows-messaging A-7): read-only, so a phone may ask too.
+  defineChannel({
+    name: IPC.SESSION_PEER_TITLES, kind: 'handle',
+    handler: () => { const o = ops(); return loadPeerTitles(o.sessionManager.listSessions(), o.sessionIdMap); },
+  }),
+  // Stop one running workflow (deck cc-workflows-messaging A-6, C-2, C-3). Driven HERE, on the computer, so a phone's Stop
+  // works the same and its keys cannot mix with another device's: the one-device menu lock is held for the whole drive.
+  defineChannel({
+    name: IPC.SESSION_WORKFLOW_STOP, kind: 'handle',
+    handler: async ({ sessionId, name }) => {
+      const o = ops();
+      const id = String(sessionId ?? '');
+      if (!o.screens?.hasTerminal(id) || o.screens.queueInputBlock(id) !== null) return { ok: false as const, reason: 'busy' as const };
+      const holder = 'workflow-stop';
+      if (!menuAnswerLock.acquire(id, holder)) return { ok: false as const, reason: 'busy' as const };
+      try {
+        return await stopWorkflow(typeof name === 'string' && name ? name : undefined, {
+          read: () => o.screens?.screenText(id) ?? null,
+          // A deliberate drive of Claude Code's own screen (like the card drivers), so it bypasses the input gate.
+          write: (d) => { if (o.sessionManager.sendInput(id, d)) o.screens?.noteInput(id, d); },
+          sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+          now: () => Date.now(),
+        });
+      } finally {
+        menuAnswerLock.release(id, holder);
+      }
+    },
+  }),
   defineChannel({ name: IPC.SESSION_NAMING_RENAME, kind: 'handle', handler: ({ sessionId, title }) => ops().naming.rename(String(sessionId ?? ''), String(title ?? '')) as any }),
 
   // ── Welcome back (the computer's own screen) ─────────────────────────────────

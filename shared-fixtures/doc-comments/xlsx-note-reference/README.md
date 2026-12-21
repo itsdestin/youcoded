@@ -8,9 +8,9 @@ Excel comment format.
 
 **Destin decided (2026-09-27, chat) that Excel comments use ONLY modern threaded comments** —
 never old-style Notes as the product's write format. The design doc
-(`docs/active/specs/2026-09-26-doc-comments-build-design.md`, §4) and the spike doc this directory
+(`docs/archive/specs/2026-09-26-doc-comments-build-design.md`, §4) and the spike doc this directory
 was originally captured for
-(`docs/active/investigations/2026-09-27-xlsx-note-format-spike.md`, in the `youcoded-dev` workspace
+(`docs/archive/investigations/2026-09-27-xlsx-note-format-spike.md`, in the `youcoded-dev` workspace
 repo) were both rewritten for the new format on the same date. **Do not use this directory as a
 target for any NEW code** — the product never creates a legacy Note.
 

@@ -52,6 +52,12 @@ const WIZARD_ESCAPE = 'the add-a-backup wizard returns to Backup & sync';
 
 export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings', 'drawer'),
+  // Phone places (2026-12-10): Settings on a phone, its head the ☰ menu page's.
+  { ...settings('settings#phone', 'drawer', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  // The tab bar raised on a phone screen: the page pushed up under the head by the bar's rise (PhoneTabBar).
+  { ...settings('settings#phone-raised', 'drawer', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: ['Show games and pinned pages'], newIn: 'after' as const, escapeStepsBack: 'Back or Escape lowers the tab bar first; the screen stays' },
+  // Waiting-notice T5: "Build new theme with Claude" with no chat open opens the new-chat window (folder, model) with the theme builder waiting.
+  { ...settings('settings/theme-new-chat', 'dialog'), newIn: 'after' as const },
   settings('settings/account', 'dialog'),
   // WHY (2026-09-29): the signed-in Account view was never photographed, so it
   // missed the card sweep — Destin found it bare in the live app.
@@ -114,6 +120,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/assistant/local', 'dialog'),
   // Card #134 batch 2: the installed-models read refused — the list says so instead of dropping the group.
   { ...settings('settings/assistant/local#list-failed', 'dialog', 'error-state'), params: { fail: 'models.installed' } },
+  // Overnight bug hunt (2026-12-10): the engine's status read failed — the card says so with Try again instead of staying blank.
+  { ...settings('settings/assistant/local#engine-status-failed', 'dialog', 'error-state'), params: { fail: 'engine.status' }, newIn: 'after' as const },
   settings('settings/assistant/local/engine-advanced', 'dialog'),
   // Failures with their Try again (small-fixes-1): the engine's set-up check, and a model download
   // that could not start — each was a red box with nothing to press.
@@ -193,6 +201,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   // "Remove backup?" on the default fixture's one backend (drive-1).
   settings('settings/sync/remove-backend', 'dialog'),
   settings('settings/remote', 'dialog'),
+  // Card #134 round 4: flipping the Enabled switch fails (the save rejects), so a box under the switch says so with Try again.
+  { ...settings('settings/remote#save-failed', 'dialog', 'error-state'), params: { fail: 'remote.setConfig' }, open: [{ do: 'click', target: { role: 'switch', label: 'Remote access server enabled' } }], newIn: 'after' as const, mark: 'settings/remote' },
   // Set up, with a paired phone and a paired tablet last used a while ago (the "Last used" line; 90-day sign-out).
   { ...settings('settings/remote#devices', 'dialog'), params: { remotePreview: 'ready' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   // Card #216: the same list with a phone signed out after 90 unused days, kept as a quiet row with Remove.
@@ -217,6 +227,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/shortcuts', 'dialog'),
   settings('settings/donate', 'dialog'),
   settings('settings/about', 'dialog'),
+  // Card #134 round 4: the usage-stats setting could not be read, so the row says so with Try again (the Before has no row at all).
+  { ...settings('settings/about#stats-read-failed', 'dialog', 'error-state'), params: { fail: 'analytics.getOptIn' }, newIn: 'after' as const, mark: 'settings/about' },
   { ...settings('settings/about#account-open', 'dialog', 'fold'), open: ['Your account (optional)'] },
   // The fold header's hover (submit-ticket-3#ST3-5: "not rounded"). Shoot at the normal 1.5×:
   // the pointer offset that once landed a hover one row off was fixed on 2026-10-06 (a394a871).
@@ -224,12 +236,17 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/about#stats-open', 'dialog', 'fold'), open: ['Anonymous usage stats'] },
   { ...settings('settings/about#licenses-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Open-source libraries'] },
   // Android-only rows (isAndroid() gates AndroidSettings vs. DesktopSettings).
-  { ...settings('settings/android/tier', 'dialog'), params: { platform: 'android' } },
   { ...settings('settings/android/connect-desktop', 'dialog'), params: { platform: 'android' } },
   // WHY page-level marks: remote clients used to have no ChatGPT card at all,
   // so before/after captures must prove the whole Cloud providers page is open.
   { ...settings('settings/assistant/cloud#android-chatgpt', 'dialog', 'sign-in'), params: { platform: 'android', chatgpt: 'signed-out' } },
   { ...settings('settings/assistant/cloud#remote-chatgpt', 'dialog', 'sign-in'), params: { connection: 'remote', chatgpt: 'signed-out' } },
+  // Card #236 (sign-in expiry + no internet): the Claude card's end date, its expired state and the new Sign in for a signed-out
+  // install; ChatGPT's expired state; a sign-in pressed with no internet.
+  { ...settings('settings/assistant/cloud#claude-expired', 'dialog', 'sign-in'), params: { claudeCode: 'expired' } },
+  { ...settings('settings/assistant/cloud#claude-signed-out', 'dialog', 'sign-in'), params: { claudeCode: 'signed-out' } },
+  { ...settings('settings/assistant/cloud#claude-offline', 'dialog', 'sign-in'), params: { claudeCode: 'expired', online: '0' }, open: ['Sign in'], newIn: 'after' as const },
+  { ...settings('settings/assistant/cloud#chatgpt-expired', 'dialog', 'sign-in'), params: { chatgpt: 'expired' } },
   { ...settings('settings/assistant/cloud#remote-chatgpt-account', 'dialog'), params: { connection: 'remote', chatgpt: 'signed-in', planUsage: '1' } },
   // Sign-in and key states of the cloud providers (mock-shim switches); each picture
   // scrolls to its provider's card.

@@ -24,9 +24,9 @@ import type {
 const CLAUDE_PLUGINS_ROOT = path.join(os.homedir(), '.claude', 'plugins');
 
 /**
- * Resolve a plugin id to its on-disk directory. Checks the top-level toolkit
- * clone path first (for the core `youcoded-core` id cloned by install.sh)
- * and falls back to the marketplace subtree (for plugin-installer packages).
+ * Resolve a plugin id to its on-disk directory. Checks the top-level legacy
+ * install path first (the old `youcoded-core` clone lived there; it is now
+ * removed at launch) and falls back to the marketplace subtree (for plugin-installer packages).
  */
 function resolvePluginDir(id: string): string | null {
   const topLevel = path.join(CLAUDE_PLUGINS_ROOT, id);
@@ -290,7 +290,7 @@ export class LocalSkillProvider {
     const entry = index.find(e => e.id === id);
     if (!entry) return { status: 'failed', error: `Skill not found in marketplace: ${id}` };
 
-    // Marketplace overhaul (spec §1.4): a skill / specialist / connection that
+    // Marketplace overhaul: a skill / specialist / connection that
     // lives INSIDE a bundle is installed by installing the bundle — installing
     // one member on its own is a ROADMAP follow-up. The UI already shows a
     // member as installed once its bundle is.
@@ -384,7 +384,7 @@ export class LocalSkillProvider {
       // required hooks that need to land in settings.json before the user's
       // next Claude session starts.
       try { await reconcileHooks(); } catch (e) { log('ERROR', 'SkillProvider', 'hook reconcile after install failed', { error: String(e) }); }
-      // Also reconcile MCP servers — packages like youcoded-core-messaging
+      // Also reconcile MCP servers — packages like youcoded-messaging
       // declare MCP servers that need to land in .claude.json on install.
       // reconcileMcp() is async (registry secrets decrypt via safeStorage);
       // awaited so a rejection is caught here, not left as an unhandled
@@ -547,12 +547,22 @@ export class LocalSkillProvider {
     return parentPluginId && installed[parentPluginId] ? parentPluginId : null;
   }
 
-  async uninstall(id: string): Promise<{ type: 'plugin' | 'prompt' }> {
+  async uninstall(id: string): Promise<{ type: 'plugin' | 'prompt'; failed?: string; reload?: boolean }> {
     const pluginId = await this.resolveUninstallTarget(id);
     if (pluginId) {
       // WHY: without this a plugin's hooks and connected tools outlived Uninstall (see detachPluginExtras).
       await detachPluginExtras(pluginInstallDir(pluginId));
-      await uninstallPlugin(pluginId);
+      const outcome = await uninstallPlugin(pluginId);
+      // Card #134 round 4: ONLY "a delete was attempted and the folder is still there" is a failure. A refused id or a folder that
+      // is already gone clears the settings entry as before (so an id with a '.' or '@' can still be removed from the list). On a
+      // real failure the plugin stays listed — it IS still on disk — and a retry finishes the job; the reason below says what is
+      // true (Claude Code may already have let go of it) and never says "fully" about files that are all still there.
+      if (outcome && outcome.ok === false && outcome.reason === 'delete-failed') {
+        this.installedCache = null;
+        this.onCacheInvalidated?.();
+        const where = outcome.unregistered ? 'Claude Code no longer loads it, but ' : '';
+        return { type: 'plugin', failed: `${where}its folder could not be deleted${outcome.detail ? ` (${outcome.detail})` : ''}. Try again to finish removing it`, reload: outcome.unregistered };
+      }
       // A plugin turned off as unsafe is held outside the plugins folder: Remove deletes that too.
       await fs.promises.rm(turnedOffDir(pluginId), { recursive: true, force: true }).catch(() => {});
       this.configStore.removePluginInstall(pluginId);
@@ -1017,18 +1027,8 @@ export class LocalSkillProvider {
     return null;
   }
 
-  /**
-   * Decomposition v3 §9.10: apply an output style by writing its id to
-   * ~/.claude/youcoded-config/youcoded-core-output-styles.json. Session-start
-   * reads this file and injects the corresponding style markdown into the
-   * preamble. Onboarding calls this with "casual" after first-run install.
-   */
-  applyOutputStyle(styleId: string): void {
-    const configDir = path.join(os.homedir(), '.claude', 'youcoded-config');
-    fs.mkdirSync(configDir, { recursive: true });
-    const configFile = path.join(configDir, 'youcoded-core-output-styles.json');
-    fs.writeFileSync(configFile, JSON.stringify({ activeStyle: styleId }, null, 2));
-  }
+  // WHY applyOutputStyle was removed (2026-12 hygiene): it wrote a file only the archived
+  // youcoded-core session-start hook read, and nothing in the app ever called it.
 
   /**
    * Decomposition v3 §9.10: bulk install for onboarding "install curated

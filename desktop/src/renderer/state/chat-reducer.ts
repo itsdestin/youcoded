@@ -17,7 +17,8 @@ import { pageEventToActions } from './transcript-page-actions';
 import { appendAbovePending, hasMarker, markerAnchor, appendSystemMarker, matchingCompaction, replaceTrailingModelMarker } from './timeline-boundaries';
 import { reconcilePageSources } from './page-source-anchors';
 import { localUserMessage } from './local-user-message';
-import { reconcileQueueBubbles, boundPendingIndex, recordedUserMessage } from './queue-bubbles';
+import { reconcileQueueBubbles, sendingBubblesFromStrip, boundPendingIndex, recordedUserMessage } from './queue-bubbles';
+import { reduceSendsStale } from './stale-sends';
 import { isPlaceholderModelId } from '../../shared/model-ids';
 import { addTurnUsage, addSubagentUsage, addPatchLines, mergeTotals } from './session-totals';
 import { applyBackgroundTaskEnd, applyTaskStop, ccBackgroundOnLaunch, commandWithKnownEnd, markHelperReopened, reopenResumedHelper, stopRunningBackground, stopRunningCommands } from './cc-background';
@@ -28,6 +29,9 @@ import { updatePendingSendEntry } from './pending-send-entry';
 import { interruptedAssistantTurns } from './interrupted-turn';
 import { applyBrowserAsk } from './browser-ask-fact';
 import { applyMediaAsk } from './media-ask-fact';
+import { applyPeerDelivery } from './peer-delivery-fact';
+import { applyWorkflowProgress, endUnloadedWorkflows } from './workflow-progress-fact';
+import { applyRunningWork, keepCardsWithRunningWork } from './running-work-fact';
 import { touchTurnTime } from './turn-time';
 
 // Fix: message ids are used as React keys. A hydrated remote client restarts
@@ -66,6 +70,9 @@ function nextGroupId(): string {
 function isCompactCommandEcho(text: string): boolean {
   return /^\/compact(\s|$)/.test(text.trim());
 }
+
+/** The computer's time and a phone's own clock are compared in one place (COMPACTION_COMPLETE); a phone running slightly ahead must not strand its spinner. */
+const CLOCK_SLACK_MS = 120_000;
 
 /** A message's text minus every space, tab and line break (see sameUserMessage). */
 function visibleText(s: string): string {
@@ -952,12 +959,19 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   if (browserAsk) return browserAsk;
   const mediaAsk = applyMediaAsk(state, action); // media-ask-fact.ts (card #267)
   if (mediaAsk) return mediaAsk;
+  const delivery = applyPeerDelivery(state, action); // peer-delivery-fact.ts (deck cc-workflows-messaging A-8)
+  if (delivery) return delivery;
+  const workflow = applyWorkflowProgress(state, action); // workflow-progress-fact.ts (deck cc-workflows-messaging A-4)
+  if (workflow) return workflow;
+  const work = applyRunningWork(state, action); // running-work-fact.ts (2026-12-19)
+  if (work) return work;
   let next = chatReducerCases(state, action);
   const id = (action as { sessionId?: string }).sessionId;
   if (next === state || !id) return next;
   next = touchTurnTime(state, next, id, action);
   next = applyParkedSpecialistRuns(state, next, id);
   next = applyParkedShellRuns(state, next, id);
+  next = keepCardsWithRunningWork(next, id, action);
   const s = next.get(id);
   if (!s || !s.stallWarning || s.attentionState === 'stuck') return next;
   const fixed = new Map(next);
@@ -1038,7 +1052,9 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       const prev = next.get(action.sessionId);
       // Also kept: this screen's own sends the transcript has not echoed yet (pending bubbles). The echo, when the fill's recent past or a
       // later live event carries it, confirms the oldest matching pending (TRANSCRIPT_USER_MESSAGE) instead of appending a second copy.
-      const pending = prev ? prev.timeline.filter((e) => e.kind === 'user' && e.pending) : [];
+      // WHY the failure card too (waiting-notice T4): it is not in the page the fill brings, so a refresh would silently remove a
+      // "Couldn't compact" the person has not acted on yet.
+      const pending = prev ? prev.timeline.filter((e) => (e.kind === 'user' && e.pending) || e.kind === 'control-failure') : [];
       next.set(action.sessionId, { ...createSessionChatState(), ...(prev ? { queuedMessages: prev.queuedMessages, timeline: pending } : {}) });
       return next;
     }
@@ -1065,6 +1081,14 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       return next;
     }
 
+    case 'SESSION_STATE_MOVE': {
+      const moving = next.get(action.from);
+      if (!moving) return state;
+      next.delete(action.from);
+      next.set(action.to, moving);
+      return next;
+    }
+
     case 'UNSENT_RETAINED':
     case 'USER_PROMPT': {
       const session = next.get(action.sessionId);
@@ -1086,6 +1110,11 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       return next;
     }
 
+    case 'SENDS_STALE': { // a sent bubble is never pinned at the bottom forever (stale-sends.ts, Destin 2026-11-18)
+      const session = next.get(action.sessionId), updated = session && reduceSendsStale(session, action.messageIds, action.now, spinnerWithNoTurn);
+      return updated ? (next.set(action.sessionId, updated), next) : state;
+    }
+
     case 'SEND_DISCARD': {
       const session = next.get(action.sessionId);
       if (!session) return state;
@@ -1100,10 +1129,12 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       const session = next.get(action.sessionId);
       if (!session) return state;
       const cur = session.queuedMessages;
-      const { timeline, movedToStrip } = reconcileQueueBubbles(session.timeline, action.queue, action.bound);
+      const reconciled = reconcileQueueBubbles(session.timeline, action.queue, action.bound), movedToStrip = reconciled.movedToStrip;
+      // A strip row Claude Code just took starts its turn now: the thinking spinner shows under its new bubble.
+      const { timeline, added: startedTurn } = sendingBubblesFromStrip(reconciled.timeline, cur, action.queue, action.sending, action.bound, action.at, nextMessageId);
       // Bounded host rows include epoch/pause/checkout/status; equal text is not equal ownership.
       if (timeline === session.timeline && JSON.stringify(cur) === JSON.stringify(action.queue)) return state;
-      next.set(action.sessionId, { ...session, timeline, queuedMessages: JSON.stringify(cur) === JSON.stringify(action.queue) ? cur : structuredClone(action.queue), ...(movedToStrip ? spinnerWithNoTurn(session) : {}) }); // a bubble moved to the strip started no turn
+      next.set(action.sessionId, { ...session, timeline, queuedMessages: JSON.stringify(cur) === JSON.stringify(action.queue) ? cur : structuredClone(action.queue), ...(movedToStrip ? spinnerWithNoTurn(session) : {}), ...(startedTurn ? { isThinking: true } : {}) }); // a bubble moved to the strip started no turn; one taken from it did
       return next;
     }
 
@@ -1209,8 +1240,11 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
     // exits during idle are no-ops (we don't want a banner when the user
     // intentionally closes a quiet session).
     case 'SESSION_PROCESS_EXITED': {
-      const session = next.get(action.sessionId);
-      if (!session) return state;
+      const exited = next.get(action.sessionId);
+      if (!exited) return state;
+      // Nothing is running any more, whatever the computer's last list said.
+      const workflowRuns = endUnloadedWorkflows(exited);
+      const session = exited.runningWork || workflowRuns !== exited.workflowRuns ? { ...exited, runningWork: undefined, workflowRuns } : exited;
       const hadInFlight = session.isThinking || session.activeTurnToolIds.size > 0;
       // Claude Code's background helpers and commands die with its process,
       // and no notice will ever say so — without this their cards spin forever.
@@ -1218,7 +1252,7 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       // The background-command list ends with the process too (a persistent Monitor included).
       const backgroundCommands = stopRunningCommands(session.backgroundCommands, () => true);
       if (action.exitCode === 0 && !hadInFlight) {
-        if (toolCalls === session.toolCalls && backgroundCommands === session.backgroundCommands) return state;
+        if (session === exited && toolCalls === session.toolCalls && backgroundCommands === session.backgroundCommands) return state;
         next.set(action.sessionId, { ...session, toolCalls, backgroundCommands });
         return next;
       }
@@ -1515,11 +1549,12 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       // A queue send's bubble is confirmed by identity first (queue-bubbles.ts): Claude Code records the queue's wording.
       confirmedIdx = boundPendingIndex(session.timeline, action.uuid);
       if (confirmedIdx >= 0) confirmedEntry = session.timeline[confirmedIdx] as Extract<TimelineEntry, { kind: 'user' }>;
-      for (let i = 0; confirmedIdx < 0 && i < session.timeline.length; i++) {
-        const entry = session.timeline[i];
+      // Two passes: bubbles still waiting first, given-up ones (stale-sends.ts) only after — else a retyped "yes" confirmed the lost one.
+      for (let k = 0, n = session.timeline.length; confirmedIdx < 0 && k < 2 * n; k++) {
+        const i = k % n, entry = session.timeline[i];
         if (
           entry.kind === 'user' &&
-          entry.pending === true &&
+          entry.pending === true && (k < n) !== !!entry.sendStale &&
           // WHY: a directly refused native draft was never accepted; older identical history cannot confirm it.
           // Ordinary send-outcome notes may still be corrected by a later real echo (especially Claude Code).
           !entry.sendRefused &&
@@ -1733,7 +1768,7 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
           lastSourceUuid: action.uuid, lastSourceTimestamp: action.timestamp }];
       } else {
         segments = [...segments, { type: 'text', content: action.text, messageId: nextMessageId(), partId: action.partId,
-          sourceUuid: action.uuid, sourceTimestamp: action.timestamp, lastSourceUuid: action.uuid, lastSourceTimestamp: action.timestamp }];
+          sourceUuid: action.uuid, sourceTimestamp: action.timestamp, lastSourceUuid: action.uuid, lastSourceTimestamp: action.timestamp, ...(action.apiError ? { apiError: action.apiError } : {}) }];
       }
       // Task 2.4: Capture model on first text of the turn so the model pill is
       // visible while the turn is in-flight. `?? turn.model` preserves the
@@ -2304,8 +2339,17 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       // read a Claude Code session's totals; the In:/Out:/Cached: chips do.
       // Widening the set cannot disturb the mint branch, which additionally
       // requires abnormalStop.
-      const alreadyCounted = session.seenUuids.has(action.uuid);
-      seenUuids = alreadyCounted ? seenUuids : markSeen(session, action.uuid);
+      // WHY: a Claude Code line holding the reply text AND the end-of-turn stop
+      // reason emits assistant-text and turn-complete with the SAME uuid. The
+      // text event already marks that uuid seen, so checking the bare uuid made
+      // this event look like a replay and dropped the turn's tokens. Counting
+      // gets its own key so only a real second delivery of turn-complete skips.
+      const usageKey = `usage:${action.uuid}`;
+      const alreadyCounted = session.seenUuids.has(usageKey);
+      if (!alreadyCounted) {
+        markSeen(session, action.uuid);
+        seenUuids = markSeen(session, usageKey);
+      }
       if (targetTurnId) {
         const turn = assistantTurns.get(targetTurnId);
         if (turn) {
@@ -3301,6 +3345,8 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
         assistantTurns: new Map([...viewOnly.assistantTurns, ...session.assistantTurns]),
         seenUuids: new Set([...session.seenUuids, ...viewOnly.seenUuids]),
         ccBackgroundOutcomes: { ...viewOnly.ccBackgroundOutcomes, ...session.ccBackgroundOutcomes },
+        // A page's delivery notices (deck cc-workflows-messaging A-8); a live one wins for the same message.
+        ...(viewOnly.peerDeliveries ? { peerDeliveries: { ...viewOnly.peerDeliveries, ...session.peerDeliveries } } : {}),
         // Older page first, so the list reads oldest launch first; a live entry wins for the same id.
         backgroundCommands: { ...viewOnly.backgroundCommands, ...session.backgroundCommands },
         // Fold in what this page counted. session-totals' contract was "rebuilt
@@ -3314,6 +3360,17 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
         // `viewOnly.contextUsedOverride` here would read as a consistency fix and
         // would silently roll the context gauge backwards.
         contextUsedOverride: session.contextUsedOverride,
+        // WHY (2026-12-21): a saved provider error. When this is the FIRST page of a
+        // reopened chat (nothing on screen yet, no live error, no running turn) and the
+        // scratch replay ended still in 'error' (no later event cleared it, as live
+        // would), carry the red note over so the chat is not left looking cut off.
+        // An older page (scroll-up) never qualifies: the session already holds newer
+        // state, and `...session` above keeps it.
+        ...(viewOnly.attentionState === 'error' && session.timeline.length === 0
+          && session.attentionState === 'ok' && !session.isThinking
+          ? { attentionState: 'error' as const, errorMessage: viewOnly.errorMessage,
+              errorCode: viewOnly.errorCode, errorKind: viewOnly.errorKind }
+          : {}),
         history: { cursor: action.cursor, hasMore: action.hasMore, loading: false },
       });
       return next;
@@ -3373,7 +3430,12 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
     case 'COMPACTION_COMPLETE': {
       const session = next.get(action.sessionId);
       if (!session) return state;
-      const matchesPending = matchingCompaction(session, action.operationId, action.recorded === true);
+      // WHY the second half: "Resume from summary" raises this screen's own spinner with no host operation behind it. A boundary
+      // Claude Code wrote after the spinner began is that compaction's end; without this the divider would sit beside a spinner
+      // that three minutes later claims it failed. A host-owned spinner still ends only by its own operation.
+      const matchesPending = matchingCompaction(session, action.operationId, action.recorded === true)
+        || (action.ccTrigger === 'manual' && action.operationId === undefined && !!session.compactionPending
+          && !session.compactionPending.hostOwned && (action.timestamp ?? 0) + CLOCK_SLACK_MS >= session.compactionPending.startedAt);
       // WHY: a terminal failure belongs only to its operation; recorded success
       // is durable and may restore a boundary without owning this screen's spinner.
       if (action.aborted ? !matchesPending : !session.compactionPending && !action.auto && !action.recorded) return state;
@@ -3396,9 +3458,9 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
         label = 'Compaction may have failed';
       } else if (before != null && after != null && before > after) {
         const freed = before - after;
-        label = `Compacted · freed ${freed.toLocaleString()} tokens`;
+        label = `${action.ccTrigger === 'auto' ? 'Compacted automatically' : 'Compacted'} · freed ${freed.toLocaleString()} tokens`;
       } else {
-        label = 'Conversation compacted';
+        label = action.ccTrigger === 'auto' ? 'Compacted automatically' : 'Conversation compacted';
       }
       const marker: SystemMarker = {
         id: action.markerId, timestamp: action.timestamp ?? Date.now(), label,
@@ -3444,6 +3506,27 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
         seenUuids: alreadyCounted ? session.seenUuids : markSeen(session, action.uuid),
         contextUsedOverride: override,
       });
+      return next;
+    }
+
+    // "Couldn't compact / clear" card (waiting-notice T4): on screen only, one per command, above any pending bubble.
+    case 'CONTROL_FAILURE_CARD': {
+      const session = next.get(action.sessionId);
+      if (!session) return state;
+      const id = `control-failure-${action.op}`;
+      next.set(action.sessionId, {
+        ...session,
+        timeline: appendAbovePending(session.timeline.filter((e) => e.kind !== 'control-failure' || e.id !== id),
+          { kind: 'control-failure', id, op: action.op, ...(action.why ? { why: action.why } : {}), ...(action.detail ? { detail: action.detail } : {}) }),
+      });
+      return next;
+    }
+
+    case 'CONTROL_FAILURE_CLEARED': {
+      const session = next.get(action.sessionId);
+      const id = `control-failure-${action.op}`;
+      if (!session || !session.timeline.some((e) => e.kind === 'control-failure' && e.id === id)) return state;
+      next.set(action.sessionId, { ...session, timeline: session.timeline.filter((e) => e.kind !== 'control-failure' || e.id !== id) });
       return next;
     }
 

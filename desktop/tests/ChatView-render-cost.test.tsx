@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Perf cycle 1, N1 (docs/active/handoffs/2026-08-27-perf-cycle-1-handoff.md §3).
+// Perf cycle 1, N1 (docs/archive/handoffs/2026-08-27-perf-cycle-1-handoff.md §3).
 //
 // findArchiveBoundary scans the WHOLE timeline backwards. ChatView used to call
 // it inline in the render body, so a streaming session — which renders once per
@@ -452,7 +452,7 @@ describe('ChatView — the archive-boundary scan runs per appended entry, not pe
   });
 });
 
-// Perf cycle 1, N2 (docs/active/handoffs/2026-08-27-perf-cycle-1-handoff.md §3).
+// Perf cycle 1, N2 (docs/archive/handoffs/2026-08-27-perf-cycle-1-handoff.md §3).
 //
 // ChatView's auto-scroll effect calls scrollToBottom(), which READS scrollHeight
 // and WRITES scrollTop. Reading scrollHeight after a commit whose DOM is still

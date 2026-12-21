@@ -1,7 +1,8 @@
 // HarnessSession — the native runtime's multi-step agentic turn driver
-// (spec §2.3/§2.4). Phase 2 (Task 9) replaced v0's single streamText call with a
+// (spec §2.3/§2.4). Phase 2 replaced v0's single streamText call with a
 // step LOOP: each step is one streamText consumption; tool-calls are validated,
-// permission-gated, and executed serially; results feed the next step until the
+// permission-gated, and executed in the model's order (back-to-back read-only
+// lookups are started together — CONCURRENT_SAFE_TOOLS); results feed the next step until the
 // model stops (no tool calls) or a budget/interrupt ends the turn.
 //
 // The v0 outer shell survives verbatim: the re-entrancy guard, the abort-race
@@ -17,15 +18,32 @@ import { classifyProviderError } from '../providers/provider-error-code';
 import { isContextOverflow, ContextCannotFitError } from '../providers/context-overflow';
 import { capResultAndSave } from './tool-result-room';
 import { imageTooLarge, manyImageEdgeLimit } from '../providers/image-too-large';
-import { classifyFailure, abortableDelay, retryWaitMs, logTurnFailure, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
-import { truncationRecovery, CONTINUE_TURN_TEXT } from './truncation-recovery';
+import { attemptWasCostly } from './retry-cost';
+import { classifyFailure, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, failedAgainstLocalServer, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
+import { checkInternet as realCheckInternet } from '../network-check';
+import { truncationRecovery, CONTINUE_TURN_TEXT, newRecoveryState, noteProgress, retryWithoutThinkingOptions, reasoningMetadataIsSigned, THOUGHT_BUT_NO_ANSWER_TEXT, type StepOptions } from './truncation-recovery';
+import { judgeToolCall } from './tool-loop-guard';
+import { boostedOutputCap } from '../providers/output-cap';
 import { cacheTokensForStep } from './cache-usage';
+import { SessionReasoning, type SessionReasoningWiring } from './reasoning/session-policy';
+import type { EffortLevel } from '../../shared/reasoning-types';
 import { EventEmitter } from 'events';
 import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { streamText, tool, zodSchema, jsonSchema, type LanguageModel, type ModelMessage } from 'ai';
+import type { LanguageModel, ModelMessage } from 'ai';
+// WHY (launch speed, 2026-12-01): the `ai` package (~80 ms on a PC, more on the phone) used to load
+// at every app start through this file. It now loads the first time a chat turn needs it and is
+// kept. A plain require() (not import()) because the call sites below include synchronous ones.
+type AiSdk = typeof import('ai');
+let aiSdk: AiSdk | undefined;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- deferred load, see WHY above
+const ai = (): AiSdk => (aiSdk ??= require('ai') as AiSdk);
 import { openAIContinuationBinding, openAIContinuationMessages } from './openai-continuation';
+import {
+  keptStepContent, holdsThinking, withoutThinkingMessage, withoutThinking, tagThinkingRoute, thinkingRouteOf,
+  routeKey as thinkingRouteKey, thinkingRefusal, carryableReasoning, rememberThinkingRefusal, thinkingRefusedFor, type ThinkingRoute,
+} from './reasoning-history';
 import {
   AcceptedHistoryCapture,
   type AcceptedHistorySeed,
@@ -42,13 +60,13 @@ import { bashGrantOptions, type GrantScope } from '../../shared/bash-grant-shape
 import { folderRulesFor, isFileEditTool } from '../../shared/edit-grants';
 import { getShell } from './tools/bash';
 import type { NativeTool, ServedRead, ToolContext, ToolResultPayload, ToolServices } from './tools/types';
-import { checkPathGuard, workspaceMatchFor } from './tools/guards';
+import { canonicalize, checkPathGuard, workspaceMatchFor } from './tools/guards';
 import { outsideCommentsVerdict } from './tools/doc-comments-tools';
 import { syncBrowserTools } from './tools/browser';
 import { syncMediaTools } from './tools/media';
 import { destructiveRmVerdict } from './tools/rm-target';
 import { secretPathVerdict } from './tools/bash-secret-paths';
-import { protectedConfigStop } from './tools/protected-config';
+import { protectedConfigStop } from './tools/protected-config-bash';
 import { adminCommandVerdict, refuseMessage, visibleSudoLines } from './tools/admin-command';
 import * as os from 'os';
 import { readImageFromDisk, MAX_IMAGES_PER_TURN, MAX_IMAGE_BYTES_PER_TURN, MAX_ATTACHMENT_BYTES, imageNote, withEdgeCap } from './image-support';
@@ -100,8 +118,31 @@ const NON_PATH_SUBJECT_TOOLS = new Set(['Bash', 'Skill', 'Task',
  *  Every other harness draws the line in the same place: Codex and Hermes fence
  *  writes and leave reads open, Pi gates neither. */
 const READ_ONLY_PATH_TOOLS = new Set(['Read', 'Grep', 'Glob']);
+/** Tools that may run AT THE SAME TIME when a model asks for several in one step.
+ *  WHY (2026-12-07, harness review): the doctrine has told cloud models to batch
+ *  independent reads and searches since 2026-09, but the loop still ran them one
+ *  after another, so a batched step cost the sum of its calls instead of the
+ *  slowest one. Only calls that change nothing AND never raise a card at the
+ *  baseline (permission-types.ts `rulesForMode`: "reads + web free in every mode")
+ *  are here, so running them together cannot reorder side effects and, at the
+ *  baseline, raises no card. (A person's own "ask" rule on one of these tools can
+ *  still show several cards at once; each is answered independently.) WebFetch is left out: in Ask first it asks once per website,
+ *  and two fetches of one new site would show two cards. Write/Edit/Bash and
+ *  everything else stay strictly in order. Results are still processed, capped
+ *  and recorded in the model's order (see the tool loop), so history is unchanged. */
+const CONCURRENT_SAFE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob', 'WebSearch']);
+/** At most this many lookups start together; the next call starts a fresh run when the loop
+ *  reaches it. WHY: a step of 30 Greps would otherwise launch 30 ripgrep processes at once. */
+const MAX_CONCURRENT_LOOKUPS = 8;
+/** Key-order-independent JSON, so two calls that differ only in key order count as one repeat.
+ *  (The AI SDK already hands over schema-ordered input today; this keeps that from mattering.) */
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v as object).sort().map(k => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`).join(',')}}`;
+  return JSON.stringify(v) ?? 'null';
+}
 /** G-1: a poll is SUPPOSED to repeat, so BashOutput is exempt from the
- *  doom-loop signature window (spec §4.2); BASH_OUTPUT_READS_PER_TURN is the
+ *  doom-loop signature window; BASH_OUTPUT_READS_PER_TURN is the
  *  guard instead. */
 const DOOM_LOOP_EXEMPT_TOOLS = new Set(['BashOutput']);
 /** D7: flat cap on BashOutput calls per turn, regardless of result — a chatty
@@ -205,7 +246,7 @@ import type { AskRequest, AskDecision } from './permission-broker';
 import { CLOUD_DEFAULT, type CapabilityProfile, type ImageLimits } from './capability-profile';
 import { adaptForWire, encodeImagesForWire } from './wire-adapter';
 import { LocalPrewarm } from './local-prewarm';
-import { planCompaction, pruneToolOutputs, summarizePrompt, estimateTokens, countImageOutputs, contextBudget, planContextBudget, selectCompactionCut, isJunkSummary, summaryOrStandIn, summaryProvenanceNote, markAppGenerated, fitSummaryToolOutputs, validateCompactionCandidate, type CompactionConfig } from './compaction';
+import { planCompaction, pruneToolOutputs, summarizePrompt, estimateTokens, countImageOutputs, contextBudget, planContextBudget, selectCompactionCut, isJunkSummary, summaryOrStandIn, summaryProvenanceNote, markAppGenerated, fitSummaryToolOutputs, validateCompactionCandidate, hasSummaryHeadings, withoutReasoning, SUMMARY_NUDGE, type CompactionConfig } from './compaction';
 import { toReport, type PrefillProgress } from '../providers/prefill-progress';
 import { messageTokens, messagesTokens, requestOccupancy, requestFixedTokens, type UsageAnchor, APPROX_CHARS_PER_TOKEN } from './message-size';
 import { createSkillTool } from './tools/skill';
@@ -224,12 +265,17 @@ import { retainedRuleMessages } from './injection/retained-rule-visibility';
 import { mcpToolsFor, estimateToolSchemaTokens } from './mcp/mcp-tools';
 import type { ReadyServer } from './mcp/mcp-manager';
 import {
-  costForUsage, providerCostFromMetadata, servedByFromMetadata, costDisagreement,
+  costForUsage, costForSteps, preferredCostUsd, providerCostFromMetadata, servedByFromMetadata, costDisagreement,
   COST_DISAGREEMENT_THRESHOLD, addComparableTurn, sessionCostDisagreement, modelCostDisagreements,
   NO_SESSION_COST_TOTALS, COST_GAP_RELOG_FACTOR,
   type ModelPricing, type SessionCostTotals,
 } from './pricing';
 import { log } from '../logger';
+// Limits and honest-numbers pieces (plan 2026-12-18 §2/§4/§5). Logic lives in these modules; this file only calls them.
+import { capRetryFor } from './output-cap-retry';
+import { contextUsedAfterStep, carriesReasoning } from './context-meter';
+import { silentOverflowKind } from '../providers/overflow-patterns';
+import { SilentContextOverflow } from '../providers/context-overflow';
 
 export interface HarnessSessionOpts {
   sessionId: string; cwd: string; harness: HarnessManifest; binding: ModelBinding;
@@ -252,7 +298,7 @@ export interface HarnessSessionOpts {
    *  card of all zeroes). Resolved by the host alongside `pricing`, because
    *  only the host knows the provider type. */
   free?: boolean;
-  // --- Plan A (Task 9) additions — all injected by NativeSessionHost: ---
+  // --- Plan A additions — all injected by NativeSessionHost: ---
   /** The tool set this session may call. Absent/[] = v0 chat behavior (the
    *  Chat-preset path: plain text, no tool plumbing invoked). */
   tools?: NativeTool[];
@@ -265,7 +311,10 @@ export interface HarnessSessionOpts {
   /** Raise an interactive permission ask (broker.ask bound to this session).
    *  Also the surface for the max_steps / doom_loop budget asks. */
   askUser?: (req: AskRequest) => Promise<AskDecision>;
-  /** System prompt assembled ONCE at init (Task 11); falls back to the
+  /** Thinking level per chat (src/main/harness/reasoning/): the catalog's facts for the bound model and
+   *  the chat's saved choice. Absent = nothing about thinking is ever sent (today's behaviour). */
+  reasoning?: SessionReasoningWiring;
+  /** System prompt assembled ONCE at init; falls back to the
    *  harness's own systemPrompt for the Chat preset. */
   systemPrompt?: string;
   /** The labelled pieces `systemPrompt` was joined from, for the "What the
@@ -274,11 +323,14 @@ export interface HarnessSessionOpts {
    *  date or branch than the prompt the model actually received. Absent for a
    *  caller that assembled its own prompt (specialist children, tests). */
   promptParts?: Array<{ id: string; label: string; text: string }>;
-  /** Runtime services threaded into every tool's ToolContext (spec §3.2).
+  /** Runtime services threaded into every tool's ToolContext.
    *  Injected by NativeSessionHost (e.g. { search } → WebSearch). */
   toolServices?: ToolServices;
   /** Test hook: step-level retry backoff (ms). Defaults to [1000, 2000, 4000]. */
   retryDelays?: number[];
+  /** Test hook (card #236): the app's own "is this computer online?" check, asked when a step fails
+   *  with a network error. Defaults to the real one (network-check.ts). */
+  checkInternet?: () => Promise<boolean>;
   /** Test hook: streaming inactivity watchdog timings (ms). Silence past
    *  `stallWarningMs` warns the user; a further `stallCountdownMs` of silence
    *  triggers the auto-retry / session-error. Default 60_000 / 15_000. */
@@ -288,7 +340,7 @@ export interface HarnessSessionOpts {
    *  larger than) `stallWarningMs` because prefill on a local model legitimately
    *  runs to minutes. Defaults to prefillBudgetMs(promptTokens). */
   prefillWarningMs?: number;
-  /** Resolved capability profile (Task 5): steers the doom-loop window and
+  /** Resolved capability profile: steers the doom-loop window and
    *  whether tools are attached at all. Absent → CLOUD_DEFAULT (full posture). */
   profile?: CapabilityProfile;
   /** Installed-skill source for the Skill tool (M3 item 1). Injected so tests can
@@ -300,11 +352,11 @@ export interface HarnessSessionOpts {
    *  Absent → no path-triggered injection, which is exactly the pre-M3 behavior
    *  every existing caller and test relies on. */
   triggers?: TriggerIndex;
-  /** The MCP servers this session may use (Task 6), acquired by
+  /** The MCP servers this session may use, acquired by
    *  NativeSessionHost from the process-level McpManager at create/resume.
    *  Absent/[] → no MCP tools attached, exactly the pre-Task-6 behavior. */
   mcpServers?: ReadyServer[];
-  /** Set ONLY by NativeSessionHost.createChild (Task 6) — true for a
+  /** Set ONLY by NativeSessionHost.createChild — true for a
    *  specialist child session. Belt-and-suspenders against depth-2
    *  delegation: createChild already never puts 'Task' in a child's filtered
    *  tool set (no SpecialistDefinition.allowedTools lists it), so this is a
@@ -314,7 +366,7 @@ export interface HarnessSessionOpts {
   isSpecialistChild?: boolean;
   /** A helper reads the sites its parent chat already approved (Ask first). */
   parentApprovedSites?: () => ReadonlySet<string>;
-  /** Task 10 (plan 1b): directories checkPathGuard treats as internal to THIS
+  /** Task 10: directories checkPathGuard treats as internal to THIS
    *  session — readable without an external_directory ask, the same way
    *  Bash's own spillRoot() is (tools/guards.ts). Wired by NativeSessionHost
    *  (toolWiring) to exactly one root: this project's own
@@ -329,7 +381,7 @@ export interface HarnessSessionOpts {
    *  exemption, which is the pre-Task-10 behavior every existing session (and
    *  every specialist CHILD, which never gets this wired) still gets. */
   internalReadRoots?: string[];
-  /** Task 4 (plan 1c) — this project folder's per-cwd specialist roster
+  /** Task 4 — this project folder's per-cwd specialist roster
    *  (SpecialistCatalog.roster(cwd)), wired by NativeSessionHost.toolWiring
    *  for a ROOT session only. syncTaskTool rebuilds the Task tool from THIS
    *  roster at the start of every turn — never once at construction — so a
@@ -385,7 +437,11 @@ interface ToolCall {
 }
 // Normalized per-step usage (v7's nested cache details flattened into our fixed
 // transcript usage shape).
-interface StepUsage { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number }
+interface StepUsage {
+  inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number;
+  /** Thinking tokens, a SUBSET of outputTokens (pi Usage.reasoning; opencode, Hermes agree). Absent = provider did not say. */
+  reasoningTokens?: number;
+}
 // What one consumed step returns to the loop.
 interface StepResult {
   text: string; toolCalls: ToolCall[]; usage: StepUsage;
@@ -402,6 +458,10 @@ interface StepResult {
   /** Completed, allowlisted SDK assistant messages. Empty for non-Responses
    * models and interrupted/abandoned attempts; local tool messages never enter. */
   responseMessages: ModelMessage[];
+  /** The SDK's finished assistant messages for THIS step, unfiltered (thinking blocks, signatures, partial
+   *  tool calls included). Read only by reasoning-history.ts: the history keeper and carryableReasoning(),
+   *  which the recovery helper uses for a thinking-only cut-off. Empty when interrupted or not fetched. */
+  rawResponseMessages?: ModelMessage[];
   /** What the PROVIDER itself says this one request cost, in USD — OpenRouter
    *  reports it on every response (pricing.ts's openRouterCostExtractor).
    *  `undefined` means the provider reported nothing, which is every other
@@ -409,6 +469,8 @@ interface StepResult {
    *  that is the fixed transcript token shape, and this is a dollar figure
    *  from a different source. */
   providerCostUsd?: number;
+  /** True when this step's saved assistant message carries its thinking into the next request (context-meter.ts). */
+  reasoningReplayed?: boolean;
   servedBy?: string; // card #69: company OpenRouter says served this request; diagnostic only
   /** Milliseconds from this step's FIRST real output chunk to the end of its
    *  stream — i.e. time actually spent generating. Excludes prefill (before the
@@ -427,6 +489,10 @@ interface StepResult {
    *  The empty-step retry discards them when the step's text was whitespace
    *  only — see the dropPart emit at that retry for why. */
   textPartIds?: string[];
+  /** The thinking text this step streamed ('' when hidden), and whether it carried a signature or
+   *  encrypted payload (so a cut-off block cannot be sent back). Recovery reads both (truncation-recovery.ts). */
+  reasoningText?: string;
+  reasoningSigned?: boolean;
 }
 
 // v7 stream parts carry the chunk in .text (verified against ai@7.0.22:
@@ -576,7 +642,8 @@ export function describeProviderError(err: any): string {
   const errObj = parsedBody?.error ?? parsedBody;
   detail = errObj?.metadata?.raw ?? errObj?.message ?? parsedBody?.message;
   if (isUsableMessage(detail)) {
-    return status ? `${detail.trim()} (provider error ${status})` : detail.trim();
+    // The engine's own load-failure sentence is already complete: no status suffix (round 3).
+    return status && errObj?.type !== 'model_load_failed' ? `${detail.trim()} (provider error ${status})` : detail.trim();
   }
   // No structured detail (network error, etc.) — the SDK message beats nothing,
   // as long as it's not itself the poisoned '[object Object]' literal.
@@ -766,7 +833,7 @@ export class HarnessSession extends EventEmitter {
   // is a full prefill" (first step, or history rewritten by compaction, which
   // invalidates the cached prefix).
   private lastStepPromptTokens = 0;
-  /** Running pair for the SESSION-wide cost self-check (Task 30). The per-turn
+  /** Running pair for the SESSION-wide cost self-check. The per-turn
    *  check can never fire on a cheap model — a whole turn there costs a
    *  fraction of the comparison floor — but these sums cross it, so a
    *  systematic pricing error shows up where no single turn could show it.
@@ -855,7 +922,7 @@ export class HarnessSession extends EventEmitter {
    *  after the step threw and so never saw a StepResult. */
   private lastAttempt: AttemptId | undefined;
 
-  // Tool runtime state (Task 9). readRegistry + todos are per-SESSION runtime
+  // Tool runtime state. readRegistry + todos are per-SESSION runtime
   // state — NOT persisted transcript. seedHistory() clears both on resume.
   private toolByName: Map<string, NativeTool>;
   private readRegistry = new Map<string, string>();  // canonical path → content fingerprint at last Read (tools/file-fingerprint.ts)
@@ -908,7 +975,7 @@ export class HarnessSession extends EventEmitter {
   readonly approvedSites = new Set<string>();
   private adminCommandsAllowed = false; // memory-only consent, never serialized
   private retryDelays: number[];
-  // Resolved capability profile (Task 5). Drives the doom-loop window + tool
+  // Resolved capability profile. Drives the doom-loop window + tool
   // attachment; re-assigned by setBinding on a mid-session model swap.
   private profile: CapabilityProfile;
   /** Rule dedupe survives turns, but is reconciled after history rewrites. */
@@ -980,7 +1047,33 @@ export class HarnessSession extends EventEmitter {
    *  to size a /skill-name body, and re-resolving it there would risk drifting
    *  from what this session actually runs with (setBinding can have changed it). */
   get profileSnapshot(): Readonly<CapabilityProfile> { return this.profile; }
-  private get maxOutputTokens(): number { return this.profile.outputCap ?? this.opts.harness.limits?.maxTokens ?? 4096; }   // provider policy, else manifest
+  private get maxOutputTokens(): number {
+    const base = this.profile.outputCap ?? this.opts.harness.limits?.maxTokens ?? 4096;   // provider policy, else manifest
+    // WHY: after OpenRouter's "can only afford N" or a "max_tokens too large" refusal the cap is lowered for the rest of
+    // this turn (output-cap-retry.ts); never raised above the profile's own cap.
+    return this.turnCapOverride !== undefined ? Math.min(base, this.turnCapOverride) : base;
+  }
+  /** The reply cap this step asks for: a recovery's boost when one is set, never above a cap the provider lowered this turn. */
+  private get requestedCap(): number {
+    const o = this.stepOptions.maxTokensOverride;
+    return o !== undefined ? Math.min(o, this.turnCapOverride ?? Infinity) : this.maxOutputTokens;
+  }
+  /** A reply cap a provider refusal lowered, for the rest of the current turn only (cleared when the next turn starts). */
+  private turnCapOverride: number | undefined;
+  /** What the failed stream attempt that just threw had spent: null when it never produced a chunk (an HTTP-level
+   *  refusal is not billed). Set by consumeStep, read by withRetry; estimates, since a failed stream reports no usage. */
+  private attemptSpend: (() => { inputTokens: number; outputTokens: number } | null) | null = null;
+  /** Estimated usage of attempts that failed and were retried; folded into the turn's total (plan §4: "count failed
+   *  attempts' usage"), so the status bar does not under-report what retries cost. */
+  private failedAttemptUsage = { inputTokens: 0, outputTokens: 0 };
+  private takeFailedAttemptUsage(): { inputTokens: number; outputTokens: number } {
+    const u = this.failedAttemptUsage; this.failedAttemptUsage = { inputTokens: 0, outputTokens: 0 }; return u;
+  }
+  /** Options for the step now being requested; set by the turn loop (recovery) and read by runStreamOnce. */
+  private stepOptions: StepOptions = {};
+  /** The last turn ended because thinking used the whole allowance; Keep going then starts with thinking off and a bigger cap. */
+  private thinkingCutoffEnded = false;
+  private resumeThinkingOff = false;
   /** An edge cap the PROVIDER named (Anthropic's 2000 px past 20 pictures), kept so later
    *  pictures shrink up front. Not persisted (a reopen relearns it); cleared on a model switch. */
   private tightenedEdgePx: number | null = null;
@@ -1034,7 +1127,7 @@ export class HarnessSession extends EventEmitter {
   get contextWindowTokens(): number | null { return this.opts.contextLength ?? null; }
 
   // Ids of MCP servers left off the LAST buildAiTools() pass for budget reasons
-  // (Task 6) — recomputed every call, so a UI reading this after buildAiTools
+  // — recomputed every call, so a UI reading this after buildAiTools
   // always sees the CURRENT reason, not a stale one from a prior model/binding.
   private _droppedMcpServers: string[] = [];
   /** Read-only view for the UI (a later task wires the actual surface — this
@@ -1056,9 +1149,14 @@ export class HarnessSession extends EventEmitter {
    *  until the first sync runs. See syncMcpTools' header for why this exists. */
   private mcpSyncedFor: { budget: number; servers: ReadyServer[] | undefined } | undefined;
 
+  /** This chat's thinking policy (reasoning/session-policy.ts): picks the provider options for every request. */
+  private reasoningPolicy: SessionReasoning;
+  // WHY no public per-step effort field (review F12): `stepOptions.stepEffortOverride` is the single source of a one-step override.
+
   constructor(private opts: HarnessSessionOpts, private modelFactory: ModelFactory) {
     super();
     this.binding = opts.binding;
+    this.reasoningPolicy = new SessionReasoning(opts.reasoning, () => this.profile.providerType, () => this.binding);
     this.toolByName = new Map((opts.tools ?? []).map((t) => [t.name, t]));
     this.retryDelays = opts.retryDelays ?? TEMPORARY_RETRY_DELAYS_MS;
     this.profile = opts.profile ?? CLOUD_DEFAULT;
@@ -1071,6 +1169,11 @@ export class HarnessSession extends EventEmitter {
     restoreMode?: 'exact' | 'reconstructed';
   }): void {
     this.history = messages;
+    // WHY tag restored/rebuilt thinking with the route it was accepted under: dropForeignThinking treats an
+    // untagged thinking block as foreign (a copied message loses its tag and must fail SAFE), so without
+    // this a resumed chat would lose its kept thinking on the first request.
+    const seededKey = seed?.continuationBinding ?? thinkingRouteKey(this.thinkingRoute());
+    for (const message of messages) if (holdsThinking(message)) tagThinkingRoute(message, seededKey);
     this.reconcileTriggerVisibility();
     // WHY: only event-by-event origins prove a portable resume cut.
     const known = new Set(seed?.eventUuids ?? []);
@@ -1213,42 +1316,87 @@ export class HarnessSession extends EventEmitter {
   }
 
   private stripOpenAIContinuation(): void {
-    // WHY the flag (fix pass, review finding 3): this runs on EVERY identity
-    // change, including the very first dispatch of a session that carries no
-    // provider-private parts at all. The rewrite below always allocates a new
-    // array, so array identity proves nothing — only a part or a message
-    // actually disappearing is a real history change. Bumping the revision for
-    // a no-op strip would invalidate a published checkpoint (and force a
-    // republish) for a history that is byte-for-byte what it was.
+    this.dropThinkingWhere(() => true);
+  }
+
+  /** Removes thinking blocks and provider-private options from every assistant message `pred` selects.
+   *  WHY one routine (thinking rules 2 and 6): a model switch, an account change, the setting turning off
+   *  and a refused-signature heal are all "take the thinking out"; they differ only in WHICH messages.
+   *
+   *  WHY the `changed` flag (fix pass, review finding 3): this runs on EVERY identity change, including the
+   *  very first dispatch of a session that carries no provider-private parts at all. The rewrite always
+   *  allocates a new array, so array identity proves nothing — only a part or a message actually
+   *  disappearing is a real history change. Bumping the revision for a no-op strip would invalidate a
+   *  published checkpoint (and force a republish) for a history that is byte-for-byte what it was. */
+  private dropThinkingWhere(pred: (message: ModelMessage) => boolean): void {
     let changed = false;
     const origins: Array<string[] | null> = [];
     this.history = this.history.flatMap((message, index) => {
-      if (message.role !== 'assistant' || !Array.isArray(message.content)) {
+      if (!holdsThinking(message) || !pred(message)) {
         origins.push(this.historyOrigins[index] ?? null);
         return [message];
       }
-      const content = (message.content as any[]).filter(part => {
-        if (part?.type !== 'reasoning') return true;
-        changed = true;
-        return false;
-      })
-        .map(part => {
-          if (!part?.providerOptions?.openai) return part;
-          changed = true;
-          const { providerOptions: _providerOptions, ...plain } = part;
-          return plain;
-        });
-      if (content.length === 0) { changed = true; return []; }
-      origins.push(content.length !== (message.content as any[]).length ||
-        content.some((part, i) => part !== (message.content as any[])[i])
-        ? null : this.historyOrigins[index] ?? null);
-      return [{ ...message, content } as ModelMessage];
+      changed = true;
+      const next = withoutThinkingMessage(message);
+      if (!next) return [];
+      origins.push(null);
+      return [next];
     });
     this.historyOrigins = origins;
     // A strip rewrites history in place: the messages that survive no longer
     // descend byte-for-byte from the events they were accepted from, so any
     // checkpoint taken before this one is stale.
     if (changed) this.capture.mutated();
+  }
+
+  // --- Keeping the model's thinking (plan §1d; pure rules in reasoning-history.ts) ---
+
+  private thinkingRoute(): ThinkingRoute {
+    return { providerType: this.profile.providerType ?? 'openai-compatible', providerId: this.binding.providerId, modelId: this.binding.modelId };
+  }
+
+  /** The identity kept thinking belongs to: ChatGPT's account-aware string, else provider + model. */
+  private continuationKey(model: LanguageModel): string {
+    return openAIContinuationBinding(model) ?? thinkingRouteKey(this.thinkingRoute());
+  }
+
+  /** Kept unless this route has refused replayed thinking. ChatGPT keeps its own existing path.
+   *  WHY no setting any more (Destin, 2026-12-19): no other chat app offers a "remember thinking" switch;
+   *  they follow each provider's rules. Turning it off could break DeepSeek and Kimi (they refuse a tool
+   *  step whose earlier thinking is missing) and saved little, since it also breaks the provider's cache
+   *  of the unchanged conversation. Other models' thinking is still dropped (dropForeignThinking). */
+  private keepsThinking(): boolean {
+    return this.profile.providerType !== 'chatgpt' && !thinkingRefusedFor(thinkingRouteKey(this.thinkingRoute()));
+  }
+
+  /** Rule 2: before a request, thinking from another route (or any thinking, when the route refused it)
+   *  leaves the history. ChatGPT is left to its own binding logic. */
+  private dropForeignThinking(key: string, chatgpt: boolean): void {
+    // WHY the caller says whether the MODEL is ChatGPT (it owns a continuation binding) instead of reading the
+    // profile: the binding is what the ChatGPT path itself keys on, so the two can never disagree.
+    const keep = this.keepsThinking();
+    this.dropThinkingWhere(message => chatgpt
+      ? thinkingRouteOf(message) !== undefined && thinkingRouteOf(message) !== key
+      : !keep || thinkingRouteOf(message) !== key);
+  }
+
+  /** What the host passes to the history rebuild (rule 7): plain-text thinking only, only on a route that
+   *  reads it as text, only with the setting on. Signed thinking returns from the private store instead. */
+  thinkingRebuildMode(): { reasoning: 'plain' | 'plain-fill' } | undefined {
+    if (!this.keepsThinking()) return undefined;
+    const route = this.thinkingRoute();
+    if (route.providerType !== 'openai-compatible' && route.providerType !== 'local-engine') return undefined;
+    return { reasoning: /deepseek|kimi|moonshot/i.test(route.modelId) ? 'plain-fill' : 'plain' };
+  }
+
+  /** The assistant message for an accepted step when thinking is kept; `null` = use today's flat message. */
+  private keptAssistantMessage(step: StepResult, key: string): ModelMessage | null {
+    if (!this.keepsThinking()) return null;
+    const content = keptStepContent({
+      responseMessages: step.rawResponseMessages ?? [], toolCalls: step.toolCalls,
+      finishReason: step.finishReason, route: this.thinkingRoute(),
+    });
+    return content ? tagThinkingRoute({ role: 'assistant', content } as ModelMessage, key) : null;
   }
 
   /** What this session's CURRENT model costs to run, as resolved when the
@@ -1282,7 +1430,7 @@ export class HarnessSession extends EventEmitter {
     this.emitEvent('subagent-usage', data);
   }
 
-  /** Effective system prompt: the assembled one (Task 11) or the harness's own. */
+  /** Effective system prompt: the assembled one or the harness's own. */
   private get systemText(): string { return this.opts.systemPrompt ?? this.opts.harness.systemPrompt; }
 
   /** Chars/4 estimate of everything the model currently holds — system prompt,
@@ -1580,7 +1728,7 @@ export class HarnessSession extends EventEmitter {
   }
 
   /** Add or remove the Task tool — and, since Task 14, ModelSearch alongside
-   *  it — to match the CURRENT profile + session kind (Task 6, spec decision 4).
+   *  it — to match the CURRENT profile + session kind.
    *
    *  Two independent gates, BOTH required:
    *   - profile.canDelegate: a weak/unverified orchestrator serial-collapses
@@ -1591,7 +1739,7 @@ export class HarnessSession extends EventEmitter {
    *
    *  ModelSearch rides the IDENTICAL gate and never attaches alone: it exists
    *  to name a specific model for a Task delegation, so a session that
-   *  cannot delegate has nothing for it to do (Task 14).
+   *  cannot delegate has nothing for it to do.
    *
    *  Run per buildAiTools (not once in the constructor), same reason
    *  syncSkillTool is: setBinding() re-resolves the profile on a model swap,
@@ -1602,7 +1750,7 @@ export class HarnessSession extends EventEmitter {
   private syncTaskTool(): void {
     const wanted = this.profile.canDelegate && !this.opts.isSpecialistChild;
     if (!wanted) { this.toolByName.delete('Task'); this.toolByName.delete('ModelSearch'); return; }
-    // Task 4 (plan 1c): Task is rebuilt UNCONDITIONALLY every turn (no
+    // Task 4: Task is rebuilt UNCONDITIONALLY every turn (no
     // has()-guard, unlike ModelSearch below) — it has to be, since the
     // in-memory specialist catalog can change between turns (a file dropped
     // into a specialists folder) and this is the one place that shows up in
@@ -1696,7 +1844,7 @@ export class HarnessSession extends EventEmitter {
     // Media (card 267): same three gates as the Browser; the runner asks the person itself.
     syncMediaTools(this.toolByName, !!this.opts.toolServices?.media && !this.opts.isSpecialistChild && this.profile.maxToolPresentation !== 'simplified');
     this.syncMcpTools();
-    // Simplified presentation (spec §4.2): small local models get each tool's
+    // Simplified presentation: small local models get each tool's
     // compact shortDescription (falling back to the full description when a tool
     // defines none) so the schema stays small enough for a weak model to follow.
     // The tool SET is identical either way — we only shrink the wording.
@@ -1704,7 +1852,7 @@ export class HarnessSession extends EventEmitter {
     const out: Record<string, any> = {};
     for (const t of this.toolByName.values()) {
       // MCP tools carry the server's own JSON Schema; everything else is zod.
-      const schema = t.rawInputSchema ? jsonSchema(t.rawInputSchema as any) : zodSchema(t.inputSchema);
+      const schema = t.rawInputSchema ? ai().jsonSchema(t.rawInputSchema as any) : ai().zodSchema(t.inputSchema);
       // descriptionFor lets a tool vary its wording by capability (Read + vision).
       // Simplified presentation still wins for small local models — shortDescription
       // stays the schema-size escape hatch.
@@ -1717,7 +1865,7 @@ export class HarnessSession extends EventEmitter {
       // at short-text length; only falls through to the static text/full when a
       // tool doesn't define one (or the model has no vision).
       const shortDesc = t.shortDescriptionFor?.({ supportsVision: this.profile.supportsVision }) ?? t.shortDescription ?? full;
-      out[t.name] = tool({ description: simplified ? shortDesc : full, inputSchema: schema });
+      out[t.name] = ai().tool({ description: simplified ? shortDesc : full, inputSchema: schema });
     }
     this.activeSizingTools = out;
     return out;
@@ -1746,7 +1894,7 @@ export class HarnessSession extends EventEmitter {
   }
 
   /** Tool-result history part. The `output: { type:'text', value }` shape is
-   *  pinned (Task 1) — `result`/other field names throw AI_InvalidPromptError.
+   *  pinned — `result`/other field names throw AI_InvalidPromptError.
    *  `images` defaults to `[]` so every existing caller (including the interrupt
    *  back-fill, which passes only `text`) keeps emitting the byte-identical
    *  text-only shape. When images ARE present, the output becomes ai@7's
@@ -1978,13 +2126,15 @@ export class HarnessSession extends EventEmitter {
     const replacement = [markAppGenerated({ role: 'user', content: `[Earlier conversation summary]\n${summary}` } as ModelMessage), ...keep];
     const estimateBefore = this.rewriteBaseline();
     const contextUsedBefore = this._contextUsedTokens;
+    // WHY: claim every billed summary request so far (retries and earlier failed summaries too), not just this one.
+    const summaryUsage = this.takeSummaryUsage();
     const committed = await this.commitSummaryCandidate({
       summary, autoCompaction: true, retainedFromUuid: this.retainedTurnStart(cut),
       contextUsedAfter: this.previewReprojectedContext(estimateBefore, replacement),
       ...(contextUsedBefore === null ? {} : { contextUsedBefore }),
-      ...(generated.usage ? { usage: this.priceSummaryUsage(generated.usage) } : {}),
+      ...(summaryUsage ? { usage: this.priceSummaryUsage(summaryUsage) } : {}),
     }, cut, sourceRevision);
-    if (!committed) { this.failedCompactionRevision = this.capture.revision; return false; }
+    if (!committed) { this.restoreSummaryUsage(summaryUsage); this.failedCompactionRevision = this.capture.revision; return false; }
     // Every bail-out above returns before the first history mutation.
     // WHY servedSkills too: a skill body in the retired span is now only in
     // the summary, so the repeat guard must not call it "already loaded".
@@ -2053,6 +2203,24 @@ export class HarnessSession extends EventEmitter {
       maxTokens: this.maxOutputTokens, estimatedInput: used }) };
   }
 
+  /** WHY: summary requests are billed even when their answer is thrown away (junk, retried, or
+   *  too big to fit). Their usage waits here until a summary is actually committed, and then
+   *  rides that compact-summary event, the only place a summary's spend is reported. */
+  private unreportedSummaryUsage: StepUsage | null = null;
+  private addSummaryUsage(u: StepUsage | undefined): void {
+    if (!u) return;
+    const p = this.unreportedSummaryUsage;
+    this.unreportedSummaryUsage = p ? {
+      inputTokens: p.inputTokens + u.inputTokens, outputTokens: p.outputTokens + u.outputTokens,
+      cacheReadTokens: p.cacheReadTokens + u.cacheReadTokens, cacheCreationTokens: p.cacheCreationTokens + u.cacheCreationTokens,
+    } : { ...u };
+  }
+  private takeSummaryUsage(): StepUsage | undefined {
+    const u = this.unreportedSummaryUsage; this.unreportedSummaryUsage = null; return u ?? undefined;
+  }
+  /** A commit that fell through must not lose the bill it claimed. */
+  private restoreSummaryUsage(u: StepUsage | undefined): void { this.addSummaryUsage(u); }
+
   /** Ask for a summary; a junk answer (empty, tool-call markup, implausibly short — isJunkSummary) is
    *  asked for ONCE more with a plain-prose reminder. Returns '' when both are junk, so the caller
    *  keeps history untouched (fault 2). A thrown request counts as junk. */
@@ -2064,12 +2232,20 @@ export class HarnessSession extends EventEmitter {
     // WHY `threw`: a request that FAILED (engine down, no network, timeout) may work in a minute, so
     // it must never be answered by dropping history — only a model that answered uselessly is.
     let threw = false;
+    // WHY (plan §6; opencode compaction.ts NUDGE): a usable answer that skipped the template headings is asked for ONCE more
+    // with the template named. The first answer is kept as the fallback: a model that cannot follow the template twice still
+    // gets its (non-junk) prose used rather than losing the summary.
+    let unstructured: { text: string; usage?: StepUsage; threw?: boolean } | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (this.interrupted || this.abort?.signal.aborted || this.summaryInputCannotFit) break;   // retrying cannot help these
       let generated: { text: string; usage?: StepUsage; threw?: boolean } = { text: '' };
-      try { generated = await this.generateSummary(model, span, aiTools, focus, attempt > 0); threw = generated.threw === true; } catch { threw = true; }
-      if (!isJunkSummary(generated.text, spanChars)) return generated;
+      try { generated = await this.generateSummary(model, span, aiTools, focus, attempt === 0 ? false : unstructured ? 'template' : 'prose'); threw = generated.threw === true; } catch { threw = true; }
+      this.addSummaryUsage(generated.usage);   // WHY: bill is owed even if this answer is junk
+      if (isJunkSummary(generated.text, spanChars)) continue;
+      if (hasSummaryHeadings(generated.text) || attempt > 0) return generated;
+      unstructured = generated;
     }
+    if (unstructured) return unstructured;
     return { text: '', threw };
   }
 
@@ -2131,14 +2307,51 @@ export class HarnessSession extends EventEmitter {
     return again ? this.fitImagesToLimits(false) : this.enforceImageLimits();
   }
 
-  /** A step stopped at the output limit: queue the continue / split message and
-   *  withdraw any cut-off tool card. False = recovery spent; end the turn as before. */
-  private recoverTruncation(step: StepResult, soFar: number): boolean {
-    const cut = truncationRecovery({ recoveriesSoFar: soFar, cutOffToolNames: step.pendingPreparing.map(p => p.toolName), maxTokens: this.maxOutputTokens, wroteText: !!step.text?.trim() });
-    if (cut.kind === 'stop') return false;
+  /** Options the NEXT request should carry (set by a recovery, taken by the turn loop at the top of the next step). */
+  private pendingStepOptions: StepOptions | undefined;
+
+  /** A step stopped at the output limit with nothing runnable: queue what the recovery asks for
+   *  (a note, or a no-thinking bigger-cap retry) and withdraw any cut-off tool card.
+   *  Returns 'continue' when the loop should ask again, else the reason the turn ends with. */
+  private async recoverTruncation(step: StepResult, state: ReturnType<typeof newRecoveryState>, model: LanguageModel): Promise<'continue' | 'max_tokens' | 'thinking_exhausted'> {
+    // WHY carryableReasoning is the single source for "can the thinking be carried as text" (review F8): it is
+    // route-aware (Claude, ChatGPT, Gemini and signed OpenRouter blocks never; a route that refused replayed thinking never).
+    // Anything it will not return is treated as signed, so those routes take the thinking-off retry.
+    const carry = carryableReasoning(step, this.thinkingRoute());
+    const cut = truncationRecovery({ cutOffToolNames: step.pendingPreparing.map(p => p.toolName), maxTokens: this.maxOutputTokens,
+      wroteText: !!step.text?.trim(), reasoningText: carry ?? '', reasoningSigned: (step.reasoningSigned ?? false) || carry === undefined }, state);
+    if (cut.kind === 'stop') return cut.reason;
+    if (cut.kind === 'retry-without-thinking') {
+      // WHY no note: history is exactly what the failed request sent, and the retry differs only in its options.
+      // WHY it may be refused (review F6): when less thinking would send the very same request and the cap cannot rise,
+      // a second full-allowance attempt only repeats the failure; end with the plain "used up its allowance" message + Keep going.
+      const retry = await this.thinkingRetryOptions(model);
+      if (!retry) return 'thinking_exhausted';
+      this.withdrawOrphanedPreparing(step.pendingPreparing);
+      this.pendingStepOptions = retry;
+      return 'continue';
+    }
     this.withdrawOrphanedPreparing(step.pendingPreparing);
+    // WHY the real model maximum (review F3): doubling a cap already at the model's own maximum is a 400.
+    if (cut.kind === 'split-tool-call' && cut.boostCap) this.pendingStepOptions = { maxTokensOverride: boostedOutputCap(this.maxOutputTokens, 1, this.modelOutputMax()) };
     this.history.push(markAppGenerated({ role: 'user', content: cut.message })); this.historyOrigins.push(null); this.capture.mutated();
-    return true;
+    return 'continue';
+  }
+
+  /** The model's own output maximum when known: the catalog's figure, else (own-key providers) the cap, which already is it. null = unknown. */
+  private modelOutputMax(): number | null {
+    const own = ['anthropic', 'openai', 'google'].includes(this.profile.providerType ?? '');
+    return this.profile.modelMaxOutput ?? (own ? this.maxOutputTokens : null);
+  }
+
+  /** Options for a "think less, write more" retry, or null when nothing would differ from the request that just failed.
+   *  cap = the cap this provider is sent at all (ChatGPT sign-in sends none, so nothing to raise there). */
+  private async thinkingRetryOptions(model: LanguageModel): Promise<StepOptions | null> {
+    const cap = this.opts.harness.limits?.maxTokens === undefined && this.profile.outputCap === undefined ? undefined : this.maxOutputTokens;
+    const effort = await this.reasoningPolicy.retryEffort({ model, maxOutputTokens: cap });
+    const opts = retryWithoutThinkingOptions(cap, this.modelOutputMax(), effort ?? null);
+    const raisesCap = opts.maxTokensOverride !== undefined && opts.maxTokensOverride > this.maxOutputTokens;
+    return effort === undefined && !raisesCap ? null : opts;
   }
 
   private adoptImageRewrite(next: ModelMessage[] | null): boolean {
@@ -2208,7 +2421,7 @@ export class HarnessSession extends EventEmitter {
       const prefix = [...this.history];
       const tools = this.buildAiTools();
       const messages = adaptForWire(prefix, { nativeImageToolResults: this.profile.nativeImageToolResults, supportsVision: this.profile.supportsVision });
-      const result = streamText({ model, system: this.systemText, messages: encodeImagesForWire([...messages, { role: 'user', content: '.' }]),
+      const result = ai().streamText({ model, system: this.systemText, messages: encodeImagesForWire([...messages, { role: 'user', content: '.' }]),
         ...(Object.keys(tools).length > 0 ? { tools } : {}), maxOutputTokens: 1, abortSignal: signal, onError: () => { /* thrown below */ } });
       for await (const part of result.fullStream as AsyncIterable<any>) if (part.type === 'error') throw part.error;
       return { prefix, modelId: binding.modelId, promptTokens: messagesTokens(messages) + Math.ceil(this.systemText.length / APPROX_CHARS_PER_TOKEN) };
@@ -2351,13 +2564,14 @@ export class HarnessSession extends EventEmitter {
       // images this summary just removed.
       const estimateBeforeSummary = this.rewriteBaseline();
       const replacement = [markAppGenerated({ role: 'user', content: `[Earlier conversation summary]\n${summary}` } as ModelMessage), ...keep];
+      const summaryUsage = this.takeSummaryUsage();   // WHY: same as maybeCompact
       const committed = await this.commitSummaryCandidate({
         summary, retainedFromUuid: this.retainedTurnStart(cut),
         contextUsedAfter: this.previewReprojectedContext(estimateBeforeSummary, replacement),
         ...(contextUsedBefore === null ? {} : { contextUsedBefore }),
-        ...(generated.usage ? { usage: this.priceSummaryUsage(generated.usage) } : {}),
+        ...(summaryUsage ? { usage: this.priceSummaryUsage(summaryUsage) } : {}),
       }, cut, sourceRevision);
-      if (!committed) return { ok: false, reason: 'summary-failed' };
+      if (!committed) { this.restoreSummaryUsage(summaryUsage); return { ok: false, reason: 'summary-failed' }; }
       this.shownImages.clear();
       this.servedReads.clear(); this.servedSkills.clear(); // same reason as maybeCompact
       this.history = replacement;
@@ -2453,7 +2667,9 @@ export class HarnessSession extends EventEmitter {
   /** Model-generated summary of the retired span. Only the summarizer's tool
    * output copy may be shortened; the accepted history is never front-trimmed.
    * WHY: incomplete streams and failed fits must leave history untouched. */
-  private async generateSummary(model: LanguageModel, span: ModelMessage[], aiTools: Record<string, any>, focus?: string, plainProseNudge = false): Promise<{ text: string; usage?: StepUsage; threw?: boolean }> {
+  private async generateSummary(model: LanguageModel, span: ModelMessage[], aiTools: Record<string, any>, focus?: string, nudge: false | 'prose' | 'template' = false): Promise<{ text: string; usage?: StepUsage; threw?: boolean }> {
+    // The summariser reads what was said and done, never the model's thinking (pi; plan §1d item 8). Request copy only.
+    span = withoutReasoning(span);
     // Preserve the whole retired prefix. The old hard trim removed messages
     // from the front of this span, potentially losing the original request or
     // a paired tool batch before the model could summarize either.
@@ -2461,7 +2677,7 @@ export class HarnessSession extends EventEmitter {
     // byte-identical to what the provider cached (see summaryProvenanceNote).
     // WHY the nudge (retry only): the first answer was junk, often a tool call from a small model; say plainly what is wanted.
     const instruction = summarizePrompt(focus) + summaryProvenanceNote(span)
-      + (plainProseNudge ? '\n\nReply with the written summary only, as plain text. Do not call any tool or write tool-call markup.' : '');
+      + (nudge === 'prose' ? '\n\nReply with the written summary only, as plain text. Do not call any tool or write tool-call markup.' : nudge === 'template' ? `\n\n${SUMMARY_NUDGE}` : '');
     const instructionTokens = Math.ceil(instruction.length / APPROX_CHARS_PER_TOKEN);
     const plan = planContextBudget({ assumedWindow: this.profile.assumedContextWindow, contextLength: this.opts.contextLength ?? null,
       fixedCost: requestFixedTokens(this.systemText, aiTools), summaryOverhead: instructionTokens,
@@ -2494,16 +2710,20 @@ export class HarnessSession extends EventEmitter {
     // a tool call impossible (no retry ladder); Anthropic's SDK drops the tools
     // on 'none', so there this is simply the plain 1x request it always was —
     // and prompt-cache.ts gives a summary no cache marker for exactly that reason.
-    const streamArgs: Parameters<typeof streamText>[0] = {
+    const streamArgs: Parameters<AiSdk['streamText']>[0] = {
       model,
       system: this.systemText,
-      messages: [...adaptForWire(bounded, { nativeImageToolResults: this.profile.nativeImageToolResults, supportsVision: this.profile.supportsVision }), { role: 'user', content: instruction } as ModelMessage],
+      messages: [...adaptForWire(withoutThinking(bounded), {   // WHY withoutThinking: thinking rule 8 — the summariser never reads the model's reasoning
+         nativeImageToolResults: this.profile.nativeImageToolResults, supportsVision: this.profile.supportsVision }), { role: 'user', content: instruction } as ModelMessage],
       maxOutputTokens: plan.summaryAllowance,
       toolChoice: 'none',
       abortSignal: this.abort!.signal,
     };
     if (Object.keys(aiTools).length > 0) streamArgs.tools = aiTools;
-    const result = withChatGptRequest(this.opts.sessionId, 'summary', () => streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages as ModelMessage[]) }));  // WHY: same once-per-image base64 as the chat request
+    // A summary is a helper: the lowest thinking the model allows, so thinking cannot empty its allowance.
+    const summaryReasoning = await this.reasoningPolicy.optionsFor({ model, maxOutputTokens: plan.summaryAllowance, helper: true });
+    if (Object.keys(summaryReasoning).length > 0) streamArgs.providerOptions = summaryReasoning;
+    const result = withChatGptRequest(this.opts.sessionId, 'summary', () => ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages as ModelMessage[]) }));  // WHY: same once-per-image base64 as the chat request
 
     // Read fullStream so reasoning counts as activity and the final output is
     // accepted only when the provider reports a normal stop. Race every read
@@ -2594,7 +2814,11 @@ export class HarnessSession extends EventEmitter {
     }), [], true);
   }
 
-  continueTurn(): Promise<void> { return this.beginTurn(null, () => ''); }   // Try again / Keep going: CONTINUE_TURN_TEXT's WHY
+  continueTurn(): Promise<void> {
+    // WHY: asking again with the same thinking and cap would only hit the same wall.
+    this.resumeThinkingOff = this.thinkingCutoffEnded;
+    return this.beginTurn(null, () => '');
+  }   // Try again / Keep going: CONTINUE_TURN_TEXT's WHY
   /** WHY: keep composer text byte-identical for optimistic bubble dedup;
    * image parts ride alongside it, and paths persist for replay. */
   async send(text: string, attachments: string[] = [], modelAttachments?: ModelAttachment[]): Promise<void> {
@@ -2660,6 +2884,11 @@ export class HarnessSession extends EventEmitter {
 
   /** Host-owned drain; only the serialized driver invokes it, after accepted groups. */
   setDeliveryBoundary(drain: () => Promise<void>): void { this.deliveryBoundary = drain; }
+
+  /** A helper or background command of this chat is still running (the host's own list). */
+  private backgroundWorkRunning(): boolean {
+    try { return /\brunning\b/i.test(this.opts.toolServices?.specialists?.listStatus(this.opts.sessionId) ?? ''); } catch { return false; }
+  }
 
   /** True when the drain added anything to history (the caller then runs another step). */
   private async absorbBackgroundResults(): Promise<boolean> {
@@ -2805,6 +3034,20 @@ export class HarnessSession extends EventEmitter {
 
     const startedAt = Date.now();
     const turnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, expectedRebuild: false };
+    // Limits/honest-numbers state for this turn (plan 2026-12-18). A cap lowered by a provider refusal and the usage of
+    // failed attempts belong to one turn only.
+    this.turnCapOverride = undefined; this.failedAttemptUsage = { inputTokens: 0, outputTokens: 0 };
+    let turnReasoningTokens = 0;          // subset of turnUsage.outputTokens (usage record field `reasoningTokens`)
+    const turnStepUsages: StepUsage[] = [];   // per request, so a tiered rate card is applied per request (pricing.ts costForSteps)
+    let turnFailedEstimate = { inputTokens: 0, outputTokens: 0 };   // estimated usage of failed attempts, already inside turnUsage
+    /** Fold the usage of attempts that failed and were retried into this turn's total. */
+    const foldFailedAttempts = () => {
+      const f = this.takeFailedAttemptUsage();
+      if (f.inputTokens === 0 && f.outputTokens === 0) return;
+      turnUsage.inputTokens += f.inputTokens; turnUsage.outputTokens += f.outputTokens;
+      turnFailedEstimate = { inputTokens: turnFailedEstimate.inputTokens + f.inputTokens, outputTokens: turnFailedEstimate.outputTokens + f.outputTokens };
+      turnStepUsages.push({ ...f, cacheReadTokens: 0, cacheCreationTokens: 0 });
+    };
     // Display-only ledger: the final/abandoned ledger above still bills estimated
     // output for silent steps. A live event must never present that as measured.
     const measuredTurnUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, expectedRebuild: false };
@@ -2835,13 +3078,15 @@ export class HarnessSession extends EventEmitter {
     const abandonedTurnUsage = (): { usage?: TranscriptUsage } => {
       if (usageReported) return {};
       usageReported = true;
+      foldFailedAttempts();
       const anyTokens = turnUsage.inputTokens > 0 || turnUsage.outputTokens > 0
         || turnUsage.cacheReadTokens > 0 || turnUsage.cacheCreationTokens > 0;
       if (!anyTokens) return {};
       return {
         usage: {
           ...turnUsage,
-          costUsd: turnFree ? null : costForUsage(turnUsage, turnPricing),
+          ...(turnReasoningTokens > 0 ? { reasoningTokens: turnReasoningTokens } : {}),
+          costUsd: shownCostUsd(),
           free: turnFree ?? false,
         },
       };
@@ -2873,6 +3118,14 @@ export class HarnessSession extends EventEmitter {
     let turnProviderCostUsd: number | undefined;
     let stepsCounted = 0;
     let stepsWithProviderCost = 0;
+    /** The turn's dollar figure to SHOW: the provider's own bill when every counted step reported one (plus our estimate
+     *  for failed attempts, which the provider's per-request figures do not include), else our estimate (pricing.ts
+     *  preferredCostUsd). `estimated` defaults to the tier-aware estimate over the whole turn. */
+    const shownCostUsd = (estimated: number | null = costForSteps(turnStepUsages, turnUsage, turnPricing)): number | null => {
+      const covered = stepsCounted > 0 && stepsWithProviderCost === stepsCounted && turnProviderCostUsd !== undefined;
+      const failedCost = costForUsage({ ...turnFailedEstimate, cacheReadTokens: 0, cacheCreationTokens: 0 }, turnPricing) ?? 0;
+      return preferredCostUsd({ free: turnFree, providerCostUsd: covered ? turnProviderCostUsd! + failedCost : undefined, estimatedCostUsd: estimated });
+    };
     const turnServedBy: string[] = []; // card #69: distinct serving companies this turn
     // Time spent GENERATING, summed over the turn's steps. Not wall-clock: a turn
     // includes prefill, tool execution and permission waits, and dividing output
@@ -2899,7 +3152,13 @@ export class HarnessSession extends EventEmitter {
     // Consecutive contentless steps (empty-step recovery, spec 2026-08-21).
     // The single silent retry is allowed only at count 1; any real step resets
     // it, so an all-empty turn costs exactly two provider calls.
-    let consecutiveEmptySteps = 0, truncationRecoveries = 0;
+    let consecutiveEmptySteps = 0;
+    const recovery = newRecoveryState();   // what this turn has spent on cut-off recovery (truncation-recovery.ts)
+    // WHY: Keep going after a thinking cut-off starts with thinking off and a bigger cap (see continueTurn).
+    // WHY resolved at the first step, where the model exists (review F3/F5/F6): the retry's options depend on the model's facts and real maximum.
+    let resumeRetryPending = this.resumeThinkingOff;
+    this.pendingStepOptions = undefined;
+    this.resumeThinkingOff = false; this.thinkingCutoffEnded = false;
     let stopReason = 'end_turn';
     // Latest step's partial text — the ONLY thing the catch pushes to history
     // (earlier steps already pushed their assistant + tool messages). Reset per
@@ -2929,7 +3188,7 @@ export class HarnessSession extends EventEmitter {
         onPrefillProgress: (p) => this.emitPrefillProgress(p),
         cacheKey: this.opts.sessionId, helper: this.opts.isSpecialistChild === true,
       });
-      const modelContinuationBinding = openAIContinuationBinding(model);
+      const modelContinuationBinding = this.continuationKey(model);
       if (modelContinuationBinding !== this.continuationBinding) {
         // WHY: account refresh/switch is observable only when the next factory
         // runs. Fence old ciphertext before constructing that request even when
@@ -2937,6 +3196,8 @@ export class HarnessSession extends EventEmitter {
         if (this.continuationBinding !== undefined) this.stripOpenAIContinuation();
         this.continuationBinding = modelContinuationBinding;
       }
+      // Thinking rules 2/setting: foreign or switched-off thinking leaves before this step's request is built.
+      this.dropForeignThinking(modelContinuationBinding, openAIContinuationBinding(model) !== undefined);
       const aiTools = this.buildAiTools();       // {} when no tools → v0 chat path
 
       // Tracks the LAST step's real input-token count (from provider usage) so
@@ -2970,7 +3231,7 @@ export class HarnessSession extends EventEmitter {
         // already pushed and already accepted, would be pushed a SECOND time as
         // a fresh assistant message (and re-accepted against a consumed attempt).
         partialAssistantText = '';
-        // WHY: steering (spec §3) applies at the child's next iteration boundary — a
+        // WHY: steering applies at the child's next iteration boundary — a
         // tool call is never cut. History-only, like injectPathTriggers: not a
         // transcript event, so it costs nothing on the frozen emit surface.
         if (this.pendingSteers.length > 0) {
@@ -2993,14 +3254,28 @@ export class HarnessSession extends EventEmitter {
         // only wrapping the call would miss them (verified ai@7 facts).
         // WHY: all retries belong to this logical step, not newly allocated steps.
         let step: StepResult;
+        if (resumeRetryPending) { resumeRetryPending = false; this.pendingStepOptions = (await this.thinkingRetryOptions(model)) ?? undefined; }
+        this.stepOptions = this.pendingStepOptions ?? {}; this.pendingStepOptions = undefined;   // one request's worth
         let overflowRetried = false;
         let imageRetried = false;
+        let capRetried = false;
+        let thinkingRetried = false;
         this.overflowOutputStarted = false;
         while (true) {
           try {
             step = await withChatGptRequest(this.opts.sessionId, this.opts.isSpecialistChild ? 'specialist' : 'chat', () => this.withRetry((registerRetraction) =>
               this.consumeStep(model, aiTools, (t) => { partialAssistantText = t; }, registerRetraction),
             ));
+            // WHY (plan §4; pi's overflow module, cases 2-3): some providers never report an overflow as an error. MiMo trims
+            // the prompt to fill the window and answers "length" with ZERO output; treat that as the overflow it is
+            // (summarise once, retry). The other case (z.ai accepts an over-window request and answers) already has its
+            // real prompt size in the usage, which makes the NEXT request's compaction check fire, so it is not retried.
+            if (!step.interrupted && silentOverflowKind({ finishReason: step.finishReason, inputTokens: step.usage.inputTokens,
+                cacheReadTokens: step.usage.cacheReadTokens, outputTokens: step.usage.outputTokens, contextWindow: this.opts.contextLength }) === 'filled-window-no-room'
+                && !overflowRetried && !step.text.trim() && step.toolCalls.length === 0) {
+              this.capture.abandonAttempt(step.attempt);
+              throw new SilentContextOverflow('filled-window-no-room');
+            }
             break;
           } catch (err) {
             // Only a rejected request with no emitted output is safe to replay.
@@ -3024,6 +3299,30 @@ export class HarnessSession extends EventEmitter {
               turnUsage.expectedRebuild = true;
               continue;
             }
+            // Reply too large for the account or the window, and the provider says how large it can be: retry ONCE with that
+            // cap (OpenRouter 402 "can only afford N"; "max_tokens too large"). A second refusal is the real error.
+            // WHY the cap actually sent: a boosted step's refusal is judged against the boosted number, not the base cap.
+            const capFix = replayable && !capRetried ? capRetryFor(err, this.requestedCap) : null;
+            if (capFix) {
+              capRetried = true;
+              this.turnCapOverride = capFix.cap;
+              log('INFO', 'HarnessSession', 'reply cap lowered after a provider refusal, retrying once', { sessionId: this.opts.sessionId, reason: capFix.reason, cap: capFix.cap });
+              continue;
+            }
+            // Thinking rule 6 (self-heal): the provider refused the replayed thinking (bad signature, field not
+            // allowed). Drop the thinking from history, remember the route, retry this step ONCE.
+            if (replayable && !thinkingRetried && thinkingRefusal(err) && this.profile.providerType !== 'chatgpt') {
+              const before = this.capture.revision;
+              this.dropThinkingWhere(() => true);
+              // Only a history that really held thinking counts: otherwise the error was about something else.
+              if (this.capture.revision !== before) {
+                rememberThinkingRefusal(thinkingRouteKey(this.thinkingRoute()));
+                thinkingRetried = true;
+                this.prefixMoved = true;
+                turnUsage.expectedRebuild = true;
+                continue;
+              }
+            }
             const overflow = isContextOverflow(err, this.binding.providerId, this.profile.providerType);
             if (overflowRetried || !replayable || !overflow || !await this.maybeCompact(model, aiTools, true)) { this.windowRefused = overflow; throw err; }
             overflowRetried = true;
@@ -3033,7 +3332,10 @@ export class HarnessSession extends EventEmitter {
         }
 
         lastInputTokens = step.usage.inputTokens;   // feed the NEXT compaction check
-        lastOutputTokens = step.usage.outputTokens;
+        // WHY the replayed part only (plan §5): the meter used to add the step's WHOLE output, thinking included, so a step
+        // that thought 32,000 tokens and was cut off read as 22,823 + 32,000 = 54,823. The next request carries only what
+        // was kept (context-meter.ts).
+        lastOutputTokens = contextUsedAfterStep({ ...step.usage, reasoningReplayed: step.reasoningReplayed === true }) - step.usage.inputTokens;
         // Publish the same how-full number the turn-complete payload below
         // reports, one step at a time, so `contextUsedTokens` is readable
         // between turns (and mid-turn, stale by one step) instead of only
@@ -3047,6 +3349,9 @@ export class HarnessSession extends EventEmitter {
         }
 
         // Accumulate this step's usage into the turn total.
+        foldFailedAttempts();   // attempts that failed before this one were billed too (plan §4)
+        turnStepUsages.push(step.usage);
+        turnReasoningTokens += step.usage.reasoningTokens ?? 0;
         turnUsage.inputTokens += step.usage.inputTokens;
         turnUsage.outputTokens += step.usage.outputTokens;
         turnUsage.cacheReadTokens += step.usage.cacheReadTokens;
@@ -3076,12 +3381,12 @@ export class HarnessSession extends EventEmitter {
             contextLength: turnContextLength ?? null,
             liveProgress: true,
             ...(step.measuredUsage && step.completeMeasuredUsage && step.measuredUsage.inputTokens > 0
-              ? { contextUsedTokens: step.measuredUsage.inputTokens + step.measuredUsage.outputTokens } : {}),
+              ? { contextUsedTokens: contextUsedAfterStep({ ...step.measuredUsage, reasoningTokens: step.usage.reasoningTokens, reasoningReplayed: step.reasoningReplayed === true }) } : {}),
             // Incomplete counters with a known rate are not an unpriced model.
             // Omit cost until all steps are measured; preserve null for truly
             // unpriced and free models, whose pricing state IS known.
             ...(!allStepsMeasured && !turnFree && turnPricing
-              ? {} : { costUsd: turnFree || !allStepsMeasured ? null : costForUsage(measuredTurnUsage, turnPricing) }),
+              ? {} : { costUsd: turnFree || !allStepsMeasured ? null : shownCostUsd(costForUsage(measuredTurnUsage, turnPricing)) }),
             free: turnFree ?? false,
             ...(stepsWithProviderCost === stepsCounted ? { providerCostUsd: turnProviderCostUsd } : {}),
           } });
@@ -3129,8 +3434,11 @@ export class HarnessSession extends EventEmitter {
           // WHY: the completed SDK response is the only faithful ordering and
           // metadata authority. Non-Responses models keep the established
           // flattened shape; SDK tool messages are never copied.
+          // WHY keptAssistantMessage first: the step keeps its reasoning
+          // (and the signatures the provider needs back); null falls through to today's flat text + calls.
           const response = step.responseMessages.length > 0
-            ? step.responseMessages : [this.assistantMessage(step.text, step.toolCalls)];
+            ? step.responseMessages
+            : [this.keptAssistantMessage(step, this.continuationKey(model)) ?? this.assistantMessage(step.text, step.toolCalls)];
           this.history.push(...response);
           // Multiple SDK messages cannot be matched to individual deltas without
           // a part-level correspondence. Fail closed for that response shape.
@@ -3186,8 +3494,19 @@ export class HarnessSession extends EventEmitter {
         if (isEmptyStep && orderlyFinish) {
           const background = await this.absorbBackgroundResults();
           if (this.interrupted || this.abort.signal.aborted) { this.emitEvent('user-interrupt', abandonedTurnUsage()); return; }
+          // WHY (23 measured turns): the model started a background job or helper, said nothing and waited.
+          // That is a normal quiet ending - the finished report starts the next turn - not a failed reply.
+          if (!background && this.backgroundWorkRunning()) { stopReason = 'end_turn'; break; }
           consecutiveEmptySteps++;
+          // WHY (Destin: "retries stop after two blank replies in a row"): this loop re-asks an empty reply exactly ONCE (count 1
+          // below), so the second empty ends the turn: that rule is this code. The "costly attempt gets one retry" half lives in
+          // withRetry (retry-cost.ts), where a retry ladder can actually spend.
           if (consecutiveEmptySteps === 1) {
+            // WHY: a step that THOUGHT but wrote nothing gets told so before the plain retry (Hermes);
+            // a bare retry sends the same request and tends to get the same silence.
+            if ((step.reasoningText ?? '').trim() || step.reasoningSigned) {
+              this.history.push(markAppGenerated({ role: 'user', content: THOUGHT_BUT_NO_ANSWER_TEXT })); this.historyOrigins.push(null); this.capture.mutated();
+            }
             // Withdraw any preparing card the dead step left on screen — the
             // 'tool-calls' empty shape (announced call, dropped as malformed)
             // almost always put one up. The step re-runs INSIDE the same turn,
@@ -3224,6 +3543,7 @@ export class HarnessSession extends EventEmitter {
           break;
         }
         consecutiveEmptySteps = 0;   // any real step re-arms the single retry
+        if (step.finishReason !== 'length') noteProgress(recovery);   // a step that got somewhere re-arms the thinking cut-off recovery
 
         if (step.toolCalls.length === 0) {
           const background = await this.absorbBackgroundResults();
@@ -3232,7 +3552,15 @@ export class HarnessSession extends EventEmitter {
           // would skip the continue/split request for a reply cut off at the output limit (truncation-recovery.ts).
           // The report is already in history, so the continuation request carries both.
           if (absorbReadyMessage()) continue turnLoop;   // a ready human message still wins, as before
-          if (step.finishReason === 'length' && this.recoverTruncation(step, truncationRecoveries)) { truncationRecoveries++; continue turnLoop; }
+          if (step.finishReason === 'length') {
+            const cut = await this.recoverTruncation(step, recovery, model);
+            if (cut === 'continue') continue turnLoop;
+            if (!background) {
+              // thinking_exhausted is its own ending so the footer can say the plain truth (see AssistantTurnBubble).
+              stopReason = cut; this.thinkingCutoffEnded = cut === 'thinking_exhausted';
+              break;
+            }
+          }
           if (background) continue turnLoop;
           // Natural stop; mapStopReason handles truncated output as max_tokens.
           stopReason = mapStopReason(step.finishReason);
@@ -3240,7 +3568,7 @@ export class HarnessSession extends EventEmitter {
         }
 
         // Emit ALL of this step's tool-use events FIRST (one per call, in order),
-        // THEN execute serially — so the persisted event stream mirrors the
+        // THEN execute in order — so the persisted event stream mirrors the
         // STEP-GROUPED history we push below (assistant[text?, c1, c2] then
         // tool[r1, r2]). If we interleaved use→result→use→result instead,
         // rebuildHistory (pure event-adjacency, Task 10) would wrongly split a
@@ -3270,12 +3598,48 @@ export class HarnessSession extends EventEmitter {
             this.historyOrigins[assistantOriginIndex]!.push(uuid);
         }
 
-        // Execute tool calls SERIALLY; collect their results for the next step.
+        // Execute tool calls in the model's order; collect their results for the next step.
+        // A run of back-to-back CONCURRENT_SAFE_TOOLS calls is STARTED together the first
+        // time the loop reaches it, then each result is awaited and handled at its own
+        // index below exactly as a serial call was — so capping, image budgets, interrupt
+        // back-fill and the persisted event order are all unchanged.
         const resultParts: any[] = [];
         const resultOrigins: string[] = [];
         const recordResult = (uuid: string): void => { this.capture.recordEvent(uuid); resultOrigins.push(uuid); };
+        type Settled = { ok: true; value: Awaited<ReturnType<HarnessSession['runOneTool']>> } | { ok: false; error: unknown };
+        const started = new Map<number, Promise<Settled>>();
+        // WHY settle instead of reject: a later call in the run may fail while an earlier
+        // one is still being awaited; a bare rejected promise would be "unhandled".
+        const startTool = (call: ToolCall): Promise<Settled> =>
+          this.runOneTool(call, recentCalls).then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error }));
+        // A started later sibling may have recorded its Read as "served" although its
+        // result is about to be discarded (Stop, or a failed permission check). The model
+        // never saw it, so forget served ranges rather than answer a repeat "unchanged".
+        // WHY clear twice: Read does not stop on abort, so a sibling still running could record
+        // its range again after the first clear. Clearing once more when they settle closes that,
+        // without making Stop wait for them (a later extra clear only costs a real re-read).
+        const forgetDiscardedReads = (from: number): void => {
+          const later = [...started.entries()].filter(([j]) => j > from).map(([, p]) => p);
+          if (later.length === 0) return;
+          this.servedReads.clear();
+          void Promise.allSettled(later).then(() => this.servedReads.clear());
+        };
         for (let i = 0; i < step.toolCalls.length; i++) {
           const call = step.toolCalls[i];
+          if (!started.has(i) && CONCURRENT_SAFE_TOOLS.has(call.toolName) && !this.interrupted && !this.abort.signal.aborted) {
+            // runOneTool's doom-loop bookkeeping runs synchronously before its first
+            // await, so starting the run in order keeps `recentCalls` in model order.
+            // WHY a repeat ends the run: identical calls are what the doom-loop check
+            // counts, and its ask is only resolved once the earlier call's ask closes.
+            // Started together, a repeat would open a second "stuck?" card at once.
+            const seen = new Set<string>();
+            for (let j = i; j < step.toolCalls.length && j - i < MAX_CONCURRENT_LOOKUPS && CONCURRENT_SAFE_TOOLS.has(step.toolCalls[j].toolName); j++) {
+              const sig = `${step.toolCalls[j].toolName}:${stableJson(step.toolCalls[j].input)}`;
+              if (seen.has(sig)) break;
+              seen.add(sig);
+              started.set(j, startTool(step.toolCalls[j]));
+            }
+          }
           if ((call.toolName === 'Write' || call.toolName === 'Edit') &&
               !this.interrupted && !this.abort.signal.aborted) {
             const newlyRelevant = this.pendingPathTriggers([call]);
@@ -3310,7 +3674,14 @@ export class HarnessSession extends EventEmitter {
           }
           let payload: ToolResultPayload | 'interrupted' | EndTurnResult;
           try {
-            payload = await this.runOneTool(call, recentCalls);
+            const pre = started.get(i);
+            if (pre) {
+              const settled = await pre;
+              if (!settled.ok) throw settled.error;   // same catch as a serial throw
+              payload = settled.value;
+            } else {
+              payload = await this.runOneTool(call, recentCalls);
+            }
           } catch (err) {
             if (!(err instanceof PermissionCallbackFailure)) {
               // Answer the call, never leave it dangling (unexpectedToolThrowResult's WHY).
@@ -3330,6 +3701,7 @@ export class HarnessSession extends EventEmitter {
             resultParts.push(...remaining.parts);
             this.history.push({ role: 'tool', content: resultParts });
             this.historyOrigins.push([...resultOrigins]);
+            forgetDiscardedReads(i);
             throw err;
             }
           }
@@ -3341,6 +3713,7 @@ export class HarnessSession extends EventEmitter {
               (rem, text) => this.toolResultPart(rem, text));
             canceled.origins.forEach(recordResult);
             resultParts.push(...canceled.parts);
+            forgetDiscardedReads(i);
             this.history.push({ role: 'tool', content: resultParts });
             this.historyOrigins.push([...resultOrigins]);
             this.emitEvent('user-interrupt', abandonedTurnUsage());
@@ -3368,7 +3741,20 @@ export class HarnessSession extends EventEmitter {
           // the same (cut) text, and the call/result pairing is untouched (same part, shorter text).
           // Room = what the next request can still hold below the compaction trigger, counting the
           // results already gathered for this step. A big window never bites in practice.
-          const delivered = this.resolveToolImages({ ...payload, text: await this.capToolText(call.toolName, payload.text, resultParts) }, imageBudget, call.toolCallId);
+          const roomText = await this.capToolText(call.toolName, payload.text, resultParts);
+          // WHY (2026-12-07 harness review): Read records a range as "served" before this
+          // cap runs. When the cap cuts a Read, the model never got the whole range, yet a
+          // repeat of the same Read answered "unchanged, you already have it" and the rest
+          // of the file stayed out of reach until the next summary. Forget the file's
+          // served ranges so a repeat really re-reads.
+          if (call.toolName === 'Read' && roomText !== payload.text) {
+            const fp = (call.input as { file_path?: unknown } | undefined)?.file_path;
+            if (typeof fp === 'string') {
+              const prefix = `${canonicalize(fp, this.opts.cwd)}|`;
+              for (const key of [...this.servedReads.keys()]) if (key.startsWith(prefix)) this.servedReads.delete(key);
+            }
+          }
+          const delivered = this.resolveToolImages({ ...payload, text: roomText }, imageBudget, call.toolCallId);
           // WHY: the tool-result event is also the visible persisted transcript,
           // so it carries exactly the (possibly room-capped) text the model got —
           // never a second, different trim here.
@@ -3399,7 +3785,7 @@ export class HarnessSession extends EventEmitter {
         // read once the whole batch of actions the assistant already chose has
         // run — never by discarding planned actions — then it replans with it.
         if (this.interrupted || this.abort.signal.aborted || !absorbReadyMessage()) stepsSinceApproval++;
-        // Budget gate (spec §2.4) — surfaces as a permission ASK, not a new
+        // Budget gate — surfaces as a permission ASK, not a new
         // event. Allow resets the counter and continues; anything else ends the
         // turn with stopReason 'max_steps'; canceled is an interrupt.
         if (maxSteps !== undefined && stepsSinceApproval >= maxSteps) {
@@ -3416,7 +3802,9 @@ export class HarnessSession extends EventEmitter {
       const seconds = Math.max((generationMs || (Date.now() - startedAt)) / 1000, 0.001);
       // Hoisted out of the emit below so the same number can be checked against
       // the provider's own before it ships.
-      const costUsd = turnFree ? null : costForUsage(turnUsage, turnPricing);
+      // `costUsd` here is OUR estimate (tier-aware, per request); the figure shown to the user prefers the provider's own
+      // (shownCostUsd below). The self-check keeps comparing the estimate with the provider's number.
+      const costUsd = turnFree ? null : costForSteps(turnStepUsages, turnUsage, turnPricing);
       // Published ONLY when every counted step reported one — see the counters'
       // declaration for why a partially-covered turn reports nothing.
       const providerCostUsd = stepsCounted > 0 && stepsWithProviderCost === stepsCounted
@@ -3441,7 +3829,7 @@ export class HarnessSession extends EventEmitter {
           relativeGap: Number(costGap.toFixed(4)),
         });
       }
-      // ...and the same comparison across the whole session (Task 30). The
+      // ...and the same comparison across the whole session. The
       // per-turn line above localises a fault to ONE turn but is silent
       // forever on a cheap model, where a whole turn costs a third of the
       // floor; these sums cross the floor after a handful of turns, so a
@@ -3498,12 +3886,14 @@ export class HarnessSession extends EventEmitter {
         // turnModelId), so a swap that landed mid-stream is not credited here.
         model: turnModelId,
         stopReason,
-        // Carry the session's REAL context window (Task 4/5) on the usage payload so
+        // Carry the session's REAL context window on the usage payload so
         // the renderer's StatusBar can compute context % without a separate IPC. It's
         // a session constant, but co-locating it with per-turn usage keeps the whole
-        // native-chip payload on one existing event (Task 12). null when unknown.
+        // native-chip payload on one existing event. null when unknown.
         usage: {
           ...turnUsage,
+          // Thinking tokens, a subset of outputTokens (plan §5); absent when the provider reported none.
+          ...(turnReasoningTokens > 0 ? { reasoningTokens: turnReasoningTokens } : {}),
           tokensPerSecond: Math.round(turnUsage.outputTokens / seconds),
           contextLength: turnContextLength ?? null,
           // How full the window actually is — NOT the same as turnUsage (see the
@@ -3516,16 +3906,18 @@ export class HarnessSession extends EventEmitter {
             : this.estimateContextTokens(),
           // Priced HERE, where the model that ran this turn is known. A
           // mid-session swap re-resolves opts.pricing, so already-counted turns
-          // keep the price they actually ran at (spec §5).
+          // keep the price they actually ran at.
           //
-          // `free` WINS over any rate card (Task 22): the two facts are
+          // `free` WINS over any rate card: the two facts are
           // resolved from different sources — the provider type says free, the
           // catalog says the price — and nothing else stopped them
           // contradicting each other. A local-engine binding whose model id
           // happens to carry a published rate would otherwise ship
           // {"costUsd": 7, "free": true}: a turn billed $7 that also cost
           // nothing to run. Free means free; a bill is never stamped on it.
-          costUsd,
+          // WHY the provider's figure when there is one (plan §5; opencode's usage module): it is what was actually billed
+          // (routing, peak pricing, caching); our estimate is the fallback. providerCostUsd below still ships so the two compare.
+          costUsd: shownCostUsd(costUsd),
           // Reported separately from costUsd because "free to run" and "no
           // published price" are different facts with different wording — see
           // the field comment in shared/types.ts. Defaults to false: never
@@ -3561,7 +3953,9 @@ export class HarnessSession extends EventEmitter {
         this.emitEvent('user-interrupt', abandonedTurnUsage());
       } else {
         // classifyProviderError keeps its sign-in/key codes; classifyFailure adds the rest.
-        const sorted = logTurnFailure(this.opts.sessionId, failure); const errorCode = classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined);
+        const sorted = logTurnFailure(this.opts.sessionId, failure); // WHY model-load first (card #333 round 3): classifyProviderError named the router's bare 500 by its HTTP-level
+        // code, which hid the load classifier's own code (e.g. newer-engine) and so the card's specific line.
+        const errorCode = sorted.kind === 'model-load' ? sorted.code : (classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined));
         this.emitEvent('session-error', { text: describeProviderError(failure), ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind, ...abandonedTurnUsage() });
       }
     } finally {
@@ -3625,14 +4019,19 @@ export class HarnessSession extends EventEmitter {
     // summary failed. Normal requests preserve the accepted prefix intact.
     let fittedHistory = this.legacyReopenFit && this.summaryInputCannotFit && this.failedCompactionRevision === this.capture.revision
       ? this.fitToContext(this.history) : this.history;
+    // Kept by name: the Anthropic budget check below measures the window's room with the same figure.
+    const estimatedInput = requestOccupancy({ history: fittedHistory, identity: this.requestSizingIdentity(),
+        revision: this.capture.revision, fixedCost: this.requestFixedCost(), anchor: this.usageAnchor }).tokens;
     const requestPlan = planContextBudget({ assumedWindow: this.profile.assumedContextWindow, contextLength: this.opts.contextLength ?? null,
       fixedCost: this.requestFixedCost(), summaryOverhead: Math.ceil(summarizePrompt().length / APPROX_CHARS_PER_TOKEN),
-      maxTokens: this.maxOutputTokens,
+      // WHY the override: a recovery retry asks for a bigger cap for THIS request only; planContextBudget
+      // still clamps it to the room the window has left.
+      // WHY min with turnCapOverride (review F2): a boosted cap the provider refused ("can only afford N") must not be resent.
+      maxTokens: this.requestedCap,
       // WHY: the pre-request gate uses the provider's measured prefix when it
       // still matches this history. The sent reply cap must use that SAME
       // occupancy, not a lower chars/4 estimate that promises extra output.
-      estimatedInput: requestOccupancy({ history: fittedHistory, identity: this.requestSizingIdentity(),
-        revision: this.capture.revision, fixedCost: this.requestFixedCost(), anchor: this.usageAnchor }).tokens });
+      estimatedInput });
     // WHY a typed error (fault 5): it must reach the user as the same 'too-long' card (with Summarise)
     // as the engine's own refusal. The automatic summary was already tried by maybeCompact before this
     // request unless that exact history had already failed (failedCompactionRevision fence).
@@ -3656,6 +4055,12 @@ export class HarnessSession extends EventEmitter {
       // comment above explains why an uncapped request is its own hazard.
       maxOutputTokens: this.opts.harness.limits?.maxTokens === undefined && this.profile.outputCap === undefined ? undefined : requestPlan.replyCap,
       abortSignal: this.abort!.signal,
+      // WHY 0 for EVERY provider (plan §4, 2026-12-18; Hermes sets max_retries=0 so its loop honours Retry-After): the
+      // AI SDK retries a 5xx/429 twice on its own, below this file's ladder, so a failing provider was asked up to
+      // 3 x (1 + 6) times, its Retry-After was ignored by the hidden copy, and the failed attempts' cost was invisible.
+      // Retrying belongs in ONE place (withRetry). First found for the local engine (card #333 round 3): each request
+      // makes the router try to load the model again, so a model the engine cannot read restarted the loading bar.
+      maxRetries: 0,
       // Fix (2026-08-10 incident): streamText's DEFAULT onError is
       // `({ error }) => console.error(error)` — Node's console.error on a raw
       // Error/object prints its FULL shape (stack, statusCode, responseBody,
@@ -3676,7 +4081,8 @@ export class HarnessSession extends EventEmitter {
     if (Object.keys(aiTools).length > 0) streamArgs.tools = aiTools;
     // Recheck immediately before dispatch: one model serves every turn step,
     // while auth ownership can change between steps without rebuilding it.
-    const dispatchBinding = openAIContinuationBinding(model);
+    const chatGptBinding = openAIContinuationBinding(model);
+    const dispatchBinding = this.continuationKey(model);
     if (dispatchBinding !== this.continuationBinding) {
       if (this.continuationBinding !== undefined) this.stripOpenAIContinuation();
       this.continuationBinding = dispatchBinding;
@@ -3694,9 +4100,34 @@ export class HarnessSession extends EventEmitter {
       ? { history: [...this.history], revision: this.capture.revision,
           identity: this.requestSizingIdentity(), fixedCost: this.requestFixedCost() }
       : undefined;
-    const result = streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages) });  // WHY: base64 once per image, not per step in the SDK; streamArgs.messages stays Buffers for the anchor/token checks
+    // Thinking (reasoning/): the chat's level, or this step's override. Auto sends no level but still
+    // asks for summaries so thinking that already happens can be shown in the existing bubble.
+    // WHY one override source: recovery's per-step options (thinking-off retry after a thinking-only cut-off)
+    // win over the public field, and the reasoning layer maps 'off' per model — the lowest level where a model
+    // cannot turn thinking off (Opus 5.5 answers 400 to "disabled").
+    const stepOverride = this.stepOptions.stepEffortOverride;
+    const reasoningOptions = await this.reasoningPolicy.optionsFor({ model, maxOutputTokens: streamArgs.maxOutputTokens, stepEffortOverride: stepOverride });
+    if (Object.keys(reasoningOptions).length > 0) streamArgs.providerOptions = reasoningOptions;
+    // WHY (independent review, 2026-12-21): for a budget-steered Claude the Anthropic SDK sends max_tokens = reply cap +
+    // thinking budget. When that sum is more than the room the window has left, Anthropic refuses the request. Then the
+    // reply cap gives up the budget's share, so the total is exactly the room. The room is the window minus the input
+    // (planContextBudget's own sum), and never more than a figure the provider itself gave on an earlier refusal
+    // (turnCapOverride: that figure is for max_tokens INCLUDING the budget). Second review: comparing the caps missed both
+    // the retry after such a refusal and a room between the cap and cap + budget.
+    // Never below half the cap: budgetFor keeps the budget to at most half of it, and the cap is never above the room.
+    const anthropicBudget = (reasoningOptions as any)?.anthropic?.thinking?.budgetTokens;
+    if (typeof anthropicBudget === 'number' && typeof streamArgs.maxOutputTokens === 'number') {
+      const room = Math.min(requestPlan.contextLength - estimatedInput - requestPlan.margin, this.turnCapOverride ?? Infinity);
+      if (streamArgs.maxOutputTokens + anthropicBudget > room) streamArgs.maxOutputTokens = Math.max(1, room - anthropicBudget);
+    }
+    // WHY no fallback "off" (review F5): with no facts about the model nothing says it CAN turn thinking off, and
+    // Claude Opus 5.5 / Fable answer 400 to it. An unknown model's retry only gets the bigger cap (see recoverTruncation).
+    const result = ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages) });  // WHY: base64 once per image, not per step in the SDK; streamArgs.messages stays Buffers for the anchor/token checks
 
     let assistantText = '';
+    let reasoningText = '';
+    // WHY sniffed from the stream's own metadata: only the provider knows whether the thinking is signed.
+    let reasoningSigned = !!chatGptBinding;
     let outputChars = 0;
     const toolCalls: ToolCall[] = [];
     let interrupted = false;
@@ -3710,9 +4141,16 @@ export class HarnessSession extends EventEmitter {
     // interrupt() always ends the turn (covers thrown-AbortError AND stream-hang).
     const iterator = (result.fullStream as AsyncIterable<any>)[Symbol.asyncIterator]();
     const abortSignal = this.abort!.signal;
+    // WHY: keep a handle on the listener so the finally below can remove it. The
+    // turn's abort signal is shared by every step, so without removal each step
+    // (and each stall retry) left one more listener behind until the turn ended.
+    let onAbort: (() => void) | undefined;
     const abortPromise = new Promise<'aborted'>((resolve) => {
       if (abortSignal.aborted) resolve('aborted');
-      else abortSignal.addEventListener('abort', () => resolve('aborted'), { once: true });
+      else {
+        onAbort = () => resolve('aborted');
+        abortSignal.addEventListener('abort', onAbort, { once: true });
+      }
     });
 
     // Inactivity watchdog, raced alongside each chunk read. Stage 1 (silence for
@@ -3753,6 +4191,10 @@ export class HarnessSession extends EventEmitter {
     this.lastPrefillEmitAt = 0;   // fresh throttle window per step
     let sawFirstChunk = false;
     let firstChunkAt = 0;   // when generation actually began (see StepResult.generationMs)
+    // For withRetry's "count a failed attempt's usage": billed only once the provider produced output. An error chunk
+    // before any text or thinking is a refusal, not a generation, so it counts for nothing.
+    this.attemptSpend = () => sawFirstChunk && outputChars > 0
+      ? { inputTokens: promptTokens, outputTokens: Math.ceil(outputChars / APPROX_CHARS_PER_TOKEN) } : null;
     let warned = false;
     let parked = false;
     let stageTimer: ReturnType<typeof setTimeout> | undefined;
@@ -3965,8 +4407,10 @@ export class HarnessSession extends EventEmitter {
             break;
           }
           case 'reasoning-delta': {
+            if (reasoningMetadataIsSigned(part.providerMetadata)) reasoningSigned = true;
             const t = deltaText(part);
             if (!t) break;
+            reasoningText += t;
             emittedAny = true;
             this.overflowOutputStarted = true;
             outputChars += t.length;
@@ -4069,6 +4513,8 @@ export class HarnessSession extends EventEmitter {
     } finally {
       // Always release the watchdog timers — on done/throw/return alike.
       clearTimeout(stageTimer);
+      // WHY: this step is over, so its abort listener must not outlive it (see onAbort).
+      if (onAbort) abortSignal.removeEventListener('abort', onAbort);
       // Stop late progress callbacks from re-arming a watchdog for a step that
       // has already ended (the tee outlives the iterator on an interrupt).
       this.rearmStallWatchdog = null;
@@ -4108,10 +4554,17 @@ export class HarnessSession extends EventEmitter {
     // Acceptance is fenced separately from dispatch. If auth ownership moved
     // while bytes were in flight, visible text remains but its old-generation
     // IDs/ciphertext/calls are never made eligible for a later request.
-    const acceptanceBinding = openAIContinuationBinding(model);
-    const sdkResponseMessages = dispatchBinding && acceptanceBinding === dispatchBinding
+    const acceptanceBinding = this.continuationKey(model);
+    const sdkResponseMessages = chatGptBinding && acceptanceBinding === dispatchBinding
       ? (await result.response).messages as ModelMessage[]
       : [];
+    // WHY a second, unfiltered read for every other route: thinking rules 1-5 and the recovery helper's
+    // carryableReasoning() need the step's reasoning blocks as the SDK returned them. A failed read means
+    // "nothing to keep", never a failed step.
+    let rawResponseMessages: ModelMessage[] = [];
+    if (!chatGptBinding && acceptanceBinding === dispatchBinding) {
+      try { rawResponseMessages = (await result.response).messages as ModelMessage[]; } catch { /* benign: a failed read only means this step keeps no thinking; the step itself already succeeded */ }
+    }
     const responseMessages = openAIContinuationMessages(sdkResponseMessages, reasoningTokens);
     // Match reduced execution calls back to the adapter's completed SDK parts;
     // retaining this metadata on BOTH assistant calls and locally-owned results
@@ -4141,8 +4594,11 @@ export class HarnessSession extends EventEmitter {
       toolCalls,
       requestAnchor,
       responseMessages,
+      rawResponseMessages,
       pendingPreparing,
       textPartIds: [...textPartIds],
+      reasoningText,
+      reasoningSigned,
       usage: {
         inputTokens: usage?.inputTokens ?? 0,
         outputTokens: usage?.outputTokens ?? Math.ceil(outputChars / APPROX_CHARS_PER_TOKEN),
@@ -4150,7 +4606,12 @@ export class HarnessSession extends EventEmitter {
         // llama.cpp's cache_n and OpenRouter's cache writes arrive as provider
         // metadata instead (cache-usage.ts).
         ...cacheTokens,
+        ...(typeof reasoningTokens === 'number' && reasoningTokens > 0 ? { reasoningTokens } : {}),
       },
+      // WHY both: ChatGPT's thinking rides responseMessages; every other model's kept thinking is taken from the
+      // raw response (keptAssistantMessage). The meter counts thinking
+      // only when it really goes back with the next request, so it has to see both paths.
+      reasoningReplayed: carriesReasoning(responseMessages) || (this.keepsThinking() && carriesReasoning(rawResponseMessages ?? [])),
       ...(hasMeasuredUsage ? { measuredUsage: {
         inputTokens: usage?.inputTokens ?? 0,
         outputTokens: usage?.outputTokens ?? 0,
@@ -4204,21 +4665,20 @@ export class HarnessSession extends EventEmitter {
     //    `args` is parsed.data (zod-NORMALIZED), so the signature is canonical:
     //    two calls that differ only in JSON key order still count as identical.
     const sig = `${call.toolName}:${JSON.stringify(args)}`;
-    // Window length = the profile's doom-loop threshold (Task 5): small local
+    // Window length = the profile's doom-loop threshold: small local
     // models (threshold 2) trip sooner than cloud models (default 3). Trip when
     // the last `threshold` calls are all identical; an allow resets the window.
     // G-1: BashOutput never enters the window — see DOOM_LOOP_EXEMPT_TOOLS.
     const threshold = this.profile.doomLoopThreshold;
     if (!DOOM_LOOP_EXEMPT_TOOLS.has(call.toolName)) {
-      recentCalls.push(sig);
-      if (recentCalls.length > threshold) recentCalls.shift();
-      if (recentCalls.length === threshold && recentCalls.every((s) => s === sig)) {
+      // WHY (recovery piece): the first repeat is answered with a steering note INSIDE the result and the turn goes on;
+      // the old person question is only the backstop for a model that ignores the notes (tool-loop-guard.ts).
+      const verdict = judgeToolCall(recentCalls, sig, threshold);
+      if (verdict.kind === 'steer') return { text: verdict.text, isError: true };
+      if (verdict.kind === 'ask') {
         const d = this.opts.askUser ? await permissionCallback(() => this.opts.askUser!({ sessionId: this.opts.sessionId, toolName: 'doom_loop', toolInput: { repeated: call.toolName }, denyListed: false })) : undefined;
         if (d?.behavior === 'canceled') return 'interrupted';
-        // Threshold-accurate: the doom-loop window length varies by profile (2 for
-        // small local models, 3 for cloud), so quote the ACTUAL threshold, not a
-        // hardcoded "three". Model-facing corrective text, not a user-facing error.
-        if (d?.behavior !== 'allow') return { text: `Stopped: this exact call has been repeated ${threshold} times. Try a different approach.`, isError: true };
+        if (d?.behavior !== 'allow') return { text: `Stopped: you have kept repeating the same calls even after being told. Try a different approach, or answer the user.`, isError: true };
         recentCalls.length = 0;   // allow resets the window
       }
     }
@@ -4332,7 +4792,7 @@ export class HarnessSession extends EventEmitter {
     const checkOtherFloors = isBash && (!isAdmin || skipUpfrontAdminPassword);
     const rmFloor = checkOtherFloors ? destructiveRmVerdict(subject!, bashCtx) : null;
     const secretFloor = checkOtherFloors && !rmFloor ? secretPathVerdict(subject!, bashCtx) : null;
-    const floorStop: FloorStop | undefined = isAdmin && !skipUpfrontAdminPassword ? 'admin' : (rmFloor?.kind ?? secretFloor?.kind ?? protectedConfigStop(call.toolName, subject, this.opts.cwd, isBash)); // saved permissions/hooks always ask (tools/protected-config.ts)
+    const floorStop: FloorStop | undefined = isAdmin && !skipUpfrontAdminPassword ? 'admin' : (rmFloor?.kind ?? secretFloor?.kind ?? protectedConfigStop(call.toolName, subject, this.opts.cwd, isBash, this.shellCwd ?? undefined)); // saved permissions/hooks always ask (tools/protected-config.ts)
     if (floorStop) log('INFO', 'HarnessSession', 'a floor below the permission rules forced an ask', { sessionId: this.opts.sessionId, floor: floorStop });
     // denyListed: true so Full auto shows its stop band (worded per floorStop —
     // deny-list-copy.ts) like any deny-list stop, instead of silently running.
@@ -4362,7 +4822,7 @@ export class HarnessSession extends EventEmitter {
       if (!this.opts.askUser) return { text: `No approval handler is wired for this session; the ${call.toolName} call cannot be approved. This is a configuration error.`, isError: true };
       // `external` tells the renderer this ask was forced by the path guard, so
       // ToolCard hides "Always allow" (see the guarded emit below for why).
-      // `subject` (Task 11) is the SAME value the remember-rule emit below uses
+      // `subject` is the SAME value the remember-rule emit below uses
       // as `pattern` — threaded through so a routed CHILD ask (child-ask-
       // router.ts, which has no other way to reach it) can persist the exact
       // same rule a root session's own remember-rule listener would.
@@ -4482,13 +4942,36 @@ export class HarnessSession extends EventEmitter {
   /** Backoff for TEMPORARY provider failures only (retryWaitMs). Layers on top of
    *  the SDK's own retry. Exhaustion rethrows → the session-error path. */
   private async withRetry<T>(fn: (registerRetraction: (retract: () => void) => void) => Promise<T>): Promise<T> {
+    // WHY (Destin: a costly attempt gets one retry at most): once an attempt that streamed has cost >= $0.25, the NEXT attempt is the last.
+    let lastChance = false;
     for (let attempt = 0; ; attempt++) {
       let retractAttempt: (() => void) | undefined;
+      this.attemptSpend = null;   // a throw before the stream starts must not read the previous attempt's spend
       try {
         return await fn((retract) => { retractAttempt = retract; });
       } catch (err: any) {
+        // WHY (plan §4): an attempt that streamed before it failed was billed. Its usage is estimated (a failed stream
+        // reports none) and folded into the turn total, whether the retry that follows succeeds or the step finally fails.
+        const spend = this.attemptSpend as (() => { inputTokens: number; outputTokens: number } | null) | null;   // (cast: TS narrows the field to null from the reset above)
+        const spent = spend?.() ?? null; this.attemptSpend = null;
+        if (spent) { this.failedAttemptUsage.inputTokens += spent.inputTokens; this.failedAttemptUsage.outputTokens += spent.outputTokens; }
+        // A refused thinking level: learn the levels the route accepts and re-run the step once at the
+        // nearest one (reasoning/session-policy.ts noteRejection; Hermes https://github.com/NousResearch/hermes-agent/blob/main/agent/turn_recovery.py:659).
+        if (!this.abort?.signal.aborted && this.reasoningPolicy.noteRejection(err)) { retractAttempt?.(); continue; }
         const waitMs = this.abort?.signal.aborted ? null : retryWaitMs(err, attempt, this.retryDelays);
         if (waitMs === null) throw err;
+        // Free or local models and unpriced ones never count (cost null); a failed stream's spend is an estimate.
+        if (lastChance) throw err;
+        if (spent && !this.opts.free && attemptWasCostly(costForUsage({ ...spent, cacheReadTokens: 0, cacheCreationTokens: 0 }, this.opts.pricing))) lastChance = true;
+        // WHY (card #236): a network failure is either a blip or the computer being offline. Ask the app's
+        // own check BEFORE the retry ladder (about a minute of waiting): offline ends the turn at once with
+        // the red "No internet" card, whose Try again is the existing continue-turn. Online (or a check
+        // that cannot say) keeps today's behaviour exactly. Only on the first failure of a step.
+        // (Not for a server on this machine or the local network: that failure is the server, not the internet.)
+        if (attempt === 0 && classifyFailure(err).code === 'network' && !failedAgainstLocalServer(err, this.profile.providerType)
+          && !(await (this.opts.checkInternet ?? realCheckInternet)().catch(() => true))) {
+          throw new NoInternetError(err);
+        }
         // WHY: retrying the whole step must first erase ONLY its failed attempt;
         // previously a late provider error left streamed text on disk and screen.
         retractAttempt?.();
@@ -4521,7 +5004,7 @@ export class HarnessSession extends EventEmitter {
     return true;
   }
 
-  /** Queue a mid-run course correction (spec §3). Drains as a history-only
+  /** Queue a mid-run course correction. Drains as a history-only
    *  user message at the top of the NEXT turn-loop iteration — never
    *  mid-step, so an in-flight tool call is never cut. Returns whether a
    *  turn is actually in flight to receive it (`this.abort !== null` is the

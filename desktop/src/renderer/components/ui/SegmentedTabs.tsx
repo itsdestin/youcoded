@@ -43,6 +43,15 @@ export type SegmentedTabsProps = {
    *  screens this trial touches (General's Context/Session-naming strips)
    *  rather than changing `contained` everywhere it's already shipped. */
   variant?: 'bare' | 'contained' | 'pill' | 'nested';
+  /** Taller segments (py-2 instead of py-1.5), for a switch that sits beside a taller
+   *  element and should match its height — the Context popup's size switch beside its
+   *  ring (Destin, design round 9). Ignored by `pill`, which has its own fixed size. */
+  tall?: boolean;
+  /** For a row with many short options (up to seven, the built-in chat's Effort row): tight side
+   *  padding and each tab as wide as its word plus an even share of what is left, instead of equal
+   *  widths. WHY: equal widths sized every tab to the longest word, so a seven-option row ran past
+   *  the menu and its last option was cut off (Destin, 2026-12-19: "this shouldn't scroll or truncate"). */
+  snug?: boolean;
   'aria-label'?: string;
   className?: string;
 };
@@ -72,6 +81,8 @@ export function SegmentedTabs({
   value,
   onChange,
   variant = 'bare',
+  tall = false,
+  snug = false,
   className = '',
   'aria-label': ariaLabel,
 }: SegmentedTabsProps) {
@@ -131,9 +142,16 @@ export function SegmentedTabs({
                 // the MINIMUM width — cutting it to px-1 lets five short words fit a 420px
                 // popup (Appearance's bubble/message-box strips, 2026-09-24) and changes
                 // nothing visible on the two-tab strips, whose text is centred anyway.
-                pill ? PILL_TAB_BASE : variant === 'contained' ? TAB_BASE.replace('px-3', 'px-1 min-w-0') : TAB_BASE,
-                active ? TAB_ACTIVE : tab.disabled ? 'text-fg-faint cursor-not-allowed' : pill ? PILL_TAB_INACTIVE : TAB_INACTIVE,
-                variant === 'contained' || variant === 'nested' ? 'flex-1' : '',
+                pill
+                  ? PILL_TAB_BASE
+                  // WHY the height lives here, not in a caller's className: the primitive owns its
+                  // spacing (design lint no-restyle), so a taller switch is an option of it.
+                  : (variant === 'contained' ? TAB_BASE.replace('px-3', 'px-1 min-w-0') : snug ? TAB_BASE.replace('px-3', 'px-1.5 whitespace-nowrap') : TAB_BASE).replace('py-1.5', tall ? 'py-2' : 'py-1.5'),
+                // WHY on-inset-control for nested: its trough IS bg-inset, so the usual hover:bg-inset painted the
+                // same grey and the tabs showed no hover and no press (Destin, 2026-12-19: "don't have any
+                // hover/click effect"). The ladder's inside-a-pill step (styles/motion.css) moves to edge, then deeper.
+                active ? TAB_ACTIVE : tab.disabled ? 'text-fg-faint cursor-not-allowed' : pill ? PILL_TAB_INACTIVE : variant === 'nested' ? 'text-fg-2 on-inset-control' : TAB_INACTIVE,
+                snug ? 'flex-auto' : variant === 'contained' || variant === 'nested' ? 'flex-1' : '',
               ]
                 .filter(Boolean)
                 .join(' ')}

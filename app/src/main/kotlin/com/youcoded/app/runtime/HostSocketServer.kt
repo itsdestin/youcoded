@@ -30,7 +30,7 @@ class HostSocketServer(
         thread(name = "host-socket", isDaemon = true) {
             while (!closed) {
                 val client = try { s.accept() } catch (e: Exception) { if (!closed) Log.w(TAG, "accept failed: ${e.message}"); break }
-                thread(name = "host-socket-client", isDaemon = true) { serve(client) }
+                thread(name = "host-socket-client", isDaemon = true) { guardClient { serve(client) } }
             }
         }
     }
@@ -72,5 +72,16 @@ class HostSocketServer(
         runCatching { server?.close() }
     }
 
-    companion object { private const val TAG = "HostSocketServer" }
+    companion object {
+        private const val TAG = "HostSocketServer"
+
+        // WHY: this runs on a bare thread with no crash handler, so a dropped connection (backend killed or
+        // restarted mid-call: broken pipe on the reply, reset on read) would otherwise take down the whole app.
+        // A lost connection just ends that one client quietly.
+        internal fun guardClient(block: () -> Unit) {
+            try { block() } catch (e: Throwable) {
+                runCatching { Log.w(TAG, "client connection ended: ${e.message}") }
+            }
+        }
+    }
 }

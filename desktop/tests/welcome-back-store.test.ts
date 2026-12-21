@@ -1,4 +1,4 @@
-// Design: docs/active/specs/2026-09-24-welcome-back-design.md §1, §6.
+// Design: docs/archive/specs/2026-09-24-welcome-back-design.md §1, §6.
 // An in-memory fake fs (never real disk) lets these assert on the exact
 // write sequence — including that every write really does go through a
 // temp file + rename, not a direct overwrite.

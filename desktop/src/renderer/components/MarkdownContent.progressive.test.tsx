@@ -10,6 +10,12 @@ import { PROGRESSIVE_BATCH_CHARS, PROGRESSIVE_FIRST_CHARS, PROGRESSIVE_MIN_CHARS
 import { MARKDOWN_STREAM_CORPUS } from '../../../tests/helpers/markdown-stream-corpus';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from '../../../tests/helpers/cpu-budget';
 
+// WHY CPU budget, not wall time (2026-11-18): every test here is pure CPU work (whole big documents drawn and compared,
+// no timers or I/O). The 30 s wall limit (and a 120 s one on the heaviest test) measured the machine: at load 58-149
+// they failed while passing alone in seconds. cpu-budget.ts says why; a wide wall limit stays only against a hang.
+vi.setConfig({ testTimeout: CPU_BOUND_WALL_LIMIT_MS });
+budgetCpuPerTest();
+
 // Every source handed to react-markdown, to bound the work of each slice.
 const renders = vi.hoisted(() => [] as string[]);
 vi.mock('react-markdown', async (importOriginal) => {
@@ -46,11 +52,7 @@ describe('slice cuts', () => {
   });
 });
 
-describe('progressive markdown draw', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () => {
-  // WHY (2026-12-13): every test here is synchronous CPU (frames are hand-driven, so there is no timer to wait on): drawing 60-150 KB of
-  // markdown through react-markdown. Alone the heaviest uses ~4 s of CPU (measured); a full run at load ~119 starved three of them past the suite's 30 s of
-  // WALL time with nothing regressed. So they are charged in CPU (cpu-budget.ts) and the wall clock only catches a hang.
-  budgetCpuPerTest();
+describe('progressive markdown draw', () => {
   it('ends as the exact page a whole draw makes (every corpus text alone, and all together past the first slice)', () => {
     const check = (name: string, doc: string) => {
       const expected = whole(doc);
@@ -108,8 +110,7 @@ describe('progressive markdown draw', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () =
   });
 });
 
-describe('the file viewer', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () => {
-  budgetCpuPerTest(); // same reason as the group above: pure CPU, charged in CPU time
+describe('the file viewer', () => {
   const view = (path: string, content: string) => (
     <MarkdownView path={path} content={content} projectRoot="/p" {...({} as any)} />
   );

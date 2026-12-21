@@ -43,6 +43,12 @@ export function mergeCommandSources(
 // array, not a Promise.
 export class CommandProvider {
   private cache: CommandEntry[] | null = null;
+  // WHY: the list depends on the current project folder and on files in
+  // ~/.claude/commands, neither of which fires invalidateCache(). Remember
+  // which folder and when, so a different folder or an old list is rebuilt.
+  private cacheCwd: string | null = null;
+  private cacheAt = 0;
+  private static readonly CACHE_TTL_MS = 2000;
   private getSkills: () => Promise<SkillEntry[]>;
   private getProjectCwd: () => string | null;
 
@@ -59,7 +65,12 @@ export class CommandProvider {
   }
 
   async getCommands(): Promise<CommandEntry[]> {
-    if (this.cache) return this.cache;
+    const cwd = this.getProjectCwd();
+    if (
+      this.cache &&
+      this.cacheCwd === cwd &&
+      Date.now() - this.cacheAt < CommandProvider.CACHE_TTL_MS
+    ) return this.cache;
 
     const home = os.homedir();
     const claudeDir = path.join(home, '.claude');
@@ -68,13 +79,14 @@ export class CommandProvider {
 
     // Filesystem: user + project + plugin commands
     const user = scanCommandsFromDir(path.join(claudeDir, 'commands'));
-    const cwd = this.getProjectCwd();
     const project = cwd ? scanCommandsFromDir(path.join(cwd, '.claude', 'commands')) : [];
     const plugin = scanAllPluginCommandDirs(claudeDir);
     const filesystem = [...user, ...project, ...plugin];
 
     const skills = await this.getSkills();
     this.cache = mergeCommandSources(youcoded, filesystem, CC_BUILTIN_COMMANDS, skills);
+    this.cacheCwd = cwd;
+    this.cacheAt = Date.now();
     return this.cache;
   }
 }

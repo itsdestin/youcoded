@@ -1,4 +1,4 @@
-// Hugging Face Hub client (spec §4.2). Every consumed field is recorded in
+// Hugging Face Hub client. Every consumed field is recorded in
 // docs/provider-dependencies.md; parse DEFENSIVELY — rows missing required
 // fields are skipped, absent optional fields become null (never guessed).
 import type { HFSearchHit, QuantOption } from '../../shared/model-manager-types';
@@ -18,6 +18,26 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 function isRetryableStatus(status?: number): boolean {
   return status === 429 || (status ?? 0) >= 500;
 }
+
+// Hugging Face's own task label (`pipeline_tag`) for model pages that are NOT
+// something to chat with: speech in or out, pictures and video, embeddings,
+// classifiers. WHY (2026-12-07, card 334): search returned these beside chat
+// models — whisper, FLUX, Wan video, embedding models — and offered them for
+// download as if they could answer a message; the engine either refuses them or
+// loads something that cannot chat. A DENY list on purpose, never an allow
+// list: 120 of 368 GGUF search hits sampled that day carried NO label at all,
+// including real chat models (unsloth/DeepSeek-V4-Flash-0731-GGUF), so an
+// unlabelled page is kept. Read with the rest of the search row; recorded in
+// docs/provider-dependencies.md.
+const NOT_CHAT_TASKS: ReadonlySet<string> = new Set([
+  'automatic-speech-recognition', 'text-to-speech', 'text-to-audio', 'audio-to-audio',
+  'audio-classification', 'voice-activity-detection',
+  'text-to-image', 'image-to-image', 'image-to-video', 'text-to-video', 'video-to-video',
+  'image-text-to-video', 'unconditional-image-generation', 'image-classification',
+  'image-segmentation', 'object-detection', 'depth-estimation',
+  'feature-extraction', 'sentence-similarity', 'text-classification',
+  'zero-shot-classification', 'token-classification', 'fill-mask', 'text-ranking',
+]);
 
 export function hfResolveUrl(repo: string, filePath: string): string {
   // repo is 'owner/name' — the slash is a real URL separator; file path
@@ -76,6 +96,7 @@ export class HfClient {
     const out: HFSearchHit[] = [];
     for (const row of Array.isArray(rows) ? rows : []) {
       if (typeof row?.id !== 'string') continue; // skip malformed
+      if (typeof row.pipeline_tag === 'string' && NOT_CHAT_TASKS.has(row.pipeline_tag)) continue;
       out.push({
         repo: row.id,
         downloads: typeof row.downloads === 'number' ? row.downloads : 0,

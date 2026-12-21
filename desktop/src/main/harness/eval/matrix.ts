@@ -176,8 +176,8 @@ function assertUniqueFilenames(cells: Cell[]): void {
 const MAX_FIELD_CHARS = 20;
 
 /** Filesystem-safe name for a cell (no extension). Follows the slugging
- *  convention already used in this repo for the same problem --
- *  `test-engine/review-harness.mjs`'s roster-label-to-transcript-filename
+ *  convention the old review script (review-harness.mjs, retired 2026-09-23)
+ *  used for the same problem — its roster-label-to-transcript-filename
  *  slug: lowercase, then collapse every run of non-alphanumeric characters
  *  to a single '-'. Applied here to all five discriminating fields of the
  *  cell (not just a label), joined with '_', each capped to
@@ -209,7 +209,7 @@ export function cellFilename(cell: Cell): string {
 }
 
 /** Lowercase, collapse every run of non-alphanumeric characters to a single
- *  '-', then cap to `maxChars`. Mirrors `test-engine/review-harness.mjs`'s
+ *  '-', then cap to `maxChars`. Mirrors the retired review script's
  *  roster-label slug exactly for the first two steps.
  *
  *  WHY this is factored out of `slugPart` (harness-eval report/summary

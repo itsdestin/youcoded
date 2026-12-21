@@ -433,6 +433,18 @@ describe('pictures into a document', () => {
       expect(live.size).toBe(0);
     });
 
+    it('stops the request when the answer is refused without reading its body', async () => {
+      // WHY: a 200 text/html answer with a huge body used to keep downloading unseen.
+      const s = await sessions.open('/docs/report.docx', 1);
+      const { made, request } = fakeNet();
+      const p = downloadToMedia(s, 'https://example.com/a.png', { request: pictureRequestVia(request), resolve: async () => ['93.184.216.34'] });
+      await vi.waitFor(() => expect(made).toHaveLength(1));
+      const res = Object.assign(new EventEmitter(), { statusCode: 200, headers: { 'content-type': 'text/html' } });
+      made[0].req.emit('response', res);
+      await expect(p).resolves.toBeNull();
+      expect(made[0].req.aborted).toBe(true);
+    });
+
     describe('the 20 s cap covers the whole download', () => {
       beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
       afterEach(() => { vi.useRealTimers(); });

@@ -1,5 +1,5 @@
 // BrowserService — the ONE owner of the assistant's Browser
-// (spec docs/active/specs/2026-10-13-assistant-browser-design.md §2).
+// (spec docs/archive/specs/2026-10-13-assistant-browser-design.md §2).
 //
 // Runs inside the Browser's utilityProcess (browser-host.ts), never on the
 // Electron main thread: CDP traffic, page outlines and Playwright's own state
@@ -1028,16 +1028,21 @@ export class BrowserService extends EventEmitter {
 
   private async saveDownload(sessionId: string, dl: import('playwright-core').Download): Promise<void> {
     const e = this.entry(sessionId);
+    let reserved: string | undefined;
     try {
       const name = sanitizeFileName(dl.suggestedFilename() || 'download');
       const dir = path.join(this.opts.rootDir, 'downloads', safeId(sessionId));
       const target = await uniquePath(dir, name);
+      reserved = target;
       await dl.saveAs(target);
       await this.capDownloads(dir);
       const program = /\.(exe|msi|bat|cmd|com|scr|ps1|vbs|js|jar|app|dmg|pkg|sh|run|appimage|deb|rpm)$/i.test(name);
       e.notes.push(`Downloaded a file to ${target}${program ? ' — this is a program; do not open or run it, and warn the person before handing it over' : ''}. Hand it to the person with the file-sharing tool if they want it.`);
     } catch (err) {
       e.notes.push(`A download didn't finish: ${firstLine(err)}`);
+    } finally {
+      // WHY: the file exists on disk now (or the download failed), so the name no longer needs holding.
+      if (reserved) reservedDownloadPaths.delete(reserved);
     }
   }
 
@@ -1406,19 +1411,51 @@ function safeId(id: string): string { return id.replace(/[^A-Za-z0-9_-]/g, '_').
 
 export function sanitizeFileName(name: string): string {
   // eslint-disable-next-line no-control-regex
-  const cleaned = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_').slice(0, 180);
+  const replaced = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_');
+  // WHY: Linux and macOS cap a file name at 255 BYTES, not characters. A long CJK name cut by character count could
+  // still be over 540 bytes, so saving failed; cutting by units could also split an emoji in half. Trim to 200 bytes
+  // (room for uniquePath's " (n)" or timestamp), keep whole characters, and keep the file extension.
+  const MAX = 200;
+  const byteLen = (t: string) => Buffer.byteLength(t);
+  if (byteLen(replaced) <= MAX) return replaced || 'download';
+  let ext = path.extname(replaced);
+  if (byteLen(ext) > 20) ext = ''; // an absurdly long "extension" is really part of the name
+  const trim = (t: string, limit: number) => {
+    let out = '';
+    let bytes = 0;
+    for (const ch of t) {
+      const n = byteLen(ch);
+      if (bytes + n > limit) break;
+      out += ch;
+      bytes += n;
+    }
+    return out;
+  };
+  const cleaned = trim(replaced.slice(0, replaced.length - ext.length), MAX - byteLen(ext)) + ext;
   return cleaned || 'download';
 }
 
-async function uniquePath(dir: string, name: string): Promise<string> {
+// WHY: a download's file does not exist until saveAs finishes, so two same-named downloads
+// starting together both saw the name as free. Names handed out but not yet written are held here.
+const reservedDownloadPaths = new Set<string>();
+
+export async function uniquePath(dir: string, name: string): Promise<string> {
   await fs.promises.mkdir(dir, { recursive: true });
   const ext = path.extname(name);
   const base = name.slice(0, name.length - ext.length);
   for (let i = 0; i < 1000; i++) {
     const candidate = path.join(dir, i === 0 ? name : `${base} (${i})${ext}`);
-    try { await fs.promises.access(candidate); } catch { return candidate; }
+    if (reservedDownloadPaths.has(candidate)) continue;
+    try { await fs.promises.access(candidate); } catch { // benign: access throwing means the name is free
+      // WHY: re-check and reserve with no await in between, so a second caller can't take the same name.
+      if (reservedDownloadPaths.has(candidate)) continue;
+      reservedDownloadPaths.add(candidate);
+      return candidate;
+    }
   }
-  return path.join(dir, `${base}-${Date.now()}${ext}`);
+  const fallback = path.join(dir, `${base}-${Date.now()}${ext}`);
+  reservedDownloadPaths.add(fallback);
+  return fallback;
 }
 
 function delay(ms: number): Promise<void> { return new Promise((r) => setTimeout(r, ms)); }

@@ -1,3 +1,4 @@
+import { workbenchReducedEffects } from '../workbench-mode';
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 
 import { validateTheme } from '../themes/theme-validator';
@@ -303,7 +304,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [activeSlug, setActiveSlug] = useState(() => getStored(STORAGE_KEY, installDefault));
   const [cycleList, setCycleListState] = useState<string[]>(() => getStoredJSON(CYCLE_KEY, defaultCycleFor(defaultKind)));
   const [font, setFontState] = useState(DEFAULT_FONT_FAMILY);
-  const [reducedEffects, setReducedEffectsState] = useState(() => getStored(REDUCED_EFFECTS_KEY, '') === '1');
+  // workbenchReducedEffects: `?reduced=1` in the workbench only, so the solid look can be photographed (always false in the app).
+  const [reducedEffects, setReducedEffectsState] = useState(() => getStored(REDUCED_EFFECTS_KEY, '') === '1' || workbenchReducedEffects());
   const [pagesSeeThrough, setPagesSeeThroughState] = useState(() => getStored(PAGES_SEE_THROUGH_KEY, '1') !== '0');
   // See the interface: a counter for consumers that read the theme back out of the DOM.
   const [themeApplied, setThemeApplied] = useState(0);

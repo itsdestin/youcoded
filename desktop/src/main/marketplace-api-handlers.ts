@@ -16,7 +16,7 @@ import { bindAccountDeps } from "./ipc/account";
 // WHY: Custom Error fields (MarketplaceApiError.status) are dropped by
 // structuredClone across the contextBridge. Returning a plain object preserves
 // the status code so the renderer can distinguish install-gate (403) from
-// generic errors (Task 7+).
+// generic errors.
 export type ApiResult<T> = { ok: true; value: T } | { ok: false; status: number; message: string };
 
 // WHY (2026-09-29 one-core R2): every request from a window is now ONE object ({ sessionId, text }, not (sessionId, text)) — the same object the phone sends, so one handler can serve both doors and two same-typed arguments can no longer be swapped unnoticed. tests/wire-shape-parity.test.ts checks these keys against preload's.

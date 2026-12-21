@@ -9,6 +9,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// WHY the version is read from desktop/package.json and never typed here (Destin, 2026-12-14: "i'd just like to stop
+// having to write/maintain the version number in different places"): that file is the one place the app's version
+// lives. The desktop build, the iPhone build (ios/build-resources.sh) and the About page read it too, and the release
+// and test-build workflows stamp it from the tag. versionCode stays here: it is a counter, not a version.
+val appVersionName: String = Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
+    .find(rootProject.file("desktop/package.json").readText())?.groupValues?.get(1)
+    ?: throw GradleException("desktop/package.json has no \"version\"")
+
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) load(FileInputStream(keystorePropertiesFile))
@@ -54,7 +62,7 @@ android {
         minSdk = 28
         targetSdk = 35
         versionCode = 21
-        versionName = "1.3.0"
+        versionName = appVersionName
         // WHY: the bundled programs (app/runtime/build-runtime.sh) are arm64 only, but ML Kit brings
         // native libs for all four ABIs, so the APK would advertise armeabi-v7a, x86 and x86_64 too and
         // install on phones it cannot run on. Filtering makes that honest at install time.
@@ -96,7 +104,7 @@ android {
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
             resValue("string", "app_name", "YouCoded Dev")
-            // Dev APK uses a different LocalBridgeServer port so it can run
+            // Dev APK uses a different backend bridge port so it can run
             // side-by-side with the released app (which binds 9901). Both apps
             // would otherwise collide on 127.0.0.1:9901 and the dev app's
             // WebView would hang forever on "Connecting...".
@@ -182,12 +190,9 @@ kotlin {
 
 // Auto-bundle the React UI into Android assets before APK packaging.
 //
-// Why: app/src/main/assets/web/ is entirely gitignored (since 2026-09-10 — a
-// tracked index.html from April used to sit there, referencing chunk hashes no
-// build produced and carrying the keyboard-overlay bug the live source had
-// fixed). scripts/build-web-ui.sh regenerates the whole folder before each APK
-// build. Skipping that step ships an APK with no index.html → file:// load
-// fails → blank WebView → black screen. Wiring the script as a preBuild
+// Why: app/src/main/assets/web/ is entirely gitignored (since 2026-09-10). scripts/build-web-ui.sh regenerates the whole folder before each APK
+// build. Skipping that step ships an APK with no index.html → the asset
+// loader has no page to serve → blank WebView → black screen. Wiring the script as a preBuild
 // dependency makes it impossible to forget.
 //
 // Cost: Gradle's input/output tracking skips this task entirely when nothing

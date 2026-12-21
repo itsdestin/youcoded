@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { useTheme } from '../state/theme-context';
 import { useChromeGeometry } from '../hooks/useChromeGeometry';
+import { getCapabilities } from '../platform';
+import { watchParticleGate } from './particle-gate';
 import {
   buildChromeClipPath,
   chromeEdgeFalloff,
@@ -9,6 +11,27 @@ import {
 
 interface Particle {
   x: number; y: number; speed: number; opacity: number; length: number; size: number;
+  /** A custom-image particle's picture, drawn once at its own size (see spriteFor). */
+  sprite?: HTMLCanvasElement; spriteOf?: HTMLImageElement;
+}
+
+// WHY a pre-drawn picture per particle (card #351, measured 2026-12-12): drawing a theme's SVG particle straight onto
+// the canvas makes the browser re-draw the vector image from scratch every time — 35 particles x 30 frames was ~1,000
+// SVG redraws a second, a steady load on the page. Each particle keeps a tiny bitmap of the image drawn once at that
+// particle's own size, and the frame only copies it, which looks the same.
+function spriteFor(p: Particle, img: HTMLImageElement): CanvasImageSource {
+  if (p.sprite && p.spriteOf === img) return p.sprite;
+  const px = Math.max(1, Math.ceil(p.size));
+  const sprite = document.createElement('canvas');
+  sprite.width = px;
+  sprite.height = px;
+  const sctx = sprite.getContext('2d');
+  // No 2D context (out of memory, a test DOM): draw the image directly, as before.
+  if (!sctx) return img;
+  sctx.drawImage(img, 0, 0, p.size, p.size);
+  p.sprite = sprite;
+  p.spriteOf = img;
+  return sprite;
 }
 
 function drawRain(
@@ -114,7 +137,9 @@ function drawCustom(
   const t = Date.now() * 0.001;
   for (const p of particles) {
     ctx.globalAlpha = p.opacity * getMul(p);
-    ctx.drawImage(img, p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+    const sprite = spriteFor(p, img);
+    if (sprite === img) ctx.drawImage(img, p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+    else ctx.drawImage(sprite, p.x - p.size / 2, p.y - p.size / 2);
     p.y -= p.speed * 0.5;
     p.x += Math.sin(t + p.length) * drift;
     if (p.y < -p.size) {
@@ -234,23 +259,16 @@ export default function ThemeEffects() {
       running = false;
       if (animRef.current !== null) { clearInterval(animRef.current); animRef.current = null; }
     };
-    // Pause the rAF when the window is hidden (minimized / fully occluded).
-    // Without this, themes that combine particles with chrome glassmorphism
-    // (e.g. halftone-dimension's panels-blur: 20) keep pegging the GPU copy
-    // engine 24/7: every particle frame invalidates the backdrop the chrome's
-    // backdrop-filter samples, forcing a re-blur on header / status bar /
-    // input bar even when no one is looking. visibilityState (not focus) is
-    // the right gate — it stays 'visible' when the app is on a secondary
-    // monitor, so particles still animate when the user can see them.
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') startAnim();
-      else stopAnim();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    if (document.visibilityState === 'visible') startAnim();
+    // Pause when the window is hidden (minimized / fully occluded) — themes that combine particles with chrome glass
+    // otherwise keep re-blurring the header, status bar and input bar 24/7 — AND, on desktop, while another app has
+    // focus (Destin, 2026-11-30: particles were ~a third of a core at idle; see particle-gate.ts).
+    // One still frame now, so a window opened behind another app (or a screenshot of an unfocused page) shows the
+    // particles held in place rather than none at all (fresh review, 2026-11-30).
+    draw();
+    const stopGate = watchParticleGate((run) => (run ? startAnim() : stopAnim()), getCapabilities().nativeWindows);
 
     return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
+      stopGate();
       stopAnim();
       if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
       window.removeEventListener('resize', resize);

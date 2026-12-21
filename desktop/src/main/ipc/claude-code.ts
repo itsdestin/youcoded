@@ -7,6 +7,7 @@
 // computer (a question for Destin in the R3-6 report). Android's own app refuses it; that is not this door.
 import { IPC } from '../../shared/backend-contract';
 import { installClaude, nodeRefusal } from '../prerequisite-installer';
+import { claudeSignIn } from '../claude-sign-in';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
 export const claudeCodeChannels: MainChannelDef[] = [
@@ -15,7 +16,12 @@ export const claudeCodeChannels: MainChannelDef[] = [
     handler: async (opts, ctx) => {
       const account = ctx.runtime?.claudeAccount ?? null;
       if (opts?.refresh) account?.invalidate();
-      return account ? account.status() : { state: 'unknown' as const };
+      const status = account ? await account.status() : { state: 'unknown' as const };
+      // WHY (bug): the card learns the end of a sign-in only from this reply. A login that ended with
+      // an error now says so here (an extra field; readers that ignore it are unaffected, and the
+      // phone/Android use this same channel), so the card can stop waiting and show Try again.
+      const signInFailed = claudeSignIn.lastFailure();
+      return signInFailed ? { ...status, signInFailed } : status;
     },
   }),
   // The installer's own { success, error } is the answer; the cached "not-installed" is dropped so the card re-reads it.
@@ -30,5 +36,20 @@ export const claudeCodeChannels: MainChannelDef[] = [
       ctx.runtime?.claudeAccount?.invalidate();
       return result;
     },
+  }),
+  // Sign in again (card #236). Reuses first launch's `claude auth login` (claude-sign-in.ts). `desktopOnly`: a VISITING
+  // phone is refused and told false (its card says "Sign in again from your host computer"); the Android app's own page
+  // is the backend's owner and is let through, as for first-run sign-in. A thrown sentence reaches the card as-is.
+  defineChannel({
+    name: IPC.CLAUDE_CODE_SIGN_IN, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: false },
+    handler: async (_p, ctx) => {
+      const account = ctx.runtime?.claudeAccount;
+      if (!account) return false;
+      return claudeSignIn.signIn(account);
+    },
+  }),
+  defineChannel({
+    name: IPC.CLAUDE_CODE_CANCEL_SIGN_IN, kind: 'handle', desktopOnly: true, refusal: { kind: 'reply', payload: false },
+    handler: () => claudeSignIn.cancel(),
   }),
 ];

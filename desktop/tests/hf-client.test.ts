@@ -19,6 +19,25 @@ describe('HfClient', () => {
     expect(hits).toEqual([{ repo: 'unsloth/Qwen3-14B-GGUF', downloads: 5000, likes: 100 }]);
   });
 
+  it('search drops pages Hugging Face labels as not chat, and keeps unlabelled ones', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ([
+        { id: 'unsloth/Qwen4-35B-A3B-GGUF', pipeline_tag: 'image-text-to-text' },
+        { id: 'unsloth/DeepSeek-V4-Flash-0731-GGUF' },                       // no label → kept
+        { id: 'ggml-org/gemma-4-E4B-it-GGUF', pipeline_tag: 'any-to-any' },
+        { id: 'handy-computer/whisper-large-v3-gguf', pipeline_tag: 'automatic-speech-recognition' },
+        { id: 'city96/FLUX.1-dev-gguf', pipeline_tag: 'text-to-image' },
+        { id: 'ggml-org/embeddinggemma-2-GGUF', pipeline_tag: 'feature-extraction' },
+        { id: 'QuantStack/Wan2.2-T2V-A14B-GGUF', pipeline_tag: 'text-to-video' },
+      ]),
+    })) as any;
+    const hits = await new HfClient(fetchMock).search('x');
+    expect(hits.map((h) => h.repo)).toEqual([
+      'unsloth/Qwen4-35B-A3B-GGUF', 'unsloth/DeepSeek-V4-Flash-0731-GGUF', 'ggml-org/gemma-4-E4B-it-GGUF',
+    ]);
+  });
+
   it('quantOptions: recursive tree → grouped quant options with lfs sha256', async () => {
     const fetchMock = vi.fn(async () => ({
       ok: true,

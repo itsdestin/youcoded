@@ -6,7 +6,7 @@ import { CLOUD_DEFAULT } from '../src/main/harness/capability-profile';
 import { makeSession, scriptModel, drainTurn } from './helpers/harness-fakes';
 
 describe('profile-driven driver behavior', () => {
-  it('a doomLoopThreshold of 2 trips after 2 identical calls (not 3)', async () => {
+  it('a doomLoopThreshold of 2 steers after 2 identical calls (not 3), without raising a question', async () => {
     let asks = 0;
     const session = makeSession({
       profile: { ...CLOUD_DEFAULT, doomLoopThreshold: 2 },
@@ -17,7 +17,8 @@ describe('profile-driven driver behavior', () => {
       ]),
     });
     await drainTurn(session, 'go');
-    expect(asks).toBe(1);
+    expect(asks).toBe(0);
+    expect(JSON.stringify((session as any).history)).toContain('Not run: this exact Glob call');
   });
 
   it('supportsTools:false attaches NO tools to the model', () => {

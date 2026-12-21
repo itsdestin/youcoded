@@ -1,7 +1,12 @@
 import { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
+import { pagesOffered } from '../components/pages/pages-offered';
+
 import type { SkillEntry, ChipConfig, CommandEntry } from '../../shared/types';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { plainMessage } from '../utils/ipc-error';
+
+/** The bundled plugin behind /page-builder (shared/bundled-plugins.ts). */
+const PAGES_PLUGIN_ID = 'wecoded-pages-plugin';
 
 interface SkillState {
   installed: SkillEntry[];
@@ -34,6 +39,8 @@ interface SkillContextValue extends SkillState, SkillActions {
   drawerSkills: SkillEntry[];
   /** Slash commands for the CommandDrawer — shown only in search mode. */
   drawerCommands: CommandEntry[];
+  /** Re-ask the backend for the slash-command list (project/user commands change). */
+  refreshCommands: () => void;
 }
 
 // localStorage key tracking which curated-default skill ids have already been
@@ -90,12 +97,17 @@ export function SkillProvider({ children }: { children: ReactNode }) {
       const toSeed = curated.filter(id => !seeded.includes(id));
       if (toSeed.length > 0) {
         const favSet = new Set(currentFavs);
+        // WHY: only ids that really ended up favorited count as seeded. A one-off write
+        // failure used to mark the id seeded anyway, so it was never retried.
+        const done: string[] = [];
         for (const id of toSeed) {
           if (!favSet.has(id)) {
-            try { await window.claude.skills.setFavorite(id, true); favSet.add(id); } catch {}
+            try { await window.claude.skills.setFavorite(id, true); favSet.add(id); done.push(id); } catch { /* benign: id stays unseeded, so the next load retries it */ }
+          } else {
+            done.push(id);
           }
         }
-        localStorage.setItem(SEEDED_KEY, JSON.stringify([...new Set([...seeded, ...toSeed])]));
+        localStorage.setItem(SEEDED_KEY, JSON.stringify([...new Set([...seeded, ...done])]));
         setFavorites(Array.from(favSet));
       } else {
         setFavorites(currentFavs);
@@ -137,17 +149,22 @@ export function SkillProvider({ children }: { children: ReactNode }) {
   // CommandDrawer itself so callers can apply category/search filters first.
   // The seed-favorites first-run logic still runs — it pre-populates the
   // favorites array so the drawer's Favorites section is non-empty on day 1.
-  const drawerSkills = useMemo(() => installed, [installed]);
+  // WHY one exception: where Pages are not offered (pages-offered.ts: the iPhone's first App Store version, card
+  // #90), the bundled /page-builder skill is left out, since everything it makes would have nowhere to show.
+  const drawerSkills = useMemo(
+    () => (pagesOffered() ? installed : installed.filter((s) => s.pluginName !== PAGES_PLUGIN_ID && s.id !== PAGES_PLUGIN_ID)),
+    [installed],
+  );
 
   // Stable references for pass-through IPC methods (no state dependencies)
   const getShareLink = useCallback((id: string) => window.claude.skills.getShareLink(id), []);
   const publish = useCallback((id: string) => window.claude.skills.publish(id), []);
 
   const value = useMemo<SkillContextValue>(() => ({
-    installed, favorites, chips, loadError, loading, drawerSkills, drawerCommands,
+    installed, favorites, chips, loadError, loading, drawerSkills, drawerCommands, refreshCommands: loadCommands,
     refreshInstalled, retryLoad, setFavorite: setFavoriteAction, setChips: setChipsAction,
     getShareLink, publish,
-  }), [installed, favorites, chips, loadError, loading, drawerSkills, drawerCommands,
+  }), [installed, favorites, chips, loadError, loading, drawerSkills, drawerCommands, loadCommands,
        refreshInstalled, retryLoad, setFavoriteAction, setChipsAction,
        getShareLink, publish]);
 

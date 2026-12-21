@@ -252,7 +252,7 @@ describe('the session pair — both sums always cover the same turns', () => {
   });
 
   // 2026-09-16 — closing the dilution finding
-  // (docs/active/investigations/2026-09-01-cost-self-check-dilutes-across-model-swap.md):
+  // (docs/archive/investigations/2026-09-01-cost-self-check-dilutes-across-model-swap.md):
   // the session sum stays quiet when a correctly-priced model ran most of the
   // turns, so the per-model pair is what catches the mis-priced one.
   it('reports a mis-priced model on its own even when the session sum agrees', () => {
@@ -490,7 +490,9 @@ describe('the session sum catches what no single turn could', () => {
     const turns = Array.from({ length: 8 }, () => ({ inTok: 3000, outTok: 100, cost: 0.00017 }));
     const usage = await sessionOfTurns(turns, { pricing: CHEAP });
     expect(usage).toHaveLength(8);
-    expect(usage[0].costUsd).toBeCloseTo(0.00034, 10);
+    // WHY the PROVIDER's figure (2026-12-18, plan §5): the turn's shown cost now prefers what the provider reported
+    // ($0.00017); our $0.00034 estimate is still what the self-check below compares against it.
+    expect(usage[0].costUsd).toBeCloseTo(0.00017, 10);
     // The bug this task is about: with only the per-turn check, this session
     // is silent forever despite being wrong by 100% on every single turn.
     expect(turnWarnings()).toHaveLength(0);

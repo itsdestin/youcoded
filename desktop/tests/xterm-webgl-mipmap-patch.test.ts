@@ -9,7 +9,7 @@
 // failed texture is "incomplete" and samples as opaque black, i.e. every glyph
 // draws as a solid black box. Re-uploading (the 619d064a heal) re-runs the same
 // failing call, so it cannot recover. Evidence and options:
-// youcoded-dev/docs/active/investigations/2026-08-27-terminal-black-glyphs-mipmap-driver.md
+// youcoded-dev/docs/archive/investigations/2026-08-27-terminal-black-glyphs-mipmap-driver.md
 //
 // Two layers are pinned:
 //   1. the pure transform, on the exact minified shapes of 0.19.0's CJS + ESM

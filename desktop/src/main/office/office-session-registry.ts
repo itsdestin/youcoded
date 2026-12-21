@@ -30,7 +30,7 @@ export async function initOfficeSessions(): Promise<ReturnType<typeof createSess
   return sessions;
 }
 
-// WHY a separate function, not main.ts try/catching initOfficeSessions() itself (fix round 2):
+// WHY a separate function, not main.ts try/catching initOfficeSessions() itself:
 // an unguarded mkdtemp() rejection (temp folder full, unwritable, or blocked by policy) at
 // main.ts's call site would abort the rest of app.whenReady() and launch with NO window — that
 // is a far worse failure than Office simply being unavailable. Wrapping it here also keeps the
@@ -52,7 +52,7 @@ export async function initOfficeSessionsSafely(): Promise<ReturnType<typeof crea
 // sessions — a token the protocol confines media reads to has to be the same token IPC
 // created — and one accessor is the one place that could change how it's constructed.
 //
-// WHY it can return null (fix round 2): initOfficeSessions() can fail, or cleanup can already
+// WHY it can return null: initOfficeSessions() can fail, or cleanup can already
 // have run (see cleanupOfficeSessions below) — either way there is no live registry to hand
 // out. A caller (Task 5's IPC) checks for null and answers "Office isn't available" instead of
 // this throwing into a handler that assumed a registry always exists.
@@ -65,7 +65,7 @@ export function getOfficeSessions(): ReturnType<typeof createSessions> | null {
 // random-suffixed name under os.tmpdir(), eventually reclaimed by OS temp cleanup) — losing
 // quit speed to guarantee its removal would not be.
 //
-// WHY reset state before removing (fix round 2): once this instance's base is going away,
+// WHY reset state before removing: once this instance's base is going away,
 // getOfficeSessions() must stop handing it out immediately — not just after the `rm` finishes
 // — so a caller that asks for the registry mid-quit gets null and never calls .open() on a
 // registry whose base is being deleted underneath it (office-sessions.ts's open() would
@@ -88,21 +88,21 @@ export async function cleanupOfficeSessions(): Promise<void> {
 // still started, not awaited, for the reason given on cleanupOfficeSessions above. main.ts
 // starts this early in shutdown and awaits it last, so the wait overlaps the other teardown.
 // A save still running at the cap is stopped and its file stays as it was; its edits stay in the
-// document's recovery journal (Task 8), which the next open of that file offers back.
+// document's recovery journal, which the next open of that file offers back.
 export async function quitOfficeSessions(capMs = 5_000): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([awaitIdle(), new Promise<void>((r) => (timer = setTimeout(r, capMs)))]).catch(() => {});
   clearTimeout(timer);
-  // WHY before the removal (fix round 1): from here on every new command is refused, and a
+  // WHY before the removal: from here on every new command is refused, and a
   // save still translating (the cap was hit) abandons its copy instead of replacing the file.
   stopOfficeCommands();
-  // Nor may a tidy-up of kept versions start now (Task 7): it would read and delete while the app goes.
+  // Nor may a tidy-up of kept versions start now: it would read and delete while the app goes.
   cancelAllPruning();
-  // WHY (fix round 2): if the cap was hit, a converter may still be running. Kill it so it
+  // WHY: if the cap was hit, a converter may still be running. Kill it so it
   // neither outlives the app nor keeps writing into folders being removed; its save then fails
   // and throws its private copy away, leaving the user's file as it was.
   killRunningConverters();
-  // All-saved recovery journals go; one with edits its file never got stays (Task 8). Capped: a
+  // All-saved recovery journals go; one with edits its file never got stays. Capped: a
   // wedged disk must not hold the quit — a journal left behind is only removed at its next open.
   await Promise.race([settleAllRecovery(), new Promise<void>((r) => (timer = setTimeout(r, 1_000)))]).catch(() => {});
   clearTimeout(timer);

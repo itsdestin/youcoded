@@ -1,4 +1,4 @@
-// Assembled ONCE per session (spec §2.2): the <env> values are a SNAPSHOT at
+// Assembled ONCE per session: the <env> values are a SNAPSHOT at
 // session start, labeled as such — the model uses tools for current state.
 // Byte-stable by construction; do NOT add anything that changes between turns.
 //
@@ -7,6 +7,7 @@
 // dir + .claude (async, for the context UI). Production now supplies the
 // asynchronously captured ancestor inventory; the sync reader remains for
 // legacy single-file callers and Claude Code context compatibility.
+import { canRunPrograms } from '../headless/host-bridge';
 import * as fs from 'fs';
 import * as path from 'path';
 import { execFile, execFileSync } from 'child_process';
@@ -48,14 +49,37 @@ function gitLine(branch: string, dirty: string): string {
   return `Git branch: ${branch}${dirty ? ` (${dirty.split('\n').length} uncommitted change(s))` : ' (clean)'}`;
 }
 
+// WHY: the old catch-all turned EVERY git failure into "not a repository", so a
+// fresh `git init` (no commits yet), a slow huge repo, or a huge change list made
+// the model think git was missing. Now only git's own "not a repository" failure
+// (exit 128 from the is-inside-work-tree probe) says that; other failures say
+// the state is unknown instead of claiming there is no git.
+const NOT_A_REPO = 'Git: not a repository';
+const GIT_UNKNOWN = 'Git: repository present (status could not be read)';
+// 64 MB: status on a tree with tens of thousands of changes overflows the 1 MB default.
+// WHY: git not installed (spawn ENOENT) means there is no usable repository
+// either; saying "repository present" would invite the model to run git commands
+// that cannot work. Exit 128 and a missing git binary both mean "no git here".
+function probeSaysNoRepo(e: unknown): boolean {
+  const { status, code } = e as { status?: unknown; code?: unknown };
+  return status === 128 || code === 128 || code === 'ENOENT';
+}
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+
 function gitSnapshot(cwd: string): string {
+  // stdio ignores stderr so a non-git cwd doesn't spam the main-process log
+  // with `fatal: not a repository`.
+  const run = (args: string[]) => execFileSync('git', ['-C', cwd, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  try { run(['rev-parse', '--is-inside-work-tree']); }
+  catch (e) { return probeSaysNoRepo(e) ? NOT_A_REPO : GIT_UNKNOWN; }
   try {
-    // stdio ignores stderr so a non-git cwd doesn't spam the main-process log
-    // with `fatal: not a repository`; stdout is still captured, catch still fires.
-    const branch = execFileSync('git', ['-C', cwd, 'rev-parse', '--abbrev-ref', 'HEAD'], { timeout: GIT_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
-    const dirty = execFileSync('git', ['-C', cwd, 'status', '--porcelain'], { timeout: GIT_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    // WHY symbolic-ref fallback: a repo with no commits has no HEAD to resolve,
+    // but it still has a branch name.
+    let branch: string;
+    try { branch = run(['rev-parse', '--abbrev-ref', 'HEAD']); } catch { branch = run(['symbolic-ref', '--short', 'HEAD']); }
+    const dirty = run(['status', '--porcelain']);
     return gitLine(branch, dirty);
-  } catch { return 'Git: not a repository'; }
+  } catch { return GIT_UNKNOWN; }
 }
 
 const execFileP = promisify(execFile);
@@ -72,12 +96,16 @@ const execFileP = promisify(execFile);
  * Kept separate from findProjectInstructions' walk, which is a few stats.
  */
 export async function gitSnapshotAsync(cwd: string): Promise<string> {
+  const run = async (args: string[]) => (await execFileP('git', ['-C', cwd, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, windowsHide: true })).stdout.trim();
+  // WHY: see NOT_A_REPO above — only git's exit 128 means "no repository".
+  try { await run(['rev-parse', '--is-inside-work-tree']); }
+  catch (e) { return probeSaysNoRepo(e) ? NOT_A_REPO : GIT_UNKNOWN; }
   try {
-    const run = async (args: string[]) => (await execFileP('git', ['-C', cwd, ...args], { timeout: GIT_TIMEOUT_MS, windowsHide: true })).stdout.trim();
-    const branch = await run(['rev-parse', '--abbrev-ref', 'HEAD']);
+    let branch: string;
+    try { branch = await run(['rev-parse', '--abbrev-ref', 'HEAD']); } catch { branch = await run(['symbolic-ref', '--short', 'HEAD']); }
     const dirty = await run(['status', '--porcelain']);
     return gitLine(branch, dirty);
-  } catch { return 'Git: not a repository'; }
+  } catch { return GIT_UNKNOWN; }
 }
 
 /** The root instruction file this cwd resolves to, if any: its absolute path and
@@ -200,9 +228,17 @@ export function assembleSystemPromptParts(i: PromptInputs): PromptPart[] {
       text: [
         ENV_OPEN,
         `Working directory: ${i.cwd}`,
-        `Platform: ${process.platform} (${process.arch})`,
+        // WHY (iPhone): process.platform there is "linux" (nodejs-mobile's own answer), which is false for the phone and
+        // sent the model after Linux habits. Say what the device really is.
+        canRunPrograms() ? `Platform: ${process.platform} (${process.arch})` : 'Platform: iPhone (iOS)',
+        // WHY said outright (2026-11-25, iPhone app): the model's habit is to reach for a shell or tell the person to run a
+        // command. Updated 2026-11-26: the iPhone now has a built-in shell (the Bash tool), but it is not a computer's, and
+        // nobody can install anything, so it still must not tell the person to run commands.
+        ...(canRunPrograms() ? [] : ['This device is an iPhone. The Bash tool is a built-in shell (about 80 commands plus git, node, python and network tools; no installs or sudo), and the person using it cannot run commands themselves: do not ask them to. Searching a big folder is faster with the Grep tool.']),
         `Date: ${new Date().toDateString()}`,
-        i.gitSnapshot ?? gitSnapshot(i.cwd),
+        // WHY (iPhone): the git line comes from starting the real `git` program, which an iPhone cannot do, so it would always
+        // say "not a repository" — wrong for a folder the built-in git can use. Say nothing rather than something false.
+        ...(canRunPrograms() ? [i.gitSnapshot ?? gitSnapshot(i.cwd)] : []),
         `YouCoded version: ${i.appVersion}`,
         '</env>',
       ].join('\n'),

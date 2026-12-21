@@ -12,14 +12,15 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { randomBytes } from 'crypto';
 import type { ShellRunView, ShellStopReason } from '../../shared/types';
-import { spillDirFor, sweepOldSpillFilesOnce } from './tools/spill-paths';
+import { canRunPrograms } from '../headless/host-bridge';
+import { spillDirFor, sweepOldSpillFilesOnce, writeSpillCapped, isSpillCapped } from './tools/spill-paths';
 import { ENV_SENTINEL, normalizeNewlines, stripAnsi, stripSentinelLines } from './tools/shell-text';
 import { RunningCalls } from './askpass/running-calls';
 import { forgetOnCallExit } from './askpass/admin-forget';
 import { OWNER } from './specialists/delegation-ledger';
 import { groupAlive, judgeOrphan, processStartStamp, type PersistedShellRun, type ShellPersistence } from './shell-sidecar';
 
-/** Explicit background starts allowed at once (spec §3.6). Hand-offs never count (D5). */
+/** Explicit background starts allowed at once. Hand-offs never count (D5). */
 export const MAX_EXPLICIT_RUNNING = 5;
 /** Lines kept main-side per run — enough for the 50-line finished notice with margin. */
 export const RING_LINES = 200;
@@ -30,13 +31,13 @@ export const RING_LINES = 200;
 export const EXIT_DRAIN_GRACE_MS = 200;
 /** Lines sent to the card per 'change' event (review G: the wire is a phone on cellular). */
 export const WIRE_TAIL_LINES = 40;
-/** Lines quoted in the finished notice (spec §4.4). */
+/** Lines quoted in the finished notice. */
 export const NOTICE_TAIL_LINES = 50;
-/** SIGTERM first, SIGKILL this long after (spec §5.2). */
+/** SIGTERM first, SIGKILL this long after. */
 export const TERM_GRACE_MS = 2_000;
-/** How long KillShell waits for the exit before reporting (spec §4.3). */
+/** How long KillShell waits for the exit before reporting. */
 export const KILL_WAIT_MS = 5_000;
-/** ≤4 'change' events per second per run (spec §5.1). */
+/** ≤4 'change' events per second per run. */
 export const CHANGE_DEBOUNCE_MS = 250;
 /** How long a run may go before the model is told it is STILL running — once
  *  at each mark, as a plain notice at the next idle boundary (the same lane a
@@ -74,6 +75,9 @@ export interface ShellRun {
   tail: string[];
   /** The unterminated final line, if any. */
   partial: string;
+  /** Raw end of the previous pipe chunk held back because it may be half of a
+   *  colour/title code or a lone \r (CRLF split across chunks). */
+  rawCarry?: string;
   /** Where the previous BashOutput read ended (byte offset into the log). */
   lastReadBytes: number;
   /** persistent_env was requested on the call that got handed off: unlink the
@@ -105,6 +109,12 @@ export interface ShellRun {
   exited: Promise<void>;
   // internals
   resolveExited: () => void;
+  /** Total lines ever pushed to `tail` (counts lines the ring has since dropped). */
+  lineSeq: number;
+  /** lineSeq at the moment the log file hit its size cap (-1 = not capped). */
+  capSeq: number;
+  /** lineSeq up to which BashOutput has already handed out ring lines. */
+  ringReadSeq: number;
   logPending: number;
   logWaiters: Array<() => void>;
   logDone: Promise<void> | null;
@@ -193,6 +203,15 @@ export async function persistedRunViews(records: PersistedShellRun[]): Promise<S
   return out;
 }
 
+/** What the iPhone build plugs in: runs one command in the app's built-in shell and returns a child-process-shaped
+ *  handle (stdout, stderr, kill(), exitCode, signalCode, 'exit' then 'close'; no pid). */
+export type InAppSpawner = (command: string, opts: SpawnOptions) => ChildProcess;
+let inAppSpawner: InAppSpawner | null = null;
+/** Called once by the iPhone backend at start-up (ios/runtime/shell/register.ts). Nothing on desktop or Android calls it. */
+export function setInAppSpawner(fn: InAppSpawner | null): void {
+  inAppSpawner = fn;
+}
+
 /** spawn() in its own process group on POSIX. Why: a plain spawn puts the
  *  shell in OUR group, so a kill reaches only the outer bash and a `node` it
  *  started lives on (spec §1 — today's Escape orphans grandchildren). Windows
@@ -206,6 +225,14 @@ export async function persistedRunViews(records: PersistedShellRun[]): Promise<S
 export function spawnDetached(cmd: string, args: string[], opts: SpawnOptionsWithoutStdio): ChildProcessWithoutNullStreams;
 export function spawnDetached(cmd: string, args: string[], opts: SpawnOptions): ChildProcess;
 export function spawnDetached(cmd: string, args: string[], opts: SpawnOptions): ChildProcess {
+  // WHY (iPhone app, card #89): an iPhone may not start any program, so a command there runs inside the app's own
+  // built-in shell instead. That shell is not part of this (desktop) code: the iPhone build hands it in through
+  // setInAppSpawner (ios/runtime/shell/). Everything else — time limits, background runs, the Stop button — keeps
+  // using this one function, so it needs no iPhone version. The last argument is the command text, as with `bash -c`.
+  if (!canRunPrograms()) {
+    if (!inAppSpawner) throw new Error('this device has no way to run commands');
+    return inAppSpawner(args[args.length - 1] ?? '', opts) as ChildProcessWithoutNullStreams;
+  }
   return spawn(cmd, args, { ...opts, windowsHide: true, detached: process.platform !== 'win32' });
 }
 
@@ -215,7 +242,12 @@ export function spawnDetached(cmd: string, args: string[], opts: SpawnOptions): 
  *  immediately — callers that need the exit await `run.exited`. */
 export function killTree(child: ChildProcess, opts: { graceMs?: number } = {}): void {
   const pid = child.pid;
-  if (!pid) return;
+  if (!pid) {
+    // WHY (iPhone): the built-in shell has no process id; ending its worker thread (child.kill()) is the whole kill.
+    // Only on a device that cannot run programs: elsewhere a missing pid means "never started", where nothing is done.
+    if (!canRunPrograms()) { try { child.kill(); } catch { /* benign: the command had already finished, so there is nothing left to stop */ } }
+    return;
+  }
   if (process.platform === 'win32') {
     try {
       const tk = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
@@ -404,7 +436,7 @@ export class ShellRegistry extends EventEmitter {
     }
   }
 
-  /** Hand-off (spec §5.5): the same process bash.ts already spawned, adopted
+  /** Hand-off: the same process bash.ts already spawned, adopted
    *  in place. Never refused — a working build is not killed over a
    *  bookkeeping number (D5). */
   adopt(spec: ShellAdoptSpec): ShellRun {
@@ -447,7 +479,7 @@ export class ShellRegistry extends EventEmitter {
       // bare delivery (RunningCalls.hasGranted), which says nothing about
       // whether sudo actually took it.
       admin: this.acceptedToolCallIds.has(spec.toolUseId),
-      reported: false, exited, resolveExited, logPending: 0, logWaiters: [], logDone: null, changeTimer: null,
+      reported: false, exited, resolveExited, lineSeq: 0, capSeq: -1, ringReadSeq: 0, logPending: 0, logWaiters: [], logDone: null, changeTimer: null,
       longRunTimers: [],
     };
     // admin-password design §2.3: registered here for BOTH start() (a fresh
@@ -474,7 +506,13 @@ export class ShellRegistry extends EventEmitter {
     // half of a handed-off log carries colour codes while everything after it
     // is clean, and the model's first BashOutput reads `\x1b[1m\x1b[30m RUN`.
     if (spec.seedLog && !spec.logStream) this.writeLog(run, stripAnsi(normalizeNewlines(spec.seedLog)));
-    if (spec.recent) this.ingest(run, spec.recent, false);
+    if (spec.recent) {
+      this.ingest(run, spec.recent, false);
+      // WHY: seedLog already wrote this text to the log, so a trailing \r or half colour
+      // code held back from it must not be glued onto the first live chunk (it would
+      // add a stray blank line at the hand-off seam).
+      run.rawCarry = '';
+    }
     this.runs.set(shellId, run);
     // D2: record the start at once; the process-identity stamp follows (async) so
     // a later restart can tell a surviving group from a reused pid (D3).
@@ -484,6 +522,11 @@ export class ShellRegistry extends EventEmitter {
         if (stamp && run.status === 'running') { run.procStart = stamp; this.persist(run, true); }
       });
     }
+    // WHY: decode as a stream so a multi-byte character (accent, CJK, emoji) cut by a
+    // pipe chunk boundary stays whole, instead of becoming two replacement marks in the
+    // log, tail and notice. Optional call: already-decoded handed-off streams and test doubles.
+    spec.child.stdout?.setEncoding?.('utf8');
+    spec.child.stderr?.setEncoding?.('utf8');
     spec.child.stdout?.on('data', (d) => this.ingest(run, String(d), true));
     spec.child.stderr?.on('data', (d) => this.ingest(run, String(d), true));
     spec.child.on('error', (err) => {
@@ -521,10 +564,15 @@ export class ShellRegistry extends EventEmitter {
   private writeLog(run: ShellRun, text: string): void {
     if (run.logDone || run.logStream.destroyed) return;
     run.logPending += 1;
-    run.logStream.write(text, () => {
+    // WHY capped: an endless command must not fill the disk or queue unwritten
+    // output in memory. Once capped the file stops; BashOutput then reads new
+    // output from the in-memory ring instead (see readOnce).
+    const r = writeSpillCapped(run.logStream, text, () => {
       run.logPending -= 1;
       if (run.logPending === 0) { const w = run.logWaiters.splice(0); for (const fn of w) fn(); }
     });
+    if (r === 'dropped') run.logPending -= 1; // nothing was queued, so nothing to wait for
+    else if (r === 'marker') run.capSeq = run.lineSeq;
   }
 
   /** Resolves once every write issued so far is on disk — what makes a
@@ -536,6 +584,14 @@ export class ShellRegistry extends EventEmitter {
   }
 
   private ingest(run: ShellRun, raw: string, live: boolean): void {
+    // WHY: a pipe chunk can end inside a colour code (ESC[3 | 1m) or between the \r
+    // and \n of a Windows line ending. Stripping each chunk alone left junk like "[3"
+    // in the log and turned CRLF into two newlines. Hold that unfinished end back
+    // and glue it to the next chunk (capped so odd output cannot grow it unbounded).
+    raw = (run.rawCarry ?? '') + raw;
+    const cut = /(?:\x1b\[[0-9;?]*[ -/]*|\x1b\][^\x07\x1b]*\x1b?|\x1b|\r)$/.exec(raw);
+    run.rawCarry = cut && cut[0].length <= 512 ? cut[0] : '';
+    if (run.rawCarry) raw = raw.slice(0, raw.length - run.rawCarry.length);
     const text = stripAnsi(normalizeNewlines(raw));
     if (live) this.writeLog(run, text);
     const lines = (run.partial + text).split('\n');
@@ -543,7 +599,7 @@ export class ShellRegistry extends EventEmitter {
     // A single line with no newline in sight (minified JSON, a base64 blob)
     // would otherwise sit in memory unbounded — flush it as a line instead.
     if (run.partial.length > MAX_PARTIAL_CHARS) { lines.push(run.partial); run.partial = ''; }
-    for (const line of lines) run.tail.push(line);
+    for (const line of lines) { run.tail.push(line); run.lineSeq++; }
     if (run.tail.length > RING_LINES) run.tail.splice(0, run.tail.length - RING_LINES);
     if (live) this.scheduleChange(run);
   }
@@ -569,7 +625,12 @@ export class ShellRegistry extends EventEmitter {
       if (code !== null) run.exitCode = code;
       else if (signal) run.signal = signal;
     }
-    if (run.partial) { run.tail.push(run.partial); run.partial = ''; if (run.tail.length > RING_LINES) run.tail.shift(); }
+    // WHY: output is over, so a held-back lone \r is a real line break; an unfinished
+    // colour code is dropped rather than shown as junk.
+    if (run.rawCarry === '\r') this.ingest(run, '\n', true);
+    run.rawCarry = '';
+    // WHY: lineSeq counts every line ever pushed so the capped-log fallback can tell new ring lines from old.
+    if (run.partial) { run.tail.push(run.partial); run.lineSeq++; run.partial = ''; if (run.tail.length > RING_LINES) run.tail.shift(); }
     const logClosed = new Promise<void>((res) => {
       if (run.logStream.destroyed) return res();
       run.logStream.end(() => res());
@@ -643,6 +704,11 @@ export class ShellRegistry extends EventEmitter {
       pid: run.child.pid, procStart: run.procStart, ownerInstance: OWNER.instanceId,
     }, urgent);
   }
+
+  /** WHY (card #220 item 3): the saved list loads in the background right after a chat reopens. The
+   *  assistant's BashOutput/KillShell lookups await this first, so a question asked in that first moment
+   *  sees the saved commands instead of answering "No background command". Resolved (never rejects). */
+  restoreReady: Promise<void> = Promise.resolve();
 
   private restoredView(r: RestoredRun): ShellRunView { return persistedToView(r.rec); }
 
@@ -794,6 +860,19 @@ export class ShellRegistry extends EventEmitter {
       if (fh !== undefined) { try { await fh.close(); } catch { /* already closed */ } }
     }
     run.lastReadBytes = size;
+    // WHY: once the log file is full it stops growing, so the file read above
+    // sees nothing new. Serve what the process printed since from the ring
+    // (most recent RING_LINES) so a long-running command does not look silent.
+    if (isSpillCapped(run.logStream)) {
+      const from = Math.max(run.capSeq, run.ringReadSeq);
+      const have = run.tail.length;
+      const newCount = run.lineSeq - from;
+      if (newCount > 0) {
+        if (newCount > have) truncated = true;
+        text += run.tail.slice(have - Math.min(newCount, have)).join('\n') + '\n';
+      }
+      run.ringReadSeq = run.lineSeq;
+    }
     return { run, text: stripSentinelLines(text), truncated };
   }
 

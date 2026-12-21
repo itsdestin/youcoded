@@ -48,6 +48,10 @@ export interface ProviderConfig {
   baseUrl?: string;       // openai-compatible + overrides
   secretRef?: string;     // pointer into the userData secrets store; never the key itself
   enabled: boolean;
+  /** How the key got here (card #236): 'key' = pasted in the key window, 'browser' = "Sign in with
+   *  OpenRouter". Lets the sign-in card offer only the way the person used. Absent on connections
+   *  made before the app recorded it (both ways are then offered). */
+  connectedVia?: 'key' | 'browser';
 }
 
 /** True when a custom endpoint's address points at this computer — Ollama,
@@ -82,6 +86,11 @@ export interface CatalogModel {
   maxOutputTokens?: number;
   supportsTools?: boolean;
   supportsReasoning?: boolean;
+  /** What the catalog says about HOW the model thinks: which levels it accepts, its default, whether
+   *  thinking can be switched off (harness/reasoning/facts.ts). Absent = the source did not say;
+   *  the harness then sends nothing about thinking. Kept from data already downloaded, where it used
+   *  to be reduced to the yes/no flag above. */
+  reasoning?: import('./reasoning-types').ReasoningFacts;
   // Whether this catalog row's model accepts image input, per the SOURCE's own
   // modality data. Two sources publish it, both under the same name
   // `architecture.input_modalities`: OpenRouter's /models (see
@@ -99,7 +108,9 @@ export interface CatalogModel {
    *  not every provider publishes them; absent means "not published", never
    *  "free" (see the catalog's never-guess rule). Modelling them is what keeps
    *  the session-cost chip from over-reporting a cached session (spec §5). */
-  pricing?: { in: number; out: number; cacheRead?: number; cacheWrite?: number };
+  pricing?: { in: number; out: number; cacheRead?: number; cacheWrite?: number;
+    /** Long-prompt rates (models.dev `context_over_200k`): apply when one request's whole prompt exceeds aboveTokens. */
+    tiers?: { aboveTokens: number; in: number; out: number; cacheRead?: number; cacheWrite?: number }[] };
   // Local-engine models only (Plan B/C). fit is Plan C's estimator; Plan B
   // fills sizeBytes/quant('unknown')/installed(true) from the cache scan.
   local?: { sizeBytes: number; quant: string; installed: boolean; fit?: 'fits' | 'tight' | 'too-large';

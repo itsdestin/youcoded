@@ -1,11 +1,12 @@
 // The stall profiler keeps rolling CPU profiles in memory and writes them only when a 2 s+ stall is reported
 // (2026-10-22 freeze hunt). Pins: nothing written without a stall, the file carries the stall's timestamp,
 // the file cap, and the off switch.
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import inspector from 'node:inspector';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { StallProfiler, startStallProfiler, stallProfilerDisabled } from '../src/main/stall-profiler';
+import { StallProfiler, startStallProfiler, stallProfilerDisabled, sliceProfile } from '../src/main/stall-profiler';
 
 const spin = (ms: number) => { const t = Date.now(); while (Date.now() - t < ms) { /* busy */ } };
 let dirs: string[] = [];
@@ -105,4 +106,105 @@ describe('StallProfiler', () => {
     expect(merged.map((x: any) => x.ms)).toEqual([2100, 2600]);
     for (const n of lists) expect(fs.existsSync(path.join(dir, n.replace('.stalls.json', '')))).toBe(true);
   });
+
+  // Restarting V8's profiler blocks the main thread (Profiler.start re-logs all compiled code: 50-170 ms measured),
+  // so the recorder must not cause the stalls it records: no restart inside ten minutes when nothing stalls.
+  it('does not restart the profiler more than once in ten minutes while nothing stalls', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const post = vi.spyOn(inspector.Session.prototype, 'post');
+    try {
+      const p = new StallProfiler({ dir: tmp() });
+      p.start();
+      const startsAfterBoot = post.mock.calls.filter((c) => (c[0] as string) === 'Profiler.start').length;
+      vi.advanceTimersByTime(9 * 60_000);
+      expect(post.mock.calls.filter((c) => (c[0] as string) === 'Profiler.start').length).toBe(startsAfterBoot);
+      vi.advanceTimersByTime(60_000);
+      expect(post.mock.calls.filter((c) => (c[0] as string) === 'Profiler.start').length).toBe(startsAfterBoot + 1);
+      await p.stop();
+    } finally { post.mockRestore(); vi.useRealTimers(); }
+  });
+
+  it('a saved profile keeps only the samples around the stall, with recounted hits', () => {
+    // 600 samples one second apart (profile clock in microseconds), window closed at wall time 1,000,000 ms.
+    // Tree: root 0 → 1, 2, 3; samples alternate 1/2 except the first 100 (node 3, early, outside the slice).
+    const samples = Array.from({ length: 600 }, (_, i) => (i < 100 ? 3 : (i % 2) + 1));
+    const profile = { nodes: [{ id: 0, children: [1, 2, 3] }, { id: 1, hitCount: 250 }, { id: 2, hitCount: 250 }, { id: 3, hitCount: 100 }], startTime: 0, endTime: 600e6, samples, timeDeltas: samples.map(() => 1e6) };
+    const end = 1_000_000;
+    const cut = sliceProfile(profile, end, end - 40_000, end - 10_000);   // the 30 s ending 10 s before the window closed
+    expect(cut.samples.length).toBe(31);
+    expect(cut.timeDeltas[0]).toBe(0);
+    expect(cut.endTime - cut.startTime).toBe(30e6);
+    expect(cut.nodes.reduce((n, x) => n + (x.hitCount ?? 0), 0)).toBe(31);
+    // Nodes the slice never uses are dropped, ancestors kept, and children lists follow.
+    expect(cut.nodes.map((n) => n.id).sort()).toEqual([0, 1, 2]);
+    expect(cut.nodes.find((n) => n.id === 0)!.children).toEqual([1, 2]);
+    // A range that matches nothing keeps the whole window rather than losing it.
+    expect(sliceProfile(profile, end, 0, 1).samples.length).toBe(600);
+  });
+
+  // 140-350 ms stalls locked to a timer ran hundreds of times an hour and no profile ever named them. One per 10 minutes is
+  // noted and saved at the NEXT scheduled rotation (no extra profiler restart, which would itself stall).
+  it('saves one short stall per ten minutes at the next scheduled rotation, under its own small cap', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const dir = tmp();
+    let clock = Date.parse('2026-11-28T10:00:00Z');
+    // maxFiles 2: with one shared cap, three short samples would have evicted the long freeze's profile.
+    const p = new StallProfiler({ dir, now: () => clock, windowMs: 60_000, maxFiles: 2 });
+    try {
+      p.start();
+      // A long freeze's profile exists first; short samples must never push it out.
+      await p.onStall(clock, 3000);
+      for (let i = 0; i < 6; i++) {
+        clock += 10 * 60_000;
+        p.onShortStall(clock, 400);
+        p.onShortStall(clock + 1000, 350);           // a second one inside the ten minutes is ignored
+        vi.advanceTimersByTime(60_000);              // the scheduled rotation saves it
+        await p.stop().catch(() => {}); p.start();   // flush pending writes, keep going
+      }
+      const names = fs.readdirSync(dir).filter((n) => n.endsWith('.cpuprofile'));
+      const shorts = names.filter((n) => n.startsWith('short-stall-'));
+      expect(shorts).toHaveLength(3);
+      expect(shorts.every((n) => n.endsWith('-400ms.cpuprofile'))).toBe(true);
+      expect(names.some((n) => n.startsWith('stall-') && n.includes('3000ms'))).toBe(true);
+      // Under 120 ms is never noted; a 2 s+ stall belongs to onStall.
+      clock += 10 * 60_000;
+      p.onShortStall(clock, 110);
+      vi.advanceTimersByTime(60_000);
+      await p.stop();
+      expect(fs.readdirSync(dir).filter((n) => n.includes('110ms'))).toEqual([]);
+    } finally { await p.stop().catch(() => {}); vi.useRealTimers(); }
+  });
+
+  it('notes at most one short stall per ten minutes, even after the last one was saved', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const dir = tmp();
+    let clock = Date.parse('2026-11-28T12:00:00Z');
+    const p = new StallProfiler({ dir, now: () => clock, windowMs: 60_000 });
+    try {
+      p.start();
+      clock += 5000; p.onShortStall(clock, 400);
+      clock += 60_000; vi.advanceTimersByTime(60_000);   // saved at this rotation
+      clock += 2 * 60_000; p.onShortStall(clock, 500);    // three minutes after the first: too soon
+      clock += 60_000; vi.advanceTimersByTime(60_000);
+      await p.stop();
+      const shorts = fs.readdirSync(dir).filter((n) => n.startsWith('short-stall-') && n.endsWith('.cpuprofile'));
+      expect(shorts).toHaveLength(1);
+      expect(shorts[0]).toMatch(/-400ms\.cpuprofile$/);
+    } finally { await p.stop().catch(() => {}); vi.useRealTimers(); }
+  });
+
+  it('ignores a short stall that ends right after a rotation (most likely the profiler restart itself)', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const dir = tmp();
+    let clock = Date.parse('2026-11-28T13:00:00Z');
+    const p = new StallProfiler({ dir, now: () => clock, windowMs: 60_000 });
+    try {
+      p.start();
+      clock += 500; p.onShortStall(clock, 150);           // 0.5 s into the window
+      clock += 60_000; vi.advanceTimersByTime(60_000);
+      await p.stop();
+      expect(fs.existsSync(dir) ? fs.readdirSync(dir).filter((n) => n.startsWith('short-stall-')) : []).toEqual([]);
+    } finally { await p.stop().catch(() => {}); vi.useRealTimers(); }
+  });
 });
+

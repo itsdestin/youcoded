@@ -1317,3 +1317,91 @@ describe('remote-shim — telling an out-of-date computer from an unreachable on
     expect(await computerAnswers('ws://100.64.0.5:9900/ws', 20)).toBe(false);
   });
 });
+
+// iPhone lifecycle fix (backend F-2): the phone's OWN backend. After ~16 s of it being unreachable the page used to give up for
+// good, with no banner; wake and online were skipped for it. Now it keeps trying, retries at once on wake, and says "reconnecting".
+describe('remote-shim — the phone\'s own backend dropping', () => {
+  isolateGlobals();
+
+  class FakeWebSocket {
+    static instances: FakeWebSocket[] = [];
+    static OPEN = 1;
+    static CONNECTING = 0;
+    readyState = FakeWebSocket.CONNECTING;
+    sent: string[] = [];
+    onopen: (() => void) | null = null;
+    onmessage: ((e: { data: string }) => void) | null = null;
+    onclose: ((e: { code: number; reason: string }) => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(public url: string) { FakeWebSocket.instances.push(this); }
+    send(data: string) { if (this.readyState !== FakeWebSocket.OPEN) throw new Error('not open'); this.sent.push(data); }
+    close(code = 1000, reason = '') { if (this.readyState === 3) return; this.readyState = 3; this.onclose?.({ code, reason }); }
+    open() { this.readyState = FakeWebSocket.OPEN; this.onopen?.(); }
+    receive(msg: any) { this.onmessage?.({ data: JSON.stringify(msg) }); }
+  }
+
+  let shim: typeof import('../src/renderer/remote-shim');
+  let doc: EventTarget & { visibilityState: string };
+  let phases: string[];
+  const latest = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+
+  beforeEach(async () => {
+    vi.resetModules();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    FakeWebSocket.instances = [];
+    const g = globalThis as any;
+    const target = new EventTarget();
+    g.WebSocket = FakeWebSocket;
+    g.window = globalThis;
+    g.addEventListener = target.addEventListener.bind(target);
+    g.removeEventListener = target.removeEventListener.bind(target);
+    g.dispatchEvent = target.dispatchEvent.bind(target);
+    g.location = { protocol: 'file:', host: '', search: '?bridgeToken=tok' };
+    doc = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+    g.document = doc;
+    const store: Record<string, string> = {};
+    g.localStorage = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; }, removeItem: (k: string) => { delete store[k]; } };
+    shim = await import('../src/renderer/remote-shim');
+    shim.installShim();
+    phases = [];
+    (globalThis as any).claude.on.remoteConversationStatus((s: any) => phases.push(s.phase));
+    const p = shim.connect('android-local', false);
+    latest().open();
+    latest().receive({ type: 'auth:ok', platform: 'ios' });
+    await p;
+  });
+  afterEach(() => { vi.useRealTimers(); delete (globalThis as any).WebSocket; delete (globalThis as any).document; });
+
+  it('keeps retrying well past the old 16 s limit and recovers when the backend returns', async () => {
+    latest().close(1006);
+    // Every attempt fails to connect for two minutes.
+    for (let i = 0; i < 12; i++) { await vi.advanceTimersByTimeAsync(15_000); latest().close(1006); }
+    const before = FakeWebSocket.instances.length;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(FakeWebSocket.instances.length).toBeGreaterThan(before);   // still trying
+    latest().open();
+    latest().receive({ type: 'auth:ok', platform: 'ios' });
+    await Promise.resolve();
+    expect(FakeWebSocket.instances.length).toBeGreaterThan(5);
+  });
+
+  it('waking or coming online retries at once instead of waiting out the backoff', async () => {
+    latest().close(1006);
+    await vi.advanceTimersByTimeAsync(0);
+    const before = FakeWebSocket.instances.length;
+    shim.checkConnectionAfterWake();
+    expect(FakeWebSocket.instances.length).toBe(before + 1);
+  });
+
+  it('says "reconnecting" while it is down and clears it when it is back', async () => {
+    latest().close(1006);
+    expect(phases).toContain('reconnecting');
+    await vi.advanceTimersByTimeAsync(600);
+    latest().open();
+    latest().receive({ type: 'auth:ok', platform: 'ios' });
+    await Promise.resolve();
+    expect(phases[phases.length - 1]).toBe('complete');
+    // Never the computer-copy phases.
+    expect(phases).not.toContain('restoring');
+  });
+});

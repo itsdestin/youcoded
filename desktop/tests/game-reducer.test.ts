@@ -26,7 +26,7 @@ describe('gameReducer — presence (account-keyed)', () => {
     // The platform layer's renderer-reload replay re-emits a synthetic
     // 'connected' to ALL windows when any one of them reconnects — a second
     // window mid-game must not be yanked back to the lobby.
-    for (const screen of ['waiting', 'joining', 'playing', 'game-over'] as const) {
+    for (const screen of ['waiting', 'joining', 'playing'] as const) {
       const next = gameReducer({ ...createInitialGameState(), screen }, { type: 'PARTY_CONNECTED', username: 'Alice' });
       expect(next.screen).toBe(screen);
       expect(next.connected).toBe(true);
@@ -301,5 +301,49 @@ describe('PRESENCE_HIDDEN_BLOCKED', () => {
     const blocked = gameReducer({ ...createInitialGameState(), connected: true }, { type: 'PRESENCE_HIDDEN_BLOCKED', why: 'unreachable' });
     expect(blocked).toMatchObject({ connected: false, partyError: null, hiddenBlocked: 'unreachable', onlineUsers: [] });
     expect(gameReducer(blocked, { type: 'PARTY_CONNECTED', username: 'Me' }).hiddenBlocked).toBeNull();
+  });
+});
+
+// B-6: when the OPPONENT asks for a rematch first, that must not look like OUR request —
+// otherwise our button greys out ("Rematch requested") and we can never accept.
+describe('rematch flags', () => {
+  it('opponent asking sets only opponentWantsRematch, not our own rematchRequested', () => {
+    const s = gameReducer(createInitialGameState(), { type: 'OPPONENT_REMATCH_REQUESTED' });
+    expect(s.opponentWantsRematch).toBe(true);
+    expect(s.rematchRequested).toBe(false);
+  });
+
+  it('our own request sets only rematchRequested', () => {
+    const s = gameReducer(createInitialGameState(), { type: 'REMATCH_REQUESTED' });
+    expect(s.rematchRequested).toBe(true);
+    expect(s.opponentWantsRematch).toBe(false);
+  });
+
+  it('the next game clears a pending opponent request', () => {
+    const asked = gameReducer(createInitialGameState(), { type: 'OPPONENT_REMATCH_REQUESTED' });
+    const next = gameReducer(asked, { type: 'GAME_START', seat: 0, opponent: 'Bob', play: {} as never, turnSeat: 0 });
+    expect(next.opponentWantsRematch).toBe(false);
+  });
+});
+
+describe('gameReducer — server ended the room', () => {
+  it('records the reason on a room screen and keeps the screen, so Back can clean up', () => {
+    for (const screen of ['waiting', 'joining', 'playing'] as const) {
+      const next = gameReducer({ ...createInitialGameState(), screen }, { type: 'ROOM_ENDED', message: 'why' });
+      expect(next.roomEnded).toBe('why');
+      expect(next.screen).toBe(screen);
+    }
+  });
+
+  it('leaves the win/lose screen alone when the finished room is later closed for idling', () => {
+    const next = gameReducer({ ...createInitialGameState(), screen: 'game-over' }, { type: 'ROOM_ENDED', message: 'why' });
+    expect(next.roomEnded).toBeNull();
+    expect(next.screen).toBe('game-over');
+  });
+
+  it('ignores a late close once the player is back in the lobby, and leaving clears it', () => {
+    expect(gameReducer({ ...createInitialGameState(), screen: 'lobby' }, { type: 'ROOM_ENDED', message: 'why' }).roomEnded).toBeNull();
+    const ended = gameReducer({ ...createInitialGameState(), screen: 'playing' }, { type: 'ROOM_ENDED', message: 'why' });
+    expect(gameReducer(ended, { type: 'RETURN_TO_LOBBY' }).roomEnded).toBeNull();
   });
 });

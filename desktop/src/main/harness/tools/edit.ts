@@ -121,7 +121,11 @@ const NORMALISED_MATCH_NOTE =
 // Hoisted out of defineTool so editLocked (below) can be typed from it.
 const EDIT_INPUT = z.object({
   file_path: z.string().describe('Absolute or workspace-relative path of the file to edit'),
-  old_string: z.string().describe(
+  // WHY .min(1) (2026-12-07 harness review): an EMPTY old_string with replace_all
+  // made `split('')` match between every character, so "abc" became "aXbXc" and
+  // the file was silently destroyed while the result said "Edited". Creating or
+  // overwriting a file whole is Write's job.
+  old_string: z.string().min(1, 'old_string must not be empty; use Write to create or replace a whole file').describe(
     'The exact text to replace. Must match exactly once in the file (or pass replace_all). '
     + 'Do NOT include the line-number prefix that Read prints (the number and the tab after it) — '
     + 'copy only the text after the tab. Keep it minimal: usually 1-3 lines, just enough to be unique.',
@@ -168,7 +172,7 @@ export const EditTool = defineTool({
 async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): Promise<ToolResultPayload> {
     const abs = resolveP(args.file_path, ctx.cwd);
     const canonical = canonicalize(args.file_path, ctx.cwd);
-    // Read-before-edit gate (spec §2.3): the single rule that prevents blind overwrites.
+    // Read-before-edit gate: the single rule that prevents blind overwrites.
     const readFingerprint = ctx.readRegistry.get(canonical);
     if (readFingerprint === undefined) {
       // Says WHICH tools satisfy the gate and why a shell view doesn't — the
@@ -199,7 +203,21 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
         isError: true,
       };
     }
-    const original = originalBuf.toString('utf8');
+    // WHY: decoding non-UTF-8 bytes (Latin-1, Windows-1252, Shift-JIS) as UTF-8
+    // swaps every bad byte for U+FFFD, and we write the decoded text back — so
+    // an edit to one line silently destroyed accented characters all over the
+    // file. We can't edit such a file faithfully as text, so refuse and leave
+    // it untouched.
+    let original: string;
+    try {
+      original = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(originalBuf);
+    } catch {
+      return {
+        text: `Edit rejected: ${args.file_path} is not valid UTF-8 text (it looks like Latin-1, Windows-1252 or another legacy encoding), `
+          + 'and editing it would corrupt its non-UTF-8 bytes. The file was left unchanged. Convert it to UTF-8 or change it with a shell command that preserves its bytes.',
+        isError: true,
+      };
+    }
     // Strip a BOM for matching so old_string anchors don't mysteriously miss at byte 0.
     const body = original.charCodeAt(0) === 0xfeff ? original.slice(1) : original;
     // Fix (CRLF defect): match in LF space. Read output shows LF only — the model

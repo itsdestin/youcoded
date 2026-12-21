@@ -1,3 +1,5 @@
+import { canRunPrograms } from './headless/host-bridge';
+import { gitFromSnapshots } from './git-snapshot';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -54,13 +56,30 @@ function isContainedIn(child: string, parent: string): boolean {
   return resolvedChild.startsWith(resolvedParent + path.sep) || resolvedChild === resolvedParent;
 }
 
+// WHY only 'youcoded': the archived legacy core plugin used to be a second
+// "own marketplace" value. No live marketplace index carries it any more (only
+// 'youcoded' and 'anthropic'), so the extra check was dead code.
+/**
+ * WHY: isContainedIn only compares path text. A folder in a downloaded repo that is itself a
+ * symlink (e.g. `evil` -> ~/.ssh) passes that check, and copyDirSync then trusts the link's
+ * target as its root and copies everything in it. Resolving both sides to real locations
+ * first closes that hole (and keeps macOS /var vs /private/var comparisons consistent).
+ */
+async function isRealPathContainedIn(child: string, parent: string): Promise<boolean> {
+  try {
+    return isContainedIn(await fs.promises.realpath(child), await fs.promises.realpath(parent));
+  } catch { // benign: a path that cannot be resolved is treated as not contained (refused)
+    return false;
+  }
+}
+
 /**
  * Phase 3a: Map sourceMarketplace to its git repo URL.
  * YouCoded/YouCoded local entries live in the itsdestin/wecoded-marketplace
  * repo, while Anthropic upstream entries live in anthropics/claude-plugins-official.
  */
 function getMarketplaceRepo(sourceMarketplace?: string): string {
-  if (sourceMarketplace === 'youcoded' || sourceMarketplace === 'youcoded-core') {
+  if (sourceMarketplace === 'youcoded') {
     return 'https://github.com/itsdestin/wecoded-marketplace.git';
   }
   return MARKETPLACE_REPO;
@@ -68,11 +87,11 @@ function getMarketplaceRepo(sourceMarketplace?: string): string {
 
 /** Our own marketplace repo (exempt from per-install pinning; built-ins pin via bundled-plugin-pins). */
 function isOwnMarketplace(sourceMarketplace?: string): boolean {
-  return sourceMarketplace === 'youcoded' || sourceMarketplace === 'youcoded-core';
+  return sourceMarketplace === 'youcoded';
 }
 
 function getCacheRepoName(sourceMarketplace?: string): string {
-  if (sourceMarketplace === 'youcoded' || sourceMarketplace === 'youcoded-core') {
+  if (sourceMarketplace === 'youcoded') {
     return 'wecoded-marketplace';
   }
   return 'claude-plugins-official';
@@ -167,6 +186,9 @@ function runShell(command: string, cwd: string): Promise<{ ok: boolean; output: 
 const installsInProgress = new Set<string>();
 
 function runGit(...args: string[]): Promise<{ ok: boolean; output: string }> {
+  // WHY (2026-11-25, iPhone app): an iPhone cannot start git (or any program). The same command lines are answered
+  // there from GitHub's commit archives (git-snapshot.ts), so every install path below stays one path.
+  if (!canRunPrograms()) return gitFromSnapshots(args);
   return new Promise((resolve) => {
     execFile('git', args, { timeout: GIT_TIMEOUT, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {
@@ -475,6 +497,10 @@ async function copyLocalSource(id: string, cacheRepo: string, sourceRef: string,
   if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
     return { status: 'failed', error: `Source not found in cache: ${sourceRef}` };
   }
+  // WHY: a sourceRef that is a symlink out of the clone must not be copied (SC-10).
+  if (!(await isRealPathContainedIn(sourceDir, cacheRepo))) {
+    return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
+  }
 
   const targetDir = path.join(PLUGINS_DIR, id);
   if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
@@ -556,6 +582,9 @@ export async function upgradePluginFromGit(entry: MarketplaceEntry): Promise<Ins
   }
 
   try {
+    // WHY: a retired folder left by an earlier update whose cleanup failed (e.g. antivirus
+    // holding a file) would make the rename below fail until the app restarts.
+    try { fs.rmSync(retired, { recursive: true, force: true }); } catch { /* benign: best effort; the rename below reports any real problem */ }
     if (fs.existsSync(targetDir)) fs.renameSync(targetDir, retired);
     fs.renameSync(staging, targetDir);
   } catch (err: unknown) {
@@ -568,7 +597,9 @@ export async function upgradePluginFromGit(entry: MarketplaceEntry): Promise<Ins
     return { status: 'failed', error: `upgrade swap failed: ${err instanceof Error ? err.message : String(err)}` };
   }
   // Cleanup AFTER the swap already succeeded; a failure here is not an upgrade failure.
-  fs.rmSync(retired, { recursive: true, force: true });
+  // WHY: the new version is already live, so a locked file in the old tree (Windows antivirus)
+  // must not make the update report failure and keep the Update badge showing.
+  try { fs.rmSync(retired, { recursive: true, force: true }); } catch { /* benign: harmless leftover, cleared before the next swap or at startup */ }
   return { status: 'installed', commit: fetched.commit };
 }
 
@@ -593,6 +624,8 @@ export async function upgradePluginFromLocal(id: string, sourceRef: string, sour
   // Security: prevent sourceRef from escaping the cache directory (e.g. "../../.ssh")
   if (!isContainedIn(sourceDir, cacheRepo)) return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
   if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) return { status: 'failed', error: `Source not found in cache: ${sourceRef}` };
+  // WHY: same symlink-escape guard as copyLocalSource, for the upgrade copy path.
+  if (!(await isRealPathContainedIn(sourceDir, cacheRepo))) return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
   fs.mkdirSync(PLUGINS_DIR, { recursive: true });
   const targetDir = path.join(PLUGINS_DIR, id);
   const staging = path.join(PLUGINS_DIR, `.upgrade-${id}-${process.pid}`);
@@ -604,6 +637,8 @@ export async function upgradePluginFromLocal(id: string, sourceRef: string, sour
     fs.rmSync(staging, { recursive: true, force: true });
     copyDirSync(sourceDir, staging);
     if (pin) await writePinMarker(staging, pin.commit);
+    // WHY: clear a retired folder left by an earlier update whose cleanup failed, or the rename below fails.
+    try { fs.rmSync(retired, { recursive: true, force: true }); } catch { /* benign: best effort; the rename below reports any real problem */ }
     if (fs.existsSync(targetDir)) fs.renameSync(targetDir, retired);
     fs.renameSync(staging, targetDir);
   } catch (err: any) {
@@ -741,6 +776,8 @@ async function installFromGitSubdir(id: string, repoUrl: string, subdir: string,
     if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
       return { status: 'failed', error: `Subdirectory not found after checkout: ${subdir}` };
     }
+    // WHY: `subdir` may itself be a symlink to a folder outside the checkout (SC-10).
+    if (!(await isRealPathContainedIn(sourceDir, tmpDir))) return { status: 'failed', error: 'Invalid plugin subdirectory' };
 
     // See installFromUrl: targetOverride is the staging path used by upgrades.
     const targetDir = targetOverride ?? path.join(PLUGINS_DIR, id);
@@ -768,6 +805,16 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
   if (installsInProgress.has(id)) return { status: 'installing' };
   installsInProgress.add(id);
 
+  // WHY: set only once the "already installed" guards below have passed, i.e. once we know
+  // no working install of this plugin exists. Every failure path after that point may
+  // safely delete this folder; a failure before it must never touch an existing install.
+  let ownedTargetDir: string | null = null;
+  // Async rm: the main process must not block (performance rule 1 / blocking-call ratchet).
+  const discardFailedInstall = async () => {
+    if (!ownedTargetDir) return;
+    try { await fs.promises.rm(ownedTargetDir, { recursive: true, force: true }); } catch { /* best effort */ }
+  };
+
   try {
     // Guard: already installed via Claude Code
     if (hasConflict(id)) return { status: 'already_installed', via: 'Claude Code' };
@@ -782,6 +829,7 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
     if (fs.existsSync(targetDir) && (fs.existsSync(dotJson) || fs.existsSync(path.join(targetDir, 'plugin.json')))) {
       return { status: 'already_installed', via: 'YouCoded' };
     }
+    ownedTargetDir = targetDir;
 
     let result: InstallResult;
     switch (sourceType) {
@@ -799,6 +847,10 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
       default:
         result = { status: 'failed', error: `Unknown source type: ${sourceType}` };
     }
+
+    // WHY: a failed clone/pin can leave a half-written folder that already holds a
+    // plugin.json, which the guard above reads as "installed" on every retry.
+    if (result.status === 'failed') await discardFailedInstall();
 
     if (result.status === 'installed') {
       ensurePluginJson(id, entry);
@@ -819,6 +871,11 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
           author: entry.author,
         });
       } catch (err: any) {
+        // WHY: the files are on disk but Claude Code was never told about them. Leaving
+        // them made every retry answer "already installed" (the guard looks for
+        // plugin.json), so the user could never fix it. Safe to delete: the guard proved
+        // no working install existed before this attempt.
+        await discardFailedInstall();
         return { status: 'failed', error: `Registry write failed: ${err?.message || String(err)}` };
       }
       // Decomposition v3 §9.5: run postInstall AFTER registry wiring so a
@@ -836,26 +893,62 @@ export async function installPlugin(entry: MarketplaceEntry): Promise<InstallRes
 
     return result;
   } catch (err: any) {
+    // WHY: same stale-folder trap if anything threw after files were copied.
+    await discardFailedInstall();
     return { status: 'failed', error: err?.message || 'Unknown error' };
   } finally {
     installsInProgress.delete(id);
   }
 }
 
-export async function uninstallPlugin(id: string): Promise<boolean> {
+/**
+ * What an uninstall did. `ok:false` has three reasons, and only ONE is a failure the person should hear about (card #134 round 4):
+ *  - 'id-refused' / 'path-refused': the id failed the safety check or resolved outside the plugins folder. Nothing was deleted
+ *    and nothing could be — the settings entry should still be cleared by the caller, exactly as before.
+ *  - 'delete-failed': a delete was attempted and the folder is STILL there afterwards. `unregistered` says whether Claude Code's
+ *    own registries had already let go of it (so a retry only has the folder left to do).
+ */
+export type UninstallOutcome =
+  | { ok: true }
+  | { ok: false; reason: 'id-refused' | 'path-refused' }
+  // `detail` is PLAIN words for the screen ("permission denied"), or '' when the error code is not one we can explain —
+  // never the raw system message, which carries a file path. The raw message goes to the log only.
+  | { ok: false; reason: 'delete-failed'; unregistered: boolean; detail: string };
+
+/** The error code of a failed delete in plain words, or '' when unknown (better no reason than a made-up one). */
+function plainDeleteReason(err: unknown): string {
+  switch ((err as { code?: string } | null)?.code) {
+    case 'EBUSY': return 'it is in use by another program';
+    case 'EPERM': case 'EACCES': return 'permission denied';
+    case 'EROFS': return 'the disk is read-only';
+    default: return '';
+  }
+}
+
+export async function uninstallPlugin(id: string): Promise<UninstallOutcome> {
   // Security: validate plugin ID to prevent path traversal → arbitrary directory deletion
-  if (!SAFE_ID_RE.test(id)) return false;
+  if (!SAFE_ID_RE.test(id)) return { ok: false, reason: 'id-refused' };
+  let unregistered = false;
+  const stillThere = (p: string) => fs.promises.stat(p).then(() => true, () => false);
+  const attempted: string[] = [];
+  let firstErr: unknown;
+  // WHY collected, not thrown at once (round 4 review): a legacy folder whose delete threw used to be reported ok because only the
+  // main folder was checked afterwards. Every folder we tried is now checked at the end.
+  // Async delete (also takes the two blocking rmSync calls off the main process's one thread).
+  const tryRemove = async (dir: string) => {
+    attempted.push(dir);
+    try { await fs.promises.rm(dir, { recursive: true, force: true }); }
+    catch (err) { if (firstErr === undefined) firstErr = err; }
+  };
   try {
     // Remove from all four Claude Code registries first so /reload-plugins
     // stops trying to load a directory we're about to delete.
-    try { await unregisterPluginInstall(id); } catch {}
+    try { await unregisterPluginInstall(id); unregistered = true; } catch {}
 
     const targetDir = pluginInstallDir(id);
     // Double-check: resolved path must stay within plugins directory
-    if (!isContainedIn(targetDir, PLUGINS_DIR)) return false;
-    if (fs.existsSync(targetDir)) {
-      fs.rmSync(targetDir, { recursive: true, force: true });
-    }
+    if (!isContainedIn(targetDir, PLUGINS_DIR)) return { ok: false, reason: 'path-refused' };
+    if (fs.existsSync(targetDir)) await tryRemove(targetDir);
     // Clean up stale install locations from earlier YouCoded versions:
     //   (a) ~/.claude/plugins/<id>/                         (pre-registry)
     //   (b) ~/.claude/marketplaces/youcoded/plugins/<id>/ (first registry fix, wrong path)
@@ -865,13 +958,16 @@ export async function uninstallPlugin(id: string): Promise<boolean> {
     ];
     for (const legacyDir of legacyDirs) {
       const parent = path.dirname(legacyDir);
-      if (fs.existsSync(legacyDir) && isContainedIn(legacyDir, parent)) {
-        fs.rmSync(legacyDir, { recursive: true, force: true });
-      }
+      if (fs.existsSync(legacyDir) && isContainedIn(legacyDir, parent)) await tryRemove(legacyDir);
     }
-    return true;
-  } catch {
-    return false;
+    // A delete that threw is only a failure if one of the folders is still there; a folder gone anyway is nothing to report.
+    for (const dir of attempted) {
+      if (await stillThere(dir)) throw firstErr ?? new Error('folder still present');
+    }
+    return { ok: true };
+  } catch (err) {
+    console.warn(`[plugin-installer] could not delete ${id}: ${err instanceof Error ? err.message : String(err)}`);   // raw message (has a path): log only
+    return { ok: false, reason: 'delete-failed', unregistered, detail: plainDeleteReason(err) };
   }
 }
 

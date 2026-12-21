@@ -29,6 +29,7 @@
 //   - Preview is ArtifactThumbnail: ONE preview mechanism app-wide (image /
 //     first lines of text / scaled HTML page / letter glyph). Nothing here
 //     re-implements a thumbnail.
+import { announceFailed } from '../utils/announce';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCompactSurface } from '../state/compact-surface-context';
 import type { ToolCallState } from '../../shared/types';
@@ -97,7 +98,7 @@ export function sentLinks(input: Record<string, unknown>): SentLink[] {
  *  remote/Android shims map it the same way). Only called on a user click —
  *  the model never triggers navigation itself. */
 export function openExternalUrl(url: string): void {
-  void (window.claude?.shell?.openExternal?.(url) ?? Promise.resolve());
+  void Promise.resolve(window.claude?.shell?.openExternal?.(url)).catch((e) => announceFailed('open the link', e));
 }
 
 function basename(fp: string): string {
@@ -172,8 +173,8 @@ export function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 
   const abs = resolveAbsolute(path, cwd);
 
   const matched = useMemo(
-    () => matchSessionArtifact(sessionArts ?? [], abs),
-    [sessionArts, abs],
+    () => matchSessionArtifact(sessionArts ?? [], abs, cwd),
+    [sessionArts, abs, cwd],
   );
   const tracked = matched;
   const record = tracked ?? standInRecord(abs);
@@ -219,8 +220,7 @@ export function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 
             Sending…
           </div>
         )}
-        {/* WHY FieldError, not text-red-400 (guide: no coloured body text
-            for messages) */}
+        {/* FieldError, not coloured body text (design guide) */}
         {failed && (
           <div className="absolute inset-0 flex items-center justify-center bg-canvas/80">
             <FieldError as="span" size="2xs">Couldn’t send</FieldError>
@@ -294,8 +294,7 @@ export function SentLinkTile({ link, status, error, narrow, compact = false }: {
     >
       <div className={`relative w-full ${narrow ? 'h-16' : 'h-28'} border-b border-edge bg-canvas flex items-center justify-center text-fg-dim`}>
         <LinkGlyph className={narrow ? 'w-7 h-7' : 'w-10 h-10'} />
-        {/* WHY FieldError, not text-red-400 (guide: no coloured body text
-            for messages) */}
+        {/* FieldError, not coloured body text (design guide) */}
         {failed && (
           <div className="absolute inset-0 flex items-center justify-center bg-canvas/80">
             <FieldError as="span" size="2xs">Couldn’t send</FieldError>
@@ -475,8 +474,7 @@ export function DeliverablesCard({ tools, sessionId }: Props) {
           {footCaptions.map((c, i) => (
             <p key={i} className="px-3 pb-2 -mt-0.5 text-2xs text-fg-muted">{c}</p>
           ))}
-          {/* WHY FieldError, not text-red-400 (guide: no coloured body text
-              for messages) */}
+          {/* FieldError, not coloured body text (design guide) */}
           {failures.map((f) => (
             <div key={f.key} className="px-3 pb-2 -mt-0.5">
               <FieldError as="p" size="2xs" className="whitespace-pre-line">{f.text}</FieldError>

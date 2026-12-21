@@ -126,6 +126,19 @@ describe('the marketplace providers at the app root', () => {
     expect((globalThis as any).fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('theme favourites and the theme list arrive without waiting for the skill marketplace', async () => {
+    // The skill marketplace's network fetch never answers in this test.
+    b.skills.listMarketplace.mockImplementation(() => new Promise(() => {}));
+    b.getFavoriteThemes.mockResolvedValue(['golden-sunbreak'] as never);
+    b.themeList.mockResolvedValue([{ slug: 'golden-sunbreak', preview: 'https://x/p.png' }] as never);
+    let seen: ReturnType<typeof useMarketplace> | null = null;
+    function Reader() { seen = useMarketplace(); return null; }
+    render(<Root><Reader /></Root>);
+    await vi.waitFor(() => expect(seen!.themeFavorites).toEqual(['golden-sunbreak']));
+    expect(seen!.themesListed).toBe(true);
+    expect(seen!.themeEntries.some((t) => t.slug === 'golden-sunbreak')).toBe(true);
+  });
+
   it('installed skills and favourites are fetched once at boot even with a consumer open (W17)', async () => {
     render(<Root><MarketplaceConsumer /></Root>);
     await flush();

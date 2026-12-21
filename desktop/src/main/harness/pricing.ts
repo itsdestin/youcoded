@@ -1,11 +1,27 @@
 //
-// The ONE place tokens become dollars (spec §5). Lives in main because main is
+// The ONE place tokens become dollars. Lives in main because main is
 // where the binding — and therefore the price — is known; the renderer only
 // ever adds up figures it was handed.
 //
 // Rates are USD per 1,000,000 tokens (CatalogModel.pricing), hence every /1e6.
 
-export type ModelPricing = { in: number; out: number; cacheRead?: number; cacheWrite?: number };
+/** A rate card that applies once a request's WHOLE prompt (fresh + cached) is larger than `aboveTokens`.
+ *  WHY (plan §5; pi models.ts calculateCost, opencode's usage module): some models charge more per token
+ *  for a long prompt — models.dev publishes it as `cost.context_over_200k`. Without it a long chat on such a model
+ *  was priced at the cheap rate. */
+type PricingTier = { aboveTokens: number; in: number; out: number; cacheRead?: number; cacheWrite?: number };
+export type ModelPricing = { in: number; out: number; cacheRead?: number; cacheWrite?: number; tiers?: PricingTier[] };
+
+/** The rates that apply to one REQUEST of `promptTokens`: the matching tier with the highest threshold, else the base
+ *  card (pi: highest matched threshold wins; strictly "above"). A tier that omits a cache rate takes none, exactly as the
+ *  base card does — never the base card's, which a different tier may not share. */
+export function ratesForPrompt(pricing: ModelPricing, promptTokens: number): Omit<ModelPricing, 'tiers'> {
+  let best: PricingTier | undefined;
+  for (const tier of pricing.tiers ?? []) {
+    if (promptTokens > tier.aboveTokens && (!best || tier.aboveTokens > best.aboveTokens)) best = tier;
+  }
+  return best ?? pricing;
+}
 
 export interface PricedUsage {
   inputTokens: number;
@@ -33,6 +49,8 @@ export interface PricedUsage {
  *  different state with different wording in the status bar. */
 export function isFreePricing(pricing: ModelPricing | null | undefined): boolean {
   if (!pricing) return false;
+  // A tier that charges while the base card is free is not free for every possible turn.
+  if (pricing.tiers?.some(t => t.in !== 0 || t.out !== 0 || (t.cacheRead ?? 0) !== 0 || (t.cacheWrite ?? 0) !== 0)) return false;
   return pricing.in === 0 && pricing.out === 0
     && (pricing.cacheRead ?? 0) === 0 && (pricing.cacheWrite ?? 0) === 0;
 }
@@ -79,6 +97,8 @@ export function isFreePricing(pricing: ModelPricing | null | undefined): boolean
 export function costForUsage(usage: PricedUsage, pricing: ModelPricing | null | undefined): number | null {
   if (!pricing) return null;
   if (isFreePricing(pricing)) return null;   // free to run — not a $0.00 bill
+  // ONE request's usage picks its tier (see costForSteps for a turn of several requests).
+  pricing = ratesForPrompt(pricing, usage.inputTokens) as ModelPricing;
   const cachedRead = pricing.cacheRead != null ? Math.min(usage.cacheReadTokens, usage.inputTokens) : 0;
   const cachedWrite = pricing.cacheWrite != null
     ? Math.min(usage.cacheCreationTokens, usage.inputTokens - cachedRead)
@@ -96,8 +116,32 @@ export function costForUsage(usage: PricedUsage, pricing: ModelPricing | null | 
   return Math.max(0, cost);
 }
 
+/** USD for a TURN of several requests. A tiered rate card is chosen PER REQUEST (a turn's summed prompt would
+ *  wrongly cross the threshold), so a card with tiers is priced step by step; a card without them keeps the one-sum
+ *  arithmetic exactly as before. null follows costForUsage. */
+export function costForSteps(steps: readonly PricedUsage[], turnTotal: PricedUsage, pricing: ModelPricing | null | undefined): number | null {
+  if (!pricing?.tiers?.length) return costForUsage(turnTotal, pricing);
+  let sum = 0;
+  for (const step of steps) {
+    const c = costForUsage(step, pricing);
+    if (c === null) return null;
+    sum += c;
+  }
+  return sum;
+}
+
+/** The dollar figure to SHOW for a turn: what the provider says it charged when it said (OpenRouter reports
+ *  usage.cost on every request; covering exactly the same steps — see the turn counters), else our own estimate.
+ *  WHY (plan §5; opencode's usage module "an endpoint's reported cost beats the catalog, which can't see peak pricing,
+ *  subscriptions or routing; a reported zero is authoritative"): we already captured the provider's figure and only
+ *  logged it next to ours. A model that runs free stays free (null), as before. */
+export function preferredCostUsd(a: { free: boolean | undefined; providerCostUsd: number | undefined; estimatedCostUsd: number | null }): number | null {
+  if (a.free) return null;
+  return a.providerCostUsd !== undefined ? a.providerCostUsd : a.estimatedCostUsd;
+}
+
 // ---------------------------------------------------------------------------
-// Checking our arithmetic against the provider's own bill (plan Task 27).
+// Checking our arithmetic against the provider's own bill.
 //
 // Everything above turns tokens into dollars from a published rate card.
 // Nothing checked that answer against the only authority that matters — what
@@ -202,8 +246,12 @@ function openRouterMetadata(cost: number | undefined, cacheWrite: number | undef
 export function servedByFromMetadata(
   meta: Record<string, Record<string, unknown>> | undefined | null,
 ): string | undefined {
-  const v = meta?.[OPENROUTER_METADATA_KEY]?.servedBy;
-  return typeof v === 'string' && v ? v : undefined;
+  // The plugin names the serving company `openrouter.provider`; the old extractor wrote `servedBy`.
+  // Bounded and stripped of control characters because it is third-party text headed for the transcript.
+  const v = meta?.[OPENROUTER_METADATA_KEY]?.servedBy ?? meta?.[OPENROUTER_METADATA_KEY]?.provider;
+  if (typeof v !== 'string') return undefined;
+  const clean = v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 64);
+  return clean ? clean : undefined;
 }
 
 /** The `metadataExtractor` for the LOCAL llama.cpp branch (cache follow-ups
@@ -273,7 +321,11 @@ function compatibleMetadata(hit: number | undefined) {
 export function providerCostFromMetadata(
   meta: Record<string, Record<string, unknown>> | undefined | null,
 ): number | undefined {
-  const cost = meta?.[OPENROUTER_METADATA_KEY]?.costUsd;
+  // WHY two shapes: the official @openrouter/ai-sdk-provider (the app's OpenRouter client) reports
+  // `openrouter.usage.cost`; the old metadata extractor above (still used by the evaluator's own handle)
+  // wrote `openrouter.costUsd`. Same present-vs-absent rule for both.
+  const own = meta?.[OPENROUTER_METADATA_KEY] as Record<string, any> | undefined;
+  const cost = own?.usage?.cost ?? own?.costUsd;
   return typeof cost === 'number' && Number.isFinite(cost) ? cost : undefined;
 }
 
@@ -361,7 +413,7 @@ export interface SessionCostTotals {
   turns: number;
   /** The same pair, split by the model that ran each turn.
    *
-   *  WHY (2026-09-16, closing docs/active/investigations/2026-09-01-cost-self-check-dilutes-across-model-swap.md):
+   *  WHY (2026-09-16, closing docs/archive/investigations/2026-09-01-cost-self-check-dilutes-across-model-swap.md):
    *  the session sum alone is silent on a mis-priced CHEAP model whenever the
    *  same session also ran a correctly-priced model for most of its turns —
    *  100 matching turns on model A plus 2 double-priced turns on model B keep

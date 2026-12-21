@@ -1,3 +1,4 @@
+import type { Duplex } from 'stream';
 import net from 'net';
 import { randomUUID } from 'crypto';
 import fs from 'fs';
@@ -97,9 +98,9 @@ export class HookOwnerGate {
 
 // The app OWNS the permission-ask clock (2026-07-30 permission-ask-timeout spec
 // §1, ported from PR #278 on 2026-09-23). Three tiers, each 30 minutes apart:
-//   app hold 2h (here, and EventBridge.kt on Android)
+//   app hold 2h (here; Android runs this same file)
 //   < relay backstop 2h30m (relay-blocking.js / hook-relay-blocking.js)
-//   < Claude Code's own hook timeout 3h (install-hooks.js / Bootstrap.kt).
+//   < Claude Code's own hook timeout 3h (install-hooks.js).
 // The margins are load-bearing: if Claude Code's timeout ever fires first it
 // kills the hook with NO decision, and AskUserQuestion then waits forever on
 // Claude Code's default-"never" question timeout — the silent wedge the old
@@ -121,7 +122,7 @@ export class HookRelay extends EventEmitter {
   // hasPendingPermission() can tell automated PTY writers (e.g. the
   // /reload-plugins broadcast) that this session's terminal currently shows
   // a live permission/AskUserQuestion menu and must not be typed into.
-  private pendingSockets = new Map<string, { socket: net.Socket; sessionId: string }>();
+  private pendingSockets = new Map<string, { socket: Duplex; sessionId: string }>();
   private pipeName: string;
   private owners = new HookOwnerGate();
   private warnedForeign = new Set<string>();
@@ -194,7 +195,14 @@ export class HookRelay extends EventEmitter {
   }
 
   private createServer(): net.Server {
-    return net.createServer((socket) => {
+    return net.createServer((socket) => this.accept(socket));
+  }
+
+  /** Serve one hook connection. Normally a connection to this relay's own socket; also called directly with a
+   *  stream that reached the app another way: on an iPhone, Claude Code runs in "the box" (claude-box.ts), whose hook
+   *  scripts cannot reach a socket of the phone, so their connections arrive through the box's bridge instead. */
+  accept(socket: Duplex): void {
+    {
       let data = '';
       let processed = false;
       socket.setEncoding('utf8');
@@ -270,7 +278,7 @@ export class HookRelay extends EventEmitter {
             // app-initiated endings delete the entry before this fires. That
             // asymmetry is what lets 'hook-closed' mean "Claude Code's own menu
             // may still be on screen": the card keeps waiting instead of
-            // clearing while the session is actually blocked (spec §2).
+            // clearing while the session is actually blocked.
             socket.on('close', () => {
               this.clearHold(requestId);
               const wasOpen = this.pendingSockets.delete(requestId);
@@ -304,7 +312,7 @@ export class HookRelay extends EventEmitter {
           processPayload(data);
         }
       });
-    });
+    }
   }
 
   async start(): Promise<void> {

@@ -25,7 +25,7 @@ export interface OfficeSession {
 // callers that never run commands (the protocol and session tests) leave it out.
 export function createSessions(tempBase: string, opts: { drain?: (s: OfficeSession) => Promise<void> } = {}) {
   const sessions = new Map<string, OfficeSession>();
-  // WHY (fix round 2): a document being closed may still be finishing its last save. A re-open
+  // WHY: a document being closed may still be finishing its last save. A re-open
   // of the same file in that time — from any window — must wait for it, or the new session
   // would load the file as it was before that save and, on its own next save, write the
   // older content back over the edits the closed tab just saved. Keyed by (real) path.
@@ -97,7 +97,7 @@ export function createSessions(tempBase: string, opts: { drain?: (s: OfficeSessi
     return [...sessions.values()].find((s) => s.path === filePath);
   }
 
-  /** The newest session of `filePath`. WHY (finish plan Task 6): a window whose page reloaded
+  /** The newest session of `filePath`. WHY: a window whose page reloaded
    *  keeps its old sessions until it closes, so the first session of a path can belong to an
    *  editor that no longer exists; comment requests go to the newest, the one on screen. */
   function latestByPath(filePath: string): OfficeSession | undefined {
@@ -107,7 +107,7 @@ export function createSessions(tempBase: string, opts: { drain?: (s: OfficeSessi
   }
 
   /** Whether Office holds `filePath` in any way: open, still draining its close (its last save
-   *  may yet land), or about to open. WHY all three (fix round 5): "Save a copy…" must never
+   *  may yet land), or about to open. WHY all three: "Save a copy…" must never
    *  write over such a file — the draining save, or the opening editor's first save, would
    *  later overwrite the copy (or the copy would pull the file from under that editor). */
   function inUse(filePath: string): boolean {

@@ -330,7 +330,8 @@ describe('remote-shim — send queue', () => {
       const flushedMsgs = ws.sent.slice(1).map(s => JSON.parse(s)).filter(m => m.type !== 'session:list');
       expect(flushedMsgs).toHaveLength(256);
       // FIFO drop-oldest assertion: surviving ids are the LAST 256, in order.
-      const flushedIds = flushedMsgs.map(m => m.id);
+      // WHY strip the tag: ids now end in a random per-page tag; the counter part is what orders them.
+      const flushedIds = flushedMsgs.map(m => String(m.id).replace(/:[a-z0-9]+$/, ''));
       const expectedIds = Array.from({ length: 256 }, (_, i) => `anon:1:${45 + i}`);
       expect(flushedIds).toEqual(expectedIds);
       expect(warn).toHaveBeenCalled();

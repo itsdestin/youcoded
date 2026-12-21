@@ -1,5 +1,5 @@
 // Pure pieces of the Welcome back renderer state (design §5,
-// docs/active/specs/2026-09-24-welcome-back-design.md in the workspace): the
+// docs/archive/specs/2026-09-24-welcome-back-design.md in the workspace): the
 // model-matching rules a batch resume needs, with no IPC involved. The
 // IPC-backed halves (fetchReopenList/forgetReopenList) are exercised through
 // ResumeBrowser-welcome-back.test.tsx and app-welcome-back-gating.test.tsx,

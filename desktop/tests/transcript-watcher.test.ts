@@ -43,6 +43,16 @@ vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 // parseTranscriptLine
 // ---------------------------------------------------------------------------
 describe('parseTranscriptLine', () => {
+  it('passes Claude Code\'s own error label through on a reply it wrote itself (the sign-in card reads it)', () => {
+    const line = (extra: object) => JSON.stringify({ type: 'assistant', uuid: 'e1', timestamp: '2026-08-23T18:34:28.811Z',
+      message: { model: '<synthetic>', role: 'assistant', stop_reason: 'stop_sequence', content: [{ type: 'text', text: 'Login expired · Please run /login' }] }, ...extra });
+    const flagged = parseTranscriptLine(line({ error: 'authentication_failed', isApiErrorMessage: true }), sessionId);
+    expect(flagged.find((e) => e.type === 'assistant-text')?.data).toMatchObject({ apiError: 'authentication_failed' });
+    // Without CC's own marker the field is absent, whatever the words say.
+    const plain = parseTranscriptLine(line({}), sessionId);
+    expect((plain.find((e) => e.type === 'assistant-text')?.data as any).apiError).toBeUndefined();
+  });
+
   const sessionId = 'desktop-session-1';
 
   it('recognizes an app mod command envelope even without promptId', () => {
@@ -1420,6 +1430,83 @@ describe('parseTranscriptLine — control messages written as user lines', () =>
       ]);
     });
 
+    // WHY (Destin, 2026-11-23): resuming after a PC restart showed Claude Code's own
+    // "No response requested." placeholder as a reply bubble. It means the last turn
+    // was cut off, so it reads as an interrupt: no bubble, no stop-sequence footer.
+    function makeResumePlaceholderLine(overrides: Record<string, unknown> = {}, text = 'No response requested.'): string {
+      return JSON.stringify({
+        type: 'assistant',
+        uuid: 'ph-1',
+        timestamp: '2026-11-23T19:44:00.000Z',
+        message: {
+          model: '<synthetic>', role: 'assistant', stop_reason: 'stop_sequence', stop_sequence: '',
+          usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+          content: [{ type: 'text', text }],
+        },
+        ...overrides,
+      });
+    }
+
+    it("reads Claude Code's resume placeholder as an interrupt, not a reply", () => {
+      const events = parseTranscriptLine(makeResumePlaceholderLine(), 'sess-1');
+      expect(events).toEqual([
+        expect.objectContaining({ type: 'user-interrupt', sessionId: 'sess-1', uuid: 'ph-1', data: { kind: 'plain' } }),
+      ]);
+    });
+
+    it('reads the placeholder as an interrupt when its content is a plain string', () => {
+      const line = JSON.parse(makeResumePlaceholderLine());
+      line.message.content = 'No response requested.';
+      expect(parseTranscriptLine(JSON.stringify(line), 'sess-1').map((e) => e.type)).toEqual(['user-interrupt']);
+    });
+
+    it('keeps a <synthetic> reply that only starts with the placeholder words visible', () => {
+      const line = JSON.parse(makeResumePlaceholderLine());
+      line.message.content.push({ type: 'text', text: ' More to say.' });
+      expect(parseTranscriptLine(JSON.stringify(line), 'sess-1')[0]).toEqual(expect.objectContaining({ type: 'assistant-text' }));
+    });
+
+    it('keeps other <synthetic> replies visible (only the exact placeholder is hidden)', () => {
+      const events = parseTranscriptLine(makeResumePlaceholderLine({}, 'Rebooting now — this session will drop.'), 'sess-1');
+      expect(events.map((e) => e.type)).toEqual(['assistant-text', 'turn-complete']);
+    });
+
+    it('keeps a Claude Code error reply with the same words visible', () => {
+      const events = parseTranscriptLine(makeResumePlaceholderLine({ isApiErrorMessage: true, error: 'server_error' }), 'sess-1');
+      expect(events[0]).toEqual(expect.objectContaining({ type: 'assistant-text' }));
+    });
+
+    // WHY (Destin, 2026-12-09): after a background helper reports back, lines tagged with the real
+    // model carry the same words. Claude Code's terminal hides them; the chat hides them too, but
+    // still ends the turn (no "Interrupted.", since nothing was cut off).
+    function makeModelTaggedLine(text: string | object[] = 'No response requested.'): string {
+      const line = JSON.parse(makeResumePlaceholderLine());
+      line.message.model = 'claude-opus-5-5';
+      line.message.stop_reason = 'end_turn';
+      line.message.usage = { input_tokens: 10, output_tokens: 7 };
+      line.message.content = typeof text === 'string' ? [{ type: 'text', text }] : text;
+      return JSON.stringify(line);
+    }
+
+    it('hides a real-model reply that is only the placeholder words, and still ends the turn', () => {
+      const events = parseTranscriptLine(makeModelTaggedLine(), 'sess-1');
+      expect(events.map((e) => e.type)).toEqual(['turn-complete']);
+      expect(events[0]).toEqual(expect.objectContaining({ data: expect.objectContaining({ stopReason: 'end_turn', usage: expect.objectContaining({ outputTokens: 7 }) }) }));
+    });
+
+    it('keeps a real-model reply visible when it says more than the placeholder words', () => {
+      const events = parseTranscriptLine(makeModelTaggedLine('No response requested. But the build failed.'), 'sess-1');
+      expect(events.map((e) => e.type)).toEqual(['assistant-text', 'turn-complete']);
+    });
+
+    it('keeps a real-model reply visible when it also calls a tool', () => {
+      const events = parseTranscriptLine(makeModelTaggedLine([
+        { type: 'text', text: 'No response requested.' },
+        { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } },
+      ]), 'sess-1');
+      expect(events.map((e) => e.type)).toEqual(['assistant-text', 'tool-use', 'turn-complete']);
+    });
+
     it('treats interrupt text embedded in longer content as a normal user-message', () => {
       const events = parseTranscriptLine(
         makeUserLine('hey, [Request interrupted by user] btw'),
@@ -1500,6 +1587,25 @@ describe('parseTranscriptLine — control messages written as user lines', () =>
       expect(events).toHaveLength(1);
       expect(events[0].type).toBe('compact-summary');
       expect(events[0].data).toEqual({ sourceTimestamp: 0 });
+    });
+
+    it('dates a summary written before its boundary by the boundary, once', () => {
+      const tally = emptyTurnUsageTally();
+      const boundary = JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'b', timestamp: '2026-12-11T10:12:54.000Z' });
+      const summary = (uuid: string, timestamp: string) => JSON.stringify({ type: 'user', isCompactSummary: true, uuid, timestamp, message: { role: 'user', content: 'S' } });
+      expect(parseTranscriptLine(boundary, 'sess-1', tally)).toEqual([]);
+      const [first] = parseTranscriptLine(summary('s1', '2026-12-11T10:06:32.000Z'), 'sess-1', tally);
+      expect(first).toMatchObject({ timestamp: Date.parse('2026-12-11T10:12:54.000Z'), data: { sourceTimestamp: Date.parse('2026-12-11T10:12:54.000Z') } });
+      // The boundary belongs to one summary: a later one with no boundary of its own keeps its own time.
+      const [second] = parseTranscriptLine(summary('s2', '2026-12-11T09:00:00.000Z'), 'sess-1', tally);
+      expect(second).toMatchObject({ data: { sourceTimestamp: Date.parse('2026-12-11T09:00:00.000Z') } });
+    });
+
+    it('keeps a summary\'s own time when it was written after its boundary', () => {
+      const tally = emptyTurnUsageTally();
+      parseTranscriptLine(JSON.stringify({ type: 'system', subtype: 'compact_boundary', uuid: 'b', timestamp: '2026-12-11T10:00:00.000Z' }), 'sess-1', tally);
+      const [ev] = parseTranscriptLine(JSON.stringify({ type: 'user', isCompactSummary: true, uuid: 's', timestamp: '2026-12-11T10:01:30.000Z', message: { role: 'user', content: 'S' } }), 'sess-1', tally);
+      expect(ev).toMatchObject({ data: { sourceTimestamp: Date.parse('2026-12-11T10:01:30.000Z') } });
     });
   });
 });

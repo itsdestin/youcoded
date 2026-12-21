@@ -1,5 +1,6 @@
-// PTY-less exec (spec §2.3): none of the ConPTY 56-byte machinery applies —
+// PTY-less exec: none of the ConPTY 56-byte machinery applies —
 // that is a CC-TUI constraint, not an exec constraint.
+import { canRunPrograms } from '../../headless/host-bridge';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -12,7 +13,7 @@ import * as which from 'which';
 import { z } from 'zod';
 import { defineTool } from './registry';
 import { workspaceRootMissHint } from './guards';
-import { spillDirFor, sweepOldSpillFilesOnce } from './spill-paths';
+import { spillDirFor, sweepOldSpillFilesOnce, writeSpillCapped } from './spill-paths';
 import { takeHeadLines, takeTailLines } from './truncate';
 import type { ToolResultPayload } from './types';
 import { spawnDetached, killTree, formatElapsed, MAX_EXPLICIT_RUNNING } from '../shell-registry';
@@ -45,7 +46,7 @@ const ENV_PERSIST_DENYLIST = new Set([
   'SUDO_ASKPASS', 'YOUCODED_ASKPASS_SOCKET', 'YOUCODED_ASKPASS_RUNTIME',
 ]);
 
-/** A command whose first word is `sleep` is never handed off (spec §4.1):
+/** A command whose first word is `sleep` is never handed off:
  *  backgrounding a sleep is pure churn — it runs to its timeout and reports
  *  as before. Leading whitespace and `time`/`env` prefixes are not special-
  *  cased on purpose; only the plain case is exempt. */
@@ -105,9 +106,14 @@ function resolveOnPath(cmd: string): string | null {
   }
 }
 
-/** Windows shell preference (spec §2.3): Git Bash when present (models write
+/** Windows shell preference: Git Bash when present (models write
  *  bash), else PowerShell — and the tool DESCRIPTION states which is live. */
 export function detectShell(): ShellInfo {
+  // WHY (iPhone app, card #89): no program can start on an iPhone, so there is no /bin/bash to run. Commands run in the
+  // app's own built-in shell instead (handed to shell-registry.ts's spawnDetached by the iPhone build). The label starts
+  // with "bash" on purpose: it is a bash-style shell, so the working-directory tracking below applies to it unchanged.
+  // The `-c` keeps the command text as the LAST argument, which is where spawnDetached looks for it.
+  if (!canRunPrograms()) return { cmd: 'built-in', args: ['-c'], label: 'bash (built-in)' };
   if (process.platform !== 'win32') return { cmd: '/bin/bash', args: ['-c'], label: 'bash' };
   const gitBash = gitBashCandidates().find((p) => {
     try {
@@ -374,8 +380,12 @@ function bashDescription(): string {
         // between calls, nothing else about the shell does.
         'ASYMMETRY: only the working directory persists. Environment variables, aliases, ' +
         'and shell functions do NOT carry to your next call (e.g. `export FOO=bar` here is ' +
-        'gone by your next call, unless you pass `persistent_env: true` to carry exported ' +
-        'vars — not aliases/functions — forward) — every call is a fresh shell that inherits ' +
+        (canRunPrograms()
+          ? 'gone by your next call, unless you pass `persistent_env: true` to carry exported ' +
+            'vars — not aliases/functions — forward) — every call is a fresh shell that inherits '
+          // WHY (iPhone): persistent_env is refused there, so the description must not offer it.
+          : 'gone by your next call — put the export and the command that needs it in one call) — ' +
+            'every call is a fresh shell that inherits ') +
         'your `cd` and nothing else. ' +
         'Note that the other tools (Read/Edit/Write/Glob/Grep) resolve relative paths from the ' +
         'workspace root, NOT from this shell directory — prefer absolute paths with them. '
@@ -423,7 +433,7 @@ function bashDescription(): string {
     'and Edit only accepts files seen via Read. ' +
     // G-1 (2026-08-28): a time limit is no longer a kill. The old "SIGKILL /
     // exit 124" sentence is gone on purpose — a foreground command that is
-    // still running at its timeout is handed off to the background (Task 4);
+    // still running at its timeout is handed off to the background;
     // only a leading `sleep` still simply times out.
     'Long commands: pass `run_in_background: true` to start a command and return at once with a ' +
     'shell id — for servers, long builds, anything over a couple of minutes. You are told when it ' +
@@ -449,10 +459,29 @@ function bashDescription(): string {
     // Passwordless (NOPASSWD) sudo keeps working on EVERY platform either
     // way — nothing about this feature refuses it; this paragraph only ever
     // changes the model's own expectations, never behavior.
-    ADMIN_WORK_GUIDANCE + ' ' + adminSudoSentence() +
-    '`doas`, `su`, `pkexec`, and `run0` are refused; use `sudo` instead.'
+    ADMIN_WORK_GUIDANCE + ' ' +
+    // WHY (iPhone): there is no sudo to describe; the built-in shell's real abilities and gaps go here instead.
+    (canRunPrograms()
+      ? adminSudoSentence() + '`doas`, `su`, `pkexec`, and `run0` are refused; use `sudo` instead.'
+      : IPHONE_SHELL_PARAGRAPH)
   );
 }
+
+/** What the model is told about the iPhone's built-in shell (shown only there). Every claim is checked by
+ *  ios/runtime/shell/conformance.json, which the simulator job runs inside the real app. */
+export const IPHONE_SHELL_PARAGRAPH =
+  'THIS SHELL IS BUILT INTO THE APP, not a computer\'s: it runs inside YouCoded on an iPhone. It has about 80 common ' +
+  'commands (ls, cat, grep, sed, awk, jq, find, sort, tar, zip, unzip, diff, curl and more) with GNU-style flags, and a built-in ' +
+  '`git` (clone, commit, diff, log, branch, merge, push). `curl` and `git` can reach the internet. ' +
+  // WHY spelled out (2026-12-07, Destin's first week on a real iPhone): asked to "check on my network" the model
+  // tried `ip neigh` and `arp -a`, found nothing and gave up. The commands exist now; it has to know the one to use.
+  'Network: `netscan` lists the devices on the home Wi-Fi with names and kinds (`arp -a` and `ip neigh` run it too), ' +
+  'plus `ping`, `nslookup`/`dig`, `ifconfig` and `nc -z HOST PORT`. It sees only the app\'s ' +
+  'Documents folder (your home) and a temp folder. `node FILE` and `node -e CODE` run JavaScript (Node\'s built-in ' +
+  'modules only). `python FILE` and `python -c CODE` run Python: it sees only the current folder, and imports ' +
+  'numpy, pandas and most plain-Python packages by fetching them (no pip). There is no npm, sudo, compiler or installer, ' +
+  'and nothing can be installed: do not ask the person to run commands for you. Output arrives all at once when the ' +
+  'command finishes. Searching a big folder is faster with the Grep tool than with grep here.';
 
 function adminSudoSentence(): string {
   const capability = getSettledAdminCapability();
@@ -470,7 +499,7 @@ function adminSudoSentence(): string {
 
 // Spill paths live in ./spill-paths so guards.ts can recognize one without
 // importing this file (2026-08-10 review — see the recommendation in
-// docs/active/investigations/2026-08-10-harness-output-truncation-prior-art.md).
+// docs/archive/investigations/2026-08-10-harness-output-truncation-prior-art.md).
 
 export const BashTool = defineTool({
   name: 'Bash',
@@ -499,7 +528,7 @@ export const BashTool = defineTool({
       .describe('Start the command and return at once with a shell id; you are told when it finishes. For servers, long builds, anything over a couple of minutes.'),
   }).strict(), // .strict(): an unknown parameter is an error the model can fix, never silently dropped (ledger D-2)
   caps: { maxChars: 30_000 },
-  // Static fallback for composeNotice's no-bounds branch (Task 19): Bash's own
+  // Static fallback for composeNotice's no-bounds branch: Bash's own
   // visible budget (HEAD_CHARS_TARGET + TAIL_CHARS_TARGET = 4,000 chars, see
   // execute() below) keeps its own `bounds` the sole authority in the common
   // case, but the reset notice + metadata trailer embed ctx.cwd TWICE and sit
@@ -515,7 +544,13 @@ export const BashTool = defineTool({
   moreHint: 'Read the saved full-output file; if you must re-run, redirect to a file and print the exit code (cmd > out.txt 2>&1; echo exit=$?)',
   permissionSubject: (a) => a.command,
   async execute(args, ctx) {
-    const timeout = Math.min(args.timeout ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
+    // WHY: a model that passes 0 (meaning "no timeout") or a negative number
+    // would get a timer that fires at once, handing the command to the
+    // background or killing it. Non-positive values use the default instead.
+    const timeout = Math.min(
+      args.timeout !== undefined && args.timeout > 0 ? args.timeout : DEFAULT_TIMEOUT_MS,
+      MAX_TIMEOUT_MS,
+    );
     // A tracked dir can be deleted out from under us (rm -rf, worktree remove);
     // falling back to the root beats spawning into ENOENT.
     const tracked = ctx.shellCwd;
@@ -534,6 +569,11 @@ export const BashTool = defineTool({
     // the warning below too, so a request that silently can't be honored still
     // gets an honest "won't persist" note instead of a false all-clear.
     const captureEnv = probe && args.persistent_env === true;
+    // WHY (iPhone): carrying variables between calls needs `compgen`/`mktemp` and a temp file the shell announces, which the
+    // built-in shell does not give. Refused in a sentence, before anything runs, rather than silently not honoured.
+    if (!canRunPrograms() && args.persistent_env) {
+      return { text: 'Bash rejected: persistent_env is not available on this iPhone (the built-in shell cannot carry variables between calls). Put the export and the command that needs it in one call.', isError: true };
+    }
     // The exact env this child is spawned with — process.env plus whatever a
     // PRIOR persistent_env call already captured, minus nothing. Doubles as the
     // diff baseline in finish(): only a var that changed FROM this becomes
@@ -595,9 +635,9 @@ export const BashTool = defineTool({
     // active for this call — never on anything the child process does.
     const envCulprits = captureEnv ? [] : unpersistedEnvCulprits(args.command);
     const envNotice = envCulprits.length
-      ? `\nNote: ${envCulprits.join(', ')} won't persist to your next Bash call (env resets each call) — pass persistent_env: true to carry it forward, or use it in this same command.`
+      ? `\nNote: ${envCulprits.join(', ')} won't persist to your next Bash call (env resets each call) — ${canRunPrograms() ? 'pass persistent_env: true to carry it forward, or use it' : 'use it'} in this same command.`
       : '';
-    // G-1: an explicit background start (spec §4.1). No cwd probe, no env
+    // G-1: an explicit background start. No cwd probe, no env
     // capture (D6) — the registry runs the bare command; stdin is closed
     // there (D4). The call resolves with the launch acknowledgment; the
     // finished notice arrives on its own at the next idle boundary.
@@ -645,7 +685,7 @@ export const BashTool = defineTool({
         // G-1 (a behaviour change): spawnDetached gives the command its own
         // process GROUP, so an interrupt reaches everything it started. The old
         // plain spawn put it in ours, and child.kill() then reached only the
-        // outer bash — a `node` it had launched lived on as an orphan (spec §1).
+        // outer bash — a `node` it had launched lived on as an orphan.
         // windowsHide is set inside spawnDetached.
         child = spawnDetached(launch.cmd, [...launch.args, probe ? withCwdProbe(args.command, captureEnv) : args.command], {
           cwd: startCwd,
@@ -706,7 +746,7 @@ export const BashTool = defineTool({
       let probeTail = '';
       // Full-output spill (2026-08-10 review: 4 of 5 surveyed harnesses with a
       // real cap pair a small visible slice with a mandatory disk spill — see
-      // docs/active/investigations/2026-08-10-harness-output-truncation-prior-art.md).
+      // docs/archive/investigations/2026-08-10-harness-output-truncation-prior-art.md).
       // Started the MOMENT headBuf can no longer capture everything (inside
       // cap() below), not lazily at finish() — by finish() any un-retained
       // middle content is already gone from memory, so waiting would spill an
@@ -750,17 +790,23 @@ export const BashTool = defineTool({
             // memory, so start the spill now rather than at finish(), by which
             // point the un-retained middle is already gone.
             if (!spillStream && !spillError) startSpill();
-            spillStream?.write(stripAnsi(s.slice(room)));
+            // WHY capped: a command that runs to its timeout must not fill the disk.
+            if (spillStream) writeSpillCapped(spillStream, stripAnsi(s.slice(room)));
           }
         } else {
           if (!spillStream && !spillError) startSpill();
-          spillStream?.write(stripAnsi(s));
+          if (spillStream) writeSpillCapped(spillStream, stripAnsi(s));
         }
         tailBuf = (tailBuf + s).slice(-TAIL_RETAIN_CHARS);
         if (probe) probeTail = (probeTail + s).slice(-4096);
       };
-      const onStdout = (d: Buffer) => cap(String(d));
-      const onStderr = (d: Buffer) => cap(String(d));
+      const onStdout = (d: string) => cap(d);
+      const onStderr = (d: string) => cap(d);
+      // WHY setEncoding (2026-12-07): String(chunk) decoded each pipe chunk on its
+      // own, so a multi-byte character split across two chunks (CJK, emoji, box
+      // drawing) became two "\uFFFD" marks. A stream decoder holds the partial bytes.
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
       child.stdout.on('data', onStdout);
       child.stderr.on('data', onStderr);
       let done = false;
@@ -1049,7 +1095,7 @@ export const BashTool = defineTool({
         }
       };
       const timer = setTimeout(() => {
-        // G-1 (spec §5.5): the time limit is when to HAND OFF, not when to
+        // G-1: the time limit is when to HAND OFF, not when to
         // kill. The same process is adopted by the session's registry — never
         // restarted — and this call resolves with the output so far. Two
         // cases keep the old kill: no registry in this context (tests,

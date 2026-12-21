@@ -13,6 +13,15 @@
   pointer-events: none;
   background: linear-gradient(to right, transparent, var(--edge-card) 8%, var(--edge-card) 92%, transparent);
 }
+/* The same tapered line as a standalone rule, for a full-screen panel that is not a Dialog (the
+   phone menu alternative, D-2 round 4 — Destin: "keep some lines, but use the right ones for
+   youcoded menus with tapered edges"). Inset 16px so it never crosses the full width. */
+.tapered-rule {
+  height: 1px;
+  margin: 0 16px;
+  flex-shrink: 0;
+  background: linear-gradient(to right, transparent, var(--edge-card) 8%, var(--edge-card) 92%, transparent);
+}
 /* The body's edge fade is the app's one fade now (`.scroll-mask` on the body, Dialog.tsx), not a
    private copy (2026-10-15). It keeps what this file decided: no unfaded 4% side strip
    (project-switcher-2#P2-5, Destin on Backup & sync: "the fade looks really strange in this

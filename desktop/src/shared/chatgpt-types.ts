@@ -1,8 +1,8 @@
 // Sign in with ChatGPT — the account state the renderer shows and the channels
 // it calls. Shared between main and renderer; keep free of Node/Electron imports.
 //
-// Design: docs/active/design/2026-09-04-chatgpt-signin/ (workspace repo) and
-// docs/active/investigations/2026-09-04-chatgpt-subscription-paths.md.
+// Design: docs/archive/design/2026-09-04-chatgpt-signin/ (workspace repo) and
+// docs/archive/investigations/2026-09-04-chatgpt-subscription-paths.md.
 //
 // WHY a state machine rather than a boolean: the sign-in is a browser round-trip
 // the app does not control, so "waiting" is a real, visible state the user sits
@@ -46,7 +46,9 @@ export type ChatGptRouteName = 'codex' | 'official';
 export type ChatGptAccountStatus =
   /** `reauth`: a sign-in exists but was made on the other route, so it cannot
    *  be used — the card asks for one fresh sign-in (questions deck Q-2). */
-  | { state: 'signed-out'; reauth?: boolean }
+  /** `expired` (card #236): the app deleted a sign-in OpenAI refused to renew, so the
+   *  card can say "expired" instead of "Not signed in" and offer Sign in again. */
+  | { state: 'signed-out'; reauth?: boolean; expired?: boolean }
   /** The browser tab is open; we are waiting for OpenAI's callback. */
   | { state: 'waiting' }
   | {

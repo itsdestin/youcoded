@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -17,6 +17,20 @@ const COMPILED_PATHS = path.join(DESKTOP, 'dist/main/harness/eval/paths.js');
 const CLI = path.join(DESKTOP, 'test-engine/harness-eval.mjs');
 const requireCjs = createRequire(import.meta.url);
 
+// WHY every temp folder goes through tmpDir: each helper below (plans, key files, fake dists, fetch
+// stubs, run roots) used to mkdtemp and never remove, so every suite run left ~70 folders in the OS
+// temp dir (over 11,000 found 2026-12-21). One record, one teardown at the end of the file; retries
+// because a CLI child can still be writing when the last test returns (test-suite-hygiene).
+const TEMP_DIRS: string[] = [];
+function tmpDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  TEMP_DIRS.push(dir);
+  return dir;
+}
+afterAll(() => {
+  for (const dir of TEMP_DIRS) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
+});
+
 // EVERY assertion in this file that is not pure parsing SPAWNS A REAL NODE
 // PROCESS — `runCliStubbed` and the bare `execFileSync` calls run
 // test-engine/harness-eval.mjs for real, and several tests spawn two. Process
@@ -34,6 +48,9 @@ const requireCjs = createRequire(import.meta.url);
 //
 // 120s is a HANG detector, not a performance assertion. Nothing in this file has
 // ever been caught by a timeout that was not simply a busy machine.
+// WHY no per-test budgets below (2026-11-18): 17 tests still ended with `}, 15_000)` / `30_000` / `60_000`, which
+// OVERRIDES this file-wide 120s and puts the wall-clock detector back. Two of them (15s, spawning a worker) failed at
+// load 58-149 while passing alone. Every test in this file now takes the one budget above.
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 /**
@@ -261,7 +278,7 @@ describe('grader isolation', () => {
 // ---------------------------------------------------------------------------
 
 function writePlan(plan: unknown): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-plan-'));
+  const dir = tmpDir('harness-eval-plan-');
   const file = path.join(dir, 'plan.json');
   fs.writeFileSync(file, JSON.stringify(plan));
   return file;
@@ -273,7 +290,7 @@ function writePlan(plan: unknown): string {
  *  nowhere else — which is also what makes the resolution testable: a loader
  *  that resolved against the cwd would find nothing at all. */
 function writePlanWithFiles(plan: unknown, files: Record<string, string>): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-plan-'));
+  const dir = tmpDir('harness-eval-plan-');
   for (const [rel, content] of Object.entries(files)) {
     const abs = path.join(dir, rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
@@ -696,7 +713,7 @@ describe('runCell refuses to run a cell it cannot run honestly', () => {
     // rather than nothing: a config with no prompt is refused by the worker
     // BEFORE it ever tries the dist import, with a different message.
     expect(result.error).not.toContain('has no "prompt"');
-  }, 15_000);
+  });
 });
 
 describe('expandPlan carries the instruction arm file onto every cell', () => {
@@ -876,7 +893,7 @@ describe('two instruction arms produce two different CLAUDE.md bodies reaching t
     expect(tightenedPrompt).toContain('ALWAYS_SAY_KUMQUAT');
     expect(tightenedPrompt).not.toContain('ALWAYS_SAY_BANANA');
     expect(draftPrompt).not.toBe(tightenedPrompt);
-  }, 30_000);
+  });
 });
 
 describe('worker stderr is redacted before it can reach a transcript', () => {
@@ -928,7 +945,7 @@ describe('worker stderr is redacted before it can reach a transcript', () => {
     expect(result.error).toContain('could not load the harness under test');
     expect(result.error).toContain('[REDACTED credential]');
     expect(result.error).not.toContain(key);
-  }, 15_000);
+  });
 
   it('is a no-op when there is no key, so --dry-run takes the same path', async () => {
     const { redactKey } = await import('../test-engine/harness-eval.mjs');
@@ -998,7 +1015,7 @@ describe('the credential never arrives in an environment variable', () => {
   beforeAll(ensureBuiltGraders, BUILD_TIMEOUT_MS);
 
   function keyFileWith(contents: string): string {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-key-'));
+    const dir = tmpDir('harness-eval-key-');
     const file = path.join(dir, 'key');
     fs.writeFileSync(file, contents, { mode: 0o600 });
     return file;
@@ -1333,7 +1350,7 @@ describe('the real CLI, end to end (fetch faked, no key, no spend)', () => {
    *  run-case.js / openrouter-factory.js from the CELL's dist, so this is a
    *  complete stand-in for a paid model run. */
   function fastDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-fast-'));
+    const root = tmpDir('harness-eval-fast-');
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');
     fs.mkdirSync(dir, { recursive: true });
@@ -1354,7 +1371,7 @@ describe('the real CLI, end to end (fetch faked, no key, no spend)', () => {
    *  write this exact string into the fixture as CLAUDE.md (see the
    *  project-instructions suite above, which pins the rest of the chain). */
   function echoingDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-echo-'));
+    const root = tmpDir('harness-eval-echo-');
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');
     fs.mkdirSync(dir, { recursive: true });
@@ -1378,7 +1395,7 @@ describe('the real CLI, end to end (fetch faked, no key, no spend)', () => {
    *  `catalog` seeds real `/api/v1/models` rows for the tests that need a
    *  PRICED model — the judge disclosure quotes the judge's own rate. */
   function fetchStub(usage: (number | null)[], catalog: unknown[] = []): string {
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-stub-')), 'stub.mjs');
+    const file = path.join(tmpDir('harness-eval-stub-'), 'stub.mjs');
     fs.writeFileSync(file, `
 const usage = ${JSON.stringify(usage)};
 const catalog = ${JSON.stringify(catalog)};
@@ -1401,7 +1418,7 @@ globalThis.fetch = async (url) => {
   /** A key file holding an obvious canary. It is never sent anywhere — `fetch`
    *  is stubbed and the fake dist's runCase ignores its model factory. */
   function canaryKeyFile(): string {
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-key-')), 'key');
+    const file = path.join(tmpDir('harness-eval-key-'), 'key');
     fs.writeFileSync(file, 'sk-or-v1-CANARY-NEVER-SENT');
     fs.chmodSync(file, 0o600); // keeps the group-readable warning out of stderr
     return file;
@@ -1413,7 +1430,7 @@ globalThis.fetch = async (url) => {
   // docs/active/investigations/harness-eval-runs/<date>/ for real — see that
   // function's comment for what that cost. One directory for the whole file is
   // enough: it is unique per process, so concurrent suites cannot meet in it.
-  const RUNS_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-runs-'));
+  const RUNS_ROOT = tmpDir('harness-eval-runs-');
 
   function runCliStubbed(stub: string, args: string[]): { status: number | null; stdout: string; stderr: string } {
     const env: NodeJS.ProcessEnv = { ...process.env, YOUCODED_EVAL_RUNS_DIR: RUNS_ROOT };
@@ -1596,7 +1613,7 @@ globalThis.fetch = async (url) => {
     } finally {
       restore();
     }
-  }, 60_000);
+  });
 
   it('--max-spend actually reaches runMatrix — the flag stops a real run, not just an injected one', () => {
     // Fix pass 1 (2026-08-12 review, IMPORTANT 3). Delete `maxSpendUsd` from the
@@ -1633,7 +1650,7 @@ globalThis.fetch = async (url) => {
     } finally {
       restore();
     }
-  }, 60_000);
+  });
 
   it('both arms reach the worker with their OWN instructions text', () => {
     // Task 8c, end to end through the real CLI: plan file → loadInstructionTexts
@@ -1679,13 +1696,13 @@ globalThis.fetch = async (url) => {
     } finally {
       restore();
     }
-  }, 60_000);
+  });
 
   /** A "dist under test" whose runCase returns a run complete enough to be
    *  GRADED: real metrics, a written answer, and a tool list that makes the
    *  battery's three checks land on three different states. */
   function gradableDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-gradable-'));
+    const root = tmpDir('harness-eval-gradable-');
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');
     fs.mkdirSync(dir, { recursive: true });
@@ -1748,7 +1765,7 @@ export const runCase = async (c) => ({
     } finally {
       restore();
     }
-  }, 60_000);
+  });
 
   it('writes the transcript BEFORE grading, and a grading failure neither stops the run nor loses the conversation', () => {
     // fastDist's run has no `metrics`, so collectRunFacts throws inside the
@@ -1803,7 +1820,7 @@ export const runCase = async (c) => ({
     } finally {
       restore();
     }
-  }, 60_000);
+  });
 
   it('prints the judge calls the estimate does not price, with the figure and not after it', () => {
     // Fix pass 1 (2026-08-12 review, IMPORTANT 1). printEstimate prices CELLS —
@@ -1827,7 +1844,7 @@ export const runCase = async (c) => ({
     expect(block).toContain('$2.00/M output');
     // And no invented dollar total for the judging itself.
     expect(block).toMatch(/no dollar figure for it is invented/);
-  }, 60_000);
+  });
 
   it('says plainly when a plan grades nothing, so the figure is known to be whole', () => {
     const stub = fetchStub([0]);
@@ -1836,7 +1853,7 @@ export const runCase = async (c) => ({
     const block = stdout.slice(stdout.indexOf('Estimated cost'));
     expect(block).toMatch(/names no judge/);
     expect(block).not.toContain('NOT IN THE TOTAL');
-  }, 60_000);
+  });
 
   it('refuses a plan whose instruction file cannot be read, before spawning or spending anything', () => {
     // The failure this task exists to prevent is discovering a typo'd path after
@@ -1857,7 +1874,7 @@ export const runCase = async (c) => ({
     // runs directory line, so no result file and no summary can exist either.
     expect(stdout).not.toContain('[1/2]');
     expect(stdout).not.toContain('Running 2 cells');
-  }, 60_000);
+  });
 
   it('--dry-run validates the instruction files too, with no key anywhere', () => {
     // A dry run's whole job is "tell me what this would do". Reporting a clean
@@ -1874,7 +1891,7 @@ export const runCase = async (c) => ({
     expect(stderr).toContain('ENOENT');
     // And it did NOT reach the "this would have worked" ending.
     expect(stdout).not.toContain('nothing was spawned and nothing was spent');
-  }, 60_000);
+  });
 
   it('--dry-run still succeeds, with no key anywhere, when the instruction files are real', () => {
     const stub = fetchStub([0]);
@@ -1885,7 +1902,7 @@ export const runCase = async (c) => ({
     const { status, stdout } = runCliStubbed(stub, ['--plan', plan, '--dry-run']);
     expect(status).toBe(0);
     expect(stdout).toContain('(dry run: nothing was spawned and nothing was spent)');
-  }, 60_000);
+  });
 
   it('restores a pre-existing file the run OVERWRITES, not just entries it created', () => {
     // Defect 3 (coordinator-flagged, 2026-08-13): running this suite against
@@ -1944,7 +1961,7 @@ export const runCase = async (c) => ({
       if (trulyExisted) fs.writeFileSync(sentinelPath, trulyOriginal!);
       else fs.rmSync(sentinelPath, { force: true });
     }
-  }, 60_000);
+  });
 });
 
 describe('fetchKeyUsage never reports an unreadable answer as zero spend', () => {
@@ -1988,7 +2005,7 @@ describe('a wedged worker is killed and labelled, not left to hang', () => {
    *  reproduces a genuinely wedged model run — a provider that accepts the
    *  connection and never streams — without a network or a key. */
   function hangingDist(): string {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-eval-hang-'));
+    const root = tmpDir('harness-eval-hang-');
     // Nearest package.json decides CJS-vs-ESM for the .js files below.
     fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
     const dir = path.join(root, 'main/harness/eval');
@@ -2026,7 +2043,7 @@ describe('a wedged worker is killed and labelled, not left to hang', () => {
     expect(result.error).toContain('--timeout');
     // NOT reported as a signal death — the caller stopped it on purpose.
     expect(result.error).not.toContain('was killed by SIGTERM');
-  }, 30_000);
+  });
 
   it('defaults to a backstop well above run-case.ts\'s own 20-minute deadline', async () => {
     const { DEFAULT_CELL_TIMEOUT_MS } = await import('../test-engine/harness-eval.mjs');

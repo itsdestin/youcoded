@@ -1,8 +1,7 @@
-// Provider-aware chat send. Today its ONLY live caller is InputBar's native
-// branch (the native path below). The claude branch and a future error-banner
-// "Try again" caller (Task 11 TODO in ChatView) are reserved — both are tested
-// but not yet wired at a second call site; keep them so the helper stays the
-// single provider-aware send point when those land.
+// Provider-aware chat send. Its only live caller is state/submit-outgoing.ts
+// (the native path below). The claude branch is tested but has no second call
+// site yet. ChatView's Retry deliberately does NOT use this helper (see the
+// note at ChatView's retry handler).
 //
 // Native sessions have NO PTY. They send a plain string over `native:send`
 // (which acks sent/queued/failed — see the M1 note below) and the model's
@@ -18,8 +17,8 @@
 // (=sanitized) with the same filePaths reproduces that join exactly.
 //
 // M1 (bubble-after-ack): the native branch now returns the ack Promise
-// instead of firing-and-forgetting. InputBar awaits it and ONLY THEN
-// dispatches USER_PROMPT (queued: result.status === 'queued') so a refused
+// instead of firing-and-forgetting. The submit path (submit-outgoing.ts) awaits it and ONLY THEN
+// dispatches USER_PROMPT (a 'queued' answer draws no bubble; the computer's queue does) so a refused
 // send ('failed') shows a toast instead of a phantom bubble. The CC/PTY path
 // stays void -- InputBar dispatches USER_PROMPT before calling this at all
 // for that provider.

@@ -18,8 +18,10 @@
 // through `actionsRef` (latest-handlers ref), and nothing here receives a fresh
 // object from ChatView's render. The markup is exactly what ChatView rendered
 // inline before, so the DOM is unchanged.
+import { announceFailed } from '../utils/announce';
+import { copyText } from './context-menu/clipboard';
 import React from 'react';
-import type { AssistantTurn, TimelineEntry } from '../state/chat-types';
+import type { AssistantTurn, SessionChatState, TimelineEntry } from '../state/chat-types';
 import type { ChatAction } from '../state/chat-types';
 import type { ToolCallState, ToolGroupState, SessionProvider } from '../../shared/types';
 import UserMessage from './UserMessage';
@@ -31,6 +33,8 @@ import SystemMarker from './SystemMarker';
 import SkillInvocationCard from './SkillInvocationCard';
 import CompactingCard from './CompactingCard';
 import CopyPicker from './CopyPicker';
+import ControlFailureCard from './ControlFailureCard';
+import { retryControlFailure } from '../state/control-failure-retry';
 import { TimelineEntryHint } from './TimelineEntryHint';
 import { archivedTooltip } from '../state/archive-boundary';
 import type { PromptAnswerResult } from '../state/prompt-input';
@@ -43,6 +47,8 @@ export interface TimelineRowActions {
   // shows "Claude Code didn't take that" from it; dropping it here would hide failures.
   promptSelect: (promptId: string, button: PromptCardButton, label: string, promptTitle?: string) => void | Promise<PromptAnswerResult> | undefined;
   dispatch: (action: ChatAction) => void;
+  /** This chat's live state, for notices that leave when their reason is gone (review F9). */
+  getSession?: (id: string) => SessionChatState | undefined;
 }
 
 interface Props {
@@ -62,6 +68,8 @@ interface Props {
   keepTime?: boolean;
   /** Assistant-turn rows: this turn is the one being written right now (a primitive, so the row's memo holds). */
   streaming?: boolean;
+  /** Assistant-turn rows: the conversation's most recent reply (card #236 — only its sign-in card is live). */
+  latest?: boolean;
   /** Above the last /compact or /clear: faded, with a hint beside it. */
   archived: boolean;
   archiveKind: 'compact' | 'clear' | null;
@@ -121,6 +129,7 @@ function renderContent(p: Props): React.ReactNode {
           provider={p.provider}
           showTimestamps={showTimestamps}
           streaming={p.streaming}
+          latest={p.latest}
         />
       );
     case 'prompt': {
@@ -164,17 +173,36 @@ function renderContent(p: Props): React.ReactNode {
           id={pickerId}
           options={entry.options}
           onCopy={(text, label) => {
-            navigator.clipboard.writeText(text).catch(() => {});
+            // The picker closes either way; a failed copy is said in the toast (announce needs no prop path).
+            void copyText(text).then((ok) => { if (!ok) announceFailed('copy'); });
             dismiss();
-            // onToast would be nicer but ChatView doesn't have it — minimal UX for now
             void label;
           }}
           onDismiss={dismiss}
         />
       );
     }
-    default:
+    // "Couldn't compact / clear" — on screen only; Try again is wired here from the entry's `op`.
+    case 'control-failure': {
+      const op = entry.op;
+      return (
+        <ControlFailureCard
+          op={op}
+          why={entry.why}
+          detail={entry.detail}
+          onTryAgain={() => {
+            const act = p.actionsRef.current;
+            return act ? retryControlFailure(sessionId, op, act.dispatch, act.getSession) : Promise.resolve(false);
+          }}
+        />
+      );
+    }
+    default: {
+      // WHY: a new timeline kind must be drawn (or deliberately skipped) above; the compiler fails here until it is.
+      const unhandled: never = entry;
+      void unhandled;
       return null;
+    }
   }
 }
 

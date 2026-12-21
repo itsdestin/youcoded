@@ -1,9 +1,10 @@
 import { KeepGoingRow } from './KeepGoingRow';
 import { ReadAloudHost } from './read-aloud/ReadAloudHost';
+import { announceFailed } from '../utils/announce';
 import { useModelProviderType } from '../hooks/use-provider-type';
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { useChatState, useChatDispatch } from '../state/chat-context';
-import { shouldRenderAssistantTurn, type AssistantTurn } from '../state/chat-types';
+import { shouldRenderAssistantTurn, canKeepGoing, type AssistantTurn } from '../state/chat-types';
 import QueuedMessagesStrip from './QueuedMessagesStrip';
 import { workbenchQueuePreview, workbenchModelLoading } from '../workbench-mode';
 import ToolCard from './ToolCard';
@@ -27,6 +28,7 @@ import { messageTimeMarks } from '../state/message-time-marks';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { prefersTouchInput } from '../utils/touch-input';
 import { KEYBOARD_OFFSET_EVENT } from '../hooks/keyboard-live-lift';   // its own home: the scroll-listener check reads the name there
+import { useTapOutsideClosesKeyboard } from '../hooks/use-tap-outside-closes-keyboard';
 import { keyboardContentLift } from '../state/keyboard-lift';
 import { SessionContextBanner } from './SessionContextBanner';
 import SessionContextPopup from './SessionContextPopup';
@@ -53,6 +55,8 @@ import { useSessionPreviewListener } from '../hooks/useSessionPreviewListener';
 import { helperAsksOf } from '../utils/specialist-cards';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { useBrowserExpanded } from '../state/browser-store';
+import { HistoryTopMarker, useHeldFlag } from './HistoryTopMarker';
+import ErrorBoundary from './ErrorBoundary';
 
 /** How long the prepend anchor keeps correcting for late-laying-out content
  *  (code blocks, images) before it lets go. Long enough for markdown to settle,
@@ -76,6 +80,9 @@ const UNRESOLVED_RETRY_LIMIT = 8;
 
 interface Props {
   sessionId: string;
+  /** Older history for a chat that is not running (a past chat opened on the phone, state/past-chat-reader.ts):
+   *  main cannot locate a transcript for its placeholder id, so the caller reads the pages itself. */
+  olderPage?: (cursor: unknown) => Promise<{ events: any[]; cursor: any; hasMore: boolean } | null>;
   visible: boolean;
   /** True when this is the ACTIVE session, regardless of whether the user is
    *  currently on its chat or terminal tab. Distinct from `visible`, which is
@@ -144,7 +151,7 @@ const MODEL_LOADING_DEMOS: Record<string, Omit<React.ComponentProps<typeof Model
   unloaded: { ...DEMO_BASE, modelState: 'sleeping', everResident: true },
 };
 
-function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, onUpgradePlan, onManageUsage, onAddCredit, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
+function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, onUpgradePlan, onManageUsage, onAddCredit, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
   const demoLoading = modelLoadingDemo ? workbenchModelLoading() : null; // workbench review only
   // Paused while hidden: an unstamped session's lookup registers a listener and reads
   // the provider lists, and a hidden tab does no work (performance.md rule 2).
@@ -153,6 +160,11 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
   const activeProviderType = useModelProviderType(native ? model : null, native ? providerType : null, !visible);
   const state = useChatState(sessionId, { paused: !visible }); // WHY paused: hidden, it redrew per streamed word; live again on show (see useChatState)
   const dispatch = useChatDispatch();
+  // WHY (review F9): the control card's Try again needs to read this chat's live state, so a refused retry ("still working") can leave by itself
+  // when the reply ends. A ref (not a new subscription) keeps the latest state reachable without re-rendering any row.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const getSessionForRows = useCallback((id: string) => (id === sessionId ? stateRef.current : undefined), [sessionId]);
 
   // WHY (one-core R5-3): a phone watches only a few conversations, so switching to one it has not opened means its content is still
   // on its way. Until some arrives, the input bar's connection strip says "Catching up with your computer…" (ConnectionStrip.tsx),
@@ -226,6 +238,8 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
   }, [cwd, sessionId, artifactDispatch]);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  // iPhone only: a tap on the conversation puts the keyboard away (there is no Done bar; see the hook).
+  useTapOutsideClosesKeyboard(scrollContainerRef);
   // Keeps the Jump-to-bottom button mounted for its fade-out after atBottom flips
   // true (it unmounts instantly otherwise, which reads as a pop). WHY "mounted"
   // rather than an "exiting" flag set on the flip: that flag only lands in the
@@ -491,6 +505,9 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
   /** The timer fires long after the closure that scheduled it went stale. */
   const loadOlderPageRef = useRef<() => void>(() => {});
 
+  // Card #134 r4: set only by a real failure of the CURRENT conversation's request; cleared by success, Try again, switching conversation.
+  const [olderFailed, setOlderFailed] = useHeldFlag(scrollContainerRef, prependAnchorRef, captureScrollAnchor);
+  const liveSessionRef = useRef(sessionId); liveSessionRef.current = sessionId;
   const loadOlderPage = useCallback(async () => {
     const cursor = history.cursor;
     if (!cursor || history.loading) return;
@@ -498,8 +515,8 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
     // Announce FIRST: `loading` is the one-in-flight guard, so a second sentinel
     // hit in the same frame must already see it set.
     dispatch({ type: 'HISTORY_PAGE_REQUESTED', sessionId });
-    try {
-      const page = await (window as any).claude?.detach?.requestTranscriptPage?.({ sessionId, beforeCursor: cursor });
+    const stillHere = () => liveSessionRef.current === sessionId;    try {
+      const page = olderPage ? await olderPage(cursor) : await (window as any).claude?.detach?.requestTranscriptPage?.({ sessionId, beforeCursor: cursor });
       // Main could not LOCATE the transcript — NOT "this is the beginning of the
       // conversation". Recording it as a page would write hasMore:false and a
       // null cursor into the reducer, which removes the sentinel for good and
@@ -520,33 +537,35 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
             unresolvedRetryRef.current.notBefore = 0;
             void loadOlderPageRef.current();
           }, delay);
-        }
+        } else if (stillHere()) { console.warn('[chat] older history could not be located after retries'); setOlderFailed(true); }
         dispatch({ type: 'HISTORY_PAGE_FAILED', sessionId });
         return;
       }
       if (page) {
-        unresolvedRetryRef.current = { attempts: 0, notBefore: 0 };
+        unresolvedRetryRef.current = { attempts: 0, notBefore: 0 }; if (stillHere()) setOlderFailed(false);
         // Capture just before prepend: streaming during the await may move the anchor.
         prependAnchorRef.current = captureScrollAnchor();
         // WHY: older pages can hold an orphaned tool; preserve main's recovery verdict.
         dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId, events: page.events, cursor: page.cursor, hasMore: page.hasMore, reconcileInterrupted: page.reconcileInterrupted === true, reconcileInterruptedToolIds: page.reconcileInterruptedToolIds, reconcileBackground: page.reconcileBackground === true });
       } else {
+        if (stillHere()) { console.warn('[chat] older history request returned nothing'); setOlderFailed(true); }
         dispatch({ type: 'HISTORY_PAGE_FAILED', sessionId });
       }
-    } catch {
-      // Clear the flag so the next scroll retries — a stuck `loading` would make
-      // the rest of the conversation permanently unreachable.
+    } catch (e) {
+      // FAILED clears `loading` (a stuck flag would make the rest of the conversation unreachable).
+      if (stillHere()) { console.warn('[chat] older history request failed:', e); setOlderFailed(true); }
       dispatch({ type: 'HISTORY_PAGE_FAILED', sessionId });
     }
-  }, [dispatch, sessionId, history.cursor, history.loading, captureScrollAnchor]);
+  }, [dispatch, sessionId, olderPage, history.cursor, history.loading, captureScrollAnchor, setOlderFailed]);
 
   useEffect(() => { loadOlderPageRef.current = loadOlderPage; });
+  useEffect(() => { setOlderFailed(false); }, [history.cursor, history.hasMore]); // refilled by something else: the old failure is moot
 
   // A pending retry belongs to the conversation that scheduled it. Switching
   // sessions (this component is reused per session id) must not fire it against
   // the new one, and must give the new one a full budget of its own.
   useEffect(() => {
-    unresolvedRetryRef.current = { attempts: 0, notBefore: 0 };
+    unresolvedRetryRef.current = { attempts: 0, notBefore: 0 }; setOlderFailed(false);
     return () => {
       if (unresolvedTimerRef.current) clearTimeout(unresolvedTimerRef.current);
       unresolvedTimerRef.current = null;
@@ -554,7 +573,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
   }, [sessionId]);
 
   useEffect(() => {
-    if (!history.hasMore || history.loading || !history.cursor) return;
+    if (!history.hasMore || history.loading || !history.cursor || olderFailed) return;
     // No IntersectionObserver (an exotic WebView): fall back to nothing rather
     // than eagerly loading the whole conversation, which is the cost this
     // feature exists to avoid. There is NO scroll-handler backstop — this
@@ -571,7 +590,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [history.hasMore, history.loading, history.cursor, loadOlderPage]);
+  }, [history.hasMore, history.loading, history.cursor, loadOlderPage, olderFailed]);
 
   // Hold the reader's place across a prepended page. Runs BEFORE paint (useLayoutEffect), so the prepended
   // turns are never SEEN to push the view down, and keeps correcting for a short window afterwards because
@@ -630,7 +649,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
       if (endAnchorWindowRef.current === end) endAnchorWindowRef.current = null;
     }
     endAnchorWindowRef.current = end;
-  }, [state.timeline]);
+  }, [state.timeline, olderFailed]);   // olderFailed: the notice box above the messages also holds the reader's place
   // WHY separate: the window must outlive later timeline changes (a streamed delta must not cut the
   // correction short), so the layout effect above has no cleanup of its own; only leaving the chat ends it.
   useEffect(() => () => { endAnchorWindowRef.current?.(); }, []);
@@ -850,6 +869,8 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
     // jumping around strangely"): a short conversation does not scroll at all, so moving it by the keyboard's full
     // height lifted it, then dropped it back when the glide settled.
     let start: { contentHeight: number; visibleHeight: number; scrollTop: number } | null = null;
+    // How far the browser itself already scrolled when a closing glide grew the scroller at its start (below).
+    let grown = 0;
     const onKeyboard = (e: Event) => {
       const content = contentRef.current;
       const scroller = scrollContainerRef.current;
@@ -861,17 +882,35 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
           const cs = getComputedStyle(scroller);
           const contentHeight = content.offsetHeight + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
           start = { contentHeight, visibleHeight: scroller.clientHeight, scrollTop: scroller.scrollTop };
+          // WHY the scroller grows at the START of a closing glide (Destin, 2026-12-10, screen recording: as the keyboard
+          // goes down "the message like partially disappears and flickers back in"): the scroller stayed shortened by the
+          // keyboard's height until the glide ended, while the messages slid down inside it, so their lower part was cut
+          // off at its old bottom edge for the whole slide and popped back at the end. Now it takes its full height at
+          // once (the keyboard still covers that strip, so nothing new shows), once per glide; the browser's own clamp of
+          // the scroll position is measured and taken back out of the slide, so nothing jumps.
+          if (lift < 0) {
+            scroller.style.marginBottom = '0px';
+            grown = start.scrollTop - scroller.scrollTop;
+          }
         }
         const willScroll = keyboardContentLift(start, lift);
-        content.style.transform = willScroll ? `translateY(${-willScroll}px)` : '';
+        const y = -willScroll - grown;
+        content.style.transform = y ? `translateY(${y}px)` : '';
         return;
       }
       start = null;
+      grown = 0;
+      // The hand-over: --vvp-offset now says the keyboard's new height, so the stylesheet's margin takes over again.
+      if (scroller) scroller.style.marginBottom = '';
       if (content) content.style.transform = '';
       if (stickRef.current) scrollToBottom();
     };
     window.addEventListener(KEYBOARD_OFFSET_EVENT, onKeyboard);
-    return () => window.removeEventListener(KEYBOARD_OFFSET_EVENT, onKeyboard);
+    return () => {
+      window.removeEventListener(KEYBOARD_OFFSET_EVENT, onKeyboard);
+      // A chat hidden mid-glide (a session switch) never hears the hand-over: give its scroller back to the stylesheet.
+      if (scrollContainerRef.current) scrollContainerRef.current.style.marginBottom = '';
+    };
   }, [visible, scrollToBottom, stickRef]);
 
   // The find row changes the scroll container's height (it takes its own row
@@ -930,8 +969,8 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
   // row reads these at click time, so the row never needs a fresh callback
   // prop — which would re-render every row on every streamed word — and a row
   // that skipped rendering can never call a stale handler.
-  const rowActionsRef = useRef<TimelineRowActions>({ promptSelect: handlePromptSelect, dispatch });
-  rowActionsRef.current = { promptSelect: handlePromptSelect, dispatch };
+  const rowActionsRef = useRef<TimelineRowActions>({ promptSelect: handlePromptSelect, dispatch, getSession: getSessionForRows });
+  rowActionsRef.current = { promptSelect: handlePromptSelect, dispatch, getSession: getSessionForRows };
 
   // Task 12 review fix (Important — float collision): .model-status-strip and
   // .jump-to-bottom share .queued-messages-strip's offset band — they'd
@@ -1186,7 +1225,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
             only while there IS older history, so reaching the beginning of the
             conversation stops the fetching for good. */}
         {history.hasMore && (
-          <div ref={historySentinelRef} data-history-sentinel className="h-px" aria-hidden="true" />
+          <HistoryTopMarker failed={olderFailed} sentinelRef={historySentinelRef} onRetry={() => { unresolvedRetryRef.current = { attempts: 0, notBefore: 0 }; setOlderFailed(false); void loadOlderPage(); }} />
         )}
         {state.timeline.length === 0 && !state.isThinking ? null : (
           <>
@@ -1201,6 +1240,14 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
               // timeline instead, which threw away readable history to express a
               // context reset (Destin, 2026-07-28).
               const { index: lastArchiveIdx, kind: archiveKind } = archiveBoundary;
+              // Card #236: a sign-in card shows only while its reply is the last thing in the chat — it leaves
+              // as soon as the person sends another message (review round 2, R2-3), before any reply arrives.
+              let lastAssistantIdx = -1;
+              for (let i = presentation.timeline.length - 1; i >= 0; i--) {
+                const kind = presentation.timeline[i].kind;
+                if (kind === 'assistant-turn') { lastAssistantIdx = i; break; }
+                if (kind === 'user') break;
+              }
               return presentation.timeline.map((entry, idx) => {
                 // Only the key and the "render nothing" gates live here; the
                 // row itself is ChatTimelineRow, memoised so a streamed word
@@ -1241,6 +1288,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
                     // "the model is writing this turn now". Lets a long open code fence be drawn in
                     // chunks only while that is true (MarkdownContent `live`).
                     streaming={isAssistant && !!turn && streamingTurnId === turn.id}
+                    latest={isAssistant && idx === lastAssistantIdx}
                     archived={lastArchiveIdx >= 0 && idx < lastArchiveIdx}
                     archiveKind={archiveKind}
                     foldHeight={foldHeight}
@@ -1358,7 +1406,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
               // and nothing is running → Keep going continues the same task.
               const lastEntry = state.timeline[state.timeline.length - 1];
               const lastTurn = lastEntry?.kind === 'assistant-turn' ? state.assistantTurns.get(lastEntry.turnId) : undefined;
-              if (provider === 'native' && !state.isThinking && lastTurn?.stopReason === 'max_steps') {
+              if (provider === 'native' && !state.isThinking && canKeepGoing(lastTurn?.stopReason)) {
                 return <KeepGoingRow onKeepGoing={() => window.claude.native.continueTurn(sessionId)} />;
               }
               return null;
@@ -1404,7 +1452,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
               ? MODEL_LOADING_DEMOS[demoLoading] ?? MODEL_LOADING_DEMOS['1']
               : { modelState: state.modelState, modelInfo: state.modelInfo, loadedBytes: state.modelLoadedBytes,
                 loadExpectedMs: state.modelLoadExpectedMs, everResident: state.modelEverResident, isThinking: state.isThinking })}
-            onReload={(modelId) => { void window.claude.models.load(modelId, sessionId); }}
+            onReload={(modelId) => { void Promise.resolve(window.claude.models.load(modelId, sessionId)).catch((e) => announceFailed('reload the model', e)); }}
           />
         </div>
         {/* Right frame edge / divider + Session Drawer — only shown when open.
@@ -1429,13 +1477,16 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
           <>
             <div className="frame-divider" />
             <div className="drawer-pane">
-              <SessionDrawer
-                sessionId={sessionId}
-                cwd={cwd ?? ''}
-                projectRoot={activeProject?.path ?? ''}
-                projectId={activeProject?.id ?? ''}
-                projectName={activeProject?.name ?? 'project'}
-              />
+              {/* WHY its own boundary (iPhone lifecycle fix, webkit-code W2): a crash in the files drawer used to take the whole chat (or app) down with it. */}
+              <ErrorBoundary name="Files">
+                <SessionDrawer
+                  sessionId={sessionId}
+                  cwd={cwd ?? ''}
+                  projectRoot={activeProject?.path ?? ''}
+                  projectId={activeProject?.id ?? ''}
+                  projectName={activeProject?.name ?? 'project'}
+                />
+              </ErrorBoundary>
             </div>
           </>
         ))}

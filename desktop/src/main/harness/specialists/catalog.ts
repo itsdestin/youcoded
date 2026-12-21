@@ -117,7 +117,7 @@ const WHERE_TAKEN: Record<SpecialistSource, string> = {
  * only the ones that loaded successfully).
  *
  * Ids are unique; the FIRST loaded wins. Later files with a taken id are
- * skipped — never shadowing. WHY (spec §3): "later shadows earlier" would
+ * skipped — never shadowing. WHY: "later shadows earlier" would
  * let a cloned repo's .claude/agents/worker.md silently replace the
  * built-in Worker; personal beats Claude Code because a user's own files
  * should never lose to a repo they merely cloned.

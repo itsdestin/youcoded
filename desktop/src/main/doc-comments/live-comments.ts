@@ -19,9 +19,10 @@
 // `oo-<editor id>`, which holds until it closes; a `w-<n>` id read from the file earlier still
 // finds its comment (matched on author, text and quoted text).
 import { promises as fs } from 'fs';
-import JSZip from 'jszip';
-import { readDocxComments } from './docx-comments';
-import { buildXlsxThreadId, parseXlsxThreadId, readXlsxComments } from './xlsx-comments';
+// WHY (launch speed, 2026-12-01): jszip, docx-comments and xlsx-comments (and the linkedom XML parser
+// behind them) were loaded at every startup, ~100 ms on a PC and more on the phone. They load now on
+// the first Word/Excel comment read instead; nothing happens differently once loaded.
+import { buildXlsxThreadId, parseXlsxThreadId } from './xlsx-thread-id';
 import type { NativeFormat } from './native-format';
 import type { CommentAuthor, CommentReply, CommentSelector, PersistedComment } from '../../shared/doc-comments-types';
 
@@ -97,7 +98,7 @@ async function fileView(format: NativeFormat, absolutePath: string, path: string
   const empty: FileView = { comments: [], sheetIds: new Map(), singleSheet: true };
   let bytes: Buffer;
   try { bytes = await fs.readFile(absolutePath); } catch { return empty; }
-  const read = format === 'docx' ? await readDocxComments(bytes, path) : await readXlsxComments(bytes, path);
+  const read = format === 'docx' ? await (await import('./docx-comments')).readDocxComments(bytes, path) : await (await import('./xlsx-comments')).readXlsxComments(bytes, path);
   const comments = read.ok ? read.comments : [];
   if (format === 'docx') return { ...empty, comments };
   const sheetIds = await xlsxSheetIds(bytes);
@@ -108,6 +109,7 @@ async function fileView(format: NativeFormat, absolutePath: string, path: string
 async function xlsxSheetIds(bytes: Buffer): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   try {
+    const JSZip = (await import('jszip')).default;
     const xml = await (await JSZip.loadAsync(bytes)).file('xl/workbook.xml')?.async('string');
     for (const m of (xml ?? '').matchAll(/<(?:\w+:)?sheet\b([^>]*)\/?>/g)) {
       const name = /\bname="([^"]*)"/.exec(m[1])?.[1];

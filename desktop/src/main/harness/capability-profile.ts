@@ -1,7 +1,7 @@
 // Capability profiles (spec §4.1, decisions 2/9). Resolved in THREE layers so a
 // known model gets curated tuning, an unknown one gets a safe fallback, and the
 // harness NEVER branches on a model-name string (only the registry matcher does).
-import { outputCapFor } from '../providers/output-cap';
+import { outputCapFor, publishedOutputMax } from '../providers/output-cap';
 import { KNOWN_MODELS, matchKnownModel, type KnownModelEntry } from './known-models';
 import { HOSTED_MAX_CONCURRENT_SPECIALISTS } from './specialists/limits';
 import { UNKNOWN_CLOUD_WINDOW, UNKNOWN_LOCAL_WINDOW } from './compaction';
@@ -29,7 +29,7 @@ export interface CapabilityProfile {
    *  text, nested project instructions). Sized from the REAL window, not the
    *  provider: a 128k local model has more room than a 32k hosted one. */
   injectionBudgetTokens: number;
-  /** Ceiling for MCP tool schemas attached to a session (Task 6, spec §6).
+  /** Ceiling for MCP tool schemas attached to a session.
    *  Sized from the window like injectionBudgetTokens, but deliberately
    *  WITHOUT the frontier-provider "assume roomy" shortcut those use: an
    *  attached tool schema rides the request on EVERY turn, so it is a hard
@@ -55,7 +55,9 @@ export interface CapabilityProfile {
    *  published maximum on a user's own key, 32k on OpenRouter). Absent = the
    *  harness manifest's limits.maxTokens, as before. */
   outputCap?: number;
-  /** May the model-invoked Task tool (Task 6, spec decision 4) be attached, to
+  /** The catalog's published maximum reply size for this model, when it has one (never a guess). A cut-off retry's boost stops here. */
+  modelMaxOutput?: number;
+  /** May the model-invoked Task tool be attached, to
    *  spawn a specialist subagent? Spec decision 4: a weak/unverified
    *  orchestrator does not actually parallelize delegated work — it
    *  serial-collapses back into doing the specialist's job itself turn by
@@ -230,7 +232,7 @@ export const CLOUD_DEFAULT: CapabilityProfile = {
   constrainToolArgs: false, supportsTools: true,
   exposeSkillCatalog: true, injectionBudgetTokens: 20_000,
   mcpToolBudgetTokens: 20_000,
-  // Frontier/cloud models default true (spec decision 4) — they're the
+  // Frontier/cloud models default true — they're the
   // verified-capable orchestrator case the Task tool exists for.
   canDelegate: true,
   // Task 13 — hosted/cloud sessions keep the flat spec constant: there is no
@@ -277,7 +279,7 @@ function cloudVariant(t: ProfileProviderType): PromptVariant {
 //
 // 'chatgpt' IS here: it is OpenAI's own hosted service, and every model the plan
 // offers has a 272k window (Phase 0 findings, youcoded-dev
-// docs/active/investigations/2026-09-05-chatgpt-phase0-findings.md — every listed
+// docs/archive/investigations/2026-09-05-chatgpt-phase0-findings.md — every listed
 // manifest row carries context_window). A null here must still mean "not measured", exactly
 // as it does for 'openai' — otherwise a GPT-5.6 on the plan would be sized as a
 // 2k-budget local model while the same GPT-5.6 over OpenRouter got 20k.
@@ -429,7 +431,7 @@ function localFallback(ctx: number | null): BehavioralProfile {
     nativeImageToolResults: false,
     // Placeholder like nativeImageToolResults: resolveProfile spreads imageLimitsFor() over this.
     imageLimits: IMAGE_LIMITS_DEFAULT,
-    // Conservative default (spec decision 4): an UNKNOWN local model has not
+    // Conservative default: an UNKNOWN local model has not
     // been vetted as a capable orchestrator, however large its window — a weak
     // model handed the Task tool serial-collapses back into doing the
     // specialist's own job itself instead of actually delegating. Unlike
@@ -538,13 +540,18 @@ export function resolveProfile(d: DiscoveredModel, registry: KnownModelEntry[] =
   const providerType = d.providerType;
   if (d.providerType !== 'local-engine') {
     // Per-step output cap: a provider-type policy over the catalog's published maximum
-    // (output-cap.ts). Cloud only — a local model stays bounded by its context window.
-    const outputCap = outputCapFor(d.providerType, d.maxOutputTokens);
-    return { ...CLOUD_DEFAULT, promptVariant: cloudVariant(d.providerType), ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, providerType, ...(outputCap !== undefined ? { outputCap } : {}) };
+    // (output-cap.ts).
+    // WHY the window is passed: a custom endpoint's cap is limited to half its window (output-cap.ts); cloud types ignore it.
+    const outputCap = outputCapFor(d.providerType, d.maxOutputTokens, d.contextLength ?? assumedContextWindow);
+    return { ...CLOUD_DEFAULT, promptVariant: cloudVariant(d.providerType), ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, providerType, ...(outputCap !== undefined ? { outputCap } : {}), ...(publishedOutputMax(d.maxOutputTokens) !== undefined ? { modelMaxOutput: publishedOutputMax(d.maxOutputTokens)! } : {}) };
   }
   const base = localFallback(d.contextLength);
   const known = matchKnownModel(d.modelId, registry);   // LAYER 2 overlay
-  if (!known) return { ...base, ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, providerType };
+  // WHY (2026-12-18): a local model now writes up to 32k per step when its window allows (was the manifest's 16k):
+  // half the window at most, so a 32k-window model gets 16k and keeps room for the chat. See output-cap.ts.
+  const localCap = outputCapFor(d.providerType, d.maxOutputTokens, d.contextLength ?? assumedContextWindow);
+  const outputCapPart = { ...(localCap !== undefined ? { outputCap: localCap } : {}), ...(publishedOutputMax(d.maxOutputTokens) !== undefined ? { modelMaxOutput: publishedOutputMax(d.maxOutputTokens)! } : {}) };
+  if (!known) return { ...base, ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, providerType, ...outputCapPart };
   return {
     maxToolPresentation: known.maxToolPresentation ?? base.maxToolPresentation,
     promptVariant: known.promptVariant ?? base.promptVariant,
@@ -576,5 +583,6 @@ export function resolveProfile(d: DiscoveredModel, registry: KnownModelEntry[] =
     announcePrefill,
     assumedContextWindow,
     providerType,
+    ...outputCapPart,
   };
 }

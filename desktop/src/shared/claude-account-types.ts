@@ -54,12 +54,25 @@ export type ClaudeAccountStatus =
        *  account, so the card can say which one it is instead of promising
        *  plan limits that do not exist. */
       apiKey: boolean;
+      /** When this sign-in ends — `claude auth status`'s `loginExpiresAt`, ISO time.
+       *  Shown on the Settings card (card #236, round 1 Q-warn-ahead "a line in
+       *  Settings"). Absent on API-key logins and older CLIs. */
+      expiresAt?: string;
+      /** True once that time has passed, or a reply came back "sign-in failed" since
+       *  the last successful check. The models stay switched ON regardless — the
+       *  2026-09-09 decision above still holds; this only changes the words and
+       *  offers Sign in again. */
+      expired?: boolean;
     }
   /** The CLI ran and said `loggedIn: false`. */
   | { state: 'signed-out' }
   /** No `claude` binary on PATH. Different from signed-out, and it needs
    *  different words: signing in is not the fix. */
   | { state: 'not-installed' }
+  /** This device cannot run Claude Code at all, installed or not: an iPhone, where no app may start a program
+   *  (2026-11-25, card #89). Different words again, and NO Install or Sign in button: neither can fix it. The fix is
+   *  using Claude through a computer. */
+  | { state: 'not-possible' }
   /** The probe could not produce an answer (timed out, unparsable output).
    *  Treated as "assume it works" everywhere — see the type comment. */
   | { state: 'unknown' };
@@ -90,5 +103,6 @@ export function claudeCanRun(status: ClaudeAccountStatus | null | undefined): bo
  *  cannot disagree. */
 export function claudeUnavailableReason(status: ClaudeAccountStatus | null | undefined): string | null {
   if (claudeCanRun(status)) return null;
+  if (status?.state === 'not-possible') return 'Needs a computer';
   return status?.state === 'not-installed' ? 'Claude Code not installed' : 'Sign in to use';
 }

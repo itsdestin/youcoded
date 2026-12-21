@@ -13,6 +13,9 @@ import { buildContextMenu } from './context-menu/build-menu';
 import type { VoiceEvent, VoiceReadiness } from '../../shared/voice-types';
 import { queueBrowserStorage } from '../../../tests/helpers/queue-browser-storage';
 import { flushRecoveryDrafts, writeRecoveryDraft } from '../state/draft-recovery';
+import { getChatNotice, clearChatNotice } from '../state/chat-notice-store';
+import { MESSAGE_UNSURE } from '../utils/notice-words';
+import { holdFirstMessage, claimFirstMessage } from '../state/past-chat-reader';
 
 beforeEach(() => { flushRecoveryDrafts(); sessionStorage.clear(); });
 
@@ -54,6 +57,7 @@ describe('InputBar — context-menu image paste', () => {
   });
 
   afterEach(() => {
+    clearChatNotice('sess-1');
     cleanup();
     vi.restoreAllMocks();
     Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
@@ -83,6 +87,27 @@ describe('InputBar — context-menu image paste', () => {
     expect(container.querySelector('[data-file-drop-highlight]')).not.toBeNull();
     fireEvent.drop(container, { dataTransfer: files });
     expect(container.querySelector('[data-file-drop-highlight]')).toBeNull();
+  });
+
+  // WHY: Electron removed File.path, so a drop must resolve paths through dialog.pathForFile
+  // (webUtils in the preload). Without it every dropped file was silently ignored on desktop.
+  it('attaches a dropped file using the preload path bridge', async () => {
+    const pathForFile = vi.fn(() => '/home/me/report.pdf');
+    (window as any).claude.dialog.pathForFile = pathForFile;
+    const box = renderComposer();
+    const container = box.closest('.input-bar-container') as HTMLElement;
+    const file = new File(['x'], 'report.pdf');   // no .path, like modern Electron
+    fireEvent.drop(container, { dataTransfer: { types: ['Files'], files: [file] } });
+    expect(pathForFile).toHaveBeenCalledWith(file);
+    expect(await screen.findByRole('button', { name: 'Remove report.pdf' })).toBeInTheDocument();
+  });
+
+  it('still reads File.path when there is no preload bridge (remote/Android)', async () => {
+    const box = renderComposer();
+    const container = box.closest('.input-bar-container') as HTMLElement;
+    const file = Object.assign(new File(['x'], 'old.txt'), { path: '/tmp/old.txt' });
+    fireEvent.drop(container, { dataTransfer: { types: ['Files'], files: [file] } });
+    expect(await screen.findByRole('button', { name: 'Remove old.txt' })).toBeInTheDocument();
   });
 
   it('atomically fills exact queued text and attachment chips once before React paints and refuses a newer draft/session', () => {
@@ -153,6 +178,30 @@ describe('InputBar — context-menu image paste', () => {
     fireEvent.paste(box, { clipboardData: clipboard(['text/html', 'image/png'], { 'text/html': '<meta charset="utf-8"><img src="https://example.com/cat.png" alt="cat">' }) });
     await waitFor(() => expect(saveClipboardImage).toHaveBeenCalledTimes(1));
     expect(await screen.findByRole('button', { name: 'Remove chrome-copy.png' })).toBeInTheDocument();
+  });
+
+  it('Ctrl+V of a picture hands the pasted file itself to the bridge (the phone route)', async () => {
+    saveClipboardImage.mockResolvedValue('/tmp/uploads/phone.png');
+    const box = renderComposer();
+    const file = new File([new Uint8Array([1])], 'image.png', { type: 'image/png' });
+    fireEvent.paste(box, { clipboardData: { items: [{ type: 'image/png', kind: 'file', getAsFile: () => file }], getData: () => '' } });
+    await waitFor(() => expect(saveClipboardImage).toHaveBeenCalledWith(file));
+    expect(await screen.findByRole('button', { name: 'Remove phone.png' })).toBeInTheDocument();
+  });
+
+  it('a picture paste that the bridge answers with undefined shows no failure notice', async () => {
+    saveClipboardImage.mockResolvedValue(undefined as any);
+    const box = renderComposer();
+    fireEvent.paste(box, { clipboardData: clipboard(['image/png']) });
+    await waitFor(() => expect(saveClipboardImage).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('button', { name: /^Remove / })).not.toBeInTheDocument();
+    expect(screen.queryByText(/couldn.t attach/i)).not.toBeInTheDocument();
+  });
+
+  it('a text paste never calls the picture bridge', () => {
+    const box = renderComposer();
+    fireEvent.paste(box, { clipboardData: clipboard(['text/plain'], { 'text/plain': 'hello' }) });
+    expect(saveClipboardImage).not.toHaveBeenCalled();
   });
 
   it('keeps text precedence through the real composer menu and never invokes the image bridge', async () => {
@@ -257,6 +306,51 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     await waitFor(() => expect(textarea.value).toBe('keep this message'));
     expect(onToast).toHaveBeenCalledWith('Conversation is compacting. Wait for it to finish, then send your message.');
+  });
+
+  // A past chat continued on the phone (state/past-chat-reader.ts): the first message waits until the restarted
+  // chat's box is ready, then goes out through the box's own send, exactly once, reusing the bubble's send id.
+  it('sends a message held from a past chat once the restarted chat is ready, under the bubble already drawn', async () => {
+    (window as any).claude.native.send.mockResolvedValue({ status: 'sent' });
+    const tree = (disabled: boolean) => <ChatProvider><SkillProvider><InputBar sessionId="reader-tab" provider="native" disabled={disabled} /></SkillProvider></ChatProvider>;
+    const { rerender } = render(tree(true));
+    holdFirstMessage('conv-1', { words: 'pick up where we left off', paths: [], sendId: 'send-held-1' });
+    act(() => claimFirstMessage('conv-1', 'reader-tab'));
+    // settle: still starting, so nothing goes out yet
+    await act(async () => {});
+    expect((window as any).claude.native.send).not.toHaveBeenCalled();
+    rerender(tree(false));
+    await waitFor(() => expect((window as any).claude.native.send).toHaveBeenCalledOnce());
+    const call = JSON.stringify((window as any).claude.native.send.mock.calls[0]);
+    expect(call).toContain('pick up where we left off');
+    expect(call).toContain('send-held-1');
+    rerender(tree(false));
+    // settle: taken once, so a later render sends nothing more
+    await act(async () => {});
+    expect((window as any).claude.native.send).toHaveBeenCalledOnce();
+  });
+
+  // Destin, 2026-12-07: "the transition from resumable to active should feel pretty much seamless". On a past
+  // chat's tab, Send draws the bubble at once and hands the message over; nothing is sent to a session.
+  it('on a past chat, Send draws the bubble and hands the message over instead of sending', async () => {
+    const onSendInstead = vi.fn();
+    let store!: ReturnType<typeof useChatStore>;
+    function CaptureStore() {
+      store = useChatStore();
+      React.useEffect(() => { store.dispatch({ type: 'SESSION_INIT', sessionId: 'past:conv-9' }); }, []);
+      return null;
+    }
+    render(<ChatProvider><CaptureStore /><SkillProvider><InputBar sessionId="past:conv-9" provider="claude" onSendInstead={onSendInstead} /></SkillProvider></ChatProvider>);
+    const input = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'carry on' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(onSendInstead).toHaveBeenCalledOnce();
+    const held = onSendInstead.mock.calls[0][0];
+    expect(held.words).toBe('carry on');
+    const timeline = store.getState().get('past:conv-9')!.timeline;
+    expect(timeline.some((e: any) => e.kind === 'user' && e.pending && e.sendId === held.sendId)).toBe(true);
+    expect((window as any).claude.session.sendInput).not.toHaveBeenCalled();
+    expect(input.value).toBe('');
   });
 
   it('keeps a refused earlier message and its files recoverable when a newer draft already exists', async () => {
@@ -369,9 +463,7 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
     // is the timeout, and the request may still have run (error inventory 2026-09-10,
     // false message 5). Same copy as an empty ack; the draft is still restored below.
     await waitFor(() => {
-      expect(onToast).toHaveBeenCalledWith(
-        "YouCoded couldn't confirm your message was sent — check the conversation before sending it again.",
-      );
+      expect(getChatNotice('sess-1')?.text).toBe(MESSAGE_UNSURE); // the chat's own strip (waiting-notice T2)
     });
     await waitFor(() => {
       expect(textarea.value).toBe('hello world');

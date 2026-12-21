@@ -62,6 +62,23 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     expect(r.counts).toEqual({ added: 2, removed: 1 });
   });
 
+  // One answer is three git processes, and starting a process blocks the main thread; a burst of change events
+  // must not queue a full run each. Requests made during a run share ONE follow-up run that still sees their change.
+  it('fileStatus: requests made during a run share one follow-up run that sees the change made before them', async () => {
+    const first = gitFileStatus(root, 'a.txt');
+    await fs.promises.writeFile(path.join(root, 'a.txt'), 'one\nTWO\nthree\n');
+    const second = gitFileStatus(root, 'a.txt');
+    const third = gitFileStatus(root, 'a.txt');
+    expect(third).toBe(second);
+    expect(second).not.toBe(first);
+    expect((await second).counts).toEqual({ added: 2, removed: 1 });
+    await first;
+    // Once everything has settled, a new request starts a fresh run.
+    const later = gitFileStatus(root, 'a.txt');
+    expect(later).not.toBe(second);
+    expect((await later).counts).toEqual({ added: 2, removed: 1 });
+  });
+
   it('fileStatus: non-repo dir -> isRepo false, ok true', async () => {
     const bare = await fs.promises.realpath(await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-norepo-')));
     try {
@@ -174,6 +191,25 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     expect(r.log[0].subject).toBe('test: from the drawer');
   });
 
+  it('commit with a file path commits in the nested repo that file lives in, not the outer one', async () => {
+    // WHY: a project can contain an independent nested repo (e.g. a worktree folder). Staging goes
+    // to the file's own repo, so the commit must too.
+    const nested = path.join(root, 'inner');
+    await fs.promises.mkdir(nested);
+    sh(nested, ['init', '-b', 'main']);
+    sh(nested, ['config', 'core.autocrlf', 'false']);
+    await fs.promises.writeFile(path.join(nested, 'n.txt'), 'x\n');
+    sh(nested, ['add', '.']);
+    sh(nested, ['commit', '-m', 'nested initial']);
+    await fs.promises.writeFile(path.join(nested, 'n.txt'), 'y\n');
+    invalidateRepoRootCache();
+    expect((await gitStage(root, 'inner/n.txt')).ok).toBe(true);
+    const c = await gitCommit(root, 'nested change', 'inner/n.txt');
+    expect(c).toEqual({ ok: true });
+    expect(sh(nested, ['log', '-1', '--format=%s']).trim()).toBe('nested change');
+    expect(sh(root, ['log', '-1', '--format=%s']).trim()).toBe('initial');
+  });
+
   it('commit with empty index fails with real git stderr', async () => {
     const c = await gitCommit(root, 'nothing to commit');
     expect(c.ok).toBe(false);
@@ -216,6 +252,14 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     // Index no longer holds it (the mocked trash leaves the file on disk, so
     // git now sees it as plain untracked — proving rm --cached ran).
     expect(sh(root, ['status', '--porcelain']).trim()).toBe('?? staged-new.txt');
+  });
+
+  it('discard of a staged rename restores the old file and trashes the new one', async () => {
+    sh(root, ['mv', 'a.txt', 'moved.txt']);
+    expect((await gitDiscard(root, 'moved.txt')).ok).toBe(true);
+    expect(shell.trashItem).toHaveBeenCalledWith(path.join(root, 'moved.txt'));
+    expect(await fs.promises.readFile(path.join(root, 'a.txt'), 'utf8')).toBe('one\ntwo\n');
+    expect(sh(root, ['status', '--porcelain']).trim()).toBe('?? moved.txt');
   });
 
   it('fileStatus sees an untracked file inside an untracked directory', async () => {
@@ -533,7 +577,7 @@ describe('file names Git has to quote', () => {
       const raw = await execGit(root, ['status', '--porcelain=v2', '-z', '--branch']);
       expect(raw.stdout.endsWith('\0')).toBe(true);
       expect(parsePorcelainV2(raw.stdout).files).toEqual([
-        { path: dest, kind: 'renamed', staged: true, unstaged: false, untracked: false },
+        { path: dest, kind: 'renamed', staged: true, unstaged: false, untracked: false, origPath: name },
       ]);
       const num = await execGit(root, ['diff', '--cached', '--numstat', '-z']);
       expect([...parseNumstat(num.stdout)]).toEqual([[dest, { added: 0, removed: 0, binary: false }]]);

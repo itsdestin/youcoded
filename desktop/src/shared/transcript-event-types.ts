@@ -15,6 +15,9 @@ export interface TranscriptUsage {
   outputTokens: number;
   cacheReadTokens: number;
   cacheCreationTokens: number;
+  /** Native runtime only: thinking tokens, a SUBSET of outputTokens (never added to it) — pi, opencode and Hermes all
+   *  record it this way. Absent when the provider reported none. */
+  reasoningTokens?: number;
   /** Native runtime only: output tokens / stream seconds. CC never reports this. */
   tokensPerSecond?: number;
   /** Native runtime only: the session's REAL context window (resolved in main,
@@ -185,6 +188,12 @@ interface AssistantTextData extends SubagentStamp, StreamPart {
   text: string;
   /** Model ID that wrote it (CC and Kotlin; the native runtime puts it on turn-complete). */
   model?: string;
+  /** Claude Code only: the error label CC stamps on a reply it wrote ITSELF instead of a
+   *  model (`isApiErrorMessage` lines) — 'authentication_failed', 'rate_limit',
+   *  'server_error', … Every "Please run /login" reply carries 'authentication_failed'
+   *  whatever its wording, so the chat draws a sign-in card from this, never from the
+   *  text (card #236; 13 of 13 local samples, 2026-11-17). */
+  apiError?: string;
 }
 
 interface ToolUseData extends SubagentStamp {
@@ -281,7 +290,17 @@ interface TurnCompleteData extends SubagentStamp {
   usage?: TranscriptUsage;
 }
 
+/** Claude Code only: what its own compaction boundary line recorded. */
+export interface CompactBoundary {
+  trigger: 'auto' | 'manual';
+  tokensBefore?: number;
+  tokensAfter?: number;
+}
+
 interface CompactSummaryData extends SubagentStamp {
+  /** Claude Code only: present when the summary followed a boundary line, which proves a real compaction (typed or
+   *  automatic). Absent on a summary with no boundary, which draws no divider by itself. */
+  boundary?: CompactBoundary;
   /** Optional host operation correlation; absent on old/automatic summaries. Not a durable checkpoint identity. */
   operationId?: string;
   /** CC source provenance: zero means its JSONL timestamp was absent/invalid.
@@ -373,6 +392,12 @@ interface BackgroundTaskData extends SubagentStamp {
   backgroundTask: BackgroundTaskEnd;
 }
 
+interface PeerDeliveryData {
+  /** SendMessage's `msg_id`, repeated by the notice. */
+  msgId: string;
+  state: import('./peer-delivery').PeerDeliveryState;
+}
+
 /** The one place each event type is tied to its payload. */
 interface TranscriptDataMap {
   'user-message': UserMessageData;
@@ -390,6 +415,7 @@ interface TranscriptDataMap {
   'skill-invoked': SkillInvokedData;
   'subagent-usage': SubagentUsageData;
   'background-task': BackgroundTaskData;
+  'peer-delivery': PeerDeliveryData;
 }
 
 /** The payload for event type `T`. */

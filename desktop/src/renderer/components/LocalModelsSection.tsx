@@ -13,6 +13,7 @@
 // SAME `bg-inset/50` as their own parent card, a box wearing its box's look.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import EngineCard from './EngineCard';
+import { ModelFoldersCard, DownloadFolderNotice, onModelFoldersChanged } from './ModelFoldersCard';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, FieldError, InputGroup, ProgressBar, Callout, ErrorState, AnchorTip, Toggle, TextInput, Select, SettingRow, Dialog, SectionLabel, FoldRow, Pill } from './ui';
 import type { PillTone } from './ui/Pill';
 import type {
@@ -30,6 +31,7 @@ import { BugReportPopup } from './development/BugReportPopup';
 import type { ReportContext } from './development/ReportDesign';
 import { Tooltip } from './ui';
 import { formatGb, formatGbNumber } from '../../shared/format-bytes';
+import { quantOptionKey } from '../../shared/model-manager-types';
 
 // quants() decorates every option with a GPU-aware fit label.
 type QuantWithFit = QuantOption & { fit: FitEstimate };
@@ -62,8 +64,50 @@ function SizeAndFit({ q, testId }: { q: QuantWithFit; testId?: string }) {
   return (
     <p className="text-3xs mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1" data-testid={testId} data-centres-agree="size and fit">
       <span><SizeLine q={q} /></span>
-      <Pill tone={fitTone(q.fit.fit)}>{q.fit.label}</Pill>
+      <FitPill fit={q.fit} />
     </p>
+  );
+}
+
+/** The fit verdict pill. Hover (or tap) opens the numbers it was decided from:
+ *  what the model needs against what this computer has, then main's one-line reason.
+ *  WHY (Destin 2026-12-10): "Runs, but splits across your GPU and memory" on a
+ *  machine he knew had ~110 GB of graphics memory was a verdict with no way to check
+ *  it. An older main sends no `memory`: the pill stands alone, as before.
+ *  Exported so a test can pin every row without booting the section. */
+export function FitPill({ fit }: { fit: FitEstimate }) {
+  const pill = <Pill tone={fitTone(fit.fit)} className="cursor-help">{fit.label}</Pill>;
+  const m = fit.breakdown?.memory;
+  if (!m) return pill;
+  const b = fit.breakdown!;
+  const upTo = b.contextBytesIsUpperBound ? 'up to ' : '';
+  // WHY flex rows, not the size bubble's `grid-cols-[1fr_auto]`: same look, but
+  // on the design scale (the design lint ratchets arbitrary values down).
+  const row = (label: string, value: string, extra = '') => (
+    <div className={`flex justify-between gap-3 ${extra}`}><dt className="text-fg-muted">{label}</dt><dd className="text-fg text-right">{value}</dd></div>
+  );
+  const note = (text: string, cls = 'text-fg-faint', extra = '') => <div className={extra}><dt className={cls}>{text}</dt></div>;
+  return (
+    <AnchorTip label={`Why: ${fit.label}`} title="How this was estimated" trigger="hover" placement="bottom" align="start" widthClass="w-72" anchor={pill}>
+      <dl className="flex flex-col gap-y-0.5 text-2xs" data-testid="fit-memory">
+        {row('This model needs', `${upTo}${gb(m.needBytes)}`)}
+        {note('model, its conversation memory and a little working room')}
+        {m.gpuBytes !== undefined && row(m.gpuIsShared ? 'Graphics chip can borrow' : 'Graphics chip memory', gb(m.gpuBytes), 'pt-1')}
+        {/* WHY (review F8): "shared" was jargon; say where the memory comes from. */}
+        {m.gpuIsShared && note('from the same memory the rest of the computer uses')}
+        {row('Free right now', gb(m.freeNowBytes), m.gpuBytes === undefined ? 'pt-1' : '')}
+        {m.loadedBytes > 0 && row('Held by models already loaded', gb(m.loadedBytes))}
+        {/* WHY (review F4): on shared memory the room is the smaller of the chip's
+            allowance and what is free, so neither row above is the figure the
+            sentence below quotes. Shown only when it differs from the chip's figure. */}
+        {m.gpuBytes !== undefined && m.roomBytes < m.gpuBytes && row('Room for this model now', gb(m.roomBytes))}
+        {m.totalBytes !== undefined && row('This computer has in all', gb(m.totalBytes))}
+        {note(m.why, 'text-fg-2', 'pt-1')}
+        {/* R8: the advice is main's sentence, same as the size bubble's. */}
+        {b.advice && note(b.advice, 'text-fg-2', 'pt-1')}
+        {note('An estimate. Free memory changes as other apps open and close.', 'text-fg-faint', 'pt-1')}
+      </dl>
+    </AnchorTip>
   );
 }
 
@@ -140,6 +184,10 @@ export default function LocalModelsSection({ embedded = false }: { embedded?: bo
         {/* Engine controls (install / backend / context length). */}
         <EngineCard showDetails />
 
+        {/* Card #333: the folders models are read from (the app's own, plus any the user added - an
+            external drive). Above the Models card, which lists what is in them. */}
+        <ModelFoldersCard />
+
         {/* One search-driven browser: installed + recommended by default, then
             filters those AND searches Hugging Face as the user types. Replaces
             the old separate Recommended / Installed / Add-from-HF sections. */}
@@ -207,7 +255,9 @@ export function LocalModelBrowser() {
         void refreshInstalled();
       }
     });
-    return off;
+    // Adding or removing a model folder changes what is installed (card #333).
+    const offFolders = onModelFoldersChanged(() => { void refreshInstalled(); });
+    return () => { off(); offFolders(); };
   }, [supported, refreshInstalled, loadCurated]);
 
   if (!supported) return null;
@@ -230,9 +280,13 @@ export function LocalModelBrowser() {
 // ── Shared download helpers ──────────────────────────────────────────────────
 
 // The active (in-flight) download for a repo+quant, if any.
-function activeDownload(downloads: Record<string, DownloadProgress>, repo: string, quant: string): DownloadProgress | undefined {
+// WHY by quantOptionKey, not the quant name: two options can share a quant
+// name (QuantOption.variant), and matching by name alone drew one download's
+// progress on both rows.
+function activeDownload(downloads: Record<string, DownloadProgress>, repo: string, option: { quant: string; variant?: string }): DownloadProgress | undefined {
+  const want = quantOptionKey(option);
   return Object.values(downloads).find(
-    (d) => d.repo === repo && d.quant === quant && (d.state === 'downloading' || d.state === 'verifying'),
+    (d) => d.repo === repo && quantOptionKey(d) === want && (d.state === 'downloading' || d.state === 'verifying'),
   );
 }
 
@@ -346,6 +400,9 @@ function ModelBrowser({
     // Card-levels sweep (2026-09-27): this is the LEVEL-1 card.
     <div className={`${CARD_LEVEL_1} px-3 py-2.5`}>
       <p className="text-xs text-fg font-medium mb-2.5">Models</p>
+
+      {/* Card #333: when downloads are set to go to a drive that is unplugged, say so here, by name. */}
+      <DownloadFolderNotice />
 
       {/* Search — filters recommended/installed locally, searches Hugging Face. */}
       {/* Change 77: the clear-X was already an inside-the-field action, faked with
@@ -476,7 +533,7 @@ export function RepoCard({
     try {
       const opts = await window.claude.models.quants(repo) as QuantWithFit[];
       // Stash every option so download()/resume()/part1Id can resolve later.
-      for (const o of opts) quantOptsByKeyRef.current[key(repo, o.quant)] = o;
+      for (const o of opts) quantOptsByKeyRef.current[key(repo, quantOptionKey(o))] = o;
       setQuants(opts);
       setLoadState('idle');
     } catch {
@@ -497,7 +554,7 @@ export function RepoCard({
         || quants.find((o) => isRecommendedQuant(o.quant))
         || quants[0])
     : undefined;
-  const dl = chosen ? activeDownload(downloads, repo, chosen.quant) : undefined;
+  const dl = chosen ? activeDownload(downloads, repo, chosen) : undefined;
 
   // Card #45: a Gemma model asks first (Cancel / Download); everything else starts at once.
   const gemmaGate = useGemmaTermsGate(repo, true);
@@ -596,7 +653,7 @@ export function RepoCard({
           {quants !== null && loadState !== 'loading' && (
             <div className="space-y-1.5">
               {visible.map((qq) => (
-                <QuantDownloadRow key={qq.quant} repo={repo} q={qq} downloads={downloads} />
+                <QuantDownloadRow key={quantOptionKey(qq)} repo={repo} q={qq} downloads={downloads} />
               ))}
               {/* WHY outlined (guide: secondary actions are outlined, never
                   bare text — "Show more" is named explicitly): was a
@@ -682,6 +739,12 @@ export function LocalModelRow({
   onRefresh: () => Promise<void>;
 }) {
   const [confirming, setConfirming] = useState(false);
+  // Card #333: a model in a folder the user ADDED asks in a popup that names the drive and lists the files
+  // (approved). The app's own folder keeps the in-row ask.
+  const [popupOpen, setPopupOpen] = useState(false);
+  const inAddedFolder = !!model.folder;
+  const away = !!model.folder && !model.folder.connected;
+  const askDelete = () => (inAddedFolder ? setPopupOpen(true) : setConfirming(true));
   const [busy, setBusy] = useState(false);
   // Failures of the buttons on this row (resume refused, delete failed).
   const [actionError, setActionError] = useState<string | null>(null);
@@ -775,12 +838,17 @@ export function LocalModelRow({
           setTimeout(() => { off(); resolve(); }, 5000);
         });
       }
-      await window.claude.models.delete(model.id);
+      // A model in an added folder sends the names the popup SHOWED; main refuses if the fresh list differs,
+      // so nothing is removed that the user was not shown (code review F8).
+      await window.claude.models.delete(model.id, model.folder && model.files ? model.files.map((f) => f.name) : undefined);
       setConfirming(false);
+      setPopupOpen(false);
       await onRefresh();
     } catch (e) {
       setActionError(plainMessage(e, 'Could not delete the model.'));
       setFailedAction('delete');
+      // The list may have changed under the popup: re-read it, so the popup shows what a retry would remove.
+      if (model.folder) void onRefresh();
     } finally {
       setBusy(false);
     }
@@ -819,7 +887,9 @@ export function LocalModelRow({
     // No coloured border or strip any more (fix batch 2): every row is the same
     // plain card; a problem shows as the notice box inside it, below.
     // Card-levels sweep: nested inside the "Models" level-1 card, so LEVEL-2.
-    <div className={CARD_LEVEL_2}>
+    // A model on a drive that is not plugged in stays in its place, dimmed, saying so, with no buttons
+    // (approved); it returns to normal by itself when the drive is back.
+    <div className={`${CARD_LEVEL_2}${away ? ' opacity-60' : ''}`} data-away={away ? 'true' : undefined}>
       <div className="px-3 pt-2 pb-2">
         <div className="flex items-center justify-between gap-3">
           <LocalBrandMark id={model.id} />
@@ -857,7 +927,15 @@ export function LocalModelRow({
           </div>
           {/* The row's own buttons at the right. A stopped download has none
               here: its Resume/Delete moved INTO its notice box below. */}
-          {!confirming && !problem && (
+          {/* WHY at the right (Destin, after-build walkthrough): the "<drive> not connected" pill sits where
+              Settings/Delete sit on a normal row, vertically centred like them, so the name line stays clean.
+              It may shrink (and truncate) before it squeezes the name on a narrow screen. */}
+          {away && (
+            <div className="flex items-center shrink min-w-0 max-w-[45%]" data-testid="away-pill">
+              <Pill tone="warning" dot className="min-w-0 !shrink"><span className="truncate">{model.folder!.name} not connected</span></Pill>
+            </div>
+          )}
+          {!confirming && !problem && !away && (
             <div className="flex items-center gap-1.5 shrink-0">
               {/* Outlined, not bare text (fix batch 2 — decisions.md "Secondary
                   buttons", final#F-2: never bare text beside another button). */}
@@ -882,7 +960,7 @@ export function LocalModelRow({
                   Pause
                 </Button>
               ) : (
-                <Button variant="danger-outline" size="sm" onClick={() => setConfirming(true)} disabled={busy} className="shrink-0">
+                <Button variant="danger-outline" size="sm" onClick={askDelete} disabled={busy} className="shrink-0">
                   Delete
                 </Button>
               )}
@@ -916,7 +994,7 @@ export function LocalModelRow({
             title={problem === 'damaged' ? 'Damaged download' : 'Download interrupted'}
             actions={(
               <>
-                <Button variant="danger-outline" size="sm" onClick={() => setConfirming(true)} disabled={busy}>
+                <Button variant="danger-outline" size="sm" onClick={askDelete} disabled={busy}>
                   Delete
                 </Button>
                 {problem === 'interrupted' && (
@@ -964,7 +1042,7 @@ export function LocalModelRow({
             install is the same shape). A download that failed later, with no button to repeat
             it, offers Report bug. A stopped download's error is shown inside its own notice box
             above instead (fix batch 2), not twice. */}
-        {error && !(problem && !confirming) && (() => {
+        {error && !popupOpen && !(problem && !confirming) && (() => {
           const retry = actionError && failedAction === 'vision' ? () => void addVision()
             : actionError && failedAction === 'delete' ? () => void remove()
             : actionError && failedAction === 'resume' ? () => void resume()
@@ -979,6 +1057,10 @@ export function LocalModelRow({
             : <ErrorState mode="recoverable" variant="inline" className="mt-1.5" message={error}
                 onReportBug={() => setReportContext({ surface: 'Local models' })} />;
         })()}
+        {popupOpen && model.folder && (
+          <DeleteFromFolderDialog model={model} busy={busy} error={failedAction === 'delete' ? actionError : null}
+            onKeep={() => { setPopupOpen(false); setActionError(null); setFailedAction(null); }} onDelete={() => void remove()} />
+        )}
         <BugReportPopup open={!!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} />
 
         {/* Round 2 P-14 (Destin): the settings open in a small dialog on its own layer,
@@ -988,6 +1070,33 @@ export function LocalModelRow({
         )}
       </div>
     </div>
+  );
+}
+
+/** The delete ask for a model in a folder the user added (card #333, popup chosen in the design deck): names
+ *  the drive, the folder, and EVERY file that will be removed with its size, then Keep or a red button that
+ *  carries the total. The list is the one main computed with the model and removes exactly - nothing else on
+ *  the drive is touched. */
+function DeleteFromFolderDialog({ model, busy, error, onKeep, onDelete }: {
+  model: InstalledLocalModel; busy: boolean; error: string | null; onKeep: () => void; onDelete: () => void;
+}) {
+  const files = model.files ?? [];
+  const total = files.length > 0 ? files.reduce((n, f) => n + f.sizeBytes, 0) : model.sizeBytes;
+  return (
+    <Dialog open onClose={onKeep} title={`Delete this model from ${model.folder!.name}?`} destructive
+      noScreen="opens over the Local models list from a model's Delete in an added folder"
+      footer={(
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" size="md" onClick={onKeep} disabled={busy}>Keep</Button>
+          <Button variant="danger" size="md" onClick={onDelete} disabled={busy}>{busy ? 'Removing…' : `Delete ${gb(total)}`}</Button>
+        </div>
+      )}>
+      <p className="text-xs text-fg-2">These files will be removed from the drive, in {model.folder!.path}:</p>
+      <ul className="mt-2 text-xs text-fg-2 list-disc pl-4">
+        {files.map((f) => <li key={f.name}>{f.name} · {gb(f.sizeBytes)}</li>)}
+      </ul>
+      {error && <ErrorState mode="recoverable" variant="inline" className="mt-2" message={error} onRetry={onDelete} />}
+    </Dialog>
   );
 }
 
@@ -1212,7 +1321,7 @@ function ModelSettingsDialog({ open, modelId, name, onClose }: { open: boolean; 
             value={ctxDraft}
             onChange={(e) => setCtxDraft(e.target.value)}
             onBlur={commitContext}
-            onKeyDown={(e) => { if (e.key === 'Enter') commitContext(); }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) commitContext(); }}
             className="w-32"
           />
         )}
@@ -1325,7 +1434,7 @@ function ModalityMark({ vision }: { vision: 'ready' | 'available' | 'none' }) {
 }
 
 function QuantDownloadRow({ repo, q, downloads }: { repo: string; q: QuantWithFit; downloads: Record<string, DownloadProgress> }) {
-  const dl = activeDownload(downloads, repo, q.quant);
+  const dl = activeDownload(downloads, repo, q);
   // WHY: same as the repo card — the disk-guard / already-downloading throws
   // must reach the user instead of vanishing into an unhandledrejection.
   const [dlError, setDlError] = useState<string | null>(null);
@@ -1350,7 +1459,8 @@ function QuantDownloadRow({ repo, q, downloads }: { repo: string; q: QuantWithFi
     <div className={`${CARD_LEVEL_2} px-2 py-1.5`}>
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <p className="text-2xs text-fg font-medium">{q.quant}</p>
+          {/* The variant ('noMTP', 'AD') is what tells this row from another with the same quant name. */}
+          <p className="text-2xs text-fg font-medium">{q.quant}{q.variant && <span className="text-fg-muted font-normal"> · {q.variant}</span>}</p>
           <p className="text-3xs text-fg-muted">{q.description}</p>
           <SizeAndFit q={q} />
         </div>
