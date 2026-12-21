@@ -619,13 +619,6 @@ export function isGpuDeviceName(name: string): boolean {
   return !SOFTWARE_RENDERERS.some((sw) => lower.includes(sw));
 }
 
-/** The first device that is really a graphics chip — what "how much VRAM is
- *  there?" and the engine card's device line both mean. Null when the machine
- *  has none, or when the only ones it has never reported their memory. */
-export function firstGpuDevice(devices: EngineDevice[] | undefined): EngineDevice | null {
-  return devices?.find((d) => d.isGpu) ?? null;
-}
-
 /** Run the unpacked binary's `--list-devices` and read the block back.
  *  Never throws — every failure comes back as `{ devices: [], error }` carrying
  *  the engine's own words, so nothing downstream has to guess why the list is
@@ -697,4 +690,3 @@ async function listDevices(
     error: `llama-server --list-devices printed no device list${detail ? `: ${detail}` : ''}`,
   };
 }
-

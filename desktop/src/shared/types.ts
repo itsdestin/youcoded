@@ -1158,18 +1158,6 @@ export interface PackageComponent {
   path: string;
 }
 
-export interface PluginManifest {
-  name: string;
-  version?: string;
-  description?: string;
-  author?: { name?: string } | string;
-  license?: string;
-  recommends?: string[];   // soft recommendation — package works without these
-  provides?: Record<string, { description: string; skill: string }>;
-  optionalIntegrations?: Record<string, { whenAvailable: string; whenUnavailable: string }>;
-  postInstall?: string;    // shell command run after install (trusted-org only)
-}
-
 // Tracked marketplace package — records what the marketplace installed
 export interface PackageInfo {
   version: string;
@@ -1242,12 +1230,6 @@ export interface FeaturedData {
 // 'plugin' kind wraps an existing marketplace plugin + optional post-install
 // slash command, avoiding a second install pipeline.
 export type IntegrationKind = 'mcp' | 'shell' | 'http' | 'plugin';
-export type IntegrationStatusValue =
-  | 'not-installed'
-  | 'installing'
-  | 'needs-auth'
-  | 'connected'
-  | 'error';
 
 export interface IntegrationSetup {
   type: 'script' | 'api-key' | 'macos-only' | 'plugin';
@@ -1608,22 +1590,6 @@ export interface PastSession {
   open?: boolean;
 }
 
-// Decomposition v3 §9.9: what SkillDetail needs to render integration badges.
-// Populated by skill-provider.getIntegrationInfo() which reads the plugin's
-// own plugin.json (if installed) or the marketplace entry (if not).
-export interface IntegrationInfo {
-  // Capabilities the package says it needs (with fallback behavior)
-  optionalIntegrations: Array<{
-    capability: string;
-    installed: boolean;                 // does any installed plugin provide this?
-    providerPackageId?: string;         // which one, if installed
-    whenAvailable?: string;
-    whenUnavailable?: string;
-  }>;
-  // Capabilities the package itself provides
-  provides: Array<{ capability: string; description: string; skill: string }>;
-}
-
 // IPC channel names live in backend-contract.ts (one list for the desktop door, the phone door
 // and the bridges). Re-exported so the ~130 existing `import { IPC } from '.../shared/types'`
 // call sites keep working unchanged.
@@ -1661,27 +1627,6 @@ export interface SessionOwnershipAcquired {
   sessionInfo: SessionInfo;
   /** True when the window was just created for this session (skip replay delay UI). */
   freshWindow: boolean;
-}
-
-export interface SessionOwnershipLost {
-  sessionId: string;
-}
-
-export interface DetachStartPayload {
-  sessionId: string;
-  screenX: number;
-  screenY: number;
-}
-
-export interface DragDroppedPayload {
-  sessionId: string;
-  targetWindowId: number;
-  insertIndex: number;
-}
-
-export interface CrossWindowCursor {
-  screenX: number;
-  screenY: number;
 }
 
 // Discriminator for development-flow IPC payloads.

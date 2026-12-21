@@ -54,7 +54,6 @@ vi.mock('../src/main/kwin-helper', () => ({
   removeHelper: vi.fn(async () => ({ ok: true })),
   syncHelperOnLaunch: vi.fn(async () => {}),
   setExperimentKwinDisabled: vi.fn(),
-  helperPluginId: vi.fn(() => 'youcodedbuddyhelper-test'),
 }));
 
 type Gate = typeof import('../src/main/ipc-handlers');
