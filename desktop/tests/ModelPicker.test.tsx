@@ -890,6 +890,18 @@ describe('ModelPicker — flat, no search (Claude Code menu)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Manage models/ }));
     expect(onManage).toHaveBeenCalled();
   });
+
+  // Destin asked for it to scroll with the models as their final row, not sit pinned under the list.
+  it('puts Manage models inside the scrolling list, as its last row', async () => {
+    render(
+      <ModelPicker value={{ runtime: 'claude', alias: 'sonnet' }} onSelect={() => {}} includeClaude includeNative={false}
+        defaultOpen layout="flat" hideSearch onManageModels={() => {}} />,
+    );
+    const manage = await screen.findByRole('button', { name: /Manage models/ });
+    const scroller = manage.closest('.overflow-y-auto');
+    expect(scroller).not.toBeNull();
+    expect(scroller!.lastElementChild).toBe(manage);
+  });
 });
 
 /** Remote-access roadmap: "the model picker offers models the browser cannot actually run, so choosing one saves a default that
