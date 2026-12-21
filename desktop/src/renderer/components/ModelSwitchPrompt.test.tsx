@@ -213,6 +213,33 @@ describe('a late answer after the person moved to another chat', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('a "summarize first?" question already on screen leaves with its chat, whether asked or summarizing', async () => {
+    for (const summarizing of [false, true]) {
+      const late = pending();
+      bridge(vi.fn().mockResolvedValueOnce({ status: 'needs-summary' }).mockReturnValueOnce(late.promise));
+      const { onClose, moveTo } = renderPicker();
+      await pickSmall();
+      expect(await screen.findByRole('dialog', { name: 'Switch model' })).toBeInTheDocument();
+      if (summarizing) fireEvent.click(screen.getByRole('button', { name: 'Summarize and switch' }));
+      moveTo('s2');
+      expect(screen.queryByRole('dialog', { name: 'Switch model' })).toBeNull();
+      await act(async () => { late.answer({ status: 'failed', reason: 'cannot-fit' }); });
+      expect(screen.queryByRole('dialog', { name: 'Switch model' })).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(onClose).not.toHaveBeenCalled();
+      cleanup();
+    }
+  });
+
+  it('an error line from one chat does not stay under the next chat', async () => {
+    bridge(vi.fn().mockResolvedValueOnce({ status: 'failed', reason: 'error', detail: 'nope' }));
+    const { moveTo } = renderPicker();
+    await pickSmall();
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    moveTo('s2');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('Summarize and switch: a late failure or success after moving neither shows its sentence nor closes the popup', async () => {
     for (const ending of [{ status: 'failed', reason: 'cannot-fit' }, { status: 'switched', summarized: true }]) {
       const late = pending();

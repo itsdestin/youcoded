@@ -145,6 +145,10 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
    *  level, built-in switch, Summarize and switch): a late answer is about the chat it was asked for, so it must never close, or show its
    *  error or question under, the popup of the chat now on screen. Only a success is still reported, for the chat it was made in. */
   const movedAway = (sid: string) => liveSessionRef.current !== sid;
+  // WHY (review, 2026-12-21): the "summarize first?" question and the error line are about the chat they were asked in. When the popup
+  // moves to another chat they go with it, even mid-summary: that summary keeps running on its own chat (whose compacting card shows it),
+  // and its late answer is handled by movedAway above.
+  useEffect(() => { setSwitchPrompt(null); setNativeError(null); }, [sessionId]);
   // Enabling fast mode is a paid action (API billing, not Pro/Max subscription) —
   // gate behind an explicit confirmation popup so it can't be flipped accidentally.
   const [fastConfirmOpen, setFastConfirmOpen] = useState(false);
