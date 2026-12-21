@@ -2158,6 +2158,8 @@ export function registerIpcHandlers(
       const desktopId = event.sessionId; // _desktop_session_id (set by parseHookPayload)
       const claudeId = event.payload?.session_id as string;
       if (!desktopId || !claudeId) return;
+      // Hooks outlive a close (the exit is announced before Claude is dead); mapping one would rebuild the closed chat's watchers.
+      if (!sessionManager.getSession(desktopId)) return;
 
       // Decide whether to (re)map this desktop session to a Claude session id.
       // Not set-once: Claude Code rotates its session id mid-PTY on `/clear`, so

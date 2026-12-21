@@ -1527,7 +1527,7 @@ describe('Welcome back tracking hooks', () => {
       const hookRelay = { on: vi.fn(), start: vi.fn() };
       const manager: any = {
         createSession: vi.fn(() => ({ id: 'desktop-c2', provider: 'claude', cwd: '/tmp', status: 'active' })),
-        getSession: vi.fn(() => undefined), listSessions: vi.fn(() => []),
+        getSession: vi.fn(() => ({ id: 'desktop-c2', provider: 'claude', cwd: '/tmp' })), listSessions: vi.fn(() => []),
         destroySession: vi.fn(() => true), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
       };
       const store = makeFakeStore();
@@ -1551,6 +1551,24 @@ describe('Welcome back tracking hooks', () => {
       expect(store.track).toHaveBeenCalledTimes(1);
       expect(store.track).toHaveBeenCalledWith('desktop-c2', 'conv-2', 'claude', false);
     } finally { onSpy.mockRestore(); }
+  });
+
+  it('a hook that arrives after its chat closed starts no watcher for it', async () => {
+    const { TranscriptWatcher } = await import('../src/main/transcript-watcher');
+    const start = vi.spyOn(TranscriptWatcher.prototype, 'startWatching').mockImplementation(() => {});
+    try {
+      const hookRelay = { on: vi.fn(), start: vi.fn() };
+      const manager: any = {
+        createSession: vi.fn(), getSession: vi.fn(() => undefined), listSessions: vi.fn(() => []),
+        destroySession: vi.fn(() => true), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
+      };
+      const store = makeFakeStore();
+      registerWithRuntime(registerIpcHandlers, { handle: vi.fn(), on: vi.fn() } as any, manager, mainWindow(), skillProvider(),
+        undefined as any, hookRelay as any, undefined, undefined, undefined, undefined, undefined, store as any);
+      const hook = (hookRelay.on as any).mock.calls.findLast((c: any) => c[0] === 'hook-event')![1] as any;
+      hook({ sessionId: 'closed', payload: { session_id: 'conv', hook_event_name: 'PostToolUse' } });
+      expect(start).not.toHaveBeenCalled();
+    } finally { start.mockRestore(); }
   });
 
   // The chips' running list (main/running-work-tracker.ts): the hook, the end notice and the exit all have to reach it.
@@ -1590,7 +1608,7 @@ describe('Welcome back tracking hooks', () => {
     const hookRelay = { on: vi.fn(), start: vi.fn() };
     const manager: any = {
       createSession: vi.fn(() => ({ id: 'desktop-c3', provider: 'claude', cwd: '/tmp', status: 'active' })),
-      getSession: vi.fn(() => undefined), listSessions: vi.fn(() => []),
+      getSession: vi.fn(() => ({ id: 'desktop-c3', provider: 'claude', cwd: '/tmp' })), listSessions: vi.fn(() => []),
       destroySession: vi.fn(() => true), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
     };
     const store = makeFakeStore();
