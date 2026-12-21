@@ -60,3 +60,31 @@ describe('ContextEditorOverlay — Copy path', () => {
     expect(got).toEqual([]);
   });
 });
+
+describe('ContextEditorOverlay — editing', () => {
+  async function edit(text: string, over: Partial<ContextFile> = {}) {
+    const read = vi.fn().mockResolvedValue({ ok: true, content: 'as opened' });
+    const write = vi.fn().mockResolvedValue({ ok: true });
+    const onClose = vi.fn();
+    (window as any).claude = { project: { readContextFile: read, writeContextFile: write } };
+    render(<ContextEditorOverlay project={{ path: '/tmp' }} file={{ ...file, ...over }} onClose={onClose} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const box = screen.getByRole('textbox', { name: 'Edit CLAUDE.md' });
+    fireEvent.change(box, { target: { value: text } });
+    return { read, write, onClose, box };
+  }
+  const press = (name: string | RegExp) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+
+  it('Save writes the typed text and closes', async () => {
+    const { write, onClose } = await edit('typed');
+    await press('Save');
+    expect(write).toHaveBeenCalledWith('/tmp', '/tmp/CLAUDE.md', 'typed');
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('closing with nothing changed asks nothing', async () => {
+    const { onClose } = await edit('as opened');
+    await press('Close');
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+});
