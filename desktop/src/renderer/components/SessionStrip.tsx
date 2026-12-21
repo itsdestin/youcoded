@@ -265,8 +265,8 @@ export function StatusPill({ color, isActive, label, lastMessageAt }: { color: S
   const showAge = color === 'gray' && lastMessageAt != null && label == null;
   const now = useSecondsTick(showAge);
   // WHY "10m idle", time first in the pill's own text style (Destin, 2026-12-21: "put the m/d in the same style
-  // as the idle text but right before. so it reads like 10m idle, 2d idle"). Replaces the dot-and-dimmer look.
-  const text = label ?? (showAge ? `${formatIdleAge(now - lastMessageAt!)} ${STATUS_LABEL[color].toLowerCase()}` : STATUS_LABEL[color]);
+  // as the idle text but right before. so it reads like 10m idle, 2d idle"), keeping the capital I ("keep capital I in Idle"). Replaces the dot-and-dimmer look.
+  const text = label ?? (showAge ? `${formatIdleAge(now - lastMessageAt!)} ${STATUS_LABEL[color]}` : STATUS_LABEL[color]);
   return (
     <span className={`shrink-0 inline-flex items-center gap-1 pl-1 pr-1.5 py-0.25 rounded-full border text-4xs leading-none text-fg-2 ${STATUS_PILL[color]}`}>
       <SessionDot color={color} isActive={isActive} />
