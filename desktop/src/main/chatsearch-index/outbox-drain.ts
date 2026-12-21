@@ -346,6 +346,9 @@ function drainWhenStoreReady(triesLeft: number): void {
   storeWaitTimer.unref?.();
 }
 
+/** Tell every window and phone that a chat's note changed because of another device (the Mesh), the same way a note saved here is announced. No-op before the app's windows exist. */
+export function announceNoteChange(sessionId: string, note: string): void { doorBroadcast?.sessionMeta(sessionId, { note }); }
+
 export function startOutboxDrain(broadcast: OutboxBroadcast): void {
   stopOutboxDrain();
   doorBroadcast = broadcast;

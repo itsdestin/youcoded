@@ -45,7 +45,7 @@ export interface RecordsBridgeDeps {
   /** Where a chat's own effort / Fast mode are kept on this device (default: chat-modes.ts). A test runs two devices in one process, so each gets its own. */
   chatModes?: { of(id: string): Promise<ChatModes>; apply(id: string, patch: ChatModes): Promise<boolean> };
   /** Told after a file changed because of another device, so the screens that show it ask again. */
-  refreshed?: (what: 'tags' | 'projects' | 'notes') => void;
+  refreshed?: (what: 'tags' | 'projects' | 'notes', detail?: { sessionId: string; note: string }) => void;
 }
 
 const chatParts = (chat: string): { provider: 'claude' | 'native'; id: string } | null => {
@@ -98,7 +98,8 @@ export function startRecordsBridge(mesh: RecordsMesh, d: RecordsBridgeDeps): { s
     // WHY also the cleaned form (2026-12-19): the Mesh may hold the person's note in its stored form (line breaks normalised); that is the same note, so the file is left alone
     if (!rec || rec.note === note || cleanedSetting('note', rec.note) === note) return;
     await store.setNote(p.provider, p.id, note);
-    d.refreshed?.('notes');
+    // WHY the chat and its new note ride along: the screens that already show this chat (the Resume list and its details box) update that one row from the event, and only a plain "something changed" told nothing to them (a note that arrived from another device stayed unseen for minutes)
+    d.refreshed?.('notes', { sessionId: p.id, note });
   }
 
   // ---- files -> Mesh: a local edit ----

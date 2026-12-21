@@ -125,6 +125,10 @@ export function buildNamingPrompt(input: {
   return lines.join('\n');
 }
 
+// WHY (2026-12-21): a chat's name must never come from a settings change. "/effort high" went through the opening-name step like any first message and became a tab called "High"
+// (a chat opened on this device, e.g. after a move, whose first line here was the effort change). Effort, Fast and model switches say nothing about what the chat is about.
+const SETTINGS_COMMAND = /^\s*\/(?:effort|fast|model)(?:\s|$)/i;
+
 export function createSessionNamer(deps: SessionNamerDeps): SessionNamer {
   const sessions = new Map<string, SessionState>();
 
@@ -339,7 +343,7 @@ export function createSessionNamer(deps: SessionNamerDeps): SessionNamer {
 
       if (ev.type === 'user-message') {
         const text = String((ev.data as { text?: unknown } | undefined)?.text ?? '');
-        if (!text.trim()) return;
+        if (!text.trim() || SETTINGS_COMMAND.test(text)) return;
         if (state.firstUserText === undefined) {
           state.firstUserText = text;
           void nameOpening(ev.sessionId, state, text);

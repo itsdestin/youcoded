@@ -231,7 +231,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     try {
       const { startRecordsBridge } = await import('../mesh-records-bridge');
       const [sp, cv, { IPC: ipcNames }] = await Promise.all([import('../sync-spaces/service'), import('../conversations/service'), import('../../shared/backend-contract')]);
-      stopRecords = startRecordsBridge(ui, { personalRoot: () => sp.getManagedRoots()?.personalRoot ?? null, store: () => cv.getConversationStore(), refreshed: (what) => {
+      stopRecords = startRecordsBridge(ui, { personalRoot: () => sp.getManagedRoots()?.personalRoot ?? null, store: () => cv.getConversationStore(), refreshed: (what, detail) => {
+        if (what === 'notes' && detail) void import('../chatsearch-index/outbox-drain').then((o) => o.announceNoteChange(detail.sessionId, detail.note));
         if (what === 'tags') { pushToWindows(ipcNames.TAGS_CHANGED, {}); cv.emitConversationMetaChanged(); }
         else if (what === 'projects') sp.notifyProjectsChanged(); else cv.emitConversationMetaChanged();
       } }).stop;

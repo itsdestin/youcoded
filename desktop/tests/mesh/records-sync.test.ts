@@ -13,7 +13,7 @@ import { markProjectRemoved, readProjectRegistry, readRemovedProjects, setProjec
 import { projectKey, tagKey } from '../../src/main/mesh/control/settings';
 
 let W: ReturnType<typeof serviceWorld>;
-afterEach(async () => { for (const k of Object.keys(sides)) { sides[k].stop(); delete sides[k]; } await W?.stopAll(); });
+afterEach(async () => { told.length = 0; for (const k of Object.keys(sides)) { sides[k].stop(); delete sides[k]; } await W?.stopAll(); });
 
 const SESSION = '1c9a3e52-6c1e-4f0a-9d57-3a1c2e4b7f11';
 const CHAT = `claude-code:${SESSION}`;
@@ -21,6 +21,8 @@ const REPO = (n: string): string => `repo-${n}`;
 
 /** One device's side of the app: its own Personal folder, its own conversation records, a bridge to its service. Two devices share one process, so each edit is announced only to the bridge of the device making it. */
 let current = '';
+/** What each device's bridge told its screens after a change from the other device. */
+const told: Array<{ name: string; what: string; detail?: unknown }> = [];
 const sides: Record<string, { personal: string; tags: ReturnType<typeof createTagRegistry>; store: ReturnType<typeof createConversationStore>; stop: () => void; wrote: number; ready: Promise<void>; modes: Record<string, { effort?: string; fast?: boolean }> }> = {};
 function attach(name: string, svc: RecordsMesh): void {
   sides[name]?.stop();
@@ -31,7 +33,7 @@ function attach(name: string, svc: RecordsMesh): void {
   // counts the entries this device really made (a value the Mesh already held writes none): the no-echo guard
   const counted: RecordsMesh = { ...svc, settingsOf: (k) => svc.settingsOf(k), recordSettings: () => svc.recordSettings(), chatSettings: () => svc.chatSettings(), onRecordChange: (cb) => svc.onRecordChange(cb), flagsOf: (c) => svc.flagsOf(c), flagChat: (c, n, o) => svc.flagChat(c, n, o), knowsChat: (c) => svc.knowsChat(c),
     settingTimesOf: (k) => svc.settingTimesOf(k), setSetting: async (k, f, v, at, keep) => { const r = await svc.setSetting(k, f, v, at, keep); if (r) side.wrote++; return r; } };
-  const b = startRecordsBridge(counted, { personalRoot: () => personal, store: () => store, localChanges: (fn: (c: RecordChange) => void) => onLocalRecordChange((c) => { if (current === name) fn(c); }),
+  const b = startRecordsBridge(counted, { refreshed: (what, detail) => { told.push({ name, what, detail }); }, personalRoot: () => personal, store: () => store, localChanges: (fn: (c: RecordChange) => void) => onLocalRecordChange((c) => { if (current === name) fn(c); }),
     // each device keeps its own chat settings (two devices share one process, so the app's real file would be shared)
     chatModes: { of: async (id) => ({ ...(side.modes[id] ?? {}) }), apply: async (id, p) => { const b = side.modes[id] ?? {}; const n = { ...b, ...(p.effort !== undefined ? { effort: p.effort } : {}), ...(p.fast !== undefined ? { fast: p.fast } : {}) }; const changed = JSON.stringify(n) !== JSON.stringify(b); side.modes[id] = n; return changed; } } });
   side.stop = b.stop; side.ready = b.ready; sides[name] = side;
@@ -139,6 +141,8 @@ describe('notes', () => {
     await withChat();
     await as('A', async () => { await W.devs.A.svc.setSetting(CHAT, 'note', 'buy seeds'); });
     await W.until(async () => (await sides.B.store.get('claude', SESSION))?.note === 'buy seeds', 'the note reaches B', 20_000);
+    // the screens on B are told which chat got which note, so an open Resume list and details box show it without being reopened
+    expect(told.filter((t) => t.name === 'B' && t.what === 'notes').map((t) => t.detail)).toContainEqual({ sessionId: SESSION, note: 'buy seeds' });
     await W.stop('A');
     await W.devs.B.svc.setSetting(CHAT, 'note', 'buy seeds and soil');   // what the app does for a watcher when the host is away (session.ts)
     await reboot('A');

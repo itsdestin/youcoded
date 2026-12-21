@@ -93,6 +93,17 @@ describe('the opening message', () => {
     expect(other.published).toEqual([]);
   });
 
+  it.each(['/effort high', '/fast', '/model sonnet', '/Effort max'])('never names a chat from the settings change %s, and names it from the next real message', async (cmd) => {
+    const h = harness({}, { mode: 'basic', model: null });
+    h.namer.noteEvent(userMessage(cmd));
+    await settle();
+    expect(h.published).toEqual([]);
+    expect(h.record.auto).toBe('');
+    h.namer.noteEvent(userMessage('help me fix the chat scroll'));
+    await settle();
+    expect(h.published).toEqual(['Fix the chat scroll']);
+  });
+
   it('replaces the initial placeholder at the scheduled AI reply', async () => {
     const h = harness();
     h.namer.noteEvent(userMessage('help me fix the scroll'));
