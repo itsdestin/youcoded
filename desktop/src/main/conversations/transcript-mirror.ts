@@ -114,7 +114,7 @@ async function pruneKeptCopies(dest: string): Promise<void> {
         break;
       }
     }
-  } catch { /* best-effort: an extra copy is harmless */ }
+  } catch { /* benign: an extra copy is harmless */ }
 }
 
 // Copy src OVER dest via a unique tmp + rename so a mid-copy crash never leaves
@@ -133,7 +133,7 @@ async function copyInto(src: string, dest: string, shouldCommit?: () => boolean)
   const tmp = `${dest}.${process.pid}.${Date.now()}.${tmpSeq++}.tmp`;
   await fsp.copyFile(src, tmp);
   const diverged = !(await continues(dest, tmp));
-  const discard = async (file: string) => { try { await fsp.unlink(file); } catch { /* best-effort */ } };
+  const discard = async (file: string) => { try { await fsp.unlink(file); } catch { /* benign: a leftover temp file is swept on the next copy */ } };
   if (shouldCommit && !shouldCommit()) { await discard(tmp); return false; }
   // A chat continued on two devices: the longer file wins, so keep the loser beside it. The name must not end
   // in .jsonl, or it would be listed as another conversation.

@@ -278,7 +278,6 @@
   },
   "main/conversations/transcript-mirror.ts": {
     "sweepStaleTmp": 2,
-    "copyInto": 1,
     "runSerializedTranscriptDestination": 1
   },
   "main/create-runtime.ts": {
