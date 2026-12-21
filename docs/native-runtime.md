@@ -1357,16 +1357,55 @@ and one way a long task could never finish.
   A user's own Anthropic/OpenAI/Google key: the catalog's published maximum
   (`CatalogModel.maxOutputTokens` from models.dev `limit.output`), capped at
   128k, 16k when unpublished — billed by tokens produced, and Anthropic
-  documents that `max_tokens` does not count against rate limits. OpenRouter:
-  32k (Destin, 2026-10-21), never above the model's own maximum — the cap
-  exists because OpenRouter reserves credit for it up front. ChatGPT sign-in:
-  none (the endpoint refuses one). Local/custom: the manifest's 16k.
+  documents that `max_tokens` does not count against rate limits. OpenRouter
+  (since 2026-12-18, youcoded#864): the model's published maximum too, ≤128k;
+  32k only for a model the catalog gives no maximum. The old fixed 32k cut off
+  long code replies (the South Park request, reproduced 3/3 against the old
+  code); OpenRouter holding credit for the allowance is handled where it
+  happens instead — a 402 "can only afford N" is retried ONCE at N
+  (`affordableTokensFrom402`). ChatGPT sign-in: none (the endpoint refuses
+  one). Local/custom: up to 32k, never more than half the window or the
+  model's published maximum. Cloud caps are
+  clamped at request time to the room left in the window (`planContextBudget`
+  `replyCap`); a budget-steered Claude's `max_tokens` is reply + thinking
+  budget, so `harness-session.ts` shrinks the reply share to fit.
+- **A local model's thinking limit.** At the default ("auto") and Max
+  (`thinkingBudgetFor`, `output-cap.ts`): none in practice — thinking may use
+  everything except a quarter of the cap (≥1,024) kept for the answer (Destin,
+  2026-12-19: no other local tool limits thinking); a cap too small for that
+  sends `enable_thinking:false`. Any other explicit level (Minimal to XHigh) uses
+  that level's budget (`wire.ts` `budgetFor`, ≤ half the cap).
 - **A reply cut off at that cap** (`finishReason: 'length'`, no runnable tool
   call) is recovered inside the turn, at most twice (`truncation-recovery.ts`):
   text gets an app-generated "continue exactly where you stopped"; a tool call
   cut off mid-arguments is never run (its partial arguments are discarded, as
-  before) and the model is told to split the work. A step with nothing written
-  ends as before.
+  before) and the model is told to split the work. A step that spent its whole
+  allowance thinking: plain-text thinking (DeepSeek, local, custom) is carried
+  into the next request with "stop deliberating"; signed thinking (Claude,
+  ChatGPT, Gemini, signed OpenRouter blocks) retries once with thinking off (or
+  at the model's lowest level when it cannot be switched off) and a raised cap
+  (`boostedOutputCap`) unless that would resend the identical request; a
+  second such cut-off ends as `thinking_exhausted`.
+- **Thinking and effort** (youcoded#864, `harness/reasoning/`): `facts.ts`
+  reads each model's levels, default and off switch from the catalogs, plus
+  Claude generation rules the catalogs lack (adaptive only from 4.6; 4.6–4.8
+  do not think unless asked, so their default shows Off; Claude 5+, Fable and
+  Mythos think by default). `wire.ts` is the per-provider request table (one
+  pure function, every row pinned in `tests/reasoning-layer.test.ts`); the
+  chat's choice "auto" means "the model's default": nothing about effort is
+  sent when the model publishes a default level or has no levels (only a
+  request for thinking summaries), and nothing at all when it defaults to off;
+  otherwise Medium is sent, clamped to what the model has (`planFor`). `effort.ts`
+  clamps an unsupported level to the nearest weaker one — never to off, and up
+  only to the weakest level when nothing weaker exists; `session-policy.ts` retries once at a level the provider's
+  refusal lists; `store.ts` keeps each chat's level in
+  `~/.youcoded/effort-levels.json`. The picker row reads `useNativeEffort`
+  (`hooks/useNativeSessionUsage.ts`) and shows only the model's own levels.
+  Earlier thinking is kept in history by `reasoning-history.ts` (no switch —
+  "Remember thinking" was removed 2026-12-19; not on ChatGPT, which has its own
+  path, nor on a route that refused replayed thinking, `keepsThinking`). Paid live check:
+  `desktop/test-engine/reasoning-live-check.mjs` (`--dry-run` free; key by
+  `--key-file` only, as the harness evaluator). Left for later: card #375.
 - **One classifier for every provider error** (`providers/provider-failure.ts`
   `classifyFailure`): temporary (overload, rate limit, 5xx, 408/409, network —
   including the AI SDK's "Cannot connect to API" and a garbled 2xx), account
