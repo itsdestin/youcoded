@@ -11,7 +11,7 @@ import { hideMaker } from '../../state/hidden-makers';
 
 // WHY drawn as pole + waving flag (stroke, like the share and star beside it): a filled pennant path
 // read as a "play" button on the iPhone.
-export function FlagIcon({ size = 16 }: { size?: number }) {
+function FlagIcon({ size = 16 }: { size?: number }) {
   return (
     <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
       <path d="M5 21V4" />
