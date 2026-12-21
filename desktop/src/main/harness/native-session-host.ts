@@ -419,6 +419,12 @@ const OUTCOME_RETRY_DELAYS_MS: readonly number[] = [500, 2_000, 8_000];
 // pass" (a typed message, a queued message, a skill) from "the host did".
 const IDLE_PASS = async (): Promise<void> => {};
 
+/** A failed transcript write: the handoff must not report this chat (or its parent) as fully saved. */
+function markPersistFailed(entry: LiveEntry): void {
+  entry.handoffPersistenceFailed = true;
+  if (entry.handoffParentEntry) entry.handoffParentEntry.handoffPersistenceFailed = true;
+}
+
 /** The name a person recognises out of a skill id. Ids are `plugin:skill` or a
  *  bare name; the part after the colon is what the user typed to install it. */
 function skillLabel(id: string): string {
@@ -3377,10 +3383,7 @@ export class NativeSessionHost extends EventEmitter {
       // WHY: same latch as every other failed append (handoff) — but only when
       // the write itself started. A stale candidate rejected before appending
       // left the transcript complete, so it must not block a handoff.
-      if (pending.started) {
-        entry.handoffPersistenceFailed = true;
-        if (entry.handoffParentEntry) entry.handoffParentEntry.handoffPersistenceFailed = true;
-      }
+      if (pending.started) markPersistFailed(entry);
       done();
       log('ERROR', 'NativeSessionHost', 'compaction append failed', { sessionId, error: String(err) });
     });
@@ -3540,6 +3543,24 @@ export class NativeSessionHost extends EventEmitter {
       eventUuids: persistedUuidsAfterLastClear(persisted), messageOrigins: rebuilt.origins });
   }
 
+  /** Queue one event onto the chat's append chain and publish at a turn boundary. SessionStore
+   *  appends are not reentrant-safe, so each is awaited through this one chain. False = a
+   *  compaction marker the commit already wrote. */
+  private persistEvent(sessionId: string, cwd: string, entry: LiveEntry, event: TranscriptEvent, failure: string): boolean {
+    // Already appended inside commitCompaction's guarded operation.
+    if (this.compactionMarkerForwarded(entry, event)) return false;
+    entry.appendChain = entry.appendChain
+      .then(() => this.store.append(cwd, event))
+      .catch((err) => {
+        markPersistFailed(entry);
+        log('ERROR', 'NativeSessionHost', failure, { sessionId, type: event.type, error: String(err) });
+      });
+    // These boundaries flush store parts. Queue after append so publication sees the durable tail;
+    // exact capture itself rejects incomplete model history.
+    if (CONTINUATION_BOUNDARY.has(event.type)) this.publishAcceptedHistory(sessionId, entry, 'turn-boundary');
+    return true;
+  }
+
   /** Subscribe a freshly-built HarnessSession: forward its events to the
    *  renderer immediately, and enqueue each on the session's append chain. */
   private wire(sessionId: string, cwd: string, session: HarnessSession, toolStartup: SessionToolsStartup, projectInstructionFiles: readonly ProjectInstructionFile[] = []): LiveEntry {
@@ -3568,23 +3589,7 @@ export class NativeSessionHost extends EventEmitter {
       }
       // (1) Forward NOW — not gated on disk, with live-only correlation (never mutate the source).
       this.emit('transcript-event', withLiveCompactionOperation(event, entry.compactionOperation));
-      // A committed summary was already appended on this chain. Never write
-      // its UUID twice; release teardown/swap only after forwarding the marker.
-      if (this.compactionMarkerForwarded(entry, event)) return;
-      // (2) Persist on the per-session chain so appends stay serialized.
-      entry.appendChain = entry.appendChain
-        .then(() => this.store.append(cwd, event))
-        .catch((err) => {
-          // Swallow so one failed append can't wedge the chain — the next
-          // event's append must still run. Handoff retains the failure on THIS entry.
-          entry.handoffPersistenceFailed = true;
-          log('ERROR', 'NativeSessionHost', 'append failed', {
-            sessionId, type: event.type, error: String(err),
-          });
-        });
-      // (3) Cache Stage 4: a turn boundary settles the model history — snapshot
-      // it NOW (synchronously, at the emit) and publish behind the append above.
-      if (CONTINUATION_BOUNDARY.has(event.type)) this.publishAcceptedHistory(sessionId, entry, 'turn-boundary');
+      this.persistEvent(sessionId, cwd, entry, event, 'append failed');
     });
     // What this session was given (contract R23: EVERY chat carries the line, so
     // this is emitted for a session that started with everything intact too).
@@ -4071,30 +4076,8 @@ export class NativeSessionHost extends EventEmitter {
     if (!siblings) { siblings = new Set(); this.childrenOf.set(parentId, siblings); }
     siblings.add(childId);
     session.on('transcript-event', (event: TranscriptEvent) => {
-      // A compact-summary emitted after its durable commit is display-only here.
-      if (this.compactionMarkerForwarded(entry, event)) return;
-      // (1) PERSISTENCE — on the child's OWN chain, to the child's own JSONL,
-      // with the ORIGINAL event (child sessionId) untouched. Same serialization
-      // contract as wire()'s append, same swallow-and-log so one failed append
-      // cannot wedge the chain. EVERY type lands here, including the ones that
-      // are never re-emitted below: the child's file is the complete record the
-      // report's "[full transcript: …]" pointer refers to.
-      entry.appendChain = entry.appendChain
-        .then(() => this.store.append(workDir, event))
-        .catch((err) => {
-          // WHY: this chain recovers for later events, but neither this child nor
-          // its captured parent generation can certify a complete handoff again.
-          // Retain the parent latch after childrenOf deregisters completed children.
-          entry.handoffPersistenceFailed = true;
-          if (entry.handoffParentEntry) entry.handoffParentEntry.handoffPersistenceFailed = true;
-          log('ERROR', 'NativeSessionHost', 'child append failed', {
-            sessionId: childId, type: event.type, error: String(err),
-          });
-        });
-      // Cache Stage 4: a child's own accepted history is published on the
-      // child's own chain, against the child's own transcript — same contract
-      // as wire()'s, so a resumed specialist continues its own conversation.
-      if (CONTINUATION_BOUNDARY.has(event.type)) this.publishAcceptedHistory(childId, entry, 'turn-boundary');
+      // The child's own file gets every event, unstamped, whether or not it is shown below.
+      if (!this.persistEvent(childId, workDir, entry, event, 'child append failed')) return;
       // (2) DISPLAY — a stamped COPY, for what the renderer's
       // subagent card consumes and NOTHING else (see isSubagentDisplayEvent /
       // SUBAGENT_DISPLAY_TYPES for what a stamped turn-complete would break,
@@ -5809,8 +5792,7 @@ export class NativeSessionHost extends EventEmitter {
       disposeFailed = true; disposeError = error;
       // WHY: a completed child is already absent from childrenOf here. Carry
       // its failed teardown into the captured parent generation before rethrow.
-      entry.handoffPersistenceFailed = true;
-      if (entry.handoffParentEntry) entry.handoffParentEntry.handoffPersistenceFailed = true;
+      markPersistFailed(entry);
     }
     this.live.delete(sessionId);
     // Card #342 (review F5): the size is on disk; a reopen reads it from there.
