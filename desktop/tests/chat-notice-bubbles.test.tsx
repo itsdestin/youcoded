@@ -15,6 +15,7 @@ vi.mock('../src/renderer/components/MarkdownContent', () => ({
 import AssistantTurnBubble from '../src/renderer/components/AssistantTurnBubble';
 import AttentionBanner from '../src/renderer/components/AttentionBanner';
 import { ClaudeConnectionNotice, ClaudeSignInNotice } from '../src/renderer/components/SignInNotices';
+import { buildContextMenu } from '../src/renderer/components/context-menu/build-menu';
 
 (window as any).matchMedia = (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} });
 (globalThis as any).ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
@@ -103,5 +104,11 @@ describe('chat notice cards are shaped like reply bubbles', () => {
     const bubble = container.querySelector('.assistant-bubble')!;
     expect(bubble.textContent).not.toContain('req_1');
     expect(bubble.parentElement!.textContent).toContain('req_1');
+  });
+
+  it('right-clicking its words offers a reply\'s menu, so an error can be copied', () => {
+    const { getByText } = render(<div className="chat-scroll"><AttentionBanner state="error" errorMessage="upstream 502" /></div>);
+    const ids = (buildContextMenu(getByText('upstream 502')) ?? []).flatMap((e) => (e.type === 'item' && !e.disabled ? [e.id] : []));
+    expect(ids).toEqual(['ask', 'copy', 'select-all']);
   });
 });
