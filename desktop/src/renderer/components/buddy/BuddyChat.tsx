@@ -163,7 +163,6 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   }, [chatStore]);
   // The buddy shows one chat, so held back goes to its strip (no floating notice: Destin, wording pass).
   const { showBlockedSend } = useBlockedSend({
-    chatState: chatStateRef,
     openTerminal: () => { void window.claude.buddy?.openMain?.(); },
   });
   const onSendBlocked = useCallback((retry: () => void, block: Parameters<typeof showBlockedSend>[1]) => {
