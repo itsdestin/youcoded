@@ -4,7 +4,6 @@ import { Worker } from 'worker_threads';
 import { z } from 'zod';
 import { structuredPatch } from 'diff';
 import { defineTool } from './registry';
-import { log } from '../../logger';
 import { canonicalize, resolveP } from './guards';
 import { fingerprintOf } from './file-fingerprint';
 import { withPathLock } from './path-lock';
