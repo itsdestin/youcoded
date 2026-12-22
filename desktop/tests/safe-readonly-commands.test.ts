@@ -1,6 +1,7 @@
 // The built-in "commands that never ask" list, its wiring into the permission engine, and the two
 // file-level checks. Every published bypass of such lists was a flag or spelling nobody listed, so each
 // command has at least one dangerous form below that must ASK.
+/* eslint-disable no-template-curly-in-string -- the hostile shell lines below contain ${…}; they are test data, not templates */
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';

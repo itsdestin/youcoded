@@ -149,7 +149,7 @@ const FAMILIES: Family[] = [
     name: 'session meta changed', channel: IPC.SESSION_META_CHANGED, payload: { flag: 'tag:t1', value: true },
     fire: (w, p) => w.outbox.sessionMeta(SID, p),
     windowArgs: (p) => [SID, p], phonePayload: (p) => ({ sessionId: SID, ...p }),
-    // Keyed by the Claude id no phone watches, so it goes to every phone, un-numbered and unrecorded.
+    // Keyed by the Claude id no phone watches, so it goes to every phone, un-numbered and unrecorded. Pinned by the per-session delivery test below.
     conversationLevel: true,
   },
 ];
