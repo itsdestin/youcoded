@@ -5,7 +5,7 @@ import os from 'os';
 import { scanSkills } from './skill-scanner';
 import { SkillConfigStore } from './skill-config-store';
 import { installPlugin, uninstallPlugin, upgradePluginFromLocal, readPinMarker, materializePinnedSource, readPluginVersion, isPluginInstalled, marketplaceCacheDir, sweepStaleUpgradeDirs, type InstallResult, upgradePluginFromGit } from './plugin-installer';
-import { pluginInstallDir, YOUCODED_PLUGINS_DIR } from './claude-code-registry';
+import { pluginInstallDir } from './claude-code-registry';
 import { folderHash, readGitHead } from './plugin-files';
 import { PluginOffSwitch, BLOCKED_MESSAGE, turnedOffDir, detachPluginExtras } from './plugin-blocklist';
 import { reconcileHooks } from './hook-reconciler';
@@ -25,7 +25,7 @@ const CLAUDE_PLUGINS_ROOT = path.join(os.homedir(), '.claude', 'plugins');
 function resolvePluginDir(id: string): string | null {
   const topLevel = path.join(CLAUDE_PLUGINS_ROOT, id);
   if (fs.existsSync(topLevel)) return topLevel;
-  const marketplace = path.join(YOUCODED_PLUGINS_DIR, id);
+  const marketplace = pluginInstallDir(id);
   if (fs.existsSync(marketplace)) return marketplace;
   return null;
 }

@@ -11,6 +11,7 @@ import type { RemoteServer } from './remote-server';
 import type { OutboxBroadcast } from './chatsearch-index/outbox-drain';
 import { CommandProvider } from './command-provider';
 import { startPluginOffSwitch } from './plugin-blocklist';
+import { moveToAppHome } from './claude-code-registry';
 import { log } from './logger';
 import { getPageSharingService } from './pages/sharing/sharing-service';
 import { perfMark } from './perf-marks';
@@ -52,6 +53,8 @@ export function startCoreServices(sessionManager: SessionManager, hookRelay: Hoo
   // An ask for a session this app does not own goes back to Claude Code's own prompt (hook-relay.ts).
   hookRelay.setSessionGate((sessionId) => sessionManager.hasSession(sessionId));
   skillProvider.ensureMigrated();
+  // First: everything below reads or writes plugin folders.
+  try { moveToAppHome(); } catch (e) { log('ERROR', 'plugin-home', 'could not move plugins to the app folder', { error: String(e) }); }
   // Plugin off-switch: launch and hourly; open chats reload plugins on a change.
   startPluginOffSwitch(skillProvider, () => sessionManager.broadcastReloadPlugins());
   // Order: both write the skills file's `packages` map, so the repair finishes before the install starts.

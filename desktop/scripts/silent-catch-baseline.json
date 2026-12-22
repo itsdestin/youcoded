@@ -816,13 +816,15 @@
     "saveBlocklist": 1,
     "enforce": 1
   },
+  "main/plugin-home.ts": {
+    "movePlugins": 1
+  },
   "main/plugin-installer.ts": {
     "walk": 2,
     "setCacheTimestamp": 1,
     "readPluginVersion": 1,
     "writePinMarker": 1,
-    "upgradePluginFromGit": 1,
-    "upgradePluginFromLocal": 2,
+    "swapIn": 1,
     "installFromGitSubdir": 1,
     "discardFailedInstall": 1,
     "uninstallPlugin": 1
