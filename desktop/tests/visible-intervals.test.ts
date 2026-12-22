@@ -3,21 +3,8 @@ import { join } from 'path';
 import { describe, it, expect } from 'vitest';
 import { RENDERER, readStripped, assertScopeIsPopulated, assertPatternMatches } from './helpers/guard-scope';
 
-// Timers that tick while the window is hidden are CPU for nobody: a minimised
-// or covered YouCoded should do no rendering work, and a `setInterval` that
-// keeps firing setState while nobody can see the result is exactly that work.
-// This guard is the INVENTORY (2026-09-16, simplification audit §7 G3): every
-// renderer file that calls `setInterval(` must either gate on visibility itself
-// (document.hidden / visibilityState / visibilitychange, or a
-// `useVisibleInterval`-style hook) or sit in the allowlist below with a reason.
-//
-// The allowlist is populated with today's offenders and is meant to SHRINK: a
-// file converted to a visibility-gated hook must delete its line (the guard
-// fails on a stale entry, so the list stays an honest inventory rather than a
-// blanket exemption). Most entries are legitimately cheap — a 1s elapsed
-// counter that only mounts while something is in flight — which is why this is
-// an allowlist and not a ban. Adding a NEW entry should take the same thought as
-// gating the timer instead.
+// Inventory of renderer `setInterval(` callers: each must gate on visibility itself or be in
+// the allowlist with a reason. The list is meant to shrink, and a stale entry fails.
 const TIMER = /\bsetInterval\(/;
 // watchParticleGate (components/particle-gate.ts) checks visibilityState itself, plus window focus on desktop.
 const GATED = /document\.hidden|visibilityState|visibilitychange|useVisibleInterval|watchParticleGate/;

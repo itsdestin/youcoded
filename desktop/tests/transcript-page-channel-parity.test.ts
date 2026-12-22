@@ -4,18 +4,9 @@ import * as path from 'node:path';
 import { bridgeSource } from './helpers/bridge-source';
 
 /**
- * Three-surface parity for `transcript:page` (perf cycle 2).
- *
- * Android is DELIBERATELY absent: on-device paging is a later cycle (Destin's
- * decision 1a, 2026-08-27). A phone is filled by `session:open` (one-core R5-2) and
- * pages through the remote bridge when connected to a desktop, so the Kotlin
- * surface has nothing to answer yet. When on-device paging lands, this block
- * grows a SessionService.kt assertion.
- *
- * Until then the shim refuses the call QUIETLY on the phone's own bridge
- * (remote-shim.ts requestTranscriptPage, 2026-09-10): App.tsx asks for every
- * session's first page on launch, and before this the bridge's bare `{error}`
- * reply resolved into the chat reducer as junk.
+ * Parity for `transcript:page`. Android is deliberately absent (no on-device paging yet);
+ * the shim refuses the call quietly on the phone's own bridge, or App's launch-time first
+ * page would feed an `{error}` reply into the reducer.
  */
 const read = (rel: string) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
 
@@ -31,7 +22,7 @@ describe('transcript:page channel parity (desktop + remote; Android is a later c
     expect(bridgeSource('preload')).toMatch(/requestTranscriptPage:\s*\(/);
   });
 
-  // WHY (2026-09-30 one-core R3-4): one table entry serves both doors (main/ipc/session.ts).
+  // One table entry serves both doors (main/ipc/session.ts).
   it('handled by the channel table entry, which serves the computer and a phone', () => {
     expect(read('src/main/ipc/session.ts')).toContain('IPC.TRANSCRIPT_PAGE');
     expect(read('src/main/remote-server.ts')).not.toContain(`case '${CHANNEL}'`);
@@ -46,12 +37,8 @@ describe('transcript:page channel parity (desktop + remote; Android is a later c
   });
 
 
-  // "I could not locate the transcript" vs "you have reached the beginning of
-  // the conversation" were the same answer until 2026-09-07, and the renderer
-  // acted on the second — dropping the cursor and the scroll-up sentinel, so
-  // the rest of the conversation became unreachable in that window. The SAME
-  // React renderer runs over the remote bridge, so a surface that answers this
-  // channel without the distinction reintroduces the bug on that surface only.
+  // "Transcript not located" must differ from "no more history": the renderer drops the cursor
+  // on the second, on the remote bridge too.
   it('both answering surfaces distinguish "unresolved" from "no more history"', () => {
     expect(read('src/shared/types.ts')).toMatch(/unresolved\?: true/);
     expect(read('src/main/transcript-pager.ts')).toMatch(/unresolved: true/);

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// WHY (error inventory 2026-09-10, Marketplace row 14): when the community totals could not be read
-// the detail page said "No votes yet" - false. It now says it could not load, with Try again.
+// Unreadable community totals must say "could not load" with Try again, not "No votes yet".
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 

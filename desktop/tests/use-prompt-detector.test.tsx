@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
-// Regression tests for usePromptDetector's prompt lifecycle (2026-07-16).
-//
-// Bug: when a recognized setup prompt (e.g. "Resume Session") was showing and
-// the PTY screen then advanced to a DIFFERENT menu, the detector overwrote its
-// lastMenuRef tracking id BEFORE the SETUP_PROMPT_TITLES gate bailed out — so
-// the old prompt's DISMISS_PROMPT never fired (dismissal only targets whatever
-// id the ref currently points at). The orphaned timeline entry stayed at
-// completed:false forever and hasPendingInteraction() blocked all sends.
+// usePromptDetector's lifecycle. A screen moving to a menu it does not recognize must still
+// dismiss the old card, or the orphaned entry blocks all sends.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 
@@ -14,13 +8,8 @@ const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
   callbacks: [] as Array<(sid: string) => void>,
   screen: { text: '' },
-  // Minimal ChatStore stand-in (tranche 1: the detector reads the store
-  // directly instead of subscribing to the whole chat map). These tests drive
-  // the detector purely through terminal buffer events, so chat state stays
-  // empty — no awaiting-approval tools — and nothing ever notifies. Identity
-  // is stable across renders, matching the real store's per-provider lifetime.
-  // Most tests leave `sessions` empty (no awaiting-approval tools); the
-  // kept-card tests below fill it per test.
+  // Minimal ChatStore stand-in with a stable identity; `sessions` is empty unless a test fills
+  // it.
   sessions: new Map<string, any>(),
   store: {
     getState: () => mocks.sessions,
@@ -46,8 +35,7 @@ vi.mock('../src/renderer/state/chat-context', () => ({
 
 import { usePromptDetector, UNSURE_SETTLE_MS } from '../src/renderer/hooks/usePromptDetector';
 import { DESKTOP_WINDOW_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES, ANDROID_LOCAL_CAPABILITIES } from '../src/shared/capabilities';
-// A screen whose host keeps no session record and that reads its own terminal — the old Android runtime's shape, kept
-// for an older computer that sends no record (the Android app now runs the desktop backend, 2026-10-14).
+// A host with no session record that reads its own terminal (an older computer).
 const NO_RECORD_SCREEN = { ...ANDROID_LOCAL_CAPABILITIES, sessionRecord: false };
 
 // The lifecycle tests below pin WHEN the detector decides to show or dismiss a card. That reading runs in the renderer only on a host with no record of
@@ -63,9 +51,8 @@ const RESUME_MENU = `Resume Session
 
 press enter to confirm`;
 
-// A different menu the detector does NOT recognize as a setup prompt.
-// A numbered list in a REPLY: Claude Code's message box is still on screen under it (2026-10-02, one-core sync-fix1: without the box this shape is a pop-up that
-// holds the keyboard, and a mid-session pop-up gets a generic card even with no footer — the real "Switch model?" has none).
+// A numbered list in a REPLY has Claude Code's message box under it; without the box the
+// same shape is a pop-up holding the keyboard, which gets a card.
 const MESSAGE_BOX = `
 ${'─'.repeat(40)}
 ❯ 
@@ -172,11 +159,8 @@ ${MESSAGE_BOX}`;
   });
 
   it('does NOT show a prompt if the menu vanished during the debounce with no trailing flush', () => {
-    // Regression (2026-07-17): the show timer captured `menu` at schedule time
-    // and dispatched SHOW_PROMPT without re-checking the screen. If the PTY
-    // advanced past the menu during the 350ms debounce and then went IDLE (no
-    // further buffer flush to run the disappear branch), a completed:false
-    // prompt entry stranded with nothing on screen — locking every send.
+    // The show timer must re-check the screen: a menu gone during the debounce left an entry
+    // that locked every send.
     renderHook(() => usePromptDetector());
 
     // Recognized menu appears, scheduling the show timer.

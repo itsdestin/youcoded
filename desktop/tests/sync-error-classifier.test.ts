@@ -183,7 +183,7 @@ describe('truncateStderr', () => {
 
 describe('classifyGitFailure primitives', () => {
   it('recognizes the crash-corruption signatures', () => {
-    // Real stderr captured from the 2026-07-27 Z13 incident.
+    // Real captured stderr.
     expect(matchGitCorruption('error: object file .git/objects/32/5153…bf8b94c is empty\nfatal: bad object HEAD')).toContain('is empty');
     expect(matchGitCorruption('fatal: bad object refs/heads/main')).toContain('bad object');
     expect(matchGitCorruption('error: unable to read 3251535497a31d0436ae0f81533468121bf8b94c')).toContain('unable to read');
@@ -204,11 +204,8 @@ describe('classifyGitFailure primitives', () => {
   });
 
   it('does NOT flag remote-authored corruption-shaped lines as LOCAL repo damage', () => {
-    // The server writes `remote:`-prefixed lines verbatim into our stderr on
-    // fetch/push. A misconfigured or corrupt SERVER-side repo must never
-    // trigger THIS device's repair() — that would reset a perfectly healthy
-    // local `main` to origin/main and discard readable local commits over a
-    // problem that isn't local at all.
+    // `remote:` lines come from the server: a corrupt server repo must never make this device
+    // repair() and reset a healthy local `main`.
     expect(matchGitCorruption('remote: error: unable to read object 123')).toBeNull();
     expect(matchGitCorruption('remote: fatal: bad object HEAD')).toBeNull();
     // Same text, un-prefixed (i.e. actually ours), must still match.
@@ -217,14 +214,8 @@ describe('classifyGitFailure primitives', () => {
   });
 
   it('does NOT flag a missing/unmounted space root (cwd-read fatal) as repo corruption', () => {
-    // "unable to read current working directory" is git failing to resolve
-    // its OWN cwd (the space root was deleted or an external drive was
-    // unmounted mid-cycle) — not an object/ref integrity problem. It happens
-    // to contain the substring "unable to read" too. Misclassifying it would
-    // call repair(), whose Tier 2 fallback recreates <root>/.youcoded via a
-    // recursive mkdir — silently rebuilding the deleted/unmounted mount point
-    // as a plain local directory and then repopulating it from the remote at
-    // the WRONG path.
+    // git's own cwd was deleted or unmounted, not corruption. repair() would recreate the
+    // folder at the mount point and repopulate it at the wrong path.
     expect(matchGitCorruption('fatal: unable to read current working directory: No such file or directory')).toBeNull();
     // The object-integrity "unable to read" must still match.
     expect(matchGitCorruption('error: unable to read 3251535497a31d0436ae0f81533468121bf8b94c')).toContain('unable to read');

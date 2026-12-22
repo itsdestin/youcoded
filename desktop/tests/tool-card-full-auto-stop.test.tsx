@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
 /**
- * Pins the full-auto safety-stop footer (ToolCard.tsx; spec 2026-08-12, M5 2b).
- *
- * Condition, exactly: permissionMode === 'full-auto' && denyListed. Everything
- * else — ask/auto-edit modes, CC asks with no mode, external asks, budget
- * gates — keeps the generic row, and the suites for those pin it from their
- * side. The footer re-labels the SAME decisions (allow once / deny / open the
- * consequence confirm); it must never change what is sent.
+ * The full-auto safety-stop footer shows exactly when permissionMode === 'full-auto' &&
+ * denyListed. It re-labels the same decisions and must never change what is sent.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
@@ -184,8 +179,8 @@ describe('full-auto safety stop', () => {
   });
 });
 
-// WHY (2026-12-17): the always-asks list now reads each command of a longer line, so Full auto stops on more of them. The stop must still
-// name what it stopped, from the same matcher, and a command too long to read to the end still gets a stop it can draw.
+// The always-asks list reads each command of a longer line; the stop names what it stopped,
+// and a command too long to read to the end still gets one.
 describe('full-auto stop for a listed command inside a longer line', () => {
   it.each([
     ['npm test\ngit push', 'Stopped before pushing code'], ['npm test&&git push origin main', 'Stopped before pushing code'],
@@ -242,7 +237,7 @@ describe('full-auto stop for a command that names a secret file', () => {
 // Review F7: outside Full auto a floor's card lost "Always allow" with no word
 // of why. One line now says it will always ask, and the reason.
 describe('Ask-mode card forced by a floor', () => {
-  // Each line claims only what the floor knows (re-review N11).
+  // Each line claims only what the floor knows.
   it.each([
     ['removal', 'rm -rf ~', 'Always asks: this deletes a protected folder'],
     ['removal-if-empty', 'rm -rf "$BUILD_DIR"/', 'Always asks: this could delete a protected folder if a variable in it is empty'],

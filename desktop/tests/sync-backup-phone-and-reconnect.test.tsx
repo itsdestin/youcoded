@@ -1,9 +1,7 @@
 // @vitest-environment jsdom
-// Backup fixes 2026-11-18, the screens' half:
-//   item 1  GitHub backup is never offered on a phone; an existing entry reads "No longer supported" with Remove.
-//   item 2  Google Drive backup is hidden on a phone running its own backend (but kept on a phone paired to a
-//           computer, which drives the computer's backup); iCloud is not offered where it cannot work.
-//   item 4  "Sign in again" repairs the SAME Drive entry instead of making a second one.
+// Backup screens: GitHub backup is never offered on a phone (an existing one reads "No
+// longer supported" with Remove); Drive is hidden on a phone running its own backend but
+// kept on a paired phone; "Sign in again" repairs the same Drive entry.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

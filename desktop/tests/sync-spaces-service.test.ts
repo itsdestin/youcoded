@@ -1,8 +1,5 @@
-// Pins the enable/disable transition serialization in sync-spaces/service.ts:
-// enable(true) racing enable(false) must run strictly sequentially, and a
-// superseded engine start must stop its own instance (no orphaned watchers).
-// All collaborators are mocked — this tests ONLY the composition root's
-// transition chaining, not the engine/transport themselves.
+// enable/disable serialization in sync-spaces/service.ts: racing calls run sequentially and
+// a superseded engine start stops its own instance. Collaborators are mocked.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -36,10 +33,7 @@ const h = vi.hoisted(() => {
       await new Promise<void>((res) => { this.releaseAddSpace = res; });
       this.added.push(space.id);
     }
-    // Cross-device discovery (2026-07-12): liveSpaceIds/removeSpace mirror the
-    // real engine so runDiscovery's plan sees this device's live spaces; `synced`
-    // records every syncSpace target so the rename/stop tests can assert Personal
-    // was pushed, `removed` records detaches so the stop test can assert it.
+    // liveSpaceIds/removeSpace mirror the real engine; `synced` and `removed` record targets.
     liveSpaceIds(): string[] { return this.added.filter((id) => !this.removed.includes(id)); }
     async removeSpace(id: string): Promise<void> { this.removed.push(id); }
     async stop(): Promise<void> { this.stopped = true; }
@@ -50,10 +44,7 @@ const h = vi.hoisted(() => {
     // Default single space keeps the existing serialization tests unchanged;
     // the per-space tests widen this to two projects.
     spaces: [{ id: 'personal', kind: 'personal', root: '/fake/personal' }] as Array<{ id: string; kind: string; root: string }>,
-    // Cross-device discovery (2026-07-12): the stateful ManagedRoots mock derives
-    // its project spaces from this list, so a mid-test createProject is visible to
-    // a later spaces()/listProjects(). `registry` is what the mocked
-    // readProjectRegistry returns; the spies capture registry writes.
+    // Project spaces derive from h.projects; `registry` is what readProjectRegistry returns.
     projects: [] as string[],
     registry: [] as any[],
     ensureEntry: vi.fn(),
@@ -90,10 +81,8 @@ const h = vi.hoisted(() => {
 
 vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }));
 vi.mock('../src/main/sync-spaces/engine', () => ({ SpaceSyncEngine: h.FakeEngine }));
-// Stateful ManagedRoots (2026-07-12): project spaces derive from h.projects so a
-// mid-test createProject is visible to a later spaces()/listProjects(). personal
-// is fixed. (Serialization/per-space tests that set h.spaces are unaffected —
-// spaces() no longer reads it; personal is always present.)
+// spaces() derives from h.projects, so a mid-test createProject is visible; h.spaces is
+// not read.
 vi.mock('../src/main/sync-spaces/managed-roots', () => ({
   ManagedRoots: class {
     readonly personalRoot = '/fake/personal';
@@ -131,13 +120,11 @@ vi.mock('../src/main/sync-spaces/space-manager', () => ({
     isEnabled(): boolean { return this.enabled; }
     setEnabled(v: boolean): void { this.enabled = v; }
     remoteFor(id: string): string | null { return h.remotes[id] ?? null; }
-    // Honest-state-machine (2026-07-22): the service records per-space sync
-    // evidence on every real 'synced' broadcast and exposes it on status.
+    // Per-space sync evidence, recorded on every 'synced' broadcast.
     private lastSync: Record<string, number> = {};
     lastSyncFor(id: string): number | null { return this.lastSync[id] ?? null; }
     recordSyncSuccess(id: string, at: number): void { this.lastSync[id] = at; }
-    // ensureRemoteFails knob (2026-07-12) simulates a gh-auth failure so the
-    // materialize-failure discovery test can assert nothing is created.
+    // ensureRemoteFails simulates a gh auth failure.
     async ensureRemote(): Promise<string> {
       if (h.ensureRemoteFails) throw new Error('gh not signed in');
       return 'https://github.com/x/y.git';
@@ -284,8 +271,7 @@ describe('sync-spaces service transition serialization', () => {
     expect(engine.syncSpace.mock.calls.length).toBeGreaterThan(1);
   });
 
-  // The Sync panel's "Syncing…" lasts exactly as long as this promise. It used
-  // to resolve before any sync ran, so "Try again" looked dead (2026-09-16).
+  // The panel shows "Syncing…" exactly as long as this promise.
   it('syncSpacesSyncNow resolves only after the syncs it started have finished', async () => {
     const svc = await enabledMultiSpaceService();
     const engine = h.engines[0];
@@ -304,14 +290,14 @@ describe('sync-spaces service transition serialization', () => {
     expect(resolved).toBe(true);
   });
 
-  // Over-limit files used to be skipped with no word anywhere (2026-09-16).
+  // Over-limit files must be listed in status.
   it('status lists reported over-limit files while they are still over the limit', async () => {
     const svc = await enabledMultiSpaceService();
     const sizes: Record<string, number> = {
       [path.join('/fake/personal', 'Conversations/a.jsonl')]: 60 * 1024 * 1024,
       [path.join('/fake/personal', 'Conversations/b.jsonl')]: 10, // shrank since it was reported
     };
-    // WHY promises.stat: the status poll stats off the main thread now (2026-10-22 freeze hunt).
+    // promises.stat: the status poll stats off the main thread.
     const stat = vi.spyOn(fs.promises, 'stat').mockImplementation((async (p: string) => {
       if (!(p in sizes)) throw new Error('ENOENT'); // deleted since it was reported
       return { size: sizes[p] };
@@ -326,9 +312,8 @@ describe('sync-spaces service transition serialization', () => {
     }
   });
 
-  // ---- Awaitable sync variant (2026-07-18 takeover mirror-before-release fix) ----
-  // syncSpacesSyncNowAwaited backs the takeover handoff barrier: it must NOT resolve
-  // until the targeted space's push settles (unlike fire-and-forget syncSpacesSyncNow).
+  // ---- Awaitable sync (takeover handoff barrier) ----
+  // Must not resolve until the targeted space's push settles.
 
   it('syncSpacesSyncNowAwaited does NOT resolve until the targeted space sync settles', async () => {
     const svc = await enabledMultiSpaceService();
@@ -457,12 +442,8 @@ describe('sync-spaces service transition serialization', () => {
   });
 
   it('a superseded boot start must not clobber hubStatus set by the newer live socket', async () => {
-    // Boot with sync already enabled so startSyncSpaces launches an UNCHAINED
-    // startEngine — the only run not serialized through `transition`, so it
-    // can resume AFTER a disable/enable pair has installed a newer engine +
-    // socket. The superseded run must bail without touching hubStatus (or
-    // creating a socket): stamping 'connecting'/'off' here would make
-    // syncSpacesStatus() lie about a live connection until the next reconnect.
+    // Booting enabled launches an UNCHAINED startEngine, which can resume after a newer engine
+    // is installed; it must bail without touching hubStatus or creating a socket.
     h.initialEnabled = true;
     vi.resetModules();
     h.engines.length = 0;
@@ -486,16 +467,10 @@ describe('sync-spaces service transition serialization', () => {
     expect((await svc.syncSpacesStatus()).syncHub).toBe('connected');
   });
 
-  // ---- Main-process listener hook (Task 5): onSyncSpacesEvent ----
-  // behavior contract:
-  // 1. onSyncSpacesEvent(fn) subscribes; an engine event reaches fn with the
-  //    stamped `at` field; the returned unsubscribe fn stops delivery.
-  // 2. a listener that THROWS does not break other listeners or the window/
-  //    remote/hub fan-outs (assert a second listener still fires and the event
-  //    still lands in recentEvents).
+  // ---- onSyncSpacesEvent ----
+  // Events reach subscribers stamped with `at`; a throwing listener breaks no other fan-out.
 
-  // The Settings gear refreshes on events; turning sync off used to emit none,
-  // so a red dot outlived the sync it described (2026-09-16 review F6).
+  // Turning sync off must emit an event, or the Settings gear keeps a red dot.
   it('turning sync off emits an event so status-driven UI refreshes', async () => {
     const svc = await enabledMultiSpaceService();
     const received: any[] = [];
@@ -537,7 +512,7 @@ describe('sync-spaces service transition serialization', () => {
     expect(st.recentEvents.some((x: any) => x.spaceId === 'project:beta')).toBe(true);
   });
 
-  // ---- Cross-device project discovery / register (2026-07-12) ----
+  // ---- Cross-device project discovery / register ----
 
   it('creating a project registers it (name + deterministic repoName)', async () => {
     h.autoAddSpace = true;
@@ -574,7 +549,7 @@ describe('sync-spaces service transition serialization', () => {
     expect(h.projects).toEqual(['Notes']);
   });
 
-  // ---- Discovery / materialize / stop gate / triggers (2026-07-12) ----
+  // ---- Discovery / materialize / stop gate / triggers ----
 
   async function enabledSvc() {
     h.autoAddSpace = true;
@@ -656,7 +631,7 @@ describe('sync-spaces service transition serialization', () => {
     void svc;
   });
 
-  // ---- Rename + stop + payload overlay (2026-07-12) ----
+  // ---- Rename + stop + payload overlay ----
 
   it('syncSpacesRenameProject writes displayName + pushes Personal', async () => {
     h.autoAddSpace = true; h.projects = ['app'];
@@ -728,7 +703,7 @@ describe('sync-spaces service transition serialization', () => {
     expect(st.removed.map((r: any) => r.name)).toEqual(['app']);
   });
 
-  // Final review F7: a marker that cannot be written must not leave the stop half-done.
+  // A marker that cannot be written must not leave the stop half-done.
   it('when the removed marker cannot be written, the stop is still pushed and this device detached, and it says so', async () => {
     h.autoAddSpace = true; h.projects = ['app']; h.removedMarks = []; h.markFails = true;
     try {
@@ -757,7 +732,7 @@ describe('sync-spaces service transition serialization', () => {
     expect(h.engines[0].removed).toEqual([]);
   });
 
-  // Final review F31: a marker read that began before a remove must not bring the project back.
+  // A marker read that began before a remove must not bring the project back.
   it('a slow read of the markers that started before a remove does not undo it', async () => {
     h.autoAddSpace = true; h.projects = ['app']; h.removedMarks = [];
     let release!: () => void;
@@ -774,7 +749,7 @@ describe('sync-spaces service transition serialization', () => {
     } finally { h.readGate = null; }
   });
 
-  // Final review F32: no guessed GitHub address — it 404s when the backup was never made.
+  // No guessed GitHub address: it 404s when the backup was never made.
   it('a removed project links to GitHub only when this device knows its backup', async () => {
     h.autoAddSpace = true; h.projects = ['app', 'notes']; h.removedMarks = [];
     h.remotes = { personal: 'https://github.com/me/youcoded-personal.git', 'project:app': 'https://github.com/me/yc-app.git' };

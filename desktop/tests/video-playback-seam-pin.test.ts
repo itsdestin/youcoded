@@ -1,8 +1,5 @@
-// The camera-video host takes its peer connection and frame source from the
-// bridge's `videoPlayback` property so a test can run without a camera. That is
-// a way to hand the host a fake peer that sees every raw picture and network
-// address, so no real bridge may set it: it would silently swap the browser's
-// own WebRTC out from under every page.
+// `videoPlayback` on the bridge is a test seam that hands the camera host a fake peer, which
+// would see every frame and address: no real bridge may set it.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';

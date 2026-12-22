@@ -1,17 +1,6 @@
-// The workbench fake must not be the ONLY thing that emits an event the app
-// listens for.
-//
-// WHY this exists: mock-only.ts's registry stops a fake CHANNEL shipping as
-// real, and the mock contract test pins every hand-written channel against
-// preload. Neither can see a custom EVENT. On 2026-09-09 the naming fake
-// dispatched `youcoded:session-renamed` after a rename, the Resume Browser
-// listened for it, and nothing in the product ever sent it — so renaming a
-// saved conversation repainted perfectly in the workbench and not at all in the
-// app. Six visual review rounds and a signed contract row (R8, R12) passed over
-// it, because every one of them looked at the workbench. A fresh code reviewer
-// reading the code found it in minutes.
-//
-// The rule: an event the fake dispatches is a promise the product has to keep.
+// An event the workbench fake dispatches is a promise the product must keep: a fake must not
+// be the ONLY emitter of an event the app listens for, or a feature works only in the
+// workbench. (The channel checks cannot see custom events.)
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';

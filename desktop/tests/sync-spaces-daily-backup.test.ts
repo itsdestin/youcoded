@@ -54,7 +54,7 @@ describe('automatic spaces backup targets', () => {
   });
 });
 
-// Backup fixes 2026-11-18 (item 2): a phone has no rclone, so its Drive entries must never be a target.
+// A phone has no rclone, so its Drive entries must never be a target.
 describe('backup targets on a phone', () => {
   afterEach(async () => { (await import('../src/main/backup-platform')).setRunningOnPhone(false); });
   const mixed = [
@@ -142,8 +142,8 @@ describe('DailyBackup leaves Antigravity chats out of the Personal space backup'
   let tmp: string;
   afterEach(() => { if (tmp) fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
 
-  // WHY: Antigravity chats stay on their own computer in this version (Destin, after-walkthrough 2026-12-18): nothing of them leaves it through
-  // sync, and the daily backup copies the synced spaces to a cloud drive.
+  // Antigravity chats stay on their own computer: nothing of them leaves through sync or the
+  // daily backup.
   it('copies the other chats\' records and names, not Antigravity\'s (iCloud)', async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spaces-backup-agy-'));
     const root = path.join(tmp, 'Personal');
@@ -206,8 +206,7 @@ describe('DailyBackup.runIfDue failure handling', () => {
     const bad = mkSpace('bad');
     const markerPath = path.join(tmp, 'marker');
     const job = new DailyBackup({ markerPath });
-    // WHY an injected failure (backup fixes 2026-11-18, D-7): this used to make `bad` fail by pointing it
-    // at a folder that does not exist — but a missing folder is now skipped, not failed (see below).
+    // Inject the failure: a missing folder is skipped, not failed.
     const realCopy = (job as any).copySpace.bind(job);
     let badFails = true;
     vi.spyOn(job as any, 'copySpace').mockImplementation((async (sp: SyncSpace, ...rest: any[]) => {
@@ -232,7 +231,7 @@ describe('DailyBackup.runIfDue failure handling', () => {
     expect(fs.existsSync(old)).toBe(false); // pruned once today's snapshot landed
   });
 
-  // D-7: one space whose folder is gone used to block pruning and the day's marker for the whole destination.
+  // One missing folder must not block pruning or the day's marker for the destination.
   it('a space whose folder is missing is skipped — the others still land, old snapshots prune, the day closes', async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'spaces-backup-'));
     const base = path.join(tmp, 'icloud');
@@ -287,7 +286,7 @@ describe('foldersToPrune keeps the newest snapshot', () => {
   });
 });
 
-// "Back up now" must copy conversations and project files too (backup fixes 2026-11-18, item 3).
+// "Back up now" must copy conversations and project files too.
 describe('DailyBackup.runNow', () => {
   let tmp: string;
   afterEach(() => { vi.restoreAllMocks(); if (tmp) fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });

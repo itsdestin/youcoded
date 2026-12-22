@@ -6,21 +6,8 @@ import { parseHTML } from 'linkedom';
 import { WebFetchTool, __setWebFetchTestHooks, looksJsRendered, resolveFragment, stripToText } from '../src/main/harness/tools/web-fetch';
 import { truncateOutput, composeNotice } from '../src/main/harness/tools/truncate';
 
-// Every budget assertion in this file measures CPU TIME, not wall-clock time.
-//
-// WHAT THESE TESTS GUARD: each one pins that a quadratic path (a backtracking
-// regex, or Readability parsing a hostile DOM) did NOT run. The pre-fix figures
-// quoted beside each budget — 2,812ms up to 108,338ms — are pure CPU burn on a
-// single thread, so CPU time measures exactly the thing under test.
-//
-// WHY IT CHANGED (2026-08-28): with `Date.now()` these read the wall clock, and
-// wall time includes every millisecond this process spent DESCHEDULED while
-// other test workers had the CPU. Under a parallel suite run that regularly
-// pushed a ~200ms piece of work past the 1,000ms budget — observed at 1,339ms
-// and 1,373ms — failing a test that had found nothing wrong. CPU time is
-// unaffected by how many other workers are running, so the budget now means
-// what its comments always claimed it meant, and the numbers below did not have
-// to be inflated to buy headroom that would have blunted them.
+// Budgets measure CPU TIME, not wall clock: each pins that a quadratic path did not run, and
+// wall time under a parallel suite failed healthy code.
 const cpuMs = (): number => {
   const { user, system } = process.cpuUsage();
   return (user + system) / 1000;
@@ -31,11 +18,9 @@ const ctx = () => ({ sessionId: 's', cwd: 'C:\\proj', signal: new AbortControlle
 const publicLookup = async () => [{ address: '93.184.216.34', family: 4 }];
 const html = (body: string) => new Response(body, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
 
-// Real-page fixtures (task 12): vitest-config.html is the false-negative page —
-// its documented content arrives via client-side JS, so a reviewing model asking
-// about `include` gets a confident-but-wrong "not documented" answer. asyncio.html
-// is a server-rendered page of near-identical extraction ratio, pinned so a
-// threshold tweak that "fixes" one can't silently break the other.
+// vitest-config.html delivers content by client-side JS (the false-negative page);
+// asyncio.html is server-rendered with a near-identical extraction ratio, so a threshold
+// tweak cannot fix one and break the other.
 const fixture = (n: string) => fs.readFileSync(path.join(__dirname, 'fixtures', 'web', n), 'utf8');
 
 // Shared stub-and-execute helper (task 11 brief: reuse the existing test-hooks
@@ -125,7 +110,7 @@ describe('WebFetch', () => {
     expect(WebFetchTool.permissionSubject({ url: 'https://a.b/c' } as any)).toBe('a.b');
   });
 
-  // --- extra edge tests (plan: "further edge tests you judge necessary") ---
+  // --- edge tests ---
 
   it('always emits the Source: line pointing at the final URL', async () => {
     __setWebFetchTestHooks({ lookup: publicLookup, fetchImpl: async () => html(
@@ -138,14 +123,8 @@ describe('WebFetch', () => {
   // --- DoS complexity-guard tests (CRITICAL: main-thread freeze) ---
 
   it('degrades hostile DOM depth to plain text WITHOUT reaching Readability', async () => {
-    // 5000-deep nesting would take TENS of seconds in Readability's ~quadratic
-    // parse and freeze the whole app. The O(n) pre-check must reject it BEFORE
-    // Readability runs (the guard fires long before parse), so this test also
-    // returns fast.
-    // UPDATED (task 11, 2026-08-06): the guard's outcome changed from a hard
-    // refusal to a degraded success — tag-stripping is O(n) and safe, so a
-    // rejected page can still return honest content instead of nothing. The
-    // Readability spy is what still proves the DoS guard itself is intact.
+    // 5000-deep nesting would freeze Readability for seconds: the O(n) pre-check must reject it
+    // first. A rejected page degrades to tag-stripped text; the spy proves no parse ran.
     const parseSpy = vi.spyOn(Readability.prototype, 'parse');
     const deep = '<html><body>' + '<div>'.repeat(5000) + 'x' + '</div>'.repeat(5000) + '</body></html>';
     __setWebFetchTestHooks({ lookup: publicLookup, fetchImpl: async () => html(deep) });
@@ -162,9 +141,7 @@ describe('WebFetch', () => {
   });
 
   it('degrades a high tag count (huge table / anchor list) WITHOUT reaching Readability', async () => {
-    // ~40k tags — far past MAX_TAGS. Cost here is breadth, not depth.
-    // UPDATED (task 11, 2026-08-06): see note above — refusal became a degraded
-    // success; the Readability spy proves the guard still stopped the parse.
+    // ~40k tags, far past MAX_TAGS: breadth, not depth.
     const parseSpy = vi.spyOn(Readability.prototype, 'parse');
     const wide = '<html><body><table>' + '<tr><td>x</td></tr>'.repeat(20000) + '</table></body></html>';
     __setWebFetchTestHooks({ lookup: publicLookup, fetchImpl: async () => html(wide) });
@@ -189,12 +166,7 @@ describe('WebFetch', () => {
   });
 
   it('DOES call Readability.parse on a normal page that clears the guard (positive control)', async () => {
-    // MINOR finding (2026-08-06 re-review): every other test in this describe
-    // block that spies on Readability.prototype.parse asserts it was NOT
-    // called (guard-path tests above). Nothing previously asserted it IS
-    // called on the normal path — a change that stopped invoking Readability
-    // entirely (e.g. always falling through to the plain-text path) would
-    // have left all three of those tests green. This is that missing control.
+    // Control: the other tests assert parse was NOT called, so assert it is on the normal path.
     const parseSpy = vi.spyOn(Readability.prototype, 'parse');
     const article = '<html><head><title>Docs</title></head><body><article><h1>API Guide</h1><p>'
       + 'Real content that is long enough to be extractable. '.repeat(30) + '</p></article></body></html>';
@@ -217,11 +189,8 @@ describe('WebFetch', () => {
   });
 
   it('sniffs a no-content-type response and extracts it as HTML', async () => {
-    // A bare/misconfigured server omits content-type. If the body is clearly HTML,
-    // read it instead of refusing it as an "unknown binary type".
-    // NOTE: a STRING body makes Response auto-add `content-type: text/plain`, which
-    // would defeat the no-content-type path — encode to bytes so the header stays
-    // genuinely absent (mirrors the real bare-server case).
+    // No content-type but clearly HTML: read it. Encoded to bytes, because a string body makes
+    // Response add `content-type: text/plain`.
     const bareBody = new TextEncoder().encode(
       '<!doctype html><html><head><title>Bare</title></head><body><article><h1>Bare Server</h1><p>'
         + 'Real content. '.repeat(40) + '</p></article></body></html>',
@@ -243,16 +212,8 @@ describe('WebFetch', () => {
   });
 
   it('does not freeze on 200,000 unterminated "<" characters (CRITICAL DoS regression)', async () => {
-    // WHY this exact shape (2026-08-06 review): tooComplexToExtract() counts
-    // every '<' regardless of whether it is ever closed by a '>', so this
-    // 200,012-byte body (far under the 5MB cap) trips the tag-count guard and
-    // is handed to the plain-text fallback. The OLD fallback used
-    // /<[^>]*>/g, which — because none of these 200,000 '<' are ever followed
-    // by a '>' — retries its match at every subsequent character, each retry
-    // re-scanning to the end of the string. Measured directly against that
-    // regex on this exact input: 12,194ms. The fix (a hand-written, strictly
-    // forward-moving scan — see stripToText's WHY comment) must complete in a
-    // small fraction of that.
+    // 200,000 unclosed '<' trip the tag guard into the plain-text fallback, where a
+    // /<[^>]*>/g regex is quadratic. The scan must be forward-only.
     const adversarial = '<html><body>' + '<'.repeat(200_000);
     const parseSpy = vi.spyOn(Readability.prototype, 'parse');
     const t0 = cpuMs();
@@ -266,18 +227,8 @@ describe('WebFetch', () => {
   });
 
   it('does not freeze when the complexity guard itself scans ~5MB of unterminated "<a" tags (CRITICAL regression, guard tagRe)', async () => {
-    // WHY this exact shape (2026-08-06 re-review, finding "IMPORTANT — the
-    // guard's own tagRe is quadratic"): tooComplexToExtract's OLD depth-scan
-    // regex (/<(\/?)([a-zA-Z][a-zA-Z0-9]*)[^>]*?(\/?)>/g) is what froze here —
-    // NOT stripToText, which the previous round already fixed. The tag-COUNT
-    // pre-check (which just counts raw '<' characters) does not save it:
-    // 14,999 is deliberately just under MAX_TAGS (15,000), so this input
-    // reaches the depth scan. There is no '>' anywhere in the ~5MB document,
-    // so the old lazy-quantifier regex fails at every one of the 14,999 '<a'
-    // starts and retries at every subsequent character, each retry
-    // re-scanning to the (nonexistent) end. Measured directly against the old
-    // regex on this exact shape: 9,965ms, entirely inside
-    // WebFetchTool.execute, before Readability is ever reached.
+    // 14,999 '<a' (just under MAX_TAGS) with no '>' reaches the depth check, where a
+    // lazy-quantifier regex is quadratic.
     const filler = 'x'.repeat(340); // pads to ~5MB while keeping the '<' count (14,999) under MAX_TAGS
     const adversarial = ('<a ' + filler).repeat(14_999);
     const t0 = cpuMs();
@@ -288,23 +239,8 @@ describe('WebFetch', () => {
   });
 
   it('does not misjudge depth on a comment body whose lowercase fold changes length (CRITICAL regression, round 3)', async () => {
-    // WHY this exact shape (2026-08-06 round-3 review): the guard's depth scan
-    // used to build one `lower = html.toLowerCase()` copy and index it with
-    // offsets computed against `html`'s own length. That is only safe if
-    // lowercasing never changes length, which is false for some codepoints —
-    // 'İ'.toLowerCase() (U+0130) is TWO UTF-16 units. A 200,000-char comment
-    // body of 'İ' makes `lower` 200,000 units longer than `html`, so the
-    // comment-close search (run against `lower`) finds '-->' at an index that
-    // overshoots the SAME position in `html` by 200,000 characters — the
-    // cursor skips straight over the 1,000-deep <div> nest that follows,
-    // the guard measures depth < 150, and Readability runs on a document
-    // that is ACTUALLY 1,000 deep. Measured directly against the OLD
-    // (aliased) guard logic on this exact payload: it returned "not too
-    // complex" in 5ms, i.e. it let the page through. Verified as a real
-    // regression at e1eee255^ (before this file's round-1 fix): the same
-    // payload was rejected by the guard in 3ms with Readability never
-    // called. The fix removes the second string entirely (see indexOfFold's
-    // WHY comment) so there is only ever one index space.
+    // 'İ'.toLowerCase() is TWO UTF-16 units: offsets from a lowercased copy overshoot and skip
+    // the deep nest. Only one index space may exist.
     const payload = '<!--' + 'İ'.repeat(200_000) + '-->' + '<div>'.repeat(1000) + 'x' + '</div>'.repeat(1000);
     const parseSpy = vi.spyOn(Readability.prototype, 'parse');
     const t0 = cpuMs();
@@ -318,32 +254,13 @@ describe('WebFetch', () => {
     parseSpy.mockRestore();
   });
 
-  // --- script/comment terminator bypass (BLOCKER B2, round 5, 2026-08-06) ---
+  // --- script/comment terminator bypass ---
   //
-  // linkedom parses HTML via `htmlparser2` (verified by reading
-  // node_modules/linkedom/esm/shared/parse-from-string.js). Its tokenizer
-  // closes a <script>/<style> at '</name' followed by '>' or ASCII
-  // whitespace — NOT only an exact '</script>' literal — and closes a
-  // comment at '-->' while treating the opening '--' as already 2/3 of a
-  // potential closer, so '<!-->' and '<!--->' close immediately with empty
-  // content ("Allow short comments" in Tokenizer.js). The four tests below
-  // pin the two exploitable mismatches (the guard believed content the real
-  // parser had already closed was "still inside" a script/comment, so real
-  // <div> depth right after was never counted) and the fidelity fixes that
-  // came out of matching the real tokenizer exactly.
+  // htmlparser2 closes <script>/<style> at '</name' plus '>' or whitespace, and '<!-->' /
+  // '<!--->' close at once. The guard must agree with the real tokenizer.
 
   it('rejects a </script > (whitespace-terminated) close bypass — CRITICAL, BLOCKER B2', async () => {
-    // Payload and depth match the reviewer's PoC exactly: a script closed
-    // with a SPACE before '>' (still a real close to linkedom/htmlparser2 —
-    // its stateInSpecialTag accepts '>' or whitespace), followed by 14,900
-    // unclosed <div> opens. The old walkTags searched for the literal
-    // '</script>' substring, which never occurs here, so it treated
-    // everything from the <script> tag to the end of the string as "still
-    // inside the script" and never counted the divs toward MAX_DEPTH.
-    // Measured on this machine BEFORE this fix, through
-    // WebFetchTool.execute: 12,149ms (guard let the payload through,
-    // Readability then blocked the main thread). Control (unwrapped divs):
-    // 2ms, rejected.
+    // A close with a space before '>' is a real close: the <div>s after it must be counted.
     const parseSpy = vi.spyOn(Readability.prototype, 'parse');
     const payload = '<script>x</script >' + '<div>'.repeat(14_900);
     const t0 = cpuMs();
@@ -357,13 +274,7 @@ describe('WebFetch', () => {
   });
 
   it('rejects a <!--> (abrupt-closing comment) bypass — CRITICAL, BLOCKER B2', async () => {
-    // '<!-->' is a complete, empty comment to linkedom/htmlparser2 (its
-    // opening '--' doubles as the closer's own '--'). The old walkTags
-    // searched for '-->' starting AFTER those two dashes, and a bare
-    // '<!-->' (5 bytes total) has no room for a second, separate '-->', so
-    // the "comment" was treated as never closing and all 14,900 <div> opens
-    // after it were swallowed as "still inside a comment". Measured on this
-    // machine BEFORE this fix: 13,656ms (control: 2ms, rejected).
+    // '<!-->' is a complete empty comment: the <div>s after it must be counted.
     const parseSpy = vi.spyOn(Readability.prototype, 'parse');
     const payload = '<!-->' + '<div>'.repeat(14_900);
     const t0 = cpuMs();
@@ -377,11 +288,7 @@ describe('WebFetch', () => {
   });
 
   it('still rejects deep nesting when the script/comment closer is an EXACT, non-bypass match (regression sanity, 6,000 depth)', async () => {
-    // Confirms the B2 fix did not change behavior for ordinary, exactly
-    // closed wrappers — only the whitespace/abrupt-close forms were ever
-    // broken. Depth 6,000 (well past MAX_DEPTH 150) via <div>s placed
-    // OUTSIDE a properly closed <script> and a properly closed, non-abrupt
-    // comment.
+    // Ordinary, exactly closed wrappers behave the same.
     const parseSpy = vi.spyOn(Readability.prototype, 'parse');
     const scriptVariant = '<script>x</script>' + '<div>'.repeat(6_000);
     const t0 = cpuMs();
@@ -401,35 +308,14 @@ describe('WebFetch', () => {
     parseSpy.mockRestore();
   });
 
-  // --- self-closing raw-text tag bypass (round 6, 2026-08-06) ---
+  // --- self-closing raw-text tag bypass ---
   //
-  // htmlparser2's tokenizer resets `isSpecial = false` the instant it sees
-  // the self-closing `/>` on a <script>/<style> tag (Tokenizer.js
-  // stateInSelfClosingTag) — a self-closed raw-text tag never enters the
-  // InSpecialTag raw-text state at all. And linkedom's Parser (htmlparser2,
-  // HTML mode, not recognizeSelfClosing — verified in
-  // node_modules/linkedom/esm/shared/parse-from-string.js, `{xmlMode:
-  // !isHTML}`) ignores the self-closing slash on ANY non-void, non-foreign
-  // element, so it stays OPEN on the real parse stack exactly like a normal
-  // open tag. The two tests below pin the two ways the old walkTags/
-  // tooComplexToExtract disagreed with that and the fidelity fix.
+  // htmlparser2 never enters raw-text mode for <script/>, and linkedom ignores the slash on
+  // non-void elements, so it stays open like a normal tag.
 
   it('rejects the <script/><body> escape-hatch bypass — CRITICAL, round 6', async () => {
-    // <script/> leaves an EMPTY, still-open <script> on the parse stack (self-
-    // close ignored). The following <body> tag triggers htmlparser2's
-    // openImpliesClose rule (`["body", new Set(["head","link","script"])]`,
-    // Parser.ts) and closes that empty script immediately — so every <div>
-    // after <body> is real, un-stripped top-level content, NOT a script
-    // descendant Readability's own _removeScripts would have discarded.
-    // The old walkTags searched for a literal LATER '</script...' closer
-    // that deliberately never appears, found none, and skipped every tag for
-    // the rest of the document (real depth included) as "still inside the
-    // script". Measured on this machine BEFORE this fix, through
-    // WebFetchTool.execute: 5,518ms (guard let the payload through,
-    // Readability ran on a genuinely ~14,895-deep document and eventually
-    // threw "Maximum call stack size exceeded" — 5.5s of main-thread block
-    // before that throw). Control (same divs, no script/body trick): 3ms,
-    // rejected as normal.
+    // The empty open <script> is closed by htmlparser2's openImpliesClose on <body>, so every
+    // <div> after it is real content, not script text.
     const parseSpy = vi.spyOn(Readability.prototype, 'parse');
     const N = 14_895;
     const payload = '<html><head></head><script/><body>' + '<div>'.repeat(N) + '</body></html>';
@@ -439,18 +325,12 @@ describe('WebFetch', () => {
     expect(r.isError).toBeFalsy();
     expect(r.text).toMatch(/too large or deeply nested/);
     expect(parseSpy).not.toHaveBeenCalled();
-    // WHY 2,500 (2026-10-09): a full run at load average ~38 measured 1,410ms of CPU here while
-    // the file passed alone. The regression this guards cost 5,518ms and the fixed path ~3ms,
-    // so the bound still sits far from both; the real proof is parseSpy above.
+    // 2500 allows for load (1,410ms CPU seen); a regression costs ~5,500ms. The real proof is
+    // parseSpy above.
     expect(elapsed).toBeLessThan(2500); // was 5,518ms before the fix
     parseSpy.mockRestore();
 
-    // <style/> is subject to the identical openImpliesClose-on-<body> escape
-    // (Parser.ts's rule names "script" specifically, but a self-closed
-    // <style/> that never gets a real closer has the identical
-    // "walkTags treats the rest of the document as hidden" failure mode via
-    // the SAME findRawTextEnd call — this pins that the fix covers style
-    // too, not just script).
+    // <style/> has the same escape.
     const parseSpy2 = vi.spyOn(Readability.prototype, 'parse');
     const stylePayload = '<html><head></head><style/><body>' + '<div>'.repeat(N) + '</body></html>';
     const t1 = cpuMs();
@@ -464,19 +344,8 @@ describe('WebFetch', () => {
   });
 
   it('rejects self-closing non-void tags that stay open per the real HTML parser (no script/style needed) — CRITICAL, round 6', async () => {
-    // Broader sibling of the bug above, found while investigating it: ANY
-    // self-closing non-void HTML tag (not just script/style) stays open per
-    // linkedom's Parser (self-close is ignored outside SVG/MathML foreign
-    // context — see Parser.ts's `onselfclosingtag`), but the old
-    // tooComplexToExtract exempted EVERY selfClosed non-void tag from the
-    // depth count unconditionally, treating it like a void element
-    // (<br/>, <img/>). No script/style trick required — plain <div/>
-    // repeated is enough. Measured on this machine BEFORE this fix, through
-    // WebFetchTool.execute: '<html><body>' + '<div/>'.repeat(700) +
-    // 'x</body></html>' (no raw-text tag anywhere in the page) took 2,812ms
-    // (guard let it through — maxDepth stayed 0 the whole scan — Readability
-    // ran on a document that was genuinely 700 elements deep). Control (same
-    // divs, real '</div>' closers): 2-4ms, rejected as normal.
+    // ANY self-closing non-void tag stays open outside SVG/MathML, so plain <div/> repeated
+    // nests deeply.
     const parseSpy = vi.spyOn(Readability.prototype, 'parse');
     const N = 700;
     const payload = '<html><body>' + '<div/>'.repeat(N) + 'x</body></html>';
@@ -491,14 +360,8 @@ describe('WebFetch', () => {
   });
 
   it('does not falsely reject ordinary inline SVG icons for the self-closing-tag fix above (no new false positive)', async () => {
-    // The fix above only exempts a selfClosed non-void tag from the depth
-    // count while inside real <svg>/<math> foreign context (where
-    // htmlparser2 DOES honor self-closing) — matching Parser.ts's
-    // `foreignContext` check. This proves that carve-out actually works:
-    // an article with a small SVG icon (a few self-closing <path>/<circle>
-    // shapes, and a larger inline sprite of 120 sibling self-closing
-    // <path> elements) must still extract normally, not degrade to the
-    // "too large or deeply nested" fallback.
+    // Inside <svg>/<math> self-closing IS honoured: an article with many self-closing <path>
+    // shapes must still extract normally.
     const parseSpy = vi.spyOn(Readability.prototype, 'parse');
     const article =
       '<html><body><article><h1>Title</h1><p>' + 'Real content. '.repeat(40) + '</p>' +
@@ -524,34 +387,14 @@ describe('WebFetch', () => {
     parseSpy2.mockRestore();
   });
 
-  // --- round-7 redesign: depth now read off the REAL parsed DOM ------------
+  // --- depth is read off the REAL parsed DOM ---
   //
-  // Every hand-rolled scan from rounds 1-6 estimated depth by walking raw
-  // HTML and guessing how the real parser (linkedom -> htmlparser2) would
-  // nest it. The two bypasses below are what six rounds of that guessing
-  // eventually missed — proof the OLD approach was unfixable, not just
-  // unfixed. The redesign (tagCountTooHigh + domTooDeep in web-fetch.ts)
-  // deletes the guess entirely: it parses with the SAME parseHTML() call the
-  // rest of the pipeline uses and reads depth off that tree, so there is no
-  // second implementation left to disagree with the first.
+  // Estimating nesting by scanning raw HTML cannot match the parser; tagCountTooHigh +
+  // domTooDeep parse with the same parseHTML() as the pipeline.
 
   it('rejects a stray unmatched close tag depth bypass for </span>, </p>, and </br> (CRITICAL, round 7)', async () => {
-    // htmlparser2's Parser.onclosetag (Parser.ts) looks up the closing tag's
-    // name on its OWN open-element stack via `stack.indexOf(name)` and does
-    // NOTHING if it isn't found — only 'p' (implicit open+close) and the void
-    // element 'br' (implicit open+close, contributes no real nesting) get
-    // special-cased; every other unmatched close (</span> here) is silently
-    // ignored. The OLD guard's depth scan decremented on EVERY close tag it
-    // saw, matched or not, so `('<div>' + '</span>').repeat(N)` kept its
-    // measured depth pinned near 1 (each <div> immediately "closed" by the
-    // next </span>) while the REAL DOM nested N divs deep — the </span>s
-    // never touch the real open-element stack at all.
-    //
-    // Measured on this machine through WebFetchTool.execute BEFORE this fix
-    // (the round-6 code, i.e. the shipped code this redesign replaces):
-    // 7,240 bytes -> 6,106ms; 30KB -> 13,682ms; 60,024 bytes (10,004 '<',
-    // comfortably under MAX_TAGS) -> 108,338ms. Control with real '</div>'
-    // closers: 1ms, rejected as normal.
+    // htmlparser2 ignores an unmatched close tag (except </p> and </br>), so a guard that
+    // decrements on every close reads depth 1 while the real DOM nests N deep.
     const N = 5002; // 10,004 '<' total (span/p/br child), matches the measured PoC size
     for (const closer of ['</span>', '</p>', '</br>']) {
       const parseSpy = vi.spyOn(Readability.prototype, 'parse');
@@ -568,21 +411,8 @@ describe('WebFetch', () => {
   });
 
   it('rejects deep nesting hidden behind SVG/MathML foreign-content integration points: <foreignObject>, <desc>, <math><mtext> (CRITICAL, round 7)', async () => {
-    // The round-6 fix added a foreignDepth counter so a self-closing tag
-    // (`<div/>`) is only exempted from the depth count INSIDE real <svg>/
-    // <math> content — matching htmlparser2's `foreignContext` check. Its own
-    // "KNOWN LIMITATION" comment flagged the gap this test closes: inside a
-    // small set of "HTML integration points" (`htmlIntegrationElements` /
-    // `mathMLTextIntegrationPoints` in Parser.ts — <foreignObject>, <desc>,
-    // <title> under <svg>; <mi>/<mo>/<mn>/<ms>/<mtext>/<annotation-xml> under
-    // <math>), htmlparser2 flips back to ORDINARY (non-foreign) self-closing
-    // rules mid-subtree — so `<div/>` inside one of these stays OPEN on the
-    // real stack exactly like outside any svg/math at all, but the round-6
-    // counter still saw foreignDepth > 0 and exempted it, undercounting.
-    // Measured on this machine through WebFetchTool.execute BEFORE this fix:
-    // <svg><foreignObject> + 800 <div/> (4,820 bytes) -> 7,748ms; the <desc>
-    // and <math><mtext> variants below hang the same way. Control (same
-    // divs, no svg/math wrapper): rejected in a few ms.
+    // At HTML integration points (<foreignObject>, <desc>, <mtext>, …) ordinary self-closing
+    // rules return inside svg/math, so <div/> stays open there.
     for (const [label, prefix] of [
       ['foreignObject', '<svg><foreignObject>'],
       ['desc', '<svg><desc>'],
@@ -602,11 +432,8 @@ describe('WebFetch', () => {
   });
 
   it('recognizes every htmlparser2 tag-name terminator after </script — space, tab, LF, FF, CR — not only an exact ">"', async () => {
-    // htmlparser2's stateInSpecialTag terminator set is `c === '>' ||
-    // isWhitespace(c)`, and isWhitespace covers space/LF/tab/FF/CR
-    // (Tokenizer.js). Depth 200 is past MAX_DEPTH (150), so each of these
-    // must be recognized as a real close for the guard to see the <div>s
-    // that follow and reject.
+    // htmlparser2 ends a raw-text element at '>' or any whitespace (space, LF, tab, FF, CR).
+    // Depth 200 is past MAX_DEPTH.
     const parseSpy = vi.spyOn(Readability.prototype, 'parse');
     for (const term of [' ', '\t', '\n', '\f', '\r']) {
       const payload = `<script>x</script${term}>${'<div>'.repeat(200)}`;
@@ -630,14 +457,7 @@ describe('WebFetch', () => {
   });
 
   it('does not let a near-miss "</scripts" inside a script body end the script early (correctness, not just DoS)', async () => {
-    // This page is small (well under MAX_TAGS/MAX_DEPTH), so it never reaches
-    // the guard-path fallback at all — script stripping here is REAL
-    // linkedom parsing (which correctly treats "</scripts" as ordinary script
-    // text, not a close: only an exact "</script" whose next char is '>' or
-    // whitespace ends the element) followed by Readability's own
-    // _removeScripts. Pinned as a regression floor for the round-7 redesign
-    // (the guard no longer hand-scans raw HTML at all, so this proves the
-    // real parser it now defers to gets this right without any help).
+    // A small page never reaches the fallback: "</scripts" is script text, not a close.
     const article = '<html><head><script>var s = "</scripts are neat";</script></head><body><article><h1>API Guide</h1><p>'
       + 'Real content. '.repeat(40) + '</p></article></body></html>';
     const r = await fetchWith(article, 'https://example.com/near-miss-script-close');
@@ -647,13 +467,7 @@ describe('WebFetch', () => {
   });
 
   it('does not treat "/" as a </script terminator (fidelity: htmlparser2 excludes it here, unlike an ordinary tag)', async () => {
-    // htmlparser2's InSpecialTag terminator check is `c === Gt ||
-    // isWhitespace(c)` — no '/' branch (unlike isEndOfTagSection, used for
-    // ordinary tag names, which DOES include '/'). So '</script/>' must NOT
-    // close the script to linkedom (the real parser the guard now defers to
-    // entirely — see the round-7 redesign); the true close a few bytes later
-    // is what actually ends it, and content between the two stays (correctly)
-    // treated as inert script text on both sides.
+    // '</script/>' must NOT close the script (no '/' terminator for raw text).
     const page = '<html><body><script>var a = 1; //</script/> not real markup</script><article><h1>Real</h1><p>'
       + 'Real content. '.repeat(40) + '</p></article></body></html>';
     const r = await fetchWith(page, 'https://example.com/slash-not-terminator');
@@ -663,10 +477,7 @@ describe('WebFetch', () => {
   });
 
   it('does not freeze on 5MB of bare "<" characters (guard tag-count pre-check)', async () => {
-    // WHY (task requirement): the cheapest possible adversarial shape for the
-    // tag-count pre-check itself — pure '<' repeated to the body cap. This
-    // pins that the O(n) /</g pre-check (never the quadratic part, but worth
-    // a floor test) keeps this instant even at the full 5MB cap.
+    // The tag-count pre-check stays instant at the full 5MB cap.
     const adversarial = '<'.repeat(5 * 1024 * 1024);
     const t0 = cpuMs();
     const r = await fetchWith(adversarial, 'https://example.com/bare-lt');
@@ -676,15 +487,8 @@ describe('WebFetch', () => {
   });
 
   it('discloses the fallback char cap when the too-complex page exceeds it (fix: WebFetch declares its body caps)', async () => {
-    // The adversarial body above (200,012 chars) is just past FALLBACK_CHAR_CAP
-    // (200,000), so the guard-path fallback must say it only scanned a prefix —
-    // the fallback exists to give the model something useful, not to silently
-    // render an entire multi-megabyte document as plain text.
-    //
-    // WHY this now asserts on `bounds` (not a regex over hand-written prose):
-    // the 200KB scan cap has a genuinely KNOWN total — raw.length, the HTML
-    // actually received and scanned — so `bounds.total` must be that real
-    // number, not `null` and not a fabricated one.
+    // Past FALLBACK_CHAR_CAP (200,000) the fallback must say it scanned a prefix, with the real
+    // HTML length as `bounds.total`.
     const adversarial = '<html><body>' + '<'.repeat(200_000);
     const r = await fetchWith(adversarial, 'https://example.com/adversarial-cap');
     expect(r.isError).toBeFalsy();
@@ -700,22 +504,8 @@ describe('WebFetch', () => {
   });
 
   it('reports the 5MB network cap as separate prose when it fires alongside the 200KB fallback cap (fix: WebFetch declares its body caps)', async () => {
-    // Important finding (2026-08-06 review): every OTHER return path appends
-    // "[body truncated at 5MB]" when readBodyCapped cut the body short; the
-    // too-complex fallback used to skip it, so a 7MB tag-heavy page silently
-    // returned a prefix with no sign 2MB+ were discarded — inside the exact
-    // code path whose purpose is eliminating silent truncation.
-    //
-    // WHY this now expects `bounds` to report the 200KB fallback cap, NOT the
-    // 5MB network cap, plus a plain-prose disclosure of the 5MB fact: only one
-    // `bounds` can ride a result, and the 200KB cap is the one that actually
-    // bounds what the model reads here (it's always the tighter of the two —
-    // see the WHY comment on `bounds` in web-fetch.ts). The 5MB fact must still
-    // be disclosed somewhere, so it stays in `text` as a plain fact rather than
-    // advice.
-    // Body shaped to (a) exceed 5MB so readBodyCapped truncates it, and (b)
-    // still trip the tag-count guard after truncation (repeating tags keep
-    // tagCount high throughout).
+    // The fallback must disclose the 5MB network cut too. Only one `bounds` rides a result (the
+    // tighter 200KB cap), so the 5MB fact stays in `text`.
     const oversized = '<html><body>' + '<div>x</div>'.repeat(500_000); // ~6MB
     __setWebFetchTestHooks({
       lookup: publicLookup,
@@ -733,29 +523,9 @@ describe('WebFetch', () => {
   });
 
   it('declares the 5MB body cap via bounds with an unknown total (fix: WebFetch declares its body caps)', async () => {
-    // WHY total: null (not raw.length or any other measured number): the
-    // server never said how much more there was past MAX_BODY_BYTES —
-    // readBodyCapped just stops reading. Reporting a specific total here would
-    // be inventing a number nobody measured, the exact dishonesty `bounds`
-    // exists to prevent. Uses the non-HTML path (text/plain) so the DOM
-    // extraction machinery never gets involved — this test is only about the
-    // network body cap.
-    //
-    // WHY `unit: 'chars'` (not 'bytes') and a whole-line assertion (round 7,
-    // 2026-08-06 review): this test used to assert only `unit: 'bytes'` and a
-    // SUBSTRING of `r.text` — both true, but they hid a real bug. `raw` is
-    // all-ASCII here, so `raw.length` (5,242,880) happens to equal
-    // MAX_BODY_BYTES numerically, so the OLD `{ shown: MAX_BODY_BYTES, unit:
-    // 'bytes' }` and the FIXED `{ shown: raw.length, unit: 'chars' }` render
-    // the same NUMBER — the unit mislabel was invisible to a substring match
-    // on this fixture alone. It is not invisible once defineTool's 30,000-char
-    // pipeline cap ALSO fires (it always does here — resultText is ~5.24M
-    // chars): composeNotice folds both bounds onto one line, and the old code
-    // rendered "showing 30007 of <N> chars, and 5242880 BYTES" — two units on
-    // one line about the same `text`. Asserting the WHOLE line (not a
-    // substring) is what catches that contradiction; derived via the same
-    // truncateOutput/composeNotice calls defineTool itself runs, so this
-    // doesn't hardcode a number that would silently drift if either changed.
+    // total is null: the server never said how much was past MAX_BODY_BYTES. Assert the WHOLE
+    // notice line: defineTool's 30,000-char cap merges both bounds onto it, where mixed units
+    // ('chars' and 'bytes') would show.
     const oversized = 'a'.repeat(6 * 1024 * 1024); // > MAX_BODY_BYTES (5MB)
     __setWebFetchTestHooks({
       lookup: publicLookup,
@@ -768,13 +538,9 @@ describe('WebFetch', () => {
     const rawText = `Source: https://example.com/huge.txt\n\n${'a'.repeat(5 * 1024 * 1024)}`;
     const t = truncateOutput(rawText, { maxChars: 30_000 });
     const notice = composeNotice(r.bounds, t.truncated ? { shown: t.text.length, total: t.totalChars } : null, undefined);
-    // 2026-09-04: WebFetch output is framed as untrusted content (registry.ts);
-    // the frame wraps the CAPPED text and the notice stays outside the tag.
+    // The untrusted-content frame wraps the CAPPED text; the notice stays outside it.
     expect(r.text).toBe(`<untrusted-content source="WebFetch">\n${t.text}\n</untrusted-content>` + notice);
-    // composeNotice (truncate.ts, fixed alongside this round's B1 blocker)
-    // renders total: null as "more may exist — exact total unknown", never a
-    // tautological "N of at least N" (which read as "that's everything") and
-    // never a fabricated count.
+    // total: null renders as "more may exist", never "N of at least N" or an invented count.
     expect(r.text).toMatch(/5242880 chars \(more may exist — exact total unknown\)/);
     expect(r.text).not.toMatch(/5242880 bytes/); // the retired, unit-mismatched wording
     expect(r.text).not.toMatch(/at least 5242880/); // the retired tautological wording
@@ -784,20 +550,8 @@ describe('WebFetch', () => {
   });
 
   it('does not claim two different units for the same text on a large non-HTML body (BLOCKER, round 7, CJK unit-mismatch regression)', async () => {
-    // WHY this exact shape (round 7, 2026-08-06 review): the ASCII test above
-    // can't tell `shown: MAX_BODY_BYTES, unit: 'bytes'` apart from `shown:
-    // raw.length, unit: 'chars'` on its own — for all-ASCII input the two
-    // numbers coincide. A body of multi-byte characters breaks that
-    // coincidence: 2,000,000 repetitions of '你' (3 bytes each in UTF-8) is
-    // exactly 6,000,000 bytes, so readBodyCapped's 5,242,880-byte cut lands
-    // mid-character and decodes to 1,747,627 UTF-16 units — NOT 5,242,880.
-    // The pre-fix code still reported `shown: 5242880 bytes`, so composeNotice
-    // rendered (verified against the pre-fix code path directly):
-    //   [showing 30007 of 1747664 chars, and 5242880 bytes (more may exist — exact total unknown) — …]
-    // — claiming 5,242,880 BYTES shown in the same breath as 30,007 CHARS
-    // shown of a 1,747,664-char total, though only 1,747,627 chars of `raw`
-    // ever existed to show. The fix reports `shown: raw.length` in `chars`,
-    // matching the unit truncateOutput/composeNotice already use for `total`.
+    // ASCII cannot tell bytes from chars apart; 3-byte characters can: `shown` must be the
+    // decoded length, in 'chars'.
     const CJK = '你'; // 3 bytes in UTF-8 ('你')
     const oversized = CJK.repeat(2_000_000); // exactly 6,000,000 bytes
     expect(Buffer.byteLength(oversized, 'utf8')).toBe(6_000_000); // sanity: the premise this test rests on
@@ -807,10 +561,7 @@ describe('WebFetch', () => {
     });
     const r = await WebFetchTool.execute({ url: 'https://example.com/huge-cjk.txt' } as any, ctx());
     expect(r.isError).toBeFalsy();
-    // The actual decoded length of what readBodyCapped put into `raw` —
-    // computed independently of web-fetch.ts's own logic (plain Buffer
-    // slice+decode, mirroring readBodyCapped's own implementation) so this
-    // isn't just re-asserting whatever the source code happens to compute.
+    // Decoded independently of web-fetch.ts.
     const decodedRaw = Buffer.from(oversized, 'utf8').subarray(0, 5 * 1024 * 1024).toString('utf8');
     expect(decodedRaw.length).toBe(1_747_627); // pins the premise's own numbers
     expect(r.bounds).toEqual({
@@ -829,22 +580,8 @@ describe('WebFetch', () => {
   });
 
   it('does not overstate what was shown when a >5MB HTML body extracts to a short article (fix: BLOCKER B1)', async () => {
-    // WHY this exact shape (BLOCKER B1, round 5, 2026-08-06 review): the
-    // reviewer's PoC was a 6,000,501-byte page whose real article was a
-    // single short paragraph, with the rest plain-text padding. Before this
-    // fix, `bounds` claimed `shown: MAX_BODY_BYTES` (5,242,880) regardless
-    // of how much survived extraction, so composeNotice rendered "showing
-    // 5242880 of at least 5242880 bytes" — telling the model it had seen (at
-    // minimum) everything, when in fact only a few hundred characters of
-    // markdown came back and hundreds of KB of the page were never even
-    // fetched. The padding here is plain text (no tags), so it stays well
-    // under MAX_TAGS/MAX_DEPTH and the normal Readability path runs — this
-    // is about the HTML/structured-extraction branch, not the too-complex
-    // guard-path fallback (which already had this right). Padding lives
-    // inside an HTML comment — inert to both the depth/tag guard (a single
-    // token, no nested tags) and to Readability (comments never become
-    // candidate content, so it reliably still picks the real <article>
-    // rather than scoring the padding as "the" content).
+    // A 6MB page with a short article: `bounds` must not claim 5MB was shown. The padding sits
+    // in an HTML comment, inert to the guard and to Readability.
     const filler = 'x'.repeat(6_000_000);
     const page = `<html><head><title>Padded</title></head><body><article><h1>Article</h1><p>Short real article.</p></article><!--${filler}--></body></html>`;
     __setWebFetchTestHooks({
@@ -870,22 +607,12 @@ describe('WebFetch', () => {
     expect(r.text).toContain('cut off at the 5MB fetch cap');
   });
 
-  // --- html/lower index aliasing in stripToText (Important finding, round
-  // 4, 2026-08-06 review) --- an earlier fix removed this aliasing bug from
-  // walkTags but stripToText and withoutScriptAndStyle independently carried
-  // the same one: each built its own `lower = html.toLowerCase()` and
-  // indexed it with offsets computed against `html`'s own length. U+0130
-  // ('İ') is the one character in Unicode whose `.toLowerCase()` grows by a
-  // UTF-16 unit, so an 'İ' anywhere ahead of a `<script>` tag shifts every
-  // later case-fold check by a constant offset.
+  // --- 'İ' aliasing in stripToText: lowercasing it grows by one UTF-16 unit, so offsets from a
+  // lowercased copy drift.
 
   it('does not leak script source or drop visible text on an İ-prefixed too-complex fallback (CRITICAL-adjacent honesty regression)', () => {
-    // Direct unit test of stripToText (what the guard-path fallback calls).
-    // The filler length (79 'x's) is engineered so the shifted offset lands
-    // an UNRELATED later '<p>' tag exactly on the shifted-back position of
-    // the real "<script" text, misidentifying it as a script open tag whose
-    // (nonexistent) closer search then falls through to the end of the
-    // string — dropping everything from that '<p>' onward.
+    // stripToText directly. 79 'x's land the drifted offset on a later '<p>', which would be
+    // read as an unclosed <script> and drop the rest.
     const withIota = 'İ'.repeat(100) + '<script>JUNK</script>' + 'x'.repeat(79) + '<p>DROPME_TEXT_HERE!</p>TAIL_OK';
     const t = stripToText(withIota);
     expect(t).toContain('DROPME_TEXT_HERE');
@@ -915,22 +642,8 @@ describe('WebFetch', () => {
   });
 
   it('does not let a leading İ turn off the JS-rendered disclosure on a real Next.js-shaped page', () => {
-    // withoutScriptAndStyle carried the same aliasing bug on the OTHER side
-    // of looksJsRendered's ratio: a shifted check can fail to recognize a
-    // real <script> tag, so its bytes stay IN both the numerator (via
-    // stripToText) and the density denominator instead of being stripped —
-    // and once one script tag is missed this way, the offset it introduces
-    // is silently absorbed (no further drift), but the SAME check fails for
-    // every other <script> tag checked against that same fixed offset too,
-    // so a page with several script tags loses stripping on effectively all
-    // of them, not just one. On the committed vitest-config.html fixture
-    // (real page, __VP_HASH_MAP__ + several <script> tags) this is not a
-    // contrived edge case: prepending 60 'İ' characters — the sort of prefix
-    // an ordinary Turkish-language page could carry (İstanbul, İzmir…) —
-    // pushed the measured ratio from 7.18% (correctly flagged, matches the
-    // density comment above) to 30.5% under the OLD (aliased) code, clearing
-    // the 10% floor and silently turning the disclosure off. Verified this
-    // is fixed: same fixture, same 60-'İ' prefix, ratio stays flagged.
+    // looksJsRendered must strip scripts despite 'İ' drift, or an ordinary Turkish page clears
+    // the density floor and the disclosure is silently turned off.
     const html = fixture('vitest-config.html');
     expect(looksJsRendered(html)).toBe(true); // baseline, no İ
     expect(looksJsRendered('İ'.repeat(60) + html)).toBe(true); // must stay true
@@ -948,23 +661,12 @@ describe('WebFetch', () => {
     expect(r.text).toContain('Two');
   });
 
-  // --- empty-extraction honesty (2026-08-10 review, Claim 9 / DeepSeek finding) ---
-  //
-  // DeepSeek fetched an IntelliJ docs URL and got back "Title: ... " followed by
-  // NOTHING — isError: false, no jsNote disclosure (the existing marker+density
-  // heuristic didn't fire for that page). DeepSeek's own framing: "I'd prefer a
-  // 'here's the first N chars, it was truncated' so I can decide whether to retry,
-  // rather than a blank I have to interpret as 'page is JS-rendered'." An empty
-  // body is indistinguishable from a genuinely short page AND from a partial
-  // failure — three different situations reading identically. These three tests
-  // pin that they must now read differently, and that none of them ever assert a
-  // cause (e.g. "requires JavaScript") the code hasn't actually established.
+  // --- empty-extraction honesty ---
+  // A short page, a JS shell and a failed extraction must read differently, and none may
+  // assert a cause that was not established.
 
   it('says plainly when a page is genuinely short (little content anywhere, not a fetch problem)', async () => {
-    // Trivial real page: Readability finds no article (falls back to body
-    // innerHTML), and the WHOLE raw page — not just the extraction — carries
-    // almost no text. This must read as "this page is just short", not as a
-    // failure and not as a JS-rendering guess (there is no marker here at all).
+    // Little text in the whole raw page: "just short", not a failure or a JS guess.
     const r = await fetchWith('<html><body><h1>Hi</h1></body></html>', 'https://example.com/tiny-page');
     expect(r.isError).toBeFalsy();
     expect(r.text).toMatch(/short|mostly-empty/i);
@@ -973,13 +675,7 @@ describe('WebFetch', () => {
   });
 
   it('names the JS-rendered cause and gives a concrete next step when extraction is empty AND the JS-render heuristic fires', async () => {
-    // Shaped like the committed JS-shell fixtures (empty #__next root + a
-    // __NEXT_DATA__ marker + enough non-script markup to push density under the
-    // 10% floor) but with NO real body content anywhere, so Readability (and
-    // its whole-body fallback) come back empty. Unlike the plain jsNote
-    // disclosure on a partial page, a THIN extraction needs an actual next
-    // action, not just "a section may be missing" — the reviewers praised
-    // exactly this shape of advice on every other tool in this harness.
+    // A JS shell with nothing extractable needs an actual next action.
     const filler = '<div class="pad-0123456789012345678901234567890123456789"></div>'.repeat(250);
     const page = '<html><head><title>App Shell</title></head><body>' + filler
       + '<div id="__next"></div>'
@@ -994,15 +690,8 @@ describe('WebFetch', () => {
   });
 
   it('admits the cause is unclear when extraction is empty, the page had real text elsewhere, and the JS-render heuristic did NOT fire', async () => {
-    // Long <title> text (captured by the raw-text density check, but NEVER
-    // fed to Readability/turndown — document.body.innerHTML excludes <head>)
-    // paired with an empty <body>. Readability finds nothing, its fallback
-    // (body innerHTML) is empty, so extraction is thin — but the raw page
-    // plainly carried substantial text (the title), and neither JS_APP_MARKERS
-    // nor EMPTY_ROOT appears anywhere, so the existing heuristic correctly
-    // stays silent. This is the DeepSeek/IntelliJ shape: the honest answer is
-    // "extraction came back empty and it's not clear why" — NEVER "this page
-    // requires JavaScript", because nothing here established that.
+    // Long <title>, empty <body>, no JS marker: say extraction came back empty, never "requires
+    // JavaScript".
     const longTitle = 'word '.repeat(150); // 750 raw chars, well past the substantial-text floor
     const page = `<html><head><title>${longTitle}</title></head><body></body></html>`;
     const r = await fetchWith(page, 'https://example.com/unexplained-empty');
@@ -1014,11 +703,7 @@ describe('WebFetch', () => {
   });
 
   it('does not disturb the existing JS-render disclosure when extraction is NOT thin (regression floor)', async () => {
-    // vitest-config.html is the committed false-negative-page fixture: it DOES
-    // trip looksJsRendered, and normal extraction through it returns a
-    // non-trivial amount of markdown (real config-doc content), so this must
-    // keep the ORIGINAL "a section may be missing" phrasing, not the new
-    // empty-specific wording meant only for a thin extraction.
+    // A JS-rendered page with real extracted text keeps the "a section may be missing" wording.
     const r = await fetchWith(fixture('vitest-config.html'), 'https://example.com/vitest-config-full');
     expect(r.isError).toBeFalsy();
     expect(r.text).toMatch(/JavaScript-rendered/i);
@@ -1028,14 +713,7 @@ describe('WebFetch', () => {
 
 describe('looksJsRendered', () => {
   it('flags the VitePress page whose content never reaches an HTTP client', () => {
-    // 98KB of HTML carrying 5.2KB of text and __VP_HASH_MAP__. Detection here
-    // rests on the __VP_HASH_MAP__ marker alone: this fixture's <div id="app">
-    // is NOT empty (VitePress hydrates into it, so the raw HTML has real
-    // children under it), so EMPTY_ROOT does not match it — verified directly
-    // against this fixture (Minor finding, 2026-08-06 review; the old version
-    // of this comment claimed "an empty app root", which was never true for
-    // this file). A reviewing model asked this page about `include`, got a
-    // confident preamble, and concluded the docs do not document it.
+    // Detected by the __VP_HASH_MAP__ marker alone: this fixture's <div id="app"> is not empty.
     expect(looksJsRendered(fixture('vitest-config.html'))).toBe(true);
   });
 
@@ -1050,14 +728,8 @@ describe('looksJsRendered', () => {
   });
 
   it('does not flag an SSR page whose density only looks low because of a hydration blob', () => {
-    // Important finding (2026-08-06 review): stripToText already excludes
-    // <script> bodies from the NUMERATOR, but the OLD denominator was raw
-    // html.length, which still counted them — so a routine Next.js-style
-    // __NEXT_DATA__ hydration blob could deflate density below the floor even
-    // though every word of visible prose is present and server-rendered. This
-    // simulates exactly that: full article content plus a large, normal
-    // hydration blob. Measured: 7.31% under the old (buggy) denominator —
-    // which WOULD have been flagged — vs 89.29% under the fixed one.
+    // A large hydration blob must not count in the density denominator and flag a complete
+    // server-rendered page.
     const prose = '<article><h1>Guide</h1>'
       + '<p>Real server-rendered paragraph content that is complete and present. </p>'.repeat(60)
       + '</article>';
@@ -1073,8 +745,7 @@ describe('resolveFragment', () => {
   const html = fixture('vitest-config.html');
 
   it('reports a fragment the served HTML never contained', () => {
-    // id="include" appears nowhere in the 98KB. This is the exact case that
-    // produced a confident false negative in the 2026-08-01 review.
+    // id="include" appears nowhere in the page.
     expect(resolveFragment(html, '## Config Options\n\ntext', 'include').kind).toBe('absent');
   });
 
@@ -1083,9 +754,7 @@ describe('resolveFragment', () => {
   });
 
   it('returns the section when the fragment survived extraction', () => {
-    // Heading text carries a trailing anchor link in VitePress output
-    // (`## Config Options [​](#config-options)`), so matching MUST go through the
-    // anchor href, not a slug of the heading text. Verified 2026-08-06.
+    // VitePress headings carry a trailing anchor link, so match on the href, not a slug.
     const md = '## Intro\n\nfirst\n\n## Config Options [​](#config-options)\n\nthe body\n\n## After\n\nlast';
     const r = resolveFragment(html, md, 'config-options');
     expect(r.kind).toBe('found');
@@ -1096,11 +765,7 @@ describe('resolveFragment', () => {
     }
   });
 
-  // --- broadened anchor-form scan (Important finding, 2026-08-06 review) ---
-  // The old scan was /\sid="([^"]+)"/gi — double-quoted only, so single-quoted
-  // id='x', unquoted id=x, and legacy <a name="x"> all missed silently, and
-  // the resulting `absent` was reported to the model as a categorical "this
-  // anchor does not exist". These pin the broadened scan against each form.
+  // --- every anchor form: single-quoted, unquoted, <a name> ---
 
   it('finds a single-quoted id', () => {
     const page = "<html><body><h2 id='alpha'>Alpha</h2></body></html>";
@@ -1117,9 +782,7 @@ describe('resolveFragment', () => {
     expect(resolveFragment(page, '## Gamma', 'gamma').kind).not.toBe('absent');
   });
 
-  // --- case sensitivity (Minor finding, 2026-08-06 review) ---
-  // HTML id is case-sensitive; the old code lowercased both sides
-  // unconditionally, so "#Foo" could falsely resolve against id="foo".
+  // --- HTML ids are case-sensitive ---
 
   it('matches an id exactly by case, and does not treat different-case ids as a match by default', () => {
     const page = '<html><body><h2 id="Foo">Foo</h2><h2 id="foo">also foo</h2></body></html>';
@@ -1135,14 +798,8 @@ describe('resolveFragment', () => {
     if (r.kind === 'found') expect(r.exactCase).toBe(false);
   });
 
-  // --- uppercase/mixed-case ATTRIBUTE NAME (Important finding, round 4,
-  // 2026-08-06 review) --- linkedom, unlike a conforming HTML parser, does
-  // not ASCII-lowercase attribute NAMES. `getElementById`/`[id]`/`a[name]`
-  // all match against the literal name "id"/"name", so `<h2 ID="x">` and
-  // `<a NAME="x">` were invisible to every probe and reported a fabricated
-  // "no anchor named x" for an anchor that genuinely exists. Verified
-  // directly against linkedom: parsing `<h2 ID="upattr">` gives
-  // `document.querySelectorAll('[id]').length === 0`.
+  // --- linkedom does not lowercase attribute NAMES, so <h2 ID="x"> and <a NAME="x"> are
+  // invisible to [id] / a[name] queries ---
 
   it('resolves an id whose ATTRIBUTE NAME is uppercase (<h2 ID="upattr">)', () => {
     const page = '<html><body><h2 ID="upattr">Section Title</h2></body></html>';
@@ -1154,10 +811,7 @@ describe('resolveFragment', () => {
     expect(resolveFragment(page, '## Legacy', 'legacyU').kind).not.toBe('absent');
   });
 
-  // --- truncation-aware wording (Important finding, 2026-08-06 review) ---
-  // `absent` used to be a flat "this anchor does not exist" regardless of
-  // whether the body was cut off at the 5MB cap — a categorical claim about
-  // bytes that, when truncated, were never read.
+  // --- when the body was truncated, `absent` must not claim the anchor does not exist ---
 
   it('reports bodyTruncated: false when the full document was examined', () => {
     const r = resolveFragment('<html><body>no anchors here</body></html>', '', 'missing');
@@ -1170,14 +824,7 @@ describe('resolveFragment', () => {
   });
 
   it('resolves quickly against thousands of <a> tags with no name= (regression floor, was ANCHOR_NAME_RE)', () => {
-    // WHY this shape is still pinned (round 3): the ORIGINAL defect here was
-    // ANCHOR_NAME_RE, a hand-rolled regex that retried at every <a lacking
-    // name=, each retry re-scanning forward — 9,810ms on a comparable 5.14MB
-    // body vs 59ms with no fragment. That regex is long gone (fragment
-    // resolution is DOM-based now — see findAnchor in web-fetch.ts), but this
-    // test stays as a floor: linkedom's real parse + querySelectorAll over
-    // thousands of real <a> elements must ALSO stay well under a second, or a
-    // future change could reintroduce a slow path here.
+    // A floor: fragment resolution over thousands of real <a> elements stays under a second.
     const unit = '<a href="#">' + 'x'.repeat(660) + '</a>';
     const body = '<html><body>' + unit.repeat(7000) + '</body></html>';
     const t0 = cpuMs();
@@ -1187,71 +834,37 @@ describe('resolveFragment', () => {
     expect(elapsed).toBeLessThan(1000); // was ~9,810ms with the old regex before the original fix
   });
 
-  // --- DOM-based fragment resolution (design change, round 3, 2026-08-06) ---
-  // Fragment resolution no longer hand-scans raw HTML at all: it queries the
-  // SAME linkedom document htmlToMarkdown builds for Readability (see
-  // findAnchor in web-fetch.ts). These pin the findings that motivated the
-  // switch — cases where the old hand-rolled scan (walkTags + parseAttrs)
-  // was demonstrably wrong, all fixed for free by asking a real parser.
+  // --- fragment resolution queries the same linkedom document, not raw HTML ---
 
   it('finds an id on a <script> element\'s own opening tag (IMPORTANT — script/style attrs were discarded)', () => {
-    // On the committed vitest-config.html, id="check-dark-mode" and
-    // id="check-mac-os" live on <script id="..."> elements. The old walkTags
-    // `continue`d past script/style tags WITHOUT calling onTag, discarding
-    // the opening tag's own attributes along with its body — so the
-    // collector found only 10 of the fixture's 12 ids and WebFetch reported
-    // "the HTML contains no anchor named check-dark-mode" about an id that
-    // genuinely exists. linkedom parses a <script id="..."> element's
-    // attributes like any other element, so this is fixed for free.
+    // id="check-dark-mode" sits on a <script id> element.
     const r = resolveFragment(html, '# irrelevant heading', 'check-dark-mode');
     expect(r.kind).not.toBe('absent');
   });
 
   it('the WebFetchTool pipeline no longer falsely denies an id that lives on a <script> tag', async () => {
-    // End-to-end version of the case above, through the exact code path the
-    // finding described: fetching vitest.dev/config/#check-dark-mode used to
-    // emit a categorical "the HTML served for this URL contains no anchor
-    // named check-dark-mode" — false, since the id exists (just not as a
-    // markdown heading, so the honest verdict is "dropped", not "absent").
-    // NOTE: uses fetchWith (module-scope `html` Response-builder), not the
-    // bare `html` identifier — this describe block shadows it with the
-    // fixture string above.
+    // End to end: that id is "dropped", not "absent". Uses fetchWith: this block's `html` is the
+    // fixture string.
     const r = await fetchWith(html, 'https://example.com/config#check-dark-mode');
     expect(r.isError).toBeFalsy();
     expect(r.text).not.toMatch(/contains no anchor named/);
   });
 
   it('finds an id past a `>` inside a different attribute\'s quoted value (IMPORTANT — old scan truncated the tag)', () => {
-    // <a title="a>b" id="realid"> and a sibling with an onclick handler
-    // containing `>` both lost every attribute after the stray `>` under the
-    // old hand-rolled tag walker (it took the first `>` as the tag's end,
-    // full stop). Both are legal HTML5. linkedom's real parser tracks quote
-    // state, so this is fixed for free.
+    // A '>' inside a quoted attribute must not end the tag.
     const page = '<html><body><a title="a>b" id="realid"></a><div onclick="if(a>b)f()" id="clickid"></div></body></html>';
     expect(resolveFragment(page, '# irrelevant', 'realid').kind).not.toBe('absent');
     expect(resolveFragment(page, '# irrelevant', 'clickid').kind).not.toBe('absent');
   });
 
   it('does NOT fabricate an anchor from an id inside a <textarea> (MINOR — raw-text elements)', () => {
-    // <textarea>, <title>, and <xmp> are raw-text elements: their content is
-    // never parsed as child elements by a real browser or by linkedom, even
-    // though it's tag-shaped text. The old walkTags only special-cased
-    // script/style, so `<textarea><a id="tafake"></textarea>` produced a
-    // fabricated "the page has an anchor named tafake, but extraction didn't
-    // keep it" for an id that was never a real element. Realistic vector:
-    // any page that echoes user-submitted markup into a form field.
+    // <textarea>, <title> and <xmp> content is raw text, so tag-shaped text in it is no anchor.
     const page = '<html><body><textarea><a id="tafake"></textarea></body></html>';
     expect(resolveFragment(page, '# irrelevant', 'tafake').kind).toBe('absent');
   });
 
   it('re-measures the id count with the collector itself, not grep (round-2 process note)', () => {
-    // The round-2 report claimed collector/HTML parity by running
-    // `grep -o 'id="[^"]*"' | wc -l`, which measures grep, not the collector
-    // that changed. Fragment resolution's "collector" as of round 3 is
-    // linkedom's own parsed DOM (the same one WebFetch queries via
-    // findAnchor) — so the correct re-measurement queries THAT, and then
-    // proves every id it finds actually resolves through the exported
-    // resolveFragment, not just that the counts happen to match.
+    // Every id in the parsed DOM must actually resolve, not just match in count.
     const { document } = parseHTML(html);
     const ids = new Set<string>();
     for (const el of document.querySelectorAll('[id]')) {
@@ -1264,13 +877,7 @@ describe('resolveFragment', () => {
     }
   });
 
-  // --- false-anchor scoping (Important finding, 2026-08-06 re-review) ---
-  // The old \bid\s*= regex matched id= as a bare substring anywhere in the raw
-  // HTML, so each of these produced a fabricated anchor that flipped a correct
-  // `absent` verdict into a false `dropped` claim ("the page has an anchor
-  // named X, but extraction did not keep that section"). Each must report
-  // `absent`, never `dropped` — dropped means "id= was really matched but the
-  // section vanished during extraction", which is not what happened here.
+  // --- data-id= and the like are not anchors: each must report `absent`, never `dropped` ---
 
   it('does not treat data-id= as a real anchor id', () => {
     const page = '<html><body><div data-id="ghost">text</div></body></html>';

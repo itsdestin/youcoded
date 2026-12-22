@@ -86,9 +86,7 @@ describe('SubagentIndex', () => {
     expect(aged.tryFlushPending('agent1')?.parentToolUseId).toBe('toolu_A');
   });
 
-  // 2026-09-16 (per-session-maps investigation): parents whose subagent never
-  // materialised used to accumulate for the life of the session. The queue is
-  // capped; the OLDEST unmatched parent is the one dropped.
+  // Parents whose subagent never materialises must not accumulate: the queue is capped.
   it('caps the unmatched-parent queue, dropping the oldest first', () => {
     for (let i = 0; i < 300; i++) idx.recordParentAgentToolUse(`toolu_${i}`, `job ${i}`, 'Explore');
     // The first 44 (300 - 256) are gone; the 45th onward still bind.

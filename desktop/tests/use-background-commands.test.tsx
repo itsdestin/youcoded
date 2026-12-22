@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// The hook the Background chip will read: a cached selector over the per-session
-// command list. It must follow launches and ends, and must NOT redraw for
-// unrelated chat traffic (perf rule 3).
+// The Background chip's per-session command selector: follows launches and ends, ignores
+// unrelated chat traffic.
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
 import { ChatProvider, useChatDispatch } from '../src/renderer/state/chat-context';

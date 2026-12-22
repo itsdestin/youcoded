@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// Pins how long file-read and command-output boxes in an opened tool card draw:
-// a read box shows a real 15-line slice when collapsed and, expanded, a
-// height-capped scroller that fills 200 lines at a time — never the whole file.
-// An expanded command-output / written-file block is height-capped too, so a
-// long output no longer pushes the chat down by its full length.
+// Read boxes show 15 lines collapsed and fill 200 at a time in a height-capped scroller;
+// command-output and written-file blocks are height-capped too.
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import ToolBody from '../src/renderer/components/tool-views/ToolBody';
@@ -30,9 +27,7 @@ const catN = (n: number) =>
 const renderBody = (t: ToolCallState) =>
   render(<ChatProvider><ToolBody tool={t} sessionId="s1" /></ChatProvider>).container;
 
-// data-testid, not `.font-mono.bg-panel`: CollapsibleBlock's <pre> also
-// carries both classes, so that selector could pick up the wrong box the
-// moment a test renders both (review round 1, 2026-09-18).
+// data-testid: CollapsibleBlock's <pre> carries the same classes.
 const readBox = (c: HTMLElement) => c.querySelector('[data-testid="read-box"]') as HTMLElement;
 const readRows = (c: HTMLElement) => readBox(c).querySelectorAll(':scope > div.flex').length;
 

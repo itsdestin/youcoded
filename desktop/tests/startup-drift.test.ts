@@ -66,8 +66,7 @@ describe('cc-startup-drift workflow', () => {
   });
 });
 
-// Destin, 2026-11-19: phone alerts only when users are affected, a repeat says so and how long, a broken check says
-// so, harmless changes are silent. Pins the wiring in all three daily Claude Code checks.
+// Pins the drift-alert wiring of all three daily Claude Code checks.
 describe('daily Claude Code checks alert through the shared drift-alert action', () => {
   const wf = (f: string) => fs.readFileSync(path.join(__dirname, '..', '..', '.github', 'workflows', f), 'utf8').replace(/\r/g, '');
   const action = fs.readFileSync(path.join(__dirname, '..', '..', '.github', 'actions', 'drift-alert', 'action.yml'), 'utf8');

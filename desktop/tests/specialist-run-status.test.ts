@@ -1,7 +1,4 @@
-// Background-status accuracy for NATIVE specialists (audit 2026-10-22, work item 1):
-// B1 Stop is "interrupted" not "failed", B2/B3 resume facts, B5 replay window,
-// B7 retried outcome writes, B8 report-not-yet-read fact, B9 seq across restarts.
-// One file because every case drives the same real host + real ledger on disk.
+// Background-status accuracy for native specialists, driving the real host and ledger.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs'; import * as path from 'path'; import * as os from 'os';
 import { MockLanguageModelV4 } from 'ai/test';

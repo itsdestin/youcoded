@@ -1,5 +1,4 @@
-// The folder-trust card names the folder Claude Code is asking about. On a narrow window Claude Code breaks a long
-// path across lines; the card must show all of it (seen cut off on Destin's iPhone, 2026-12-12).
+// The folder-trust card shows the whole path when Claude Code wraps it on a narrow window.
 import { describe, it, expect } from 'vitest';
 import { trustSummary } from '../src/renderer/components/PromptCard';
 import { TRUST_PROMPT_TITLE } from '../src/shared/ink-select-parser';

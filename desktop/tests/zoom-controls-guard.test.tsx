@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// The app-wide pinch handler is capture-phase on window and preventDefaults
-// EVERY ctrlKey wheel event, but does not stopPropagation. Without a guard, a
-// pinch over a picture zooms the whole app AND the picture at once, with two
-// different percentages showing in two corners. That double-zoom is what this
-// pins against.
+// The app-wide pinch handler preventDefaults every ctrlKey wheel without stopPropagation, so
+// without a guard a pinch over a picture zooms the app and the picture at once.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, act } from '@testing-library/react';
 import { useZoomControls } from '../src/renderer/hooks/useZoomControls';
@@ -50,9 +47,8 @@ describe('useZoomControls pinch guard', () => {
   });
 });
 
-// Fix 3 (2026-10-04): a NON-passive window wheel listener makes the browser ask the page's main thread before it
-// scrolls anything, so every scroll waits whenever the page is busy. The desktop app registers it passive; the
-// other surfaces keep the cancelable one because there the browser's own page zoom is what preventDefault stops.
+// A non-passive window wheel listener makes every scroll wait for the main thread: passive on
+// desktop, cancelable elsewhere, where the browser's page zoom must be stopped.
 describe('useZoomControls scroll never waits (desktop) / stays cancelable (elsewhere)', () => {
   const wheelRegistrations = (spy: ReturnType<typeof vi.spyOn>) =>
     spy.mock.calls.filter((c: any[]) => c[0] === 'wheel').map((c: any[]) => c[2] as AddEventListenerOptions);

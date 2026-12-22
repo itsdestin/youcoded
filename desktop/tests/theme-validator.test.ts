@@ -302,10 +302,7 @@ describe('validateCommunityTheme', () => {
 });
 
 describe('lintCustomCssSelectors', () => {
-  // ROADMAP :46. halftone-dimension styled `.chat-bubble.user`/`.chat-bubble.assistant`
-  // and `.send-btn` — none of which the renderer emits — so its whole bubble
-  // treatment was silently inert while its previews implied otherwise. A rule
-  // that does nothing is worse than a wrong rule: nothing looks broken.
+  // Theme CSS targeting classes the renderer never emits is silently inert.
   const capture = (css: string): string[] => {
     const warnings: string[] = [];
     const original = console.warn;

@@ -1,4 +1,4 @@
-// A damaged settings file must never be read as "no backups" and written back (backup fixes 2026-11-18, D-5).
+// A damaged settings file must never be read as "no backups" and written back.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';

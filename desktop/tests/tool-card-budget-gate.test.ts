@@ -1,13 +1,6 @@
-// The native runtime's budget gates (max_steps / doom_loop) reach the UI as
-// synthetic permission "tools". friendlyToolDisplay must render plain-language
-// "Continue?" copy — NEVER the raw internal name (which is what a non-developer
-// saw before this fix). Pins the copy + that the step count / repeated tool
-// name is surfaced.
-//
-// Also pins malformed-input hardening: tool inputs are unknown-typed JSON from
-// the model/provider, and a non-string where a string was expected must never
-// render as "[object Object]" in chat (the exact failure class the harness
-// review battery caught for a provider 402) — nor crash the renderer.
+// The budget gates (max_steps / doom_loop) reach the UI as synthetic permission "tools" and
+// must read as plain "Continue?" copy, never the internal name. Also: a non-string input
+// must never render "[object Object]" or crash.
 import { describe, it, expect } from 'vitest';
 import { friendlyToolDisplay } from '../src/renderer/components/tool-card/tool-display';
 
@@ -145,7 +138,7 @@ describe('friendlyToolDisplay — malformed (non-string) inputs never leak [obje
   it('Read: object-valued offset/limit are treated as absent, not interpolated', () => {
     const d = friendlyToolDisplay(tool('Read', { file_path: '/a/b.ts', offset: { bad: true }, limit: { bad: true } }));
     expect(d.detail).not.toContain('[object Object]');
-    // WHY: tool rows show the file NAME since 2026-11-01 (phone test: full paths were unreadable); the expanded card keeps the path.
+    // Tool rows show the file NAME; the expanded card keeps the path.
     expect(d.detail).toBe('· b.ts');
   });
 });

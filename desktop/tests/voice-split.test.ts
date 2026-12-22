@@ -1,11 +1,6 @@
-// The grey/solid rule, pinned by example.
-//
-// `splitAtLastSentenceEnd` is the ONE implementation of what the composer draws
-// solid and what it draws grey while you are still talking (contract row R2:
-// "everything since your last full stop stays grey; it turns solid when you
-// finish a sentence"). The worker that drives the real engine and the workbench
-// fake both call it, and Android re-implements the same rule in Kotlin against
-// this same table — so these cases are the shared definition, not a spot check.
+// The grey/solid rule: text up to the last sentence end is solid, the rest grey.
+// `splitAtLastSentenceEnd` serves the worker and the workbench fake, and Android
+// re-implements it in Kotlin against this same table.
 import { describe, it, expect } from 'vitest';
 import { splitAtLastSentenceEnd } from '../src/shared/voice-types';
 
@@ -33,10 +28,7 @@ const CASES: ReadonlyArray<{ text: string; committed: string; tail: string; why:
   { text: 'Wait... maybe not', committed: 'Wait...', tail: 'maybe not',
     why: 'an ellipsis cuts at its last dot; the grey half never starts with a stray dot' },
 
-  // The two documented non-exceptions. These look wrong read on their own and
-  // are deliberate: we split on the punctuation the ENGINE wrote, and a list of
-  // abbreviations would be a second, quieter model of English disagreeing with
-  // the first. The cost is a word or two turning solid a moment early.
+  // Deliberate: split on the engine's punctuation, with no abbreviation list.
   { text: 'I met Dr. Smith', committed: 'I met Dr.', tail: 'Smith',
     why: 'abbreviations are NOT special-cased' },
   { text: 'It was $2.30 in the end', committed: 'It was $2.', tail: '30 in the end',

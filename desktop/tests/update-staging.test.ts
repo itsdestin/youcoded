@@ -339,7 +339,7 @@ describe.skipIf(process.platform === 'win32')('the Mac swap helper script', () =
     expect(r.status).toBe(0);
     const calls = fs.readFileSync(log, 'utf8');
     expect(calls).toContain('chown -R -h root:wheel'); // the root-owned copy; links are never followed
-    // The signature is checked on the root-owned COPY, not on the user's folder (review F2).
+    // The signature is checked on the root-owned COPY, not in the user's folder.
     expect(calls).toContain(`codesign --verify --deep --strict -R=identifier "x" ${rootTmp}/`);
     expect(calls).not.toContain(`-R=identifier "x" ${staged}`);
     expect(fs.readdirSync(rootTmp)).toEqual([]); // and its working folder is gone afterwards

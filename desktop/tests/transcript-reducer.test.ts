@@ -329,12 +329,8 @@ describe('TRANSCRIPT_* reducer actions', () => {
     expect(session.isThinking).toBe(true);
   });
 
-  // --- Test 10: Rapid-fire identical USER_PROMPTs — each gets its own bubble ---
-  // Regression: old content-based dedup scanned the last 10 timeline entries
-  // and silently suppressed any USER_PROMPT whose content matched a prior
-  // user message. Sending "yes" twice meant the second "yes" vanished.
-  // New behavior: USER_PROMPT always appends. Dedup is by pending/confirmed,
-  // not by content-match.
+  // --- Identical USER_PROMPTs each get a bubble: dedup is by pending/confirmed, never by
+  // content, or a second "yes" vanishes.
   it('USER_PROMPT dispatched twice with same content creates TWO distinct timeline entries', () => {
     state = dispatch(state, {
       type: 'USER_PROMPT',
@@ -354,10 +350,7 @@ describe('TRANSCRIPT_* reducer actions', () => {
     expect(userEntries).toHaveLength(2);
   });
 
-  // --- Test 11: transcript confirms each pending entry individually ---
-  // With the new pattern, each TRANSCRIPT_USER_MESSAGE consumes the OLDEST
-  // matching pending entry. Two rapid sends + two transcript events = two
-  // confirmed bubbles, no duplicates.
+  // --- Each TRANSCRIPT_USER_MESSAGE confirms the OLDEST matching pending entry.
   it('TRANSCRIPT_USER_MESSAGE confirms pending entries one-by-one without adding duplicates', () => {
     state = dispatch(state, {
       type: 'USER_PROMPT',
@@ -392,10 +385,7 @@ describe('TRANSCRIPT_* reducer actions', () => {
     expect(userEntries).toHaveLength(2);
   });
 
-  // --- Test 12: transcript arrives without a pending match → append new ---
-  // Remote/replay path: TRANSCRIPT_USER_MESSAGE fires without a prior optimistic
-  // USER_PROMPT (e.g. viewer-only client, or user typed straight in terminal).
-  // Should add a new timeline entry, not silently drop it.
+  // --- With no pending match (viewer-only client, typed in terminal) it appends.
   it('TRANSCRIPT_USER_MESSAGE appends a new entry when no matching pending entry exists', () => {
     state = dispatch(state, {
       type: 'TRANSCRIPT_USER_MESSAGE',
@@ -415,10 +405,8 @@ describe('TRANSCRIPT_* reducer actions', () => {
 });
 
 describe("Claude Code's resume placeholder after a crash", () => {
-  // WHY (Destin, 2026-11-23): a reply cut off by a PC restart, then a new message on resume.
-  // Claude Code writes "No response requested." before that message; the chat must show no bubble
-  // for it and mark the cut-off reply "Interrupted." instead. Line order is the real one: Claude Code
-  // also writes a hidden "Continue from where you left off." line just before the placeholder.
+  // A reply cut off by a restart: CC writes "No response requested." (after a hidden "Continue
+  // from where you left off.") before the new message. No bubble; mark the reply "Interrupted."
   const userLine = (uuid: string, content: string) => ({ type: 'user', promptId: `p-${uuid}`, uuid, timestamp: '2026-11-23T19:00:00.000Z', message: { role: 'user', content } });
   const cutOff = [
     userLine('u1', 'check the deck'),
@@ -443,9 +431,8 @@ describe("Claude Code's resume placeholder after a crash", () => {
     return entry?.kind === 'assistant-turn' ? session.assistantTurns.get(entry.turnId)! : null;
   };
 
-  // WHY (Destin, 2026-12-09): after a background helper reports back, Claude Code records the same
-  // words tagged with the real model. Its terminal shows nothing; the chat must show nothing too —
-  // no bubble, no "Interrupted." on the earlier finished reply, and no turn left thinking.
+  // After a helper reports back CC writes the same words under the real model: no bubble, no
+  // "Interrupted.", no turn left thinking.
   const modelTaggedLabel = { type: 'assistant', uuid: 'nr', timestamp: '2026-11-23T19:50:00.000Z', message: { model: 'claude-opus-5-5', role: 'assistant', stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 7 }, content: [{ type: 'text', text: 'No response requested.' }] } };
 
   it('draws nothing for a real-model "No response requested." reply, live or from history', () => {
@@ -587,10 +574,8 @@ describe('Subagent threading', () => {
     if (seg.type === 'text') expect(seg.content).toBe("I'll check the Android side.");
   });
 
-  // Fix: the native harness (harness-session.ts:1769) emits one assistant-text
-  // event per stream delta rather than per whole message, so without
-  // coalescing a specialist's report rendered as hundreds of separate
-  // markdown blocks. Same-partId deltas must merge into ONE segment.
+  // Native emits one assistant-text event per stream delta: same-partId deltas must merge into
+  // one segment.
   it('subagent assistant text deltas sharing a partId coalesce into one segment', () => {
     state = emitParentAgentToolUse();
     state = chatReducer(state, {
@@ -749,11 +734,7 @@ describe('Subagent threading', () => {
     expect(parent.subagentSegments![2].type).toBe('text');
   });
 
-  // Task 9 fix (external review, 2026-08-13): getHistory() has no guard
-  // against being called twice against an already-populated reducer state —
-  // a live re-dock re-sends the SAME stamped events off disk, not just a
-  // post-restart resume. Replaying the identical delta twice must not
-  // duplicate the text it produced the first time.
+  // A live re-dock re-sends the same stamped events off disk: replay must not duplicate text.
   it('replaying the same subagent assistant-text delta twice does not duplicate the segment content', () => {
     state = emitParentAgentToolUse();
     const deliver = (s: ChatState) => chatReducer(s, {
@@ -809,11 +790,7 @@ describe('Subagent threading', () => {
     expect(parent.subagentSegments!.length).toBe(1);
   });
 
-  // Regression: a sub-agent's end_turn was reaching into parent state because
-  // TRANSCRIPT_TURN_COMPLETE lacked the parentAgentToolUseId guard that the
-  // other three transcript handlers have. The visible symptom was the
-  // status-bar model pill flipping to the sub-agent's model mid-turn (and the
-  // drift-reconciliation effect persisting it via setPreference).
+  // A sub-agent's end_turn must not reach parent state (it flipped the model pill).
   it('subagent TRANSCRIPT_TURN_COMPLETE does not pollute parent turn.model or call endTurn', () => {
     // User sent a prompt — isThinking flips to true.
     state = chatReducer(state, {
@@ -870,10 +847,8 @@ describe('Subagent threading', () => {
   });
 });
 
-// The main window and the buddy window both translate a native heartbeat through
-// eventToAction (state/transcript-event-actions.ts), so a field added there reaches
-// both. This pins that each watchdog field actually lands on the action, for the
-// two option sets the two windows use.
+// Both windows translate the native heartbeat through eventToAction: each watchdog field must
+// land, for both option sets.
 describe('native heartbeat forwarding is shared by both windows', () => {
   const ev = (data: DataOf<'assistant-thinking'>) =>
     mkEv('assistant-thinking', data, { sessionId: 's', uuid: 'u', timestamp: 1 });
@@ -896,8 +871,7 @@ describe('native heartbeat forwarding is shared by both windows', () => {
     });
   }
 
-  // A history page keeps the saved marker (it used to return nothing, so a reopened
-  // conversation showed the discarded retry text) but never the live-only heartbeat.
+  // A history page keeps the saved dropPart marker but never the live-only heartbeat.
   it('a history page forwards dropPart and drops the heartbeat', () => {
     const types = eventToAction(ev({ dropPart: { partIds: ['p'] } }), { live: false }).map((a) => a.type);
     expect(types).toEqual(['NATIVE_PARTS_DROPPED']);

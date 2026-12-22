@@ -1,13 +1,8 @@
 // @vitest-environment jsdom
 //
-// R4-3: every transcript action reaches the chat in the order it arrived.
-//
-// Before, four action types (skill card, /clear, history rewrite, compaction
-// marker) skipped the main window's frame batch, so a message and a /clear that
-// arrived in the same frame were applied clear-first. These tests drive the REAL
-// batcher and the REAL reducer through `routeTranscriptEvent`, the function App's
-// listener calls, and read the resulting timeline. A test that listed action types
-// would pass while the order was wrong, so they look at what the user would see.
+// Every transcript action reaches the chat in arrival order (a message and a /clear in one
+// frame must not apply clear-first). Drives the real batcher and reducer through
+// `routeTranscriptEvent` and reads the timeline.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { chatReducer } from '../src/renderer/state/chat-reducer';
 import type { ChatAction, ChatState } from '../src/renderer/state/chat-types';
