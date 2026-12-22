@@ -218,6 +218,7 @@ export const IPC = {
   // The sign-in wait screen's Cancel.
   FIRST_RUN_CANCEL_AUTH: 'first-run:cancel-auth',
   FIRST_RUN_SKIP: 'first-run:skip',
+  FIRST_RUN_CONTINUE_WITHOUT_GIT: 'first-run:continue-without-git',
   // First-run local models. Desktop-only: first-run never shows on a phone or remote browser.
   FIRST_RUN_LOCAL_SETUP: 'first-run:local-setup',
   FIRST_RUN_CONNECT_LOCAL_APP: 'first-run:connect-local-app',

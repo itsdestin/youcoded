@@ -30,7 +30,7 @@ import { createRequesterTakeover } from './conversations/takeover';
 import { ChatGptAuth } from './providers/chatgpt-auth';
 import { SecretsStore } from './providers/secrets-store';
 import type { Platform } from './platform';
-import { FirstRunManager, markSetupCompleted, setupIsUsable } from './first-run';
+import { FirstRunManager, markSetupCompleted, setupDownloadPending, setupIsUsable } from './first-run';
 import { SyncService } from './sync-service';
 import { setSyncService, getSyncConfig } from './sync-state';
 import { startSyncSpaces, setSyncSpacesRemoteBroadcaster, setSyncSpacesAuthStore, hubLeaseRequest, setSyncSpacesLeaseEventListener, getManagedRoots, syncSpacesSyncNowAwaited } from './sync-spaces/service';
@@ -251,6 +251,7 @@ export function createLateFirstRun(o: {
         const usable = await setupIsUsable({
           isSignedIn: () => o.chatgptAuth.isSignedIn(),
           hasUsableProvider: o.hasUsableProvider,
+          setupDownloadPending,
           antigravitySignedInLastTime: o.antigravitySignedInLastTime,
           // Only a clear "signed in" is taken from the shared reader; anything else asks the longer way.
           detectAuth: async () => (await o.claudeAccount.status()).state === 'signed-in' ? { installed: true } : detectAuth(),
@@ -261,7 +262,7 @@ export function createLateFirstRun(o: {
         // makes the next launch treat a months-old install as new and re-run the installers.
         await markSetupCompleted();
         manager = new FirstRunManager();
-        manager.forceStep('AUTHENTICATE');
+        manager.forceStep('AUTHENTICATE', { reopened: true });
         o.onReopened(manager);
         return manager.getState();
       } catch {

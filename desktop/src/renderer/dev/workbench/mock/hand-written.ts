@@ -65,7 +65,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'theme.list', 'theme.readFile', 'theme.onReload',
   'firstRun.getState',
   'firstRun.localSetup', 'firstRun.localDownload',
-  'firstRun.resumeLocalDownload', 'firstRun.connectLocalApp', 'claudeCode.install',
+  'firstRun.resumeLocalDownload', 'firstRun.connectLocalApp', 'firstRun.continueWithoutGit', 'claudeCode.install',
   'artifacts.listProjectsIndex', 'artifacts.listSession', 'artifacts.listProject',
   'artifacts.listAllFiles', 'artifacts.listFolder', 'artifacts.get', 'artifacts.checkExistence',
   'artifacts.searchContent', 'artifacts.watchProject', 'artifacts.unwatchProject',
