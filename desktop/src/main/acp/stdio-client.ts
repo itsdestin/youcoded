@@ -99,7 +99,9 @@ export class AcpStdioClient extends EventEmitter {
     this.groups = options.groups;
     // Node refuses .cmd/.bat without a shell (spawn EINVAL); quoted because a shell splits a path at its spaces.
     const shell = shouldUseShell(options.program, process.platform);
-    this.child = spawn(shell ? `"${options.program}"` : options.program, options.args, {
+    // The shell is handed one joined line, so an argument with a space keeps its quotes too.
+    const args = shell ? options.args.map((a) => (/\s/.test(a) ? `"${a}"` : a)) : options.args;
+    this.child = spawn(shell ? `"${options.program}"` : options.program, args, {
       cwd: options.cwd, env: options.env, stdio: ['pipe', 'pipe', 'pipe'], shell,
       // Own process group on POSIX: the agent's tool children outlive it, and kill(-pid) reaches them without hitting ours. Windows: taskkill /T.
       detached: process.platform !== 'win32', windowsHide: true,
