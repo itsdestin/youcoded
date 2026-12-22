@@ -19,6 +19,7 @@ import { OutsideCommentsAsk } from '../permissions/OutsideCommentsAsk';
 import { floorAskNote } from '../permissions/deny-list-copy';
 import { AdminApprovalChoices, type AdminApprovalScope } from '../permissions/AdminApprovalChoices';
 import { bareDocCommentsToolName } from '../../../shared/doc-comments-mcp';
+import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond';
 
 // Synthetic updatedPermissions payload for a native "Always allow". The native
 // broker's respond() reads "always" purely from a non-empty updatedPermissions
@@ -94,7 +95,7 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
    *  requests therefore always take an explicit click. */
   noKeyboard?: boolean;
 }) {
-  const [responding, setResponding] = useState(false);
+  const { responding, failure, respond } = usePermissionRespond(onResponded, onFailed);
   // Native asks carry NO CC permission_suggestions, but Always-allow must still
   // be offered (Task 8 carry-forward). The broker mints `native-${uuid}` request
   // ids, so the prefix is the cleanest native discriminator — no extra state to
@@ -175,50 +176,17 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
   const [focusIdx, setFocusIdx] = useState(0);
   const buttonsRef = useRef<(HTMLButtonElement | null)[]>([]);
 
-  // Set when an answer got NO reply (the call rejected); cleared on the next try.
-  const [unconfirmed, setUnconfirmed] = useState(false);
-  // WHY a refusal is kept apart: when the host REFUSED an answer (and said why), "couldn't confirm it reached" would be false and unhelpful; the reason is shown instead.
-  const [refusal, setRefusal] = useState<string | null>(null);
   const handleRespond = useCallback(async (decision: object) => {
     // A phone draws the answer at once and the helper sees it through; this component never waits (it is gone the moment the card is answered).
     if (onAnswerNow?.(decision)) return;
-    setResponding(true);
-    setUnconfirmed(false);
-    setRefusal(null);
-    try {
-      // A non-tool ask is answered through its own channel, not the session's permission socket.
-      const delivered = await (custom ? custom.answer(decision) : window.claude.session.respondToPermission(requestId, decision));
-      if (delivered === false) {
-        // The host confirmed the request is already closed — that one IS expired.
-        console.warn('Permission response not delivered — socket already closed');
-        setResponding(false);
-        if (onFailed) onFailed();
-        return;
-      }
-      if (onResponded) onResponded();
-    } catch (err) {
-      console.error('Failed to respond to permission:', err);
-      setResponding(false);
-      // WHY no onFailed here (error inventory 2026-09-10, false message 3): a
-      // rejected respond is an UNANSWERED one — over remote access the 30-second
-      // timeout, which remote-shim.ts documents as a request that MAY have run.
-      // onFailed marks the card failed as "expired" and broadcasts that to every
-      // device, asserting the answer was lost when it may have arrived. The card
-      // stays answerable instead, and says what is actually known.
-      const why = (err as { refusal?: unknown } | null)?.refusal;
-      if (typeof why === 'string' && why) setRefusal(why); else setUnconfirmed(true);
-    }
-  }, [requestId, onResponded, onFailed, onAnswerNow, custom]);
-  // Same sentence in every button layout below (and in the question card and the
-  // buddy's compact strip): the answer's fate is unknown, so it says only that.
-  const unconfirmedNote = refusal ? (
+    // A non-tool ask is answered through its own channel, not the session's permission socket.
+    await respond(() => (custom ? custom.answer(decision) : window.claude.session.respondToPermission(requestId, decision)));
+  }, [requestId, onAnswerNow, custom, respond]);
+  // Same note in every button layout below.
+  const unconfirmedNote = failure?.refusal ? (
     // MOCKUP wording: the reason is main's own short sentence.
-    <p role="alert" className="text-3xs text-fg-muted leading-relaxed">That answer wasn&apos;t accepted: {refusal}. Pick again and send it again.</p>
-  ) : unconfirmed || answerUnconfirmed ? (
-    <p role="alert" className="text-3xs text-fg-muted leading-relaxed">
-      YouCoded couldn&apos;t confirm your answer reached the session. If this is still waiting for you, answer again.
-    </p>
-  ) : null;
+    <p role="alert" className="text-3xs text-fg-muted leading-relaxed">That answer wasn&apos;t accepted: {failure.refusal}. Pick again and send it again.</p>
+  ) : failure || answerUnconfirmed ? <UnconfirmedNote /> : null;
 
   // The "Always allow" decision: CC sends its first real suggestion; native sends
   // the synthetic marker the broker reads as always.

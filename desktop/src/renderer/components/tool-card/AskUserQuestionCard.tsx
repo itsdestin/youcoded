@@ -9,6 +9,7 @@ import { usePopupOpen } from '../../hooks/use-esc-close';
 import { useCompactSurface } from '../../state/compact-surface-context';
 import { AskQuestionCompact } from '../AskQuestionCompact';
 import { normalizeQuestions, OTHER, OTHER_LABEL, OTHER_DESCRIPTION, textPlaceholder } from '../ask-question-normalize';
+import { usePermissionRespond, UnconfirmedNote } from './use-permission-respond';
 
 // --- AskUserQuestion UI ---
 // Claude Code's AskUserQuestion tool sends 1-4 multiple-choice questions.
@@ -45,10 +46,8 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
   const [answers, setAnswers] = useState<Record<string, Set<string>>>({});
   const [text, setText] = useState<Record<string, string>>({});
   const textRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
-  const [responding, setResponding] = useState(false);
-  // Set when an answer got NO reply (the call rejected); cleared on the next try.
-  // Same rule and sentence as PermissionButtons above (error inventory 2026-09-10, #3).
-  const [unconfirmed, setUnconfirmed] = useState(false);
+  const { responding, failure, respond } = usePermissionRespond(onResponded, onFailed);
+  const unconfirmed = failure !== null;
   // Track which question is "active" for keyboard nav, and which option is focused
   const [focusedOption, setFocusedOption] = useState(0);
   // The buddy's small window draws this card one question at a time (AskQuestionCompact).
@@ -87,9 +86,6 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
 
   const handleSubmit = useCallback(async () => {
     if (!allAnswered || responding) return;
-    setResponding(true);
-    // Cleared on the next try, like handleDeny and PermissionButtons (code review F8).
-    setUnconfirmed(false);
     // Build answers object: question text → "Label" or "Label1, Label2". When
     // Other is selected the typed text takes its place in the list (so a
     // multi-select can be "Charts, my own idea"); when it is NOT selected the
@@ -119,55 +115,24 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
       }
     }
     const hasNotes = Object.keys(notesObj).length > 0;
-    try {
-      const delivered = await window.claude.session.respondToPermission(requestId, {
-        decision: {
-          behavior: 'allow',
-          updatedInput: {
-            questions,       // Echo back the (normalized) questions array
-            answers: answersObj,
-            ...(hasNotes ? { notes: notesObj, annotations: annotationsObj } : {}),
-            // Only our own hosts (native, Antigravity) understand this field. Never add it to CC's
-            // documented question-text-keyed response envelope.
-            ...(isNative ? { orderedAnswers } : {}),
-          },
+    await respond(() => window.claude.session.respondToPermission(requestId, {
+      decision: {
+        behavior: 'allow',
+        updatedInput: {
+          questions,       // Echo back the (normalized) questions array
+          answers: answersObj,
+          ...(hasNotes ? { notes: notesObj, annotations: annotationsObj } : {}),
+          // Only our own hosts (native, Antigravity) understand this field. Never add it to CC's
+          // documented question-text-keyed response envelope.
+          ...(isNative ? { orderedAnswers } : {}),
         },
-      });
-      if (delivered === false) {
-        setResponding(false);
-        if (onFailed) onFailed();
-        return;
-      }
-      if (onResponded) onResponded();
-    } catch (err) {
-      console.error('Failed to respond to AskUserQuestion:', err);
-      setResponding(false);
-      // WHY not onFailed (error inventory 2026-09-10, false message 3): a rejection got
-      // NO reply and may still have run — the same reasoning as PermissionButtons above.
-      // The card stays answerable and says the answer could not be confirmed.
-      setUnconfirmed(true);
-    }
-  }, [allAnswered, responding, questions, answers, text, requestId, isNative, onResponded, onFailed]);
+      },
+    }));
+  }, [allAnswered, responding, questions, answers, text, requestId, isNative, respond]);
 
   const handleDeny = useCallback(async () => {
-    setResponding(true);
-    setUnconfirmed(false);
-    try {
-      const delivered = await window.claude.session.respondToPermission(requestId, {
-        decision: { behavior: 'deny' },
-      });
-      if (delivered === false) {
-        setResponding(false);
-        if (onFailed) onFailed();
-        return;
-      }
-      if (onResponded) onResponded();
-    } catch {
-      setResponding(false);
-      // Same as Submit: unanswered, not expired.
-      setUnconfirmed(true);
-    }
-  }, [requestId, onResponded, onFailed]);
+    await respond(() => window.claude.session.respondToPermission(requestId, { decision: { behavior: 'deny' } }));
+  }, [requestId, respond]);
 
   // Total flat list of all options across questions (for keyboard nav). The
   // synthetic Other row is a real stop in the list, after each question's own
@@ -326,11 +291,7 @@ export function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: 
           Dismiss
         </Button>
       </div>
-      {unconfirmed && (
-        <p role="alert" className="text-3xs text-fg-muted leading-relaxed">
-          YouCoded couldn&apos;t confirm your answer reached the session. If this is still waiting for you, answer again.
-        </p>
-      )}
+      {unconfirmed && <UnconfirmedNote />}
     </div>
   );
 }
