@@ -420,24 +420,35 @@ process.on('message', (msg) => {
           if (typeof msg.controlEnv[key] === 'string') childEnv[key] = msg.controlEnv[key];
         }
       }
-      ptyProcess = pty.spawn(shell, args, {
-        name: 'xterm-256color',
-        cols: msg.cols || 120,
-        rows: msg.rows || 30,
-        cwd: msg.cwd || require('os').homedir(),
-        env: {
-          ...childEnv,
-          // Claude Code subagents otherwise inherit the conversation's model, which can silently
-          // multiply the bill. An explicit launch-environment choice wins.
-          ...(msg.sessionId ? {
-            CLAUDE_CODE_SUBAGENT_MODEL: childEnv.CLAUDE_CODE_SUBAGENT_MODEL || 'sonnet',
-          } : {}),
-          // Pass our session ID so hook scripts can include it in payloads
-          CLAUDE_DESKTOP_SESSION_ID: msg.sessionId || '',
-          // Pass the unique pipe name so relay.js connects to the right instance
-          CLAUDE_DESKTOP_PIPE: msg.pipeName || '',
-        },
-      });
+      try {
+        ptyProcess = pty.spawn(shell, args, {
+          name: 'xterm-256color',
+          cols: msg.cols || 120,
+          rows: msg.rows || 30,
+          cwd: msg.cwd || require('os').homedir(),
+          env: {
+            ...childEnv,
+            // Claude Code subagents otherwise inherit the conversation's model, which can silently
+            // multiply the bill. An explicit launch-environment choice wins.
+            ...(msg.sessionId ? {
+              CLAUDE_CODE_SUBAGENT_MODEL: childEnv.CLAUDE_CODE_SUBAGENT_MODEL || 'sonnet',
+            } : {}),
+            // Pass our session ID so hook scripts can include it in payloads
+            CLAUDE_DESKTOP_SESSION_ID: msg.sessionId || '',
+            // Pass the unique pipe name so relay.js connects to the right instance
+            CLAUDE_DESKTOP_PIPE: msg.pipeName || '',
+          },
+        });
+      } catch (err) {
+        // Without this the throw kills the worker and nothing says why. The text goes to the terminal (which an ended chat keeps).
+        const why = `Couldn't start ${msg.command}: ${(err && err.message) || err}`;
+        try { process.stderr.write(`pty-worker: ${why}\n`); } catch { /* stderr gone */ }
+        try {
+          process.send({ type: 'data', data: `${why}\r\n` });
+          process.send({ type: 'exit', exitCode: 1 });
+        } catch { /* parent gone */ }
+        break;
+      }
       guardExitDrain(ptyProcess);
 
       ptyProcess.onData((data) => {

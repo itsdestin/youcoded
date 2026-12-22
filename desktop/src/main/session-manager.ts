@@ -655,7 +655,7 @@ export class SessionManager extends EventEmitter {
     if (!session) return;
     session.info.status = 'destroyed';
     this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
-    this.emit('session-exit', id, exitCode, session.info.provider);
+    this.emit('session-exit', id, exitCode, session.info.provider, session.info.cwd);
     this.cleanup.closeSession(id);
   }
 

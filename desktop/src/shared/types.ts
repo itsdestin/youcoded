@@ -98,6 +98,9 @@ export type NativeSwitchResult =
   | { status: 'needs-summary' }
   | { status: 'failed'; reason: NativeSwitchFailure; detail?: string };
 
+/** The conversation a crashed Claude Code chat was in, for its Resume button. */
+export interface ResumeTarget { claudeSessionId: string; projectSlug: string; projectPath: string }
+
 export interface SessionInfo {
   id: string;
   name: string;

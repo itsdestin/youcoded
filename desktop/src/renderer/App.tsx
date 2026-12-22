@@ -128,7 +128,7 @@ import ShareSheet from './components/ShareSheet';
 import { PageCreateDialog, usePageCreate, THEME_NEW_CHAT } from './components/pages/PageCreateDialog';
 import { setGlobalShortcutsBlocked } from './utils/shortcut-gate';
 
-import type { SkillEntry, PermissionMode, CommandEntry, SessionProvider, PastSession } from '../shared/types';
+import type { SkillEntry, PermissionMode, CommandEntry, SessionProvider, PastSession, ResumeTarget } from '../shared/types';
 import type { NativePermissionMode } from '../shared/permission-types';
 import { RESUMING_NATIVE, RESUMING_CLAUDE } from '../shared/session-title';
 import { createFirstPageLoader, type FirstPageLoader, type PageHint } from './state/first-page-loader';
@@ -232,7 +232,7 @@ function AppInner() {
   // registry.get(), which is current; the render reads the fields below.
   const [chats, registry] = useSessionRegistry();
   const { sessions, views: viewModes, permissionModes, nativeModes: nativePermissionModes, models: sessionModels,
-    started: initializedSessions, quiet: quietStarts, moved: movedSessions } = chats;
+    started: initializedSessions, quiet: quietStarts, moved: movedSessions, ended: endedSessions } = chats;
   // A past chat opened on the phone (state/past-chat-reader.ts): a renderer-only tab drawn by the real chat
   // screen, kept out of `sessions` (so out of the session lists, restore and every count). `resuming` from the
   // first Send until the restarted session takes its timeline over (adoptPastTab).
@@ -697,7 +697,7 @@ function AppInner() {
       if (info.provider === 'native') registry.askNativeMode(info.id);
     });
 
-    const destroyedHandler = window.claude.on.sessionDestroyed((id: string, exitCode: number = 0, focusSessionId?: string | null) => {
+    const destroyedHandler = window.claude.on.sessionDestroyed((id: string, exitCode: number = 0, focusSessionId?: string | null, resume?: ResumeTarget) => {
       forgetNativeStartup(id);
       const refused = unansweredRef.current.get(id);
       unansweredRef.current.delete(id);
@@ -719,6 +719,14 @@ function AppInner() {
       // current SessionChatState to decide whether this warrants a 'session-died'
       // banner (in-flight tools OR nonzero exit). SESSION_REMOVE below wipes it.
       dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: id, exitCode });
+      // A Claude Code chat that crashed or failed to start stays, with its messages and terminal, and says so (AttentionBanner).
+      // Only the person removes it. Never resumed by itself: a crash would loop. A refused reopening keeps its own path below.
+      const ending = registry.get().sessions.find((s) => s.id === id);
+      if (exitCode !== 0 && !refused && ending && (ending.provider ?? 'claude') === 'claude') {
+        registry.dispatch({ type: 'ended', id, resume: resume ?? null });
+        forgetPendingSwitch(id);
+        return;
+      }
       forgetAgySide(id); // WHY: a resumed Antigravity chat reuses this id and must not show this one's commands/mode/usage
       const remaining = registry.get().sessions.filter((s) => s.id !== id);
       registry.dispatch({ type: 'remove', id });
@@ -1465,6 +1473,8 @@ function AppInner() {
       return false; // no claim or handoff while the model picker is open
     }
     const epoch = sessionEpochRef.current;
+    // An ended chat of this conversation is replaced by its reopening, wherever that was asked from.
+    for (const [id, was] of registry.get().ended) if (was?.claudeSessionId === claudeSessionId) removeSessionLocally(id);
     // askedAt: a sign-in carries this on, and was pressed there. Only that sign-in hands it over, so any other click is a click of its own.
     const askedFrom = askedAt ?? placeNow(openSessionIdRef.current);
     reopeningRef.current.set(claudeSessionId, askedFrom);
@@ -1648,6 +1658,10 @@ function AppInner() {
     return true;
   }, [askTakeover, loadFirstPage, adoptCreatedSession, raiseResumeNotice, moveWords, returnWords]);
   handleResumeRef.current = handleResumeSession;
+  const resumeEnded = useCallback((id: string) => {
+    const was = registry.get().ended.get(id);
+    if (was) void handleResumeRef.current?.(was.claudeSessionId, was.projectSlug, was.projectPath);
+  }, [registry]);
 
   // Deep cards ask for a resume by event. WHY here: it closes over handleResumeSession, declared just above (temporal dead
   // zone). No new window on purpose: chat-search Resume always opens a tab.
@@ -1961,6 +1975,8 @@ function AppInner() {
     // WHY: a pending tab is not a writer. Closing it invalidates admission
     // synchronously; session:destroy and the ordinary close prompt are wrong here.
     if (pendingRef.current?.close(id)) { removeSessionLocally(id); return; }
+    // An ended chat has no process left to close, and nothing to ask about.
+    if (registry.get().ended.has(id)) { removeSessionLocally(id); return; }
     // "Don't show again" closes without flags. session:destroy is keyed by id, so it also works for another window's chat.
     if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1') {
       lastClosedRef.current = { id, name };
@@ -2129,6 +2145,8 @@ function AppInner() {
                       // Only the shown chat gets the game pane, so there is one GamePanel; in terminal view TerminalRightSlot places it.
                       gamePane={s.id === sessionId ? activeSidePane : null}
                       {...chatViewProps}
+                      onResumeEnded={endedSessions.get(s.id) ? resumeEnded : undefined}
+                      onCloseEnded={endedSessions.has(s.id) ? removeSessionLocally : undefined}
                       filling={remoteWatch.isFilling(s.id)}
                       modelLoadingDemo={s.id === sessionId /* the workbench's ?modelLoading= demo applies to the visible chat only */}
                     />
@@ -2230,7 +2248,7 @@ function AppInner() {
                 {/* A shell chat draws none of the bottom chrome (message box, Stop, model chip and picker). The wrapper stays mounted because
                     useChromeMeasurements measures it. */}
                 {!isShellSession && (<>
-                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} disabled={composerDisabled({ moved: !!movedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
+                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} disabled={composerDisabled({ moved: !!movedGate || (!!sessionId && endedSessions.has(sessionId)), started: sessionInitialized, terminalTouch: isTerminalTouch })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
                   // Name the blocker so "Send anyway" is an informed choice: it presses Esc into Claude Code first,
                   // which on a live permission or plan menu DECLINES it.
                   if (sessionId) showBlockedSend(sessionId, block, retry);

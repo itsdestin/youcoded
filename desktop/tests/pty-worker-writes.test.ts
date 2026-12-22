@@ -30,6 +30,19 @@ describe('a spawn message that names no command', () => {
   });
 });
 
+describe('a program that cannot be launched', () => {
+  it('says why in the terminal and reports a failed exit instead of dying silently', () => {
+    const w = loadWorker();
+    const sentBefore = w.fakeProcess.send.mock.calls.length;
+    w.failNextSpawn(new Error('posix_spawnp failed'));
+    w.deliver({ type: 'spawn', command: '/no/such/program', args: [], cwd: '/tmp', cols: 80, rows: 24, sessionId: 'broken' });
+    expect(w.fakeProcess.send.mock.calls.slice(sentBefore).map((c: any[]) => c[0])).toEqual([
+      { type: 'data', data: expect.stringContaining('posix_spawnp failed') },
+      { type: 'exit', exitCode: 1 },
+    ]);
+  });
+});
+
 describe('Claude control environment isolation', () => {
   const inherited = { YOUCODED_CC_CONTROL_URL: 'http://old-host', YOUCODED_CC_CONTROL_TOKEN: 'old-secret' };
   it('uses only this session\'s allowlisted bridge fields', () => {

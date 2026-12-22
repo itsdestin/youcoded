@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, IpcRendererEvent, webFrame, webUtils } from 'electron';
-import type { AttentionSummary, AttentionPresence, AttentionReport, TranscriptEvent } from '../shared/types';
+import type { AttentionSummary, AttentionPresence, AttentionReport, TranscriptEvent, ResumeTarget } from '../shared/types';
 import type { FirstRunState } from '../shared/first-run-types';
 import type { ChatGptAccountStatus } from '../shared/chatgpt-types';
 import type { PreloadBridge } from '../shared/backend-contract';
@@ -497,10 +497,10 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.SESSION_CREATED, handler);
       return handler;
     },
-    // focusSessionId only comes from the remote shim.
-    sessionDestroyed: (cb: (id: string, exitCode: number, focusSessionId?: string | null) => void) => {
+    // focusSessionId only comes from the remote shim, `resume` (a crashed Claude Code chat's conversation) only from here.
+    sessionDestroyed: (cb: (id: string, exitCode: number, focusSessionId?: string | null, resume?: ResumeTarget) => void) => {
       // exitCode tells a clean exit from 'session-died'.
-      const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0) => cb(id, exitCode);
+      const handler = (_e: IpcRendererEvent, id: string, exitCode: number = 0, resume?: ResumeTarget) => cb(id, exitCode, null, resume);
       ipcRenderer.on(IPC.SESSION_DESTROYED, handler);
       return handler;
     },

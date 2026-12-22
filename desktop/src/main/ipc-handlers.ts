@@ -706,9 +706,12 @@ export function registerIpcHandlers(
 
   // Forward session exit events — exitCode is piped through to the renderer
   // so the reducer can distinguish clean shutdowns from 'session-died' cases.
-  sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
+  sessionManager.on('session-exit', (sessionId: string, exitCode: number, provider?: string, cwd?: string) => {
     void claudeQueues?.forget(sessionId).catch(error => log('WARN','ClaudeQueue','Queue close failed',{error:String(error)}));
-    sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode]);
+    // A crashed Claude Code chat stays on screen: its Resume needs which conversation it was (read before the map is cleared below).
+    const claudeId = exitCode !== 0 && provider === 'claude' ? sessionIdMap.get(sessionId) : undefined;
+    const resume = claudeId && cwd ? { claudeSessionId: claudeId, projectSlug: ccProjectSlug(cwd), projectPath: cwd } : undefined;
+    sendForSession(sessionId, IPC.SESSION_DESTROYED, resume ? [sessionId, exitCode, resume] : [sessionId, exitCode]);
     // Before the record goes, so withdrawing the media card publishes its clear.
     mediaSupport.asks.clearChat(sessionId, 'exit');
     mediaSupport.chatKeys.forget(sessionId);

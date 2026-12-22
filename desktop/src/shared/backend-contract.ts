@@ -19,7 +19,7 @@ import type {
 import type {
   UpdateDownloadResult, UpdateLaunchResult, UpdateCachedDownloadResult, UpdateBetaChannelState, UpdateAutoInstallState, UpdateRestartResult, UpdateChangelogResult,
 } from './update-install-types';
-import type { SessionInfo, TranscriptEvent } from './types';
+import type { SessionInfo, TranscriptEvent, ResumeTarget } from './types';
 import type { MarketplaceChannelTypes, SkillsBridge, MarketplaceBridge, FirstRunBridge } from './marketplace-channel-types';
 import type { SyncChannelTypes } from './sync-channel-types';
 import type { SessionChannelTypes } from './session-channel-types';
@@ -949,7 +949,7 @@ interface SessionBridge {
  *  return a handle for `off()`. */
 interface BridgeListeners {
   sessionCreated(cb: (info: any) => void): BridgeHandler;
-  sessionDestroyed(cb: (id: string, exitCode: number, focusSessionId?: string | null) => void): BridgeHandler;
+  sessionDestroyed(cb: (id: string, exitCode: number, focusSessionId?: string | null, resume?: ResumeTarget) => void): BridgeHandler;
   ptyOutput(cb: (sessionId: string, data: string) => void): BridgeHandler;
   ptyOutputForSession(sessionId: string, cb: (data: string) => void): () => void;
   ptyResetForSession(sessionId: string, cb: () => void): () => void;
