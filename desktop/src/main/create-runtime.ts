@@ -230,7 +230,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // A custom endpoint's own /models list is asked with its saved key (model-catalog endpointModels).
     endpointKey: (id) => providerRegistry.endpointKey(id),
     // "Check for new models" also asks the ChatGPT plan for its current list.
-    ...(chatgptForUi ? { refreshChatgpt: () => chatgptForUi.refreshModels() } : {}),
+    ...(chatgptForUi ? { refreshChatgpt: () => chatgptForUi.refreshModels({ asked: true }) } : {}),
   });
   // One instance for the process: its cache saves repeat `claude auth status` spawns, and a
   // paired browser gets the desktop's real answer.

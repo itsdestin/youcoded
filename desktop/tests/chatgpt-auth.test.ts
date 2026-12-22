@@ -1342,6 +1342,17 @@ describe('ChatGptAuth: models()', () => {
     await vi.waitFor(() => expect(auth.models()).resolves.toEqual([expect.objectContaining({ id: 'gpt-5.5' })]));
   });
 
+  it('a refresh the user asked for does not wait out the retry spacing', async () => {
+    h.fetch.routes.push([chatGptModelsUrl(APP_VERSION), () => json(503, {})]);
+    await h.seedSignedIn({ models: { rows: cachedRows, at: new Date(T0 - 2 * HOUR).toISOString() } });
+    const auth = h.build();
+    await auth.refreshModels();
+    await auth.refreshModels();
+    expect(modelsCalls()).toHaveLength(1);
+    await auth.refreshModels({ asked: true });
+    expect(modelsCalls()).toHaveLength(2);
+  });
+
   it('a 401/403 on the manifest is silent: the cached rows stand and the account is untouched', async () => {
     h.fetch.routes.push([chatGptModelsUrl(APP_VERSION), () => json(403, { error: { message: 'no' } })]);
     await h.seedSignedIn({ models: { rows: cachedRows, at: new Date(T0 - 2 * HOUR).toISOString() } });

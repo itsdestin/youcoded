@@ -393,7 +393,6 @@ export class ModelCatalog {
           const r = await this.endpointModels(p, { force: true });
           if (!r.ok) failed.push(p.label);
         }
-        // The plan's retry spacing may make this a no-op.
         try { await this.refreshChatgpt?.(); } catch { /* reported nowhere: the plan keeps its list */ }
         const after = keys(await this.get(providers, { cacheOnly: true }));
         let added = 0;

@@ -1228,10 +1228,11 @@ export class ChatGptAuth {
   }
 
   /** GET /codex/models. 401/403 are silent: cached rows stand. One in flight. */
-  refreshModels(): Promise<void> {
+  refreshModels(opts?: { asked?: boolean }): Promise<void> {
     if (this.modelsRefresh) return this.modelsRefresh;
     if (this.disposed || !this.isSignedIn()) return Promise.resolve();
-    if (this.now() - this.lastModelsAttemptAt < MODELS_RETRY_MS) return Promise.resolve();
+    // The spacing is for background reads; a button press must ask.
+    if (!opts?.asked && this.now() - this.lastModelsAttemptAt < MODELS_RETRY_MS) return Promise.resolve();
     this.lastModelsAttemptAt = this.now();
     const p = this.doRefreshModels().finally(() => { if (this.modelsRefresh === p) this.modelsRefresh = null; });
     this.modelsRefresh = p;
