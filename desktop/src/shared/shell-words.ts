@@ -190,10 +190,14 @@ function expandBraces(word: Word, room: { left: number }): Word[] {
  * The ways to read one command. Could the shell find other words in it than `tokenize` gives at first? Then it is read a second time.
  * WHY twice and not just the better way: the second reading can only add a question. Whatever was asked about before still is.
  */
-export type Reading = 'plain' | 'bash' | 'bash-extglob' | 'powershell';
+export type Reading = 'plain' | 'bash' | 'bash-extglob' | 'powershell' | 'powershell-inner';
+const forPowerShell = (reading: Reading): boolean => reading === 'powershell' || reading === 'powershell-inner';
 /** `posix` false: the command goes to PowerShell. */
 export function readingsOf(command: string, posix = true): Reading[] {
-  if (!posix && (/[,\u2018-\u201e]|-[A-Za-z]+:/.test(command) || (/['"]/.test(command) && /[*?[~\\]/.test(command)))) return [...readingsOf(command), 'powershell'];
+  if (!posix && (/[,\u2018-\u201e]|-[A-Za-z]+:/.test(command) || (/['"]/.test(command) && /[*?[~\\]/.test(command)))) {
+    // WHY `\"` as quotes inside quotes is a reading of its own (2026-12-21): in place of the other one it hid what came after `"C:\x\">nul`.
+    return [...readingsOf(command), 'powershell', ...(command.includes('\\"') ? ['powershell-inner' as const] : [])];
+  }
   if (/extglob/.test(command) && /[?*+@!]\(/.test(command)) return ['plain', 'bash-extglob'];
   return /\{|\$['"]|\\\r?\n|\S[<>]/.test(command) ? ['plain', 'bash'] : ['plain'];
 }
@@ -204,9 +208,9 @@ export function readingsOf(command: string, posix = true): Reading[] {
 export function tokenize(typed: string, backslashEscapes: boolean, reading: Reading = 'plain'): Tokenized {
   return once(`words ${backslashEscapes} ${reading} ${typed}`, () => {
     // PowerShell takes curly quotes for straight ones. One character each, so every position stays the same.
-    const command = reading === 'powershell' ? typed.replace(/[\u2018-\u201b]/g, "'").replace(/[\u201c-\u201e]/g, '"') : typed;
+    const command = forPowerShell(reading) ? typed.replace(/[\u2018-\u201b]/g, "'").replace(/[\u201c-\u201e]/g, '"') : typed;
     const { tokens, nested, lostAt } = cutIntoWords(command, backslashEscapes, reading);
-    if (reading === 'powershell') openQuotedPaths(tokens);
+    if (forPowerShell(reading)) openQuotedPaths(tokens);
     const { texts, unread } = shellInput(tokens);
     // A quote or `$(` that nothing closes may be no such sign at all, and then what follows it is commands. So it is read once more
     // without that sign, from the start, because a `cd` above counts for them.
@@ -339,9 +343,9 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
       continue;
     }
     // PowerShell runs what stands between `{` and `}` as commands of their own, with or without spaces.
-    if (reading === 'powershell' && (c === '{' || c === '}')) { end(); out.push({ op: ';' }); i++; continue; }
+    if (forPowerShell(reading) && (c === '{' || c === '}')) { end(); out.push({ op: ';' }); i++; continue; }
     // `a,b` is a list of two, and `-Path:x` is an option and its value. WHY only its own commands: `sed -n 20,60p` names no two files.
-    if (reading === 'powershell' && (c === ',' || c === ':') && ownCommand() && (c === ',' || (c === ':' && /^-[A-Za-z]+$/.test((cur as Word | null)?.value ?? '')))) { end(); listed = c === ','; i++; continue; }
+    if (forPowerShell(reading) && (c === ',' || c === ':') && ownCommand() && (c === ',' || (c === ':' && /^-[A-Za-z]+$/.test((cur as Word | null)?.value ?? '')))) { end(); listed = c === ','; i++; continue; }
     if (asBash && c === '\\' && /^\r?\n/.test(command.slice(i + 1, i + 3))) { i += command[i + 1] === '\r' ? 3 : 2; continue; }
     if (asBash && c === '$' && command[i + 1] === "'") {
       start();
@@ -372,12 +376,15 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
     if (c === '"') {
       start();
       const from = i;
+      let inner = false; // inside a `\"…\"`
       i++;
       while (i < command.length && command[i] !== '"') {
+        // `"rd /s \"C:\x\""`: quotes inside quotes, as Git Bash takes them. WHY only before more text: in `"C:\x\" y` the quote ends the path.
+        if (reading === 'powershell-inner' && command[i] === '\\' && command[i + 1] === '"' && (inner || !/^(?:$|[\s;,)&|}])/.test(command.slice(i + 2, i + 3)))) { push('"'); inner = !inner; i += 2; continue; }
         if (asBash && command[i] === '\\' && command[i + 1] === '\n') { i += 2; continue; }
         // WHY not in PowerShell (2026-12-21): a backslash there is only a folder sign. Dropping it made `"C:\Users\me\.ssh\id_rsa"` one
         // meaningless name, so a quoted path to a secret file was read with no question.
-        if (reading !== 'powershell' && command[i] === '\\' && i + 1 < command.length) {
+        if (!forPowerShell(reading) && command[i] === '\\' && i + 1 < command.length) {
           if (!'$`"\\\n'.includes(command[i + 1])) (start().slashes ??= []).push(start().value.length);
           push(command[i + 1]);
           i += 2;
@@ -1180,6 +1187,42 @@ export function inlineShellScript(name: string, args: Word[]): string | null {
   return script ? script.value : null;
 }
 
+/** What `cmd /c …` and `powershell -Command …` run, or null. WHY (2026-12-21): `cmd /c rmdir /s /q C:\Users\me` removed the home folder with no
+ *  question, because nothing looked behind the first word. WHY apart from inlineShellScript: that one also names the command on cards and in
+ *  saved answers; this is only for the Windows checks, each of which reads it on top of the command as typed. */
+export function windowsScript(name: string, args: Word[]): string | null {
+  if (name === 'cmd') {
+    const flags = /^(?:\/{1,2}[a-z](?::[a-z]+)?)*?\/{1,2}[ck]/i; // `/c`, `/q/c`, `/c"rd x"`; `//c` is how it is typed in Git Bash
+    const at = args.findIndex((a) => flags.test(a.value));
+    if (at === -1) return null;
+    const tail = args[at].value.slice(flags.exec(args[at].value)![0].length);
+    const script = oneLine(args.slice(at + 1));
+    return tail || script ? plainCmd([tail, script].filter(Boolean).join(' ')) : null;
+  }
+  if (name !== 'powershell' && name !== 'pwsh') return null;
+  for (let k = 0; k < args.length; k++) {
+    const { value } = args[k];
+    if (/^[-/]c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?$/i.test(value)) return oneLine(args.slice(k + 1)) || null;
+    const joined = /^-c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?:/i.exec(value); // `-Command:"rd x"`
+    if (joined) return [value.slice(joined[0].length), oneLine(args.slice(k + 1))].filter(Boolean).join(' ') || null;
+    if (/^[-/](?:f(?:i(?:le?)?)?|ec?|en[a-z]*)$/i.test(value)) return null; // a script file, or code nobody can read here
+    if (/^[-/](?:ep|ex[a-z]*|v|ve[a-z]*|w[a-z]*|o[a-z]*|i[nf][a-z]*|config[a-z]*|pscons[a-z]*|settings[a-z]*|custom[a-z]*)$/i.test(value)) { k++; continue; } // takes a value
+    if (/^[-/][a-z]+$/i.test(value)) continue;
+    return /^\S+\.ps1$/i.test(value) ? null : oneLine(args.slice(k)); // `powershell -NoProfile Remove-Item …` needs no -Command
+  }
+  return null;
+}
+/** Several words put back into one line: one with a space in it needs its quotes again. */
+const oneLine = (words: Word[]): string =>
+  words.length === 1 ? words[0].value : words.map((a) => (/\s/.test(a.value) && !a.value.includes('"') ? `"${a.value}"` : a.value)).join(' ');
+/** cmd's own ways of writing a command, as the checks read one: no `@`, `call`, `start` or `if exist x` in front, `rd/s` and `cd..` with their space. */
+const plainCmd = (script: string): string => script
+  .replace(/%(?:SystemRoot|windir)%/gi, 'C:\\Windows').replace(/%SystemDrive%/gi, 'C:')
+  .replace(/(^|[&|(])\s*@/g, '$1 ')
+  .replace(/\bif (?:not )?(?:exist|defined) (?:"[^"]{0,1000}"|\S+) /gi, ' ')
+  .replace(/(^|[&|(])\s*(?:call|start(?: "[^"]{0,200}")?(?: \/[a-z]+)*) /gi, '$1 ')
+  .replace(/(^|[\s&|(])(rd|rmdir|del|erase|cd|chdir)(?=[\\/])/gi, '$1$2 ').replace(/(^|[\s&|(])(cd|chdir)(?=\.)/gi, '$1$2 ');
+
 /** The inline script an interpreter runs (`python -c`, `node -e/-p/--eval`,
  *  `ruby -e`, `perl -e/-E`, `deno eval`), or null. */
 export function inlineInterpreterScript(name: string, args: Word[]): string | null {
@@ -1193,7 +1236,7 @@ export function inlineInterpreterScript(name: string, args: Word[]): string | nu
  *  `$env:USERPROFILE`, `%USERPROFILE%` at the start of a word. The guarded
  *  forms still expand to the home folder — `rm -rf "${HOME:?}"/` removes it. */
 export function homeVariable(value: string): RegExpMatchArray | null {
-  return value.match(/^(\$HOME|\$\{HOME(?::?[-?=+][^}]*)?\}|\$env:USERPROFILE|\$env:HOME|%USERPROFILE%)(?=$|[\\/])/i);
+  return value.match(/^(\$HOME|\$\{HOME(?::?[-?=+][^}]*)?\}|\$env:USERPROFILE|\$env:HOME|%USERPROFILE%|%HOMEDRIVE%%HOMEPATH%)(?=$|[\\/])/i);
 }
 
 /** Replace a leading `~` (when the shell would expand it) or home variable

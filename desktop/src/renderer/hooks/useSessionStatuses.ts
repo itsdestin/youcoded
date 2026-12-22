@@ -46,13 +46,11 @@ export function useSessionStatuses({ sessionId, sessions, registry, windowDirect
       attentionMap: attentionMap,
     });
     const withSummaries = mergeSummaryStatuses({ base: merged, sessionIds: sessions.map((s: any) => s.id), summaries: phoneSummaries });
-    // WHY after both merges: the summary merge returns its input untouched on the computer's window. An unseen failure is red.
+    // WHY after both merges: the summary merge returns its input untouched on the computer's window. An unseen failure is amber, unless the chat is red.
     return withFailureDots(withSummaries, unseenFailureIds);
   }, [sessionAttention, attentionSummary, sessions, windowDirectory, attentionMap, phoneSummaries, unseenFailureIds]));
 
-  // Play the 'attention' sound when any session transitions to red (awaiting approval). WHY once per burst on a phone: a reconnect
-  // can report many already-waiting sessions at once; see useAttentionSound. The computer's windows are unchanged.
-  useAttentionSound(sessions, sessionStatuses, !!phoneSummaries);
+  useAttentionSound(sessions, sessionStatuses, !!phoneSummaries, sessionSummaries);
   // The computer says when to chime: once per burst, never for a reply being watched, to one window.
   useEffect(() => window.claude.on.attentionChime?.(() => playSound('ready')), []);
 
@@ -67,9 +65,8 @@ export function useSessionStatuses({ sessionId, sessions, registry, windowDirect
       const info = sessionAttention.get(sid);
       if (!info) continue;
       currentIds.add(sid);
-      // Thread the same dot color the main switcher renders for this
-      // session so the buddy pill's dot is visually identical.
-      const next = { attentionState: info.attentionState, awaitingApproval: info.awaitingApproval, status: info.status };
+      // The merged colour: only this window knows of a failure notice it raised, and the buddy must show it too.
+      const next = { attentionState: info.attentionState, awaitingApproval: info.awaitingApproval, status: sessionStatuses.get(sid) ?? info.status };
       const last = prev.get(sid);
       if (!last
         || last.attentionState !== next.attentionState
@@ -86,7 +83,7 @@ export function useSessionStatuses({ sessionId, sessions, registry, windowDirect
         prev.delete(sid);
       }
     }
-  }, [sessionAttention, sessions]);
+  }, [sessionAttention, sessionStatuses, sessions]);
 
   return { sessionSummaries, sessionStatuses };
 }

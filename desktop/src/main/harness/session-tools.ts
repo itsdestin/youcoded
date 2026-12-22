@@ -7,6 +7,7 @@ import type { HarnessSessionOpts } from './harness-session';
 import type { NativeTool } from './tools/types';
 import { syncBrowserTools } from './tools/browser';
 import { syncMediaTools } from './tools/media';
+import { syncNotifyTool } from './tools/notify-user';
 import { createSkillTool } from './tools/skill';
 import { createTaskTool } from './tools/task';
 import { ModelSearchTool } from './tools/model-search';
@@ -110,6 +111,7 @@ export class SessionTools {
     this.syncTaskTool();
     const fullSession = !this.opts.isSpecialistChild && this.profile().maxToolPresentation !== 'simplified';
     syncBrowserTools(this.byName, !!this.opts.toolServices?.browser && fullSession);
+    syncNotifyTool(this.byName, !this.opts.isSpecialistChild && this.profile().runsHere === false);
     syncMediaTools(this.byName, !!this.opts.toolServices?.media && fullSession);
     this.syncMcpTools();
     // Small models get shorter wording, same tools.

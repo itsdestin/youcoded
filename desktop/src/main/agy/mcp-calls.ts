@@ -11,6 +11,8 @@ import { CLAUDE_CODE_MCP_SERVER_ID } from '../../shared/send-user-link';
 export interface AgyChatTools {
   servers: AcpMcpServer[];
   shownNames: ReadonlyMap<string, string>;
+  /** What agy is told about these tools when a conversation starts. */
+  instructions?: string;
   /** Make sure what the servers need to start is still there; called before every (re)start of agy. */
   ensure?(): Promise<void>;
 }

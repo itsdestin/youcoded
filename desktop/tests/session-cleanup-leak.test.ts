@@ -57,8 +57,15 @@ describe('the leak check itself', () => {
     expect(activeResources()).not.toEqual(before); // really in flight at the first look
     expect(await settledResources(before)).toEqual({});
     await reading;
-    const leaked = setInterval(() => {}, 60_000);
-    try { expect(await settledResources(before, 50)).toEqual({ Timeout: 1 }); } finally { clearInterval(leaked); }
+    // WHY twenty, against a timer that ends meanwhile: the test runner has timers of its own in the count, and on a busy machine one of
+    // them ended here and hid a single leaked one (2026-12-21).
+    const other = new Promise<void>((r) => { setTimeout(r, 5); });
+    const withOther = activeResources();
+    const leaked = Array.from({ length: 20 }, () => setInterval(() => {}, 60_000));
+    try {
+      await other;
+      expect((await settledResources(withOther, 50)).Timeout).toBeGreaterThan(10);
+    } finally { leaked.forEach(clearInterval); }
   });
 });
 

@@ -124,6 +124,28 @@ describe.skipIf(process.platform === 'win32')('a spelling that could name a prot
 });
 
 describe.runIf(process.platform === 'win32')('PowerShell wildcards', () => {
+  // What another Windows shell is told to run is read too, and `rmdir` removes full folders there.
+  it.each([
+    ['cmd /c rmdir /s /q C:\\Users\\me', /^removal/], ['cmd /c rmdir /s /q "C:\\Users\\me"', /^removal/], ['cmd.exe /c "rd /s /q C:\\Users\\me"', /^removal/], ['cmd /c rd /s/q %USERPROFILE%', /^removal/], ['cmd /c del /s /q "C:\\Users\\me\\*"', /^removal/],
+    ['cmd /c "cd /d C:\\ && rd /s /q Users"', /^removal/], ['cmd //c rmdir //s //q "C:\\Users\\me"', /^removal/], ['cmd /c cmd /c rd /s /q C:\\Users\\me', /^removal/], ['rmdir -Recurse -Force ~', /^removal/], ['rmdir "C:\\Users\\me" -Recurse', /^removal/],
+    ['powershell -Command "Remove-Item -Recurse -Force ~"', /^removal/], ['powershell -NoProfile -Command "Remove-Item -Recurse -Force \'C:\\Users\\me\'"', /^removal/], ['powershell "rmdir -Recurse ~"', /^removal/], ['pwsh -c "& { Remove-Item ~ -Recurse }"', /^removal/],
+    ['powershell -Command "Get-Content .env"', /^secret-/], ['cmd /c type .env', /^secret-/], ['cmd /c "type .env"', /^secret-/], ['powershell -Command "Set-Content ~/.youcoded/permissions.json x"', /^protected-config/],
+    ['powershell Remove-Item -Recurse -Force ~', /^removal/], ['powershell -NoProfile -ExecutionPolicy Bypass Remove-Item -Recurse -Force C:\\Users\\me', /^removal/], ['powershell /c Remove-Item -Recurse ~', /^removal/], ['cmd /c powershell Remove-Item -Recurse ~', /^removal/], ['powershell -Command:"Remove-Item -Recurse ~"', /^removal/],
+    ['cmd /c "if exist C:\\Users\\me rd /s /q C:\\Users\\me"', /^removal/], ['cmd /c "rmdir /s /q \\"C:\\Users\\me\\""', /^removal/], ['cmd /c "rd /s /q \\"C:\\Program Files\\""', /^removal/], ['powershell -Command "Remove-Item -Recurse -Force \\"C:\\Users\\me\\""', /^removal/],
+    ['cmd /c rd/s/q C:\\Users\\me', /^removal/], ['cmd /c "call rd /s /q C:\\Users\\me"', /^removal/], ['cmd /c "@rd /s /q C:\\Users\\me"', /^removal/], ['cmd /c "start /b rd /s /q C:\\Users\\me"', /^removal/], ['cmd /c "cd/d C:\\Users && rd /s /q me"', /^removal/], ['cmd /c "cd\\ && rd /s /q Users"', /^removal/],
+    ['cmd /q/c rd /s /q C:\\Users\\me', /^removal/], ['cmd /c"rd /s /q C:\\Users\\me"', /^removal/], ['cmd /c "rd /s /q %HOMEDRIVE%%HOMEPATH%"', /^removal/], ['cmd /c "rd /s /q %SystemRoot%"', /^removal/],
+    // Quotes inside quotes are one more way to read the command, never in place of the plain one.
+    ['docker exec web sh -c "cat \\"/app/.env\\""', /^secret-/], ['ssh h "cat \\"~/.env\\""', /^secret-/], ['dir "C:\\x\\">nul && del /s /q "C:\\Users\\me\\*"', /^removal/], ['dir "C:\\x\\">$null; Remove-Item -Recurse "~"', /^removal/], ['dir "C:\\x\\">nul & type "C:\\Users\\me\\.ssh\\id_rsa"', /^secret-/],
+    ['Get-ChildItem ~ -Recurse | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue', /^removal/], ['Get-ChildItem ~ -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force', /^removal/], ['Remove-Item ~ -Recurse -ErrorAction SilentlyContinue', /^removal/],
+    ['Get-ChildItem ~ | Remove-Item -Recurse -Force', /^removal/], ['powershell -Command "Get-ChildItem ~ | Remove-Item -Recurse -Force"', /^removal/], ['cd /d C:\\Users\\me\\.youcoded && del permissions.json', /^protected-config/],
+  // The commands say `C:\Users\me`; this computer's home folder has another name, and in tests another place.
+  ] as const)('another shell: %s', (command, floor) => { expect(stop(command.replaceAll('C:\\Users\\me', home).replace('C:\\Users && rd /s /q me', `${path.dirname(home)} && rd /s /q ${path.basename(home)}`))).toMatch(floor); });
+  it.each([
+    'cmd /c rmdir /s /q dist', 'cmd /c "rd /s /q node_modules"', 'cmd /c rmdir C:\\Users\\me\\old', 'cmd /c del /q build\\*.log', 'cmd /c npm test', 'cmd /c echo rmdir', 'cmd /c "cd /d C:\\work && dir"', 'cmd /k', 'rmdir dist -Recurse -Force', 'rmdir old',
+    'powershell -File x.ps1 -Message "rm -rf ~"', 'powershell .\\build.ps1 "type .env first"', 'powershell Get-Date', 'cmd /c "if exist dist rd /s /q dist"', 'cmd /c "if not exist build mkdir build"', 'cmd /c "cd.. && dir"', 'cmd /c start notepad', 'cmd /c "call build.bat"',
+    'Get-ChildItem . *.log -Recurse | Remove-Item', 'Get-ChildItem . node_modules -Recurse | Remove-Item -Recurse', 'Remove-Item dist -Recurse -ErrorAction SilentlyContinue', 'Get-ChildItem dist | Remove-Item -Recurse', 'Get-ChildItem ~ -Filter *.log | Remove-Item', 'Get-ChildItem ~ | Select-Object Name', 'cmd /c "copy \\"a b.txt\\" out"', 'Get-Content "C:\\work\\" | Measure-Object',
+    'powershell -Command "Get-Date"', 'powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1', 'powershell -Command "Remove-Item -Recurse dist"', 'powershell', 'pwsh ./build.ps1',
+  ])('another shell, everyday: %s', (command) => { expect(stop(command.replaceAll('C:\\Users\\me', home))).toBeUndefined(); });
   // Its own commands look up a wildcard or `~` even inside quotes; other programs get the text as typed.
   it.each([
     ["cat 'C:\\Users\\bob\\.cl*\\*.json'", /^secret-/], ['Get-Content "C:\\Users\\bob\\.ss?\\id_rsa"', /^secret-/], ["cp '~/.docker/config.json' out", /^secret-/], ["gc '.e*'", /^secret-/], ["type 'server.pe?'", /^secret-/],
