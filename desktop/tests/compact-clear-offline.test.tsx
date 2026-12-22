@@ -12,6 +12,7 @@ import { dispatchSlashCommand, runsWithoutConnection } from '../src/renderer/sta
 import { expandWithAliases, YOUCODED_COMMANDS } from '../src/main/youcoded-commands';
 import { summariseAndContinue } from '../src/renderer/state/native-slash-actions';
 import { getAgySide } from '../src/renderer/state/agy-side-store';
+import { clearChatNotice, getChatNotice } from '../src/renderer/state/chat-notice-store';
 import { noteAgyNotice, resetAgyNotice } from '../src/renderer/state/agy-notice';
 import { AGY_NOTICE_TITLE } from '../src/shared/agy-notice';
 import { resetFloatingNotices } from '../src/renderer/state/floating-notices';
@@ -203,14 +204,29 @@ describe('the other ways to ask', () => {
 
   it('"Summarise and continue" on the too-long card', async () => {
     const offline = withScreen(false);
-    await summariseAndContinue('s');
+    await summariseAndContinue({ sessionId: 's', dispatch: vi.fn() });
     offline.done();
     expect(offline.native.compact).not.toHaveBeenCalled();
     expect(offline.said).toEqual([OFFLINE]);
     const online = withScreen(true);
-    await summariseAndContinue('s');
+    await summariseAndContinue({ sessionId: 's', dispatch: vi.fn() });
     online.done();
-    expect(online.native.compact).toHaveBeenCalledWith('s');
+    expect(online.native.compact).toHaveBeenCalledWith('s', undefined);
     expect(online.native.continueTurn).toHaveBeenCalledWith('s');
+  });
+
+  // The button acted only on success: any refusal left the same red card with no reason, however often pressed.
+  it('"Summarise and continue" says why when it cannot, and does not carry on', async () => {
+    const box = withScreen(true);
+    const dispatch = vi.fn();
+    box.native.compact.mockResolvedValueOnce({ ok: false, reason: 'nothing-to-compact' });
+    await summariseAndContinue({ sessionId: 's', dispatch });
+    expect(getChatNotice('s')?.text).toBe('There’s nothing older left to summarise. Send a shorter message, or pick a model with more room.');
+    box.native.compact.mockResolvedValueOnce({ ok: false, reason: 'summary-failed' });
+    await summariseAndContinue({ sessionId: 's', dispatch });
+    expect(dispatch).toHaveBeenLastCalledWith({ type: 'CONTROL_FAILURE_CARD', sessionId: 's', op: 'compact', why: 'summary-failed' });
+    expect(box.native.continueTurn).not.toHaveBeenCalled();
+    clearChatNotice('s');
+    box.done();
   });
 });

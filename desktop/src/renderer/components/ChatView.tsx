@@ -990,7 +990,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                       : state.attentionState === 'error' && provider === 'native'
                         ? () => window.claude.native.continueTurn(sessionId)
                         : undefined}
-                    onSummarise={provider === 'native' ? () => { void summariseAndContinue(sessionId); } : undefined}
+                    onSummarise={provider === 'native' ? () => { void summariseAndContinue({ sessionId, dispatch, getSession: getSessionForRows }); } : undefined}
                     // Stop is ESC: the existing interrupt path, which already
                     // ends the turn cleanly and flushes the partial text to disk.
                     onStop={state.attentionState === 'stalled'
