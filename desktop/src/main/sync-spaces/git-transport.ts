@@ -222,6 +222,9 @@ const NON_FAST_FORWARD = /\[rejected\].*\((fetch first|non-fast-forward)\)|remot
 const excludeLineFor = (rel: string) => '/' + rel.replace(/[\\*?[\]!#]/g, '\\$&').replace(/ $/, '\\ ');
 const pathFromExcludeLine = (line: string) => line.slice(1).replace(/\\(.)/g, '$1');
 
+/** Something that never travels between devices: a shortcut (link), or a folder that is a git repository of its own. */
+export interface LeftOut { path: string; why: 'link' | 'repository' }
+
 export class GitTransport implements SyncTransport {
   private deviceName: string;
   private maxFileBytes: number;
@@ -245,11 +248,17 @@ export class GitTransport implements SyncTransport {
   private readonly oversizeLeavesSync: boolean;
   /** More lines for the private ignore list, beside DEFAULT_IGNORES (the Mesh leaves the app's own folders out of the Personal share). */
   private readonly extraIgnores: string[];
+  /** Mesh project files only: links and nested repositories are kept out of the history, so they never stop everything else (the other devices refuse an update that holds one). `repositories`: the folders already
+   *  left out, which stay out while they are still repositories even once files arriving from another device put entries under them. The GitHub path leaves this off. */
+  private readonly leaveOut?: { repositories: () => string[] };
+  /** What the last push left out (only with `leaveOut`). */
+  lastLeftOut: LeftOut[] = [];
   /** The over-limit files whose removal from the history was staged by the last push (read by the mesh carrier for the commit note). */
   lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[] }) {
+  constructor(opts: { deviceName: string; gitDirName?: string; neverPush?: boolean; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; onAuthRejected?: () => void; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean; extraIgnores?: string[]; leaveOut?: { repositories: () => string[] } }) {
+    this.leaveOut = opts.leaveOut;
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
     this.isSecret = opts.isSecret ?? isNeverSyncPath;
     // TEST-ONLY escape hatch: lets a test plant hooks / fault-injection config in the sync repo.
@@ -1104,8 +1113,11 @@ export class GitTransport implements SyncTransport {
    *  published stays published but frozen — its edits, and its local deletion,
    *  never go out (a propagated deletion would erase it on other devices). */
   private async stageAll(space: SyncSpace): Promise<ExecResult> {
+    // WHY before the add: a nested repository with no commit yet makes `add -A` fail altogether
+    const repos = this.leaveOut ? await this.excludeRepositories(space) : [];
     const add = await this.git(space, ['add', '-A']);
     if (add.code !== 0) return add;
+    if (this.leaveOut) await this.unstageLeftOut(space, repos);
     const staged = await this.git(space, ['diff', '--cached', '--name-only', '-z', '--no-renames']);
     this.assertLocalOk(space, 'diff', staged);
     const secret = staged.stdout.split('\0').filter((rel) => rel && this.isSecret(rel));
@@ -1121,6 +1133,41 @@ export class GitTransport implements SyncTransport {
       this.assertLocalOk(space, 'reset', reset);
     }
     return add;
+  }
+
+  /** Every nested repository in the folder, hidden from `add -A` through this history's private ignore list. */
+  private async excludeRepositories(space: SyncSpace): Promise<string[]> {
+    const file = path.join(this.gitDir(space), 'info', 'exclude');
+    const base = [...DEFAULT_IGNORES, ...this.extraIgnores];
+    await fs.promises.writeFile(file, base.join('\n') + '\n');
+    const others = await this.git(space, ['ls-files', '--others', '--exclude-standard', '-z']);
+    this.assertLocalOk(space, 'ls-files', others);
+    // git names a repository it would have to embed as a folder ("name/")
+    const found = others.stdout.split('\0').filter((p) => p.endsWith('/')).map((p) => p.slice(0, -1));
+    const known: string[] = [];
+    for (const dir of this.leaveOut!.repositories()) if (await fs.promises.lstat(path.join(space.root, dir, '.git')).then(() => true, () => false /* benign: no longer a repository */)) known.push(dir);
+    const repos = [...new Set([...found, ...known])];
+    if (repos.length) await fs.promises.writeFile(file, [...base, ...repos.map((r) => `${excludeLineFor(r)}/`)].join('\n') + '\n');
+    return repos;
+  }
+
+  /** After `add -A`: take links (and repositories an older history recorded as one entry) out of what would be committed, and put everything at or under a left-out name back to its last committed
+   *  state. WHY the last state and never a removal: a file or folder that turned into a shortcut must not reach the other devices as a deletion. */
+  private async unstageLeftOut(space: SyncSpace, repos: string[]): Promise<void> {
+    const links = async (): Promise<Map<string, LeftOut['why']>> => {
+      const listed = await this.git(space, ['ls-files', '-s', '-z']);
+      this.assertLocalOk(space, 'ls-files', listed);
+      const found = new Map<string, LeftOut['why']>();
+      for (const rec of listed.stdout.split('\0')) if (rec.startsWith('120000 ') || rec.startsWith('160000 ')) found.set(rec.slice(rec.indexOf('\t') + 1), rec.startsWith('1200') ? 'link' : 'repository');
+      return found;
+    };
+    const found = await links();
+    const held = [...new Set([...found.keys(), ...repos])];
+    for (let i = 0; i < held.length; i += 200) this.assertLocalOk(space, 'reset', await this.git(space, ['reset', '-q', '--', ...held.slice(i, i + 200)]));
+    // one an older history already holds stays in the index after the reset: it leaves the history (receivers never wrote it from here, and leave theirs alone)
+    const still = found.size ? [...(await links()).keys()] : [];
+    for (let i = 0; i < still.length; i += 200) this.assertLocalOk(space, 'rm', await this.git(space, ['rm', '--cached', '-q', '-f', '--', ...still.slice(i, i + 200)]));
+    this.lastLeftOut = [...[...found].map(([p, why]) => ({ path: p, why })), ...repos.filter((r) => !found.has(r)).map((p) => ({ path: p, why: 'repository' as const }))];
   }
 
   /** Save every local file the incoming remote could replace without git
