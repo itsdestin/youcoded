@@ -327,6 +327,8 @@ export function bridgeMethods(wire: BridgeWire) {
       setContextPreferences: (patch: Req<'native:set-context-preferences'>['patch']) => call('native:set-context-preferences', { patch }),
       getStepGuard: () => call('native:get-step-guard'),
       setStepGuard: (value: number | null) => call('native:set-step-guard', { value }),
+      getSpendPause: () => call('native:get-spend-pause'),
+      setSpendPause: (value: number | null) => call('native:set-spend-pause', { value }),
       sessionsList: () => call('native:sessions-list'),
       // The card's Stop button; {ok, reason} ends "Stopping…". Not gated on `supported`: a phone stops a command
       // running on the computer.
