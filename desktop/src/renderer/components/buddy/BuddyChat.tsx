@@ -11,6 +11,9 @@ import { useChromeMeasurements } from '../../hooks/useChromeMeasurements';
 import { AgyNoticeDeclined, createWithAgyNotice, type StartAnswer } from '../../state/agy-notice';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { BuddyWelcome } from './BuddyWelcome';
+import { announce } from '../../utils/announce';
+import { withReason } from '../../utils/ipc-error';
+import { agyErrorCopy, agyNoticeText } from '../../utils/agy-error-copy';
 import { BuddyResumeList } from './BuddyResumeList';
 import { OverlayPanel, Scrim } from '../overlays/Overlay';
 import { CloseChatPrompt } from '../CloseChatPrompt';
@@ -105,13 +108,21 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     return m;
   }, [summary]);
 
-  const createSession = useCallback(async (cwd: string, dangerous: boolean, model: string, provider?: import('../RuntimeBinding').Runtime, _newWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string): Promise<StartAnswer> => {
-    const info = await createWithAgyNotice(buildSessionCreateArgs({
-      // The buddy's forms offer Antigravity too.
-      name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : provider === 'antigravity' ? 'antigravity' : 'claude', model, skipPermissions: dangerous, binding, preset,
-    })).catch((e: unknown) => { if (e instanceof AgyNoticeDeclined) return 'declined' as const; throw e; });
-    if (info === 'declined') return 'declined'; // cancelled: the form comes back
-    if (info?.id) select(info.id);
+  const createSession = useCallback(async function create(cwd: string, dangerous: boolean, model: string, provider?: import('../RuntimeBinding').Runtime, _newWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string): Promise<StartAnswer> {
+    try {
+      const info = await createWithAgyNotice(buildSessionCreateArgs({
+        // The buddy's forms offer Antigravity too.
+        name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : provider === 'antigravity' ? 'antigravity' : 'claude', model, skipPermissions: dangerous, binding, preset,
+      }));
+      if (info?.id) select(info.id);
+    } catch (e) {
+      if (e instanceof AgyNoticeDeclined) return 'declined'; // cancelled: the form comes back
+      // The strip's menu has already closed, so the reason floats over the chat, as in the main window.
+      const agy = agyErrorCopy(e instanceof Error ? e.message : String(e));
+      announce(agy ? agyNoticeText(agy) : withReason('start the session', e), {
+        untilClosed: true, tone: 'error', action: { label: 'Try again', onClick: () => { void create(cwd, dangerous, model, provider, _newWindow, binding, preset); } },
+      });
+    }
     return undefined;
   }, [select]);
   // The main window's close question, and its "Don't show again": one click must not end a chat that may be mid-task.

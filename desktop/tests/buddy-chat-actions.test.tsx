@@ -21,6 +21,8 @@ vi.mock('../src/renderer/hooks/useChromeMeasurements', () => ({ useChromeMeasure
 vi.mock('../src/renderer/hooks/useStaleSends', () => ({ useStaleSends: () => {} }));
 vi.mock('../src/renderer/hooks/useBlockedSend', () => ({ useBlockedSend: () => ({ showBlockedSend: () => {} }) }));
 vi.mock('../src/renderer/components/buddy/useBuddyFeed', () => ({ useBuddyFeed: () => {} }));
+vi.mock('../src/renderer/state/theme-context', async (orig) => ({ ...(await orig<any>()), ThemeProvider: ({ children }: any) => <>{children}</> }));
+vi.mock('../src/renderer/components/AgyNoticeDialog', () => ({ AgyNoticeDialog: () => null }));
 vi.mock('../src/renderer/components/CloseChatPrompt', () => ({
   CloseChatPrompt: ({ chatId, name, onDismiss, onClose }: any) => (chatId ? (
     <div>close {name}?<button onClick={() => { onClose(chatId); onDismiss(); }}>yes close</button><button onClick={onDismiss}>keep</button></div>
@@ -31,6 +33,7 @@ vi.mock('../src/renderer/components/buddy/BuddyResumeList', () => ({
     <div>past chats<button onClick={() => onResumed('s2')}>pick past</button><button onClick={onCancel}>back</button></div>
   ),
 }));
+import { BuddyChatApp } from '../src/renderer/components/buddy/BuddyChatApp';
 import { BuddyChat } from '../src/renderer/components/buddy/BuddyChat';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
@@ -84,5 +87,18 @@ describe('buddy chat: closing a chat', () => {
     await press('strip close');
     expect(claude.session.destroy).toHaveBeenCalledTimes(2);
     expect(screen.queryByText('close One?')).toBeNull();
+  });
+});
+
+describe('buddy chat: a new chat that fails to start', () => {
+  it('says why, with Try again', async () => {
+    claude.session.create = vi.fn(async () => { throw new Error('That folder is no longer there: /w'); });
+    claude.buddy.onChatState = () => () => {};
+    render(<BuddyChatApp />);
+    await vi.waitFor(() => expect(screen.getByTestId('chatview')).toBeTruthy());
+    await press('strip create');
+    expect(screen.getByText('Couldn\'t start the session: That folder is no longer there: /w')).toBeTruthy();
+    await press('Try again');
+    expect(claude.session.create).toHaveBeenCalledTimes(2);
   });
 });
