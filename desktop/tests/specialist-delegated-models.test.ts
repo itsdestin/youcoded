@@ -1,5 +1,8 @@
 // DelegatedModels and resolveDelegatedBinding: the budget/frontier tiers and what a Task delegation runs on.
 // Real temp dirs.
+import { describe, it, expect, beforeEach } from 'vitest';
+import * as fs from 'fs'; import * as os from 'os'; import * as path from 'path';
+import { NativeHome } from '../src/main/native-home';
 import {
   DelegatedModels, resolveDelegatedBinding, resolveRequestedModel, DelegatedModelRefused,
   DelegatedModelUnavailable, delegatedModelsView,
@@ -220,4 +223,8 @@ describe('resolveRequestedModel — priority ordering', () => {
   // An explicit `model: "parent"` argument resolves to 'parent', never a lookup of a model named "parent".
   it('an explicit model: "parent" ARGUMENT resolves to \'parent\', not a specific-id lookup', () => {
     expect(resolveRequestedModel('parent', undefined)).toBe('parent');
-    // An explicit `model: "parent"` argument resolves to 'parent', never a lookup of a model named "parent".
+    // The arg still wins over a configured definition preference, exactly
+    // like the budget/frontier arg-wins-over-preference case above.
+    expect(resolveRequestedModel('parent', 'budget')).toBe('parent');
+  });
+});

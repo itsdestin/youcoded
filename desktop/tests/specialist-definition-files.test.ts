@@ -90,6 +90,8 @@ describe('loadPersonalDefinition', () => {
 
   // A blank `tools:` falls back to read-only plus a warning, not an explicit empty list (which would leave a
   // specialist that cannot even Read).
+  it('personal: a blank tools: line falls back to read-only + warning, not a silent empty list', () => {
+    const raw = '---\ndescription: Test.\ntools:\n---\nDo the thing.';
     const result = loadPersonalDefinition('/x/foo.md', raw);
     expect(result.ok).toBe(true);
     if (!result.ok) return;

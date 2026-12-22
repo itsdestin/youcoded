@@ -1,6 +1,8 @@
 // Child permission composition: the PARENT's decide with two caps (the definition's tool allowlist and its
 // charter) and the launch envelope, which turns the parent's "ask" into allow (consented at spawn). Strictest
 // wins.
+import { describe, it, expect, vi } from 'vitest';
+import { buildChildDecide } from '../src/main/harness/specialists/child-permissions';
 import { resolveSpecialist } from '../src/main/harness/specialists/registry';
 import type { PermissionDecision } from '../src/shared/permission-types';
 
