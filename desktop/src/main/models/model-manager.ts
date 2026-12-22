@@ -50,6 +50,8 @@ export class ModelManager extends EventEmitter {
     userDataDir: string,
     // totalVramBytes: undefined = detect, null = force RAM-only (tests).
     private opts: {
+      /** Where mount points live (a test seam); default is model-folders' MOUNT_CONTAINER. */
+      mountContainer?: RegExp;
       /** For tests. */
       fetchImpl?: typeof fetch; totalMemBytes?: number; totalVramBytes?: number | null;
       /** Test seam: the injected VRAM is shared system memory. */
