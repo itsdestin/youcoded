@@ -219,8 +219,6 @@
   "skills:get-curated-defaults",
   "skills:get-favorites",
   "skills:get-featured",
-  "skills:get-share-link",
-  "skills:import-from-link",
   "skills:install",
   "skills:list",
   "skills:list-marketplace",

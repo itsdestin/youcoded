@@ -3,7 +3,6 @@ import path from 'path';
 import os from 'os';
 import { scanSkills } from './skill-scanner';
 import { SkillConfigStore } from './skill-config-store';
-import { encodeSkillLink, decodeSkillLink } from './skill-share';
 import { installPlugin, uninstallPlugin, upgradePluginFromLocal, readPinMarker, materializePinnedSource, readPluginVersion, isPluginInstalled, marketplaceCacheDir, sweepStaleUpgradeDirs, type InstallResult, upgradePluginFromGit } from './plugin-installer';
 import { pluginInstallDir, YOUCODED_PLUGINS_DIR, listInstalledPluginDirs } from './claude-code-registry';
 import { PluginOffSwitch, BLOCKED_MESSAGE, turnedOffDir, detachPluginExtras } from './plugin-blocklist';
@@ -681,66 +680,6 @@ export class LocalSkillProvider {
       }
     }
     return results;
-  }
-
-  async generateShareLink(id: string): Promise<string> {
-    const installed = await this.getInstalled();
-    const skill = installed.find(s => s.id === id);
-    if (!skill) throw new Error(`Skill not found: ${id}`);
-    if (skill.visibility === 'private') throw new Error('Cannot share a private skill');
-
-    if (skill.type === 'prompt') {
-      return encodeSkillLink({
-        v: 1,
-        type: 'prompt',
-        displayName: skill.displayName,
-        description: skill.description,
-        prompt: skill.prompt,
-        category: skill.category,
-        author: skill.author,
-      });
-    } else {
-      return encodeSkillLink({
-        v: 1,
-        type: 'plugin',
-        name: skill.id,
-        displayName: skill.displayName,
-        description: skill.description,
-        repoUrl: skill.repoUrl,
-        author: skill.author,
-      });
-    }
-  }
-
-  async importFromLink(url: string): Promise<SkillEntry> {
-    const payload = decodeSkillLink(url);
-    if (!payload) throw new Error('Invalid share link');
-
-    if (payload.type === 'prompt') {
-      // Validate and sanitize input from untrusted URL
-      const validCategories = ['personal', 'work', 'development', 'admin', 'other'] as const;
-      const category = validCategories.includes(payload.category as typeof validCategories[number])
-        ? (payload.category as SkillEntry['category'])
-        : 'other';
-      const displayName = String(payload.displayName || 'Imported Skill').slice(0, 100);
-      const description = String(payload.description || '').slice(0, 500);
-      const prompt = String(payload.prompt || '').slice(0, 2000);
-      if (!prompt) throw new Error('Share link contains no prompt');
-
-      return this.configStore.createPromptSkill({
-        displayName,
-        description,
-        prompt,
-        category,
-        source: 'marketplace',
-        type: 'prompt',
-        visibility: 'shared',
-        author: String(payload.author || '').slice(0, 100) || undefined,
-        installedAt: new Date().toISOString(),
-      } as Omit<SkillEntry, 'id'>);
-    } else {
-      throw new Error('Plugin import from link not yet implemented');
-    }
   }
 
   // --- Migration ---

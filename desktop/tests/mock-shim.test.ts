@@ -555,9 +555,6 @@ describe('proxy semantics', () => {
       // 2026-08-25; `theme.marketplace.detail` is still an unimplemented sibling.
       await expect(c.theme.marketplace.detail()).resolves.toEqual([]);
       await expect(c.a.b.c.d()).resolves.toEqual([]);
-      // `skills.getShareLink` got a real impl (ShareSheet's mount-time call,
-      // 2026-09-26) — it now returns a real string, not the catch-all's `[]`.
-      await expect(c.skills.getShareLink('civic-report')).resolves.toBe('https://youcoded.app/skill/civic-report');
       // And the fixture-backed nested member returns real rows, not the catch-all.
       await expect(c.theme.marketplace.list()).resolves.toContainEqual(expect.objectContaining({ slug: 'meadow-mist' }));
       // And the hand-written members of that same namespace still work.

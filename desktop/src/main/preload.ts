@@ -59,8 +59,6 @@ const IPC = {
   SKILLS_GET_CHIPS: 'skills:get-chips',
   SKILLS_SET_CHIPS: 'skills:set-chips',
   SKILLS_PUBLISH: 'skills:publish',
-  SKILLS_GET_SHARE_LINK: 'skills:get-share-link',
-  SKILLS_IMPORT_FROM_LINK: 'skills:import-from-link',
   SKILLS_GET_CURATED_DEFAULTS: 'skills:get-curated-defaults',
   SKILLS_GET_FEATURED: 'skills:get-featured',
   INTEGRATIONS_LIST: 'integrations:list',
@@ -1342,8 +1340,6 @@ contextBridge.exposeInMainWorld('claude', {
     getChips: (): Promise<any[]> => ipcRenderer.invoke(IPC.SKILLS_GET_CHIPS),
     setChips: (chips: any[]): Promise<void> => ipcRenderer.invoke(IPC.SKILLS_SET_CHIPS, { chips }),
     publish: (id: string): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_PUBLISH, { id }),
-    getShareLink: (id: string): Promise<string> => ipcRenderer.invoke(IPC.SKILLS_GET_SHARE_LINK, { id }),
-    importFromLink: (encoded: string): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_IMPORT_FROM_LINK, { encoded }),
     getCuratedDefaults: (): Promise<string[]> => ipcRenderer.invoke(IPC.SKILLS_GET_CURATED_DEFAULTS),
     getFeatured: (): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_GET_FEATURED),
     // Phase 3b: update an already-installed plugin

@@ -2384,8 +2384,6 @@ export function installShim(): void {
       getChips: () => invoke('skills:get-chips'),
       setChips: (chips: any[]) => invoke('skills:set-chips', { chips }),
       publish: (id: string) => invoke('skills:publish', { id }),
-      getShareLink: (id: string) => invoke('skills:get-share-link', { id }),
-      importFromLink: (encoded: string) => invoke('skills:import-from-link', { encoded }),
       getCuratedDefaults: () => invoke('skills:get-curated-defaults'),
       getFeatured: () => invoke('skills:get-featured'),
       // Phase 3b: update a plugin (re-installs at the same path)

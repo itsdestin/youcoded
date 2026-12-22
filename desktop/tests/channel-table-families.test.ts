@@ -339,7 +339,7 @@ describe('skills, marketplace, theme-marketplace and first-run: every channel is
   it('every name in the contract has a table entry', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v));
-    expect(names.length).toBe(45); // 15 skills + 11 marketplace + 9 theme-marketplace + 10 first-run; a new one must be decided here
+    expect(names.length).toBe(43); // 13 skills + 11 marketplace + 9 theme-marketplace + 10 first-run; a new one must be decided here
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
   it('exactly these are open to a phone (what a phone could do before, plus the abilities opened on request); everything else is refused', () => {
@@ -351,8 +351,8 @@ describe('skills, marketplace, theme-marketplace and first-run: every channel is
       // R6-3: the install-count report and the Report button
       'marketplace:install', 'marketplace:report', 'marketplace:report-item',
       'skills:get-chips', 'skills:get-curated-defaults',
-      'skills:get-favorites', 'skills:get-featured', 'skills:get-share-link',
-      'skills:import-from-link', 'skills:install', 'skills:list', 'skills:list-marketplace', 'skills:publish',
+      'skills:get-favorites', 'skills:get-featured',
+      'skills:install', 'skills:list', 'skills:list-marketplace', 'skills:publish',
       'skills:search', 'skills:set-chips', 'skills:set-favorite', 'skills:uninstall',
       // R6-3: the Update button
       'skills:update',

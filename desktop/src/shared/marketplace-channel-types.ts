@@ -31,8 +31,6 @@ export interface MarketplaceChannelTypes {
   'skills:get-chips': { request: void; response: ChipConfig[] };
   'skills:set-chips': { request: { chips: ChipConfig[] }; response: void };
   'skills:publish': { request: { id: string }; response: { prUrl: string } };
-  'skills:get-share-link': { request: { id: string }; response: string };
-  'skills:import-from-link': { request: { encoded: string }; response: SkillEntry };
   'skills:get-curated-defaults': { request: void; response: string[] };
   'skills:get-featured': { request: void; response: SkillFeatured };
   'skills:update': { request: { id: string }; response: SkillUpdateResult };
@@ -87,8 +85,6 @@ export interface SkillsBridge {
   getChips: () => Promise<import('./types').ChipConfig[]>;
   setChips: (chips: import('./types').ChipConfig[]) => Promise<void>;
   publish: (id: string) => Promise<{ prUrl: string }>;
-  getShareLink: (id: string) => Promise<string>;
-  importFromLink: (encoded: string) => Promise<import('./types').SkillEntry>;
   getCuratedDefaults: () => Promise<string[]>;
   getFeatured: () => Promise<C['skills:get-featured']['response']>;
   update: (id: string) => Promise<C['skills:update']['response']>;

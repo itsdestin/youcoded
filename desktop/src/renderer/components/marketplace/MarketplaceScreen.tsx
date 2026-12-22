@@ -70,7 +70,7 @@ interface Props {
   // Phase 2 redesign — jump to Your library without round-tripping through
   // the command drawer. Optional so the screen still renders standalone.
   onOpenLibrary?(): void;
-  // ShareSheet (link/QR) is owned by App.tsx so it layers above this screen.
+  // ShareSheet is owned by App.tsx so it layers above this screen.
   // Threaded down to the detail overlay via these callbacks.
   onOpenShareSheet?(skillId: string): void;
   onOpenThemeShare?(themeSlug: string): void;

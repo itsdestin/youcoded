@@ -91,8 +91,6 @@ export const IPC = {
   SKILLS_GET_CHIPS: 'skills:get-chips',
   SKILLS_SET_CHIPS: 'skills:set-chips',
   SKILLS_PUBLISH: 'skills:publish',
-  SKILLS_GET_SHARE_LINK: 'skills:get-share-link',
-  SKILLS_IMPORT_FROM_LINK: 'skills:import-from-link',
   SKILLS_GET_CURATED_DEFAULTS: 'skills:get-curated-defaults',
   // Marketplace redesign Phase 1: featured (hero/rails) for the redesigned
   // discovery UI.

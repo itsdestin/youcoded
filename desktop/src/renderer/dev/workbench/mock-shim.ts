@@ -4079,9 +4079,6 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       return [...skillFavourites];
     },
     getFeatured: async () => (marketplaceEmpty ? { hero: [], rails: [] } : JSON.parse(JSON.stringify(FEATURED))),
-    // ShareSheet's mount-time call: left to the catch-all, it resolves `[]`
-    // (truthy), and the QR code renders garbage instead of a real-looking link.
-    getShareLink: async (id: string) => `https://youcoded.app/skill/${id}`,
   };
   // fs:read-head — the first bytes of an attached file, for the composer's
   // attachment cards. Canned per file kind so the screenshot rig sees a REAL

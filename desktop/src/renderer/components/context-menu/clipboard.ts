@@ -3,7 +3,7 @@
 // navigator.clipboard requires a secure context (https / localhost). The remote
 // browser access mode serves the UI over plain http to a LAN/Tailscale IP, where
 // the async Clipboard API is unavailable — so writes fall back to a hidden
-// textarea + execCommand('copy'), the same fallback ShareSheet.tsx already uses.
+// textarea + execCommand('copy').
 
 export async function copyText(text: string): Promise<boolean> {
   try {
