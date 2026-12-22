@@ -74,6 +74,7 @@ export const IPC = {
   SKILLS_PUBLISH: 'skills:publish',
   SKILLS_GET_CURATED_DEFAULTS: 'skills:get-curated-defaults',
   SKILLS_GET_FEATURED: 'skills:get-featured',
+  SKILLS_UPDATES: 'skills:updates',
   INTEGRATIONS_LIST: 'integrations:list',
   INTEGRATIONS_INSTALL: 'integrations:install',
   INTEGRATIONS_UNINSTALL: 'integrations:uninstall',

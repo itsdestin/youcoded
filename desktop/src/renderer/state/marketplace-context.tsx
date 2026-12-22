@@ -25,6 +25,7 @@ import { isBundledPlugin } from '../../shared/bundled-plugins';
 import { isHiddenMaker, useHiddenMakers } from './hidden-makers';
 import { themeFingerprint, themeFilesChanged } from '../../shared/theme-fingerprint';
 import { hasUpdate } from '../../shared/update-available';
+import { refreshUpdates } from './updates-store';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -271,6 +272,8 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       setThemeFavoritesState(arr(themeFavs));
       if (pkgs !== PACKAGES_UNREAD) setPackages((pkgs as Record<string, PackageInfo>) || {});
       setFeatured((feat && typeof feat === 'object') ? feat : { hero: [], rails: [] });
+      void refreshUpdates(true); // the counts follow whatever this load saw
+      loadedAt.current = Date.now();
     } catch (err: any) {
       if (gen !== fetchGeneration.current) return;
       setError(err?.message || 'Failed to load marketplace data');
@@ -278,6 +281,14 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       if (gen === fetchGeneration.current) setLoading(false);
     }
   }, []);
+
+  // An open app looks again when its window comes back, at most hourly.
+  const loadedAt = useRef(0);
+  useEffect(() => {
+    const onFocus = () => { if (demanded.current && Date.now() - loadedAt.current > 60 * 60 * 1000) void fetchAll(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [fetchAll]);
 
   const ensureLoaded = useCallback(() => {
     if (demanded.current) return;

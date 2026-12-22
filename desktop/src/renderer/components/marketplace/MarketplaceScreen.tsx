@@ -28,6 +28,8 @@ import { platformDisplayName } from "../../../shared/platform-display";
 import type { SkillEntry } from "../../../shared/types";
 import type { ThemeRegistryEntryWithStatus } from "../../../shared/theme-marketplace-types";
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
+import { useUpdates } from "../../state/updates-store";
+import UpdateCount from "./UpdateCount";
 
 import { IntegrationDetailOverlay, type IntegrationCardItem } from "./IntegrationDetailOverlay";
 import { announceFailed } from '../../utils/announce';
@@ -71,6 +73,7 @@ export default function MarketplaceScreen({
 }: Props) {
   const phonePage = usePhoneLayout();
   const mp = useMarketplace();
+  const updates = useUpdates();
   // Without community totals the chips vanish, which reads as "nobody installed anything", so
   // a load error is shown.
   const stats = useMarketplaceStats();
@@ -403,7 +406,7 @@ export default function MarketplaceScreen({
               size="lg"
               type="button"
               onClick={onOpenLibrary}
-              className="panel-glass py-1"
+              className="panel-glass py-1 relative"
               aria-label="Open your library"
               title="Your library"
             >
@@ -411,6 +414,7 @@ export default function MarketplaceScreen({
               <span className="sm:hidden inline-flex p-0.5" aria-hidden>
                 <LibraryIcon className="w-4.5 h-4.5" />
               </span>
+              <UpdateCount count={updates.length} />
             </Button>
           )}
         </div>

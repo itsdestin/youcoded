@@ -7,6 +7,7 @@ import { SkillConfigStore } from './skill-config-store';
 import { installPlugin, uninstallPlugin, upgradePluginFromLocal, readPinMarker, materializePinnedSource, readPluginVersion, isPluginInstalled, marketplaceCacheDir, sweepStaleUpgradeDirs, type InstallResult, upgradePluginFromGit } from './plugin-installer';
 import { pluginInstallDir } from './claude-code-registry';
 import { folderHash, readGitHead } from './plugin-files';
+import { abilityList, hasUpdate, type ItemUpdate } from '../shared/update-available';
 import { PluginOffSwitch, BLOCKED_MESSAGE, turnedOffDir, detachPluginExtras } from './plugin-blocklist';
 import { reconcileHooks } from './hook-reconciler';
 import { reconcileMcp } from './mcp-reconciler';
@@ -164,6 +165,28 @@ export class LocalSkillProvider {
     return [...installed, ...marketplaceOnly];
   }
 
+  // --- Updates ---
+
+  /** Installed plugins and prompts with a newer version listed (themes are added by the caller). */
+  async listUpdates(): Promise<ItemUpdate[]> {
+    const blocked = await this.offSwitch.getList();
+    const installed = Object.entries(this.configStore.getPackages())
+      .filter(([id, pkg]) => !id.startsWith('theme:') && !isBundledPlugin(id) && !blocked.has(id) && !pkg.turnedOff);
+    if (installed.length === 0) return [];
+    const index = new Map((await this.fetchIndex()).map((e) => [e.id, e]));
+    const out: ItemUpdate[] = [];
+    for (const [id, pkg] of installed) {
+      const entry = index.get(id);
+      if (!entry || !hasUpdate(entry, pkg)) continue;
+      const dir = pkg.components.find((c) => c.type === 'plugin')?.path;
+      const changed = !!dir && !!pkg.filesHash && folderHash(dir) !== pkg.filesHash;
+      // Nothing recorded (installed before this): we cannot tell what is new, so say all of it once.
+      const abilities = abilityList(entry.catalog?.capabilities).filter((a) => !pkg.abilities?.includes(a));
+      out.push({ id, name: entry.displayName, kind: 'skill', ...(changed ? { changed } : {}), ...(abilities.length ? { abilities } : {}) });
+    }
+    return out;
+  }
+
   // --- Local state ---
 
   async getInstalled(): Promise<SkillEntry[]> {
@@ -294,6 +317,7 @@ export class LocalSkillProvider {
         ...(result.status === 'installed' && result.commit ? { commit: result.commit } : {}),
         ...(marketplaceEntry.catalog?.sourceTree ? { tree: marketplaceEntry.catalog.sourceTree } : {}),
         filesHash: folderHash(pluginInstallDir(id)) || undefined,
+        abilities: abilityList(marketplaceEntry.catalog?.capabilities),
         components: [{
           type: 'plugin',
           // New install location under our Claude Code marketplace root —
@@ -394,7 +418,7 @@ export class LocalSkillProvider {
       // WHY stamps only when files were rewritten: otherwise a no-op clears the Update badge.
       this.configStore.updatePackageVersion(id, newVersion || '1.0.0', landedCommit,
         result.status === 'installed' || keptCopy !== undefined || gitUpgradeCommit !== undefined || marketplaceEntry.sourceType === 'local'
-          ? { tree: marketplaceEntry.catalog?.sourceTree, filesHash: folderHash(installDir) || undefined }
+          ? { tree: marketplaceEntry.catalog?.sourceTree, filesHash: folderHash(installDir) || undefined, abilities: abilityList(marketplaceEntry.catalog?.capabilities) }
           : {});
       this.installedCache = null;
       this.onCacheInvalidated();

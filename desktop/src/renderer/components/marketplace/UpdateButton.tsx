@@ -6,6 +6,8 @@ import React, { useState } from "react";
 import { useMarketplace } from "../../state/marketplace-context";
 import { Button, FieldError } from "../ui";
 import { Tooltip } from '../ui';
+import { useUpdates } from '../../state/updates-store';
+import UpdateAskDialog, { announceKept } from './UpdateAskDialog';
 
 // No guessed cause (docs/error-message-standards.md).
 const NO_REASON = "Update failed. No reason was reported.";
@@ -23,14 +25,25 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
   const [updating, setUpdating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // An update that adds an ability, or would replace the person's own changes, asks first.
+  const info = useUpdates().find((u) => u.id === id && u.kind === kind);
+  const [asking, setAsking] = useState(false);
+
   const run = async (e: React.MouseEvent) => {
     e.stopPropagation();
     if (updating) return;
+    if (info?.changed || info?.abilities?.length) { setAsking(true); return; }
+    await apply();
+  };
+
+  const apply = async () => {
+    setAsking(false);
     setUpdating(true);
     setError(null);
     try {
       const result: any = await mp.update(id, kind);
       if (result && result.ok === false) setError(result.error || NO_REASON);
+      else if (result?.keptCopy) announceKept(info?.name ?? id);
     } catch (err: any) {
       // Repeat it beside the pressed button.
       setError(err?.message || NO_REASON);
@@ -69,6 +82,7 @@ export default function UpdateButton({ id, kind, variant = "pill", block = false
           </button>
         </Tooltip>
       )}
+      {asking && info && <UpdateAskDialog update={info} onUpdate={() => { void apply(); }} onClose={() => setAsking(false)} />}
       {error && (
         <FieldError as="span" size="2xs" className={block ? "break-words" : "text-right max-w-[16rem] break-words"}>
           {error}

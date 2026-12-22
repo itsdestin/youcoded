@@ -3,10 +3,15 @@
 import { IPC } from '../../shared/backend-contract';
 import { isBundledPlugin } from '../../shared/bundled-plugins';
 import type { LocalSkillProvider } from '../skill-provider';
+import type { ItemUpdate } from '../../shared/update-available';
 import type { SessionManager } from '../session-manager';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
-interface SkillsDeps { skillProvider: LocalSkillProvider; sessionManager: Pick<SessionManager, 'broadcastReloadPlugins'> }
+interface SkillsDeps {
+  skillProvider: LocalSkillProvider;
+  sessionManager: Pick<SessionManager, 'broadcastReloadPlugins'>;
+  themeUpdates?: () => Promise<ItemUpdate[]>;
+}
 let deps: SkillsDeps | null = null;
 
 /** Called once by registerIpcHandlers with the provider and session manager it was given. */
@@ -59,6 +64,15 @@ export const skillsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.SKILLS_PUBLISH, kind: 'handle', handler: ({ id }) => skillsDeps().skillProvider.publish(id) }),
   defineChannel({ name: IPC.SKILLS_GET_CURATED_DEFAULTS, kind: 'handle', handler: () => skillsDeps().skillProvider.getCuratedDefaults() }),
   defineChannel({ name: IPC.SKILLS_GET_FEATURED, kind: 'handle', handler: () => skillsDeps().skillProvider.getFeatured() }),
+  defineChannel({
+    name: IPC.SKILLS_UPDATES, kind: 'handle',
+    handler: async () => {
+      const { skillProvider, themeUpdates } = skillsDeps();
+      // An unreadable theme list must not hide the plugin updates.
+      const themes = await themeUpdates?.().catch(() => []) ?? [];
+      return { updates: [...await skillProvider.listUpdates(), ...themes] };
+    },
+  }),
   // Open to a phone on purpose: it takes only a skill id, looked up on the computer.
   defineChannel({
     name: IPC.SKILLS_UPDATE, kind: 'handle',

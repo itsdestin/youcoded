@@ -297,7 +297,7 @@ export function registerIpcHandlers(
 
   // The shared config store: theme installs are recorded for update tracking.
   const themeMarketplace = new ThemeMarketplaceProvider(skillProvider.configStore);
-  bindSkillsDeps({ skillProvider, sessionManager });
+  bindSkillsDeps({ skillProvider, sessionManager, themeUpdates: () => themeMarketplace.listUpdates() });
   bindThemeMarketplace(themeMarketplace);
   // Integrations install as plugins, so it needs the marketplace lookup.
   const integrationInstaller = new IntegrationInstaller({

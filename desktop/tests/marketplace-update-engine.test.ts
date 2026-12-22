@@ -176,3 +176,15 @@ describe('recovery after a kill mid-swap', () => {
     expect(fs.readdirSync(plugins())).toEqual([]);
   });
 });
+
+describe('the list of waiting updates', () => {
+  it('names what has changed, and marks edits and new abilities', async () => {
+    const entry = listed('x', { catalog: { sourceCommit: SHA_B, capabilities: [{ kind: 'network', label: 'Connects to the internet' }, { kind: 'adds', label: 'Adds 1 skill' }] } });
+    const p = await provider([entry, listed('y')]);
+    await p.install('x'); await p.install('y');
+    p.configStore.updatePackageVersion('x', '1.0.0', SHA_A, { abilities: [] });
+    fs.writeFileSync(path.join(plugins(), 'x', 'MINE.txt'), 'mine');
+
+    expect(await p.listUpdates()).toEqual([{ id: 'x', name: 'x', kind: 'skill', changed: true, abilities: ['Connects to the internet'] }]);
+  });
+});

@@ -17,6 +17,7 @@ import MarketplaceDetailOverlay, {
 import type { SkillEntry } from "../../../shared/types";
 import { plainMessage } from "../../utils/ipc-error";
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
+import UpdateAll from '../marketplace/UpdateAll';
 
 interface Props {
   onExit(): void;
@@ -90,11 +91,6 @@ export default function LibraryScreen({
   const browseAction = onOpenMarketplace
     ? { label: 'Browse the Marketplace', onClick: onOpenMarketplace }
     : undefined;
-
-  // If the user is on the updates tab and updates drop to zero, fall back to skills.
-  useEffect(() => {
-    if (tab === 'updates' && updateCount === 0) setTab('skills');
-  }, [tab, updateCount]);
 
   // ── per-item render helpers ────────────────────────────────────────────────
 
@@ -226,7 +222,8 @@ export default function LibraryScreen({
               id: 'themes',
               label: <SegmentedTabLabel icon={<PaletteIcon />} text="Themes" count={installedThemeCount} active={tab === 'themes'} />,
             },
-            ...(updateCount > 0 ? [{ id: 'updates', label: `Updates · ${updateCount}` }] : []),
+            // Always present, so "am I up to date?" has a place to look.
+            { id: 'updates', label: updateCount > 0 ? `Updates · ${updateCount}` : 'Updates' },
           ]}
         />
       </div>
@@ -285,7 +282,7 @@ export default function LibraryScreen({
 
         {/* Updates tab — all update-available items (skills + themes) in one list. */}
         {tab === 'updates' && (
-          <Section title="Updates available" empty="Nothing to update.">
+          <Section title="Updates available" empty="Everything is up to date." header={updateCount > 1 ? <UpdateAll /> : undefined}>
             {[
               ...mp.installedSkills.filter(s => !!mp.updateAvailable[s.id]),
               ...mp.themeEntries.filter(t => !!mp.updateAvailable[t.slug]),
@@ -314,9 +311,11 @@ export default function LibraryScreen({
   );
 }
 
-function Section({ title, empty, action, children }: {
+function Section({ title, empty, action, header, children }: {
   title: string;
   empty: string;
+  // Sits at the right of the title ("Update all").
+  header?: React.ReactNode;
   // Optional button under the empty message (Installed sections offer "Browse
   // the Marketplace"; Favorites sections have nothing to offer, so none).
   action?: { label: string; onClick: () => void };
@@ -327,7 +326,10 @@ function Section({ title, empty, action, children }: {
   return (
     <section>
       {/* text-base, matching the Projects view's TabHeading. */}
-      <h2 className="text-base font-medium text-fg px-1 mb-2">{title}</h2>
+      <div className="flex flex-wrap items-start justify-between gap-2 px-1 mb-2">
+        <h2 className="text-base font-medium text-fg">{title}</h2>
+        {header}
+      </div>
       {hasContent ? children : <EmptyState message={empty} action={action} />}
     </section>
   );

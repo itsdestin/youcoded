@@ -1,5 +1,6 @@
 // Request/response rows of the skills:*, marketplace:*, theme-marketplace:* and first-run:* channels; ChannelTypes extends
 // these.
+import type { ItemUpdate } from './update-available';
 import type { ApiResult } from './account-types';
 import type { SkillEntry, SkillFilters, ChipConfig } from './types';
 import type {
@@ -28,6 +29,7 @@ export interface MarketplaceChannelTypes {
   'skills:publish': { request: { id: string }; response: { prUrl: string } };
   'skills:get-curated-defaults': { request: void; response: string[] };
   'skills:get-featured': { request: void; response: SkillFeatured };
+  'skills:updates': { request: void; response: { updates: ItemUpdate[] } };
   'skills:update': { request: { id: string }; response: SkillUpdateResult };
   // marketplace:* — packages, the file viewer and the signed-in writes.
   'marketplace:get-packages': { request: void; response: MarketplacePackages };
@@ -78,6 +80,7 @@ export interface SkillsBridge {
   publish: (id: string) => Promise<{ prUrl: string }>;
   getCuratedDefaults: () => Promise<string[]>;
   getFeatured: () => Promise<C['skills:get-featured']['response']>;
+  updates: () => Promise<C['skills:updates']['response']>;
   update: (id: string) => Promise<C['skills:update']['response']>;
 }
 

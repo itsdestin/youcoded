@@ -13,7 +13,9 @@ import { THEMES_DIR, listUserThemes, userThemeManifest } from './theme-watcher';
 import { synthesizeLocalThemeEntries, type LocalThemeRecord } from './local-theme-synthesizer';
 import { generateThemePreview } from './theme-preview-generator';
 import { SkillConfigStore } from './skill-config-store';
-import { themeFingerprint } from '../shared/theme-fingerprint';
+import { themeFingerprint, themeFilesChanged } from '../shared/theme-fingerprint';
+import { isNewerVersion } from '../shared/version-compare';
+import type { ItemUpdate } from '../shared/update-available';
 import { folderHash, marketplaceHome } from './plugin-files';
 import { formatBytes } from '../shared/format-bytes';
 
@@ -268,6 +270,20 @@ export class ThemeMarketplaceProvider {
     } catch (err: any) {
       return { status: 'failed', error: err?.message ?? 'Unknown error' };
     }
+  }
+
+  /** Installed themes with a newer version or changed files in the store. */
+  async listUpdates(): Promise<ItemUpdate[]> {
+    const packages = this.configStore?.getPackages() ?? {};
+    if (!Object.keys(packages).some((k) => k.startsWith('theme:'))) return [];
+    const out: ItemUpdate[] = [];
+    for (const theme of (await this.fetchRegistry()).themes) {
+      const pkg = packages[`theme:${theme.slug}`];
+      if (!pkg || !(isNewerVersion(pkg.version, theme.version) || themeFilesChanged(pkg.themeFingerprint, themeFingerprint(theme)))) continue;
+      const changed = !!pkg.filesHash && folderHash(path.join(THEMES_DIR, theme.slug)) !== pkg.filesHash;
+      out.push({ id: theme.slug, name: theme.name, kind: 'theme', ...(changed ? { changed } : {}) });
+    }
+    return out;
   }
 
   // Re-downloads over the same folder; the person's config is not touched.

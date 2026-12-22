@@ -206,7 +206,7 @@ export class SkillConfigStore {
 
   // Pass `commit` ONLY when files were actually replaced, or the update badge clears on old code.
   // Omitting it keeps the stored one.
-  updatePackageVersion(id: string, newVersion: string, commit?: string, stamps: { tree?: string; filesHash?: string } = {}): void {
+  updatePackageVersion(id: string, newVersion: string, commit?: string, stamps: { tree?: string; filesHash?: string; abilities?: string[] } = {}): void {
     const config = this.load();
     const pkg = config.packages?.[id];
     if (!pkg) return;
@@ -214,6 +214,7 @@ export class SkillConfigStore {
     if (commit) pkg.commit = commit;
     if (stamps.tree) pkg.tree = stamps.tree;
     if (stamps.filesHash) pkg.filesHash = stamps.filesHash;
+    if (stamps.abilities) pkg.abilities = stamps.abilities;
     this.save();
   }
 

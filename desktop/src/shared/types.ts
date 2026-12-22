@@ -796,6 +796,8 @@ export interface PackageInfo {
   filesHash?: string;
   // Themes: the files the install wrote, so an update can remove the ones the new version dropped.
   themeFiles?: string[];
+  // What the listing said it could do at install (abilityList), so an update that adds one asks first.
+  abilities?: string[];
   // Plugin off-switch: turned off as unsafe; folder held aside and settings kept (plugin-blocklist.ts).
   turnedOff?: boolean;
   // 'pending': synced in config but not installed on this device.

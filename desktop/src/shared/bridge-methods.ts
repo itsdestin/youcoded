@@ -78,6 +78,7 @@ export function bridgeMethods(wire: BridgeWire) {
       publish: (id: string) => call('skills:publish', { id }),
       getCuratedDefaults: (): Promise<string[]> => call('skills:get-curated-defaults'),
       getFeatured: () => call('skills:get-featured'),
+      updates: () => call('skills:updates'),
       update: (id: string) => call('skills:update', { id }, INSTALL),
     },
     commands: {
