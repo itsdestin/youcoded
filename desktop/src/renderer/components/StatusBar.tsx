@@ -1343,7 +1343,8 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
           }>
         <button
           onClick={() => setUpdatePanelOpen(true)}
-          className={`px-1.5 py-0.5 rounded-sm border cursor-pointer transition-colors hidden sm:inline-flex ${
+          // A narrow screen has no room for a version number, but a waiting update is the notice (card #314).
+          className={`px-1.5 py-0.5 rounded-sm border cursor-pointer transition-colors ${updateStatus.update_available ? 'inline-flex' : 'hidden sm:inline-flex'} ${
             updateStatus.update_available
               // steps(16): the glow runs for days until the user updates, in always-visible chrome; a smooth ease
               // presents at the full refresh rate (~30% of a core at 180Hz). Reduced effects stops the pulse and
