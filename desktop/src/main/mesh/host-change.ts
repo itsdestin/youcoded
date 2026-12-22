@@ -86,23 +86,11 @@ export class HostChange {
     }
     return best;
   }
-  /** "Continue here" / the chip: make THIS device the host. The point is this device's last finished reply of the host's copy. Throws by name when it must not. */
-  async takeOver(chat: string, o: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: FinalCopy; finalWaitMs?: number } = {}): Promise<string> {
-    const d = await this.decision(chat);
-    const mv = d.versions[d.main];
-    if (!mv || mv.deleted) throw new Error('no-such-chat');
-    // rule 5: a device refuses to take over a chat that cannot settle yet
-    if (mv.pending) throw new Error('checking');
-    if (mv.host === this.#self) throw new Error('already-host');
-    const entries = await this.#d.ctl.entries(chat);
-    const hostEntries = entries.filter((e) => (e.body?.kind === 'claim' || e.body?.kind === 'takeover') && d.isReady(e.idHex));
-    const named = new Set(hostEntries.flatMap((e) => (e.body?.kind === 'takeover' ? e.body.parent : [])));
-    const ownHost = (e: ParsedEntry): boolean => (e.body?.kind === 'claim' ? e.body.host : e.body?.kind === 'takeover' ? e.body.to : '') === this.#self;
-    // rule 4: the host entry taken over, and every host entry of this device that is still a tip
-    const parent = [...new Set([...(mv.hostEntry ? [mv.hostEntry] : []), ...hostEntries.filter((e) => ownHost(e) && !named.has(e.idHex)).map((e) => e.idHex)])].sort();
+  /** Which of the holder's copies a takeover takes its point from, with what bounds that point. Waits for a named or sealed head; throws by name when there is nothing to take. */
+  async #copyToTakeFrom(chat: string, mv: { host?: unknown; hostEntry?: string | null }, entries: ParsedEntry[], o: { reason?: string; final?: FinalCopy; finalWaitMs?: number }): Promise<{ copy: Copy; sealed: number | null; handed: number | null }> {
     // the takeover point: the last finished reply of the host's copy in THIS device's store
-    let atLines = 0; let atHash = ZERO;
     const hostHex = typeof mv.host === 'string' ? mv.host : null;
+    const hostBody = mv.hostEntry ? entries.find((e) => e.idHex === mv.hostEntry)?.body : null;
     // WHY the host's NEWEST (longest) copy, not "the first copy by that device" (run 10) and not "the copy its takeover made" (run 11: a host whose runtime file stopped being a pure extension holds a second, longer version; the
     // takeover's own copy is the shorter, older one, so a point taken from it resumed the chat without the newest turns). A tie goes to the copy the control log's host entry made.
     const all = await this.copies(chat);
@@ -122,8 +110,6 @@ export class HostChange {
       const f = o.final ?? { v: '', ...sealed! };
       const until = now() + (o.finalWaitMs ?? FINAL_WAIT_MS);
       for (;;) {
-        // WHY a seal is dropped once the holder's copy has gone past it (a move that failed after sealing, then more turns): the newer turns come too, by the ordinary rule. Only for a seal found in the log: a head the
-        // holder names in this move is current by definition. If the newer lines never reached this device, nothing here can know of them: the copy it holds is all any rule could take, and the rest stays with the holder.
         // a named copy is looked for by its version; a seal names no version, so any copy the host wrote that holds the sealed lines will do
         let c: Copy | undefined;
         if (f.v) {
@@ -132,6 +118,8 @@ export class HostChange {
         } else c = hostHex ? (await this.#holding(chat, hostHex, f))?.copy : undefined;
         if (c) {
           copy = c;
+          // WHY a seal is dropped once the holder's copy has gone past it (a move that failed after sealing, then more turns): the newer turns come too, by the ordinary rule. Only for a seal found in the log: a head the
+          // holder names in this move is current by definition. If the newer lines never reached this device, nothing here can know of them: the copy it holds is all any rule could take, and the rest stays with the holder.
           if (!o.final && sealed && await carriedOn(this.#d.store, c.local, sealed.lines, chat.startsWith('native:') ? 'native' : 'claude-code')) { atLeast = sealed.lines; sealed = null; }
           break;
         }
@@ -145,14 +133,33 @@ export class HostChange {
       if (n > best || (n === best && named)) { best = n; copy = c; }
     }
     // WHY not just any copy when the holder wrote none (it took the chat and never ran it): the one that holds what it was handed, so a take-back never goes by an unrelated branch
-    const hostBody = mv.hostEntry ? entries.find((e) => e.idHex === mv.hostEntry)?.body : null;
     if (!copy && hostBody?.kind === 'takeover') { const t = hostBody as TakeoverBody; copy = (await this.#holding(chat, null, { lines: t.atLines, hash: t.atHash }))?.copy; }
     copy ??= all[0];
     // WHY refused when no copy is held (review T2): a point this device cannot check against any lines is never signed; the person is told the chat is still being checked (the existing refusal) and can ask again once lines are here
     if (!copy) throw new Error('checking');
+    return { copy, sealed: sealed?.lines ?? null, handed: Math.max(atLeast, hostBody?.kind === 'takeover' ? (hostBody as TakeoverBody).atLines : 0) || null };
+  }
+
+  /** "Continue here" / the chip: make THIS device the host. The point is this device's last finished reply of the host's copy. Throws by name when it must not. */
+  async takeOver(chat: string, o: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: FinalCopy; finalWaitMs?: number } = {}): Promise<string> {
+    const d = await this.decision(chat);
+    const mv = d.versions[d.main];
+    if (!mv || mv.deleted) throw new Error('no-such-chat');
+    // rule 5: a device refuses to take over a chat that cannot settle yet
+    if (mv.pending) throw new Error('checking');
+    if (mv.host === this.#self) throw new Error('already-host');
+    const entries = await this.#d.ctl.entries(chat);
+    const hostEntries = entries.filter((e) => (e.body?.kind === 'claim' || e.body?.kind === 'takeover') && d.isReady(e.idHex));
+    const named = new Set(hostEntries.flatMap((e) => (e.body?.kind === 'takeover' ? e.body.parent : [])));
+    const ownHost = (e: ParsedEntry): boolean => (e.body?.kind === 'claim' ? e.body.host : e.body?.kind === 'takeover' ? e.body.to : '') === this.#self;
+    // rule 4: the host entry taken over, and every host entry of this device that is still a tip
+    const parent = [...new Set([...(mv.hostEntry ? [mv.hostEntry] : []), ...hostEntries.filter((e) => ownHost(e) && !named.has(e.idHex)).map((e) => e.idHex)])].sort();
+    const { copy, sealed, handed } = await this.#copyToTakeFrom(chat, mv, entries, o);
+    // the takeover point, a count of lines
+    let atLines = 0; let atHash = ZERO;
     {
       // How much is kept: real-prompt.ts pointToKeep. WHY only the sealed head counts when the old host named one (one writer per chat): lines the old holder wrote after its seal are ITS tail, a labelled side version.
-      atLines = await pointToKeep(this.#d.store, copy.local, chat.startsWith('native:') ? 'native' : 'claude-code', { sealed: o.final?.lines ?? sealed?.lines ?? null, handed: Math.max(atLeast, hostBody?.kind === 'takeover' ? (hostBody as TakeoverBody).atLines : 0) || null });
+      atLines = await pointToKeep(this.#d.store, copy.local, chat.startsWith('native:') ? 'native' : 'claude-code', { sealed: o.final?.lines ?? sealed, handed });
       // WHY refused (live run 12): a point of 0 gives the new host nothing and the chat could be opened nowhere
       if (atLines === 0) throw new Error('nothing-to-continue');
       atHash = (await this.#d.store.hashAt(copy.local, 0, atLines)) ?? ZERO;
