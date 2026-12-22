@@ -21,6 +21,7 @@ vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
 
 import { mountBusyApp, FAKE_TIMERS, type BusyApp } from './helpers/busy-app';
 import { setConnectionMode } from '../src/renderer/platform';
+import { ReplyAttention } from '../src/main/reply-attention';
 
 // The screens App loads on demand are warmed too: a first open would otherwise wait on real file reads the fake clock cannot advance.
 beforeAll(async () => {
@@ -50,6 +51,7 @@ async function mount(sessions = 3, before?: (claude: any) => void): Promise<Busy
       const spy = (ns: any, name: string, keys: string[]) => new Proxy({}, {
         get: (_t, k: string) => (keys.includes(k) ? note(`${name}.${k}`, (...a: any[]) => ns[k](...a)) : ns[k]),
       });
+      claude.attention = spy(claude.attention, 'attention', ['presence']);
       claude.session = spy(session, 'session', ['sendInput', 'noteSelected']);
       claude.native = spy(native, 'native', ['setPermissionMode', 'interrupt', 'send']);
       claude.detach = new Proxy({}, {
@@ -96,7 +98,7 @@ const dialogs = () => $$('[role="dialog"]');
 
 async function click(el: Element | null | undefined, what = 'element'): Promise<void> {
   if (!el) throw new Error(`nothing to click: ${what}`);
-  await act(async () => { fireEvent.click(el, { detail: 1 }); });
+  await act(async () => { fireEvent.pointerDown(el); fireEvent.pointerUp(el); fireEvent.click(el, { detail: 1 }); });
   await app.wait(400);
 }
 async function key(init: KeyboardEventInit, target: Element | Window = window): Promise<void> {
@@ -291,12 +293,44 @@ describe('App: each chat keeps its own values', () => {
   });
 });
 
+/** The computer's side of "has this reply been seen": the real rules (main/reply-attention.ts), fed with what the app reports.
+ *  `tell` pushes its answer to the app, as the computer's per-session summary does. */
+async function unreadKeeper(ids: string[]) {
+  const computer = new ReplyAttention({
+    conversationOf: (id) => id, sessionIds: () => ids, screenShowing: () => true, buddySession: () => null,
+    reevaluate: () => {}, chime: () => {}, load: async () => ({}), save: () => {},
+  });
+  await computer.start();
+  let heard = 0;
+  const hear = () => {
+    const reports = asked.filter((c) => c[0] === 'attention.presence');
+    for (const r of reports.slice(heard)) computer.report('desktop', 1, r[1] as Parameters<ReplyAttention['report']>[2]);
+    heard = reports.length;
+  };
+  const tell = async () => {
+    hear();
+    await app.emit('sessionSummary', { summaries: Object.fromEntries(ids.map((id) => [id, {
+      working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: computer.isReady(id),
+    }])) });
+  };
+  const finishes = async (id: string) => {
+    hear();
+    const done = { working: false, held: false, settling: false, readable: true };
+    computer.settle(id, { ...done, working: true, readable: false });
+    computer.settle(id, done);
+    await tell();
+  };
+  return { tell, finishes };
+}
+
 describe('App: what a chat you are not looking at is doing', () => {
   it('its row in the list alone says so, until you have looked, and every row keeps its own folder', async () => {
     await mount();
     const [a, b, c] = app.sessionIds;
     await announce('elsewhere-1');
+    const computer = await unreadKeeper([a, b, c, 'elsewhere-1']);
     await go(a);
+    await computer.tell();
     const quiet = await stripRows();
     expect(quiet['elsewhere-1']).toContain('elsewhere');
     expect(quiet[a]).toContain('busy-app');
@@ -305,6 +339,7 @@ describe('App: what a chat you are not looking at is doing', () => {
     const reply = await app.beginReply(b);
     await reply.words(2);
     await reply.end();
+    await computer.finishes(b);
     app.permissionRequest(c, 'ask-1', 'Bash', { command: 'ls' });
     await app.wait(1000);
     const busy = await stripRows();
@@ -316,7 +351,9 @@ describe('App: what a chat you are not looking at is doing', () => {
 
     // Looking at B reads it; C still waits for an answer.
     await go(b);
+    await computer.tell();
     await go(a);
+    await computer.tell();
     const after = await stripRows();
     expect(after[b]).toBe(quiet[b]);
     expect(after[c]).toBe(busy[c]);
