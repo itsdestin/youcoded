@@ -8,6 +8,7 @@ import { PartialFileBanner, OlderEncodingBanner } from './PartialFileBanner';
 import { canEditArtifact, draftFileStatus, absoluteArtifactPath } from './edit-permission';
 import { ViewerErrorBoundary } from './ViewerErrorBoundary';
 import { FileReloadContext } from './useArtifactBytes';
+import { toLf, withLineEndings } from './line-endings';
 import type { ArtifactRecord } from '../../../shared/artifacts/types';
 import { editTier, EDIT_MAX_BYTES } from '../../../shared/artifacts/editable-path-policy';
 import { canonicalize } from '../../../shared/artifacts/canonicalize';
@@ -229,7 +230,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
 
   // Edit state is owned here so the conflict banner can read and reset it.
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(content ?? '');
+  // Drafts are LF; `base` is what they are compared with (line-endings.ts).
+  const [draft, setDraft] = useState(() => toLf(content ?? ''));
+  const base = useMemo(() => (content === null ? null : toLf(content)), [content]);
   // Holds the on-disk version when a concurrent write is detected.
   const [conflict, setConflict] = useState<{ disk: string } | null>(null);
   // Save failures shown to the user.
@@ -263,7 +266,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
 
   // Reset draft when content reloads from disk (e.g. artifact selection changes)
   useEffect(() => {
-    setDraft(content ?? '');
+    setDraft(base ?? '');
     setConflict(null);
     // Hand a stashed draft (draft-store.ts) back once real content has resolved.
     const pending = pendingRestoreRef.current;
@@ -271,7 +274,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     // hidden Edit button.
     if (pending && content !== null && canEditArtifact(contentInfo, content, tier)) {
       pendingRestoreRef.current = undefined;
-      setDraft(pending.draft);
+      setDraft(toLf(pending.draft));
       mtimeRef.current = pending.mtimeMs;
       recoveryBaseRef.current = pending.mtimeMs;
       setEditing(true);
@@ -301,7 +304,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       if (pending && stateRef.current.content !== null
           && canEditArtifact(stateRef.current.contentInfo, stateRef.current.content, tier)) {
         pendingRestoreRef.current = undefined;
-        setDraft(pending.draft);
+        setDraft(toLf(pending.draft));
         mtimeRef.current = pending.mtimeMs;
       recoveryBaseRef.current = pending.mtimeMs;
         setEditing(true);
@@ -313,15 +316,16 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       if (pendingRestoreRef.current) { pendingRestoreRef.current = undefined; settleDraft(key, false); }
       // Unmounting while dirty stashes the draft, so unguarded layout changes keep it.
       const cur = stateRef.current;
-      if (cur.editing && cur.content !== null && cur.draft !== cur.content) {
+      if (cur.editing && cur.content !== null && cur.draft !== toLf(cur.content)) {
         // Listed in the refused-quit prompt by file name only.
         const draftText = cur.draft;
+        const fileText = withLineEndings(draftText, cur.content);
         const baseMtimeMs = recoveryBaseRef.current;
         const resolvedPath = cur.contentInfo?.resolvedPath ?? null;
         stashDraft(key, {
           draft: draftText, mtimeMs: baseMtimeMs, name: artifact.path.split(/[\\/]/).pop() || artifact.path,
           available: () => draftFileStatus(projectRoot, artifact),
-          save: (o) => saveParkedDraft({ projectRoot, projectId, projectName, artifact, sessionId, draft: draftText, baseMtimeMs, resolvedPath, ...o }),
+          save: (o) => saveParkedDraft({ projectRoot, projectId, projectName, artifact, sessionId, draft: fileText, baseMtimeMs, resolvedPath, ...o }),
         });
       }
     };
@@ -329,13 +333,13 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
 
   // On-disk changes, in read or edit mode: a clean viewer refetches silently; a dirty editor
   // gets the conflict banner. `by` is ignored: a 'user' save from another window is the same.
-  const dirty = editing && content !== null && draft !== content;
+  const dirty = editing && base !== null && draft !== base;
   const changeDraft = useCallback((value: string) => {
     setDraft(value);
     const key = draftKey(projectRoot, artifact.id);
-    if (value === content) clearDraft(key);
+    if (value === base) clearDraft(key);
     else rememberDraft(key, { draft: value, mtimeMs: recoveryBaseRef.current, name: artifact.path.split(/[\\/]/).pop() });
-  }, [projectRoot, artifact.id, artifact.path, content]);
+  }, [projectRoot, artifact.id, artifact.path, base]);
   // A ref, so the watcher subscribes once per file instead of on every keystroke, and still
   // sees the current dirty state when a disk reply arrives.
   const watchRef = useRef({ dirty, draft, content, onContentChange, onDiskRead });
@@ -362,7 +366,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
           if (disk === content) {
             // Only read or touched: not a conflict. Take the new token or the next Save reports one.
             if (typeof res.mtimeMs === 'number') { mtimeRef.current = res.mtimeMs; recoveryBaseRef.current = res.mtimeMs; }
-          } else if (disk !== draft) setConflict({ disk });
+          } else if (toLf(disk) !== draft) setConflict({ disk });
         } else {
           if (typeof res.mtimeMs === 'number') mtimeRef.current = res.mtimeMs;
           if (onDiskRead) onDiskRead(res);
@@ -392,7 +396,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
         mtimeRef.current = res.mtimeMs;
         recoveryBaseRef.current = res.mtimeMs;
         const cur = stateRef.current;
-        if (cur.editing && cur.content !== null && cur.draft !== cur.content) {
+        if (cur.editing && cur.content !== null && cur.draft !== toLf(cur.content)) {
           rememberDraft(draftKey(projectRoot, artifact.id), { draft: cur.draft, mtimeMs: res.mtimeMs, name: artifact.path.split(/[\\/]/).pop() });
         }
       }
@@ -449,22 +453,23 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (tier === 'needs-confirm') saveOpts.confirmed = true; // dialog shown at startEdit
     // A rejected save (the handler rethrows write errors) is shown like an answered failure;
     // editor and draft stay.
+    const fileText = withLineEndings(draft, content);
     let res: any;
     try {
       res = await window.claude.artifacts.save(
-        projectRoot, projectId, projectName, artifact.id, draft, sessionId, saveOpts
+        projectRoot, projectId, projectName, artifact.id, fileText, sessionId, saveOpts
       );
     } catch (e) { res = { ok: false, error: plainMessage(e, 'the file could not be written') }; }
     if (res && res.ok) {
       if (typeof res.mtimeMs === 'number') mtimeRef.current = res.mtimeMs;
       clearDraft(draftKey(projectRoot, artifact.id));
-      // The file now IS the draft: whole, not binary, this size. Hand back the facts too, so
+      // The file now IS what was written: whole, not binary, this size. Hand back the facts too, so
       // the next editability check is right.
       if (onDiskRead) {
-        onDiskRead({ ok: true, content: draft, binary: false, truncated: false,
-                     sizeBytes: new TextEncoder().encode(draft).length, mtimeMs: res.mtimeMs });
+        onDiskRead({ ok: true, content: fileText, binary: false, truncated: false,
+                     sizeBytes: new TextEncoder().encode(fileText).length, mtimeMs: res.mtimeMs });
       } else {
-        onContentChange(draft);
+        onContentChange(fileText);
       }
       setEditing(false);
       setConflict(null);
@@ -533,11 +538,11 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
 
   const handleCancel = useCallback(() => {
     clearDraft(draftKey(projectRoot, artifact.id));
-    setDraft(content ?? '');
+    setDraft(base ?? '');
     setEditing(false);
     setConflict(null);
     setSaveError(null);
-  }, [content, projectRoot, artifact.id]);
+  }, [base, projectRoot, artifact.id]);
   // The refused-quit prompt's Discard reaches the latest cancel.
   const cancelRef = useRef(handleCancel);
   cancelRef.current = handleCancel;
@@ -552,7 +557,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (!conflict) return;
     // "disk", not "Claude": a watcher cannot know who wrote the file.
     clearDraft(draftKey(projectRoot, artifact.id));
-    setDraft(conflict.disk);
+    setDraft(toLf(conflict.disk));
     setEditing(false);
     setConflict(null);
     // The conflict's `disk` string may itself be a prefix: re-read so content and metadata agree.
@@ -793,7 +798,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     <div ref={rootRef} className="h-full flex flex-col relative">
       {/* The file changed on disk under unsaved edits. */}
       {conflict && (
-        <DiskConflictNotice disk={conflict.disk} draft={draft} onUseDisk={resolveUseDisk} onKeepMine={resolveKeepMine} />
+        <DiskConflictNotice disk={toLf(conflict.disk)} draft={draft} onUseDisk={resolveUseDisk} onKeepMine={resolveKeepMine} />
       )}
       {/* Save failure, with the real error. */}
       {saveError && (

@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach, afterEach, afterAll } 
 import { render, act, fireEvent, cleanup, renderHook, waitFor, within } from '@testing-library/react';
 import { EditorView } from '@codemirror/view';
 import { ActiveArtifactView, type ActiveArtifactHandle } from '../src/renderer/components/artifact-views/ActiveArtifactView';
+import { withLineEndings } from '../src/renderer/components/artifact-views/line-endings';
 import { setConnectionMode } from '../src/renderer/platform';
 import { useArtifactContent, contentPathFor } from '../src/renderer/components/artifact-views/useArtifactContent';
 import { addComment, __resetDocCommentsStoreForTest } from '../src/renderer/state/doc-comments-store';
@@ -280,6 +281,28 @@ describe('edit and save guards', () => {
       await act(async () => { await ref.current!.saveEdit(); });
       expect(save.mock.calls[0][6]).toEqual({ baseMtimeMs: 77 });
       utils.unmount();
+    });
+
+    // Editors hand text back with LF only: a Windows-style file must not be rewritten line by line.
+    it('keeps a Windows file’s line endings, and undoing the typing is not an unsaved change', async () => {
+      get.mockResolvedValue({ ok: true, content: 'a\r\nb\r\n', orphan: false, mtimeMs: 42 });
+      const { ref, utils } = mountView({ content: 'a\r\nb\r\n' });
+      await act(async () => { ref.current!.startEdit(); });
+      const type = (value: string) => act(async () => { fireEvent.change(utils.container.querySelector('textarea')!, { target: { value } }); });
+      await type('a\nB\n');
+      await type('a\nb\n');
+      expect(ref.current!.dirty).toBe(false);
+      await type('a\nB\nc\n');
+      expect(ref.current!.dirty).toBe(true);
+      await act(async () => { await ref.current!.saveEdit(); });
+      expect(save.mock.calls[0][4]).toBe('a\r\nB\r\nc\r\n');
+      utils.unmount();
+    });
+
+    it('writes a file with mixed endings back untouched when nothing changed, and LF files stay LF', () => {
+      expect(withLineEndings('a\nb\nc\n', 'a\r\nb\nc\r\n')).toBe('a\r\nb\nc\r\n');
+      expect(withLineEndings('x\ny\n', 'a\nb\n')).toBe('x\ny\n');
+      expect(withLineEndings('x\ny\n', 'a\r\nb\nc\n')).toBe('x\ny\n');
     });
 
     it('the conflict diff has no "Show more lines" button — the banner box is the only scroller', async () => {
