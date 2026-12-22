@@ -20,8 +20,8 @@ import { randomUUID } from 'crypto';
 import * as path from 'path';
 import { stampSubagent } from '../../shared/types';
 import type { TranscriptEvent, EventOf, StampableEvent, NativeSendResult, NativeSwitchResult, NativeSwitchFailure, NativeContextSizeResult, SpecialistsEvent, HookEvent, DelegatedModelsView, SpecialistRunView, ShellEvent, ShellRunView, InjectedMeta, SessionContext, SessionContextText } from '../../shared/types';
-import { readPersistedShells, ShellSidecar } from './shell-sidecar';
-import { ShellRegistry, persistedRunViews, formatFinishedNotice, formatLongRunningNotice, shellListLines, NOTICE_TAIL_LINES, type ShellRun } from './shell-registry';
+import { HostedShells } from './hosted-shells';
+import { shellListLines } from './shell-registry';
 import type { ModelBinding } from '../../shared/provider-types';
 import { HarnessSession, type ModelFactory, type HarnessSessionOpts, type AcceptedHistorySnapshot } from './harness-session';
 import { helperCutOffNote } from './truncation-recovery';
@@ -565,6 +565,8 @@ export class NativeSessionHost extends EventEmitter {
   // outside DelegationLedger's own persistence contract (JSON sidecars only).
   // undefined under the identical condition `ledger` is.
   private nativeHome?: NativeHome;
+  /** Every conversation's background commands. */
+  private readonly shells: HostedShells;
 
   // Task 4 — parent session ids with at least one background
   // specialist report waiting to be injected. Drained by runTurns' own tail
@@ -607,23 +609,6 @@ export class NativeSessionHost extends EventEmitter {
   // G-1: notices now carry the structured meta the renderer folds into a
   // card; shell notices ready in one drain are concatenated into ONE turn (D8).
   private pendingHostNotices = new Map<string, Array<{ text: string; meta?: InjectedMeta }>>();
-  /** G-1: one ShellRegistry per session id, HOST-owned. Why not on the
-   *  HarnessSession: a remote takeover and the session-exit backstop destroy
-   *  the session but must leave its commands running (D2) — those runs still
-   *  need an owner that can kill them at app quit and re-attach them if the
-   *  same conversation is resumed in this process. */
-  private shellRegistries = new Map<string, ShellRegistry>();
-  /** D2: the on-disk record writer per root conversation (flushed at app quit). */
-  private shellSidecars = new Map<string, ShellSidecar>();
-  /** D2/D3: in-flight restore of a conversation's saved commands, awaited by session:open. */
-  private shellRestores = new Map<string, Promise<void>>();
-  /** G-1: registries whose conversation was closed and whose kill is still in
-   *  flight. Why a second collection: a close sends SIGTERM and escalates to
-   *  SIGKILL two seconds later, but the registry leaves shellRegistries at
-   *  once — so quitting the app inside that window left a process that ignores
-   *  SIGTERM alive with nothing left to reach it. destroyAll sweeps this too. */
-  private drainingShellRegistries = new Set<ShellRegistry>();
-
   /** Pop (remove) the first in-memory fallback report belonging to `parentId`,
    *  if any — the delivery loop's second-choice lane, tried only after the
    *  ledger has nothing more claimable. Removing on read (not just on
@@ -1782,121 +1767,6 @@ export class NativeSessionHost extends EventEmitter {
     this.kickIdleDeliveryPass(parentId);
   }
 
-  /** G-1: the registry for a session id — created on first use, kept across
-   *  destroy({keepShells}) so a taken-over conversation's runs stay owned. */
-  private shellsFor(sessionId: string, cwd?: string): ShellRegistry {
-    const existing = this.shellRegistries.get(sessionId);
-    if (existing) return existing;
-    // D2: a root conversation saves one small record per background command next
-    // to its other files, so a restart can show real outcomes. Specialist
-    // children (no cwd passed) die with their parent and are not saved.
-    const sidecar = this.nativeHome && cwd ? new ShellSidecar(this.nativeHome, cwd, sessionId) : undefined;
-    const registry = new ShellRegistry(sessionId, {
-      sidecar,
-      // admin-password design §2.3/§6/§7/§11 task 5: the SAME RunningCalls
-      // instance tools/bash.ts's own foreground spawn path registers into,
-      // and the SAME `wipeUpfront` the tool layer calls — kept as a bound
-      // closure (not the whole service) so a session created before
-      // attachAdminPassword() ever ran still reads whatever gets attached
-      // LATER, exactly like `adminPasswordService`'s own settable-field
-      // reasoning above.
-      runningCalls: this.runningCalls,
-      wipeUpfront: (toolCallId) => this.adminPasswordService?.wipeUpfront(toolCallId),
-    });
-    // One event per change, straight to ipc-handlers' listener (same shape as
-    // 'specialists-event'): sendForSession + remote buffer/broadcast live there.
-    registry.on('change', (run: ShellRunView) => this.emit('shell-event', { sessionId, run } satisfies ShellEvent));
-    registry.on('exit', (run: ShellRun) => this.onShellExit(sessionId, registry, run));
-    registry.on('long-running', (run: ShellRun, elapsedMs: number) => this.onShellLongRunning(sessionId, run, elapsedMs));
-    this.shellRegistries.set(sessionId, registry);
-    if (sidecar && this.nativeHome && cwd) {
-      this.shellSidecars.set(sessionId, sidecar);
-      // D2/D3: bring in what the last run saved (finished outcomes; re-attached process groups). Async; session:open waits for
-      // this before answering. WHY (card #220): registry.restoreReady makes the assistant's command lookups wait too.
-      const home = this.nativeHome;
-      this.shellRestores.set(sessionId, registry.restoreReady = readPersistedShells(home, cwd, sessionId)
-        .then((records) => registry.restoreFrom(records))
-        .then(() => undefined)
-        .catch((err) => log('WARN', 'NativeSessionHost', 'could not restore saved background commands', { sessionId, error: String(err) })));
-    }
-    return registry;
-  }
-
-  /** The proactive half of the anti-poll rule (LONG_RUN_NOTICE_MS): a run
-   *  that is STILL going at the 5- and 15-minute marks is reported once each,
-   *  through the same idle-boundary lane as a finished notice — never
-   *  mid-turn. Its meta is the 'shell-running' kind, NOT 'shell': this is not
-   *  a completion, so the reducer must never fold it into a Bash card as one;
-   *  runNotice labels it `injected: 'shell-running'`, which the renderer shows
-   *  as a plain "System message" note. Re-checked at delivery (drainDeliveries)
-   *  too: a run that finished while this sat queued behind a busy turn is
-   *  dropped rather than announced as still running. */
-  private onShellLongRunning(sessionId: string, run: ShellRun, elapsedMs: number): void {
-    if (run.status !== 'running') return;
-    this.queueHostNotice(
-      sessionId,
-      formatLongRunningNotice(run, elapsedMs),
-      { kind: 'shell-running', runs: [{ shellId: run.shellId, toolUseId: run.toolUseId, elapsedMs }] },
-      'a background command was still running after its conversation was closed — the notice has nowhere left to be delivered',
-    );
-  }
-
-  /** G-1: a finished run becomes a notice at the next idle
-   *  boundary. KillShell's own result is its notice (no second one);
-   *  'conversation-closed' and 'app-quit' have no session left to tell. A
-   *  user Stop IS reported — the model must learn its server is gone. */
-  private onShellExit(sessionId: string, registry: ShellRegistry, run: ShellRun): void {
-    if (run.reported) return;
-    if (run.stopReason && run.stopReason !== 'user') return;
-    run.reported = true;
-    this.queueHostNotice(
-      sessionId,
-      formatFinishedNotice(run, registry.tailText(run, NOTICE_TAIL_LINES)),
-      { kind: 'shell', runs: [{ shellId: run.shellId, toolUseId: run.toolUseId, exitCode: run.exitCode, stopReason: run.stopReason, elapsedMs: (run.endedAt ?? Date.now()) - run.startedAt, logPath: run.logPath }] },
-      'a background command finished after its conversation was closed — the notice has nowhere left to be delivered',
-    );
-  }
-
-  /** G-1: the card's Stop button (native:kill-shell). Not gated on a live
-   *  session's turn state — a run outlives turns by design. */
-  async killShell(sessionId: string, shellId: string): Promise<{ ok: true } | { ok: false; reason: 'not-live' | 'unknown-shell' | 'not-running' }> {
-    const reg = this.shellRegistries.get(sessionId);
-    if (!reg || !this.live.has(sessionId)) return { ok: false, reason: 'not-live' };
-    // statusOf also knows commands re-attached after a restart (D3), which have
-    // no live ShellRun object but can still be stopped.
-    const status = reg.statusOf(shellId);
-    if (!status) return { ok: false, reason: 'unknown-shell' };
-    if (status !== 'running') return { ok: false, reason: 'not-running' };
-    await reg.kill(shellId, 'user');
-    return { ok: true };
-  }
-
-  /** G-1: every run record for a live session, for TRANSCRIPT_REPLAY — the
-   *  transcript itself says nothing about a run's current state (same reason
-   *  specialistRunsFor exists). */
-  shellRunsFor(sessionId: string): ShellRunView[] {
-    const reg = this.shellRegistries.get(sessionId);
-    if (!reg || !this.live.has(sessionId)) return [];
-    // Commands carried over from before a restart ride along (restored: true).
-    return [...reg.restoredViews(), ...reg.list().map((r) => reg.toView(r))];
-  }
-
-  /** shellRunsFor once the saved records of a just-resumed conversation have been
-   *  taken in (what session:open answers with, so a first open is never missing them). */
-  async shellRunsForAsync(sessionId: string): Promise<ShellRunView[]> {
-    await this.shellRestores.get(sessionId);
-    return this.shellRunsFor(sessionId);
-  }
-
-  /** D4: the saved commands of a conversation that is NOT live on this host
-   *  (e.g. opened on a phone while closed here) — real outcomes from disk, with a
-   *  still-running process reported as running. Read-only: Stop needs the
-   *  conversation open. `cwd` comes from the caller's session record. */
-  async persistedShellRunsFor(sessionId: string, cwd: string): Promise<ShellRunView[]> {
-    if (this.live.has(sessionId) || !this.nativeHome) return this.shellRunsForAsync(sessionId);
-    return persistedRunViews(await readPersistedShells(this.nativeHome, cwd, sessionId));
-  }
-
   /** Task 4 — format one claimed ledger record into the text runNotice()
    *  injects. Success wraps formatSpecialistReport (now concurrency-aware)
    *  with a preamble that reminds the parent what it delegated; failure is a
@@ -1967,6 +1837,12 @@ export class NativeSessionHost extends EventEmitter {
     });
     return { text: preamble + spilled.text, reportPath: spilled.reportPath };
   }
+
+  // Background commands live in HostedShells; these are what the app's channels call.
+  killShell(sessionId: string, shellId: string): ReturnType<HostedShells['kill']> { return this.shells.kill(sessionId, shellId); }
+  shellRunsFor(sessionId: string): ShellRunView[] { return this.shells.runsFor(sessionId); }
+  shellRunsForAsync(sessionId: string): Promise<ShellRunView[]> { return this.shells.runsForAsync(sessionId); }
+  persistedShellRunsFor(sessionId: string, cwd: string): Promise<ShellRunView[]> { return this.shells.persistedRunsFor(sessionId, cwd); }
 
   /** Drive ONE specialist child to completion and return its last message.
    *
@@ -2529,6 +2405,15 @@ export class NativeSessionHost extends EventEmitter {
     this.modeStore = nativeHome ? new PermissionModeStore(nativeHome) : undefined;
     this.contextSizes = nativeHome ? new ContextSizeStore(nativeHome) : undefined;
     this.efforts = nativeHome ? new EffortStore(nativeHome) : undefined;
+    this.shells = new HostedShells({
+      nativeHome,
+      runningCalls: this.runningCalls,
+      // Read at call time: the admin-password service is attached after construction.
+      wipeUpfront: (toolCallId) => this.adminPasswordService?.wipeUpfront(toolCallId),
+      isLive: (sessionId) => this.live.has(sessionId),
+      changed: (event) => this.emit('shell-event', event satisfies ShellEvent),
+      notice: (sessionId, text, meta, whyDropped) => this.queueHostNotice(sessionId, text, meta, whyDropped),
+    });
   }
 
   /** Route a renderer/remote permission response to the broker. Returns false
@@ -2576,7 +2461,7 @@ export class NativeSessionHost extends EventEmitter {
       resolveSpecialistChild: (sessionId) => this.resolveSpecialistChildFor(sessionId),
     });
     service.on('accepted', ({ sessionId, toolCallId }: { sessionId: string; toolCallId: string }) => {
-      this.shellRegistries.get(sessionId)?.markAdmin(toolCallId);
+      this.shells.get(sessionId)?.markAdmin(toolCallId);
     });
     this.setAdminPasswordService(service);
     // design §2.3: the caller (ipc-handlers.ts) only calls this once
@@ -2972,7 +2857,7 @@ export class NativeSessionHost extends EventEmitter {
   private toolWiring(sessionId: string, cwd: string, preset: ResolvedPreset, profile: CapabilityProfile, gitSnapshot: string, triggers: TriggerIndex, projectInstructionFiles: readonly ProjectInstructionFile[], skillCatalog: SkillCatalog): Pick<HarnessSessionOpts, 'tools' | 'decide' | 'askUser' | 'systemPrompt' | 'promptParts' | 'toolServices' | 'skillCatalog' | 'triggers' | 'internalReadRoots' | 'specialistRoster' | 'shells' | 'runningCalls' | 'adminPasswordEnv' | 'adminPasswordService'> {
     return {
       // G-1: this session's background-command registry, host-owned.
-      shells: this.shellsFor(sessionId, cwd),
+      shells: this.shells.registryFor(sessionId, cwd),
       // admin-password design §2.3/§11 task 5: the ONE process-wide
       // RunningCalls instance — always present, cheap bookkeeping even when
       // AskpassServer never attaches (nothing will ever be verified against
@@ -3054,7 +2939,7 @@ export class NativeSessionHost extends EventEmitter {
             // everything the model may be waiting on, same line shape as
             // BashOutput's own listing so the two never disagree.
             // WHY restored too (card #220): same list as BashOutput's — commands from before a restart included.
-            const shells = shellListLines(this.shellRegistries.get(parentId));
+            const shells = shellListLines(this.shells.get(parentId));
             if (!specialists && shells.length === 0) return null;
             return [
               specialists ? `Specialists:\n${specialists}` : null,
@@ -3940,7 +3825,7 @@ export class NativeSessionHost extends EventEmitter {
         tools: deviceTools().filter((t) => allowed.has(t.name)),
         // G-1: children get their OWN registry; their runs die with the child
         // under 'conversation-closed' when destroyChildrenOf tears them down.
-        shells: this.shellsFor(childId),
+        shells: this.shells.registryFor(childId),
         // admin-password design §2.3/§11 task 5: same three fields
         // toolWiring() gives a root session — a specialist's OWN sudo call
         // (mid-command or up-front) needs the identical registration/env/
@@ -4620,7 +4505,7 @@ export class NativeSessionHost extends EventEmitter {
         // says the truth. Otherwise the model would be told "still running"
         // right above a card that already says it exited, and answer it.
         if (head.meta?.kind === 'shell-running') {
-          const reg = this.shellRegistries.get(sessionId);
+          const reg = this.shells.get(sessionId);
           if (!head.meta.runs.some((r) => reg?.get(r.shellId)?.status === 'running')) { notices.shift(); continue; }
         }
         const headKind = head.meta?.kind;
@@ -5730,38 +5615,7 @@ export class NativeSessionHost extends EventEmitter {
     if (entry?.handoffChildDrains?.size) await Promise.all([...entry.handoffChildDrains]);
     // WHY (R-4): a waiting report's id outlived its chat; cleared after children (they may queue one); reopen re-queues it from the ledger
     this.pendingDeliveryParents.delete(sessionId);
-    // G-1 (D2): closing the conversation kills its background commands and
-    // says so on the card. The holder-takeover and session-exit paths pass
-    // keepShells — the conversation is still open, just somewhere else — and
-    // the registry stays in the map so destroyAll can still reach it. Placed
-    // before the not-live early return so an orphaned registry is killed when
-    // its conversation is finally closed on this device.
-    if (!opts.keepShells) {
-      const reg = this.shellRegistries.get(sessionId);
-      if (reg) {
-        this.shellRegistries.delete(sessionId);
-        this.shellRestores.delete(sessionId);
-        // Held until the kill settles so app-quit can still reach a process
-        // that is ignoring SIGTERM inside the 2 s escalation window.
-        this.drainingShellRegistries.add(reg);
-        // Signals are sent synchronously; only the exit wait is deferred —
-        // closing a tab must not stall on a stubborn process.
-        void reg.killAll('conversation-closed')
-          .catch((err) => log('WARN', 'NativeSessionHost', 'killAll on destroy failed', { sessionId, error: String(err) }))
-          .finally(() => {
-            this.drainingShellRegistries.delete(reg);
-            // Review F11: the closed conversation's saved-commands file is written out and
-            // released (it was kept until quit). A reopen in the meantime owns a NEW sidecar,
-            // which the identity check leaves alone.
-            const sidecar = this.shellSidecars.get(sessionId);
-            if (sidecar) {
-              void sidecar.flush()
-                .catch((err) => log('WARN', 'NativeSessionHost', 'saved-commands flush on close failed', { sessionId, error: String(err) }))
-                .finally(() => { if (this.shellSidecars.get(sessionId) === sidecar) this.shellSidecars.delete(sessionId); });
-            }
-          });
-      }
-    }
+    if (!opts.keepShells) this.shells.release(sessionId);
     if (!entry) return;
     // De-register from the parent's child set (this session IS a child when
     // parentSessionId is set) so a destroyed child isn't chased again later.
@@ -5872,30 +5726,7 @@ export class NativeSessionHost extends EventEmitter {
       try { await this.destroy(id, { keepShells: true }); }
       catch (err) { log('WARN', 'NativeSessionHost', 'destroy on quit failed', { sessionId: id, error: String(err) }); }
     }
-    // G-1 (D2): app quit stops every background command with the honest
-    // reason. SIGKILL at once: the process is exiting and a deferred
-    // escalation timer would never fire.
-    const quitKills: Promise<unknown>[] = [];
-    for (const [id, reg] of this.shellRegistries) {
-      quitKills.push(reg.killAll('app-quit', { graceMs: 0 }).catch((err) => log('WARN', 'NativeSessionHost', 'killAll on quit failed', { sessionId: id, error: String(err) })));
-    }
-    this.shellRegistries.clear();
-    // A conversation closed seconds ago is still escalating SIGTERM->SIGKILL;
-    // finish the job now rather than let the escalation timer die with us.
-    for (const reg of this.drainingShellRegistries) {
-      quitKills.push(reg.killAll('app-quit', { graceMs: 0 }).catch(() => { /* already gone */ }));
-    }
-    this.drainingShellRegistries.clear();
-    // D2: let the exits land in the registries (SIGKILL is immediate) and then
-    // get every saved record onto disk, so the next start reports "stopped when
-    // the app quit" from fact. Bounded: a stuck disk must not hold up quitting.
-    await Promise.race([Promise.allSettled(quitKills), new Promise<void>((res) => setTimeout(res, 3_000).unref())]);
-    await Promise.race([
-      Promise.allSettled([...this.shellSidecars.values()].map((sc) => sc.flush())),
-      new Promise<void>((res) => setTimeout(res, 3_000).unref()),
-    ]);
-    this.shellSidecars.clear();
-    this.shellRestores.clear();
+    await this.shells.closeAll();
     // Fix: belt-and-suspenders sweep on top of the
     // per-session cleanup destroy() now does above. Covers the one case that
     // loop can't: a fallback entry whose parent's destroy() already ran

@@ -6674,7 +6674,7 @@ describe('G-1 background Bash — registry lifetime and finished notices', () =>
   // A parent whose every turn is one plain text step — the notice turn included.
   const chatty = async () => scriptedModel([stream(...textChunks('t', 'ok'), finishChunk('stop'))]) as any;
   const binding = { providerId: 'openrouter', modelId: 'm' };
-  function reg(id: string) { return (host as any).shellRegistries.get(id); }
+  function reg(id: string) { return (host as any).shells.registries.get(id); }
   function startIn(id: string, command: string, toolUseId = 'tu') {
     const r = reg(id).start({ toolUseId, command, cwd: root, ...BASH, env: { ...process.env } });
     if (!r.ok) throw new Error('start failed');
@@ -6871,8 +6871,8 @@ describe('G-1 background Bash — registry lifetime and finished notices', () =>
     await host.destroy('p1');
     expect(a.stopReason).toBe('conversation-closed');   // reason recorded at once
     expect(a.status).toBe('running');                   // but the process is still up
-    expect((host as any).shellRegistries.has('p1')).toBe(false);
-    expect((host as any).drainingShellRegistries.size).toBe(1);   // still reachable
+    expect((host as any).shells.registries.has('p1')).toBe(false);
+    expect((host as any).shells.draining.size).toBe(1);   // still reachable
     await host.destroyAll();
     await a.exited;                                     // SIGKILL from the quit sweep
     expect(a.status).toBe('stopped');
@@ -6968,10 +6968,10 @@ describe('background Bash records survive a restart (D2/D3/D4)', () => {
   it.skipIf(!posix)('a command that finished before the app closed keeps its real exit code when the conversation is reopened', async () => {
     host = boot();
     await host.create({ sessionId: 's1', cwd: root, binding });
-    const reg = (host as any).shellRegistries.get('s1');
+    const reg = (host as any).shells.registries.get('s1');
     const started = reg.start({ toolUseId: 'tu-1', command: 'echo built; exit 4', description: 'build', cwd: root, ...BASH, env: { ...process.env } });
     await started.run.exited;
-    await (host as any).shellSidecars.get('s1').flush();
+    await (host as any).shells.sidecars.get('s1').flush();
 
     // "Restart": a brand-new host over the same home.
     await host.destroyAll();
@@ -6985,9 +6985,9 @@ describe('background Bash records survive a restart (D2/D3/D4)', () => {
   it.skipIf(!posix)('a conversation this host is not running still serves its saved commands (D4)', async () => {
     host = boot();
     await host.create({ sessionId: 's2', cwd: root, binding });
-    const started = (host as any).shellRegistries.get('s2').start({ toolUseId: 'tu-2', command: 'exit 0', cwd: root, ...BASH, env: { ...process.env } });
+    const started = (host as any).shells.registries.get('s2').start({ toolUseId: 'tu-2', command: 'exit 0', cwd: root, ...BASH, env: { ...process.env } });
     await started.run.exited;
-    await (host as any).shellSidecars.get('s2').flush();
+    await (host as any).shells.sidecars.get('s2').flush();
     await host.destroyAll();
     host = boot(); // s2 is NOT live here
     expect(host.shellRunsFor('s2')).toEqual([]); // the live-only view is still empty...
@@ -6998,11 +6998,11 @@ describe('background Bash records survive a restart (D2/D3/D4)', () => {
   it.skipIf(!posix || process.platform !== 'linux')('after a crash, a command whose process is still alive is reported running and Stop ends it (D3)', async () => {
     host = boot();
     await host.create({ sessionId: 's3', cwd: root, binding });
-    const reg = (host as any).shellRegistries.get('s3');
+    const reg = (host as any).shells.registries.get('s3');
     const started = reg.start({ toolUseId: 'tu-3', command: 'sleep 60', cwd: root, ...BASH, env: { ...process.env } });
     const pid = started.run.child.pid as number;
     await vi.waitFor(() => expect(started.run.procStart).toBeTruthy());
-    await (host as any).shellSidecars.get('s3').flush();
+    await (host as any).shells.sidecars.get('s3').flush();
     // Crash: the file claims "running" from an owner that no longer exists; the process lives on.
     const file = path.join(root, '.youcoded', 'sessions');
     const sidecar = fs.readdirSync(file, { recursive: true, encoding: 'utf8' }).map(String).find((f) => f.endsWith('s3.shells.json'))!;
