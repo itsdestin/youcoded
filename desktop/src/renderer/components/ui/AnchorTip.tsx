@@ -178,8 +178,8 @@ export function AnchorTip({
             // left/top, no transform: a transformed bubble cannot be clamped.
             style={{ left: pos.left, top: pos.top, zIndex: TOOLTIP_Z }}
             onClick={(e) => e.stopPropagation()}
-            // Keeps focus on the trigger, so a hover bubble stays open.
-            onMouseDown={(e: React.MouseEvent) => e.preventDefault()}
+            // Keeps focus on the trigger, so a hover bubble stays open. A clicked one must let its text be selected.
+            onMouseDown={trigger === 'hover' ? (e: React.MouseEvent) => e.preventDefault() : undefined}
             onPointerEnter={stay}
             onPointerLeave={(e: React.PointerEvent) => { if (trigger === 'hover' && e.pointerType === 'mouse') setOpen(false); }}
           >
