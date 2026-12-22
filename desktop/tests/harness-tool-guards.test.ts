@@ -43,8 +43,8 @@ describe('checkPathGuard — threat model table', () => {
     });
   }
 
-    // Bash tells the model to Read its spill file, so the guard must allow it,
-    // within limits.
+  // Bash tells the model to Read its spill file, so the guard must allow it,
+  // within limits.
   describe('Bash spill files', () => {
     it('a spill file is readable without an external_directory ask', () => {
       const spill = path.join(spillDirFor('session-1'), 'bash-123-abc.txt');
@@ -59,15 +59,15 @@ describe('checkPathGuard — threat model table', () => {
     });
 
     it('cannot be used to reach a credential file by climbing out of the spill root', () => {
-            // Credential denies run BEFORE the spill exemption. Built from segments so
-            // the Windows drive layout cannot change the result.
+      // Credential denies run BEFORE the spill exemption. Built from segments so
+      // the Windows drive layout cannot change the result.
       const escape = path.join(spillRoot(), '..', 'somewhere', '.ssh', 'id_rsa');
       expect(checkPathGuard(escape, CWD).kind).toBe('deny');
     });
   });
 
-    // A spilled specialist report must be readable: internalReadRoots exempts the
-    // roots the caller passes, per session.
+  // A spilled specialist report must be readable: internalReadRoots exempts the
+  // roots the caller passes, per session.
   describe('internalReadRoots (per-session spill dir exemption)', () => {
     const internalRoot = path.join(os.tmpdir(), 'yc-internal-root', 'proj-slug');
 
@@ -122,8 +122,8 @@ describe('toPosix', () => {
     expect(toPosix('C:\\Users\\Dev\\a.ts')).toBe('C:/Users/Dev/a.ts');
   });
 
-    // toPosix is not canonicalize(), which resolves, collapses `..` and lowercases
-    // on win32: destructive for text anyone reads back.
+  // toPosix is not canonicalize(), which resolves, collapses `..` and lowercases
+  // on win32: destructive for text anyone reads back.
   it('does not resolve, absolutize, or case-fold — it is not canonicalize()', () => {
     expect(toPosix('SRC/README.md')).toBe('SRC/README.md');
     expect(toPosix('a\\..\\b')).toBe('a/../b');
@@ -185,8 +185,8 @@ describe('workspaceMatchFor — an outside path the model meant to write as a wo
     expect(workspaceMatchFor('/a/../../etc/passwd', root, realExists)).toBeNull();
   });
 
-    // win32 only: a drive segment (`c:`) makes path.resolve re-absolutize, so a
-    // suffix can leave the jail. The isUnderRoot re-check is not dead code.
+  // win32 only: a drive segment (`c:`) makes path.resolve re-absolutize, so a
+  // suffix can leave the jail. The isUnderRoot re-check is not dead code.
   (process.platform === 'win32' ? it : it.skip)('a drive-qualified suffix cannot leave the workspace', () => {
     const hosts = 'C:/Windows/System32/drivers/etc/hosts';
     expect(workspaceMatchFor(hosts, root, realExists)).toBeNull();

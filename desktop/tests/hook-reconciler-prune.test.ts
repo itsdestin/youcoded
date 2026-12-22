@@ -264,7 +264,7 @@ describe('reconcileHooks: legacy youcoded-core clone', () => {
 });
 
 describe('malformed hand-edited hook entries', () => {
-    // An entry with no hooks array must not throw and abort the launch chores.
+  // An entry with no hooks array must not throw and abort the launch chores.
   it('prune, reconcile and remove all tolerate an entry with no hooks array', async () => {
     const { reconcileHooksInto, removePluginHooksInto } = await import('../src/main/hook-reconciler');
     const make = (): any => ({ hooks: { PreToolUse: [{ matcher: 'Bash' }] } });

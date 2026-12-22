@@ -59,7 +59,7 @@ describe("MarketplaceApiClient", () => {
     expect(out.status).toBe("pending");
   });
 
-    // Profile/handle/account/logout endpoints; nested to share the outer fetchMock setup.
+  // Profile/handle/account/logout endpoints; nested to share the outer fetchMock setup.
   describe("account endpoints", () => {
     it("updateProfile PATCHes /auth/profile with auth", async () => {
       fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ display_name: "New Name" })));

@@ -60,7 +60,7 @@ describe('ModelManager — the memory estimate uses the cache the engine really 
 
 describe('ModelManager — which graphics-memory figure the fit is scored against', () => {
   const GIB = 1024 ** 3;
-    // A device list written at install time, stale after a kernel setting raised the chip's memory share.
+  // A device list written at install time, stale after a kernel setting raised the chip's memory share.
   const STALE = [{ backend: 'Vulkan0', name: 'AMD Radeon 8060S', totalMiB: 86016, isGpu: true }];
   function withDevices(opts: Record<string, unknown>) {
     const userData = path.join(root, 'userData');
@@ -148,7 +148,7 @@ const visionQuant = {
 
 describe('ModelManager.download — the disk guard reserves the projector', () => {
   it('refuses when weights + projector do not fit, though the weights alone would', async () => {
-        // The guard reserves the whole job (weights + projector); the refusal quotes that total.
+    // The guard reserves the whole job (weights + projector); the refusal quotes that total.
     await expect(manager({ freeDiskBytes: 3.5 * GB }).download('unsloth/V-GGUF', visionQuant as any)).rejects.toThrow(
       'Not enough free space: this download needs about 4.3 GB but only 3.8 GB is free.');
     expect(urls).toEqual([]);          // nothing was fetched
@@ -166,7 +166,7 @@ describe('ModelManager.download — the disk guard reserves the projector', () =
   });
 
   it('credits the PROJECTOR already on disk, not only the weights', async () => {
-        // A projector already on disk counts: charging the whole job would refuse a download that fits.
+    // A projector already on disk counts: charging the whole job would refuse a download that fits.
     fs.mkdirSync(path.join(cacheDir, 'V-Q4_K_M'), { recursive: true });
     fs.writeFileSync(path.join(cacheDir, 'V-Q4_K_M', 'mmproj-F16.gguf'), '');
     fs.truncateSync(path.join(cacheDir, 'V-Q4_K_M', 'mmproj-F16.gguf'), GB);
@@ -181,7 +181,7 @@ describe('ModelManager.download — the disk guard reserves the projector', () =
   });
 
   it('credits a half-fetched model file in the folder, so a resume is judged on what is LEFT', async () => {
-        // A resume charged full size tells the user to delete the .partial that made it fit.
+    // A resume charged full size tells the user to delete the .partial that made it fit.
     fs.mkdirSync(path.join(cacheDir, 'V-Q4_K_M'), { recursive: true });
     // Sparse — statSync reports 3 GB, the disk holds nothing.
     fs.writeFileSync(path.join(cacheDir, 'V-Q4_K_M', 'V-Q4_K_M.gguf'), '');
@@ -300,7 +300,7 @@ function miniGguf(): Buffer {
 
 describe('a foldered model is found by the header reader and by the loaded-memory sum', () => {
   it("reads the model's HEADER from its folder — a wrong path degrades every estimate to 'up to'", async () => {
-        // A vision model's file is in its folder. Reading the flat path fails silently into a ceiling estimate.
+    // A vision model's file is in its folder. Reading the flat path fails silently into a ceiling estimate.
     const folder = path.join(cacheDir, 'V-Q4_K_M');
     fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(path.join(folder, 'V-Q4_K_M.gguf'), miniGguf());
@@ -322,7 +322,7 @@ describe('a foldered model is found by the header reader and by the loaded-memor
   });
 
   it('a model in an ADDED folder (an external drive): exact context memory, projector counted once, draft head not a model (round 3)', async () => {
-        // A drive-folder model: header read from the drive path, projector counted once, the draft file never a second model.
+    // A drive-folder model: header read from the drive path, projector counted once, the draft file never a second model.
     const drive = path.join(root, 'SanDisk'); const sub = path.join(drive, 'qwen27');
     fs.mkdirSync(sub, { recursive: true });
     fs.writeFileSync(path.join(sub, 'Q27-UD-Q8_K_XL.gguf'), miniGguf());
@@ -343,8 +343,8 @@ describe('a foldered model is found by the header reader and by the loaded-memor
   });
 
   it("counts a RESIDENT model's projector in what is already loaded", async () => {
-        // loadedBytes includes projectors, or the next model is wrongly allowed. Projector is exactly 1e9 so the 1000-based
-        // one-decimal headline does not flip with rounding.
+    // loadedBytes includes projectors, or the next model is wrongly allowed. Projector is exactly 1e9 so the 1000-based
+    // one-decimal headline does not flip with rounding.
     plantVisionFolder('R-Q4_K_M', 3 * GB, 1e9);          // the resident one
     plantVisionFolder('V-Q4_K_M', 4 * GB, 2 * GB);       // the one being checked
     const userData = path.join(root, 'userData');
@@ -419,7 +419,7 @@ describe('ModelManager.memoryCheck — the remembered warning', () => {
   });
 
   it("raising the ENGINE-WIDE context asks again, though this model's own setting never moved", async () => {
-        // On the engine-wide default the model's own contextLength stays null: storing that would keep the dismissal alive.
+    // On the engine-wide default the model's own contextLength stays null: storing that would keep the dismissal alive.
     plantModel('M-Q4_K_M');
     await writeModelSettings('M-Q4_K_M', {
       contextLength: null, memoryWarningDismissed: dismissedAt(DEFAULT_CONTEXT_SIZE),
@@ -460,7 +460,7 @@ describe('ModelManager.memoryCheck — the remembered warning', () => {
   });
 
   it('a too-large model is never silenced — it is a hard block, not a warning', async () => {
-        // Too large for weights alone: RuntimeBinding refuses, so no dismissal may reach it.
+    // Too large for weights alone: RuntimeBinding refuses, so no dismissal may reach it.
     plantModel('H-Q4_K_M');
     await writeModelSettings('H-Q4_K_M', { memoryWarningDismissed: dismissedAt(DEFAULT_CONTEXT_SIZE) });
     const userData = path.join(root, 'userData');
@@ -477,7 +477,7 @@ describe('ModelManager.memoryCheck — the remembered warning', () => {
   });
 
   it('a stored dismissal missing EITHER half is no dismissal', async () => {
-        // Hand-edited or older records without a length or time mean "ask again".
+    // Hand-edited or older records without a length or time mean "ask again".
     plantModel('M-Q4_K_M');
     const broken = [
       { contextLength: 32768 },                    // no `at`
@@ -647,7 +647,7 @@ describe('ModelManager — downloading into an added folder', () => {
     (mm as any).downloaders.clear();
     const { downloadId } = await mm.download('o/Slow-GGUF', quant('Slow-Q4_K_M.gguf'));
     await expect(mm.removeFolder(drive)).rejects.toThrow(/download is writing into that folder/);
-        // Wait for the download's own last event, or teardown deletes the folder mid-write (ENOTEMPTY).
+    // Wait for the download's own last event, or teardown deletes the folder mid-write (ENOTEMPTY).
     const stopped = new Promise<void>((r) => mm.on('download-progress', (p: DownloadProgress) => {
       if (p.state === 'cancelled' || p.state === 'error' || p.state === 'done') r();
     }));

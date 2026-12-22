@@ -28,8 +28,8 @@ describe('buildAiTools raw schema passthrough', () => {
     const session = makeSession({});
     const built = (session as any).buildAiTools();
     expect(built['Read']).toBeDefined();
-        // jsonSchema() on a zod object yields zod internals (a "def" key) that a
-        // substring match would miss; check the real JSON Schema shape.
+    // jsonSchema() on a zod object yields zod internals (a "def" key) that a
+    // substring match would miss; check the real JSON Schema shape.
     const schema = built['Read'].inputSchema.jsonSchema;
     expect(schema.required).toContain('file_path');
     expect(schema.properties.file_path.type).toBe('string');

@@ -91,7 +91,7 @@ describe('junk summaries are refused', () => {
     return { calls, events, session, before, result };
   }
 
-    // The engine refused the chat although the estimate said it fit: it must not dead-end.
+  // The engine refused the chat although the estimate said it fit: it must not dead-end.
   it('the engine refused the chat and the model answers junk twice: one retry, then the app-written note', async () => {
     const r = await run([{ text: MARKUP }, { text: MARKUP }]);
     expect(r.calls).toHaveLength(2);
@@ -111,7 +111,7 @@ describe('junk summaries are refused', () => {
     expect(r.result).toBe(true);
     expect(r.calls).toHaveLength(1);
   });
-    // A chat always continues, even when it cannot be sent and the model answers junk.
+  // A chat always continues, even when it cannot be sent and the model answers junk.
   const full = [{ role: 'user', content: 'old goal: check the big file' },
     { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'big', toolName: 'Read', input: {} }] },
     { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'big', toolName: 'Read', output: { type: 'text', value: 'y'.repeat(40_000) } }] },

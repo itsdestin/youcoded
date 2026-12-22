@@ -51,7 +51,7 @@ describe.skipIf(!installed)('the built-in command line, as built', () => {
     expect(r.status).toBe(0);
   }, 420_000);
 
-    // `node` is the app's own command; just-bash's optional runtimes stay off.
+  // `node` is the app's own command; just-bash's optional runtimes stay off.
   it('just-bash\'s own optional JavaScript and SQLite commands are never registered', async () => {
     const r = await run('command -v js-exec sqlite3; echo n=$?\nsqlite3 x.db .tables\njs-exec -c 1');
     expect(r.stdout).toBe('n=1\n');
@@ -60,7 +60,7 @@ describe.skipIf(!installed)('the built-in command line, as built', () => {
     // The compressors with native parts, SQLite's WebAssembly and the TypeScript compiler are left out of the bundle.
     const worker = fs.readFileSync(path.join(built, 'dist/ios-shell/worker.js'), 'utf8');
     for (const name of ['@mongodb-js/zstd', 'node-liblzma', 'sql.js', 'typescript', 'guarded-fetch']) {
-            // Escape every special character: a partial escape is flagged by CodeQL.
+      // Escape every special character: a partial escape is flagged by CodeQL.
       expect(worker, name).toMatch(new RegExp(`(require2?|import)\\(["']${name.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}["']\\)`));
     }
     expect(worker).not.toContain('vendor/cpython-emscripten/python.cjs');

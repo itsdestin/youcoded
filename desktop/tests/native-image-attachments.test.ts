@@ -33,8 +33,8 @@ describe('supportsVision resolution', () => {
   });
 
   it('is false for an unknown model behind a transport provider', () => {
-        // These serve vision and text-only models from one endpoint. A wrong `true` fails the turn; a wrong `false` only
-        // says the model cannot see.
+    // These serve vision and text-only models from one endpoint. A wrong `true` fails the turn; a wrong `false` only
+    // says the model cannot see.
     for (const providerType of ['openrouter', 'openai-compatible', 'local-engine'] as const) {
       expect(resolveProfile({ providerType, modelId: 'some-unknown-model', contextLength: 8_000 }).supportsVision).toBe(false);
     }
@@ -59,7 +59,7 @@ describe('supportsVision resolution', () => {
 });
 
 describe('Read tool — images are refused with the RIGHT reason', () => {
-    // No `supportsVision` in ctx means false: the refusal names that real reason.
+  // No `supportsVision` in ctx means false: the refusal names that real reason.
   it('names the image, and the real reason it is refused', async () => {
     const p = path.join(dir, 'shot.png');
     fs.writeFileSync(p, PNG);
@@ -73,8 +73,8 @@ describe('Read tool — images are refused with the RIGHT reason', () => {
   });
 
   it('gives a no-vision model the VISION reason for an undeliverable format too, not convert-and-retry advice', async () => {
-        // An all-ASCII .svg passes the binary sniff. With no vision the refusal must say so, not "convert to PNG", which
-        // hits the same gate.
+    // An all-ASCII .svg passes the binary sniff. With no vision the refusal must say so, not "convert to PNG", which
+    // hits the same gate.
     const p = path.join(dir, 'icon.svg');
     fs.writeFileSync(p, '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
     const r = await ReadTool.execute({ file_path: p }, { cwd: dir } as any);
@@ -84,7 +84,7 @@ describe('Read tool — images are refused with the RIGHT reason', () => {
   });
 
   it('still gives a VISION-capable model the convert-to-PNG advice for an undeliverable format', async () => {
-        // With vision, "cannot be delivered, convert it" is right: svg is never deliverable.
+    // With vision, "cannot be delivered, convert it" is right: svg is never deliverable.
     const p = path.join(dir, 'icon.svg');
     fs.writeFileSync(p, '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
     const r = await ReadTool.execute({ file_path: p }, { cwd: dir, supportsVision: true } as any);
@@ -115,7 +115,7 @@ describe('Read tool — images are refused with the RIGHT reason', () => {
   });
 
   it('advertises text-only in its base description; vision models get a different one', async () => {
-        // The base description (text-only models) says TEXT file and refuses images; vision models get descriptionFor.
+    // The base description (text-only models) says TEXT file and refuses images; vision models get descriptionFor.
     expect(ReadTool.description).toMatch(/TEXT file/);
     expect(ReadTool.description).toMatch(/refused/i);
   });
@@ -241,8 +241,8 @@ describe('HarnessSession.send — attachments become image parts', () => {
     expect(user.content.find((c: any) => c.type === 'text').text).toBe('look at this');
   });
 
-    // The SDK turns string content into [{type:'text'}], so assert "no file part"; the history shape is pinned by
-    // harness-history-rebuild.test.ts.
+  // The SDK turns string content into [{type:'text'}], so assert "no file part"; the history shape is pinned by
+  // harness-history-rebuild.test.ts.
   const noFileParts = (user: any) =>
     expect((user.content as any[]).filter((c) => c.type === 'file')).toHaveLength(0);
 

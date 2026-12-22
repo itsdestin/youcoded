@@ -75,7 +75,7 @@ describe('McpRegistry', () => {
     expect(resolved?.env?.GMAIL_TOKEN).toBeUndefined();
   });
 
-    // A same-id upsert is an intentional in-place update.
+  // A same-id upsert is an intentional in-place update.
   it('updates in place when the same id is upserted again', async () => {
     const home = fakeHome(); const secrets = fakeSecrets();
     const reg = new McpRegistry(home, secrets);
@@ -97,7 +97,7 @@ describe('McpRegistry', () => {
     expect(sanitizeServerId('a__b')).toBe('a-b'); // '__' is the tool-name separator
   });
 
-    // upsert() is the backstop: "__" would make mcp__{server}__{tool} ambiguous.
+  // upsert() is the backstop: "__" would make mcp__{server}__{tool} ambiguous.
   it('rejects an id containing the reserved "__" tool-name separator', async () => {
     const home = fakeHome(); const secrets = fakeSecrets();
     const reg = new McpRegistry(home, secrets);
@@ -124,7 +124,7 @@ describe('McpRegistry', () => {
   });
 
   it('deletes ciphertext for every secret ref the entry held — both envRefs and headerRefs', async () => {
-        // remove() must walk BOTH ref maps, or the other kind's ciphertext is orphaned for ever.
+    // remove() must walk BOTH ref maps, or the other kind's ciphertext is orphaned for ever.
     const home = fakeHome(); const secrets = fakeSecrets();
     const refA = await secrets.set('env-secret');
     const refB = await secrets.set('header-secret');
@@ -138,7 +138,7 @@ describe('McpRegistry', () => {
   });
 
   it('deletes secret ciphertext BEFORE dropping the registry row (crash-safety ordering)', async () => {
-        // Order matters: a crash between steps must leave a dangling ref (reported missing), never an orphaned secret.
+    // Order matters: a crash between steps must leave a dangling ref (reported missing), never an orphaned secret.
     const home = fakeHome(); const secrets = fakeSecrets();
     const reg = new McpRegistry(home, secrets);
     await reg.upsert(stdioEntry, { GMAIL_TOKEN: 'v' });
@@ -156,8 +156,8 @@ describe('McpRegistry', () => {
     expect(order).toEqual(['secrets.delete', 'mutateJson']);
   });
 
-    // mcp.json syncs across devices and may be hand-edited: fromStored keeps known fields only, so a plaintext
-    // env/headers key never reaches list() or resolve().
+  // mcp.json syncs across devices and may be hand-edited: fromStored keeps known fields only, so a plaintext
+  // env/headers key never reaches list() or resolve().
   it('a hand-written plaintext env key never reaches list() or resolve()', async () => {
     const home = fakeHome(); const secrets = fakeSecrets();
     // Simulate a hand-edit: write mcp.json directly, bypassing upsert()
@@ -182,8 +182,8 @@ describe('McpRegistry', () => {
     expect(JSON.stringify(resolved)).not.toContain('hand-written-plaintext-secret');
   });
 
-    // The read path must guard too: "__" would merge two servers' tool names and grants, and a duplicate id would reuse
-    // the first's connection.
+  // The read path must guard too: "__" would merge two servers' tool names and grants, and a duplicate id would reuse
+  // the first's connection.
   it('an id containing the reserved "__" separator is rejected on the read path, not just on upsert()', () => {
     const home = fakeHome(); const secrets = fakeSecrets();
     home.files.set('mcp.json', {

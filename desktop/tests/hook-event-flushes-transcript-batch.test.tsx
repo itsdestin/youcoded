@@ -67,12 +67,12 @@ describe('applyHookEvent flushes the transcript batch before a hook action lands
     // WHY try/finally: a failed expectation must still remove the batcher, or its
     // installed hooks leak into the next test in this file.
     try {
-            // Two chunks of one message queued with the frame not yet fired (a stalled rAF).
+      // Two chunks of one message queued with the frame not yet fired (a stalled rAF).
       batcher.push(textDelta('u1', 'Draft is in for your review. Now'));
       batcher.push(textDelta('u2', ' the invites.'));
       expect(textSegments(store)).toEqual([]);
 
-            // A permission ask for a tool with no card yet, while the text is still queued.
+      // A permission ask for a tool with no card yet, while the text is still queued.
       act(() => { applyHookEvent(permissionRequest, store.dispatch); });
 
       // Exactly one text segment carrying the FULL merged text, and it comes

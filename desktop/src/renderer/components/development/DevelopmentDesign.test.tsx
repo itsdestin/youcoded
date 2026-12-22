@@ -120,7 +120,7 @@ describe('development design safety', () => {
     expect(document.body.textContent).not.toMatch(/bug report|feature request|public issue/i);
   });
 
-  // No prototype or preview captions on any design screen: the workbench must look like the real app.
+// No prototype or preview captions on any design screen: the workbench must look like the real app.
 const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailable in this|sample text only|no logs collected/i;
 
   it('never captions the contribution screen as a preview or prototype', () => {

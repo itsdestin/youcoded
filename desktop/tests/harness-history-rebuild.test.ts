@@ -416,7 +416,7 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
   });
 
   it('parallel calls, canceled ask on c1: BOTH results back-filled; rebuild deep-equals live', async () => {
-        // Canceling the FIRST of two calls must still persist a result for both.
+    // Canceling the FIRST of two calls must still persist a result for both.
     const write = fakeTool('Write');
     const model = scriptedModel([
       stream(
@@ -493,7 +493,7 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
     const live = (session as any).history as any[];
     const rebuilt = rebuildHistory(events);
     expect(rebuilt).toEqual(live);
-        // The array form is equivalent to a bare-string assistant message.
+    // The array form is equivalent to a bare-string assistant message.
     expect(rebuilt).toEqual([
       { role: 'user', content: 'hi' },
       { role: 'assistant', content: [{ type: 'text', text: 'Hi there' }] },
@@ -517,8 +517,8 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
   });
 
   it('multi-part step text (two partIds) coalesces into ONE assistant text part — deep-equals live', async () => {
-        // The store persists one assistant-text event per partId, but the driver
-        // concatenates them into one text part live; rebuild must coalesce them.
+    // The store persists one assistant-text event per partId, but the driver
+    // concatenates them into one text part live; rebuild must coalesce them.
     const read = fakeTool('Read');
     const model = scriptedModel([
       stream(
@@ -655,8 +655,8 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
   });
 
   it('seedHistory clears readRegistry + todos on resume (read-registry is NOT reconstructed)', async () => {
-        // Read fingerprints and todos are runtime-only: a stale one after resume
-        // would wrongly satisfy the read-before-edit gate.
+    // Read fingerprints and todos are runtime-only: a stale one after resume
+    // would wrongly satisfy the read-before-edit gate.
     const session = new HarnessSession(makeOpts({ tools: [fakeTool('Read')] }), async () => ({} as any));
     (session as any).readRegistry.set('C:/proj/a.ts', '3:stale-fingerprint');
     (session as any).todos.push({ content: 'stale', status: 'pending', activeForm: 'x' });
@@ -678,8 +678,8 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
   });
 
   it('interrupt partial: SEMANTIC equivalence (same text), not byte-identical form', async () => {
-        // Interrupt partials only: live pushes a bare string, rebuild produces the
-        // array form. Same text, and streamText accepts both.
+    // Interrupt partials only: live pushes a bare string, rebuild produces the
+    // array form. Same text, and streamText accepts both.
     const never = new ReadableStream({
       start(controller) {
         controller.enqueue({ type: 'stream-start', warnings: [] });
@@ -714,7 +714,7 @@ describe('rebuildHistory — the resume deep-equal contract', () => {
   });
 
   it('canceled-ask back-fill round-trips: dangling tool-call gets its tool-result', async () => {
-        // A canceled permission ask must persist a result, or history dangles.
+    // A canceled permission ask must persist a result, or history dangles.
     const write = fakeTool('Write');
     const model = scriptedModel([
       stream(toolCallChunk('c1', 'Write', { file_path: 'x.ts' }), finishChunk('tool-calls')),
@@ -836,7 +836,7 @@ describe('image tool-result resume', () => {
     const toolMsg = out.find((m: any) => m.role === 'tool') as any;
     expect(toolMsg.content[0].output).toEqual({
       type: 'content',
-            // filename must match the live path's, or resumed images are labeled differently.
+      // filename must match the live path's, or resumed images are labeled differently.
       value: [{ type: 'text', text: 'Read image' }, { type: 'file', mediaType: 'image/png', filename: 'ok.png', data: { type: 'data', data: Buffer.from('png!') } }],
     });
   });

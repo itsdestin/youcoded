@@ -230,8 +230,8 @@ describe('outside pages', () => {
 });
 
 describe('mock contract', () => {
-    // Reads preload.ts and remote-shim.ts as text: the mock's run-time lists (HAND_WRITTEN, MOCK_ONLY) are checked against
-    // what the real bridges declare. A channel may exist only in remote-shim, so either file counts as real.
+  // Reads preload.ts and remote-shim.ts as text: the mock's run-time lists (HAND_WRITTEN, MOCK_ONLY) are checked against
+  // what the real bridges declare. A channel may exist only in remote-shim, so either file counts as real.
   const remoteShim = readSource(join(__dirname, '../src/renderer/remote-shim.ts'));
   const mockOnly = new Set(MOCK_ONLY.map((m) => m.channel));
 
@@ -268,8 +268,8 @@ describe('mock contract', () => {
   }
 
   describe('workbench mock contract', () => {
-        // Pins the namespace scoping of the preload scan: a scan that finds nothing would let the parity cases pass
-        // vacuously.
+    // Pins the namespace scoping of the preload scan: a scan that finds nothing would let the parity cases pass
+    // vacuously.
     it('the preload scan actually resolves known channels', () => {
       expect(existsInPreload('session.list')).toBe(true);
       expect(existsInPreload('getPlatform')).toBe(true);
@@ -281,12 +281,12 @@ describe('mock contract', () => {
       expect(existsInPreload('models.memoryCheck')).toBe(true);
     });
 
-        // The same for the remote-shim scan.
+    // The same for the remote-shim scan.
     it('the remote-shim scan actually resolves known channels', () => {
       expect(existsInRemoteShim('session.open')).toBe(true);
       expect(existsInRemoteShim('providers.list')).toBe(true);
       expect(existsInRemoteShim('on.thisDoesNotExist')).toBe(false);
-            // Probe something that does NOT exist: `notifications` has no namespace, while `list:`/`remove:` are real leaves.
+      // Probe something that does NOT exist: `notifications` has no namespace, while `list:`/`remove:` are real leaves.
       expect(existsInRemoteShim('notifications.list')).toBe(false);
       expect(existsInRemoteShim('notifications.remove')).toBe(false);
       // ...and permissions, which DID gain one, must now resolve.
@@ -318,7 +318,7 @@ describe('mock contract', () => {
       expect(MOCK_ONLY.filter((m) => !m.feature.trim())).toEqual([]);
     });
 
-        // Derived from preload.ts: a hand list once missed a top-level callable and the app crashed at boot.
+    // Derived from preload.ts: a hand list once missed a top-level callable and the app crashed at boot.
     it('implements every top-level callable preload exposes', () => {
       const topLevel = Object.keys(booted).filter((k) => !booted[k] || typeof booted[k] !== 'object'); // members, not namespaces
 
@@ -331,8 +331,8 @@ describe('mock contract', () => {
     });
   });
 
-    // The fake follows the voice event contract (voice-types.ts): `cancel` emits nothing, `stop` emits exactly one
-    // `final`; a composer trusting it would otherwise clear text the real app keeps.
+  // The fake follows the voice event contract (voice-types.ts): `cancel` emits nothing, `stop` emits exactly one
+  // `final`; a composer trusting it would otherwise clear text the real app keeps.
   describe('the workbench voice fake', () => {
     /** Start the fake, let it "hear" a few seconds of its scripted sentence, and
      *  hand back the recorder so the caller can clear it and watch what one more
@@ -350,7 +350,7 @@ describe('mock contract', () => {
       return { voice, seen };
     }
 
-        // Guards the sentence-based greying and the heartbeat; deleting either left the suite green.
+    // Guards the sentence-based greying and the heartbeat; deleting either left the suite green.
     it("the fake greys by sentence, not by a fixed number of words", async () => {
       vi.useFakeTimers();
       try {
@@ -384,14 +384,14 @@ describe('mock contract', () => {
         const partials = seen.filter((e) => e.type === 'partial').length;
         const beats = seen.filter((e) => e.type === 'heartbeat').length;
         expect(partials).toBeGreaterThan(0);
-                // The composer's watchdog arms when heartbeats STOP, so the fake must send them.
+        // The composer's watchdog arms when heartbeats STOP, so the fake must send them.
         expect(beats).toBe(partials);
       } finally {
         vi.useRealTimers();
       }
     });
 
-        // After the silence stop, a later stop() must not emit a second `final`: the composer would paste twice.
+    // After the silence stop, a later stop() must not emit a second `final`: the composer would paste twice.
     it('a stop after the fake has already closed itself emits no second final', async () => {
       vi.useFakeTimers();
       try {
@@ -436,7 +436,7 @@ describe('mock contract', () => {
 
     it('the fake offers the two desktop-only members the composer gates on', async () => {
       const voice = createVoiceMock(null);
-            // Without these the composer takes the Android path (no microphone).
+      // Without these the composer takes the Android path (no microphone).
       expect(typeof voice.sendAudio).toBe('function');
       expect(typeof voice.micAccess).toBe('function');
       await expect(voice.micAccess!()).resolves.toBe('granted');

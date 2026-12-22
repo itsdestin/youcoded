@@ -55,7 +55,7 @@ describe('MediaPrefsStore', () => {
     expect((await s.get()).readAloud.mode).toBe('cloud');
   });
 
-    // The dropped 'builtin' (Kokoro) saved mode reads as the basic voice with the default speaker.
+  // The dropped 'builtin' (Kokoro) saved mode reads as the basic voice with the default speaker.
   it("reads a saved Kokoro choice (mode 'builtin', builtinVoice 7) as the basic voice with the default speaker, without rewriting the file", async () => {
     const f = path.join(home, '.youcoded', 'media-prefs.json');
     await fs.mkdir(path.dirname(f), { recursive: true });
@@ -68,7 +68,7 @@ describe('MediaPrefsStore', () => {
     expect(await fs.readFile(f, 'utf8')).toBe(raw); // reading never rewrites the saved file
   });
 
-    // Saved choices from before the basic voice must keep their meaning.
+  // Saved choices from before the basic voice must keep their meaning.
   it('keeps the basic voice and its choice, and a saved file from before it (no basicVoice) still loads with every other choice intact', async () => {
     const f = path.join(home, '.youcoded', 'media-prefs.json');
     await fs.mkdir(path.dirname(f), { recursive: true });
@@ -81,7 +81,7 @@ describe('MediaPrefsStore', () => {
     expect((await s.get()).readAloud.basicVoice).toBeNull();
   });
 
-    // A voice name from the older engine keeps mode "basic" and reads as the default voice.
+  // A voice name from the older engine keeps mode "basic" and reads as the default voice.
   it('an old eSpeak voice name (or any unknown value) keeps mode "basic" and reads as the default voice, never as an error', async () => {
     const f = path.join(home, '.youcoded', 'media-prefs.json');
     await fs.mkdir(path.dirname(f), { recursive: true });

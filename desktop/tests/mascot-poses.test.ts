@@ -28,7 +28,7 @@ describe('defaultPivot', () => {
 
 describe('POSES', () => {
   it('every pose names only known part ids and a valid face', () => {
-        // 'blink' is for sustained closed eyes (sleep); every rig already ships rig-face-blink.
+    // 'blink' is for sustained closed eyes (sleep); every rig already ships rig-face-blink.
     for (const pose of Object.values(POSES)) {
       expect(['idle', 'welcome', 'curious', 'shocked', 'dizzy', 'blink', 'happy', 'shutdown']).toContain(pose.face);
       for (const id of Object.keys(pose.parts)) {
@@ -37,7 +37,7 @@ describe('POSES', () => {
     }
   });
 
-    // A pose's `rig-body` transform must be applied: applyPose once dropped it silently.
+  // A pose's `rig-body` transform must be applied: applyPose once dropped it silently.
   it('a sleep pose settles the BODY, not just the limbs', () => {
     const sleeps = Object.entries(POSES).filter(([name]) => name.startsWith('sleep'));
     expect(sleeps.length).toBeGreaterThan(0);
@@ -49,7 +49,7 @@ describe('POSES', () => {
       expect(['shutdown', 'blink'], `${name} closes his eyes`).toContain(pose.face);
     }
   });
-    // Sign convention: limbs hang from their pivot, positive = clockwise.
+  // Sign convention: limbs hang from their pivot, positive = clockwise.
   it('welcome raises the right arm OUTWARD (negative rotation)', () => {
     expect(POSES.welcome.parts['rig-arm-right']!.rotate!).toBeLessThan(0);
   });
@@ -86,7 +86,7 @@ describe('stepSpring', () => {
 
 describe('dragTargets', () => {
   it('limbs trail behind horizontal motion (drag right → clockwise-positive lag)', () => {
-        // Body moves right, hanging tips lag left of the pivot: clockwise (positive).
+    // Body moves right, hanging tips lag left of the pivot: clockwise (positive).
     const t = dragTargets(10, 0);
     expect(t['rig-arm-left']).toBeGreaterThan(0);
     expect(t['rig-leg-left']).toBeGreaterThan(0);

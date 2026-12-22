@@ -313,7 +313,7 @@ describe('NativeSessionHost durable continuation', () => {
     await fx.host.destroy('unpaired');
     const manifestPath = fx.acceptedHistory.manifestPath('unpaired');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-        // Unanswered tool calls, as a mid-call throw publishes; digests cover the transcript, so the store accepts it.
+    // Unanswered tool calls, as a mid-call throw publishes; digests cover the transcript, so the store accepts it.
     manifest.messages = manifest.messages.filter((m: any) => m.role !== 'tool');
     fs.writeFileSync(manifestPath, JSON.stringify(manifest));
 
@@ -434,8 +434,8 @@ describe('NativeSessionHost durable continuation', () => {
     expect(wire).not.toContain('cipher-empty-1');
   });
   it('a reasoning item that never emits a summary still publishes, and its ciphertext returns to the wire', async () => {
-        // An encrypted reasoning item with no summary gives a text:'' part with no transcript anchor; the store's `empty`
-        // descriptor keeps the turn publishable.
+    // An encrypted reasoning item with no summary gives a text:'' part with no transcript anchor; the store's `empty`
+    // descriptor keeps the turn publishable.
     const fx = makeHost({ home, userData, fetchImpl: scriptedFetch([], [silentReasoningStep('msg-silent', 'answered', 'SILENT-CIPHERTEXT')]) });
     const outcomes = recordPublishes(fx.acceptedHistory);
     await fx.host.create({ sessionId: 'silent', cwd, binding: BINDING });
@@ -542,7 +542,7 @@ describe('NativeSessionHost durable continuation', () => {
     await fx.host.drain('summarised');
     const manifest = JSON.parse(fs.readFileSync(fx.acceptedHistory.manifestPath('summarised'), 'utf8'));
     expect(manifest.transformation).toEqual({ kind: 'summary', summaryEventUuid: expect.any(String) });
-        // The receipt REFERENCES the persisted compact-summary event, keeping the summary out of the private sidecar.
+    // The receipt REFERENCES the persisted compact-summary event, keeping the summary out of the private sidecar.
     expect(manifest.messages[0].content).toEqual({ kind: 'event', field: 'summary-text', uuid: expect.any(String) });
     expect(fs.readFileSync(fx.acceptedHistory.manifestPath('summarised'), 'utf8')).not.toContain('Compressed history.');
     await fx.host.destroy('summarised');
@@ -693,8 +693,8 @@ describe('NativeSessionHost durable continuation', () => {
     expect(JSON.stringify(body.input)).toContain('Always mention the raven.');
   });
   it('a spliced background report restores from its transcript event, never as a manifest literal', async () => {
-        // drainDeliveries in 'splice' mode pushes a helper's report at an idle boundary with no turn: the push must be
-        // recorded against its `user-message` event, or the report is copied into the sidecar.
+    // drainDeliveries in 'splice' mode pushes a helper's report at an idle boundary with no turn: the push must be
+    // recorded against its `user-message` event, or the report is copied into the sidecar.
     const REPORT = `[Background specialist] Nadia finished: ${'the answer is 42. '.repeat(40)}`;
     const fx = makeHost({
       home, userData,

@@ -48,7 +48,7 @@ describe('fitInjection', () => {
     expect(r.text.startsWith('FIRST-LINE')).toBe(true);
   });
 
-    // A small model has no Skill tool, so without the path a cut skill is lost.
+  // A small model has no Skill tool, so without the path a cut skill is lost.
   it('names the file to read, so a cut is recoverable rather than a dead end', () => {
     const r = fitInjection('x'.repeat(40_000), 1_000, '.claude/skills/journal/SKILL.md');
     expect(r.text).toContain('.claude/skills/journal/SKILL.md');

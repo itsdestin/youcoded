@@ -33,7 +33,7 @@ describe('readClaudeJsonFrom', () => {
     });
   });
 
-    // Exists but unparseable is null, unlike absent.
+  // Exists but unparseable is null, unlike absent.
   it('reports present-but-unreadable as null, never as {}', async () => {
     await withTmpDir(async (dir) => {
       const filePath = path.join(dir, 'claude.json');
@@ -88,7 +88,7 @@ describe('projection into ~/.claude.json', () => {
     expect(out.claudeJson._youcodedOwnedMcpServers ?? []).not.toContain('gmail');
   });
 
-    // The pure function's own contract: a disabled entry is never projected, even from an unfiltered list.
+  // The pure function's own contract: a disabled entry is never projected, even from an unfiltered list.
   it('does not project a disabled registry server', async () => {
     const out = projectToClaudeJson({}, [
       { id: 'gmail', label: 'Gmail', enabled: false, transport: { type: 'stdio', command: 'npx' }, origin: { kind: 'user' }, missingSecrets: [] } as any,
@@ -97,7 +97,7 @@ describe('projection into ~/.claude.json', () => {
     expect(out.claudeJson._youcodedOwnedMcpServers ?? []).not.toContain('gmail');
   });
 
-    // Hand edits around the owned-id list: unrelated keys survive, a stale id neither crashes nor resurrects.
+  // Hand edits around the owned-id list: unrelated keys survive, a stale id neither crashes nor resurrects.
   it('survives a user hand-editing the file around the owned-id list', async () => {
     const existing = {
       mcpServers: {}, // user deleted the 'gmail' entry by hand
@@ -114,8 +114,8 @@ describe('projection into ~/.claude.json', () => {
     expect(out.claudeJson.numStartups).toBe(42);
   });
 
-    // Ids have no namespace prefix, so a registry entry can equal a hand-added `claude mcp add` one, which must never be
-    // overwritten.
+  // Ids have no namespace prefix, so a registry entry can equal a hand-added `claude mcp add` one, which must never be
+  // overwritten.
   it('does NOT overwrite a hand-written entry sharing a registry server id (CRITICAL)', async () => {
     const handwritten = { type: 'stdio', command: 'my-hand-configured-gmail', args: ['--special-flag'] };
     const existing = {
@@ -133,7 +133,7 @@ describe('projection into ~/.claude.json', () => {
     expect(out.claudeJson._youcodedOwnedMcpServers ?? []).not.toContain('gmail');
   });
 
-    // The collision guard must not block updates to entries YouCoded already owns.
+  // The collision guard must not block updates to entries YouCoded already owns.
   it('still updates an entry YouCoded already owns (id in previouslyOwned)', async () => {
     const existing = {
       mcpServers: { gmail: { type: 'stdio', command: 'old-npx-path' } },
@@ -147,7 +147,7 @@ describe('projection into ~/.claude.json', () => {
     expect(out.skippedCollisions).toEqual([]);
   });
 
-    // A manifest-scanned entry written earlier in the same pass is protected too.
+  // A manifest-scanned entry written earlier in the same pass is protected too.
   it('does not overwrite a manifest-scanned entry sharing a registry server id', async () => {
     const manifestWritten = { type: 'stdio', command: 'plugin-bundled-gmail' };
     const existing = {
@@ -160,7 +160,7 @@ describe('projection into ~/.claude.json', () => {
     expect(out.skippedCollisions).toEqual(['gmail']);
   });
 
-    // `{ ...'string' }` yields '0', '1' keys instead of throwing, so a non-object mcpServers counts as absent.
+  // `{ ...'string' }` yields '0', '1' keys instead of throwing, so a non-object mcpServers counts as absent.
   it('treats a non-object mcpServers the same as absent', async () => {
     const existing = { mcpServers: 'not-an-object' as unknown as Record<string, unknown> };
     const out = projectToClaudeJson(existing, [
@@ -171,7 +171,7 @@ describe('projection into ~/.claude.json', () => {
     expect(out.claudeJson.mcpServers!.gmail).toMatchObject({ type: 'stdio', command: 'npx' });
   });
 
-    // Same for a non-array owned-id list: a string must not be treated as owned ids.
+  // Same for a non-array owned-id list: a string must not be treated as owned ids.
   it('treats a non-array _youcodedOwnedMcpServers the same as absent', async () => {
     const existing = {
       mcpServers: { gmail: { type: 'stdio', command: 'my-thing' } },

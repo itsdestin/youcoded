@@ -273,7 +273,7 @@ describe('what an iPhone can do', () => {
     expect(read('desktop', 'src', 'renderer', 'components', 'StatusBar.tsx')).toMatch(/show\('sync-warnings'\) && getCapabilities\(\)\.cloudSync/);
   });
 
-    // Pages are hidden in the iPhone's first App Store version.
+  // Pages are hidden in the iPhone's first App Store version.
   it('only the iPhone hides Pages', () => {
     expect(IOS_LOCAL_CAPABILITIES.pages).toBe(false);
     expect([DESKTOP_WINDOW_CAPABILITIES.pages, ANDROID_LOCAL_CAPABILITIES.pages, REMOTE_SCREEN_CAPABILITIES.pages]).toEqual([true, true, true]);
@@ -305,8 +305,8 @@ describe('the backend bundle the app carries', () => {
       }
     };
     walk(srcMain);
-        // Workers the headless backend never starts (no PTY, voice, browser, clipboard or screen capture on a phone); phones
-        // read aloud with their own or a cloud voice.
+    // Workers the headless backend never starts (no PTY, voice, browser, clipboard or screen capture on a phone); phones
+    // read aloud with their own or a cloud voice.
     const notOnPhones = new Set(['main/pty-worker.ts', 'main/voice/voice-worker.ts', 'main/png-encode-worker.ts', 'main/voice/tts-worker.ts', 'main/voice/unpack-worker.ts']);
     const wanted = [...new Set(starters)].filter((s) => !notOnPhones.has(s)).sort();
     expect(wanted.length).toBeGreaterThan(1);

@@ -124,7 +124,7 @@ describe('LibraryScreen — a load that did not finish is not "nothing installed
     expect(screen.queryByText('Nothing installed yet.')).toBeNull();
   });
 
-    // A failed update check must say so, not read as "everything is up to date".
+  // A failed update check must say so, not read as "everything is up to date".
   it('a failed update check says so, with the reason and Try again, and Try again asks again', async () => {
     setupWindowClaude(() => Promise.resolve([]));
     const getPackages = vi.fn()

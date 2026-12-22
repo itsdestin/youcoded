@@ -73,8 +73,8 @@ describe('turn-complete usage — occupancy vs turn total', () => {
     expect(usage.contextUsedTokens).toBeGreaterThan(0);   // the system prompt alone is not free
   });
 
-    // The contextUsedTokens accessor must fall back to the estimate like the emitted payload, or a usage-silent provider
-    // leaves headroom-cap consumers disabled.
+  // The contextUsedTokens accessor must fall back to the estimate like the emitted payload, or a usage-silent provider
+  // leaves headroom-cap consumers disabled.
   it('the contextUsedTokens accessor falls back like the emit site, and the two agree', async () => {
     const model = scriptedModel([stream(...textChunks('a', 'hi'), finishChunk('stop', 0, 0))]);
     const session = new HarnessSession(makeOpts({}), async () => model as any);
@@ -92,7 +92,7 @@ describe('turn-complete usage — occupancy vs turn total', () => {
     expect(session.contextUsedTokens).toBe(usage.contextUsedTokens);
   });
 
-    // Tool schemas ride every request, so the estimate counts them.
+  // Tool schemas ride every request, so the estimate counts them.
   it('the estimate counts the tool schemas, not just the system prompt and history', async () => {
     const model = scriptedModel([stream(...textChunks('a', 'hi'), finishChunk('stop', 0, 0))]);
     const bare = new HarnessSession(makeOpts({ tools: [] }), async () => model as any);
@@ -131,7 +131,7 @@ describe('occupancy after a history rewrite outside a turn', () => {
     const ev = events.find((e) => e.type === 'compact-summary');
     expect(ev).toBeDefined();
     expect(ev.data.contextUsedBefore).toBe(20_000);
-        // Re-based, not re-estimated: only the estimate of what was removed is subtracted from the measurement.
+    // Re-based, not re-estimated: only the estimate of what was removed is subtracted from the measurement.
     expect(ev.data.contextUsedAfter).toBeLessThan(20_000);
     expect(ev.data.contextUsedAfter).toBeGreaterThan(0);
     // And the session's own accessor agrees with what it told the UI.
@@ -153,7 +153,7 @@ describe('occupancy after a history rewrite outside a turn', () => {
     expect(session.contextUsedTokens).toBe(ev.data.contextUsedAfter);
   });
 
-    // `_contextUsedTokens` means MEASURED. Latching an estimate would only shrink from there and stop compaction firing.
+  // `_contextUsedTokens` means MEASURED. Latching an estimate would only shrink from there and stop compaction firing.
   it('leaves an UNMEASURED session unmeasured — a rewrite must not latch an estimate', () => {
     const { session } = seeded({ contextLength: 40_000, seedBulkHistoryTokens: 8000 });
     expect((session as any)._contextUsedTokens).toBeNull();      // nothing measured yet
@@ -174,7 +174,7 @@ describe('occupancy after a history rewrite outside a turn', () => {
   });
 
   it('never reports a negative window, however badly the estimator overshoots', async () => {
-        // Measured far smaller than estimated (cached prompt): clamp, never negative.
+    // Measured far smaller than estimated (cached prompt): clamp, never negative.
     const { session } = seeded({ contextLength: 40_000, seedBulkHistoryTokens: 8000 });
     (session as any)._contextUsedTokens = 10;
     expect(session.clearHistory()).toEqual({ ok: true });

@@ -127,7 +127,7 @@ describe('McpManager startup wiring', () => {
   }, IPC_HANDLERS_FIRST_IMPORT_BUDGET_MS);
 
   beforeEach(() => {
-        // Not removed in afterEach: an unawaited ProviderRegistry.init() writes here after the test returns.
+    // Not removed in afterEach: an unawaited ProviderRegistry.init() writes here after the test returns.
     testHome = fs.mkdtempSync(path.join(os.tmpdir(), 'youcoded-mcp-wiring-'));
     capturedCtorArgs = undefined;
     createConnectionMock.mockClear();
@@ -154,7 +154,7 @@ describe('McpManager startup wiring', () => {
     );
 
     expect(capturedCtorArgs).toBeDefined();
-        // Not total arity: trailing dependencies may grow.
+    // Not total arity: trailing dependencies may grow.
     expect(typeof capturedCtorArgs![9]).toBe('function');
 
     const mcpManager = capturedCtorArgs![10] as {
@@ -163,7 +163,7 @@ describe('McpManager startup wiring', () => {
     expect(mcpManager).toBeDefined();
     expect(typeof mcpManager.acquire).toBe('function');
 
-        // The call NativeSessionHost makes per session; unwired, it throws or returns [].
+    // The call NativeSessionHost makes per session; unwired, it throws or returns [].
     const { servers: ready } = await mcpManager.acquire('test-session');
     expect(ready).toHaveLength(1);
     expect(ready[0].id).toBe('demo');
@@ -190,7 +190,7 @@ describe('McpManager startup wiring', () => {
       makeMockSkillProvider() as any, undefined as any,
     );
 
-        // Construction only READS mcp.json (the .youcoded dir may exist from other init writes).
+    // Construction only READS mcp.json (the .youcoded dir may exist from other init writes).
     expect(fs.existsSync(path.join(testHome, '.youcoded', 'mcp.json'))).toBe(false);
 
     const mcpManager = capturedCtorArgs![10] as { acquire(sessionId: string): Promise<{ servers: unknown[] }> };
@@ -235,7 +235,7 @@ describe('visionSupportFor: which bindings consult the catalog (Fix 2, T18)', ()
   const LOCAL_PROVIDER = { id: 'local', type: 'local-engine', label: 'Local models (llama.cpp)', enabled: true };
 
   it('never calls modelCatalog.get() for an anthropic binding', async () => {
-        // Written directly, so there is no race with ProviderRegistry's unawaited seeding.
+    // Written directly, so there is no race with ProviderRegistry's unawaited seeding.
     fs.mkdirSync(path.join(testHome, '.youcoded'), { recursive: true });
     fs.writeFileSync(
       path.join(testHome, '.youcoded', 'providers.json'),
@@ -259,7 +259,7 @@ describe('visionSupportFor: which bindings consult the catalog (Fix 2, T18)', ()
     expect(modelCatalogGetSpy).not.toHaveBeenCalled();
   });
 
-    // A local vision model is read from the same catalog field as an OpenRouter one.
+  // A local vision model is read from the same catalog field as an OpenRouter one.
   it('reads a LOCAL model\'s supportsVision straight out of the catalog', async () => {
     // 'local' is a BUILT_IN id (provider-registry.ts) — write providers.json
     // directly rather than waiting on ProviderRegistry.init().
@@ -269,8 +269,8 @@ describe('visionSupportFor: which bindings consult the catalog (Fix 2, T18)', ()
     expect(modelCatalogGetSpy).toHaveBeenCalled();
   });
 
-    // 'openrouter' ships enabled and get() fetches for every provider handed to it, so pass ONLY the binding's provider
-    // (else 15 s hangs on every local create).
+  // 'openrouter' ships enabled and get() fetches for every provider handed to it, so pass ONLY the binding's provider
+  // (else 15 s hangs on every local create).
   it('asks the catalog about the BINDING\'S provider only — an enabled OpenRouter is not dragged in', async () => {
     catalogRowsOverride = [{ id: 'some-gguf', providerId: 'local', label: 'g', supportsVision: true }];
     const visionSupportFor = await wiredVisionResolver(LOCAL_PROVIDER, {
@@ -291,7 +291,7 @@ describe('visionSupportFor: which bindings consult the catalog (Fix 2, T18)', ()
   });
 
   it('a LOCAL row the catalog cannot answer for degrades to null, and does not throw', async () => {
-        // Engine stopped or model unknown: null, so resolveProfile falls back to its default.
+    // Engine stopped or model unknown: null, so resolveProfile falls back to its default.
     catalogRowsOverride = [{ id: 'other-model', providerId: 'local', label: 'Other' }];
     const visionSupportFor = await wiredVisionResolver(LOCAL_PROVIDER);
     expect(await visionSupportFor({ providerId: 'local', modelId: 'missing-model' })).toBeNull();
@@ -328,7 +328,7 @@ describe('pricingFor', () => {
     expect(modelCatalogGetSpy).not.toHaveBeenCalled();
   });
 
-    // Only the binding's own provider is handed to the catalog.
+  // Only the binding's own provider is handed to the catalog.
   it("hands the catalog ONLY the binding's own provider, never the whole registry", async () => {
     fs.mkdirSync(path.join(testHome, '.youcoded'), { recursive: true });
     fs.writeFileSync(
@@ -442,8 +442,8 @@ describe('contextAndSlotsFor wiring', () => {
     expect(effectiveContextWindowSpy).toHaveBeenCalledTimes(1);
   });
 
-    // Two local bindings back to back each get their own reading (the racing version is in
-    // native-session-host.test.ts, "no cross-talk").
+  // Two local bindings back to back each get their own reading (the racing version is in
+  // native-session-host.test.ts, "no cross-talk").
   it('back-to-back calls for two different local bindings never share state', async () => {
     fs.mkdirSync(path.join(testHome, '.youcoded'), { recursive: true });
     fs.writeFileSync(

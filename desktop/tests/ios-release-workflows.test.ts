@@ -34,7 +34,7 @@ describe('iPhone builds', () => {
   });
 
   it('test builds sign with their own key holder; only releases reach the publishing key', () => {
-        // A work branch's test build must never reach the TestFlight upload key.
+    // A work branch's test build must never reach the TestFlight upload key.
     expect(workflow('ios-cable').jobs.build.environment).toBe('ios-test-builds');
     expect(workflow('ios-testflight').jobs.upload.environment).toBe('macos-signing');
     expect(text('ios-cable')).not.toMatch(/environment:\s*macos-signing/);
@@ -51,7 +51,7 @@ describe('iPhone builds', () => {
     expect(workflow('ios-cable').jobs.build.env).not.toHaveProperty('IOS_TEST_DEVICE_UDID');
   });
 
-    // GPL source offer: every TestFlight build gets its source published.
+  // GPL source offer: every TestFlight build gets its source published.
   it('every TestFlight build gets a source release, and a source failure can never stop the upload', () => {
     const w = workflow('ios-testflight');
     const src = w.jobs.source;

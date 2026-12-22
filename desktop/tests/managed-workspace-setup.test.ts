@@ -54,7 +54,7 @@ beforeEach(async () => {
   realHome = process.env.HOME;
   realUserProfile = process.env.USERPROFILE;
   process.env.HOME = home;
-    // USERPROFILE too: Windows os.homedir() ignores HOME.
+  // USERPROFILE too: Windows os.homedir() ignores HOME.
   process.env.USERPROFILE = home;
   vi.resetModules();
   const mod = await import('../src/main/dev-tools');
@@ -110,7 +110,7 @@ describe('setting up a managed development workspace', () => {
   });
 
   it('leaves nothing behind when it fails, so trying again starts cleanly', async () => {
-        // A half-finished clone must not stay for the next attempt to walk past.
+    // A half-finished clone must not stay for the next attempt to walk past.
     failOn = 'setup.sh';
     const r = await setupManagedWorkspace(() => {});
     expect(r.ok).toBe(false);
@@ -155,7 +155,7 @@ describe('reusing the copy already on this computer', () => {
     return dir;
   };
 
-    // setup.sh clones the app repo first, so a copy killed partway must not pass as complete.
+  // setup.sh clones the app repo first, so a copy killed partway must not pass as complete.
   it('skips a copy whose setup stopped before every repository was cloned', async () => {
     const partial = finished('youcoded-workspace', ['wecoded-marketplace']);
     const good = finished('youcoded-workspace-2');

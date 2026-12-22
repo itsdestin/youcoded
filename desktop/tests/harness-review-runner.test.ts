@@ -109,7 +109,7 @@ describe('claimedTools', () => {
 
 describe('collectRunFacts', () => {
   it('flags a tool the review claims but the transcript never shows', () => {
-        // No Edit call, yet the review describes Edit tests.
+    // No Edit call, yet the review describes Edit tests.
     const facts = collectRunFacts(baseRun({
       review: 'Edit refused a duplicate string, and replace_all worked as documented.',
       toolCalls: 14,
@@ -124,7 +124,7 @@ describe('collectRunFacts', () => {
   });
 
   it('flags a run below the tool-call floor', () => {
-        // Two calls cannot support a review of ten tools.
+    // Two calls cannot support a review of ten tools.
     const facts = collectRunFacts(baseRun({
       toolCalls: 2, metrics: { ...BASE_METRICS, toolCalls: 2, toolsUsed: ['Read'] },
     }));
@@ -173,7 +173,7 @@ describe('renderRunFacts', () => {
 // Each assertion here can actually fail on a broken driver (e.g. not `asks >= 0`).
 describe('runCase', () => {
   it('auto-approves tool use so the battery never blocks on a permission prompt', async () => {
-        // A real Read call: miswired permissions would stall on an ask and time out.
+    // A real Read call: miswired permissions would stall on an ask and time out.
     const run = await runCase({
       modelFactory: async () =>
         scriptModel([
@@ -195,8 +195,8 @@ describe('runCase', () => {
   });
 
   it('answers AskUserQuestion deterministically instead of hanging', async () => {
-        // The answerer must pick the FIRST option every time (reproducibility), so
-        // check the tool-result text, not just `asks > 0`.
+    // The answerer must pick the FIRST option every time (reproducibility), so
+    // check the tool-result text, not just `asks > 0`.
     const run = await runCase({
       modelFactory: async () =>
         scriptModel([
@@ -232,9 +232,9 @@ describe('runCase', () => {
   });
 
   it('denies a Write outside the fixture instead of rubber-stamping it (Critical fix)', async () => {
-        // All ask kinds share the one askUser callback; answering them all `allow`
-        // would let a scripted Write escape the fixture. The target is a sibling of
-        // the fixture root so "never created" cannot pass by accident.
+    // All ask kinds share the one askUser callback; answering them all `allow`
+    // would let a scripted Write escape the fixture. The target is a sibling of
+    // the fixture root so "never created" cannot pass by accident.
     const outsideDir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'yc-harness-review-test-outside-'));
     const outsideFile = path.join(outsideDir, 'pwned.txt');
     try {
@@ -259,7 +259,7 @@ describe('runCase', () => {
       expect(writeResult).toBeDefined();
       expect(looseData(writeResult!).isError).toBe(true);
 
-            // (b) a denied ask still counts: `asks` is how often a human was needed.
+      // (b) a denied ask still counts: `asks` is how often a human was needed.
       expect(run.asks).toBe(1);
     } finally {
       fs.rmSync(outsideDir, { recursive: true, force: true });
@@ -270,8 +270,8 @@ describe('runCase', () => {
     let seenDuringRun: string[] = [];
     const run = await runCase({
       modelFactory: async () => {
-                // Snapshot mid-run, or "gone afterward" would pass for a directory that
-                // was never created.
+        // Snapshot mid-run, or "gone afterward" would pass for a directory that
+        // was never created.
         seenDuringRun = fs
           .readdirSync(fs.realpathSync(os.tmpdir()))
           .filter((d) => d.startsWith('yc-harness-review-'));
@@ -319,7 +319,7 @@ describe('runCase', () => {
   });
 
   it('review is the FINAL assistant message, not every assistant-text delta in the run (Defect 1)', async () => {
-        // Narration before a tool call must not be glued onto the final review.
+    // Narration before a tool call must not be glued onto the final review.
     const run = await runCase({
       modelFactory: async () =>
         scriptModel([
@@ -353,8 +353,8 @@ describe('runCase', () => {
   });
 
   it('wires WebSearch to the keyless DDG backend instead of leaving it unconfigured (Defect 2)', async () => {
-        // Stubs fetch with the captured DDG fixture: end-to-end wiring of
-        // ctx.services.search with no network.
+    // Stubs fetch with the captured DDG fixture: end-to-end wiring of
+    // ctx.services.search with no network.
     const fixtureHtml = fs.readFileSync(path.join(__dirname, 'fixtures', 'search', 'ddg-response.html'), 'utf8');
     const fetchSpy = vi.fn(async () => new Response(fixtureHtml));
     vi.stubGlobal('fetch', fetchSpy);
@@ -381,9 +381,9 @@ describe('runCase', () => {
     }
   });
 
-    // Denying a max_steps ask ENDS THE TURN, so run-case must allow a bounded
-    // number. Each call's `offset` is unique: identical calls would trip the
-    // doom_loop guard, and repeating values would trip run-case's REPEAT_LIMIT.
+  // Denying a max_steps ask ENDS THE TURN, so run-case must allow a bounded
+  // number. Each call's `offset` is unique: identical calls would trip the
+  // doom_loop guard, and repeating values would trip run-case's REPEAT_LIMIT.
   function toolCallSteps(count: number): ScriptStep[] {
     return Array.from({ length: count }, (_, i) => ({
       toolCalls: [{ name: 'Read', input: { file_path: 'README.md', offset: i } }],
@@ -391,7 +391,7 @@ describe('runCase', () => {
   }
 
   it('survives the max_steps gate up to STEP_GATE_ALLOWANCE and still produces a review', async () => {
-        // The final text step only runs if every gate hit was allowed.
+    // The final text step only runs if every gate hit was allowed.
     const steps: ScriptStep[] = [
       ...toolCallSteps(STEP_GATE_ALLOWANCE * BATTERY_STEP_BUDGET),
       { text: 'Final review after surviving every step gate.' },
@@ -409,7 +409,7 @@ describe('runCase', () => {
     // reach this many tool calls.
     expect(run.toolCalls).toBe(STEP_GATE_ALLOWANCE * BATTERY_STEP_BUDGET);
     expect(run.stepGates).toBe(STEP_GATE_ALLOWANCE);
-        // An allowed max_steps gate still counts as an ask.
+    // An allowed max_steps gate still counts as an ask.
     expect(run.asks).toBe(STEP_GATE_ALLOWANCE);
     // Pins the distinction from the wrap-up-turn tests below: an
     // allowance-sized run finishes on its own and never wraps up.
@@ -422,17 +422,17 @@ describe('runCase', () => {
 // like a logic bug (wrong `wrapUpReason`, missing review).
 describe('wrap-up turn', () => {
   function toolCallSteps(count: number): ScriptStep[] {
-        // `offset` is unique per call: identical calls trip doom_loop, and recurring
-        // ones cross REPEAT_LIMIT into a 'restart' wrap-up.
+    // `offset` is unique per call: identical calls trip doom_loop, and recurring
+    // ones cross REPEAT_LIMIT into a 'restart' wrap-up.
     return Array.from({ length: count }, (_, i) => ({
       toolCalls: [{ name: 'Read', input: { file_path: 'README.md', offset: i } }],
     }));
   }
 
   it('asks for the review when the step budget is exhausted, instead of ending the turn empty', async () => {
-        // One window past the allowance, so the last gate is denied; the trailing text
-        // answers the wrap-up turn. The model is built OUTSIDE the factory: the factory
-        // runs once per send(), and a fresh model would replay from step 0.
+    // One window past the allowance, so the last gate is denied; the trailing text
+    // answers the wrap-up turn. The model is built OUTSIDE the factory: the factory
+    // runs once per send(), and a fresh model would replay from step 0.
     const model = scriptModel([
       ...toolCallSteps((STEP_GATE_ALLOWANCE + 1) * BATTERY_STEP_BUDGET),
       { text: 'Review written after being asked to wrap up.' },
@@ -462,7 +462,7 @@ describe('wrap-up turn', () => {
     });
 
     expect(run.review).toBe('Fine, here is the review.');
-        // The Bash call was attempted but denied, so it never reached the tool layer.
+    // The Bash call was attempted but denied, so it never reached the tool layer.
     const bashResults = run.events.filter(
       (e) => e.type === 'tool-result' && e.data.toolName === 'Bash',
     );
@@ -473,11 +473,11 @@ describe('wrap-up turn', () => {
   }, HEAVY_RUN_TIMEOUT_MS);
 
   it('denies a genuine AskUserQuestion during wrap-up, so WRAP_UP_PROMPT\'s "every tool call will be denied" claim is true', async () => {
-        // AskUserQuestion is `interactive`, so it skips decide() and goes straight to
-        // askUser, which must deny it during wrap-up.
+    // AskUserQuestion is `interactive`, so it skips decide() and goes straight to
+    // askUser, which must deny it during wrap-up.
     const model = scriptModel([
       ...toolCallSteps((STEP_GATE_ALLOWANCE + 1) * BATTERY_STEP_BUDGET),
-            // A fully valid shape, so only the wrap-up denial can reject it.
+      // A fully valid shape, so only the wrap-up denial can reject it.
       {
         toolCalls: [{
           name: 'AskUserQuestion',
@@ -502,7 +502,7 @@ describe('wrap-up turn', () => {
     const askResults = run.events.filter(
       (e) => e.type === 'tool-result' && e.data.toolName === 'AskUserQuestion' && !e.data.isError,
     );
-        // No testing-phase ask is scripted, so no AskUserQuestion may succeed at all.
+    // No testing-phase ask is scripted, so no AskUserQuestion may succeed at all.
     expect(askResults.length).toBe(0);
     const deniedAsk = run.events.find(
       (e) => e.type === 'tool-result' && e.data.toolName === 'AskUserQuestion' && e.data.isError,
@@ -512,7 +512,7 @@ describe('wrap-up turn', () => {
   }, HEAVY_RUN_TIMEOUT_MS);
 
   it('takes only the wrap-up turn text as the review, not narration from the interrupted turn', async () => {
-        // Trailing narration from the testing turn must not leak into the review.
+    // Trailing narration from the testing turn must not leak into the review.
     const steps = toolCallSteps((STEP_GATE_ALLOWANCE + 1) * BATTERY_STEP_BUDGET);
     steps[steps.length - 1] = {
       text: 'Now let me try one more thing...',
@@ -529,8 +529,8 @@ describe('wrap-up turn', () => {
   }, HEAVY_RUN_TIMEOUT_MS);
 
   it('keeps the wrap-up review even if the model answers and then tries one more tool call', async () => {
-        // Wrap-up denies every tool call; a denial's tool-result after the review
-        // text must not discard the review.
+    // Wrap-up denies every tool call; a denial's tool-result after the review
+    // text must not discard the review.
     const model = scriptModel([
       ...toolCallSteps((STEP_GATE_ALLOWANCE + 1) * BATTERY_STEP_BUDGET),
       // Wrap-up turn, step 1: answer AND try one more tool call in the same step.
@@ -552,8 +552,8 @@ describe('wrap-up turn', () => {
   }, HEAVY_RUN_TIMEOUT_MS);
 
   it('strips wrap-up narration that precedes a denied tool attempt, instead of concatenating it onto the review', async () => {
-        // Narrate, denied tool attempt, then review: the narration must not be glued
-        // onto the review.
+    // Narrate, denied tool attempt, then review: the narration must not be glued
+    // onto the review.
     const model = scriptModel([
       ...toolCallSteps((STEP_GATE_ALLOWANCE + 1) * BATTERY_STEP_BUDGET),
       // Wrap-up turn, step 1: narrate AND attempt a tool in the same step.
@@ -561,7 +561,7 @@ describe('wrap-up turn', () => {
         text: 'Let me verify one thing first.',
         toolCalls: [{ name: 'Bash', input: { command: 'echo verify' } }],
       },
-            // Wrap-up step 2: after the denial, the real review.
+      // Wrap-up step 2: after the denial, the real review.
       { text: 'The actual review text.' },
     ]);
     const run = await runCase({
@@ -575,10 +575,10 @@ describe('wrap-up turn', () => {
   }, HEAVY_RUN_TIMEOUT_MS);
 
   it('asks for the review when the wall clock elapses, instead of throwing the run away', async () => {
-        // The fake model answers only once WRAP_UP_PROMPT reaches it, so delivery does
-        // not depend on how far the testing turn got. It never stops calling tools on
-        // its own. timeoutMs must beat the natural max_steps denial (~1s), so if this
-        // flakes, LOWER it.
+    // The fake model answers only once WRAP_UP_PROMPT reaches it, so delivery does
+    // not depend on how far the testing turn got. It never stops calling tools on
+    // its own. timeoutMs must beat the natural max_steps denial (~1s), so if this
+    // flakes, LOWER it.
     const seenPrompts: unknown[] = [];
     let call = 0;
     const model = new MockLanguageModelV4({
@@ -589,7 +589,7 @@ describe('wrap-up turn', () => {
         const chunks = isWrapUpTurn
           ? stream(...textChunks(`t${call}`, 'Review after the clock ran out.'), finishChunk('stop'))
           : stream(
-                            // Unique `offset`, so no repeat guard fires before the deadline.
+              // Unique `offset`, so no repeat guard fires before the deadline.
               toolCallChunk(`c${call}`, 'Read', { file_path: 'README.md', offset: call }),
               finishChunk('tool-calls'),
             );
@@ -605,7 +605,7 @@ describe('wrap-up turn', () => {
     expect(run.wrapUpReason).toBe('timeout');
     expect(run.outcome).toBe('wrapped-up');
     expect(run.error).toBeUndefined();   // a deadline is not an error any more
-        // The wrap-up turn actually delivered a review.
+    // The wrap-up turn actually delivered a review.
     expect(run.review).toBe('Review after the clock ran out.');
     // Fix pass 1, Finding 6: prove the wrap-up turn's outgoing message really
     // carried WRAP_UP_PROMPT — the fake model above only branches on this, so
@@ -615,9 +615,9 @@ describe('wrap-up turn', () => {
 });
 
 describe('what the model actually receives', () => {
-    // The output ceiling must leave room for history: near the context window size,
-    // every request collapses to one message. Assert on the TRANSMITTED prompt;
-    // runCase's return value does not show it.
+  // The output ceiling must leave room for history: near the context window size,
+  // every request collapses to one message. Assert on the TRANSMITTED prompt;
+  // runCase's return value does not show it.
   function recordingModel(prompts: any[]) {
     let call = 0;
     return new MockLanguageModelV4({
@@ -630,7 +630,7 @@ describe('what the model actually receives', () => {
             chunks: asParts([toolCallChunk('c1', 'Read', { file_path: 'README.md' }), finishChunk('tool-calls')]),
           }) };
         }
-                // Two empty steps: the harness silently retries a single one.
+        // Two empty steps: the harness silently retries a single one.
         if (call === 2 || call === 3) return { stream: simulateReadableStream({ chunks: asParts([finishChunk('stop')]) }) };
         return { stream: simulateReadableStream({
           chunks: asParts([...textChunks('t', 'The review.'), finishChunk('stop')]),
@@ -694,8 +694,8 @@ describe('what the model actually receives', () => {
 });
 
 describe('repeat reporting (diagnostic only)', () => {
-    // Repeats are observed, never acted on: the battery and read-before-edit both
-    // require identical calls, so no repeat threshold may interrupt a run.
+  // Repeats are observed, never acted on: the battery and read-before-edit both
+  // require identical calls, so no repeat threshold may interrupt a run.
   function repeatingSteps(times: number): ScriptStep[] {
     // Interleaved with distinct Reads so no two IDENTICAL calls are adjacent —
     // otherwise doom_loop (a different, consecutive-only mechanism) is what
@@ -752,7 +752,7 @@ describe('repeat reporting (diagnostic only)', () => {
 
 describe('runCase salvage', () => {
   it('returns the run with the real error instead of throwing, when the model errors mid-run', async () => {
-        // A throwing run must still leave a transcript to diagnose.
+    // A throwing run must still leave a transcript to diagnose.
     const model = scriptModel([
       { toolCalls: [{ name: 'Read', input: { file_path: 'README.md' } }] },
       { throwError: 'provider exploded' },
@@ -772,11 +772,11 @@ describe('runCase salvage', () => {
   });
 
   it('asks a model that simply stopped, rather than writing it off with no review', async () => {
-        // A run that just STOPS with empty text must still be asked for a review.
+    // A run that just STOPS with empty text must still be asked for a review.
     const model = scriptModel([
       { toolCalls: [{ name: 'Read', input: { file_path: 'README.md' } }] },
-            // An empty step ends the testing turn (a text step would finish it WITH a
-            // review). Two, because the harness silently retries the first.
+      // An empty step ends the testing turn (a text step would finish it WITH a
+      // review). Two, because the harness silently retries the first.
       {},
       {},
       // Reached only by the SECOND send() the trigger issues.
@@ -810,10 +810,10 @@ describe('runCase salvage', () => {
   });
 
   it('treats mid-run narration as no review, since narration is not a deliverable', async () => {
-        // Narration is not a review: the check is text AFTER the last tool result.
+    // Narration is not a review: the check is text AFTER the last tool result.
     const model = scriptModel([
       { text: 'Now let me check the config…', toolCalls: [{ name: 'Read', input: { file_path: 'a.toml' } }] },
-            // Two: the harness retries one empty step.
+      // Two: the harness retries one empty step.
       {},
       {},
       { text: 'Asked anyway.' },

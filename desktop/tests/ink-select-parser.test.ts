@@ -69,8 +69,8 @@ press enter to confirm`;
     });
   });
 
-    // Buttons type the option's number (selects and submits in one byte). Claude Code discards arrows in a write ending
-    // in `\r`, and its menus wrap, so arrow navigation confirms the wrong option.
+  // Buttons type the option's number (selects and submits in one byte). Claude Code discards arrows in a write ending
+  // in `\r`, and its menus wrap, so arrow navigation confirms the wrong option.
   describe('menuToButtons', () => {
     const UP = '\u001b[A';
     const DOWN = '\u001b[B';
@@ -153,7 +153,7 @@ press enter to confirm`;
     });
   });
 
-    // The description stops at box borders, or a resumed session's card shows the replayed transcript tail.
+  // The description stops at box borders, or a resumed session's card shows the replayed transcript tail.
   describe('description is bounded to the prompt box', () => {
     const RESUMED_SCREEN = [
       '● Shipped. feat/artifact-viewer is merged to master and pushed (dd85cdfd), and dev3 is fully shut down.',
@@ -207,7 +207,7 @@ press enter to confirm`;
     });
   });
 
-    // TITLE_OVERRIDES must not match a bare "trust" in nearby conversation text, or TrustGate takes over the screen.
+  // TITLE_OVERRIDES must not match a bare "trust" in nearby conversation text, or TrustGate takes over the screen.
   describe('TITLE_OVERRIDES specificity (trust substring collision)', () => {
     it('does not hijack a menu whose nearby conversation text merely contains "trust"', () => {
       const screenText = `You should trust the test suite here rather than manual checks.
@@ -263,7 +263,7 @@ files may pose security risks.
     });
   });
 
-    // Newer Claude Code folder-trust wording: the old body line now appears only in the external CLAUDE.md imports dialog.
+  // Newer Claude Code folder-trust wording: the old body line now appears only in the external CLAUDE.md imports dialog.
   describe('folder-trust prompt — CC 2.1.2xx "Accessing workspace" wording', () => {
     it('labels the new folder-trust dialog Trust This Folder?', () => {
       const screenText = `Accessing workspace:
@@ -291,7 +291,7 @@ Enter to confirm · Esc to cancel`;
     });
 
     it('labels it even when the pre-approval body pushes the safety-check text out of the lookback window', () => {
-            // Extra body lines can push "Quick safety check" past extractTitle's 10-line lookback, so the option label matters.
+      // Extra body lines can push "Quick safety check" past extractTitle's 10-line lookback, so the option label matters.
       const screenText = `Accessing workspace:
 
 /home/destin/some/project

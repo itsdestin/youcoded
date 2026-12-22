@@ -79,7 +79,7 @@ describe('useMissingArtifacts', () => {
   });
 
   it('shares one answer between two spellings of the same folder', async () => {
-        // One directory can be spelled two ways (trailing slash, drive-letter case); both must share a cache key.
+    // One directory can be spelled two ways (trailing slash, drive-letter case); both must share a cache key.
     installBridge(async () => ({ ok: true, missingIds: ['b'] }));
     const first = renderHook(() => useMissingArtifacts('/proj/', ['a', 'b']));
     await waitFor(() => expect(first.result.current.known).toBe(true));
@@ -89,7 +89,7 @@ describe('useMissingArtifacts', () => {
   });
 
   it('re-asks when the id set is unchanged but the files were not', async () => {
-        // Disk can change with the same id list (rename, re-created file): a second call must be honoured.
+    // Disk can change with the same id list (rename, re-created file): a second call must be honoured.
     let answer: string[] = ['b'];
     const spy = installBridge(async () => ({ ok: true, missingIds: answer }));
     const { result } = renderHook(() => useMissingArtifacts(ROOT, ['a', 'b']));

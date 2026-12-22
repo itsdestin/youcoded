@@ -87,7 +87,7 @@ describe('the KWin helper script — identity', () => {
   });
 
   it('REFUSES a foreign resourceClass even with a perfect caption', () => {
-        // A browser's caption is the page title, but a page cannot change firefox's WM_CLASS.
+    // A browser's caption is the page title, but a page cannot change firefox's WM_CLASS.
     const kwin = bootHelper();
     const hostile = kwin.add(new FakeWindow('YC:mascot@300,200', 'firefox'));
     expect(hostile.position).toBe('0,0');
@@ -335,8 +335,8 @@ describe('helperStatus', () => {
   });
 
   it('still reports installed truthfully on Linux when no helper is needed', async () => {
-        // Installed on Wayland, then on X11: `needed` is false but the script is still loaded, so status must still say
-        // installed, or the Remove helper action vanishes.
+    // Installed on Wayland, then on X11: `needed` is false but the script is still loaded, so status must still say
+    // installed, or the Remove helper action vanishes.
     const r = rig({ ozonePlatform: 'x11' });
     expect(await r.helper.status()).toEqual({ needed: false, supported: true, installed: true });
   });
@@ -369,7 +369,7 @@ describe('helperStatus', () => {
   });
 
   it('still reports an installed helper on a real KDE X11 session', async () => {
-        // KWin on X11 reports unsupported, yet the Wayland-installed script is still enabled: it must stay removable.
+    // KWin on X11 reports unsupported, yet the Wayland-installed script is still enabled: it must stay removable.
     const r = rig({
       ozonePlatform: 'x11',
       readKdeSession: () => Promise.resolve({ kwinMajor: 6, wayland: false, screens: [] }),
@@ -423,7 +423,7 @@ describe('install', () => {
   });
 
   it('emits unloadScript BEFORE reconfigure', async () => {
-        // Overwriting a loaded script and reconfiguring does NOT reload it: the order matters.
+    // Overwriting a loaded script and reconfiguring does NOT reload it: the order matters.
     const r = rig();
     await r.helper.install();
     const trace = r.trace();
@@ -743,8 +743,8 @@ describe('the bundled package itself', () => {
 
 describe('the shipped KWin script stays inside the engine subset KWin accepts', () => {
   it('parses as ES5', async () => {
-        // KWin silently never loads a script with syntax it dislikes. Node accepts arrows, Map/Set etc., so parse with
-        // acorn.
+    // KWin silently never loads a script with syntax it dislikes. Node accepts arrows, Map/Set etc., so parse with
+    // acorn.
     const { parse } = await import('acorn');
     const src = fs.readFileSync(HELPER_MAIN, 'utf8');
     expect(() => parse(src, { ecmaVersion: 5 })).not.toThrow();
@@ -764,8 +764,8 @@ describe('orphan sweep', () => {
   }
 
   it('never touches a package whose owning profile still exists', async () => {
-        // A dev instance's plugin id differs, so production's helper looks like an orphan: it must not be unloaded or
-        // deleted, or the live buddy stops and never repairs itself.
+    // A dev instance's plugin id differs, so production's helper looks like an orphan: it must not be unloaded or
+    // deleted, or the live buddy stops and never repairs itself.
     const r = rig();
     const liveProfile = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-live-profile-'));
     plant(r.scriptsDir, LIVE, liveProfile);

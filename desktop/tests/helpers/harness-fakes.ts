@@ -74,7 +74,7 @@ export interface ScriptStep {
 // than repeating a tool-calling step for ever.
 export function scriptModel(steps: ScriptStep[]) {
   const scripts = steps.map((s, i) => {
-        // An error part: doStream still resolves, so the SDK does not retry.
+    // An error part: doStream still resolves, so the SDK does not retry.
     if (s.throwError !== undefined) return stream({ type: 'error', error: new Error(s.throwError) });
     const chunks: any[] = [];
     if (s.text) chunks.push(...textChunks(`t${i}`, s.text));
@@ -120,8 +120,8 @@ export function capturingFactory(sink: string[], steps: ScriptStep[] = [{ text: 
     doStream: async (options: any) => {
       const systemMessage = (options.prompt as any[] | undefined)
         ?.find((m) => m.role === 'system');
-            // Throw, never fall back to '': every "prompt does not contain X" assertion
-            // would then pass vacuously.
+      // Throw, never fall back to '': every "prompt does not contain X" assertion
+      // would then pass vacuously.
       if (typeof systemMessage?.content !== 'string') {
         throw new Error(
           `capturingFactory: expected the system message's content to be a string, got: ${JSON.stringify(systemMessage)}`,
@@ -139,22 +139,22 @@ export interface MakeSessionOver {
   model?: any;                       // a scriptModel()/scriptedModel() fake
   contextLength?: number | null;
   tools?: NativeTool[];
-    // Added to the default tool set (Glob+Read), not replacing it.
+  // Added to the default tool set (Glob+Read), not replacing it.
   extraTools?: NativeTool[];
   decide?: (tool: string, subject: string | undefined) => Promise<PermissionDecision>;
   systemPrompt?: string;
   // Subscribe to the session's transcript-event stream (each emitted event is
   // forwarded here) — lets a test assert on the frozen emit surface directly.
   onEvent?: (e: any) => void;
-    // Pre-fills protected (non-tool) history so pruning frees little, forcing the SUMMARIZE branch of compaction.
+  // Pre-fills protected (non-tool) history so pruning frees little, forcing the SUMMARIZE branch of compaction.
   seedBulkHistoryTokens?: number;
-    // Defaults to EMPTY, as EMPTY_SKILL_CATALOG: nothing ambient may change the tool set.
+  // Defaults to EMPTY, as EMPTY_SKILL_CATALOG: nothing ambient may change the tool set.
   mcpServers?: ReadyServer[];
   // Shorthand for the one profile field the tool-less-model test needs,
   // without hand-building a whole CapabilityProfile object via `profile`.
   supportsTools?: boolean;
-    // HARNESS's tiny output reserve makes compaction trigger and trim budget coincide;
-    // pass the production reserve to test "compaction before trimming".
+  // HARNESS's tiny output reserve makes compaction trigger and trim budget coincide;
+  // pass the production reserve to test "compaction before trimming".
   harness?: HarnessManifest;
 }
 
@@ -168,9 +168,9 @@ export function makeSession(over: MakeSessionOver = {}): HarnessSession {
     fakeTool('Read'),
     ...(over.extraTools ?? []),
   ];
-    // Resolve through the real function so `contextLength` drives window-sized fields
-    // (mcpToolBudgetTokens) as production does; other fields still match CLOUD_DEFAULT
-    // for a frontier provider.
+  // Resolve through the real function so `contextLength` drives window-sized fields
+  // (mcpToolBudgetTokens) as production does; other fields still match CLOUD_DEFAULT
+  // for a frontier provider.
   const profile: CapabilityProfile = over.profile ?? {
     ...resolveProfile({ providerType: 'openrouter', modelId: 'm', contextLength: over.contextLength ?? null }),
     // WHY: the tools are exactly the ones the test lists. A resolved cloud profile also adds NotifyUser, whose few hundred tokens tip the tests

@@ -53,7 +53,7 @@ describe('the engine card', () => {
     // permanent. Deleting either one left every other assertion true.
     expect(screen.getByText(/Every model is running on the engine’s own settings\./)).toBeTruthy();
     expect(screen.getByText(/It tries again the next time the engine starts\./)).toBeTruthy();
-        // The OS's own words, not just "something went wrong".
+    // The OS's own words, not just "something went wrong".
     const cause = screen.getByText(OS_ERROR);
     expect(cause).toBeTruthy();
     expect(cause.className).toContain('break-words');
@@ -81,7 +81,7 @@ describe('the engine card', () => {
     render(<EngineCard showDetails />);
     await waitFor(() => expect(screen.getByText('Diagnose with the assistant')).toBeTruthy());
     await act(async () => { fireEvent.click(screen.getByText('Diagnose with the assistant')); });
-        // The bug-report dialog's title, which nothing else on this card renders.
+    // The bug-report dialog's title, which nothing else on this card renders.
     await waitFor(() => expect(screen.getByText('Submit a ticket')).toBeTruthy());
   });
 
@@ -113,8 +113,8 @@ describe('the engine card', () => {
   });
 
   it('T7: says nothing when the engine IS running but the field is absent', async () => {
-        // A remote client of an older desktop is running with no answer: it must not be told its settings are ignored
-        // (`state === 'running' && !modelSettingsInForce` would).
+    // A remote client of an older desktop is running with no answer: it must not be told its settings are ignored
+    // (`state === 'running' && !modelSettingsInForce` would).
     const { modelSettingsInForce, ...noAnswer } = { ...RUNNING, modelSettingsInForce: true };
     mountEngine(noAnswer);
     render(<EngineCard showDetails />);
@@ -154,7 +154,7 @@ describe('the engine card', () => {
   });
 
   it('draws the speed switches from the status, and NOT from a copy of the defaults', async () => {
-        // No `speed` in the status means no switches, not defaults asserting an ON state nobody reported.
+    // No `speed` in the status means no switches, not defaults asserting an ON state nobody reported.
     await renderAdvanced({ ...RUNNING, speed: { speculative: false, compressCache: true } });
     expect(screen.getByLabelText('Speculative decoding').getAttribute('aria-checked')).toBe('false');
     expect(screen.getByLabelText('Compress context memory').getAttribute('aria-checked')).toBe('true');

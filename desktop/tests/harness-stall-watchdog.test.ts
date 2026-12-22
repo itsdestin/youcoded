@@ -124,21 +124,21 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
     expect(warns[1].data.stallWarning!.willRetry).toBe(false);  // retry also stalled: no more retries
     const errs = events.filter((e) => e.type === 'session-error');
     expect(errs).toHaveLength(1);
-        // No part ever arrived, so the model never began: it must not be reported as
-        // having stopped.
+    // No part ever arrived, so the model never began: it must not be reported as
+    // having stopped.
     expect(errs[0].data.text).toMatch(/didn't begin responding/i);
     expect(errs[0].data.text).not.toMatch(/stopped responding/i);
     expect(types(events)).not.toContain('turn-complete');
   });
 
   it('a stall with NOTHING ever streamed still ENDS the turn — Clock 1 is out of scope', async () => {
-        // Parking applies only after something arrived. With no byte at all, the turn
-        // must still END with the "didn't begin responding" error.
+    // Parking applies only after something arrived. With no byte at all, the turn
+    // must still END with the "didn't begin responding" error.
     const model = modelFromStreams([() => hangingStream(), () => hangingStream()]);
     const session = new HarnessSession(makeOpts({}), async () => model as any);
     const events = collect(session);
-        // Never await send() bare: a wrongly parked turn stays pending forever. The
-        // bounded race fails fast with the real cause; keep it.
+    // Never await send() bare: a wrongly parked turn stays pending forever. The
+    // bounded race fails fast with the real cause; keep it.
     void session.send('go');
     const outcome = await Promise.race([
       waitForEvent(events, (e) => e.type === 'session-error', 5_000).then(() => 'session-error' as const),
@@ -151,15 +151,15 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
   });
 
   it('a stall AFTER output has started still says the model STOPPED responding', () => {
-        // Once parts have flowed, the wording must say it stopped. Asserted on the
-        // error class; driving a real mid-stream stall would hang the test.
+    // Once parts have flowed, the wording must say it stopped. Asserted on the
+    // error class; driving a real mid-stream stall would hang the test.
     const err = new StreamStallError(75_000, 'streaming');
     expect(err.message).toMatch(/stopped responding/i);
     expect(err.message).not.toMatch(/didn't begin responding/i);
   });
 
   it('stall AFTER content already streamed: PARKS the turn instead of erroring', async () => {
-        // Silence after output raises the stalled card; the turn stays alive.
+    // Silence after output raises the stalled card; the turn stays alive.
     const model = modelFromStreams([() => hangingStream(...textChunks('a', 'partial answer'))]);
     const session = new HarnessSession(makeOpts({}), async () => model as any);
     const events = collect(session);
@@ -182,14 +182,14 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
   });
 
   it('a SPECIALIST CHILD never parks — the identical stall ends its turn instead', async () => {
-        // A specialist child must not park: its heartbeats are hidden from the parent,
-        // so there is no Retry or Stop and the parent's Task call would hang.
+    // A specialist child must not park: its heartbeats are hidden from the parent,
+    // so there is no Retry or Stop and the parent's Task call would hang.
     const stalling = () => hangingStream(...textChunks('a', 'partial answer'));
 
     const childModel = modelFromStreams([stalling]);
     const child = new HarnessSession(makeOpts({ isSpecialistChild: true }), async () => childModel as any);
     const childEvents = collect(child);
-        // Raced, because a regressed (parked) child never settles.
+    // Raced, because a regressed (parked) child never settles.
     void child.send('go');
     const outcome = await Promise.race([
       waitForEvent(childEvents, (e) => e.type === 'session-error', 5_000).then(() => 'session-error' as const),
@@ -291,9 +291,9 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
   });
 
   it("Retry erases the abandoned sentence from the MODEL's memory, not just the screen", async () => {
-        // Retry must also erase the partial text the model would push into history
-        // (`reportPartial('')`); nothing visible breaks without it. The re-run ends in
-        // a PROVIDER ERROR because only that path reaches the catch that pushes it.
+    // Retry must also erase the partial text the model would push into history
+    // (`reportPartial('')`); nothing visible breaks without it. The re-run ends in
+    // a PROVIDER ERROR because only that path reaches the catch that pushes it.
     const model = modelFromStreams([
       () => hangingStream(...textChunks('a', 'Now I will dispatch')), // stalls mid-sentence
       () => completingStream({ type: 'error', error: new Error('upstream 502 from the provider') }),
@@ -325,7 +325,7 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
   });
 
   it('a retried step that stalls again PARKS again — it never dies on its own', async () => {
-        // Once the user has seen the card, the step parks even on a first-byte wait.
+    // Once the user has seen the card, the step parks even on a first-byte wait.
     const model = modelFromStreams([
       () => hangingStream(...textChunks('a', 'first try')),
       () => hangingStream(),
@@ -336,8 +336,8 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
 
     await waitForEvent(events, (e) => e.type === 'assistant-thinking' && e.data.stalled === true);
     session.retryStalledStep();
-        // Wait on the COUNT: "a stalled card after dropPart" races, because dropPart
-        // is not emitted yet and the first card would satisfy it.
+    // Wait on the COUNT: "a stalled card after dropPart" races, because dropPart
+    // is not emitted yet and the first card would satisfy it.
     await waitForEvent(events, () => stalledCards(events).length >= 2);
     expect(stalledCards(events).length).toBeGreaterThanOrEqual(2);
     expect(types(events)).not.toContain('session-error');
@@ -345,7 +345,7 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
     session.interrupt();
     await sent;
 
-        // The second stalled card must come after the dropPart.
+    // The second stalled card must come after the dropPart.
     const dropIdx = events.findIndex((e) => e.type === 'assistant-thinking' && e.data.dropPart);
     expect(dropIdx).toBeGreaterThanOrEqual(0);
     const secondStalledIdx = events.indexOf(stalledCards(events)[1]);
@@ -353,8 +353,8 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
   });
 
   it('Retry is a no-op once a real chunk has un-parked the stream — it must not tear down a live stream', async () => {
-        // A real chunk un-parks the turn and must disarm Retry, or a stale click kills
-        // a stream that is producing good text.
+    // A real chunk un-parks the turn and must disarm Retry, or a stale click kills
+    // a stream that is producing good text.
     let controller: ReadableStreamDefaultController<any>;
     const wakeable = new ReadableStream({
       start(c) {

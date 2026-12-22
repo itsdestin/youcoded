@@ -112,8 +112,8 @@ async function runPass(look: BackfillLookups, candidates: BackfillCandidate[]): 
 }
 
 describe('manifest backfill — a wrong publisher is impossible', () => {
-    // Two publishers ship this filename at the IDENTICAL byte count with different content, so quant, name and size pass
-    // for both: only the hash separates them.
+  // Two publishers ship this filename at the IDENTICAL byte count with different content, so quant, name and size pass
+  // for both: only the hash separates them.
   const SHARED_SIZE = 4_967_497_152;
   const GGML = 'ggml-org/gemma-4-E2B-it-GGUF';
   const LMSTUDIO = 'lmstudio-community/gemma-4-E2B-it-GGUF';
@@ -148,7 +148,7 @@ describe('manifest backfill — a wrong publisher is impossible', () => {
   });
 
   it('writes NO repo when the true publisher is not among the results at all', async () => {
-        // Only the wrong publisher comes back: one survivor, so the two-survivor refusal never fires.
+    // Only the wrong publisher comes back: one survivor, so the two-survivor refusal never fires.
     const c = plant(FILE, 64, 0xa1);
     c.bytesPublished = SHARED_SIZE;
     const theirs = crypto.createHash('sha256').update(Buffer.alloc(64, 0xb2)).digest('hex');
@@ -191,8 +191,8 @@ describe('manifest backfill — the cheap filters, before anything is read', () 
   it('reads a curated repo down to the stem its own files carry', () => {
     expect(curatedRepoStem('unsloth/gemma-4-12b-it-GGUF')).toBe('gemma-4-12b-it');
     expect(curatedRepoStem('unsloth/Qwen3.5-122B-A10B-GGUF')).toBe('Qwen3.5-122B-A10B');
-        // Against the SHIPPED list: no stem keeps '-GGUF', and each equals parseGgufName's reading of that repo's
-        // default-quant filename.
+    // Against the SHIPPED list: no stem keeps '-GGUF', and each equals parseGgufName's reading of that repo's
+    // default-quant filename.
     for (const m of SHIPPED_CURATED) {
       const stem = curatedRepoStem(m.hfRepo);
       expect(stem, m.hfRepo).not.toMatch(/-GGUF$/i);
@@ -232,8 +232,8 @@ describe('manifest backfill — the cheap filters, before anything is read', () 
   });
 
   it('a curated repo that is only PLAUSIBLE is arbitrated by the search, not written', async () => {
-        // The curated publisher's copy passes every cheap test but has different bytes: the curated shortcut must not skip
-        // the hash.
+    // The curated publisher's copy passes every cheap test but has different bytes: the curated shortcut must not skip
+    // the hash.
     const file = 'gemma-4-12b-it-UD-Q4_K_XL.gguf';
     const c = plant(file, 120, 0xc3);
     const notMine = crypto.createHash('sha256').update(Buffer.alloc(120, 0xd4)).digest('hex');
@@ -330,7 +330,7 @@ describe('manifest backfill — the cheap filters, before anything is read', () 
   });
 
   it('never reads the file for a candidate whose size rules it out', async () => {
-        // The file is removed, so hashing it would throw and never finish; the size gate must give a clean miss.
+    // The file is removed, so hashing it would throw and never finish; the size gate must give a clean miss.
     const c = plant('Qwen3.5-2B-Q8_0.gguf', 240);
     fs.rmSync(path.join(dir, c.firstFileName));
     const { look } = fakeLookups({
@@ -375,7 +375,7 @@ describe('manifest backfill — the cheap filters, before anything is read', () 
 
 describe('manifest backfill — what is permanent and what is retried', () => {
   it('a search that FAILS writes nothing at all, and the next app run tries again', async () => {
-        // The case this exists for: a model downloaded before records.
+    // The case this exists for: a model downloaded before records.
     const c = plant('gemma-4-E2B-it-Q8_0.gguf', 80);
 
     const offline = fakeLookups({ curated: SHIPPED_CURATED, searchFails: true });
@@ -520,7 +520,7 @@ describe('manifest backfill — through installedModels()', () => {
   });
 
   it('gives a pre-feature download its repo and its eye — and never looks twice', async () => {
-        // The same case, on disk.
+    // The same case, on disk.
     fs.writeFileSync(path.join(cacheDir, 'gemma-4-E2B-it-Q8_0.gguf'), Buffer.alloc(80, 0x7f));
     const { look, calls } = fakeLookups({
       curated: SHIPPED_CURATED,

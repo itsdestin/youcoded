@@ -43,7 +43,7 @@ describe('HookRelay', () => {
     expect(events[0].payload.tool_name).toBe('Write');
   });
 
-    // While a PermissionRequest socket is held, the PTY shows an Ink menu: automated writers must not type into it.
+  // While a PermissionRequest socket is held, the PTY shows an Ink menu: automated writers must not type into it.
   describe('hasPendingPermission', () => {
     it('is false when nothing is pending', () => {
       expect(relay.hasPendingPermission('sess-1')).toBe(false);
@@ -112,7 +112,7 @@ describe('HookRelay', () => {
       client.destroy();
     });
   });
-    // The app, not Claude Code, ends an unanswered ask, with a labelled deny and a reason for the card.
+  // The app, not Claude Code, ends an unanswered ask, with a labelled deny and a reason for the card.
   describe('app-owned hold', () => {
     async function connectAsk(r: HookRelay, sessionId: string) {
       const net = await import('net');
@@ -225,7 +225,7 @@ describe('HookRelay', () => {
       expect((short as any).holdTimers.size).toBe(1);
       expect(short.respond(event.payload._requestId, {})).toBe(true);
       expect((short as any).holdTimers.size).toBe(0);
-            // A decision-less release (the plan card's) reaches the relay as {}.
+      // A decision-less release (the plan card's) reaches the relay as {}.
       expect(JSON.parse((await received).trim())).toEqual({});
       expect(reasons).toEqual([]);
       short.stop();
@@ -366,7 +366,7 @@ describe('HookRelay — hooks from a nested claude', () => {
     await vi.waitFor(() => expect(events.map((e) => e.payload.session_id)).toEqual(['ours', 'ours']));
   });
 
-    // Both gates on at once: nested ask ignored, unowned ask passed through, owned ask held.
+  // Both gates on at once: nested ask ignored, unowned ask passed through, owned ask held.
   it('with the session gate on too: nested ask ignored, unowned ask passed through, owned ask held', async () => {
     relay.setSessionGate((sid) => sid === 'desk-1');
     await relay.start();

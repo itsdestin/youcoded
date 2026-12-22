@@ -52,8 +52,8 @@ describe('composeNotice', () => {
     );
   });
 
-    // null total means counting stopped: "at least 2000" beside "showing 2000" would
-    // read as complete.
+  // null total means counting stopped: "at least 2000" beside "showing 2000" would
+  // read as complete.
   it('renders an unknown total as "more may exist, count unknown" — never a number that reads as complete', () => {
     const open: ResultBounds = { shown: 2000, total: null, unit: 'files', moreHint: 'narrow the glob' };
     const out = composeNotice(open, null);
@@ -82,7 +82,7 @@ describe('composeNotice', () => {
     expect(out).not.toContain('limit');
   });
 
-    // The pipeline cap fires with no tool-declared bounds: advice must still be given.
+  // The pipeline cap fires with no tool-declared bounds: advice must still be given.
   it('uses the tool\'s static hint when the pipeline cap fires and the tool declared no bounds', () => {
     const out = composeNotice(undefined, { shown: 4169, total: 6691 }, 'narrow the pattern');
     expect(out).toContain('4169 of 6691 chars');
@@ -146,7 +146,7 @@ describe('takeHeadLines', () => {
     for (const line of r.text.split('\n')) expect(originalLines).toContain(line);
   });
 
-    // No line may lose digits at either end.
+  // No line may lose digits at either end.
   it('never returns a line cut mid-token — the seq 1 20000 regression', () => {
     const text = Array.from({ length: 20_000 }, (_, i) => String(i + 1)).join('\n');
     const r = takeHeadLines(text, 2_000, 50);

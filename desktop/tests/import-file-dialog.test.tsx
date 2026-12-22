@@ -36,7 +36,7 @@ describe('ImportFileDialog', () => {
   });
 
   it('hides Move on Android, where the picker already copied the file', () => {
-        // Android's picker hands over a temp copy, so "Move" would delete the copy and leave the original.
+    // Android's picker hands over a temp copy, so "Move" would delete the copy and leave the original.
     vi.mocked(getPlatform).mockReturnValue('android');
     render(<ImportFileDialog {...base} />);
     expect(screen.queryByRole('button', { name: /^Move$/ })).toBeNull();
@@ -52,7 +52,7 @@ describe('ImportFileDialog', () => {
   });
 
   it('NAMES the colliding files, not just a count', () => {
-        // Replace applies to the whole batch and main refuses anything unlisted, so every file to be overwritten is shown.
+    // Replace applies to the whole batch and main refuses anything unlisted, so every file to be overwritten is shown.
     render(
       <ImportFileDialog
         {...base}

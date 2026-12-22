@@ -47,8 +47,8 @@ describe('ModelCatalog', () => {
     expect(models).toHaveLength(0);
   });
 
-    // ensureFresh() runs before get() looks at its providers: a list no source can serve must not fetch (on a hanging
-    // network: 15 s per create, resume or model swap).
+  // ensureFresh() runs before get() looks at its providers: a list no source can serve must not fetch (on a hanging
+  // network: 15 s per create, resume or model swap).
   describe('does not touch the network for a provider list no catalog source can serve', () => {
     const LOCAL = { id: 'local', type: 'local-engine', label: 'Local models', enabled: true, builtIn: true, hasKey: false, ready: true };
     const CUSTOM = { id: 'ollama', type: 'openai-compatible', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', enabled: true, builtIn: false, hasKey: false, ready: true };
@@ -114,7 +114,7 @@ describe('ModelCatalog', () => {
   });
 
   it('serves repeat calls from the in-memory memo — no disk or network after a fresh fetch', async () => {
-        // Session start calls contextLengthFor then get: the second must come from memory, proven by deleting the cache file.
+    // Session start calls contextLengthFor then get: the second must come from memory, proven by deleting the cache file.
     const providers = [{ id: 'openrouter', type: 'openrouter', label: 'OpenRouter', enabled: true, builtIn: true, hasKey: true, ready: true }] as any;
     await cat.get(providers);                       // fetches, writes cache, sets memo
     const fetchCallsAfterPrime = fetchMock.mock.calls.length;
@@ -388,7 +388,7 @@ describe('ModelCatalog', () => {
       const cat = new ModelCatalog(dir, fetchMock, { chatgptModels: async () => rows });
       const models = await cat.get([CHATGPT_ROW]);
       expect(models).toEqual(rows);
-            // The plan is not per-token: absent, never $0.
+      // The plan is not per-token: absent, never $0.
       expect(models.every((m) => m.pricing === undefined)).toBe(true);
       expect(await cat.contextLengthFor({ providerId: 'chatgpt', modelId: 'gpt-5.5' }, [CHATGPT_ROW])).toBe(272000);
     });
@@ -399,8 +399,8 @@ describe('ModelCatalog', () => {
       expect(models).toEqual([]);
     });
 
-        // A blocked plan stays listed (ready: false) but its models leave the catalog: ChatGptAuth keeps its cache and
-        // ModelSearch reads the catalog raw.
+    // A blocked plan stays listed (ready: false) but its models leave the catalog: ChatGptAuth keeps its cache and
+    // ModelSearch reads the catalog raw.
     it('get(): a BLOCKED plan (ready:false) contributes no models even though the cache still holds them', async () => {
       const cat = new ModelCatalog(dir, fetchMock, {
         chatgptModels: async () => [{ id: 'gpt-5.5', providerId: 'chatgpt', label: 'GPT-5.5' }],
@@ -450,7 +450,7 @@ describe('catalog pricing', () => {
     expect(rows[0].pricing).toEqual({ in: 3, out: 15, cacheRead: 0.3, cacheWrite: 3.75 });
   });
 
-    // Whitespace-only is "not published": Number('  ') is 0 and would price as free.
+  // Whitespace-only is "not published": Number('  ') is 0 and would price as free.
   it('treats a whitespace-only cache rate as "not published", never as free', () => {
     const rows = (ModelCatalog as any).prototype.openrouterModels.call({}, {
       data: [{
@@ -471,7 +471,7 @@ describe('catalog pricing', () => {
     expect(rows[0].pricing).toBeUndefined();
   });
 
-    // models.dev rates must be NUMBERS to be carried; otherwise bill the full input rate, never $0.
+  // models.dev rates must be NUMBERS to be carried; otherwise bill the full input rate, never $0.
   it('omits models.dev cache rates that are absent, null, or non-numeric', () => {
     const call = (models: any) => (ModelCatalog as any).prototype.modelsdevModels.call(
       {}, { anthropic: { models } }, 'anthropic', 'anthropic');

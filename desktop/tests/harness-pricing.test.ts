@@ -19,8 +19,8 @@ describe('costForUsage', () => {
     expect(costForUsage(u, { in: 3, out: 15, cacheRead: 0.3 })).toBeCloseTo(0.3 + 0.27, 10);
   });
 
-    // The SDK's `inputTokens` is the whole prompt (noCache + cacheRead +
-    // cacheWrite), so written tokens come OUT of it before the write premium.
+  // The SDK's `inputTokens` is the whole prompt (noCache + cacheRead +
+  // cacheWrite), so written tokens come OUT of it before the write premium.
   it('charges cache writes at the write rate INSTEAD of the input rate, not on top of it', () => {
     const u = { inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 500_000 };
     // 500k uncached at $3/M + 500k written at $3.75/M
@@ -45,9 +45,9 @@ describe('costForUsage', () => {
     expect(costForUsage(u, { in: 3, out: 15 })).toBeCloseTo(3, 10);
   });
 
-    // Exact values: `>= 0` is guaranteed by costForUsage's trailing Math.max alone.
+  // Exact values: `>= 0` is guaranteed by costForUsage's trailing Math.max alone.
   it('bounds a malformed cache report by the prompt, on BOTH the subtraction and the charge', () => {
-        // Only the 1,000 that came out of the prompt may be billed at the write rate.
+    // Only the 1,000 that came out of the prompt may be billed at the write rate.
     const u = { inputTokens: 1_000, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 5_000 };
     const cost = costForUsage(u, { in: 3, out: 15, cacheWrite: 3.75 })!;
     expect(cost).toBeCloseTo((1_000 / 1e6) * 3.75, 10);          // 0.00375, not 0.01875
@@ -76,8 +76,8 @@ describe('costForUsage', () => {
     expect(costForUsage(u, { in: 3, out: 15, cacheRead: 0.3 })).toBeGreaterThanOrEqual(0);
   });
 
-    // Pins the figure: the trailing Math.max(0, …) would keep a sign-only check
-    // green with the clamp deleted.
+  // Pins the figure: the trailing Math.max(0, …) would keep a sign-only check
+  // green with the clamp deleted.
   it('bills at most the prompt size when a provider reports more cached reads than prompt tokens', () => {
     const u = { inputTokens: 100, outputTokens: 0, cacheReadTokens: 5_000, cacheCreationTokens: 0 };
     expect(costForUsage(u, { in: 3, out: 15, cacheRead: 0.3 })).toBeCloseTo(100 / 1e6 * 0.3, 10);

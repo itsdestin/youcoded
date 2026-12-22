@@ -36,8 +36,8 @@ export default function ThemeButton({ onSendInput, onRunCommand, onOpenMarketpla
         title="Appearance"
         description={activeTheme.name}
         onClick={() => setOpen(true)}
-        // data-guide-anchor (wrapper): the tour's "make it yours" stop presses
-        // this row so the theme grid it rings is really open.
+      // data-guide-anchor (wrapper): the tour's "make it yours" stop presses
+      // this row so the theme grid it rings is really open.
       />
       </div>
 

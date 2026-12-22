@@ -47,7 +47,7 @@ describe('modelChipFor', () => {
 });
 
 describe('supportsAliasCycling', () => {
-    // A native session has no CC alias: cycling must be refused, or the chip and saved preference take one.
+  // A native session has no CC alias: cycling must be refused, or the chip and saved preference take one.
   it('refuses native sessions', () => {
     expect(supportsAliasCycling(native('anthropic/claude-sonnet-5'))).toBe(false);
     expect(supportsAliasCycling(native(undefined))).toBe(false);

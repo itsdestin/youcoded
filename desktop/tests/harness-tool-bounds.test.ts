@@ -39,8 +39,8 @@ describe('grepErrorMessage', () => {
     expect(out).not.toContain('does not exist');
   });
 
-    // `--path-separator /` only rewrites rg's own stdout; paths built with Node's
-    // `path` need normalizing too. A literal backslash input tests it on any OS.
+  // `--path-separator /` only rewrites rg's own stdout; paths built with Node's
+  // `path` need normalizing too. A literal backslash input tests it on any OS.
   it('normalizes a backslash-separated path to forward slashes in the "does not exist" message', () => {
     const winP = 'C:\\ws\\youcoded\\desktop\\src\\main';
     const cwd = '/ws';
@@ -63,7 +63,7 @@ describe('Grep and Glob agree on path format', () => {
 
   it('Grep returns workspace-relative paths for targets inside the workspace', async () => {
     const r = await GrepTool.execute({ pattern: 'marker', output_mode: 'files_with_matches' }, makeCtx(dir));
-        // Exact match: `toContain` would accept rg's "./" prefix.
+    // Exact match: `toContain` would accept rg's "./" prefix.
     expect(r.text).toBe('src/a.ts');
     expect(r.text).not.toContain('./');
     expect(r.text).not.toContain(dir);
@@ -75,8 +75,8 @@ describe('Grep and Glob agree on path format', () => {
   });
 
   it('Glob returns absolute paths when the search root is outside the workspace, matching Grep', async () => {
-        // A search root outside the workspace must give absolute, forward-slashed
-        // paths, not root-relative ones that look like workspace files.
+    // A search root outside the workspace must give absolute, forward-slashed
+    // paths, not root-relative ones that look like workspace files.
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'glob-workspace-'));
     try {
       const r = await GlobTool.execute({ pattern: '**/*.ts', path: dir }, makeCtx(workspace));
@@ -88,7 +88,7 @@ describe('Grep and Glob agree on path format', () => {
     }
   });
 
-    // Grep must agree with Glob on outside-workspace paths.
+  // Grep must agree with Glob on outside-workspace paths.
   it('Grep returns absolute paths when the search root is outside the workspace, matching Glob', async () => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'grep-workspace-'));
     try {
@@ -114,7 +114,7 @@ describe('Grep declares no bounds when nothing was dropped', () => {
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   it('a one-file, one-match search reports no bounds at all', async () => {
-        // rg's trailing newline must not count as dropped output.
+    // rg's trailing newline must not count as dropped output.
     const r = await GrepTool.execute({ pattern: 'marker', output_mode: 'content' }, makeCtx(dir));
     expect(r.bounds).toBeUndefined();
     expect(r.text).not.toContain('showing');
@@ -131,7 +131,7 @@ describe('Glob honesty on cancellation', () => {
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   it('reports cancellation instead of a truncated partial list, matching Grep', async () => {
-        // A cancelled walk must declare bounds, not pass as complete.
+    // A cancelled walk must declare bounds, not pass as complete.
     const ac = new AbortController();
     ac.abort();
     const ctx: ToolContext = { sessionId: 'test', cwd: dir, signal: ac.signal, readRegistry: new Map(), todos: [] };
@@ -157,8 +157,8 @@ describe('filesAtMaxCount', () => {
     expect(filesAtMaxCount('src/a.ts\nsrc/b.ts\n', 'files_with_matches', 500)).toEqual([]);
   });
 
-    // On a single-file target rg omits the filename column, so lines are
-    // "N:text"; the cap must still be disclosed, naming that file.
+  // On a single-file target rg omits the filename column, so lines are
+  // "N:text"; the cap must still be disclosed, naming that file.
   it('names the single file when content-mode output has no filename prefix (single-file target)', () => {
     const out = Array.from({ length: 500 }, (_, i) => `${i + 1}:hit`).join('\n');
     expect(filesAtMaxCount(out, 'content', 500, 'src/big-module.ts')).toEqual(['src/big-module.ts']);
@@ -175,7 +175,7 @@ describe('Grep content mode: match-count cap', () => {
 
   it('caps content mode at 100 matches with an EXACT total when nothing else was dropped', async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grep-matchcap-'));
-        // Only the match cap trims this, so bounds.total is exact.
+    // Only the match cap trims this, so bounds.total is exact.
     const lines = Array.from({ length: 400 }, (_, i) => `export const MATCH_${i} = ${i};`);
     fs.writeFileSync(path.join(dir, 'big.ts'), lines.join('\n') + '\n');
     const r = await GrepTool.execute({ pattern: 'MATCH', output_mode: 'content' }, makeCtx(dir));
@@ -195,8 +195,8 @@ describe('Grep content mode: match-count cap', () => {
 
   it('reports an UNKNOWN total (never a false exact number) when ripgrep\'s own per-file cap also fired', async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grep-matchcap-unknown-'));
-        // rg's own --max-count stops first, so the true total is unknown: never
-        // claim one.
+    // rg's own --max-count stops first, so the true total is unknown: never
+    // claim one.
     const lines = Array.from({ length: 600 }, (_, i) => `MATCH line ${i}`);
     fs.writeFileSync(path.join(dir, 'single.ts'), lines.join('\n') + '\n');
     const r = await GrepTool.execute({ pattern: 'MATCH', path: 'single.ts', output_mode: 'content' }, makeCtx(dir));
@@ -212,8 +212,8 @@ describe('Grep content mode: match-count cap', () => {
 
   it('never truncates a KEPT match\'s context, even when -C multiplies volume enough to trip the line-safety margin first', async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grep-matchcap-context-'));
-        // With -C 5 the line safety margin bites before 100 matches; the last match
-        // shown must still have its full trailing context.
+    // With -C 5 the line safety margin bites before 100 matches; the last match
+    // shown must still have its full trailing context.
     const C = 5;
     const NUM_MATCHES = 60;
     const GAP = 40;
@@ -235,7 +235,7 @@ describe('Grep content mode: match-count cap', () => {
     expect(shownCount).toBeLessThan(100);
     expect(shownCount).toBeLessThan(NUM_MATCHES);
     expect(r.bounds?.shown).toBe(shownCount);
-        // Neither the per-file cap nor the buffer dropped anything, so the total is exact.
+    // Neither the per-file cap nor the buffer dropped anything, so the total is exact.
     expect(r.bounds?.total).toBe(NUM_MATCHES);
 
     // The defining assertion: the LAST shown match's full trailing context
@@ -261,8 +261,8 @@ describe('Glob completeness', () => {
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   it('returns the genuinely newest N when it caps, not an arbitrary N', async () => {
-        // The newest file is one the walk reaches late: results must be sorted before
-        // the hit cap, or "newest first" is false.
+    // The newest file is one the walk reaches late: results must be sorted before
+    // the hit cap, or "newest first" is false.
     fs.mkdirSync(path.join(dir, 'a'));
     fs.mkdirSync(path.join(dir, 'z'));
     for (let i = 0; i < 2_050; i++) fs.writeFileSync(path.join(dir, 'a', `f${i}.ts`), '');

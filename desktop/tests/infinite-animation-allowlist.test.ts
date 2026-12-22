@@ -94,7 +94,7 @@ function sweepCss(sheet: string, css: string, out: Finding[]): void {
 }
 
 function sweepTsx(file: string, src: string, out: Finding[]): void {
-    // Any string literal that says `infinite`, whatever key it sits under (a ternary after `animation:` counts).
+  // Any string literal that says `infinite`, whatever key it sits under (a ternary after `animation:` counts).
   for (const m of src.matchAll(/(['"`])([^'"`\n]*\binfinite\b[^'"`\n]*)\1/g)) {
     for (const single of splitTopLevel(m[2])) {
       if (/\binfinite\b/.test(single) && !stepped(single, null)) {
@@ -165,7 +165,7 @@ describe('every infinite animation is stepped, or in SMOOTH_OK with a reason', (
   });
 
   it('finds the known smooth set in the real tree (non-vacuity)', () => {
-        // These are smooth on purpose; if the sweep stops seeing them it is blind, not clean.
+    // These are smooth on purpose; if the sweep stops seeing them it is blind, not clean.
     const names = new Set(smooth.map((f) => f.name));
     expect(names.has('comp-twinkle')).toBe(true);
     expect(names.has('model-load-sweep')).toBe(true);

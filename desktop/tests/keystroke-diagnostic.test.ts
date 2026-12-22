@@ -121,8 +121,8 @@ Enter to confirm`;
     });
 
     it('an unnumbered menu gets NO fixed keystroke — it is answered by verified navigation', () => {
-            // The startup dialogs have no numbers and ignore digits. A blind arrow sequence could trust a folder, so these
-            // buttons carry `pick` and type nothing until ink-menu-driver.ts has checked the screen.
+      // The startup dialogs have no numbers and ignore digits. A blind arrow sequence could trust a folder, so these
+      // buttons carry `pick` and type nothing until ink-menu-driver.ts has checked the screen.
       const buttons = menuToButtons({
         id: 'test',
         title: 'test',

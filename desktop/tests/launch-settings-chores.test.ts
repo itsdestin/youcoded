@@ -266,7 +266,7 @@ describe('a launch edit refused for the lock is retried once, later, with a long
     expect(d.log).toHaveBeenCalledWith('WARN', expect.stringMatching(/still not written/), expect.anything());
   });
 
-    // The retry runs after the window is up, where main must never block, so it redoes only the locked write.
+  // The retry runs after the window is up, where main must never block, so it redoes only the locked write.
   it('the retry rewrites only the hook entries: no staging, no CLAUDE.md step, no copying', async () => {
     const ih = createRequire(__filename)(path.join(__dirname, '..', 'scripts', 'install-hooks.js'));
     await runInstallHooksChore(BUILD);                  // the launch attempt: stages, writes, CLAUDE.md

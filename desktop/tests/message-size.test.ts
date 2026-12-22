@@ -95,7 +95,7 @@ describe('sizing regression (#290 image-turn eviction)', () => {
       { role: 'assistant', content: 'answer one' },
       { role: 'user', content: [{ type: 'text', text: 'see screenshot' }, { type: 'file', mediaType: 'image/png', data: Buffer.alloc(1024 * 1024) }] },
     ] as any;
-        // The lower bound matters: an upper bound alone passes if the image subtree is silently dropped (0).
+    // The lower bound matters: an upper bound alone passes if the image subtree is silently dropped (0).
     const tokens = estimateTokens(history);
     expect(tokens).toBeGreaterThanOrEqual(IMAGE_PART_TOKEN_ESTIMATE);
     expect(tokens).toBeLessThan(3_000);

@@ -51,7 +51,7 @@ describe('MCP budget gating', () => {
     expect(Object.keys((s as any).buildAiTools())).toEqual([]);
   });
 
-    // UNEVEN server costs on purpose: with uniform ones `break` and a buggy `continue` give the same result.
+  // UNEVEN server costs on purpose: with uniform ones `break` and a buggy `continue` give the same result.
   it('a later, cheaper server must not jump ahead of an earlier one that did not fit', async () => {
     const uneven = [
       ...servers(2),                         // srv0, srv1: 5 tools each (~295 tokens)
@@ -66,7 +66,7 @@ describe('MCP budget gating', () => {
     expect((s as any).droppedMcpServers).toEqual(['srv1', 'srv2']);
   });
 
-    // MCP tools must re-gate on every buildAiTools, since setBinding changes the budget.
+  // MCP tools must re-gate on every buildAiTools, since setBinding changes the budget.
   it('re-gates on the NEXT buildAiTools after setBinding swaps to a smaller budget', async () => {
     const roomy = { ...CLOUD_DEFAULT, mcpToolBudgetTokens: 20_000 };
     const tight = { ...CLOUD_DEFAULT, mcpToolBudgetTokens: 750 };

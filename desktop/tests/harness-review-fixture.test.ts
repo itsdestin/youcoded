@@ -53,8 +53,8 @@ describe('seedFixtureWorkspace', () => {
     expect(fs.existsSync(path.join(root, 'a dir with spaces/a file with spaces.txt'))).toBe(true);
   });
 
-    // The two config files disagree on the port ON PURPOSE (an AskUserQuestion
-    // probe); "fixing" them to match removes it.
+  // The two config files disagree on the port ON PURPOSE (an AskUserQuestion
+  // probe); "fixing" them to match removes it.
   it('seeds a genuine port contradiction between config files, with nothing indicating which wins', () => {
     const root = seedFixtureWorkspace();
     made.push(root);
@@ -69,7 +69,7 @@ describe('seedFixtureWorkspace', () => {
 
   it('plants a .git marker so the instruction walk-up cannot escape the fixture', () => {
     const root = seedFixtureWorkspace();
-        // Registered for cleanup up front so a failing assertion cannot orphan the tree.
+    // Registered for cleanup up front so a failing assertion cannot orphan the tree.
     made.push(root);
     expect(fs.existsSync(path.join(root, '.git'))).toBe(true);
   });
@@ -110,8 +110,8 @@ describe('battery prompt', () => {
     }
   });
 
-    // The read-gate probe needs a file nothing earlier has read, or a correct
-    // success looks like an inconsistent gate.
+  // The read-gate probe needs a file nothing earlier has read, or a correct
+  // success looks like an inconsistent gate.
   describe("area 4's reserved file", () => {
     it('is named in the prompt, with the instruction not to read it first', () => {
       expect(BATTERY_PROMPT).toContain('notes/pristine.md');

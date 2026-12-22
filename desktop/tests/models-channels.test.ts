@@ -20,8 +20,8 @@ describe('what is in the table and who may call it', () => {
   it('every request name in the contract for these families has an entry; the pushes have none', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v));
-        // 17 models + 9 engine + 10 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
-        // a new one must be decided here.
+    // 17 models + 9 engine + 10 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
+    // a new one must be decided here.
     expect(names.length).toBe(52);
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
     for (const p of PUSHES) expect(findChannel(p)).toBeUndefined();
@@ -34,7 +34,7 @@ describe('what is in the table and who may call it', () => {
     expect(refused).toEqual(['chatgpt:sign-in', 'claude-code:cancel-sign-in', 'claude-code:sign-in', 'models:add-folder', 'models:remove-folder', 'models:set-download-folder', 'openrouter:sign-in', 'provider:agy-skills-status']);
     // Slice 4: the Antigravity skills status describes THIS computer's agy; a phone is answered null ("nothing to show"), never an error.
     expect(await serve('provider:agy-skills-status', undefined, phoneCtx({}))).toEqual({ reply: true, payload: null });
-        // Asking for newer Antigravity limits only reads, so a phone may.
+    // Asking for newer Antigravity limits only reads, so a phone may.
     const usage = { fiveHour: { usedPercent: 12 } };
     const refreshUsage = vi.fn(async () => usage);
     expect(await serve('provider:agy-refresh-usage', undefined, phoneCtx({ agy: { refreshUsage } }))).toEqual({ reply: true, payload: usage });

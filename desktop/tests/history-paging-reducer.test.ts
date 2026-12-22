@@ -67,7 +67,7 @@ describe('history paging reducer', () => {
     expect(st.get('s')!.activeTurnToolIds.has('live')).toBe(true);
   });
 
-    // Tool cards dedup by toolUseId, not uuid: a page overlapping the live stream must not add a second card.
+  // Tool cards dedup by toolUseId, not uuid: a page overlapping the live stream must not add a second card.
   it('a page overlapping the live stream does not duplicate a tool card already on screen', () => {
     const liveTool: TranscriptEvent = {
       type: 'tool-use', sessionId: 's', uuid: 'use-1', timestamp: 3,
@@ -163,7 +163,7 @@ describe('history paging reducer', () => {
   });
 
   it('never re-renders an entry that is already on screen', () => {
-        // The page holds what was already delivered live; without the live seenUuids seeded, the prompt doubles.
+    // The page holds what was already delivered live; without the live seenUuids seeded, the prompt doubles.
     let st = withSession('s');
     st = chatReducer(st, {
       type: 'TRANSCRIPT_USER_MESSAGE', sessionId: 's', uuid: 'u1', text: 'Once upon a time', timestamp: 1,
@@ -182,7 +182,7 @@ describe('history paging reducer', () => {
   });
 
   it('folds the page\'s usage totals into the session', () => {
-        // Paging replays onto scratch state, so the page's totals must be folded in or a resumed session counts nothing.
+    // Paging replays onto scratch state, so the page's totals must be folded in or a resumed session counts nothing.
     let st = withSession('s');
     const turn = (uuid: string, out: number): TranscriptEvent => ({
       type: 'turn-complete', sessionId: 's', uuid, timestamp: 3,
@@ -236,7 +236,7 @@ describe('history paging reducer', () => {
     expect(chatReducer(st, { type: 'HISTORY_PAGE_REQUESTED', sessionId: 'nope' })).toBe(st);
   });
 
-    // A page can land before SESSION_INIT; dropping it would open a resumed session empty.
+  // A page can land before SESSION_INIT; dropping it would open a resumed session empty.
   it('a page loaded for a not-yet-initialized session creates its state and leaves others alone', () => {
     const st = withSession('s');
     const out = chatReducer(st, {
@@ -275,7 +275,7 @@ describe('history page honours saved dropPart markers', () => {
   });
 
   it('a marker whose target is on an OLDER page (page cut mid-turn) is a harmless no-op', () => {
-        // A turn over the page cap can leave a marker with nothing to drop: no throw, nothing erased.
+    // A turn over the page cap can leave a marker with nothing to drop: no throw, nothing erased.
     const st = load([drop('d1', ['text-0']), text('a2', 'REPLACEMENT', 'text-0'), done('t1')]);
     expect(texts(st)).toEqual(['REPLACEMENT']);
   });

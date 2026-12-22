@@ -117,7 +117,7 @@ const PROTECTED: Protection[] = [
       restore: 'method', restoreNow: 'method', readBoundedJsonAsync: 'method', rawTranscript: 'function',
       restoreImage: 'function', restorePart: 'function', restoreContent: 'function' },
     why: 'publish() runs at EVERY turn boundary (DigestTable reads its attachments); restore() on every Resume of a native chat (2026-09-24 B8)' },
-    // The native harness's per-turn / per-tool reads.
+  // The native harness's per-turn / per-tool reads.
   { was: '(none — 2026-09-24 blocking-calls B8)', file: 'harness/pdf-text.ts', noBlocking: ['extract'],
     kinds: { extract: 'function' },
     why: 'every Read of a .pdf read the whole file synchronously' },
@@ -146,7 +146,7 @@ const PROTECTED: Protection[] = [
     kinds: { walk: 'const-arrow' },
     requiredAwait: { text: 'fs.promises.stat(root)', what: 'the async root probe `await fs.promises.stat(root)`' },
     why: "the Glob tool's directory walk ran sync and froze every window, several times per turn" },
-    // Whole-file: every naming-store method sits on the per-reply auto-naming check or a rename click.
+  // Whole-file: every naming-store method sits on the per-reply auto-naming check or a rename click.
   { was: 'none (new 2026-09-24, main-blocking triage B3)', file: 'conversations/naming-store.ts', noBlocking: ['*'],
     mustExist: ['conflictCopiesIn'], kinds: { conflictCopiesIn: 'function' },
     why: 'get() runs on every completed reply and once listed the whole naming folder synchronously' },
@@ -365,7 +365,7 @@ describe('main-process blocking calls (one allowlist, ratcheted)', () => {
     });
 
   it('a banned call is found however it is spaced, wrapped or commented, and a lookalike is not', () => {
-        // Self-test: spacing and comments must not get a banned call past the check.
+    // Self-test: spacing and comments must not get a banned call past the check.
     const src = [
       'fs.statSync( abs );', 'fs.statSync(/* target */ abs);', 'fs\n  .statSync(\n    abs,\n  );',
       'this.nativeHost . list( );', "deps.nativeHost['list']();", '(nativeHost as any).list();',

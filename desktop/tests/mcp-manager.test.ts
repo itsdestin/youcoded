@@ -428,7 +428,7 @@ describe('McpManager', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-    // A double release must not close a server another session still uses.
+  // A double release must not close a server another session still uses.
   it('releasing the same lease twice is a no-op, not a double decrement', async () => {
     const close = vi.fn();
     const mgr = new McpManager(deps(vi.fn(), close));
@@ -452,8 +452,8 @@ describe('McpManager', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-    // A resumed session reuses its id, so each acquire() mints its own lease: the outgoing release must not close the
-    // incoming connection. The fake's `state` really transitions, so a premature close is observable.
+  // A resumed session reuses its id, so each acquire() mints its own lease: the outgoing release must not close the
+  // incoming connection. The fake's `state` really transitions, so a premature close is observable.
   it('the outgoing generation of a resumed session cannot close the incoming one\'s connection', async () => {
     let state: 'idle' | 'ready' = 'idle';
     const close = vi.fn();
@@ -481,7 +481,7 @@ describe('McpManager', () => {
     const incoming = await mgr.acquire('s1');
     expect(incoming.servers).toHaveLength(1);
 
-        // The outgoing generation tears down.
+    // The outgoing generation tears down.
     await outgoing.release();
 
     expect(close).not.toHaveBeenCalled();
@@ -496,8 +496,8 @@ describe('McpManager', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-    // Overlapping generations: a release before the re-acquire registers may close and respawn, which is fine. Assert the
-    // incoming one holds a WORKING server and nothing stays pooled, not "close never called".
+  // Overlapping generations: a release before the re-acquire registers may close and respawn, which is fine. Assert the
+  // incoming one holds a WORKING server and nothing stays pooled, not "close never called".
   it('an overlapping release and re-acquire of one session id leave a working connection', async () => {
     const close = vi.fn();
     let live = 0;
@@ -543,7 +543,7 @@ describe('McpManager', () => {
     expect(mgr.status()).toEqual([]);
   });
 
-    // Sessions really do start concurrently.
+  // Sessions really do start concurrently.
   it('connects once when two acquire()s race before connect() resolves', async () => {
     const connect = vi.fn();
     let resolveConnect: () => void = () => {};
@@ -572,8 +572,8 @@ describe('McpManager', () => {
     expect(connect).toHaveBeenCalledTimes(1);
   });
 
-    // acquire() throwing partway is the one path leaving holders with no lease: it must clean up or the subprocess is
-    // stranded.
+  // acquire() throwing partway is the one path leaving holders with no lease: it must clean up or the subprocess is
+  // stranded.
   it('an acquire() that throws mid-flight releases the holders it already registered', async () => {
     const close = vi.fn();
     const registry = {
@@ -600,7 +600,7 @@ describe('McpManager', () => {
     expect(mgr.status()).toEqual([]);
   });
 
-    // A server with missing secrets is never connected: needs-setup naming the key, not the server's opaque auth error.
+  // A server with missing secrets is never connected: needs-setup naming the key, not the server's opaque auth error.
   it('a server with missingSecrets is never connected and reports needs-setup naming the key', async () => {
     const connect = vi.fn();
     const registry = {
@@ -633,7 +633,7 @@ describe('McpManager', () => {
     expect(status?.error).toContain('GMAIL_TOKEN');
   });
 
-    // One rejecting close() must not strand the other servers in the same release.
+  // One rejecting close() must not strand the other servers in the same release.
   it('a close() that rejects for one server does not strand the others in the same release', async () => {
     const closeGood = vi.fn();
     const registry = {

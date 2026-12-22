@@ -56,7 +56,7 @@ describe('a permission ask arriving mid-stream', () => {
     // flushed: it sits in the transcript batcher's queue, exactly as a real
     // delta would while waiting for the next animation frame.
     reply.pushWord('tail');
-        // The ask lands ahead of the queued delta unless the batch is flushed first.
+    // The ask lands ahead of the queued delta unless the batch is flushed first.
     app.permissionRequest(id, 'req-1', 'mcp__google_calendar__create_event', { title: 'Team sync' });
     // Now let the queued delta's frame fire.
     await app.wait(FRAME_MS);

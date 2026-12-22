@@ -90,7 +90,7 @@ describe('HarnessSession — multi-step turn driver', () => {
   });
 
   it('a custom endpoint’s context-too-long error is recovered with one summary and a retry', async () => {
-        // The shape @ai-sdk/openai-compatible throws for an OpenAI-style 400.
+    // The shape @ai-sdk/openai-compatible throws for an OpenAI-style 400.
     const overflow = Object.assign(new Error('Bad Request'), { statusCode: 400, url: 'https://x.example.com/v1/chat/completions',
       responseBody: JSON.stringify({ error: { message: 'too long', type: 'invalid_request_error', code: 'context_length_exceeded' } }) });
     const scripts = [
@@ -130,7 +130,7 @@ describe('HarnessSession — multi-step turn driver', () => {
   });
 
   it('cuts a giant tool result to the room left, identically in the transcript, the saved history and the next request', async () => {
-        // On a small window an over-large result is cut, not failed; the cut text says how to read the rest.
+    // On a small window an over-large result is cut, not failed; the cut text says how to read the rest.
     const read = fakeTool('Read', { onExecute: () => ({ text: 'x'.repeat(30_000) }) });
     const seen: any[] = [];
     const model = scriptedModel([
@@ -622,8 +622,8 @@ describe('HarnessSession — multi-step turn driver', () => {
   });
 
   it('parallel calls in ONE step: ALL tool-use events precede ALL tool-result events; history is assistant[text,c1,c2] + tool[r1,r2]', async () => {
-        // All tool-use events come before all results: rebuildHistory groups steps
-        // by event adjacency.
+    // All tool-use events come before all results: rebuildHistory groups steps
+    // by event adjacency.
     const read = fakeTool('Read');
     const model = scriptedModel([
       stream(
@@ -767,7 +767,7 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(events.some((e) => e.type === 'turn-complete')).toBe(true);       // loop continued to completion
   });
 
-    // A deny's own reason replaces the generic copy, or a specialist retries the same call.
+  // A deny's own reason replaces the generic copy, or a specialist retries the same call.
   it('decide() deny WITH a message surfaces that message verbatim instead of the generic copy', async () => {
     const write = fakeTool('Write');
     const seen: any[] = [];
@@ -1024,8 +1024,8 @@ describe('HarnessSession — multi-step turn driver', () => {
   });
 
   it('unknown parameter → corrective result naming the valid parameters; the corrected call runs; no doom-loop misfire', async () => {
-        // A schema-rejected call never enters the doom-loop window, so wrong tries
-        // followed by the corrected call must not trip the ask.
+    // A schema-rejected call never enters the doom-loop window, so wrong tries
+    // followed by the corrected call must not trip the ask.
     const grep = fakeTool('Grep', { schema: z.object({ pattern: z.string(), ignore_case: z.boolean().optional() }).strict() });
     const askUser = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'allow' }));
     const wrong = () => stream(toolCallChunk('c', 'Grep', { pattern: 'x', '-i': true }), finishChunk('tool-calls'));
@@ -1284,7 +1284,7 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(JSON.stringify(session.acceptedHistory())).not.toContain('ABANDONED_ATTEMPT');
   });
 
-    // The local engine's verdict on a failed LOAD decides whether the step is asked again.
+  // The local engine's verdict on a failed LOAD decides whether the step is asked again.
   const loadFailure = (kind: string, code: string) => Object.assign(new Error('load failed'), {
     statusCode: 500,
     responseBody: JSON.stringify({ error: { code: 500, message: "engine's words", type: 'model_load_failed', metadata: { loadFailure: { kind, code } } } }),
@@ -1350,9 +1350,9 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect((write as any).calls).toHaveLength(1);        // ask allowed → executed
   });
 
-    // Small models invent absolute paths from the project name ("/myproj/X.md").
-    // Asking about a fictional path hangs the turn, so the model is corrected
-    // instead — only when the file is confirmed inside the workspace.
+  // Small models invent absolute paths from the project name ("/myproj/X.md").
+  // Asking about a fictional path hangs the turn, so the model is corrected
+  // instead — only when the file is confirmed inside the workspace.
   describe('an invented outside path that is really a workspace file', () => {
     let root: string;
     beforeEach(() => {
@@ -1397,8 +1397,8 @@ describe('HarnessSession — multi-step turn driver', () => {
       expect(askUser.mock.calls[0][0]).toMatchObject({ external: true });
     });
 
-        // A real outside file reads with no card; Edit on it proves the invented-path
-        // divert is not a jail hole.
+    // A real outside file reads with no card; Edit on it proves the invented-path
+    // divert is not a jail hole.
     it('a REAL file outside the workspace is read with no ask, and the same file still asks for Edit', async () => {
       const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'genuinely-outside-'));
       const target = path.join(outside, 'ROADMAP.md');
@@ -1432,7 +1432,7 @@ describe('HarnessSession — multi-step turn driver', () => {
       }
     });
 
-        // No workspace match: no replacement path is invented.
+    // No workspace match: no replacement path is invented.
     it('an outside path with NO workspace match is not diverted — no guessing', async () => {
       const read = fakeTool('Read', { permissionSubject: (a: any) => a.file_path });
       const askRead = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'allow' }));
@@ -1461,8 +1461,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
   });
 
-    // Permission boundaries are for changes only: reads outside the workspace
-    // never ask, in any mode.
+  // Permission boundaries are for changes only: reads outside the workspace
+  // never ask, in any mode.
   describe('reads outside the workspace never ask (READ_ONLY_PATH_TOOLS)', () => {
     const OUTSIDE = 'C:/other/nothing-like-it-here.md';   // outside makeOpts' cwd, no workspace twin
     const readCases = [
@@ -1530,7 +1530,7 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
   });
 
-    // A URL is not a path: it must not be path-guarded as a credential file.
+  // A URL is not a path: it must not be path-guarded as a credential file.
   it('WebFetch: a URL that ends in a credential-looking name is not path-guarded', async () => {
     const fetchTool = fakeTool('WebFetch', {
       schema: z.object({ url: z.string() }),
@@ -1549,8 +1549,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(askUser).not.toHaveBeenCalled();
   });
 
-    // internalReadRoots lets a parent Read its own session's spill file (a
-    // truncated specialist report) without an outside-workspace ask.
+  // internalReadRoots lets a parent Read its own session's spill file (a
+  // truncated specialist report) without an outside-workspace ask.
   it('tool-layer guard: internalReadRoots lets the parent Read its own spill path without an ask', async () => {
     const spillDir = 'C:/spill/session-1';
     const read = fakeTool('Read', { permissionSubject: (a: any) => a.file_path });
@@ -1569,8 +1569,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(decide).toHaveBeenCalledWith('Read', `${spillDir}/child-1.report.md`, expect.anything()); // reaches decide() normally
   });
 
-    // Driven by Edit: outside reads never ask, so only a write can show the
-    // exemption widening.
+  // Driven by Edit: outside reads never ask, so only a write can show the
+  // exemption widening.
   it('tool-layer guard: internalReadRoots does not widen to a sibling directory — a write there still asks', async () => {
     const spillDir = 'C:/spill/session-1';
     const edit = fakeTool('Edit', { permissionSubject: (a: any) => a.file_path });
@@ -1588,10 +1588,10 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(askUser).toHaveBeenCalledTimes(1);   // sibling directory outside the exempted root still forces an ask
   });
 
-    // Task's permission subject is a `charter:work_dir` consent key, not a path, so
-    // it must skip the path guard. The real Task tool replaces any fake every turn.
-    // The expected subject is resolved against the session cwd because Windows
-    // attaches a drive letter to '/etc/x'.
+  // Task's permission subject is a `charter:work_dir` consent key, not a path, so
+  // it must skip the path guard. The real Task tool replaces any fake every turn.
+  // The expected subject is resolved against the session cwd because Windows
+  // attaches a drive letter to '/etc/x'.
   it('tool-layer guard: Task is exempt (NON_PATH_SUBJECT_TOOLS) — its subject is a consent key, not a path', async () => {
     const decide = vi.fn(async () => ALLOW);
     const askUser = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'allow' }));
@@ -1609,8 +1609,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(askUser).not.toHaveBeenCalled();
   });
 
-    // An external-directory ask skips decide() forever, so a remembered rule could
-    // never be consulted: do not offer to store one.
+  // An external-directory ask skips decide() forever, so a remembered rule could
+  // never be consulted: do not offer to store one.
   describe('"Always allow" on an external-directory ask', () => {
     // permissionSubject returns the raw path so checkPathGuard sees it; cwd is
     // C:/x (makeOpts), so C:/other/... is external and C:/x/... is not.
@@ -1722,7 +1722,7 @@ describe('HarnessSession — multi-step turn driver', () => {
       expect(ran).toBe(1);
     });
 
-        // The files that decide what the assistant may do next always ask, even under a saved allow-everything grant.
+    // The files that decide what the assistant may do next always ask, even under a saved allow-everything grant.
     it.each([
       'echo \'{"rules":[]}\' > ~/.youcoded/permissions.json',
       'sed -i s/ask/allow/ $HOME/.youcoded/permission-modes.json',
@@ -1792,9 +1792,9 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
   });
 
-    // A visible `sudo` always asks, even under a saved allow, because yes opens a
-    // password prompt in the app. doas/su/pkexec/run0 are refused outright:
-    // pkexec/run0 would raise the desktop's own dialog outside the app.
+  // A visible `sudo` always asks, even under a saved allow, because yes opens a
+  // password prompt in the app. doas/su/pkexec/run0 are refused outright:
+  // pkexec/run0 would raise the desktop's own dialog outside the app.
   describe('the admin floor', () => {
     const bashTool = () => fakeTool('Bash', {
       schema: z.object({ command: z.string() }),
@@ -2047,8 +2047,8 @@ describe('HarnessSession — multi-step turn driver', () => {
       expect(ran).toBe(1);
     });
 
-        // Where the password card is unavailable (macOS, Windows, failed self-test)
-        // the service is `undefined`; passwordless sudo must still work after approval.
+    // Where the password card is unavailable (macOS, Windows, failed self-test)
+    // the service is `undefined`; passwordless sudo must still work after approval.
     it('passwordless sudo still runs after approval when adminPasswordService is unset entirely (F1)', async () => {
       const bash = bashTool();
       const askUser = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'allow', always: true }));
@@ -2060,7 +2060,7 @@ describe('HarnessSession — multi-step turn driver', () => {
       await session.send('go');
       expect(askUser).toHaveBeenCalledTimes(1); // the approval band still shows
       expect((bash as any).calls.length).toBe(1); // and the command still runs
-            // The row also promises the assistant is told password sudo won't work.
+      // The row also promises the assistant is told password sudo won't work.
       resetAdminCapabilityForTests();
       settleAdminCapability('no-password-only');
       expect(BashTool.description).toContain('`sudo` only works here when the command needs no password (NOPASSWD)');
@@ -2083,8 +2083,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
   });
 
-    // The renderer sends only a width selector; the session derives the pattern.
-    // A renderer naming its own pattern could grant itself anything.
+  // The renderer sends only a width selector; the session derives the pattern.
+  // A renderer naming its own pattern could grant itself anything.
   describe('"Always allow" derives the rule it stores', () => {
     const bashTool = () => fakeTool('Bash', {
       schema: z.object({ command: z.string() }),
@@ -2145,8 +2145,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
   });
 
-    // A Task call with `task_id` (steer/resume/interrupt) has no subject. It must
-    // never mint a tool-wide rule: that would pre-approve every future spawn.
+  // A Task call with `task_id` (steer/resume/interrupt) has no subject. It must
+  // never mint a tool-wide rule: that would pre-approve every future spawn.
   it('never remembers a tool-wide rule for a Task call with no subject (task_id management)', async () => {
     const task = fakeTool('Task', { permissionSubject: () => undefined, schema: z.object({ task_id: z.string() }) });
     const askUser = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'allow', always: true }));
@@ -2377,8 +2377,8 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
 
     it('POLICY deny (no `dismissed`) → corrective text and the loop CONTINUES', async () => {
-            // For askUsers with no human (childAskPolicy, the harness evaluator), deny
-            // means "carry on and finish"; ending the turn would lose the answer.
+      // For askUsers with no human (childAskPolicy, the harness evaluator), deny
+      // means "carry on and finish"; ending the turn would lose the answer.
       const ask = fakeInteractive();
       const askUser = vi.fn(async (_r: AskRequest): Promise<AskDecision> => ({ behavior: 'deny' }));
       const seen: any[] = [];
@@ -2420,7 +2420,7 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
 
     it('multi-call step, interactive cancel on the FIRST call → BOTH calls back-filled canceled + user-interrupt', async () => {
-            // Canceling the first call must back-fill both, or the second dangles (400).
+      // Canceling the first call must back-fill both, or the second dangles (400).
       const ask = fakeInteractive();
       const read = fakeTool('Read');
       const askUser = async (): Promise<AskDecision> => ({ behavior: 'canceled' });
@@ -2528,7 +2528,7 @@ describe('HarnessSession — multi-step turn driver', () => {
   });
 
   it('throttles argument-progress emits to one per TOOL_PREPARING_EMIT_MS per call', async () => {
-        // Assert "far fewer events than deltas", not wall-clock timing.
+    // Assert "far fewer events than deltas", not wall-clock timing.
     const read = fakeTool('Read');
     const deltas = Array.from({ length: 40 }, (_, i) => `chunk${i}`);
     const model = scriptedModel([
@@ -2577,7 +2577,7 @@ describe('turn-complete tokensPerSecond', () => {
   const TOOL_MS = 600;
   it('excludes time spent OUTSIDE the stream (tool execution)', async () => {
     const slowTool = fakeTool('Read', {
-            // Long tool, so a loaded machine's stream time stays well under it.
+      // Long tool, so a loaded machine's stream time stays well under it.
       onExecute: async () => { await new Promise((r) => setTimeout(r, TOOL_MS)); return { text: 'done' }; },
     });
     const model = scriptedModel([
@@ -2589,7 +2589,7 @@ describe('turn-complete tokensPerSecond', () => {
     await session.send('go');
 
     const usage = events.find((e) => e.type === 'turn-complete')!.data.usage as any;
-        // Had the tool's time been in the denominator, the rate could not exceed this.
+    // Had the tool's time been in the denominator, the rate could not exceed this.
     expect(usage.tokensPerSecond).toBeGreaterThan(0);
     const wallClockRate = 200 / (TOOL_MS / 1000);   // an upper bound on what wall-clock could yield
     expect(usage.tokensPerSecond).toBeGreaterThan(wallClockRate);
@@ -2621,7 +2621,7 @@ describe('image tool-results', () => {
     return p;
   }
 
-    // Tracked so every temp dir is swept, pass or fail.
+  // Tracked so every temp dir is swept, pass or fail.
   const tmpDirs: string[] = [];
   function mkTmpDir(): string {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-img-'));
@@ -2740,7 +2740,7 @@ describe('image tool-results', () => {
     const lastOutput = toolMsg.content[toolMsg.content.length - 1].output;   // the (N+1)th call's result — the one over budget
     expect(lastOutput.type).toBe('text');   // budget skip → no image attached, stays text-only
     expect(lastOutput.value).toContain('images-per-turn budget');
-        // Also check in-budget calls delivered, or skipping every image would pass.
+    // Also check in-budget calls delivered, or skipping every image would pass.
     const firstOutputs = toolMsg.content.slice(0, MAX_IMAGES_PER_TURN).map((c: any) => c.output);
     expect(firstOutputs.every((o: any) => o.type === 'content')).toBe(true);
   });
@@ -2749,7 +2749,7 @@ describe('image tool-results', () => {
     const dir = mkTmpDir();
     const goneP = path.join(dir, 'gone.png');
     fs.writeFileSync(goneP, Buffer.from([1, 2, 3]));
-        // The file vanishes after the tool promised it, before delivery.
+    // The file vanishes after the tool promised it, before delivery.
     const read = fakeTool('Read', {
       onExecute: () => { fs.unlinkSync(goneP); return { text: 'Read image', images: [goneP] }; },
     });
@@ -2768,8 +2768,8 @@ describe('image tool-results', () => {
     expect(output.value).toContain('no longer readable');
   });
 
-    // Each null cause (format, size, read error) gets its own note, never a guess
-    // (docs/error-message-standards.md).
+  // Each null cause (format, size, read error) gets its own note, never a guess
+  // (docs/error-message-standards.md).
   describe('readImageFromDisk-null skip reasons are named, not guessed (Fix 4)', () => {
     it('an undeliverable format (e.g. .bmp) is named as unsupported', () => {
       const dir = mkTmpDir();
@@ -2786,7 +2786,7 @@ describe('image tool-results', () => {
     it('a file over MAX_ATTACHMENT_BYTES is named with the size limit', () => {
       const dir = mkTmpDir();
       const imgPath = path.join(dir, 'big.png');
-            // Sparse file: stat() reports the size without writing the data.
+      // Sparse file: stat() reports the size without writing the data.
       fs.closeSync(fs.openSync(imgPath, 'w'));
       fs.truncateSync(imgPath, MAX_ATTACHMENT_BYTES + 1);
       const session = new HarnessSession(makeOpts({ decide: async () => ALLOW }), async () => ({}) as any);
@@ -2797,7 +2797,7 @@ describe('image tool-results', () => {
 
     it('a read that throws behind a successful stat is named as unreadable, not guessed as vanished', () => {
       const dir = mkTmpDir();
-            // A directory named like an image passes the stat checks but fails to read.
+      // A directory named like an image passes the stat checks but fails to read.
       const dirLikeImage = path.join(dir, 'x.png');
       fs.mkdirSync(dirLikeImage);
       const session = new HarnessSession(makeOpts({ decide: async () => ALLOW }), async () => ({}) as any);
@@ -2807,8 +2807,8 @@ describe('image tool-results', () => {
     });
   });
 
-    // The byte budget is a separate branch; the budget is pre-loaded so no large
-    // fixtures are needed.
+  // The byte budget is a separate branch; the budget is pre-loaded so no large
+  // fixtures are needed.
   it('the per-turn image byte budget skips with a named note, independent of the count budget', () => {
     const dir = mkTmpDir();
     const imgPath = tmpImage(dir, 'x.png');
@@ -2820,7 +2820,7 @@ describe('image tool-results', () => {
     expect(result.text).toContain('MB-per-turn image budget');
   });
 
-    // Pins the accumulation itself; the guard test above pre-loads budget.bytes.
+  // Pins the accumulation itself; the guard test above pre-loads budget.bytes.
   it('a delivered image adds its real byte length to the shared budget', () => {
     const dir = mkTmpDir();
     const imgPath = tmpImage(dir, 'x.png');
@@ -2889,7 +2889,7 @@ describe('shown-image cache resets on history-discarding events', () => {
       contextLength: 32_768, seedBulkHistoryTokens: 25_000, onEvent: (e) => events.push(e),
       model: scriptModel([{ text: FAKE_SUMMARY }, { text: 'here is the answer' }]),
     });
-        // Seed the cache directly: only the reset on compaction is under test.
+    // Seed the cache directly: only the reset on compaction is under test.
     (session as any).shownImages.set('/fake/already-shown.png', 111);
     await drainTurn(session, 'continue');
     expect(events.filter((e) => e.type === 'compact-summary')).toHaveLength(1);   // sanity: summarize actually fired
@@ -2920,7 +2920,7 @@ describe('HarnessSession — postSteer', () => {
   it('postSteer lands as a user-role message before the NEXT model step, never mid-step', async () => {
     const seen: any[] = [];
     let session!: HarnessSession;
-        // Posted mid-step-1: accepted, but step 1's request has already been sent.
+    // Posted mid-step-1: accepted, but step 1's request has already been sent.
     const read = fakeTool('Read', {
       onExecute: async () => {
         expect(session.postSteer('focus on X')).toBe(true);
@@ -2964,7 +2964,7 @@ describe('HarnessSession — postSteer', () => {
     const seen: any[] = [];
     let session!: HarnessSession;
     let call = 0;
-        // The steer posts from inside the LAST step's doStream, after its drain check.
+    // The steer posts from inside the LAST step's doStream, after its drain check.
     const model = new MockLanguageModelV4({
       doStream: async (req: any) => {
         seen.push(req.prompt);
@@ -3166,7 +3166,7 @@ describe('HarnessSession — empty final step recovery', () => {
     expect(events.some((e) => e.type === 'assistant-thinking' && e.data.text === 'pondering')).toBe(true);
     const done = events.find((e) => e.type === 'turn-complete')!;
     expect(done.data.stopReason).toBe('end_turn');
-        // The reasoning-only attempt pushed nothing; the second user message is the reminder.
+    // The reasoning-only attempt pushed nothing; the second user message is the reminder.
     const history = (session as any).history as any[];
     expect(history.map((m) => m.role)).toEqual(['user', 'user', 'assistant']);
     expect(JSON.stringify(history[1])).toContain('You thought about this but did not write a reply');
@@ -3185,7 +3185,7 @@ describe('HarnessSession — empty final step recovery', () => {
   });
 
   it('case 6: empty step with finishReason length → ONE no-thinking retry (not the plain empty retry), then ends thinking_exhausted', async () => {
-        // 'length' with nothing written is a thinking-only cut-off: one retry with thinking off.
+    // 'length' with nothing written is a thinking-only cut-off: one retry with thinking off.
     const seen: any[] = [];
     const model = scriptedModel([stream(finishChunk('length'))], seen);
     const session = new HarnessSession(makeOpts({}), async () => model as any);
@@ -3218,8 +3218,8 @@ describe('HarnessSession — empty final step recovery', () => {
     expect(types(events)).not.toContain('turn-complete');       // never 'empty_response'
   });
 
-    // A specialist child gets the same bounded retry; an unbounded loop would hit
-    // the test timeout.
+  // A specialist child gets the same bounded retry; an unbounded loop would hit
+  // the test timeout.
   it('case 8a: specialist child — empty then content settles send() with end_turn', async () => {
     const seen: any[] = [];
     const model = scriptedModel([
@@ -3250,8 +3250,8 @@ describe('HarnessSession — empty final step recovery', () => {
   });
 
   it('whitespace-only step: classified empty AND kept out of history', async () => {
-        // Push and retry gate must share one emptiness test, or a whitespace step is
-        // both kept and retried, and a trailing whitespace message is a 400.
+    // Push and retry gate must share one emptiness test, or a whitespace step is
+    // both kept and retried, and a trailing whitespace message is a 400.
     const seen: any[] = [];
     const model = scriptedModel([
       stream(...textChunks('a', '\n  \n'), finishChunk('stop')),   // whitespace-only step
@@ -3270,9 +3270,9 @@ describe('HarnessSession — empty final step recovery', () => {
   });
 
   it("finishReason 'tool-calls' with ZERO parsed calls: orderly → retried, preparing card withdrawn", async () => {
-        // Every announced call dropped: finishReason 'tool-calls' with no calls, common
-        // on small local models. It counts as empty, and the "Preparing…" card must
-        // be withdrawn before the in-turn re-run.
+    // Every announced call dropped: finishReason 'tool-calls' with no calls, common
+    // on small local models. It counts as empty, and the "Preparing…" card must
+    // be withdrawn before the in-turn re-run.
     const seen: any[] = [];
     const model = scriptedModel([
       stream(...toolInputChunks('c1', 'Read', '{"file_pa'), finishChunk('tool-calls')),
@@ -3290,8 +3290,8 @@ describe('HarnessSession — empty final step recovery', () => {
   });
 
   it('ROADMAP L241: an orphan preparing card is withdrawn on a step that ALSO ran a real tool', async () => {
-        // One call completes, one is announced then dropped: its card must be withdrawn
-        // without waiting for turn end.
+    // One call completes, one is announced then dropped: its card must be withdrawn
+    // without waiting for turn end.
     const read = fakeTool('Read', { schema: z.object({ file_path: z.string() }).strict(), onExecute: () => ({ text: 'contents' }) });
     const model = scriptedModel([
       stream(
@@ -3863,8 +3863,8 @@ describe('HarnessSession keeps over-limit pictures out of model memory and recov
 
 describe('HarnessSession answers a tool call whose pre-execution checks throw', () => {
   it('records the error as that call\'s result, keeps pairing, and the turn completes', async () => {
-        // A throwing guard must still answer the call, or every later request fails
-        // with "Tool result is missing".
+    // A throwing guard must still answer the call, or every later request fails
+    // with "Tool result is missing".
     const brittle = fakeTool('Read', { permissionSubject: () => { throw new Error('Range out of order in character class'); } });
     const session = new HarnessSession(makeOpts({ tools: [brittle], decide: async () => ALLOW }),
       async () => scriptModel([{ toolCalls: [{ name: 'Read', input: { file_path: '/tmp/x' } }] }, { text: 'carrying on' }]) as any);

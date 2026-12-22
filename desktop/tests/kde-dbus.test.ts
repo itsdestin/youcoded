@@ -5,7 +5,7 @@ import { qdbusStdoutFailure, parseSupportInformation } from '../src/main/kde-dbu
 
 describe('qdbusStdoutFailure', () => {
   it('flags the struct complaint qdbus6 writes to STDOUT at exit 0', () => {
-        // qdbus exits 0 with this message; trusting the exit code hands the sentence to a number parser.
+    // qdbus exits 0 with this message; trusting the exit code hands the sentence to a number parser.
     const stdout = "qdbus: I don't know how to display an argument of type '(iiii)', run with --literal.\n";
     expect(qdbusStdoutFailure(stdout)).toBe(
       "qdbus: I don't know how to display an argument of type '(iiii)', run with --literal.",

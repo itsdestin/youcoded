@@ -220,7 +220,7 @@ describe('model-presets — alias normalisation and the reserved list', () => {
   });
 
   it('keeps the whole reserved list accounted for, by reason', () => {
-        // A count so the list cannot shrink; probe-presets.mjs verifies each is a real llama-server option.
+    // A count so the list cannot shrink; probe-presets.mjs verifies each is a real llama-server option.
     const byReason = new Map<string, number>();
     for (const key of RESERVED_KEYS) {
       const reason = reservedReason(key);
@@ -253,7 +253,7 @@ describe('model-presets — alias normalisation and the reserved list', () => {
       ['--m /tmp/x.gguf', 'set by YouCoded and cannot be changed here'],
       ['--alias x', 'set by YouCoded and cannot be changed here'],
       ['--host 0.0.0.0', 'set by YouCoded and cannot be changed here'],
-            // The router's command line overrides every preset for these two, so say "would have no effect"; `--ctk` is an alias.
+      // The router's command line overrides every preset for these two, so say "would have no effect"; `--ctk` is an alias.
       ['--cache-type-k f16', 'for every model at once, so setting it for one model here would have no effect'],
       ['--ctk f16', 'for every model at once, so setting it for one model here would have no effect'],
       ['--cache-type-v f16', 'for every model at once, so setting it for one model here would have no effect'],
@@ -265,7 +265,7 @@ describe('model-presets — alias normalisation and the reserved list', () => {
   });
 
   it('never describes a NEGATED spelling as doing what its positive does', () => {
-        // `--no-agent` turns tools OFF, so its message must not say it lets the engine start programs.
+    // `--no-agent` turns tools OFF, so its message must not say it lets the engine start programs.
     expect(reservedMatch('agent')).toEqual({ reason: 'runs', viaNegation: false });
     expect(reservedMatch('no-agent')).toEqual({ reason: 'runs', viaNegation: true });
     expect(reservedMatch('no-mmproj-auto')).toBeNull();
@@ -281,7 +281,7 @@ describe('model-presets — alias normalisation and the reserved list', () => {
   });
 
   it('refuses every option that would make the engine reach the network, the disk or another program', () => {
-        // One key per REASON; the sentence describes what the option does, never guesses intent.
+    // One key per REASON; the sentence describes what the option does, never guesses intent.
     const cases: Array<[string, string]> = [
       ['--hf-repo unsloth/x-GGUF', 'fetch files from the internet'],
       ['--hfd unsloth/x-GGUF', 'fetch files from the internet'],          // through an alias
@@ -293,7 +293,7 @@ describe('model-presets — alias normalisation and the reserved list', () => {
       ['--media-path /home/me', 'read or reach files through the engine'],
       ['--api-key-file /tmp/keys', 'how YouCoded connects to this model'],
       ['--api-prefix /x', 'how YouCoded connects to this model'],
-            // --rpc sends weights and computation to another machine: it needs its own sentence.
+      // --rpc sends weights and computation to another machine: it needs its own sentence.
       ['--rpc 10.0.0.5:50052', 'to another computer over the network'],
     ];
     for (const [raw, expected] of cases) {
@@ -432,8 +432,8 @@ describe('model-presets — asking the binary whether a flag is real', () => {
   });
 
   it('accepts the INSTANT the engine says it is listening — not when the timeout runs out', async () => {
-        // Synchronous assert right after "listening": only the early-accept branch can signal by then. Both paths return
-        // {ok:true}, so a long timeout would hide its loss.
+    // Synchronous assert right after "listening": only the early-accept branch can signal by then. Both paths return
+    // {ok:true}, so a long timeout would hide its loss.
     const { promise, child, spawned } = run(
       (c) => c.stderr.emit('data', '0.00.045.005 I srv  llama_server: listening on http://127.0.0.1:9317\n'),
       { timeoutMs: 10_000 }

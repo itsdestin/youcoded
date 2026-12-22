@@ -970,9 +970,9 @@ export default memo(function StatusBar({ // WHY memo: App hands this bar a memoi
               <Tooltip text={"This provider bills for usage, but no price is available for this model here, so the session cost can't be totalled."}>
               <span
                 className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim"
-                // "available", not "published": the price lookup returns nothing for any model missing from the
-                // catalog, and a catalog that never loaded looks the same, so "no price is published" would assert
-                // a cause nobody checked (docs/error-message-standards.md).
+              // "available", not "published": the price lookup returns nothing for any model missing from the
+              // catalog, and a catalog that never loaded looks the same, so "no price is published" would assert
+              // a cause nobody checked (docs/error-message-standards.md).
               >
                 <span className="text-fg-muted">Cost:</span>
                 {/* Muted, not accent-coloured: this is an ABSENCE of a figure,

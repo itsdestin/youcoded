@@ -10,7 +10,7 @@ import { IMAGE_LIMITS_OPENAI } from '../src/main/harness/capability-profile';
 import { pngHeader, jpegHeader, gifHeader, webpVp8Header, webpVp8lHeader, webpVp8xHeader } from './helpers/image-fixtures';
 
 describe('image-support', () => {
-    // Tracked so every temp dir is swept, pass or fail.
+  // Tracked so every temp dir is swept, pass or fail.
   const tmpDirs: string[] = [];
   function mkTmpDir(prefix: string): string {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix));

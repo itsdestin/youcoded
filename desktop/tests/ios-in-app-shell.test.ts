@@ -241,9 +241,9 @@ describe('the Bash tool on an iPhone', () => {
     expect(IPHONE_SHELL_PARAGRAPH).toMatch(/`python FILE`/);
     expect(IPHONE_SHELL_PARAGRAPH).toMatch(/`node FILE`/);
     expect(IPHONE_SHELL_PARAGRAPH).toMatch(/Grep tool/);
-        // Network commands must be named, or the model looks for `arp` or gives up.
+    // Network commands must be named, or the model looks for `arp` or gives up.
     expect(IPHONE_SHELL_PARAGRAPH).toMatch(/netscan/);
-        // Every iPhone session pays for each word here.
+    // Every iPhone session pays for each word here.
     expect(IPHONE_SHELL_PARAGRAPH.split(/\s+/).length).toBeLessThan(200);
   });
 

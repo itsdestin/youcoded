@@ -50,7 +50,7 @@ describe('learning who you are playing', () => {
 });
 
 describe('a rematch is a different match', () => {
-    // A rematch reuses the room, so the match id cannot be the room code or the server drops the second game.
+  // A rematch reuses the room, so the match id cannot be the room code or the server drops the second game.
   it('gives each game in one room its own id', () => {
     let s = gameReducer(createInitialGameState(),
       { type: 'ROOM_CREATED', code: 'ABCD', seat: 0, opponentId: 'acct-jake' });

@@ -87,7 +87,7 @@ describe('McpConnection', () => {
     let settled = false;
     p.then(() => { settled = true; });
 
-        // The backstop must never preempt the SDK's own timeout: still pending at exactly callTimeoutMs.
+    // The backstop must never preempt the SDK's own timeout: still pending at exactly callTimeoutMs.
     await vi.advanceTimersByTimeAsync(1000);
     expect(settled).toBe(false);
 
@@ -124,8 +124,8 @@ describe('McpConnection', () => {
     await conn.connect();
     const ac = new AbortController();
     await conn.callTool('search', { q: 'x' }, ac.signal);
-        // resultSchema stays undefined; the options must carry the signal AND our timeout, or the SDK's 60s default
-        // applies with no notifications/cancelled.
+    // resultSchema stays undefined; the options must carry the signal AND our timeout, or the SDK's 60s default
+    // applies with no notifications/cancelled.
     expect(callTool).toHaveBeenCalledWith(
       { name: 'search', arguments: { q: 'x' } },
       undefined,
@@ -154,7 +154,7 @@ describe('McpConnection', () => {
     expect(r.text).toContain('ECONNRESET: socket hang up');
   });
 
-    // connect() and listTools() need our timeout, or a silent server freezes session creation for ~120s.
+  // connect() and listTools() need our timeout, or a silent server freezes session creation for ~120s.
   it('bounds a hung connect() so it cannot freeze session creation', async () => {
     vi.useFakeTimers();
     const client = fakeClient({ connect: vi.fn(() => new Promise(() => {})) }); // never settles

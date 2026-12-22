@@ -32,14 +32,14 @@ describe('lease-client', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'lease-test-'));
-        // Per-client copy: queued file ops read leaseDir() late, so a leftover would otherwise hit the next test's folder.
+    // Per-client copy: queued file ops read leaseDir() late, so a leftover would otherwise hit the next test's folder.
     const clientRoot = tmpRoot;
     hubRequest = vi.fn();
     takeoverSpy = vi.fn();
     client = createLeaseClient({
       deviceId: DEVICE_ID,
       deviceName: DEVICE_NAME,
-            // Lease files live outside the synced space: a 30 s heartbeat there makes every renew a git commit.
+      // Lease files live outside the synced space: a 30 s heartbeat there makes every renew a git commit.
       leaseDir: () => path.join(clientRoot, 'Leases'),
       hubRequest: hubRequest as any,
       onTakeoverRequest: takeoverSpy as any,
@@ -74,7 +74,7 @@ describe('lease-client', () => {
     expect(hubRequest).toHaveBeenCalledWith('renew', 's1', DEVICE_ID);
   });
 
-    // A release during an in-flight acquire wins: the session must not come back held with a live heartbeat.
+  // A release during an in-flight acquire wins: the session must not come back held with a live heartbeat.
   it('a release that lands while acquire is still waiting on the hub wins — nothing is held afterwards', async () => {
     let answerAcquire!: (r: LeaseResult) => void;
     hubRequest.mockImplementation((op: string, sid: string) => {
@@ -223,8 +223,8 @@ describe('lease-client', () => {
   });
 
   it('handleTakeoverRequest is the victim-only guard for BOTH takeover-request AND taken', async () => {
-        // 'takeover-request' and 'taken' both land here, and 'taken' carries no deviceId: only held.has() separates the
-        // victim from the forcing device.
+    // 'takeover-request' and 'taken' both land here, and 'taken' carries no deviceId: only held.has() separates the
+    // victim from the forcing device.
     hubRequest.mockResolvedValue(okResult('acquire', 's-held', Date.now() + 300_000));
     await client.acquire('s-held'); // WE hold it -> we are the victim
 
@@ -244,7 +244,7 @@ describe('lease-client', () => {
     await client.acquire('s1');
     expect(fs.existsSync(leaseFilePath(tmpRoot, 's1'))).toBe(true);
 
-        // Await the delete's own promise (it is fire-and-forget); polling existsSync on a clock flakes under load.
+    // Await the delete's own promise (it is fire-and-forget); polling existsSync on a clock flakes under load.
     const rmSpy = vi.spyOn(fs.promises, 'rm');
 
     // Next renew fails — another device force-acquired (holder is now dev-B).
@@ -267,8 +267,8 @@ describe('lease-client', () => {
     expect(hubRequest).not.toHaveBeenCalledWith('renew', 's1', DEVICE_ID);
   });
 
-    // A renew that fails because the lease EXPIRED (sleep, throttling) has holder:null: a lapse, not a takeover, so
-    // re-acquire in place.
+  // A renew that fails because the lease EXPIRED (sleep, throttling) has holder:null: a lapse, not a takeover, so
+  // re-acquire in place.
   it('renew ok:false with NO holder (lapsed lease) re-acquires instead of tearing down', async () => {
     hubRequest.mockResolvedValue(okResult('acquire', 's1', Date.now() + 300_000));
     await client.acquire('s1');
@@ -298,7 +298,7 @@ describe('lease-client', () => {
     hubRequest.mockResolvedValue(okResult('acquire', 's1', Date.now() + 300_000));
     await client.acquire('s1');
 
-        // As above: await the delete's own promise.
+    // As above: await the delete's own promise.
     const rmSpy = vi.spyOn(fs.promises, 'rm');
 
     // Renew reports the lease lapsed (no holder); the re-acquire then loses a
@@ -311,12 +311,12 @@ describe('lease-client', () => {
     );
     await vi.advanceTimersByTimeAsync(RENEW_MS);
 
-        // waitFor, not a straight read: the teardown is a chain of mocks that one clock advance may not finish.
+    // waitFor, not a straight read: the teardown is a chain of mocks that one clock advance may not finish.
     await vi.waitFor(() => {
       expect(client.isHeld('s1')).toBe(false);
       expect(rmSpy).toHaveBeenCalledWith(leaseFilePath(tmpRoot, 's1'), { force: true });
     });
-        // The file must be gone: see the per-client root and the "never lands" test.
+    // The file must be gone: see the per-client root and the "never lands" test.
     await Promise.all(rmSpy.mock.results.map((r) => r.value));
     expect(fs.existsSync(leaseFilePath(tmpRoot, 's1'))).toBe(false);
     rmSpy.mockRestore();
@@ -390,7 +390,7 @@ describe('lease-client', () => {
   });
 
   it('a write still queued when the client is destroyed never lands', async () => {
-        // A queued renew write must not outlive destroy(): write 1 is gated mid-flight, write 2 queued behind it.
+    // A queued renew write must not outlive destroy(): write 1 is gated mid-flight, write 2 queued behind it.
     let open!: () => void;
     const gate = new Promise<void>((r) => { open = r; });
     const realWrite = fs.promises.writeFile;
@@ -446,8 +446,8 @@ describe('lease-client', () => {
   });
 
   it('a hung lease-file write does not hang the event loop', async () => {
-        // A stalled lease write must be off the event loop. Also assert no SYNC writer ran and fs.promises.writeFile did,
-        // so a fast writeFileSync cannot pass.
+    // A stalled lease write must be off the event loop. Also assert no SYNC writer ran and fs.promises.writeFile did,
+    // so a fast writeFileSync cannot pass.
     vi.useRealTimers(); // afterEach re-enables fake timers for the next case
     hubRequest.mockResolvedValue({ ok: true, op: 'acquire', sessionId: 's1', holder: { deviceId: DEVICE_ID, device: DEVICE_NAME, expiresAt: Date.now() + 100_000 } });
     const never = new Promise<void>(() => {});

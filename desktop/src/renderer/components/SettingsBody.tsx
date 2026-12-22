@@ -130,7 +130,7 @@ export default function SettingsBody({ open, onSendInput, onRunCommand, activeSe
           // Phones have no tour or tips.
           description={phoneApp ? 'Feedback, contributing' : 'Tour, tips, feedback, contributing'}
           onClick={() => setShowHelp(true)}
-          // The data-guide-anchor is on the wrapper: SettingRow forwards no data attributes.
+        // The data-guide-anchor is on the wrapper: SettingRow forwards no data attributes.
         />
         </div>
         <HelpPopup

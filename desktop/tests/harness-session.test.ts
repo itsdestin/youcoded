@@ -40,7 +40,7 @@ function collect(session: HarnessSession): TranscriptEvent[] {
 }
 
 describe('HarnessSession', () => {
-    // skillCatalog: without it buildAiTools scans the real ~/.claude and the tool set depends on the machine.
+  // skillCatalog: without it buildAiTools scans the real ~/.claude and the tool set depends on the machine.
   const opts = { sessionId: 's-1', cwd: 'C:/x', harness: ASSISTANT_PRESET, binding: { providerId: 'openrouter', modelId: 'm' }, skillCatalog: EMPTY_SKILL_CATALOG };
 
   it.each(['send', 'skill', 'compact', 'clear', 'binding', 'splice'] as const)('refuses %s before startup can mutate model history', async (kind) => {
@@ -192,8 +192,8 @@ describe('HarnessSession', () => {
     expect(((session as any).history as any[]).some((m) => m.role === 'assistant')).toBe(false);
   });
 
-    // A fullStream 'error' part can carry a plain object; String() on it gives
-    // '[object Object]' and discards the real detail.
+  // A fullStream 'error' part can carry a plain object; String() on it gives
+  // '[object Object]' and discards the real detail.
   it('an error PART carrying a plain (non-Error) object surfaces its real detail, not [object Object]', async () => {
     const ERROR_MIDSTREAM_PLAIN_OBJECT = [
       { type: 'stream-start', warnings: [] },
@@ -226,8 +226,8 @@ describe('HarnessSession', () => {
     expect(err.data.text).toMatch(/402/);
   });
 
-    // streamText's default onError console.errors the raw object (headers can
-    // include a cookie), so the harness must pass its own.
+  // streamText's default onError console.errors the raw object (headers can
+  // include a cookie), so the harness must pass its own.
   it('a stream error never lets the SDK dump the raw object to console — logging stays bounded and string-only', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
@@ -257,8 +257,8 @@ describe('HarnessSession', () => {
   });
 
   it('a wrapped provider error surfaces the ACTIONABLE detail, not the generic wrapper', async () => {
-        // OpenRouter's shape: an AI_RetryError wrapping an AI_APICallError whose real
-        // reason is at responseBody error.metadata.raw.
+    // OpenRouter's shape: an AI_RetryError wrapping an AI_APICallError whose real
+    // reason is at responseBody error.metadata.raw.
     const apiErr: any = new Error('Provider returned error');
     apiErr.name = 'AI_APICallError';
     apiErr.statusCode = 429;

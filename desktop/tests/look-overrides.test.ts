@@ -66,7 +66,7 @@ describe('applyLookOverrides', () => {
   });
 
   it('sets particles for every theme, keeping the theme\'s own particle tuning', () => {
-        // Particles are a look override.
+    // Particles are a look override.
     const snowy = { ...wallpaperTheme, effects: { particles: 'snow', 'particle-count': 40 } } as unknown as LoadedTheme;
     const out = applyLookOverrides(snowy, { particles: 'none' });
     expect(out.effects).toEqual({ particles: 'none', 'particle-count': 40 });

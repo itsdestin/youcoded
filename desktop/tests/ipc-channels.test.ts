@@ -15,7 +15,7 @@ const readSource = (...parts: string[]) => readSourceFile(path.join(__dirname, '
 /** NAME → channel string for one map. Anchored to line start and a CONSTANT-shaped name, or words in the maps'
  *  comments count as constants. */
 function ipcConstants(source: string, decl: RegExp): Map<string, string> {
-    // Anchored to `} as const;` at line start: a `[^}]+` body stops at a `}` inside a comment and truncates the map.
+  // Anchored to `} as const;` at line start: a `[^}]+` body stops at a `}` inside a comment and truncates the map.
   const block = source.match(decl);
   const out = new Map<string, string>();
   if (!block) return out;
@@ -54,7 +54,7 @@ describe('IPC channel consistency', () => {
 
   test('handoff channels are served by both desktop transports through the table', () => {
     const host = readSource('src', 'main', 'remote-server.ts');
-        // Both desktop doors serve handoff:* from one table entry each.
+    // Both desktop doors serve handoff:* from one table entry each.
     const entries = readSource('src', 'main', 'ipc', 'handoff.ts');
     const shim = bridgeSource('shim');
     for (const [name, action] of Object.entries({ HANDOFF_BEGIN: 'begin', HANDOFF_STATUS: 'status',
@@ -69,7 +69,7 @@ describe('IPC channel consistency', () => {
     }
   });
 
-    // Channels preload passes to ipcRenderer directly, outside its map: many are legitimate, so report, don't assert.
+  // Channels preload passes to ipcRenderer directly, outside its map: many are legitimate, so report, don't assert.
   test('inline ipcRenderer channel strings are reported, not asserted', () => {
     const inline = new Set<string>();
     const pattern = /ipcRenderer\.\w+\('([^']+)'/g;
@@ -88,18 +88,18 @@ describe('IPC channel consistency', () => {
 // Settings → Development feature. All three platforms must carry identical
 // type strings.
 describe('dev:* channel parity', () => {
-    // Derived from shared/backend-contract.ts, so a new dev:* channel cannot escape these assertions.
+  // Derived from shared/backend-contract.ts, so a new dev:* channel cannot escape these assertions.
   const ALL_DEV_TYPES = [...ipcConstants(
     readSource('src', 'shared', 'backend-contract.ts'),
     /export const IPC\s*=\s*\{([\s\S]*?)\n\} as const;/,
   ).values()].filter(v => v.startsWith('dev:'));
 
-    // Desktop-only by decision: workspace setup needs git and a shell (remote-unsupported.ts refuses the 'dev:' namespace).
+  // Desktop-only by decision: workspace setup needs git and a shell (remote-unsupported.ts refuses the 'dev:' namespace).
   const DESKTOP_ONLY = new Set(['dev:setup-workspace', 'dev:setup-status', 'dev:setup-clear']);
   const NEW_TYPES = ALL_DEV_TYPES.filter(t => !DESKTOP_ONLY.has(t));
 
-    // Desktop-only must be a REFUSAL, not an omission: remote-shim.ts's `dev` namespace is hand-built, so a channel left
-    // out is `undefined` and the user reads "…is not a function".
+  // Desktop-only must be a REFUSAL, not an omission: remote-shim.ts's `dev` namespace is hand-built, so a channel left
+  // out is `undefined` and the user reads "…is not a function".
   it('a desktop-only dev channel is refused on remote, never merely missing', () => {
     const preload = bridgeSource('preload');
     const shim = bridgeSource('shim');
@@ -137,8 +137,8 @@ describe('shell:open-external channel parity', () => {
   });
 
   it('every surface gates on the SCHEME, http/https only', () => {
-        // The scheme check is the security boundary for a model-chosen URL: file:, intent: and javascript: must never
-        // reach an opener.
+    // The scheme check is the security boundary for a model-chosen URL: file:, intent: and javascript: must never
+    // reach an opener.
     expect(readFrom('src', 'main', 'ipc', 'shell.ts')).toMatch(/\^https\?:\\\/\\\//);
   });
 });
@@ -147,7 +147,7 @@ describe('account:* channel parity', () => {
   const NEW_TYPES = [
     'account:start', 'account:poll', 'account:signed-in', 'account:user',
     'account:refresh', 'account:sign-out', 'account:sign-out-all', 'account:update-profile', 'account:set-handle', 'account:delete',
-        // Data export lives in the account group.
+    // Data export lives in the account group.
     'account:export',
   ];
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
@@ -161,7 +161,7 @@ describe('account:* channel parity', () => {
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
   it('all account:* types are served by the channel table (main/ipc/account.ts)', () => {
-        // The handlers live in ipc/account.ts.
+    // The handlers live in ipc/account.ts.
     const src = read('src', 'main', 'ipc', 'account.ts');
     for (const t of NEW_TYPES) expect(src).toContain(`IPC.${t.toUpperCase().replace(/[:-]/g, '_')}`);
     expect(read('src', 'main', 'marketplace-api-handlers.ts')).not.toMatch(/ipcMain\.handle\(\s*"account:/);
@@ -183,7 +183,7 @@ describe('browser:* channel parity', () => {
   it('names twenty request channels (non-vacuity)', () => {
     expect(REQUESTS.length).toBe(20);
   });
-    // The one exception: a phone answers the Browser's card.
+  // The one exception: a phone answers the Browser's card.
   const PHONE_ALLOWED = ['BROWSER_ANSWER'];
   it('each is a desktopOnly table entry (but the card answer), in preload and remote-shim', () => {
     const table = readSource('src', 'main', 'ipc', 'browser.ts');
@@ -223,7 +223,7 @@ describe('social:* channel parity', () => {
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
   it('all social:* request types are served by one channel-table entry each, with no hand-written copy left', () => {
-        // main/ipc/social.ts holds the entries. social:presence-event is a push to windows, not a request.
+    // main/ipc/social.ts holds the entries. social:presence-event is a push to windows, not a request.
     for (const t of NEW_TYPES.filter((n) => n !== 'social:presence-event')) {
       expectTableEntry('social', konstOf(t), t);
       expect(read('src', 'main', 'social-handlers.ts'), `${t} is still registered by hand in social-handlers.ts`).not.toContain(`ipcMain.handle("${t}"`);
@@ -242,7 +242,7 @@ describe('native:retry channel parity', () => {
   it('is declared in preload.ts', () => {
     expect(bridgeSource('preload')).toContain(`'${CHANNEL}'`);
   });
-    // One table entry serves windows and phones.
+  // One table entry serves windows and phones.
   it('is served by one channel-table entry (main/ipc/native.ts)', () => {
     expect(read('src', 'main', 'ipc', 'native.ts')).toContain('IPC.NATIVE_RETRY');
   });
@@ -283,7 +283,7 @@ describe('session:menu-lock channel parity', () => {
   it('is invoked by preload.ts', () => {
     expect(bridgeSource('preload')).toMatch(/ipcRenderer\.invoke\(IPC\.SESSION_MENU_LOCK\b/);
   });
-    // The one shared host lock is asserted where the table entry is (main/ipc/session.ts).
+  // The one shared host lock is asserted where the table entry is (main/ipc/session.ts).
   it('is served by one channel-table entry over the shared host lock', () => {
     expect(read('src', 'main', 'ipc', 'session.ts')).toMatch(/IPC\.SESSION_MENU_LOCK,[^\n]*menuAnswerLock\.handle\(/);
     expect(read('src', 'main', 'remote-server.ts')).not.toContain("case 'session:menu-lock'");
@@ -335,7 +335,7 @@ describe('analytics:* channel parity', () => {
 // system:notify-stack-state flows React → Android (HostJsBridge) and system:back flows Android → React; both names
 // must appear literally in their files.
 describe('system:back and system:notify-stack-state parity', () => {
-    // The Kotlin side is HostJsBridge.kt: the stack state arrives as a host message; back is pushed to the page.
+  // The Kotlin side is HostJsBridge.kt: the stack state arrives as a host message; back is pushed to the page.
   const sites = {
     'preload.ts': bridgeSource('preload'),
     'types.ts': readSourceFile(path.join(__dirname, '../src/shared/backend-contract.ts')),
@@ -390,7 +390,7 @@ describe('artifact IPC parity', () => {
     });
 
     if (channel !== 'artifacts:changed') {
-            // Push events need no handler. Request channels: one table entry each (main/ipc/artifacts.ts).
+      // Push events need no handler. Request channels: one table entry each (main/ipc/artifacts.ts).
       it(`channel ${channel} is served by one channel-table entry`, () => {
         expectTableEntry('artifacts', konstOf(channel), channel);
       });
@@ -413,7 +413,7 @@ describe('project:* channel parity', () => {
     const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
-    // One table entry each (main/ipc/project.ts).
+  // One table entry each (main/ipc/project.ts).
   it('served by one channel-table entry each, with no hand-written copy left', () => {
     for (const t of NEW_TYPES) expectTableEntry('project', konstOf(t), t);
   });
@@ -432,7 +432,7 @@ describe('chatsearch:* channel parity', () => {
     const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
-    // One table entry each (main/ipc/chatsearch.ts), served to windows and phones.
+  // One table entry each (main/ipc/chatsearch.ts), served to windows and phones.
   it('served by one channel-table entry each, with no hand-written copy left', () => {
     for (const t of NEW_TYPES) expectTableEntry('chatsearch', konstOf(t), t);
   });
@@ -462,7 +462,7 @@ describe('syncspaces:* channel parity (desktop surfaces)', () => {
   ];
   const preload = bridgeSource('preload');
   const shim = bridgeSource('shim');
-    // Both host halves are one table entry (main/ipc/sync-spaces.ts); channel-table-families.test.ts covers both doors.
+  // Both host halves are one table entry (main/ipc/sync-spaces.ts); channel-table-families.test.ts covers both doors.
   const table = readSourceFile(path.join(__dirname, '../src/main/ipc/sync-spaces.ts'));
   for (const [ch, constant] of channels) {
     it(`${ch} present in preload, remote-shim and the channel table`, () => {
@@ -492,7 +492,7 @@ describe('folders:set-description channel parity (desktop surfaces)', () => {
   ];
   const preload = bridgeSource('preload');
   const shim = bridgeSource('shim');
-    // Both host halves are one table entry (main/ipc/folders.ts).
+  // Both host halves are one table entry (main/ipc/folders.ts).
   const table = readSourceFile(path.join(__dirname, '../src/main/ipc/folders.ts'));
   for (const [ch, constant] of channels) {
     it(`${ch} present in preload, remote-shim and the channel table`, () => {
@@ -512,12 +512,12 @@ describe('github:* channel parity (desktop surfaces)', () => {
     ['github:connect-start', 'IPC.GITHUB_CONNECT_START'],
     ['github:connect-cancel', 'IPC.GITHUB_CONNECT_CANCEL'],
     ['github:install-gh', 'IPC.GITHUB_INSTALL_GH'],
-        // Deletes the app's stored token.
+    // Deletes the app's stored token.
     ['github:disconnect', 'IPC.GITHUB_DISCONNECT'],
   ];
   const preload = bridgeSource('preload');
   const shim = bridgeSource('shim');
-    // One table entry serves both doors (main/ipc/github.ts).
+  // One table entry serves both doors (main/ipc/github.ts).
   const table = readSourceFile(path.join(__dirname, '../src/main/ipc/github.ts'));
   for (const [ch, constant] of channels) {
     it(`${ch} present in preload, remote-shim and the channel table`, () => {
@@ -591,13 +591,13 @@ describe('native:*/provider:* channel parity', () => {
     const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
   });
-    // native:* are table entries (main/ipc/native.ts); provider:* entries live in main/ipc/provider.ts.
+  // native:* are table entries (main/ipc/native.ts); provider:* entries live in main/ipc/provider.ts.
   it('served by the native / provider table entries', () => {
     const src = read('src', 'main', 'ipc', 'native.ts') + read('src', 'main', 'ipc', 'provider.ts');
     for (const t of NEW_TYPES) expect(src.includes(CHANNEL_TO_CONST[t]), `${t} missing from ipc/native.ts / ipc/provider.ts`).toBe(true);
     for (const t of NEW_TYPES.filter((c) => c.startsWith('provider:'))) expectTableEntry('provider', CHANNEL_TO_CONST[t].slice(4), t);
   });
-    // One table entry each, so a phone is answered by the same body as a window; no leftover `case` in remote-server.
+  // One table entry each, so a phone is answered by the same body as a window; no leftover `case` in remote-server.
   it.each(['native:get-permission-mode', 'native:get-step-guard', 'native:set-step-guard', 'native:send', 'native:queue-remove', 'native:queue-send-now', 'native:sessions-list'])(
     '%s is a table entry with no leftover case in remote-server.ts', (channel) => {
       const constant = 'IPC.' + channel.toUpperCase().replace(/[:-]/g, '_');
@@ -636,7 +636,7 @@ describe('search:* channel parity', () => {
     const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
   });
-    // One table entry each (main/ipc/search.ts).
+  // One table entry each (main/ipc/search.ts).
   it('served by one channel-table entry each, with no hand-written copy left', () => {
     for (const t of NEW_TYPES) expectTableEntry('search', CHANNEL_TO_CONST[t].slice(4), t);
   });
@@ -679,7 +679,7 @@ describe('session:reopen-list / session:forget-reopen channel parity (Welcome ba
     expect(remoteShim).toContain("invoke('session:forget-reopen'");
   });
 
-    // desktopOnly table entries whose refusal is "nothing to offer", so a phone never reaches the handler or the store.
+  // desktopOnly table entries whose refusal is "nothing to offer", so a phone never reaches the handler or the store.
   it('the channel table awaits the store\'s ready promise for both handlers', () => {
     const table = read('src', 'main', 'ipc', 'session.ts');
     expect(table).toMatch(/IPC\.SESSION_REOPEN_LIST, kind: 'handle', desktopOnly: true, refusal: \{ kind: 'reply', payload: \[\] \}/);
@@ -724,7 +724,7 @@ describe('window:close-request / window:answer-close / window:close-request-canc
   it('main.ts pushes the request/cancelled pair and handles the answer', () => {
     expect(main).toContain('IPC.WINDOW_CLOSE_REQUEST');
     expect(main).toContain('IPC.WINDOW_CLOSE_REQUEST_CANCELLED');
-        // The answer is a table entry (main/ipc/window.ts) reaching closeRequests through the answerClose hand-over in main.ts.
+    // The answer is a table entry (main/ipc/window.ts) reaching closeRequests through the answerClose hand-over in main.ts.
     expectTableEntry('window', 'WINDOW_ANSWER_CLOSE', 'window:answer-close');
     expect(main).toMatch(/answerClose:[^\n]*closeRequests\.answer\(/);
     expect(ipcHandlers).not.toContain('WINDOW_ANSWER_CLOSE');
@@ -766,11 +766,11 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
   const channels: Array<[string, string]> = [
     ['engine:set-backend', 'ENGINE_SET_BACKEND'],
     ['engine:set-context', 'ENGINE_SET_CONTEXT'],
-        // One write for every engine-wide setting. set-context is its alias, so both stay on every surface.
+    // One write for every engine-wide setting. set-context is its alias, so both stay on every surface.
     ['engine:set-config', 'ENGINE_SET_CONFIG'],
-        // Faster-engine prerequisites.
+    // Faster-engine prerequisites.
     ['engine:prereqs', 'ENGINE_PREREQS'],
-        // Opens a plain-shell session and types the set-up command; the shell runs on the HOST, so remote has it too.
+    // Opens a plain-shell session and types the set-up command; the shell runs on the HOST, so remote has it too.
     ['engine:run-in-terminal', 'ENGINE_RUN_IN_TERMINAL'],
     ['models:curated', 'MODELS_CURATED'],
     ['models:search', 'MODELS_SEARCH'],
@@ -779,9 +779,9 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
     ['models:download-cancel', 'MODELS_DOWNLOAD_CANCEL'],
     ['models:delete', 'MODELS_DELETE'],
     ['models:installed', 'MODELS_INSTALLED'],
-        // Resumes an interrupted download from its manifest.
+    // Resumes an interrupted download from its manifest.
     ['models:resume', 'MODELS_RESUME'],
-        // Per-model settings and vision: they read and write the HOST's config, so a phone gets a fast "desktop only".
+    // Per-model settings and vision: they read and write the HOST's config, so a phone gets a fast "desktop only".
     ['models:settings', 'MODELS_SETTINGS'],
     ['models:set-settings', 'MODELS_SET_SETTINGS'],
     ['models:add-vision', 'MODELS_ADD_VISION'],
@@ -793,7 +793,7 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
   ];
   const pushChannels = ['models:download-progress'];
 
-    // Name declared AND constant used: a declared but unwired constant is a channel the renderer cannot call.
+  // Name declared AND constant used: a declared but unwired constant is a channel the renderer cannot call.
   it('preload declares AND wires every request-response channel', () => {
     const src = bridgeSource('preload');
     for (const [ch, konst] of channels) {
@@ -802,14 +802,14 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
     }
     for (const ch of pushChannels) expect(src).toContain(`'${ch}'`);
   });
-    // Match `invoke('name'`: the bare name also appears in lists such as REJECT_ON_NOT_OK.
+  // Match `invoke('name'`: the bare name also appears in lists such as REJECT_ON_NOT_OK.
   it('remote-shim invokes every request-response channel', () => {
     const src = bridgeSource('shim');
     for (const [ch] of channels) expect(src).toContain(`invoke('${ch}'`);
     for (const ch of pushChannels) expect(src).toContain(`'${ch}'`);
   });
-    // "Registered" means a table entry with a `name: IPC.X,` line (a comment naming the constant does not count), no
-    // leftover ipcMain.handle and no leftover remote-server case.
+  // "Registered" means a table entry with a `name: IPC.X,` line (a comment naming the constant does not count), no
+  // leftover ipcMain.handle and no leftover remote-server case.
   it('every request-response channel is a table entry with no hand-written copy left', () => {
     for (const [ch, konst] of channels) {
       expectTableEntry(ch.startsWith('engine:') ? 'engine' : ch.startsWith('endpoints:') ? 'provider' : 'models', konst, ch);
@@ -820,7 +820,7 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
     expect(src).toContain('send(IPC.MODELS_DOWNLOAD_PROGRESS, p)');
     expect(src).toContain("remoteServer?.broadcast({ type: 'models:download-progress'");
   });
-    // A dropped SECOND argument saves an empty patch and reports success, so the call shape is pinned.
+  // A dropped SECOND argument saves an empty patch and reports success, so the call shape is pinned.
   it('preload forwards every argument of the two-argument channels', () => {
     const src = bridgeSource('preload');
     // One object per call since one-core R2 (same keys the phone shim sends).
@@ -828,7 +828,7 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
     expect(src).toContain('ipcRenderer.invoke(IPC.MODELS_DOWNLOAD, { repo, quant })');
   });
 
-    // A phone is answered by the table entry (no desktopOnly, no remoteAllowed:false) unless listed here on purpose.
+  // A phone is answered by the table entry (no desktopOnly, no remoteAllowed:false) unless listed here on purpose.
   it('a phone is served every request-response channel by the table', async () => {
     const { findChannel } = await import('../src/main/ipc/channel-table');
     // Card #333: choosing a folder needs the computer's own chooser, so a phone is refused on purpose (it still
@@ -881,7 +881,7 @@ describe('git:* IPC parity (git surface)', () => {
   const channels = ['git:file-status', 'git:file-review', 'git:commit-file-diff', 'git:stage', 'git:unstage', 'git:commit', 'git:discard', 'git:watch', 'git:unwatch'];
 
   for (const ch of channels) {
-        // One table entry each (main/ipc/git.ts), refused to a phone.
+    // One table entry each (main/ipc/git.ts), refused to a phone.
     it(`${ch} present in preload + remote-shim, and served by one channel-table entry`, () => {
       expect(preload).toContain(`'${ch}'`);
       expect(shim).toContain(`'${ch}'`);
@@ -972,7 +972,7 @@ describe('docComments:* IPC parity', () => {
     ['docComments:resolve', 'IPC.DOC_COMMENTS_RESOLVE'],
     ['docComments:reopen', 'IPC.DOC_COMMENTS_REOPEN'],
     ['docComments:move', 'IPC.DOC_COMMENTS_MOVE'],
-        // Edit and delete.
+    // Edit and delete.
     ['docComments:edit', 'IPC.DOC_COMMENTS_EDIT'],
     ['docComments:edit-reply', 'IPC.DOC_COMMENTS_EDIT_REPLY'],
     ['docComments:delete', 'IPC.DOC_COMMENTS_DELETE'],
@@ -987,7 +987,7 @@ describe('docComments:* IPC parity', () => {
       expect(shim).toContain(`'${ch}'`);
     });
     it(`${ch} is served by one channel-table entry, with no hand-written copy left`, () => {
-            // main/ipc/doc-comments.ts holds one entry per channel; doc-comments/ipc-handlers.ts keeps only the change push.
+      // main/ipc/doc-comments.ts holds one entry per channel; doc-comments/ipc-handlers.ts keeps only the change push.
       const entries = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'ipc', 'doc-comments.ts'));
       expect(entries, `${ch}: no entry in ipc/doc-comments.ts`).toContain(`name: ${constant}`);
       expect(readSourceFile(path.join(__dirname, '..', 'src', 'main', 'doc-comments', 'ipc-handlers.ts'))).not.toContain('ipcMain');
@@ -1001,8 +1001,8 @@ describe('docComments:* IPC parity', () => {
   });
 
   it('docComments:watch/:unwatch are registered in remote-shim.ts REJECT_ON_NOT_OK (review 1, F10)', () => {
-        // A failed watch must reject, never read as "subscribed, no changes"; the full list is pinned in
-        // remote-shim-refusals.test.ts.
+    // A failed watch must reject, never read as "subscribed, no changes"; the full list is pinned in
+    // remote-shim-refusals.test.ts.
     const block = shim.match(/REJECT_ON_NOT_OK[\s\S]*?\]\);/);
     expect(block, 'REJECT_ON_NOT_OK block not found').toBeTruthy();
     expect(block![0]).toContain(`'docComments:watch'`);
@@ -1033,7 +1033,7 @@ describe('native:* channel parity', () => {
     'native:kill-shell',
     // admin-password design §2.5: the password card's Confirm button.
     'native:submit-admin-password',
-        // The on-demand read of one file's text. The session-context PUSH is pinned separately: it has no request arm.
+    // The on-demand read of one file's text. The session-context PUSH is pinned separately: it has no request arm.
     'native:session-context-text',
   ];
 
@@ -1067,7 +1067,7 @@ describe('permissions:* channel parity', () => {
     const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
   });
-    // One table entry each (main/ipc/permissions.ts).
+  // One table entry each (main/ipc/permissions.ts).
   it('served by one channel-table entry each, with no leftover case in remote-server.ts', () => {
     const table = read('src', 'main', 'ipc', 'permissions.ts');
     const host = read('src', 'main', 'remote-server.ts');
@@ -1103,7 +1103,7 @@ describe('specialists:* channel parity', () => {
     const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
   });
-    // One table entry each (main/ipc/specialists.ts).
+  // One table entry each (main/ipc/specialists.ts).
   it('served by one channel-table entry each, with no leftover case in remote-server.ts', () => {
     const table = read('src', 'main', 'ipc', 'specialists.ts');
     const host = read('src', 'main', 'remote-server.ts');
@@ -1112,7 +1112,7 @@ describe('specialists:* channel parity', () => {
       expect(host, `${t} still has a case in remote-server.ts`).not.toContain(`case '${t}'`);
     }
   });
-    // specialists:event is a PUSH: no handler or remote case, but it must be on both client surfaces.
+  // specialists:event is a PUSH: no handler or remote case, but it must be on both client surfaces.
   it('specialists:event push channel present in preload + remote-shim only', () => {
     const preload = bridgeSource('preload');
     const shim = bridgeSource('shim');
@@ -1133,7 +1133,7 @@ describe('fs:* channel parity', () => {
     const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
   });
-    // One table entry (main/ipc/files.ts), served to windows and phones.
+  // One table entry (main/ipc/files.ts), served to windows and phones.
   it('served by one channel-table entry, with no hand-written copy left', () => {
     for (const t of NEW_TYPES) expectTableEntry('files', konstOf(t), t);
   });
@@ -1156,15 +1156,15 @@ describe('marketplace feedback channel parity', () => {
     const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
   });
-    // The handlers are table entries (main/ipc/marketplace.ts).
+  // The handlers are table entries (main/ipc/marketplace.ts).
   it('a channel-table entry in main/ipc/marketplace.ts', () => {
     const src = read('src', 'main', 'ipc', 'marketplace.ts');
     const consts: Record<string, string> = { 'marketplace:thumb': 'IPC.MARKETPLACE_THUMB,', 'marketplace:thumb:get': 'IPC.MARKETPLACE_THUMB_GET,', 'marketplace:comment': 'IPC.MARKETPLACE_COMMENT,' };
     for (const t of NEW_TYPES) expect(src, `${t} has no channel-table entry`).toContain(`name: ${consts[t]}`);
   });
   it('the thumb handlers forward the TOTALS, not just the vote', () => {
-        // Both thumbs routes must return the totals too: dropping them type-checks and passes mocked component tests, but
-        // shows a lit thumb beside "No votes yet" on reopen.
+    // Both thumbs routes must return the totals too: dropping them type-checks and passes mocked component tests, but
+    // shows a lit thumb beside "No votes yet" on reopen.
     const src = read('src', 'main', 'ipc', 'marketplace.ts');
     // The one helper both handlers answer through must carry both totals...
     const helper = src.slice(src.indexOf('const thumbs ='), src.indexOf('export const marketplaceChannels'));
@@ -1179,8 +1179,8 @@ describe('marketplace feedback channel parity', () => {
   });
 
   it('the shim sends an OBJECT payload for every one, never a bare id', () => {
-        // The payload must be an object (literal, or the `input` variable): Android reads payload.optString("plugin_id"),
-        // so a bare string silently does nothing.
+    // The payload must be an object (literal, or the `input` variable): Android reads payload.optString("plugin_id"),
+    // so a bare string silently does nothing.
     const src = bridgeSource('shim');
     for (const t of NEW_TYPES) {
       const call = src.match(new RegExp(`invoke\\('${t}',\\s*([^)]*)\\)`));
@@ -1211,7 +1211,7 @@ describe('arcade:* channel parity', () => {
   });
 
   it('served by one channel-table entry each (main/ipc/game.ts), with no hand-written copy left', () => {
-        // Both doors run the table entries.
+    // Both doors run the table entries.
     for (const t of TYPES) {
       expectTableEntry('game', konstOf(t), t);
       expect(read('src', 'main', 'arcade-handlers.ts'), `${t} is still registered by hand in arcade-handlers.ts`).not.toContain(`"${t}"`);
@@ -1247,7 +1247,7 @@ describe('buddy:* helper channel parity', () => {
   });
 
   it('served by one channel-table entry each (main/ipc/buddy.ts)', () => {
-        // Asserted through the constant: the entries import the map, not literal names.
+    // Asserted through the constant: the entries import the map, not literal names.
     for (const [name, channel] of [['BUDDY_HELPER_STATUS', 'buddy:helper-status'], ['BUDDY_INSTALL_HELPER', 'buddy:install-helper'], ['BUDDY_REMOVE_HELPER', 'buddy:remove-helper']]) {
       expectTableEntry('buddy', name, channel);
     }
@@ -1304,7 +1304,7 @@ describe('voice:* channel parity', () => {
   });
 
   it('every voice channel is a channel-table entry (main/ipc/voice.ts), and the handlers file only sends the push', () => {
-        // Match the table entry, not a string. mic-access is a `handle`; the audio stream is an `on` on purpose.
+    // Match the table entry, not a string. mic-access is a `handle`; the audio stream is an `on` on purpose.
     for (const t of [...SHARED, 'voice:mic-access']) expectTableEntry('voice', konstOf(t), t);
     const entries = read('src', 'main', 'ipc', 'voice.ts');
     expect(entries).toMatch(/name: IPC\.VOICE_AUDIO, kind: 'on'/);
@@ -1320,10 +1320,10 @@ describe('voice:* channel parity', () => {
     }
   });
 
-    // ── The two named exceptions to the parity rule ────────────────────────────
-    // Members on the closed list in .claude/rules/ipc-bridge.md: adding them to the shim "for symmetry" makes a phone
-    // fight its own recogniser for the mic. Scoped to the shim's `voice` block, so a vanished namespace cannot pass;
-    // the brace scan needs it to stay a plain `voice: {`, never a conditional spread.
+  // ── The two named exceptions to the parity rule ────────────────────────────
+  // Members on the closed list in .claude/rules/ipc-bridge.md: adding them to the shim "for symmetry" makes a phone
+  // fight its own recogniser for the mic. Scoped to the shim's `voice` block, so a vanished namespace cannot pass;
+  // the brace scan needs it to stay a plain `voice: {`, never a conditional spread.
   const shimVoiceBlock = (() => {
     const start = shim.search(/^ {4}voice: \{/m);
     if (start < 0) return null;
@@ -1381,7 +1381,7 @@ describe('openrouter:* sign-in channel parity', () => {
     }
   });
 
-    // A phone is answered by the table entry; sign-in is its policy refusal (`false`).
+  // A phone is answered by the table entry; sign-in is its policy refusal (`false`).
   it('exposed in remote-shim.ts and answered by the table (sign-in refused to a phone with false)', () => {
     const shim = bridgeSource('shim');
     const entries = read('src', 'main', 'ipc', 'openrouter.ts');
@@ -1411,7 +1411,7 @@ describe('antigravity:* channel parity', () => {
       expectTableEntry('antigravity', name, type);
     }
   });
-    // The Google page opens and installing runs on the host, so a visiting phone may only READ the status.
+  // The Google page opens and installing runs on the host, so a visiting phone may only READ the status.
   it('a visiting phone or browser may read the status and is refused every other one', () => {
     const src = read('src', 'main', 'ipc', 'antigravity.ts');
     expect(src.match(/desktopOnly: true, refusal: \{ kind: 'reply'/g)).toHaveLength(7);
@@ -1423,8 +1423,8 @@ describe('chatgpt:* channel parity', () => {
   const TYPES = ['chatgpt:status', 'chatgpt:sign-in', 'chatgpt:cancel-sign-in', 'chatgpt:sign-out'];
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
-    // Assert the invoke through the constant: a bare `toContain("'chatgpt:status'")` is satisfied by the constants table
-    // alone, even with the exposed methods deleted.
+  // Assert the invoke through the constant: a bare `toContain("'chatgpt:status'")` is satisfied by the constants table
+  // alone, even with the exposed methods deleted.
   it('exposed in preload.ts', () => {
     const src = bridgeSource('preload');
     const CONSTS: Record<string, string> = {
@@ -1463,13 +1463,13 @@ describe('chatgpt:* channel parity', () => {
     }
   });
 
-    // Sign-in needs the computer's browser tab and 127.0.0.1:1455 listener.
+  // Sign-in needs the computer's browser tab and 127.0.0.1:1455 listener.
   it('a phone is refused sign-in with false, by the entry', () => {
     expect(read('src', 'main', 'ipc', 'chatgpt.ts')).toMatch(/name: IPC\.CHATGPT_SIGN_IN, kind: 'handle', remoteAllowed: false, refusal: \{ kind: 'reply', payload: false \}/);
   });
 
   it('the preload flag and the mock/remote flags exist, so the renderer gate (=== true) is honest everywhere', () => {
-        // `supported` is read as `=== true`, so every surface must SET it, or the card is hidden.
+    // `supported` is read as `=== true`, so every surface must SET it, or the card is hidden.
     expect(bridgeSource('preload')).toMatch(/chatgpt:\s*\{\s*supported: process\.env\.YOUCODED_CHATGPT !== '0'/);
     expect(read('src', 'renderer', 'dev', 'workbench', 'mock', 'accounts.ts')).toMatch(/const chatgpt = \{[\s\S]*?supported: true,/);
     // WHY: visibility follows the host's account capability now; local Android
@@ -1516,7 +1516,7 @@ describe('claude-code:status channel parity', () => {
   });
 
   it('neither the model menu nor the Claude Code card reads the setup wizard again', () => {
-        // Sign-in readers must not ask firstRun.getState(): after setup it answers only {currentStep:'COMPLETE'}.
+    // Sign-in readers must not ask firstRun.getState(): after setup it answers only {currentStep:'COMPLETE'}.
     for (const f of [
       ['src', 'renderer', 'components', 'model', 'availability.ts'],
       ['src', 'renderer', 'components', 'ModelProviderBlocks.tsx'],
@@ -1531,7 +1531,7 @@ describe('claude-code:status channel parity', () => {
   });
 
   it('every surface that cannot answer degrades to "unknown", never to signed-out', () => {
-        // An unrecognized status must read as unknown, never "not signed in", or every Claude model is greyed out.
+    // An unrecognized status must read as unknown, never "not signed in", or every Claude model is greyed out.
     const avail = read('src', 'renderer', 'components', 'model', 'availability.ts');
     expect(avail, 'availability.ts must normalize an unrecognized status to unknown')
       .toMatch(/return \{ state: 'unknown' \};/);
@@ -1576,7 +1576,7 @@ describe('first-run local channels', () => {
   });
 
   it('the band channels are registered for every launch, not only during setup', () => {
-        // Read AFTER setup, when main.ts wires no wizard: registerIpcHandlers binds what the entries read.
+    // Read AFTER setup, when main.ts wires no wizard: registerIpcHandlers binds what the entries read.
     const entries = read('src', 'main', 'ipc', 'first-run.ts');
     expect(entries, 'no table entry').toContain('name: IPC.FIRST_RUN_LOCAL_DOWNLOAD,');
     expect(entries, 'no table entry').toContain('name: IPC.FIRST_RUN_RESUME_LOCAL_DOWNLOAD,');
@@ -1585,7 +1585,7 @@ describe('first-run local channels', () => {
 
   it('both first-run registrations wire the setup channels', () => {
     const main = read('src', 'main', 'main.ts');
-        // Both first-run paths bind their manager and wire the download hand-off.
+    // Both first-run paths bind their manager and wire the download hand-off.
     expect(main.match(/bindFirstRunManager\(\{/g)?.length ?? 0).toBe(2);
     expect(main.match(/wireSetupDownloadHandoff\(\(\) =>/g)?.length ?? 0).toBe(2);
   });
@@ -1596,20 +1596,20 @@ describe('Sign in with ChatGPT - the wiring that has no other guard', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
   it('the kill switch reaches the handlers, the background poll and the first-run arm', () => {
-        // The switch is applied where the runtime is built (create-runtime.ts).
+    // The switch is applied where the runtime is built (create-runtime.ts).
     const handlers = read('src', 'main', 'create-runtime.ts');
     const main = read('src', 'main', 'main.ts');
     const chores = read('src', 'main', 'launch-chores.ts'); // both boot files build the account object here
     // 1. The handlers, the provider row and the catalog.
     expect(handlers, 'the kill switch no longer gates the user-facing handle')
       .toMatch(/chatgptForUi[^\n]*process\.env\.YOUCODED_CHATGPT !== '0'/);
-        // 2. The background usage poll refreshes the token, and a rejected refresh deletes the saved sign-in: ungated, "off"
-        //    would sign the user out.
+    // 2. The background usage poll refreshes the token, and a rejected refresh deletes the saved sign-in: ungated, "off"
+    //    would sign the user out.
     expect(chores, 'ChatGptAuth is constructed without the pollUsage gate')
       .toMatch(/pollUsage:\s*chatgptEnabled/);
     expect(chores, 'the kill switch is not read into chatgptEnabled')
       .toMatch(/const chatgptEnabled = process\.env\.YOUCODED_CHATGPT !== '0'/);
-        // 3. The first-run arm, which would open a browser tab and bind port 1455: it gets a null account when off.
+    // 3. The first-run arm, which would open a browser tab and bind port 1455: it gets a null account when off.
     expect(main, "the late sign-in path hands the wizard's ChatGPT arm an account despite the kill switch")
       .toMatch(/chatgptAuth: chatgptEnabled \? chatgptAuth : null/);
     expect(read('src', 'main', 'ipc', 'first-run.ts'), "the wizard's ChatGPT arm ignores a null (switched-off) account")
@@ -1620,8 +1620,8 @@ describe('Sign in with ChatGPT - the wiring that has no other guard', () => {
     const main = read('src', 'main', 'launch-chores.ts'); // createLateFirstRun, used by both boot files
     const i = main.indexOf("forceStep('AUTHENTICATE')");
     expect(i, 'the wizard is no longer re-shown - update this guard').toBeGreaterThan(0);
-        // Completion must be marked before forceStep('AUTHENTICATE') writes the state isFirstRun() reads, or closing without
-        // signing in re-runs the installers on a working install with no way out.
+    // Completion must be marked before forceStep('AUTHENTICATE') writes the state isFirstRun() reads, or closing without
+    // signing in re-runs the installers on a working install with no way out.
     expect(main.slice(Math.max(0, i - 400), i), 'markSetupCompleted() must run before forceStep(AUTHENTICATE)')
       .toContain('markSetupCompleted()');
   });
@@ -1634,8 +1634,8 @@ describe('pages:* Phase 2 channel parity', () => {
     'pages:approve', 'pages:remove-connection', 'pages:refresh',
     'pages:saved-keys', 'pages:delete-saved-key', 'pages:fetch',
   ];
-    // The live socket: handlers are in pages/pages-ipc.ts and pages-remote.ts; preload inlines the strings and hands them
-    // to main through PAGE_SOCKET_CHANNELS (shared/pages-types.ts).
+  // The live socket: handlers are in pages/pages-ipc.ts and pages-remote.ts; preload inlines the strings and hands them
+  // to main through PAGE_SOCKET_CHANNELS (shared/pages-types.ts).
   const SOCKET = ['pages:socket-open', 'pages:socket-send', 'pages:socket-close', 'pages:socket-ping'];
   const SOCKET_EVENT = 'pages:socket-event';
   // Camera video (step 3): its three calls are listed beside the socket's everywhere; its events ride SOCKET_EVENT.
@@ -1651,7 +1651,7 @@ describe('pages:* Phase 2 channel parity', () => {
     }
   });
 
-    // One table entry each (main/ipc/pages.ts).
+  // One table entry each (main/ipc/pages.ts).
   it('every type is served by one channel-table entry, with no hand-written copy left', () => {
     for (const t of PHASE_2) expectTableEntry('pages', konstOf(t), t);
   });
@@ -1663,13 +1663,13 @@ describe('pages:* Phase 2 channel parity', () => {
   });
 
   it('main, not the renderer, is where a pasted key from a phone is refused', () => {
-        // The door that took the call says whether the caller is remote (never the payload): no keys from a phone.
+    // The door that took the call says whether the caller is remote (never the payload): no keys from a phone.
     expect(read('src', 'main', 'ipc', 'pages.ts')).toMatch(/\.approve\([\s\S]{0,200}?remote: ctx\.door === 'remote'/);
     expect(read('src', 'main', 'ipc-handlers.ts')).not.toMatch(/pagesService\.approve\(/);
   });
 
-    // Live sockets and camera video are table entries too; a socket's owner is the calling window or phone
-    // (pages/page-owner.ts). Behaviour: pages-ipc.test.ts, pages-remote.test.ts.
+  // Live sockets and camera video are table entries too; a socket's owner is the calling window or phone
+  // (pages/page-owner.ts). Behaviour: pages-ipc.test.ts, pages-remote.test.ts.
   it('every live socket and camera video call is ONE table entry, declared in the contract, preload and the phone shim', () => {
     const types = read('src', 'shared', 'pages-types.ts');
     const preload = bridgeSource('preload');

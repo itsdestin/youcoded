@@ -132,13 +132,13 @@ describe('PermissionBroker', () => {
   });
 
   it('stamps `dismissed` on a human deny — and ONLY on a deny', async () => {
-        // respond() alone carries a person's answer, so only it can say a human said no; a POLICY askUser never sets it and
-        // carries on.
+    // respond() alone carries a person's answer, so only it can say a human said no; a POLICY askUser never sets it and
+    // carries on.
     const broker = new PermissionBroker();
     const emitted: any[] = [];
     broker.on('hook-event', (e) => emitted.push(e));
 
-        // Filtered: respond() also emits PermissionResolved, so raw indices do not match ask() order.
+    // Filtered: respond() also emits PermissionResolved, so raw indices do not match ask() order.
     const requests = () => emitted.filter((e) => e.type === 'PermissionRequest');
 
     const denied = broker.ask({ sessionId: 's1', toolName: 'AskUserQuestion', toolInput: {}, denyListed: false });
@@ -606,7 +606,7 @@ describe('PermissionBroker — password asks share the pending map, but resolve 
   });
 
   it('a password ask does not appear in isWaitingOnUser\'s permission-shaped bookkeeping crash paths (raisedBy still works)', () => {
-        // requestEventFor must keep a password ask's type on replay and heartbeat.
+    // requestEventFor must keep a password ask's type on replay and heartbeat.
     const broker = new PermissionBroker();
     broker.askPassword({ sessionId: 'parent-1', toolUseId: 'bash-1', command: 'apt update', raisedBy: 'child-1' });
     expect(broker.isWaitingOnUser('child-1')).toBe(true);

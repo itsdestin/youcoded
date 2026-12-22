@@ -19,7 +19,7 @@ export function registerWithRuntime(register: (...args: any[]) => any, ...args: 
   if (registry && typeof registry.getMainWindowIds !== 'function') {
     registry.getMainWindowIds = () => registry.getWindowIds?.() ?? [];
   }
-    // Fills in the session-manager methods the core calls on terminal chunks, when a test's fake lacks them.
+  // Fills in the session-manager methods the core calls on terminal chunks, when a test's fake lacks them.
   if (sessionManager && typeof sessionManager.setChunkNoter !== 'function') sessionManager.setChunkNoter = () => {};
   if (sessionManager && typeof sessionManager.getPtySize !== 'function') sessionManager.getPtySize = () => null;
   const runtime = createRuntime({

@@ -228,8 +228,8 @@ describe('conflict-copy index', () => {
     const store = createNamingStore(root);
     await store.mutate('claude', 'c1', (cur) => ({ ...cur, manual: 'Mine', manualAt: '2026-09-09T10:00:00.000Z' }));
     await store.mutate('claude', 'c2', (cur) => ({ ...cur, manual: 'Other', manualAt: '2026-09-09T10:00:00.000Z' }));
-        // The listing is held until both records are read, or on a loaded machine the two gets never overlap and a second
-        // listing is correct.
+    // The listing is held until both records are read, or on a loaded machine the two gets never overlap and a second
+    // listing is correct.
     const origReadFile = fs.promises.readFile.bind(fs.promises);
     const origReaddir = fs.promises.readdir.bind(fs.promises);
     let recordsRead = 0;

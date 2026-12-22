@@ -42,7 +42,7 @@ describe('NativeHome', () => {
     expect((home.readJson('providers.json') as any).providers).toHaveLength(1);
   });
 
-    // Only ENOENT reads as []; any other error must surface, or a resume loses its memory silently.
+  // Only ENOENT reads as []; any other error must surface, or a resume loses its memory silently.
   describe('session reads: missing is empty, unreadable is an error', () => {
     const busy = () => Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
     const tooBig = () => Object.assign(new Error('Cannot create a string longer than 0x1fffffe8 characters'), { code: 'ERR_STRING_TOO_LONG' });
@@ -96,7 +96,7 @@ describe('NativeHome', () => {
     expect(home.readSessionLines('my-slug', 'missing')).toEqual([]);
   });
 
-    // A crash-torn last line has no newline: the next append adds one first, or both records are lost.
+  // A crash-torn last line has no newline: the next append adds one first, or both records are lost.
   it('appendSessionLine after a torn tail keeps the new record readable', async () => {
     await home.appendSessionLine('my-slug', 'abc', { seq: 1 });
     const p = path.join(root, '.youcoded', 'sessions', 'my-slug', 'abc.jsonl');
@@ -106,7 +106,7 @@ describe('NativeHome', () => {
     expect(home.readSessionLines('my-slug', 'abc')).toEqual([{ seq: 1 }, { seq: 3 }]);
   });
 
-    // A pre-made <target>.lock directory with a fresh mtime cannot be stale-broken; maxRetries 1 keeps it ~3s.
+  // A pre-made <target>.lock directory with a fresh mtime cannot be stale-broken; maxRetries 1 keeps it ~3s.
   it('mutateJson throws when the lock cannot be acquired', async () => {
     await home.writeJson('providers.json', { v: 1 });
     const lock = path.join(root, '.youcoded', 'providers.json.lock');
@@ -181,7 +181,7 @@ describe('NativeHome', () => {
     expect(ids).toContain('tiny');
   });
 
-    // Delegation sidecars share the session folder and must not show up as sessions.
+  // Delegation sidecars share the session folder and must not show up as sessions.
   it('listSessionFiles ignores .delegations.json sidecars', async () => {
     await home.appendSessionLine('proj-c', 'real-session', { v: 1 });
     const slugDir = path.join(root, '.youcoded', 'sessions', 'proj-c');
@@ -191,7 +191,7 @@ describe('NativeHome', () => {
     expect(ids).toEqual(['real-session']);
   });
 
-    // ensureTextFile is the sanctioned creator of the specialists folder and starter file; it never overwrites edits.
+  // ensureTextFile is the sanctioned creator of the specialists folder and starter file; it never overwrites edits.
   it('ensureTextFile creates parents + file, returns true; second call returns false and leaves edits alone', async () => {
     const rel = path.join('specialists', 'example.md');
     const target = path.join(root, '.youcoded', rel);

@@ -12,7 +12,7 @@ const rec = (over: Partial<HeadToHead> = {}): HeadToHead => ({
 
 describe('recordLabel — the terse form', () => {
   it('labels each number, so it cannot be read backwards', () => {
-        // W and L label the numbers; a bare "4–2" read backwards is still plausible.
+    // W and L label the numbers; a bare "4–2" read backwards is still plausible.
     expect(recordLabel(rec({ wins: 4, losses: 2 }))).toBe('4W - 2L');
   });
 

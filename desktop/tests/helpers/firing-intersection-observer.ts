@@ -14,7 +14,7 @@ export function installFiringIntersectionObserver() {
   };
   return {
     fireAll() {
-            // isConnected: a real observer never reports a removed element, so a hook watching a replaced sentinel must not fire.
+      // isConnected: a real observer never reports a removed element, so a hook watching a replaced sentinel must not fire.
       for (const r of [...live]) {
         const entries = [...r.els].filter((el) => el.isConnected).map((target) => ({ isIntersecting: true, target }));
         if (entries.length) r.cb(entries);

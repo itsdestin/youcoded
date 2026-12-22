@@ -51,7 +51,7 @@ function makeDeps(opts?: { liveDesktopIds?: string[]; flushRejects?: boolean; pr
     sessionManager: {
       // A desktop id is "live" only if it's in the live set.
       getSession: (id: string) => (live.has(id) ? { id } : undefined),
-            // As in production: a native session has no PTY, so an ESC write does nothing and the handler must branch.
+      // As in production: a native session has no PTY, so an ESC write does nothing and the handler must branch.
       sendInput: vi.fn((id: string, text: string) => {
         if (providers.get(id) === 'native') return false;
         order.push(`interrupt:${id}:${JSON.stringify(text)}`);
@@ -67,9 +67,9 @@ function makeDeps(opts?: { liveDesktopIds?: string[]; flushRejects?: boolean; pr
       if (opts?.flushRejects) throw new Error('flush blew up');
     }),
     pushMoved: vi.fn((did: string, device?: string) => { order.push(`push:${did}:${device ?? ''}`); }),
-        // Must be in the fake bundle: each step is individually try/caught, so a missing dep passes silently.
+    // Must be in the fake bundle: each step is individually try/caught, so a missing dep passes silently.
     destroyNative: vi.fn(async (did: string) => { order.push(`destroyNative:${did}`); }),
-        // A taken-over conversation stops being "open here"; ipc-handlers.test.ts pins that an ordinary destroy does NOT untrack.
+    // A taken-over conversation stops being "open here"; ipc-handlers.test.ts pins that an ordinary destroy does NOT untrack.
     untrackWelcomeBack: vi.fn((did: string) => { order.push(`untrackWelcomeBack:${did}`); }),
   };
   return deps;
@@ -186,7 +186,7 @@ describe('createHolderTakeover', () => {
     expect(deps.pushMoved).toHaveBeenCalledWith('desktop-1', 'Laptop-B');
   });
 
-    // A takeover-destroyed id must leave `open`.
+  // A takeover-destroyed id must leave `open`.
   it('does not touch Welcome back when there is no live holder to take over', async () => {
     const deps = makeDeps({ liveDesktopIds: [] });
     const handler = createHolderTakeover(deps as any);
@@ -194,7 +194,7 @@ describe('createHolderTakeover', () => {
     expect(deps.untrackWelcomeBack).not.toHaveBeenCalled();
   });
 
-    // A NATIVE holder has no PTY: the handler must quiesce the HarnessSession instead of sending ESC.
+  // A NATIVE holder has no PTY: the handler must quiesce the HarnessSession instead of sending ESC.
   it('quiesces a NATIVE holder (no ESC byte) before the flush, then moves + tears it down', async () => {
     const deps = makeDeps({ liveDesktopIds: ['native-1'], providers: { 'native-1': 'native' } });
     deps.sessionIdMap.set('native-1', 'claude-nat');
@@ -314,7 +314,7 @@ describe('createHolderTakeover', () => {
     expect(deps.order).toEqual(['interrupt:d1:"\\u001b"', 'flush:c1', 'push:d1', 'destroyNative:d1', 'destroy:d1', 'untrackWelcomeBack:d1', 'release:c1']);
   });
 
-    // destroySession tears down only the PTY half; a native HarnessSession must be destroyed too, or it stays a second writer.
+  // destroySession tears down only the PTY half; a native HarnessSession must be destroyed too, or it stays a second writer.
   it('awaits the native teardown before destroySession, for every live holder', async () => {
     const deps = makeDeps({ liveDesktopIds: ['d1', 'd2'] });
     // A create+resume pair maps TWO desktop ids to one claude id — both must be
@@ -363,7 +363,7 @@ describe('createHolderTakeover', () => {
   });
 
   it('interrupts + destroys EVERY live holder when two desktop ids map to one claude id', async () => {
-        // Two live desktop ids can share one claude id: both must be stopped; flush and release run once.
+    // Two live desktop ids can share one claude id: both must be stopped; flush and release run once.
     const deps = makeDeps({ liveDesktopIds: ['d1', 'd2'] });
     deps.sessionIdMap.set('d1', 'c1');
     deps.sessionIdMap.set('d2', 'c1');
@@ -386,7 +386,7 @@ describe('createHolderTakeover', () => {
     expect(deps.order.indexOf('interrupt:d2:"\\u001b"')).toBeLessThan(iFlush);
   });
 
-    // The real native path over a real store: appends stop before the flush, the queued message never runs.
+  // The real native path over a real store: appends stop before the flush, the queued message never runs.
   it('real native holder: appends stop before flush, the queued turn never runs, nothing appends after', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-holder-'));
     const store = new SessionStore(new NativeHome(root));
@@ -413,7 +413,7 @@ describe('createHolderTakeover', () => {
     deps.sessionIdMap.set(nativeId, nativeId); // native identity mapping (production)
     (deps.quiesceNative as any) = (id: string) => host.quiesce(id);
     (deps.destroyNative as any) = (id: string) => host.destroy(id);
-        // Read the transcript AT FLUSH TIME: quiesce must have settled the interrupted turn before the flush.
+    // Read the transcript AT FLUSH TIME: quiesce must have settled the interrupted turn before the flush.
     (deps.flushSessionToSpace as any) = vi.fn(async () => {
       typesAtFlush = store.readEvents(nativeId, root).map((e) => e.type);
     });
@@ -441,7 +441,7 @@ describe('createHolderTakeover', () => {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
   });
 
-    // The send refusal lasts until destroy: flush and release still follow quiesce.
+  // The send refusal lasts until destroy: flush and release still follow quiesce.
   it('real native holder: a send during the flush is refused and runs no turn', async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-holder-'));
     const store = new SessionStore(new NativeHome(root));
@@ -468,7 +468,7 @@ describe('createHolderTakeover', () => {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
   });
 
-    // A failed destroy leaves the session this device's: lease kept, sends come back.
+  // A failed destroy leaves the session this device's: lease kept, sends come back.
   it('a quiesced holder that fails to destroy keeps the lease and gets its sends back', async () => {
     const deps = makeDeps({ liveDesktopIds: ['nat-stuck'], providers: { 'nat-stuck': 'native' } });
     deps.sessionIdMap.set('nat-stuck', 'claude-stuck');
@@ -511,7 +511,7 @@ describe('createHolderTakeover', () => {
     expect((deps as any).endQuiesceNative).toHaveBeenCalledWith('nat-early');
   });
 
-    // The pinned-snapshot path quiesces too and must give sends back on a failed destroy.
+  // The pinned-snapshot path quiesces too and must give sends back on a failed destroy.
   it('pinned-snapshot path: a native writer the handoff could not destroy gets its sends back, lease kept', async () => {
     const d = makeDeps({ liveDesktopIds: ['nat'], providers: { nat: 'native' } }); d.sessionIdMap.set('nat', 'c1');
     const endQuiesceNative = vi.fn();
@@ -543,7 +543,7 @@ describe('createHolderTakeover', () => {
     expect(endQuiesceNative).not.toHaveBeenCalled();
   });
 
-    // The pinned-snapshot path is a second destroy site and must untrack as well.
+  // The pinned-snapshot path is a second destroy site and must untrack as well.
   it('pinned-snapshot path: untracks Welcome back once the native writer is torn down', async () => {
     const d = makeDeps({ liveDesktopIds: ['nat'], providers: { nat: 'native' } }); d.sessionIdMap.set('nat', 'c1');
     await createHolderTakeover({ ...d, senderDeviceId: 'sender',
@@ -554,8 +554,8 @@ describe('createHolderTakeover', () => {
     expect(d.untrackWelcomeBack).toHaveBeenCalledWith('nat');
   });
 
-    // Both outcomes (proven stopped or 'unknown') must untrack: stopping the writer is this device giving it up, or
-    // Welcome back re-offers the session.
+  // Both outcomes (proven stopped or 'unknown') must untrack: stopping the writer is this device giving it up, or
+  // Welcome back re-offers the session.
   it("pinned-snapshot path: untracks Welcome back for a Claude Code writer once stop is proven", async () => {
     const d = makeDeps({ liveDesktopIds: ['cc'], providers: { cc: 'claude' } }); d.sessionIdMap.set('cc', 'c1');
     await createHolderTakeover({ ...d, senderDeviceId: 'sender',

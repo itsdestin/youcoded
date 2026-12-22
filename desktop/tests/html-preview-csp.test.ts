@@ -55,7 +55,7 @@ describe('withPolicyMeta', () => {
 });
 
 describe('withPolicyMeta on hostile input (CodeQL #59)', () => {
-    // The old regex's answers, recorded as values: a copy of the backtracking pattern here would be flagged by CodeQL.
+  // The old regex's answers, recorded as values: a copy of the backtracking pattern here would be flagged by CodeQL.
   it('agrees with the old regex on representative pages', () => {
     const cases: Array<[string, number]> = [
       ["<!DOCTYPE html><html></html>", 15],

@@ -104,8 +104,8 @@ describe('channels', () => {
       } finally { vi.unstubAllGlobals(); }
     });
 
-        // A native send records the typed message first, as the real backend does: the echo un-pends the bubble, or the
-        // reply draws above it.
+    // A native send records the typed message first, as the real backend does: the echo un-pends the bubble, or the
+    // reply draws above it.
     it('a native send echoes the typed message AFTER its ack, so the app\'s bubble is confirmed and sits above the reply', async () => {
       vi.stubGlobal('location', { search: '?reply=theme-builder&replySpeed=50' });
       vi.useFakeTimers();
@@ -200,7 +200,7 @@ describe('channels', () => {
         .every((p: any) => !p.ready)).toBe(true);
     });
 
-        // The renderer re-fetches on these events; a mock that mutates without emitting leaves stale UI.
+    // The renderer re-fetches on these events; a mock that mutates without emitting leaves stale UI.
     it('session.create fires sessionCreated', async () => {
       const c = shim();
       const seen: any[] = [];
@@ -312,7 +312,7 @@ describe('channels', () => {
       expect(slugs.length).toBeGreaterThanOrEqual(2);
     });
 
-        // A browser has no theme-asset:// scheme, so the mock rewrites pack assets to Vite URLs or artwork silently breaks.
+    // A browser has no theme-asset:// scheme, so the mock rewrites pack assets to Vite URLs or artwork silently breaks.
     it.each(['halftone-dimension', 'meadow-mist'])(
       '%s has every asset reference rewritten to a servable URL',
       async (slug) => {
@@ -326,7 +326,7 @@ describe('channels', () => {
       },
     );
 
-        // Vite inlines small assets as data: URIs, so assert "resolveAssetPath passes them through", not filenames.
+    // Vite inlines small assets as data: URIs, so assert "resolveAssetPath passes them through", not filenames.
     it.each(['halftone-dimension', 'meadow-mist'])(
       '%s asset values are all shapes resolveAssetPath passes through',
       async (slug) => {
@@ -375,8 +375,8 @@ describe('proxy semantics', () => {
     // it is standing in for. They are cheap to keep and expensive to rediscover.
 
     it('an unimplemented channel resolves [] rather than null', async () => {
-            // Consumers call rows.map(), so an unimplemented channel must give an array. If getCuratedDefaults gains a
-            // fixture, repoint these at another unimplemented channel.
+      // Consumers call rows.map(), so an unimplemented channel must give an array. If getCuratedDefaults gains a
+      // fixture, repoint these at another unimplemented channel.
       const rows = await shim().skills.getCuratedDefaults();
       expect(Array.isArray(rows)).toBe(true);
       expect(rows).toEqual([]);
@@ -447,7 +447,7 @@ describe('proxy semantics', () => {
       await expect(shim().someFutureNamespace.someFutureCall()).resolves.toEqual([]);
     });
 
-        // An unknown top-level member must work as a function or a namespace: `getIncognito()` crashed the app at boot.
+    // An unknown top-level member must work as a function or a namespace: `getIncognito()` crashed the app at boot.
     it('an unknown top-level member is callable as a bare function', async () => {
       const c = shim();
       expect(typeof c.someFutureTopLevelCall).toBe('function');
@@ -459,11 +459,11 @@ describe('proxy semantics', () => {
       await expect(c.someOtherFuture.nested()).resolves.toEqual([]);
     });
 
-        // Nested unknowns under a hand-written namespace must not throw synchronously, before the caller's .catch():
-        // that rejected the whole marketplace load.
+    // Nested unknowns under a hand-written namespace must not throw synchronously, before the caller's .catch():
+    // that rejected the whole marketplace load.
     it('nested namespaces resolve to any depth, including under a real impl', async () => {
       const c = shim();
-            // `theme.marketplace.detail` is still unimplemented.
+      // `theme.marketplace.detail` is still unimplemented.
       await expect(c.theme.marketplace.detail()).resolves.toEqual([]);
       await expect(c.a.b.c.d()).resolves.toEqual([]);
       // And the fixture-backed nested member returns real rows, not the catch-all.
@@ -500,7 +500,7 @@ describe('proxy semantics', () => {
       expect(() => off()).not.toThrow();
     });
 
-        // `on*` registrars on any namespace must return a cleanup function, not a Promise, or React calls it and crashes.
+    // `on*` registrars on any namespace must return a cleanup function, not a Promise, or React calls it and crashes.
     it.each([
       ['detach', 'onDirectoryUpdated'],
       ['theme', 'onReload'],
@@ -514,8 +514,8 @@ describe('proxy semantics', () => {
       expect(() => cleanup()).not.toThrow();
     });
 
-        // `[]` is wrong for these two: firstRun would route to onboarding, and the attention classifier splits the
-        // terminal string.
+    // `[]` is wrong for these two: firstRun would route to onboarding, and the attention classifier splits the
+    // terminal string.
     it('firstRun.getState reports a completed first run', async () => {
       const state = await shim().firstRun.getState();
       expect(state.currentStep).toBe('COMPLETE');
@@ -523,8 +523,8 @@ describe('proxy semantics', () => {
     });
 
 
-        // openPath resolves '' on success and any truthy value shows as an error, so the catch-all's `[]` would show a
-        // blank error box.
+    // openPath resolves '' on success and any truthy value shows as an error, so the catch-all's `[]` would show a
+    // blank error box.
     it('shell.openPath resolves to the empty-string success value, not []', async () => {
       const result = await shim().shell.openPath('/home/destin/.youcoded/specialists');
       expect(result).toBe('');
@@ -538,8 +538,8 @@ describe('proxy semantics', () => {
       expect(DEFAULT_LATENCY).toBeGreaterThan(0);
     });
 
-        // `?signedIn=1` films past the sign-in wall. `refresh` must agree too: the window-focus listener calls it and
-        // would sign out.
+    // `?signedIn=1` films past the sign-in wall. `refresh` must agree too: the window-focus listener calls it and
+    // would sign out.
     it('account.signedIn/user/refresh follow the ?signedIn=1 URL switch', async () => {
       vi.stubGlobal('location', { search: '?signedIn=1' });
       const c = shim();
@@ -556,7 +556,7 @@ describe('proxy semantics', () => {
       expect(await c.account.refresh()).toBeNull();
     });
 
-        // `?fail=` must fail from the first call (mount-time reads precede a shot's eval), nested paths too.
+    // `?fail=` must fail from the first call (mount-time reads precede a shot's eval), nested paths too.
     it('?fail= makes the named channels reject and leaves the rest alone', async () => {
       vi.stubGlobal('location', { search: '?fail=skills.list,theme.marketplace.list' });
       const c = shim();
@@ -593,7 +593,7 @@ describe('proxy semantics', () => {
       setLatency(0);
     });
 
-        // provider:'native' sends through native.send (canPtySend refuses sendInput), with the NativeSendResult ack.
+    // provider:'native' sends through native.send (canPtySend refuses sendInput), with the NativeSendResult ack.
     it('native.send answers a message and resolves the real ack shape', async () => {
       vi.useFakeTimers();
       const c = createMockShim(createStore('site')) as any;
@@ -605,13 +605,13 @@ describe('proxy semantics', () => {
 
       await vi.advanceTimersByTimeAsync(15000);
       expect(transcript.length).toBeGreaterThan(0);
-            // The typed message is echoed first, so the reply draws below it.
+      // The typed message is echoed first, so the reply draws below it.
       expect(transcript[0]).toMatchObject({ type: 'user-message', data: { text: 'hello' } });
       expect(transcript[1]).toMatchObject({ type: 'assistant-text' });
       expect(transcript.at(-1)).toMatchObject({ type: 'turn-complete' });
       vi.useRealTimers();
     });
-        // Claude Code records the typed message in the transcript first; without it the bubble stays pending.
+    // Claude Code records the typed message in the transcript first; without it the bubble stays pending.
     it('session.sendInput records the typed message before the reply', async () => {
       vi.useFakeTimers();
       try {
@@ -950,7 +950,7 @@ describe('promo fakes', () => {
       const created = await c.session.create({ name: 'Resuming...', cwd: '/home/you/School/Econ 201', resumeSessionId: 'wb-past-0' });
       expect(created.name).toBe('econ midterm brief');
       await vi.waitFor(() => expect(hooks).toEqual([expect.objectContaining({ type: 'SessionStart', sessionId: created.id })]));
-            // A plain create keeps its name and leaves "Initializing".
+      // A plain create keeps its name and leaves "Initializing".
       const plain = await c.session.create({ name: 'fresh', cwd: '/home/you' });
       expect(plain.name).toBe('fresh');
       await vi.waitFor(() => expect(hooks).toEqual([expect.objectContaining({ sessionId: created.id }), expect.objectContaining({ type: 'SessionStart', sessionId: plain.id })]));

@@ -5,7 +5,7 @@ import { readSource } from './helpers/guard-scope';
 const components = join(__dirname, '..', 'src', 'renderer', 'components', 'marketplace');
 
 describe('Marketplace Details outer shell', () => {
-    // Every detail page uses the shared popup (Dialog), never a hand-made panel with its own header.
+  // Every detail page uses the shared popup (Dialog), never a hand-made panel with its own header.
   it('builds every detail page on the shared popup', () => {
     const shell = readSource(join(components, 'DetailPage.tsx'));
     // Imports the shared popup from ui (the exact import list grows: InstallFailed's Button + Callout).
@@ -26,8 +26,8 @@ describe('Marketplace Details outer shell', () => {
   });
 
   it('gives the scrolling chip row vertical room so chip borders are not clipped', () => {
-        // A sideways-scrolling row clips at its content edge and at 1.5× cut the chips' border: padding inside the clip,
-        // cancelled by negative margin. jsdom has no layout, so this pins the classes.
+    // A sideways-scrolling row clips at its content edge and at 1.5× cut the chips' border: padding inside the clip,
+    // cancelled by negative margin. jsdom has no layout, so this pins the classes.
     const shell = readSource(join(components, 'FactChips.tsx'));
     expect(shell).toMatch(/data-detail-chips[^>]*className="[^"]*overflow-x-auto[^"]*\bpy-1 -my-1\b/s);
   });

@@ -107,7 +107,7 @@ describe('Reduce visual effects offer', () => {
 });
 
 describe('the dim-only rule survives the production build', () => {
-    // With a -webkit- twin after it the CSS minifier keeps only the prefixed line, which Chromium ignores.
+  // With a -webkit- twin after it the CSS minifier keeps only the prefixed line, which Chromium ignores.
   it('names backdrop-filter without a -webkit- twin', async () => {
     const css = (await import('node:fs')).readFileSync('src/renderer/styles/globals.css', 'utf8');
     const rule = css.match(/\.layer-scrim\.layer-scrim--dim-only \{([^}]*)\}/)![1];

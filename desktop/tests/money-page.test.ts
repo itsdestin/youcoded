@@ -187,7 +187,7 @@ describe('the Money page', () => {
     p.click('[data-form-save]');
     const id = p.last().accounts[0].id;
     expect(p.last().accounts[0]).toMatchObject({ source: 'manual', kind: 'loan', institution: 'Earnest', balance: 22410 });
-        // Update lives inside the opened card.
+    // Update lives inside the opened card.
     p.click(`[data-open="${id}"]`);
     p.click(`[data-edit="${id}"]`);
     (p.d.getElementById('edit-val') as HTMLInputElement).value = '22,100';

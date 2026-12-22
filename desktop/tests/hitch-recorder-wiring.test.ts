@@ -35,7 +35,7 @@ describe('hitch recorder wiring', () => {
       expect(src('src', 'main', f)).not.toMatch(/\b(readFileSync|writeFileSync|appendFileSync|existsSync|statSync|mkdirSync|renameSync|openSync)\b/);
     }
   });
-    // The channel table registers on the same traced ipcMain, so the hint must carry the entry's own name.
+  // The channel table registers on the same traced ipcMain, so the hint must carry the entry's own name.
   it('a channel registered by the channel table is named by its own name in the last-IPC hint', () => {
     const listeners = new Map<string, (...a: any[]) => unknown>();
     const fake = { handle: (c: string, f: any) => { listeners.set(c, f); }, on: (c: string, f: any) => { listeners.set(c, f); } };

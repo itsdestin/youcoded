@@ -43,7 +43,7 @@ describe('mcpToolsFor', () => {
     expect(mcpToolsFor(s)[0].permissionSubject({})).toBeUndefined();
   });
 
-    // MCP results go through defineTool's cap with no tool bounds, so they need their own widening advice.
+  // MCP results go through defineTool's cap with no tool bounds, so they need their own widening advice.
   it('a result past the pipeline cap carries real widening advice, never the bare no-advice notice', async () => {
     const s = readyServer({ call: vi.fn().mockResolvedValue({ text: 'x'.repeat(60_000), isError: false }) });
     const tool = mcpToolsFor(s)[0];

@@ -166,8 +166,8 @@ export function ProjectView(props: ProjectViewProps) {
   const dispatch = useArtifactDispatch();
   const projectViewOpen = useArtifactSelector((s) => s.projectViewOpen);
   const [projects, setProjects] = useState<CentralIndexProject[]>([]);
-    // `projects` starts as [], same as a new install's answer: this flag stops the first-run card flashing before
-    // the index replies. False until phase 1 of the load below resolves.
+  // `projects` starts as [], same as a new install's answer: this flag stops the first-run card flashing before
+  // the index replies. False until phase 1 of the load below resolves.
   const [indexLoaded, setIndexLoaded] = useState(false);
   // The first read of the list failed (newest open only); Try again bumps `indexTry`.
   const [indexFailed, setIndexFailed] = useState(false);

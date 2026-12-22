@@ -87,7 +87,7 @@ describe('ModelDownloader', () => {
   });
 
   it('cancel: stops the stream, emits cancelled, KEEPS the .partial for resume', async () => {
-        // The fake MUST honor init.signal, or the loop never breaks and the test hangs.
+    // The fake MUST honor init.signal, or the loop never breaks and the test hangs.
     const fetchImpl = (async (_url: any, init?: any) => {
       const signal: AbortSignal = init.signal;
       return new Response(new ReadableStream({
@@ -106,7 +106,7 @@ describe('ModelDownloader', () => {
     const dl = new ModelDownloader(dir, fetchImpl);
     const events: DownloadProgress[] = [];
     const id = await dl.start('unsloth/M-GGUF', quantOpt(false), (p) => events.push(p));
-        // The first progress event proves the download started, so cancel lands mid-download; 5 s for loaded CI.
+    // The first progress event proves the download started, so cancel lands mid-download; 5 s for loaded CI.
     await vi.waitFor(() => expect(events.length).toBeGreaterThan(0), { timeout: 5000 });
     dl.cancel(id);
     await expect(dl.wait(id)).rejects.toThrow(/cancel/i);
@@ -121,7 +121,7 @@ describe('ModelDownloader', () => {
     await dl.wait(id);
   });
 
-    // As above: a fake that never resolves cannot be cancelled.
+  // As above: a fake that never resolves cannot be cancelled.
   const dripUntilAbort = (async (_url: any, init?: any) => {
     const signal: AbortSignal = init.signal;
     return new Response(new ReadableStream({
@@ -299,7 +299,7 @@ describe('ModelDownloader — the vision folder', () => {
   });
 
   it('writes visionFile into the manifest — the only thing that can reach the Add-vision state', async () => {
-        // A first-ever download must record the projector, or vision is unreachable for that model.
+    // A first-ever download must record the projector, or vision is unreachable for that model.
     const dl = new ModelDownloader(dir, fetchServing(visionBodies));
     await dl.wait(await dl.start('unsloth/V-GGUF', visionQuant(), () => {}));
     const written = JSON.parse(
@@ -325,7 +325,7 @@ describe('ModelDownloader — the vision folder', () => {
     expect(typeof written.completedAt).toBe('number');
     expect(written.visionFile.path).toBe('mmproj-F16.gguf');   // -> vision: 'available'
 
-        // Exact string: a substring match would pass with the wrapper dropped.
+    // Exact string: a substring match would pass with the wrapper dropped.
     const last = events[events.length - 1];
     expect(last.state).toBe('error');
     expect(last.message).toBe(
@@ -368,7 +368,7 @@ describe('ModelDownloader — the vision folder', () => {
   it('refuses a folder download when the model is already installed FLAT', async () => {
     fs.writeFileSync(path.join(dir, 'V-Q4_K_M.gguf'), PART1);
     const dl = new ModelDownloader(dir, fetchServing(visionBodies));
-        // Leads with delete: "Add vision" only shows on rows whose manifest names a projector, which older downloads lack.
+    // Leads with delete: "Add vision" only shows on rows whose manifest names a projector, which older downloads lack.
     await expect(dl.start('unsloth/V-GGUF', visionQuant(), () => {})).rejects.toThrow(
       'V-Q4_K_M.gguf is already downloaded without its vision file. '
       + 'Delete it in Local Models and download it again. '
@@ -377,7 +377,7 @@ describe('ModelDownloader — the vision folder', () => {
   });
 
   it('refuses a TEXT-ONLY download when that filename is already a vision folder', async () => {
-        // Same filename from another publisher, without an mmproj, would land flat and never see the folder's manifest.
+    // Same filename from another publisher, without an mmproj, would land flat and never see the folder's manifest.
     fs.mkdirSync(folder(), { recursive: true });
     fs.writeFileSync(path.join(folder(), 'V-Q4_K_M.gguf'), PART1);
     const textOnly = { ...visionQuant(), visionBytes: undefined, visionFile: undefined };

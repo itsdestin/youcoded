@@ -168,7 +168,7 @@ describe('install progress key parity', () => {
     await act(async () => { releaseThemeInstall?.(); await pending; });
   });
 
-    // InstallingFooterStrip splits on the `skill:` / `theme:` prefix to pick a registry.
+  // InstallingFooterStrip splits on the `skill:` / `theme:` prefix to pick a registry.
   it('builds prefixed keys for both kinds', () => {
     expect(installTrackingKey('skill', 'sample-skill')).toBe('skill:sample-skill');
     expect(installTrackingKey('theme', 'sample-theme')).toBe('theme:sample-theme');
@@ -406,7 +406,7 @@ describe('install telemetry', () => {
       const mock = makeMock({ signedIn: true, themeInstallFails: true });
       const installTheme = await mount(mock);
 
-            // A failed install must be reported, not resolve quietly.
+      // A failed install must be reported, not resolve quietly.
       await act(async () => {
         await expect(installTheme("ocean-depths")).rejects.toThrow("Theme not found in registry");
       });
@@ -493,7 +493,7 @@ describe('MarketplaceContext refreshes SkillContext after install/uninstall', ()
     await act(async () => { await new Promise(r => setTimeout(r, 0)); });
     const baseline = listCalls;
     await act(async () => { await installFn!('foo'); });
-        // Exactly ONE skills.list after install: the marketplace keeps no copy of its own.
+    // Exactly ONE skills.list after install: the marketplace keeps no copy of its own.
     expect(listCalls).toBe(baseline + 1);
     expect(installCalls).toBe(1);
   });
@@ -786,7 +786,7 @@ describe('InstallingFooterStrip — the words match the operation and its result
     expect(screen.queryByText(/failed to install/i)).toBeNull();
   });
 
-    // A failure stays, with its reason, until dismissed.
+  // A failure stays, with its reason, until dismissed.
   it('a failed install stays until it is dismissed, however long it is left', async () => {
     setupWindowClaude({ install: vi.fn().mockResolvedValue({ status: 'failed', error: 'repository not found', type: 'plugin' }) });
     await renderFooter();

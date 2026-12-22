@@ -132,8 +132,8 @@ describe('Read', () => {
     expect(r.text).toContain('offset 99 is past the end of the file (3 lines)');
   });
 
-    // Refusals use two prefixes only: "Read rejected:" (will not read this file)
-    // and "Read failed:" (bad request), matching registry.ts.
+  // Refusals use two prefixes only: "Read rejected:" (will not read this file)
+  // and "Read failed:" (bad request), matching registry.ts.
   it('unifies Read refusals into two dialects: "Read rejected:" for a file we refuse to read at all, "Read failed:" for a bad request', async () => {
     fs.writeFileSync(path.join(dir, 'bin'), Buffer.from([0x41, 0x00, 0x42]));
     const binR = await ReadTool.execute({ file_path: 'bin' }, ctx);
@@ -164,8 +164,8 @@ describe('Read', () => {
     expect(r.text).not.toContain('[showing');
   });
 
-    // Read resolves from the workspace root while Bash's cwd moves with `cd`; a
-    // miss should name the file under the shell's cwd.
+  // Read resolves from the workspace root while Bash's cwd moves with `cd`; a
+  // miss should name the file under the shell's cwd.
   describe('shell-cwd miss hint (Grok 4.5 / Qwen 3.8 Max asymmetry)', () => {
     it('names the path when it exists relative to the persisted shell cwd', async () => {
       const shellCwd = path.join(dir, 'sub');
@@ -233,7 +233,7 @@ describe('Read: image delivery', () => {
     fs.writeFileSync(p, '<svg/>');
     const r = await ReadTool.execute({ file_path: p }, { ...makeCtx(dir), supportsVision: true });
     expect(r.isError).toBe(true);
-        // Assert the refusal wording: the echoed path alone contains 'svg'.
+    // Assert the refusal wording: the echoed path alone contains 'svg'.
     expect(r.text).toMatch(/cannot be delivered/i);
     expect(r.text).toContain('svg');
     expect(r.images).toBeUndefined();
@@ -245,7 +245,7 @@ describe('Read: image delivery', () => {
     const r = await ReadTool.execute({ file_path: p }, { ...makeCtx(dir), supportsVision: true });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/11\.5 MB.*10\.5 MB/s);
-        // A refusal must not also promise the image.
+    // A refusal must not also promise the image.
     expect(r.images).toBeUndefined();
   });
 
@@ -303,15 +303,15 @@ describe('Read: image delivery', () => {
   });
 
   it('advertises image reading only to vision models', () => {
-        // These phrases are what make a vision model try an image read.
+    // These phrases are what make a vision model try an image read.
     expect(ReadTool.descriptionFor!({ supportsVision: true })).toMatch(/actual picture/);
     expect(ReadTool.descriptionFor!({ supportsVision: true })).toMatch(/screenshot/);
     expect(ReadTool.descriptionFor!({ supportsVision: false })).toBeUndefined();
   });
 
   it('advertises image reading in the SHORT description too, for simplified presentation', () => {
-        // A small model that only sees shortDescription must still learn that Read
-        // returns images.
+    // A small model that only sees shortDescription must still learn that Read
+    // returns images.
     expect(ReadTool.shortDescriptionFor!({ supportsVision: true })).toMatch(/come back as the actual picture/);
     expect(ReadTool.shortDescriptionFor!({ supportsVision: false })).toBeUndefined();
   });
@@ -335,7 +335,7 @@ describe('Edit', () => {
     expect(fs.readFileSync(p).equals(bytes)).toBe(true);
   });
 
-    // The gate compares CONTENTS, not mtimes.
+  // The gate compares CONTENTS, not mtimes.
   it('rejects an edit when the file’s contents changed since Read, even with the SAME mtime', async () => {
     const p = path.join(dir, 'a.txt');
     fs.writeFileSync(p, 'hello\n');
@@ -452,7 +452,7 @@ describe('Edit', () => {
     expect(fs.readFileSync(p, 'utf8')).toBe('a$&b$1c$$d\n');
   });
 
-    // The model only reads r.text, so a no-op edit must say nothing changed.
+  // The model only reads r.text, so a no-op edit must say nothing changed.
   it('reports zero changes explicitly for a no-op edit (old_string === new_string)', async () => {
     const p = path.join(dir, 'a.txt');
     fs.writeFileSync(p, 'shared token\n');
@@ -469,8 +469,8 @@ describe('Edit', () => {
     expect(fs.readFileSync(p, 'utf8')).toBe('shared token\n');
   });
 
-    // Small models loop on "old_string not found" over curly quotes, dashes, NBSPs
-    // or trailing spaces. One normalised retry, only for exactly one match, and it says so.
+  // Small models loop on "old_string not found" over curly quotes, dashes, NBSPs
+  // or trailing spaces. One normalised retry, only for exactly one match, and it says so.
   describe('normalised fallback when old_string is not found exactly', () => {
     const NORMALISED = /after treating curly quotes, Unicode dashes and non-breaking spaces as plain/i;
     const edit = async (content: string, old_string: string, new_string: string, extra: { replace_all?: boolean } = {}) => {
@@ -581,8 +581,8 @@ describe('Write', () => {
     expect(r.structuredPatch!.length).toBeGreaterThan(0);
   });
 
-    // Write's overwrite guard must check freshness (contents), not only that the
-    // path was once Read.
+  // Write's overwrite guard must check freshness (contents), not only that the
+  // path was once Read.
   it('rejects overwriting a file whose contents changed since it was read, even with the same mtime (mirrors Edit)', async () => {
     const p = path.join(dir, 'a.txt');
     fs.writeFileSync(p, 'old\n');
@@ -671,27 +671,27 @@ describe('Bash', () => {
   it('a non-zero exit is an error and reports the code', async () => {
     const r = await BashTool.execute({ command: 'exit 3' }, ctx);
     expect(r.isError).toBe(true);
-        // The exit code lives only in the metadata line.
+    // The exit code lives only in the metadata line.
     expect(r.text).toContain('· exit 3]');
     expect(r.text).not.toContain('(exit code 3)');
   });
 
   it('Bash reports the TRUE output size, not the size of its retained buffer', async () => {
-        // Past the accumulator ceiling: the reported total must be real, not the buffer length.
+    // Past the accumulator ceiling: the reported total must be real, not the buffer length.
     const r = await BashTool.execute(
       { command: `node -e "process.stdout.write('z'.repeat(400000))"` },
       ctx,
     );
-        // The count is JS string length, so the unit is 'chars', not bytes.
+    // The count is JS string length, so the unit is 'chars', not bytes.
     expect(r.bounds?.unit).toBe('chars');
     expect(r.bounds?.total).toBe(400_000);
-        // Never suggest piping through head/tail (it hides the exit code).
+    // Never suggest piping through head/tail (it hides the exit code).
     expect(r.bounds?.moreHint).toMatch(/Read that file/);
     expect(r.bounds?.moreHint).not.toMatch(/head\/tail\/grep/);
     expect(r.text).not.toContain('204800');
   }, 30_000);
 
-    // Multi-byte text: chars and UTF-8 bytes diverge; the label must match the count.
+  // Multi-byte text: chars and UTF-8 bytes diverge; the label must match the count.
   it('labels a multi-byte-character run in the currency it actually counted (chars, not inflated bytes)', async () => {
     // U+4F60 ("you") is one UTF-16 code unit but three UTF-8 bytes: 60,000
     // repeats is 60,000 chars but 180,000 real bytes. Reporting either number
@@ -701,16 +701,16 @@ describe('Bash', () => {
       ctx,
     );
     expect(r.bounds?.unit).toBe('chars');
-        // A range: a character straddling a chunk boundary decodes to replacement
-        // chars. It must be nowhere near the byte count (180,000).
+    // A range: a character straddling a chunk boundary decodes to replacement
+    // chars. It must be nowhere near the byte count (180,000).
     expect(r.bounds?.total).toBeGreaterThan(55_000);
     expect(r.bounds?.total).toBeLessThan(65_000);
     expect(r.text).toContain('chars output');
     expect(r.text).not.toContain('bytes output');
   }, 30_000);
 
-    // `shown` and `total` must be measured at the same point (before ANSI strip),
-    // so `shown` still includes the colour codes.
+  // `shown` and `total` must be measured at the same point (before ANSI strip),
+  // so `shown` still includes the colour codes.
   it('measures shown and total in the same currency for coloured output that crosses the retention window', async () => {
     const r = await BashTool.execute(
       {
@@ -735,8 +735,8 @@ describe('Bash', () => {
     expect(r.bounds).toBeUndefined();
   });
 
-    // Above the pipeline's 30k cap Bash must declare its own bounds, not fall
-    // through to the pipeline's notice with no hint.
+  // Above the pipeline's 30k cap Bash must declare its own bounds, not fall
+  // through to the pipeline's notice with no hint.
   it('Bash declares bounds (not the bare pipeline notice) for output in the old 30k-71.5k dead zone', async () => {
     const r = await BashTool.execute(
       { command: `node -e "process.stdout.write('z'.repeat(50000))"` },
@@ -761,7 +761,7 @@ describe('Bash', () => {
     expect(r.text).not.toContain('(exit code 42)');
   });
 
-    // No output must still read "(no output)", not a blank line plus metadata.
+  // No output must still read "(no output)", not a blank line plus metadata.
   it('a command that exits non-zero with no output gets a readable "(no output)" body, not a leading blank line', async () => {
     const r = await BashTool.execute({ command: 'exit 3' }, ctx);
     expect(r.text).toContain('(no output)');
@@ -817,8 +817,8 @@ describe('Bash', () => {
   });
 
   it('a spawn-level failure resolves a structured error that names the cwd', async () => {
-        // A bad cwd makes spawn throw synchronously on POSIX, asynchronously on
-        // Windows; both must name the cwd. A FILE as ctx.cwd reaches spawn.
+    // A bad cwd makes spawn throw synchronously on POSIX, asynchronously on
+    // Windows; both must name the cwd. A FILE as ctx.cwd reaches spawn.
     const fileCwd = path.join(dir, 'not-a-dir.txt');
     fs.writeFileSync(fileCwd, 'x');
     const r = await BashTool.execute({ command: 'echo hi' }, makeCtx(fileCwd));
@@ -827,7 +827,7 @@ describe('Bash', () => {
     expect(r.text).toContain(fileCwd); // named on BOTH the sync and async paths
   });
 
-    // `cd` persists across calls, scoped to the workspace.
+  // `cd` persists across calls, scoped to the workspace.
   describe('scoped cwd persistence', () => {
     function trackingCtx(root: string): ToolContext {
       const c = makeCtx(root);
@@ -837,12 +837,12 @@ describe('Bash', () => {
       return c;
     }
 
-        // Mirrors withCwdProbe(): bare `pwd` in Git Bash prints /tmp/..., which fails
-        // on Windows runners; `pwd -W` gives a real Win32 path.
+    // Mirrors withCwdProbe(): bare `pwd` in Git Bash prints /tmp/..., which fails
+    // on Windows runners; `pwd -W` gives a real Win32 path.
     const PWD = 'pwd -W 2>/dev/null || pwd';
 
-        // .native expands Windows 8.3 short names (RUNNER~1) to match `pwd -W`.
-        // Compare paths through this, never raw realpathSync.
+    // .native expands Windows 8.3 short names (RUNNER~1) to match `pwd -W`.
+    // Compare paths through this, never raw realpathSync.
     const canon = (p: string) => {
       try {
         return fs.realpathSync.native(p);
@@ -851,7 +851,7 @@ describe('Bash', () => {
       }
     };
 
-        // Strips the trailing `[cwd: … · exit N]` metadata line.
+    // Strips the trailing `[cwd: … · exit N]` metadata line.
     const cmdOutput = (text: string) => text.split('\n[cwd:')[0].trim();
 
     it('a cd carries to the next call and the sentinel never reaches the model', async () => {
@@ -861,9 +861,9 @@ describe('Bash', () => {
       expect(first.text).toContain('moved');
       expect(first.text).not.toContain('__YC_CWD__');
       const second = await BashTool.execute({ command: PWD }, c);
-            // A cd into a workspace subdir must not trip the scope guard (Windows 8.3
-            // roots). Checked explicitly: the assertions below expect the root, which
-            // broken persistence also returns.
+      // A cd into a workspace subdir must not trip the scope guard (Windows 8.3
+      // roots). Checked explicitly: the assertions below expect the root, which
+      // broken persistence also returns.
       expect(first.text).not.toMatch(/Shell cwd was reset/);
       expect(canon(cmdOutput(second.text))).toBe(canon(path.join(dir, 'sub')));
     });
@@ -876,7 +876,7 @@ describe('Bash', () => {
       expect(canon(cmdOutput(after.text))).toBe(canon(dir));
     });
 
-        // The notice must LEAD, or a model reading top-down acts before seeing it.
+    // The notice must LEAD, or a model reading top-down acts before seeing it.
     it('the reset notice comes before the command output, not after it', async () => {
       const c = trackingCtx(dir);
       const r = await BashTool.execute(
@@ -907,7 +907,7 @@ describe('Bash', () => {
       expect(canon(cmdOutput(r.text))).toBe(canon(dir));
     });
 
-        // A background writer after the sentinel must not concatenate onto the path.
+    // A background writer after the sentinel must not concatenate onto the path.
     it('output arriving AFTER the sentinel is preserved and does not corrupt the cwd', async () => {
       fs.mkdirSync(path.join(dir, 'sub'));
       const c = trackingCtx(dir);
@@ -920,7 +920,7 @@ describe('Bash', () => {
       expect(String(c.shellCwd ?? dir)).not.toContain('LATE-OUTPUT'); // path never corrupted
     });
 
-        // The output cap must not drop the trailing sentinel and lose the cd.
+    // The output cap must not drop the trailing sentinel and lose the cd.
     it('a cd survives a command that blows past the output cap', async () => {
       fs.mkdirSync(path.join(dir, 'sub'));
       const c = trackingCtx(dir);
@@ -932,8 +932,8 @@ describe('Bash', () => {
       expect(canon(cmdOutput(after.text))).toBe(canon(path.join(dir, 'sub')));
     });
 
-        // A dangling `&&` absorbs the probe line and reports a FAILED command as
-        // success; malformed commands must skip the probe.
+    // A dangling `&&` absorbs the probe line and reports a FAILED command as
+    // success; malformed commands must skip the probe.
     it('a dangling && does not mask a failing command as success', async () => {
       const r = await BashTool.execute({ command: 'false &&' }, trackingCtx(dir));
       expect(r.isError).toBe(true);
@@ -945,8 +945,8 @@ describe('Bash', () => {
     });
   });
 
-    // cwd persists but env does not, silently: warn at the mistake and offer opt-in
-    // `persistent_env`. Env stays ephemeral by default.
+  // cwd persists but env does not, silently: warn at the mistake and offer opt-in
+  // `persistent_env`. Env stays ephemeral by default.
   describe('env-state warning + opt-in persistence (persistent_env)', () => {
     function envTrackingCtx(root: string): ToolContext {
       const c = makeCtx(root);
@@ -1029,9 +1029,9 @@ describe('Bash', () => {
     expect(r.isError).toBe(true);
   });
 
-    // PowerShell fallback: stateless, no wrapper, cwd = startCwd. Mocks are scoped
-    // to this one test (vi.doMock + resetModules); a file-level vi.mock('fs') would
-    // break every test that writes real fixtures.
+  // PowerShell fallback: stateless, no wrapper, cwd = startCwd. Mocks are scoped
+  // to this one test (vi.doMock + resetModules); a file-level vi.mock('fs') would
+  // break every test that writes real fixtures.
   describe('on Windows without Git Bash (probe === false)', () => {
     const realPlatform = process.platform;
     afterEach(async () => {
@@ -1058,19 +1058,19 @@ describe('Bash', () => {
 
       const r = await winBash.BashTool.execute({ command: 'echo hi' }, ctx);
 
-            // The command must reach spawn() unwrapped: a bash-shaped wrapper is a
-            // PowerShell syntax error.
+      // The command must reach spawn() unwrapped: a bash-shaped wrapper is a
+      // PowerShell syntax error.
       const call = spawnSpy.mock.calls.at(-1);
       expect(call?.[1]?.at(-1)).toBe('echo hi');
 
-            // The metadata line names the run directory even if powershell fails to spawn.
+      // The metadata line names the run directory even if powershell fails to spawn.
       expect(r.text).toContain(`[cwd: ${dir} ·`);
     }, 30_000);
       // ^ The explicit timeout: on Windows runners this spawns a cold PowerShell.
   });
 
-    // Small head+tail cap with a line-aware cut; the full output is spilled to disk
-    // and the notice names the path.
+  // Small head+tail cap with a line-aware cut; the full output is spilled to disk
+  // and the notice names the path.
   describe('output cap tightening', () => {
     const seqCmd = `node -e "for(let i=1;i<=20000;i++)console.log(i)"`;
     const visibleBody = (text: string) => text.split('\n[cwd:')[0];
@@ -1134,7 +1134,7 @@ describe('Bash', () => {
       expect(r.bounds).toBeUndefined();
     });
 
-        // Truncation trips on chars OR lines; the description must name both.
+    // Truncation trips on chars OR lines; the description must name both.
     it('the description names BOTH truncation triggers', () => {
       const d = BashTool.description;
       expect(d).toContain('4,000 chars');
@@ -1149,8 +1149,8 @@ describe('Bash', () => {
         ctx,
       )) as BashResult;
       expect(r.truncated).toBe(true);
-            // Line count pinned exactly (no trailing-newline or sentinel overcount); the
-            // char count is platform-sensitive.
+      // Line count pinned exactly (no trailing-newline or sentinel overcount); the
+      // char count is platform-sensitive.
       expect(r.text).toMatch(/\d+ chars \/ 120 lines output, showing \d+ chars \/ 100 lines/);
       // …and the elision hint must agree with it: 120 total - 100 shown.
       expect(r.bounds?.moreHint).toContain('20 lines elided');
@@ -1176,7 +1176,7 @@ describe('Bash', () => {
       expect(r.text).toMatch(/lines elided/);
     }, 30_000);
 
-        // ESM exports cannot be spied on, so doMock + resetModules, restored in finally.
+    // ESM exports cannot be spied on, so doMock + resetModules, restored in finally.
     it('is honest when the spill write itself fails, instead of claiming a fake path', async () => {
       vi.doMock('fs', async (importActual) => {
         const actual = await importActual<typeof import('fs')>();
@@ -1218,9 +1218,9 @@ describe('Bash', () => {
     });
   });
 
-    // Mirror of shellCwdMissHint: after an earlier `cd`, a relative path misses.
-    // Narrow on purpose: non-zero exit, the coreutils "No such file or directory"
-    // shape, and the file confirmed under the workspace root.
+  // Mirror of shellCwdMissHint: after an earlier `cd`, a relative path misses.
+  // Narrow on purpose: non-zero exit, the coreutils "No such file or directory"
+  // shape, and the file confirmed under the workspace root.
   describe('workspace-root miss hint (Qwen 3.8 Max asymmetry)', () => {
     it("names the workspace-root path when the shell has cd'd elsewhere and a command misses", async () => {
       fs.mkdirSync(path.join(dir, 'config'));
@@ -1293,8 +1293,8 @@ describe('Bash cwd vocabulary', () => {
   });
 
   it('rebaseReportedCwd rejects a sibling directory whose name merely starts with the root name', () => {
-        // `+ path.sep` in the containment check stops a sibling (/a/bc for root /a/b)
-        // passing as inside the workspace.
+    // `+ path.sep` in the containment check stops a sibling (/a/bc for root /a/b)
+    // passing as inside the workspace.
     const sibling = real + 'c';
     let created = false;
     try {
@@ -1371,7 +1371,7 @@ describe('Glob', () => {
     expect(r.text).toContain('5001 characters');
   });
 
-    // A bare "*.ts" must find nested files too, as models expect from Claude Code.
+  // A bare "*.ts" must find nested files too, as models expect from Claude Code.
   describe('a pattern with no "/" searches every folder (G-8)', () => {
     it('bare *.ts finds nested files, like **/*.ts', async () => {
       fs.mkdirSync(path.join(dir, 'a/b'), { recursive: true });
@@ -1442,7 +1442,7 @@ describe('Glob', () => {
     });
   });
 
-    // Braces must expand: escaped literally they give a false "No files matched.".
+  // Braces must expand: escaped literally they give a false "No files matched.".
   it('expands non-nested brace alternation ({a,b,c}), matching ripgrep/Claude Code semantics', async () => {
     fs.writeFileSync(path.join(dir, 'a.ts'), '');
     fs.writeFileSync(path.join(dir, 'b.kt'), '');
@@ -1455,7 +1455,7 @@ describe('Glob', () => {
     expect(r.text).not.toContain('d.json');
   });
 
-    // Nested braces are unsupported and must say so, not look like an empty result.
+  // Nested braces are unsupported and must say so, not look like an empty result.
   it('rejects a nested brace group with a specific message instead of a misleading "No files matched."', async () => {
     fs.writeFileSync(path.join(dir, 'x.ts'), '');
     const r = await GlobTool.execute({ pattern: '**/*.{a,{b,c}}' }, ctx);
@@ -1475,7 +1475,7 @@ describe('Glob', () => {
     expect(r.text).toContain('a.ts');
   });
 
-    // A missing search root must be a named miss, not "No files matched.".
+  // A missing search root must be a named miss, not "No files matched.".
   describe('shell-cwd miss hint (Grok 4.5 / Qwen 3.8 Max asymmetry)', () => {
     it('a missing search root is now a named miss, not "No files matched."', async () => {
       const r = await GlobTool.execute({ pattern: '*.ts', path: 'ghost-dir' }, ctx);
@@ -1552,7 +1552,7 @@ describe('Grep', () => {
   });
 
   it('spawns rg with an explicit cwd of ctx.cwd (never inherits ambient cwd)', async () => {
-        // rg must get `cwd: ctx.cwd`: the packaged app's ambient cwd is unusable.
+    // rg must get `cwd: ctx.cwd`: the packaged app's ambient cwd is unusable.
     fs.writeFileSync(path.join(dir, 'a.txt'), 'findme here\n');
     spawnSpy.mockClear();
     const r = await GrepTool.execute({ pattern: 'findme', output_mode: 'content' }, ctx);
@@ -1568,8 +1568,8 @@ describe('Grep', () => {
   });
 
   it('resolveRgPath rewrites an inside-asar rgPath to the unpacked binary', () => {
-        // In the packaged app rgPath resolves inside app.asar (a file), so spawn throws
-        // ENOTDIR; rewrite to app.asar.unpacked. The fixture exists for existsSync.
+    // In the packaged app rgPath resolves inside app.asar (a file), so spawn throws
+    // ENOTDIR; rewrite to app.asar.unpacked. The fixture exists for existsSync.
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rgpath-'));
     const asarPath = path.join(root, 'app.asar', 'node_modules', '@vscode', 'ripgrep-linux-x64', 'bin', 'rg');
     const unpackedPath = path.join(root, 'app.asar.unpacked', 'node_modules', '@vscode', 'ripgrep-linux-x64', 'bin', 'rg');
@@ -1609,8 +1609,8 @@ describe('Grep', () => {
   });
 
   it('a synchronous spawn throw resolves an error result (never escapes to defineTool)', async () => {
-        // spawn() throws SYNCHRONOUSLY on a non-directory cwd (the 'error' handler
-        // cannot catch it); the error must name the cwd.
+    // spawn() throws SYNCHRONOUSLY on a non-directory cwd (the 'error' handler
+    // cannot catch it); the error must name the cwd.
     const fileCwd = path.join(dir, 'not-a-dir.txt');
     fs.writeFileSync(fileCwd, 'x');
     const r = await GrepTool.execute({ pattern: 'findme', output_mode: 'content' }, makeCtx(fileCwd));
@@ -1619,7 +1619,7 @@ describe('Grep', () => {
     expect(r.text).toContain(fileCwd); // the offending path is surfaced, not hidden
   });
 
-    // Count mode must not pass rg `--max-count`, or the true total is never computed.
+  // Count mode must not pass rg `--max-count`, or the true total is never computed.
   it('count mode reports the true exhaustive total, not the 500-per-file cap', async () => {
     const lines = Array.from({ length: 2_400 }, (_, i) => `export const value${i} = ${i};`);
     fs.writeFileSync(path.join(dir, 'big.ts'), lines.join('\n') + '\n');
@@ -1628,7 +1628,7 @@ describe('Grep', () => {
     expect(r.text).not.toContain(':500');
   });
 
-    // A single-file `path` makes rg omit the filename column; the cap note must still fire.
+  // A single-file `path` makes rg omit the filename column; the cap note must still fire.
   it('the cap-hit disclosure note fires for content mode even when path names a single file', async () => {
     const lines = Array.from({ length: 600 }, (_, i) => `MATCH line ${i}`);
     fs.writeFileSync(path.join(dir, 'single.ts'), lines.join('\n') + '\n');
@@ -1637,7 +1637,7 @@ describe('Grep', () => {
     expect(r.text).toContain('single.ts');
   });
 
-    // -A/-B/-C use Claude Code's exact parameter names.
+  // -A/-B/-C use Claude Code's exact parameter names.
   it('context lines: -C adds symmetric context around a match', async () => {
     const lines = ['one', 'two', 'MATCH', 'four', 'five'];
     fs.writeFileSync(path.join(dir, 'ctx.txt'), lines.join('\n') + '\n');
@@ -1658,7 +1658,7 @@ describe('Grep', () => {
     expect(r.text).not.toContain('two');
   });
 
-    // Also name the other root, only when the file is confirmed there.
+  // Also name the other root, only when the file is confirmed there.
   describe('shell-cwd miss hint (Grok 4.5 / Qwen 3.8 Max asymmetry)', () => {
     it('names the path when the search target exists relative to the persisted shell cwd', async () => {
       const shellCwd = path.join(dir, 'sub');

@@ -220,7 +220,7 @@ function CopyButton({ text }: { text: string }) {
         size="sm"
         onClick={handleCopy}
         data-message-find-ignore
-        // Copy/Copied is chrome, not message words. focus-visible:opacity-100 keeps it visible to keyboard users.
+      // Copy/Copied is chrome, not message words. focus-visible:opacity-100 keeps it visible to keyboard users.
       >
         {copied ? 'Copied!' : 'Copy'}
       </Button>

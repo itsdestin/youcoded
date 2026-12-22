@@ -9,7 +9,7 @@ import { nativeStoreSlug, ccProjectSlug } from '../src/main/slug-encoding';
 
 // Mock electron before importing ipc-handlers: the families it wires import electron at module scope.
 vi.mock('electron', () => {
-    // getAllWindows is static: broadcastToAllWindows needs an iterable or the tag handlers throw first.
+  // getAllWindows is static: broadcastToAllWindows needs an iterable or the tag handlers throw first.
   const BrowserWindowMock: any = vi.fn(() => ({ loadURL: vi.fn(), on: vi.fn(), webContents: { send: vi.fn() } }));
   BrowserWindowMock.getAllWindows = vi.fn(() => []);
   BrowserWindowMock.fromWebContents = vi.fn(() => ({ focus: vi.fn() }));
@@ -91,7 +91,7 @@ describe('IPC Handlers', () => {
       createSession: vi.fn(() => ({ id: '1', name: 'test', cwd: '/tmp', status: 'active' })),
       destroySession: vi.fn(() => true),
       listSessions: vi.fn(() => []),
-            // The shared update service can announce after this test ended, and the status push then reads sessions.
+      // The shared update service can announce after this test ended, and the status push then reads sessions.
       getSession: vi.fn(() => undefined),
       sendInput: vi.fn(),
       resizeSession: vi.fn(),
@@ -443,7 +443,7 @@ describe('session:create resumed admission', () => {
     expect(registry.assignSession).toHaveBeenCalledOnce();
   });
 
-    // Through the REAL RemoteServer into the shared create path: a stubbed create could not fail.
+  // Through the REAL RemoteServer into the shared create path: a stubbed create could not fail.
   it('a phone reopening a conversation already open on the desktop gets that session, not a second one', async () => {
     const { RemoteServer } = await import('../src/main/remote-server');
     const { EventEmitter } = await import('events');
@@ -470,8 +470,8 @@ describe('session:create resumed admission', () => {
     expect(manager.createSession).toHaveBeenCalledOnce();
   });
 
-    // A phone-opened session has no owning window; its events go to the primary window, so only that window (while it
-    // lives) is asked to select it on a desktop reopen.
+  // A phone-opened session has no owning window; its events go to the primary window, so only that window (while it
+  // lives) is asked to select it on a desktop reopen.
   it.each([{ mainClosed: false }, { mainClosed: true }])('an ownerless reopened writer focuses the primary window only while it is open (closed: $mainClosed)', async ({ mainClosed }) => {
     const { webContents, BrowserWindow } = await import('electron');
     const leaderContents = { send: vi.fn() };
@@ -511,11 +511,11 @@ describe('session:create resumed admission', () => {
 });
 
 describe('session:create native resume — missing stored header', () => {
-    // A native resume with no saved data and no binding must surface session-error, not a silently empty live chat.
+  // A native resume with no saved data and no binding must surface session-error, not a silently empty live chat.
   it('rejects and tears down a resumed id without a native harness', async () => {
     const mockIpcMain = { handle: vi.fn(), on: vi.fn() };
     const mockSessionManager = {
-            // Native resume uses resumeSessionId AS the id; it was never persisted, so resume() returns false.
+      // Native resume uses resumeSessionId AS the id; it was never persisted, so resume() returns false.
       createSession: vi.fn(() => ({ id: 'ghost-native-1', name: 'Resuming…', cwd: '/tmp', status: 'active', provider: 'native' })),
       destroySession: vi.fn(() => true),
       listSessions: vi.fn(() => []),
@@ -531,7 +531,7 @@ describe('session:create native resume — missing stored header', () => {
       ensureBundledPluginsInstalled: vi.fn(),
       ensureMigrated: vi.fn(),
     };
-        // A resume is tracked as "open" at once, so every failure branch must untrack it or Welcome back re-offers it.
+    // A resume is tracked as "open" at once, so every failure branch must untrack it or Welcome back re-offers it.
     const welcomeBackStore = {
       ready: Promise.resolve(),
       track: vi.fn(), untrack: vi.fn(), remap: vi.fn(),
@@ -591,7 +591,7 @@ describe('session:create native resume — missing stored header', () => {
     expect(mockSessionManager.destroySession).toHaveBeenCalledWith('ghost-native-2');
   });
 
-    // A "No folder" conversation from a phone must open in the app's private empty folder, via the shared create.
+  // A "No folder" conversation from a phone must open in the app's private empty folder, via the shared create.
   it('a "No folder" conversation a phone starts opens in the app-owned empty folder', async () => {
     const { NO_FOLDER_CWD, NO_FOLDER_DIR_NAME } = await import('../src/shared/no-folder');
     const mockIpcMain = { handle: vi.fn(), on: vi.fn() };
@@ -691,9 +691,9 @@ describe('tags:update / tags:delete signal chatsearch', () => {
 });
 
 describe('dialog:open-file attachment picker filters', () => {
-    // The paperclip picker must open showing ALL files, so pass NO `filters` key: with any list, Linux portal
-    // (electron#43491) and Windows (electron#19492) default to the first named category, and a lone '*' filter hides
-    // extensionless files on Linux.
+  // The paperclip picker must open showing ALL files, so pass NO `filters` key: with any list, Linux portal
+  // (electron#43491) and Windows (electron#19492) default to the first named category, and a lone '*' filter hides
+  // extensionless files on Linux.
   async function getDialogOptions(channel: string) {
     const mockIpcMain = { handle: vi.fn(), on: vi.fn() };
     const mockSessionManager = {
@@ -725,7 +725,7 @@ describe('dialog:open-file attachment picker filters', () => {
   });
 
   it('open-sound keeps its audio filter FIRST and wildcard last', async () => {
-        // The sound picker's default IS its first filter (Audio Files): do not reorder the list.
+    // The sound picker's default IS its first filter (Audio Files): do not reorder the list.
     const options = await getDialogOptions('dialog:open-sound');
     const names = options.filters.map((f: { name: string }) => f.name);
     expect(names[0]).toBe('Audio Files');
@@ -746,13 +746,13 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
 
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-        // The update status comes from ONE shared service, so hold it still: a real check landing between ticks changes
-        // the payload.
+    // The update status comes from ONE shared service, so hold it still: a real check landing between ticks changes
+    // the payload.
     const { getUpdateService } = await import('../src/main/update-service');
     updateStatus = vi.spyOn(getUpdateService(), 'getUpdateStatus').mockReturnValue(
       { current: '0.0.0-test', latest: '0.0.0-test', update_available: false, download_url: null } as any,
     );
-        // A status change pushes at once regardless of audience; an earlier check settling mid-test is one push too many.
+    // A status change pushes at once regardless of audience; an earlier check settling mid-test is one push too many.
     updateAnnounce = vi.spyOn(getUpdateService(), 'onStatusChange').mockReturnValue(() => {});
     usageJson = null;
     readFile = vi.spyOn(fs.promises, 'readFile').mockImplementation(async (p: any) => {
@@ -776,7 +776,7 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
       isMinimized: () => false,
       on: vi.fn(),
     };
-        // A SET of listeners, as the real server: two pushes listen.
+    // A SET of listeners, as the real server: two pushes listen.
     const statusListeners = new Set<(s: any) => void>();
     const remoteServer = opts.clients ? {
       getClientCount: opts.clients,
@@ -912,10 +912,10 @@ describe('session:create native resume refusals', () => {
   let prevHome: string | undefined;
   let prevUserProfile: string | undefined;
 
-    // One home for the whole section, never deleted mid-run: unawaited init writes ~/.youcoded and would raise ENOENT.
+  // One home for the whole section, never deleted mid-run: unawaited init writes ~/.youcoded and would raise ENOENT.
   beforeAll(() => {
     tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-refusal-'));
-        // Redirect via $HOME, not spyOn(os, 'homedir'): native-home.ts imports os as a namespace. USERPROFILE too (Windows).
+    // Redirect via $HOME, not spyOn(os, 'homedir'): native-home.ts imports os as a namespace. USERPROFILE too (Windows).
     prevHome = process.env.HOME;
     prevUserProfile = process.env.USERPROFILE;
     process.env.HOME = tmpHome;
@@ -934,7 +934,7 @@ describe('session:create native resume refusals', () => {
     // transcript jsonl here — the whole point of these cases is that RESUME_ID's
     // transcript is absent under the redirected home.
     tmpConvRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-refusal-store-'));
-        // A REAL store, so a write to the wrong bucket cannot pass. Await start: writes buffer until it settles.
+    // A REAL store, so a write to the wrong bucket cannot pass. Await start: writes buffer until it settles.
     await startConversationStore({
       conversationsRoot: tmpConvRoot,
       projectsDir: path.join(tmpHome, '.claude', 'projects'),
@@ -1007,7 +1007,7 @@ describe('session:create native resume refusals', () => {
       } finally { fs.rmSync(file, { force: true }); }
     });
 
-        // The fallback branch must not call create() on an existing unreadable file (a second header, no memory).
+    // The fallback branch must not call create() on an existing unreadable file (a second header, no memory).
     it('the fallback branch refuses an existing unreadable transcript instead of writing a second header', async () => {
       const folder = path.join(tmpHome, '.youcoded', 'sessions', nativeStoreSlug(tmpHome));
       fs.mkdirSync(folder, { recursive: true });
@@ -1106,8 +1106,8 @@ describe('session:create Claude Code resume names the pill', () => {
 // Native sessions are real Conversation Store records. Tests do a full round trip (write, then read through get-meta
 // and browse): a write into the wrong bucket would pass a write-only test.
 describe('native session meta through the real store', () => {
-    // Persisted native = a real file at <home>/.youcoded/sessions/<slug>/<id>.jsonl (what SessionStore.has() scans),
-    // with a real ConversationStore.
+  // Persisted native = a real file at <home>/.youcoded/sessions/<slug>/<id>.jsonl (what SessionStore.has() scans),
+  // with a real ConversationStore.
   const NATIVE_ID = '11111111-2222-3333-4444-555555555555';
   const CC_ID = '99999999-8888-7777-6666-555555555555';
 
@@ -1141,7 +1141,7 @@ describe('native session meta through the real store', () => {
       JSON.stringify({ v: 1, sessionId: NATIVE_ID, harnessId: 'assistant', cwd: '/tmp/test-project', createdAt: Date.now() }) + '\n',
     );
     tmpConvRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-meta-parity-store-'));
-        // A REAL store, so a write to the wrong bucket cannot pass. Await start: writes buffer until it settles.
+    // A REAL store, so a write to the wrong bucket cannot pass. Await start: writes buffer until it settles.
     await startConversationStore({
       conversationsRoot: tmpConvRoot,
       projectsDir: path.join(tmpHome, '.claude', 'projects'),
@@ -1201,7 +1201,7 @@ describe('native session meta through the real store', () => {
 
       (mockWindow.webContents.send as any).mockImplementation((channel: string, ...args: any[]) => {
         if (channel !== 'session:meta-changed') return;
-                // Read synchronously here: the record must be on disk BEFORE the broadcast.
+        // Read synchronously here: the record must be on disk BEFORE the broadcast.
         try {
           const rec = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
           sawTagAtBroadcastTime = !!rec?.flags?.['tag:tag_physics']?.value;
@@ -1216,8 +1216,8 @@ describe('native session meta through the real store', () => {
     });
   });
 
-    // A synced native record can exist in the store with no local transcript (isNativeSessionId false); meta must go to
-    // the native bucket, not seed a claude/<id>.json phantom that shadows it.
+  // A synced native record can exist in the store with no local transcript (isNativeSessionId false); meta must go to
+  // the native bucket, not seed a claude/<id>.json phantom that shadows it.
   describe('store-only native record — meta routes to the native bucket (C1)', () => {
     // UUID-shaped so it passes the store id guard; deliberately NOT the NATIVE_ID
     // that beforeEach lays a sessions file down for — this id has a store record
@@ -1280,7 +1280,7 @@ describe('native session meta through the real store', () => {
     });
 
     it('set-flag on a LIVE CC session with no hook mapping yet still returns ok:true', async () => {
-            // The id is not mapped yet, so the write is skipped and re-applies after SessionStart: not a failure to revert.
+      // The id is not mapped yet, so the write is skipped and re-applies after SessionStart: not a failure to revert.
       const { handler } = setup({
         getSession: vi.fn(() => ({ id: CC_ID, name: 'live', cwd: '/tmp', status: 'active' })),
       });
@@ -1357,7 +1357,7 @@ describe('Welcome back tracking hooks', () => {
     expect(store.untrack).toHaveBeenCalledWith('desktop-d1');
   });
 
-    // A phone's close is the same explicit close: it untracks.
+  // A phone's close is the same explicit close: it untracks.
   it('a session a phone closes is untracked too, and one whose close fails is not', async () => {
     const ipc = { handle: vi.fn(), on: vi.fn() };
     const manager: any = {
@@ -1396,7 +1396,7 @@ describe('Welcome back tracking hooks', () => {
       registerWithRuntime(registerIpcHandlers, ipc as any, manager, mainWindow(), skillProvider(),
         undefined as any, hookRelay as any, undefined, undefined, undefined, undefined, undefined, store as any);
 
-            // The LAST 'hook-event' listener is the remap one; the FIRST must not run against these fakes.
+      // The LAST 'hook-event' listener is the remap one; the FIRST must not run against these fakes.
       const hookEvent = (hookRelay.on as any).mock.calls.findLast((c: any) => c[0] === 'hook-event')![1] as any;
       hookEvent({ sessionId: 'desktop-c2', payload: { session_id: 'conv-2', hook_event_name: 'SessionStart', source: 'startup' } });
       // Mapped, but no message yet — not remembered (S-sent: at least one message).

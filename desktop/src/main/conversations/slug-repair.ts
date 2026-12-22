@@ -586,7 +586,7 @@ export async function runSlugRepair(overrides?: Partial<RepairOpts> & {
   }
   // A session stage three promotes gets its record repaired next launch: expected.
   try {
-    // Flush now: the next launch is the reader.
+  // Flush now: the next launch is the reader.
   cwdCache.prune(scannedCwdFiles);
   await cwdCache.flush();
   perfMark('bg:slug-repair:6.3:start', cwdReads);

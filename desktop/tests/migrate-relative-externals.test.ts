@@ -25,8 +25,8 @@ function sidecar(artifacts: ArtifactRecord[]): ProjectSidecar {
 
 describe('migrateRelativeExternals', () => {
   it('reclassifies a relative external to internal with the full relative path', () => {
-        // External records keep the BASENAME in `path` and the real path in `absolutePath`: both change together, or a
-        // false orphan becomes a real one.
+    // External records keep the BASENAME in `path` and the real path in `absolutePath`: both change together, or a
+    // false orphan becomes a real one.
     const res = migrateRelativeExternals(sidecar([
       rec({ id: 'art_A', path: 'play.html', kind: 'external', absolutePath: 'flappy-bird/play.html' }),
     ]), ROOT);
@@ -96,8 +96,8 @@ describe('migrateRelativeExternals', () => {
   });
 
   it('MERGES into an existing internal twin instead of creating a duplicate', () => {
-        // A plain field rewrite would leave two internal records at one path with split histories. The ids are chosen so
-        // lexicographic order matches age ("smaller id is older").
+    // A plain field rewrite would leave two internal records at one path with split histories. The ids are chosen so
+    // lexicographic order matches age ("smaller id is older").
     const res = migrateRelativeExternals(sidecar([
       rec({ id: 'art_1_OLD', path: 'ROADMAP.md', kind: 'internal', absolutePath: null,
             lastModified: '2026-07-25T00:00:00.000Z',
@@ -136,8 +136,8 @@ describe('migrateRelativeExternals', () => {
   });
 
   it('resolves a 3-way collision chain, merging a third record into an already-merged pair', () => {
-        // After a merge `byPath` must point at the MERGED record, so a third record merges too. The survivor (smallest id)
-        // is processed second, so "first in wins" cannot pass.
+    // After a merge `byPath` must point at the MERGED record, so a third record merges too. The survivor (smallest id)
+    // is processed second, so "first in wins" cannot pass.
     const res = migrateRelativeExternals(sidecar([
       rec({ id: 'art_3_FIRST', path: 'note.md', kind: 'external', absolutePath: 'shared/note.md',
             versions: [{ id: 'v3', ts: '2026-08-03T00:00:00.000Z', sessionId: 's', type: 'edit', author: 'agent' }] }),
@@ -180,8 +180,8 @@ describe('migrateRelativeExternals', () => {
     expect(twice.sidecar).toEqual(once.sidecar);
   });
 
-    // The run-once gate is `reclassified === 0`, so merged output must be stable or the sidecar is rewritten on every
-    // project open.
+  // The run-once gate is `reclassified === 0`, so merged output must be stable or the sidecar is rewritten on every
+  // project open.
   it('is idempotent across a merge — a second run over merged output changes nothing', () => {
     const once = migrateRelativeExternals(sidecar([
       rec({ id: 'art_1_OLD', path: 'shared.md', kind: 'internal', absolutePath: null,

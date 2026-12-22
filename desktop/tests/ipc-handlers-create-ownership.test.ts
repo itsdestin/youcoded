@@ -164,7 +164,7 @@ async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any
     id: 'native-session-under-test',
     name: 'Resuming…',
     cwd: '/tmp',
-        // 'claude', not 'claude-code', is the real SessionProvider member.
+    // 'claude', not 'claude-code', is the real SessionProvider member.
     provider: (opts?.provider ?? 'native') as 'native' | 'claude',
     status: 'active' as const,
     createdAt: Date.now(),
@@ -215,7 +215,7 @@ async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any
     releaseSession: vi.fn(),
     getOwner: vi.fn((sessionId: string) => owners.get(sessionId)),
     getSubscribers: vi.fn(() => [] as number[]),
-        // The real registry's answer: the owner, else the primary-window fallback.
+    // The real registry's answer: the owner, else the primary-window fallback.
     resolveAudience: vi.fn((sessionId: string) => {
       const owner = owners.get(sessionId);
       const windowIds = owner != null ? [owner] : [];
@@ -249,8 +249,8 @@ async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any
     (c: any) => c[0] === IPC.SESSION_CREATE,
   )[1];
 
-    // Dispatch from a MACROTASK, as Electron does. A bare `await handler()` runs on the microtask queue, which drains
-    // before nextTick: the bug is invisible and this passes for the wrong reason.
+  // Dispatch from a MACROTASK, as Electron does. A bare `await handler()` runs on the microtask queue, which drains
+  // before nextTick: the bug is invisible and this passes for the wrong reason.
   let result: any;
   await new Promise<void>((resolve, reject) => {
     setImmediate(() => {

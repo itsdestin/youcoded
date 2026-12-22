@@ -56,8 +56,8 @@ describe('ImageView zoom', () => {
   });
 
   it('asks any-hover, not the primary-pointer query', async () => {
-        // `(hover: hover)` asks about the PRIMARY pointer, possibly a finger on a touch laptop; the question is whether
-        // ANY device can hover.
+    // `(hover: hover)` asks about the PRIMARY pointer, possibly a finger on a touch laptop; the question is whether
+    // ANY device can hover.
     render(<ImageView {...props} />);
     await waitFor(() => screen.getByRole('button', { name: /zoom in/i }));
     expect(asked.some((q) => q.includes('any-hover'))).toBe(true);

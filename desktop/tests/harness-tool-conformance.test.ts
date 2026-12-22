@@ -35,8 +35,8 @@ describe('pipeline cap fires with no tool-declared bounds, but advice still arri
 
   it('content-mode Grep over 100 matches now self-bounds by match count, closing this gap at the SOURCE', async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grep-maxlines-'));
-        // 400 matches in one file: under Grep's retention window but over the pipeline
-        // line cap. Grep's own match-count cap must declare the bounds.
+    // 400 matches in one file: under Grep's retention window but over the pipeline
+    // line cap. Grep's own match-count cap must declare the bounds.
     const lines = Array.from({ length: 400 }, (_, i) => `export const MATCH_${i} = ${i};`);
     fs.writeFileSync(path.join(dir, 'big.ts'), lines.join('\n') + '\n');
     const r = await GrepTool.execute({ pattern: 'MATCH', output_mode: 'content' }, makeCtx(dir));
@@ -47,7 +47,7 @@ describe('pipeline cap fires with no tool-declared bounds, but advice still arri
       unit: 'matches',
       moreHint: 'narrow the pattern, add a glob filter, or use output_mode: "count"',
     });
-        // Real bounds take composeNotice's other branch, so assert that shape.
+    // Real bounds take composeNotice's other branch, so assert that shape.
     expect(r.text).toMatch(/\[showing 100 of 400 matches — narrow the pattern/);
     expect(r.text).not.toMatch(BARE_NO_ADVICE);
     expect(r.text).toContain('narrow the pattern');
@@ -68,15 +68,15 @@ describe('pipeline cap fires with no tool-declared bounds, but advice still arri
     expect(r.text).toContain('narrow the glob pattern');
   }, 30_000);
 
-    // Bash embeds cwd twice (reset notice and metadata) outside its own budget, so
-    // a long root can push past the pipeline cap. Bash's small per-call cap bounds
-    // the body first today; this guards against that cap being raised.
+  // Bash embeds cwd twice (reset notice and metadata) outside its own budget, so
+  // a long root can push past the pipeline cap. Bash's small per-call cap bounds
+  // the body first today; this guards against that cap being raised.
   it.skipIf(process.platform !== 'linux')(
     'Bash: the tightened ~4k cap makes Bash declare its own bounds on a 27k-char body, well before the doubled-root trailer could reach the pipeline cap',
     async () => {
       dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bash-longroot-'));
-            // A real, deeply nested cwd (the trailer embeds ctx.cwd). Linux-only:
-            // macOS and Windows path limits are too short.
+      // A real, deeply nested cwd (the trailer embeds ctx.cwd). Linux-only:
+      // macOS and Windows path limits are too short.
       let root = dir;
       const seg = 'a'.repeat(200);
       while (root.length < 2_300) {
@@ -85,7 +85,7 @@ describe('pipeline cap fires with no tool-declared bounds, but advice still arri
         root = next;
       }
       const ctx = makeCtx(root);
-            // 27,000 chars of stdout; `cd /` trips the scope guard so the trailer is added.
+      // 27,000 chars of stdout; `cd /` trips the scope guard so the trailer is added.
       const r = await BashTool.execute(
         { command: `cd / && node -e "process.stdout.write('x'.repeat(27000))"` },
         ctx,
@@ -98,10 +98,10 @@ describe('pipeline cap fires with no tool-declared bounds, but advice still arri
         unit: 'chars',
         moreHint: expect.stringMatching(/\d+ lines? elided/),
       });
-            // Bash declares its own bounds, so composeNotice takes the bounds branch.
+      // Bash declares its own bounds, so composeNotice takes the bounds branch.
       expect(r.text).toMatch(/\[showing 4000 of 27000 chars — \d+ lines? elided/);
       expect(r.text).not.toMatch(BARE_NO_ADVICE);
-            // Well under the pipeline's 30,000-char cap, with margin.
+      // Well under the pipeline's 30,000-char cap, with margin.
       expect(r.text.length).toBeLessThan(15_000);
     },
     30_000,
@@ -122,7 +122,7 @@ describe('bounds contract conformance', () => {
   afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   it('a declared total is never smaller than what was shown', async () => {
-        // An unknown total is `null`, never an undercount.
+    // An unknown total is `null`, never an undercount.
     fs.writeFileSync(path.join(dir, 'f.txt'), Array.from({ length: 500 }, (_, i) => `l${i}`).join('\n'));
     const r = await ReadTool.execute({ file_path: 'f.txt', limit: 10 }, ctx);
     ALL_RESULTS.push(r.text);
@@ -132,7 +132,7 @@ describe('bounds contract conformance', () => {
   });
 
   it('every declared moreHint is non-empty and names no parameter the tool lacks', async () => {
-        // Glob takes only `pattern` and `path`: its advice must not mention offset/limit.
+    // Glob takes only `pattern` and `path`: its advice must not mention offset/limit.
     for (let i = 0; i < 2_100; i++) fs.writeFileSync(path.join(dir, `g${i}.ts`), '');
     const r = await GlobTool.execute({ pattern: '*.ts' }, ctx);
     ALL_RESULTS.push(r.text);
@@ -142,8 +142,8 @@ describe('bounds contract conformance', () => {
   }, 60_000);
 
   it('no tool result ever contains the old shared advice string', async () => {
-        // Un-truncated results must never mention offset/limit (a shared default hint
-        // would show up here first).
+    // Un-truncated results must never mention offset/limit (a shared default hint
+    // would show up here first).
     fs.writeFileSync(path.join(dir, 'x.txt'), 'hello');
     const results = [
       await ReadTool.execute({ file_path: 'x.txt' }, ctx),
@@ -158,7 +158,7 @@ describe('bounds contract conformance', () => {
   }, 30_000);
 
   it('a result that shows everything declares no bounds at all', async () => {
-        // Nothing omitted: declaring bounds would invent a limitation.
+    // Nothing omitted: declaring bounds would invent a limitation.
     fs.writeFileSync(path.join(dir, 'small.txt'), 'one\ntwo');
     const r = await ReadTool.execute({ file_path: 'small.txt' }, ctx);
     ALL_RESULTS.push(r.text);

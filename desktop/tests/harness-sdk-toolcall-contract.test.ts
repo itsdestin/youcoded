@@ -60,8 +60,8 @@ describe('ai@7 tool-call stream contract (provider-dependencies row)', () => {
   });
 
   it('accepts assistant tool-call + tool-result messages in history', async () => {
-        // Not tautological: streamText validates `messages` up front, so a wrong field
-        // name throws before the mock stream is read. Do not weaken.
+    // Not tautological: streamText validates `messages` up front, so a wrong field
+    // name throws before the mock stream is read. Do not weaken.
     const messages = [
       { role: 'user' as const, content: 'read it' },
       { role: 'assistant' as const, content: [
@@ -98,7 +98,7 @@ describe('ai@7 tool-call stream contract (provider-dependencies row)', () => {
 describe('JSON-string tool-arg recovery', () => {
   it('recovers when a weak model double-encodes its args as a JSON string', async () => {
     const echo = fakeTool('Echo', { schema: z.object({ prompt: z.string() }) });
-        // Passing an already-stringified object reproduces the double encoding.
+    // Passing an already-stringified object reproduces the double encoding.
     const model = scriptModel([
       { toolCalls: [{ name: 'Echo', input: JSON.stringify({ prompt: 'do the actual thing now' }) }] },
       { text: 'done' },
