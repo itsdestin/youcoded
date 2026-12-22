@@ -108,6 +108,34 @@ async function runSwitchover2(i: MeshBootInput): Promise<MeshHandle | null> {
   return runSwitchover({ userData: i.userData, packaged: i.packaged }, (dry) => startMeshNow(i, dry === true));
 }
 
+/** The secret store the Mesh keys are sealed with; null when this computer has none that will do (the start is marked failed for a reason outside this version).
+ *  WHY its own function: it is the one part of the start that needs nothing already started, so it can leave `startMeshNow` whole. */
+async function chooseSealer(i: MeshBootInput, testMode: boolean, event: (e: string, f?: Record<string, string | number | boolean>) => void) {
+  const { insecureTestSealer, safeStorageSealer, MeshKeyStoreRefused } = await import('./keystore');
+  let sealer;
+  try {
+    // Test mode may use the insecure plaintext file (the rig's homes are throwaway); everything else needs a real OS
+    // secret store and REFUSES otherwise (design 5.1; round-15 P-3 default: refuse, never plaintext).
+    if (!(testMode && process.env.YOUCODED_MESH_KEYSTORE !== 'os') && await superHostKeyRule(i)) {
+      // WHY here: the OS keeper when it is there and unlocked, else an owner-only key file, and a move between the two when the keeper comes or goes (superhost-sealer.ts)
+      const { chooseSuperHostSealer } = await import('./superhost-sealer');
+      const chosen = await chooseSuperHostSealer({ userData: i.userData, openKeeper: () => safeStorageSealer(i.secretStoreBackend ? { ...hostBound(i.safeStorage), getSelectedStorageBackend: i.secretStoreBackend } : i.safeStorage) });
+      sealer = chosen.sealer; event('key-store', { store: chosen.store, moved: chosen.moved ?? 'no' });
+    } else
+    sealer = testMode && process.env.YOUCODED_MESH_KEYSTORE !== 'os' ? insecureTestSealer({ testMode: true }) : safeStorageSealer(i.secretStoreBackend ? { ...hostBound(i.safeStorage), getSelectedStorageBackend: i.secretStoreBackend } : i.safeStorage);
+  } catch (e) {
+    if (e instanceof MeshKeyStoreRefused) { event('refused', { reason: e.code }); setMeshStartFailed(true); setMeshStartTrouble('other'); return null; }
+    throw e;
+  }
+  return sealer;
+}
+
+/** Shrunk timers for the rig (test mode only; a normal run uses the service's own defaults). */
+function rigTimers(testMode: boolean) {
+  const ms = (name: string): number | undefined => (testMode && process.env[name] ? Number(process.env[name]) : undefined);
+  return { relayBaseDelayMs: ms('YOUCODED_MESH_RELAY_BACKOFF_MS'), pairConfirmMs: ms('YOUCODED_MESH_PAIR_CONFIRM_MS'), removeWaitMs: ms('YOUCODED_MESH_REMOVE_WAIT_MS'), relayRetryMs: ms('YOUCODED_MESH_RELAY_RETRY_MS'), genTakeoverMs: ms('YOUCODED_MESH_GEN_TAKEOVER_MS'), headsEveryMs: ms('YOUCODED_MESH_HEADS_MS') };
+}
+
 async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle | null> {
   const sw = await meshSwitch({ userData: i.userData, packaged: i.packaged });
   if (!sw.on) return null;
@@ -139,23 +167,9 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
   };
   try {
     // Loaded only now: keeps everything mesh-related out of the process when the mesh is off.
-    const { insecureTestSealer, safeStorageSealer, MeshKeyStoreRefused } = await import('./keystore');
     const { MeshService } = await import('./service');
-    let sealer;
-    try {
-      // Test mode may use the insecure plaintext file (the rig's homes are throwaway); everything else needs a real OS
-      // secret store and REFUSES otherwise (design 5.1; round-15 P-3 default: refuse, never plaintext).
-      if (!(sw.testMode && process.env.YOUCODED_MESH_KEYSTORE !== 'os') && await superHostKeyRule(i)) {
-        // WHY here: the OS keeper when it is there and unlocked, else an owner-only key file, and a move between the two when the keeper comes or goes (superhost-sealer.ts)
-        const { chooseSuperHostSealer } = await import('./superhost-sealer');
-        const chosen = await chooseSuperHostSealer({ userData: i.userData, openKeeper: () => safeStorageSealer(i.secretStoreBackend ? { ...hostBound(i.safeStorage), getSelectedStorageBackend: i.secretStoreBackend } : i.safeStorage) });
-        sealer = chosen.sealer; event('key-store', { store: chosen.store, moved: chosen.moved ?? 'no' });
-      } else
-      sealer = sw.testMode && process.env.YOUCODED_MESH_KEYSTORE !== 'os' ? insecureTestSealer({ testMode: true }) : safeStorageSealer(i.secretStoreBackend ? { ...hostBound(i.safeStorage), getSelectedStorageBackend: i.secretStoreBackend } : i.safeStorage);
-    } catch (e) {
-      if (e instanceof MeshKeyStoreRefused) { event('refused', { reason: e.code }); setMeshStartFailed(true); setMeshStartTrouble('other'); return null; }
-      throw e;
-    }
+    const sealer = await chooseSealer(i, sw.testMode, event);
+    if (!sealer) return null;
     if (dry) {
       // WHY (review S4): the trial start of the switch-over proves the new sync CAN start (the key store opens, the device list reads) without doing any of its work: nothing reads a chat folder, opens a connection, watches a project or places a file.
       const trial = new MeshService({ userData: i.userData, sealer, testMode: sw.testMode, deviceName: process.env.YOUCODED_DEVICE_NAME || os.hostname(), platform: i.platform ?? process.platform, log: event, relayUrl: undefined, replicator: false });
@@ -173,13 +187,7 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       userData: i.userData, sealer, testMode: sw.testMode, deviceName: process.env.YOUCODED_DEVICE_NAME || os.hostname(), platform: i.platform ?? process.platform, log: event,
       // WHY: only a rig may name another relay; everyone else gets the product constant (empty today: no production relay exists yet, which is a clean state, not an error)
       relayUrl: (sw.testMode ? process.env.YOUCODED_MESH_RELAY_URL : undefined) ?? MESH_RELAY_URL,
-      relayBaseDelayMs: sw.testMode && process.env.YOUCODED_MESH_RELAY_BACKOFF_MS ? Number(process.env.YOUCODED_MESH_RELAY_BACKOFF_MS) : undefined,
-      // Shrunk timers for the rig (test mode only; a normal run uses the service's own defaults).
-      pairConfirmMs: sw.testMode && process.env.YOUCODED_MESH_PAIR_CONFIRM_MS ? Number(process.env.YOUCODED_MESH_PAIR_CONFIRM_MS) : undefined,
-      removeWaitMs: sw.testMode && process.env.YOUCODED_MESH_REMOVE_WAIT_MS ? Number(process.env.YOUCODED_MESH_REMOVE_WAIT_MS) : undefined,
-      relayRetryMs: sw.testMode && process.env.YOUCODED_MESH_RELAY_RETRY_MS ? Number(process.env.YOUCODED_MESH_RELAY_RETRY_MS) : undefined,
-      genTakeoverMs: sw.testMode && process.env.YOUCODED_MESH_GEN_TAKEOVER_MS ? Number(process.env.YOUCODED_MESH_GEN_TAKEOVER_MS) : undefined,
-      headsEveryMs: sw.testMode && process.env.YOUCODED_MESH_HEADS_MS ? Number(process.env.YOUCODED_MESH_HEADS_MS) : undefined,
+      ...rigTimers(sw.testMode),
       // WHY one gate (owner, 2026-12-11): with the Mesh switch on, the chat replicator (and its store), the chat feed, project files and the set of one are ON with no test mode and no per-feature variable.
       // A rig can still switch one OFF by setting its variable to 0 (test mode only; see `on`).
       replicator: on('YOUCODED_MESH_REPLICATOR'),

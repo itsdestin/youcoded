@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { AppImageDownloadError, appImageLayout, downloadOfficialAppImage, installAppImageFile, PRE_START_SCRIPT, readSkippedVersion, writePreStart, type AppImageSourceDeps } from '../../src/main/headless/superhost-appimage';
+import { skippedRelease } from '../../src/main/headless/superhost-night-update';
 import { createUpdateInstaller } from '../../src/main/update-installer';
 import { stageAppImage } from '../../src/main/update-staging';
 import { runExitPlan } from '../../src/main/update-exit';
@@ -306,6 +307,36 @@ describe('setup puts the super-host copy in place', () => {
       expect((await selfUpdateLines(b.c))[0]).toContain('the previous one was put back');
       expect((await selfUpdateLines(b.c)).join('\n')).toContain('It will not install version 2.0.0 again, only a newer one.');
     }
+  });
+
+  // A build too broken to say its own version used to be marked not at all, so the night update fetched it again, for ever.
+  it('a build that cannot say its version is marked by its checksum: the night update leaves it, a fixed release installs', async () => {
+    const b = await box();
+    b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
+    const good = fs.readFileSync(b.l.target);
+    b.update('2.0.0');
+    const bad = path.join(path.dirname(b.l.target), 'bad.AppImage');
+    fs.copyFileSync(b.l.target, bad);
+    for (let i = 0; i < 3; i++) { b.start(); fs.writeFileSync(b.l.exec, '#!/bin/sh\nexit 1\n', { mode: 0o755 }); b.stop('exit-code', 'exited', '1'); }
+    b.start();
+    expect(b.runs()).toBe('1.0.0');
+    const data = superHostPathsOf(b.c);
+    expect(await readSkippedVersion(data)).toBeNull();
+    expect(await skippedRelease(data, '2.0.0', async () => bad)).toBe(true);
+    const goodFile = path.join(path.dirname(b.l.target), 'good.AppImage'); fs.writeFileSync(goodFile, good);
+    expect(await skippedRelease(data, '1.0.0', async () => goodFile)).toBe(false);
+    const fixed = path.join(path.dirname(b.l.target), 'fixed.AppImage'); fs.writeFileSync(fixed, fakeAppImage('2.0.1'));
+    expect(await skippedRelease(data, '2.0.1', async () => fixed)).toBe(false);
+  });
+
+  it('a second copy of the good file that keeps failing is never marked, and nor is the good copy\'s version', async () => {
+    const b = await box();
+    b.start(); b.up(600); b.healthy(); b.stop('success', 'killed', 'TERM');
+    b.update('1.0.0');                                             // the same bytes, put in place again
+    for (let i = 0; i < 3; i++) { b.start(); b.stop('exit-code', 'exited', '1'); }
+    b.start();
+    expect(fs.existsSync(`${b.l.appDir}.skipsum`)).toBe(false);
+    expect(await readSkippedVersion(superHostPathsOf(b.c))).toBeNull();
   });
 
   it('an update that lands while the old version is still failing does not get the old version\'s failures', async () => {

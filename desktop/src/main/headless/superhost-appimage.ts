@@ -54,6 +54,7 @@ export const PRE_START_SCRIPT = `#!/bin/sh
 # WHY failures and not starts (VM test): counting every start within two minutes put a good version back and barred it, just from stops, reboots and setup's own unpacking.
 a="$1"; d="$2"; why="$3"
 t="$d.tries"; note="$d.rolledback"; started="$d.started"; ready="$d.ready"; stopping="$d.stopping"; now=$(date +%s)
+sum_of() { { sha256sum "$1" || shasum -a 256 "$1"; } 2>/dev/null | cut -c1-64; }
 number() { n=""; if [ -f "$1" ]; then read n rest < "$1" || true; fi; case "$n" in ''|*[!0-9]*) n=0;; esac; echo "$n"; }
 # WHY the failures name their file (not "is it newer than them"): a computer with no battery clock can jump in time, and a different file must still start from zero
 this_file() { stat -c '%i.%s.%Y' "$a" 2>/dev/null || stat -f '%i.%z.%m' "$a" 2>/dev/null; }
@@ -90,8 +91,12 @@ if [ "$(failures "$(this_file)")" -ge 3 ] && [ -f "$a.prev" ] && [ ! "$a.prev" -
   # WHY the failed version is written down (review follow-up): the night update must not fetch the same bad version again; it skips any version at or below this one. Asked of the build that is failing (its own package.json); if it cannot answer, nothing is recorded.
   bad=$(ELECTRON_RUN_AS_NODE=1 "$d/youcoded" -e 'process.stdout.write(String(require(process.argv[1]).version))' "$d/resources/app.asar/package.json" 2>/dev/null) || bad=""
   case "$bad" in ''|*[!0-9A-Za-z.+-]*) bad="";; esac
+  # WHY also its checksum: a build too broken to say its version must still be recognised, so the night update does not fetch it again. Taken now, while "$a" is still the failed file.
+  sum=$(sum_of "$a")
+  # WHY: the same bytes as the good copy are not a bad release (the computer's fault), so neither mark is written
+  if [ -n "$sum" ] && [ "$sum" = "$(sum_of "$a.prev")" ]; then sum=""; bad=""; fi
   # WHY a second name, not a move: "$a.prev" stays, so there is never a moment with no known good copy
-  if { ln -f "$a.prev" "$a.back" 2>/dev/null || cp -p "$a.prev" "$a.back"; } && mv -f "$a.back" "$a"; then [ -n "$bad" ] && printf '%s\\n' "$bad" > "$d.skip"; force=1; printf '%s\\n' "$now" > "$note"; rm -f "$t"; fi
+  if { ln -f "$a.prev" "$a.back" 2>/dev/null || cp -p "$a.prev" "$a.back"; } && mv -f "$a.back" "$a"; then [ -n "$bad" ] && printf '%s\\n' "$bad" > "$d.skip"; [ -n "$sum" ] && printf '%s\\n' "$sum" > "$d.skipsum"; force=1; printf '%s\\n' "$now" > "$note"; rm -f "$t"; fi
 fi
 # WHY the file's identity and not "is it newer": putting an older file back, or a clock that jumped, must still unpack
 if [ "$force" = 0 ] && [ -x "$d/youcoded" ] && [ "$(unpacked)" = "$(this_file)" ]; then exit 0; fi
@@ -137,6 +142,12 @@ export function noteWhenAskedToStop(appDir: string, proc: StopSource = process):
 const skippedVersionFile = (userData: string): string => path.join(userData, 'app.skip');
 export async function readSkippedVersion(userData: string): Promise<string | null> {
   const v = (await fs.promises.readFile(skippedVersionFile(userData), 'utf8').catch(() => '' /* benign: no file means nothing is skipped */)).trim();
+  return v || null;
+}
+
+/** The checksum of the build the start script gave up on: the only mark when that build could not even say its version. */
+export async function readSkippedChecksum(userData: string): Promise<string | null> {
+  const v = (await fs.promises.readFile(path.join(userData, 'app.skipsum'), 'utf8').catch(() => '' /* benign: no file means nothing is skipped */)).trim();
   return v || null;
 }
 
