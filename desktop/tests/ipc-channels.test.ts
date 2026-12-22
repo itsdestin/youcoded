@@ -8,22 +8,9 @@ import { readSource as readSourceFile } from './helpers/guard-scope';
 import { PAGE_SOCKET_CHANNELS, PAGE_VIDEO_CHANNELS } from '../src/shared/pages-types';
 import { bridgeSource } from './helpers/bridge-source';
 
-// This test verifies that IPC channel constants in preload.ts match shared/backend-contract.ts.
-// Preload can't import from shared/types due to Electron sandbox restrictions,
-// so channel names are duplicated. This test catches drift.
+// Both bridges must name channels the way shared/backend-contract.ts does. Requests the two share are typed from
+// the channel table; these checks cover what each side still writes by hand.
 
-// The two IPC constant maps and how they are compared.
-//
-// preload.ts cannot import shared/backend-contract.ts (Electron's sandbox), so the channel
-// map is written out TWICE and the two copies are kept identical by this file.
-//
-// Fixed 2026-09-04 (linux-buddy-helper design §11): this test used to
-// console.warn when a constant was in one map and not the other, which means it
-// could not catch the mistake it exists to catch — a channel added to one copy
-// and forgotten in the other. It now FAILS, against a recorded baseline of the
-// drift that already existed on the day the check was tightened. Adding to that
-// baseline is not the way to make a new failure go away: add the constant to the
-// other map.
 const readSource = (...parts: string[]) => readSourceFile(path.join(__dirname, '..', ...parts));
 
 /**
@@ -47,6 +34,15 @@ function ipcConstants(source: string, decl: RegExp): Map<string, string> {
   while ((m = entry.exec(block[1])) !== null) out.set(m[1], m[2]);
   return out;
 }
+
+describe('hand-written preload channels', () => {
+  // WHY: ipcRenderer takes any string, so a mistyped literal type-checks and the request is never answered.
+  it('every channel preload names as a literal is in the contract', () => {
+    const literals = [...readSource('src', 'main', 'preload.ts').matchAll(/(?:ipcRenderer\.\w+|browserInvoke|browserOn)(?:<[^>]*>)?\(\s*'([^']+)'/g)].map((m) => m[1]);
+    expect(literals.length).toBeGreaterThan(5);
+    expect(literals.filter((ch) => !(Object.values(IPC) as string[]).includes(ch))).toEqual([]);
+  });
+});
 
 // WHY (2026-09-30 one-core R3-6): provider, chatgpt, openrouter, claude-code, search, engine and models
 // channels are ONE channel-table entry each (main/ipc/<file>.ts), served to windows and phones by one body.
