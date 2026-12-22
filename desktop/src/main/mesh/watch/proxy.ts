@@ -333,8 +333,11 @@ export class SessionProxy {
     const c = this.#calls.get(r.callId);
     if (c) {
       this.#calls.delete(r.callId); c.timer.cancel();
-      if (r.ok) c.resolve({ state: 'sent', callId: r.callId, result: r.json === undefined ? null : JSON.parse(r.json) });
-      else c.resolve({ state: 'not-sent', reason: r.refusal ?? 'refused', keepText: true, callId: r.callId });
+      // WHY guarded: the call is already off the waiting list and its timer cancelled, so a throw here would leave the caller waiting for ever
+      let result: unknown = null; let readable = true;
+      if (r.ok && r.json !== undefined) { try { result = JSON.parse(r.json); } catch { readable = false; } }
+      if (r.ok && readable) c.resolve({ state: 'sent', callId: r.callId, result });
+      else c.resolve({ state: 'not-sent', reason: readable ? r.refusal ?? 'refused' : 'bad-answer', keepText: true, callId: r.callId });
       return;
     }
     // the late answer's own content rides along: a late "rejected" is NOT a delivery, and the listener decides from it

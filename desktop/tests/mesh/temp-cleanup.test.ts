@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { tmp } from './helpers';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
-// Measured on the slowest of the two on a quiet 32-core machine: 25 s for the child run; the budget is ten times that for a loaded one.
+// Measured on the slowest of the two: about 20 s for the child run with the computer at load 77 (2026-12-22); the budget is over ten times that.
 const CHILD_BUDGET_MS = 250_000;
 
 /** Run `vitest run <file> [-t filter]` with TMPDIR pointing at `tmpDir`; resolves with the exit code.
@@ -35,7 +35,9 @@ const leftovers = (dir: string): string[] => fs.readdirSync(dir).filter((n) => !
 
 describe('mesh test files remove their own temp folders', () => {
   // a file whose world makes a sibling folder next to a registered one (`<device folder>-empty`), and a file that makes folders with a direct mkdtempSync
-  for (const [file, filter] of [['tests/mesh/replicator-catchup.test.ts', '100 chats of 30'], ['tests/mesh/fs-durable.test.ts', undefined]] as const) {
+  // WHY this case of the replicator file: any one that makes the sibling folder proves the point, and this one takes half as long as the hundred-chat
+  // catch-up, which was still going at the 240 s limit inside the full run.
+  for (const [file, filter] of [['tests/mesh/replicator-catchup.test.ts', 'a live line goes ahead'], ['tests/mesh/fs-durable.test.ts', undefined]] as const) {
     it(`${file} leaves no entry in the temp folder`, async () => {
       const dir = tmp('temp-guard-');
       expect(await runChild(file, dir, filter), 'the child test run passed').toBe(0);

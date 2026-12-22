@@ -27,6 +27,14 @@ describe('the one super-host statement', () => {
     const none = makeSuperHostEntry(B, null, [toB.id], 11);
     expect(holder([...base, toB, none])).toBeNull();
   });
+  it('a statement written after seeing another one is newer than it, whatever the clocks say', () => {
+    const { B, C, base, head } = three();
+    const wrongClock = makeSuperHostEntry(B, B.deviceId, [head], 4_000_000_000_000); // a device whose date is decades ahead
+    const later = makeSuperHostEntry(C, C.deviceId, [wrongClock.id], 20);
+    expect(holder([...base, wrongClock, later])).toBe(hex(C.deviceId));
+    const off = makeSuperHostEntry(C, null, [later.id], 1);
+    expect(holder([...base, wrongClock, later, off])).toBeNull();
+  });
   it('the newest signed time wins, whatever order the entries arrive in', () => {
     const { B, C, base, head } = three();
     const older = makeSuperHostEntry(B, B.deviceId, [head], 10);

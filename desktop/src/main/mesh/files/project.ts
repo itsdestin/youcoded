@@ -25,7 +25,7 @@
 import fs from 'fs';
 import path from 'path';
 import { createHash, randomBytes } from 'crypto';
-import { GitTransport } from '../../sync-spaces/git-transport';
+import { GitTransport, type LeftOut } from '../../sync-spaces/git-transport';
 import type { RepairOutcome, SyncSpace } from '../../sync-spaces/types';
 import { conflictCopyName, MAX_SYNC_FILE_BYTES } from '../../sync-spaces/guards';
 import { inspectSyncRepo, untrustedRepoError } from '../../sync-spaces/repo-trust';
@@ -35,7 +35,7 @@ import { ensureDir, ensureDirOne, readFileIfExists, writeFileDurable } from '../
 import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError, CarrierProgramsRefused } from './git-run';
 import { deleteZeroByteObjects } from '../../sync-spaces/repair';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
-import { neverSyncRule, parseLsTree, scanTree, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
+import { neverSyncRule, parseLsTree, scanTree, windowsCannotWrite, type Issue, type Scan, type ScanOptions, type TreeEntry } from './inbound';
 import { PERSONAL_FILES_ID } from './internal-projects';
 import { isAppPersonalPath, personalExcludeLines } from '../../sync-spaces/personal-folders';
 import { rewriteOlderPersonalHistory } from './personal-history';
@@ -64,7 +64,7 @@ export type FilesEvent =
   | { type: 'diverged'; project: string; sender: string; tip: string }
   | { type: 'bundle-rejected'; project: string; sender: string; why: string }
   | { type: 'unsafe-outgoing'; project: string; issues: Issue[] }
-  | { type: 'blocked'; project: string; why: string }
+  | { type: 'blocked'; project: string; why: string; noRoom?: true }
   | { type: 'kept-local'; project: string; paths: string[] }
   | { type: 'folder-mismatch'; project: string; paths: string[] }
   | { type: 'merged'; project: string; copies: string[] };
@@ -105,6 +105,8 @@ export interface ProjectOptions {
   /** Test seam: the room free near a path. Default: the real, async statfs. */
   freeBytes?: (near: string) => Promise<number>;
   /** Does the user's file system fold names (collision check)? Default: Windows and macOS. */
+  /** This device cannot write some file names (Windows, the default there; see inbound.ts windowsCannotWrite). A test passes true. */
+  windowsNames?: boolean;
   foldsNames?: boolean;
   /** Test hook: throw at a named point to model a crash. Never set in production. */
   crash?: (point: string) => void;
@@ -135,6 +137,10 @@ interface State {
   refused: Record<string, string>;
   diverged: Record<string, string>;
   noted: string[];
+  /** Links and nested repositories the last save left out, so a screen can say so. */
+  leftOut?: LeftOut[];
+  /** Files received while something left out stood at their name (writeWithheld). */
+  withheld?: string[];
   /** Set by rejoinWithoutBase(): this device made a fresh history from its folder (the old one was lost). Other devices' histories share nothing with it, and are joined with an EMPTY base: nothing is ever deleted. */
   rejoin?: boolean;
   /** The first other device's history has been taken in (our own is not sent before that: it would be refused as unrelated there). */
@@ -214,13 +220,20 @@ export class MeshProject {
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
-    this.inner = o.gitTransport ?? new GitTransport({ oversizeLeavesSync: true, neverPush: true, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null || this.keepOut?.(rel) === true,
+    this.inner = o.gitTransport ?? new GitTransport({ oversizeLeavesSync: true, neverPush: true, leaveOut: { repositories: () => (this.state?.leftOut ?? []).filter((l) => l.why === 'repository').map((l) => l.path) }, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null || this.keepOut?.(rel) === true,
       ...(o.projectId === PERSONAL_FILES_ID ? { extraIgnores: personalExcludeLines() } : {}) });
   }
 
   /** WHY by the project's id and not an option: every way a project is started (first share, restart, repair) must keep the same things out. */
   private get keepOut(): ((rel: string) => boolean) | undefined { return this.o.projectId === PERSONAL_FILES_ID ? isAppPersonalPath : undefined; }
-  private scanOptions(): ScanOptions { return { maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames, keepOut: this.keepOut }; }
+  private scanOptions(): ScanOptions { return { maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames, windowsNames: this.windowsNames, keepOut: this.keepOut }; }
+  private get windowsNames(): boolean { return this.o.windowsNames ?? process.platform === 'win32'; }
+  /** Never create, change or remove this path in the folder. WHY by name too, not only the scan of the new version: a DELETION is not in it, and on Windows "notes." would reach the file "notes". */
+  private neverHere(p: string): boolean { return this.windowsNames && windowsCannotWrite(p); }
+  /** Files of this project that are not on this device because it cannot write their names, for a screen to list. Read from the history, so it survives a restart. */
+  notWrittenHere(): Promise<string[]> {
+    return this.serial(async () => { const head = await this.head(); return head ? [...(await this.ownScanOf(head)).unwritable] : []; });
+  }
 
   private log(m: string): void { (this.o.log ?? (() => {}))(`[mesh-files] ${this.o.projectId}: ${m}`); }
   /** Devices that asked for an update in this run (onWant). */
@@ -383,11 +396,48 @@ export class MeshProject {
     const braked = await this.massDeleteBrake(before);
     if (braked) return { oversize: [], braked };
     this.heldNow = 0; this.heldPaths = new Set();
+    await this.writeWithheld();
     const r = await this.inner.push(this.o.space, `sync from ${this.o.deviceName}`);
+    await this.loadState();
+    if (JSON.stringify(this.state.leftOut ?? []) !== JSON.stringify(this.inner.lastLeftOut)) { this.state.leftOut = this.inner.lastLeftOut; await this.saveState(); }
     const after = await this.head();
     if (after !== before) await this.syncView(before, after);
     await this.noteOverLimit(r.oversize);
     return { commit: r.commit, oversize: r.oversize, held: this.heldNow };
+  }
+
+  /** Is this path at or under a name that is left out here (a link, a nested repository)? Nothing is written or removed there. */
+  private leftOutHere(rel: string): boolean { return (this.state.leftOut ?? []).some((l) => rel === l.path || rel.startsWith(`${l.path}/`)); }
+  /** Files another device sent while something left out stood at their name: written once it is gone. WHY before the save: a file that is in the history and not in the folder would be saved as deleted,
+   *  and deleted on every other device. */
+  private async writeWithheld(): Promise<void> {
+    await this.loadState();
+    const waiting = this.state.withheld ?? []; if (waiting.length === 0) return;
+    const head = await this.head(); if (!head) return;
+    const entries = await this.hist.treeEntries(head);
+    const still: string[] = [];
+    for (const rel of waiting) {
+      const e = entries.get(rel); if (!e) continue;
+      if (await this.blockedOnDisk(rel)) { still.push(rel); continue; }
+      const st = await this.lstatOrNull(path.join(this.root, rel));
+      if (st?.isFile() && (await this.blobIdOfFile(path.join(this.root, rel))) !== e.oid) {
+        // the person put their own file here since: both are kept
+        await fs.promises.rename(path.join(this.root, rel), path.join(this.root, await this.freeCopyPath(rel)));
+      } else if (st && !st.isFile()) { still.push(rel); continue; }
+      await this.writeBlob(rel, e.oid, e.mode);
+    }
+    this.state.withheld = still; await this.saveState();
+  }
+  private async blockedOnDisk(rel: string): Promise<boolean> {
+    const parts = rel.split('/');
+    for (let i = 1; i <= parts.length; i++) {
+      const prefix = parts.slice(0, i).join('/');
+      const st = await this.lstatOrNull(path.join(this.root, prefix));
+      if (!st) return false;
+      if (st.isSymbolicLink()) return true;
+      if (this.leftOutHere(prefix) && st.isDirectory() && (await this.lstatOrNull(path.join(this.root, prefix, '.git')))) return true;
+    }
+    return false;
   }
 
   private mergeBlockedSince: number | null = null;
@@ -497,7 +547,9 @@ export class MeshProject {
   private async massDeleteBrake(head: string | null): Promise<number> {
     if (!head) return 0;
     const names = async (args: string[]): Promise<number> => (await this.sgit.run(args, { workTree: this.root })).out.split('\0').filter(Boolean).length;
-    const deleted = await names(['diff', '--name-only', '--diff-filter=D', '-z', head]);
+    await this.loadState();
+    // (a file under a left-out name is not saved as deleted, so it does not count)
+    const deleted = (await this.sgit.run(['diff', '--name-only', '--diff-filter=D', '-z', head], { workTree: this.root })).out.split('\0').filter((p) => p && !this.leftOutHere(p)).length;
     if (deleted <= 20) { this.brake = null; return 0; }
     const total = await names(['ls-tree', '-r', '--name-only', '-z', head]);
     if (deleted * 2 <= total) { this.brake = null; return 0; }
@@ -542,18 +594,18 @@ export class MeshProject {
     if (!cur) return;
     const curEntries = await this.entriesOf(cur);
     const prevEntries = await this.entriesOf(prev);
-    const hiddenCur = hiddenCopies(curEntries);
-    const hiddenPrev = hiddenCopies(prevEntries);
+    const hiddenCur = new Set([...hiddenCopies(curEntries)].filter((p) => !this.neverHere(p)));
+    const hiddenPrev = new Set([...hiddenCopies(prevEntries)].filter((p) => !this.neverHere(p)));
     const scan = await this.ownScanOf(cur);
     // WHY the old blob too: an update can change a copy AND make it a duplicate in one step. The file on disk then still holds the OLD text, which
     // matches neither the new bytes nor "unchanged", so comparing with the new blob alone left a stale file that no later check could see (the file is
     // skip-worktree, so `status` is silent): heads equal, status clean, folders different (seed 4002)
     for (const p of hiddenCur) { if (!(await this.removeIfUnchanged(p, curEntries.get(p)!)) && prevEntries.has(p)) await this.removeIfUnchanged(p, prevEntries.get(p)!); }
     for (const p of hiddenPrev) {
-      if (hiddenCur.has(p) || !curEntries.has(p) || scan.dropped.includes(p)) continue;
+      if (hiddenCur.has(p) || !curEntries.has(p) || scan.dropped.includes(p) || this.neverHere(p) || this.leftOutHere(p)) continue;
       if (!(await this.lstatOrNull(path.join(this.root, p)))) await this.writeBlob(p, curEntries.get(p)!, (await this.hist.treeEntries(cur)).get(p)!.mode);
     }
-    const skip = [...new Set([...hiddenCur, ...scan.dropped])].filter((p) => curEntries.has(p));
+    const skip = [...new Set([...hiddenCur, ...scan.dropped, ...scan.unwritable])].filter((p) => curEntries.has(p));
     // clear the mark first for paths that are visible again, so a stale mark never hides a real edit
     if (skip.length) await this.sgit.run(['update-index', '--skip-worktree', '-z', '--stdin'], { input: skip.join('\0') + '\0' });
     const unmark = [...hiddenPrev, ...(prev ? (await this.ownScanOf(prev)).dropped : [])].filter((p) => !skip.includes(p) && curEntries.has(p));
@@ -604,6 +656,7 @@ export class MeshProject {
   private tmpCounter = 0;
   /** Write one blob into the folder atomically: temp file in our own folder (same file system), then rename. */
   private async writeBlob(rel: string, oid: string, mode: string): Promise<void> {
+    await this.assertPlainPath(rel); // WHY here and not only at the callers: one caller (a copy coming back into view) did not check, and a link would send the write outside the project
     const bytes = (await this.sgit.bytes(['cat-file', 'blob', oid])).out;
     const tmpDir = path.join(this.meshDir, 'tmp');
     await this.rootStill(); await this.gone(() => ensureDirOne(tmpDir));
@@ -650,7 +703,7 @@ export class MeshProject {
     if (need <= SMALL_UPDATE_BYTES) return true;
     const free = await (this.o.freeBytes ?? freeBytesNear)(this.root).catch(() => Number.POSITIVE_INFINITY /* benign: free space cannot be read, so the write itself reports a full disk */);
     if (need + KEEP_FREE_BYTES <= free) { this.warnedNoRoom = null; return true; }
-    if (this.warnedNoRoom !== to) { this.warnedNoRoom = to; this.emit({ type: 'blocked', project: this.o.projectId, why: `not enough room on this device for the incoming files (${Math.ceil(need / 1048576)} MB)` }); }
+    if (this.warnedNoRoom !== to) { this.warnedNoRoom = to; this.emit({ type: 'blocked', project: this.o.projectId, noRoom: true, why: `not enough room on this device for the incoming files (${formatMbWhole(need)})` }); }
     return false;
   }
   private warnedNoRoom: string | null = null;
@@ -660,18 +713,25 @@ export class MeshProject {
     const toTree = (await this.hist.meta(to)).tree;
     const toEntries = await this.hist.treeEntries(to);
     const scan = await this.ownScanOf(to);
-    const skip = new Set([...scan.dropped, ...hiddenCopies(new Map([...toEntries].map(([p, e]) => [p, e.oid])))]);
+    const skip = new Set([...scan.dropped, ...scan.unwritable, ...hiddenCopies(new Map([...toEntries].map(([p, e]) => [p, e.oid])))]);
     const raw = (await this.sgit.run(['diff-tree', '-r', '--raw', '-z', '--no-renames', fromTree, toTree])).out.split('\0');
     const changes: Array<{ path: string; base: string | null; next: { oid: string; mode: string } | null }> = [];
+    const withheld = new Set(this.state.withheld ?? []);
     for (let i = 0; i + 1 < raw.length; i += 2) {
       if (!raw[i]) break;
       const f = raw[i].slice(1).split(' ');
-      changes.push({ path: raw[i + 1], base: /^0+$/.test(f[2]) ? null : f[2], next: /^0+$/.test(f[3]) ? null : { mode: f[1], oid: f[3] } });
+      const gone = /^0+$/.test(f[3]);
+      // a link or repository entry (only an older history holds one) leaving the history: what is in the folder under that name is left as it is
+      if (gone && (f[0] === '120000' || f[0] === '160000')) continue;
+      // WHY nothing at all at a left-out name: what is there stays as it is; what arrived for it is written when the name is free
+      if (this.leftOutHere(raw[i + 1])) { if (gone) withheld.delete(raw[i + 1]); else withheld.add(raw[i + 1]); continue; }
+      changes.push({ path: raw[i + 1], base: /^0+$/.test(f[2]) ? null : f[2], next: gone ? null : { mode: f[1], oid: f[3] } });
     }
+    if (withheld.size || this.state.withheld?.length) { this.state.withheld = [...withheld]; await this.saveState(); }
     const copies: string[] = []; const keptLocal: string[] = [];
     // deletions first: a file that the merge turns into a folder (or the reverse) must be gone before the new path can be written
     for (const c of changes) {
-      if (skip.has(c.path) || c.next !== null) continue;
+      if (skip.has(c.path) || this.neverHere(c.path) || c.next !== null) continue;
       await this.assertPlainPath(c.path);
       const full = path.join(this.root, c.path);
       const st = await this.lstatOrNull(full);
@@ -707,7 +767,7 @@ export class MeshProject {
     this.o.crash?.('apply:after-ref');
     this.viewHead = undefined;
     await this.syncView(from, to);
-    await this.verifyFolder(new Set([...keptLocal, ...copies]), new Set(hiddenCopies(new Map([...toEntries].map(([p, e]) => [p, e.oid])))));
+    await this.verifyFolder(new Set([...keptLocal, ...copies, ...withheld]), new Set(hiddenCopies(new Map([...toEntries].map(([p, e]) => [p, e.oid])))));
     await fs.promises.rm(this.journalFile(), { force: true });
     if (keptLocal.length) this.emit({ type: 'kept-local', project: this.o.projectId, paths: keptLocal });
     await this.noteLeftSync(from, to);
@@ -720,7 +780,7 @@ export class MeshProject {
   private async verifyFolder(allowed: Set<string>, hidden: Set<string>): Promise<void> {
     const st = (await this.sgit.run(['status', '--porcelain', '-z', '--no-renames', '--untracked-files=no'], { workTree: this.root })).out.split('\0').filter(Boolean);
     const bad = new Set(st.map((l) => l.slice(3)).filter((p) => !allowed.has(p)));
-    for (const p of hidden) if (await this.lstatOrNull(path.join(this.root, p))) bad.add(p);
+    for (const p of hidden) if (!this.neverHere(p) && await this.lstatOrNull(path.join(this.root, p))) bad.add(p);
     if (bad.size) this.emit({ type: 'folder-mismatch', project: this.o.projectId, paths: [...bad].sort().slice(0, 50) });
   }
 
@@ -1054,11 +1114,11 @@ export class MeshProject {
     this.state.peerHeads = {}; this.unheldTips.clear(); await this.saveState(); this.noteAttention('history-rebuilt'); }
 
   /** Refusals and divergences, for a screen to show. */
-  async status(): Promise<{ refused: Record<string, string>; diverged: Record<string, string>; head: string | null; peers: Record<string, string>; attention: Array<{ reason: string; path?: string; device?: string; at: number }> }> {
+  async status(): Promise<{ refused: Record<string, string>; diverged: Record<string, string>; head: string | null; peers: Record<string, string>; attention: Array<{ reason: string; path?: string; device?: string; at: number }>; leftOut: LeftOut[] }> {
     await this.loadState();
     return {
       refused: { ...this.state.refused }, diverged: { ...this.state.diverged }, head: await this.head(), peers: { ...this.state.peerHeads },
-      attention: [...this.attention.values()],
+      attention: [...this.attention.values()], leftOut: [...(this.state.leftOut ?? [])],
     };
   }
 
@@ -1454,7 +1514,8 @@ export class MeshProject {
       const head = await this.head();
       const refused = seen.find((e) => e.type === 'refused' || e.type === 'diverged' || e.type === 'blocked');
       const dirty = head ? await this.dirtyFiles() : [];
-      return { head, refused: refused ? (refused.type === 'refused' ? `unsafe: ${refused.issues[0]?.code ?? ''}` : refused.type) : null, dirty };
+      // WHY no-room by itself: the caller tells the person why the copy failed, and "out of room" must not read as "unsafe files"
+      return { head, refused: refused ? (refused.type === 'refused' ? `unsafe: ${refused.issues[0]?.code ?? ''}` : refused.type === 'blocked' && refused.noRoom ? 'no-room' : refused.type) : null, dirty };
     });
   }
 

@@ -67,7 +67,9 @@ export function legacySetIds(entries: readonly SignedEntry[], v: RosterVerifier 
   const hit = memo.get(entries);
   if (hit) return hit;
   const out: Buffer[] = [];
-  if (v) for (const e of entries) {
+  // WHY devices still here are read first: there are only MAX_LEGACY places, and a removed device could otherwise fill them all with made-up ids
+  const ranked = v ? [...entries.filter((e) => !v.removed.has(toHex(e.device))), ...entries.filter((e) => v.removed.has(toHex(e.device)))] : [];
+  if (v) for (const e of ranked) {
     if (e.kind !== 'merge') continue;
     const f = v.facts.get(toHex(e.id));
     // WHY no check on the signer being a member NOW (security review finding 3): an effective `merge` stays effective when its signer is removed later. Whether it is effective at all is the roster's
@@ -138,7 +140,8 @@ export const GATEWAY_MS = 400 * 24 * 3_600_000;
 export function incomingJoins(entries: readonly SignedEntry[], v: RosterVerifier, now: number): string[] {
   const out: string[] = [];
   for (const e of entries) {
-    if (e.kind !== 'join-in' || v.facts.get(toHex(e.id))?.void || now - e.at > IN_PROGRESS_MS) continue;
+    // WHY a removed device's flag is dropped even when the removal had seen it: its time is its own to choose, and a far-future one would hold up every later join
+    if (e.kind !== 'join-in' || v.facts.get(toHex(e.id))?.void || v.removed.has(toHex(e.device)) || now - e.at > IN_PROGRESS_MS) continue;
     try {
       const joiner = Buffer.from(asBytes((asMap(e.body, 'join-in body') as { joiner: unknown }).joiner, 'joiner', 16));
       const done = entries.some((m) => m.kind === 'merge' && m.device.equals(joiner) && !v.facts.get(toHex(m.id))?.void);

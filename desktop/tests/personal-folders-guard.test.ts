@@ -41,8 +41,13 @@ describe('every folder the app keeps in Personal is listed', () => {
   });
 
   it('a listed folder is kept out however it is spelled; the person\'s own are not', () => {
-    for (const f of APP_PERSONAL_FOLDERS) for (const p of [`${f}/x`, `${f.toUpperCase()}/x`, `${f.toLowerCase()}./x`, f]) expect(isAppPersonalPath(p), p).toBe(true);
-    for (const p of ['.youcoded/x', '.hidden/x', '.note', 'CONVER~1/x']) expect(isAppPersonalPath(p), p).toBe(true);
-    for (const p of ['notes.txt', 'Recipes/soup.md', 'work/Tags/a', 'Conversations about dinner.txt', '.gitignore']) expect(isAppPersonalPath(p), p).toBe(false);
+    const id = '0b8f3e52-6c1e-4f0a-9d57-3a1c2e4b0001';
+    const own: Record<string, string> = { ConversationNames: 'x', Tags: `tag_${id}.json`, ProjectSync: 'x', Pages: 'x', Devices: `${id} (from Laptop, 2026-10-05).json`, Leases: `${id}.json`, Handoffs: `claude/${id}.json`, Conversations: `native/transcripts/work/${id}.jsonl` };
+    for (const f of APP_PERSONAL_FOLDERS) for (const d of [f, f.toUpperCase(), `${f.toLowerCase()}.`]) expect(isAppPersonalPath(`${d}/${own[f]}`), `${d}/${own[f]}`).toBe(true);
+    for (const p of [`Conversations/claude/${id}.json`, `conversations/Claude/${id.toUpperCase()}.json.12.3.tmp`, `CONVER~1/claude/${id}.json`]) expect(isAppPersonalPath(p), p).toBe(true);
+    // a person's own folder of the same name
+    for (const p of ['Leases/flat 2.pdf', 'Leases', 'Tags/holiday.jpg', 'Devices/router.md', `Devices/old/${id}.json`, 'Pages of my novel/1.md', 'Handoffs/monday.md', 'Handoffs/claude/notes.md', 'Conversations/with mum.txt', 'Conversations/claude/ideas.md', `Recipes/Leases/${id}.json`]) expect(isAppPersonalPath(p), p).toBe(false);
+    for (const p of ['.youcoded/x', '.YouCoded./x', '.git/config', '.DS_Store', '._photo.jpg', '.Trash-1000/x', 'YOUCOD~1/x']) expect(isAppPersonalPath(p), p).toBe(true);
+    for (const p of ['notes.txt', 'Recipes/soup.md', 'work/Tags/a', 'Conversations about dinner.txt', '.gitignore', '.obsidian/app.json', '.hidden', '.youcoded-notes']) expect(isAppPersonalPath(p), p).toBe(false);
   });
 });

@@ -55,7 +55,6 @@ async function decide(i: SwitchBootInput): Promise<Ctx> {
         case 'start-mesh': return hooks.startMesh?.();
         case 'stop-mesh': return hooks.stopMesh?.();
         case 'run-import': return hooks.runImport ? hooks.runImport() : { ok: false, reason: 'the Mesh has not started' };
-        case 'export-store-to-old': return { ok: false, reason: 'writing the chats back to the old folders is not connected yet' };
       }
     },
   };

@@ -27,12 +27,15 @@ const githubSyncOn = (): void => { const f = path.join(home, '.claude', 'toolkit
 const savedPhase = async (d: string): Promise<Phase | null> => (await new FileSwitchStorage(phaseDir(d)).load()).state?.phase ?? null;
 /** Put the device in a saved phase by walking the real machine with do-nothing effects. */
 async function seed(d: string, events: SwitchEvent[]): Promise<void> {
-  const drv = new SwitchDriver(new FileSwitchStorage(phaseDir(d)), { run: async (a) => (a === 'run-last-sync' || a === 'run-import' || a === 'export-store-to-old' ? { ok: true as const } : undefined) });
+  const drv = new SwitchDriver(new FileSwitchStorage(phaseDir(d)), { run: async (a) => (a === 'run-last-sync' || a === 'run-import' ? { ok: true as const } : undefined) });
   await drv.load(); for (const e of events) await drv.begin(e);
 }
 const boot = (d: string) => startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
 const meshRuns = (): boolean => activeMeshUi() !== null;
 
+// WHY a named budget and not the 30 s default: honest work, a long chain of real disk operations with nothing to wait on (3 s; a real start that imports 40 chats with the
+// computer at load 60), but past its old limit inside the full run (2026-12-22), which piles many test workers on top of that. Only a hang should reach it.
+const BOOT_WITH_CHATS_BUDGET_MS = 180_000;
 describe('the switch-over start-up', () => {
   it('with the Mesh switch off, nothing is read but the one file, nothing is written, and old sync is left exactly as it was', async () => {
     const d = tmp('profile-');
@@ -74,7 +77,7 @@ describe('the switch-over start-up', () => {
     const lines = logged.mock.calls.map((c) => String(c[2]));
     expect(lines.filter((l) => l === 'host-duty-failed' || l === 'control-step-failed')).toEqual([]);
     expect(reported.mock.calls.filter(([r]) => ['mesh.service', 'mesh.roster'].includes(String((r as { where?: string }).where)))).toEqual([]);
-  });
+  }, BOOT_WITH_CHATS_BUDGET_MS);
 
   it('a Mesh that cannot start on a device still on old sync saves nothing and leaves old sync running', async () => {
     const d = tmp('profile-'); switchOn(d);
@@ -105,8 +108,6 @@ describe('the switch-over start-up', () => {
     ['old', []], ['finishing-old', [{ type: 'update-arrived' }]], ['old-stopped', [{ type: 'update-arrived' }, { type: 'last-sync-ok' }]],
     ['importing', [{ type: 'update-arrived' }, { type: 'last-sync-ok' }, { type: 'old-off-confirmed' }]],
     ['mesh', [{ type: 'update-arrived' }, { type: 'last-sync-ok' }, { type: 'old-off-confirmed' }, { type: 'import-done' }]],
-    ['rolling-back', [{ type: 'update-arrived' }, { type: 'last-sync-ok' }, { type: 'old-off-confirmed' }, { type: 'import-done' }, { type: 'rollback' }]],
-    ['rolled-back', [{ type: 'update-arrived' }, { type: 'last-sync-ok' }, { type: 'old-off-confirmed' }, { type: 'import-done' }, { type: 'rollback' }, { type: 'export-done' }]],
   ];
   for (const [name, events] of WALK) {
     it(`started from the saved phase ${name}, at most one side runs and it is the side the phase allows`, async () => {

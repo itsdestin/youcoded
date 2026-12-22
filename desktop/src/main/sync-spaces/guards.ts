@@ -25,14 +25,10 @@ const NEVER_SYNC: string[] = [
 // Spec §8 default ignore set: build junk + secrets. gitignore syntax — written
 // into each hidden repo's info/exclude (never into the user's tree).
 export const DEFAULT_IGNORES: string[] = [
-  // Leases/ — ephemeral session-holder heartbeats, rewritten every 30s per open
-  // session (lease-client RENEW_MS). They are NOT user data and must never be
-  // versioned: while they lived in the space, 93% of every file-change in the
-  // real Personal repo was a lease renew — 30k commits / 673 MB, which starved
-  // real conversation syncs badly enough that a device fell 3 days behind and
-  // could not catch up (2026-07-30). The writer now targets userData; this entry
-  // is the belt-and-braces guard for legacy dirs and any future stray writer.
-  'Leases/',
+  // Leases/<session id>.json — ephemeral session-holder heartbeats, rewritten every 30s per open session (lease-client RENEW_MS). NOT user data: while they were versioned, 93% of every file-change in the
+  // real Personal repo was a lease renew (30k commits / 673 MB; a device fell 3 days behind, 2026-07-30). The writer now targets userData; this keeps out legacy files and any stray writer.
+  // WHY by the app's own file shape at its own place and not the folder's name: a person's own "Leases" folder (rental papers) must sync.
+  `/Leases/${[8, 4, 4, 4, 12].map((n) => '[0-9a-f]'.repeat(n)).join('-')}*`,
   'node_modules/', '.git/', '.youcoded/', 'dist/', 'build/', 'out/', 'target/',
   '.venv/', 'venv/', '__pycache__/', '.pytest_cache/', '.gradle/',
   '.DS_Store', 'Thumbs.db', 'desktop.ini',
@@ -82,7 +78,10 @@ function matchesAny(relPath: string, patterns: string[], isDirectory = true): bo
   const segments = relPath.split(/[\\/]/).filter(Boolean);
   const base = segments[segments.length - 1] ?? '';
   for (const pattern of patterns) {
-    if (pattern.endsWith('/')) {
+    if (pattern.startsWith('/')) {
+      // one place from the top of the folder, as git reads it: `[..]` as written, `*` within one name
+      if (new RegExp(`^${pattern.slice(1).split('*').join('[^/]*')}$`).test(segments.join('/'))) return true;
+    } else if (pattern.endsWith('/')) {
       const dir = pattern.slice(0, -1);
       // WHY: a trailing-slash pattern matches folders only, so a plain FILE
       // named 'build' or 'target' must not be treated as ignored (sync and the

@@ -147,6 +147,8 @@ function makeTransport(backup = false): GitTransport {
     // WHY its own repository for the backup (switch-over, old and new never share files): the Mesh keeps each project's history in `.youcoded/sync.git` and moves its `main` there; the old engine commits,
     // resets and moves `main` in the same place, so a push-only backup running there would have changed the Mesh's own history. The backup keeps to `backup.git`; it only READS the project's files.
     ...(backup ? { gitDirName: 'backup.git' } : {}),
+    // WHY only the two-way sync: it runs again only when the Mesh no longer does (the Mesh switched off); the backup never writes the Mesh's history
+    takeBackFromMesh: !backup,
     deviceName: selfDeviceName(), // the phone's real name, not "localhost" (device-registry)
     getAuthToken: async () => {
       try { return (await getGithubClient()?.getToken())?.token ?? null; }
@@ -295,7 +297,7 @@ export function oldTwoWaySyncActive(): boolean { return (!oldPullOff || oldEngin
 // so the Mesh's claim check never says "unclaimed" while old files and history are still being written.
 let oldEngineStopping = false;
 /** Switch the old pull off (engine, hub and lease wiring stopped; chat mirror stopped) or back on (engine restarted when GitHub sync is on). The daily backup is left running. */
-// WHY a note for rollback (not wired yet): `setOldSyncPullOff(false)` MUST stop a push-only backup engine before old two-way sync starts again (two engines on one repository, one pushing a
+// WHY: `setOldSyncPullOff(false)` MUST stop a push-only backup engine before old two-way sync starts again (two engines on one repository, one pushing a
 // backup branch and one syncing `main`, would fight). The `else` branch below does that when the engine it finds was the backup one.
 export async function setOldSyncPullOff(off: boolean, backupPush = false): Promise<void> {
   const wasBackup = backupMode;

@@ -10,7 +10,7 @@ import { decode, encode } from './cbor';
 import { FrameReceiver, FrameSender } from './frames';
 import { generateIdentity, setIdFor, type DeviceIdentity } from './identity';
 import { LABEL, sha256, toHex } from './bytes';
-import { MAX_SEEN, makeAddEntry, makeGenesisEntry, makeRenameEntry, seenForNextEntry, verifyRosterLog, type SignedEntry } from './roster';
+import { MAX_SEEN, makeAddEntry, makeGenesisEntry, makeRemoveEntry, makeRenameEntry, seenForNextEntry, verifyRosterLog, type SignedEntry } from './roster';
 import { newSetSecret } from './keys';
 import { MeshCryptoError } from './errors';
 
@@ -105,6 +105,28 @@ describe('typed code, honest devices, a recording pipe', () => {
     const wire = sender.seal({ secret: state.secrets.get(1) as Uint8Array, gen: 1, group: 'chat:x', kind: 'lines', body: { ok: 1 } });
     const rx = new FrameReceiver({ setId: N.result.setId, secretFor: (g) => N.result?.ok ? N.result.secrets.get(g) : undefined, signKeyFor: (d) => (N.result?.ok ? N.result.devices.get(toHex(d))?.signKey : undefined) });
     expect((rx.open(wire).body as { ok: number }).ok).toBe(1);
+  });
+  it('a set that keeps more than 256 secrets can still take a new device', () => {
+    const big = makeSet();
+    for (let g = 2; g <= 300; g++) (big.state.secrets as Map<number, Buffer>).set(g, newSetSecret());
+    const n = newDev(big.E.openInvite());
+    pipeRun(big.E, n);
+    expect(n.result?.ok && n.result.secrets.size).toBe(300);
+  });
+  // WHY: the welcome's device list was checked for who is on it, not for who has been removed from it
+  it('a welcome from a device that the list shows as removed is refused', () => {
+    const A = generateIdentity(); const B = generateIdentity(); const N = generateIdentity(); const setId = setIdFor(A.signKey);
+    const info = (d: DeviceIdentity, name: string) => ({ name, platform: 'linux', signKey: d.signKey, agreeKey: d.agreeKey });
+    const g = makeGenesisEntry(A, 'A', 'linux', 1);
+    const addB = makeAddEntry(A, info(B, 'B'), [g.id], 2);
+    const addN = makeAddEntry(A, info(N, 'N'), [addB.id], 3);
+    const gone = makeRemoveEntry(A, B.deviceId, [addN.id], 4);
+    // N is already on the list (a pairing whose welcome was lost), so the host adds nothing and hands the list over as it stands
+    const E = new Existing(B, { setId, secrets: new Map([[1, newSetSecret()]]), roster: [g, addB, addN, gone] }, { onAddPrompt: () => true, onAdded: () => undefined });
+    const inv = E.openInvite();
+    const n = new NewDevice(N, { room: inv.room, secret: inv.secret }, { name: 'N', platform: 'linux' });
+    pipeRun(E, n);
+    expect(n.result).toMatchObject({ ok: false, why: 'welcome shows a removed device' });
   });
   it('the recording pipe saw none of: the device name, the code, the set secret', () => {
     const seen = Buffer.concat(log.map((l) => l.bytes));
@@ -207,11 +229,15 @@ describe('online guessing: the code burns after 3 failures counted on E', () => 
     second.forEach(({ tag, r }) => r.forEach((m) => E.onMessage(tag, m)));
     expect(E.evaluatedCount).toBeLessThanOrEqual(MAX_FAILURES);
   });
-  it('connections beyond the cap get "busy" and cost no guess', () => {
+  // WHY not "busy": connections that never go further cost their sender nothing, and they shut the real device out for a minute at a time
+  it('connections that never confirm make room for a new one, oldest first, and cost no guess', () => {
     const { E } = makeSet();
     const inv = E.openInvite();
     const answers = Array.from({ length: MAX_CONNECTIONS + 4 }, (_, i) => E.onMessage('c' + i, newDev(inv).start()));
-    expect(answers.filter((a) => tOf(a[0]) === 'busy')).toHaveLength(4);
+    expect(answers.filter((a) => tOf(a[0]) === 'pake2')).toHaveLength(MAX_CONNECTIONS + 4);
+    const honest = newDev(inv);
+    pipeRun(E, honest);
+    expect(honest.result?.ok).toBe(true);
     expect(E.failureCount).toBe(0);
   });
   it('a full man in the middle with guessed codes: E counts 1 failure, N is left waiting and has revealed nothing', () => {

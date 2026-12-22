@@ -111,9 +111,12 @@ describe('convergence', () => {
 });
 
 describe('not-a-prefix exactly when bytes differ', () => {
-  it('random overlapping appends: equal bytes -> ok, any differing overlapped byte -> not-a-prefix and nothing changes', async () => {
-    let differ = 0; let same = 0;
-    for (const seed of SEEDS) {
+  // WHY in slices of ten seeds, not one test: one long loop outgrew its limit twice (120 s, then 300 s inside the full run on 2026-12-22). Same
+  // seeds, same checks on every append; the "both kinds happened often enough" counts are still taken over all of them, in the last test.
+  let differ = 0; let same = 0;
+  const slices = Array.from({ length: Math.ceil(SEEDS.length / 10) }, (_, i) => SEEDS.slice(i * 10, i * 10 + 10));
+  it.each(slices.map((seeds, i) => [i + 1, slices.length, seeds] as const))('random overlapping appends (slice %i of %i): equal bytes -> ok, any differing overlapped byte -> not-a-prefix and nothing changes', async (_i, _n, seeds) => {
+    for (const seed of seeds) {
       const rand = rng(1000 + seed);
       const lines = randomLines(rand, 40);
       const t = await tmpRoot();
@@ -146,8 +149,10 @@ describe('not-a-prefix exactly when bytes differ', () => {
         await s.close();
       } finally { await t.cleanup(); }
     }
+  }, 300_000); // only a hang should reach it: all forty seeds together are ~5 s alone
+  it('those slices met both equal and differing overlaps often enough to mean something', () => {
     expect(differ).toBeGreaterThan(50); expect(same).toBeGreaterThan(50);
-  }, 300_000); // WHY 300_000: ~5 s alone, but it overran 120 s at load 50 on 32 threads (2026-11-25); only a hang should reach it
+  });
 });
 
 describe('adapter + store round trip is byte for byte', () => {

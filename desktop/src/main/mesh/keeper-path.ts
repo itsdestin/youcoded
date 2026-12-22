@@ -53,12 +53,17 @@ const ackMessage = (id: Buffer, group: string, wireHash: Buffer, result: number,
 };
 const sha = (b: Uint8Array): Buffer => createHash('sha256').update(b).digest();
 
+/** How many offers from one device may wait their turn. WHY a limit: each waiting one holds its whole frame (up to 1 MiB), and the relay decides how many arrive. One dropped
+ *  here is not acknowledged, so its sender counts it as not delivered and it goes the ordinary way. */
+export const MAX_QUEUED_OFFERS = 64;
+
 export class KeeperPath {
   readonly #o: KeeperPathOptions;
   #accept: Accept | null = null;
   readonly #pending = new Map<string, { to: string; group: string; hash: Buffer; done: (ok: boolean) => void }>();
   /** Per offering device: the chain that keeps its offers in arrival order. */
   readonly #chains = new Map<string, Promise<void>>();
+  readonly #queued = new Map<string, number>();
   constructor(o: KeeperPathOptions) {
     this.#o = o;
     o.relay.onPass((group, from, frame) => { if (group === OFFER_GROUP) this.handle(from, frame); });
@@ -88,10 +93,13 @@ export class KeeperPath {
   handle(fromHex: string, p: Buffer): void {
     if (p.length < 10) return;
     if (p[0] === 1) {
+      const waiting = this.#queued.get(fromHex) ?? 0;
+      if (waiting >= MAX_QUEUED_OFFERS) return;
+      this.#queued.set(fromHex, waiting + 1);
       const prev = this.#chains.get(fromHex) ?? Promise.resolve();
       const next = prev.then(() => this.onOffer(fromHex, p)).catch(() => { this.#o.log?.('offer-handler-failed'); });
       this.#chains.set(fromHex, next);
-      void next.finally(() => { if (this.#chains.get(fromHex) === next) this.#chains.delete(fromHex); });
+      void next.finally(() => { this.#queued.set(fromHex, (this.#queued.get(fromHex) ?? 1) - 1); if (this.#chains.get(fromHex) === next) { this.#chains.delete(fromHex); this.#queued.delete(fromHex); } });
     } else if (p[0] === 2 && p.length === 1 + 8 + 1 + 64) this.onAck(fromHex, p);
   }
   private async onOffer(fromHex: string, p: Buffer): Promise<void> {

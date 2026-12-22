@@ -87,6 +87,9 @@ export class CarrierGit {
       '-c', 'diff.external=', '-c', 'core.autocrlf=false', '-c', 'core.symlinks=false',
       '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', '-c', 'core.untrackedCache=false',
       '-c', 'core.fsync=committed', '-c', 'core.fsyncMethod=batch',
+      // WHY off on Windows only: git there refuses to put a name Windows cannot write into the index at all, which would refuse the whole update again. The files are still
+      // never written (skip-worktree), and the names this guard exists for (.git look-alikes) are refused by inbound.ts before git sees them.
+      ...(process.platform === 'win32' ? ['-c', 'core.protectNTFS=false'] : []),
       '-c', 'transfer.fsckObjects=true', '-c', 'fetch.fsckObjects=true', '-c', 'receive.fsckObjects=true',
       ...args,
     ];

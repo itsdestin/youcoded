@@ -1,7 +1,7 @@
 // The keeper path's acknowledgement is signed because the relay that forwards it is assumed hostile: a forged, replayed or misdirected "stored" must never make a sender forget a frame.
 import { describe, expect, it, vi } from 'vitest';
 import { generateIdentity } from '../../src/main/mesh/crypto/identity';
-import { KeeperPath, OFFER_GROUP } from '../../src/main/mesh/keeper-path';
+import { KeeperPath, MAX_QUEUED_OFFERS, OFFER_GROUP } from '../../src/main/mesh/keeper-path';
 import type { Carrier } from '../../src/main/mesh/link';
 import { sealedFrame } from './keeper-path-frames';
 
@@ -81,5 +81,24 @@ describe('keeper path acknowledgement', () => {
     const w = wire(); const A = w.mk(w.a);
     expect(await A.offer(hex(w.b.deviceId), 'g', Buffer.alloc(1 << 20))).toBe(false);
     expect(w.passes.length).toBe(0);
+  });
+});
+
+// WHY: every offer that arrived was queued with its whole frame, however many were already waiting, so a flood of them could take all the memory.
+describe('offers waiting their turn', () => {
+  it('only so many wait per sending device; the rest are dropped without an acknowledgement', async () => {
+    const w = wire(); const A = w.mk(w.a); const B = w.mk(w.b);
+    let release!: () => void; const gate = new Promise<void>((r) => { release = r; });
+    let judged = 0; B.setAcceptor(async () => { await gate; judged++; return true; });
+    void A.offer(hex(w.b.deviceId), 'g', sealedFrame('g'));
+    for (let i = 0; i < 500; i++) w.deliver(w.passes[0]);
+    release();
+    await vi.waitFor(() => expect(judged).toBeGreaterThanOrEqual(MAX_QUEUED_OFFERS), { interval: 5 });
+    // settle: what follows is that NOTHING more gets judged, and a dropped offer sends no signal to wait for
+    await new Promise((r) => setTimeout(r, 100));
+    expect(judged).toBe(MAX_QUEUED_OFFERS);
+    // and the queue is free again afterwards
+    w.deliver(w.passes[0]);
+    await vi.waitFor(() => expect(judged).toBe(MAX_QUEUED_OFFERS + 1), { interval: 5 });
   });
 });

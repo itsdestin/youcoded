@@ -37,8 +37,8 @@ const mesh = (f) => require(path.join(root, 'src/main/mesh', f));
     const state = { setId, secrets: new Map([[1, K.newSetSecret()]]), roster: [R.makeGenesisEntry(id, 'Desktop', 'linux', 1)] };
     const prompts = [];
     const E = new P.Existing(id, state, { onAddPrompt: (info) => { prompts.push(info); return true; }, onAdded: () => {} });
-    const inv = E.openInvite('code');
-    const N = new P.NewDevice(I.generateIdentity(), { room: inv.room, secret: inv.secret }, 'code', { name: 'Phone', platform: 'android' });
+    const inv = E.openInvite();
+    const N = new P.NewDevice(I.generateIdentity(), { room: inv.room, secret: inv.secret }, { name: 'Phone', platform: 'android' });
     const q = [{ dir: 'N2E', bytes: N.start() }];
     for (let i = 0; q.length && i < 200; i++) { const it = q.shift(); if (it.dir === 'N2E') for (const r of E.onMessage('n1', it.bytes)) q.push({ dir: 'E2N', bytes: r }); else for (const r of N.onMessage(it.bytes)) q.push({ dir: 'N2E', bytes: r }); }
     if (!N.result || !N.result.ok) throw new Error('pairing did not finish: ' + JSON.stringify(N.result));

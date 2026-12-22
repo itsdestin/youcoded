@@ -13,7 +13,8 @@
 //   too-big           a file over the 50 MiB sync cap (the cap applies on IMPORT, not only on staging).
 //   too-many/too-deep the tree has more entries or deeper folders than a project this app would ever send.
 //   collision         two entries that the user's file system would treat as one name (only when the platform folds names).
-//   (kept, not refused) never-sync paths are DROPPED (stay in history, never written) and "executes" paths are HELD for confirmation: see classify().
+//   (kept, not refused) never-sync paths are DROPPED (stay in history, never written), and so are, on Windows only, names Windows cannot write. "executes" paths are only
+//                     listed: since 2026-12-11 files from a paired device are applied without asking.
 import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES, isNeverSyncPath } from '../../sync-spaces/guards';
 
 type IssueCode = 'unsafe-name' | 'link' | 'too-big' | 'too-many' | 'too-deep' | 'collision';
@@ -49,6 +50,14 @@ const SHORT_YOUCODED = /^youcod~\d+$/;
 // so its only purpose is to plant files where nothing looks (a build folder that a tool then runs).
 const IGNORED_DIRS = new Set(DEFAULT_IGNORES.filter((p) => p.endsWith('/') && !p.includes('*')).map((p) => p.slice(0, -1).toLowerCase()));
 
+// Device names Windows reserves, with or without an extension ("CON", "aux.c").
+const WINDOWS_DEVICE = /^(con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(\..*)?$/i;
+/** A path that is an ordinary file elsewhere but that Windows cannot write under this name. WHY apart from `unsafeNameReason`: refusing the whole update for one such
+ *  file stopped a project syncing on a Windows device for good. Only that file is left out there (kept in the history, never written, never read as deleted). */
+export function windowsCannotWrite(p: string): boolean {
+  return p.split('/').some((c) => /[<>:"|?*\x00-\x1f]/.test(c) || /[. ]$/.test(c) || WINDOWS_DEVICE.test(c));
+}
+
 /** Why this path is unsafe to write, or null. */
 export function unsafeNameReason(p: string): string | null {
   if (p.length === 0) return 'empty path';
@@ -61,7 +70,8 @@ export function unsafeNameReason(p: string): string | null {
     const c = parts[i];
     if (c === '' ) return 'empty folder name';
     if (c === '.' || c === '..') return 'dot folder';
-    if (/^[a-zA-Z]:/.test(c) && i === 0) return 'drive letter';
+    // WHY only a bare "C:": "q: notes.md" is an ordinary name elsewhere (and on Windows it is left out by windowsCannotWrite)
+    if (/^[a-zA-Z]:$/.test(c) && i === 0) return 'drive letter';
     const f = foldComponent(c);
     if (f === '' ) return 'name is only dots, spaces or marks';
     if (f === '.git' || SHORT_GIT.test(f)) return 'names git\'s own folder';
@@ -195,6 +205,8 @@ export interface Scan {
   issues: Issue[];
   /** Paths kept in history and never written to disk (secrets). */
   dropped: string[];
+  /** Paths this device cannot write under their names (Windows); kept in history like `dropped`, listed apart so a screen can say which. */
+  unwritable: string[];
   /** Paths that execute, with the rule that names them. */
   exec: Array<{ path: string; rule: string }>;
 }
@@ -203,6 +215,8 @@ export interface ScanOptions {
   maxFileBytes?: number;
   /** Does the user's file system fold names? Default: Windows and macOS. A test passes true. */
   foldsNames?: boolean;
+  /** Can this device not write some names? Default: Windows. A test passes true. */
+  windowsNames?: boolean;
   /** More paths this device never writes, beside the never-sync list (the app's own folders in the Personal share). */
   keepOut?: (p: string) => boolean;
 }
@@ -211,7 +225,8 @@ export interface ScanOptions {
 export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Scan {
   const max = o.maxFileBytes ?? MAX_SYNC_FILE_BYTES;
   const folds = o.foldsNames ?? (process.platform === 'win32' || process.platform === 'darwin');
-  const issues: Issue[] = []; const dropped: string[] = []; const exec: Scan['exec'] = [];
+  const windows = o.windowsNames ?? process.platform === 'win32';
+  const issues: Issue[] = []; const dropped: string[] = []; const unwritable: string[] = []; const exec: Scan['exec'] = [];
   if (entries.length > MAX_TREE_ENTRIES) issues.push({ code: 'too-many', path: '', detail: `${entries.length} entries` });
   const seen = new Map<string, string>();
   const seenDirs = new Map<string, string>();
@@ -222,6 +237,8 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
     if (e.mode !== '100644' && e.mode !== '100755') { issues.push({ code: 'unsafe-name', path: e.path, detail: `unexpected file mode ${e.mode}` }); continue; }
     if (e.path.split('/').length > MAX_TREE_DEPTH) issues.push({ code: 'too-deep', path: e.path, detail: 'folders nested too deep' });
     if (e.size !== null && e.size > max) issues.push({ code: 'too-big', path: e.path, detail: `${e.size} bytes` });
+    // WHY before the collision check: a file that is never written cannot collide with one that is ("notes." beside "notes"). A secret stays in `dropped`.
+    if (windows && windowsCannotWrite(e.path)) { (neverSyncRule(e.path) || o.keepOut?.(e.path) ? dropped : unwritable).push(e.path); continue; }
     if (folds) {
       const key = e.path.split('/').map(foldComponent).join('/');
       const prior = seen.get(key);
@@ -242,7 +259,7 @@ export function scanTree(entries: readonly TreeEntry[], o: ScanOptions = {}): Sc
     const x = execRule(e.path);
     if (x) exec.push({ path: e.path, rule: x });
   }
-  return { issues, dropped, exec };
+  return { issues, dropped, unwritable, exec };
 }
 
 /** A name for the copy of an entry that cannot be written under its own name: never used to overwrite. */

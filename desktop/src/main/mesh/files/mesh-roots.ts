@@ -61,3 +61,37 @@ export async function hasOriginRemote(root: string): Promise<boolean> {
 
 /** A hidden history at `root` that the older sync made: it has an `origin` remote. (A history with no marker and no remote is only "not known to be mesh's"; the caller decides.) */
 export async function isOlderSyncHistory(root: string): Promise<boolean> { return hasOriginRemote(root); }
+
+/** The newest older-sync history the Mesh set aside in this folder that still knows its GitHub repository (`sync.old-<time>.git`), or null. */
+export async function newestSetAside(root: string): Promise<string | null> {
+  const dir = path.join(root, '.youcoded');
+  const names = (await fs.promises.readdir(dir).catch(() => [] as string[] /* benign: no hidden folder */)).filter((n) => /^sync\.old-\d+\.git$/.test(n)).sort().reverse();
+  for (const name of names) {
+    const config = await fs.promises.readFile(path.join(dir, name, 'config'), 'utf8').catch(() => '' /* benign: not a history */);
+    if (/^\s*\[remote\s+"origin"\]/m.test(config)) return name;
+  }
+  return null;
+}
+
+/**
+ * GOING BACK to the older GitHub sync (the switch-over's rollback, or the Mesh switched off): put the Mesh's history aside and the older one back in its place. WHY: what changed since the switch is then
+ * ordinary edits and deletions against what GitHub last saw. Run on the Mesh's history instead, the older sync would combine two unrelated histories and bring deleted files and old text back.
+ * Nothing is removed. Safe to run again after a stop half way: the Mesh's marker is moved last, and only its presence starts this. A folder the Mesh never took over from the older sync is left alone.
+ */
+export async function takeBackFromMesh(root: string): Promise<boolean> {
+  if (!(await hasMeshMarker(root))) return false;
+  const dir = path.join(root, '.youcoded');
+  const older = await newestSetAside(root);
+  // (no older history but `sync.git` has an origin: a run that stopped after putting it back)
+  if (!older && !(await hasOriginRemote(root))) return false;
+  const aside = path.join(dir, `mesh-aside-${Date.now()}`);
+  await fs.promises.mkdir(aside, { recursive: true });
+  const move = (from: string, to: string): Promise<void> => fs.promises.rename(from, to).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'ENOENT') throw e; });
+  if (older) {
+    await move(path.join(dir, 'mesh-remote.git'), path.join(aside, 'mesh-remote.git'));
+    await move(path.join(dir, 'sync.git'), path.join(aside, 'sync.git'));
+    await fs.promises.rename(path.join(dir, older), path.join(dir, 'sync.git'));
+  }
+  await move(path.join(dir, 'mesh-files'), path.join(aside, 'mesh-files'));
+  return true;
+}

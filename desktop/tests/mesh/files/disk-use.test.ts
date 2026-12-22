@@ -127,7 +127,7 @@ describe('what the borrowing must never allow', () => {
     for (const h of heads) expect(await sync.out(['rev-parse', `refs/mesh-keep/${h}`])).toBe(h);
     await sync.run(['-c', 'gc.pruneExpire=now', 'gc', '--prune=now', '-q']);                 // the harshest cleanup the history could ever get
     await mr.run(['fsck', '--no-dangling']);                                                 // the check area still reads cleanly through its borrowing
-  }, 120_000);
+  }, 300_000 /* WHY: real git repositories, 33 s here at load 60 and past 120 s inside the full run (2026-12-22); only a hang should reach it */);
 
   it('only the app\'s own one-line borrowing is trusted; any other alternates file is refused', async () => {
     const dir = tmp('trust-'); const gd = path.join(dir, '.youcoded', 'mesh-remote.git'); fs.mkdirSync(path.join(gd, 'objects', 'info'), { recursive: true });

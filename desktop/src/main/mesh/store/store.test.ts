@@ -11,6 +11,9 @@ import { realFs, type Fs } from './fsio';
 import { readSideFor, writeSideFor } from './sidefile';
 import { defaultChainSeeds, type ChainSeedFn } from './chain';
 
+// WHY a named budget and not the 30 s default: honest work, a long chain of real disk operations with nothing to wait on (4 s with the
+// computer at load 60), but past its old limit inside the full run (2026-12-22), which piles many test workers on top of that. Only a hang should reach it.
+const MANY_CHATS_BUDGET_MS = 180_000;
 let t: Awaited<ReturnType<typeof tmpRoot>>;
 beforeEach(async () => { t = await tmpRoot(); });
 afterEach(async () => { await t.cleanup(); });
@@ -321,7 +324,7 @@ describe('reply ends, summary, conversation reads', () => {
     await s.close();
     // old rule: one call per line (about 40 x 6 operations per chat); now one ranged read for the lot
     expect(ops / CHATS).toBeLessThan(40);
-  });
+  }, MANY_CHATS_BUDGET_MS);
   it('a chat stored before the line time existed gets it from its last held lines when it is opened', async () => {
     const s = await openWith(t.dir, V(1), { now: () => 1_800_000_000_000 });
     await s.append(V(1), 0, 0, [stamped('2026-02-03T04:05:06.000Z')]);
