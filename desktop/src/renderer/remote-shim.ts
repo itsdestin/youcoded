@@ -2117,6 +2117,7 @@ export function installShim(): void {
       submitApiKey: (key: string, service?: string) => isAndroidLocal() ? invoke('first-run:submit-api-key', { key, service }) : Promise.resolve(),
       cancelAuth: () => isAndroidLocal() ? invoke('first-run:cancel-auth') : Promise.resolve(),
       skip: () => isAndroidLocal() ? invoke('first-run:skip') : Promise.resolve(),
+      continueWithoutGit: () => isAndroidLocal() ? invoke('first-run:continue-without-git') : Promise.resolve(),
       // The band describes the host's first download, which a phone cannot read.
       localSetup: () => Promise.resolve(null),
       connectLocalApp: (_baseUrl: string, _name: string) => Promise.resolve({ ok: false, message: 'Setup runs on the computer itself.' }),

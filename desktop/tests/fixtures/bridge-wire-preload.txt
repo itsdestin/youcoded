@@ -384,6 +384,7 @@ firstRun.cancelAuth | invoke first-run:cancel-auth  | = | = | =
 firstRun.connectLocalApp#0 | invoke first-run:connect-local-app {"baseUrl":"<undefined>","name":"<undefined>"} | = | = | =
 firstRun.connectLocalApp#1 | invoke first-run:connect-local-app {"baseUrl":"s0","name":"s1"} | = | = | =
 firstRun.connectLocalApp#2 | invoke first-run:connect-local-app {"baseUrl":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"name":{"raw":true}} | = | = | =
+firstRun.continueWithoutGit | invoke first-run:continue-without-git  | = | = | =
 firstRun.getState | invoke first-run:state  | = | = | =
 firstRun.localDownload | invoke first-run:local-download  | = | = | =
 firstRun.localSetup | invoke first-run:local-setup  | = | = | =

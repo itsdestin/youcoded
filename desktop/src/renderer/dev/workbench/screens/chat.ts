@@ -189,6 +189,12 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/session-context#antigravity-global', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }] },
   { ...chat('chat/session-context#antigravity-global-lower', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }, { do: 'scroll', dir: 'down', times: 4 }] },
   { ...chat('chat/session-context#antigravity-project', 'dialog'), session: 'wb-2', params: { agyChat: 'context' }, open: [{ do: 'click', target: { role: 'tab', label: 'Project context' } }] },
+  // The every-project file (`?yours=`) and the `.claude` folder lists.
+  ...(['none', 'unreadable', 'short'] as const).map((k) => ({ ...chat(`chat/session-context#yours-${k}`, 'dialog'), session: 'wb-2', params: { yours: k }, open: [{ do: 'click' as const, target: { role: 'tab', label: 'Global context' } }] })),
+  { ...chat('chat/session-context#yours-none-phone', 'dialog', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { yours: 'none' }, open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }] },
+  { ...chat('chat/session-context#folders', 'dialog'), session: 'wb-1', open: [{ do: 'click', target: { role: 'tab', label: 'Global context' } }, { do: 'scroll', dir: 'down', times: 3 }] },
+  { ...chat('chat/session-context#folders-project', 'dialog'), session: 'wb-1', open: [{ do: 'click', target: { role: 'tab', label: 'Project context' } }] },
+  { ...chat('chat/session-context#folders-phone', 'dialog', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, open: [{ do: 'click', target: { role: 'tab', label: 'Project context' } }] },
   chat('chat/quit-sessions', 'dialog'),
   { ...chat('chat/quit-sessions#update', 'dialog'), params: { quitReason: 'update' } },
   // localStorage is unwritten in a fresh photo tab, so every warning is unacknowledged.
