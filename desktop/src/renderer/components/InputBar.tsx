@@ -644,12 +644,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     });
   }, []);
 
-  // External attach-file entry point. Used by the buddy floater's
-  // desktop-capture action — main writes the screenshot to a temp PNG and
-  // pushes the path via BUDDY_ATTACH_FILE; BuddyChat re-dispatches as this
-  // window CustomEvent so InputBar picks it up without prop threading.
-  // The same addFiles path handles it (identical to clipboard-image paste),
-  // so no special-casing for capture vs paste.
+  // The buddy's screenshot arrives as a window event (BuddyChat), so it attaches like a pasted image.
   useEffect(() => {
     const listener = (e: Event) => {
       const detail = (e as CustomEvent<{ filePath?: string }>).detail;
