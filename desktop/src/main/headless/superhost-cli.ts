@@ -154,23 +154,33 @@ async function isUp(c: CliEnv, sock: string): Promise<PairTarget | null> {
 /** What the start-at-login unit runs, and what setup runs for itself: the same program, launcher and settings. */
 const superHostCommand = (layout: AppImageLayout, userData: string): StartCommand => ({ exec: layout.exec, args: [layout.launcher, 'start'], env: { ELECTRON_RUN_AS_NODE: '1', APPIMAGE: layout.target, YOUCODED_SUPERHOST_UPDATES: '1', YOUCODED_USER_DATA: userData } });
 
+const unitInput = (c: CliEnv, l: AppImageLayout, userData: string): Parameters<typeof installUnit>[1] => ({ nodePath: c.nodePath, launcherPath: c.launcherPath, userDataDir: userData, appImage: { file: l.target, exec: l.exec, launcher: l.launcher, preStart: l.preStart, appDir: l.appDir } });
+
 /** Is it set up on this computer (the unit file is there), whether or not it is running? */
 const isSetUp = (configDir: string): Promise<boolean> => fs.promises.access(path.join(configDir, 'systemd', 'user', UNIT_NAME)).then(() => true, () => false /* benign: no unit file means it was never set up */);
 /** systemd's word for the unit: active, activating, inactive, failed... */
 const unitState = async (c: CliEnv): Promise<string> => (await c.run!('systemctl', ['--user', 'is-active', UNIT_NAME])).out.trim();
 
-/** `stop`. BUG 5 (the owner is deciding whether Stop should last across a restart of the computer): to make it last, turn 'stop' below into 'disable', '--now' and change the sentence. Setup already enables again. */
+/** `stop`: off until someone turns it back on (owner, 2026-12-21). WHY disable and not only stop: a stopped unit that stays enabled comes back at the next
+ *  restart or login. Nothing else turns it on again: the nightly update and the rollback run inside the super-host. Linger is left alone (other things may use it). */
 async function stopSuperHost(c: CliEnv, io: PairIo): Promise<number> {
   const p = superHostPaths(c);
-  const state = await unitState(c);
+  const [state, setUp] = [await unitState(c), await isSetUp(p.configDir)];
   const running = state === 'active' || state === 'activating' || (await isUp(c, p.socket)) !== null;
-  if (!running) { io.print((await isSetUp(p.configDir)) ? 'The super-host is already stopped.' : 'The super-host is not running.'); return 0; }
-  await c.run!('systemctl', ['--user', 'stop', UNIT_NAME]);
-  const t = await isUp(c, p.socket);
+  // asked even when it is already off: one stopped by hand would otherwise still start at the next boot
+  const off = setUp || running ? await c.run!('systemctl', ['--user', 'disable', '--now', UNIT_NAME]) : { code: 0 };
+  const t = await isUp(c, p.socket); // one started by hand, outside systemd
   if (t) await t.quit().catch(() => ({ ok: false }));
-  const en = await c.run!('systemctl', ['--user', 'is-enabled', UNIT_NAME]);
-  io.print(en.code === 0 ? 'Stopped. It will start again at your next login.' : 'Stopped.');
+  if (setUp && off.code !== 0) { io.print('Could not turn the super-host off.'); io.print(`To do it yourself, run: systemctl --user disable --now ${UNIT_NAME}`); return 1; }
+  if (!running) { io.print(setUp ? 'The super-host is already stopped.' : 'The super-host is not running.'); return 0; }
+  io.print(setUp ? `Stopped. It stays off, also after a restart, until you run: ${await commandName(c)} setup` : 'Stopped.');
   return 0;
+}
+
+/** Can `setup` simply switch it back on? Set up before, its own copy still there, and not run from a different AppImage (that one is meant to be put in place first). */
+async function canTurnBackOn(c: CliEnv, layout: AppImageLayout): Promise<boolean> {
+  if (c.env.APPIMAGE && c.env.APPIMAGE !== layout.target) return false;
+  return (await isSetUp(superHostPaths(c).configDir)) && fs.promises.access(layout.target).then(() => true, () => false /* benign: no copy, so setup fetches one as the first time */);
 }
 
 async function setup(c: CliEnv, io: PairIo): Promise<number> {
@@ -183,7 +193,9 @@ async function setup(c: CliEnv, io: PairIo): Promise<number> {
   // WHY one object for "the copy this setup started": setup that does not finish must end it (VM test: a cancelled setup left it running, and status said "running").
   // A super-host that was already running is not ours and is left exactly as it was.
   const ours: { proc: Started | null; started: boolean } = { proc: null, started: false };
+  let turnedOn = false; // this run switched a stopped one back on; if it does not finish, off again
   const abandon = async (t: PairTarget | null): Promise<void> => {
+    if (turnedOn) { turnedOn = false; await c.run!('systemctl', ['--user', 'disable', '--now', UNIT_NAME]); }
     if (!ours.started) return;
     ours.started = false;
     if (t) { await t.quit().catch(() => ({ ok: false })); for (let i = 0; i < 40 && (await isUp(c, p.socket)); i++) await io.sleep(250); }
@@ -192,6 +204,18 @@ async function setup(c: CliEnv, io: PairIo): Promise<number> {
   const stopListening = c.onInterrupt!(() => { if (ours.started) ours.proc?.kill(); });
   let target = await isUp(c, p.socket);
   try {
+    if (!target && (await canTurnBackOn(c, layout))) {
+      // WHY this short way: after `stop`, nothing needs fetching, unpacking or pairing again (the package route would otherwise download the whole app once more)
+      io.print('Turning the super-host back on...');
+      await writePreStart(layout.preStart);
+      await installUnit(p.configDir, unitInput(c, layout, p.userData));
+      const wasOn = (await c.run!('systemctl', ['--user', 'is-enabled', UNIT_NAME])).code === 0;
+      await c.run!('systemctl', ['--user', 'daemon-reload']);
+      await c.run!('systemctl', ['--user', 'enable', '--now', UNIT_NAME]);
+      turnedOn = !wasOn;
+      for (let i = 0; i < MAX_START_WAIT && !target; i++) { await io.sleep(500); target = await isUp(c, p.socket); }
+      if (!target) { io.print(`It did not start. To see why, run: journalctl --user -u ${UNIT_NAME}`); await abandon(null); return 1; }
+    }
     if (!target) {
       // WHY only when nothing is running: a super-host that is already up has its own copy and updates it itself; running setup again must not download or unpack anything
       if (!(await (c.prepareAppImage ?? prepareAppImage)(c, layout, io))) return 1;
@@ -229,7 +253,7 @@ async function startAtLogin(c: CliEnv, io: PairIo, t: PairTarget, weStarted: boo
   const layout = appImageLayout(c.env.HOME || c.home, p.userData);
   const startCmd = superHostCommand(layout, p.userData);
   // start at login: the unit owns the process from here on, so a copy we started ourselves steps aside first (two copies on one folder would clash)
-  const unit = await installUnit(p.configDir, { nodePath: c.nodePath, launcherPath: c.launcherPath, userDataDir: p.userData, appImage: { file: layout.target, exec: layout.exec, launcher: layout.launcher, preStart: layout.preStart, appDir: layout.appDir } });
+  const unit = await installUnit(p.configDir, unitInput(c, layout, p.userData));
   if (weStarted) {
     await t.quit().catch(() => ({ ok: false }));
     for (let i = 0; i < 40 && (await isUp(c, p.socket)); i++) await io.sleep(250);
@@ -271,7 +295,7 @@ export async function runCli(argv: string[], c: CliEnv, io: PairIo): Promise<num
       if (!(await isSetUp(p.configDir))) { io.print(`The super-host is not running. To set it up, run: ${name} setup`); return 1; }
       if ((await unitState(full)) === 'activating') { io.print('The super-host is starting. Try again in a minute.'); return 1; }
       io.print('The super-host is stopped.');
-      io.print(`To start it, run: ${name} setup`);
+      io.print(`To turn it back on, run: ${name} setup`);
       return 1;
     }
     const s = await t.status();
