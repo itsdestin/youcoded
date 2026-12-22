@@ -307,10 +307,13 @@ export function ChatGptBlock() {
     try { setStatus(await chatGptApi().status()); }
     catch (e) { setNote(e instanceof Error ? e.message : 'Could not read the ChatGPT sign-in state.'); }
   }, []);
-  // Re-read after a sign-in through the shared flow.
-  useEffect(() => { if (signInPhase === 'signed-in') void refresh(); }, [signInPhase, refresh]);
+  // Read on mount and on every step of the shared sign-in (here or in chat).
   // Gated: a switched-off build must not call this IPC (plan-windows-other.test).
-  useEffect(() => { if (!supported) return; void refresh(); }, [refresh, supported]);
+  useEffect(() => { if (!supported) return; void refresh(); }, [refresh, supported, signInPhase]);
+
+  // Main's round starts a moment after the press, so the shared phase counts too.
+  const waiting = status?.state === 'waiting'
+    || ((signInPhase === 'checking' || signInPhase === 'waiting') && status?.state !== 'signed-in' && status?.state !== 'blocked');
 
   // A state change alters which provider rows exist; drop the cached copy
   // (hooks/use-provider-type.ts) so new sessions get plan chips. First read skipped.
@@ -323,15 +326,15 @@ export function ChatGptBlock() {
 
   // Poll while the browser is open: nothing else reports completion.
   useEffect(() => {
-    if (status?.state !== 'waiting') return;
+    if (!waiting) return;
     const t = setInterval(() => { void refresh(); }, 1000);
     return () => clearInterval(t);
-  }, [status?.state, refresh]);
+  }, [waiting, refresh]);
 
   // Backing out in the browser sends nothing, so on return to the app cancel a sign-in that
   // hasn't landed. The 8s floor and 2.5s grace protect a quick alt-tab.
   useEffect(() => {
-    if (status?.state !== 'waiting') return;
+    if (!waiting) return;
     const since = Date.now();
     let grace: ReturnType<typeof setTimeout> | undefined;
     const onBack = () => {
@@ -340,7 +343,8 @@ export function ChatGptBlock() {
       grace = setTimeout(async () => {
         try {
           const now = await chatGptApi().status();
-          if (now.state === 'waiting') await chatGptApi().cancelSignIn();
+          // The store's cancel, or the chat's card would keep spinning.
+          if (now.state === 'waiting') cancelSignIn('chatgpt');
         } catch { /* the 1s poll shows the truth */ }
         void refresh();
       }, 2500);
@@ -352,7 +356,7 @@ export function ChatGptBlock() {
       window.removeEventListener('focus', onBack);
       document.removeEventListener('visibilitychange', onBack);
     };
-  }, [status?.state, refresh]);
+  }, [waiting, refresh]);
 
   const run = async (verb: () => Promise<boolean>, failText: string) => {
     setBusy(true);
@@ -380,13 +384,6 @@ export function ChatGptBlock() {
     line = `Signed in as ${status.email}`;
     // Official route: no plan line and nothing in its place.
     detail = official ? null : { text: chatGptPlanLabel(status.plan) };
-  } else if (status?.state === 'waiting') {
-    line = (
-      <span className="inline-flex items-center gap-1.5">
-        <BrailleSpinner size="sm" />
-        Waiting for the browser…
-      </span>
-    );
   } else if (status?.state === 'blocked') {
     // OpenAI's words verbatim.
     line = `Signed in as ${status.email}`;
@@ -403,10 +400,15 @@ export function ChatGptBlock() {
     detail = { text: "Your plan's models, in YouCoded's assistant." };
   }
 
+  if (waiting) {
+    line = <span className="inline-flex items-center gap-1.5"><BrailleSpinner size="sm" />Waiting for the browser…</span>;
+    detail = null;
+  }
+
   // One action per state: sign-in is primary, the rest outline.
-  const action = status?.state === 'waiting' ? (
-    <Button variant="secondary" size="sm" disabled={busy}
-      onClick={() => void run(() => chatGptApi().cancelSignIn(), 'Could not cancel the sign-in.')}>
+  const action = waiting ? (
+    // The store's cancel also tells main; the next poll reads the result.
+    <Button variant="secondary" size="sm" onClick={() => cancelSignIn('chatgpt')}>
       Cancel
     </Button>
   ) : status?.state === 'signed-in' || status?.state === 'blocked' ? (
