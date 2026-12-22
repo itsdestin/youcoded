@@ -19,13 +19,16 @@ export function chipPathOf(node: Node | null): { chip: HTMLElement; path: string
   return chip && path ? { chip, path } : null;
 }
 
+/** Typeset formulas only: what a quote swaps for its source (file chips stay as shown). */
+export const FORMULA_SELECTOR = '[data-math]';
+
 /** Chips the range touches, in document order. */
-function chipsIn(range: Range): HTMLElement[] {
+function chipsIn(range: Range, selector: string): HTMLElement[] {
   const inside = chipOf(range.commonAncestorContainer);
-  if (inside) return [inside];
+  if (inside?.matches(selector)) return [inside];
   const root = range.commonAncestorContainer;
   if (!(root instanceof Element || root instanceof DocumentFragment || root instanceof Document)) return [];
-  return Array.from(root.querySelectorAll<HTMLElement>(CHIP_SELECTOR)).filter((c) => range.intersectsNode(c));
+  return Array.from(root.querySelectorAll<HTMLElement>(selector)).filter((c) => range.intersectsNode(c));
 }
 
 /**
@@ -33,14 +36,14 @@ function chipsIn(range: Range): HTMLElement[] {
  * if it touches none. It re-selects the stretches between chips because only
  * Selection.toString() keeps rendered line breaks; the selection is restored in the same task.
  */
-export function selectionTextWithChipPaths(sel: Selection | null): string | null {
+export function selectionTextWithChipPaths(sel: Selection | null, selector = CHIP_SELECTOR): string | null {
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
   // try: this runs inside every copy and menu build; fall back to the ordinary copy.
   let range: Range;
   let chips: HTMLElement[];
   try {
     range = sel.getRangeAt(0);
-    chips = chipsIn(range);
+    chips = chipsIn(range, selector);
   } catch {
     return null;
   }

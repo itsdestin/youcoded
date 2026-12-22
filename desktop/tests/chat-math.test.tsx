@@ -11,6 +11,9 @@ import { startStream, advanceStream } from '../src/renderer/components/markdown-
 import { selectionTextWithChipPaths, installChipCopy } from '../src/renderer/components/context-menu/chip-copy';
 import { speakableFromElement, FORMULA_NOTE } from '../src/renderer/components/read-aloud/speakable';
 import { ChatMessageFindIndex, resolveBodyRanges } from '../src/renderer/components/chat-message-find';
+import { buildContextMenu } from '../src/renderer/components/context-menu/build-menu';
+import { findQuote } from '../src/renderer/components/comments/use-quote-marks';
+import { computeRanges } from '../src/renderer/components/ContentFindBar';
 
 afterEach(cleanup);
 
@@ -41,6 +44,9 @@ describe('which text is maths', () => {
     ['$$ x $$', '$$ x $$', true],
     ['The rule:\n$$\nx = 1\n$$\nand so on', '$$\nx = 1\n$$', true],
     ['\\[ x^2 \\]', '\\[ x^2 \\]', true],
+    ['the sum $$a\nb = c$$ is', '$$a\nb = c$$', false],
+    ['half-open $$x \\in [0, 1)$$ range', '$$x \\in [0, 1)$$', false],
+    ['the point $$(a, b)$$ here', '$$(a, b)$$', false],
     ['the value \\[ x^2 \\] is', '\\[ x^2 \\]', false],
   ])('%j', (md, source, display) => {
     expect(formulas(md)).toEqual([{ source, display }]);
@@ -75,6 +81,12 @@ describe('which text is maths', () => {
     '$$\nx^2',
     '\\[\nx^2',
     'Blank lines end it: $$a\n\nb$$',
+    'Sushi ($$) and tacos ($$) are close by.',
+    'Options are $$, mostly $$, rarely more.',
+    'Pricey: $$. Cheaper places are $$.',
+    'Nobu ($$) - Tacos ($$)',
+    'Sushi Place: $$\nTaco Stand: $$',
+    '**Nobu**\nPrice: $$\n**Tacos**\nPrice: $$',
     '$$\n\nx\n\n$$',
   ])('leaves %j as text', (md) => {
     expect(formulas(md)).toEqual([]);
@@ -215,5 +227,44 @@ describe('copy, find and read aloud', () => {
     expect(said).toContain('The area formula grows.');
     expect(said).toContain(FORMULA_NOTE);
     expect(said).not.toContain('\\pi');
+  });
+});
+
+describe('asking about, and searching, a message with a formula', () => {
+  const askQuote = (target: Element) => {
+    let quote = '';
+    const got = (e: Event) => { quote = (e as CustomEvent<{ ref: { quote: string } }>).detail.ref.quote; };
+    window.addEventListener('youcoded:compose-insert', got);
+    const ask = buildContextMenu(target)!.find((m) => m.type === 'item' && m.id === 'ask');
+    void (ask as { run: () => void }).run();
+    window.removeEventListener('youcoded:compose-insert', got);
+    return quote;
+  };
+
+  it('"Ask about this" quotes the formula as written, and the chip can still find it', async () => {
+    const { container } = await typesetRender('Area \\(\\pi r^2\\) here');
+    const chat = document.createElement('div');
+    chat.className = 'chat-scroll';
+    const bubble = document.createElement('div');
+    bubble.className = 'assistant-bubble';
+    document.body.appendChild(chat);
+    chat.appendChild(bubble);
+    bubble.appendChild(container);
+    window.getSelection()!.removeAllRanges();
+
+    const whole = askQuote(container.querySelector('p')!);
+    expect(whole).toBe('Area \\(\\pi r^2\\) here');
+    expect(findQuote(bubble, whole)).not.toBeNull();
+
+    const all = document.createRange();
+    all.selectNodeContents(container.querySelector('p')!);
+    window.getSelection()!.addRange(all);
+    expect(askQuote(container.querySelector('p')!)).toBe(whole);
+    chat.remove();
+  });
+
+  it('a file\'s find bar does not count the typesetter\'s hidden copy', async () => {
+    const { container } = await typesetRender('$$x^2$$\n\nx marks');
+    expect(computeRanges(container, 'x')).toHaveLength(1);
   });
 });

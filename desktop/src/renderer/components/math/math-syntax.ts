@@ -38,11 +38,18 @@ function isMaths(source: string): boolean {
   const open = source.slice(0, 2);
   const inner = source.slice(2, source.lastIndexOf(open === '$$' ? '$$' : open === '\\[' ? '\\]' : '\\)'));
   if (!inner.trim()) return false;
-  if (open === '\\(' || /[\r\n]/.test(inner)) return true;
-  const operator = /[\\^_={}<>+|]|\s[-*/]\s/.test(inner);
-  const padded = /^\s/.test(inner) && /\s$/.test(inner);
-  if (open === '\\[') return operator || padded;
-  return operator || !padded || !/\s/.test(inner.trim());
+  if (open === '\\(') return true;
+  const texLike = /[\\^_={}]/.test(inner);
+  const operator = /[<>+|]|\s[-*/]\s/.test(inner);
+  const lines = /[\r\n]/.test(inner);
+  if (open === '\\[') return lines || texLike || operator || (/^\s/.test(inner) && /\s$/.test(inner));
+  // `$$` is also a price tier, so two in one paragraph must look like a formula.
+  if (texLike) return true;
+  // Over several lines: only with each `$$` on a line of its own.
+  if (lines) return /^[ \t]*[\r\n]/.test(inner) && /[\r\n][ \t>]*$/.test(inner);
+  // Text between two prices: "($$) and tacos ($$)", "$$, or $$".
+  if (/^\s*[),.;:!?\]]|[(\[]\s*$/.test(inner) || !/[\p{L}\p{N}]/u.test(inner)) return false;
+  return operator || !/^\s|\s$/.test(inner) || !/\s/.test(inner.trim());
 }
 
 /** Reads the two-character opener and reports what closes it, or calls nok. */
