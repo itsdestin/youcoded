@@ -46,8 +46,10 @@ async function locate(projectRoot: string, relPath: string): Promise<Located | '
   // escape its project root.
   if (inProject.startsWith('..') || path.isAbsolute(inProject)) return 'outside';
   // From the file's folder, not the project root: a project can hold nested repos (a gitignored worktree)
-  // that the outer repo can never see.
-  const repoRoot = await resolveRepoRoot(path.dirname(abs));
+  // that the outer repo can never see. A deleted folder has no git to ask, so go up to one that exists.
+  let dir = path.dirname(abs);
+  while (dir.length > realProject.length && !(await fs.promises.stat(dir).then(() => true, () => false))) dir = path.dirname(dir);
+  const repoRoot = await resolveRepoRoot(dir);
   if (!repoRoot) return null;
   const rel = path.relative(repoRoot, abs).split(path.sep).join('/');
   return { repoRoot, abs, rel, realProject };
