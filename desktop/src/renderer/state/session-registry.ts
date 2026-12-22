@@ -36,11 +36,13 @@ export interface SessionRegistryState {
   /** Restarted over a past chat's history: no initializing cover over it. */
   quiet: ReadonlySet<string>;
   moved: ReadonlyMap<string, MovedInfo>;
+  /** Crashed: the computer no longer has the chat, the tab stays until the person closes it. */
+  ended: ReadonlySet<string>;
 }
 
 export const emptyRegistry: SessionRegistryState = {
   sessions: [], views: new Map(), permissionModes: new Map(), nativeModes: new Map(), models: new Map(),
-  started: new Set(), quiet: new Set(), moved: new Map(),
+  started: new Set(), quiet: new Set(), moved: new Map(), ended: new Set(),
 };
 
 /** One chat arriving. Its values only fill gaps: whatever is already held for the id wins. */
@@ -79,6 +81,8 @@ export type SessionRegistryAction =
   | { type: 'release'; id: string }
   /** Ended because another device took it over: the tab stays, to say so. */
   | { type: 'takenOver'; id: string }
+  /** Its process crashed. The tab and messages stay, on the chat view so the notice is seen. */
+  | { type: 'ended'; id: string }
   /** This screen now talks to another computer. */
   | { type: 'reset' };
 
@@ -119,6 +123,7 @@ function drop(state: SessionRegistryState, id: string, keepModel = false): Parti
     models: keepModel ? state.models : without(state.models, id),
     started: exclude(state.started, id),
     quiet: exclude(state.quiet, id),
+    ended: exclude(state.ended, id),
   };
 }
 
@@ -181,6 +186,8 @@ export function sessionRegistryReducer(state: SessionRegistryState, action: Sess
     case 'remove': return changed(state, { ...drop(state, action.id), sessions: unlist(state.sessions, action.id), moved: without(state.moved, action.id) });
     case 'release': return changed(state, { ...drop(state, action.id, true), sessions: unlist(state.sessions, action.id) });
     case 'takenOver': return changed(state, drop(state, action.id));
+    // `started` too: a chat that died on its startup screen must not stay under the Initializing cover.
+    case 'ended': return changed(state, { ended: include(state.ended, [action.id]), started: include(state.started, [action.id]), views: put(state.views, action.id, 'chat') });
     case 'reset': return emptyRegistry;
   }
 }

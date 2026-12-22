@@ -232,7 +232,7 @@ function AppInner() {
   // registry.get(), which is current; the render reads the fields below.
   const [chats, registry] = useSessionRegistry();
   const { sessions, views: viewModes, permissionModes, nativeModes: nativePermissionModes, models: sessionModels,
-    started: initializedSessions, quiet: quietStarts, moved: movedSessions } = chats;
+    started: initializedSessions, quiet: quietStarts, moved: movedSessions, ended: endedSessions } = chats;
   // A past chat opened on the phone (state/past-chat-reader.ts): a renderer-only tab drawn by the real chat
   // screen, kept out of `sessions` (so out of the session lists, restore and every count). `resuming` from the
   // first Send until the restarted session takes its timeline over (adoptPastTab).
@@ -708,11 +708,21 @@ function AppInner() {
         moveWords(id, pastTabId(refused.conversation));
       }
       // WHY: after a reload nobody hears the answer to the reopening, so a chat that was listed may still be refused. Its words go back to the past chat.
-      for (const [conversation, at] of recoveredRef.current ?? []) if (at === id) { recoveredRef.current!.set(conversation, null); moveWords(id, pastTabId(conversation)); }
+      if (exitCode === 0) for (const [conversation, at] of recoveredRef.current ?? []) if (at === id) { recoveredRef.current!.set(conversation, null); moveWords(id, pastTabId(conversation)); }
       // A taken-over chat keeps its tab and its messages so clicking it shows the Moved screen: no "session died", no
       // SESSION_REMOVE. Exit or Resume frees it.
       if (registry.get().moved.has(id)) {
         registry.dispatch({ type: 'takenOver', id });
+        return;
+      }
+      // WHY a crash stays: removing the tab also removed the only words saying what happened. A refused reopening is not a crash
+      // (main stops it with code 0, or its past chat already has the words back), and a shell tab is only its terminal.
+      const crashed = exitCode !== 0 && !refused && registry.get().sessions.some((s) => s.id === id && s.provider !== 'shell');
+      if (crashed) {
+        dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: id, exitCode });
+        registry.dispatch({ type: 'ended', id });
+        forgetPendingSwitch(id);
+        confirmPending(`close:${id}`);
         return;
       }
       // Fire BEFORE removing the session from state — the reducer needs the
@@ -1941,7 +1951,7 @@ function AppInner() {
   const openOpenTasksPopup = useCallback(() => setOpenTasksPopupOpen(true), []);
   const openTasksCounts = useMemo(() => sessionId ? { running: openTasks.counts.running, pending: openTasks.counts.pending } : undefined, [sessionId, openTasks.counts.running, openTasks.counts.pending]);
   // Stable references on purpose — see the hook for what an inline arrow costs.
-  const chatViewProps = useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions });
+  const chatViewProps = useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, removeSessionLocally, setResumeRequested });
   // Chat view only: after the user's own switch the message box takes focus (hook explains).
   const noteUserSwitch = useFocusComposerAfterSwitch(sessionId, currentViewMode, () => inputBarRef.current?.focusAfterSwitch());
   const handleSelectSession = useCallback((id: string) => {
@@ -1960,7 +1970,8 @@ function AppInner() {
   const handleCloseSession = useCallback((id: string, name?: string) => {
     // WHY: a pending tab is not a writer. Closing it invalidates admission
     // synchronously; session:destroy and the ordinary close prompt are wrong here.
-    if (pendingRef.current?.close(id)) { removeSessionLocally(id); return; }
+    // A crashed chat is gone on the computer: nothing to ask, and destroy() would never answer.
+    if (pendingRef.current?.close(id) || registry.get().ended.has(id)) { removeSessionLocally(id); return; }
     // "Don't show again" closes without flags. session:destroy is keyed by id, so it also works for another window's chat.
     if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1') {
       lastClosedRef.current = { id, name };
@@ -2230,7 +2241,7 @@ function AppInner() {
                 {/* A shell chat draws none of the bottom chrome (message box, Stop, model chip and picker). The wrapper stays mounted because
                     useChromeMeasurements measures it. */}
                 {!isShellSession && (<>
-                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} disabled={composerDisabled({ moved: !!movedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
+                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} disabled={composerDisabled({ moved: !!movedGate, ended: !!sessionId && endedSessions.has(sessionId), started: sessionInitialized, terminalTouch: isTerminalTouch })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
                   // Name the blocker so "Send anyway" is an informed choice: it presses Esc into Claude Code first,
                   // which on a live permission or plan menu DECLINES it.
                   if (sessionId) showBlockedSend(sessionId, block, retry);

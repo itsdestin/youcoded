@@ -42,6 +42,8 @@ interface Props {
   /** Stalled card only: end the turn, keeping everything written so far.
    *  Identical to ESC — see ChatView, which wires it to the same handler. */
   onStop?: () => void;
+  /** Crash card only: drop the dead tab and open the past chats. */
+  onResume?: () => void;
   /** Plan-limit card: opens the model picker for THIS conversation. */
   onSwitchProviders?: () => void;
   /** The full app's cards also link to the account pages (upgrade plan, ChatGPT usage, OpenRouter
@@ -111,7 +113,7 @@ function elapsedLabel(ms: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, accountLinks, onSummarise, provider }: Props) {
+export default function AttentionBanner({ state, anthropicRequestId, errorMessage, errorCode, errorKind, providerType, onRetry, onOpenProviderSettings, stalledSince, onStop, onSwitchProviders, onResume, accountLinks, onSummarise, provider }: Props) {
   // Rides the shared seconds clock while parked. `stalledSince` IS serialized
   // to the host (chat-types.ts) so a reconnecting phone can still see the card
   // — see that field's own comment for why the elapsed number is only
@@ -251,6 +253,11 @@ export default function AttentionBanner({ state, anthropicRequestId, errorMessag
         {showAddCredit && (
           <Button size="sm" onClick={openPage(OPENROUTER_CREDITS_URL)} className="ml-auto shrink-0">
             Add credit
+          </Button>
+        )}
+        {state === 'session-died' && onResume && (
+          <Button size="sm" onClick={onResume} className="ml-auto shrink-0">
+            Resume session
           </Button>
         )}
         {showOpenSettings && (

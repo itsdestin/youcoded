@@ -88,6 +88,8 @@ interface Props {
   onOpenProviderSettings?: () => void;
   /** Plan-limit card's Switch providers button: opens the model picker. Shown only for a plan-limit error. */
   onSwitchProviders?: () => void;
+  /** The crash notice's Resume session button; the buddy leaves it off. */
+  onResumeEnded?: (sessionId: string) => void;
   /** Error cards link to account pages (see AttentionBanner); the buddy leaves it off. */
   accountLinks?: boolean;
   // App owns the native:queue-remove invoke, the QUEUED_MESSAGE_REMOVED dispatch, the toast and the input-bar ref
@@ -122,7 +124,7 @@ const MODEL_LOADING_DEMOS: Record<string, Omit<React.ComponentProps<typeof Model
   unloaded: { ...DEMO_BASE, modelState: 'sleeping', everResident: true },
 };
 
-function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
+function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, onResumeEnded, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
   const demoLoading = modelLoadingDemo ? workbenchModelLoading() : null; // workbench review only
   // Paused while hidden: an unstamped session's lookup registers a listener and reads
   // the provider lists, and a hidden tab does no work (performance.md rule 2).
@@ -141,6 +143,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   // input bar says "Catching up with your computer…" (ConnectionStrip.tsx) and this view does not draw
   // "Start a conversation", which would claim a conversation with history is empty.
   const waitingForFill = !!filling && state.timeline.length === 0;
+  // WHY a crash is never blank: its notice is drawn with the messages, and a chat can die before the first one.
+  const blank = state.timeline.length === 0 && !state.isThinking && state.attentionState !== 'session-died';
   const { showTimestamps, reducedEffects } = useTheme();
 
   // Motion on a SESSION SWITCH only.
@@ -802,7 +806,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           {visible && <ChatEdgeFade belowFindRow={findOpen} />}
           {/* Center the hint between measured chrome edges, clearing even a
               floating header's extra margin. Use the actual provider name. */}
-          {state.timeline.length === 0 && !state.isThinking && !waitingForFill && (
+          {blank && !waitingForFill && (
             <div
               // select-none: a hint, not content; Ctrl+A must not paint it.
               className="empty-chat-hint absolute inset-x-0 flex items-center justify-center text-fg-muted text-sm pointer-events-none select-none"
@@ -853,7 +857,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
         {history.hasMore && (
           <HistoryTopMarker failed={olderFailed} sentinelRef={historySentinelRef} onRetry={retryOlder} />
         )}
-        {state.timeline.length === 0 && !state.isThinking ? null : (
+        {blank ? null : (
           <>
             {(() => {
               // Entries above the last compaction are faded: the model's context is only the summary, but the user
@@ -981,6 +985,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                     // "Open settings" button that deep-links to Model Providers.
                     onOpenProviderSettings={onOpenProviderSettings}
                     onSwitchProviders={onSwitchProviders}
+                    onResume={onResumeEnded ? () => onResumeEnded(sessionId) : undefined}
                     accountLinks={accountLinks}
                     // Stalled card only. Retry re-runs the PARKED STEP, deliberately not sendNativeMessage, which
                     // would fork the conversation mid-turn. An ENDED turn's Try again runs the model again on the

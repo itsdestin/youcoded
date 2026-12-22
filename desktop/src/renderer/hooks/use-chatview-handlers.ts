@@ -9,9 +9,11 @@ interface Setters {
   setSettingsOpen: (open: boolean) => void;
   setModelPickerOpen: (open: boolean) => void;
   queueActions: ReturnType<typeof createConversationQueueActions>;
+  removeSessionLocally: (id: string) => void;
+  setResumeRequested: (open: boolean) => void;
 }
 
-export function useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions }: Setters) {
+export function useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, removeSessionLocally, setResumeRequested }: Setters) {
   // State setters and queueActions are stable, so this object is built once per App mount.
   return useMemo(() => ({
     accountLinks: true,
@@ -19,8 +21,10 @@ export function useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, set
     onOpenProviderSettings: () => { setProvidersAutoOpen(true); setSettingsOpen(true); },
     // Plan-limit card: the same picker the status-bar chip opens.
     onSwitchProviders: () => setModelPickerOpen(true),
+    // The crash notice's button: the dead tab goes and the past chats open. Never automatic, so a crash cannot loop.
+    onResumeEnded: (id: string) => { removeSessionLocally(id); setResumeRequested(true); },
     onCancelQueued: queueActions.cancel,
     onEditQueued: queueActions.edit,
     onSendQueuedNow: queueActions.sendNow,
-  }), [setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions]);
+  }), [setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, removeSessionLocally, setResumeRequested]);
 }

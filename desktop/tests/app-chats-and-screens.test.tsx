@@ -49,7 +49,7 @@ async function mount(sessions = 3, before?: (claude: any) => void): Promise<Busy
         get: (_t, k: string) => (keys.includes(k) ? note(`${name}.${k}`, (...a: any[]) => ns[k](...a)) : ns[k]),
       });
       claude.attention = spy(claude.attention, 'attention', ['presence']);
-      claude.session = spy(session, 'session', ['sendInput', 'noteSelected']);
+      claude.session = spy(session, 'session', ['sendInput', 'noteSelected', 'destroy']);
       claude.native = spy(native, 'native', ['setPermissionMode', 'interrupt', 'send']);
       claude.detach = new Proxy({}, {
         get: (_t, k: string) => {
@@ -451,12 +451,34 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     await go(a);
     expect(values()).toEqual(want[a]);
 
-    // The one on screen crashes: its tab goes and another takes its place.
+    // The one on screen crashes: it stays where it is and says so, with nothing left to type into.
     await app.emit('sessionDestroyed', a, 1);
+    expect(await openIds()).toContain(a);
+    expect(active()).toBe(a);
+    expect(document.body.textContent).toContain('Session ended unexpectedly.');
+    expect(composer().disabled).toBe(true);
+    // Closing it needs no prompt and asks the computer nothing: the chat is already gone there.
+    const before = asked.length;
+    await openStrip();
+    await click(button('Close session', row(a)), `close ${a}`);
     expect(await openIds()).not.toContain(a);
-    expect(active()).toBe('phone-1');
+    expect(asked.slice(before).map((q) => q[0])).not.toContain('session.destroy');
     await go(c);
     expect({ ...values(), draft: '' }).toEqual({ ...want[c], draft: '' });
+  });
+
+  it('a chat that crashed while starting shows the message, and Resume session opens the past chats', async () => {
+    await mount(1);
+    savedConversation('saved talk');
+    await announce('born-dead', { awaitingStart: true });
+    await app.emit('sessionDestroyed', 'born-dead', 1);
+    expect(active()).toBe('born-dead');
+    expect(document.body.textContent).toContain('Session ended unexpectedly.');
+    expect(document.body.textContent).not.toContain('Initializing session...');
+    await click(button('Resume session'), 'Resume session');
+    await app.wait(1000);
+    expect(document.body.textContent).toContain('saved talk');
+    expect(await openIds()).not.toContain('born-dead');
   });
 });
 
