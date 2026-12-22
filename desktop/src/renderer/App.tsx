@@ -232,7 +232,7 @@ function AppInner() {
   // registry.get(), which is current; the render reads the fields below.
   const [chats, registry] = useSessionRegistry();
   const { sessions, views: viewModes, permissionModes, nativeModes: nativePermissionModes, models: sessionModels,
-    started: initializedSessions, quiet: quietStarts, moved: movedSessions } = chats;
+    started: initializedSessions, quiet: quietStarts, moved: movedSessions, ended: endedSessions } = chats;
   // A past chat opened on the phone (state/past-chat-reader.ts): a renderer-only tab drawn by the real chat
   // screen, kept out of `sessions` (so out of the session lists, restore and every count). `resuming` from the
   // first Send until the restarted session takes its timeline over (adoptPastTab).
@@ -670,6 +670,8 @@ function AppInner() {
       const waiting = pendingRef.current?.active;
       // A shell session IS a terminal and has no chat, so it opens (and stays) there; everything else opens on chat.
       const defaultView = info.provider === 'shell' ? 'terminal' : 'chat';
+      // A resumed chat can reuse the id of an ended one still on screen: that one and its banner go first.
+      if (registry.get().ended.has(info.id)) { registry.dispatch({ type: 'remove', id: info.id }); dispatch({ type: 'SESSION_REMOVE', sessionId: info.id }); }
       // Ready at once unless it is a Claude Code chat still waiting for its first hook. Native and shell chats have
       // no hooks; a running Claude Code chat is announced without `awaitingStart` (a reconnecting phone).
       const arrival = arriving(info, { view: defaultView, started: announcedAsStarted(info) || (!!info.provider && info.provider !== 'claude') });
@@ -720,6 +722,14 @@ function AppInner() {
       // banner (in-flight tools OR nonzero exit). SESSION_REMOVE below wipes it.
       dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: id, exitCode });
       forgetAgySide(id); // WHY: a resumed Antigravity chat reuses this id and must not show this one's commands/mode/usage
+      // WHY kept: a crash or a failed launch (nonzero) used to take the tab and its messages with it before the banner could be read.
+      // A refused reopening still goes (its past chat takes over), and a shell tab has no chat to show the banner in.
+      if (exitCode !== 0 && !refused && registry.has(id) && registry.find(id)?.provider !== 'shell') {
+        registry.dispatch({ type: 'ended', id });
+        forgetPendingSwitch(id);
+        confirmPending(`close:${id}`);
+        return;
+      }
       const remaining = registry.get().sessions.filter((s) => s.id !== id);
       registry.dispatch({ type: 'remove', id });
       // Auto-switch to another session when closing the active one
@@ -1430,7 +1440,8 @@ function AppInner() {
     dispatchArtifact({ type: 'SESSION_REMOVED', sessionId: id });
   }, [dispatch, dispatchArtifact, registry]);
   // A conversation that ended while this screen was away: shown the way an ended one is (its pill goes away), never as "may be behind".
-  useEffect(() => { goneRef.current = removeSessionLocally; }, [removeSessionLocally]);
+  // An ended chat is not "gone while away": it stays until closed.
+  useEffect(() => { goneRef.current = (sid) => { if (!registry.get().ended.has(sid)) removeSessionLocally(sid); }; }, [removeSessionLocally, registry]);
   // A phone's instant Close and mode chip; the computer's own window acts directly.
   const refillQuiet = useCallback((sid: string) => firstPages.refill(sid, { fresh: false }), [firstPages]);
   const { stripSessions, modePending, closeNow, cycleNativeNow, cycleClaudeNow } = usePhoneSessionActions({
@@ -1941,7 +1952,7 @@ function AppInner() {
   const openOpenTasksPopup = useCallback(() => setOpenTasksPopupOpen(true), []);
   const openTasksCounts = useMemo(() => sessionId ? { running: openTasks.counts.running, pending: openTasks.counts.pending } : undefined, [sessionId, openTasks.counts.running, openTasks.counts.pending]);
   // Stable references on purpose — see the hook for what an inline arrow costs.
-  const chatViewProps = useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions });
+  const chatViewProps = useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, onCloseEnded: removeSessionLocally });
   // Chat view only: after the user's own switch the message box takes focus (hook explains).
   const noteUserSwitch = useFocusComposerAfterSwitch(sessionId, currentViewMode, () => inputBarRef.current?.focusAfterSwitch());
   const handleSelectSession = useCallback((id: string) => {
@@ -1961,6 +1972,8 @@ function AppInner() {
     // WHY: a pending tab is not a writer. Closing it invalidates admission
     // synchronously; session:destroy and the ordinary close prompt are wrong here.
     if (pendingRef.current?.close(id)) { removeSessionLocally(id); return; }
+    // The computer no longer has an ended session: nothing to ask about or destroy.
+    if (registry.get().ended.has(id)) { removeSessionLocally(id); return; }
     // "Don't show again" closes without flags. session:destroy is keyed by id, so it also works for another window's chat.
     if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1') {
       lastClosedRef.current = { id, name };
@@ -2230,7 +2243,7 @@ function AppInner() {
                 {/* A shell chat draws none of the bottom chrome (message box, Stop, model chip and picker). The wrapper stays mounted because
                     useChromeMeasurements measures it. */}
                 {!isShellSession && (<>
-                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} disabled={composerDisabled({ moved: !!movedGate, started: sessionInitialized, terminalTouch: isTerminalTouch })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
+                <InputBar ref={inputBarRef} sendBlocked={isPendingTab} sessionId={sessionId} view={currentViewMode} onOpenDrawer={handleOpenDrawer} onCloseDrawer={handleCloseDrawer} onDrawerSearch={setDrawerFilter} disabled={composerDisabled({ moved: !!movedGate, ended: !!sessionId && endedSessions.has(sessionId), started: sessionInitialized, terminalTouch: isTerminalTouch })} minimal={isTerminalTouch} {...slashCallbacks} onSendBlocked={(retry, block) => {
                   // Name the blocker so "Send anyway" is an informed choice: it presses Esc into Claude Code first,
                   // which on a live permission or plan menu DECLINES it.
                   if (sessionId) showBlockedSend(sessionId, block, retry);

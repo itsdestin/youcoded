@@ -451,12 +451,37 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     await go(a);
     expect(values()).toEqual(want[a]);
 
-    // The one on screen crashes: its tab goes and another takes its place.
+    // The one on screen crashes: it stays put, says so, and takes no more typing.
     await app.emit('sessionDestroyed', a, 1);
+    expect(await openIds()).toContain(a);
+    expect(active()).toBe(a);
+    expect(document.body.textContent).toContain('Session ended unexpectedly.');
+    expect(composer().disabled).toBe(true);
+    // Its Close button is the way out: no prompt, and nothing is asked of the computer, which no longer has it.
+    await click(button('Close', $('.attention-bubble')!), 'Close on the ended chat');
     expect(await openIds()).not.toContain(a);
     expect(active()).toBe('phone-1');
     await go(c);
     expect({ ...values(), draft: '' }).toEqual({ ...want[c], draft: '' });
+  });
+
+  it('a chat that dies before it ever starts stays on screen; a clean exit still closes its tab', async () => {
+    await mount();
+    const info = (id: string) => ({ id, name: id, cwd: '/w', provider: 'claude', permissionMode: 'normal', awaitingStart: true });
+    await app.emit('sessionCreated', info('no-launch'));
+    await go('no-launch');
+    await app.emit('sessionDestroyed', 'no-launch', 1);
+    expect(active()).toBe('no-launch');
+    expect(document.body.textContent).toContain('Session ended unexpectedly.');
+    expect(document.body.textContent).not.toContain('Initializing session...');
+    // Closing from the tab list removes it too.
+    await openStrip();
+    await click(row('no-launch').querySelector('path[d="M6 18L18 6M6 6l12 12"]')?.closest('button'), 'the row\'s close button');
+    expect(await openIds()).not.toContain('no-launch');
+
+    await app.emit('sessionCreated', info('quit-cleanly'));
+    await app.emit('sessionDestroyed', 'quit-cleanly', 0);
+    expect(await openIds()).not.toContain('quit-cleanly');
   });
 });
 

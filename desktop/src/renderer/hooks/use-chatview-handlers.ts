@@ -9,9 +9,11 @@ interface Setters {
   setSettingsOpen: (open: boolean) => void;
   setModelPickerOpen: (open: boolean) => void;
   queueActions: ReturnType<typeof createConversationQueueActions>;
+  /** Removes a crashed chat's tab. Stable. */
+  onCloseEnded: (sessionId: string) => void;
 }
 
-export function useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions }: Setters) {
+export function useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, onCloseEnded }: Setters) {
   // State setters and queueActions are stable, so this object is built once per App mount.
   return useMemo(() => ({
     accountLinks: true,
@@ -22,5 +24,6 @@ export function useChatViewHandlers({ setProvidersAutoOpen, setSettingsOpen, set
     onCancelQueued: queueActions.cancel,
     onEditQueued: queueActions.edit,
     onSendQueuedNow: queueActions.sendNow,
-  }), [setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions]);
+    onCloseEnded,
+  }), [setProvidersAutoOpen, setSettingsOpen, setModelPickerOpen, queueActions, onCloseEnded]);
 }

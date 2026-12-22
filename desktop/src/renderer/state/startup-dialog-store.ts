@@ -50,8 +50,8 @@ export function useUnreadableStartupDialog(sessionId: string | null): Unreadable
  * a startup dialog. Touch terminal view: that box IS the terminal's keyboard, so it must work
  * before the session starts. Desktop terminal types into xterm and is never gated.
  */
-export function composerDisabled(s: { moved: boolean; started: boolean; terminalTouch: boolean }): boolean {
-  return s.moved || (!s.started && !s.terminalTouch);
+export function composerDisabled(s: { moved: boolean; ended?: boolean; started: boolean; terminalTouch: boolean }): boolean {
+  return s.moved || !!s.ended || (!s.started && !s.terminalTouch);
 }
 
 /** Listed sessions that have STARTED: a window connecting during startup dialogs must keep
