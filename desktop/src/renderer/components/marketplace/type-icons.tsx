@@ -1,7 +1,4 @@
-// Inline 16px icons for the marketplace's type switch and trust badges,
-// sized and stroked like the SegmentedTabs icons (16px, 2px stroke) so a
-// seven-segment pill reads as one control. Kept together so the vocabulary
-// (Plugins · Skills · Specialists · Tools · Prompts · Themes) has one home.
+// Icons for the type switch and trust badges, sized like SegmentedTabs icons.
 import React from 'react';
 import type { CatalogItemType, CapabilityKind, OriginTier } from '../../../shared/catalog-types';
 import { PluginIcon, PaletteIcon } from '../ui';
@@ -68,10 +65,7 @@ export function OriginIcon({ tier, size = 12 }: { tier: OriginTier; size?: numbe
     return <PluginIcon />;
   }
   if (tier === 'verified') {
-    // A LIBRARY/LIST mark, not a shield. The old icon was a shield with a tick —
-    // visually a second safety badge sitting beside the real one, promising a
-    // publisher check that has never existed (see TrustBadges.tsx). This says
-    // what is actually true: the listing was taken from someone's catalogue.
+    // A list mark, not a shield, which would claim a check that does not exist.
     return (
       <svg width={size} height={size} viewBox="0 0 24 24" {...s}>
         <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H10v16H5.5A1.5 1.5 0 0 1 4 18.5z" />
