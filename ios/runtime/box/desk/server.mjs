@@ -1,8 +1,5 @@
-// desk/server.mjs — stands in for the iPhone app on a computer, so the box's own page files (../page)
-// run unchanged in Chromium before a build is sent to the phone.
-// It does what BoxPageFiles.swift and BoxRelay.swift do: serves the page's files with the same isolation headers and
-// byte ranges, answers name lookups, and carries the box's connections with the same wire format (BoxRelay.swift).
-//   node server.mjs <unkernel dist folder> <alpine image file> [page query, e.g. mem=1024]
+// Stands in for the iPhone app (BoxPageFiles.swift, BoxRelay.swift) so ../page runs unchanged in Chromium.
+//   node server.mjs <unkernel dist> <alpine image> [query, e.g. mem=1024]
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import net from 'node:net'; import dns from 'node:dns/promises';
 import { createRequire } from 'node:module';
 const here = path.dirname(new URL(import.meta.url).pathname);

@@ -1,25 +1,7 @@
 #!/usr/bin/env node
-// Empirical test: when Claude Code's input bar contains "body\n" (the failure
-// state produced by Windows ConPTY's body+CR collapse), does sending a bare
-// `\r` afterward (a) submit "body" as a multi-line user message, (b) submit
-// "body\n" as a multi-line user message, or (c) just append another newline
-// without submitting?
-//
-// This is the load-bearing assumption behind useSubmitConfirmation's retry
-// strategy. The 2026-04-24 investigation listed it as "Open Question #2" and
-// recommended a manual dev-mode test before locking in the fix. This is that
-// test, run programmatically.
-//
-// Detection: writes claude's transcript JSONL to a unique project dir. After
-// each test phase, scans the dir for any *.jsonl with a `type: "user"` entry.
-// If present → the message was submitted. If empty/absent → still in the
-// input bar, never submitted.
-//
-// Cost: spawns claude with one short message. If a submit happens, claude
-// will start responding; we kill it within ~5s via SIGTERM. Worst-case API
-// cost is one input token + a few output tokens. Negligible.
-//
-// Usage:   cd youcoded/desktop && node test-conpty/test-multiline-submit.mjs
+// With "body\n" stuck in the input bar, does a bare \r submit it? useSubmitConfirmation's retry
+// depends on it. A submit is detected from a transcript user entry. Negligible cost.
+//   node test-conpty/test-multiline-submit.mjs
 
 import pty from 'node-pty';
 import path from 'node:path';
@@ -52,11 +34,7 @@ function projectSlug(cwd) {
 }
 
 function pretrustCwd(cwd) {
-  // Pre-mark the cwd as trusted in ~/.claude.json so spawning claude doesn't
-  // show the workspace-trust prompt (which is the dominant source of test
-  // flakiness — it intercepts our test input and varies in timing).
-  // Verified against the file's existing format: paths are stored with
-  // forward slashes regardless of OS.
+  // Pre-trust the folder so the trust dialog cannot eat the input; paths are stored with forward slashes.
   const cfgPath = path.join(os.homedir(), '.claude.json');
   if (!fs.existsSync(cfgPath)) return;
   const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
@@ -98,9 +76,7 @@ function transcriptHasUserMessage(filePath, expectedText) {
 // Strip ANSI escape sequences for text-based marker detection. Heavy-handed
 // but adequate — we just need substring presence/absence, not formatting.
 function stripAnsi(s) {
-  // CSI: ESC [ ... letter
-  // OSC: ESC ] ... BEL or ST
-  // Two-byte: ESC + single char
+  // CSI, OSC and two-byte escapes.
   return s
     .replace(/\[[0-9;?]*[a-zA-Z]/g, '')
     .replace(/\][^]*(|\\)/g, '')
@@ -142,18 +118,12 @@ async function runOneTest(name, opts) {
     if (buffer.length > 50000) buffer = buffer.slice(-50000); // bound memory
   });
 
-  // Wait for input-bar-ready by watching stdout text. Two phases:
-  //   1) Trust prompt: "trust this folder" → respond with \r to accept.
-  //   2) Welcome screen: "Welcome back" or "Tips for getting started"
-  //      → input bar is now live and listening for chat keystrokes.
-  // Fail fast if neither marker appears within a generous timeout.
+  // Accept the trust prompt, then wait for the welcome screen.
   console.log(`[${ms()}ms] waiting for ready (trust prompt or welcome)...`);
   const readyDeadline = Date.now() + 20000;
   let trustHandled = false;
   let welcomeSeen = false;
-  // CC's TUI uses [<N>C (cursor-forward) between words rather than
-  // literal spaces, so multi-word markers like "trust this folder" don't
-  // survive ANSI stripping. Match single distinctive words instead.
+  // Words are separated by cursor moves, so match single words.
   while (Date.now() < readyDeadline) {
     if (!trustHandled && /trust/i.test(buffer) && /folder/i.test(buffer)) {
       console.log(`[${ms()}ms] trust prompt detected — accepting with \\r`);
@@ -165,9 +135,7 @@ async function runOneTest(name, opts) {
     }
     if (/Welcome|Tips|Recent\s*activity/i.test(buffer)) {
       welcomeSeen = true;
-      // Empirically CC's input handler attaches several seconds after the
-      // welcome screen renders on Windows. Wait generously, then probe with
-      // a single character we expect to be echoed; if echoed, bar is live.
+      // The input handler attaches seconds after the welcome screen: wait, then probe for an echo.
       await sleep(3500);
       break;
     }
@@ -187,21 +155,12 @@ async function runOneTest(name, opts) {
     return { submitted: false, ready: false };
   }
 
-  // Mark the buffer position so submit-detection only looks at output that
-  // arrives AFTER our test sequence is sent. (Otherwise the welcome screen's
-  // own decorative spinners could be mistaken for a "turn started.")
+  // Only look at output after our input.
   const bufferMarkBefore = buffer.length;
   console.log(`[${ms()}ms] ready — sending test sequence`);
   await opts.write(child);
 
-  // Detect submit by spotting CC's turn-active spinner suffix `ing…` in
-  // stdout. CC randomizes the gerund label per turn (Forming, Mustering,
-  // Gusting, Pondering, Conjuring, etc.) but they all share the `…` (U+2026
-  // HORIZONTAL ELLIPSIS) glyph and a `…ing…`-shaped pattern, neither of
-  // which appears at idle or in the welcome screen. Spotting it after our
-  // write is unambiguous proof the message was submitted. Faster than
-  // waiting for JSONL flush (which only happens once the response starts
-  // streaming).
+  // The spinner's "ing…" suffix appears only during a turn, sooner than the transcript.
   const detectDeadline = Date.now() + (opts.drainMs ?? 20000);
   let submitMarker = null;
   const turnRegex = /([A-Za-z]+ing)…/;
@@ -250,10 +209,7 @@ async function main() {
     return;
   }
 
-  // SCENARIO 1: Atomic body+CR. Investigation predicts this leaves "ATEST\n"
-  // in input bar (paste classification absorbs \r). If submit=true here, the
-  // investigation's paste-detection model is wrong — Ink doesn't actually
-  // treat single 6-byte writes as paste.
+  // 1: body+CR in one write.
   const r1 = await runOneTest('1-atomic-only', {
     expect: 'ATEST',
     write: async (c) => {
@@ -272,11 +228,7 @@ async function main() {
     },
   });
 
-  // SCENARIO 4: Length threshold probe. The investigation says "any write ≥2
-  // chars is paste." If true, "z"*100+"\r" should fail on idle just like
-  // ATEST\r supposedly should have. If atomic writes succeed at length 6
-  // (Scenario 1) AND length 101, the entire paste-timeout model is wrong.
-  // If 6 succeeds but 101 fails, there's a length threshold we can probe.
+  // 4: a 101-character body: is there a length threshold?
   const r4 = await runOneTest('4-atomic-long', {
     expect: 'D' + 'z'.repeat(100),
     write: async (c) => {
@@ -284,12 +236,7 @@ async function main() {
     },
   });
 
-  // SCENARIO 5: Send a BARE \n (line feed). If CC interprets \n as "insert
-  // newline" rather than "submit," we can use it to deterministically
-  // reproduce the multi-line input-bar state and then test whether \r
-  // submits it. Knowing CC's \n handling matters independently — it tells
-  // us how to reproduce the failure state cleanly without depending on
-  // pasted-write side effects.
+  // 5: what does a bare \n do?
   const r5 = await runOneTest('5-lf-then-cr', {
     expect: 'ETEST',
     write: async (c) => {
@@ -301,11 +248,7 @@ async function main() {
     },
   });
 
-  // SCENARIO 6: THE rigorous test of the retry plan. Reproduce the bug state
-  // (atomic 101-byte body+\r → input bar contains body+\n with cursor below,
-  // verified visible in scenario 4 trace) THEN send a bare \r and detect
-  // whether the previously stuck message gets submitted. Scenario 4 proved
-  // this state can be reliably induced; this scenario tests recovery.
+  // 6: with the message stuck, does a bare \r submit it?
   const longBody = 'F' + 'q'.repeat(100);
   const r6 = await runOneTest('6-bug-state-plus-cr', {
     expect: longBody,

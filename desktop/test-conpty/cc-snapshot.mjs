@@ -1,30 +1,7 @@
 #!/usr/bin/env node
-// CC behavior snapshot.
-//
-// Probes Claude Code's TUI for the behaviors YouCoded silently couples to,
-// captures them as a JSON snapshot, and writes it to test-conpty/snapshots/.
-// Run on each CC version bump: diff the new snapshot vs the prior to spot
-// drift before users do.
-//
-// Each probed behavior maps to an entry in `youcoded/docs/cc-dependencies.md`.
-// When a probe value changes, the corresponding entry's break-symptom column
-// tells you what to fix.
-//
-// Probes (current set; add more as new couplings are discovered):
-//   1. Paste-classification length threshold — binary-search for the smallest
-//      atomic body-then-CR write that DOESN'T submit (gets classified as paste,
-//      \r becomes literal newline). The worker's chunking is sized below this.
-//      Empirical answer for v2.1.119: between 6 (submits) and 101 (fails).
-//   2. Input-bar echo — does CC echo typed bytes back via stdout? The
-//      planned echo-driven worker depends on this. Verified by writing a
-//      short body and observing the bytes appear in stdout.
-//   3. Metadata — CC version, Node version, platform, capture timestamp.
-//
-// Cost: each paste-threshold probe spawns a fresh CC and kills it before the
-// assistant turn produces tokens; total bisection is ~7 spawns. Echo probe
-// is one more spawn. Total: ~5-7 min and a handful of tokens.
-//
-// Usage:  cd youcoded/desktop && node test-conpty/cc-snapshot.mjs
+// Probes Claude Code behaviour the app depends on (paste-length threshold, input echo) and writes a
+// snapshot to test-conpty/snapshots/; diff it on each update (docs/cc-dependencies.md). 5-7 minutes.
+//   node test-conpty/cc-snapshot.mjs
 
 import pty from 'node-pty';
 import path from 'node:path';
@@ -80,9 +57,7 @@ function captureClaudeVersion() {
   }
 }
 
-// Boot a CC instance to a known-ready state (welcome screen visible, input
-// bar attached). Returns { child, kill, buffer, ready } — buffer accumulates
-// ANSI-stripped stdout, kill terminates the process.
+// Boot to a ready input bar. `buffer` collects ANSI-stripped output.
 async function bootClaude({ readyTimeoutMs = 25000 } = {}) {
   const stamp = Date.now() + '-' + Math.random().toString(36).slice(2, 8);
   const cwd = path.join(os.tmpdir(), `cc-snapshot-${stamp}`);
@@ -106,9 +81,7 @@ async function bootClaude({ readyTimeoutMs = 25000 } = {}) {
     if (buffer.length > 100000) buffer = buffer.slice(-100000);
   });
 
-  // Wait for input bar to be live. Welcome screen appears after CC has
-  // attached its stdin handler — give a generous post-welcome wait so
-  // probe writes don't race the listener.
+  // Wait well past the welcome screen so writes do not race the input handler.
   const deadline = Date.now() + readyTimeoutMs;
   let ready = false;
   while (Date.now() < deadline) {
@@ -129,11 +102,7 @@ async function bootClaude({ readyTimeoutMs = 25000 } = {}) {
   return { child, kill, ready, getBuffer: () => buffer, rawChunks, cwd };
 }
 
-// Run one paste-threshold probe at a given length: write `len` bytes of body
-// followed by `\r` atomically, wait for either the turn-active spinner
-// (`<gerund>ing…` ellipsis) or a timeout. Returns true if submitted, false
-// if stuck (input bar contains `body\n` + cursor — the literal-newline
-// bug state).
+// Writes `len` bytes plus \r at once: true if submitted, false if stuck as a literal newline.
 async function probeAtomicSubmit(len) {
   const { child, kill, ready, getBuffer } = await bootClaude();
   if (!ready) {
@@ -142,15 +111,11 @@ async function probeAtomicSubmit(len) {
   }
 
   const markBefore = getBuffer().length;
-  // Body: leading marker char + (len-1) filler. Marker varies by len so we
-  // don't accidentally match a stray `Hxxx…` from a previous probe (each
-  // probe spawns its own CC, so this is belt-and-suspenders).
+  // The marker varies by length so an earlier probe's filler cannot match.
   const body = String.fromCharCode(0x40 + (len % 26)) + 'x'.repeat(len - 1);
   child.write(body + '\r');
 
-  // 15 s is comfortably above the observed spinner-render delay in test
-  // traces (~7-8 s on cold start). If it hasn't appeared by then, the write
-  // was classified as paste and \r became a literal newline.
+  // The spinner takes ~8s from cold; none by 15s means the write was taken as a paste.
   const submitted = await waitForSubmit(getBuffer, markBefore, 15000);
   await kill();
   return submitted;
@@ -172,11 +137,7 @@ async function waitForSubmit(getBuffer, markBefore, timeoutMs) {
 // --- probes ---------------------------------------------------------------
 
 async function probePasteThreshold({ low = 6, high = 100 } = {}) {
-  // Bisect: find the smallest length at which atomic body+\r FAILS to submit.
-  // Assumes monotonicity (verified empirically for 6 and 101 — values in
-  // between haven't been tested but the model says length-gated should be
-  // monotonic). Result is `{ minSubmits, maxFails }` — true threshold sits
-  // between the two and may shift slightly with Ink internals.
+  // Bisect for the smallest length that fails to submit, assuming it is monotonic.
   console.log(`\n[probe] paste threshold — bisecting [${low}, ${high}]`);
   let minSubmits = null;
   let maxFails = null;
@@ -215,9 +176,7 @@ async function probePasteThreshold({ low = 6, high = 100 } = {}) {
 }
 
 async function probeEcho() {
-  // Verify that CC echoes typed bytes back via stdout. The planned echo-driven
-  // worker depends on this. We write a unique short body and check that those
-  // bytes appear in the post-write stdout buffer (after ANSI stripping).
+  // Does Claude Code echo typed bytes on stdout?
   console.log(`\n[probe] echo behavior`);
   const { child, kill, ready, getBuffer } = await bootClaude();
   if (!ready) {
@@ -231,9 +190,7 @@ async function probeEcho() {
   const writeAt = Date.now();
   child.write(sentinel);
 
-  // Watch for the sentinel to appear in stdout — CC's input bar re-render.
-  // Cold-start CC's first input render is slow (5-8 s in test traces), so
-  // keep the timeout generous. Once Ink has rendered once it batches faster.
+  // The first input render takes 5-8s from cold.
   const deadline = Date.now() + 12000;
   let echoAt = null;
   while (Date.now() < deadline) {

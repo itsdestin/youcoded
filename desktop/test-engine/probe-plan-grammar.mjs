@@ -1,35 +1,7 @@
-// test-engine/probe-plan-grammar.mjs — can a local model emit a VALID plan
-// through the `--jinja` tool-call grammar when the tool's schema is the large,
-// nested `propose_plan` document? (specialists spec §4 + §8 live probe 3.)
-// NOT a unit test: run against a live llama-server.
-//
-// WHY: stage two makes the model author a plan as a tool call, through the
-// same constrained-decoding path every other tool uses (the repo has no
-// top-level-JSON mode and must not gain one — provider-registry.ts). Every
-// other tool's schema is flat. A plan is a tree: a list of steps, each one of
-// four kinds, one kind (`repeat`) containing its own list of steps. If the
-// grammar the engine derives from that schema does not hold, or a small model
-// fills it with garbage, plans are cloud-only and the design has to say so
-// before it is built, not after.
-//
-// The schema below is a faithful draft of spec §4, not the final one: four
-// building blocks (map / verify / combine / repeat), every node carrying an
-// enforced per-child token budget and a specialist id, `repeat` nesting steps
-// with an explicit cap. It is deliberately as deep and as strict as the real
-// schema will need to be (enums, required lists, integer bounds, recursion via
-// $ref, additionalProperties:false) so a pass here is not a pass on a toy.
-//
-// Per trial: one prompt that clearly calls for a fan-out, tools=[propose_plan],
-// tool_choice:auto, parallel_tool_calls:false (the harness's local-engine
-// shape). Scored: did it call the tool at all; did the args parse as JSON; do
-// they validate against the schema (Ajv, strict); does the plan make sense
-// for the prompt (the right number of map items, a combine at the end).
-//
-// Launch a server first (engine-supervisor.ts router-mode spawn shape):
-//   llama-server --host 127.0.0.1 --port 8199 --no-webui --jinja \
-//     --models-dir <cacheDir> --models-max 2 --sleep-idle-seconds 900 -c 16384
-//
-// Usage: node test-engine/probe-plan-grammar.mjs <baseURL> <modelId> [trials=3]
+// Can a local model emit a valid plan through the --jinja tool grammar, with a deeply nested schema
+// (a draft as strict as the real one)? Scores: called the tool, JSON parses, validates, makes sense.
+// Launch llama-server first (engine-supervisor.ts's shape, -c 16384).
+//   node test-engine/probe-plan-grammar.mjs <baseURL> <modelId> [trials=3]
 import Ajv from 'ajv';
 
 const [base, model, trialsArg] = process.argv.slice(2);

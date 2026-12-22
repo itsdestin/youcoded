@@ -1,12 +1,8 @@
 import UIKit
 import WebKit
 
-/// Holds "the box": the hidden page in which a small Linux computer runs the real Claude Code (card #89; the design
-/// is in runtime/box/bridge.ts). An iPhone app may not start programs, but the phone's own web engine may run one,
-/// so the backend asks for this page ("boxStart") the first time something needs Claude Code.
-///
-/// Swift's whole part: open the page, carry the box's internet (BoxRelay), and note in a log when the page reports
-/// or when iOS ends it. Everything else happens between the page and the backend, over the backend's own door.
+/// The hidden page where "the box" runs Claude Code (design: runtime/box/bridge.ts). Swift only opens
+/// it, carries its internet (BoxRelay) and logs.
 final class BoxHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     /// "1", or the number 2 to 8 written in Documents/Logs/box-cpus.txt (test tooling, see `open`).
     static func askedProcessors() -> String {
@@ -59,10 +55,7 @@ final class BoxHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                     URLQueryItem(name: "relay", value: String(port)), URLQueryItem(name: "token", value: relay.token),
                     URLQueryItem(name: "bridge", value: String(bridgePort)), URLQueryItem(name: "btoken", value: bridgeToken),
                     URLQueryItem(name: "home", value: home), URLQueryItem(name: "mem", value: "1280"),
-                    // One processor. WHY not four (build 44 on Destin's iPhone, 2026-12-11): the box got its four, then
-                    // its kernel exited while sharing the home folder, so Claude Code did not start until the app was
-                    // reopened. TEST TOOLING: a number in Documents/Logs/box-cpus.txt asks for more, to keep trying
-                    // over the cable without a build each time (host-worker.mjs falls back to one by itself).
+                    // One processor: with four the box's kernel exited. TEST TOOLING: Logs/box-cpus.txt asks for more.
                     URLQueryItem(name: "cpus", value: BoxHost.askedProcessors()),
                     URLQueryItem(name: "build", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"),
                 ]

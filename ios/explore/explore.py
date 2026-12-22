@@ -31,10 +31,8 @@ CONTROLS = """(()=>{const out=[];for(const e of document.querySelectorAll("butto
 STATE = """JSON.stringify((()=>{const vv=window.visualViewport;const c=%s;return {path:location.pathname+location.hash,iw:innerWidth,ih:innerHeight,vv:vv?[Math.round(vv.width),Math.round(vv.height),vv.scale]:null,docSW:document.documentElement.scrollWidth,bodySW:document.body?document.body.scrollWidth:0,scrollY:Math.round(scrollY),dialogs:document.querySelectorAll("[role=dialog],[aria-modal=true]").length,bodyChars:document.body?document.body.innerText.length:0,text:document.body?document.body.innerText.replace(/\\s+/g," ").slice(0,900):"",controls:c}})())""" % CONTROLS
 
 def tap_js(label, mode="starts", nth=0, x=None, y=None):
-    # WHY synthetic events in the order Safari sends them for a finger (pointerdown, touchstart, pointerup, touchend,
-    # mousedown, mouseup, click) and sent to whatever is really on top at that point: a menu that closes on the
-    # opening tap, or a control hidden under an invisible layer, then behaves as it does under a finger. NOT
-    # reproduced: Safari's "first tap is a hover" rule, real scrolling, the on-screen keyboard.
+    # Events in Safari's finger order, sent to the topmost element. Not reproduced: first-tap hover,
+    # scrolling, the keyboard.
     return """(()=>{const L=%s,M=%s,N=%d,PX=%s,PY=%s;
 const lab=e=>(e.getAttribute("aria-label")||e.textContent||e.placeholder||e.title||"").trim().replace(/\\s+/g," ");
 let el=null,x,y;

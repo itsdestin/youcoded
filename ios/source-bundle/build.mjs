@@ -1,13 +1,8 @@
-// build.mjs — makes one iPhone build's "source bundle" (the exact source of every GPL/LGPL/MPL part in the app).
-//
-//   node ios/source-bundle/build.mjs --out <dir> --version 1.4.0 --build 57 --repo-sha <sha> [--repo-url <url>]
-//
-// Run by the `source` job of .github/workflows/ios-testflight.yml; the files it leaves in <dir> are attached to the
-// GitHub release `ios-source-<version>-<build>`. Needs network, node 20+, tar, bash. `fsck.erofs` (erofs-utils) reads the shipped image; --require-image makes failing to read it fatal.
-// WHY a script and not workflow YAML: the package list, recipe parsing and README are logic a test can check
-// (lib.mjs, desktop/tests/ios-source-bundle.test.ts); the YAML only runs this and uploads.
-// Every download is verified (a pinned checksum, the npm lockfile's integrity, the recipe's sha512 or the commit inside the
-// archive) and any miss throws: a wrong bundle must fail loudly, never ship quietly.
+// One iPhone build's source bundle: the exact source of every GPL/LGPL/MPL part, attached to release
+// ios-source-<version>-<build> by ios-testflight.yml.
+//   node ios/source-bundle/build.mjs --out <dir> --version V --build N --repo-sha <sha> [--repo-url <url>]
+// Needs network, node 20+, tar, bash; fsck.erofs reads the image (--require-image makes that fatal).
+// Every download is verified and any miss throws.
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -36,8 +31,7 @@ const ghHeaders = process.env.GITHUB_TOKEN ? { Authorization: `Bearer ${process.
 /** Download to a file with curl, returning size and hashes. WHY curl and not fetch: gitlab.alpinelinux.org answers Node's
  *  fetch with "406 Not Acceptable" (a bot filter) and curl with the file; curl also streams a 270 MB kernel without holding it. */
 async function download(url, dest) {
-  // WHY match the exact host (CodeQL, 2026-12-21): a substring test would hand the token to any upstream URL that merely
-  // contains "github.com" (e.g. https://evil.example/github.com/x), and recipe URLs come from the internet.
+  // Exact host: a substring match would hand the token to any URL containing "github.com".
   const host = new URL(url).hostname;
   const toGitHub = host === 'github.com' || host === 'api.github.com' || host === 'codeload.github.com';
   const headers = toGitHub && process.env.GITHUB_TOKEN ? ['-H', `Authorization: Bearer ${process.env.GITHUB_TOKEN}`] : [];

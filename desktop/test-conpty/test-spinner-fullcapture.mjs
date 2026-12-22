@@ -1,8 +1,5 @@
 #!/usr/bin/env node
-// Capture the COMPLETE raw byte stream from welcome through full response,
-// then text-search for any seconds counter / "esc to interrupt" / "esc to
-// cancel" pattern. Confirms (or refutes) the headline finding that CC
-// v2.1.119 has dropped these strings from the spinner display.
+// Captures the whole output of one reply and searches it for a seconds counter or "esc to interrupt".
 
 import pty from 'node-pty';
 import path from 'node:path';

@@ -1,13 +1,8 @@
 import Foundation
 import Network
 
-/// The backend's line to the app: what only the phone can do (open a link, keep awake, notify, show status).
-///
-/// The same protocol as Android's HostSocketServer.kt — one JSON object per line, `{id, method, params}` in,
-/// `{id, result}` or `{id, error}` out, and `{event, params}` pushed by the app — over a loopback TCP port instead
-/// of a Linux abstract socket (iOS has none; see desktop/src/main/headless/host-bridge.ts for why not a socket file).
-/// Any app on the phone can reach a loopback port, so a connection must open with `{hello: <token>}`; one that
-/// does not is dropped.
+/// HostSocketServer.kt's protocol over loopback TCP (headless/host-bridge.ts). Any app can reach the
+/// port, so a connection must open with {hello: <token>}.
 final class HostSocketServer {
     typealias Reply = (Result<Any?, Error>) -> Void
     /// Called on the main queue for each backend request.
@@ -46,13 +41,8 @@ final class HostSocketServer {
         return found
     }
 
-    /// The app is back on screen. iOS can take a suspended app's listening socket away; the backend was told this
-    /// port once, at launch, so the listener is reopened on the SAME port and the backend's next call finds it.
-    /// `done` hears what was found, for the log.
-    ///
-    /// WHY it knocks on its own door instead of trusting `listenerDead` (2026-12-04, first overnight on a real
-    /// iPhone): the app ended on "paused for too long" and nothing shows that iOS ever told this listener it had
-    /// died. Whether it did is NOT known. A knock that goes unanswered is proof either way.
+    /// iOS can take a suspended app's listener away: knock on our own port and reopen on the SAME port,
+    /// which the backend already has.
     func reopenIfNeeded(_ done: @escaping (String) -> Void = { _ in }) {
         var dead = false
         queue.sync { dead = listenerDead }

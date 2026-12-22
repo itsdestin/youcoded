@@ -1,12 +1,7 @@
 import Foundation
 
-/// Where the iPhone app keeps things. One place, so the backend's environment (BackendRunner) and the shell agree.
-///
-/// WHY HOME is the Documents folder: an iPhone app may only write inside Documents, Library and tmp — never the
-/// container's root, which is where `~` points by default, so every `~/.claude`, `~/.youcoded` and `~/YouCoded`
-/// write would fail. Documents is also the one folder the Files app can show ("On My iPhone › YouCoded"), so the
-/// projects and files the assistant makes are the person's own to open, copy and back up — the folders whose names
-/// start with a dot (settings, conversations) stay hidden there, as on a computer.
+/// Where the app keeps things, shared by the backend's environment and the shell. HOME is Documents:
+/// the container root is not writable, and Files shows Documents (dot folders hidden).
 enum AppPaths {
     private static let fm = FileManager.default
 

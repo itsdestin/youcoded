@@ -5,9 +5,8 @@ import WebKit
 /// own web view, and answers the page's name lookups.
 final class BoxPageFiles: NSObject, WKURLSchemeHandler {
     static let shared = BoxPageFiles()
-    /// The page's address. NEVER change either word: the phone keeps the box's lasting disk (the installed Claude Code and
-    /// its tools) under this address, so a new one would make every person download it all again. They are called
-    /// "lab" because the box began as an experiment of that name (card #89).
+    /// NEVER change either word: the box's lasting disk is stored under this address, so a new one means
+    /// downloading it all again.
     static let scheme = "youcoded-lab"
     static let host = "lab"
     /// Name lookups still being answered: a reply to a request the page has dropped would crash the app.
@@ -22,10 +21,8 @@ final class BoxPageFiles: NSObject, WKURLSchemeHandler {
         "Cross-Origin-Resource-Policy": "same-origin",
     ]
 
-    /// WHY its own address and the `isolation` headers: memory shared between threads (which a fast emulated computer
-    /// needs) is only given to a page that is "cross-origin isolated".
-    /// Serves any file under the bundle's `web/box` folder, whole or as a byte range (the box reads its Linux image
-    /// in pieces and refuses a server that cannot do that), and answers `lookup?name=` with the name's addresses.
+    /// Shared memory needs a cross-origin isolated page, hence the address and headers. Serves web/box
+    /// whole or by byte range (the box requires ranges), and answers lookup?name=.
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url else { return }
         let parts = url.path.split(separator: "/").map(String.init)

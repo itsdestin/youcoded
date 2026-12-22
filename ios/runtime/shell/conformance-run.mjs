@@ -1,10 +1,6 @@
 #!/usr/bin/env node
-// conformance-run.mjs <builtBackendDir> — runs conformance.json against a BUILT iPhone backend, on the build machine.
-//   Each case runs the way the app runs a command: its own worker thread, built-in shell, a fresh environment.
-//   Run it with Node 18 and `--jitless` (the phone's engine minus its missing ICU) to see what the phone will see:
-//     NODE18_BIN=/path/to/node18 node ios/runtime/shell/conformance-run.mjs <dir>    (it re-runs itself that way)
-// Prints `SHELL_CONFORMANCE PASS n/n`, or `FAIL <command>: <reason>` lines and exit 1. Home is a symlinked folder,
-// the way an iPhone reaches Documents (/var -> /private/var).
+// Runs conformance.json against a built iPhone backend, with a symlinked home as on iOS:
+//   NODE18_BIN=<node18> node ios/runtime/shell/conformance-run.mjs <dir>
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
