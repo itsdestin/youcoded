@@ -20,7 +20,7 @@ describe('the phone attention sound', () => {
 
   function mount() {
     const sessions = ids(6);
-    const view = renderHook(({ statuses }) => useAttentionSound(sessions, statuses, true), { initialProps: { statuses: colours({}) } });
+    const view = renderHook(({ statuses }) => useAttentionSound(sessions, statuses, true, {}), { initialProps: { statuses: colours({}) } });
     return { set: (e: Record<string, string>) => view.rerender({ statuses: colours(e) }) };
   }
 
@@ -58,10 +58,23 @@ describe('the phone attention sound', () => {
     expect(asks()).toBe(2);
   });
 
-  it('the computer still sounds once per newly waiting conversation', () => {
-    const sessions = ids(3);
-    const view = renderHook(({ statuses }) => useAttentionSound(sessions, statuses, false), { initialProps: { statuses: colours({}) } });
-    view.rerender({ statuses: colours({ s0: 'red', s1: 'red', s2: 'red' }) });
-    expect(asks()).toBe(3);
+  it('sounds once for every card, a second one in a red conversation too, and never for one answered already', () => {
+    const say = (awaitingCount: number, alerts: number) => ({ s0: { working: true, awaitingCount, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, alerts } });
+    const sessions = ids(1);
+    const view = renderHook(({ summaries }) => useAttentionSound(sessions, colours({ s0: 'red' }), false, summaries), { initialProps: { summaries: say(1, 1) } });
+    expect(asks()).toBe(1);
+    view.rerender({ summaries: say(1, 1) });
+    expect(asks()).toBe(1);
+    view.rerender({ summaries: say(2, 2) });
+    expect(asks()).toBe(2);
+    view.rerender({ summaries: say(0, 3) });
+    expect(asks()).toBe(2);
+  });
+
+  it('an older computer that counts no cards: the colour turning red sounds', () => {
+    const sessions = ids(1);
+    const view = renderHook(({ statuses }) => useAttentionSound(sessions, statuses, false, {}), { initialProps: { statuses: colours({}) } });
+    view.rerender({ statuses: colours({ s0: 'red' }) });
+    expect(asks()).toBe(1);
   });
 });

@@ -105,6 +105,7 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/switcher', 'menu'),
   // The assistant's own notifications (card #232, NotifyCard.tsx): one line, wrapped on a phone, the red "Needs your answer", and the
   // jump button while the notification is scrolled away.
+  { ...chat('chat/sessions#notify', 'menu'), params: { lights: 'notify' }, newIn: 'after' as const },
   { ...chat('chat#notify', 'view'), session: 'wb-2', params: { seed: 'bubbles-notify' }, newIn: 'after' as const },
   { ...chat('chat#notify-phone', 'view', 'narrow'), session: 'wb-2', params: { seed: 'bubbles-notify' }, viewport: { width: 390, height: 844 }, newIn: 'after' as const },
   { ...chat('chat#notify-answer', 'view'), session: 'wb-2', params: { seed: 'bubbles-notify-answer' }, newIn: 'after' as const },

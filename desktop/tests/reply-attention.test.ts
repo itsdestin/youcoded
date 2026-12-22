@@ -2,20 +2,22 @@
 // with the REAL session record). A fake clock drives every wait.
 import { describe, it, expect } from 'vitest';
 import { SessionRecords } from '../src/main/session-record';
-import { ReplyAttention, IDLE_AFTER_MS, READY_GRACE_MS } from '../src/main/reply-attention';
+import { ReplyAttention, IDLE_AFTER_MS, READY_GRACE_MS, type SavedUnseen } from '../src/main/reply-attention';
 import { SOUND_BURST_WINDOW_MS } from '../src/shared/sound-burst-window';
 import { ev } from './helpers/transcript-events';
+import { statusFromSummary } from '../src/renderer/hooks/useSessionAttention';
 import type { RunningWorkItem } from '../src/shared/running-work';
 
 const MIN = 60_000;
 
-function rig(opts: { saved?: Record<string, number>; conversationOf?: (id: string) => string; load?: () => Promise<Record<string, number>> } = {}) {
+function rig(opts: { saved?: SavedUnseen; conversationOf?: (id: string) => string; load?: () => Promise<SavedUnseen> } = {}) {
   let now = 10_000_000;
   let uuid = 0;
   const timers = new Map<number, { fn: () => void; at: number }>();
   let nextTimer = 0;
   const world = { chimes: 0, saves: 0, hidden: new Set<number>(), buddy: null as string | null };
-  const records = new SessionRecords({ now: () => now });
+  const setTimer = (fn: () => void, ms: number) => { timers.set(++nextTimer, { fn, at: now + ms }); return nextTimer; };
+  const records = new SessionRecords({ now: () => now, setTimer });
   const replies = new ReplyAttention({
     conversationOf: opts.conversationOf ?? ((id) => id),
     reevaluate: (id) => records.reevaluate(id),
@@ -26,7 +28,7 @@ function rig(opts: { saved?: Record<string, number>; conversationOf?: (id: strin
     load: opts.load ?? (async () => opts.saved ?? {}),
     save: () => { world.saves++; },
     now: () => now,
-    setTimer: (fn, ms) => { timers.set(++nextTimer, { fn, at: now + ms }); return nextTimer; },
+    setTimer,
     clearTimer: (h) => { timers.delete(h as number); },
   });
   records.setReplyJudge(replies);
@@ -459,5 +461,169 @@ describe('the last message time', () => {
     r.records.onSummaryChange(() => { pushes++; });
     for (let i = 0; i < 500; i++) { r.advance(10); r.say('a', 'assistant-text', { text: 'w', partId: 'p' }); }
     expect(pushes).toBe(0);
+  });
+});
+
+describe('the assistant notifies', () => {
+  const notify = (r: ReturnType<typeof rig>, id: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}, at?: number) =>
+    r.say(id, 'tool-use', { toolUseId: `n${JSON.stringify(input)}`, toolName: 'NotifyUser', toolInput: input, ...extra }, at);
+  const tool = (r: ReturnType<typeof rig>, id: string) => r.say(id, 'tool-use', { toolUseId: `t${r.now()}`, toolName: 'Bash', toolInput: {} });
+  const color = (r: ReturnType<typeof rig>, id: string) => statusFromSummary(r.records.summary(id)!);
+
+  it('mid-job: blue with its words and one chime while the work goes on, back to green once looked at', async () => {
+    const r = await ready();
+    r.start('a'); notify(r, 'a', { label: 'Draft ready' });
+    expect(r.records.summary('a')).toMatchObject({ working: true, note: 'Draft ready' });
+    expect(color(r, 'a')).toBe('blue');
+    expect(r.world.chimes).toBe(1);
+    r.watch('a');
+    expect(color(r, 'a')).toBe('green');
+  });
+
+  it('nothing for somebody already looking', async () => {
+    const r = await ready();
+    r.start('a'); r.watch('a'); notify(r, 'a', { label: 'Draft ready' });
+    expect(r.records.summary('a')!.note).toBeUndefined();
+    expect(r.world.chimes).toBe(0);
+  });
+
+  it('a newer one replaces the older, and long words are cut', async () => {
+    const r = await ready();
+    r.start('a'); notify(r, 'a', { label: 'Draft ready' }); notify(r, 'a', { label: 'All thirty-one tests are passing' });
+    expect(r.records.summary('a')!.note).toBe('All thirty-one tests ar…');
+  });
+
+  it('its words announce the end when it did nothing after them: no second chime, no "Response ready"', async () => {
+    const r = await ready();
+    r.start('a'); notify(r, 'a', { label: 'All done' }); r.advance(5_000); r.end('a');
+    expect(r.records.summary('a')).toMatchObject({ ready: true, note: 'All done' });
+    expect(r.world.chimes).toBe(1);
+  });
+
+  it('an unread checkpoint gives way to the end of the work, which is always announced', async () => {
+    const r = await ready();
+    r.start('a'); notify(r, 'a', { label: 'Draft ready' }); r.advance(MIN); tool(r, 'a'); r.end('a');
+    expect(r.records.summary('a')!.ready).toBe(true);
+    expect(r.records.summary('a')!.note).toBeUndefined();
+    expect(r.world.chimes).toBe(2);
+  });
+
+  it("a helper's call and one read back from an old file do nothing", async () => {
+    const r = await ready();
+    r.start('a');
+    notify(r, 'a', { label: 'Draft ready' }, { parentAgentToolUseId: 'task' });
+    notify(r, 'a', { label: 'Old news' }, {}, r.now() - 10 * MIN);
+    expect(r.records.summary('a')!.note).toBeUndefined();
+  });
+
+  it('needs an answer: green until it stops, then red with one alert until the person speaks, looked at or not', async () => {
+    const r = await ready();
+    r.start('a'); notify(r, 'a', { needs_answer: true, message: 'Which day?' });
+    expect(color(r, 'a')).toBe('green');
+    r.end('a');
+    expect(color(r, 'a')).toBe('red');
+    expect(r.records.summary('a')).toMatchObject({ note: 'Needs your answer', alerts: 1, ready: false });
+    expect(r.world.chimes).toBe(0); // the alert is the sound
+    r.watch('a');
+    expect(color(r, 'a')).toBe('red');
+    r.start('a');
+    expect(color(r, 'a')).toBe('green');
+    r.end('a');
+    expect(color(r, 'a')).toBe('gray');
+  });
+
+  it('needs an answer while a helper still runs: blue, and red when the helper is done', async () => {
+    const r = await ready();
+    r.start('a'); r.helper('a', 'running'); notify(r, 'a', { needs_answer: true }); r.end('a');
+    expect(color(r, 'a')).toBe('blue');
+    expect(r.records.summary('a')).toMatchObject({ note: 'Needs your answer', awaitingCount: 0 });
+    r.helper('a', 'done');
+    expect(color(r, 'a')).toBe('red');
+    expect(r.records.summary('a')!.alerts).toBe(1);
+  });
+
+  it('its words survive a restart', async () => {
+    const first = await ready();
+    first.start('a'); notify(first, 'a', { label: 'Draft ready' });
+    const second = await ready({ saved: JSON.parse(JSON.stringify(first.replies.snapshot()!.unseen)) });
+    second.records.begin('a');
+    expect(second.records.summary('a')).toMatchObject({ ready: true, note: 'Draft ready' });
+  });
+});
+
+describe('red and amber', () => {
+  const color = (r: ReturnType<typeof rig>, id: string) => statusFromSummary(r.records.summary(id)!);
+  const hook = (r: ReturnType<typeof rig>, id: string, type: string, payload: Record<string, unknown>) => r.records.note(id, 'hook:event', { type, sessionId: id, payload });
+
+  it.each([
+    ["the Browser's card", { kind: 'browser-ask', prompt: { id: 'b1' } }, { kind: 'browser-ask', prompt: null }],
+    ["Claude Code's own notice", { kind: 'prompt-show', promptId: 'p1', title: 'Usage limit reached' }, { kind: 'prompt-dismiss', promptId: 'p1' }],
+  ])('%s is red with one alert until it is answered', async (_name, show, gone) => {
+    const r = await ready();
+    r.start('a'); r.live('a', show); r.live('a', show);
+    expect(color(r, 'a')).toBe('red');
+    expect(r.records.summary('a')).toMatchObject({ awaitingCount: 1, haltedCount: 1, alerts: 1 });
+    r.live('a', gone);
+    expect(color(r, 'a')).toBe('green');
+  });
+
+  it('an assistant that failed to start is red until it starts', async () => {
+    const r = await ready();
+    r.records.begin('a');
+    r.live('a', { kind: 'native-startup', state: { hostId: 'h', generation: 1, revision: 1, phase: 'failed', attemptId: 'x', cause: 'tools', issues: [], canContinue: true } });
+    expect(color(r, 'a')).toBe('red');
+    r.live('a', { kind: 'native-startup', state: { hostId: 'h', generation: 1, revision: 2, phase: 'ready' } });
+    expect(color(r, 'a')).toBe('gray');
+  });
+
+  it('a second card in a red conversation counts as another alert, the same card announced again does not', async () => {
+    const r = await ready();
+    r.start('a'); hook(r, 'a', 'PermissionRequest', { _requestId: '1' }); hook(r, 'a', 'PermissionRequest', { _requestId: '1' });
+    expect(r.records.summary('a')!.alerts).toBe(1);
+    hook(r, 'a', 'PermissionRequest', { _requestId: '2' });
+    expect(r.records.summary('a')!.alerts).toBe(2);
+  });
+
+  it("a helper's request stays red after the turn that hired it ends; the conversation's own does not", async () => {
+    const r = await ready();
+    r.start('a'); hook(r, 'a', 'PermissionRequest', { _requestId: 'mine' }); hook(r, 'a', 'PermissionRequest', { _requestId: 'cc', agent_id: 'x' });
+    hook(r, 'a', 'PermissionRequest', { _requestId: 'native', specialist: { childId: 'c' } });
+    r.end('a');
+    expect(r.records.summary('a')!.awaitingCount).toBe(2);
+    hook(r, 'a', 'PermissionResolved', { _requestId: 'cc' }); hook(r, 'a', 'PermissionResolved', { _requestId: 'native' });
+    expect(r.records.summary('a')!.awaitingCount).toBe(0);
+  });
+
+  it('a pop-up the app cannot read is amber after two seconds, never when a card comes for it', async () => {
+    const r = await ready();
+    r.records.begin('a'); r.records.begin('b');
+    r.live('a', { kind: 'input-block', block: { kind: 'popup', heading: '?' } }); r.live('b', { kind: 'input-block', block: { kind: 'popup', heading: '?' } });
+    r.advance(1_000); r.live('b', { kind: 'prompt-show', promptId: 'p' });
+    expect(color(r, 'a')).toBe('gray');
+    r.advance(1_000);
+    expect(r.lights.a.length).toBeGreaterThan(0);
+    expect(color(r, 'a')).toBe('amber');
+    expect(color(r, 'b')).toBe('red');
+    expect(r.records.summary('a')!.alerts).toBe(0);
+    r.live('a', { kind: 'input-block', block: null });
+    expect(color(r, 'a')).toBe('gray');
+  });
+
+  it('history search or the agents view, which the person opened, is not amber', async () => {
+    const r = await ready();
+    r.records.begin('a'); r.live('a', { kind: 'input-block', block: { kind: 'other-view', view: 'agents' } }); r.advance(MIN);
+    expect(color(r, 'a')).toBe('gray');
+  });
+
+  it('a failed reply is amber and silent until seen, on every screen; not at all when it failed in front of you', async () => {
+    const r = await ready();
+    r.start('a'); r.say('a', 'session-error', { text: 'boom' });
+    expect(color(r, 'a')).toBe('amber');
+    expect(r.world.chimes).toBe(0);
+    expect(r.replies.snapshot()!.unseen.a).toMatchObject({ kind: 'failure' });
+    r.watch('a');
+    expect(color(r, 'a')).toBe('gray');
+    r.start('a'); r.say('a', 'session-error', { text: 'boom' });
+    expect(color(r, 'a')).toBe('gray');
   });
 });

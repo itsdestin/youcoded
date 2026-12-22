@@ -561,7 +561,8 @@ function buildAttentionSummary(): AttentionSummary {
       // 'ok' and 'session-died' are passive states — only non-ok, non-died
       // states (stuck, awaiting-input, shell-idle, error) plus active
       // awaiting-approval tools count as needing attention.
-      if (state.awaitingApproval || (state.attentionState !== 'ok' && state.attentionState !== 'session-died')) {
+      // Red covers what the window's own chat does not count: a Browser card, a notice in the terminal, "Needs your answer" (card #232).
+      if (state.status === 'red' || state.awaitingApproval || (state.attentionState !== 'ok' && state.attentionState !== 'session-died')) {
         anyNeedsAttention = true;
       }
     }

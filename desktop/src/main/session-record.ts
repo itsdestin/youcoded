@@ -33,7 +33,8 @@ import type { InputBlock } from '../shared/cc-input-focus';
 import { isNativeStartupState, type NativeStartupState } from '../shared/native-startup';
 import { isSendId, type SendOutcome } from '../shared/send-outcome-types';
 import type { RunningWork } from '../shared/running-work';
-import type { ReplyFacts } from './reply-attention';
+import type { ReplyFacts, Unseen } from './reply-attention';
+import { isNotifyUserToolName, notifyFieldsOf, shortNotifyLabel, NEEDS_ANSWER_LABEL } from '../shared/notify-user';
 import { LONG_RUN_NOTICE_MS } from './harness/shell-registry';
 
 export const RING_MAX_EVENTS = 2000;
@@ -179,7 +180,8 @@ interface PtyStream { chunks: string[]; length: number; base: number }
 /** Decides blue and the chime (main/reply-attention.ts); the record only tells it what is running and asks for the answer. */
 export interface ReplyJudge {
   settle(sessionId: string, facts: ReplyFacts): void;
-  isReady(sessionId: string): boolean;
+  unseenOf(sessionId: string): Unseen | null;
+  notified(sessionId: string, label: string): void;
   isHolding(sessionId: string): boolean;
   forget(sessionId: string): void;
 }
@@ -197,6 +199,8 @@ const WAKE_QUIET_MS = 60_000;
 const WAKE_TURN_MS = 10 * 60_000;
 /** A reply that ended longer ago than this was read back from an old file, not finished now: no light and no sound for it. */
 const OLD_REPLY_MS = 5 * 60_000;
+/** An unreadable screen in Claude Code's terminal counts after this long. WHY: a card for one the app CAN read appears 0.35-1 s after it. */
+const UNREADABLE_AFTER_MS = 2_000;
 /** The answer while a turn runs. One shared object: this is asked on every streamed word. */
 const WORKING_FACTS: ReplyFacts = { working: true, held: false, settling: false, readable: false };
 
@@ -226,6 +230,14 @@ interface ReplyWork {
   /** A reply ended that has not been announced yet. WHY it is needed: a notice about a finished task keeps the light green for a moment, and
    *  when no answer follows, that moment ending is not a new reply (it lit a conversation already read, and chimed). */
   fresh: boolean;
+  /** The reply that just ended failed, and that has not been passed on yet. */
+  failed: boolean;
+  /** The assistant's "Needs your answer", until the person speaks. Red only once everything stopped. */
+  answer?: 'asked' | 'raised';
+  /** The assistant notified, and has done no other work since. */
+  announced: boolean;
+  /** ...and its blue form was shown while background work still ran. */
+  answerNoted?: boolean;
 }
 
 interface Rec {
@@ -262,6 +274,11 @@ interface Rec {
    *  on a screen that missed the "free" event is cleared. */
   inputBlock: InputBlock | null;
   inputBlockSeen: boolean;
+  /** Since when a pop-up nobody could read holds the terminal; null = none. */
+  unreadableSince: number | null;
+  unreadableTimer?: unknown;
+  /** Cards ever raised here (SessionSummary.alerts). */
+  alerts: number;
   /** The Browser's open card for this conversation (a session-live `browser-ask`), or null. A phone that opens the conversation is handed it. */
   browserAsk: BrowserPrompt | null;
   /** The latest progress of each workflow this session ran (session-live `workflow`), newest last, at most WORKFLOWS_KEPT. */
@@ -305,7 +322,10 @@ export class SessionRecords {
   private needListener: ((sessionId: string) => void) | null = null;
   private judge: ReplyJudge | null = null;
 
-  constructor(opts: { maxEvents?: number; maxBytes?: number; now?: () => number } = {}) {
+  private readonly setTimer: (fn: () => void, ms: number) => unknown;
+
+  constructor(opts: { maxEvents?: number; maxBytes?: number; now?: () => number; setTimer?: (fn: () => void, ms: number) => unknown } = {}) {
+    this.setTimer = opts.setTimer ?? ((fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; });
     this.maxEvents = opts.maxEvents ?? RING_MAX_EVENTS;
     this.maxBytes = opts.maxBytes ?? RING_MAX_BYTES;
     this.now = opts.now ?? Date.now;
@@ -404,9 +424,29 @@ export class SessionRecords {
     const reported = rec.facts.reportedAttention;
     return {
       working: false, held, settling: waiting || waking, recheckAt,
-      readable: rec.facts.hasHistory && w.fresh && rec.asks.size + rec.passwordAsks.size === 0
+      readable: rec.facts.hasHistory && w.fresh && rec.asks.size + rec.passwordAsks.size + this.cardCount(rec) === 0 && !w.answer
         && (!reported || reported === 'ok') && this.attentionOf(rec) === 'ok',
+      failed: w.failed, announced: w.announced,
     };
+  }
+
+  /** Cards that halt the conversation besides approvals and passwords. */
+  private cardCount(rec: Rec): number {
+    return rec.prompts.size + (rec.browserAsk ? 1 : 0) + (rec.nativeStartup?.phase === 'failed' ? 1 : 0);
+  }
+
+  /** `cardCount` plus the assistant's "Needs your answer", which halts only once nothing of its own still runs (deck e2-R-5). */
+  private haltedCount(rec: Rec): number { return this.cardCount(rec) + (rec.reply.answer === 'raised' && !rec.facts.working ? 1 : 0); }
+
+  private mayNeedYou(rec: Rec): boolean {
+    return rec.unreadableSince !== null && this.now() - rec.unreadableSince >= UNREADABLE_AFTER_MS && rec.asks.size + rec.passwordAsks.size + rec.prompts.size === 0;
+  }
+
+  /** The assistant asked for an answer and has now stopped: red if nothing of its own still runs, its blue words if something does. */
+  private settleAnswer(sessionId: string, rec: Rec): void {
+    if (rec.reply.answer !== 'asked' || rec.facts.working) return;
+    if (!this.judge?.isHolding(sessionId)) { rec.reply.answer = 'raised'; rec.alerts++; return; }
+    if (this.judge.unseenOf(sessionId)?.label !== NEEDS_ANSWER_LABEL && !rec.reply.answerNoted) { rec.reply.answerNoted = true; this.judge.notified(sessionId, NEEDS_ANSWER_LABEL); }
   }
 
   /** The fields a summary push is built from, as one string: equal strings mean no dot can have changed. */
@@ -416,7 +456,8 @@ export class SessionRecords {
     // The queue length is read through the live source (it is not an event), so a change to it is only seen when something asks; it is in the key
     // so that when a push IS built it counts. (The permission mode and model left the summary in sync-fix3: no screen read them.)
     const live = this.safeLive(sessionId);
-    return `${f.working ? 1 : 0}|${rec.asks.size + rec.passwordAsks.size}|${reported ?? this.attentionOf(rec)}|${f.hasHistory ? 1 : 0}|${rec.started ? 1 : 0}|${live?.queued?.length ?? 0}|${this.judge?.isHolding(sessionId) && !f.working ? 1 : 0}|${this.judge?.isReady(sessionId) ? 1 : 0}`;
+    const unseen = this.judge?.unseenOf(sessionId);
+    return `${f.working ? 1 : 0}|${rec.asks.size + rec.passwordAsks.size}|${this.haltedCount(rec)}|${rec.alerts}|${this.mayNeedYou(rec) ? 1 : 0}|${reported ?? this.attentionOf(rec)}|${f.hasHistory ? 1 : 0}|${rec.started ? 1 : 0}|${live?.queued?.length ?? 0}|${this.judge?.isHolding(sessionId) && !f.working ? 1 : 0}|${unseen ? `${unseen.kind}:${unseen.label ?? ''}` : ''}`;
   }
 
   /** What the summary shows for attention: another writer's state wins; the computer's "stuck" shows when nothing else is wrong. */
@@ -433,6 +474,13 @@ export class SessionRecords {
       const facts = this.replyFacts(rec);
       this.judge.settle(sessionId, facts);
       if (rec.reply.fresh && !facts.working && !this.judge.isHolding(sessionId)) rec.reply.fresh = false; // announced, or seen as it landed
+      if (rec.reply.failed && !facts.working) rec.reply.failed = false;
+      this.settleAnswer(sessionId, rec);
+    }
+    // No event says "two seconds have passed": one look when they have.
+    if (rec.unreadableSince !== null && rec.unreadableTimer === undefined && !this.mayNeedYou(rec)) {
+      const wait = Math.max(0, rec.unreadableSince + UNREADABLE_AFTER_MS - this.now());
+      if (wait > 0) rec.unreadableTimer = this.setTimer(() => { rec.unreadableTimer = undefined; if (this.records.get(sessionId) === rec) this.announceIfChanged(sessionId, rec); }, wait);
     }
     const key = this.summaryKeyOf(sessionId, rec);
     if (key !== rec.summaryKey) {
@@ -503,11 +551,11 @@ export class SessionRecords {
     if (this.records.has(sessionId)) return true;
     const beganAt = this.now();
     this.records.set(sessionId, {
-      reply: { beganAt, startedAt: beganAt, helpers: new Set(), shells: new Map(), sendsList: false, stopRead: false, woken: false, fresh: false },
+      reply: { beganAt, startedAt: beganAt, helpers: new Set(), shells: new Map(), sendsList: false, stopRead: false, woken: false, fresh: false, failed: false, announced: false },
       epoch: randomBytes(8).toString('hex'),
       headSeq: 0, ring: [], ringBytes: 0, tail: [], tailBytes: 0, pty: { chunks: [], length: 0, base: 0 }, oversize: 0,
       asks: new Map(), passwordAsks: new Set(), prompts: new Map(), promptAt: new Map(), terminalMode: null, compacting: null,
-      runningTools: new Set(), agySide: new Map(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, browserAsk: null, modelEverLoaded: false,
+      runningTools: new Set(), agySide: new Map(), started: false, stuck: false, inputBlock: null, inputBlockSeen: false, unreadableSince: null, alerts: 0, browserAsk: null, modelEverLoaded: false,
       facts: {
         working: false, attention: 'ok', reportedAttention: null, hasHistory: false,
         lastActivityAt: this.now(), permissionMode: null, model: null, modelState: null,
@@ -898,7 +946,7 @@ export class SessionRecords {
     return {
       ...rec.facts,
       permissionMode: host?.permissionMode ?? rec.facts.permissionMode,
-      awaitingCount: rec.asks.size + rec.passwordAsks.size,
+      awaitingCount: rec.asks.size + rec.passwordAsks.size + this.haltedCount(rec),
       queued: host?.queued ?? [],
     };
   }
@@ -908,10 +956,17 @@ export class SessionRecords {
     if (!f) return null;
     const reported = f.reportedAttention && f.reportedAttention !== 'ok' ? f.reportedAttention : null;
     const rec = this.records.get(sessionId)!;
+    const unseen = this.judge?.unseenOf(sessionId);
+    const halted = this.haltedCount(rec);
+    // A card in the way is what the light is about; the assistant's words would describe something else.
+    const note = f.awaitingCount === 0 ? (unseen?.kind === 'note' ? unseen.label : undefined)
+      : f.awaitingCount === 1 && rec.reply.answer === 'raised' && !f.working ? NEEDS_ANSWER_LABEL : undefined;
     return {
+      alerts: rec.alerts, ...(halted ? { haltedCount: halted } : {}), ...(this.mayNeedYou(rec) ? { mayNeedYou: true } : {}),
+      ...(unseen?.kind === 'failure' ? { failed: true } : {}), ...(note ? { note } : {}),
       working: f.working, awaitingCount: f.awaitingCount, attention: reported ?? this.attentionOf(rec),
       hasHistory: f.hasHistory, queuedCount: f.queued.length, started: rec.started,
-      ...(this.judge ? { holding: !f.working && this.judge.isHolding(sessionId), ready: this.judge.isReady(sessionId) } : {}),
+      ...(this.judge ? { holding: !f.working && this.judge.isHolding(sessionId), ready: !!unseen && unseen.kind !== 'failure' } : {}),
       lastMessageAt: rec.reply.lastMessageAt ?? rec.reply.beganAt,
     };
   }
@@ -949,7 +1004,8 @@ export class SessionRecords {
     // "May be stuck" cannot outlive its turn, whoever said it (the computer's reading, or a window's relay of it).
     rec.stuck = false;
     if (rec.facts.reportedAttention === 'stuck') rec.facts.reportedAttention = null;
-    rec.asks.clear();
+    // WHY not a helper's (card #232): it runs on after the turn that hired it, and still waits for its answer. A kept one is over with the turn.
+    for (const [id, a] of rec.asks) if (!a.fromAgent || a.expired) rec.asks.delete(id);
     rec.passwordAsks.clear();
     if (typeof terminalTimestamp === 'number') rec.progressAt = Math.max(rec.progressAt, terminalTimestamp);
     rec.reply.wakeUntil = undefined;
@@ -960,8 +1016,8 @@ export class SessionRecords {
   /** A turn began: what the last one was waiting for no longer matters. `at` only when the PERSON started it. */
   private startTurn(rec: Rec, at?: number): void {
     const w = rec.reply;
-    w.stopRead = false; w.woken = false; w.wakeUntil = undefined; w.listWaitUntil = undefined; w.fresh = false;
-    if (at !== undefined) w.startedAt = at;
+    w.stopRead = false; w.woken = false; w.wakeUntil = undefined; w.listWaitUntil = undefined; w.fresh = false; w.failed = false; w.announced = false;
+    if (at !== undefined) { w.startedAt = at; w.answer = undefined; w.answerNoted = false; } // the person spoke: that is the answer
   }
 
   /** Activity with no turn running: only a finished background task that Claude Code is now answering explains it. */
@@ -1081,6 +1137,7 @@ export class SessionRecords {
         f.attention = 'ok';
         // A started tool is "running" until its result lands (the reducer's tool status), which switches the stuck check off (R5-4b).
         if (typeof d.toolUseId === 'string' && d.toolUseId) {
+          if (ev.type === 'tool-use') this.noteNotify(rec, ev, d);
           if (ev.type === 'tool-use') { if (rec.runningTools.size < OPEN_ASKS_MAX) rec.runningTools.add(d.toolUseId); }
           else {
             rec.runningTools.delete(d.toolUseId);
@@ -1115,12 +1172,16 @@ export class SessionRecords {
         return;
       case 'context-clear':
         rec.reply.ownTasks?.clear();
+        rec.asks.clear();
+        rec.reply.answer = undefined;
         this.endTurn(rec);
         return;
       case 'session-error':
         rec.reply.ownTasks?.clear(); // WHY: a process that failed sends no end notices, and a helper would hold the light green for ever
+        rec.asks.clear();
         this.endTurn(rec, ev.timestamp);
         f.attention = 'error';
+        rec.reply.failed = !(typeof ev.timestamp === 'number' && this.now() - ev.timestamp > OLD_REPLY_MS);
         return;
       case 'replay-complete':
         if (d.sessionIdle === true) this.endTurn(rec);
@@ -1133,6 +1194,19 @@ export class SessionRecords {
       default:
         return;
     }
+  }
+
+  /** The assistant's "Notify user" call (shared/notify-user.ts). Its helpers have none (`stamped` calls never get here). */
+  private noteNotify(rec: Rec, ev: Record<string, any>, d: Record<string, any>): void {
+    if (!isNotifyUserToolName(String(d.toolName ?? ''))) { rec.reply.announced = false; return; }
+    if (typeof ev.timestamp === 'number' && this.now() - ev.timestamp > OLD_REPLY_MS) return; // read back from an old file
+    if (rec.runningTools.has(d.toolUseId)) return; // delivered twice
+    const { label, needsAnswer } = notifyFieldsOf(asObject(d.toolInput));
+    rec.reply.announced = true;
+    // A question waits for the turn to end: only then is it known whether everything stopped (settleAnswer).
+    rec.reply.answer = needsAnswer ? 'asked' : undefined;
+    rec.reply.answerNoted = false;
+    if (!needsAnswer) this.judge?.notified(String(ev.sessionId ?? ''), shortNotifyLabel(label));
   }
 
   private foldAgySide(rec: Rec, update: Record<string, any>): void {
@@ -1164,7 +1238,10 @@ export class SessionRecords {
         if (rec.facts.working && live.userUuid === rec.facts.turnUserUuid) this.endTurn(rec, live.at);
         return;
       case 'native-startup':
-        if (isNativeStartupState(live.state)) rec.nativeStartup = live.state;
+        if (isNativeStartupState(live.state)) {
+          if (live.state.phase === 'failed' && rec.nativeStartup?.phase !== 'failed') rec.alerts++;
+          rec.nativeStartup = live.state;
+        }
         return;
       case 'model':
         if (typeof live.model === 'string' && live.model) rec.facts.model = live.model;
@@ -1180,6 +1257,7 @@ export class SessionRecords {
       case 'prompt-show':
         if (typeof live.promptId !== 'string' || !live.promptId) return;
         if (rec.prompts.size >= OPEN_PROMPTS_MAX && !rec.prompts.has(live.promptId)) return;
+        if (!rec.prompts.has(live.promptId)) rec.alerts++;
         rec.prompts.set(live.promptId, live as OpenPrompt);
         rec.promptAt.set(live.promptId, this.now());
         return;
@@ -1194,8 +1272,12 @@ export class SessionRecords {
       case 'input-block':
         rec.inputBlock = live.block && typeof live.block === 'object' ? (live.block as InputBlock) : null;
         rec.inputBlockSeen = true;
+        // Only a pop-up: history search and the agents view are something the person opened.
+        if (rec.inputBlock?.kind !== 'popup') rec.unreadableSince = null;
+        else rec.unreadableSince ??= this.now();
         return;
       case 'browser-ask':
+        if (typeof live.prompt?.id === 'string' && live.prompt.id !== rec.browserAsk?.id) rec.alerts++;
         rec.browserAsk = live.prompt && typeof live.prompt === 'object' && typeof live.prompt.id === 'string' ? (live.prompt as BrowserPrompt) : null;
         return;
       case 'running-work':
@@ -1223,11 +1305,14 @@ export class SessionRecords {
         // WHY fromAgent (card #278): Claude Code stamps `agent_id` on a hook only when it fires inside a helper agent
         // (cc-dependencies.md). A background helper's question does not take the conversation's message box, so the queue
         // must not wait on it; screenNeed reports it apart from the conversation's own questions.
-        rec.asks.set(id, { event: ev, expired: false, fromAgent: typeof asObject(ev.payload).agent_id === 'string' && asObject(ev.payload).agent_id !== '' });
+        if (!rec.asks.has(id)) rec.alerts++;
+        rec.asks.set(id, { event: ev, expired: false, fromAgent: (typeof asObject(ev.payload).agent_id === 'string' && asObject(ev.payload).agent_id !== '') || !!asObject(ev.payload).specialist });
         rec.facts.attention = 'ok'; // the reducer's PERMISSION_REQUEST writes ok
         return;
       case 'PasswordRequest':
-        if (rec.passwordAsks.size < OPEN_ASKS_MAX) rec.passwordAsks.add(id);
+        if (rec.passwordAsks.size >= OPEN_ASKS_MAX || rec.passwordAsks.has(id)) return;
+        rec.passwordAsks.add(id);
+        rec.alerts++;
         return;
       case 'PermissionResolved': rec.asks.delete(id); return;
       case 'PasswordResolved': rec.passwordAsks.delete(id); return;

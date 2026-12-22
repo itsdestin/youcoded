@@ -154,6 +154,8 @@ interface SessionEntry {
   shellName?: string;
   // Last message from either side (SessionInfo.lastMessageAt): the idle pill's "Idle · 10m".
   lastMessageAt?: number;
+  // The assistant's own words for its light (SessionSummary.note), instead of "Response ready" / "Needs input".
+  note?: string;
 }
 
 interface Props {
@@ -276,6 +278,9 @@ export function StatusPill({ color, isActive, label, lastMessageAt }: { color: S
   );
 }
 
+/** Words belong to the light they were written for: the computer sends them for blue, and for a red that only waits for an answer. */
+const noteFor = (color: SessionStatusColor, note: string | undefined) => (color === 'blue' || color === 'red' ? note : undefined);
+
 /** "10m", "3h", "2d" — short so the pill never pushes the name off a phone row. Days all the way past a week.
  *  WHY at least 1m (Destin, 2026-12-21: "just show 1m immediately? no bare idle or 0m"). */
 function formatIdleAge(ms: number): string {
@@ -376,7 +381,7 @@ const ActivePhoneCard = React.memo(function ActivePhoneCard({ s, color, current,
     model: rt.text.split(' · ').pop(),
     modelIcon: rt.icon,
     modelColor: rt.color,
-    status: { color, isActive: current, pill: <StatusPill color={color} isActive={current} lastMessageAt={s.lastMessageAt} /> },
+    status: { color, isActive: current, pill: <StatusPill color={color} isActive={current} lastMessageAt={s.lastMessageAt} label={noteFor(color, s.note)} /> },
     pinned: !!meta.flags.priority,
     tags: [...meta.tags].map((id) => tagsById.get(id)).filter((t): t is TagRecord => !!t),
     note: !!meta.note,
@@ -2733,7 +2738,7 @@ export default function SessionStrip({
                           <PinMark sessionId={s.id} />
                           {/* WHY the worded status stays on phones too (record deck R-2, 2026-11-14): Destin
                               rejected the dot ("dont like the status light changes"). */}
-                          <StatusPill color={color} isActive={s.id === activeSessionId} lastMessageAt={s.lastMessageAt} />
+                          <StatusPill color={color} isActive={s.id === activeSessionId} lastMessageAt={s.lastMessageAt} label={noteFor(color, s.note)} />
                         </span>
                         <span className="flex items-center gap-2 min-w-0">
                           <span className={`flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted ${phone ? 'min-w-[4.5rem]' : ''}`}>
@@ -2876,7 +2881,7 @@ export default function SessionStrip({
                                   </span>
                                 )}
                                 <PinMark sessionId={s.id} />
-                                <StatusPill color={color} isActive={false} lastMessageAt={s.lastMessageAt} />
+                                <StatusPill color={color} isActive={false} lastMessageAt={s.lastMessageAt} label={noteFor(color, s.note)} />
                               </span>
                               <span className="flex items-center gap-2 min-w-0">
                                 <span className="flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted">
