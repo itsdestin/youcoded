@@ -40,22 +40,23 @@ export async function startBuddy(o: BuddyBootOptions): Promise<BuddyWindowManage
   // Before the buddy exists, and awaited: on native Wayland an app cannot move its own windows, so a KDE script does.
   // This removes scripts left by deleted profiles (they fight over the buddy) and updates ours; elsewhere it is a no-op.
   // Both catches: the buddy channels are bound below, and the helper is optional.
-  await syncHelperOnLaunch().catch(() => { /* an un-swept orphan is inert; launch matters more */ });
+  await syncHelperOnLaunch().catch(() => { /* benign: an un-swept orphan is inert; launch matters more */ });
+  // benign: no answer means no helper is needed
   const helperAtLaunch = await refreshBuddyHelperStatus().catch(
     () => ({ needed: false, supported: false, installed: false }) as const,
   );
 
   // On native Wayland Electron reports the whole screen, taskbar included, so KDE is asked. Elsewhere Electron is right.
-  const workArea = helperAtLaunch.needed ? new WorkAreaResolver() : null;
-  void workArea?.refresh(); // asked early: the first show() waits for the answer
+  const buddyWorkArea = helperAtLaunch.needed ? new WorkAreaResolver() : null;
+  void buddyWorkArea?.refresh(); // asked early: the first show() waits for the answer
   // Screens plugged, unplugged or turned: re-ask, then regroup his three windows (the desktop rescues them one by
   // one). Debounced: KDE fires metrics-changed three times when any window appears.
   let manager: BuddyWindowManager | null = null;
-  let timer: NodeJS.Timeout | null = null;
+  let t: NodeJS.Timeout | null = null;
   const reresolveWorkArea = () => {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(() => {
-      void (workArea?.refresh() ?? Promise.resolve()).then(() => manager?.screenChanged());
+    if (t) clearTimeout(t);
+    t = setTimeout(() => {
+      void (buddyWorkArea?.refresh() ?? Promise.resolve()).then(() => manager?.screenChanged());
     }, 250);
   };
   screen.on('display-metrics-changed', reresolveWorkArea);
@@ -84,7 +85,7 @@ export async function startBuddy(o: BuddyBootOptions): Promise<BuddyWindowManage
       }
     },
     // The resolver, not a rectangle: show() places the mascot synchronously, so the manager waits for the lookup.
-    workArea: workArea ?? undefined,
+    workArea: buddyWorkArea ?? undefined,
     // Asked on every frame of a drag, so it reads the cached value and never makes a call.
     captionChannelLive: () => {
       const s = cachedBuddyHelperStatus();

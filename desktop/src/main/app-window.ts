@@ -129,11 +129,11 @@ export function buildAppWindow(opts: AppWindowOptions | undefined, hooks: AppWin
   secureAppWindow(win, { devServerUrl: DEV_SERVER_URL, mainDir: __dirname, log }); // subframes skip will-navigate (window-hardening.ts)
   // Security: deny window.open(); safe http(s)/mailto go to the OS browser.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^(https?:|mailto:)/i.test(url)) void safeOpenExternal(url).catch(() => {}); // no handler for the scheme
+    if (/^(https?:|mailto:)/i.test(url)) void safeOpenExternal(url).catch(() => {}); // benign: no handler for the scheme
     return { action: 'deny' as const };
   });
   // The IPC zoom handler is the only zoom path.
-  void win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
+  void win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {}); // benign: pinch stays as it is
 
   if (opts?.maximize) win.maximize();
 
@@ -142,7 +142,7 @@ export function buildAppWindow(opts: AppWindowOptions | undefined, hooks: AppWin
     // YOUCODED_DEV_URL boots the main window into a path such as ?mode=workbench; buddies keep their own routing.
     const devUrlOverride = !opts?.buddy ? process.env.YOUCODED_DEV_URL : undefined;
     const devUrl = devUrlOverride || `${DEV_SERVER_URL}${modeQuery}`;
-    void win.loadURL(devUrl).catch(() => {}); // did-fail-load recovers
+    void win.loadURL(devUrl).catch(() => {}); // benign: did-fail-load recovers
     wireDevLoadRecovery(win, devUrl);
   } else {
     const load = () => win.loadFile(path.join(__dirname, '../renderer/index.html'), {
@@ -168,7 +168,7 @@ export function buildAppWindow(opts: AppWindowOptions | undefined, hooks: AppWin
         return false;
       },
     });
-    void load().catch(() => {}); // did-fail-load drives recovery
+    void load().catch(() => {}); // benign: did-fail-load drives recovery
   }
 
   // The app menu is nulled, so dev builds open DevTools themselves, detached.

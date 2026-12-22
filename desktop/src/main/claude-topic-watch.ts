@@ -36,7 +36,7 @@ export function createClaudeTopicWatch(deps: TopicWatchDeps) {
       await mutateNamingRecord('claude', claudeId, (cur) => ({
         ...cur, reviewed: Math.max(cur.reviewed, cur.replies),
       }));
-    } catch { /* best-effort: the next topic write retries */ }
+    } catch { /* benign: the next topic write retries */ }
   }
 
   const isNews = (desktopId: string, topic: string | null): topic is string =>

@@ -57,7 +57,7 @@ export function wireLocalModelPushes(deps: LocalModelPushDeps) {
         pushCurrentState(sessionId, id, true);
         return nativeHost.prewarmLocal(sessionId);
       }) : switchedTo ? pushCurrentState(sessionId, switchedTo) : undefined))
-      .catch(() => { /* engine not installed or boot failed: the first send says so */ });
+      .catch(() => { /* benign: engine not installed or boot failed, the first send says so */ });
   }
   nativeHost.on('model-changed', (e: { sessionId: string; model: string }) => {
     publish(e.sessionId, IPC.SESSION_LIVE, { sessionId: e.sessionId, kind: 'model', model: e.model });
@@ -69,7 +69,7 @@ export function wireLocalModelPushes(deps: LocalModelPushDeps) {
     remoteServer?.broadcast({ type: 'models:download-progress', payload: p });
     // A running engine does not see a download the app made until told; without this the model is pickable but fails
     // on first send (picking it retries if this fails).
-    if (p.state === 'done') void engineManager.refreshModels().catch(() => { /* pick-time retry covers it */ });
+    if (p.state === 'done') void engineManager.refreshModels().catch(() => { /* benign: the pick-time retry covers it */ });
   });
 
   return {

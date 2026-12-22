@@ -56,7 +56,7 @@ export function createStatusFeed(deps: StatusFeedDeps) {
 
   const updateService = getUpdateService();
   const getUpdateStatus = () => updateService.getUpdateStatus();
-  updateService.fetchLatestRelease().catch(() => { /* offline at launch; checked again later */ });
+  updateService.fetchLatestRelease().catch(() => { /* benign: offline at launch, checked again later */ });
 
   async function readSyncWarnings(): Promise<SyncWarning[]> {
     const parsed = await readJsonFile(syncWarningsJsonPath);

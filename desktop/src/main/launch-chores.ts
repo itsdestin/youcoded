@@ -177,7 +177,7 @@ export function createConversationLeases(userData: string, machineDir: string) {
     onTakeoverRequest: (sid, from, transferNonce) => holderTakeoverRef.fn(sid, from, transferNonce),
   });
   // Nothing else deletes the leases a crash or force-quit leaves behind.
-  try { sweepExpiredLeases(leaseDir); } catch { /* best-effort */ }
+  try { sweepExpiredLeases(leaseDir); } catch { /* benign: expired leases are swept next launch */ }
   // "Held by us" is decided by the per-install deviceId, never a hostname two installs can share.
   const requester = createRequesterTakeover({
     leaseClient,
@@ -302,9 +302,9 @@ export function startBackgroundServices(o: BackgroundServiceOptions): void {
   // id that will not survive the next launch registers nothing.
   try {
     const personalRoot = getManagedRoots()?.personalRoot;
-    if (personalRoot && o.machineId) void upsertSelf(personalRoot, { id: o.machineId, platform: o.devicePlatform }).catch(() => { /* best-effort */ });
+    if (personalRoot && o.machineId) void upsertSelf(personalRoot, { id: o.machineId, platform: o.devicePlatform }).catch(() => { /* benign: the next launch registers it */ });
     else if (personalRoot) log('INFO', o.side, 'Device registry: no durable machine identity — skipping self-registration');
-  } catch { /* sync not configured */ }
+  } catch { /* benign: sync not configured */ }
 
   // Order: after startSyncSpaces, which creates the managed folders before its first await. Sweeps stay paused
   // until the slug repair ends (racing it resurrects records every launch), and always resume.
