@@ -33,8 +33,7 @@ export function pillMetrics(
   return { nameWidth, expandedWidth };
 }
 
-/** Width the pill needs to show `name` in full. Kept as the packer's
- *  one-number entry point. */
+/** Width the pill needs to show `name` in full. Only tests call it. */
 export function expandedPillWidth(
   name: string,
   measureText: (text: string, font: string) => number,
