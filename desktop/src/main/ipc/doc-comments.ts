@@ -1,6 +1,5 @@
-// The docComments:* channels, one body for the computer's windows and a phone.
-// Every change: `path` present, then `projectRoot` known (doc-comments-gate.ts), then the other
-// fields, then the file's real format. Watches are kept per subscriber and dropped when it goes away.
+// The docComments:* channels, served to windows and phones. Check order for every change: `path`,
+// known `projectRoot` (doc-comments-gate.ts), other fields, then the file's real format.
 import { IPC } from '../../shared/backend-contract';
 import {
   listComments, addComment, replyToComment, resolveComment, reopenComment, moveComment, editComment, editReply,
@@ -61,8 +60,7 @@ const watchedSenders = new Set<number>();
 // project forgotten, that would fail and leak the watcher toward the 32-document cap.
 import type { CommentsWatchTarget } from '../doc-comments/doc-comments-store';
 const watchedTargets = new Map<string, CommentsWatchTarget[]>();
-// WHY: a phone's per-socket id has no 'destroyed' hook like a window, so remote-server calls this when the socket
-// closes; otherwise every reconnect would leave its old keys in watchedTargets forever.
+// A phone socket has no 'destroyed' hook, so remote-server calls this on close; else keys leak.
 export function forgetWatchedTargetsFor(id: number): void {
   for (const k of [...watchedTargets.keys()]) if (k.startsWith(`${id}\0`)) watchedTargets.delete(k);
 }
@@ -101,9 +99,8 @@ export const docCommentsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.DOC_COMMENTS_DELETE, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id'], (f, a) => byFormat(f, 'delete', deleteComment)(a)) }),
   defineChannel({ name: IPC.DOC_COMMENTS_DELETE_REPLY, kind: 'handle', handler: (p, ctx) => mutate(p, ctx, ['id', 'replyId'], (f, a) => byFormat(f, 'deleteReply', deleteReply)(a)) }),
 
-  // ── Watch / unwatch: a chokidar relay, refcounted per subscriber ──
-  // A crashed or closed renderer never sends unwatch, so its refs are dropped when it is destroyed (a phone: when its
-  // socket closes) — the same precedent as artifacts:watch-project and git:watch.
+  // Watches are refcounted per subscriber. A closed renderer never sends unwatch, so its refs are
+  // dropped on destroy (a phone's on socket close).
   defineChannel({
     name: IPC.DOC_COMMENTS_WATCH, kind: 'handle',
     handler: async (p, ctx) => {

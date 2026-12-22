@@ -165,9 +165,8 @@ export function createConversationLeases(userData: string, machineDir: string) {
   const machineIdentity = getMachineIdentity(machineDir); // null = no durable id: register nothing
   // Filled in by registerIpcHandlers, which owns the desktop-to-Claude id map the holder side needs.
   const holderTakeoverRef: { fn: (sessionId: string, from?: { deviceId: string; device: string }, transferNonce?: string) => void } = { fn: () => {} };
-  // Lease files live in userData, never a sync space: a 30 s heartbeat there became one git commit per renew and
-  // bloated the repo until catch-up syncs timed out. A peer's lease is then invisible while the hub is down, which
-  // is acceptable because a lease only warns and never blocks.
+  // Lease files live in userData, never a sync space (a heartbeat there bloats the repo with commits). A peer's
+  // lease is then invisible while the hub is down, which is fine: a lease only warns.
   const leaseDir = path.join(userData, 'Leases');
   const leaseClient = createLeaseClient({
     deviceId: deviceIdentity.id,
@@ -289,8 +288,8 @@ export function startBackgroundServices(o: BackgroundServiceOptions): void {
   // enabled at boot needs the token (read per connect, so signing in or out needs no restart).
   setSyncSpacesRemoteBroadcaster((e) => o.remoteServer.broadcast({ type: 'syncspaces:event', payload: e }));
   setSyncSpacesAuthStore(o.authStore);
-  // Both kinds tear the holder down. 'taken' means a peer already forced the lease: unless we interrupt and flush
-  // now, the in-flight turn is lost. The peer can still pull a copy from before the flush (a ~1 s race).
+  // 'taken' means a peer forced the lease: interrupt and flush now or the in-flight turn is lost. The peer
+  // can still pull a copy from before the flush.
   setSyncSpacesLeaseEventListener((ev) => {
     if (ev.kind === 'takeover-request' || ev.kind === 'taken') o.leaseClient.handleTakeoverRequest(ev.sessionId, ev.from, ev.transferNonce, ev.senderDeviceId);
   });

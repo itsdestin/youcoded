@@ -1,25 +1,9 @@
-// running-work-tracker.ts — keeps the list of what each Claude Code conversation has running in the background.
-//
-// WHY hooks and not the transcript (2026-12-19): the transcript says a helper "completed" when it is only waiting on its own
-// test run, says nothing when a helper is woken again, and is read a page at a time. Claude Code's hooks carry its own task
-// list (`background_tasks` on Stop and SubagentStop), and the app already receives every one of them.
-//
-// What was measured (CC 2.1.353, docs/cc-dependencies.md → "Running-work list"; recording in
-// tests/fixtures/running-work-hooks.json):
-//   - Stop and SubagentStop carry the conversation's full list. A helper's own SubagentStop still lists that helper as running.
-//   - A helper WAITING on a command it started is absent from later lists; the command is present, with no owner named.
-//   - The owner is known from the launch: PostToolUse fired inside a helper carries its `agent_id`.
-//   - SubagentStart fires again when a finished helper is resumed. It also fires for agents that are not background work,
-//     and can arrive before the launch's PostToolUse, so a start of an id never seen is ignored.
-//   - A helper that is STOPPED partway fires no SubagentStop. Only its end notice (or a later list) says so.
-//   - A helper's last PostToolUse lands after its SubagentStop, so only PreToolUse counts as a sign of work.
-//
-// An older Claude Code sends no list: nothing is tracked then, and the screens keep reading their cards as before.
-// Electron-free and injected, so a test drives it with the recording.
+// Background work per Claude Code conversation, from hooks' `background_tasks` (not the transcript, which calls a
+// waiting helper completed). Hook quirks: docs/cc-dependencies.md → "Running-work list". A waiting helper is
+// absent from lists, a stopped one fires no SubagentStop, and its last PostToolUse lands after SubagentStop.
 import type { RunningWork, RunningWorkItem } from '../shared/running-work';
 
-/** How long after a full list before "not listed" is taken to mean "over". The end notice, which says HOW work ended
- *  (failed, exit code, report), normally lands well inside this and must win. */
+/** Wait before "not listed" means over, so the end notice (which says HOW it ended) wins. */
 const SETTLE_MS = 5_000;
 /** Each hook is its own short process, so two can arrive swapped. Work first seen this recently survives a list without it. */
 const FRESH_MS = 2_000;
@@ -50,8 +34,7 @@ interface SessionWork {
 export interface RunningWorkDeps {
   publish(sessionId: string, work: RunningWork): void;
   isClaude(sessionId: string): boolean;
-  /** The conversation's own stop hook was read (`hasList` false: this Claude Code sends no list). WHY its own signal (card #232): an
-   *  unchanged list publishes nothing, and "is the reply really finished?" must not wait for a message that will never come. */
+  /** The conversation's stop hook was read. Its own signal because an unchanged list publishes nothing. */
   onStopRead?(sessionId: string, hasList: boolean): void;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -100,9 +83,8 @@ export class RunningWorkTracker {
     }
   }
 
-  /** An end notice. WHY a helper's "completed" is ignored: it can be delivered long after the helper was given new work, and
-   *  says so for one that is only waiting; its own stop hook is exact. Any other end is believed, because a helper that was
-   *  stopped or crashed fires no stop hook, and would otherwise read "working" until the next full list. */
+  /** A helper's "completed" is ignored (it can be late, or about one only waiting). Any other end is believed:
+   *  a stopped or crashed helper fires no stop hook. */
   noteEnded(sessionId: string, taskIds: string[], status: string | undefined): void {
     const s = this.sessions.get(sessionId);
     if (!s) return;
@@ -144,8 +126,7 @@ export class RunningWorkTracker {
     if (!s || !s.names.has(id)) return;
     const prev = s.items.get(id);
     if (prev && !prev.waiting) return; // the common case: every tool call of a working helper lands here
-    // WHY: a late tool hook from the run that just stopped would put the helper back as "working" with nothing left to end it.
-    // A real new run announces itself with SubagentStart, which is not held back.
+    // A late tool hook from the stopped run would revive it for good; a real new run sends SubagentStart.
     if (fromTool && this.now() - (s.stoppedAt.get(id) ?? -Infinity) < SETTLE_MS) return;
     this.add(s, id, 'agent', { ...s.names.get(id), startedAt: prev?.startedAt ?? (prev ? undefined : this.now()) });
     this.send(sessionId, s, false);

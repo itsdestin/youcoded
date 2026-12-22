@@ -4,9 +4,6 @@
     "flushMilestones": 1,
     "tick": 1
   },
-  "main/announcement-service.ts": {
-    "writeAtomic": 1
-  },
   "main/artifacts/artifact-store.ts": {
     "seedSharedSidecar": 1,
     "repairRelativeExternals": 1,
@@ -370,8 +367,7 @@
     "cancelAuth": 1
   },
   "main/folder-usage.ts": {
-    "loadFolderUsage": 1,
-    "schedule": 1
+    "loadFolderUsage": 1
   },
   "main/folders-service.ts": {
     "noteFolderUsed": 1

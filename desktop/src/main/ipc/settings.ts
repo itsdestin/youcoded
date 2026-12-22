@@ -1,10 +1,6 @@
-// settings.ts — Claude Code's settings.json, read and written one dot-path field at a time.
-//
-// WHY (2026-09-30 one-core R3-1): both doors already called claude-settings.ts (the ONE
-// reader/writer: memoised read, locked atomic write, corrupt-file backup, and the refusal of
-// `__proto__` / `constructor` / `prototype` path segments, audit D6/B3). The bodies were the
-// same, so they are one entry each now. A paired phone reaches this: the prototype-pollution
-// refusal lives in getJsonPath/setJsonPath, NOT here, so no door can skip it.
+// Claude Code's settings.json, one dot-path field at a time, through claude-settings.ts.
+// A paired phone reaches this: unsafe paths are refused in getJsonPath/setJsonPath, not here,
+// so no door can skip the check.
 import path from 'path';
 import { IPC } from '../../shared/backend-contract';
 import { getField, setField, settingsPath } from '../claude-settings';

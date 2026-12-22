@@ -1,10 +1,9 @@
 // PTY output routing to desktop terminals, with buffering until a terminal mounts and flow control
-// (extracted from ipc-handlers.ts, 2026-10-04 review round). See terminal-flow.ts for the brake rules.
+// (brake rules: terminal-flow.ts).
 import { TerminalFlow, watchWebContents } from './terminal-flow';
 import { trimOldest, type Chunk, type TrimMemo } from '../shared/pty-trim';
 
-// Output waiting for a terminal to mount is capped at the newest this-many characters — the same
-// "keep the tail" rule as the remote ring buffer — instead of growing without bound.
+// Output waiting for a terminal to mount keeps only the newest this-many characters.
 const PENDING_CAP = 4 * 1024 * 1024;
 // Cut down to this much at once (not just under the cap), so the boundary scan runs once per ~1 M of output, not per chunk.
 const PENDING_TARGET = 3 * 1024 * 1024;
@@ -42,9 +41,7 @@ export function createTerminalOutputRouter(d: RouterDeps): TerminalOutputRouter 
   // Buffer output per-session until the renderer signals its terminal is mounted. This prevents losing the
   // initial trust prompt on slow systems where PTY output arrives before TerminalView registers its listener.
   const pendingOutput = new Map<string, Chunk[]>();
-  // A terminal that said "ready" before main had made its window a target of the session (buddy subscribe or
-  // owner assignment landing a moment later): remembered, and promoted the moment routing includes it. The
-  // renderer says ready once per mount and never retries, so dropping it would leave a blank terminal.
+  // "ready" that arrived before the window was routed: kept, since the renderer never retries.
   const awaitingReady = new Map<string, Set<number>>();
   const ended = new Set<string>();
   // Per session: scan memo for the pre-mount cut, and whether a cut happened (then the program must repaint once the terminal mounts).
@@ -52,16 +49,12 @@ export function createTerminalOutputRouter(d: RouterDeps): TerminalOutputRouter 
   const trimmed = new Set<string>();
   const pendingChars = new Map<string, number>();
   const readySessions = new Set<string>();
-  // Sessions whose output has already been drawn into some terminal. A terminal that mounts for one of these is a RE-mount
-  // (page reload, renderer crash, tear-off to a new window, a buddy window opening): its xterm is empty and nothing makes
-  // the program redraw, so it needs one repaint. Kept across reloads on purpose (reconcile drops readySessions, not this).
+  // Sessions already drawn somewhere: a later mount (reload, tear-off, buddy) needs a repaint. Kept across reloads.
   const drew = new Set<string>();
   // Shared 1 s per-session limit for every repaint request (renderer-initiated and re-mount), so a misbehaving
   // renderer or a double ready cannot bounce a PTY in a loop; the nudge itself is arbitrated in the worker.
   const lastRepaintAt = new Map<string, number>();
-  // WHY a trailing request: a request inside the window used to be DROPPED, and the one that mattered (two reloads
-  // within a second, a re-mount repaint followed by the hidden-window request) left a live terminal blank with nothing
-  // to retry it. Now exactly one request per session waits for the window to end (single timer, cleared at session end).
+  // A request inside the limit waits (one timer per session), not dropped, or a live terminal stays blank.
   const trailing = new Map<string, ReturnType<typeof setTimeout>>();
   const requestRepaint = (sessionId: string) => {
     const t = Date.now();
@@ -135,12 +128,8 @@ export function createTerminalOutputRouter(d: RouterDeps): TerminalOutputRouter 
     // consumer without touching anyone else's books.
     const primary = ownerId == null || ownerId === wid;
     flow.ready(sessionId, wid, primary ? (pendingChars.get(sessionId) ?? 0) : 0);
-    // WHY: this terminal's xterm is new and empty, but the session already drew into an earlier one — the program will not
-    // redraw by itself, so the terminal stays blank and the chat send gate (which reads the screen) sees no input box.
-    // Any mounting window needs it (a non-primary buddy window's xterm is just as empty). The nudge runs in the worker AFTER
-    // the replay below is already queued ahead of it, so the repaint lands on top of the replayed text. A shell session
-    // redraws its prompt line too — harmless, the terminal was empty. Windows: the worker skips the nudge (see pty-worker.js
-    // 'bounce'); the new terminal's first fit sends a resize and ConPTY re-emits its buffer on a resize.
+    // A re-mounted xterm is empty and the program will not redraw itself (the send gate then sees no input box), so
+    // nudge it; the replay below is queued first. On Windows the first resize does it (pty-worker.js 'bounce').
     const remount = drew.has(sessionId);
     if (!primary) { if (remount) requestRepaint(sessionId); return; }
     readySessions.add(sessionId);
@@ -166,8 +155,7 @@ export function createTerminalOutputRouter(d: RouterDeps): TerminalOutputRouter 
       if (!set) { set = new Set(); awaitingReady.set(sessionId, set); }
       if (!set.has(wid)) {
         set.add(wid);
-        // The page that said ready may reload or navigate before routing includes it: its ready died with it
-        // (the new page sends its own), so forget this one — otherwise it is promoted later into a page with no terminal.
+        // Forget it if that page reloads, or it is promoted into a page with no terminal.
         const wc = d.fromId(wid);
         if (wc) watchWebContents(wc, () => { awaitingReady.get(sessionId)?.delete(wid); });
       }
@@ -183,9 +171,7 @@ export function createTerminalOutputRouter(d: RouterDeps): TerminalOutputRouter 
     flow.ack(sessionId, wid, Math.min(chars, 1e9));
   };
 
-  // The window cut its hidden-window backlog and is showing again: ask the program to repaint. Accepted only from a window
-  // this session's output is ROUTED to (its routing targets — not necessarily a consumer or the owner), and at most once a
-  // second per session so a misbehaving renderer cannot bounce a PTY in a loop; the nudge itself is arbitrated in the worker.
+  // Repaint after a cut hidden-window backlog: only from a routed window, and rate-limited.
   const repaint = (sessionId: string, wid: number | undefined) => {
     if (typeof sessionId !== 'string' || wid == null || !d.routeTargets(sessionId).includes(wid)) return;
     requestRepaint(sessionId);

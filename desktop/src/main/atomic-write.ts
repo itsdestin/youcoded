@@ -61,15 +61,9 @@ const giveUpKeptMode = (asked: number | undefined) => (err: unknown): void => {
   if (asked !== undefined) throw err;
 };
 
-/** Atomic write via temp file + rename (same directory, so the same filesystem). Creates the folder.
- *  A failed write removes its temp file and rethrows.
- *
- *  Security: a new temp file gets the default 0644, so renaming it over a private file would expose
- *  it. The kept (or `opts.mode`) bits are passed at creation AND chmod'ed, because the umask removes
- *  bits at creation and some filesystems ignore the creation mode.
- *
- *  `opts.fsync`: flush the bytes before the rename (and the folder after it), so a crash cannot leave
- *  a truncated file. For documents the person cannot regenerate. */
+/** Atomic write via temp file + rename; creates the folder, and a failed write removes its temp file.
+ *  Mode bits are passed at creation AND chmod'ed: the umask and some filesystems alter the former.
+ *  `opts.fsync` flushes file and folder, for documents the person cannot regenerate. */
 export async function atomicWrite(path_: string, content: string | Uint8Array, opts?: { mode?: number; fsync?: boolean }): Promise<void> {
   const { target, mode } = await existingAsync(path_, opts?.mode);
   const tmpPath = tmpPathFor(target);

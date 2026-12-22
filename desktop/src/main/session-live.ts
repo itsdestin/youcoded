@@ -1,22 +1,8 @@
-// session-live.ts — the computer's own reading of a Claude Code session's live facts (one-core R5-4a, seam S5).
+// session-live.ts — the computer's own reading of a Claude Code session's live facts.
 //
-// WHY (2026-10-01 one-core R5-4a): Claude Code keeps its permission mode, its model and its compaction in its own terminal and
-// transcript, and every screen used to work them out for itself from the terminal text it happened to hold: a phone that connected after
-// the mode footer had scrolled off showed the launch mode, the screen you did NOT type /compact on never showed the spinner, and
-// "Switched to Opus" appeared only where it was typed. This file reads those signals ONCE, in the main process (which already relays every
-// terminal byte, every input and every hook), and publishes each as a numbered event in the session's record (session-record.ts), so every
-// screen draws the same thing in the same place.
-//
-// What it reads, and from what (each Claude Code-coupled signal has an entry in docs/cc-dependencies.md → "Live facts read in main"):
-//   - the permission mode, from the footer text Claude Code prints after a Shift+Tab ("plan mode on", "accept edits on", ...)
-//     in the terminal bytes — the same strings each screen used to scan (shared/permission-mode-detect.ts);
-//   - /model <alias> and /compact, from what a screen TYPED into the terminal (the computer is the one that writes those bytes);
-//   - "Conversation cleared", from the SessionStart hook's `source: "clear"` (Claude Code's own field, not terminal text).
-//
-// Cards a terminal shows and the "may be stuck" reading are found by main/session-screens.ts (the computer's own copy of each terminal) and
-// published through this class, so there is one writer of each.
-//
-// Electron-free and injected, like publish.ts: tests drive it with a record and a fake publish.
+// Read once here and published as numbered record events, so every screen draws the same thing.
+// Claude Code-coupled signals: docs/cc-dependencies.md → "Live facts read in main".
+// Electron-free and injected, so tests can drive it.
 import type { Publish } from './publish';
 import type { BrowserPrompt } from '../shared/browser-types';
 import type { SessionRecords } from './session-record';
@@ -44,15 +30,13 @@ const CLEAR_COMMAND_RE = /^\/(?:clear|reset|new)[ \t]*\r$/;
 const CLEAR_HOOK_WAIT_MS = 3000;
 /** A hook `clear` this soon after the host drew its own is the same clear arriving late. */
 const CLEAR_DEDUPE_MS = 15_000;
-/**
- * How long after a "Switch model?" pop-up closes the host waits for Claude Code to record the /model command in the transcript. Claude Code writes that
- * line when it RUNS the command (answered "Yes"); a pop-up answered "No, go back" runs nothing, so no line ever comes and the announced switch is taken back.
- */
+/** Claude Code records /model only if the "Switch model?" pop-up was answered Yes; no line in
+ *  this long means No, and the announced switch is taken back. */
 const MODEL_CONFIRM_WAIT_MS = 3000;
 /** Assistant output, a tool or a finished turn means Claude Code is past any menu it was showing (a menu blocks its input). */
 const MOVED_ON_TYPES = new Set(['assistant-text', 'tool-use', 'turn-complete']);
 
-/** A compaction with no event of any kind for this long has stopped (the screens' own watchdog used this number). */
+/** A compaction with no event of any kind for this long has stopped. */
 export const COMPACT_IDLE_LIMIT_MS = 180_000;
 const COMPACT_CHECK_MS = 30_000;
 
@@ -67,9 +51,8 @@ export interface SessionLiveDeps {
   /** Timers are injectable so a test does not wait three minutes. */
   setTimer?: (fn: () => void, ms: number) => { unref?: () => void } | unknown;
   clearTimer?: (handle: unknown) => void;
-  /** The mode just read from the footer. WHY (2026-11-01 phone test): the session's own info kept the launch guess 'normal', and a
-   *  screen that reloads its session list (the phone at start-up or after a reconnect) re-seeded NORMAL from it while Claude Code
-   *  said auto; the footer is not redrawn until the next turn, so it stayed wrong. The caller writes the mode back into the info. */
+  /** The mode just read. The caller must write it into the session info, or a screen that reloads
+   *  its list re-seeds the launch mode until the next footer redraw. */
   onModeRead?: (sessionId: string, mode: PermissionMode) => void;
   /** The mode the session's own info holds now: the mode it was started in, then each one read here (onModeRead writes it back). */
   currentMode?: (sessionId: string) => string | undefined;
@@ -101,9 +84,7 @@ export class SessionLiveFacts {
   }
 
   private live(sessionId: string, body: SessionLiveBody): void {
-    // WHY `at` on the dividers (sync-fix3 review): a screen that is filled later replays them from the record, and without the time they happened it
-    // would stamp them with the moment of the fill.
-    // `body.at` wins when the caller knows the real moment (a native clear carries its transcript event's own time, so a replayed one is not stamped "now").
+    // Dividers carry `at`, or a later replay stamps them with the fill time. A caller's `at` wins.
     const stamped = body.kind === 'model-switch' || body.kind === 'clear' ? { ...body, at: body.at ?? this.now() } : body;
     this.deps.publish(sessionId, IPC.SESSION_LIVE, { sessionId, ...stamped });
   }
@@ -111,10 +92,7 @@ export class SessionLiveFacts {
   /** A deterministic-enough id: unique per session within a run, so a replay of the same event cannot draw a divider twice. */
   private nextId(kind: string): string { return `${kind}-${this.now()}-${++this.ids}`; }
 
-  /**
-   * One chunk of a Claude Code session's terminal output. Publishes the mode only when it CHANGED from what the record already holds,
-   * so a footer that is redrawn forty times a second is one event, not forty.
-   */
+  /** One chunk of terminal output; publishes the mode only when it changes. */
   noteOutput(sessionId: string, data: string): void {
     if (!this.deps.isClaude(sessionId)) return;
     // The last bit of the previous piece rides along, so a footer split across two reads is still seen (permission-mode-detect.ts).
@@ -122,11 +100,8 @@ export class SessionLiveFacts {
     const joined = tail + data;
     this.outputTails.set(sessionId, joined.slice(-OUTPUT_TAIL_CHARS));
     let mode = detectPermissionMode(joined, tail.length);
-    // No footer in this piece, the session is believed to be in auto, and Claude Code just said auto is not
-    // available: it has fallen back to its plain mode, which draws no footer (permission-mode-detect.ts).
-    // WHY only in a session's first AUTO_REFUSAL_WINDOW_MS (review, 2026-11-10): Claude Code prints the notice as it
-    // starts. The same words later are a chat ABOUT auto mode, a quoted file or a test run, and they turned a
-    // correct AUTO badge into NORMAL.
+    // "Auto is not available" means a fall back to the plain mode, which draws no footer. Believed only
+    // at startup: later the same words are just chat or a file about auto mode.
     const startedAt = this.firstOutputAt.get(sessionId) ?? this.now();
     this.firstOutputAt.set(sessionId, startedAt);
     const starting = this.now() - startedAt <= AUTO_REFUSAL_WINDOW_MS;
@@ -138,10 +113,8 @@ export class SessionLiveFacts {
     try { this.deps.onModeRead?.(sessionId, mode); } catch { /* bookkeeping only */ }
   }
 
-  /**
-   * A screen wrote `text` into a Claude Code session's terminal. WHY no divider here any more (2026-10-22): the "Model switched to ..."
-   * line is now read from Claude Code's own "Set model to" reply in the transcript (the `model-switch` event), for every way of switching and on reopen.
-   */
+  /** A screen typed into the terminal. No model divider here: the transcript's `model-switch` event
+   *  draws it, for every way of switching and on reopen. */
   noteInput(sessionId: string, text: string): void {
     if (!this.deps.isClaude(sessionId) || typeof text !== 'string') return;
     const model = MODEL_COMMAND_RE.exec(text);
@@ -242,11 +215,7 @@ export class SessionLiveFacts {
     // A compact summary remains file-authoritative; its event ends the pending marker, not a guessed receipt.
   }
 
-  /**
-   * Claude Code did not take the model switch (a "Switch model?" pop-up was answered No, or the next reply came from a different model): take back what the
-   * host announced, so no screen keeps claiming it: the label goes back to the model the session was on. (No divider to take back: it is drawn only from
-   * Claude Code's "Set model to" reply, which a declined switch never writes.)
-   */
+  /** Claude Code did not take the switch: put the model label back. */
   private rejectModel(sessionId: string): void {
     const pm = this.pendingModel.get(sessionId);
     if (!pm) return;
@@ -255,13 +224,6 @@ export class SessionLiveFacts {
     if (pm.prev) this.live(sessionId, { kind: 'model', model: pm.prev });
   }
 
-  /**
-   * A transcript event for the session. Two jobs, both ending something the host raised:
-   *  - a reply from a model other than the one just announced (after the next user message, so the turn that was already running
-   *    does not count) means Claude Code refused the switch;
-   *  - assistant output, a tool or a finished turn NEWER than an open prompt card means Claude Code is past that menu: the card is dismissed
-   *    (a window that reloaded while the menu was up never reports its going away; review fix, R5-4a F2).
-   */
   /** Certify only a newly written CC summary for the currently running command.
    * WHY: CC's saved resume summaries have no operation ID. Source time fences
    * old replays; a copy preserves the transcript while every screen gets one ID. */
@@ -274,6 +236,8 @@ export class SessionLiveFacts {
     return { ...event, data: { ...event.data, operationId: current.id } };
   }
 
+  /** Ends what the host raised: a refused model switch (a later turn answers from another model),
+   *  and prompt cards older than new output (Claude Code is past that menu). */
   noteTranscript(sessionId: string, event: unknown): void {
     if (!this.deps.isClaude(sessionId)) return;
     const e = (event ?? {}) as { type?: string; uuid?: string; timestamp?: number; data?: { model?: unknown; parentAgentToolUseId?: unknown; slashCommand?: unknown } };
@@ -304,11 +268,8 @@ export class SessionLiveFacts {
     }
   }
 
-  /**
-   * A /clear was typed. Claude Code's SessionStart hook normally says so (noteSessionStart) within a moment; when it has not after
-   * CLEAR_HOOK_WAIT_MS (hooks off, a dev instance, a Claude Code that sends no `source`), the host draws the divider itself so the
-   * conversation never just stays on screen. A hook that arrives later is recognised as the same clear and draws nothing more.
-   */
+  /** A typed /clear: if the SessionStart hook stays silent (hooks off, dev instance, no `source`),
+   *  draw the divider anyway. A late hook is deduped. */
   private clearTyped(sessionId: string): void {
     if (this.clearTimers.has(sessionId)) return;
     const set = this.deps.setTimer ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); return t; });
@@ -318,13 +279,8 @@ export class SessionLiveFacts {
     }, CLEAR_HOOK_WAIT_MS));
   }
 
-  /**
-   * A NATIVE session's durable /clear barrier (the `context-clear` transcript event) was just published. WHY the host says it too (sync-fix6): the
-   * "Conversation cleared" line used to come from TWO places depending on the runtime (this record for Claude Code, the transcript event for
-   * native), so the buddy, which skipped the event, never showed a native clear live. Now the line is ALWAYS this record's `clear` event; the
-   * transcript event only resets the turn. The id is the event's uuid, the same id a history page builds for the same event, so a page read off
-   * disk and this live line can never both draw.
-   */
+  /** A native /clear. The divider is ALWAYS this record's `clear` event, on every runtime; its id
+   *  matches the history page's, so the two never both draw. */
   nativeCleared(sessionId: string, uuid: string, at: number): void {
     if (this.deps.isClaude(sessionId) || !uuid) return;
     this.live(sessionId, { kind: 'clear', id: clearDividerId(uuid), at });
@@ -335,10 +291,7 @@ export class SessionLiveFacts {
     this.live(sessionId, { kind: 'clear', id });
   }
 
-  /**
-   * Claude Code's SessionStart hook fired. `source` is Claude Code's own field (startup | resume | clear | compact):
-   * a `clear` is a "Conversation cleared" line on every screen. The id is the NEW conversation's id, so a replayed hook cannot draw two.
-   */
+  /** SessionStart hook. The divider id is the NEW conversation's, so a replayed hook cannot draw two. */
   noteSessionStart(sessionId: string, source: unknown, claudeSessionId: unknown): void {
     if (source !== 'clear' || !this.deps.isClaude(sessionId)) return;
     const waiting = this.clearTimers.get(sessionId);
@@ -381,11 +334,7 @@ export class SessionLiveFacts {
     this.live(sessionId, { kind: 'compact-end', id: current.id, outcome });
   }
 
-  /**
-   * Activity-aware, like the screens' own watchdog was: it only declares a compaction dead after COMPACT_IDLE_LIMIT_MS with no event at
-   * all in the session (a long compaction on a big conversation keeps producing events), and the summary line clears the record's
-   * `compacting` fact itself, so this fires only for a compaction that really stopped.
-   */
+  /** Declares a compaction dead only after COMPACT_IDLE_LIMIT_MS with no event in the session. */
   private armWatchdog(sessionId: string): void {
     this.disarm(sessionId);
     const set = this.deps.setTimer ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); return t; });
@@ -398,9 +347,8 @@ export class SessionLiveFacts {
       if (!f) return;
       // `compacting` lives in the record: only a correlated summary or terminal lifecycle can clear this identified operation.
       if (!this.deps.records.isCompacting(sessionId, operation?.id)) return;
-      // WHY: a long compaction writes nothing for minutes (14 of the owner's 641 took over three), so quiet alone said "may have
-      // failed" while it was still working. While Claude Code has not answered the /compact it took, it is still running; the
-      // control bridge's own backstop (COMPACT_CONTROL_TIMEOUT_MS) bounds that wait.
+      // A long compaction writes nothing for minutes. Unanswered /compact means still running;
+      // COMPACT_CONTROL_TIMEOUT_MS bounds that wait.
       if (operation && this.compactsRunning.get(sessionId) === operation.id) { this.armWatchdog(sessionId); return; }
       if (this.now() - f.lastActivityAt >= COMPACT_IDLE_LIMIT_MS) { this.compactEnded(sessionId, 'failed', operation?.id); return; }
       this.armWatchdog(sessionId);
@@ -429,12 +377,8 @@ export class SessionLiveFacts {
     this.compactsRunning.delete(sessionId);
   }
 
-  /**
-   * The computer's own reading of a terminal (main/session-screens.ts) found a card (usage limit, trust folder, resume ...). The host publishes it
-   * ONCE, as a numbered event every screen draws in the same place; a screen that opens later is handed the cards still open (record.liveFill).
-   * (Until R5-4b a computer window or a phone read the terminal and REPORTED the card; nothing outside the host can put a card in front of the
-   * person at the computer any more.)
-   */
+  /** A card read from the terminal (session-screens.ts), published once; later screens get open cards
+   *  from record.liveFill. Only the host may raise a card. */
   showPrompt(sessionId: string, card: { promptId: string; title: string; description?: string; buttons: PromptCardButton[]; defaultIndex?: number }): void {
     // One card per question: the same promptId, or another card with the same title, is already up.
     if (this.deps.records.hasPrompt(sessionId, card.promptId) || this.deps.records.openPrompts(sessionId).some((p) => p.title === card.title)) return;
@@ -479,15 +423,11 @@ export class SessionLiveFacts {
     this.live(sessionId, { kind: 'prompt-dismiss', promptId });
   }
 
-  /**
-   * What holds a Claude Code session's keyboard changed (main/session-screens.ts is the only caller): a pop-up, another mode that takes typing, or
-   * `null` for Claude Code's own message box. Published as a numbered event so a phone's chat gate refuses the same sends the computer's window does.
-   */
+  /** What holds the keyboard (null = the message box), published so a phone refuses the same sends. */
   inputBlock(sessionId: string, block: InputBlock | null): void {
     this.live(sessionId, { kind: 'input-block', block });
-    // WHY (2026-10-02, one-core sync-fix1): this is how a declined switch is noticed. The old reader scanned the WHOLE terminal screen for refusal words, and the
-    // screen holds the conversation too: a chat that merely said "the model was not found" made every /model lose its label (Destin's missing divider, twice).
-    // Now only two anchored facts count: a "Switch model?" pop-up that came and went with no /model line in the transcript, and a reply from another model.
+    // Declined-switch detection. Never scan screen text for refusal words: it holds the chat too.
+    // Only this pop-up closing unrecorded, or a reply from another model, counts.
     const pm = this.pendingModel.get(sessionId);
     if (!pm || pm.confirmed) return;
     if (block && block.kind === 'popup' && /^Switch model\?/i.test(block.heading)) { pm.popup = true; this.clearPopupTimer(sessionId); return; }

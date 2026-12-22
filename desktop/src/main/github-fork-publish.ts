@@ -1,20 +1,6 @@
 /**
- * github-fork-publish.ts — the shared fork → branch → upload → PR pipeline
- * behind "Publish to marketplace" (skills) and "Publish theme".
- *
- * WHY THIS MODULE EXISTS (Phase 3, 2026-07-22 sync-setup overhaul)
- * ----------------------------------------------------------------
- * Both publishers used to shell out to the `gh` CLI with near-identical
- * fork/branch/contents/PR sequences — which dead-ended on any machine without
- * gh (at the product's social pillar), and passed file content as `-f
- * content=<base64>` argv on the skill path, silently breaking on Windows's
- * ~32 KB command-line limit for any file past a few KB. Going through the
- * shared github-client REST surface fixes both classes at once: no gh
- * required (app token or gh token via the client's acquisition order), and
- * request bodies have no argv limit.
- *
- * The client owns all token handling — this module never sees the token, so
- * the hygiene wall (never in errors/logs/argv) holds by construction.
+ * The fork → branch → upload → PR pipeline behind publishing skills and themes. REST, not `gh`: no
+ * gh needed, and no Windows command-line limit on file bodies. The client owns the token.
  */
 
 import { getGithubClient, type GithubClient } from './github-client';
@@ -32,8 +18,7 @@ export interface ForkPublishArgs {
   branchName: string;
   files: PublishFile[];
   prTitle: string;
-  /** A string, or a builder receiving the resolved authed login — both
-   *  publishers default their Author line to it (old `gh api user` parity). */
+  /** A string, or a builder given the authed login (the default Author). */
   prBody: string | ((username: string) => string);
   client?: GithubClient | null;
   /** Injectable for tests — real default waits between fork-readiness retries. */
@@ -60,8 +45,7 @@ export async function forkPublish(args: ForkPublishArgs): Promise<ForkPublishRes
   const client = args.client ?? getGithubClient();
   const sleep = args.sleepFn ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   if (!client) {
-    // main.ts registers the client at startup; null here is a wiring
-    // regression — but the user still needs an actionable message.
+    // Null means main.ts never registered the client.
     throw new Error('Not connected to GitHub — connect your GitHub account in the Sync settings');
   }
 
@@ -72,10 +56,7 @@ export async function forkPublish(args: ForkPublishArgs): Promise<ForkPublishRes
   const upstream = args.upstreamRepo;
   const forkRepo = `${username}/${upstream.split('/')[1]}`;
 
-  // 2. Ensure the fork exists. POST /forks is idempotent (an existing fork
-  // returns 202 with the fork object, same as creation) and ASYNC — a brand
-  // new fork can take a few seconds to materialize, which is why branch
-  // creation below retries on 404 instead of trusting this response.
+  // 2. Ensure the fork exists. POST /forks is idempotent and async, so branch creation retries on 404.
   const fork = await client.api('POST', `/repos/${upstream}/forks`);
   if (fork.status >= 400) {
     const detail = fork.json?.message ? `: ${String(fork.json.message)}` : '';
@@ -89,10 +70,8 @@ export async function forkPublish(args: ForkPublishArgs): Promise<ForkPublishRes
     throw new Error(`Could not read ${upstream} (HTTP ${ref.status}) — check your internet connection and that the repository exists`);
   }
 
-  // 4. Create (or force-reset) the branch on the fork. 404 = the fork from
-  // step 2 hasn't finished materializing — retry briefly. 422 = branch
-  // already exists (a previous publish attempt) — force it back to base so
-  // the upload starts from a clean slate.
+  // 4. Create the branch. 404 = fork not ready yet, retry. 422 = left by an earlier attempt, so
+  // force it back to base.
   let branchReady = false;
   for (let attempt = 0; attempt < FORK_READY_RETRIES && !branchReady; attempt++) {
     const create = await client.api('POST', `/repos/${forkRepo}/git/refs`, {
@@ -117,9 +96,7 @@ export async function forkPublish(args: ForkPublishArgs): Promise<ForkPublishRes
     throw new Error(`Your fork of ${upstream} is still being created on GitHub — wait a few seconds and try again`);
   }
 
-  // 5. Upload every file via the Contents API. Bodies ride the HTTP request —
-  // no argv, no Windows command-line limit. A 422 usually means the file
-  // already exists on the branch (previous attempt) → fetch its sha, update.
+  // 5. Upload each file. 422 usually means it already exists on the branch: fetch its sha and update.
   for (const file of args.files) {
     const put = await client.api('PUT', `/repos/${forkRepo}/contents/${file.repoPath}`, {
       message: `Add ${file.repoPath}`,
@@ -142,8 +119,7 @@ export async function forkPublish(args: ForkPublishArgs): Promise<ForkPublishRes
     throw new Error(`Failed to upload ${file.repoPath}${detail}`);
   }
 
-  // 6. Open the PR against upstream. 422 "already exists" = a previous
-  // attempt's PR is still open — find and return it (success, not failure).
+  // 6. Open the PR. 422 "already exists" means an earlier attempt's PR: return it as success.
   const pr = await client.api('POST', `/repos/${upstream}/pulls`, {
     title: args.prTitle,
     body: typeof args.prBody === 'function' ? args.prBody(username) : args.prBody,

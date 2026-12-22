@@ -4,14 +4,7 @@ import crypto from 'crypto';
 import { remoteDeviceStorePath } from './remote-paths';
 import { readStoreFile } from './store-file';
 
-/**
- * Paired devices, replacing the opaque token list.
- *
- * WHY: the old store was a flat array of secrets in the clear with no device identity and no
- * dates, and `disconnectClient` closed the socket without removing anything — so "removing" a
- * device let it straight back in with the credential it still held. The only invalidation that
- * existed dropped every device at once. Contract row R7 promises the opposite.
- */
+/** A paired device. Only a hash of its secret is stored; unpairing is per device and permanent. */
 export interface RemoteDevice {
   id: string;
   secretHash: string;
@@ -19,22 +12,15 @@ export interface RemoteDevice {
   createdAt: number;
   lastSeenAt: number;
   revokedAt: number | null;
-  /**
-   * When the device last got in (a sign-in, or a connection ending). Drives the 90-day sign-out.
-   * Kept apart from lastSeenAt on purpose: records from before this existed have no value, and
-   * their clock starts at the upgrade rather than at an old lastSeenAt (see load()).
-   */
+  /** Drives the expiry sign-out. Separate from lastSeenAt: see load(). */
   lastUsedAt: number;
-  /** 'expired' = signed out for 90 days of non-use (the phone is told so); null = unpaired by hand. */
+  /** 'expired' = signed out for non-use (the phone is told); null = unpaired by hand. */
   revokedReason: 'expired' | null;
-  /**
-   * The owner cleared an expired row from the list. WHY a flag and not a delete: the record must stay so a
-   * phone that comes back is still told "signed out after 90 days" rather than treated as a stranger.
-   */
+  /** Expired row cleared from the list. A flag, not a delete: a returning phone must still be
+   *  told it expired. */
   dismissed: boolean;
 }
 
-/** Destin 2026-10-31: a paired device unused for 90 days must enter the password again. */
 const DEVICE_EXPIRY_MS = DEVICE_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
 
 /** What the panel is allowed to see. Never the hash. */
@@ -42,11 +28,8 @@ export type RemoteDeviceView = Pick<RemoteDevice, 'id' | 'name' | 'createdAt' | 
 
 export type PairedCredential = { deviceId: string; secret: string };
 
-/**
- * WHY SHA-256 and not bcrypt: the secret is 32 machine-generated random bytes, not a human
- * password, so there is no low-entropy guess space to slow down — and bcrypt would add ~100 ms
- * inside the main process on every authentication. The host password itself stays bcrypt.
- */
+/** SHA-256, not bcrypt: the secret is 32 random bytes (nothing to slow guessing of), and bcrypt
+ *  would stall the main process on every authentication. */
 function hash(secret: string): string {
   return crypto.createHash('sha256').update(secret, 'utf8').digest('hex');
 }
@@ -80,8 +63,7 @@ export class RemoteDeviceStore {
           createdAt: Number(d.createdAt) || 0,
           lastSeenAt: Number(d.lastSeenAt) || 0,
           revokedAt: d.revokedAt == null ? null : Number(d.revokedAt),
-          // WHY now when missing: a pairing made before this rule has no last-used date. Starting its
-          // 90 days at the upgrade means nobody is signed out the day they update.
+          // Missing date starts now, so nobody is signed out the day they update.
           lastUsedAt: d.lastUsedAt == null ? (migrated = true, now) : Number(d.lastUsedAt) || now,
           revokedReason: d.revokedReason === 'expired' ? 'expired' : null,
           dismissed: d.dismissed === true,
@@ -92,15 +74,12 @@ export class RemoteDeviceStore {
       this.unread = true; // nothing is written until a read succeeds
       console.error('[remote-devices] could not read the paired-device list:', err);
     }
-    // Written back so the upgrade-day start is remembered, not re-set to "now" on every launch.
+    // Persist, or that start date resets every launch.
     if (migrated) this.save();
   }
 
-  // WHY a background queue (was: sync writeFileSync + empty catch): a plain write truncates the file first, so a crash
-  // mid-write left a half file that load() read as "no devices" (every phone had to re-pair), and a failed write was
-  // swallowed so an unpair looked done but came back after a restart. The in-memory map stays the source of truth
-  // (so every caller keeps its sync answer and the main thread never blocks); each write is a whole-file atomic
-  // temp+rename of the latest map, one at a time. A failed write is logged and the next change rewrites the whole map.
+  // The map is the source of truth; writes are queued, whole-file and atomic (a half file reads as "no devices").
+  // A failed write is logged and retried with the next change, or an unpair would come back after restart.
   private dirty = false;
   private writing: Promise<void> = Promise.resolve();
 
@@ -148,14 +127,8 @@ export class RemoteDeviceStore {
   }
 
   /**
-   * A password sign-in from a device that names the row it already has: the same row, a new key.
-   *
-   * WHY (Destin, 2026-09-11: "each sign in seems to create a new device entry in the remote access
-   * menu? even though all the same device"): every password sign-in used to pair a NEW row, so a
-   * phone that lost its key a few times was listed several times. The device, not the host, says
-   * which row is its own (the host still never matches by name), and the password proves it may
-   * have it. The old key stops working. The name stays, in case the owner renamed the row. An
-   * unpaired or unknown row is not reused: null, and the caller pairs a new one.
+   * A password sign-in naming the row it already has: same row and name, new key (no duplicate
+   * entries). The host never matches by name. Unpaired or unknown rows are not reused (null).
    */
   pairAgain(deviceId: unknown, now = Date.now()): PairedCredential | null {
     if (typeof deviceId !== 'string') return null;
@@ -169,11 +142,7 @@ export class RemoteDeviceStore {
     return { deviceId: device.id, secret };
   }
 
-  /**
-   * WHY this returns a reason rather than a boolean: a revoked device must be told it was
-   * unpaired so its client can stop retrying, and an unknown id must be told its credential was
-   * retired — the migration case. Both are terminal; a wrong secret is not.
-   */
+  /** Returns a reason: 'revoked' and 'unknown' are terminal (client stops retrying); a bad secret is not. */
   authenticate(deviceId: unknown, secret: unknown, now = Date.now()): { ok: true; device: RemoteDevice } | { ok: false; reason: 'unknown' | 'revoked' | 'expired' | 'bad-secret' } {
     if (typeof deviceId !== 'string' || typeof secret !== 'string') return { ok: false, reason: 'unknown' };
     const device = this.devices.get(deviceId);
@@ -182,8 +151,7 @@ export class RemoteDeviceStore {
     const given = Buffer.from(hash(secret), 'hex');
     const known = Buffer.from(device.secretHash, 'hex');
     if (given.length !== known.length || !crypto.timingSafeEqual(given, known)) return { ok: false, reason: 'bad-secret' };
-    // WHY after the secret check: only the holder of the right key learns it was timed out. Checked on
-    // every connect so a device that comes back on day 91 is stopped even if nothing swept it first.
+    // Security: after the secret check, so only the key holder learns it timed out.
     if (now - device.lastUsedAt > DEVICE_EXPIRY_MS) {
       this.expire(device, now);
       this.save();
@@ -195,11 +163,7 @@ export class RemoteDeviceStore {
     return { ok: true, device };
   }
 
-  /**
-   * Unpair. The record is KEPT rather than deleted so a device that comes back is told it was
-   * unpaired instead of being treated as a stranger, and so revocation survives a host restart —
-   * which is the whole promise of contract row R7.
-   */
+  /** Unpair. The record is KEPT so revocation survives a restart and the device is told why. */
   revoke(deviceId: string, now = Date.now()): boolean {
     const device = this.devices.get(deviceId);
     if (!device || device.revokedAt !== null) return false;
@@ -213,9 +177,8 @@ export class RemoteDeviceStore {
     device.revokedReason = 'expired';
   }
 
-  /** Sign out every device unused for 90 days. Run at startup and whenever the list is read. Returns their ids.
-   *  WHY `connected`: a device that is connected right now is in use by definition, whatever its last-used date says
-   *  (the date only moves when it connects or disconnects), so a sweep must never sign it out. */
+  /** Sign out stale devices; returns their ids. Never a `connected` one: its date only moves
+   *  on connect and disconnect. */
   expireStale(now = Date.now(), connected?: ReadonlySet<string>): string[] {
     const out: string[] = [];
     for (const d of this.devices.values()) {
@@ -226,10 +189,7 @@ export class RemoteDeviceStore {
     return out;
   }
 
-  /**
-   * A connection ended: count the time it was connected as use. WHY: a phone left connected for months
-   * is in use, and connecting is the only other moment the date moves.
-   */
+  /** A connection ended: the time connected counts as use. */
   touch(deviceId: string, now = Date.now()): void {
     const device = this.devices.get(deviceId);
     if (!device || device.revokedAt !== null) return;
@@ -259,23 +219,16 @@ export class RemoteDeviceStore {
     return true;
   }
 
-  /** A device the computer removed — or never knew. The download route checks
-   *  this per GET (batch 3, R10), so a link minted before an unpair dies with it. */
+  /** Removed or never known. The download route checks per GET, so old links die on unpair. */
   isRevoked(deviceId: string): boolean {
     const device = this.devices.get(deviceId);
     return !device || device.revokedAt !== null;
   }
 
-  /**
-   * Contract row R11: every device that has paired stays listed until it is unpaired.
-   * WHY expired rows are listed too (card #216): a phone signed out after 90 unused days used to just vanish,
-   * so the owner never learned why it was gone. It now stays as a muted row (the screen says why) until the
-   * owner clears it. A hand-unpaired device (revokedReason null) still disappears, exactly as before.
-   */
+  /** Paired devices, plus expired ones (muted, so the owner learns why) until cleared. */
   list(onlineIds: ReadonlySet<string> = new Set()): RemoteDeviceView[] {
     return [...this.devices.values()]
       .filter(d => d.revokedAt === null || (d.revokedReason === 'expired' && !d.dismissed))
-      // Live devices first (newest first), expired ones sink to the bottom of the list.
       .sort((a, b) => (Number(a.revokedAt !== null) - Number(b.revokedAt !== null)) || b.lastSeenAt - a.lastSeenAt)
       .map(d => ({ id: d.id, name: d.name, createdAt: d.createdAt, lastSeenAt: d.lastSeenAt, online: onlineIds.has(d.id), expired: d.revokedAt !== null }));
   }

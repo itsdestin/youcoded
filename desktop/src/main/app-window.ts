@@ -43,9 +43,8 @@ export function buildAppWindow(opts: AppWindowOptions | undefined, hooks: AppWin
   const icon = loadDefaultAppIcon(path.join(__dirname, '../../assets'));
   const isMac = process.platform === 'darwin';
 
-  // Buddy windows are fully transparent and the "glass" is CSS: native acrylic and vibrancy fail on frameless windows
-  // (Electron #38466), fall back to solid under user OS settings, and leave strips at the corners. These flags remove
-  // every OS paint source that shows as a faint rectangle (thickFrame, roundedCorners, shadow, opaque background).
+  // Buddy "glass" is CSS: native acrylic/vibrancy fail on frameless windows (Electron #38466). These flags remove
+  // every OS paint source that shows as a faint rectangle.
   const buddyExtras: Electron.BrowserWindowConstructorOptions = opts?.buddy
     ? {
         transparent: true,
@@ -103,8 +102,7 @@ export function buildAppWindow(opts: AppWindowOptions | undefined, hooks: AppWin
     excludeFromCapture(win);
   }
 
-  // Order: block the page's title BEFORE setting ours, or index.html's <title> overwrites it (for a buddy, its
-  // position).
+  // Order: block the page's title BEFORE setting ours, or index.html's <title> overwrites it.
   if (opts?.buddy) {
     win.on('page-title-updated', (e) => e.preventDefault());
     win.setTitle(opts.buddyTitle ?? BUDDY_WINDOW_TITLE);

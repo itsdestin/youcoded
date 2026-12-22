@@ -1,15 +1,6 @@
 // Preference files that a desktop window AND a remote device read and write, one owner each.
-//
-// WHY this module exists (remote-access roadmap, "Settings read over remote access can
-// disagree with what the desktop shows for the same file"): remote-server.ts carried its own
-// hand-copied defaults:* and favorites/incognito handlers, and they had drifted. The remote
-// defaults:get dropped the permission-override defaults the desktop fills in, its
-// defaults:set replaced the whole overrides block instead of merging into it, and neither
-// refreshed what the app ENFORCES (main.ts's in-memory override cache) — so a permission
-// setting saved from a phone was not acted on until something on the desktop re-read the
-// file. favorites:get answered the whole file over remote but a list on the desktop.
-// ipc-handlers.ts / main.ts and remote-server.ts are now callers of these functions — the
-// same pattern as folders-service.ts. Pinned by tests/prefs-service.test.ts.
+// Every door calls these, so phone and desktop agree and a saved permission override reaches main.ts's
+// enforcement cache at once. Pinned by tests/prefs-service.test.ts.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -44,17 +35,11 @@ function syncPermissionOverrides(defaults: Record<string, any>): void {
   if (overrides && typeof overrides === 'object') permissionOverridesSink?.(overrides);
 }
 
-// WHY a cache (2026-10-22 freeze hunt): `defaults:get` used to readFileSync on every call, and on a
-// nearly-full btrfs disk that read stalled the whole main thread for seconds. The read is now async
-// and its parsed result is cached per file. The cache is validated by an (async) stat signature
-// instead of trusted blindly, because other code still writes this file directly
-// (migrate-permission-overrides, the dev tools, a hand edit): a changed signature means re-read.
-// An atomic write replaces the inode, so the signature also changes on every save of ours.
+// Async cached read (a sync read can stall on a slow disk), validated by a stat signature because
+// other code and hand edits write this file too.
 interface DefaultsCacheEntry { sig: string; value: Record<string, any> }
 const defaultsCache = new Map<string, DefaultsCacheEntry>();
-// WHY a generation (review 2026-10-22): a read that began before a save can finish after it. It must
-// not push its older overrides into the enforcement cache or the read cache over the save's newer ones.
-// Every save bumps this; a read acts on the cache/sink only if it is unchanged since the read began.
+// Saves bump this; a read that began before a save must not push older values into cache or sink.
 const writeGen = new Map<string, number>();
 const genOf = (file: string) => writeGen.get(file) ?? 0;
 
@@ -70,8 +55,7 @@ function cloneDefaults(v: Record<string, any>): Record<string, any> {
   return { ...v, permissionOverrides: { ...v.permissionOverrides } };
 }
 
-/** The saved defaults over the built-in ones, overrides merged key by key. Refreshes the
- *  enforcement cache as a side effect, as the desktop handler always did. */
+/** Saved over built-in defaults, overrides merged key by key. Also refreshes the enforcement cache. */
 export async function readDefaults(file = defaultsFilePath()): Promise<Record<string, any>> {
   const gen = genOf(file);
   try {
@@ -95,9 +79,7 @@ export async function readDefaults(file = defaultsFilePath()): Promise<Record<st
   }
 }
 
-// WHY a queue: writeDefaults is read-merge-write. It was safe while it was synchronous; now that it
-// awaits, two overlapping saves would both read the old file and the second would drop the first's
-// keys. Saves for one file run one at a time, in the order asked.
+// Read-merge-write awaits, so saves to one file run one at a time or the second drops the first's keys.
 const writeQueues = new Map<string, Promise<unknown>>();
 
 /** Merge `updates` into the saved defaults (the override block merged INTO, never replaced),
@@ -119,11 +101,8 @@ async function writeDefaultsNow(updates: Record<string, any>, file: string): Pro
     if (updates && updates.permissionOverrides) {
       merged.permissionOverrides = { ...current.permissionOverrides, ...updates.permissionOverrides };
     }
-    // atomicWrite makes the folder, writes a temp file and renames it over the target, so a reader
-    // (or a crash mid-save) sees the old whole file or the new one — never half.
     await atomicWrite(file, JSON.stringify(merged, null, 2));
-    // WHY drop the cached copy: the next read must see what was just saved (its stat signature
-    // changes anyway; this makes the invalidation explicit rather than dependent on timestamps).
+    // Invalidate explicitly rather than rely on timestamps.
     defaultsCache.delete(file);
     writeGen.set(file, genOf(file) + 1);
     syncPermissionOverrides(merged);

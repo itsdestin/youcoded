@@ -24,9 +24,8 @@ type Pending = {
   reject(error: Error): void;
 };
 
-/** One private channel, one request at a time. A failed helper is never reused:
- * WHY: Chromium caches failed Linux key initialization for the process lifetime.
- * Keep a successful helper warm instead of launching Electron on every model step. */
+/** One request at a time. A failed helper is never reused (Chromium caches a failed Linux key
+ *  setup for the process lifetime); a successful one is kept warm. */
 export class KeychainClient {
   private child: Child | null = null;
   private queue: Pending[] = [];
@@ -58,13 +57,12 @@ export class KeychainClient {
       const child = this.child;
       const active = this.active;
       this.timer = setTimeout(() => this.fail(new KeychainTransportError('The keychain helper timed out. Unlock your system keychain and try again.')), this.timeoutMs);
-      // WHY: ignore callbacks from a retired child; they cannot fail a later request.
+      // A retired child's callback must not fail a later request.
       child.send(active.request, (error) => {
         if (error && this.child === child && this.active === active) this.onError();
       });
     } catch (error) {
-      // WHY: a known reason (no secure storage on this computer) is shown as itself; only an unexplained
-      // start failure gets the generic retry message. Never invent the cause (error-message standards).
+      // A known reason is shown as itself; never invent a cause.
       this.fail(error instanceof NoSecureStorageError
         ? new KeychainTransportError(error.message)
         : new KeychainTransportError('The keychain helper could not start or receive the request. Try again.'));
@@ -110,8 +108,7 @@ export class KeychainClient {
     this.clearActive();
     this.retire();
     active?.reject(error);
-    // One failed keychain attempt should not open another wallet prompt for each
-    // concurrent waiter. A subsequent user/poll retry can start a fresh process.
+    // Fail all waiters, so one failure does not open a wallet prompt per waiter.
     for (const pending of this.queue.splice(0)) pending.reject(error);
   }
 
@@ -125,15 +122,12 @@ export class KeychainClient {
     child.removeListener('disconnect', this.onDisconnect);
     // A final asynchronous send error can arrive after teardown.
     child.on('error', () => undefined);
-    // WHY: this disposable Linux helper owns no credential files. A synchronous
-    // wallet call may prevent graceful termination; force-stop our exact child
-    // so repeated retries cannot accumulate stuck Electron processes.
+    // SIGKILL: a synchronous wallet call can block graceful exit, and the helper owns no files.
     child.kill('SIGKILL');
   }
 
-  /** Stop an idle helper without closing the client; a later request starts a fresh one. WHY: on Linux the helper now takes
-   *  the first wallet call at every launch (recoverable-safe-storage.ts), and an idle second Electron process kept for the
-   *  whole session would cost memory for nothing. Never interrupts a request in flight. */
+  /** Stop an idle helper (it would hold memory all session); a later request starts a fresh one.
+   *  Never interrupts a request in flight. */
   release(): void {
     if (!this.active && !this.queue.length) this.retire();
   }

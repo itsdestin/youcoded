@@ -1,12 +1,9 @@
-// Session setup reads user-controlled skill/plugin trees. Keep their synchronous
-// scanner (and Claude's instruction inventory) off the thread serving every window.
+// Session setup scans user-controlled trees synchronously, so it runs in a worker.
 import { Worker } from 'node:worker_threads';
 import path from 'node:path';
 import type { SessionContext, SkillEntry } from '../shared/types';
 import type { AgyDisk, AgyPluginInfo } from './agy/agy-context';
 
-// WHY 'agy-context' here: an Antigravity chat's "what it was given" reads rules files, skills folders and settings the
-// same way Claude's inventory does, so it runs in the same worker rather than on the thread that serves every window.
 export type DiscoveryJob = { kind: 'skills'; cwd: string } | { kind: 'claude-context'; cwd: string; modelLabel: string | null }
   | { kind: 'agy-context'; cwd: string; home: string; plugins: AgyPluginInfo[] };
 type DiscoveryValue = SkillEntry[] | SessionContext | AgyDisk;
@@ -20,8 +17,7 @@ interface DiscoveryWorker {
 
 export function createSessionDiscovery(options: { spawn?: (job: DiscoveryJob) => DiscoveryWorker; timeoutMs?: number; stopTimeoutMs?: number } = {}) {
   const spawn = options.spawn ?? ((job: DiscoveryJob) => new Worker(path.join(__dirname, 'session-discovery-worker.js'), { workerData: job }));
-  // Policy ceiling, not a claimed benchmark: a broken/network-mounted plugin
-  // must fail setup rather than hold the discovery queue indefinitely.
+  // A broken or network-mounted plugin must not hold the queue forever.
   const timeoutMs = options.timeoutMs ?? 30_000;
   const stopTimeoutMs = options.stopTimeoutMs ?? 1000;
   let stopping: DiscoveryWorker | null = null;
@@ -32,9 +28,8 @@ export function createSessionDiscovery(options: { spawn?: (job: DiscoveryJob) =>
     const key = JSON.stringify(job);
     const existing = pending.get(key);
     if (existing) return existing;
-    // WHY serialize and coalesce: restoring many chats must not create a worker
-    // per tab or multiply filesystem pressure. Only simultaneous identical jobs
-    // share a result; a later session must see newly installed/edited skills.
+    // Serialize: restoring many chats must not spawn a worker per tab. Only simultaneous
+    // identical jobs share a result, so later sessions see new skills.
     const task = tail.then(() => new Promise<DiscoveryValue>((resolve, reject) => {
       if (stopping) { reject(new Error('Session discovery is still stopping a previous worker. Try again in a moment.')); return; }
       let worker: DiscoveryWorker;
@@ -45,9 +40,8 @@ export function createSessionDiscovery(options: { spawn?: (job: DiscoveryJob) =>
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        // WHY: terminate() may itself wait on blocked filesystem I/O. Bound
-        // the caller's wait, but keep the slot occupied until the thread exits:
-        // subsequent jobs fail explicitly instead of leaking more stuck workers.
+        // terminate() can block on filesystem I/O: bound the caller's wait but hold the slot until
+        // exit, so stuck workers do not pile up.
         stopping = worker;
         worker.unref?.();
         let returned = false;

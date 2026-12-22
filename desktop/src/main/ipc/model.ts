@@ -1,10 +1,5 @@
-// model.ts — the remembered model choice (model:get-preference / set-preference) and "which model did
-// this transcript last run on" (model:read-last), one table entry each, served to windows and phones.
-// (The plural `models:*` channels are the local-model downloader, a different family.)
-//
-// WHY (2026-09-30 one-core R3-5): written twice; the computer's copy read and wrote with synchronous
-// disk calls on the main process, the phone's with async ones. One async body now, so neither door can
-// stall the app on a slow disk.
+// The remembered model choice and a transcript's last model (model:*), served to windows and phones.
+// The plural `models:*` channels (local-model downloader) are a different family.
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -12,14 +7,11 @@ import { IPC } from '../../shared/backend-contract';
 import { atomicWrite } from '../atomic-write';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
-// Resolved per call, like the phone's copy was, so a changed home folder in a test is honoured.
+// Resolved per call, so a changed home folder in a test is honoured.
 const modelPrefPath = () => path.join(os.homedir(), '.claude', 'youcoded-model.json');
 
-// WHY (2026-09-30 one-core R3-6, R3-5 review): the screen fires model:set-preference without waiting, and
-// the write is async, so (a) a read could land on a half-written file and fall back to 'sonnet', and (b) two
-// quick sets could finish out of order and leave the OLDER choice on disk. Writes go through the shared
-// temp-file-and-rename helper (main/atomic-write.ts; WHY 2026-09-30 one-core R3-7: this file used to carry a
-// private copy of it), one at a time per file, in the order they were asked.
+// set-preference is fired without waiting: write atomically and one at a time per file, so a read never
+// sees half a file and two quick sets never leave the older choice on disk.
 const writeChains = new Map<string, Promise<unknown>>();
 function writeFileAtomicQueued(file: string, content: string): Promise<void> {
   const run = () => atomicWrite(file, content);
@@ -48,9 +40,8 @@ export const modelChannels: MainChannelDef[] = [
       } catch { return false; }
     },
   }),
-  // The last assistant message's model field from a JSONL transcript. Accepts { transcriptPath } or a raw
-  // string (Android and the phone's page wrap it differently) and rejects anything outside
-  // ~/.claude/projects BEFORE reading, so it cannot be used to read an arbitrary file.
+  // Accepts { transcriptPath } or a raw string (callers wrap it differently). Anything outside
+  // ~/.claude/projects is rejected BEFORE reading.
   defineChannel({
     name: IPC.MODEL_READ_LAST, kind: 'handle',
     handler: async (payload) => {

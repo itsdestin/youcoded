@@ -1,10 +1,5 @@
-// NativeHome — the ONE writer for ~/.youcoded/ (platform roadmap ADR 008).
-// All JSON files go through mutateFileUnderLock (dev instance + built app can
-// both be running against the same home dir — same cross-process risk the
-// artifact central index has, so the mkdir-based file lock is mandatory).
-// Session JSONL appends are single-writer by design (only NativeSessionHost
-// appends, and exactly one process owns a live session), so a plain
-// fs.promises.appendFile is safe and correct there — no lock needed.
+// NativeHome is the ONE writer for ~/.youcoded/. JSON goes through mutateFileUnderLock (the dev and
+// built apps share the home); session JSONL has one writer, so appends need no lock.
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -20,9 +15,7 @@ export interface SessionFileInfo {
   path: string;
 }
 
-// Mirrors central-index.ts MAX_RETRIES: each mutateFileUnderLock attempt waits
-// up to 3s for the lock (cas-write LOCK_MAX_WAIT_MS), so five attempts ride out
-// ~15s of contention before giving up loudly.
+// Each attempt waits up to 3s for the lock, so this rides out ~15s of contention.
 const LOCK_MAX_RETRIES = 5;
 
 const absentOr = (v: unknown, ok: (x: unknown) => boolean) => v === undefined || v === null || ok(v);
@@ -35,16 +28,8 @@ const SHAPES: Record<string, (v: unknown) => boolean> = {
 };
 const shapeOf = (rel: string) => SHAPES[rel] ?? ((v: unknown) => typeof v === 'object' && v !== null);
 
-/** One JSON value per non-blank line; an unparseable line is skipped
- *  PERMANENTLY (a crash-torn record stays torn on disk; appendSessionLine's
- *  tail guard only protects the NEXT record from fusing into it). A
- *  mid-live-append read may also see a torn tail transiently; that one heals
- *  on the next read. Shared by the sync and async whole-file readers. */
-/** The bounded head-read's parse, shared by its sync and async forms. If the
- *  read was TRUNCATED (didn't reach EOF), the last line is a possibly-half
- *  record — drop it so we never parse a fragment. A full read leaves a
- *  trailing '' after the final newline, which the trim guard skips anyway, so
- *  only the truncated case needs the pop. */
+/** Parses a head read. If truncated, the last line may be half a record, so drop it. An unparseable
+ *  line is skipped. */
 function parseHead(buf: Buffer, bytesRead: number, fileSize: number): unknown[] {
   const lines = buf.toString('utf8', 0, bytesRead).split('\n');
   if (bytesRead < fileSize) lines.pop();
@@ -60,8 +45,7 @@ function parseSessionLines(raw: string): unknown[] {
   return out;
 }
 
-/** Read errors worth a quick retry — a lock or descriptor pressure that clears
- *  on its own (readSessionLinesAsync). */
+/** Read errors that usually clear on their own. */
 const TRANSIENT_READ_ERRORS = new Set(['EBUSY', 'EPERM', 'EACCES', 'EMFILE', 'ENFILE', 'EAGAIN']);
 const SESSION_READ_RETRIES = 2;
 const SESSION_READ_RETRY_MS = 150;
@@ -89,22 +73,13 @@ export class NativeHome {
   }
 
   async writeJson(rel: string, value: unknown): Promise<void> {
-    // A plain write is just a mutate that ignores what's on disk — one code
-    // path means one locking story.
+    // Same locking path as mutate.
     await this.mutateJson(rel, () => value);
   }
 
   /**
-   * Read-modify-write inside the file lock. mutate receives the parsed current
-   * value (null if absent).
-   *
-   * WHY the retry-then-THROW (mirrors central-index.ts mutateIndex): a
-   * contended write that's silently dropped would surface as "saved" in the UI
-   * with nothing actually on disk — for providers.json that means an API key
-   * the user just entered evaporates. Failing loudly lets the caller show a
-   * real error instead. opts.maxRetries exists only so the contention test can
-   * run one ~3s lock-wait cycle instead of five (~15s); production callers
-   * never pass it.
+   * Read-modify-write inside the file lock (null if absent). Retries, then THROWS: a silently dropped
+   * write would show as saved (e.g. a just-entered API key). opts.maxRetries is for the contention test.
    */
   async mutateJson(
     rel: string,
@@ -112,12 +87,10 @@ export class NativeHome {
     opts?: { maxRetries?: number }
   ): Promise<void> {
     const p = path.join(this.dir, rel);
-    // Clamp to ≥1: a 0/negative override would fall straight through the loop
-    // and throw "lock held" without ever probing the lock once.
+    // At least 1, so a 0 override still probes the lock.
     const maxRetries = Math.max(1, opts?.maxRetries ?? LOCK_MAX_RETRIES);
     for (let attempt = 0; attempt < maxRetries; attempt++) {
-      // mutateFileUnderLock mkdirs the target's parent itself, so the directory
-      // is created lazily here on first WRITE — never on read.
+      // The directory is created on first write, never on read.
       const ok = await mutateFileUnderLock(p, (onDisk) =>
         JSON.stringify(mutate(parseStoreText(p, onDisk, shapeOf(rel)) ?? null), null, 2));
       if (ok) return;
@@ -127,29 +100,16 @@ export class NativeHome {
     );
   }
 
-  /** Absolute path of one session's JSONL. PUBLIC because the private
-   *  continuation manifest must name the exact transcript file it describes
-   *  (accepted-history-store.ts digests it) — SessionStore.transcriptPath is
-   *  the one caller outside this class, so the path convention still lives
-   *  here and nowhere else. */
+  /** Absolute path of one session's JSONL; the path convention lives only here. */
   sessionFilePath(slug: string, sessionId: string): string {
     return path.join(this.dir, 'sessions', slug, `${sessionId}.jsonl`);
   }
 
-  /**
-   * Append one JSONL line to sessions/<slug>/<sessionId>.jsonl.
-   * WHY no lock: session files are single-writer by design — only the one
-   * process that owns the live session ever appends to it, so plain
-   * appendFile is correct (and much cheaper than taking the file lock
-   * per transcript event).
-   */
+  /** Append one JSONL line. No lock: only the process owning the live session appends. */
   async appendSessionLine(slug: string, sessionId: string, obj: unknown): Promise<void> {
     const p = this.sessionFilePath(slug, sessionId);
     fs.mkdirSync(path.dirname(p), { recursive: true });
-    // Crash-torn-tail guard: if a previous process died mid-append, the file
-    // can end WITHOUT a newline. Appending directly would fuse this record
-    // onto the torn fragment — losing BOTH lines to JSON.parse. Writing a
-    // newline first bounds the damage to the already-torn record.
+    // A crash can leave no trailing newline; add one so this record does not fuse onto the torn one.
     try {
       const st = await fs.promises.stat(p);
       if (st.size > 0) {
@@ -169,12 +129,8 @@ export class NativeHome {
     await fs.promises.appendFile(p, JSON.stringify(obj) + '\n', 'utf8');
   }
 
-  /** Whole-file read. A MISSING file is an empty transcript (no such session
-   *  yet); any OTHER error THROWS. WHY (2026-09-27): every error used to read as
-   *  []. A Windows sharing lock, EMFILE or a file too big for one string then
-   *  meant a blank chat recorded as the conversation's beginning, a resume
-   *  seeded with NO model memory (later republished as the checkpoint), and a
-   *  compaction record digested over nothing. Same rule as readJson above. */
+  /** Whole-file read. Only a MISSING file is empty; other errors THROW, or a locked or oversized file
+   *  would resume as a blank chat and be saved that way. */
   readSessionLines(slug: string, sessionId: string): unknown[] {
     const p = this.sessionFilePath(slug, sessionId);
     let raw: string;
@@ -187,17 +143,11 @@ export class NativeHome {
     return parseSessionLines(raw);
   }
 
-  /** readSessionLines with the read off the main thread. WHY (2026-09-16 C2):
-   *  the history page a scroll-up asks for, and the replay a tear-off asks
-   *  for, read the whole session file — synchronously, on the main thread,
-   *  every window frozen for it. Same parse, same skip rules. */
+  /** readSessionLines off the main thread (a sync read freezes every window). Same skip rules. */
   async readSessionLinesAsync(slug: string, sessionId: string): Promise<unknown[]> {
     const p = this.sessionFilePath(slug, sessionId);
     let raw: string | undefined;
-    // Same ENOENT-only rule as readSessionLines. A TRANSIENT error (antivirus
-    // or backup holding the file, too many open files) gets two quick retries
-    // first — those locks usually last milliseconds; a permanent one (a file
-    // too big for one string) is thrown at once rather than read three times.
+    // Transient errors (antivirus or backup lock) get two quick retries; others throw at once.
     for (let attempt = 0; raw === undefined; attempt++) {
       try {
         raw = await fs.promises.readFile(p, 'utf8');
@@ -236,20 +186,8 @@ export class NativeHome {
   }
 
   /**
-   * Overwrite-write a plain-text artifact at sessions/<slug>/<name> and return
-   * its absolute path. Added ahead of its nominal owner (plan 1b Task 10,
-   * "report overflow spills to a file") because Task 4's background-completion
-   * handler needs it NOW: DelegationLedger.update() caps `rawReport` at
-   * RAW_REPORT_CAP_CHARS on every write, and for a background run nothing else
-   * ever sees the uncapped body again (the child is torn down right after) —
-   * so the full text has to be spilled to disk BEFORE that cap silently
-   * discards it, not later when Task 10 teaches formatSpecialistReport to read
-   * it back. Signature matches what Task 10's plan already specifies, so it
-   * can consume this rather than re-adding it.
-   *
-   * WHY no lock: same reasoning as appendSessionLine — exactly one process
-   * ever writes a given child's spill file, exactly once (the completion
-   * handler that owns that child's run), so a plain overwrite is correct.
+   * Writes a plain-text artifact beside the session and returns its path: the full specialist report,
+   * spilled before the ledger's cap discards it. No lock: one writer, once.
    */
   writeSessionArtifact(slug: string, name: string, text: string): string {
     const p = path.join(this.dir, 'sessions', slug, name);
@@ -258,17 +196,8 @@ export class NativeHome {
     return p;
   }
 
-  /**
-   * Read back an artifact written by writeSessionArtifact(), given the
-   * ABSOLUTE path it returned. Added for the Task 4 fix-pass (finding 1,
-   * external review 2026-08-12): the completion handler spills an oversized
-   * specialist report to disk, but delivery was formatting from the ledger's
-   * own capped copy and never reading the spill file back — this is the read
-   * half of that write. Returns null (never throws) on ANY read failure —
-   * missing file, permission error, whatever — so a caller can fall back to
-   * the capped in-ledger copy instead of failing delivery outright over a
-   * spill file that's gone missing.
-   */
+  /** Reads a writeSessionArtifact() path back; null on any failure, so the caller can fall back to the
+   *  ledger's capped copy. */
   readSessionArtifact(absolutePath: string): string | null {
     try {
       return fs.readFileSync(absolutePath, 'utf8');
@@ -277,21 +206,7 @@ export class NativeHome {
     }
   }
 
-  /**
-   * Create the parent directories and write `contents` to `rel`, but ONLY if
-   * that file doesn't already exist. Returns true when it actually wrote
-   * (first time ever), false when the file was already there (left
-   * untouched, even if the user has since edited it).
-   *
-   * WHY this exists (Task 3, plan 1c, ADR 008): the personal specialists
-   * folder (~/.youcoded/specialists/) and its starter file (example.md) are
-   * the first non-JSON, non-session write under ~/.youcoded/ — SpecialistCatalog
-   * needs a way to lazily create both on first use without a second writer
-   * bypassing NativeHome. An existence check + write is enough here (unlike
-   * writeJson/mutateJson) because the only conflict this file can ever have
-   * is with a user's own edits, which must never be clobbered — there's no
-   * concurrent-writer race to guard against the way providers.json has.
-   */
+  /** Writes `rel` only if absent (never clobbers the user's edits); true when it wrote. */
   async ensureTextFile(rel: string, contents: string): Promise<boolean> {
     const p = path.join(this.dir, rel);
     if (fs.existsSync(p)) return false;
@@ -318,22 +233,11 @@ export class NativeHome {
         continue; // stray file (not a dir) or deleted mid-scan — skip
       }
       for (const f of files) {
-        // The .jsonl suffix is also what keeps DelegationLedger's per-parent
-        // sidecar (sessions/<slug>/<parentId>.delegations.json — plan 1b Task
-        // 2) OUT of this listing: it lives in the same slug directory as real
-        // session files, and this listing feeds the Resume Browser, which
-        // would show a sidecar as a broken, unopenable "session".
+        // The suffix also keeps DelegationLedger sidecars out of the Resume Browser.
         if (!f.endsWith('.jsonl')) continue;
         const full = path.join(base, slug, f);
         try {
-          // lstat, NOT stat: a symlinked session file must be skipped, not
-          // followed. The native lane has no symlinks today (verified: 0 of 128
-          // on a real machine), so this is defensive — but this listing is
-          // consumed by harness/session-store.ts for
-          // session lookups; the chatsearch builder does NOT go through here —
-          // it resolves native transcript paths itself in index-service.ts. The
-          // CC lane proved what following a symlink costs. No size floor here:
-          // listSessionFiles must keep enumerating small native sessions.
+          // lstat, not stat: a symlinked session file is skipped. No size floor: small sessions count.
           const entry = sessionFileEntry(slug, f, full, fs.lstatSync(full));
           if (entry) out.push(entry);
         } catch {
@@ -344,8 +248,7 @@ export class NativeHome {
     return out;
   }
 
-  /** listSessionFiles with every readdir and lstat off the main thread
-   *  (2026-09-16 C6). Same filters, same skip rules — see the sync form's WHYs. */
+  /** listSessionFiles off the main thread, same skip rules. */
   async listSessionFilesAsync(): Promise<SessionFileInfo[]> {
     const base = path.join(this.dir, 'sessions');
     const out: SessionFileInfo[] = [];

@@ -1,13 +1,5 @@
-// browser.ts — the Browser's channels (spec docs/archive/specs/2026-10-13-assistant-browser-design.md).
-//
-// Every entry is desktopOnly: the browser runs on this computer, and its live
-// picture and controls are not sent to phones in this release (a phone's
-// remote-shim rejects these; capabilities.assistantBrowser is false there).
-//
-// Frames go ONLY to the window(s) that asked to watch a conversation, never
-// broadcast (performance rule 4: reach only subscribed windows). A window that
-// closes stops watching. State changes are small and infrequent, so every
-// window hears them (any window may show that conversation's card).
+// The Browser's channels. They are desktopOnly (bar the card answer): the browser runs on this computer.
+// Frames go only to windows watching that conversation, never broadcast; state changes go to every window.
 import { BrowserWindow } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import type { BrowserFrame, BrowserInfo, BrowserInputEvent, BrowserSessionState, MyChromeCheck, PromptAnswer } from '../../shared/browser-types';
@@ -21,12 +13,11 @@ const watchers = new Map<string, Map<number, Sender>>();
 /** Conversations whose picture the WORKER is streaming. A window may start
  *  watching before the browser runs; the stream starts when it does. */
 const streaming = new Set<string>();
-/** Windows that already have our one 'destroyed' listener. WHY: the listener used to be added on every
- *  watch, and unwatching never removed it, so reopening the panel piled them up on the same window. */
+/** Windows that already have our one 'destroyed' listener (so re-watching does not pile them up). */
 const destroyHooked = new Set<number>();
 let wired = false;
-/** Hears each conversation's open Browser card (or null). Set once by ipc-handlers.ts, which turns it into a session fact every screen
- *  gets (session-live.ts browserAsk), so a phone can draw the card (card #205). */
+/** Hears each conversation's open Browser card (or null). ipc-handlers.ts turns it into a session fact
+ *  (session-live.ts browserAsk) so a phone can draw the card. */
 let askListener: ((sessionId: string, prompt: BrowserSessionState['prompt']) => void) | null = null;
 export function setBrowserAskListener(fn: typeof askListener): void { askListener = fn; }
 
@@ -134,7 +125,7 @@ export const browserChannels: MainChannelDef[] = [
       if (!ws.has(sender.id)) {
         ws.set(sender.id, sender);
       }
-      // WHY: one listener per window (not per watch); when the window dies it stops watching every conversation.
+      // A window that closes stops watching every conversation.
       if (!destroyHooked.has(sender.id) && sender.once) {
         destroyHooked.add(sender.id);
         sender.once('destroyed', () => {
@@ -161,8 +152,8 @@ export const browserChannels: MainChannelDef[] = [
     handler: (payload) => { getBrowserClient().commandIfAlive({ cmd: 'ack', sessionId: str(payload?.sessionId, 'sessionId') }); },
   }),
   defineChannel({
-    // NOT desktopOnly (card #205; Destin, 2026-10-26: "build in remote browser approvals like every other approval card"). The answers are the
-    // same fixed list either way (ANSWERS) and the Browser still checks the prompt id is the one it is waiting on.
+    // Not desktopOnly: a phone answers this card like any approval card. Answers are a fixed list (ANSWERS)
+    // and the Browser checks the prompt id is the one it is waiting on.
     name: IPC.BROWSER_ANSWER, kind: 'handle',
     handler: async (payload) => {
       const answer = payload?.answer;

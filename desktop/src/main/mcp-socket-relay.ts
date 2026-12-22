@@ -1,16 +1,9 @@
-// The ONE relay every "app tools for Claude Code" server is built on (card 267 task 5, design §12): the Browser's relay and the media
-// relay. Claude Code only learns tools through MCP, so each relay is (1) a dependency-free stdio MCP script Claude Code spawns per
-// session and (2) a small private socket server in main that the script forwards each tool call to.
+// The relay every "app tools for Claude Code" server is built on: a dependency-free stdio MCP script Claude
+// Code spawns per session, and a private socket server in main that runs each tool call.
 //
-// WHY extracted from claude-code-browser-mcp.ts (it used to hold all of this): the media relay needs the identical script, socket,
-// token, ensureListening and deploy code; a third hand-copy would drift from the Browser's (review 1, item 12). The Browser keeps its
-// exports and behaviour; only what differs (names, env prefix, wording, how a call is run) is a parameter here.
-//
-// Identity: every request carries the app's run token (a secret in the 0600 config, never on argv), the desktop session id Claude Code
-// inherited (CLAUDE_DESKTOP_SESSION_ID, set by pty-worker.js) and, when Claude Code sends it, the id of the tool call
-// (`_meta["claudecode/toolUseId"]`, verified 2026-12-13 against CLI 2.1.346; see docs/cc-dependencies.md). The token compare is
-// constant-time. Socket: Unix -> a private 0700 directory ($XDG_RUNTIME_DIR/youcoded or /tmp/yc-<uid>), short enough for macOS's
-// 104-byte limit; Windows -> a per-process named pipe.
+// Identity: a request carries the run token (in the 0600 config, never on argv; compared in constant time),
+// CLAUDE_DESKTOP_SESSION_ID (set by pty-worker.js) and, if sent, `_meta["claudecode/toolUseId"]`
+// (docs/cc-dependencies.md). Socket: a private 0700 directory, or a per-process named pipe on Windows.
 import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
@@ -195,10 +188,7 @@ export interface RelayCoreOptions {
   socketDir?: string;
 }
 
-/**
- * Removes relay socket files left by app runs that no longer exist (a crash skips stop()). Best effort and async; only files named like ours
- * (`br-`/`md-<pid>-<hex>.sock`) whose pid is gone are touched. WHY: they pile up in the runtime folder otherwise.
- */
+/** Removes our socket files (`br-`/`md-<pid>-<hex>.sock`) left by dead app runs: a crash skips stop(). */
 async function sweepDeadSockets(dir: string): Promise<void> {
   try {
     for (const f of await fs.promises.readdir(dir)) {
@@ -257,8 +247,8 @@ export class RelayCore {
     return this.socketPath;
   }
 
-  /** Re-creates the socket if its file was deleted while the app runs — every Claude Code session's config points at this one path for
-   *  the whole run. The replaced server stays open: closing it would delete the new file (socket-repair.ts). Called as each session starts. */
+  /** Re-creates a deleted socket file (every session's config points at this path). The replaced server
+   *  stays open: closing it would delete the new file (socket-repair.ts). */
   async ensureListening(): Promise<void> {
     if (!this.server) return;
     const fresh = await relistenIfDeleted(this.socketPath, () => net.createServer((sock) => this.onConnection(sock)),
@@ -292,7 +282,7 @@ export class RelayCore {
     // The script closes the socket when Claude Code cancels the call (Esc) or exits — abort the step so the worker stops waiting.
     sock.on('close', () => ac.abort());
     sock.on('error', () => ac.abort());
-    // WHY: same chunk-boundary fix as the script side above.
+    // Decode across chunks: a character can be split between two.
     sock.setEncoding('utf8');
     sock.on('data', (d: string) => {
       if (handled) return;
@@ -339,10 +329,7 @@ export interface DeployRelayOptions {
   token: string;
   tools: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }>;
   instructions: string;
-  /**
-   * Claude Code's own per-server limit on one tool call, in ms (the `timeout` key of the server's config entry; verified 2026-12-13).
-   * WHY optional: left out, Claude Code's own default applies (the Browser's choice, unchanged).
-   */
+  /** Claude Code's per-server limit on one tool call, in ms (the config entry's `timeout`); left out, its default applies. */
   toolTimeoutMs?: number;
 }
 
@@ -370,6 +357,6 @@ export async function deployRelay(o: DeployRelayOptions): Promise<RelayAttachmen
     },
   };
   await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), { encoding: 'utf8', mode: 0o600 });
-  if (os.platform() !== 'win32') await fs.promises.chmod(configPath, 0o600).catch(() => undefined); // benign: tightening the config file mode is best effort; it holds no secret
+  if (os.platform() !== 'win32') await fs.promises.chmod(configPath, 0o600).catch(() => undefined); // benign: tightening the config file mode is best effort; writeFile already asked for 0600
   return { configPath, serverId, servers: config.mcpServers, allowedTools: o.tools.map((t) => `mcp__${serverId}__${t.name}`) };
 }

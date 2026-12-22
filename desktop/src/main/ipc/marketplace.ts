@@ -1,18 +1,9 @@
 // marketplace.ts — the marketplace's packages, file viewer and its signed-in
 // write endpoints (install report, votes, comments, item reports), one body for both doors.
 //
-// WHY (2026-09-30 one-core R3-3): the first five were hand-written in ipc-handlers.ts and the last
-// eight in marketplace-api-handlers.ts; a phone had no case for any of them and was told "not
-// available over remote access". Kept exactly: all thirteen are `remoteAllowed:false`. The eight
-// write endpoints spend THIS computer's YouCoded sign-in (a phone must not rate or comment as the
-// owner), and packages/config/cache describe what is installed on this computer. Widening any of
-// them is the owner's decision, not something a move grants.
-// R6-1 (2026-10-01; Destin, 2026-09-30, answers 1-3): he decided. A phone may now SEE what is installed (get-packages, which
-// is what the "update available" badge compares against) and may vote (plugins and themes) and comment AS THE OWNER
-// (his YouCoded sign-in is spent from the computer, which is what he approved). R6-3 (2026-10-01; Destin's answers
-// that day): the install report is open too. Still refused to a phone: the file viewer.
-// The token, the API client and the skill source come from the account family's bindAccountDeps
-// (built by registerMarketplaceApiHandlers), the provider from bindSkillsDeps.
+// Open to a phone by the owner's choice, including votes and comments made AS THE OWNER (this computer's
+// sign-in). Refused to a phone: the file viewer. Widening access is the owner's decision.
+// Token and client come from bindAccountDeps, the provider from bindSkillsDeps.
 import { IPC, type MarketplaceThumbs } from '../../shared/backend-contract';
 import { readComponent } from '../marketplace-file-reader';
 import { reconcileInstalls } from '../install-reconcile';
@@ -42,20 +33,18 @@ export const marketplaceChannels: MainChannelDef[] = [
   // ── Write endpoints, wrapped in ApiResult so the caller keeps the HTTP status (a custom Error's
   // fields do not survive the trip across the bridge). All go through main because the sign-in token lives here.
   defineChannel({
-    // WHY open to a phone (2026-10-01 one-core R6-3; Destin, 2026-10-01): a signed-in phone that installs a skill reports the install count
-    // once, with the owner's sign-in; it takes only a plugin id and writes no file.
+    // Open to a phone: reports an install count with the owner's sign-in; takes only an id, writes no file.
     name: IPC.MARKETPLACE_INSTALL, kind: 'handle',
     handler: ({ pluginId }) => wrap(async () => {
       const { client, store, installedSkillSource } = getAccountDeps();
       await client.postInstall(pluginId);
-      // Report what the machine ACTUALLY has now, not just the clicked id: one install can land several
-      // votable pages, and the Worker refuses a vote on any id it has no install row for. Deliberately
-      // not awaited: this is bookkeeping, and the install already succeeded.
+      // Report what is actually installed (one install can add several votable ids, and the Worker refuses
+      // votes on unreported ones). Not awaited: bookkeeping.
       void reconcileInstalls(store, installedSkillSource);
     }),
   }),
   defineChannel({ name: IPC.MARKETPLACE_THUMB, kind: 'handle', handler: (input) => wrap(async () => thumbs(await getAccountDeps().client.setThumb(input))) }),
-  // The totals come back WITH the vote: returning only `vote` once produced a lit thumb beside "No votes yet".
+  // Totals come back WITH the vote, or a lit thumb can sit beside "No votes yet".
   defineChannel({ name: IPC.MARKETPLACE_THUMB_GET, kind: 'handle', handler: ({ plugin_id }) => wrap(async () => thumbs(await getAccountDeps().client.getThumb(plugin_id))) }),
   defineChannel({
     name: IPC.MARKETPLACE_COMMENT, kind: 'handle',

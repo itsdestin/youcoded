@@ -1,12 +1,7 @@
 import { log } from './logger';
 
-// The behind-the-scenes twin of renderer/utils/report-failure.ts (R-1, Destin 2026-11-18).
-//
-// WHY: main-process code used `catch {}` for failures that matter for diagnosis. This writes the REAL cause
-// to ~/.claude/desktop.log (which feeds bug reports) and nothing is shown to the person; a handler that
-// needs the person told returns the failure to the screen, which words it with the renderer helper. A
-// main-to-window pop-up channel is deliberately NOT here yet: no batch-1 failure needs one, and a new
-// channel needs desktop/Android/remote parity (.claude/rules/ipc-bridge.md).
+// Main-process twin of renderer/utils/report-failure.ts: logs the real cause to desktop.log (feeds bug
+// reports) and shows nothing. To tell the person, return the failure to the screen.
 const DEDUPE_MS = 30_000;
 const lastLogged = new Map<string, number>();
 

@@ -10,9 +10,8 @@ export function cachedBuddyHelperStatus(): HelperStatus | null {
   return cache;
 }
 
-/** What to do when the helper stops being live under a buddy already on screen (main hides him). Removal is not the
- *  only way it happens: it can be switched off in KDE's settings. Left up, he cannot be dragged and his chat and bar
- *  open in the screen corner. */
+/** For a helper that stops being live under a shown buddy (it can be switched off in KDE's settings). Left up,
+ *  he cannot be dragged and his chat and bar open in the screen corner. */
 export function setBuddyHelperLostHandler(fn: (() => void) | null): void {
   onHelperLost = fn;
 }

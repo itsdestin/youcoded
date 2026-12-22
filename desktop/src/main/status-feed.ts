@@ -71,7 +71,6 @@ export function createStatusFeed(deps: StatusFeedDeps) {
 
   async function buildStatusData() {
     const home = os.homedir();
-    // Every read for one push is issued at once: nothing here blocks the main process.
     const [claudeSettings, usage, announcement, syncWarnings, syncMarkerRaw, backupMeta, syncLockIsDir, perSession] = await Promise.all([
       readSettings(),
       readJsonFile(usageCachePath),
@@ -134,7 +133,6 @@ export function createStatusFeed(deps: StatusFeedDeps) {
 
     const chatgptUsage = runtime.chatgptAuth?.usageForStatus() ?? null;
 
-    // Agy usage carries every model group (each chat picks its own); agyNotice: the first-use notice needs accepting.
     return { usage, announcement, updateStatus, syncWarnings, lastSyncEpoch, syncInProgress, copyingBackendIds, lastSyncByDevice, backupMeta, contextMap, gitBranchMap, sessionStatsMap, attentionMap, chatgptUsage, agyUsage: runtime.agy.usageForStatus() ?? null, agyNotice: await runtime.agy.notice() ?? null }; // agyUsage: every model group's limits; each chat's screen picks its own. agyNotice: must the first-use notice be accepted
   }
 

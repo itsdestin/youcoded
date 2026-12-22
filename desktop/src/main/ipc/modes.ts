@@ -1,8 +1,7 @@
 // modes.ts — fast mode + effort level (~/.claude/youcoded-model-modes.json).
 //
-// WHY (2026-09-30 one-core R3-1): identical bodies on both doors except sync vs async file
-// calls; one body now, async (a phone's call must not freeze the computer's windows). These are not verified from transcripts (Claude Code does not
-// record them there): local state is trusted, and the ModelPickerPopup is the source of truth.
+// Claude Code does not record these in transcripts, so local state is trusted (ModelPickerPopup is the source
+// of truth).
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -15,9 +14,7 @@ const DEFAULT_MODES = { fast: false, effort: 'auto' };
 // Resolved per call (not at load): the home folder is a test's to redirect.
 const modesPath = () => path.join(os.homedir(), '.claude', 'youcoded-model-modes.json');
 
-// WHY: the fast-mode toggle and the effort picker each save without waiting, so two saves can overlap. Each reads the
-// file, merges and writes; side by side they both read the OLD file and the later write erased the earlier change. The
-// read-merge-write now runs one at a time, and the write is temp-file-and-rename so a reader never sees half a file.
+// Saves overlap, so read-merge-write is queued (or one erases the other) and the write is atomic.
 let modesQueue: Promise<unknown> = Promise.resolve();
 function updateModesFile<T>(job: () => Promise<T>): Promise<T> {
   const next = modesQueue.then(job, job);

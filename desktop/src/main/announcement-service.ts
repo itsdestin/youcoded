@@ -4,6 +4,7 @@ import os from 'os';
 import { log } from './logger';
 import { hostOs } from './headless/host-bridge';
 import { isExpired, sanitizeAnnouncementText, type Announcement } from '../shared/announcement';
+import { atomicWriteSync } from './atomic-write';
 
 // The first non-comment line of the repo's announcements.txt that is for this app, cached for the status bar and
 // statusline. Line format: `[tags] YYYY-MM-DD: message`; the date (expiry) and tags (`android`, `ios`, `desktop`,
@@ -13,20 +14,7 @@ import { isExpired, sanitizeAnnouncementText, type Announcement } from '../share
 const ANNOUNCEMENTS_URL =
   'https://raw.githubusercontent.com/itsdestin/youcoded/master/announcements.txt';
 const CACHE_PATH = path.join(os.homedir(), '.claude', '.announcement-cache.json');
-// pid-suffixed temp name: two processes sharing ~/.claude must not race the same .tmp
-const TMP_PATH = `${CACHE_PATH}.${process.pid}.tmp`;
 const REFRESH_MS = 60 * 60 * 1000; // 1 hour
-
-function writeAtomic(data: Announcement): void {
-  fs.mkdirSync(path.dirname(CACHE_PATH), { recursive: true });
-  try {
-    fs.writeFileSync(TMP_PATH, JSON.stringify(data, null, 2), 'utf8');
-    fs.renameSync(TMP_PATH, CACHE_PATH);
-  } catch (e) {
-    try { fs.unlinkSync(TMP_PATH); } catch { /* best-effort cleanup */ }
-    throw e;
-  }
-}
 
 type AppKind = 'desktop' | 'android' | 'ios';
 function thisApp(): AppKind { return hostOs() ?? 'desktop'; }
@@ -86,7 +74,7 @@ async function fetchAnnouncement(): Promise<void> {
       };
 
   try {
-    writeAtomic(cache);
+    atomicWriteSync(CACHE_PATH, JSON.stringify(cache, null, 2));
     log('INFO', 'Announcements', 'Cache updated', {
       cleared: cache.message === null,
       hasExpiry: !!cache.expires,

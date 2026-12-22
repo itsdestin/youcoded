@@ -9,8 +9,7 @@ interface QueueInput {
   cwd: string;
 }
 
-// WHY: Markdown code can use arbitrary delimiter lengths. Fixed triple/single regexes rewrite valid
-// double-backtick spans and longer fences. Keep unmatched regions conservative and scan each region once.
+// Code delimiters can be any length, so fixed regexes would rewrite double-backtick spans and long fences.
 function splitCode(text: string): string[] {
   const parts: string[] = []; let at = 0; let i = 0; let lineStart = 0;
   while (i < text.length) {
@@ -86,8 +85,7 @@ export async function prepareClaudeQueueInput(input: QueueInput): Promise<{ wire
     add(file); if (!attached.includes(file)) attached.push(file);
   }
 
-  // WHY: only resolve real files outside code; an email, decorator example or nonexistent name is not proof of file intent.
-  // The queue preserves the ORIGINAL text/attachments separately. This is the explicitly requested model-facing read instruction.
+  // Only real files mentioned outside code: an email or decorator is not file intent.
   const parts = splitCode(text);
   let candidates = 0;
   for (let n = 0; n < parts.length; n += 2) {
@@ -114,10 +112,9 @@ export async function prepareClaudeQueueInput(input: QueueInput): Promise<{ wire
     }
     parts[n] = result + source.slice(at);
   }
-  // WHY strip (2026-10-22): Claude Code's message box drops these characters, so a wire holding one never read back
-  // exactly and the message sat in the box "Unconfirmed". The model would not have received them anyway.
+  // Claude Code's message box drops these characters, so a wire holding one never reads back and stays "Unconfirmed".
   const body = parts.join('').replace(/\r\n?/g, '\n').replace(new RegExp(CLAUDE_QUEUE_COMPOSER_DROPPED, 'gu'), '');
-  // WHY: leading bare paths can take a different native queue route. Explicit instructions reached the same running turn in real CLI probes.
+  // A leading bare path can take a different queue route in Claude Code; explicit instructions do not.
   const wire = formatQueueWire(body, mentioned, attached.filter(file => !mentioned.includes(file)));
   // Never stage an empty box: Enter would do nothing and the send would sit unresolved.
   if (!wire.trim()) throw Error('Nothing to send: the message held only characters Claude Code cannot receive.');

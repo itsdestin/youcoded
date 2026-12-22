@@ -81,7 +81,7 @@ export class ClaudeQueueStore implements QueueStorage {
     try {
       const stat = await handle.stat();
       if (!stat.isFile() || stat.size > ClaudeQueueStore.MAX_BYTES) throw Error('Queue journal exceeds storage bounds');
-      // WHY fixed allocation + capped read: stat is not a bound if another writer grows/replaces the file.
+      // Capped read: stat is not a bound if another writer grows the file.
       const bytes = Buffer.alloc(ClaudeQueueStore.MAX_BYTES + 1); let length = 0;
       while (length < bytes.length) { const n = (await handle.read(bytes, length, bytes.length - length, null)).bytesRead; if (!n) break; length += n; }
       if (length > ClaudeQueueStore.MAX_BYTES) throw Error('Queue journal exceeds storage bounds');
@@ -135,14 +135,12 @@ export class ClaudeQueueStore implements QueueStorage {
     return record;
   }
   async retire(queueId: string, expectedRevision: number): Promise<void> {
-    // WHY CAS marker BEFORE unlink: a crash after the transition is recoverable, and a
-    // stale writer can match neither the marker nor the absent record's revision.
+    // Marker BEFORE unlink: a crash is recoverable, and a stale writer matches neither.
     const written = await mutateFileUnderLock(this.file(queueId), raw => {
       if (raw === null) throw Error('Queue revision conflict');
       const value: unknown = JSON.parse(raw); const marker = retiredJournal.safeParse(value);
       if (marker.success) {
-        // WHY: retirement already committed before a failed unlink. Only the EXACT
-        // caller's committed revision may complete it; stale retries never delete newer data.
+        // Only the exact caller may finish a retirement whose unlink failed.
         if (marker.data.queueId !== queueId || marker.data.revision !== expectedRevision + 1) throw Error('Queue revision conflict');
         return null;
       }
@@ -159,8 +157,7 @@ export class ClaudeQueueStore implements QueueStorage {
     if (Buffer.byteLength(content, 'utf8') > ClaudeQueueStore.MAX_BYTES) throw Error('Queue journal exceeds storage bounds');
     if (record.revision !== (expectedRevision === null ? 0 : expectedRevision + 1)) throw Error('Invalid queue revision');
     await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
-    // WHY bounded parse inside the existing mkdir lock: stale writers cannot overwrite a claim.
-    // This is a capped private journal (2 MiB), not an unbounded conversation/history parse.
+    // Revision check inside the lock, so a stale writer cannot overwrite a claim.
     const written = await mutateFileUnderLock(this.file(record.queueId), current => {
       const previous = current === null ? null : validateQueueJournal(JSON.parse(current));
       if ((previous?.revision ?? null) !== expectedRevision) throw Error('Queue revision conflict');

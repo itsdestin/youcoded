@@ -1,40 +1,7 @@
 /**
- * github-client.ts — the app's single GitHub credential custodian + REST
- * helper (main process).
- *
- * WHY THIS MODULE EXISTS
- * ----------------------
- * Phase 2 of the 2026-07-22 sync-setup overhaul: GitHub features must work on
- * a machine with nothing installed but the app and git. Before this module the
- * only credential store was the `gh` CLI, so sync (and publishing, and bug
- * reports) dead-ended on any stock machine without it. This module owns:
- *
- *  - TOKEN CUSTODY — the OAuth token minted by the in-app device flow, stored
- *    encrypted via Electron `safeStorage` (OS keychain-backed) in the
- *    PER-INSTALL userData dir.
- *  - ACQUISITION ORDER — stored app token → `gh auth token` (a machine already
- *    authed for the terminal keeps working with zero migration) → null
- *    (callers surface "connect GitHub").
- *  - REST HELPERS — private-repo provisioning replacing `gh repo create/view`,
- *    plus the login lookup, with typed 401 handling ("sign-in expired").
- *
- * WHY STORAGE LIVES IN userData AND NOWHERE ELSE (load-bearing)
- * -------------------------------------------------------------
- * userData is per-install and never synced. Storing the token under ~/.claude
- * or any sync space would upload the (encrypted or not) credential into the
- * very repos it authenticates — and safeStorage ciphertext is only decryptable
- * on the machine that wrote it anyway. Do not "consolidate" this file into
- * toolkit-state.
- *
- * TOKEN HYGIENE (extends the github-auth.ts wall — never relax)
- * -------------------------------------------------------------
- * The token NEVER leaves the main process, is NEVER logged, NEVER interpolated
- * into an Error message, NEVER written into any git config file or process
- * argv, and NEVER crosses the renderer / remote-WebSocket boundary. Tests pin
- * the error-string half; the transport pins the config/argv half.
- *
- * PURE-CORE / IO-SHELL: every I/O (fs, safeStorage, fetch, exec) is injectable
- * with a real default, matching github-auth.ts.
+ * The app's one GitHub credential store and REST helper: the stored app token, else `gh auth token`, else null.
+ * The token lives ONLY in per-install userData, never ~/.claude or a sync space (it would upload itself). It is
+ * NEVER logged, put in an error, git config or argv, or sent to the renderer or a remote client.
  */
 
 import fs from 'fs';
@@ -47,20 +14,9 @@ import { canRunPrograms } from './headless/host-bridge';
 
 const execFileAsync = promisify(execFile);
 
-// ---------------------------------------------------------------------------
-// Typed error code
-// ---------------------------------------------------------------------------
-
-/**
- * Marker carried on thrown errors (as `err.syncErrorCode`) and forwarded onto
- * sync 'error' events (as `errorCode`) so the renderer can show a "Connect
- * GitHub" CTA instead of a bare "Try again" — string-matching prose would
- * break the moment copy is edited.
- */
+/** Thrown errors carry this as `syncErrorCode` so the UI offers "Connect GitHub"; match the code, not prose. */
 export const GITHUB_AUTH_ERROR_CODE = 'github-auth';
 
-/** Plain-language errors per docs/error-message-standards.md — specific and
- *  accurate, and they carry the typed code so the UI can act on them. */
 function notConnectedError(): Error {
   const e: any = new Error('Not connected to GitHub — connect your GitHub account in the Sync settings');
   e.syncErrorCode = GITHUB_AUTH_ERROR_CODE;
@@ -82,23 +38,16 @@ function authExpiredError(): Error {
   return e;
 }
 
-// ---------------------------------------------------------------------------
-// Injectable I/O
-// ---------------------------------------------------------------------------
-
-/** The subset of Electron's safeStorage this module uses. Injectable because
- *  unit tests run outside Electron. `null` forces the plaintext-file fallback. */
+/** The part of Electron's safeStorage used here. `null` forces the file fallback. */
 export interface SafeStorageLike {
-  // WHY may return a promise (2026-11-28): the desktop passes getSecretStorage(), whose Linux wrapper lets a helper process make
-  // the first wallet call. Electron's own calls are synchronous and froze the whole app for 4-8 s (50 s measured on a cold wallet)
-  // when the token was first read at launch. A plain synchronous store (the phone's) still fits: awaiting a value is harmless.
+  // May be async: on Linux the first wallet call runs in a helper process, since Electron's freezes the app.
   isEncryptionAvailable(): boolean | Promise<boolean>;
   encryptString(plainText: string): Buffer | Promise<Buffer>;
   decryptString(encrypted: Buffer): string | Promise<string>;
 }
 
 export interface GithubClientOpts {
-  /** Per-install Electron userData dir (see the storage WHY above). */
+  /** Per-install Electron userData dir (see the file header). */
   storageDir: string;
   safeStorage?: SafeStorageLike | null;
   fetchFn?: FetchLike;
@@ -111,10 +60,6 @@ const defaultExec: ExecFn = async (cmd, args, opts) => {
   const { stdout, stderr } = await execFileAsync(resolveCommand(cmd), args, { encoding: 'utf8', ...opts });
   return { stdout: String(stdout), stderr: String(stderr) };
 };
-
-// ---------------------------------------------------------------------------
-// Client
-// ---------------------------------------------------------------------------
 
 export interface GithubTokenInfo {
   token: string;
@@ -129,43 +74,25 @@ export interface GithubClientStatus {
   /** Login handle recorded at connect time (app) — gh's own handle is merged
    *  in by combinedGithubStatus, not here (it needs a gh exec). */
   login?: string;
-  /** True when the stored token had to be written WITHOUT OS-keychain
-   *  encryption (Linux without a secret service). Never silent — surfaced so
-   *  the UI can say so. */
+  /** No OS keychain was available when the token was stored; the UI says so. */
   degradedStorage: boolean;
 }
 
 export interface GithubClient {
-  /** Persist the device-flow token (+ login when known). Returns whether
-   *  storage had to degrade to the plaintext 0600 file. */
   setToken(token: string, login?: string): Promise<{ degraded: boolean }>;
   clearToken(): void;
-  /** Acquisition order: stored app token → `gh auth token` → null. Cached
-   *  briefly — sync calls this once per git invocation. */
+  /** Cached briefly: sync calls this once per git invocation. */
   getToken(): Promise<GithubTokenInfo | null>;
   status(): Promise<GithubClientStatus>;
-  /** Create (or adopt, when it already exists) a private repo; returns its
-   *  https clone URL. Replaces `gh repo create/view`. */
+  /** Creates or adopts a private repo; returns its https clone URL. */
   createPrivateRepo(name: string): Promise<string>;
-  /**
-   * Generic REST call for the gh-CLI conversions (publishing forks/branches/
-   * contents/PRs, issue creation, PR search). Returns {status, json} — the
-   * CALLER interprets non-2xx statuses (a 422 can be "already exists" =
-   * success). Throws only: coded not-connected (no token, unless
-   * `anonymous: true` — the search API works unauthenticated at 60 req/hr),
-   * coded auth-expired on 401, and named transport errors. The token rides
-   * the Authorization header only — never the path, body, or any error.
-   */
+  /** The CALLER interprets non-2xx (a 422 can mean "already exists"). Throws only for no token (unless
+   *  `anonymous`), 401, or a transport failure. */
   api(method: string, apiPath: string, body?: object, opts?: { anonymous?: boolean }): Promise<{ status: number; json: any }>;
-  /** GET /user → login for the CURRENT token. Throws coded not-connected /
-   *  auth-expired — replaces `gh api user --jq .login` in the publishers. */
   fetchAuthedLogin(): Promise<string>;
 }
 
-/** On-disk shape of <userData>/github-token.json. `data` is base64: of the
- *  safeStorage ciphertext when `encrypted`, of the raw token when not (the
- *  base64 there is NOT protection — the 0600 mode + explicit degraded warning
- *  are the honest story on keychain-less Linux). */
+/** <userData>/github-token.json; `data` is base64 (ciphertext when `encrypted`). */
 interface StoredTokenFile { v: 1; encrypted: boolean; data: string; login?: string }
 
 const TOKEN_FILE = 'github-token.json';
@@ -178,8 +105,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
   const file = path.join(opts.storageDir, TOKEN_FILE);
 
   let cache: { value: GithubTokenInfo | null; at: number } | null = null;
-  // WHY: bumped whenever the token changes (connect/disconnect). A lookup that
-  // started before the bump must not write its stale answer into the cache.
+  // Bumped on connect/disconnect, so an older lookup cannot write a stale answer into the cache.
   let cacheGen = 0;
 
   function readStored(): StoredTokenFile | null {
@@ -191,9 +117,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
     if (!s || typeof s.data !== 'string') return null;
     try {
       if (s.encrypted) {
-        // Ciphertext without a working safeStorage (keyring gone, or the file
-        // was copied from another machine) is unreadable — treat as no token,
-        // never throw: callers fall through to gh / "connect GitHub".
+        // Unreadable ciphertext (keyring gone, copied file) counts as no token; never throw.
         if (!opts.safeStorage || !(await opts.safeStorage.isEncryptionAvailable())) return null;
         return await opts.safeStorage.decryptString(Buffer.from(s.data, 'base64'));
       }
@@ -204,8 +128,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
   }
 
   async function ghToken(): Promise<string | null> {
-    // WHY (iPhone, card #89): an iPhone cannot start `gh` (no program can start there), and the built-in shell's git asks
-    // for the saved sign-in on every command. Where no program can run there is no `gh` login to borrow: answer "none".
+    // An iPhone cannot start programs, so there is no `gh` login to borrow.
     if (!canRunPrograms()) return null;
     try {
       const { stdout } = await execFn('gh', ['auth', 'token'], { timeout: 10_000 });
@@ -223,8 +146,6 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
     const value: GithubTokenInfo | null = app
       ? { token: app, source: 'app' }
       : await ghToken().then((t) => (t ? { token: t, source: 'gh' as const } : null));
-    // WHY: skip caching if connect/disconnect happened while we were looking up,
-    // otherwise the old answer would be served for up to a minute.
     if (gen === cacheGen) cache = { value, at: Date.now() };
     return value;
   }
@@ -235,17 +156,13 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
       ? { v: 1, encrypted: true, data: (await opts.safeStorage!.encryptString(token)).toString('base64'), login }
       : { v: 1, encrypted: false, data: Buffer.from(token, 'utf8').toString('base64'), login };
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    // Temp-file + rename (atomic) with 0600 from the first byte — the token
-    // must never exist on disk world-readable, even transiently.
-    // pid-suffixed temp name: two processes sharing ~/.claude must not race the same .tmp
+    // Atomic, and 0600 from the first byte. The pid keeps two processes off one .tmp.
     const tmp = `${file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(payload), { mode: 0o600 });
     fs.renameSync(tmp, file);
     cache = null;
     cacheGen++;
     if (!canEncrypt) {
-      // Explicit degraded policy (never silent): no OS keychain available, so
-      // the token sits in a file only filesystem permissions protect.
       log('github-client: OS keychain encryption unavailable — GitHub token stored as a 0600 file without encryption');
     }
     return { degraded: !canEncrypt };
@@ -263,16 +180,11 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
     return {
       connected: !!info,
       source: info?.source ?? null,
-      // Login is only authoritative for the app token (recorded at connect);
-      // a gh-sourced login needs a gh exec, which combinedGithubStatus does.
+      // gh's login is merged in by combinedGithubStatus.
       login: info?.source === 'app' ? stored?.login : undefined,
       degradedStorage: !!stored && !stored.encrypted,
     };
   }
-
-  // -------------------------------------------------------------------------
-  // REST
-  // -------------------------------------------------------------------------
 
   async function rest(token: string | null, method: string, apiPath: string, body?: object): Promise<{ status: number; json: any }> {
     let res: Awaited<ReturnType<FetchLike>>;
@@ -280,8 +192,6 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
       res = await fetchFn(`https://api.github.com${apiPath}`, {
         method,
         headers: {
-          // token may be null only on anonymous calls (search API) — the
-          // Authorization header is simply omitted then.
           ...(token ? { Authorization: `token ${token}` } : {}),
           Accept: 'application/vnd.github+json',
           'User-Agent': 'YouCoded',
@@ -290,9 +200,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
     } catch (err: any) {
-      // Transport-level failure — offline/DNS/timeout. Named as such so it is
-      // never confused with an auth failure (which would tell the user to
-      // reconnect for no reason).
+      // Never report offline/DNS/timeout as an auth failure.
       throw new Error(`Could not reach GitHub (${String(err?.message ?? err)}) — check your internet connection`);
     }
     const json = await res.json().catch(() => null);
@@ -303,9 +211,6 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
     const info = await getToken();
     if (!info && !apiOpts?.anonymous) throw notConnectedError();
     const out = await rest(info?.token ?? null, method, apiPath, body);
-    // 401 with a token = the credential is dead — every caller wants the same
-    // typed "reconnect" signal, so centralize it. (Anonymous 401s can't happen;
-    // anonymous rate-limit rejections are 403 and stay caller-interpreted.)
     if (out.status === 401 && info) throw authExpiredError();
     return out;
   }
@@ -326,11 +231,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
     if (created.status === 201 && created.json?.clone_url) return String(created.json.clone_url);
     if (created.status === 401) throw authExpiredError();
 
-    // 422 = validation failed, in practice "name already exists on this
-    // account". That is SUCCESS for us (same contract as the old gh path): the
-    // state file recording provisioned URLs is per-device, so a second device
-    // re-runs creation for repos the first device already made. Confirm by
-    // looking the repo up rather than trusting the message text.
+    // 422 is usually "name already exists", which is success (a second device re-provisions). Confirm by lookup.
     if (created.status === 422) {
       const user = await rest(token, 'GET', '/user');
       if (user.status === 401) throw authExpiredError();
@@ -338,17 +239,13 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
       if (login) {
         const existing = await rest(token, 'GET', `/repos/${login}/${encodeURIComponent(name)}`);
         if (existing.status === 200 && existing.json?.clone_url) {
-          // WHY (security hardening 2026-10-30): adopting a same-named repo is only safe if it is
-          // PRIVATE — otherwise the user's conversations/files would be pushed somewhere public.
-          // Strictly `=== true`: a missing field is treated as "not proven private".
+          // Adopt only a PRIVATE repo; a missing field is "not proven private".
           if (existing.json.private !== true) throw repoPublicError(name);
           return String(existing.json.clone_url);
         }
       }
     }
 
-    // Genuine failure — surface GitHub's own message (it never contains the
-    // token) plus the status, per the no-misleading-errors rule.
     const detail = created.json?.message ? `: ${String(created.json.message)}` : '';
     throw new Error(`GitHub could not create repository "${name}" (HTTP ${created.status})${detail}`);
   }
@@ -356,12 +253,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
   return { setToken, clearToken, getToken, status, createPrivateRepo, api, fetchAuthedLogin };
 }
 
-// ---------------------------------------------------------------------------
-// Login lookup (shared by github-connect's done payload and status)
-// ---------------------------------------------------------------------------
-
-/** Best-effort GET /user → login for a freshly minted token. Works with no gh
- *  installed (the whole point of Phase 2). Throws only Error('network'). */
+/** Login for a freshly minted token, without gh. Throws only Error('network'). */
 export async function fetchGithubLogin(token: string, fetchFn: FetchLike = defaultFetch): Promise<string | undefined> {
   let res: Awaited<ReturnType<FetchLike>>;
   try {
@@ -376,25 +268,18 @@ export async function fetchGithubLogin(token: string, fetchFn: FetchLike = defau
   return json?.login ? String(json.login) : undefined;
 }
 
-// ---------------------------------------------------------------------------
-// Combined status (the github:status IPC payload)
-// ---------------------------------------------------------------------------
-
+/** The github:status payload. */
 export interface CombinedGithubStatus {
-  /** gh CLI presence — the connect modal still offers "Install GitHub CLI"
-   *  for the terminal-agent story, so this stays a gh fact. */
+  /** Whether the gh CLI is installed. */
   installed: boolean;
-  /** True when ANY usable credential exists: stored app token OR gh login.
-   *  This is the field SyncPanel's enable-preflight gates on. */
+  /** Any usable credential: stored app token OR gh login. */
   authed: boolean;
   login?: string;
   source: 'app' | 'gh' | null;
   degradedStorage: boolean;
 }
 
-/** One status object covering both credential sources. Keeps the legacy
- *  {installed, authed, login} shape (additive fields only) so older remote
- *  clients / the Android shim keep working. */
+/** Keep {installed, authed, login}; only add fields, for older remote clients. */
 export async function combinedGithubStatus(
   detectGhFn: typeof detectGh = detectGh,
   client: GithubClient | null = getGithubClient(),
@@ -413,14 +298,9 @@ export async function combinedGithubStatus(
   };
 }
 
-// ---------------------------------------------------------------------------
-// Module singleton (mirrors github-connect.ts / sync-state.ts patterns)
-// ---------------------------------------------------------------------------
-
 let singleton: GithubClient | null = null;
 
-/** Register the process-wide client (called once from main.ts, BEFORE
- *  startSyncSpaces — provisioning reads it via getGithubClient). */
+/** Register BEFORE startSyncSpaces: provisioning reads it. */
 export function setGithubClient(c: GithubClient | null): void {
   singleton = c;
 }

@@ -1,19 +1,6 @@
-// Force `promptSuggestionEnabled: false` in the user's ~/.claude/settings.json
-// at every app launch. Claude Code 2.1.x ships an opt-out next-prompt
-// suggestion (system prompt: "[SUGGESTION MODE: Suggest what the user might
-// naturally type next into Claude Code.]") that pre-fills ghost text into the
-// input bar. The interaction is buggy in YouCoded — our chat→PTY write path
-// streams body bytes + `\r` directly without clearing CC's input buffer, so
-// suggestion ghost text gets concatenated with the user's chat send and
-// submitted as one combined user prompt. Re-enable here only if/when the
-// underlying interaction is fixed.
-//
-// WHY the split (2026-09-16 audit D5/W4): applyPromptSuggestionDisabled()
-// edits a settings object in place so the launch path can run it as one
-// callback in a single locked read/write of settings.json; the file itself
-// is only ever read and written by claude-settings.ts. An unparseable
-// settings.json is backed up beside itself before the fresh write — see that
-// module's header for the one rule every writer now follows.
+// Force `promptSuggestionEnabled: false` in ~/.claude/settings.json at launch: Claude Code's ghost-text
+// suggestion otherwise gets concatenated with a chat send, since we write to the PTY without clearing it.
+// Edits an object in place; claude-settings.ts alone reads and writes the file.
 
 export interface EnforcePromptSuggestionResult {
   /** True iff the value didn't match and was set. */
