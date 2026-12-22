@@ -539,8 +539,54 @@ export class GitTransport implements SyncTransport {
     let since: number;
     try { since = (await fs.promises.stat(path.join(this.gitDir(space), 'MERGE_HEAD'))).mtimeMs; } catch { return true; }
     if (Date.now() - since < LEFTOVER_MERGE_MS) return false;
-    this.assertLocalOk(space, 'merge --abort', await this.git(space, ['merge', '--abort']));
+    await this.undoLeftoverMerge(space);
     return true;
+  }
+
+  /** WHY not `merge --abort`: days may have passed, and it throws away what was typed into a conflicted file (or
+   *  refuses for good after an edit to a merged one). Here every file the merge touched goes back to this device's
+   *  version, and one holding anything git does not have is first kept as a "(from …)" copy. Safe to rerun: MERGE_HEAD
+   *  goes last. WHY merged files go back too: left on disk they commit as this device's own, undoing a later removal. */
+  private async undoLeftoverMerge(space: SyncSpace): Promise<void> {
+    const list = await this.git(space, ['diff', '--cached', '--name-only', '-z', '--no-renames', 'HEAD']);
+    this.assertLocalOk(space, 'diff', list);
+    const rels = [...new Set(list.stdout.split('\0').filter(Boolean))]
+      // This computer's own files, whatever the other side did with them.
+      .filter((rel) => !(space.kind === 'personal' && isPersonalKeptHere(rel)));
+    const [ours, theirs, written] = [await this.blobsAt(space, 'HEAD', rels), await this.blobsAt(space, 'MERGE_HEAD', rels),
+      // What the merge itself put on disk, conflict markers included. Absent: a marked file is kept as edited.
+      await this.blobsAt(space, 'AUTO_MERGE', rels)];
+    // Files only the other side has go first, so a folder or file in the way of ours is gone before the checkout.
+    for (const rel of [...rels.filter((r) => !ours.has(r)), ...rels.filter((r) => ours.has(r))]) {
+      const full = path.join(space.root, rel);
+      const stat = await fs.promises.lstat(full).catch(() => null); // benign: gone, so there is nothing to keep
+      if (stat?.isDirectory()) {
+        // A folder where our file was: removed when empty, moved aside whole when not.
+        if (ours.has(rel)) await fs.promises.rmdir(full).catch(() => fs.promises.rename(full, path.join(space.root, this.freeCopyName(space, rel))));
+      } else if (stat) {
+        const now = await this.git(space, ['hash-object', '--', rel]);
+        this.assertLocalOk(space, 'hash-object', now);
+        const known = [ours.get(rel), theirs.get(rel), written.get(rel)];
+        if (!known.includes(now.stdout.trim())) await fs.promises.copyFile(full, path.join(space.root, this.freeCopyName(space, rel)));
+        if (!ours.has(rel)) await fs.promises.rm(full, { force: true });
+      }
+      if (ours.has(rel)) this.assertLocalOk(space, 'checkout', await this.git(space, ['checkout', 'HEAD', '--', rel]));
+    }
+    this.assertLocalOk(space, 'reset', await this.git(space, ['reset', '-q', 'HEAD']));
+  }
+
+  /** path → blob id for those of `rels` that `ref` has. A ref that does not exist has none. */
+  private async blobsAt(space: SyncSpace, ref: string, rels: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    for (let i = 0; i < rels.length; i += 100) {
+      const r = await this.git(space, ['ls-tree', '-z', ref, '--', ...rels.slice(i, i + 100)]);
+      if (r.code !== 0) { if (ref === 'AUTO_MERGE') return out; this.assertLocalOk(space, 'ls-tree', r); }
+      for (const entry of r.stdout.split('\0').filter(Boolean)) {
+        const [meta, rel] = entry.split('\t');
+        out.set(rel, meta.split(' ')[2]);
+      }
+    }
+    return out;
   }
 
   /** Stage everything, unstage+exclude oversize files, commit, push. */
