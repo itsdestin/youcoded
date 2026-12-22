@@ -23,7 +23,7 @@ import { deriveForkId } from './store/fork';
 import { mkdirDurable, writeFileAtomic, type Fs } from './store/fsio';
 import { createHash, randomUUID } from 'node:crypto';
 import { scanChain } from './switchover/chainscan';
-import { keepThroughLastPrompt } from './real-prompt';
+import { pointToKeep } from './real-prompt';
 import { defaultProjectFolder, findChatFile, isWritable, placeTranscript, PlacementRefused, splitChatId, type ChatRootLike } from './transcript-place';
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
@@ -158,8 +158,7 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
       const parentTokens = new Set(parentEntries.map((e) => `${e.body?.kind === 'claim' ? (e.body as { host: string }).host : (e.body as TakeoverBody).to}:${e.idHex}`));
       const donor = copies.filter((c) => oldHosts.has(c.writer) && c.lines > 0).sort((x, y) => Number(parentTokens.has(y.token ?? '')) - Number(parentTokens.has(x.token ?? '')) || y.lines - x.lines)[0];
       if (donor) {
-        const ends = (await d.store.replyEnds(donor.local)).confirmed;
-        const n = ends.length ? Math.max(...ends) + 1 : await keepThroughLastPrompt(d.store, donor.local, parts.runtime as 'claude-code' | 'native');
+        const n = await pointToKeep(d.store, donor.local, parts.runtime as 'claude-code' | 'native', { sealed: null, handed: null });
         const h = n > 0 ? await d.store.hashAt(donor.local, 0, n) : null;
         if (n > 0 && h) {
           await mkdirDurable(d.fs, d.aliasDir);

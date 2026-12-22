@@ -67,7 +67,7 @@ describe('two presses at the same moment, through the real services', () => {
     expect(continued, 'the pull is told it worked, never "something went wrong"').toMatchObject({ ok: true });
     await settle([A, B, C], 'B');
     const row = (await rowOf(B))!;
-    expect(row.versions.find((v) => v.version === row.mainVersion)!.lines, 'every line of the chat is there (the point is the last finished reply)').toBe(5);
+    expect(row.versions.find((v) => v.version === row.mainVersion)!.lines, 'every line of the chat is there (nothing was running, so the sealed head is taken whole)').toBe(6);
     expect(row.logicalVersions, 'one version: nothing was split').toHaveLength(1);
   }, 600_000);
 
