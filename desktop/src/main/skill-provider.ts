@@ -98,6 +98,9 @@ const BLOCKLIST_URL = process.env.YOUCODED_BLOCKLIST_URL ?? `${MARKETPLACE_API_H
 // 1h, not 24h: the Worker already caches 5 min and CI refreshes hourly, so a newly
 // published item shows up within the hour instead of the next day.
 const CATALOG_TTL = 60 * 60 * 1000;
+// A server that stalls must fail over to the cached copy in seconds, not after Node's ~300 s.
+const LIST_TIMEOUT_MS = 15_000;
+const CATALOG_TIMEOUT_MS = 30_000; // several MB on a slow link
 
 // `etag` is optional: only the catalog cache stores one, every other cache omits it.
 interface CacheMeta { fetchedAt: number; etag?: string; }
@@ -709,7 +712,7 @@ export class LocalSkillProvider {
     try {
       const cached = this.readCache<any>(FEATURED_CACHE, INDEX_TTL);
       if (cached) return cached;
-      const resp = await fetch(`${REGISTRY_BASE}/featured.json`);
+      const resp = await fetch(`${REGISTRY_BASE}/featured.json`, { signal: AbortSignal.timeout(LIST_TIMEOUT_MS) });
       if (!resp.ok) {
         return this.readCache<any>(FEATURED_CACHE, Infinity) ?? { hero: [], rails: [] };
       }
@@ -725,7 +728,7 @@ export class LocalSkillProvider {
     try {
       const cached = this.readCache<string[]>(DEFAULTS_CACHE, INDEX_TTL);
       if (cached) return cached;
-      const resp = await fetch(`${REGISTRY_BASE}/curated-defaults.json`);
+      const resp = await fetch(`${REGISTRY_BASE}/curated-defaults.json`, { signal: AbortSignal.timeout(LIST_TIMEOUT_MS) });
       if (!resp.ok) {
         // Stale cache beats nothing — first-run seeding is better with slightly
         // outdated defaults than with an empty list.
@@ -759,7 +762,10 @@ export class LocalSkillProvider {
     if (CATALOG_URL) {
       try {
         const prevTag = this.readCacheEtag(CATALOG_CACHE);
-        const resp = await fetch(CATALOG_URL, prevTag ? { headers: { 'If-None-Match': prevTag } } : undefined);
+        const resp = await fetch(CATALOG_URL, {
+          signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
+          ...(prevTag ? { headers: { 'If-None-Match': prevTag } } : {}),
+        });
         if (resp.status === 304) {
           const stale = this.readCache<SkillEntry[]>(CATALOG_CACHE, Infinity);
           if (stale) { this.touchCache(CATALOG_CACHE, prevTag); return stale; }
@@ -776,7 +782,7 @@ export class LocalSkillProvider {
     const cached = this.readCache<SkillEntry[]>(INDEX_CACHE, INDEX_TTL);
     if (cached) return cached;
     try {
-      const resp = await fetch(`${REGISTRY_BASE}/index.json`);
+      const resp = await fetch(`${REGISTRY_BASE}/index.json`, { signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS) });
       if (resp.ok) {
         const data = await resp.json() as SkillEntry[];
         this.writeCache(INDEX_CACHE, data);

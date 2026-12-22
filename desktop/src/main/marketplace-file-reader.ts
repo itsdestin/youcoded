@@ -140,7 +140,7 @@ export async function readComponent(
     const candidates = buildRemoteCandidates(entry, rel);
     for (const url of candidates) {
       try {
-        const res = await fetch(url);
+        const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
         if (res.ok) {
           const content = await res.text();
           return { content, source: 'remote', path: url };

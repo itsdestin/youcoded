@@ -93,7 +93,7 @@ function parseAnnouncement(text: string, app: AppKind = thisApp()): { message: s
 async function fetchAnnouncement(): Promise<void> {
   let response: Response;
   try {
-    response = await fetch(ANNOUNCEMENTS_URL);
+    response = await fetch(ANNOUNCEMENTS_URL, { signal: AbortSignal.timeout(15_000) });
   } catch {
     return; // offline / DNS failure — leave cache alone
   }

@@ -63,7 +63,7 @@ export class IntegrationInstaller {
     const cached = this.readCache(INTEGRATIONS_CACHE, CACHE_TTL);
     if (cached) return cached;
     try {
-      const resp = await fetch(`${REGISTRY_BASE}/integrations/index.json`);
+      const resp = await fetch(`${REGISTRY_BASE}/integrations/index.json`, { signal: AbortSignal.timeout(15_000) });
       if (!resp.ok) return this.readCache(INTEGRATIONS_CACHE, Infinity) ?? empty();
       const data = await resp.json() as IntegrationIndex;
       this.writeCache(INTEGRATIONS_CACHE, data);
