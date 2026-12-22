@@ -89,7 +89,7 @@ interface Located {
 
 /**
  * Sidecar location for a file inside a project; refuses a `filePath` resolving outside it. The suffix
- * comes from the resolved target: an unresolved `../../linked/file.md` that passes containment through
+ * comes from the resolved target: an unresolved path with `..` in it that passes containment through
  * a symlink would put the sidecar outside `.youcoded/comments`. The sidecar itself is never
  * realpathed (it does not exist before the first comment).
  */

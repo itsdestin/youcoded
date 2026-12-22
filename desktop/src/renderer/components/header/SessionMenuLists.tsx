@@ -114,8 +114,7 @@ export function SessionMenuLists({ sessions, activeSessionId, sessionStatuses, w
           className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none flex-1"
           // Lets a "sessions in other windows" row be dragged into this window's list (the same dragAdopt() as
           // the header's cross-window drop, as an in-page drag). Deliberately separate from the pointer reorder
-          // system (session-strip-motion.md). Background stays inline so className keeps matching the literal
-          // string pinned by scripts/ast-grep/rules/shortcuts-dialog-keeps-scroll-body.yml.
+          // system (session-strip-motion.md).
           style={{
             // 316px: six ~48px rows plus half a seventh, so the cut-off row says "scroll for more". 55vh wins on
             // short windows. Phone shapes own their height.

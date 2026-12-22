@@ -34,7 +34,7 @@ interface Settings {
 }
 
 /**
- * A hook's identity across path changes: `bash ~/.claude/plugins/youcoded-core/hooks/a.sh` → `a.sh`.
+ * A hook's identity across path changes: `bash ~/.claude/plugins/youcoded-core/hooks/<name>.sh` → `<name>.sh`.
  */
 function extractScriptBasename(command: string): string | null {
   const m = command.match(/[\/\\]([^\/\\\s]+\.(sh|js|py|ts|bash))(?:\s|$|")/);

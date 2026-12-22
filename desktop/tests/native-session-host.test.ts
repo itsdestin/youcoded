@@ -2648,7 +2648,7 @@ describe('NativeSessionHost', () => {
       host.on('transcript-event', (e) => events.push(e));
       host.send(id, 'same-tick');
       await expect(host.destroy(id)).resolves.toBeUndefined(); // no throw, no unhandled rejection
-      // Give the deferred zombie turn time to play out: it must stay silent.
+      // settle: give the deferred zombie turn time to play out; it must stay silent.
       await new Promise((r) => setTimeout(r, 150));
       expect(events.some((e) => e.type === 'user-message' && e.data.text === 'same-tick')).toBe(false);
     });

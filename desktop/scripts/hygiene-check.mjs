@@ -441,6 +441,9 @@ function writerSeen(writerText, name, exceptFile) {
       if (!lines[i].includes(name) || /^\s*(\/\/|\*|#)/.test(lines[i])) continue;
       const win = lines.slice(Math.max(0, i - 6), i + 7).join('\n');
       if (WRITE_VERBS.test(win) || />\s*["']?\$?/.test(lines[i])) return true;
+      // `const CACHE_PATH = …name`, written further down.
+      const held = /\b(?:const|let)\s+(\w+)\s*=/.exec(lines[i])?.[1];
+      if (held && new RegExp(String.raw`(?:${WRITE_VERBS.source})\w*\(\s*${held}\b`, 'i').test(t)) return true;
     }
   }
   return false;

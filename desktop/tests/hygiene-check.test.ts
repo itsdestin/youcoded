@@ -164,9 +164,11 @@ describe('check 3: hook scripts read only what something writes', () => {
       'B="$HOME/.claude/.app-written"', 'cat "$B"',
       'C="$HOME/.claude/.sibling-written"', 'cat "$C"',
       'D="$HOME/.claude/settings.json"', 'cat "$D"',
+      'E="$HOME/.claude/.written-later"', 'cat "$E"',
     ].join('\n'));
     put('desktop/hook-scripts/writer.sh', 'echo x > "$HOME/.claude/.sibling-written"\n');
     put('desktop/src/main/w.ts', "fs.writeFileSync(path.join(home, '.claude', '.app-written'), 'x');\n");
+    put('desktop/src/main/later.ts', `const KEPT = path.join(home, '.claude', '.written-later');\n${'\n'.repeat(20)}atomicWriteSync(KEPT, 'x');\n`);
     const r = checkHooks({ appRoot: root, files: files(), allowlist: [] });
     expect(r.misses.map((m: any) => `${m.file}:${m.line}:${m.token}`)).toEqual(['desktop/hook-scripts/reader.sh:1:.orphan']);
   });
