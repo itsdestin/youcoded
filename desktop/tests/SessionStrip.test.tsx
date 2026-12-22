@@ -871,6 +871,20 @@ describe('SessionStrip — holding Shift', () => {
     }
   });
 
+  // Windows repeats a held key: a repeat must neither start the hold again nor close an open list.
+  it('ignores the repeats of a held Shift', () => {
+    mountStrip();
+    const repeat = () => act(() => { fireEvent.keyDown(window, { key: 'Shift', repeat: true }); });
+    hold();
+    act(() => { fireEvent.mouseDown(document.body); });
+    repeat(); wait();
+    expect(listOpen()).toBe(false);
+    act(() => { fireEvent.keyUp(window, { key: 'Shift' }); });
+    hold(); wait();
+    repeat();
+    expect(listOpen()).toBe(true);
+  });
+
   it('closes and disarms when the window loses focus with Shift down', () => {
     mountStrip();
     hold(); wait();

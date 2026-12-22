@@ -812,7 +812,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           {blank && !waitingForFill && state.history?.failed && onRetryHistory && (
             // WHY instead of the hint: "Start a conversation" over a reopened chat reads as its history being gone.
             <div className="absolute inset-x-0 flex items-center justify-center px-4" style={{ top: 'var(--top-chrome-bottom, 3rem)', bottom: 'var(--bottom-chrome-height, 5rem)' }}>
-              <ErrorState variant="inline" message="Couldn't load this conversation's messages." onRetry={() => onRetryHistory(sessionId)} />
+              <ErrorState variant="inline" message="Couldn't load this conversation's messages." busy={state.history.loading} onRetry={() => onRetryHistory(sessionId)} />
             </div>
           )}
           {blank && !waitingForFill && !(state.history?.failed && onRetryHistory) && (

@@ -189,6 +189,9 @@ export default function SessionStrip({
 
       // Bare Shift press — start hold timer to open dropdown
       if (e.key === 'Shift' && !e.ctrlKey && !e.altKey && !e.metaKey && !shiftNavActive.current) {
+        // A held key repeats (Windows): a repeat must not start the hold again after a click or scroll cancelled it.
+        if (e.repeat) return;
+        if (shiftHoldTimer.current) clearTimeout(shiftHoldTimer.current);
         shiftHoldTimer.current = setTimeout(() => {
           shiftHoldTimer.current = null;
           shiftNavActive.current = true;
@@ -198,6 +201,8 @@ export default function SessionStrip({
         }, 350);
         return;
       }
+
+      if (e.key === 'Shift' && e.repeat) return;
 
       // Arrow keys while shift-nav is active
       if (shiftNavActive.current && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
