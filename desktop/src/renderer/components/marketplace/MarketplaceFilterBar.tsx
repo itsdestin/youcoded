@@ -99,7 +99,8 @@ export default function MarketplaceFilterBar({ value, onChange, pagesTab }: Prop
   const selects = pagesTab?.active ? [] : filterSelects(value, onChange);
 
   if (compact) {
-    const count = activeFilterCount(value);
+    // Filters that do not apply to pages are not counted there.
+    const count = pagesTab?.active ? 0 : activeFilterCount(value);
     return (
       <>
         <div className="layer-surface sticky top-0 z-20 p-2">

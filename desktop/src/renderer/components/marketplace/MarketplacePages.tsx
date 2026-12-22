@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import MarketplaceCard from './MarketplaceCard';
 import MarketplaceGrid from './MarketplaceGrid';
-import { EmptyState, ErrorState, LoadingState } from '../ui';
+import { Callout, EmptyState, ErrorState, LoadingState } from '../ui';
 import { ListingDetails } from '../pages/sharing/ShareDesignsR2';
 import { AddFlow } from '../pages/sharing/PageAdd';
 import { signInName } from '../pages/sharing/SharePieces';
@@ -42,6 +42,7 @@ export function takePagesTabAsk(): boolean { const was = tabAsked; tabAsked = fa
 export default function MarketplacePages({ browse, retry, query }: { browse: PagesBrowse; retry: () => void; query: string }) {
   const [open, setOpen] = useState<ListingView | null>(null);
   const [adding, setAdding] = useState<{ listingId: string; own?: boolean } | null>(null);
+  const [added, setAdded] = useState<string | null>(null);
   const pages = browse.kind === 'ready' ? browse.pages : null;
   useScreenOpen('marketplace/pages/detail', () => { if (pages?.[0]) setOpen(pages[0]); }, undefined, !!pages?.length);
 
@@ -54,6 +55,7 @@ export default function MarketplacePages({ browse, retry, query }: { browse: Pag
   const shown = q ? pages.filter((p) => `${p.name} ${p.description} ${p.owner}`.toLowerCase().includes(q)) : pages;
   return (
     <section>
+      {added && <div className="mb-2"><Callout tone="info">Added {added}. It&apos;s in your Pages.</Callout></div>}
       {browse.offline && <p className="text-xs text-fg-dim px-1 mb-2">The marketplace couldn&apos;t be reached, so this is the last list saved on this computer.</p>}
       {shown.length === 0 ? <EmptyState message="No pages match your search." /> : (
         <MarketplaceGrid>
@@ -76,7 +78,9 @@ export default function MarketplacePages({ browse, retry, query }: { browse: Pag
           }} />
       )}
       {adding && (
-        <AddFlow start={adding} layer={3} onClose={() => setAdding(null)} onCreate={() => setAdding(null)}
+        <AddFlow start={adding} layer={3} onClose={() => setAdding(null)}
+          // Done: the listing goes too, so the same page is not added twice by accident.
+          onAdded={(name) => { setAdded(name); setOpen(null); }} onCreate={() => setAdding(null)}
           screens={{ menu: 'marketplace/pages/detail', paste: 'marketplace/pages/detail', confirm: 'marketplace/pages/detail' }} />
       )}
     </section>

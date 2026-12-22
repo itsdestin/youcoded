@@ -32,6 +32,7 @@ import type { ThemeRegistryEntryWithStatus } from "../../../shared/theme-marketp
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { useUpdates } from "../../state/updates-store";
 import UpdateCount from "./UpdateCount";
+import { OPEN_MARKETPLACE_EVENT } from "../../state/raise-notice";
 import MarketplacePages, { takePagesTabAsk, usePagesBrowse } from "./MarketplacePages";
 import { pagesOffered } from "../pages/pages-offered";
 import { PagesIcon } from "../pages/page-icons";
@@ -106,6 +107,12 @@ export default function MarketplaceScreen({
   const [onPages, setOnPages] = useState(() => pagesAsked && withPages);
   const pages = usePagesBrowse(withPages);
   useScreenOpen('marketplace/pages', () => setOnPages(true));
+  // Asked for while this screen is already open (Pages raised over it on a phone).
+  useEffect(() => {
+    const onAsk = () => { if (takePagesTabAsk() && withPages) setOnPages(true); };
+    window.addEventListener(OPEN_MARKETPLACE_EVENT, onAsk);
+    return () => window.removeEventListener(OPEN_MARKETPLACE_EVENT, onAsk);
+  }, [withPages]);
   // Photo-only: `shoot` opens a tab, search or detail by name.
   useScreenOpen('marketplace/skills', () => setFilter({ ...emptyFilter(), type: 'plugin' }));
   useScreenOpen('marketplace/refresh-failed', () => { setFilter({ ...emptyFilter(), type: 'plugin' }); void mp.refresh(); });
