@@ -40,6 +40,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
@@ -81,6 +83,8 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
     private var loadedToken: String? = null
     /** The page has drawn something real (see Page). Until then the brand loading screen covers it. */
     private val pageReady = mutableStateOf(false)
+    /** Raised when the page's process dies: Compose then builds a new WebView and loads it again. */
+    private val pageGeneration = mutableIntStateOf(0)
     private lateinit var host: HostJsBridge
     private val showQr = mutableStateOf<((String?) -> Unit)?>(null)
     private var pendingMic: ((Boolean?) -> Unit)? = null
@@ -123,8 +127,8 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                     val covered = !pageReady.value && s0 !is BackendService.State.Failed
                     if (!(s0 is BackendService.State.Starting && loadedToken == null)) Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                         when (val s = state) {
-                            is BackendService.State.Ready -> Page(s)
-                            is BackendService.State.Starting -> Page(null)
+                            is BackendService.State.Ready -> key(pageGeneration.intValue) { Page(s) }
+                            is BackendService.State.Starting -> key(pageGeneration.intValue) { Page(null) }
                             is BackendService.State.Failed -> Failed(s.message)
                         }
                         showQr.value?.let { done ->
@@ -162,11 +166,11 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
     @Composable
     private fun Page(ready: BackendService.State.Ready?) {
         AndroidView(modifier = Modifier.fillMaxSize(), factory = {
-            webView ?: AppWebView.create(this, host, RuntimeInstaller(applicationContext).home) { cb ->
+            webView ?: AppWebView.create(this, host, RuntimeInstaller(applicationContext).home, { cb ->
                 pendingFiles?.onReceiveValue(null)
                 pendingFiles = cb
                 filePicker.launch("*/*")
-            }.also { webView = it }
+            }, ::replaceDeadPage).also { webView = it }
         })
         // No imePadding: resizing the WebView on every keyboard frame is very slow. The page keeps its size
         // and is told the keyboard height (hooks/useVisualViewport.ts), measured above the navigation bar.
@@ -230,6 +234,17 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                 }
             }
         }
+    }
+
+    /** The page's process was killed (low memory) or crashed. The assistant runs on; only the page is rebuilt. */
+    private fun replaceDeadPage(dead: WebView) {
+        (dead.parent as? android.view.ViewGroup)?.removeView(dead)
+        dead.destroy()
+        if (webView !== dead) return
+        webView = null
+        loadedToken = null
+        pageReady.value = false
+        pageGeneration.intValue++
     }
 
     /** The brand loading screen (ui/BrandLoading.kt). Dark status-bar icons while it shows, so they read on the lavender;
