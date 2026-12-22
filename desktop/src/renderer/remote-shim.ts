@@ -684,7 +684,9 @@ function invoke(type: string, payload?: any, opts?: { timeoutMs?: number; sendWi
       if (!entry) return;
       // The entry stays: it was SENT, so it may have run. Marked and asked about on reconnect, never retried.
       entry.outcomeUnknown = true;
-      reject(unknownOutcomeError(`Request ${type} timed out`));
+      // Screens show this message as it is, so the channel name goes to the console only.
+      console.warn(`[remote-shim] ${type} got no answer in ${timeoutMs} ms`);
+      reject(unknownOutcomeError(`${isAndroidLocal() ? 'This phone' : 'Your computer'} didn't answer in time, so this may or may not have happened.`));
     }, timeoutMs);
     pending.set(id, { resolve, reject, timeout, type, ...(typeof payload?.sendId === 'string' ? { sendId: payload.sendId } : {}) });
     // A long wait is for the transfer, not for the connection: not sent within the ordinary wait, it never will be.
