@@ -18,6 +18,7 @@ import { listSide, isRewritable, validKey, SAFE_SLUG, type SideList } from './li
 import { packBundle, readListing, readRange, type Listed } from './bundle';
 import { fetchBundle, DISK_MARGIN, type BundleFailure } from './transfer';
 import { applyBundle, type Where } from './apply';
+import { Lineage, versionOf } from './lineage';
 
 const RECENT_MS = 30 * 86_400_000;
 const FILE_MAX = 2 * 1024 * 1024 * 1024;
@@ -32,6 +33,8 @@ export interface SideFilesOptions {
   dir: string; roots: ChatRoot[]; self: string; link: FetchLink;
   isMember(deviceHex: string): boolean; online(deviceHex: string): boolean; nameOf(deviceHex: string): string | null;
   phone: boolean; superHost(): string | null;
+  /** Is this device's own program for the chat running? Nothing of ours is replaced then. */
+  running(chat: string): boolean;
   chats(only?: string[]): Promise<SideChat[]>;
   /** This device's own file of the chat, or null. */
   fileFor(chat: string): Promise<string | null>;
@@ -39,25 +42,25 @@ export interface SideFilesOptions {
   folderFor(chat: string): Promise<string | null>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
   /** Test seams. */
-  clock?: Clock; pauseMs?: number; client?: Partial<ClientOptions>; freeBytes?: (near: string) => Promise<number>;
+  clock?: Clock; pauseMs?: number; client?: Partial<ClientOptions>; freeBytes?: (near: string) => Promise<number>; beforeReplace?: () => void;
 }
 export type SideFailure = BundleFailure | 'no-folder' | 'incomplete';
 export type SideResult = { ok: true; files: number; bytes: number } | { ok: false; reason: SideFailure; missing: { files: number; bytes: number } };
 /** For a screen. `missing`: some of the chat's side files are on `fromName`, not here. `unknown`: never asked (an older chat), so it cannot be said either way. */
 export interface SideStatus { state: 'here' | 'missing' | 'unknown'; from: string | null; fromName: string | null; files: number; bytes: number }
 
-type Level = 'look' | 'files' | 'all';
-const RANK: Record<Level, number> = { look: 0, files: 1, all: 2 };
+type Level = 'look' | 'files';
+const RANK: Record<Level, number> = { look: 0, files: 1 };
 interface Note {
   chat: string; from: string;
   /** key -> the holder's [size, time] of the copy taken from it */
   seen: Record<string, [number, number]>;
   missing: { files: number; bytes: number };
-  /** a move or an opening is still owed the files from this device; `move`: the whole-rewritten files too (list.ts isRewritable) */
-  wanted?: string; move?: boolean;
+  /** a move or an opening is still owed the files from this device */
+  wanted?: string;
   done?: { stamp: string; level: Level };
 }
-interface Pull { level: Level; /** a move or an opening: remembered until it has been done */ asked?: boolean; signal: AbortSignal; onProgress?: (done: number, total: number) => void }
+interface Pull { level: Level; /** a move or an opening: remembered until it has been done */ asked?: boolean; /** the move's own step, now: the device it names ran the chat last */ moving?: boolean; signal: AbortSignal; onProgress?: (done: number, total: number) => void }
 
 export class SideFiles {
   readonly #o: SideFilesOptions;
@@ -73,9 +76,11 @@ export class SideFiles {
   #everything = false;
   readonly #changed = new Set<string>();
   readonly #stop = new AbortController();
+  readonly #lineage: Lineage;
 
   constructor(o: SideFilesOptions) {
     this.#o = o;
+    this.#lineage = new Lineage(path.join(o.dir, 'lineage'));
     this.#holder = new FetchHolder({
       link: o.link, isMember: o.isMember, online: o.online, home: '', port: { allProjects: () => [] } as never, log: o.log,
       side: { dir: path.join(o.dir, 'out'), pack: (b, file, signal) => this.#pack(b, file, signal) },
@@ -137,19 +142,19 @@ export class SideFiles {
   // ---------------------------------------------------------------- the two deliberate asks
   /** THE MOVE'S STEP. Bring everything beside `chat` here from the device `from`, after the chat's own file is placed here and before its program starts. `signal` is "go on without": it
    *  resolves at once, and the files arrive later. It never rejects. */
-  fetchSideFiles(chat: string, from: string, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {}): Promise<SideResult> { return this.#asked(chat, from, 'all', o); }
-  /** A chat was opened on this device. WHY not the whole-rewritten files: looking is not running it, and a first copy of a to-do list taken now would be the one a later move is left with. */
+  fetchSideFiles(chat: string, from: string, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void } = {}): Promise<SideResult> { return this.#asked(chat, from, { ...o, moving: true }); }
+  /** A chat was opened on this device. */
   async opened(chat: string): Promise<void> {
     const note = await this.#note(chat); const [c] = await this.#o.chats([chat]);
     const from = note?.wanted ?? (c?.host !== this.#o.self ? c?.host : null);
-    if (from) await this.#asked(chat, from, note?.move ? 'all' : 'files', {});
+    if (from) await this.#asked(chat, from, {});
   }
   /** A fetch a person is waiting on. */
-  #asked(chat: string, from: string, level: Level, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void }): Promise<SideResult> {
+  #asked(chat: string, from: string, o: { signal?: AbortSignal; onProgress?: (done: number, total: number) => void; moving?: boolean }): Promise<SideResult> {
     const signal = o.signal ? AbortSignal.any([o.signal, this.#stop.signal]) : this.#stop.signal;
     // WHY the background work gives way: a person is waiting on this one
     this.#background?.abort(); this.#waiting++;
-    const work = this.#inTurn(() => this.#pull(chat, from, { level, asked: true, signal, onProgress: o.onProgress })).finally(() => { this.#waiting--; });
+    const work = this.#inTurn(() => this.#pull(chat, from, { level: 'files', asked: true, moving: o.moving, signal, onProgress: o.onProgress })).finally(() => { this.#waiting--; });
     const gone = new Promise<SideResult>((res) => { const no = (): void => res({ ok: false, reason: 'cancelled', missing: { files: 0, bytes: 0 } }); if (signal.aborted) no(); else signal.addEventListener('abort', no, { once: true }); });
     return Promise.race([work, gone]);
   }
@@ -167,7 +172,7 @@ export class SideFiles {
       if (this.#stop.signal.aborted) return;
       const note = await this.#note(c.chat);
       let from: string | null = null; let level: Level = 'files';
-      if (note?.wanted && this.#o.online(note.wanted)) { from = note.wanted; level = note.move ? 'all' : 'files'; }
+      if (note?.wanted && this.#o.online(note.wanted)) { from = note.wanted; }
       else if (c.host && c.host !== this.#o.self) {
         const recent = this.#now() - c.lastUsedMs < RECENT_MS;
         if (!keeps && !recent) continue;
@@ -194,7 +199,7 @@ export class SideFiles {
     const old = await this.#note(chat);
     const note: Note = old ? { ...old, seen: { ...old.seen } } : { chat, from, seen: {}, missing: { files: 0, bytes: 0 } };
     // WHY written down before anything is asked: a stop, a crash or a device that is off leaves this behind, and the files are fetched later
-    if (p.asked) { note.wanted = from; note.move = note.move || p.level === 'all'; await this.#save(note); }
+    if (p.asked) { note.wanted = from; await this.#save(note); }
     const fail = (reason: SideFailure): SideResult => ({ ok: false, reason, missing: note.missing });
     // WHY answered at once: a move with the old computer off must never wait out the retries
     if (!this.#o.online(from)) return fail('offline');
@@ -207,7 +212,7 @@ export class SideFiles {
       const listing = await readListing(listed.file); await fsp.rm(listed.file, { force: true });
       const where = await this.#where(chat);
       if (!where) return fail('no-folder');
-      const items = listing.items.filter((i) => validKey(where.runtime, i.key) && (p.level === 'all' || !isRewritable(i.key)));
+      const items = listing.items.filter((i) => validKey(where.runtime, i.key));
       const local = await this.#local(chat, [...Object.keys(note.seen), ...items.map((i) => i.key)]);
       const has = (i: Listed): boolean => { const s = note.seen[i.key]; const l = local.get(i.key); return !!l && !!s && s[0] === i.size && s[1] === i.mtimeMs; };
       const needed = items.filter((i) => !has(i));
@@ -217,7 +222,7 @@ export class SideFiles {
       };
       note.from = from; note.missing = lack(); await this.#save(note);
       if (p.level !== 'look') {
-        const plan = needed.filter((i) => i.size <= FILE_MAX).map((i) => { const l = local.get(i.key); return { item: i, local: l, bytes: l && l.size <= i.size ? i.size - l.size : i.size }; });
+        const plan = needed.filter((i) => i.size <= FILE_MAX).map((i) => { const l = local.get(i.key); return { item: i, local: l, bytes: l && l.size <= i.size && !isRewritable(i.key) ? i.size - l.size : i.size }; });
         const total = plan.reduce((n, x) => n + x.bytes, 0); let done = 0;
         p.onProgress?.(0, total);
         for (let at = 0; at < plan.length;) {
@@ -225,10 +230,18 @@ export class SideFiles {
           const batch = [plan[at++]]; let size = batch[0].bytes;
           while (at < plan.length && batch.length < MAX_SIDE_WANTS && size + plan[at].bytes <= BATCH_BYTES) { size += plan[at].bytes; batch.push(plan[at++]); }
           const want: SideWant[] = [];
-          for (const x of batch) want.push({ key: x.item.key, have: x.local?.size ?? 0, sha: x.local ? await shaOf(x.local.file, x.local.size) : '' });
+          for (const x of batch) {
+            const tail = x.local && !isRewritable(x.item.key) ? x.local : null;   // a rewritten file is always sent whole
+            want.push({ key: x.item.key, have: tail?.size ?? 0, sha: tail ? await shaOf(tail.file, tail.size) : '' });
+          }
           const got = await ask(want, (d) => p.onProgress?.(done + Math.min(d, size), total));
           if (!got.ok) return fail(got.reason);
-          const applied = await applyBundle(got.file, where, path.join(this.#o.dir, 'aside', hash(chat)));
+          // WHY who ran it last: a move's own step comes from the device that just ran it; otherwise the control log says which device the chat is on
+          const theirsWins = !!p.moving || from === c?.host;
+          const applied = await applyBundle(got.file, where, {
+            chat, aside: path.join(this.#o.dir, 'aside', hash(chat)), lineage: this.#lineage, theirsWins, oursWins: !theirsWins && c?.host === this.#o.self,
+            running: () => this.#o.running(chat), beforeReplace: this.#o.beforeReplace,
+          });
           await fsp.rm(got.file, { force: true });
           const taken = new Set([...applied.placed, ...applied.same, ...applied.aside]);
           for (const x of batch) if (taken.has(x.item.key)) { note.seen[x.item.key] = [x.item.size, x.item.mtimeMs]; local.set(x.item.key, { file: '', size: x.item.size, mtimeMs: 0 }); }
@@ -240,7 +253,7 @@ export class SideFiles {
       // the holder says it is missing some itself: this device is not complete either
       if (listing.partial && note.missing.files === 0) note.missing = { files: 1, bytes: 0 };
       const whole = note.missing.files === 0;
-      if (whole && p.level !== 'look' && (p.level === 'all' || !note.move)) { delete note.wanted; delete note.move; }
+      if (whole && p.level !== 'look') delete note.wanted;
       // WHY only from the chat's own device: another one (the super-host) may be behind it, so the question stays open
       if (c && from === c.host && (whole || p.level === 'look')) note.done = { stamp: c.stamp, level: p.level };
       await this.#save(note);
@@ -260,7 +273,7 @@ export class SideFiles {
       const free = await (this.#o.freeBytes ?? freeBytesNear)(path.dirname(file)).catch(() => Number.POSITIVE_INFINITY /* benign: unreadable: a full disk still fails the write */);
       if (free < need + DISK_MARGIN) return 'no-room';
     }
-    await packBundle(list, b.want, file, signal, !!note && (!!note.wanted || note.missing.files > 0));
+    await packBundle(list, b.want, file, signal, !!note && (!!note.wanted || note.missing.files > 0), (key, bytes) => this.#lineage.observe(b.chat, key, versionOf(key, bytes)));
     return null;
   }
 

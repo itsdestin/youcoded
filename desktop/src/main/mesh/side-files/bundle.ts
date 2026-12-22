@@ -5,7 +5,7 @@
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import type { SideList } from './list';
+import { isRewritable, type SideList } from './list';
 import type { SideWant } from '../files/fetch-wire';
 
 const MAGIC = 'YCSIDE1\n';
@@ -22,8 +22,10 @@ export async function readRange(fh: fsp.FileHandle, from: number, to: number, ea
   }
 }
 
-/** `partial`: this device knows it does not have all of the chat's side files itself. */
-export async function packBundle(list: SideList, want: SideWant[] | undefined, file: string, signal: AbortSignal, partial = false): Promise<void> {
+/** A rewritten file is small; past this it is not one we know, and it is left out (the asker then reports it missing). */
+const REWRITTEN_MAX = 64 * 1024 * 1024;
+/** `partial`: this device knows it does not have all of the chat's side files itself. `pastOf`: the versions a rewritten file grew from (lineage.ts). */
+export async function packBundle(list: SideList, want: SideWant[] | undefined, file: string, signal: AbortSignal, partial = false, pastOf?: (key: string, bytes: Buffer) => Promise<string[]>): Promise<void> {
   const out = await fsp.open(file, 'w', 0o600);
   try {
     let at = 0;
@@ -39,6 +41,16 @@ export async function packBundle(list: SideList, want: SideWant[] | undefined, f
       try {
         const { size } = await src.stat();
         let h = createHash('sha256'); let from = 0;
+        if (isRewritable(w.key)) {
+          if (size > REWRITTEN_MAX) continue;
+          // WHY read once, whole: the version told must be the version of exactly the bytes sent, whatever is being written meanwhile
+          const bytes = await src.readFile();
+          const past = pastOf ? await pastOf(w.key, bytes) : [];
+          await write(`${JSON.stringify({ k: w.key, from: 0, len: bytes.length })}\n`);
+          await write(bytes);
+          await write(`${JSON.stringify({ sha: createHash('sha256').update(bytes).digest('hex'), past })}\n`);
+          continue;
+        }
         if (w.have > 0 && w.have <= size) {
           await readRange(src, 0, w.have, (b) => h.update(b));
           if (h.copy().digest('hex') === w.sha) from = w.have; else h = createHash('sha256');
@@ -87,6 +99,8 @@ export interface Entry {
   data(each: (b: Buffer) => unknown): Promise<void>;
   /** SHA-256 (hex) of the holder's whole file, as it was sent. */
   sha(): Promise<string>;
+  /** For a rewritten file: the versions it grew from. */
+  past: string[];
 }
 export async function unpackEach(file: string, each: (e: Entry) => Promise<void>): Promise<void> {
   await opened(file, async (fh, start, size) => {
@@ -95,9 +109,9 @@ export async function unpackEach(file: string, each: (e: Entry) => Promise<void>
       const h = JSON.parse(head.text) as { k?: unknown; from?: unknown; len?: unknown };
       if (typeof h.k !== 'string' || !Number.isSafeInteger(h.from) || !Number.isSafeInteger(h.len) || (h.len as number) < 0 || (h.from as number) < 0 || head.next + (h.len as number) > size) throw new Error('a side-files bundle is damaged');
       const end = head.next + (h.len as number);
-      const trailer = await lineAt(fh, end, 200);
-      const sha = (JSON.parse(trailer.text) as { sha?: unknown }).sha;
-      await each({ key: h.k, from: h.from as number, len: h.len as number, data: (cb) => readRange(fh, head.next, end, cb), sha: async () => String(sha) });
+      const trailer = await lineAt(fh, end, 4096);
+      const { sha, past } = JSON.parse(trailer.text) as { sha?: unknown; past?: unknown };
+      await each({ key: h.k, from: h.from as number, len: h.len as number, data: (cb) => readRange(fh, head.next, end, cb), sha: async () => String(sha), past: Array.isArray(past) ? past.filter((v): v is string => typeof v === 'string' && /^[0-9a-f]{16}$/.test(v)).slice(-64) : [] });
       at = trailer.next;
     }
   });

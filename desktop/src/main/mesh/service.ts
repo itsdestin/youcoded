@@ -2639,7 +2639,7 @@ export class MeshService {
       dir: path.join(this.dir, 'side'), roots, self: toHex(this.id.deviceId), link, clock: this.#clock, log: this.o.log,
       isMember: (h) => this.isMember(h), online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; },
       nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? null,
-      phone: /android|ios|iphone|ipad/i.test(this.o.platform), superHost: () => this.superHostId(), chats: (only) => this.sideChats(only),
+      phone: /android|ios|iphone|ipad/i.test(this.o.platform), superHost: () => this.superHostId(), chats: (only) => this.sideChats(only), running: (chat) => moveHost()?.hasSession(chat) ?? false,
       fileFor: async (chat) => this.#chatFile.fileFor(chat) ?? (await findChatFile(this.o.chatFs ?? realFs, roots, chat)),
       folderFor: async (chat) => { const p = splitChatId(chat); return p ? defaultProjectFolder(p.runtime, (await this.#hostChange?.decision(chat))?.control.summary?.projectName ?? null) : null; },
     });

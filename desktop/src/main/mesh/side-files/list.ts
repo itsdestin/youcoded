@@ -83,7 +83,7 @@ export interface ListInput {
   chat: string; roots: ChatRoot[];
   /** This device's file of the chat (it may have another id than the chat's: a transcript placed beside an older one), or null when not known. */
   file: string | null;
-  /** Helper and report keys this device has taken before. WHY: the notes file that names a YouCoded chat's helpers is only taken when the chat is opened or moved here, and a device that only keeps the files must still be able to list them. */
+  /** Helper, report and plan keys this device has taken before. WHY: the notes file that names a YouCoded chat's helpers is only taken when the chat is opened or moved here, and a device that only keeps the files must still be able to list them. */
   known?: Iterable<string>;
 }
 
@@ -103,7 +103,10 @@ export async function listSide(i: ListInput): Promise<SideList> {
       for (const e of await entries(path.join(claude, 'tasks', id))) if (e.isFile()) await add(out, p.runtime, `task/${e.name}`, path.join(claude, 'tasks', id, e.name));
       if (!chatFile) for (const f of folders) if (fs.existsSync(path.join(f, `${id}.jsonl`))) { chatFile = path.join(f, `${id}.jsonl`); break; }
     }
-    if (chatFile) for (const n of await plansNamedIn(chatFile)) await add(out, p.runtime, `plan/${n}`, path.join(claude, 'plans', n));
+    const plans = new Set(chatFile ? await plansNamedIn(chatFile) : []);
+    // a device that kept the files without the chat's own file still hands the plans on
+    for (const key of i.known ?? []) if (key.startsWith('plan/') && validKey(p.runtime, key)) plans.add(key.slice(5));
+    for (const n of plans) await add(out, p.runtime, `plan/${n}`, path.join(claude, 'plans', n));
     return out;
   }
   // YouCoded's own chats: the notes file of each conversation names its helpers and where each one worked
@@ -133,8 +136,8 @@ export async function listSide(i: ListInput): Promise<SideList> {
   }
   return out;
 }
-/** A file that is rewritten as a whole (to-do lists, plans, a YouCoded chat's notes files, a workflow's summary), not only added to. Under the never-overwrite rule a device keeps the first copy it takes,
- *  so these are taken only when a chat is opened or moved here, when they are current. */
+/** A file that is rewritten as a whole (to-do lists, plans, a YouCoded chat's notes files and helper records, a workflow's summary), not only added to. Whether ours may be replaced is then
+ *  decided by which versions theirs grew from (lineage.ts), not by whether it begins with ours. */
 export function isRewritable(key: string): boolean {
   return key.startsWith('task/') || key.startsWith('plan/') || key.startsWith('own/') || key.startsWith('side/workflows/') || (key.startsWith('helper/') && key.endsWith('.json'));
 }

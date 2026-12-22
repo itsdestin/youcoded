@@ -2,7 +2,10 @@
 //  * a destination is built from this device's own folders and a key of an allowed shape (list.ts); a path is never taken from the other device;
 //  * nothing is written through a link;
 //  * a file is checked, written beside its place, then renamed;
-//  * a file of ours is replaced only when the new one begins with all of it; otherwise ours stays and theirs is set aside;
+//  * a file that only grows is replaced only when the new one begins with all of it; otherwise ours stays and theirs is set aside;
+//  * a file that is rewritten whole is replaced when ours is untouched since the two matched (lineage.ts), or, when both changed, when theirs is from the device that ran the chat last;
+//    the copy replaced is kept aside first;
+//  * nothing of ours is replaced while this device's own program for the chat is running;
 //  * nothing is ever deleted because the other device lacks it.
 // A placed file gets today's date, so the runtime's own clean-up of old files does not take it at once.
 import * as fs from 'node:fs';
@@ -10,14 +13,25 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { unpackEach, readRange, type Entry } from './bundle';
-import { SAFE_NAME, SAFE_SLUG, validKey } from './list';
+import { SAFE_NAME, SAFE_SLUG, validKey, isRewritable } from './list';
+import { keepAside } from './aside';
+import { versionOf, type Lineage } from './lineage';
 import { isHelperHeader } from './helper-header';
 import { nativeStoreSlug } from '../../slug-encoding';
 import type { RuntimeKind } from '../store/chain';
 
 /** Where one chat's files go on THIS device. `id`: the id of this device's own file for the chat; `folder`: the project folder that file is (or will be) in. */
 export interface Where { runtime: RuntimeKind; id: string; root: string; folder: string }
-export interface Applied { placed: string[]; same: string[]; aside: string[]; failed: string[] }
+export interface Applied { placed: string[]; same: string[]; aside: string[]; failed: string[]; busy: string[] }
+export interface Placing {
+  chat: string; aside: string; lineage: Lineage;
+  /** Who ran the chat last, when the two copies of a rewritten file were both changed. Neither: not known, so ours stays and the question stays open. */
+  theirsWins: boolean; oursWins: boolean;
+  /** Is this device's own program for the chat running right now? */
+  running(): boolean;
+  /** Test seam: between keeping our copy aside and replacing it. */
+  beforeReplace?: () => void;
+}
 
 /** The folder a helper's files are in: where its own conversation file already is. */
 async function helperFolder(w: Where, child: string, made: Map<string, string>): Promise<string> {
@@ -28,6 +42,17 @@ async function helperFolder(w: Where, child: string, made: Map<string, string>):
   return path.join(w.root, w.folder);
 }
 
+/** A side file's place: where this device already has it (some are under another project folder than the chat's file), else beside the chat's file. */
+async function sidePlace(w: Where, rest: string[]): Promise<string> {
+  const usual = path.join(w.root, w.folder, w.id, ...rest);
+  if (fs.existsSync(usual)) return usual;
+  for (const d of await fsp.readdir(w.root, { withFileTypes: true }).catch(() => [] as fs.Dirent[] /* benign: none yet */)) {
+    const other = path.join(w.root, d.name, w.id, ...rest);
+    if (d.isDirectory() && fs.existsSync(other)) return other;
+  }
+  return usual;
+}
+
 /** The file a key names here, and the folder below which every part of the way must be a real folder (never a link). Null: not a name this device takes. */
 async function placeOf(w: Where, key: string, head: () => Promise<Buffer>, made: Map<string, string>): Promise<{ file: string; base: string } | null> {
   if (!validKey(w.runtime, key) || !SAFE_NAME.test(w.id) || !SAFE_SLUG(w.folder)) return null;
@@ -35,7 +60,7 @@ async function placeOf(w: Where, key: string, head: () => Promise<Buffer>, made:
   const project = path.join(w.root, w.folder);
   if (w.runtime === 'claude-code') {
     const claude = path.dirname(w.root);
-    if (area === 'side') return { file: path.join(project, w.id, ...rest), base: w.root };
+    if (area === 'side') return { file: await sidePlace(w, rest), base: w.root };
     if (area === 'task') return { file: path.join(claude, 'tasks', w.id, name), base: claude };
     return { file: path.join(claude, 'plans', name), base: claude };
   }
@@ -87,14 +112,45 @@ async function shaOfFile(file: string, length: number): Promise<string> {
   return h.digest('hex');
 }
 
-/** Keep theirs where nothing reads it. */
-async function setAside(temp: string, aside: string, name: string, sha: string): Promise<void> {
-  await fsp.mkdir(aside, { recursive: true, mode: 0o700 });
-  const keep = path.join(aside, `${sha.slice(0, 16)}-${name}`);
-  if (await statOrNull(keep)) await fsp.rm(temp, { force: true }); else await fsp.rename(temp, keep).catch(async () => { await fsp.copyFile(temp, keep); await fsp.rm(temp, { force: true }); });
+/** Put `temp` in our file's place, keeping ours aside first when asked (a file that only grows needs no copy: the new one holds all of it). `have`: what ours was when it was compared. */
+async function replace(to: string, temp: string, have: fs.Stats, o: Placing, keep?: { key: string; version: string }): Promise<'placed' | 'failed' | 'busy'> {
+  if (o.running()) return 'busy';
+  if (keep) { await keepAside(to, o.aside, keep.key, path.basename(to), keep.version); o.beforeReplace?.(); }
+  // WHY looked at again right before the swap: a session may have started, or written to our file, while theirs was being copied
+  const now = await statOrNull(to);
+  if (o.running()) return 'busy';
+  if (now?.size !== have.size || now.mtimeMs !== have.mtimeMs) return 'failed';
+  // DESTRUCTIVE-OK(kept-aside-replace): our copy was just copied aside, or the new file begins with all of it; the rename swaps the file in one step
+  await fsp.rename(temp, to);
+  return 'placed';
 }
 
-async function one(w: Where, e: Entry, aside: string, made: Map<string, string>): Promise<'placed' | 'same' | 'aside' | 'failed'> {
+/** Is theirs (complete, checked, in `temp`) to take the place of our rewritten file? */
+async function rewritten(to: string, temp: string, have: fs.Stats | null, e: Entry, o: Placing): Promise<'placed' | 'same' | 'aside' | 'failed' | 'busy'> {
+  const theirs = versionOf(e.key, await fsp.readFile(temp));
+  if (!have) {
+    await fsp.rename(temp, to);
+    await o.lineage.adopt(o.chat, e.key, theirs, e.past);
+    return 'placed';
+  }
+  const ours = versionOf(e.key, await fsp.readFile(to));
+  const mine = await o.lineage.observe(o.chat, e.key, ours);
+  if (ours === theirs) { await o.lineage.adopt(o.chat, e.key, ours, e.past); return 'same'; }
+  const weAreOlder = e.past.includes(ours); const theyAreOlder = mine.includes(theirs);
+  // ours moved on from theirs: nothing of theirs is new, so nothing is kept
+  if (theyAreOlder && !weAreOlder) { await o.lineage.settle(o.chat, e.key, ours, [theirs, ...e.past]); return 'same'; }
+  // both changed (or a file went back and forth so that neither is clearly newer): the device that ran the chat last decides
+  if (!(weAreOlder && !theyAreOlder) && !o.theirsWins) {
+    await keepAside(temp, o.aside, e.key, path.basename(to), theirs);
+    if (o.oursWins) await o.lineage.settle(o.chat, e.key, ours, [theirs, ...e.past]);
+    return 'aside';
+  }
+  const done = await replace(to, temp, have, o, { key: e.key, version: ours });
+  if (done === 'placed') await o.lineage.adopt(o.chat, e.key, theirs, [ours, ...e.past]);
+  return done;
+}
+
+async function one(w: Where, e: Entry, o: Placing, made: Map<string, string>): Promise<'placed' | 'same' | 'aside' | 'failed' | 'busy'> {
   const head = async (): Promise<Buffer> => {
     const parts: Buffer[] = []; let size = 0; let done = false;
     if (e.from > 0) return Buffer.alloc(0);       // (a tail has no header; a helper's folder is then the one it is already in)
@@ -108,9 +164,11 @@ async function one(w: Where, e: Entry, aside: string, made: Map<string, string>)
   if (have && !have.isFile()) return 'failed';
   if (e.from > (have?.size ?? 0)) return 'failed';
   const theirs = await e.sha();
-  const ours = have ? await shaOfFile(to.file, have.size) : null;
+  const rewrite = isRewritable(e.key);
+  if (rewrite && e.from !== 0) return 'failed';
+  const ours = have && !rewrite ? await shaOfFile(to.file, have.size) : null;
   // nothing new: not even copied
-  if (have && e.len === 0 && e.from === have.size && ours === theirs) return 'same';
+  if (!rewrite && have && e.len === 0 && e.from === have.size && ours === theirs) return 'same';
   // WHY a leading dot and no ordinary ending: nothing lists, feeds or reads it while it is being written
   const temp = path.join(path.dirname(to.file), `.${path.basename(to.file)}.yc-${randomBytes(6).toString('hex')}`);
   try {
@@ -134,24 +192,22 @@ async function one(w: Where, e: Entry, aside: string, made: Map<string, string>)
       await fsp.writeFile(temp, bytes); digest = createHash('sha256').update(bytes).digest('hex');
       upToOurs = have && bytes.length >= have.size ? createHash('sha256').update(bytes.subarray(0, have.size)).digest('hex') : null; size = bytes.length;
     }
+    if (rewrite) return await rewritten(to.file, temp, have, e, o);
     // theirs is ours, or only the first part of ours: nothing of theirs would be lost, so nothing is kept
     if (have && size <= have.size && (size === have.size ? ours : await shaOfFile(to.file, size)) === digest) return 'same';
-    if (have && !(size >= have.size && upToOurs === ours) && !(have.size === 0)) { await setAside(temp, aside, path.basename(to.file), digest); return 'aside'; }
-    // WHY looked at again right before the swap: a session may have written to our file while theirs was being copied
-    const now = await statOrNull(to.file);
-    if ((now?.size ?? -1) !== (have?.size ?? -1) || (now?.mtimeMs ?? -1) !== (have?.mtimeMs ?? -1)) return 'failed';
-    // DESTRUCTIVE-OK(prefix-replace): the new file begins with every byte of the old one (checked above), or there was none
+    if (have && !(size >= have.size && upToOurs === ours) && have.size !== 0) { await keepAside(temp, o.aside, e.key, path.basename(to.file), digest.slice(0, 16)); return 'aside'; }
+    if (have) return await replace(to.file, temp, have, o);
     await fsp.rename(temp, to.file);
     return 'placed';
   } finally { await fsp.rm(temp, { force: true }); }
 }
 
-export async function applyBundle(bundle: string, where: Where, aside: string): Promise<Applied> {
-  const out: Applied = { placed: [], same: [], aside: [], failed: [] };
+export async function applyBundle(bundle: string, where: Where, o: Placing): Promise<Applied> {
+  const out: Applied = { placed: [], same: [], aside: [], failed: [], busy: [] };
   const made = new Map<string, string>();
   await unpackEach(bundle, async (e) => {
     // one file that cannot be written must not stop the others; it is asked for again later
-    const r = await one(where, e, aside, made).catch(() => 'failed' as const);
+    const r = await one(where, e, o, made).catch(() => 'failed' as const);
     out[r].push(e.key);
     await new Promise<void>((done) => setImmediate(done));
   });

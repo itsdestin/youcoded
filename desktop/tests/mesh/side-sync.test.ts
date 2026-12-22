@@ -17,7 +17,7 @@ function world() {
   const device = (hex: string, h: Home, o: Partial<SideFilesOptions> = {}): SideFiles => {
     const s = new SideFiles({
       dir: tmp('side-dev-'), roots: h.roots, self: hex, link: l.link(hex), isMember: () => true, online: (d) => !l.off.has(d), nameOf: (d) => (d === A_HEX ? 'Desktop' : 'Laptop'),
-      phone: false, superHost: () => null, chats: async () => chats, fileFor: async () => null, folderFor: async () => PROJECT, pauseMs: 0, client: { askWaitMs: 100, askTries: 3, pieceWaitMs: 100, pieceTries: 2, chunkBytes: 256 * 1024 }, ...o,
+      phone: false, superHost: () => null, running: () => false, chats: async () => chats, fileFor: async () => null, folderFor: async () => PROJECT, pauseMs: 0, client: { askWaitMs: 100, askTries: 3, pieceWaitMs: 100, pieceTries: 2, chunkBytes: 256 * 1024 }, ...o,
     });
     open.push(s); l.ends.set(hex, (f) => s.onFrame(f)); return s;
   };
@@ -28,11 +28,11 @@ const side = (h: Home, rel: string): string => path.join(h.projects, PROJECT, CC
 const task = (h: Home): string => path.join(h.claude, 'tasks', CC_ID, '1.json');
 
 describe('when side files are asked for', () => {
-  it('a computer takes a recent chat after a reply and only the new part after the next; to-do lists wait for the chat to be opened or moved', async () => {
+  it('a computer takes a recent chat after a reply and only the new part after the next, to-do lists included', async () => {
     const w = world(); const B = w.device(B_HEX, w.b);
     await B.sweep();
     expect(fs.readFileSync(side(w.b, 'subagents/agent-a1.jsonl'), 'utf8')).toBe('{"a":1}\n');
-    expect(fs.existsSync(task(w.b))).toBe(false);
+    expect(fs.existsSync(task(w.b))).toBe(true);
     expect((await B.status(CC_CHAT)).state).toBe('here');
     const before = w.l.bytes;
     await B.sweep();                                   // nothing new was said: nothing is asked
@@ -110,8 +110,8 @@ describe('when side files are asked for', () => {
     w.chats.splice(0, 1, { chat: NATIVE_CHAT, host: A_HEX, stamp: '1', lastUsedMs: 0 });
     const C_HEX = Buffer.alloc(16, 3).toString('hex');
     w.device(A_HEX, na); const S = w.device(B_HEX, kept, { superHost: () => B_HEX });
-    await S.sweep();                                   // no to-do style notes are taken in the background
-    expect(fs.existsSync(path.join(kept.sessions, PROJECT, 'parent-1.delegations.json'))).toBe(false);
+    await S.sweep();                                   // the helper records come too
+    expect(fs.existsSync(path.join(kept.sessions, PROJECT, 'parent-1.delegations.json'))).toBe(true);
     w.l.off.add(A_HEX);
     const C = w.device(C_HEX, late);
     expect((await C.fetchSideFiles(NATIVE_CHAT, B_HEX)).ok).toBe(true);

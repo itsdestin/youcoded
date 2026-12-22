@@ -4,9 +4,13 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { listSide } from '../../src/main/mesh/side-files/list';
 import { packBundle } from '../../src/main/mesh/side-files/bundle';
-import { applyBundle, type Where } from '../../src/main/mesh/side-files/apply';
+import { applyBundle, type Placing, type Where } from '../../src/main/mesh/side-files/apply';
+import { Lineage } from '../../src/main/mesh/side-files/lineage';
 import { CC_CHAT, CC_ID, NATIVE_CHAT, PROJECT, claudeChat, home, nativeChat, put, type Home } from './side-kit';
 import { tmp } from './helpers';
+
+/** A device that has settled nothing before, and did not run the chat last. */
+const placing = (chat: string, aside = tmp('side-aside-')): Placing => ({ chat, aside, lineage: new Lineage(tmp('side-lineage-')), theirsWins: false, oursWins: false, running: () => false });
 
 /** Pack everything of a chat on `from` and place it on `to`. */
 async function carry(from: Home, to: Home, chat: string, o: { where?: Partial<Where>; aside?: string } = {}) {
@@ -15,7 +19,7 @@ async function carry(from: Home, to: Home, chat: string, o: { where?: Partial<Wh
   await packBundle(list, [...list.keys()].map((key) => ({ key, have: 0, sha: '' })), file, new AbortController().signal);
   const native = chat.startsWith('native:');
   const where: Where = { runtime: native ? 'native' : 'claude-code', id: native ? 'parent-1' : CC_ID, root: native ? to.sessions : to.projects, folder: PROJECT, ...o.where };
-  return applyBundle(file, where, o.aside ?? tmp('side-aside-'));
+  return applyBundle(file, where, placing(chat, o.aside));
 }
 const read = (f: string): string => fs.readFileSync(f, 'utf8');
 const all = (dir: string): string[] => (fs.existsSync(dir) ? (fs.readdirSync(dir, { recursive: true }) as string[]).filter((n) => fs.statSync(path.join(dir, n)).isFile()).sort() : []);
@@ -83,7 +87,7 @@ describe('placing side files', () => {
     const entry = (k: string): string => `${JSON.stringify({ k, from: 0, len: bytes.length })}\n${bytes}${JSON.stringify({ sha })}\n`;
     fs.writeFileSync(file, `YCSIDE1\n${entry('side/../../x')}${entry('own/../x.json')}${entry('helper/victim.jsonl')}${entry('helper/new.jsonl')}`);
     const before = all(n.dir);
-    const bad = await applyBundle(file, { runtime: 'native', id: 'parent-1', root: n.sessions, folder: PROJECT }, tmp('side-aside-'));
+    const bad = await applyBundle(file, { runtime: 'native', id: 'parent-1', root: n.sessions, folder: PROJECT }, placing(NATIVE_CHAT));
     expect(bad.failed.length).toBe(4);
     expect(all(n.dir)).toEqual(before);
   });

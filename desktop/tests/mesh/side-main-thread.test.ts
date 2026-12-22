@@ -18,7 +18,7 @@ describe('a large fetch', () => {
     const each = Math.floor((MB * 1024 * 1024) / FILES);
     for (let i = 0; i < FILES; i++) put(a.projects, `${PROJECT}/${CC_ID}/tool-results/r${i}.txt`, Buffer.alloc(each, i % 251));
     const device = (hex: string, h: Home): SideFiles => {
-      const o: SideFilesOptions = { dir: tmp('side-perf-'), roots: h.roots, self: hex, link: l.link(hex), isMember: () => true, online: () => true, nameOf: () => 'x', phone: false, superHost: () => null, chats: async () => [], fileFor: async () => null, folderFor: async () => PROJECT };
+      const o: SideFilesOptions = { dir: tmp('side-perf-'), roots: h.roots, self: hex, link: l.link(hex), isMember: () => true, online: () => true, nameOf: () => 'x', phone: false, superHost: () => null, running: () => false, chats: async () => [], fileFor: async () => null, folderFor: async () => PROJECT };
       const s = new SideFiles(o); open.push(s); l.ends.set(hex, (f) => s.onFrame(f)); return s;
     };
     device(A_HEX, a); const B = device(B_HEX, b);
