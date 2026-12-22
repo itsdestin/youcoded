@@ -16,7 +16,9 @@ export type PageHome =
 export type PageIcon =
   | 'page' | 'timer' | 'notes' | 'paint' | 'chart' | 'calendar' | 'list' | 'game' | 'money'
   // Built-in pages only.
-  | 'office';
+  | 'office'
+  // The built-in Automations page (pages-finish step 4).
+  | 'automation';
 
 /** The built-in Office page's id. Stable, so a pin syncs like any page's. */
 export const OFFICE_PAGE_ID = 'builtin:office';
@@ -27,12 +29,39 @@ export const OFFICE_PAGE_SUMMARY: PageSummary = {
   icon: 'office', home: { kind: 'builtin' }, pinned: false, updatedAt: '2026-09-28T00:00:00Z', htmlStamp: 0,
 };
 
+/** The built-in Automations page (pages-finish step 4, Q-home: "the main area could probably be a
+ *  built-in page"). Its body is the app's own Automations view, like Office's.
+ * Same id as automation-types.ts's. */
+export const AUTOMATIONS_PAGE_SUMMARY: PageSummary = {
+  id: 'builtin:automations', name: 'Automations', description: 'Jobs that run for you on a schedule, when something happens, or from a button.',
+  icon: 'automation', home: { kind: 'builtin' }, pinned: false, updatedAt: '2026-11-06T00:00:00Z', htmlStamp: 0,
+};
+
 // Connections: everything a page reaches outside its frame is listed here and approved once; anything unlisted is
 // blocked. `lookup` sends look-ups only and blocks the rest; never word it "read-only" or "safe" for an outside service.
 /** The word a service expects before a key in a header. */
 export type KeyScheme = 'bearer' | 'token' | 'none';
 
 export type PageAccess = 'lookup' | 'full';
+
+/** One thing a service recipe lets a page do: a method on a path (and everything
+ *  under it, at a `/` boundary), with the plain words the approval card shows. */
+export interface PageAllowRule {
+  /** An HTTP method in capitals. Any method a service uses (a calendar server's
+   *  PROPFIND and REPORT too) except CONNECT, TRACE and TRACK. */
+  method: string;
+  path: string;
+  does: string;
+}
+
+/** One value of a multi-part sign-in, and where main attaches it. `basic-user` and
+ *  `basic-password` together become an `Authorization: Basic …` header. */
+export interface PageKeyPart {
+  id: string; label: string; hint?: string; secret?: boolean;
+  in: 'header' | 'query' | 'basic-user' | 'basic-password';
+  /** The header or query-parameter name, for `header` / `query`. */
+  param?: string;
+}
 
 export type PageConnection =
   /** YouCoded's own service, as the signed-in person. */
@@ -52,9 +81,19 @@ export type PageConnection =
       keyParam?: string;
       /** Absent: "Bearer" for an Authorization header, nothing for any other. */
       keyScheme?: KeyScheme;
+      /** A service recipe's exact list of what the page may do there (pages-finish
+       *  step 1, technical design §2). When present, main allows ONLY these method +
+       *  path pairs and the approval card lists their `does` words instead of the
+       *  general "look up and change things" sentence. */
+      allow?: PageAllowRule[];
+      /** A sign-in made of several values (an Apple ID and an app password): one
+       *  named box each on the key step, saved together as the one key, each
+       *  attached where `in` says. Absent: a single pasted key. */
+      parts?: PageKeyPart[];
     }
-  /** Public information: an approved address, nothing secret. */
-  | { id: string; kind: 'public'; address: string }
+  /** Public information: an approved address, nothing secret. `allow` narrows
+   *  it to named paths, like a key recipe's. */
+  | { id: string; kind: 'public'; address: string; allow?: PageAllowRule[] }
   /** The GitHub sign-in the app already holds. */
   | { id: string; kind: 'github'; access: PageAccess }
   /** The whole internet: its own blunt approval, never combined with a key or sign-in on the same page. */
@@ -83,6 +122,11 @@ export type PageConnection =
       socketHello?: string;
       // The device profile (the four fields below): read from the approved manifest, never chosen by a page, and all
       // in the approval fingerprint.
+      /** How the device's socket messages are shaped. Absent: JSON objects named by a `type` field, as Home Assistant
+       *  speaks. `text`: plain text, checked by its start against the deny list. */
+      socketFormat?: 'json' | 'text';
+      /** The JSON field that names a message (absent: `type`). */
+      socketTypeField?: string;
       /** The reply TYPE that means "logged in" (Home Assistant: `auth_ok`). */
       socketReady?: string;
       /** The reply TYPE that means "wrong key" (`auth_invalid`). */
@@ -103,9 +147,67 @@ export type PageConnection =
    *  `full` also sets tags, notes and pinned/complete (widening re-asks). Never what was said in a chat.
    *  `scope` is what the card says: every chat, named projects, or one tag. */
   | { id: string; kind: 'chats'; access: PageAccess; scope: PageChatScope }
-  /** A program in the page's own folder, run with the person's full account access. Its approval follows the program
-   *  file, not page.html: an edited program asks again. `file` never leaves the page's folder. */
-  | { id: string; kind: 'program'; file: string };
+  /** A program kept in the page's own folder, run on this computer with the
+   *  person's full account access (Pages scope §9, spec 2026-10-16). WHY its
+   *  approval follows the program file, not page.html: what runs is the
+   *  program, so an edited program must ask again and an edited page need not.
+   *  `file` is relative to the page's folder and never leaves it. */
+  | { id: string; kind: 'program'; file: string }
+  /** The person's files (pages-finish step 2; deck 1 Q-filepick + note). Four levels,
+   *  narrowest first — a page asks for the least that does the job:
+   *    pick     — a file the person chooses each time in the Open / Save window;
+   *    remember — files picked once and reopened later without asking;
+   *    folder   — everything inside ONE folder the person chooses on the card;
+   *    all      — any file the person's account can reach (the blunt line).
+   *  `access` keeps reading and changing apart (Destin: "read/write distinct").
+   *  `types`: the file endings the page works with (`.csv`), shown on the Open window.
+   *  YouCoded does every read and write; the page never holds a path. */
+  | { id: string; kind: 'files'; level: PageFileLevel; access: PageFileAccess; types?: string[] };
+
+export type PageFileLevel = 'pick' | 'remember' | 'folder' | 'all';
+
+/** One row of YouCoded's own file chooser (a page used from a phone's browser):
+ *  a folder or a file in a folder under the computer's home, never a password or
+ *  key file. */
+export interface PageFileEntry {
+  name: string; kind: 'folder' | 'file'; size?: number;
+  /** When it last changed (ISO). */
+  modified?: string;
+  /** A small picture of the file (a data: link), for pictures only — made on the
+   *  computer, so the phone never downloads the full file to show a tile. */
+  thumb?: string;
+}
+export type PageFileAccess = 'read' | 'write' | 'readwrite';
+
+/** What a page may ask of `youcoded.files` (pages-finish step 2, design §3). Paths are
+ *  relative to the approved folder (`folder` level) or `~/`-relative (`all` level); a
+ *  page never sees a full path. `data` is text, or base64 when `encoding` says so. */
+export type PageFilesRequest =
+  | { op: 'pick'; types?: string[]; multiple?: boolean }
+  | { op: 'saveAs'; suggestedName: string; types?: string[]; data?: string; encoding?: PageFileEncoding }
+  /** A phone's answer from YouCoded's own chooser to an `ask` main handed out. */
+  | { op: 'choose'; ask: string; folder: string; file: string; data?: string; encoding?: PageFileEncoding }
+  | { op: 'cancel'; ask: string }
+  | { op: 'read'; handle: string; as?: PageFileEncoding }
+  | { op: 'save'; handle: string; data: string; encoding?: PageFileEncoding }
+  | { op: 'recent' }
+  | { op: 'list'; path: string }
+  | { op: 'readPath'; path: string; as?: PageFileEncoding }
+  | { op: 'writePath'; path: string; data: string; encoding?: PageFileEncoding; replace?: boolean }
+  | { op: 'remove'; path: string }
+  | { op: 'makeFolder'; path: string }
+  /** The host closed or switched the page: its picked files are let go. */
+  | { op: 'close' };
+export type PageFileEncoding = 'text' | 'base64';
+/** A file the page may use again by its handle, never by its path. */
+export interface PageFileHandle { handle: string; name: string; size: number; modified?: string }
+export type PageFilesResult =
+  | { ok: true; op: PageFilesRequest['op']; files?: PageFileHandle[]; data?: string; encoding?: PageFileEncoding; entries?: PageFileEntry[]; more?: boolean;
+      /** On a phone: main cannot show an Open/Save window there, so the host shows
+       *  YouCoded's chooser for this ask and answers with `choose` or `cancel`. */
+      ask?: { id: string; kind: 'open' | 'save'; types?: string[]; suggestedName?: string; multiple?: boolean } }
+  | { ok: false; op: PageFilesRequest['op']; code: PageFilesRefusal; message: string };
+export type PageFilesRefusal = 'NOT_ALLOWED' | 'CANCELLED' | 'TOO_BIG' | 'REFUSED' | 'TOO_MANY' | 'UNSUPPORTED' | 'BAD_REQUEST' | 'FAILED';
 
 /** Which chats a `chats` connection covers. */
 export type PageChatScope = { all: true } | { projects: string[] } | { tag: string };
@@ -272,6 +374,12 @@ export interface VideoProfile {
   answer: string;
   candidate: string;
   failed: string;
+  /** What the camera offer receives (pages-finish step 1b). Absent: audio and video,
+   *  which is what Home Assistant's Nest cameras require. */
+  tracks?: Array<'audio' | 'video'>;
+  /** The data channel the offer opens: a name, or false for none. Absent:
+   *  `dataSendChannel`, the exact name Nest refuses an offer without. */
+  dataChannel?: string | false;
 }
 
 /** A connection as the person sees it on one page. */
@@ -280,6 +388,11 @@ export type PageConnectionStatus = PageConnection & {
   approved: boolean;
   /** `key` and `device`: a key for this service is already saved. Keys are kept per service AND address. */
   savedKey?: boolean;
+  /** `files` at `folder` level: the folder the person chose on the card, as they
+   *  see it (`~/Pictures/Family`). Absent until chosen. */
+  folder?: string;
+  /** `files` at `remember` level: the files remembered so far, by display name. */
+  remembered?: Array<{ id: string; name: string }>;
 };
 
 /** Freshness of a connected page, shown in the band. `at` is null before the first successful update. */
@@ -331,7 +444,15 @@ export type PageFetchResult =
  *  recorded). */
 export type PageApproveResult =
   | { ok: true; pages: PageSummary[] }
-  | { ok: false; message: string };
+  /** `reason` is set for the two program refusals decided in main: a page from elsewhere needs the tick
+   *  (`ACK_REQUIRED`), and a phone never allows a program (`PROGRAMS_COMPUTER_ONLY`). */
+  | { ok: false; message: string; reason?: 'ACK_REQUIRED' | 'PROGRAMS_COMPUTER_ONLY' };
+
+/** Opening a website for a page: the fresh list either way (a remembered site may
+ *  have been recorded), and the reason when the address could not be opened. */
+export type PageOpenResult =
+  | { ok: true; pages: PageSummary[] }
+  | { ok: false; message: string; pages: PageSummary[] };
 
 export interface PageSummary {
   /** `personal:<slug>` or `project:<project name>:<slug>`: the same on every device, so a synced pin matches. */
@@ -355,6 +476,13 @@ export interface PageSummary {
   refresh?: PageRefreshState;
   /** The page's code is not the approved code (its connections are). It still reaches only what was allowed. */
   codeChanged?: boolean;
+  /** DESIGN STAGE (pages-finish step 1, deck 1 Q-popups): sites the person said
+   *  this page may open in the browser without asking. A link to any other site
+   *  that the page cannot already reach shows "Open this website?" first. */
+  openSites?: string[];
+  /** The page came from someone else (an added shared page, or a copy made from one). Its program asks for a tick before it may run.
+   *  Present only when it has a program line, because that is the only time the answer is needed. */
+  foreign?: true;
 }
 
 /** A page's working version, ready to show. `html` is a complete document;
@@ -428,11 +556,45 @@ export interface PagesBridge {
    *  `device` connection id, or 'saved' to use the one already kept.
    *  `addresses` carries the address the person allowed per `device` id; main
    *  re-checks it is a home address before recording anything. */
-  approve?: (id: string, keys: Record<string, string>, addresses?: Record<string, string>) => Promise<PageApproveResult>;
+  /** `folders`: per `files`/`folder` line, the folder token the person chose with
+   *  `chooseFolder` (pages-finish step 2) — main records what it stands for. */
+  approve?: (id: string, keys: Record<string, string>, addresses?: Record<string, string>, folders?: Record<string, string>, acknowledgedPrograms?: string[]) => Promise<PageApproveResult>;
+  /** A page's file call (`youcoded.files`, pages-finish step 2). Main checks the
+   *  approved files line for the op's level and access on every call. */
+  files?: (id: string, req: PageFilesRequest) => Promise<PageFilesResult>;
+  /** The computer's own Choose
+   *  folder window. Answers a token main keeps the real path behind, and the folder
+   *  as the person reads it (`~/Pictures/Family`). Desktop only. */
+  chooseFolder?: () => Promise<{ ok: true; token: string; display: string } | { ok: false; message?: string }>;
+  /** One folder of the computer, under its home, for YouCoded's own file chooser on a
+   *  phone (`folder` is `Documents/Budgets`; '' is home). Answered only while that page
+   *  has an `ask` waiting for this same screen. Password and key files are never listed. */
+  listFolder?: (id: string, ask: string, folder: string) => Promise<{ ok: true; entries: PageFileEntry[] } | { ok: false; message: string }>;
+  /** Change the folder an approved folder line
+   *  reaches, from Page settings. */
+  setFolder?: (id: string, connectionId: string, token: string) => Promise<PageSummary[]>;
+  /** Forget one remembered file; the page must
+   *  ask for it again. */
+  forgetFile?: (id: string, connectionId: string, fileId: string) => Promise<PageSummary[]>;
   /** Stops future use of one connection; the page asks again next time. */
   removeConnection?: (id: string, connectionId: string) => Promise<PageSummary[]>;
+  /** Opens `url` in the browser for the page (main re-checks it); `remember` adds
+   *  its site to the page's `openSites`; `open: false` only records — the asking
+   *  screen (a phone's own browser) opens the address itself. */
+  openWebsite?: (id: string, url: string, remember: boolean, open: boolean) => Promise<PageOpenResult>;
+  /** Deletes the page with its earlier versions and its own list of chats (Page settings → Delete page), and the
+   *  linked automations named in `deleteAutomations`; the other linked automations stay and lose the link. The
+   *  conversations themselves stay in Resume (Destin, step 4 after-build deck, Q-chats: the warning says so). */
+  deletePage?: (id: string, deleteAutomations: string[]) => Promise<PageSummary[]>;
+  /** Takes a site back off `openSites`, so links to it ask again. */
+  forgetOpenSite?: (id: string, site: string) => Promise<PageSummary[]>;
   /** Fetch fresh information now (the band's refresh button). */
   refresh?: (id: string) => Promise<PageSummary[]>;
+  /** The page's assistant (pages-finish step 3): its chats, the one used last first. */
+  assistantChats?: (id: string) => Promise<PageAssistantChat[]>;
+  /** The page's earlier versions, newest first, and Put back. */
+  versions?: (id: string) => Promise<PageVersionsAnswer>;
+  restoreVersion?: (id: string, at: number) => Promise<PageVersionsAnswer>;
   savedKeys?: () => Promise<SavedPageKey[]>;
   /** Both parts, because a key is identified by service AND address. */
   deleteSavedKey?: (service: string, address: string) => Promise<SavedPageKey[]>;
@@ -463,3 +625,33 @@ export interface PagesBridge {
 
 /** Pinned pages shown in the header; small because packSessions() competes for that width. */
 export const MAX_PINNED_PAGES = 4;
+
+// ── The page's assistant (pages-finish step 3; build design docs/active/specs/2026-11-05-pages-step3-build.md) ──
+
+/** One chat that belongs to a page, newest first in `pages:assistant-chats`. `conversationId` is the saved
+ *  conversation (what Resume reopens); `live` is true while its program runs, with `sessionId` its id. */
+export interface PageAssistantChat {
+  pageId: string;
+  conversationId?: string;
+  sessionId?: string;
+  live: boolean;
+  provider: 'claude' | 'native';
+  cwd: string;
+  startedAt: number;
+  usedAt: number;
+}
+
+/** What changed between a version and the one after it (or now). */
+export type PageVersionChange = 'page' | 'data' | 'both';
+
+/** The page as it was before one request in its chat (Undo round, deck step3f: Destin picked "versions" and
+ *  "it should just work like any other typical version history menu"). `at` is its id. */
+export interface PageVersion {
+  at: number;
+  /** The request that came next, or "Before putting back …" for one saved by Put back. */
+  label: string;
+  /** What is different in the state after it; null when nothing is (it equals now). */
+  change: PageVersionChange | null;
+}
+
+export type PageVersionsAnswer = { ok: true; versions: PageVersion[] } | { ok: false; message: string };
