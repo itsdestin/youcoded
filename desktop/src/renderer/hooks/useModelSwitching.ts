@@ -5,6 +5,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { MODELS, type ModelAlias } from '../components/StatusBar';
 import { supportsAliasCycling } from '../components/model-chip';
 import { isTypingTarget } from '../utils/is-typing-target';
+import { usePopupOpen } from './use-esc-close';
 import { isPlaceholderModelId, claudeAliasForModelId } from '../../shared/model-ids';
 import { useActiveSessionModel } from './useActiveSessionModel';
 import { announce } from '../utils/announce';
@@ -70,10 +71,12 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
     return switchSessionModel(sessionId, alias, true);
   }, [sessionId, switchSessionModel]);
 
+  // With a popup open the key is the popup's (Space presses its button), not the hidden chat's.
+  const popupOpen = usePopupOpen();
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       // Shift+Space is ordinary typing in a text box.
-      if (isTypingTarget(e.target as Element)) return;
+      if (isTypingTarget(e.target as Element) || popupOpen()) return;
       if (e.shiftKey && e.key === ' ') {
         e.preventDefault();
         cycleModelRef.current?.();
@@ -81,7 +84,7 @@ export function useModelSwitching({ sessionId, sessions, sessionModels, currentM
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
-  }, []);
+  }, [popupOpen]);
 
   // Verify against the transcript.
   useEffect(() => {

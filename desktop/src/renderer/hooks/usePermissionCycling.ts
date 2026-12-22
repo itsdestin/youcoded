@@ -2,6 +2,7 @@ import { NATIVE_MODES } from '../state/session-registry';
 import { useEffect, useRef, useCallback } from 'react';
 import { type ModelAlias } from '../components/StatusBar';
 import { isTypingTarget } from '../utils/is-typing-target';
+import { usePopupOpen } from './use-esc-close';
 import { isClaudeCode } from '../../shared/session-capabilities';
 import { useChatStore } from '../state/chat-context';
 import { sendBlock } from '../state/pty-input-gate';
@@ -57,6 +58,9 @@ export function usePermissionCycling({ sessionId, registry, currentModel, canByp
     await apply();
   }, [sessionId, currentNativeMode, gateFullAuto, cycleNativeNow]);
 
+  // With a popup open the key is the popup's (Shift+Tab moves focus back), not the hidden chat's.
+  const popupOpen = usePopupOpen();
+
   // Shift+Tab in chat view (terminal view sends it to the PTY itself).
   const cyclePermissionRef = useRef<(() => void) | null>(null);
   const cyclePermission = useCallback(() => {
@@ -95,7 +99,7 @@ export function usePermissionCycling({ sessionId, registry, currentModel, canByp
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       // Shift+Tab in a text editor is outdent.
-      if (isTypingTarget(e.target as Element)) return;
+      if (isTypingTarget(e.target as Element) || popupOpen()) return;
       if (e.shiftKey && e.key === 'Tab') {
         e.preventDefault();
         cyclePermissionRef.current?.();
@@ -103,7 +107,7 @@ export function usePermissionCycling({ sessionId, registry, currentModel, canByp
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
-  }, []);
+  }, [popupOpen]);
 
   return { gateSkip, skipWarning, gateFullAuto, fullAutoWarning, gateAgyAuto, agyAutoWarning, cycleNativePermission, cyclePermission };
 }
