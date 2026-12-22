@@ -20,7 +20,7 @@ import { getNativeStartup } from './native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
 import { reportSendFailure } from './native-send-copy';
 import { raiseNotice } from './raise-notice';
-import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
+import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX, attachmentGone } from '../utils/notice-words';
 import { announce } from '../utils/announce';
 import { isClaudeCode, sendsThroughNativeChannel } from '../../shared/session-capabilities';
 
@@ -148,7 +148,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     // A refusal never queued it, so there is nothing to check later: the box or the bubble below holds the words.
     if (result.status === 'rejected') { clearPendingQueueSend(o.sessionId,request); saved=false; }
     throw result.status === 'rejected'
-      ? new QueueSendNotice(CHAT_COULDNT_TAKE_MESSAGE, false)
+      ? new QueueSendNotice(result.missingFile ? attachmentGone(result.missingFile.split(/[\\/]/).pop()!) : CHAT_COULDNT_TAKE_MESSAGE, false)
       : new QueueSendNotice(MESSAGE_UNSURE, true);
   } catch (error) {
     // A settled failure is already a recovery candidate, even while the notice module loads.

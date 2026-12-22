@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // A Claude Code message the chat could not take must stay somewhere: back in the box, or as a not-sent bubble.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { announce } from '../src/renderer/utils/announce';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 import { sendToClaudeCode, RESTORE_UNSENT_EVENT } from '../src/renderer/state/submit-outgoing';
 import { allPendingQueueSends } from '../src/renderer/state/pending-queue-send';
@@ -42,6 +43,12 @@ describe('a refused queue send', () => {
     await vi.waitFor(() => expect(retained(dispatch)).toHaveLength(1));
     expect(retained(dispatch)[0]).toMatchObject({ note: 'not-sent' });
     expect(allPendingQueueSends()).toHaveLength(0);
+  });
+
+  it('says which attached file is gone', async () => {
+    vi.mocked(announce).mockClear();
+    send(async (_s, a) => (a.kind === 'identity' ? identity : { status: 'rejected', message: 'missing', missingFile: '/home/me/report.pdf' }));
+    await vi.waitFor(() => expect(announce).toHaveBeenCalledWith('Your message wasn\'t sent: "report.pdf" is no longer there.'));
   });
 
   it('an unanswered send stays saved for the later check and draws no second copy', async () => {

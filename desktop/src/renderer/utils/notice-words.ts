@@ -100,6 +100,7 @@ export const SEND_HELD_BACK = {
 /** Names the picture to remove. A replacer function, so `$` in a file name is literal. */
 export const aboutPicture = (words: string, file: string): string => words.replace(/^A picture/, () => file);
 /** Claude Code's queue not ready (retryable): nothing was sent. */
+export const attachmentGone = (file: string): string => `Your message wasn't sent: "${file}" is no longer there.`;
 export const CHAT_NOT_ANSWERING = "Claude Code isn't answering in this chat yet. Your message wasn't sent.";
 /** This device cannot do a live handoff. */
 export const LIVE_HANDOFF_UNAVAILABLE = 'Live handoff is available from a computer or a remote connection to one.';
