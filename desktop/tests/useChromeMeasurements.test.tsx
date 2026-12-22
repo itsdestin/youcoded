@@ -129,6 +129,21 @@ describe('useChromeMeasurements', () => {
     unmount();
   });
 
+  // Chat to Marketplace, switch to a terminal chat, come back: the bar was 0 while hidden and is 0 now, so the observer stays silent.
+  it('publishes a bar that returns at the size it had while hidden', () => {
+    bottomHeight = 80;
+    const { rerender, unmount } = render(<Harness />);
+    const style = document.documentElement.style;
+    onScreen = false;
+    bottomHeight = headerHeight = headerBottom = 0;
+    act(() => { for (const o of observers.filter(x => x.connected)) o.fire(); });
+    onScreen = true;
+    headerHeight = headerBottom = 48;
+    rerender(<Harness view="terminal" />);
+    expect(style.getPropertyValue('--bottom-chrome-height')).toBe('0px');
+    unmount();
+  });
+
   it('keeps inherited chrome vars and observers across session changes, but updates changed geometry and releases on unmount', () => {
     bottomHeight = 80;
     const { rerender, unmount } = render(<Harness />);
