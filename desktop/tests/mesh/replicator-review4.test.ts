@@ -117,8 +117,11 @@ describe('F2: a long move keeps the chat\'s queue and refuses appends by name', 
     release(); world.setStepLimit(undefined); // (the held step has been given up; every later step gets the normal ceiling again)
     await world.elapse(200_000, 10_000, true); store.read = realRead; // (reads stay slow while the second batch waits behind the move)
     expect(refused).toBeGreaterThanOrEqual(1);
-    // WHY the message: if a second move ever starts, the counters and the moves A recorded show which batch started it
-    expect(world.devs.A.rep.counters()['writer-self-fork'], `counters ${JSON.stringify(world.devs.A.rep.counters())} moves ${JSON.stringify(world.devs.A.rep.selfForks().map((f) => ({ from: V.toString('hex').slice(0, 8), to: f.movedTo.toString('hex').slice(0, 8) })))}`).toBe(1); // one move, not several overlapping ones (the second conflicting batch waited behind the first)
+    // WHAT MATTERS is the outcome: exactly one move and one second version. WHY the counter is compared only when no attempt failed (seen on a loaded machine): the 100 ms ceiling also covers the steps INSIDE the move (making the second
+    // version's copy), so the first try can fail; a move that has failed is meant to be asked for again by the next conflicting batch, which counts `writer-self-fork` a second time and still makes one second version.
+    const c = world.devs.A.rep.counters(); const seen = `counters ${JSON.stringify(c)} moves ${JSON.stringify(world.devs.A.rep.selfForks().map((f) => ({ from: V.toString('hex').slice(0, 8), to: f.movedTo.toString('hex').slice(0, 8) })))}`;
+    expect(world.devs.A.rep.selfForks(), seen).toHaveLength(1); expect(world.devs.A.rep.versions(), seen).toHaveLength(2);
+    if (!c['self-fork-retry']) expect(c['writer-self-fork'], seen).toBe(1); // (the second conflicting batch waited behind the first move and asked for nothing)
     const all: string[] = []; for (const n of ['A', 'B']) for (const v of world.devs[n].rep.versions()) all.push(...(await textOf(world, n, v)));
     for (const l of told) expect(all.some((x) => x.includes(l.trim().slice(0, 20)))).toBe(true); // a line that WAS told saved is somewhere
   }, 300_000);
