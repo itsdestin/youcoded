@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { noteSetAside } from './store-file';
 import { mutateFileUnderLock } from './artifacts/cas-write';
 import { getJsonPath, setJsonPath } from './safe-json-path';
 import { log } from './logger';
@@ -17,18 +18,6 @@ type Settings = Record<string, unknown>;
 export function settingsPath(): string {
   // Per call, not at module load: tests stub os.homedir.
   return path.join(os.homedir(), '.claude', 'settings.json');
-}
-
-// A repair is held until a window asks, so the person is told once. Memory only: a relaunch never repeats it.
-let pendingRepairNotice: { backupPath: string } | null = null;
-// One claim per kind of screen, so a phone connecting at start-up cannot use up the computer window's notice.
-const repairNoticeTaken = { window: false, remote: false };
-
-/** The one-time "your settings file was replaced" fact, handed out once per kind of screen; null when nothing was repaired or that kind already took it. */
-export function takeSettingsRepairNotice(kind: 'window' | 'remote' = 'window'): { backupPath: string } | null {
-  if (!pendingRepairNotice || repairNoticeTaken[kind]) return null;
-  repairNoticeTaken[kind] = true;
-  return pendingRepairNotice;
 }
 
 let memo: { path: string; mtimeMs: number; size: number; parsed: Settings } | null = null;
@@ -130,8 +119,7 @@ export async function mutateSettings(mutate: (settings: Settings) => void,
   }
   if (written) memo = null;
   if (repaired) {
-    // A repair after both kinds of screen were already told is a new fact; one still waiting for anyone keeps the first.
-    if (!pendingRepairNotice || (repairNoticeTaken.window && repairNoticeTaken.remote)) { pendingRepairNotice = { backupPath: repaired.backupPath }; repairNoticeTaken.window = false; repairNoticeTaken.remote = false; }
+    noteSetAside(p, repaired.backupPath);
     log('WARN', 'ClaudeSettings', 'settings.json did not parse — backed it up and wrote a fresh file', { path: p, backupPath: repaired.backupPath });
     return { written, repaired };
   }

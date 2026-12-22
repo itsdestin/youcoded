@@ -59,7 +59,7 @@ export function isBlankDelta(text: string): boolean {
 
 /**
  * Records a uuid as applied, IN PLACE: the reducer's one purity exception (copying the set per
- * streamed word was quadratic). Safe because it is append-only, nothing renders it, and the page
+ * streamed word is quadratic). Safe because it is append-only, nothing renders it, and the page
  * replay copies it first. A caller must commit the new session, never `return state` after this.
  * SessionPreviewPane runs this reducer through useReducer, which may call it twice: never route
  * live TRANSCRIPT_* actions through a React reducer.

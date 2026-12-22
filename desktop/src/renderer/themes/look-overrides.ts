@@ -33,8 +33,7 @@ export interface LookOverrides {
 export const LOOK_PARTICLES = ['none', 'rain', 'dust', 'ember', 'snow'] as const;
 export type LookParticles = Extract<ParticlePreset, typeof LOOK_PARTICLES[number]>;
 
-/** Set on <html> while "Show theme background behind pages" is OFF. Read by page-theme.ts
-*  and office-theme.ts. */
+/** Set on <html> while "Show theme background behind pages" is OFF. */
 export const PAGES_SOLID_ATTR = 'data-pages-solid';
 
 export const GLASS_PRESETS: Record<Exclude<GlassPreset, 'custom'>, GlassValues> = {
@@ -43,8 +42,8 @@ export const GLASS_PRESETS: Record<Exclude<GlassPreset, 'custom'>, GlassValues> 
   solid:   { 'panels-blur': 12, 'panels-opacity': 0.97, 'bubble-blur': 8,  'bubble-opacity': 0.97 },
 };
 
-/** The engine's fallbacks, so a slider shows what is painted. Must match theme-engine /
-*  ThemeScreen. */
+/** What a slider shows and seeds when the theme declares nothing. Only the terminal values
+*  match theme-engine's own fallbacks. */
 export const GLASS_DEFAULTS: Required<GlassValues> = {
   'panels-blur': 24,
   'panels-opacity': 0.88,

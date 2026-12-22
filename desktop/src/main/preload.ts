@@ -734,8 +734,7 @@ contextBridge.exposeInMainWorld('claude', {
   // Claude Code settings.json, its field names; dot-paths supported.
   settings: {
     ...shared.settings,
-    // The backup's path once after a repair, then null.
-    takeRepairNotice: (): Promise<{ backupPath: string } | null> => ipcRenderer.invoke(IPC.SETTINGS_REPAIR_NOTICE),
+    takeRepairNotice: () => ipcRenderer.invoke(IPC.SETTINGS_REPAIR_NOTICE),
   },
   modes: shared.modes,
   folders: shared.folders,

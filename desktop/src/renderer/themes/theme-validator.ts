@@ -22,11 +22,8 @@ export function computeOnAccent(accentHex: string): '#FFFFFF' | '#000000' {
   return luminance(accentHex) < 0.179 ? '#FFFFFF' : '#000000';
 }
 
-/** Warns (non-fatal) on custom_css anti-patterns that silently hurt readability.
- *  Most common: a fixed/absolute rule at z-index 0+ rendering ABOVE chat bubbles.
- *  The old body::before/::after wallpaper+pattern template prescribed z-index: 0,
- *  which stopped being correct when the terminal switched to container-opacity
- *  (Apr 8, youcoded commit e3cc7ce2). Negative z-index is the right value now. */
+/** Warns (non-fatal) when a fixed/absolute custom_css rule sits at z-index 0+: it renders
+ *  above chat bubbles. */
 function lintCustomCss(css: string | undefined, slug: string): void {
   if (!css) return;
   // Match rule blocks with position:fixed|absolute AND z-index: 0 or positive integer.
@@ -49,10 +46,8 @@ function lintCustomCss(css: string | undefined, slug: string): void {
   }
 }
 
-/** Class names a pack's custom_css may target that the renderer actually emits.
- *  Deliberately a small allowlist of the CHAT-CHROME hooks packs are documented
- *  to style, not every class in the bundle — the point is to catch a pack aiming
- *  at a name that has never existed, not to freeze the whole DOM as public API. */
+/** Classes a pack's custom_css may target that the renderer emits: the documented
+ *  chat-chrome hooks, not the whole DOM. */
 const KNOWN_THEME_HOOKS: readonly string[] = [
   'user-bubble',           // UserMessage.tsx
   'assistant-bubble',      // AssistantTurnBubble.tsx, ChatView.tsx
@@ -63,23 +58,17 @@ const KNOWN_THEME_HOOKS: readonly string[] = [
   'bg-accent', 'bg-inset', 'bg-panel', 'bg-canvas', 'bg-well',
 ];
 
-/** Class names shipped packs got wrong, mapped to what the renderer really uses.
- *  halftone-dimension styled `.chat-bubble.user`/`.chat-bubble.assistant` and
- *  `.send-btn` — none of which exist — so its entire bubble treatment was dead
- *  in the app while its previews implied otherwise (ROADMAP :46). */
+/** Classes packs have wrongly targeted, mapped to what the renderer really uses. */
 const KNOWN_DEAD_SELECTORS: Record<string, string> = {
   'chat-bubble': '.user-bubble / .assistant-bubble',
   'send-btn': 'no equivalent — the send control carries no stable class',
 };
 
-/** Warns (non-fatal) when custom_css targets a class the renderer never emits.
- *  Such a rule is not a style bug — it is silently inert, which is worse: the
- *  pack looks styled in its preview and ships flat. Console-warn only, matching
- *  lintCustomCss's "buggy custom_css still applies" stance. */
+/** Warns (non-fatal) when custom_css targets a class the renderer never emits: the rule is
+ *  silently inert. */
 export function lintCustomCssSelectors(css: string | undefined, slug: string): void {
   if (!css) return;
-  // Strip declaration blocks so we only scan selector text (avoids matching
-  // class-like fragments inside url(...) or content strings).
+  // Scan selector text only, not url(...) or content strings.
   const selectorText = css.replace(/\{[^}]*\}/g, ' ');
   const seen = new Set<string>();
   for (const m of selectorText.matchAll(/\.([A-Za-z_][\w-]*)/g)) {
@@ -135,15 +124,12 @@ export function validateTheme(raw: unknown): ThemeDefinition {
     }
   }
 
-  // Non-fatal lint pass — surfaces known-bad custom_css patterns in DevTools
-  // without blocking theme load. Keeps the current behavior of "a theme with
-  // buggy custom_css still applies," but makes the bug visible instead of silent.
+  // Non-fatal: a theme with buggy custom_css still applies, but says so.
   lintCustomCss(t.custom_css as string | undefined, t.slug as string);
   lintCustomCssSelectors(t.custom_css as string | undefined, t.slug as string);
 
-  // WHY (audit SC-1): the font link becomes a remote stylesheet that styles the whole app and can change after a theme
-  // was reviewed. Only Google Fonts' own stylesheet address is kept; anything else is dropped (the theme still loads,
-  // with its `family` fallback fonts) — applied here so hand-installed themes get the same rule as registry ones.
+  // The font link is a remote stylesheet over the whole app that can change after review:
+  // only Google Fonts' address is kept (checked here so hand-installed themes comply).
   const font = t.font as Record<string, unknown> | undefined;
   if (font && font['google-font-url'] !== undefined && !isAllowedGoogleFontUrl(font['google-font-url'])) {
     console.warn(`[theme-validator] theme "${String(t.slug)}": font.google-font-url must be https://fonts.googleapis.com/css2?… — ignored`);
@@ -153,12 +139,10 @@ export function validateTheme(raw: unknown): ThemeDefinition {
   return raw as ThemeDefinition;
 }
 
-// WHY a scanner instead of regexes (2026-10-30 security audit F3/SC-2): the old regex filter was beaten three ways
-// — `@imp@import a;ort "https://x"` (removing the inner rule glued the outer keyword back together), `image-set("https://x" 1x)`
-// (a web address in a plain string, no url()), and CSS escapes (`u\72l(`, `url(\68ttps://x)`). A browser reads escapes
-// as the real characters, so this reads the stylesheet the way a browser does: it decodes escapes in names and addresses
-// first, then checks what the decoded text is. Anything that could fetch from the network is blocked; theme-asset:, data:,
-// blob:, #fragment and plain relative addresses stay.
+// A scanner, not regexes: regexes are beaten by rules that glue back together after removal
+// (`@imp@import a;ort "https://x"`), plain-string addresses (`image-set("https://x" 1x)`)
+// and CSS escapes (`u\72l(`). So escapes are decoded first, as a browser reads them, and
+// anything that could reach the network is blocked.
 
 /** Schemes a theme stylesheet may point at — none of these leave the computer. */
 const SAFE_URL_SCHEMES = new Set(['theme-asset:', 'data:', 'blob:']);
@@ -340,7 +324,7 @@ function sanitizeOnce(css: string): string {
  */
 export function sanitizeCSS(css: string): string {
   let result = css;
-  // Removing a rule can glue the text on either side into a new one (`@imp` + `ort "x"`), so go again until nothing changes.
+  // Removing a rule can glue its neighbours into a new one, so repeat until stable.
   for (let pass = 0; pass < 8; pass++) {
     const next = sanitizeOnce(result)
       // javascript: has no business anywhere in a stylesheet.
@@ -351,16 +335,13 @@ export function sanitizeCSS(css: string): string {
   return '/* blocked: stylesheet kept changing under sanitising */';
 }
 
-/** Only Google's stylesheet host may supply a theme font (audit SC-1): a theme's font link is a remote stylesheet that styles the whole app. */
+/** A theme's font link is a remote stylesheet over the whole app: Google's host only. */
 const GOOGLE_FONT_URL = /^https:\/\/fonts\.googleapis\.com\/css2?\?[A-Za-z0-9:;,@=&+%._~!*'()\-\/]*$/;
 export function isAllowedGoogleFontUrl(url: unknown): url is string {
   return typeof url === 'string' && url.length <= 2048 && GOOGLE_FONT_URL.test(url);
 }
 
-/**
- * Validates and sanitizes a community-submitted theme.
- * Runs the standard validation plus CSS sanitization on custom_css.
- */
+/** validateTheme plus custom_css sanitizing, for community themes. */
 export function validateCommunityTheme(raw: unknown): ThemeDefinition {
   const theme = validateTheme(raw);
   if (theme.custom_css) {

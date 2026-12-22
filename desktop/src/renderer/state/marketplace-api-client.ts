@@ -19,11 +19,11 @@ export interface AuthStartResponse {
   expires_in: number;
 }
 
-// Signed-in user's profile as returned by GET /auth/me (Worker accounts Phase 1 shape).
+// Signed-in user's profile as returned by GET /auth/me.
 export interface AuthMeResponse {
   id: string;
   login: string;              // GitHub login (player-tag continuity)
-  display_name: string;       // account-native display name (Worker accounts Phase 1)
+  display_name: string;       // account-native display name
   avatar_url: string | null;
   handle: string | null;      // unique @handle, null until the user claims one
 }

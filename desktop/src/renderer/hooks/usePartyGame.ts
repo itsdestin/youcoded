@@ -13,9 +13,7 @@ function generateCode(): string {
   return code;
 }
 
-/** Connect 4's two colours ARE the two seats: the room's creator plays red and
- *  sits in seat 0. Kept as one-line helpers so the translation happens in
- *  exactly one place rather than at each of the eight dispatch sites. */
+/** The room's creator plays red and sits in seat 0. */
 const seatOf = (c: 'red' | 'yellow'): 0 | 1 => (c === 'red' ? 0 : 1);
 const playOf = (
   board: number[][],
@@ -29,14 +27,9 @@ export function usePartyGame(
 ) {
   const dispatch = useGameDispatch();
   const state = useGameState();
-  // In-room player tag: state.username, frozen at PARTY_CONNECTED time. It
-  // already carries the account display name (spec §3) because usePresence
-  // dispatches PARTY_CONNECTED with display_name ?? login. SINGLE SOURCE —
-  // GameChat's `from === state.username` own-message check and the lobby
-  // self-filter compare against this same value, so own-message attribution
-  // holds by construction even if the profile is renamed mid-session. Do NOT
-  // re-source the tag from useAccount() here without also refreshing
-  // state.username, or the two would diverge on a mid-session rename.
+  // The in-room tag is state.username, frozen at PARTY_CONNECTED. GameChat's own-message
+  // check and the lobby self-filter compare against it: do NOT re-source it from
+  // useAccount() without refreshing state.username, or a mid-session rename splits them.
   const playerName = state.username;
   const clientRef = useRef<PartyClient | null>(null);
   const gameCodeRef = useRef<string | null>(null);
@@ -46,7 +39,6 @@ export function usePartyGame(
   const rematchRequestedRef = useRef(false);
   const opponentRef = useRef<string | null>(null);
 
-  // Clean up game connection on unmount
   useEffect(() => {
     return () => {
       clientRef.current?.close();
@@ -54,8 +46,7 @@ export function usePartyGame(
     };
   }, []);
 
-  // Auto-cleanup game room connection when forced back to lobby
-  // (e.g., CHALLENGE_FAILED, CHALLENGE_DECLINED while on waiting screen)
+  // Forced back to the lobby (challenge failed/declined while waiting): drop the room socket.
   useEffect(() => {
     if (state.screen === 'lobby' && clientRef.current) {
       clientRef.current.close();
@@ -77,9 +68,8 @@ export function usePartyGame(
       party: 'connectfour',
       room: code,
       username,
-      // WHY: the server ended the room (idle, time limit, another device...) or no pass could be had. Without
-      // this the screen sat on Joining/Waiting, or let the player keep moving on a board nobody receives.
-      // The dead connection is dropped and our presence goes back to idle; the screen shows the reason.
+      // The server ended the room, or no pass could be had. Without this the screen sits on
+      // Joining/Waiting, or lets the player move on a board nobody receives.
       onEnded: (message) => {
         clientRef.current = null;
         dispatch({ type: 'ROOM_ENDED', message });
@@ -88,18 +78,16 @@ export function usePartyGame(
       onMessage: (data) => {
         switch (data.type) {
           case 'player-joined': {
-            // WHY: the room never sends a player their own messages (it relays to the OTHER seat only), and names are not unique, so a same-name opponent must not be mistaken for an echo of ourselves.
+            // No own-echo check by name (here or on 'move'): the room relays only to the other
+            // seat, and names are not unique.
 
-            // If this is a reconnection of our known opponent, don't reset the board.
-            // Check opponentRef regardless of data.reconnect — the server only sets
-            // reconnect:true on broadcasts to OTHER players, not on the direct send
-            // to the reconnecting player itself.
+            // A reconnecting opponent must not reset the board. Test opponentRef, not
+            // data.reconnect: the server sets that only on broadcasts to the OTHER player.
             if (opponentRef.current === data.username) {
               dispatch({ type: 'OPPONENT_RECONNECTED', username: data.username });
               break;
             }
 
-            // New opponent joining — start the game
             const board = createBoard();
             boardRef.current = board;
             turnRef.current = 'red';
@@ -116,12 +104,12 @@ export function usePartyGame(
           }
 
           case 'player-left': {
-            dispatch({ type: 'OPPONENT_DISCONNECTED' }); // WHY: only the other seat's departure is ever relayed here.
+            dispatch({ type: 'OPPONENT_DISCONNECTED' }); // only the other seat's departure is relayed
             break;
           }
 
           case 'room-full': {
-            // Close the client to prevent partysocket auto-reconnect loop
+            // Close, or partysocket auto-reconnects in a loop
             clientRef.current?.close();
             clientRef.current = null;
             dispatch({ type: 'ROOM_FULL' });
@@ -129,9 +117,8 @@ export function usePartyGame(
           }
 
           case 'move': {
-            // WHY: the room never sends a player their own messages (it relays to the OTHER seat only), and names are not unique, so a same-name opponent must not be mistaken for an echo of ourselves.
-            // WHY: the room only relays, so a modified opponent could drop a piece for OUR colour on our turn.
-            // A received move is only valid when it is the opponent's turn.
+            // Only on the opponent's turn: otherwise a modified opponent could drop a piece for
+            // OUR colour.
             if (turnRef.current === myColorRef.current) break;
             const playerNum = turnRef.current === 'red' ? 1 : 2;
             const result = dropPiece(boardRef.current, data.column, playerNum);
@@ -143,7 +130,7 @@ export function usePartyGame(
             const nextTurn = turnRef.current === 'red' ? 'yellow' : 'red';
             turnRef.current = nextTurn;
 
-            // The winner is whoever just MOVED, which is the turn before this one.
+            // The winner is whoever just moved.
             const moverSeat = seatOf(nextTurn === 'red' ? 'yellow' : 'red');
             const lm = { col: data.column, row: result.row };
             if (winLine) {
@@ -177,7 +164,6 @@ export function usePartyGame(
 
           case 'rematch': {
             if (rematchRequestedRef.current) {
-              // Both players agreed — start new game
               const board = createBoard();
               boardRef.current = board;
               myColorRef.current = myColorRef.current === 'red' ? 'yellow' : 'red';
@@ -191,8 +177,7 @@ export function usePartyGame(
                 turnSeat: 0,
               });
             } else {
-              // Opponent wants a rematch; we haven't agreed yet. WHY a separate action:
-              // REMATCH_REQUESTED means "we asked" and would disable our Accept button.
+              // Not REMATCH_REQUESTED: that means "we asked" and disables our Accept button.
               dispatch({ type: 'OPPONENT_REMATCH_REQUESTED' });
             }
             break;
@@ -205,13 +190,7 @@ export function usePartyGame(
     gameCodeRef.current = code;
   }, [dispatch, lobbyStatusUpdate]);
 
-  // createGame (manual room creation for the old Create Game button) was
-  // removed 2026-07-09 along with the room-code UI — challengePlayer below is
-  // the only room-creating path now, and it generates its own code.
-  // `gameId` is accepted and ignored HERE because this hook is Connect 4's own
-  // client — it exists so the shell can call one signature for every game
-  // (§3.1). Chess brings its own client and its own room; the arcade shell
-  // picks between them by the id the challenge carried.
+  // `gameId` is ignored: one signature serves every game.
   const joinGame = useCallback((code: string, _gameId: string) => {
     if (!playerName) return;
     myColorRef.current = 'yellow';
@@ -221,9 +200,7 @@ export function usePartyGame(
     connectToRoom(code, playerName);
   }, [playerName, dispatch, connectToRoom]);
 
-  // The shell hands moves through as `unknown` so one interface serves every
-  // game (§3.1). Connect 4's move IS a column, so it narrows here — at the
-  // game's own boundary, which is the only place that knows the shape.
+  // `unknown` so one interface serves every game; Connect 4's move is a column.
   const makeMove = useCallback((move: unknown) => {
     const column = move as number;
     if (!clientRef.current || !playerName) return;
@@ -274,9 +251,8 @@ export function usePartyGame(
     if (!clientRef.current || !playerName) return;
     clientRef.current.send({ type: 'rematch', username: playerName });
     if (state.opponentWantsRematch && opponentRef.current) {
-      // The opponent asked first and is already waiting, so our message is the "yes" on
-      // their side. WHY start here too: the relay only forwards to the OTHER player, so
-      // we never hear our own message; without this the accepter would sit waiting.
+      // The opponent asked first, so this is the "yes". Start here too: the relay never
+      // echoes our own message back.
       const board = createBoard();
       boardRef.current = board;
       myColorRef.current = myColorRef.current === 'red' ? 'yellow' : 'red';
@@ -309,27 +285,18 @@ export function usePartyGame(
     lobbyStatusUpdate('idle');
   }, [playerName, lobbyStatusUpdate]);
 
-  // target is the challenged player's ACCOUNT ID (spec §3) — forwarded verbatim
-  // to the presence layer via lobbyChallenge; the room itself still uses our
-  // display-name tag.
-  // Room codes REMAIN the internal capability token for PartyKit rooms — this
-  // generates one and sends it with the challenge; the recipient's Accept joins
-  // by it. Only the manual create/join-by-code UI was removed (2026-07-09,
-  // Destin: friends/handles cover the real use case).
+  // `target` is the challenged player's account id. The room code is the capability token for
+  // the PartyKit room, sent with the challenge.
   const challengePlayer = useCallback((target: string, gameId: string) => {
     if (!playerName) return;
     const code = generateCode();
     myColorRef.current = 'red';
     rematchRequestedRef.current = false;
     opponentRef.current = null;
-    // `target` IS the opponent's account id (the lobby row's id). Carrying it
-    // into state here is the CHALLENGER's half of learning who they are
-    // playing — the game room only ever tags people by display name, which
-    // is not an identity a permanent record can be filed against.
+    // The challenger learns the opponent's account id here: the room tags people only by
+    // display name, which a permanent record can't be filed against.
     dispatch({ type: 'ROOM_CREATED', code, seat: 0, opponentId: target });
     connectToRoom(code, playerName);
-    // The challenge now carries WHICH game, instead of the hardcoded
-    // 'connect-four' that made every challenge a Connect 4 challenge (§3.1).
     lobbyChallenge(target, gameId, code);
   }, [playerName, dispatch, connectToRoom, lobbyChallenge]);
 

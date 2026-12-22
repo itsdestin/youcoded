@@ -6,7 +6,7 @@ import { announce, announceFailed } from '../../utils/announce';
 import { LOST_SEND_NOTICE } from '../../state/submit-outgoing';
 import { savedPasswordRefusedNotice } from '../../remote-gate';
 import { announcePluginTurnedOff } from '../../utils/plugin-off-notice';
-import { announceSettingsRepaired } from '../../utils/settings-repair-notice';
+import { announceDamagedFile } from '../../utils/settings-repair-notice';
 import { announceSessionLost } from '../../utils/session-lost-notice';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { NOTICE_CATALOGUE } from './notice-catalogue';
@@ -62,7 +62,8 @@ export default function ToastPractice() {
     else if (listed) announce(listed.text, { durationMs: 60_000, action: listed.button ? { label: listed.button, onClick: () => {} } : undefined });
     else if (which === 'turned-off') announcePluginTurnedOff(60_000);
     else if (which === 'none') { /* the same screen with no notice */ }
-    else if (which === 'settings-repaired') announceSettingsRepaired('/home/me/.claude/settings.json.corrupt-2026-11-12T04-30-00-000Z', 60_000);
+    else if (which === 'settings-repaired') announceDamagedFile({ backupPath: '/home/me/.claude/settings.json.corrupt-2026-11-12T04-30-00-000Z' });
+    else if (which === 'folders-reset') announceDamagedFile({ file: 'youcoded-folders.json', copyPath: '/home/me/.claude/youcoded-folders.json.damaged-1' });
     else if (which === 'action-failed') announceFailed('copy the path');
     else if (which === 'signed-out') announceSessionLost(() => {}, 60_000);
     else announce(which === 'password' ? savedPasswordRefusedNotice('Home PC') : LOST_SEND_NOTICE, { durationMs: 60_000 });

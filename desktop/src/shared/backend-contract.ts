@@ -7,7 +7,7 @@ import type { VoiceBridge, VoiceVocabularyBridge } from './voice-types';
 import type { ClaudeControlRequest, ClaudeControlResult } from './claude-control-types';
 import type { PagesBridge } from './pages-types';
 import type { OfficeBridge } from './office-types';
-import type { SavedFolder, PickerFolder, SessionDefaults, ModelModes } from './prefs-types';
+import type { SavedFolder, PickerFolder, SessionDefaults, DamagedFileNotice, ModelModes } from './prefs-types';
 import type { TagListResult, TagMutationResult, TagDeleteResult, TagPatch } from './tags';
 import type {
   DevSummarizeArgs, DevSummaryResult, DevSubmitArgs, DevSubmitResult,
@@ -834,7 +834,7 @@ export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChan
   'defaults:set': { request: Partial<SessionDefaults>; response: SessionDefaults | null };
   'settings:get': { request: { field: string }; response: unknown };
   'settings:set': { request: { field: string; value: unknown }; response: boolean };
-  'settings:repair-notice': { request: void; response: { backupPath: string } | null };
+  'settings:repair-notice': { request: void; response: DamagedFileNotice | null };
   'modes:get': { request: void; response: ModelModes };
   'modes:set': { request: Partial<ModelModes>; response: ModelModes | null };
   'analytics:get-opt-in': { request: void; response: boolean };
@@ -1235,7 +1235,7 @@ interface ClaudeApi {
   };
   // Claude Code's settings.json, one dot-path field at a time (e.g. 'permissions.defaultMode').
   settings: {
-    takeRepairNotice: () => Promise<{ backupPath: string } | null>;
+    takeRepairNotice: () => Promise<DamagedFileNotice | null>;
     get: (field: string) => Promise<unknown>;
     set: (field: string, value: unknown) => Promise<boolean>;
   };

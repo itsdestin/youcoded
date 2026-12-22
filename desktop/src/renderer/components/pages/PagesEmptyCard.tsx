@@ -12,12 +12,9 @@ export function PagesEmptyCard({ onMake }: { onMake: () => void }) {
         </span>
         <div className="min-w-0 flex flex-col gap-3 items-center sm:items-start">
           <div>
-            {/* SectionLabel: the design guide's section heading. */}
             <SectionLabel className="mb-1">Pages</SectionLabel>
             <h3 className="text-base font-semibold text-fg leading-snug">Pages are little apps you describe</h3>
           </div>
-          {/* Examples that intrigue, not the smallest things a page could be
-              (Destin, shell deck round 1, 2026-09-16). */}
           <p className="text-sm text-fg-2 leading-relaxed">
             Tell the assistant what you want — a calendar that pulls your accounts together, a
             news feed built around your interests, an email browser that works your way, a

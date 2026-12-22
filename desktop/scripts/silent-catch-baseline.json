@@ -1234,9 +1234,6 @@
     "SessionStrip": 4,
     "resolveAndRoute": 1
   },
-  "renderer/components/SettingsRepairNotice.tsx": {
-    "SettingsRepairNotice": 1
-  },
   "renderer/components/SignInNotices.tsx": {
     "LiveClaudeSignInNotice": 1,
     "useOpenRouterConnectedVia": 1,

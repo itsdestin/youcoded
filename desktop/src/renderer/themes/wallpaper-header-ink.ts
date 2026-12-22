@@ -17,7 +17,7 @@ interface HeaderInk {
   contrast: {
     control: number;
     controlMet: boolean;
-    /** Dots aim for 2.5:1 (idle 1.8:1) within a hue-preserving band; see tuneDot. */
+    /** See tuneDot. Dots aim for 2.5:1 (idle 1.8:1). */
     active: Readonly<Record<ActiveStatus, number>>;
     idle: number;
   };
@@ -34,7 +34,7 @@ const lum = (color: RGB) => color.map(channel => {
 export const contrastRatio = (a: RGB, b: RGB) => (Math.max(lum(a), lum(b)) + .05) / (Math.min(lum(a), lum(b)) + .05);
 const ratio = contrastRatio;
 const floor = (color: RGB, pixels: readonly RGB[]) => {
-  // WHY: a sampled wallpaper may supply more pixels than a JS argument list permits.
+  // A loop, not Math.min(...): wallpaper samples can exceed the argument limit.
   let minimum = Infinity;
   for (const pixel of pixels) minimum = Math.min(minimum, ratio(color, pixel));
   return minimum;
@@ -66,8 +66,8 @@ function averageLum(pixels: readonly RGB[]): number {
 function tintedCandidate(base: RGB, pixels: readonly RGB[], threshold: number, minSaturation: number, direction?: 1 | -1): RGB | null {
   const [hue, saturation, lightness] = hsl(base);
   const preferred = direction ?? (averageLum(pixels) < .25 ? 1 : -1);
-  // WHY: walking lightness in both directions preserves semantic/panel hue; never
-  // claim a pass by picking a high-contrast but unrelated black or white.
+  // Walk lightness both ways so the hue survives; never claim a pass with an unrelated
+  // black or white.
   for (const direction of [preferred, -preferred]) {
     for (let i = 0; i <= 490; i++) {
       const next = lightness + direction * i / 500;
@@ -85,25 +85,20 @@ export function deriveWallpaperHeaderInk(input: HeaderInkInputs): HeaderInk | nu
   if (!controlPixels.length || !dotPixels.length ||
       ![...controlPixels, ...dotPixels, fg2, panel, ...Object.values(statusColors)].every(valid)) return null;
 
-  // WHY: Meadow Mist's pale panel is only 2.71:1 on its 1280px blue crop,
-  // while its dark fg-2 passes. Prefer brightening the approved light panel
-  // when WHITE could reach 3:1; otherwise a pale wallpaper keeps dark fg-2.
+  // Pale panel over a mid wallpaper: prefer a brightened panel when white could reach 3:1,
+  // else a pale wallpaper keeps dark fg-2.
   const lightPanel = lum(fg2) < .6 && lum(panel) > .6 && floor([255, 255, 255], controlPixels) >= 3
     ? (floor(panel, controlPixels) >= 3 ? panel : tintedCandidate(panel, controlPixels, 3, 0, 1)) : null;
   const ink = lightPanel ?? (floor(fg2, controlPixels) >= 3 ? fg2
     : floor(panel, controlPixels) >= 3 ? panel : tintedCandidate(panel, controlPixels, 3, .58));
   if (!ink) return null;
-  // WHY: Destin, 2026-09-23 — dots get no ring or backing; the colour itself must
-  // read on any wallpaper. An earlier solver forced saturation up and lightened
-  // freely, which turned red pink and green neon. Here each dot keeps its own
-  // hue AND saturation; it may deepen a long way (deep red is still red) but may
-  // only lighten slightly, because a much lighter red is pink.
+  // Dots get no ring or backing, so the colour itself must read. Hue AND saturation are
+  // kept and lightness moves in a narrow band: forcing it turns red pink and green neon.
   const keys: ActiveStatus[] = ['red', 'green', 'blue', 'amber'];
   const statuses = {} as Record<ActiveStatus | 'gray', string>;
   const active = {} as Record<ActiveStatus, number>;
   for (const key of keys) {
-    // WHY: Destin, 2026-09-23 — "the red is too dark. i want it to be vibrant
-    // like the green." Active dots may only nudge (±.1 lightness), never deepen.
+    // Active dots only nudge (±.1 lightness): a deepened red stops looking vibrant.
     const dot = tuneDot(statusColors[key], dotPixels, 2.5, .1);
     statuses[key] = css(dot);
     active[key] = floor(dot, dotPixels);
@@ -117,9 +112,8 @@ export function deriveWallpaperHeaderInk(input: HeaderInkInputs): HeaderInk | nu
   } };
 }
 
-/** Nearest lightness (same hue and saturation) that reaches `target` against every
- *  sample, inside a band that cannot drift into pastel or dull; otherwise the
- *  best contrast that band allows. Never null: a dot always renders something. */
+/** Nearest lightness (same hue and saturation) reaching `target` on every sample, within a
+ *  band that can't drift pastel or dull; else the band's best. Never null. */
 function tuneDot(original: RGB, pixels: readonly RGB[], target: number, maxDarken: number): RGB {
   if (floor(original, pixels) >= target) return original;
   const [hue, saturation, lightness] = hsl(original);

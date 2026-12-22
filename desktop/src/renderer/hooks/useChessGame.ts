@@ -1,16 +1,8 @@
-// Chess's own PartyKit client (spec §3.1, §5.3).
+// Chess's own PartyKit client, returning the SAME shape as `usePartyGame` so the arcade
+// shell calls one signature for every game.
 //
-// It returns the SAME shape `usePartyGame` returns, so the arcade shell calls
-// one signature for every game and picks the client by the id the challenge
-// carried. Chess brings its own room, its own party ('chess',
-// the Worker's CHESS room) and its own move shape; nothing here is shared with Connect 4
-// except the socket wrapper and the reducer actions.
-//
-// TRUST MODEL. The chess room (worker/src/games/relay-room.ts) is a RELAY — it forwards messages between the
-// two players and knows no rules. So every move that arrives over the socket is
-// re-validated here with chess.js (`applyMove`) and DROPPED if it is illegal,
-// rather than being applied to the board. A peer cannot corrupt this client's
-// position by sending a bogus move.
+// TRUST MODEL: the chess room (the Worker's games/relay-room.ts) is a relay that knows no
+// rules, so every move off the socket is re-validated with chess.js and dropped if illegal.
 
 import { useEffect, useRef, useCallback } from 'react';
 import { useGameDispatch, useGameState } from '../state/game-context';
@@ -35,8 +27,7 @@ function generateCode(): string {
   return code;
 }
 
-/** A move message off the wire, before it is trusted. Shaped, not validated —
- *  `applyMove` is what decides whether it is a legal chess move. */
+/** Shape check only; `applyMove` decides whether the move is legal. */
 function readWireMove(value: unknown): ChessMove | null {
   if (typeof value !== 'object' || value === null) return null;
   const m = value as Partial<ChessMove>;
@@ -52,13 +43,12 @@ export function useChessGame(
 ) {
   const dispatch = useGameDispatch();
   const state = useGameState();
-  // Same single source as Connect 4: the in-room tag is state.username, frozen
-  // at PARTY_CONNECTED time, so GameChat's own-message check keeps matching.
+  // state.username (as in usePartyGame), so GameChat's own-message check matches.
   const playerName = state.username;
   const clientRef = useRef<PartyClient | null>(null);
   const gameCodeRef = useRef<string | null>(null);
   const seatRef = useRef<Seat | null>(null);
-  /** The authoritative local position. Everything else is derived from it. */
+  /** The authoritative local position; everything else derives from it. */
   const playRef = useRef<ChessPlay | null>(null);
   const rematchRequestedRef = useRef(false);
   const opponentRef = useRef<string | null>(null);
@@ -70,8 +60,8 @@ export function useChessGame(
     };
   }, []);
 
-  // Forced back to the lobby (challenge declined/failed while waiting) — drop
-  // the room socket so partysocket does not keep retrying a dead game.
+  // Forced back to the lobby (challenge declined/failed): drop the room socket so
+  // partysocket stops retrying a dead game.
   useEffect(() => {
     if (state.screen === 'lobby' && clientRef.current) {
       clientRef.current.close();
@@ -88,8 +78,7 @@ export function useChessGame(
   const connectToRoom = useCallback((code: string, username: string) => {
     clientRef.current?.close();
 
-    /** One dispatch site for "the position changed", so the outcome and the
-     *  turn are derived the same way whoever made the move. */
+    /** One dispatch site for a position change, whoever moved. */
     function commit(play: ChessPlay) {
       playRef.current = play;
       const outcome = outcomeOf(play);
@@ -105,9 +94,8 @@ export function useChessGame(
       party: 'chess',
       room: code,
       username,
-      // WHY: the server ended the room (idle, time limit, another device...) or no pass could be had. Without
-      // this the screen sat on Joining/Waiting, or let the player keep moving on a board nobody receives.
-      // The dead connection is dropped and our presence goes back to idle; the screen shows the reason.
+      // The server ended the room, or no pass could be had. Without this the screen sits on
+      // Joining/Waiting, or lets the player move on a board nobody receives.
       onEnded: (message) => {
         clientRef.current = null;
         dispatch({ type: 'ROOM_ENDED', message });
@@ -116,12 +104,11 @@ export function useChessGame(
       onMessage: (data) => {
         switch (data.type) {
           case 'player-joined': {
-            // WHY: the room never sends a player their own messages (it relays to the OTHER seat only), and names are not unique, so a same-name opponent must not be mistaken for an echo of ourselves.
+            // No own-echo check by name (here or on 'move'): the room relays only to the other
+            // seat, and names are not unique.
 
-            // A reconnection of the opponent we already had must NOT reset the
-            // position — the server only marks `reconnect` on broadcasts to the
-            // OTHER player, so opponentRef is the reliable test (same reasoning
-            // as Connect 4).
+            // A reconnecting opponent must NOT reset the position. opponentRef is the reliable
+            // test: the server marks `reconnect` only on broadcasts to the OTHER player.
             if (opponentRef.current === data.username) {
               dispatch({ type: 'OPPONENT_RECONNECTED', username: data.username });
               break;
@@ -142,7 +129,7 @@ export function useChessGame(
           }
 
           case 'player-left': {
-            dispatch({ type: 'OPPONENT_DISCONNECTED' }); // WHY: only the other seat's departure is ever relayed here.
+            dispatch({ type: 'OPPONENT_DISCONNECTED' }); // only the other seat's departure is relayed
             break;
           }
 
@@ -154,17 +141,14 @@ export function useChessGame(
           }
 
           case 'move': {
-            // WHY: the room never sends a player their own messages (it relays to the OTHER seat only), and names are not unique, so a same-name opponent must not be mistaken for an echo of ourselves.
             const current = playRef.current;
             if (!current) break;
-            // WHY: the room only relays, so a modified opponent could send a move that is legal for OUR colour
-            // while it is our turn and have our board play it for us. Only the opponent's own turn accepts one.
+            // Only on the opponent's turn: otherwise a modified opponent could send a move
+            // legal for OUR colour and have our board play it for us.
             if (turnSeatOf(current) === (seatRef.current ?? 0)) break;
             const move = readWireMove(data.move);
             if (!move) break;
-            // THE WIRE IS NOT TRUSTED. An illegal move is ignored outright —
-            // the board keeps the position it had rather than taking on the
-            // sender's version of reality.
+            // The wire is not trusted: an illegal move is ignored.
             const next = applyMove(current.fen, move);
             if (!next) break;
             commit(next.play);
@@ -178,7 +162,7 @@ export function useChessGame(
 
           case 'rematch': {
             if (rematchRequestedRef.current) {
-              // Both agreed. Sides swap, exactly as they do over the board.
+              // Both agreed: sides swap.
               const play = startingPlay();
               playRef.current = play;
               seatRef.current = seatRef.current === 0 ? 1 : 0;
@@ -191,8 +175,7 @@ export function useChessGame(
                 turnSeat: 0,
               });
             } else {
-              // WHY a separate action: REMATCH_REQUESTED means "we asked" and would grey out
-              // our Accept button.
+              // Not REMATCH_REQUESTED: that means "we asked" and greys out our Accept button.
               dispatch({ type: 'OPPONENT_REMATCH_REQUESTED' });
             }
             break;
@@ -205,8 +188,7 @@ export function useChessGame(
     gameCodeRef.current = code;
   }, [dispatch, lobbyStatusUpdate]);
 
-  /** `gameId` is accepted and ignored: this hook IS chess's client. The
-   *  argument exists so the shell can call one signature for every game. */
+  /** `gameId` is ignored: one signature serves every game. */
   const joinGame = useCallback((code: string, _gameId: string) => {
     if (!playerName) return;
     seatRef.current = 1; // The joiner takes seat 1 and plays black.
@@ -217,15 +199,12 @@ export function useChessGame(
     connectToRoom(code, playerName);
   }, [playerName, dispatch, connectToRoom]);
 
-  // The shell forwards moves as `unknown` so one interface serves every game
-  // (§3.1). Chess's move is a from/to pair, so it narrows here — inside chess's
-  // own client, the only place that knows the shape.
+  // `unknown` so one interface serves every game; narrowed here.
   const makeMove = useCallback((move: unknown) => {
     const wanted = readWireMove(move);
     const current = playRef.current;
     if (!wanted || !current || !clientRef.current || !playerName) return;
-    // Validate our OWN move too. The board should never offer an illegal one,
-    // but if it does, this is what stops the two clients drifting apart.
+    // Validate our own move too, so the two clients can't drift apart.
     const next = applyMove(current.fen, wanted);
     if (!next) return;
 
@@ -250,8 +229,8 @@ export function useChessGame(
     if (!clientRef.current || !playerName) return;
     clientRef.current.send({ type: 'rematch', username: playerName });
     if (state.opponentWantsRematch && opponentRef.current) {
-      // Opponent asked first and is waiting; our message is their "yes". Start here too
-      // because the relay never echoes our own message back (see usePartyGame).
+      // The opponent asked first, so this is the "yes". Start here too: the relay never
+      // echoes our own message back.
       const play = startingPlay();
       playRef.current = play;
       seatRef.current = seatRef.current === 0 ? 1 : 0;
@@ -282,9 +261,8 @@ export function useChessGame(
     lobbyStatusUpdate('idle');
   }, [playerName, lobbyStatusUpdate]);
 
-  /** `target` is the challenged player's ACCOUNT ID (spec §3). The room code is
-   *  the capability token for the PartyKit room — generated here, sent with the
-   *  challenge, consumed by the accepting client's `joinGame`. */
+  /** `target` is the challenged player's account id. The room code is the capability token
+   *  for the PartyKit room. */
   const challengePlayer = useCallback((target: string, gameId: string) => {
     if (!playerName) return;
     const code = generateCode();
@@ -292,10 +270,8 @@ export function useChessGame(
     rematchRequestedRef.current = false;
     opponentRef.current = null;
     playRef.current = null;
-    // `target` IS the opponent's account id (the lobby row's id). Carrying it
-    // into state here is the CHALLENGER's half of learning who they are
-    // playing — the game room only ever tags people by display name, which
-    // is not an identity a permanent record can be filed against.
+    // The challenger learns the opponent's account id here: the room tags people only by
+    // display name, which a permanent record can't be filed against.
     dispatch({ type: 'ROOM_CREATED', code, seat: 0, opponentId: target });
     connectToRoom(code, playerName);
     lobbyChallenge(target, gameId, code);

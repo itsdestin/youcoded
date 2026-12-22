@@ -1,21 +1,5 @@
-// Sticky filter bar — type switch, vibe + view dropdowns, search.
-//
-// At ≥ 640px: ONE row — the Type switch, two dropdowns, search on the right.
-// At < 640px: only the search pill (with its docked filters trigger) renders in
-//   the sticky bar; tapping the trigger opens a bottom-anchored FilterSheet that
-//   hosts the same controls stacked vertically.
-//
-// P-1 (2026-08-26): Plugins/Themes is "pick one" so it is a SegmentedTabs row
-// (with an explicit All); the search field is the app's shared SearchFilterPill.
-//
-// Overhaul round 2 (Destin, 2026-08-28): "keep the full container to a single
-// row; collapse the other filter toggles into dropdowns". The seven vibe chips
-// became a Vibe dropdown (pick one) and the New / Popular / Featured picks chips
-// became a Show dropdown (pick one) — the chips wrapped to a second line once the
-// type switch grew to seven segments.
-//
-// Active count for the Filters button: (type ? 1 : 0) + (vibe ? 1 : 0) + (view ≠ all ? 1 : 0).
-// The query is excluded since it's already visible in the search input.
+// Sticky filter bar. Wide: one row (type switch, two dropdowns, search). Narrow: the search
+// pill, a type row, and a filter sheet. The Filters count excludes the query (already visible).
 
 import React, { useState } from "react";
 import { Scrim, OverlayPanel } from "../overlays/Overlay";
@@ -26,16 +10,13 @@ import { useMarketplace } from "../../state/marketplace-context";
 import { useEscClose } from "../../hooks/use-esc-close";
 import { useNarrowViewport } from "../../hooks/use-narrow-viewport";
 
-// Marketplace overhaul (2026-08-27, decision #1): the type switch names the
-// five installable kinds plus themes. "skill" used to mean "any plugin"; it
-// now means an actual skill, and "plugin" is the bundle.
+// "skill" is an actual skill; "plugin" is the bundle.
 export type TypeChip = CatalogItemType | "theme";
 
 const VIBES = ["school", "work", "creative", "health", "personal", "finance", "home"] as const;
 export type VibeChip = typeof VIBES[number];
 
-/** What the grid shows: everything, the curated picks, newest first, or most
- *  installed first. Pick-one — it replaced three toggle chips. */
+/** Pick-one: everything, curated picks, newest, or most installed. */
 export type ViewChip = "all" | "picks" | "new" | "popular";
 
 const VIBE_OPTIONS = [
@@ -69,17 +50,8 @@ function activeFilterCount(f: FilterState): number {
   return (f.type !== null ? 1 : 0) + (f.vibe !== null ? 1 : 0) + (f.view !== "all" ? 1 : 0);
 }
 
-// The Type switch always shows a selection (a tab row can't be "nothing lit"
-// the way the old chips were), so "All" stands in for "no type filter".
-// Round 2 (Destin, 2026-08-27): the switch is the SAME pill as the Library's Plugins |
-// Themes switcher — icon + label + count, variant="pill" — so the two surfaces read as one
-// control. Counts are registry sizes (what you can browse), the Library's are installed.
-// Overhaul: one segment per kind — Plugins · Skills · Specialists · Connections ·
-// Prompts · Themes — each counting every row of that kind, INCLUDING the
-// ones that live inside a bundle (that is what picking a type is for:
-// "grouped when browsing, split when looking for something specific").
-// "All" counts only what the grouped grid shows (bundles + standalone items
-// + themes), so the two numbers say what you will actually see.
+// One segment per kind, counting every row of that kind INCLUDING bundle members; "All" counts
+// only what the grouped grid shows. Same pill as the Library's switcher.
 function useTypeTabs(active: string) {
   const mp = useMarketplace();
   const counts: Record<CatalogItemType, number> = { plugin: 0, skill: 0, specialist: 0, tool: 0, prompt: 0 };
@@ -109,8 +81,7 @@ export default function MarketplaceFilterBar({ value, onChange }: Props) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const typeTabs = useTypeTabs(value.type ?? "all");
 
-  // Maps a Type tab id back onto FilterState.type. "all" → null keeps
-  // isActive() / activeFilterCount() exactly as they were: no type filter.
+  // "all" → null, so isActive() / activeFilterCount() see no type filter.
   const setTypeTab = (id: string) => {
     onChange({ ...value, type: id === "all" ? null : (id as TypeChip) });
   };
@@ -121,9 +92,6 @@ export default function MarketplaceFilterBar({ value, onChange }: Props) {
     const count = activeFilterCount(value);
     return (
       <>
-        {/* P-1 #2: the shared SearchFilterPill (same shape as the file browsers
-            and the wide bar below) — magnifier, rounded pill, and the sliders
-            trigger docked inside with its active-count badge. */}
         <div className="layer-surface sticky top-0 z-20 p-2">
           <SearchFilterPill
             value={value.query}
@@ -135,9 +103,7 @@ export default function MarketplaceFilterBar({ value, onChange }: Props) {
             onToggleFilter={() => setSheetOpen(true)}
             filterLabel="Filters"
           />
-          {/* WHY a type row right under the search on a phone (2026-11-01, #20; owner: "like a Play Store"): Themes and the other
-              kinds used to hide inside Filters, off-screen in a sideways row. Here they are one swipe away, and the picked one is
-              scrolled into view. The Filters sheet still holds everything. */}
+          {/* On a phone the kinds are one swipe away under the search, with the picked one scrolled into view. */}
           <div className="scroll-mask scroll-mask--chips w-full overflow-x-auto mt-2 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <TypeRow tabs={typeTabs} value={value.type ?? "all"} onChange={setTypeTab} />
           </div>
@@ -156,15 +122,10 @@ export default function MarketplaceFilterBar({ value, onChange }: Props) {
     );
   }
 
-  // Wide layout — one row, never wraps (round 2). The search shrinks before
-  // anything else does.
+  // One row, never wraps; the search shrinks first.
   return (
     <div className="layer-surface sticky top-0 z-20 flex flex-nowrap items-center gap-2 p-3">
-      {/* P-1 #1: pick-one Type switch, visually distinct from the pick-one
-          dropdowns that follow. */}
-      {/* shrink-0 on the switch and fixed-width boxes around the dropdowns:
-          the dropdown draws itself full-width, so without a box it took the
-          whole row and squeezed the switch to nothing (round 2 first cut). */}
+      {/* Fixed-width boxes around the dropdowns: they draw full-width and would squeeze the switch. */}
       <div className="shrink-0">
         <SegmentedTabs
           variant="pill"
@@ -178,8 +139,6 @@ export default function MarketplaceFilterBar({ value, onChange }: Props) {
       <div className="w-32 shrink-0"><Select size="sm" aria-label="Vibe" options={VIBE_OPTIONS} value={value.vibe ?? ""} onChange={setVibe} /></div>
       <div className="w-40 shrink-0"><Select size="sm" aria-label="Show" options={VIEW_OPTIONS} value={value.view} onChange={setView} /></div>
       <div className="ml-auto min-w-[9rem] w-56 shrink">
-        {/* P-1 #2: the same SearchFilterPill as the narrow bar, minus the
-            sliders trigger — the dropdowns beside it ARE the filters. */}
         <SearchFilterPill
           value={value.query}
           onChange={(q) => onChange({ ...value, query: q })}
@@ -192,10 +151,7 @@ export default function MarketplaceFilterBar({ value, onChange }: Props) {
   );
 }
 
-// Bottom-anchored sheet hosting the same controls stacked vertically. Built
-// on the existing Scrim + OverlayPanel primitives so theme tokens (scrim color,
-// blur, shadow, z-index) drive the look. Changes apply live — "Apply" is just
-// a close affordance.
+// Changes apply live; "Apply" just closes.
 function FilterSheet({
   value, onChange, onClose, setTypeTab, setVibe, setView,
 }: {
@@ -206,14 +162,12 @@ function FilterSheet({
   setVibe(v: string): void;
   setView(v: string): void;
 }) {
-  // FilterSheet pushes onto the EscClose LIFO stack — closes top-down ahead of
-  // MarketplaceScreen's own ESC handler without a gate change in the screen.
+  // The Esc stack closes the sheet before the screen.
   useEscClose(true, onClose);
   const typeTabs = useTypeTabs(value.type ?? "all");
 
   const clearAll = () => {
-    // Preserve the search query (it's still visible in the sticky bar) but
-    // reset every other choice.
+    // Keeps the query, resets the rest.
     onChange({ ...emptyFilter(), query: value.query });
   };
 
@@ -225,10 +179,8 @@ function FilterSheet({
         role="dialog"
         aria-modal
         aria-labelledby="marketplace-filter-sheet-title"
-        // WHY no overflow here (2026-10-15, the one scroll fade): the panel is .layer-surface,
-        // whose unlayered `overflow: hidden` beat this Tailwind overflow-y-auto, so a tall
-        // sheet clipped instead of scrolling. The groups between the header and Apply now
-        // scroll (and fade) on their own; the header and Apply stay in view.
+        // No overflow on the panel: .layer-surface's unlayered `overflow: hidden` beats it. The groups
+        // scroll themselves.
         className="fixed inset-x-2 max-h-[80vh] rounded-2xl flex flex-col"
         style={{ bottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}
       >
@@ -244,11 +196,7 @@ function FilterSheet({
         </header>
         <div className="scroll-mask flex-1 min-h-0 overflow-y-auto flex flex-col gap-4 p-4">
           <SheetGroup label="Type">
-            {/* P-1 #1: same pick-one switch as the wide bar. Seven segments do
-                not fit a phone — the row scrolls sideways INSIDE the sheet's
-                padding (round 1 bled past the edge, which read as a bug). */}
-            {/* WHY wrapped buttons instead of the sideways row (2026-11-01): Themes sat past the right edge on a phone and was
-                easy to miss. Wrapping shows every kind at once. */}
+            {/* Wrapped buttons: a sideways row hid Themes off-screen on a phone. */}
             <div role="group" aria-label="Type" className="flex flex-wrap gap-2 !w-full">
               {typeTabs.map((t) => (
                 <Button key={t.id} type="button" size="sm" variant={(value.type ?? "all") === t.id ? "primary" : "secondary"}
@@ -280,7 +228,6 @@ function FilterSheet({
   );
 }
 
-// SectionLabel: the design guide's section heading.
 function SheetGroup({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
@@ -290,11 +237,11 @@ function SheetGroup({ label, children }: { label: string; children: React.ReactN
   );
 }
 
-// The pill switch, with the picked segment brought into view when it is off-screen (a phone's row scrolls sideways).
+// Brings the picked segment into view.
 function TypeRow({ tabs, value, onChange }: { tabs: ReturnType<typeof useTypeTabs>; value: string; onChange(id: string): void }) {
   const ref = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => {
-    // Reaches the active segment (the pill marks it aria-selected); a no-op where scrollIntoView is missing (tests).
+    // No-op where scrollIntoView is missing (tests).
     const el = ref.current?.querySelector<HTMLElement>('[aria-selected="true"],[aria-pressed="true"]');
     el?.scrollIntoView?.({ inline: "center", block: "nearest" });
   }, [value]);

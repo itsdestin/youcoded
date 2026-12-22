@@ -1,6 +1,4 @@
-// The "Reduce visual effects" switch row: ONE component, shown in Settings → Appearance and in the offer window,
-// under its message and above its buttons (LighterEffectsOffer.tsx). WHY shared (Destin, lighter-effects deck P-15, 2026-12-13: "put the whole
-// toggle switch from settings/appearance at the top of the reduce effects popup"): the two must never drift apart.
+// The one "Reduce visual effects" row, in Appearance and in LighterEffectsOffer.
 import { SettingRow, Toggle } from '../ui';
 
 export function ReduceEffectsRow({ checked, onChange }: { checked: boolean; onChange: (next: boolean) => void }) {
