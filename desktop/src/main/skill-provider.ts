@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { fetchWithIdleLimit } from './fetch-idle';
 import path from 'path';
 import os from 'os';
 import { scanSkills } from './skill-scanner';
@@ -86,7 +87,6 @@ const BLOCKLIST_URL = process.env.YOUCODED_BLOCKLIST_URL ?? `${MARKETPLACE_API_H
 const CATALOG_TTL = 60 * 60 * 1000;
 // A server that stalls must fail over to the cached copy in seconds, not after Node's ~300 s.
 const LIST_TIMEOUT_MS = 15_000;
-const CATALOG_TIMEOUT_MS = 30_000; // several MB on a slow link
 
 // `etag` is optional: only the catalog cache stores one, every other cache omits it.
 interface CacheMeta { fetchedAt: number; etag?: string; }
@@ -622,10 +622,7 @@ export class LocalSkillProvider {
     if (CATALOG_URL) {
       try {
         const prevTag = this.readCacheEtag(CATALOG_CACHE);
-        const resp = await fetch(CATALOG_URL, {
-          signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS),
-          ...(prevTag ? { headers: { 'If-None-Match': prevTag } } : {}),
-        });
+        const resp = await fetchWithIdleLimit(CATALOG_URL, prevTag ? { headers: { 'If-None-Match': prevTag } } : {});
         if (resp.status === 304) {
           const stale = this.readCache<SkillEntry[]>(CATALOG_CACHE, Infinity);
           if (stale) { this.touchCache(CATALOG_CACHE, prevTag); return stale; }
@@ -636,13 +633,21 @@ export class LocalSkillProvider {
             return body.entries;
           }
         }
-      } catch { /* fall through to index.json */ }
+        // A saved catalog beats the old-format list. Not on 503: that switch turns the catalog off.
+        if (resp.status !== 503) {
+          const stale = this.readCache<SkillEntry[]>(CATALOG_CACHE, Infinity);
+          if (stale) return stale;
+        }
+      } catch {
+        const stale = this.readCache<SkillEntry[]>(CATALOG_CACHE, Infinity);
+        if (stale) return stale;
+      }
     }
     // 3. Raw index.json on GitHub (pre-overhaul path, unchanged).
     const cached = this.readCache<SkillEntry[]>(INDEX_CACHE, INDEX_TTL);
     if (cached) return cached;
     try {
-      const resp = await fetch(`${REGISTRY_BASE}/index.json`, { signal: AbortSignal.timeout(CATALOG_TIMEOUT_MS) });
+      const resp = await fetchWithIdleLimit(`${REGISTRY_BASE}/index.json`);
       if (resp.ok) {
         const data = await resp.json() as SkillEntry[];
         this.writeCache(INDEX_CACHE, data);

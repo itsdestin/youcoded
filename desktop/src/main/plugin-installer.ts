@@ -1,5 +1,6 @@
 import { canRunPrograms } from './headless/host-bridge';
 import { gitFromSnapshots } from './git-snapshot';
+import { STALLED_DOWNLOAD } from './fetch-idle';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -714,6 +715,11 @@ export async function pinToCommit(dir: string, commit: string): Promise<{ ok: bo
   return { ok: true, output: checked.output, commit: head.ok ? head.output.trim() : commit };
 }
 
+// A stalled download is its own sentence; the git step it happened in means nothing to the person.
+function gitError(step: string, output: string): string {
+  return output === STALLED_DOWNLOAD ? output : `${step}: ${output.slice(0, 200)}`;
+}
+
 async function installFromUrl(id: string, url: string, commit?: string, targetOverride?: string): Promise<InstallResult> {
   // Security: only allow HTTPS git URLs to prevent ext::, file://, ssh:// attacks
   if (!url.startsWith('https://')) {
@@ -725,10 +731,10 @@ async function installFromUrl(id: string, url: string, commit?: string, targetOv
   if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
 
   const { ok, output } = await runGit('clone', '--depth', '1', url, targetDir);
-  if (!ok) return { status: 'failed', error: `git clone failed: ${output.slice(0, 200)}` };
+  if (!ok) return { status: 'failed', error: gitError(`git clone failed`, output) };
   if (commit) {
     const pinned = await pinToCommit(targetDir, commit);
-    if (!pinned.ok) return { status: 'failed', error: `could not check out the listed version ${commit}: ${pinned.output.slice(0, 200)}` };
+    if (!pinned.ok) return { status: 'failed', error: gitError(`could not check out the listed version ${commit}`, pinned.output) };
     removeEscapingSymlinks(targetDir);
     return { status: 'installed', commit: pinned.commit };
   }
@@ -746,10 +752,10 @@ async function installFromGitSubdir(id: string, repoUrl: string, subdir: string,
   const tmpDir = path.join(os.tmpdir(), `plugin-staging-${id}-${Date.now()}`);
   try {
     const cloneResult = await runGit('clone', '--depth', '1', '--filter=blob:none', '--sparse', repoUrl, tmpDir);
-    if (!cloneResult.ok) return { status: 'failed', error: `git clone failed: ${cloneResult.output.slice(0, 200)}` };
+    if (!cloneResult.ok) return { status: 'failed', error: gitError(`git clone failed`, cloneResult.output) };
 
     const sparseResult = await runGit('-C', tmpDir, 'sparse-checkout', 'set', subdir);
-    if (!sparseResult.ok) return { status: 'failed', error: `sparse-checkout failed: ${sparseResult.output.slice(0, 200)}` };
+    if (!sparseResult.ok) return { status: 'failed', error: gitError(`sparse-checkout failed`, sparseResult.output) };
 
     // Pin AFTER the sparse paths are configured, never before: `checkout --detach`
     // materialises whatever the sparse config allows at that moment, so pinning
@@ -757,7 +763,7 @@ async function installFromGitSubdir(id: string, repoUrl: string, subdir: string,
     let pinnedCommit: string | undefined;
     if (commit) {
       const pinned = await pinToCommit(tmpDir, commit);
-      if (!pinned.ok) return { status: 'failed', error: `could not check out the listed version ${commit}: ${pinned.output.slice(0, 200)}` };
+      if (!pinned.ok) return { status: 'failed', error: gitError(`could not check out the listed version ${commit}`, pinned.output) };
       pinnedCommit = pinned.commit;
     }
 

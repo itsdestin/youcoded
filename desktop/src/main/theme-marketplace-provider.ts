@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { fetchWithIdleLimit } from './fetch-idle';
 import crypto from 'crypto';
 import path from 'path';
 import os from 'os';
@@ -29,8 +30,6 @@ const CACHE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 // Max total download size per theme (10 MB)
 const MAX_THEME_SIZE_BYTES = 10 * 1024 * 1024;
 // Time limits per download, so a stalled server ends as "failed" instead of "installing" for ever.
-const MANIFEST_TIMEOUT_MS = 15_000;
-const ASSET_TIMEOUT_MS = 120_000; // wallpapers are the large files
 
 // The wecoded-themes CI limit, checked here so publishing fails early and clearly.
 const MAX_PUBLISH_FILE_BYTES = 10 * 1024 * 1024;
@@ -165,7 +164,7 @@ export class ThemeMarketplaceProvider {
       }
 
       // Download manifest
-      const manifestRes = await fetch(entry.manifestUrl, { signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS) });
+      const manifestRes = await fetchWithIdleLimit(entry.manifestUrl);
       if (!manifestRes.ok) {
         return { status: 'failed', error: `Failed to download manifest: ${manifestRes.status}` };
       }
@@ -194,7 +193,7 @@ export class ThemeMarketplaceProvider {
             return { status: 'failed', error: `Invalid asset path: ${relativePath}` };
           }
 
-          const assetRes = await fetch(url, { signal: AbortSignal.timeout(ASSET_TIMEOUT_MS) });
+          const assetRes = await fetchWithIdleLimit(url);
           if (!assetRes.ok) {
             return { status: 'failed', error: `Failed to download asset ${relativePath}: ${assetRes.status}` };
           }

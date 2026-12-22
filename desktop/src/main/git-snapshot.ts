@@ -21,6 +21,7 @@
 import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
+import { fetchWithIdleLimit } from './fetch-idle';
 
 export interface GitResult { ok: boolean; output: string }
 
@@ -34,8 +35,7 @@ const MAX_ARCHIVE_BYTES = 200 * 1024 * 1024;
 interface SnapshotRecord { url: string; commit: string; ref: string }
 
 const defaultFetcher: ArchiveFetcher = async (url) => {
-  // The limit covers the whole download (up to 200 MB), so it is generous.
-  const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(10 * 60_000) });
+  const res = await fetchWithIdleLimit(url, { redirect: 'follow' });
   if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${url}`);
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.length > MAX_ARCHIVE_BYTES) throw new Error('The download is larger than this app accepts.');

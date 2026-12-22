@@ -41,6 +41,7 @@ export class IntegrationUninstallError extends Error {}
 
 export class IntegrationInstaller {
   private deps: IntegrationInstallerDeps;
+  private fetched = false;
 
   constructor(deps: IntegrationInstallerDeps = {}) {
     this.deps = deps;
@@ -48,14 +49,15 @@ export class IntegrationInstaller {
   }
 
   async listCatalog(): Promise<IntegrationIndex> {
-    // 24h cache; stale-on-fail so we show something when offline.
-    const cached = this.readCache(INTEGRATIONS_CACHE, CACHE_TTL);
+    // Fetched once per launch (then kept 24 h); the saved copy from earlier launches is only for offline.
+    const cached = this.fetched ? this.readCache(INTEGRATIONS_CACHE, CACHE_TTL) : null;
     if (cached) return cached;
     try {
       const resp = await fetch(`${REGISTRY_BASE}/integrations/index.json`, { signal: AbortSignal.timeout(15_000) });
       if (!resp.ok) return this.readCache(INTEGRATIONS_CACHE, Infinity) ?? empty();
       const data = await resp.json() as IntegrationIndex;
       this.writeCache(INTEGRATIONS_CACHE, data);
+      this.fetched = true;
       return data;
     } catch {
       return this.readCache(INTEGRATIONS_CACHE, Infinity) ?? empty();
