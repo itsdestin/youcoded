@@ -38,7 +38,7 @@ export interface AvailabilityData {
 }
 
 /** Shown on the greyed row, so keep it short. */
-export function providerReason(p: ProviderRow): string {
+function providerReason(p: ProviderRow): string {
   if (p.enabled === false) return 'Turned off';
   if (p.type === 'chatgpt') return 'Sign in to use';
   if (p.type === 'local-engine') return 'Set up local models';

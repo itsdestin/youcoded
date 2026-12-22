@@ -6,7 +6,7 @@ export const TAG_COLORS = [
   'tag-blue', 'tag-indigo', 'tag-purple', 'tag-pink', 'tag-gray',
 ] as const;
 
-export type TagSlotColor = typeof TAG_COLORS[number];
+type TagSlotColor = typeof TAG_COLORS[number];
 /** A slot key or a user-picked `#rrggbb`, which TagChip blends with the text colour for legibility. */
 export type TagColor = TagSlotColor | `#${string}`;
 

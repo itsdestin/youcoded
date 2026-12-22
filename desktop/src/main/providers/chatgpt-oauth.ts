@@ -18,7 +18,7 @@ export const CHATGPT_TOKEN_URL = 'https://auth.openai.com/oauth/token';
 export const CHATGPT_REDIRECT_URI = 'http://localhost:1455/auth/callback';
 export const CHATGPT_SCOPE = 'openid profile email offline_access';
 
-export const CHATGPT_BACKEND = 'https://chatgpt.com/backend-api';
+const CHATGPT_BACKEND = 'https://chatgpt.com/backend-api';
 /** The `baseURL` handed to @ai-sdk/openai's Responses model. */
 export const CHATGPT_CODEX_BASE_URL = `${CHATGPT_BACKEND}/codex`;
 export const CHATGPT_USAGE_URL = `${CHATGPT_BACKEND}/wham/usage`;
@@ -250,7 +250,7 @@ export function accountFromTokens(tokens: { accessToken: string; idToken?: strin
 // ---------------------------------------------------------------------------
 
 /** Identified by LENGTH: the free plan has one 30-day window, so "primary = 5 hours" is unreliable. */
-export interface ParsedUsageWindow {
+interface ParsedUsageWindow {
   minutes: number;
   usedPercent: number;
   /** ISO timestamp. */

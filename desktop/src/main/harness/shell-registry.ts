@@ -21,15 +21,15 @@ export const MAX_EXPLICIT_RUNNING = 5;
 export const RING_LINES = 200;
 // After `exit`, wait this long for stdio `close`: `exit` fires before the last stdout chunk, but a
 // grandchild (`sleep 100 &`) can keep the pipe open forever.
-export const EXIT_DRAIN_GRACE_MS = 200;
+const EXIT_DRAIN_GRACE_MS = 200;
 // The wire can be a phone on cellular.
 export const WIRE_TAIL_LINES = 40;
 export const NOTICE_TAIL_LINES = 50;
 // SIGTERM first, SIGKILL this long after.
-export const TERM_GRACE_MS = 2_000;
-export const KILL_WAIT_MS = 5_000;
+const TERM_GRACE_MS = 2_000;
+const KILL_WAIT_MS = 5_000;
 // ≤4 'change' events per second per run.
-export const CHANGE_DEBOUNCE_MS = 250;
+const CHANGE_DEBOUNCE_MS = 250;
 // The model is told once at each mark that a run is STILL going: without it, models poll BashOutput
 // endlessly on a hung command. Two marks, not a timer, so a long real job does not nag.
 export const LONG_RUN_NOTICE_MS: readonly number[] = [5 * 60_000, 15 * 60_000];

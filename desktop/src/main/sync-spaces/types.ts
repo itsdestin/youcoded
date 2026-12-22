@@ -1,7 +1,7 @@
 // desktop/src/main/sync-spaces/types.ts
 // The sync-space model. SyncTransport is the compatibility boundary for a future transport.
 
-export type SpaceKind = 'project' | 'personal';
+type SpaceKind = 'project' | 'personal';
 
 export interface SyncSpace {
   id: string;        // 'personal' | 'project:<name>'

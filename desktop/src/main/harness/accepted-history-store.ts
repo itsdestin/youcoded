@@ -11,7 +11,7 @@ import { imageDimensions, withinImageLimits, imageNote, parseImageNote, type Ima
 import type { ImageLimits } from './capability-profile';
 
 const VERSION = 1;
-export const ACCEPTED_HISTORY_MAX_BYTES = 16 * 1024 * 1024;
+const ACCEPTED_HISTORY_MAX_BYTES = 16 * 1024 * 1024;
 // Rules, steers and snapshots have no transcript anchor, so they alone are copied; the cap
 // keeps the private sidecar from becoming a second transcript.
 const LITERAL_MAX_BYTES = 64 * 1024;

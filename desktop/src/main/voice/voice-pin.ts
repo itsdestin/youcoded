@@ -34,7 +34,7 @@ export interface VoiceRuntimePin extends VoiceArchive {
   /** Addon path in the archive: rooted at `package/`, shared libraries flat beside it. */
 }
 
-export function npmTarballUrl(pkg: string, version: string): string {
+function npmTarballUrl(pkg: string, version: string): string {
   return `https://registry.npmjs.org/${pkg}/-/${pkg}-${version}.tgz`;
 }
 
@@ -42,7 +42,7 @@ export function npmTarballUrl(pkg: string, version: string): string {
 //   'import sys,json;d=json.load(sys.stdin);print(d["dist"]["integrity"])'`
 // Sizes: `curl -s -r 0-0 -D - -o /dev/null <tarball url>` → Content-Range total.
 // No `win-arm64`: sherpa-onnx publishes none (`unsupportedReason()`).
-export const VOICE_RUNTIMES: VoiceRuntimePin[] = [
+const VOICE_RUNTIMES: VoiceRuntimePin[] = [
   {
     platform: 'linux', arch: 'x64', npmPackage: 'sherpa-onnx-linux-x64',
     label: 'the speech runtime',
@@ -158,7 +158,7 @@ export const VOICE_MODEL_FILES: VoiceModelFile[] = [
 
 export const MODEL_REQUIRED_REL_PATHS = VOICE_MODEL_FILES.map((f) => `${MODEL_DIR_NAME}/${f.name}`);
 
-export const VOICE_MODEL_BYTES = VOICE_MODEL_FILES.reduce((n, f) => n + f.bytes, 0);
+const VOICE_MODEL_BYTES = VOICE_MODEL_FILES.reduce((n, f) => n + f.bytes, 0);
 
 /** Model identity for the marker: the encoder's digest. */
 export const VOICE_MODEL_ID = VOICE_MODEL_FILES[0].digest.digest;

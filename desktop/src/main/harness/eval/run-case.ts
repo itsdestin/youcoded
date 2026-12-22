@@ -81,7 +81,7 @@ export const WRAP_UP_PROMPT =
   'whatever you managed to test.';
 
 // One message only, so much smaller than the testing phase.
-export const WRAP_UP_TIMEOUT_MS = 120_000;
+const WRAP_UP_TIMEOUT_MS = 120_000;
 
 /**
  * Assistant text from `sliceFrom` on, only what follows window-local index `anchor`.
@@ -104,7 +104,7 @@ export const REPEAT_REPORT_FLOOR = 5;
 
 // Wall-clock ceiling for the testing phase. Keep it loose enough that
 // BATTERY_STEP_BUDGET, not the deadline, is what binds (~8.6s a step).
-export const BATTERY_TIMEOUT_MS = 1_200_000;
+const BATTERY_TIMEOUT_MS = 1_200_000;
 
 // Explicit output ceiling: unset, OpenRouter reserves the model's full hosted max
 // against the balance and fails with "can only afford". Keep it small: fitToContext
@@ -197,7 +197,7 @@ const EMPTY_SKILL_CATALOG: SkillCatalog = {
 // reads the app's saved provider keys, which this runner must stay away from.
 // Errors are not caught, so WebSearch reports DDG's real message. `fetchImpl` is
 // the test seam.
-export function makeReviewSearchServices(fetchImpl?: typeof fetch): ToolServices {
+function makeReviewSearchServices(fetchImpl?: typeof fetch): ToolServices {
   return {
     search: {
       async search(query: string, signal: AbortSignal) {

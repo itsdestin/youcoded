@@ -17,7 +17,7 @@ import type {
 } from '@ai-sdk/provider';
 
 /** Sent when there is no system text: the endpoint refuses empty `instructions`. */
-export const CHATGPT_DEFAULT_INSTRUCTIONS = "You are YouCoded's assistant.";
+const CHATGPT_DEFAULT_INSTRUCTIONS = "You are YouCoded's assistant.";
 
 /** Lets later steps carry encrypted reasoning. The SDK adds it only for models it knows are reasoning
  *  models, so it matters for new ids. */

@@ -60,7 +60,7 @@ export interface SyncWarning {
   source?: 'spaces';
 }
 
-export type SyncFixAction =
+type SyncFixAction =
   | { label: string; kind: 'open-sync-setup'; payload?: { backendId?: string } }
   | { label: string; kind: 'open-external'; payload: { url: string } }
   | { label: string; kind: 'retry'; payload: { backendId: string } }
@@ -87,7 +87,7 @@ export interface BackendInstance {
  * Runtime status of a single backend instance (returned by getSyncStatus).
  * Extends BackendInstance with health information read from per-backend markers.
  */
-export interface BackendInstanceStatus extends BackendInstance {
+interface BackendInstanceStatus extends BackendInstance {
   connected: boolean;                  // Whether the backend was reachable on last attempt
   lastPushEpoch: number | null;        // Per-backend last push timestamp
   lastError: string | null;            // Last error message, null if healthy

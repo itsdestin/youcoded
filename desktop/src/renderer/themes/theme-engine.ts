@@ -208,6 +208,21 @@ function mixHex(a: string, b: string, t: number): string {
   return toHex(mixRgb(parseHex(a), parseHex(b), t)).toUpperCase();
 }
 
+/** Mixes `base` toward `target` until it clears 4.5:1 on every surface. 2% steps keep it recognisably
+ *  the theme's own colour; pure target only for a pathological theme. */
+function nudgeReadable(base: string, surfaces: string[], target: string): string {
+  const readable = (c: string) => surfaces.every((on) => contrastRatio(c, on) >= 4.5);
+  if (readable(base)) return base;
+  for (let t = 0.02; t <= 1.0001; t += 0.02) {
+    const candidate = mixHex(base, target, t);
+    if (readable(candidate)) return candidate;
+  }
+  return target;
+}
+
+/** White over a dark canvas, black over a light one. */
+const awayFrom = (canvas: string) => (rgbLuminance(...parseHex(canvas)) < 0.5 ? '#FFFFFF' : '#000000');
+
 /**
  * The destructive colour used as TEXT on the theme's surfaces.
  *
@@ -217,15 +232,7 @@ function mixHex(a: string, b: string, t: number): string {
  * it already does.
  */
 function deriveDestructiveFg(destructive: string, canvas: string, panel: string): string {
-  const worst = (c: string) => Math.min(contrastRatio(c, canvas), contrastRatio(c, panel));
-  if (worst(destructive) >= 4.5) return destructive;
-  const target = rgbLuminance(...parseHex(canvas)) < 0.5 ? '#FFFFFF' : '#000000';
-  // 2% steps keep it recognisably the pack's red; pure target only for a pathological pack.
-  for (let t = 0.02; t <= 1.0001; t += 0.02) {
-    const candidate = mixHex(destructive, target, t);
-    if (worst(candidate) >= 4.5) return candidate;
-  }
-  return target;
+  return nudgeReadable(destructive, [canvas, panel], awayFrom(canvas));
 }
 
 /** The amber every warning starts from (Tailwind amber-400). */
@@ -238,18 +245,7 @@ export const WARNING_BASE = '#FBBF24';
  * panel); unchanged when it already does.
  */
 function deriveWarningFg(canvas: string, panel: string, inset: string): string {
-  const blend = mixHex(inset, panel, 0.5);
-  const worst = (c: string) => Math.min(
-    contrastRatio(c, canvas), contrastRatio(c, panel),
-    contrastRatio(c, inset), contrastRatio(c, blend),
-  );
-  if (worst(WARNING_BASE) >= 4.5) return WARNING_BASE;
-  const target = rgbLuminance(...parseHex(canvas)) < 0.5 ? '#FFFFFF' : '#000000';
-  for (let t = 0.02; t <= 1.0001; t += 0.02) {
-    const candidate = mixHex(WARNING_BASE, target, t);
-    if (worst(candidate) >= 4.5) return candidate;
-  }
-  return target;
+  return nudgeReadable(WARNING_BASE, [canvas, panel, inset, mixHex(inset, panel, 0.5)], awayFrom(canvas));
 }
 
 /**
@@ -261,18 +257,9 @@ function deriveWarningFg(canvas: string, panel: string, inset: string): string {
  * would make the audit's hard link rules unfailable.
  */
 function deriveLink(base: string, canvas: string, panel: string, inset: string): string {
-  const worst = (c: string) =>
-    Math.min(contrastRatio(c, canvas), contrastRatio(c, panel), contrastRatio(c, inset));
-  if (worst(base) >= 4.5) return base;
-  const target = rgbLuminance(...parseHex(canvas)) < 0.5 ? '#FFFFFF' : '#000000';
-  for (let t = 0.02; t <= 1.0001; t += 0.02) {
-    const candidate = mixHex(base, target, t);
-    if (worst(candidate) >= 4.5) return candidate;
-  }
-  return target;
+  return nudgeReadable(base, [canvas, panel, inset], awayFrom(canvas));
 }
 
-/**
 /**
  * Provider brand colours, as hex.
  * A copy of globals.css's two [data-theme-mode] blocks, because CSS variables can't be read
@@ -314,21 +301,8 @@ export function computeBrandTokens(
   const panel = surface(tokens?.panel);
   const baseSet = BRAND_BASE[dark ? 'dark' : 'light'];
   if (!canvas || !panel) return Object.fromEntries(Object.entries(baseSet).map(([n, v]) => [`--brand-${n}`, v]));
-  const worst = (c: string) => Math.min(contrastRatio(c, canvas), contrastRatio(c, panel));
   const target = dark ? '#FFFFFF' : '#000000';
-  const out: Record<string, string> = {};
-  for (const [name, base] of Object.entries(baseSet)) {
-    let color = base;
-    if (worst(base) < 4.5) {
-      color = target;
-      for (let t = 0.02; t <= 1.0001; t += 0.02) {
-        const candidate = mixHex(base, target, t);
-        if (worst(candidate) >= 4.5) { color = candidate; break; }
-      }
-    }
-    out[`--brand-${name}`] = color;
-  }
-  return out;
+  return Object.fromEntries(Object.entries(baseSet).map(([n, base]) => [`--brand-${n}`, nudgeReadable(base, [canvas, panel], target)]));
 }
 
 /** Overlay CSS variables (scrim, shadow, destructive, warning, code, link) from the theme's
@@ -627,11 +601,7 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
   }
   reducedEl.textContent = reducedEffects && customEl ? buildReducedOverrides(customEl) : '';
 
-  // 7b. Empty any leftover engine-overrides tag so it can't compete.
-  const staleOverridesEl = document.getElementById('theme-engine-overrides');
-  if (staleOverridesEl) staleOverridesEl.textContent = '';
-
-  // 7c. Wallpaper-only glass stylesheet.
+  // 7b. Wallpaper-only glass stylesheet.
   //     Chromium does not repaint blur(var(--x)) when --x changes, so the blur is written as a
   //     literal. Gated on [data-wallpaper] so solid themes pay no GPU cost.
   const glassCSSId = 'theme-glass';

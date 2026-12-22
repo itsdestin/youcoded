@@ -19,7 +19,7 @@ const TRAILING_ELLIPSIS = /\s*(?:\.\.\.|…)$/;
 const OMISSION_PHRASE = /^(?:[\w'’-]+\s+){0,3}(?:rest of|existing (?:code|content|implementation|logic)|unchanged|remaining|omitted)(?:\s+[\w'’-]+){0,4}$/i;
 
 /** The first placeholder line in `content`, or null. Exported for tests. */
-export function detectOmissionPlaceholder(content: string): { line: number; text: string } | null {
+function detectOmissionPlaceholder(content: string): { line: number; text: string } | null {
   const lines = content.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const text = lines[i].replace(/\r$/, '');

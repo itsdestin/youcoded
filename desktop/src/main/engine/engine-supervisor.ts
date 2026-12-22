@@ -215,7 +215,7 @@ export function presetErrorLine(engineOutput: string): string {
 
 /** Like presetErrorLine but for any preset failure, including ones that name no model.
  *  Empty when nothing is recognised, so no cause is invented. */
-export function presetStartupLine(engineOutput: string): string {
+function presetStartupLine(engineOutput: string): string {
   const line = engineOutput.split(/\r?\n/).reverse()
     .map((l) => l.trim())
     .find((l) => PRESET_FAILURE_PATTERNS.some((re) => re.test(l))) ?? '';

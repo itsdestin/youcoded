@@ -815,7 +815,7 @@ export const SAMPLE_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAGAAAABACAIAAABqVuVZAA
 
 // Promo (scenario=site&student=1): a student's projects. Econ 201 is FIRST because the student's session
 // cwds name no project, so it is what the Projects button opens. All in the student's voice.
-export const STUDENT_ECON = '/home/you/School/Econ 201';
+const STUDENT_ECON = '/home/you/School/Econ 201';
 const STUDENT_T = '2026-09-02T19:40:00.000Z';
 
 function tracked(id: string, path: string, sessionId: string, type: 'create' | 'edit' | 'read', ts = STUDENT_T): ArtifactRecord {

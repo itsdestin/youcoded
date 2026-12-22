@@ -1,7 +1,7 @@
 // Model-manager shapes, shared between main and renderer. No Node/Electron imports.
 
 // This union, curated-catalog.ts's validList and the panel's tier headers are coupled: change them together.
-export type ModelTier = 'small' | 'everyday' | 'large';
+type ModelTier = 'small' | 'everyday' | 'large';
 
 /** A curated entry. No baked sizes: fit is computed from live quant sizes; quantDefault names the quant offered. */
 export interface CuratedModel {
@@ -31,7 +31,7 @@ export interface QuantOption {
   visionFile?: ManifestVisionFile;
 }
 
-export type FitLabel = 'fits' | 'tight' | 'too-large';
+type FitLabel = 'fits' | 'tight' | 'too-large';
 export interface FitEstimate {
   fit: FitLabel;
   // An explicit estimate (no fake precision); wording differs for full GPU, split and RAM-only (fit-estimator.ts).
@@ -54,7 +54,7 @@ export interface FitEstimate {
 }
 
 /** What the fit verdict compared, all in bytes. Every field is what estimateFit used. */
-export interface FitMemory {
+interface FitMemory {
   /** Model + vision file + context memory + working headroom. */
   needBytes: number;
   /** The graphics chip's memory (or its share of system memory); absent when no GPU was found. */
@@ -93,7 +93,7 @@ export interface GpuInfo {
 
 export interface HFSearchHit { repo: string; downloads: number; likes: number; }
 
-export type DownloadState = 'downloading' | 'verifying' | 'done' | 'error' | 'cancelled';
+type DownloadState = 'downloading' | 'verifying' | 'done' | 'error' | 'cancelled';
 export interface DownloadProgress {
   downloadId: string;
   repo: string;
@@ -113,7 +113,7 @@ export interface DownloadProgress {
  *    unfinished  — short of parts with an UNSTAMPED manifest → resumable
  *    untraceable — short of parts with no usable manifest → no Resume
  *  A manifest stamped `completedAt` never makes a row 'unfinished'. */
-export type LocalModelStatus = 'complete' | 'unfinished' | 'untraceable';
+type LocalModelStatus = 'complete' | 'unfinished' | 'untraceable';
 
 export interface InstalledLocalModel {
   id: string;                 // the router-served model id (filename minus .gguf)

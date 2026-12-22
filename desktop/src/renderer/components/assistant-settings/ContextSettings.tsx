@@ -1,7 +1,7 @@
 import { AnchorTip, CARD_LEVEL_1, SegmentedTabs, SettingRow } from '../ui';
 
 import type { ContextPreferences } from '../../../shared/context-preferences';
-export type { ContextMode, ContextPreferences } from '../../../shared/context-preferences';
+export type { ContextPreferences } from '../../../shared/context-preferences';
 export { DEFAULT_CONTEXT_PREFERENCES } from '../../../shared/context-preferences';
 export type ContextSettingsProps = {
   value: ContextPreferences;

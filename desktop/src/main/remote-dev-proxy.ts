@@ -4,7 +4,7 @@ import type { Duplex } from 'stream';
 
 // Only a path starting with exactly one '/' (and no backslash) is accepted: '//host' or '/\\host' would override
 // the host in new URL(path, base), so the target must stay Vite's own origin.
-export function isSafeProxyPath(path: string | undefined): path is string {
+function isSafeProxyPath(path: string | undefined): path is string {
   return typeof path === 'string' && path.startsWith('/') && path[1] !== '/' && path[1] !== '\\';
 }
 

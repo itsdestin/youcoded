@@ -13,7 +13,7 @@ export type McpToolDef = {
 type ToolCallResult = { text: string; isError: boolean };
 
 // The two fields of the SDK's RequestOptions used here.
-export interface McpCallToolOptions {
+interface McpCallToolOptions {
   signal?: AbortSignal;
   timeout?: number;
 }

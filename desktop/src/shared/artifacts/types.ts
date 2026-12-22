@@ -1,9 +1,9 @@
 export const SIDECAR_SCHEMA_VERSION = 1;
 export const INDEX_SCHEMA_VERSION = 1;
 
-export type ArtifactKind = 'internal' | 'external';
+type ArtifactKind = 'internal' | 'external';
 export type ArtifactStatus = 'active' | 'deleted';
-export type VersionAuthor = 'agent' | 'user';
+type VersionAuthor = 'agent' | 'user';
 // 'read': a document Claude opened but did not modify, so it is openable from the tool card without fake edit history
 // (document types only). 'delivered': a file handed to the user via SendUserFile, so a script's output shows in Project View.
 // Neither bumps lastModified.

@@ -12,7 +12,7 @@ export function resumeBlockedReason(c: Ok): string | null {
   if (c.notSyncedYet) return COPY.resumeNotSynced;
   return null;
 }
-export function requestPreview(c: Ok): void {
+function requestPreview(c: Ok): void {
   window.dispatchEvent(new CustomEvent('youcoded:preview-session', { detail: { provider: c.provider, id: c.id, title: c.title } }));
 }
 /** From the preview header's popover; rows pass none. */

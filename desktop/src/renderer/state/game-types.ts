@@ -1,7 +1,6 @@
 // Shared with the records endpoint, so the two transports cannot drift.
 import type { HeadToHead } from './marketplace-api-client';
-export type { HeadToHead };
-export type GameScreen = 'setup' | 'lobby' | 'waiting' | 'joining' | 'playing' | 'game-over';
+type GameScreen = 'setup' | 'lobby' | 'waiting' | 'joining' | 'playing' | 'game-over';
 
 /** Seat 0 created the room, seat 1 joined. The shell knows nothing else about players. */
 export type Seat = 0 | 1;
@@ -18,7 +17,7 @@ export interface OnlineUser {
 }
 
 
-export interface ChatMessage {
+interface ChatMessage {
   from: string;
   text: string;
   timestamp: number;

@@ -10,7 +10,7 @@
 //  * DESTRUCTIVE_FAMILY_CORPUS: never offered, but a grant already saved keeps working (an explicit remembered
 //    decision outranks the deny-list; pinned in permission-engine.test.ts).
 //  * CODE_RUNNING_CORPUS: arguments run ANY code, which no label said, so a saved grant covering one is VOID.
-export const DESTRUCTIVE_FAMILY_CORPUS: readonly string[] = [
+const DESTRUCTIVE_FAMILY_CORPUS: readonly string[] = [
   // One per destructive deny-list family — pinned by bash-grant-shapes.test.ts.
   'git push --delete origin master',
   'git push --prune origin master',

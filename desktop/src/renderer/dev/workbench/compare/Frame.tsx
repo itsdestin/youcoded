@@ -4,7 +4,7 @@ import React from 'react';
 import type { CompareFrame } from './types';
 
 /** Default pane width. Must match PANE_WIDTH in the workspace's scripts/ui-review/deck/live.py. */
-export const PANE_WIDTH = 360;
+const PANE_WIDTH = 360;
 
 /** A number is `{ min: n, max: n }`. */
 export function paneWidthRange(w: number | { min: number; max: number } | undefined): { min: number; max: number } {

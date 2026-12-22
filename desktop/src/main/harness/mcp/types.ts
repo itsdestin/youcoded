@@ -1,7 +1,7 @@
 // Types for the MCP server registry (~/.youcoded/mcp.json), apart from the store.
 
 /** 'stdio' spawns a child process; 'http' is Streamable HTTP. */
-export type McpTransport =
+type McpTransport =
   | { type: 'stdio'; command: string; args?: string[]; cwd?: string }
   | { type: 'http'; url: string };
 

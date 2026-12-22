@@ -10,7 +10,7 @@ import type { TranscriptEvent } from '../../shared/types';
  * call in one burst, and one listSession per event reads a multi-MB sidecar each time.
  */
 
-export interface TrackerAppendArgs {
+interface TrackerAppendArgs {
   path: string;
   kind: 'internal' | 'external';
   absolutePath: string | null;

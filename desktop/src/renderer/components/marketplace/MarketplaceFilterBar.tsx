@@ -14,10 +14,10 @@ import { useNarrowViewport } from "../../hooks/use-narrow-viewport";
 export type TypeChip = CatalogItemType | "theme";
 
 const VIBES = ["school", "work", "creative", "health", "personal", "finance", "home"] as const;
-export type VibeChip = typeof VIBES[number];
+type VibeChip = typeof VIBES[number];
 
 /** Pick-one: everything, curated picks, newest, or most installed. */
-export type ViewChip = "all" | "picks" | "new" | "popular";
+type ViewChip = "all" | "picks" | "new" | "popular";
 
 const VIBE_OPTIONS = [
   { value: "", label: "Any vibe" },

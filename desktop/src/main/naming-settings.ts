@@ -10,7 +10,7 @@ const CONFIG_FILE = 'config.json';
 
 /** Off: never generate or update (manual rename still works). Basic: quote the opening request, no model
  *  call. AI: ask a model on the 1 / 3 / every-25 schedule. */
-export type NamingMode = 'off' | 'basic' | 'ai';
+type NamingMode = 'off' | 'basic' | 'ai';
 
 export interface NamingPreferences {
   mode: NamingMode;
@@ -23,11 +23,11 @@ export const DEFAULT_NAMING: NamingPreferences = { mode: 'basic', model: null };
 
 const MODES: ReadonlySet<string> = new Set(['off', 'basic', 'ai']);
 
-export function normalizeMode(value: unknown): NamingMode | null {
+function normalizeMode(value: unknown): NamingMode | null {
   return typeof value === 'string' && MODES.has(value) ? (value as NamingMode) : null;
 }
 
-export function normalizeBinding(value: unknown): ModelBinding | null {
+function normalizeBinding(value: unknown): ModelBinding | null {
   if (!value || typeof value !== 'object') return null;
   const v = value as { providerId?: unknown; modelId?: unknown };
   if (typeof v.providerId !== 'string' || !v.providerId) return null;

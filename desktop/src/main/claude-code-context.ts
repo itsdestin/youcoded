@@ -9,7 +9,7 @@ import { findProjectInstructions } from './harness/prompt-assembly';
 import { scanSkills, scanProjectSkills } from './skill-scanner';
 
 /** `~/.claude/CLAUDE.md` if it exists. Claude Code reads it for every project. */
-export function userInstructionsPath(): string | null {
+function userInstructionsPath(): string | null {
   const p = path.join(os.homedir(), '.claude', 'CLAUDE.md');
   try { return fs.existsSync(p) ? p : null; } catch { return null; }
 }

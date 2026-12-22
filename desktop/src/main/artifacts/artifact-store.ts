@@ -152,7 +152,7 @@ export function _resetSidecarCacheForTests(): void {
  * The CAS comparand without parsing. updatedAt is a top-level-only key, so the first match is right. undefined = not
  * in this text (casWrite then retries with the whole file).
  */
-export function extractUpdatedAt(json: string): string | undefined {
+function extractUpdatedAt(json: string): string | undefined {
   return /"updatedAt"\s*:\s*"([^"]*)"/.exec(json)?.[1];
 }
 

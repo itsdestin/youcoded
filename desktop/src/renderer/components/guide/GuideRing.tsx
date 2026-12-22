@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CONTENT_Z } from '../overlays/Overlay';
 
-export const GUIDE_ANCHOR_ATTR = 'data-guide-anchor';
+const GUIDE_ANCHOR_ATTR = 'data-guide-anchor';
 const PAD_PX = 6;
 const POLL_MS = 250;
 

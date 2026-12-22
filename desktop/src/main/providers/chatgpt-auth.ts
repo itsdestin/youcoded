@@ -66,22 +66,22 @@ export const CHATGPT_ACCOUNT_FILE = 'chatgpt-account.json';
  *  and a new sign-in does not add another "YouCoded" entry at OpenAI. No secret. */
 export const CHATGPT_REGISTRATION_FILE = 'chatgpt-registration.json';
 /** Fixed by the redirect URI registered for the Codex client id; the official route picks a free port. */
-export const CHATGPT_CALLBACK_PORT = 1455;
-export const CHATGPT_CALLBACK_HOST = '127.0.0.1';
-export const CHATGPT_CALLBACK_PATH = '/auth/callback';
+const CHATGPT_CALLBACK_PORT = 1455;
+const CHATGPT_CALLBACK_HOST = '127.0.0.1';
+const CHATGPT_CALLBACK_PATH = '/auth/callback';
 
 /** The card's default (it has Cancel); the wizard passes 5 minutes. */
 export const DEFAULT_SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000;
 /** How long the timed-out listener keeps answering its fixed page. */
 export const LINGER_MS = 60 * 1000;
 /** Renew the access token when fewer than this remain. */
-export const REFRESH_MARGIN_MS = 5 * 60 * 1000;
+const REFRESH_MARGIN_MS = 5 * 60 * 1000;
 /** Usage poll interval … */
 export const USAGE_POLL_MS = 5 * 60 * 1000;
 /** … and at most once a minute when replies keep arriving. */
 export const USAGE_DEBOUNCE_MS = 60 * 1000;
 /** The model list is refreshed at most hourly … */
-export const MODELS_MAX_AGE_MS = 60 * 60 * 1000;
+const MODELS_MAX_AGE_MS = 60 * 60 * 1000;
 /** … and a FAILED refresh is not retried for five minutes (dead network). */
 export const MODELS_RETRY_MS = 5 * 60 * 1000;
 /** Bump when a saved model row gains a field the app relies on: older lists count as stale at once. */
@@ -147,7 +147,7 @@ export interface CallbackResponse {
   writeHead(status: number, headers: Record<string, string>): unknown;
   end(body?: string): unknown;
 }
-export type CallbackHandler = (req: CallbackRequest, res: CallbackResponse) => void;
+type CallbackHandler = (req: CallbackRequest, res: CallbackResponse) => void;
 
 /** The slice of `http.Server` this module drives. */
 export interface CallbackServerLike {

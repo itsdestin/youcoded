@@ -43,7 +43,7 @@ export function usableOtherWindows<T extends { minutes: number }>(
 }
 
 /** "resets in 2h 9m" / "4d" / "resetting"; empty for no date. */
-export function formatResetsAt(iso: string | null | undefined): string {
+function formatResetsAt(iso: string | null | undefined): string {
   if (!iso) return '';
   try {
     const diff = new Date(iso).getTime() - Date.now();
@@ -59,7 +59,7 @@ export function formatResetsAt(iso: string | null | undefined): string {
 }
 
 /** Theme-independent status colours: green <50%, amber to 80%, red above. */
-export function utilizationColor(pct: number | null | undefined): string {
+function utilizationColor(pct: number | null | undefined): string {
   if (pct == null) return 'var(--fg-muted)';
   if (pct >= 80) return '#ef4444';
   if (pct >= 50) return '#f59e0b';

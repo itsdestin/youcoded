@@ -12,10 +12,10 @@ const SYNC_HUB_URL = 'wss://api.youcoded.ai/sync/hub';
 
 // Injectable for tests.
 export type SyncHubWebSocketLike = ReconnectingWebSocketLike;
-export type WebSocketCtor = ReconnectingWebSocketCtor;
+type WebSocketCtor = ReconnectingWebSocketCtor;
 
 // Current owner of a session lease; expiresAt is epoch ms.
-export interface LeaseHolder { deviceId: string; device: string; expiresAt: number }
+interface LeaseHolder { deviceId: string; device: string; expiresAt: number }
 
 // Reply to request(). `holder` is null when the op cleared or failed.
 export interface LeaseResult { ok: boolean; op: string; sessionId: string; holder: LeaseHolder | null }

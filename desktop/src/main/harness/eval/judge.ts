@@ -35,7 +35,7 @@ const MAX_TOOL_CALLS_SHOWN = 60;
 /** How much of an unparseable reply `unavailable` quotes. */
 const RAW_EXCERPT_CHARS = 300;
 
-export interface Grade {
+interface Grade {
   id: string;
   score: number;
   /** The matched SOURCE substring, so Ctrl-F finds it. */

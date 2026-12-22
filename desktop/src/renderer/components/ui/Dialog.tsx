@@ -29,7 +29,7 @@ export const DIALOG_WIDTHS = {
   wide: 'min(820px, 92vw)',
 } as const;
 
-export type DialogSize = keyof typeof DIALOG_WIDTHS;
+type DialogSize = keyof typeof DIALOG_WIDTHS;
 
 /**
  * Height cap is 1.4x the width so every size keeps one proportion (a judgment call), clamped

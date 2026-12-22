@@ -30,7 +30,7 @@ export function uuidSet(filePath: string): Set<string> {
   return out;
 }
 
-export function fileMd5(filePath: string): string {
+function fileMd5(filePath: string): string {
   return crypto.createHash('md5').update(fs.readFileSync(filePath)).digest('hex');
 }
 
@@ -155,7 +155,7 @@ export interface RepairFinding {
   paths: string[];
 }
 
-export const LIVE_MTIME_MS = 10 * 60 * 1000; // "live" = appended within 10 minutes
+const LIVE_MTIME_MS = 10 * 60 * 1000; // "live" = appended within 10 minutes
 
 function topLevelJsonl(dir: string): string[] {
   try {

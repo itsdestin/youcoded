@@ -8,7 +8,7 @@ import { nativeDisplayTotals } from './status-widgets';
 import type { TurnUsage, UsageSnapshot } from './chat-types';
 
 /** The statusline figures, a minimal structural shape. */
-export interface StatuslineStats {
+interface StatuslineStats {
   costUsd: number | null;
   inputTokens: number | null;
   outputTokens: number | null;

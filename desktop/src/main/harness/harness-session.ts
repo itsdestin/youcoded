@@ -78,7 +78,7 @@ function stableJson(v: unknown): string {
 /** A poll is meant to repeat; BASH_OUTPUT_READS_PER_TURN guards it instead. */
 const DOOM_LOOP_EXEMPT_TOOLS = new Set(['BashOutput']);
 /** A chatty build returns new output every poll, so only a flat cap bounds it. */
-export const BASH_OUTPUT_READS_PER_TURN = 8;
+const BASH_OUTPUT_READS_PER_TURN = 8;
 
 // Only for these is a missing outside path certainly a mistake to redirect to the workspace file. Not Write: creating
 // a new outside file is a real request.

@@ -5,7 +5,7 @@ import { RISKY_CAPABILITY_KINDS } from '../../../shared/catalog-types';
 import { CapabilityIcon } from './type-icons';
 import { Callout } from '../ui';
 
-export const CAPABILITY_TITLE: Record<Capability['kind'], string> = {
+const CAPABILITY_TITLE: Record<Capability['kind'], string> = {
   shell: 'Runs commands',
   network: 'Uses the internet',
   secret: 'Needs a key',

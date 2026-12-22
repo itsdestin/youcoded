@@ -3,7 +3,7 @@
 import type { CaseRun } from './run-case';
 export type { CaseRun };
 
-export type CheckState = 'passed' | 'failed' | 'never-ran';
+type CheckState = 'passed' | 'failed' | 'never-ran';
 
 export interface CheckResult {
   id: string;

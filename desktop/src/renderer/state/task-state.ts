@@ -7,7 +7,7 @@ import { ToolCallState } from '../../shared/types';
 
 export type TaskStatus = 'pending' | 'in_progress' | 'completed' | 'deleted';
 
-export interface TaskEvent {
+interface TaskEvent {
   /** The toolUseId that produced this event — lets the UI scroll-link back. */
   toolUseId: string;
   toolName: string;

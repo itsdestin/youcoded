@@ -9,7 +9,7 @@ import { Tooltip } from './Tooltip';
  * text-sm) and `item` (one of N being scanned or toggled, text-xs).
  */
 
-export type SettingRowVariant = 'nav' | 'item';
+type SettingRowVariant = 'nav' | 'item';
 
 /**
  * A dot centred on the capitals: an empty inline-block sits on the baseline, so margin =

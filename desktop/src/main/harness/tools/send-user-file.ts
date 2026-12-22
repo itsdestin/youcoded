@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { defineTool } from './registry';
 import { resolveP, toPosix } from './guards';
 
-export const SEND_USER_FILE_DESCRIPTION = [
+const SEND_USER_FILE_DESCRIPTION = [
   'Send finished files to the user — a report, a mockup, a screenshot, a built page — as a "Deliverables" card with previews they can open.',
   'Use it for deliverables the user will want to look at, not scratch or intermediate files, and do not re-send a file that has not changed.',
   'display: "render" asks to show ONE file immediately; only the first such request in a reply is honored. Everything else attaches to the card.',

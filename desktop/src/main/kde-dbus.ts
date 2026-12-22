@@ -5,7 +5,6 @@ import type { Rect } from '../shared/buddy-geometry';
 const execFileAsync = promisify(execFile);
 
 // Re-exported so KDE-only callers need not import buddy geometry.
-export type { Rect };
 
 // Plasma 6 ships `qdbus6`; some distros only have `qdbus`.
 const QDBUS_CANDIDATES = ['qdbus6', 'qdbus'] as const;

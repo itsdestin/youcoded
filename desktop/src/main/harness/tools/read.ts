@@ -16,7 +16,7 @@ const BINARY_SNIFF_BYTES = 8000;
 // Refuse before reading.
 export const MAX_READ_BYTES = 50 * 1024 * 1024; // 50 MB
 /** Cap on the numbered text one Read returns. */
-export const MAX_CHARS = 50_000;
+const MAX_CHARS = 50_000;
 /** How many entries a Read on a folder lists. */
 const DIR_LIST_LIMIT = 50;
 

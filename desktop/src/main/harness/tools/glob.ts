@@ -19,7 +19,7 @@ const WALK_CEILING = 50_000;
 // than silently matching nothing.
 
 /** True for a nested brace group like "{a,{b,c}}", which the matcher cannot expand. */
-export function hasNestedBrace(pattern: string): boolean {
+function hasNestedBrace(pattern: string): boolean {
   let depth = 0;
   for (const c of pattern) {
     if (c === '{') {

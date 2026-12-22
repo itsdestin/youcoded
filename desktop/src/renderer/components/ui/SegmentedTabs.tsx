@@ -5,7 +5,7 @@ import { Tooltip } from './Tooltip';
 
 /** Tab rows, one active-state recipe; inactive tabs are transparent. Filters are chips, not tabs. */
 
-export type SegmentedTab = {
+type SegmentedTab = {
   id: string;
   label: React.ReactNode;
   /** An option that cannot be picked stays visible and greyed, with `title` saying why. */

@@ -6,7 +6,7 @@
 import { compareVersions } from './update-manifest-verify';
 import type { LinuxInstallKind } from './linux-install-kind';
 
-export interface ReleaseAssetJson {
+interface ReleaseAssetJson {
   name: string;
   browser_download_url: string;
 }
@@ -56,7 +56,7 @@ const LINUX_ASSET_SUFFIX: Record<LinuxInstallKind, string> = {
 };
 
 /** The installer this computer would download from a release, if it has one. */
-export function pickInstallerAsset(
+function pickInstallerAsset(
   assets: ReleaseAssetJson[],
   platform: NodeJS.Platform,
   arch: string,
@@ -77,7 +77,7 @@ export function pickInstallerAsset(
 }
 
 /** The well-formed assets of a release, ignoring anything GitHub shaped oddly. */
-export function readAssets(release: ReleaseJson | null | undefined): ReleaseAssetJson[] {
+function readAssets(release: ReleaseJson | null | undefined): ReleaseAssetJson[] {
   return Array.isArray(release?.assets)
     ? (release!.assets as unknown[]).filter((a): a is ReleaseAssetJson =>
         !!a && typeof (a as ReleaseAssetJson).name === 'string'

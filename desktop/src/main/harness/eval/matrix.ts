@@ -5,7 +5,7 @@
 
 import { createHash } from 'node:crypto';
 
-export interface InstructionArm {
+interface InstructionArm {
   id: string;
   file: string | null;
 }
@@ -134,7 +134,7 @@ function slugPart(value: string): string {
 // one report overwrites the other.
 const PLAN_NAME_MAX_CHARS = 100;
 
-/** Plan-specific report filenames, so same-day plans do not overwrite each other. */
+/** Plan-specific report filenames, so same-day plans do not overwrite each other. @public (test-engine/harness-eval.mjs) */
 export function planFilenameSlug(name: string): string {
   return slugify(name, PLAN_NAME_MAX_CHARS);
 }

@@ -17,7 +17,7 @@ import { THEME_PREVIEW_FRAME } from "../appearance/ThemeCard";
 import { CATALOG_TYPE_LABEL, isInstallableSource } from "../../../shared/catalog-types";
 import { Tooltip } from '../ui';
 
-export type MarketplaceCardEntry =
+type MarketplaceCardEntry =
   | { kind: "skill"; entry: SkillEntry }
   | { kind: "theme"; entry: ThemeRegistryEntryWithStatus };
 
@@ -46,7 +46,7 @@ interface Props {
 }
 
 // Status colours are hardcoded on purpose: green/amber/red mean the same in every theme.
-export const STATUS_TONE_CLASS: Record<'ok' | 'warn' | 'err' | 'neutral' | 'locked', string> = {
+const STATUS_TONE_CLASS: Record<'ok' | 'warn' | 'err' | 'neutral' | 'locked', string> = {
   // Tint and outline carry the state; the words stay the text colour.
   ok: 'bg-green-500/15 text-fg-2 border border-green-500/30',
   warn: 'bg-amber-500/15 text-fg-2 border border-amber-500/30',

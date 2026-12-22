@@ -20,7 +20,7 @@ import { MAX_OFFERED_SPECIALISTS } from './limits';
 // handler and the remote-server case.
 import type { SpecialistsListResult } from '../../../shared/types';
 
-export type SpecialistSource = 'builtin' | 'personal' | 'claude-code'; // claude-code covers BOTH CC folders; `path` tells them apart
+type SpecialistSource = 'builtin' | 'personal' | 'claude-code'; // claude-code covers BOTH CC folders; `path` tells them apart
 
 export interface CatalogEntry {
   definition: SpecialistDefinition;

@@ -7,7 +7,7 @@ import * as path from 'path';
 export type OverrideMigration = 'migrated' | 'already-done' | 'skipped';
 
 /** Written once, so a second run never overrules a later deliberate choice. */
-export const CLEARED_MARKER = 'permissionOverridesClearedAt';
+const CLEARED_MARKER = 'permissionOverridesClearedAt';
 
 /** 'skipped' = no file, or it could not be read or written. Never throws: this runs at startup. */
 export function migratePermissionOverrides(defaultsPath: string): OverrideMigration {

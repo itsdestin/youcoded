@@ -6,7 +6,7 @@ import BrailleSpinner from '../BrailleSpinner';
  * action). Status dot colours are theme-independent.
  */
 
-export type StatusTone = 'ok' | 'warn' | 'error' | 'idle' | 'busy';
+type StatusTone = 'ok' | 'warn' | 'error' | 'idle' | 'busy';
 
 const DOT: Record<Exclude<StatusTone, 'busy'>, string> = {
   ok: 'bg-green-500',

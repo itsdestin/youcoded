@@ -44,7 +44,7 @@ export interface AssistantDefaults {
 }
 export type DefaultsUpdate = Partial<AssistantDefaults>;
 
-export interface PageContext {
+interface PageContext {
   defaults: AssistantDefaults;
   onDefaultsChange: (updates: DefaultsUpdate) => void;
   cwd?: string;

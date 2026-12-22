@@ -17,7 +17,7 @@ export interface UpdatePreferences {
   autoInstall: boolean;
 }
 
-export const DEFAULT_UPDATE_PREFERENCES: UpdatePreferences = { betaChannel: null, autoInstall: true };
+const DEFAULT_UPDATE_PREFERENCES: UpdatePreferences = { betaChannel: null, autoInstall: true };
 
 function parsePreferences(config: unknown): UpdatePreferences {
   const section = config && typeof config === 'object'
