@@ -1,7 +1,6 @@
-// The iPhone's bridge to "the box" (ios/runtime/box/bridge.ts) when iOS cuts the page's connections.
-// WHY (Destin's iPhone, build 23): every Claude Code chat ended the moment the app was left, because a cut connection
-// was taken as the box ending. The box is only paused; these pin that a cut is waited out and nothing is done twice.
-// A stand-in page (plain WebSocket clients) plays the box's side; the real box is checked by ios/runtime/box/desk/rig.mjs.
+// The iPhone's bridge to "the box" (ios/runtime/box/bridge.ts). iOS cuts the page's connections when the app is left but
+// only pauses the box: a cut must be waited out, not read as the box ending, and nothing done twice. A stand-in page
+// plays the box; the real box is checked by ios/runtime/box/desk/rig.mjs.
 import { describe, it, expect, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';

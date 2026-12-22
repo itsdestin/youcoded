@@ -2,10 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { recordAria, recordLabel, recordSentence, recordsByOpponent } from '../src/renderer/components/game/head-to-head';
 import type { HeadToHead } from '../src/renderer/state/marketplace-api-client';
 
-// Wording a head-to-head record (games spec §6.2). The stakes are higher than
-// they look: this is the app making a claim ABOUT ANOTHER PERSON, on a screen
-// they can also see. A flipped record tells your friend you beat them when they
-// beat you, and there is no way for either of you to tell which side is wrong.
+// Head-to-head wording is a claim about another person, on a screen they also see:
+// a flipped record is undetectable.
 
 const rec = (over: Partial<HeadToHead> = {}): HeadToHead => ({
   opponent_id: 'jake', game: 'chess', wins: 4, losses: 2, draws: 0,
@@ -14,9 +12,7 @@ const rec = (over: Partial<HeadToHead> = {}): HeadToHead => ({
 
 describe('recordLabel — the terse form', () => {
   it('labels each number, so it cannot be read backwards', () => {
-    // Destin's call (deck H-1). "4–2" relies on knowing YOUR number comes
-    // first, and read the wrong way round it is still a plausible record — so
-    // nothing tips the reader off. The letters ARE the labels.
+        // W and L label the numbers; a bare "4–2" read backwards is still plausible.
     expect(recordLabel(rec({ wins: 4, losses: 2 }))).toBe('4W - 2L');
   });
 

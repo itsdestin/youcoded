@@ -8,7 +8,7 @@ import { SessionStore } from '../src/main/harness/session-store';
 import { NativeSessionHost } from '../src/main/harness/native-session-host';
 import { sizesOf, growth } from './helpers/leak-probe';
 
-// R-4 phase 0/2: the native chat engine holds 21 per-chat lists; this opens and closes 50 chats with a helper report waiting.
+// The engine's per-chat lists: opens and closes 50 chats with a helper report waiting.
 describe('native host per-chat memory', () => {
   let root = ''; let host: NativeSessionHost | undefined;
   afterEach(async () => { await host?.destroyAll(); vi.restoreAllMocks(); if (root) fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); });

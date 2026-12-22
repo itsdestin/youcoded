@@ -7,9 +7,7 @@ import {
   makeResolver, checkCommentRefs, checkMarkdown, checkHooks, listFiles,
 } from '../scripts/hygiene-check.mjs';
 
-// Stale notes check (hygiene audit 2026-12-09). These tests build a tiny app repo in a temp folder
-// (no git, no workspace beside it, so the app-CI shape) and prove each check flags a dead address,
-// passes a live one, and honours the allowlist.
+// Stale-notes check over a tiny app repo in a temp folder (no git, no workspace: the app-CI shape).
 let root: string;
 const put = (rel: string, body: string) => {
   fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });

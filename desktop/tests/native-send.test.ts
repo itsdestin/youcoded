@@ -9,20 +9,12 @@ describe('sendNativeMessage', () => {
 
   it('sends to native:send with NO trailing \\r, filepaths prefixed', () => {
     sendNativeMessage('s1', 'hello world', ['C:/a b.txt']);
-    // The paths are prefixed into the TEXT (dedup key) AND passed separately as
-    // attachments, so main can turn image ones into image parts on the user
-    // message. Both halves are asserted: dropping either is a real regression —
-    // losing the text breaks the optimistic bubble, losing the third argument
-    // silently reverts native sessions to path-only, which is the bug this
-    // shipped to fix.
+        // Paths are prefixed into the TEXT (the dedup key) AND passed as attachments, so main can make image parts.
     expect((window as any).claude.native.send).toHaveBeenCalledWith('s1', 'C:/a b.txt hello world', ['C:/a b.txt']);
     expect((window as any).claude.session.sendInput).not.toHaveBeenCalled();
   });
 
-  // The load-bearing dedup guarantee: the string sent to the native harness must
-  // EXACTLY equal the optimistic bubble content, or the bubble stays pending
-  // forever. buildOutgoingMessage.content and the helper's native join must
-  // agree for the same (raw text, filePaths) pair.
+    // The sent string must EXACTLY equal the optimistic bubble's content, or the bubble stays pending.
   it('native send text equals buildOutgoingMessage(...).content', () => {
     const cases: Array<[string, string[]]> = [
       ['hello world', []],

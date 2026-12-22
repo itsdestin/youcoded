@@ -1,17 +1,8 @@
 // @vitest-environment jsdom
 /**
- * A send nobody answered is not "could not be sent".
- *
- * Error inventory 2026-09-10, false message 5. InputBar's native send toasted "The message
- * could not be sent — no response from the session host." whenever the invoke REJECTED
- * or came back with no ack. Over remote access that rejection is the 30-second timeout,
- * and remote-shim.ts documents exactly that request as "Sent, no reply, timed out: it MAY
- * have run" — so the message could already be in the conversation, while the refilled
- * draft invited sending it a second time.
- *
- * The draft is still kept (words are never thrown away); what changes is the sentence.
- * A host that ANSWERED "failed" — with a reason the app has no sentence for — is a
- * confirmed failure and says only that, without guessing "no response".
+ * A send nobody answered is not "could not be sent": over remote access a timeout means it MAY have run
+ * (remote-shim.ts), and claiming failure invites a second send. The draft is kept either way. A host that ANSWERED
+ * "failed" is a confirmed failure, with no guessed cause.
  */
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';

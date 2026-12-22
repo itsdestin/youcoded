@@ -95,11 +95,7 @@ describe('sizing regression (#290 image-turn eviction)', () => {
       { role: 'assistant', content: 'answer one' },
       { role: 'user', content: [{ type: 'text', text: 'see screenshot' }, { type: 'file', mediaType: 'image/png', data: Buffer.alloc(1024 * 1024) }] },
     ] as any;
-    // Before the fix this was ~1.1M tokens; a 32k budget kept ONLY the image
-    // message and silently dropped the rest of the conversation. Lower bound
-    // brackets the estimate against a charSize regression that silently
-    // swallows the image subtree and would otherwise pass an upper-bound-only
-    // assertion (a `toBeLessThan` alone is satisfied by 0).
+        // The lower bound matters: an upper bound alone passes if the image subtree is silently dropped (0).
     const tokens = estimateTokens(history);
     expect(tokens).toBeGreaterThanOrEqual(IMAGE_PART_TOKEN_ESTIMATE);
     expect(tokens).toBeLessThan(3_000);

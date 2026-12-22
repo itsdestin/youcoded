@@ -4,20 +4,8 @@ import path from 'path';
 import os from 'os';
 import { readClaudeJsonFrom, projectToClaudeJson, applyManifestEntries, platformMatches, expandTokens, type McpManifestEntry } from '../src/main/mcp-reconciler';
 
-// Regression tests for Finding 2: readClaudeJson() used to return `{}` on ANY
-// throw — corrupt JSON, EACCES, a partial read racing an external writer —
-// indistinguishable from "the file doesn't exist yet". reconcileMcp() then
-// treated that `{}` as the real config and wrote `projected` back out,
-// atomically REPLACING ~/.claude.json (59 top-level keys on Destin's real
-// file: project history, onboarding state) with a bare
-// {mcpServers, _youcodedOwnedMcpServers} skeleton whenever the registry was
-// non-empty. Fix: readClaudeJsonFrom distinguishes "absent" (fine, `{}`) from
-// "present but unreadable" (`null`, caller must abort rather than write).
-//
-// Uses fs.mkdtempSync — an isolated temp path, never the real home directory
-// (never `os.homedir()`/`~/.claude.json`, not even the suite-wide sandboxed
-// TEST_HOME) — so this test can never touch a real ~/.claude.json under any
-// circumstance, matching the "pure/injectable path" the fix pass calls for.
+// A present but unreadable ~/.claude.json must read as `null` (abort), never `{}`: reconcileMcp would then replace
+// the whole file. Temp dirs only, never a real home.
 describe('readClaudeJsonFrom', () => {
   let tmpDir: string;
 
@@ -45,10 +33,7 @@ describe('readClaudeJsonFrom', () => {
     });
   });
 
-  // THE regression pin: a file that EXISTS but cannot be parsed (corrupt JSON
-  // from a partial write, or any other read failure) must be reported as
-  // null — categorically different from "absent" — so the caller can abort
-  // instead of silently treating it as an empty config and overwriting it.
+    // Exists but unparseable is null, unlike absent.
   it('reports present-but-unreadable as null, never as {}', async () => {
     await withTmpDir(async (dir) => {
       const filePath = path.join(dir, 'claude.json');
@@ -66,18 +51,9 @@ describe('readClaudeJsonFrom', () => {
   });
 });
 
-// OWNER DECISION (2026-07-30, overrides the task brief's per-entry marker):
-// ownership lives in a TOP-LEVEL `_youcodedOwnedMcpServers: string[]` key, not
-// a per-entry `_youcoded: true` flag. Claude Code demonstrably tolerates
-// arbitrary top-level keys (Destin's real ~/.claude.json carries 59) but
-// whether it tolerates an unknown key INSIDE an mcpServers entry is
-// unverified — writing one there could silently break MCP loading in his live
-// sessions if its per-entry schema turns out to be strict. Server entries stay
-// schema-clean; every test below asserts against the top-level list instead.
-//
-// projectToClaudeJson returns `{ claudeJson, skippedCollisions }` so the
-// collision guard has somewhere to report skipped ids without polluting the
-// projected file's own schema.
+// Ownership is a TOP-LEVEL `_youcodedOwnedMcpServers` array: Claude Code tolerates unknown top-level keys, but an
+// unknown key inside an mcpServers entry might break MCP loading. projectToClaudeJson returns
+// `{ claudeJson, skippedCollisions }`.
 
 describe('projection into ~/.claude.json', () => {
   it('writes an enabled registry server into mcpServers', async () => {
@@ -112,11 +88,7 @@ describe('projection into ~/.claude.json', () => {
     expect(out.claudeJson._youcodedOwnedMcpServers ?? []).not.toContain('gmail');
   });
 
-  // Defensive contract test for a guard this task adds beyond the brief's
-  // four cases: resolveAllEnabled() already filters disabled servers before
-  // calling projectToClaudeJson, but the pure function's OWN contract must
-  // not depend on that — a disabled entry must never be projected even if a
-  // future caller passes an unfiltered list by mistake.
+    // The pure function's own contract: a disabled entry is never projected, even from an unfiltered list.
   it('does not project a disabled registry server', async () => {
     const out = projectToClaudeJson({}, [
       { id: 'gmail', label: 'Gmail', enabled: false, transport: { type: 'stdio', command: 'npx' }, origin: { kind: 'user' }, missingSecrets: [] } as any,
@@ -125,10 +97,7 @@ describe('projection into ~/.claude.json', () => {
     expect(out.claudeJson._youcodedOwnedMcpServers ?? []).not.toContain('gmail');
   });
 
-  // Fifth case (owner-added): the owned-id list is itself just a top-level
-  // key, so a user hand-editing the file around it must not break projection
-  // — unrelated keys survive, and a stale ownership record naming a server
-  // the user already deleted by hand must not crash or resurrect it.
+    // Hand edits around the owned-id list: unrelated keys survive, a stale id neither crashes nor resurrects.
   it('survives a user hand-editing the file around the owned-id list', async () => {
     const existing = {
       mcpServers: {}, // user deleted the 'gmail' entry by hand
@@ -145,15 +114,8 @@ describe('projection into ~/.claude.json', () => {
     expect(out.claudeJson.numStartups).toBe(42);
   });
 
-  // CRITICAL REGRESSION CATCH (fix pass, 2026-07-31, Finding 1): before this
-  // fix, `mcpServers[server.id] = buildRegistryServerConfig(server)` ran with
-  // no check for a pre-existing, unowned entry at that id. A real user runs
-  // `claude mcp add gmail ...` by hand; `sanitizeServerId()` applies no
-  // namespace prefix, so a YouCoded registry entry labeled "Gmail" produces
-  // the exact same id. Enabling that registry entry would have silently
-  // clobbered the user's hand-configured server with no warning. This test
-  // MUST fail on the pre-fix code (it would have asserted the registry's
-  // config, not the user's original one).
+    // Ids have no namespace prefix, so a registry entry can equal a hand-added `claude mcp add` one, which must never be
+    // overwritten.
   it('does NOT overwrite a hand-written entry sharing a registry server id (CRITICAL)', async () => {
     const handwritten = { type: 'stdio', command: 'my-hand-configured-gmail', args: ['--special-flag'] };
     const existing = {
@@ -171,10 +133,7 @@ describe('projection into ~/.claude.json', () => {
     expect(out.claudeJson._youcodedOwnedMcpServers ?? []).not.toContain('gmail');
   });
 
-  // Companion to the CRITICAL test above: the collision guard must not be so
-  // broad that it also blocks legitimate updates to a server YouCoded already
-  // owns — otherwise editing/re-enabling an owned server in YouCoded would
-  // silently stop working the moment this fix landed.
+    // The collision guard must not block updates to entries YouCoded already owns.
   it('still updates an entry YouCoded already owns (id in previouslyOwned)', async () => {
     const existing = {
       mcpServers: { gmail: { type: 'stdio', command: 'old-npx-path' } },
@@ -188,11 +147,7 @@ describe('projection into ~/.claude.json', () => {
     expect(out.skippedCollisions).toEqual([]);
   });
 
-  // Finding 2: the same collision can happen against a manifest-scanned entry
-  // (reconcileMcp's plugin-manifest loop writes into the SAME mcpServers
-  // object before calling projectToClaudeJson). The guard is keyed on
-  // "already exists AND not previously owned", not specifically on "written
-  // by a human", so it must catch this shape too without any special-casing.
+    // A manifest-scanned entry written earlier in the same pass is protected too.
   it('does not overwrite a manifest-scanned entry sharing a registry server id', async () => {
     const manifestWritten = { type: 'stdio', command: 'plugin-bundled-gmail' };
     const existing = {
@@ -205,12 +160,7 @@ describe('projection into ~/.claude.json', () => {
     expect(out.skippedCollisions).toEqual(['gmail']);
   });
 
-  // Finding 3 / Test 3: a hand-edited or corrupted ~/.claude.json could carry
-  // a non-object `mcpServers` (e.g. a string) after a bad manual edit.
-  // `{ ...'somestring' }` does NOT throw in JS — it silently produces
-  // numeric-indexed keys ('0', '1', ...) that would then get written back
-  // into the real config as garbage. This pins the guard that treats a
-  // non-object the same as absent.
+    // `{ ...'string' }` yields '0', '1' keys instead of throwing, so a non-object mcpServers counts as absent.
   it('treats a non-object mcpServers the same as absent', async () => {
     const existing = { mcpServers: 'not-an-object' as unknown as Record<string, unknown> };
     const out = projectToClaudeJson(existing, [
@@ -221,10 +171,7 @@ describe('projection into ~/.claude.json', () => {
     expect(out.claudeJson.mcpServers!.gmail).toMatchObject({ type: 'stdio', command: 'npx' });
   });
 
-  // Finding 3 / Test 4: same tolerance for a wrong-shaped
-  // `_youcodedOwnedMcpServers` (e.g. a hand-edited string instead of an
-  // array) — must behave exactly like an absent/empty owned-id list rather
-  // than crashing on `.includes()`/iteration or treating the string as owned.
+    // Same for a non-array owned-id list: a string must not be treated as owned ids.
   it('treats a non-array _youcodedOwnedMcpServers the same as absent', async () => {
     const existing = {
       mcpServers: { gmail: { type: 'stdio', command: 'my-thing' } },
@@ -240,11 +187,7 @@ describe('projection into ~/.claude.json', () => {
   });
 });
 
-// Roadmap (marketplace, 2026-09-01): two published plugins' manifests —
-// copied verbatim below — used `${PACKAGE_DIR}` (never expanded, so the server
-// command was written literally wrong) and a `platforms` LIST of Node names
-// (never read, so the platform filter did nothing). Pure function, no real
-// ~/.claude.json anywhere.
+// Real published manifests use `${PACKAGE_DIR}` and a `platforms` list of Node names: both must be honoured.
 // The literal placeholder, spelled so no linter mistakes it for a template.
 const PKG = '$' + '{PACKAGE_DIR}';
 describe('plugin manifest scan (applyManifestEntries)', () => {

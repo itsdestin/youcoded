@@ -9,9 +9,8 @@ import { getLatency } from '../../src/renderer/dev/workbench/mock-shim';
 
 export const AGY_ID = 'agy-1';
 
-// WHY (2026-12-21): the fake backend answers a moment late, so a panel that asked just before a file's last test ended got its answer after
-// the page was gone: "window is not defined", with every test passing. A timer set now fires after the ones already waiting; three rounds,
-// because an answer can lead to another question.
+// The fake backend answers a moment late: without this an answer can arrive after teardown ("window is not defined").
+// Three rounds, because an answer can lead to another question.
 afterAll(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, getLatency())); });
 
 function memoryStorage(): Storage {

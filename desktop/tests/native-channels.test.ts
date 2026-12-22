@@ -1,7 +1,5 @@
-// The native, permission(s), specialists, model and handoff channels that moved into the channel table
-// (one-core R3-5). channel-table-families.test.ts already proves every entry runs ONE handler for both doors
-// and that no hand-written copy is left behind. This file pins what those cannot see: what a phone may
-// still do, what it is still refused, and the few places the two doors legitimately differ.
+// Native, permission, specialist, model and handoff channels in the channel table. channel-table-families.test.ts
+// covers one handler per entry; this pins what a phone may do or is refused, and where the doors differ.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -35,7 +33,7 @@ describe('what is in the table and who may call it', () => {
   it('every native, permission(s), specialists, model and handoff request name in the contract has an entry', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !NOT_ENTRIES.has(v));
-    // 24 native (set-effort: the model picker's Effort row, 2026-12-18; get/set-remember-thinking removed 2026-12-19 with the setting; continue-turn: the error card's Try again, 2026-10-21; set-context-size: the Context popup's size, card #342) + permission:respond + 3 permissions + 5 specialists + 3 model + 7 handoff; a new one must be decided here.
+        // 24 native + permission:respond + 3 permissions + 5 specialists + 3 model + 7 handoff; a new one must be decided here.
     expect(names.length).toBe(43);
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
@@ -366,8 +364,7 @@ describe('model preference files', () => {
   });
 });
 
-// WHY (2026-09-30 one-core R3-6, R3-5 review): the screen fires the preference write without waiting, so two
-// quick writes must land in the order asked, and a read during a write must see a whole file.
+// The screen writes preferences without waiting: quick writes must land in order, and a read mid-write sees a whole file.
 describe('model preference writes are atomic and in order', () => {
   let home: string;
   beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'r36-model-')); vi.spyOn(os, 'homedir').mockReturnValue(home); });
@@ -400,8 +397,7 @@ describe('model preference writes are atomic and in order', () => {
   });
 });
 
-// WHY (2026-09-30 one-core R3-7, R3-6 review): model.ts carried a private copy of the temp-file-and-rename helper
-// that sync-state.ts already had. One shared helper (main/atomic-write.ts); a second copy would drift again.
+// One shared helper (main/atomic-write.ts): a private copy would drift.
 describe('the model preference uses the one shared atomic write', () => {
   const src = (rel: string) => fs.readFileSync(path.join(__dirname, '..', 'src', 'main', rel), 'utf8');
   it('model.ts and sync-state.ts import it, and neither renames a temp file itself', () => {

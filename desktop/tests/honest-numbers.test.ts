@@ -1,5 +1,4 @@
-// Pinning tests for the honest numbers (plan 2026-12-18 §5): meter math, provider cost preference, tiered prices,
-// reasoning as a subset, and the retry cost guard.
+// Honest numbers: meter math, provider cost preference, tiered prices, reasoning as a subset, the retry cost guard.
 import { describe, it, expect } from 'vitest';
 import { contextUsedAfterStep, replayedOutputTokens, carriesReasoning } from '../src/main/harness/context-meter';
 import { costForUsage, costForSteps, preferredCostUsd, ratesForPrompt, isFreePricing } from '../src/main/harness/pricing';

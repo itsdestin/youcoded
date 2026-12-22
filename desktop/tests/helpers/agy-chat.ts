@@ -17,8 +17,7 @@ import type { ChatState } from '../../src/renderer/state/chat-types';
 import type { HookEvent, ToolCallState, TranscriptEvent } from '../../src/shared/types';
 import type { AgyRecording, RecordedLine } from './agy-replay';
 
-// WHY (2026-12-21): the recordings live in `/home/user`. On a Mac `/home` is a network mount point, so every look at a folder that is not there
-// waits for the system (0.1 s here, over 30 s there). Real Mac folders are in `/Users`. The answer is the same, given at once.
+// WHY: recordings use `/home/user`, and on macOS `/home` is a network mount where a missing path can take 30 s. Answer ENOENT at once.
 if (process.platform === 'darwin') {
   const missing = (p: unknown): boolean => /^\/home(?:\/|$)/.test(String(p));
   const gone = (p: unknown): never => { throw Object.assign(new Error(`ENOENT: no such file or directory, '${String(p)}'`), { code: 'ENOENT' }); };

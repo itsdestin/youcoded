@@ -1,10 +1,5 @@
-// One entry per transcript event type x payload variant the app actually sees.
-// Shared by the characterisation test (tests/transcript-event-actions.test.ts) and
-// the surface-parity test, so both walk the SAME events.
-//
-// WHY a matrix: `assistant-thinking` alone carries seven different payloads under
-// one event type, and a type-level check cannot see which of them a translator
-// forgot (the buddy forgot `promptProcessing` for exactly that reason).
+// One entry per transcript event type and payload variant, shared by the characterisation and surface-parity tests.
+// Types cannot show which payload of one event type a translator forgot.
 import type { TranscriptEvent, TranscriptUsage } from '../../src/shared/types';
 import { ev, malformedEv as bad } from './transcript-events';
 
@@ -15,10 +10,7 @@ export interface MatrixCase {
   ctx?: { compactionPending?: boolean; statuslineContextTokens?: number | null };
 }
 
-// WHY two builders (M5): `ev` is the typed one — a payload with a field the event
-// type does not carry is a compile error. `bad` is for the cases that are malformed
-// ON PURPOSE (a missing field, a wrong type): they pin that a screen copes with a
-// damaged line, so they must not satisfy the types.
+// `ev` is typed; `bad` is for payloads malformed ON PURPOSE, pinning that a screen copes with a damaged line.
 
 const stamp = { parentAgentToolUseId: 'parent-1', agentId: 'agent-1' };
 // Partial ON PURPOSE (no cache fields): the golden pins that the translator forwards a

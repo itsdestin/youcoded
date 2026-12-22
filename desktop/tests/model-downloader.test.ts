@@ -87,10 +87,7 @@ describe('ModelDownloader', () => {
   });
 
   it('cancel: stops the stream, emits cancelled, KEEPS the .partial for resume', async () => {
-    // A fetch whose body streams 4 bytes every 20ms until the abort signal
-    // fires. The fake MUST honor init.signal (K3) — real fetch rejects the
-    // in-flight read on abort; without this the loop never breaks and the test
-    // hangs to timeout instead of asserting cancellation.
+        // The fake MUST honor init.signal, or the loop never breaks and the test hangs.
     const fetchImpl = (async (_url: any, init?: any) => {
       const signal: AbortSignal = init.signal;
       return new Response(new ReadableStream({
@@ -109,9 +106,7 @@ describe('ModelDownloader', () => {
     const dl = new ModelDownloader(dir, fetchImpl);
     const events: DownloadProgress[] = [];
     const id = await dl.start('unsloth/M-GGUF', quantOpt(false), (p) => events.push(p));
-    // WHY a signal, not a 60 ms sleep (final review F55): the cancel must land MID-download;
-    // the first progress event is the proof that it started, however busy the machine is.
-    // WHY 5 s: vi.waitFor defaults to 1 s, which a loaded CI machine can overrun.
+        // The first progress event proves the download started, so cancel lands mid-download; 5 s for loaded CI.
     await vi.waitFor(() => expect(events.length).toBeGreaterThan(0), { timeout: 5000 });
     dl.cancel(id);
     await expect(dl.wait(id)).rejects.toThrow(/cancel/i);
@@ -126,10 +121,7 @@ describe('ModelDownloader', () => {
     await dl.wait(id);
   });
 
-  // A fetch that drips bytes until the abort signal fires. Copied from the
-  // cancel test above for the same reason it exists there: a fake that never
-  // resolves cannot be cancelled, and the test hangs to timeout instead of
-  // asserting anything.
+    // As above: a fake that never resolves cannot be cancelled.
   const dripUntilAbort = (async (_url: any, init?: any) => {
     const signal: AbortSignal = init.signal;
     return new Response(new ReadableStream({
@@ -264,11 +256,8 @@ describe('ModelDownloader', () => {
   });
 });
 
-// ── A vision model downloads BOTH files, in one job, into one folder (§E2) ──
-// Contract R3: a model with a vision file "always downloads its vision file;
-// there is no switch to skip it". One downloadId, totalBytes summed over the
-// pair, both files into <cacheDir>/<id>/ — which is the only layout in which
-// llama-server pairs them (probed on b10665, 2026-09-05).
+// ── A vision model downloads BOTH files, in one job, into one folder ──
+// The only layout in which llama-server pairs them is <cacheDir>/<id>/.
 
 const MMPROJ = Buffer.from('mmproj-bytes-here!');
 
@@ -310,9 +299,7 @@ describe('ModelDownloader — the vision folder', () => {
   });
 
   it('writes visionFile into the manifest — the only thing that can reach the Add-vision state', async () => {
-    // T15 handoff 1: writeManifest used to carry a projector forward only from
-    // a PRIOR manifest, so a first-ever download of a vision repo recorded none
-    // and `vision: 'available'` was unreachable for the life of that model.
+        // A first-ever download must record the projector, or vision is unreachable for that model.
     const dl = new ModelDownloader(dir, fetchServing(visionBodies));
     await dl.wait(await dl.start('unsloth/V-GGUF', visionQuant(), () => {}));
     const written = JSON.parse(
@@ -338,10 +325,7 @@ describe('ModelDownloader — the vision folder', () => {
     expect(typeof written.completedAt).toBe('number');
     expect(written.visionFile.path).toBe('mmproj-F16.gguf');   // -> vision: 'available'
 
-    // The message forwards the REAL failure and adds only what the user cannot
-    // see — that the model itself arrived. Exact string: a substring match here
-    // would stay green if the wrapper were dropped and the bare HTTP error
-    // shown on a model that actually works.
+        // Exact string: a substring match would pass with the wrapper dropped.
     const last = events[events.length - 1];
     expect(last.state).toBe('error');
     expect(last.message).toBe(
@@ -377,22 +361,14 @@ describe('ModelDownloader — the vision folder', () => {
     expect(last.message).toBe('Hugging Face responded with HTTP 404.');
   });
 
-  // ── The flat/folder name collision, refused from BOTH ends ────────────────
-  // `<cacheDir>/X.gguf` and `<cacheDir>/X/` are ONE model id to the engine: it
-  // serves one of the two and silently drops the other, and WHICH ONE IS NOT
-  // PREDICTABLE (probed on b10665, 2026-09-05 — the same pair created in
-  // opposite orders gave opposite winners on one server). The pair also puts two
-  // rows with the same id in Local Models, where one absorbs the other's
-  // progress and Delete removes only one of them. It can be created from either
-  // end, so both ends refuse.
+    // ── The flat/folder name collision, refused from BOTH ends ────────────────
+    // `X.gguf` and `X/` are ONE model id to the engine, which silently drops one unpredictably; either end can create
+    // the pair.
 
   it('refuses a folder download when the model is already installed FLAT', async () => {
     fs.writeFileSync(path.join(dir, 'V-Q4_K_M.gguf'), PART1);
     const dl = new ModelDownloader(dir, fetchServing(visionBodies));
-    // Exact string, and it LEADS WITH DELETE on purpose: "Add vision" only
-    // appears on a row whose manifest names a projector, and every download made
-    // before this feature has no manifest at all — so pointing at that link
-    // first would tell some users to click something that is not on the row.
+        // Leads with delete: "Add vision" only shows on rows whose manifest names a projector, which older downloads lack.
     await expect(dl.start('unsloth/V-GGUF', visionQuant(), () => {})).rejects.toThrow(
       'V-Q4_K_M.gguf is already downloaded without its vision file. '
       + 'Delete it in Local Models and download it again. '
@@ -401,10 +377,7 @@ describe('ModelDownloader — the vision folder', () => {
   });
 
   it('refuses a TEXT-ONLY download when that filename is already a vision folder', async () => {
-    // Publisher A ships this filename with an mmproj (so it lives in a folder);
-    // publisher B ships the same filename without one (so it would land flat).
-    // The flat path cannot even SEE the folder's manifest — it is inside the
-    // folder — so the different-publisher guard never fires for this pair.
+        // Same filename from another publisher, without an mmproj, would land flat and never see the folder's manifest.
     fs.mkdirSync(folder(), { recursive: true });
     fs.writeFileSync(path.join(folder(), 'V-Q4_K_M.gguf'), PART1);
     const textOnly = { ...visionQuant(), visionBytes: undefined, visionFile: undefined };

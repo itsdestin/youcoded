@@ -1,7 +1,5 @@
-// Tests for the "AI-made" label writers (src/main/media/label). Every format is
-// built from minimal valid bytes made right here, labelled through the single
-// async entry, then read back with an independent structure walk (CRCs, segment
-// lengths, RIFF sizes, box sizes) so a writer that corrupts the file fails.
+// The "AI-made" label writers: minimal valid bytes per format, labelled, then read back by an independent structure
+// walk, so a writer that corrupts the file fails.
 import { describe, it, expect } from 'vitest';
 import * as fs from 'fs/promises';
 import * as os from 'os';

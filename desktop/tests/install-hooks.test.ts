@@ -50,9 +50,7 @@ describe('applyAppHooks and the retired write-guard hook', () => {
   });
 });
 
-// WHY: the relay/title hooks used to be found by substring and replaced as a
-// whole matcher group, deleting a user's own hooks that merely looked similar
-// or shared the group.
+// A user's own hooks that look similar or share a matcher group must survive.
 describe('applyAppHooks leaves a user\'s own hooks alone', () => {
   // WHY path.join in the expectations: the app builds the command with path.join,
   // which yields backslashes on Windows; a hard-coded "/tmp/hooks/relay.js" never matched there.

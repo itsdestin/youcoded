@@ -1,5 +1,4 @@
-// Skill/theme installs can take longer than the 30 s default; they used to time out with a raw
-// "Request skills:install timed out" while the install kept running. Source pin: every install call carries the long wait.
+// Skill/theme installs can outlast the 30 s default, so every install call carries the long wait.
 import { describe, it, expect } from 'vitest';
 import { bridgeSource } from './helpers/bridge-source';
 

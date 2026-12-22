@@ -1,8 +1,5 @@
-// The iPhone app's shell (ios/) against the page and the backend it hosts. WHY these are desktop tests: the shell is
-// Swift and only compiles on a Mac (CI: ios-ci.yml), but the things it must agree on live in THIS codebase — the list
-// of phone-only calls the page makes, the page's private address, the backend's host methods, the worker threads the
-// bundle must carry. A mismatch is a button that waits two minutes and fails, or an app that shows a blank page, and
-// none of that fails a Swift build.
+// The Swift shell against the page and backend it hosts: phone-only calls, page address, host methods, bundled workers.
+// Desktop tests because a mismatch fails no Swift build, just the running app.
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -276,7 +273,7 @@ describe('what an iPhone can do', () => {
     expect(read('desktop', 'src', 'renderer', 'components', 'StatusBar.tsx')).toMatch(/show\('sync-warnings'\) && getCapabilities\(\)\.cloudSync/);
   });
 
-  // Destin, 2026-12-13: Pages are hidden in the iPhone's first App Store version and come back later (card #90).
+    // Pages are hidden in the iPhone's first App Store version.
   it('only the iPhone hides Pages', () => {
     expect(IOS_LOCAL_CAPABILITIES.pages).toBe(false);
     expect([DESKTOP_WINDOW_CAPABILITIES.pages, ANDROID_LOCAL_CAPABILITIES.pages, REMOTE_SCREEN_CAPABILITIES.pages]).toEqual([true, true, true]);
@@ -308,10 +305,8 @@ describe('the backend bundle the app carries', () => {
       }
     };
     walk(srcMain);
-    // Desktop-only workers the headless backend never starts (no PTY, no voice engine, no browser on a phone; no desktop
-    // clipboard or screen capture either, and its stand-in nativeImage is always empty, so nothing asks for a PNG).
-    // WHY tts-worker and unpack-worker too (card 267 merge, 2026-12-21): the YouCoded basic voice (KittenTTS) and its download unpacking run only in the
-    // computer's own app (main.ts wires them; the headless backend never does). Phones read aloud with the phone's own voice or a cloud voice.
+        // Workers the headless backend never starts (no PTY, voice, browser, clipboard or screen capture on a phone); phones
+        // read aloud with their own or a cloud voice.
     const notOnPhones = new Set(['main/pty-worker.ts', 'main/voice/voice-worker.ts', 'main/png-encode-worker.ts', 'main/voice/tts-worker.ts', 'main/voice/unpack-worker.ts']);
     const wanted = [...new Set(starters)].filter((s) => !notOnPhones.has(s)).sort();
     expect(wanted.length).toBeGreaterThan(1);

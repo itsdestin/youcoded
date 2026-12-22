@@ -7,13 +7,9 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { nativeStoreSlug, ccProjectSlug } from '../src/main/slug-encoding';
 
-// Mock electron before importing ipc-handlers: the families it wires import electron at module scope. (It no
-// longer imports main.ts — the permission overrides moved to app-signals.ts, 2026-10-14.)
+// Mock electron before importing ipc-handlers: the families it wires import electron at module scope.
 vi.mock('electron', () => {
-  // getAllWindows is a static method on the real BrowserWindow class —
-  // broadcastToAllWindows (called after a successful tags:create/update/delete)
-  // needs it to return an iterable, or those handlers throw before ever
-  // reaching emitConversationMetaChanged.
+    // getAllWindows is static: broadcastToAllWindows needs an iterable or the tag handlers throw first.
   const BrowserWindowMock: any = vi.fn(() => ({ loadURL: vi.fn(), on: vi.fn(), webContents: { send: vi.fn() } }));
   BrowserWindowMock.getAllWindows = vi.fn(() => []);
   BrowserWindowMock.fromWebContents = vi.fn(() => ({ focus: vi.fn() }));
@@ -54,10 +50,8 @@ import * as conversationsService from '../src/main/conversations/service';
 import { startConversationStore, stopConversationStore, getConversationStore } from '../src/main/conversations/service';
 import { startTagRegistry } from '../src/main/conversations/tag-registry-service';
 
-// WHY no test here may touch the network: every registerIpcHandlers call starts the app's update
-// check, a real request to GitHub. Its reply landing mid-test changed the status payload and failed
-// the status-push dedupe test on a loaded machine, and a unit test must not depend on GitHub's
-// timing or availability. Any socket or fetch a test opens is recorded and fails the file in afterAll.
+// No test here may touch the network: registerIpcHandlers starts a real update check whose reply lands mid-test.
+// Any socket or fetch is recorded and fails the file in afterAll.
 const networkAttempts: string[] = [];
 let releaseChecks = 0;
 beforeAll(async () => {
@@ -97,7 +91,7 @@ describe('IPC Handlers', () => {
       createSession: vi.fn(() => ({ id: '1', name: 'test', cwd: '/tmp', status: 'active' })),
       destroySession: vi.fn(() => true),
       listSessions: vi.fn(() => []),
-      // WHY (review F8): the shared update service can announce a status change after this test ended, and the status push then reads sessions.
+            // The shared update service can announce after this test ended, and the status push then reads sessions.
       getSession: vi.fn(() => undefined),
       sendInput: vi.fn(),
       resizeSession: vi.fn(),
@@ -449,10 +443,7 @@ describe('session:create resumed admission', () => {
     expect(registry.assignSession).toHaveBeenCalledOnce();
   });
 
-  // WHY (combined branch, replaces a remote-server test that stubbed the
-  // create and so could not fail): a phone's reopen of a conversation the
-  // desktop already has open goes through the REAL RemoteServer into the shared
-  // create path and its already-open check — answered `reused`, no second session.
+    // Through the REAL RemoteServer into the shared create path: a stubbed create could not fail.
   it('a phone reopening a conversation already open on the desktop gets that session, not a second one', async () => {
     const { RemoteServer } = await import('../src/main/remote-server');
     const { EventEmitter } = await import('events');
@@ -479,12 +470,8 @@ describe('session:create resumed admission', () => {
     expect(manager.createSession).toHaveBeenCalledOnce();
   });
 
-  // WHY (combined branch): a session a phone opened has no owning window. A
-  // desktop reopen of it used to answer `reused` with no focus request, so the
-  // desktop never switched to it (bugfix-chatfiles did; master's reuse did not).
-  // Its events go to the primary mainWindow (sendForSession's ownerless route),
-  // so that window — and only while it lives — is asked to select it. The leader
-  // window (id 7 here) never lists it and must not be raised.
+    // A phone-opened session has no owning window; its events go to the primary window, so only that window (while it
+    // lives) is asked to select it on a desktop reopen.
   it.each([{ mainClosed: false }, { mainClosed: true }])('an ownerless reopened writer focuses the primary window only while it is open (closed: $mainClosed)', async ({ mainClosed }) => {
     const { webContents, BrowserWindow } = await import('electron');
     const leaderContents = { send: vi.fn() };
@@ -524,17 +511,11 @@ describe('session:create resumed admission', () => {
 });
 
 describe('session:create native resume — missing stored header', () => {
-  // Regression for Task 13 review item 1: resuming a native session whose saved
-  // data is gone (nativeHost.resume() → false) AND with no binding to start a
-  // fresh one must surface a session-error transcript event, or the renderer is
-  // left with a live SessionInfo backed by nothing and a silently empty chat.
+    // A native resume with no saved data and no binding must surface session-error, not a silently empty live chat.
   it('rejects and tears down a resumed id without a native harness', async () => {
     const mockIpcMain = { handle: vi.fn(), on: vi.fn() };
     const mockSessionManager = {
-      // Mock a NATIVE SessionInfo for the resumed id — createSession's real
-      // native branch uses resumeSessionId AS the id, so we mirror that here.
-      // The id points at a session that was never persisted, so the real
-      // NativeSessionHost.resume() reads no header from disk and returns false.
+            // Native resume uses resumeSessionId AS the id; it was never persisted, so resume() returns false.
       createSession: vi.fn(() => ({ id: 'ghost-native-1', name: 'Resuming…', cwd: '/tmp', status: 'active', provider: 'native' })),
       destroySession: vi.fn(() => true),
       listSessions: vi.fn(() => []),
@@ -550,13 +531,7 @@ describe('session:create native resume — missing stored header', () => {
       ensureBundledPluginsInstalled: vi.fn(),
       ensureMigrated: vi.fn(),
     };
-    // F2 (code review 2026-09-24): a resumed session is optimistically tracked
-    // as "open" the instant it's created (S-sent — it already has messages),
-    // but every failure branch of a native resume tore the session down via a
-    // bare destroySession and never untracked it — so an unresumable
-    // conversation (saved data gone, project folder missing, lease held
-    // elsewhere) stayed a phantom "open" entry and got wrongly re-offered by
-    // the next Welcome back screen. A resume that failed is not "open".
+        // A resume is tracked as "open" at once, so every failure branch must untrack it or Welcome back re-offers it.
     const welcomeBackStore = {
       ready: Promise.resolve(),
       track: vi.fn(), untrack: vi.fn(), remap: vi.fn(),
@@ -616,9 +591,7 @@ describe('session:create native resume — missing stored header', () => {
     expect(mockSessionManager.destroySession).toHaveBeenCalledWith('ghost-native-2');
   });
 
-  // A "No folder" conversation started from a phone must open in the app's private empty folder, as one started
-  // on the computer does (remote-access.md, 2026-09-16). The shared create applies the swap, so a phone cannot
-  // skip it — it used to depend on the phone door being handed its own copy of the rewrite.
+    // A "No folder" conversation from a phone must open in the app's private empty folder, via the shared create.
   it('a "No folder" conversation a phone starts opens in the app-owned empty folder', async () => {
     const { NO_FOLDER_CWD, NO_FOLDER_DIR_NAME } = await import('../src/shared/no-folder');
     const mockIpcMain = { handle: vi.fn(), on: vi.fn() };
@@ -636,11 +609,7 @@ describe('session:create native resume — missing stored header', () => {
   });
 });
 
-// Task 5 gap (final review): TAGS_UPDATE and TAGS_DELETE denormalize into the
-// chatsearch metadata snapshot (meta-builder.ts resolves tag ids -> LABELS once,
-// at build time, into each conversation row) but never told chatsearch to
-// rebuild — so renaming or deleting a tag left the index serving the old label
-// (or a since-deleted one) until an unrelated refresh happened to catch up.
+// The chatsearch snapshot stores tag LABELS, so renaming or deleting a tag must signal a rebuild.
 describe('tags:update / tags:delete signal chatsearch', () => {
   let tmp: string;
   let mockIpcMain: { handle: ReturnType<typeof vi.fn>; on: ReturnType<typeof vi.fn> };
@@ -722,15 +691,9 @@ describe('tags:update / tags:delete signal chatsearch', () => {
 });
 
 describe('dialog:open-file attachment picker filters', () => {
-  // Pins Destin's 2026-08-12 request: the paperclip picker must OPEN showing
-  // ALL files, on every platform. The way to get that from Electron is to pass
-  // NO `filters` key at all: on Linux the XDG portal ignores our ordering
-  // (wildcard stripped, "*.*" appended last, no current_filter emitted —
-  // electron#43491) and on Windows the dialog skips a leading All Files entry
-  // when picking its default (electron#19492), so ANY filter list defaults
-  // the dialog to the first named category (Images) instead of all files.
-  // A lone All-Files filter is no fix either: its '*' becomes the glob '*.*',
-  // which on Linux excludes extensionless files like Makefile.
+    // The paperclip picker must open showing ALL files, so pass NO `filters` key: with any list, Linux portal
+    // (electron#43491) and Windows (electron#19492) default to the first named category, and a lone '*' filter hides
+    // extensionless files on Linux.
   async function getDialogOptions(channel: string) {
     const mockIpcMain = { handle: vi.fn(), on: vi.fn() };
     const mockSessionManager = {
@@ -762,11 +725,7 @@ describe('dialog:open-file attachment picker filters', () => {
   });
 
   it('open-sound keeps its audio filter FIRST and wildcard last', async () => {
-    // The sound picker's intended default IS its first concrete filter (Audio
-    // Files). Electron's Linux rewrite only strips/moves the wildcard entry to
-    // the end — already its position here — so the portal's first listed filter
-    // stays Audio Files and the default is correct on all platforms. This pin
-    // fails if someone reorders the list or adds a category above Audio Files.
+        // The sound picker's default IS its first filter (Audio Files): do not reorder the list.
     const options = await getDialogOptions('dialog:open-sound');
     const names = options.filters.map((f: { name: string }) => f.name);
     expect(names[0]).toBe('Audio Files');
@@ -774,11 +733,8 @@ describe('dialog:open-file attachment picker filters', () => {
   });
 });
 
-// Simplification audit W2: the 10 s status push used to re-read every status
-// file and send the same payload to every window, minimised or not. These pin
-// the three changes: an unchanged payload is not re-sent, the tick does nothing
-// while no window is visible and no phone is connected, and the first look
-// afterwards (a focus, a phone connecting) gets a push at once.
+// The 10 s status push: unchanged payload not re-sent, no work while no window is visible and no phone connected,
+// and a push at once on the first look afterwards.
 describe('status push: deduplicated, paused while nobody can see it, resumed on first look', () => {
   // Every fs read the build makes resolves as a microtask, so one fake-timer
   // advance settles a whole build — no real disk, no sleeps.
@@ -790,18 +746,13 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
 
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
-    // WHY pinned: the payload carries the update status, held by ONE shared update service that every
-    // registerIpcHandlers call in this file asks to check for a release. When those checks were real,
-    // a reply landing mid-test changed the payload between two ticks with no file changed ("expected
-    // 2 to be 1" on a loaded machine). The file-wide stub now answers them offline; the gate's dedupe is
-    // what these tests pin, so the update status is also held still here, whatever a check answers.
+        // The update status comes from ONE shared service, so hold it still: a real check landing between ticks changes
+        // the payload.
     const { getUpdateService } = await import('../src/main/update-service');
     updateStatus = vi.spyOn(getUpdateService(), 'getUpdateStatus').mockReturnValue(
       { current: '0.0.0-test', latest: '0.0.0-test', update_available: false, download_url: null } as any,
     );
-    // WHY: a status change the shared update service announces pushes at once, audience or not (a "ready to restart"
-    // must show right away). An earlier registration's check settling mid-test on a loaded machine was one push too
-    // many ("expected 1 to be 0" in the phone-audience test, 2026-12-09). No test here is about that push, so mute it.
+        // A status change pushes at once regardless of audience; an earlier check settling mid-test is one push too many.
     updateAnnounce = vi.spyOn(getUpdateService(), 'onStatusChange').mockReturnValue(() => {});
     usageJson = null;
     readFile = vi.spyOn(fs.promises, 'readFile').mockImplementation(async (p: any) => {
@@ -825,7 +776,7 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
       isMinimized: () => false,
       on: vi.fn(),
     };
-    // A SET of listeners, like the real server: the status push and the per-session summary push (one-core R5-1) both listen.
+        // A SET of listeners, as the real server: two pushes listen.
     const statusListeners = new Set<(s: any) => void>();
     const remoteServer = opts.clients ? {
       getClientCount: opts.clients,
@@ -918,10 +869,7 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
   });
 });
 
-// A mock ipcMain/session manager/window/skill provider wired through the REAL
-// registerIpcHandlers; handler(channel) returns what it registered.
-// `welcomeBackStore` is an optional 2nd param (design 2026-09-24 §2 tests
-// below pass a fake); every existing single-arg call site is unaffected.
+// Mocks wired through the REAL registerIpcHandlers; handler(channel) returns what it registered.
 function setup(sessionManagerOverrides: Record<string, unknown> = {}, welcomeBackStore?: unknown) {
   const mockIpcMain = { handle: vi.fn(), on: vi.fn() };
   const mockSessionManager = {
@@ -964,16 +912,10 @@ describe('session:create native resume refusals', () => {
   let prevHome: string | undefined;
   let prevUserProfile: string | undefined;
 
-  // One home for the whole section: registerIpcHandlers kicks off background
-  // init (ProviderRegistry.init → writes ~/.youcoded) that no test awaits, so
-  // deleting the dir per-test raced those writes and surfaced as unhandled
-  // ENOENT rejections. A single dir plus no mid-run deletion avoids it.
+    // One home for the whole section, never deleted mid-run: unawaited init writes ~/.youcoded and would raise ENOENT.
   beforeAll(() => {
     tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-refusal-'));
-    // Redirect the home via $HOME rather than vi.spyOn(os, 'homedir'):
-    // native-home.ts does `import * as os`, and the spy does NOT reach that
-    // namespace binding — it left the fixture invisible. USERPROFILE is the
-    // Windows equivalent and MUST be set too (desktop CI runs windows-latest).
+        // Redirect via $HOME, not spyOn(os, 'homedir'): native-home.ts imports os as a namespace. USERPROFILE too (Windows).
     prevHome = process.env.HOME;
     prevUserProfile = process.env.USERPROFILE;
     process.env.HOME = tmpHome;
@@ -992,10 +934,7 @@ describe('session:create native resume refusals', () => {
     // transcript jsonl here — the whole point of these cases is that RESUME_ID's
     // transcript is absent under the redirected home.
     tmpConvRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-refusal-store-'));
-    // REAL store (design's acceptance: a fake would let a write-to-wrong-bucket
-    // regression pass). noteFlagChanged/noteSessionNote buffer until the store
-    // settles 'ready'/'unavailable' (conversations/service.ts) — awaiting start
-    // here means every call in a test sees the fast 'ready' path.
+        // A REAL store, so a write to the wrong bucket cannot pass. Await start: writes buffer until it settles.
     await startConversationStore({
       conversationsRoot: tmpConvRoot,
       projectsDir: path.join(tmpHome, '.claude', 'projects'),
@@ -1068,9 +1007,7 @@ describe('session:create native resume refusals', () => {
       } finally { fs.rmSync(file, { force: true }); }
     });
 
-    // 2026-09-27: the fallback branch (no usable cwd, no record) used to call
-    // create() whenever a binding was given — appending a SECOND header to a file
-    // that exists but gave no readable header, and starting with no memory.
+        // The fallback branch must not call create() on an existing unreadable file (a second header, no memory).
     it('the fallback branch refuses an existing unreadable transcript instead of writing a second header', async () => {
       const folder = path.join(tmpHome, '.youcoded', 'sessions', nativeStoreSlug(tmpHome));
       fs.mkdirSync(folder, { recursive: true });
@@ -1101,11 +1038,7 @@ describe('session:create native resume refusals', () => {
   });
 });
 
-// A resumed Claude Code session's pill used to stay on the 'Resuming...'
-// placeholder for the life of the session: only native resumes re-applied the
-// stored title (native-resume-title.ts). Destin, 2026-09-24: "we should fix
-// the 'resuming' [name] as well". The pill now gets the same name the Resume
-// browser row showed — the stored title, else the conversation's opening words.
+// A resumed Claude Code pill takes the stored title, else the opening words, never staying 'Resuming...'.
 describe('session:create Claude Code resume names the pill', () => {
   let tmpHome: string;
   let tmpConvRoot: string;
@@ -1170,19 +1103,11 @@ describe('session:create Claude Code resume names the pill', () => {
   });
 });
 
-// Native sessions are real Conversation Store records, so
-// session:set-flag/set-tag/set-note/get-meta/browse read and write them like any
-// other session. A write-only test would pass against a regression where the
-// write silently vanishes into the WRONG bucket, so the acceptance here is a
-// full ROUND TRIP: write, then read the SAME value back through BOTH
-// session:get-meta AND session:browse.
+// Native sessions are real Conversation Store records. Tests do a full round trip (write, then read through get-meta
+// and browse): a write into the wrong bucket would pass a write-only test.
 describe('native session meta through the real store', () => {
-  // A persisted native session is one with a file at
-  // <home>/.youcoded/sessions/<slug>/<sessionId>.jsonl — that's exactly what
-  // SessionStore.has() scans, and what NativeSessionHost.isNativeSessionId()
-  // consults for a session that is NOT currently live. Real file, real
-  // ConversationStore (createConversationStore against a tmpdir, unmocked) —
-  // no fakes standing in for the thing this test exists to prove works.
+    // Persisted native = a real file at <home>/.youcoded/sessions/<slug>/<id>.jsonl (what SessionStore.has() scans),
+    // with a real ConversationStore.
   const NATIVE_ID = '11111111-2222-3333-4444-555555555555';
   const CC_ID = '99999999-8888-7777-6666-555555555555';
 
@@ -1216,10 +1141,7 @@ describe('native session meta through the real store', () => {
       JSON.stringify({ v: 1, sessionId: NATIVE_ID, harnessId: 'assistant', cwd: '/tmp/test-project', createdAt: Date.now() }) + '\n',
     );
     tmpConvRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-meta-parity-store-'));
-    // REAL store (design's acceptance: a fake would let a write-to-wrong-bucket
-    // regression pass). noteFlagChanged/noteSessionNote buffer until the store
-    // settles 'ready'/'unavailable' (conversations/service.ts) — awaiting start
-    // here means every call in a test sees the fast 'ready' path.
+        // A REAL store, so a write to the wrong bucket cannot pass. Await start: writes buffer until it settles.
     await startConversationStore({
       conversationsRoot: tmpConvRoot,
       projectsDir: path.join(tmpHome, '.claude', 'projects'),
@@ -1279,12 +1201,7 @@ describe('native session meta through the real store', () => {
 
       (mockWindow.webContents.send as any).mockImplementation((channel: string, ...args: any[]) => {
         if (channel !== 'session:meta-changed') return;
-        // By the time sendForSession runs, the handler has already AWAITED
-        // noteFlagChanged's write — read the file synchronously right here to
-        // prove the record landed BEFORE this broadcast, not concurrently with
-        // or after it (which would let a listener refetch and "confirm" a
-        // change that hadn't actually persisted yet — the exact 2026-07-19
-        // incident shape, just for the persistence-timing dimension).
+                // Read synchronously here: the record must be on disk BEFORE the broadcast.
         try {
           const rec = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
           sawTagAtBroadcastTime = !!rec?.flags?.['tag:tag_physics']?.value;
@@ -1299,14 +1216,8 @@ describe('native session meta through the real store', () => {
     });
   });
 
-  // C1 (final review): a native record can exist in the store WITHOUT a local
-  // ~/.youcoded/sessions file — the record synced from a peer but its transcript
-  // hasn't been materialized here yet (Task 5 exposes full meta controls on such
-  // store-only browse rows). isNativeSessionId() returns FALSE for it (SessionStore
-  // .has() is live/on-disk only), so the OLD sessionProviderFor(isNativeSessionId
-  // ? 'native' : 'claude') tagged it 'claude' → SEEDED a claude/<id>.json phantom
-  // (blank transcriptRef, EPOCH lastActive) that syncs out and shadows the real
-  // native record. The fix probes the store's native bucket before defaulting.
+    // A synced native record can exist in the store with no local transcript (isNativeSessionId false); meta must go to
+    // the native bucket, not seed a claude/<id>.json phantom that shadows it.
   describe('store-only native record — meta routes to the native bucket (C1)', () => {
     // UUID-shaped so it passes the store id guard; deliberately NOT the NATIVE_ID
     // that beforeEach lays a sessions file down for — this id has a store record
@@ -1369,12 +1280,7 @@ describe('native session meta through the real store', () => {
     });
 
     it('set-flag on a LIVE CC session with no hook mapping yet still returns ok:true', async () => {
-      // The pre-existing phantom-record gate skips the store WRITE here (the
-      // desktop id isn't mapped to a claude id yet), but the flag re-applies
-      // once the SessionStart hook lands the mapping — so this must NOT surface
-      // as a failure the renderer reverts. Regression guard carried forward from
-      // the retired stopgap test: canWriteStoreRecord's CC live-before-mapping
-      // gate is untouched by this task, only its native-false branch was removed.
+            // The id is not mapped yet, so the write is skipped and re-applies after SessionStart: not a failure to revert.
       const { handler } = setup({
         getSession: vi.fn(() => ({ id: CC_ID, name: 'live', cwd: '/tmp', status: 'active' })),
       });
@@ -1401,10 +1307,7 @@ describe('native session meta through the real store', () => {
   });
 });
 
-// Welcome back (design 2026-09-24 §2, plan T2). Each hook is pinned against a
-// fake store — `welcome-back-store.test.ts` (T1) already covers the store's
-// own state machine, so these only prove ipc-handlers.ts calls it at the
-// right moments, with the right ids.
+// Welcome back: only that ipc-handlers calls the store at the right moments (welcome-back-store.test.ts covers it).
 describe('Welcome back tracking hooks', () => {
   function makeFakeStore() {
     return {
@@ -1454,8 +1357,7 @@ describe('Welcome back tracking hooks', () => {
     expect(store.untrack).toHaveBeenCalledWith('desktop-d1');
   });
 
-  // A phone's own X is the same explicit close: session:destroy is one table entry, so it runs the computer's
-  // teardown and untracks. It used to run a shorter body of its own and needed its own untrack hook.
+    // A phone's close is the same explicit close: it untracks.
   it('a session a phone closes is untracked too, and one whose close fails is not', async () => {
     const ipc = { handle: vi.fn(), on: vi.fn() };
     const manager: any = {
@@ -1494,10 +1396,7 @@ describe('Welcome back tracking hooks', () => {
       registerWithRuntime(registerIpcHandlers, ipc as any, manager, mainWindow(), skillProvider(),
         undefined as any, hookRelay as any, undefined, undefined, undefined, undefined, undefined, store as any);
 
-      // A brand-new (non-resume) session gets its sessionIdMap entry from CC's
-      // own SessionStart hook, not from creation — the LAST 'hook-event'
-      // listener registered is the remap one (the FIRST is a status-push
-      // trigger that isn't under test here and must not run against these fakes).
+            // The LAST 'hook-event' listener is the remap one; the FIRST must not run against these fakes.
       const hookEvent = (hookRelay.on as any).mock.calls.findLast((c: any) => c[0] === 'hook-event')![1] as any;
       hookEvent({ sessionId: 'desktop-c2', payload: { session_id: 'conv-2', hook_event_name: 'SessionStart', source: 'startup' } });
       // Mapped, but no message yet — not remembered (S-sent: at least one message).

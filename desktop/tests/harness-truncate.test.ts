@@ -52,11 +52,8 @@ describe('composeNotice', () => {
     );
   });
 
-  // Correction, not a weakening: the OLD wording ('at least 2000' when shown
-  // is also 2000) read as a tautology — "showing 2000 of at least 2000 files"
-  // says "that's all of them", the opposite of what total: null means (the
-  // walk stopped counting; more may exist). This asserts the fixed wording,
-  // which states plainly that more may exist and the count is unknown.
+    // null total means counting stopped: "at least 2000" beside "showing 2000" would
+    // read as complete.
   it('renders an unknown total as "more may exist, count unknown" — never a number that reads as complete', () => {
     const open: ResultBounds = { shown: 2000, total: null, unit: 'files', moreHint: 'narrow the glob' };
     const out = composeNotice(open, null);
@@ -85,10 +82,7 @@ describe('composeNotice', () => {
     expect(out).not.toContain('limit');
   });
 
-  // Task 19: the gap three independent reviews found. `bounds` describes what the
-  // TOOL dropped; the pipeline cap in defineTool is a SEPARATE event that fires on
-  // its own schedule. When only the cap fires, the model used to get a bare byte
-  // count and no way to widen — the COMMON case for content-mode Grep, not an edge.
+    // The pipeline cap fires with no tool-declared bounds: advice must still be given.
   it('uses the tool\'s static hint when the pipeline cap fires and the tool declared no bounds', () => {
     const out = composeNotice(undefined, { shown: 4169, total: 6691 }, 'narrow the pattern');
     expect(out).toContain('4169 of 6691 chars');
@@ -124,10 +118,8 @@ describe('truncateOutput reports the true input size', () => {
   });
 });
 
-// Bash-only line-aware slicing (2026-08-10 harness review, Claim 5). Additive
-// to truncateOutput/composeNotice above, not a replacement — see the WHY block
-// in truncate.ts for why these stay separate functions rather than changing
-// the shared pair WebFetch also routes through.
+// Bash-only line-aware slicing, kept separate from truncateOutput/composeNotice
+// (see truncate.ts).
 describe('takeHeadLines', () => {
   it('passes short text through untouched when it fits both budgets', () => {
     const r = takeHeadLines('a\nb\nc', 100, 10);
@@ -154,8 +146,7 @@ describe('takeHeadLines', () => {
     for (const line of r.text.split('\n')) expect(originalLines).toContain(line);
   });
 
-  // The exact defect the review measured: a seq-like run must never hand back
-  // a line with digits missing from either end.
+    // No line may lose digits at either end.
   it('never returns a line cut mid-token — the seq 1 20000 regression', () => {
     const text = Array.from({ length: 20_000 }, (_, i) => String(i + 1)).join('\n');
     const r = takeHeadLines(text, 2_000, 50);

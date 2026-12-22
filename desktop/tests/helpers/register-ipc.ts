@@ -1,12 +1,5 @@
-// register-ipc.ts — test entry to registerIpcHandlers now that the runtime is built outside it.
-//
-// WHY (2026-09-29 one-core R1): registerIpcHandlers used to construct the native runtime
-// itself, so tests called it with the same positional arguments and got a runtime for free.
-// main.ts now builds the runtime once (createRuntime) and passes it in the slot where
-// `chatgptAuth` used to be (argument 11). This wrapper keeps every existing call shape: pass
-// the same arguments as before, and it builds the runtime exactly as main.ts does — using the
-// test's own (mocked) Electron `app`, and the real Electron-backed Platform over that mock, so
-// the wiring under test is unchanged.
+// Test entry to registerIpcHandlers: builds the runtime as main.ts does (createRuntime over the test's mocked Electron
+// `app`) and passes it as argument 11, so tests keep their positional call shape.
 import os from 'os';
 import { app } from 'electron';
 import { createRuntime } from '../../src/main/create-runtime';
@@ -26,8 +19,7 @@ export function registerWithRuntime(register: (...args: any[]) => any, ...args: 
   if (registry && typeof registry.getMainWindowIds !== 'function') {
     registry.getMainWindowIds = () => registry.getWindowIds?.() ?? [];
   }
-  // The core notes each terminal chunk through the session manager and reads its size (one-core R5-4b); a test's hand-made manager only has to
-  // supply what the test is about, so the two small methods are filled in here when it did not.
+    // Fills in the session-manager methods the core calls on terminal chunks, when a test's fake lacks them.
   if (sessionManager && typeof sessionManager.setChunkNoter !== 'function') sessionManager.setChunkNoter = () => {};
   if (sessionManager && typeof sessionManager.getPtySize !== 'function') sessionManager.getPtySize = () => null;
   const runtime = createRuntime({

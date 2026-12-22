@@ -7,7 +7,7 @@ import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
 import { resetFailureDedupeForTests } from '../src/renderer/utils/report-failure';
 import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
 
-// R-1 batch 1 (Destin H-3): an effort or Fast-mode switch whose save failed snaps back to the real value, with a message.
+// A failed effort or Fast-mode save snaps back to the real value, with a message.
 const toasts: string[] = [];
 const on = (e: Event) => toasts.push((e as CustomEvent).detail.message);
 beforeEach(() => { toasts.length = 0; resetFailureDedupeForTests(); window.addEventListener(APP_NOTICE_EVENT, on); vi.spyOn(console, 'warn').mockImplementation(() => {}); });
