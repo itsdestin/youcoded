@@ -39,8 +39,8 @@ describe('the app version lives only in desktop/package.json', () => {
   });
 
   it('the workbench shows the real version, not a copy of it', () => {
-    const shim = read('desktop', 'src', 'renderer', 'dev', 'workbench', 'mock-shim.ts');
-    expect(shim).toContain("import { APP_VERSION } from '../../app-version'");
+    const shim = read('desktop', 'src', 'renderer', 'dev', 'workbench', 'mock', 'files.ts');
+    expect(shim).toContain("import { APP_VERSION } from '../../../app-version'");
     expect(shim).not.toContain('"version": "1.3.0"');
   });
 });
