@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -118,6 +119,11 @@ object AppWebView {
                 override fun onConsoleMessage(m: ConsoleMessage): Boolean {
                     android.util.Log.d("AppWebView", "${m.messageLevel()}: ${m.message()} [${m.sourceId()}:${m.lineNumber()}]")
                     return true
+                }
+                // Recordings (card 267 task 10): the page's own getUserMedia. See MicPagePolicy for who may.
+                override fun onPermissionRequest(request: PermissionRequest) {
+                    val osAllowed = context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    if (MicPagePolicy.allows(request.origin.toString(), request.resources.toList(), osAllowed)) request.grant(request.resources) else request.deny()
                 }
                 override fun onShowFileChooser(view: WebView?, callback: ValueCallback<Array<Uri>>, params: FileChooserParams?): Boolean {
                     pickFiles(callback)

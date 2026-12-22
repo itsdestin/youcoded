@@ -77,6 +77,44 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/account/connections', 'dialog'),
   { ...settings('settings/assistant', 'dialog'), sameAs: { name: 'settings/assistant/general', why: 'the panel opens on its General page' } },
   settings('settings/assistant/general', 'dialog'),
+  // Card #267 task 9: the Read-aloud voice card beside Session naming, on Built-in and on Cloud.
+  { ...settings('settings/assistant/general#read-aloud-voice', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
+  // 2026-12-20 two-tab card: one dropdown, a play button on every row. Linux default (basic voice), Windows default (device voices), the basic voice not downloaded, each with the list open; then phone width.
+  { ...settings('settings/assistant/general#read-aloud-voice-open', 'dialog'), open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
+  // 2026-12-22 voices in other languages: a Spanish one chosen, the list open on it (Spanish downloaded, French and the rest still to download).
+  { ...settings('settings/assistant/general#read-aloud-voice-languages', 'dialog'), params: { readAloudVoice: 'es/mateo' }, open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
+  { ...settings('settings/assistant/general#read-aloud-voice-languages-phone', 'dialog'), params: { readAloudVoice: 'es/mateo' }, viewport: { width: 390, height: 844 }, open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
+  { ...settings('settings/assistant/general#read-aloud-voice-windows', 'dialog'), params: { readAloudOs: 'windows' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
+  { ...settings('settings/assistant/general#read-aloud-voice-windows-open', 'dialog'), params: { readAloudOs: 'windows' }, open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
+  { ...settings('settings/assistant/general#read-aloud-voice-basic-offer', 'dialog'), params: { readAloudDemo: 'basic-offer' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
+  { ...settings('settings/assistant/general#read-aloud-voice-basic-offer-open', 'dialog'), params: { readAloudDemo: 'basic-offer' }, open: [{ do: 'scroll', dir: 'down', times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
+  { ...settings('settings/assistant/general#read-aloud-voice-cloud', 'dialog'), params: { readAloudDemo: 'cloud' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
+  { ...settings('settings/assistant/general#read-aloud-voice-openrouter', 'dialog'), params: { readAloudDemo: 'openrouter' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
+  // Read-aloud tiers (2026-12-13): This device's own voice (with voices, and with none), the Android app (no basic voice, says why), and the phone-width card of each tier.
+  { ...settings('settings/assistant/general#read-aloud-voice-device', 'dialog'), params: { readAloudDemo: 'device' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
+  { ...settings('settings/assistant/general#read-aloud-voice-device-novoice', 'dialog'), params: { readAloudDemo: 'novoice' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
+  { ...settings('settings/assistant/general#read-aloud-voice-android', 'dialog'), params: { readAloudDemo: 'phone', platform: 'android' }, open: [{ do: 'scroll', dir: 'down', times: 1 }], newIn: 'after' as const },
+  ...(['', '-device', '-cloud', '-android', '-windows', '-basic-offer'] as const).map((k) => ({
+    ...settings(`settings/assistant/general#read-aloud-voice${k}-phone`, 'dialog', 'narrow'),
+    params: (k === '-device' ? { readAloudDemo: 'device' } : k === '-cloud' ? { readAloudDemo: 'cloud' } : k === '-android' ? { readAloudDemo: 'phone', platform: 'android' } : k === '-windows' ? { readAloudOs: 'windows' } : k === '-basic-offer' ? { readAloudDemo: 'basic-offer' } : {}) as Record<string, string>,
+    viewport: PHONE, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }], newIn: 'after' as const,
+    // WHY sameAs: on a phone the device voice IS the phone's own voice, so the two demos draw the same card.
+    ...(k === '-device' ? { sameAs: { name: 'settings/assistant/general#read-aloud-voice-android-phone', why: "a phone's device voice is its own Android voice" } } : {}),
+  })),
+  { ...settings('settings/assistant/general#read-aloud-voice-open-phone', 'dialog', 'narrow'), viewport: PHONE, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
+  // The approved Read-aloud voice list (deck 2026-12-21: grouped, with the Talking speed slider), open in each state. The mock's `readAloudVoices` says what is on the computer:
+  // none = the basic voice not downloaded yet; downloading = the basic voice at 42 percent; absent = downloaded (a click on a row's Play puts that row mid-sample).
+  ...([['none-open', { readAloudVoices: 'none' }, []], ['downloading-open', { readAloudVoices: 'downloading' }, []],
+    ['ready-open-playing', {}, [{ do: 'click' as const, target: { role: 'button', label: 'Play a sample of Bruno (man)' } }]]] as const).map(([st, params, extra]) => ({
+    ...settings(`settings/assistant/general#read-aloud-list-${st}`, 'dialog'), params: params as Record<string, string>,
+    open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }, 'Read-aloud voice', ...extra], newIn: 'after' as const,
+    // WHY sameAs: 'nothing downloaded' with the list open is the same state the older basic-offer demo opens.
+    ...(st === 'none-open' ? { sameAs: { name: 'settings/assistant/general#read-aloud-voice-basic-offer-open', why: 'both show the list before the basic voice is downloaded' } } : {}),
+  })),
+  // phone width, list open (nothing downloaded)
+  { ...settings('settings/assistant/general#read-aloud-list-none-open-phone', 'dialog', 'narrow'), params: { readAloudVoices: 'none' } as Record<string, string>, viewport: PHONE, open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }, 'Read-aloud voice'], newIn: 'after' as const },
+  // the closed card with the Talking speed slider
+  { ...settings('settings/assistant/general#read-aloud-speed', 'dialog'), open: [{ do: 'scroll' as const, dir: 'down' as const, times: 1 }], newIn: 'after' as const, sameAs: { name: 'settings/assistant/general#read-aloud-voice', why: 'the Talking speed slider sits in the closed voice card' } },
   // Card #134 batch 2: the web-search options read refused (the block sits at the foot of General).
   { ...settings('settings/assistant/general#search-failed', 'dialog', 'error-state'), params: { fail: 'search.list' }, open: [{ do: 'scroll', dir: 'down', times: 8 }] },
   settings('settings/assistant/cloud', 'dialog'),
@@ -123,7 +161,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   // general error with Report bug / Diagnose (Permissions).
   { ...settings('settings/assistant/specialists#load-failed', 'dialog', 'error-state'), params: { fail: 'specialists.getDelegatedModels' } },
   { ...settings('settings/assistant/permissions#load-failed', 'dialog', 'error-state'), params: { fail: 'permissions.list' }, open: [{ do: 'scroll', dir: 'down', times: 3 }] },
-  { ...settings('settings/assistant/general#step-guard-failed', 'dialog', 'error-state'), params: { fail: 'native.getStepGuard' } },
+  { ...settings('settings/assistant/general#step-guard-failed', 'dialog', 'error-state'), params: { fail: 'native.getStepGuard' }, open: [{ do: 'scroll', dir: 'down', times: 2 }] },
   settings('settings/appearance', 'dialog'),
   // The two Appearance folds, now the shared FoldRow (submit-ticket-5 proposal 1).
   { ...settings('settings/appearance#custom-open', 'dialog', 'fold'), open: ['Additional customizations Message bubbles, corners, glass, particles', { do: 'scroll', dir: 'down', times: 2 }] },

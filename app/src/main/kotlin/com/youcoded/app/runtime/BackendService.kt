@@ -244,6 +244,21 @@ class BackendService : Service() {
             } else if (MainActivity.visible) startActivity(view) else Notifier.showLink(applicationContext, "Open link", url, view)
             null
         }
+        // Card 267 task 11: "Open" on a made picture, sound or video. The backend resolves the file from its own list (the page only sends an id).
+        // The backend also sends this for "show in folder" with a FOLDER path: Android's Files app cannot see this app's private storage, so a folder is refused.
+        "openPath" -> {
+            val decision = MediaOpen.decide(params.optString("path"), installer.home)
+            // The reason travels back to the backend (media:open-file answers "could not open it"; any other caller gets this text).
+            if (decision !is MediaOpen.Decision.Allowed) throw IllegalArgumentException((decision as MediaOpen.Decision.Refused).message)
+            // The copy happens here, on the host-socket thread (never the main thread), so a big video does not stall the screen.
+            val copy = MediaOpen.copyForViewer(decision, cacheDir, java.util.UUID.randomUUID().toString().replace("-", ""))
+            val uri = androidx.core.content.FileProvider.getUriForFile(applicationContext, "$packageName.mediafiles", copy)
+            val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, decision.mime)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // Same rule as links: an app that is off screen cannot start another app, so the file waits in a notification.
+            if (MainActivity.visible) startActivity(view) else Notifier.showFile(applicationContext, view)
+            null
+        }
         // The backend says a sign-in (Claude, ChatGPT) just finished: bring YouCoded back in front of the browser.
         "bringToFront" -> { SignInReturn.bringBack(applicationContext); null }
         "keepAwake" -> { setKeepAwake(params.optBoolean("on")); null }

@@ -57,7 +57,10 @@ describe('base64 conversions in app code', () => {
     for (const root of ROOTS) for (const f of files(join(SRC, root))) {
       const rel = relative(SRC, f).split(sep).join('/');
       if (EXEMPT.some((e) => rel.startsWith(e))) continue;
-      const n = countConversions(readFileSync(f, 'utf8'), f);
+      const text = readFileSync(f, 'utf8');
+      // WHY first a plain word search: building the syntax tree of every source file took over 30 s on a busy machine and timed out; only a file with one of these words can match.
+      if (!/base64|atob|btoa/.test(text)) continue;
+      const n = countConversions(text, f);
       if (n) found[rel] = n;
     }
     const problems: string[] = [];

@@ -31,6 +31,9 @@ const PANEL_ICON_PATHS: Record<string, string> = {
   link: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71',
   // "New tab" (the Browser panel's tab strip).
   plus: 'M12 5v14M5 12h14',
+  // Play and pause (the sound box in the chat, card #267): a solid-looking triangle and two bars in the same line style.
+  play: 'M7 4.5v15a.5.5 0 0 0 .76.43l12-7.5a.5.5 0 0 0 0-.86l-12-7.5A.5.5 0 0 0 7 4.5Z',
+  pause: 'M8 5v14M16 5v14',
 };
 export function PanelIcon({ name, size = 15 }: { name: keyof typeof PANEL_ICON_PATHS | string; size?: number }) {
   return (

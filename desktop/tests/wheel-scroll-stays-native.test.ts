@@ -38,6 +38,8 @@ const MAY_CANCEL: Array<{ file: string; site: string; why: string }> = [
   { file: 'src/renderer/components/TerminalView.tsx', site: 'onTouchMove', why: 'touch-drag scrolling of the terminal (touch devices only)' },
   // A fixed list of mouse/pointer hover events for the hint tooltip; the name is a variable the scan cannot resolve.
   { file: 'src/renderer/components/TimelineEntryHint.tsx', site: 'el.addEventListener(type, fn)', why: 'EVENTS holds hover events, none of them wheel/touch' },
+  // The sound box's audio element: a fixed list of media events (timeupdate, play, pause, ended, loadedmetadata, error); the name is a loop variable the scan cannot resolve.
+  { file: 'src/renderer/components/media/MediaSound.tsx', site: 'a.addEventListener(t, f)', why: 'a fixed list of audio-element events, none of them wheel/touch' },
 ];
 
 const ROOT = join(__dirname, '..');

@@ -1,0 +1,5 @@
+{"type": "user_message", "text": "read me a line about rain on a tin roof"}
+{"type": "assistant_text", "partId": "txt-0", "text": "That didn’t finish."}
+{"type": "tool_use", "id": "sd1", "name": "make_sound", "input": {"text": "Rain on a tin roof, soft and slow."}}
+{"type": "tool_result", "tool_use_id": "sd1", "content": "The request failed: socket hang up. It may have been charged — check your Google account.\n[media kind=unknown charged=maybe service=google charge=ch_0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9]", "is_error": true}
+{"type": "turn_complete"}

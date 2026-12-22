@@ -418,6 +418,38 @@ marketplaceApi.reportItem#2 | marketplace:report-item {"sessionId":"s","id":"i",
 marketplaceApi.thumb#0 | marketplace:thumb "<undefined>" wait 30000 | = | = | reject unsupported
 marketplaceApi.thumb#1 | marketplace:thumb "s0" wait 30000 | = | = | reject unsupported
 marketplaceApi.thumb#2 | marketplace:thumb {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+media.answer#0 | media:answer "<undefined>" wait 30000 | = | = | reject unsupported
+media.answer#1 | media:answer "s0" wait 30000 | = | = | reject unsupported
+media.answer#2 | media:answer {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+media.clearUnconfirmed#0 | media:clear-unconfirmed {} wait 30000 | = | = | reject unsupported
+media.clearUnconfirmed#1 | media:clear-unconfirmed {"sessionId":"s0","chargeId":"s1"} wait 30000 | = | = | reject unsupported
+media.clearUnconfirmed#2 | media:clear-unconfirmed {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"chargeId":{"raw":true}} wait 30000 | = | = | reject unsupported
+media.deleteRecording#0 | recording:delete {} wait 30000 | = | = | reject unsupported
+media.deleteRecording#1 | recording:delete {"sessionId":"s0","path":"s1"} wait 30000 | = | = | reject unsupported
+media.deleteRecording#2 | recording:delete {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"path":{"raw":true}} wait 30000 | = | = | reject unsupported
+media.info#0 | media:info {} wait 30000 | = | = | reject unsupported
+media.info#1 | media:info {"sessionId":"s0","mediaId":"s1"} wait 30000 | = | = | reject unsupported
+media.info#2 | media:info {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} wait 30000 | = | = | reject unsupported
+media.openFile#0 | media:open-file {} wait 30000 | = | = | reject unsupported
+media.openFile#1 | media:open-file {"sessionId":"s0","mediaId":"s1"} wait 30000 | = | = | reject unsupported
+media.openFile#2 | media:open-file {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} wait 30000 | = | = | reject unsupported
+media.prefsGet | media:prefs-get "<undefined>" wait 30000 | = | = | reject unsupported
+media.prefsSet#0 | media:prefs-set {} wait 30000 | = | = | reject unsupported
+media.prefsSet#1 | media:prefs-set {"readAloud":"s0"} wait 30000 | = | = | reject unsupported
+media.prefsSet#2 | media:prefs-set {"readAloud":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+media.read#0 | media:read {} wait 30000 | = | = | reject unsupported
+media.read#1 | media:read {"sessionId":"s0","mediaId":"s1"} wait 30000 | = | = | reject unsupported
+media.read#2 | media:read {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} wait 30000 | = | = | reject unsupported
+media.revealFile#0 | media:reveal-file {} wait 30000 | = | = | reject unsupported
+media.revealFile#1 | media:reveal-file {"sessionId":"s0","mediaId":"s1"} wait 30000 | = | = | reject unsupported
+media.revealFile#2 | media:reveal-file {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} wait 30000 | = | = | reject unsupported
+media.saveAs#0 | media:save-as {} wait 30000 | = | = | reject unsupported
+media.saveAs#1 | media:save-as {"sessionId":"s0","mediaId":"s1"} wait 30000 | = | = | reject unsupported
+media.saveAs#2 | media:save-as {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} wait 30000 | = | = | reject unsupported
+media.saveRecording |  | reject FileReader is not defined | reject FileReader is not defined | reject FileReader is not defined
+media.stopVideo#0 | media:stop-video {} wait 30000 | = | = | reject unsupported
+media.stopVideo#1 | media:stop-video {"sessionId":"s0","mediaId":"s1"} wait 30000 | = | = | reject unsupported
+media.stopVideo#2 | media:stop-video {"sessionId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"mediaId":{"raw":true}} wait 30000 | = | = | reject unsupported
 model.getPreference | model:get-preference "<undefined>" wait 30000 | = | = | reject unsupported
 model.readLastModel#0 | model:read-last {} wait 30000 | = | = | reject unsupported
 model.readLastModel#1 | model:read-last {"transcriptPath":"s0"} wait 30000 | = | = | reject unsupported
@@ -1074,6 +1106,18 @@ theme.readFile#2 | theme:read-file {"slug":{"sessionId":"s","id":"i","toEnd":tru
 theme.writeFile#0 | theme:write-file {} wait 30000 | = | = | "<undefined>"
 theme.writeFile#1 | theme:write-file {"slug":"s0","content":"s1"} wait 30000 | = | = | "<undefined>"
 theme.writeFile#2 | theme:write-file {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"content":{"raw":true}} wait 30000 | = | = | "<undefined>"
+tts.ack |  | "<undefined>" | "<undefined>" | "<undefined>"
+tts.download#0 | tts:download {} wait 30000 | = | = | reject unsupported
+tts.download#1 | tts:download {"lang":"s0"} wait 30000 | = | = | reject unsupported
+tts.download#2 | tts:download {"lang":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
+tts.onEvent |  | fn | fn | fn
+tts.speak#0 | tts:speak "<undefined>" wait 30000 | = | = | reject unsupported
+tts.speak#1 | tts:speak "s0" wait 30000 | = | = | reject unsupported
+tts.speak#2 | tts:speak {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
+tts.status | tts:status "<undefined>" wait 30000 | = | = | reject unsupported
+tts.stop#0 | tts:stop {} wait 30000 | {"ok":true} | {"ok":true} | {"ok":true}
+tts.stop#1 | tts:stop {"readId":"s0"} wait 30000 | {"ok":true} | {"ok":true} | {"ok":true}
+tts.stop#2 | tts:stop {"readId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | {"ok":true} | {"ok":true} | {"ok":true}
 update.cancel |  | {"success":false} | {"success":false} | {"success":false}
 update.changelog#0 | update:changelog "<undefined>" wait 30000 | = | = | reject unsupported
 update.changelog#1 | update:changelog "s0" wait 30000 | = | = | reject unsupported

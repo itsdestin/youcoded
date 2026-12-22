@@ -522,11 +522,23 @@ export function bridgeMethods(wire: BridgeWire) {
       versions: (p: string) => call('office:versions', { path: p }),
       restore: (p: string, versionId: string) => call('office:restore', { path: p, versionId }),
       saveCopy: (token: Req<'office:save-copy'>['token'], mode: Req<'office:save-copy'>['mode'], data?: Req<'office:save-copy'>['data']) => call('office:save-copy', { token, mode, data }),
-      // Office Home's row actions (card #143).
-      // Office Home's row actions (card #143): refused like the rest.
       rename: (p: string, newName: string) => call('office:rename', { path: p, newName }),
       duplicate: (p: string) => call('office:duplicate', { path: p }),
       forgetRecent: (p: string) => call('office:forget-recent', { path: p }),
+    },
+    // A made file is looked up by its media id; the backend resolves the path.
+    media: {
+      answer: (req: { askId: string; choice: 'approve' | 'allow-chat' | 'decline'; maker?: string; newLimit?: number }) => wire.call('media:answer', req),
+      info: (sessionId: string, mediaId: string) => wire.call('media:info', { sessionId, mediaId }),
+      read: (sessionId: string, mediaId: string) => wire.call('media:read', { sessionId, mediaId }),
+      openFile: (sessionId: string, mediaId: string) => wire.call('media:open-file', { sessionId, mediaId }),
+      revealFile: (sessionId: string, mediaId: string) => wire.call('media:reveal-file', { sessionId, mediaId }),
+      saveAs: (sessionId: string, mediaId: string) => wire.call('media:save-as', { sessionId, mediaId }),
+      clearUnconfirmed: (sessionId: string, chargeId: string) => wire.call('media:clear-unconfirmed', { sessionId, chargeId }),
+      stopVideo: (sessionId: string, mediaId: string) => wire.call('media:stop-video', { sessionId, mediaId }),
+      deleteRecording: (sessionId: string, path: string) => wire.call('recording:delete', { sessionId, path }),
+      prefsGet: () => wire.call('media:prefs-get'),
+      prefsSet: (patch: Record<string, unknown>) => wire.call('media:prefs-set', { readAloud: patch }),
     },
     project: {
       listConversations: (projectPath: string) => call('project:list-conversations', { projectPath }),

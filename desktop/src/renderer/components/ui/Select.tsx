@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown } from './ChevronDown';
 import { createPortal } from 'react-dom';
 import { OverlayPanel, POPOVER_Z } from '../overlays/Overlay';
@@ -72,6 +72,13 @@ export function Select({
   const typeahead = useRef({ buffer: '', at: 0 });
 
   const selected = options.find((o) => o.value === value);
+  // WHY latest-value refs: callers rebuild `options` on every render (the Read-aloud card does), so effects and memoised rows read the newest through these instead of depending on it.
+  const optionsRef = useRef(options); optionsRef.current = options;
+  const valueRef = useRef(value); valueRef.current = value;
+  // WHY a flag: only the keyboard (and opening) should scroll the highlighted row into view. Doing it for every highlight change made hovering near an edge scroll the list under the mouse.
+  const scrollToActive = useRef(false);
+  // WHY: scrolling the list under a resting mouse fires mouseenter on whatever slides beneath it, which stole the highlight from the keyboard.
+  const keyScrolledAt = useRef(0);
 
   // The menu is exactly the trigger's width and centered under it — for equal
   // widths that means aligning their horizontal centers (left = center -
@@ -88,36 +95,46 @@ export function Select({
       Math.max(centered, margin),
       Math.max(margin, window.innerWidth - width - margin),
     );
-    setRect({ left, top: r.bottom + 4, width });
+    // WHY the equal-value check: a fresh object every call redrew every row each time it ran (once per scroll frame, see below).
+    setRect((cur) => (cur && cur.left === left && cur.top === r.bottom + 4 && cur.width === width ? cur : { left, top: r.bottom + 4, width }));
   };
 
   useLayoutEffect(() => {
     if (!open) return;
     measure();
     // Open with focus on the current value, not the top of the list.
-    const i = options.findIndex((o) => o.value === value);
+    // WHY [open] only: this used to depend on `options` and `value`, so any redraw of the caller reset the highlight to the selected row and re-measured.
+    const i = optionsRef.current.findIndex((o) => o.value === valueRef.current);
+    scrollToActive.current = true;
     setActiveIndex(i === -1 ? 0 : i);
-  }, [open, options, value]);
+    // WHY the rect is dropped on close: a stale one made the list mount in the same pass as the highlight reset, so it scrolled to the OLD highlighted row on a second open.
+    return () => setRect(null);
+  }, [open]);
 
   // The selected option can be dozens deep — RuntimeBinding's model select
   // renders whatever a provider's catalog returns, and OpenRouter-style
   // providers return a lot. Without this the menu opens scrolled to the top with
   // the current value nowhere in sight.
+  // WHY menuMounted in the deps: the list is drawn one pass AFTER `open` (it waits for the trigger's measurement), so on the first open the row did not exist yet when this ran,
+  // the flag was spent on nothing, and the list opened at the top.
+  const menuMounted = open && rect !== null;
   useLayoutEffect(() => {
-    if (open) activeRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [open, activeIndex]);
+    if (menuMounted && scrollToActive.current && activeRef.current) { scrollToActive.current = false; activeRef.current.scrollIntoView?.({ block: 'nearest' }); }
+  }, [menuMounted, activeIndex]);
 
   // All six call sites live inside scrollable settings panels, so a menu
   // positioned once on open drifts away from its trigger as soon as the panel
   // scrolls. Capture-phase catches scrolls on any ancestor, not just window.
   useEffect(() => {
     if (!open) return;
-    const reposition = () => measure();
+    // WHY ignore the list's own scrolling: this is a capture listener on the whole window, so scrolling the open list fired it every frame: a layout read plus a redraw of every row.
+    // Only a scroll of something ELSE (the Settings panel the trigger sits in) can move the trigger.
+    const reposition = (e: Event) => { if (e.target instanceof Node && menuRef.current?.contains(e.target)) return; measure(); };
     window.addEventListener('scroll', reposition, true);
-    window.addEventListener('resize', reposition);
+    window.addEventListener('resize', measure);
     return () => {
       window.removeEventListener('scroll', reposition, true);
-      window.removeEventListener('resize', reposition);
+      window.removeEventListener('resize', measure);
     };
   }, [open]);
 
@@ -158,6 +175,7 @@ export function Select({
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (open) keyScrolledAt.current = Date.now();
     if (!open) {
       if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
         e.preventDefault();
@@ -169,18 +187,22 @@ export function Select({
     switch (e.key) {
       case 'ArrowDown':
         e.preventDefault();
+        scrollToActive.current = true;
         setActiveIndex((i) => step(i, 1));
         return;
       case 'ArrowUp':
         e.preventDefault();
+        scrollToActive.current = true;
         setActiveIndex((i) => step(i, -1));
         return;
       case 'Home':
         e.preventDefault();
+        scrollToActive.current = true;
         setActiveIndex(step(options.length - 1, 1));
         return;
       case 'End':
         e.preventDefault();
+        scrollToActive.current = true;
         setActiveIndex(step(0, -1));
         return;
       case 'Enter':
@@ -205,9 +227,15 @@ export function Select({
       const hit = options.findIndex(
         (o) => !o.disabled && o.label.toLowerCase().startsWith(ta.buffer),
       );
-      if (hit !== -1) setActiveIndex(hit);
+      if (hit !== -1) { scrollToActive.current = true; setActiveIndex(hit); }
     }
   };
+
+  // WHY stable handlers that read the latest through refs: every row is memoised (SelectRow), so a hover redraws only the two rows whose look changes, not all of
+  // them (150 voices in the Read-aloud list). Fresh closures per render would defeat that.
+  const commitRef = useRef(commit); commitRef.current = commit;
+  const hoverRow = useCallback((i: number) => { if (Date.now() - keyScrolledAt.current < 100) return; if (!optionsRef.current[i]?.disabled) setActiveIndex(i); }, []);
+  const pickRow = useCallback((i: number) => commitRef.current(i), []);
 
   return (
     <>
@@ -265,38 +293,23 @@ export function Select({
             <div
               role="listbox"
               aria-label={ariaLabel}
-              className="scroll-mask p-1 max-h-64 overflow-y-auto"
+              // overscroll-contain: wheeling or swiping past the end of the list must not scroll the Settings panel behind it.
+              className="scroll-mask p-1 max-h-64 overflow-y-auto overscroll-contain"
               onKeyDown={onKeyDown}
             >
-              {options.map((opt, i) => {
-                const isSelected = opt.value === value;
-                const isActive = i === activeIndex;
-                return (
-                  <div
-                    key={opt.value}
-                    ref={isActive ? activeRef : undefined}
-                    role="option"
-                    aria-selected={isSelected}
-                    aria-disabled={opt.disabled || undefined}
-                    onMouseEnter={() => !opt.disabled && setActiveIndex(i)}
-                    onClick={() => commit(i)}
-                    className={[
-                      // coarse-roomy grows the row on touch. Options sit flush
-                      // against each other, so they can't use coarse-hit's
-                      // overflowing box — it would steal the neighbour's taps.
-                      'px-2.5 py-1.5 coarse-roomy rounded-md text-2xs cursor-pointer truncate',
-                      opt.disabled ? 'opacity-50 cursor-not-allowed' : '',
-                      isSelected
-                        ? 'bg-accent text-on-accent font-medium'
-                        : `text-fg-2 ${isActive && !opt.disabled ? 'bg-inset' : ''}`,
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                  >
-                    {opt.label}
-                  </div>
-                );
-              })}
+              {options.map((opt, i) => (
+                <SelectRow
+                  key={opt.value}
+                  index={i}
+                  label={opt.label}
+                  disabled={!!opt.disabled}
+                  selected={opt.value === value}
+                  active={i === activeIndex}
+                  rowRef={i === activeIndex ? activeRef : undefined}
+                  onHover={hoverRow}
+                  onPick={pickRow}
+                />
+              ))}
             </div>
           </OverlayPanel>,
           document.body,
@@ -304,3 +317,36 @@ export function Select({
     </>
   );
 }
+
+/** One row of the open list. Memoised on what it draws; its handlers are stable (see `hoverRow` above). */
+const SelectRow = React.memo(function SelectRow(p: {
+  index: number; label: string; disabled: boolean; selected: boolean; active: boolean;
+  rowRef?: React.Ref<HTMLDivElement>;
+  onHover: (i: number) => void; onPick: (i: number) => void;
+}) {
+  const { index, label, disabled, selected, active } = p;
+  return (
+    <div
+      ref={p.rowRef}
+      role="option"
+      aria-selected={selected}
+      aria-disabled={disabled || undefined}
+      onMouseEnter={() => p.onHover(index)}
+      onClick={() => p.onPick(index)}
+      className={[
+        // coarse-roomy grows the row on touch. Options sit flush
+        // against each other, so they can't use coarse-hit's
+        // overflowing box — it would steal the neighbour's taps.
+        'px-2.5 py-1.5 coarse-roomy rounded-md text-2xs cursor-pointer truncate',
+        disabled ? 'opacity-50 cursor-not-allowed' : '',
+        selected
+          ? 'bg-accent text-on-accent font-medium'
+          : `text-fg-2 ${active && !disabled ? 'bg-inset' : ''}`,
+      ]
+        .filter(Boolean)
+        .join(' ')}
+    >
+      {label}
+    </div>
+  );
+});

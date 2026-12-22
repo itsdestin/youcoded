@@ -49,6 +49,8 @@ export interface FetchToFileOptions {
     network?(e: unknown): string;
   };
   openWrite?: OpenWrite;
+  /** Give up when nothing at all arrives for this long (a connection that died without saying so), with this sentence. The part-file stays, so a retry resumes. */
+  stall?: { ms: number; message: string };
   /** Models only (overnight fix, merged onto the shared helper 2026-12-11). When the
    *  server answers 416 to a resume and says the file is exactly the size already on
    *  disk (Content-Range `*\/<total>`, else `expectedBytes`), keep the file and return
@@ -120,7 +122,7 @@ export async function fetchToFile(o: FetchToFileOptions): Promise<{ bytes: numbe
       // K3: don't rely SOLELY on fetch honoring the signal — check each turn so a
       // cancel always breaks the loop.
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-      const { done, value } = await reader.read();
+      const { done, value } = await (o.stall ? withStall(reader.read(), o.stall) : reader.read());
       if (done) break;
       received += value.byteLength;
       await new Promise<void>((resolve, reject) => ws.write(value, (err) => (err ? reject(err) : resolve())));
@@ -129,12 +131,19 @@ export async function fetchToFile(o: FetchToFileOptions): Promise<{ bytes: numbe
     }
     o.onProgress?.(received, total);
   } finally {
-    await reader.cancel().catch(() => {}); // release the body on every exit path
+    const released = reader.cancel().catch(() => {}); // release the body on every exit path
+    if (!o.stall) await released; // WHY not awaited with a stall limit: a dead connection may never answer the cancel either
     await new Promise<void>((resolve) => ws.end(() => resolve()));
   }
   // A flush error surfacing only at end() must fail the download, not pass silently.
   if (streamError) throw streamError;
   return { bytes: received };
+}
+
+async function withStall<T>(p: Promise<T>, stall: { ms: number; message: string }): Promise<T> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  try { return await Promise.race([p, new Promise<never>((_r, reject) => { t = setTimeout(() => reject(new Error(stall.message)), stall.ms); })]); }
+  finally { clearTimeout(t); }
 }
 
 async function sizeOf(file: string): Promise<number> {

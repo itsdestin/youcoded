@@ -1,5 +1,5 @@
 {
   "//": "Ceilings for knip's warning-level counts, enforced by scripts/knip-ratchet.js. When a cleanup brings one down, lower it in the same commit. Never raise one: delete the unused export instead.",
   "exports": 114,
-  "types": 157
+  "types": 156
 }

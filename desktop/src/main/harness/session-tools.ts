@@ -6,6 +6,7 @@ import type { CapabilityProfile } from './capability-profile';
 import type { HarnessSessionOpts } from './harness-session';
 import type { NativeTool } from './tools/types';
 import { syncBrowserTools } from './tools/browser';
+import { syncMediaTools } from './tools/media';
 import { createSkillTool } from './tools/skill';
 import { createTaskTool } from './tools/task';
 import { ModelSearchTool } from './tools/model-search';
@@ -107,7 +108,9 @@ export class SessionTools {
     if (!this.profile().supportsTools) { this.dropped = []; this.sizing = {}; return {}; }
     this.syncSkillTool();
     this.syncTaskTool();
-    syncBrowserTools(this.byName, !!this.opts.toolServices?.browser && !this.opts.isSpecialistChild && this.profile().maxToolPresentation !== 'simplified');
+    const fullSession = !this.opts.isSpecialistChild && this.profile().maxToolPresentation !== 'simplified';
+    syncBrowserTools(this.byName, !!this.opts.toolServices?.browser && fullSession);
+    syncMediaTools(this.byName, !!this.opts.toolServices?.media && fullSession);
     this.syncMcpTools();
     // Small models get shorter wording, same tools.
     const simplified = this.profile().maxToolPresentation === 'simplified';
