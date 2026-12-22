@@ -855,8 +855,7 @@ contextBridge.exposeInMainWorld('claude', {
   // Field names follow Claude Code's schema; dot-paths supported (e.g. 'permissions.defaultMode').
   settings: {
     ...shared.settings,
-    // Card #11 a: asked once at start-up; answers the backup's path the first time after a repair, then null.
-    takeRepairNotice: (): Promise<{ backupPath: string } | null> => ipcRenderer.invoke(IPC.SETTINGS_REPAIR_NOTICE),
+    takeRepairNotice: () => ipcRenderer.invoke(IPC.SETTINGS_REPAIR_NOTICE),
   },
   // Fast mode + effort level — local-only state for /fast and /effort UI.
   modes: shared.modes,

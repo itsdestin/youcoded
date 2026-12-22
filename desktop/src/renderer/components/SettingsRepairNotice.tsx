@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
-import { announceSettingsRepaired } from '../utils/settings-repair-notice';
+import { announceDamagedFile } from '../utils/settings-repair-notice';
 
-// Toasts once if the app had to replace a damaged Claude Code settings file (the app hands the fact out once).
+// Tells the person about each damaged file the app replaced. The app hands every one out once per kind of screen.
 // Not in the photo-only build (ToastPractice shows it there).
 declare const __SHOOT__: boolean;
 
@@ -10,10 +10,15 @@ export default function SettingsRepairNotice() {
     if (typeof __SHOOT__ !== 'undefined' && __SHOOT__) return;
     const ask = window.claude?.settings?.takeRepairNotice;
     if (typeof ask !== 'function') return;
-    // A failed ask (older host, phone) is just no notice.
-    Promise.resolve(ask()).then((n: { backupPath?: string } | null) => {
-      if (n?.backupPath) announceSettingsRepaired(n.backupPath);
-    }).catch(() => {});
+    // A failed ask (an older computer) is just no notice.
+    const askAll = async () => {
+      try { for (let n = await ask(); n; n = await ask()) announceDamagedFile(n); } catch { /* benign: see above */ }
+    };
+    void askAll();
+    // Many files are first read long after start-up, when the screen that needs them opens.
+    const onFocus = () => { void askAll(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   }, []);
   return null;
 }

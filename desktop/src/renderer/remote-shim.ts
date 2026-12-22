@@ -1964,7 +1964,7 @@ export function installShim(): void {
     analytics: shared.analytics,
     settings: {
       ...shared.settings,
-      takeRepairNotice: (): Promise<{ backupPath: string } | null> => invoke('settings:repair-notice').catch(() => null), // an older computer refuses it, which reads as no notice
+      takeRepairNotice: () => invoke('settings:repair-notice').catch(() => null), // an older computer refuses it, which reads as no notice
     },
     modes: shared.modes,
     sync: {

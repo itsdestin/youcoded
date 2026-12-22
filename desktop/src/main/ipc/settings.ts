@@ -5,8 +5,10 @@
 // `__proto__` / `constructor` / `prototype` path segments, audit D6/B3). The bodies were the
 // same, so they are one entry each now. A paired phone reaches this: the prototype-pollution
 // refusal lives in getJsonPath/setJsonPath, NOT here, so no door can skip it.
+import path from 'path';
 import { IPC } from '../../shared/backend-contract';
-import { getField, setField, takeSettingsRepairNotice } from '../claude-settings';
+import { getField, setField, settingsPath } from '../claude-settings';
+import { takeSetAsideFile } from '../store-file';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
 export const settingsChannels: MainChannelDef[] = [
@@ -22,11 +24,14 @@ export const settingsChannels: MainChannelDef[] = [
     // setField answers false (never throws) for an unsafe path or a locked file.
     handler: (payload) => setField(payload?.field ?? '', payload?.value),
   }),
-  // Card #11 a. WHY open to a phone (Destin, overnight deck C-1, 2026-11-13: "Yes, phones too"): the Android app does the
-  // same repair, and that is where a silent reset is most likely to go unnoticed. The answer is only the kept file's
-  // location; the notice is handed out once in total, so whichever window asks first (the computer's own, at launch) gets it.
+  // Asked repeatedly until null. Open to phones: the answer is only where the kept copy is.
   defineChannel({
     name: IPC.SETTINGS_REPAIR_NOTICE, kind: 'handle',
-    handler: (_p, ctx) => takeSettingsRepairNotice(ctx.remote ? 'remote' : 'window'),
+    handler: (_p, ctx) => {
+      const next = takeSetAsideFile(ctx.remote ? 'remote' : 'window');
+      if (!next) return null;
+      // Not `backupPath` for other files: an older phone app reads that as "your Claude Code settings were reset".
+      return next.file === settingsPath() ? { backupPath: next.copy } : { file: path.basename(next.file), copyPath: next.copy };
+    },
   }),
 ];

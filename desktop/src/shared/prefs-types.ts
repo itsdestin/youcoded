@@ -34,6 +34,9 @@ export interface SessionDefaults {
 }
 
 /** ~/.claude/youcoded-model-modes.json: the /fast and /effort state. */
+/** A damaged saved file the app replaced: Claude Code's settings, or one of YouCoded's own by file name. */
+export type DamagedFileNotice = { backupPath: string } | { file: string; copyPath: string };
+
 export interface ModelModes {
   fast: boolean;
   effort: string;

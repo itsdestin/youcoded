@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { readStoreFile, setAsideFiles } from '../src/main/store-file';
+import { readStoreFile, takeSetAsideFile } from '../src/main/store-file';
 import { NativeHome } from '../src/main/native-home';
 import { readFoldersForUpdate, readFolders } from '../src/main/saved-folders';
 
@@ -33,7 +33,16 @@ describe('readStoreFile', () => {
     expect(kept).toContain('{broken 0'); // the first copy is the one likely to hold the real data
     expect(kept).toContain('{broken 4');
     if (process.platform !== 'win32') expect(fs.statSync(copies(file)[0]).mode & 0o777).toBe(0o600);
-    expect(setAsideFiles().filter((s) => s.file === file)).toHaveLength(5);
+  });
+
+  it('reports each damaged file once to the computer and once to phones, whichever asks first', () => {
+    const rest = (kind: 'window' | 'remote') => { const out: string[] = []; for (let n = takeSetAsideFile(kind); n; n = takeSetAsideFile(kind)) out.push(n.file); return out; };
+    rest('window'); rest('remote');
+    const [a, b] = ['a.json', 'b.json'].map((n) => path.join(dir, n));
+    for (const f of [a, b]) { fs.writeFileSync(f, '{broken'); readStoreFile(f); readStoreFile(f); }
+    expect(rest('remote')).toEqual([a, b]);
+    expect(rest('window')).toEqual([a, b]);
+    expect(rest('window')).toEqual([]);
   });
 
   it('refuses JSON of an unknown shape, leaving it alone', () => {

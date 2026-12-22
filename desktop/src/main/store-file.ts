@@ -8,18 +8,21 @@ import path from 'path';
 const KEEP_COPIES = 3;
 let copySeq = 0; // two copies in the same millisecond still need two names
 
-export interface SetAsideFile { file: string; copy: string; at: string }
+export interface SetAsideFile { file: string; copy: string }
 
 const setAside: SetAsideFile[] = [];
-const listeners = new Set<(f: SetAsideFile) => void>();
+// The computer's windows are one kind of screen and phones the other, so a phone that asks first
+// cannot use up the notice the computer should show.
+const told = { window: 0, remote: 0 };
 
-/** The damaged files this process has found, oldest first. For a notice. @public */
-export function setAsideFiles(): SetAsideFile[] { return [...setAside]; }
+/** The next damaged file this kind of screen has not been told about, or null. */
+export function takeSetAsideFile(kind: 'window' | 'remote'): SetAsideFile | null {
+  return setAside[told[kind]] ? setAside[told[kind]++] : null;
+}
 
-/** @public */
-export function onFileSetAside(listener: (f: SetAsideFile) => void): () => void {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
+/** For a store that keeps its own copy of a damaged file: puts it in line for the notice. */
+export function noteSetAside(file: string, copy: string): void {
+  if (!setAside.some((s) => s.copy === copy)) setAside.push({ file, copy });
 }
 
 export const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -74,8 +77,6 @@ export function keepDamagedCopy(file: string, raw: string | Buffer, dir: string)
     for (const n of older.slice(1, Math.max(1, older.length + 2 - KEEP_COPIES))) fs.rmSync(path.join(dir, n), { force: true });
   }
   if (setAside.some((s) => s.copy === copy)) return;
-  const entry = { file, copy, at: new Date().toISOString() };
-  setAside.push(entry);
+  noteSetAside(file, copy);
   console.warn(`[store-file] ${file} is damaged; a copy is kept at ${copy}`);
-  for (const l of listeners) { try { l(entry); } catch { /* benign: a listener must not break a read */ } }
 }
