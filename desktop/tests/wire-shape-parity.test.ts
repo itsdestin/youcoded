@@ -17,16 +17,16 @@ const root = path.join(__dirname, '..');
 const byValue = new Map<string, string>(Object.entries(IPC).map(([k, v]) => [k, v as string]));
 
 // WHY (2026-09-29 one-core R2 review): channels registered through the submodule constant maps
-// (ARTIFACT_IPC, GIT_IPC, PROJECT_IPC, CHATSEARCH_IPC, DOC_COMMENTS_IPC) and file-local string
+// (GIT_IPC, PROJECT_IPC, CHATSEARCH_IPC) and file-local string
 // constants (voice-handlers.ts's AUDIO_CHANNEL) used to be recognised on the handler side only, and
 // an unrecognised channel was skipped SILENTLY, so the riskiest shapes could lose their guard with
 // no red. ONE resolver now serves preload, shim and handlers, and a handler that takes an object
 // but whose channel cannot be resolved fails the run (see `unresolved` below). The maps stay the
 // single source of names (they live beside their handlers); nothing is duplicated into the contract.
-/** Constant objects such as ARTIFACT_IPC that hold channel names outside the shared contract. */
+/** Constant objects such as GIT_IPC that hold channel names outside the shared contract. */
 function localChannelConstants(): Map<string, string> {
   const out = new Map<string, string>();
-  const dirs = ['artifacts', 'git', 'project', 'doc-comments', 'chatsearch-index'];
+  const dirs = ['git', 'project', 'chatsearch-index'];
   for (const d of dirs) {
     const f = path.join(root, 'src', 'main', d, 'ipc-channels.ts');
     if (!fs.existsSync(f)) continue;

@@ -1,6 +1,7 @@
 // One Antigravity chat as a person sees it: lines go through the real translator, the real permission publisher and the chat reducer.
 // Shared by the card and approval tests.
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import { AcpTranslator } from '../../src/main/agy/acp-translator';
 import { AgyPermissions, type AgyPermissionDeps } from '../../src/main/agy/permissions';
@@ -15,6 +16,17 @@ import { hookEventToAction } from '../../src/renderer/state/hook-dispatcher';
 import type { ChatState } from '../../src/renderer/state/chat-types';
 import type { HookEvent, ToolCallState, TranscriptEvent } from '../../src/shared/types';
 import type { AgyRecording, RecordedLine } from './agy-replay';
+
+// WHY (2026-12-21): the recordings live in `/home/user`. On a Mac `/home` is a network mount point, so every look at a folder that is not there
+// waits for the system (0.1 s here, over 30 s there). Real Mac folders are in `/Users`. The answer is the same, given at once.
+if (process.platform === 'darwin') {
+  const missing = (p: unknown): boolean => /^\/home(?:\/|$)/.test(String(p));
+  const gone = (p: unknown): never => { throw Object.assign(new Error(`ENOENT: no such file or directory, '${String(p)}'`), { code: 'ENOENT' }); };
+  const { lstatSync } = fs; const { native } = fs.realpathSync;
+  fs.realpathSync.native = ((p: fs.PathLike, o?: never) => (missing(p) ? gone(p) : native(p, o))) as typeof native;
+  Object.assign(fs, { lstatSync: (p: fs.PathLike, o?: never) => (missing(p) ? gone(p) : lstatSync(p, o)) });
+  syncBuiltinESMExports(); // also for `import * as fs`, which guards.ts uses
+}
 
 export const S = 'yc';
 // WHY read here and not through the replay helper: it resolves files from `import.meta.url`, which is not a file address under jsdom.

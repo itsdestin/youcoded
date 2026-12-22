@@ -187,8 +187,8 @@ export function splitAddress(address: string): { prefix: string; site: string } 
  *  it dim. Same everywhere an address appears, so one screen never teaches a
  *  way of reading that another screen breaks. */
 function Address({ address, device }: { address: string; device?: boolean }) {
-  // A home device has no "real website" hiding inside it — 100.99.234.114:8123
-  // split at its dots would emphasise "234.114:8123" — so it is shown whole.
+  // A home device has no "real website" hiding inside it — 100.64.0.50:8123
+  // split at its dots would emphasise "0.50:8123" — so it is shown whole.
   if (device) return <span data-page-address={address} className="text-fg font-medium">{address}</span>;
   const { prefix, site } = splitAddress(address);
   return (

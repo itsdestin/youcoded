@@ -24,9 +24,8 @@ describe('reading a handshake\'s capabilities', () => {
   });
 
   it('a value of the wrong type falls back, a missing key falls back, and an unknown key is dropped', () => {
-    const c = normalizeCapabilities({ openInOs: 'yes', terminalTransport: 'carrier-pigeon', nativeWindows: true, somethingNew: true }) as unknown as Record<string, unknown>;
+    const c = normalizeCapabilities({ openInOs: 'yes', nativeWindows: true, somethingNew: true }) as unknown as Record<string, unknown>;
     expect(c.openInOs).toBe(false);
-    expect(c.terminalTransport).toBe('text');
     expect(c.nativeWindows).toBe(true);
     expect(c.git).toBe(false);
     expect('somethingNew' in c).toBe(false);

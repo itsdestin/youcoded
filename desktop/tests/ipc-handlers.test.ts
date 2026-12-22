@@ -34,6 +34,16 @@ vi.mock('electron', () => {
   };
 });
 
+// Passthrough: records which chats had their handoff pin released.
+const handoffEnded = vi.hoisted(() => [] as string[]);
+vi.mock('../src/main/conversations/handoff-attempt', async (original) => {
+  const real = await original<typeof import('../src/main/conversations/handoff-attempt')>();
+  return { ...real, createHandoffAttempts: (...args: Parameters<typeof real.createHandoffAttempts>) => {
+    const made = real.createHandoffAttempts(...args);
+    return { ...made, ended: (id: string) => { handoffEnded.push(id); made.ended(id); } };
+  } };
+});
+
 import { registerIpcHandlers } from '../src/main/ipc-handlers';
 import { registerWithRuntime } from './helpers/register-ipc';
 import { findChannel } from '../src/main/ipc/channel-table';
@@ -41,7 +51,7 @@ import { findChannel } from '../src/main/ipc/channel-table';
 // A phone's session:create: the same table entry a window reaches, with no window behind it.
 const phoneCreate = (opts: any) => findChannel('session:create')!.handler(opts, { door: 'remote', runtime: null, broadcast: () => {} } as any);
 import * as conversationsService from '../src/main/conversations/service';
-import { startConversationStore, stopConversationStore, getConversationStore, pruneNativePhantomRecords } from '../src/main/conversations/service';
+import { startConversationStore, stopConversationStore, getConversationStore } from '../src/main/conversations/service';
 import { startTagRegistry } from '../src/main/conversations/tag-registry-service';
 
 // WHY no test here may touch the network: every registerIpcHandlers call starts the app's update
@@ -276,6 +286,27 @@ describe('session:create resumed admission', () => {
         await expect(retry).resolves.toMatchObject({ id: info.id });
         expect(release).toHaveBeenCalledBefore(acquire);
       }
+    } finally { finish(); destroy.mockRestore(); }
+  });
+
+  // A window close destroys the chat without SESSION_DESTROY, and the chat is gone before session-exit is heard.
+  it('releases a closed native chat\'s handoff pin once its writer has stopped', async () => {
+    const { NativeSessionHost } = await import('../src/main/harness/native-session-host');
+    let finish!: () => void;
+    const stop = new Promise<void>((resolve) => { finish = resolve; });
+    const destroy = vi.spyOn(NativeSessionHost.prototype, 'destroy').mockImplementation(() => stop);
+    try {
+      const manager = { getSession: vi.fn(() => undefined), listSessions: vi.fn(() => []), on: vi.fn(), createSession: vi.fn(), destroySession: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn() };
+      registerWithRuntime(registerIpcHandlers, { handle: vi.fn(), on: vi.fn() } as any, manager as any,
+        { webContents: { send: vi.fn() }, isDestroyed: () => false } as any,
+        { configStore: { getPackages: vi.fn(() => ({})) } } as any,
+        undefined as any, undefined, undefined, undefined, undefined,
+        { client: { acquire: vi.fn(), release: vi.fn(async () => {}) }, setHolderTakeover: vi.fn(), requester: {}, syncEnabled: () => true } as any);
+      handoffEnded.length = 0;
+      for (const [, exit] of manager.on.mock.calls.filter((c: any) => c[0] === 'session-exit')) exit('native-closed', 0, 'native');
+      expect(handoffEnded).toEqual([]); // not before the writer has stopped
+      finish();
+      await vi.waitFor(() => expect(handoffEnded).toContain('native-closed'));
     } finally { finish(); destroy.mockRestore(); }
   });
 
@@ -692,67 +723,6 @@ describe('tags:update / tags:delete signal chatsearch', () => {
   });
 });
 
-// Security regression: transcript:read-meta validated the caller-supplied path
-// with startsWith(claudeProjects) and NO trailing path separator, so a SIBLING
-// directory like ~/.claude/projects-evil/x.jsonl passed the containment check
-// and its contents leaked. The model:read-last handler next door already used
-// the correct `claudeProjects + path.sep` prefix — these tests pin the
-// transcript:read-meta handler to the same rule.
-describe('transcript:read-meta path containment', () => {
-  let tmpHome: string;
-  let homedirSpy: ReturnType<typeof vi.spyOn>;
-  let mockIpcMain: { handle: ReturnType<typeof vi.fn>; on: ReturnType<typeof vi.fn> };
-
-  beforeEach(() => {
-    tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-transcript-meta-'));
-    // Point os.homedir() at the tmp dir so the handler's ~/.claude/projects
-    // containment root lives inside the fixture, not the real home.
-    homedirSpy = vi.spyOn(os, 'homedir').mockReturnValue(tmpHome);
-    mockIpcMain = { handle: vi.fn(), on: vi.fn() };
-  });
-
-  afterEach(() => {
-    homedirSpy.mockRestore();
-    try { fs.rmSync(tmpHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }); } catch { /* best-effort cleanup */ }
-  });
-
-  function handlerFor(channel: string) {
-    const mockSessionManager: any = {
-      createSession: vi.fn(), destroySession: vi.fn(), listSessions: vi.fn(() => []),
-      sendInput: vi.fn(), resizeSession: vi.fn(), on: vi.fn(),
-    };
-    const mockWindow: any = { webContents: { send: vi.fn() }, isDestroyed: () => false };
-    const mockSkillProvider: any = {
-      configStore: { getPackages: vi.fn(() => ({})) },
-      install: vi.fn(), installMany: vi.fn(),
-      ensureBundledPluginsInstalled: vi.fn(), ensureMigrated: vi.fn(),
-    };
-    registerWithRuntime(registerIpcHandlers, mockIpcMain as any, mockSessionManager, mockWindow, mockSkillProvider);
-    return (mockIpcMain.handle as any).mock.calls.find((c: any) => c[0] === channel)[1];
-  }
-
-  it('rejects a transcript in a sibling dir like ~/.claude/projects-evil', async () => {
-    const evilDir = path.join(tmpHome, '.claude', 'projects-evil');
-    fs.mkdirSync(evilDir, { recursive: true });
-    const evilFile = path.join(evilDir, 'x.jsonl');
-    fs.writeFileSync(evilFile, JSON.stringify({ model: 'leaked-model' }) + '\n');
-
-    const handler = handlerFor('transcript:read-meta');
-    expect(await handler({}, { path: evilFile })).toBeNull();
-  });
-
-  it('still reads a transcript inside ~/.claude/projects', async () => {
-    const okDir = path.join(tmpHome, '.claude', 'projects', 'some-project');
-    fs.mkdirSync(okDir, { recursive: true });
-    const okFile = path.join(okDir, 'x.jsonl');
-    fs.writeFileSync(okFile, JSON.stringify({ model: 'test-model' }) + '\n');
-
-    const handler = handlerFor('transcript:read-meta');
-    const meta = await handler({}, { path: okFile });
-    expect(meta?.model).toBe('test-model');
-  });
-});
-
 describe('dialog:open-file attachment picker filters', () => {
   // Pins Destin's 2026-08-12 request: the paperclip picker must OPEN showing
   // ALL files, on every platform. The way to get that from Electron is to pass
@@ -898,7 +868,7 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
     const { win, tick } = await boot();
     await tick();
     const pushed = win.webContents.send.mock.calls.filter((c: any[]) => c[0] === 'status:data').at(-1)![1];
-    expect(pushed.agyNotice).toEqual({ needed: true, plugin: process.platform !== 'win32' });
+    expect(pushed.agyNotice).toEqual({ needed: true, plugin: true });
   });
 
   it('skips the tick while the window is hidden, then pushes the moment it is focused again', async () => {
@@ -1359,7 +1329,7 @@ describe('native session meta through the real store', () => {
       });
     }
 
-    it('set-tag writes native/, creates NO claude phantom, and survives phantom-prune', async () => {
+    it('set-tag writes native/, creates NO claude phantom', async () => {
       const { handler } = setup();
       await seedStoreOnlyNative();
       // Precondition: no sessions file for this id, so it is NOT isNativeSessionId.
@@ -1380,14 +1350,6 @@ describe('native session meta through the real store', () => {
       // get-meta reads it back from the native bucket (same routing on the read).
       const meta = await handler('session:get-meta')({ sender: { id: 1 } }, { sessionId: STORE_ONLY_ID });
       expect(meta).toMatchObject({ tags: ['tag_physics'], supported: true });
-
-      // pruneNativePhantomRecords (which only ever touches the claude bucket)
-      // leaves the correctly-routed native record untouched.
-      const pruned = await pruneNativePhantomRecords({ nativeHomeRoot: tmpHome });
-      expect(pruned).toBe(0);
-      expect(fs.existsSync(nativePath)).toBe(true);
-      const stillTagged = JSON.parse(fs.readFileSync(nativePath, 'utf8'));
-      expect(stillTagged.flags['tag:tag_physics']?.value).toBe(true);
     });
 
     it('set-note routes to the native bucket too', async () => {
@@ -1527,7 +1489,7 @@ describe('Welcome back tracking hooks', () => {
       const hookRelay = { on: vi.fn(), start: vi.fn() };
       const manager: any = {
         createSession: vi.fn(() => ({ id: 'desktop-c2', provider: 'claude', cwd: '/tmp', status: 'active' })),
-        getSession: vi.fn(() => undefined), listSessions: vi.fn(() => []),
+        getSession: vi.fn(() => ({ id: 'desktop-c2', provider: 'claude', cwd: '/tmp' })), listSessions: vi.fn(() => []),
         destroySession: vi.fn(() => true), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
       };
       const store = makeFakeStore();
@@ -1551,6 +1513,20 @@ describe('Welcome back tracking hooks', () => {
       expect(store.track).toHaveBeenCalledTimes(1);
       expect(store.track).toHaveBeenCalledWith('desktop-c2', 'conv-2', 'claude', false);
     } finally { onSpy.mockRestore(); }
+  });
+
+  it('a hook that arrives after its chat closed is not mapped or watched again', () => {
+    const hookRelay = { on: vi.fn(), start: vi.fn() };
+    const manager: any = {
+      createSession: vi.fn(), getSession: vi.fn(() => undefined), listSessions: vi.fn(() => []),
+      destroySession: vi.fn(() => true), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
+    };
+    const store = makeFakeStore();
+    registerWithRuntime(registerIpcHandlers, { handle: vi.fn(), on: vi.fn() } as any, manager, mainWindow(), skillProvider(),
+      undefined as any, hookRelay as any, undefined, undefined, undefined, undefined, undefined, store as any);
+    const hook = (hookRelay.on as any).mock.calls.findLast((c: any) => c[0] === 'hook-event')![1] as any;
+    hook({ sessionId: 'closed', payload: { session_id: 'conv', hook_event_name: 'PostToolUse' } });
+    expect(store.remap).not.toHaveBeenCalled(); // the step taken just before its watchers are started
   });
 
   // The chips' running list (main/running-work-tracker.ts): the hook, the end notice and the exit all have to reach it.
@@ -1590,7 +1566,7 @@ describe('Welcome back tracking hooks', () => {
     const hookRelay = { on: vi.fn(), start: vi.fn() };
     const manager: any = {
       createSession: vi.fn(() => ({ id: 'desktop-c3', provider: 'claude', cwd: '/tmp', status: 'active' })),
-      getSession: vi.fn(() => undefined), listSessions: vi.fn(() => []),
+      getSession: vi.fn(() => ({ id: 'desktop-c3', provider: 'claude', cwd: '/tmp' })), listSessions: vi.fn(() => []),
       destroySession: vi.fn(() => true), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
     };
     const store = makeFakeStore();

@@ -392,7 +392,6 @@ let lastSessionSummaries: { summaries?: Record<string, unknown> } | null = null;
 // phone says it is ready, and TerminalView's listener is a React effect that registers
 // after commit — without a backlog the head of the replay was gone. Bounded per session
 // in UTF-16 units; overflow drops the oldest, so a long-idle tab still draws the tail.
-// `pty:raw-bytes` is deliberately not here: no desktop host emits it.
 const PTY_BACKLOG_MAX_UNITS = 256 * 1024;
 /** How far past the cut the trim looks for a line break before cutting where it is. An
  *  Ink redraw can run hundreds of KB without one (T2 re-review, 10). */
@@ -606,7 +605,7 @@ export const MESSAGE_KIND: Readonly<Record<string, 'user-action' | 'read' | 'tra
   // WHY: never replay a stale attempt action on a newly authenticated connection.
   'handoff:begin': 'user-action', 'handoff:status': 'user-action', 'handoff:wait': 'user-action',
   'handoff:retry': 'user-action', 'handoff:saved-copy': 'user-action', 'handoff:force': 'user-action',
-  'handoff:cancel': 'user-action', 'handoff:create-params': 'user-action',
+  'handoff:cancel': 'user-action',
   'session:input': 'user-action',
   'session:queue-action': 'user-action', // identity/edit/send tokens never replay after reconnect
   'session:input-blocked': 'transport', // Android's own runtime only; true only while connected, never replayed
@@ -883,10 +882,8 @@ function invoke(type: string, payload?: any, opts?: { timeoutMs?: number }): Pro
 // Names/event live in ./remote-unsupported so the UI can import them without
 // dragging this whole module into the desktop bundle (see that file).
 
-// Announce each FEATURE at most once per page load. Deduping by feature rather
-// than by channel matters because some of these are called on a loop —
-// useAttentionClassifier polls terminal:get-screen-text every second — and a
-// toast per poll would be unusable.
+// Announce each FEATURE at most once per page load. Deduping by feature rather than by channel
+// matters because a channel may be asked for repeatedly, and a toast per call would be unusable.
 const announced = new Set<string>();
 
 /**
@@ -938,7 +935,7 @@ export const REJECT_ON_NOT_OK: ReadonlySet<string> = new Set([
   'session:create',
   // WHY: Android-local's unsupported response and host failures must reject, not masquerade as statuses.
   'handoff:begin', 'handoff:status', 'handoff:wait', 'handoff:retry',
-  'handoff:saved-copy', 'handoff:force', 'handoff:cancel', 'handoff:create-params',
+  'handoff:saved-copy', 'handoff:force', 'handoff:cancel',
   // Reads a phone loads at start, answered by the host since 2026-09-11. A failure there comes
   // back as { ok:false, error } and must reach the caller's catch, not land as a "list".
   'theme:list',
@@ -1011,10 +1008,8 @@ export function responseOutcome(channel: string, payload: unknown): 'unsupported
 }
 
 function noteUnsupported(channel: string): void {
-  // WHY an unnamed channel says nothing at all: the fallback name IS the channel id, and a
-  // toast reading "terminal:get-screen-text isn't available via remote access yet." tells a
-  // non-developer nothing they can act on — it only says something is broken. The console
-  // warning below still names it for whoever is fixing it.
+  // An unnamed channel says nothing on screen: the fallback name is the channel id, which tells a
+  // non-developer nothing they can act on. The console warning still names it.
   if (!hasFeatureName(channel)) {
     console.warn(`[remote-shim] not available over remote access (unnamed): ${channel}`);
     return;
@@ -1098,10 +1093,6 @@ function removeListener(channel: string, handler: Callback): void {
   }
 }
 
-function removeAllListeners(channel: string): void {
-  listeners.delete(channel);
-}
-
 function dispatchEvent(type: string, ...args: any[]): void {
   const set = listeners.get(type);
   if (set) {
@@ -1181,6 +1172,21 @@ function handleMessage(data: string | ArrayBuffer, generation: number): void {
   routePush(type, payload);
 }
 
+/** Pushes handed to listeners under the same name with the payload untouched. Listed, never pattern-matched,
+ *  so a type the host invents reaches nothing. */
+const PLAIN_PUSHES: ReadonlySet<string> = new Set([
+  'hook:replay-complete', 'session:created', 'session:moved', 'status:data', 'transcript:event',
+  // {ok, login?, error?} only: the GitHub token never travels over the socket.
+  'syncspaces:event', 'github:connect-done', 'appearance:sync',
+  'engine:install-progress', 'engine:status-changed', 'models:download-progress',
+  'native:model-state', 'native:permission-mode', 'native:shell-event', 'native:session-context',
+  // system:back is Android's hardware back button (window.claude.system.onBack).
+  'system:back', 'pages:changed', 'artifacts:changed', 'git:changed', 'docComments:changed',
+  'specialists:event', 'agy:side-update', 'voice:event', 'social:presence-event',
+  // The phone's own backend runs setup for this device (firstRun.onStateChanged).
+  'first-run:state',
+]);
+
 /** One push, handed to the listeners that registered for it. Used for a live message and for every push a `session.open` answer
  *  replays, so a filled screen is drawn by the SAME handlers as a live one (one-core R5-2). */
 function routePush(type: string, payload: any): void {
@@ -1223,15 +1229,6 @@ function routePush(type: string, payload: any): void {
       else backlogPty(sid, { kind: 'reset' });
       break;
     }
-    case 'hook:replay-complete':
-      dispatchEvent('hook:replay-complete', payload);
-      break;
-    case 'pty:raw-bytes':
-      // Per-session dispatch only — no global consumer (xterm is per-session).
-      // Payload data is base64-encoded raw PTY bytes from Android's
-      // RawByteListener (Tier 1). usePtyRawBytes decodes to Uint8Array.
-      dispatchEvent(`pty:raw-bytes:${payload.sessionId}`, payload.data);
-      break;
     case 'hook:event':
       // T2 review (1): for a NATIVE ask the host announces a resolution BEFORE it replies
       // to the answer that caused it, so the answering phone would hear "resolved" first
@@ -1241,9 +1238,6 @@ function routePush(type: string, payload: any): void {
       // is already answered when the resolution lands, so the reducer ignores it.)
       if (payload?.type === 'PermissionResolved' && answersInFlight.has(payload?.payload?._requestId)) break;
       dispatchEvent('hook:event', payload);
-      break;
-    case 'session:created':
-      dispatchEvent('session:created', payload);
       break;
     case 'session:destroyed':
       forgetPtySession(payload?.sessionId || payload);
@@ -1260,13 +1254,6 @@ function routePush(type: string, payload: any): void {
       break;
     case 'session:renamed':
       dispatchEvent('session:renamed', payload.sessionId, payload.name);
-      break;
-    case 'session:moved':
-      // Plan 2b — another device took over this session's lease. Forward the
-      // whole payload ({ sessionId, device?, claudeSessionId?, projectSlug?,
-      // projectPath? }) so App.tsx's MovedGate can show it and offer Resume
-      // (parity with preload's enriched sessionMoved).
-      dispatchEvent('session:moved', payload);
       break;
     case 'session:meta-changed':
       // Forward note too — set-note broadcasts {sessionId, note} (no flag), and
@@ -1287,9 +1274,6 @@ function routePush(type: string, payload: any): void {
       // spinner and prompt cards. An older computer never sends it.
       if (payload && typeof payload === 'object') dispatchEvent('session:live', payload);
       break;
-    case 'status:data':
-      dispatchEvent('status:data', payload);
-      break;
     case 'session:summary':
       // The small per-session facts every session's dot is drawn from (one-core R5-3). Kept so a screen that subscribes AFTER the
       // host's push (App mounts after auth:ok; the host pushes at connect) is handed the latest at once instead of waiting for a change.
@@ -1298,138 +1282,16 @@ function routePush(type: string, payload: any): void {
     case 'ui:action':
       dispatchEvent('ui:action:received', payload);
       break;
-    case 'transcript:event':
-      dispatchEvent('transcript:event', payload);
-      break;
-    case 'transcript:shrink':
-      dispatchEvent('transcript:shrink', payload);
-      break;
-    case 'prompt:show':
-      dispatchEvent('prompt:show', payload);
-      break;
-    case 'prompt:dismiss':
-      dispatchEvent('prompt:dismiss', payload);
-      break;
-    case 'prompt:complete':
-      dispatchEvent('prompt:complete', payload);
-      break;
-    case 'syncspaces:event':
-      // Cross-device sync-space engine events (synced/conflict/oversize/error)
-      // flow to any listener registered via window.claude.syncSpaces.onEvent().
-      // Broadcast (no sessionId).
-      dispatchEvent('syncspaces:event', payload);
-      break;
-    case 'github:connect-done':
-      // Connect-GitHub device flow settled on the host. Payload is
-      // {ok, login?, error?} — the token NEVER travels over the WS. Flows to
-      // window.claude.github.onConnectDone(). Broadcast (no sessionId).
-      dispatchEvent('github:connect-done', payload);
-      break;
-    case 'appearance:sync':
-      dispatchEvent('appearance:sync', payload);
-      break;
     case 'theme:reload':
-      // Fix: without this case, Android theme installs never refreshed the
-      // appearance picker. SessionService broadcasts {type:'theme:reload',
-      // payload:{slug}} after install + on file-watcher events; we unwrap
-      // slug to match theme-context's onReload(slug) signature.
+      // The host sends {slug}; theme-context's onReload takes the slug alone.
       dispatchEvent('theme:reload', payload?.slug);
-      break;
-    case 'dev:install-progress':
-      // WHY: dev.onInstallProgress subscribers listen on this channel.
-      // The server emits one line at a time (string payload) while cloning
-      // the workspace. We forward the raw payload so the cb receives a string.
-      dispatchEvent('dev:install-progress', payload);
-      break;
-    case 'engine:install-progress':
-      dispatchEvent('engine:install-progress', payload);
-      break;
-    case 'engine:status-changed':
-      dispatchEvent('engine:status-changed', payload);
-      break;
-    case 'models:download-progress':
-      // WHY: models.onDownloadProgress subscribers listen on this channel.
-      dispatchEvent('models:download-progress', payload);
-      break;
-    case 'engine:models-changed':
-      // WHY: engine.onModelsChanged subscribers listen on this channel.
-      dispatchEvent('engine:models-changed', payload);
-      break;
-    case 'native:model-state':
-      // WHY: native.onModelState subscribers (ChatView banner) listen here.
-      dispatchEvent('native:model-state', payload);
-      break;
-    case 'native:permission-mode':
-      // WHY: native.onPermissionMode subscribers (the status-bar chip) listen here.
-      dispatchEvent('native:permission-mode', payload);
-      break;
-    case 'system:back':
-      // Android hardware back press → routed to useDismissTop via the
-      // window.claude.system.onBack subscriber registered in App.tsx. No
-      // payload is used — the event itself is the signal.
-      dispatchEvent('system:back', payload);
       break;
     case 'pages:socket-event':
       // A live page socket's push, for the one client that owns it (remote-pages-bridge.ts).
       remotePages.push(payload);
       break;
-    case 'pages:changed':
-      // YouCoded Pages: the host's fresh page list after any change in a home.
-      dispatchEvent('pages:changed', payload);
-      break;
-    case 'artifacts:changed':
-      // Artifact viewer update event — dispatched when artifacts are added,
-      // modified, or excluded. The payload contains change metadata.
-      dispatchEvent('artifacts:changed', payload);
-      break;
-    case 'git:changed':
-      dispatchEvent('git:changed', payload);
-      break;
-    case 'docComments:changed':
-      // Document comments (T3): {path} of the source file whose comments
-      // changed — client re-lists, no diff payload (design §1.6). Un-filtered
-      // broadcast (§1.5 "Broadcast scope"): a window not showing that path
-      // ignores it cheaply, same as pages:changed above.
-      dispatchEvent('docComments:changed', payload);
-      break;
-    case 'specialists:event':
-      // Task 8 — push-only (see ipc-handlers.ts's nativeHost.on('specialists-
-      // event', ...) forwarder). window.claude.on.specialistEvent subscribers
-      // receive the SpecialistsEvent payload verbatim.
-      dispatchEvent('specialists:event', payload);
-      break;
-    case 'agy:side-update':
-      // Push-only (ipc-handlers.ts agy publishers). window.claude.on.agySideUpdate subscribers get the event verbatim.
-      dispatchEvent('agy:side-update', payload);
-      break;
-    case 'native:shell-event':
-      // G-1 — push-only (ipc-handlers.ts's nativeHost.on('shell-event', …)
-      // forwarder). window.claude.on.shellEvent subscribers get the ShellEvent.
-      dispatchEvent('native:shell-event', payload);
-      break;
-    case 'native:session-context':
-      // "What the assistant was given" — push-only (ipc-handlers.ts's
-      // nativeHost.on('session-context', …) forwarder). A client that connects LATER is handed it by session.open.
-      dispatchEvent('native:session-context', payload);
-      break;
-    case 'voice:event':
-      // Voice typing push events from the ANDROID host (readiness / level /
-      // partial words / final / heartbeat / error). window.claude.voice.onEvent
-      // subscribers get the payload verbatim. Broadcast — no sessionId, because
-      // there is one microphone on the device, not one per conversation.
-      dispatchEvent('voice:event', payload);
-      break;
-    case 'social:presence-event':
-      // Presence relay (Task 6). The host forwards one presence event (server
-      // protocol frame or synthetic connection-state event). window.claude.social
-      // .onPresenceEvent subscribers registered via addListener receive the
-      // payload object verbatim; the renderer (Task 7) interprets it.
-      dispatchEvent('social:presence-event', payload);
-      break;
-    case 'first-run:state':
-      // The phone's own backend runs setup (sign-in) for this device: its wizard's progress (firstRun.onStateChanged).
-      dispatchEvent('first-run:state', payload);
-      break;
+    default:
+      if (PLAIN_PUSHES.has(type)) dispatchEvent(type, payload);
   }
 }
 
@@ -2349,7 +2211,6 @@ export function installShim(): void {
         savedCopy: (id: string, consent: boolean) => invoke('handoff:saved-copy', { id, consent }),
         force: (id: string, consent: boolean, expectedHolderId: string) => invoke('handoff:force', { id, consent, expectedHolderId }),
         cancel: (id: string) => invoke('handoff:cancel', { id }),
-        setCreateParams: (id: string, create: import('../shared/types').HandoffCreateParams) => invoke('handoff:create-params', { id, create }),
       },
       create: (opts: any) => invoke('session:create', withStartSize(opts)),   // the size it will keep: terminal-hidden-size.ts
       // The ONE way a conversation is filled (one-core R5-2; the host half is main/session-open.ts). Sends where this page got to (`have`,
@@ -2378,17 +2239,6 @@ export function installShim(): void {
       list: () => takeEarlyList() ?? invoke('session:list'),
       // includeOpen: also list the chats open right now, marked `open` (a page's chat list; the Resume list leaves them out).
       browse: (opts?: { includeOpen?: boolean }) => invoke('session:browse', opts?.includeOpen ? { includeOpen: true } : undefined),
-      // Fix: parameter order MUST match preload.ts — (sessionId, projectSlug, count, all).
-      // The shim previously declared (sessionId, count, all, projectSlug), so every
-      // caller's project slug landed in `count` and 10 landed in `all` (truthy),
-      // making the host return the ENTIRE transcript on every remote/Android
-      // initial history load (tens of MB over the WS for large conversations).
-      // `count || 10` / `all || false` mirror preload so the wire always carries
-      // real number/boolean types (Android's optInt/optBoolean and the server's
-      // slice(-count) both need them). Guard: SessionBridge.loadHistory (shared/backend-contract.ts,
-      // parameter types) + remote-shim.test.ts (the order on the wire).
-      loadHistory: (sessionId: string, projectSlug: string, count?: number, all?: boolean) =>
-        invoke('session:history', { sessionId, projectSlug, count: count || 10, all: all || false }),
       switch: (sessionId: string) => invoke('session:switch', { sessionId }),
       // Shape parity with preload (batch 2 §2). A phone or browser has no desktop window
       // whose selection main could cache, and the host ignores the channel anyway.
@@ -2425,9 +2275,6 @@ export function installShim(): void {
         const compact = request.kind === 'command' && request.command === 'compact';
         return invoke('session:claude-control', { sessionId, request }, compact ? { timeoutMs: COMPACT_CONTROL_TIMEOUT_MS + 2 * 60_000 } : undefined);
       },
-      // WHY a no-op (2026-10-14, Android clean rebuild): only the old Kotlin runtime needed the page to read its terminal for it;
-      // every host now runs the desktop backend, which reads the terminal itself (session-screens.ts).
-      reportInputBlocked: (_sessionId: string, _blocked: boolean) => {},
       // What the computer noted for these send ids (one-core R5-4b), asked about with the record epoch each message was SENT under (`sendEpochs`),
       // never the one the page holds now: after a computer restart and a refill the new epoch would say "not received" about a message the old
       // computer did receive.
@@ -2471,11 +2318,6 @@ export function installShim(): void {
       ptyOutput: (cb: Callback) => addListener('pty:output', cb),
       ptyOutputForSession: (sessionId: string, cb: (data: string) => void) => {
         const channel = `pty:output:${sessionId}`;
-        const handler = addListener(channel, cb);
-        return () => removeListener(channel, handler);
-      },
-      ptyRawBytesForSession: (sessionId: string, cb: (data: string) => void) => {
-        const channel = `pty:raw-bytes:${sessionId}`;
         const handler = addListener(channel, cb);
         return () => removeListener(channel, handler);
       },
@@ -2529,16 +2371,11 @@ export function installShim(): void {
       sessionLive: (cb: Callback) => { addListener('session:live', cb); return () => removeListener('session:live', cb); },
       uiAction: (cb: Callback) => addListener('ui:action:received', cb),
       transcriptEvent: (cb: (event: import('../shared/types').TranscriptEvent) => void) => addListener('transcript:event', cb),
-      transcriptShrink: (cb: Callback) => addListener('transcript:shrink', cb),
-      promptShow: (cb: Callback) => addListener('prompt:show', cb),
-      promptDismiss: (cb: Callback) => addListener('prompt:dismiss', cb),
-      promptComplete: (cb: Callback) => addListener('prompt:complete', cb),
       // Full chat state snapshot received from host on connect (remote browsers only).
     },
     skills: {
       list: () => invoke('skills:list'),
       listMarketplace: (filters?: any) => invoke('skills:list-marketplace', filters),
-      getDetail: (id: string) => invoke('skills:get-detail', { id }),
       search: (query: string) => invoke('skills:search', { query }),
       install: (id: string) => invoke('skills:install', { id }, INSTALL),
       uninstall: (id: string) => invoke('skills:uninstall', { id }),
@@ -2546,19 +2383,11 @@ export function installShim(): void {
       setFavorite: (id: string, favorited: boolean) => invoke('skills:set-favorite', { id, favorited }),
       getChips: () => invoke('skills:get-chips'),
       setChips: (chips: any[]) => invoke('skills:set-chips', { chips }),
-      getOverride: (id: string) => invoke('skills:get-override', { id }),
-      setOverride: (id: string, override: any) => invoke('skills:set-override', { id, override }),
-      createPrompt: (skill: any) => invoke('skills:create-prompt', skill),
-      deletePrompt: (id: string) => invoke('skills:delete-prompt', { id }),
       publish: (id: string) => invoke('skills:publish', { id }),
       getShareLink: (id: string) => invoke('skills:get-share-link', { id }),
       importFromLink: (encoded: string) => invoke('skills:import-from-link', { encoded }),
       getCuratedDefaults: () => invoke('skills:get-curated-defaults'),
       getFeatured: () => invoke('skills:get-featured'),
-      // Decomposition v3 §9.9: shim parity for integration badges
-      getIntegrationInfo: (id: string) => invoke('skills:get-integration-info', { id }),
-      // Decomposition v3 §9.10: shim parity for onboarding helpers
-      installMany: (ids: string[]) => invoke('skills:install-many', { ids }, INSTALL),
       // Phase 3b: update a plugin (re-installs at the same path)
       update: (id: string) => invoke('skills:update', { id }, INSTALL),
     },
@@ -2589,7 +2418,6 @@ export function installShim(): void {
     // Phase 3: unified marketplace (packages map + per-entry config)
     marketplace: {
       getPackages: () => invoke('marketplace:get-packages'),
-      invalidateCache: () => invoke('marketplace:invalidate-cache'),
       readComponent: (args: { pluginId: string; kind: 'skill' | 'command' | 'agent'; name: string }) =>
         invoke('marketplace:read-component', args),
     },
@@ -2614,13 +2442,11 @@ export function installShim(): void {
       deleteAccount: (): Promise<ApiResult<unknown>> => invoke('account:delete'),
       // Export account data. On a remote browser the SAVE DIALOG opens on the
       // HOST desktop (the file is written host-side) — a browser can't drive a
-      // native save dialog; acceptable pre-existing remote-host pattern. On
-      // Android the SessionService handler writes to the public Downloads folder.
+      // native save dialog; acceptable pre-existing remote-host pattern.
       exportData: (): Promise<unknown> => invoke('account:export'),
     },
     // Social graph (accounts Phase 2) — friends / requests / blocks. Same shape
-    // as preload.ts; args are object-wrapped so the Android SessionService
-    // handlers read them via optString. Every method returns ApiResult so the
+    // as preload.ts; args are object-wrapped. Every method returns ApiResult so the
     // renderer sees .status (404 unknown/blocked handle, 429 caps, 400 self-request).
     social: {
       lookupHandle: (handle: string): Promise<ApiResult<unknown>> => invoke('social:lookup-handle', { handle }),
@@ -2636,9 +2462,7 @@ export function installShim(): void {
       listBlocks: (): Promise<ApiResult<unknown>> => invoke('social:list-blocks'),
       // Presence socket (Task 6). connect/disconnect/send resolve to { ok:true };
       // events flow back via the 'social:presence-event' push (handleMessage below).
-      // message is object-wrapped as { message } so the Android SessionService
-      // reads it via msg.payload.getJSONObject("message").
-      presenceConnect: (opts?: { hidden?: boolean }): Promise<{ ok: true }> => invoke('social:presence-connect', opts ?? {}), // hidden: SessionService reads payload.hidden
+      presenceConnect: (opts?: { hidden?: boolean }): Promise<{ ok: true }> => invoke('social:presence-connect', opts ?? {}),
       presenceDisconnect: (): Promise<{ ok: true }> => invoke('social:presence-disconnect'),
       // presenceSend returns an honest receipt: { ok:false, status:0, message }
       // when the platform socket isn't connected (frame would silently drop).
@@ -2722,7 +2546,6 @@ export function installShim(): void {
             .catch(() => [] as string[]),
       openFolder: () => invoke('dialog:open-folder').catch(() => null),
       openSound: () => invoke('dialog:open-sound').catch(() => null),
-      readTranscriptMeta: (p: string) => invoke('transcript:read-meta', { path: p }),
       // Card #134: over remote, upload the picture from the paste event (or the browser clipboard) to the desktop.
       // Local Android has no paste-upload route in its host, so it stays silent (undefined) as before.
       // WHY `|| !isAndroidAppPage()`: a phone browser opened straight on the computer's address has no saved target yet is still remote.
@@ -2814,7 +2637,6 @@ export function installShim(): void {
         invoke('remote:set-config', updates),
       detectTailscale: () => invoke('remote:detect-tailscale'),
       getClientCount: () => invoke('remote:get-client-count'),
-      getClientList: () => invoke('remote:get-client-list'),
       getStatus: () => invoke('remote:status'),
       // No push channel over the socket yet: a remote client reads the state when it opens
       // the panel. Returning a no-op unsubscribe keeps the caller's cleanup honest.
@@ -2835,10 +2657,7 @@ export function installShim(): void {
     model: {
       getPreference: () => invoke('model:get-preference'),
       setPreference: (model: string) => invoke('model:set-preference', { model }),
-      // Desktop's handler returns the last-used model name from a JSONL
-      // transcript file. Android's SessionService mirrors the read; we wrap
-      // the path in an object because the WebSocket protocol's payload
-      // field is always parsed as a JSON object on the Kotlin side.
+      // Returns the last-used model name from a JSONL transcript file.
       readLastModel: (transcriptPath: string) => invoke('model:read-last', { transcriptPath }),
     },
     appearance: {
@@ -2862,9 +2681,7 @@ export function installShim(): void {
       get: () => invoke('defaults:get'),
       set: (updates: Record<string, any>) => invoke('defaults:set', updates),
     },
-    // Anonymous analytics opt-out — mirror of preload.ts. Android handlers
-    // land in Phase 7; until then the remote-shim path resolves via the
-    // WebSocket once the Kotlin side dispatches these types.
+    // Anonymous analytics opt-out — mirror of preload.ts.
     analytics: {
       getOptIn: (): Promise<boolean> => invoke('analytics:get-opt-in'),
       setOptIn: (enabled: boolean): Promise<void> =>
@@ -3236,8 +3053,7 @@ export function installShim(): void {
     //   (true when at least one overlay/full-screen view is open, false to
     //   let Android default = background the app take over).
     // onBack: subscribe to "user pressed hardware back" push events from
-    //   Android. Returns an unsubscribe function (same pattern as
-    //   dev.onInstallProgress).
+    //   Android. Returns an unsubscribe function.
     system: {
       notifyStackState: (empty: boolean) => {
         // WHY to the app (2026-10-14, Android clean rebuild): the hardware back button is the Android app's, not the
@@ -3263,16 +3079,6 @@ export function installShim(): void {
         invoke('dev:summarize-issue', args),
       submitIssue: (args: { kind: 'bug' | 'feature'; title: string; summary: string; description: string; log?: string; label: 'bug' | 'enhancement' }) =>
         invoke('dev:submit-issue', args),
-      installWorkspace: () =>
-        invoke('dev:install-workspace'),
-      onInstallProgress: (cb: (line: string) => void) => {
-        // WHY: Server pushes 'dev:install-progress' events via the existing
-        // WebSocket push dispatcher (handleMessage switch). Register a listener
-        // using addListener/removeListener — same pattern as syncSpaces.onEvent.
-        const handler: Callback = (payload: any) => cb(String(payload));
-        addListener('dev:install-progress', handler);
-        return () => removeListener('dev:install-progress', handler);
-      },
       openSessionIn: (args: { cwd: string; initialInput?: string }) =>
         invoke('dev:open-session-in', args),
       // WHY these are here even though the server has no handler for them
@@ -3334,8 +3140,6 @@ export function installShim(): void {
       openTailscale: (): Promise<{ opened: boolean }> => hasAndroidHost() ? invokeAndroidHost('android:open-tailscale') : Promise.resolve({ opened: false }),
     },
     off: (channel: string, handler: Callback) => removeListener(channel, handler),
-    removeAllListeners: (channel: string) => removeAllListeners(channel),
-    getHomePath: () => invoke('get-home-path'),
     getFavorites: () => invoke('favorites:get'),
     setFavorites: (favorites: string[]) => invoke('favorites:set', favorites),
     getIncognito: () => invoke('game:getIncognito'),
@@ -3482,20 +3286,6 @@ export function installShim(): void {
       // unconditionally, and remote clients get their dot colours from
       // status:data's attentionMap instead (see useAttentionSummary).
       getSummary: () => Promise.resolve({ anyNeedsAttention: false, perSession: {} }),
-    },
-    // WHY: useAttentionClassifier calls window.claude.terminal.getScreenText
-    // every 1s on Electron to read the xterm PTY buffer for attention state
-    // classification. A remote or phone page has no xterm of its own, so we route
-    // through the WebSocket invoke helper to the host's terminal:get-screen-text
-    // handler. Response shape is {text: string}; normalize to Promise<string>
-    // with a '' fallback for safety.
-    terminal: {
-      // tailRows rides along for parity with preload (audit W24); whether the host
-      // honours it is the host handler's business.
-      getScreenText: async (sessionId: string, tailRows?: number): Promise<string> => {
-        const response = await invoke('terminal:get-screen-text', { sessionId, tailRows });
-        return response?.text ?? '';
-      },
     },
     // The Browser — mirrors preload.ts. Every channel but `answer` is desktopOnly on the host, which answers { unsupported:true },
     // so a call from here rejects (screens gate on capabilities.assistantBrowser, false here). `answer` works: a phone answers the
@@ -3750,11 +3540,6 @@ export function installShim(): void {
         return () => removeListener('engine:status-changed', handler);
       },
       models: () => invoke('engine:models'),
-      onModelsChanged: (cb: (models: unknown) => void) => {
-        const handler: Callback = (payload: any) => cb(payload);
-        addListener('engine:models-changed', handler);
-        return () => removeListener('engine:models-changed', handler);
-      },
     },
     // Model manager (Plan C) — WS transport. Positional-ish payloads match how
     // remote-server.ts's WS cases read them (payload.query / payload.repo /

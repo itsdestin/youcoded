@@ -146,12 +146,9 @@ describe('the epoch', () => {
     r.begin(S);
     const epoch = r.epochOf(S);
     fill(r, 10);
-    r.note(S, 'transcript:shrink', { sessionId: S, oldSize: 100, newSize: 5 }); // /compact and /clear truncate the file
     r.note(S, 'transcript:event', { sessionId: S, type: 'context-clear', uuid: 'c', timestamp: 1, data: {} });
     r.note(S, 'transcript:event', { sessionId: S, type: 'compact-summary', uuid: 'cs', timestamp: 2, data: { summary: 's' } });
     expect(r.epochOf(S)).toBe(epoch);
-    // The shrink is itself a numbered event, so a client inside the range replays it.
-    expect(r.events(S).some((e) => e.type === 'transcript:shrink')).toBe(true);
   });
 
   it('a session created again (resumed, or the app restarted) is a new record with a new epoch, and a number restarted at 1', () => {
@@ -307,7 +304,7 @@ describe('what is carried', () => {
   it('lists the twelve session-scoped pushes', () => {
     expect([...SESSION_SCOPED_PUSHES].sort()).toEqual([
       'agy:side-update', 'hook:event', 'native:model-state', 'native:permission-mode', 'native:session-context', 'native:shell-event',
-      'session:live', 'session:meta-changed', 'session:permission-mode', 'specialists:event', 'transcript:event', 'transcript:shrink',
+      'session:live', 'session:meta-changed', 'session:permission-mode', 'specialists:event', 'transcript:event',
     ]);
   });
 });

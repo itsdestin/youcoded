@@ -28,7 +28,6 @@ export const filesChannels: MainChannelDef[] = [
     // attaches whatever the person picks in the OS file dialog.
     handler: async (p, ctx) => (ctx.door === 'remote' ? await refuseHeadOutsideKnownFolders(p?.filePath) : null) ?? readFileHead(p?.filePath, p?.maxBytes),
   }),
-  defineChannel({ name: IPC.GET_HOME_PATH, kind: 'handle', handler: () => os.homedir() }),
   defineChannel({
     name: IPC.FILE_UPLOAD, kind: 'handle', remoteOnly: true,
     handler: async (payload) => {

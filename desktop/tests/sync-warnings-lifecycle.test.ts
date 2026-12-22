@@ -155,36 +155,6 @@ describe('dismissWarning', () => {
   });
 });
 
-describe('cleanupStaleBackendErrorFiles', () => {
-  it('removes leftover .sync-error-* files', async () => {
-    // Uses the same throwaway home as the rest of the file. This previously
-    // wrote .sync-error-* files into the developer's REAL ~/.claude/
-    // toolkit-state/ — harmless in effect, but it is a live app's directory.
-    const toolkitStateDir = path.join(tmpHome, '.claude', 'toolkit-state');
-    fs.mkdirSync(toolkitStateDir, { recursive: true });
-
-    const staleA = path.join(toolkitStateDir, '.sync-error-drive-test-stale-a');
-    const staleB = path.join(toolkitStateDir, '.sync-error-github-test-stale-b');
-    fs.writeFileSync(staleA, 'old error');
-    fs.writeFileSync(staleB, 'another old error');
-    expect(fs.existsSync(staleA)).toBe(true);
-    expect(fs.existsSync(staleB)).toBe(true);
-
-    // Call the migration helper directly rather than invoking start(), which
-    // would also kick off a network pull and timeout the test.
-    const { SyncService } = await import('../src/main/sync-service');
-    const svc = new SyncService(tmpHome);
-    try {
-      svc.cleanupStaleBackendErrorFiles();
-      expect(fs.existsSync(staleA)).toBe(false);
-      expect(fs.existsSync(staleB)).toBe(false);
-    } finally {
-      try { fs.unlinkSync(staleA); } catch {}
-      try { fs.unlinkSync(staleB); } catch {}
-    }
-  });
-});
-
 // getSyncStatus() is the SyncPanel's on-mount snapshot read (the OTHER path
 // besides buildStatusData()'s 10s status:data push — Task 7 only rewired the
 // latter). Without this fix, a GitHub-era install (no legacy .sync-marker)

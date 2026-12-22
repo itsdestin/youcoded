@@ -91,6 +91,8 @@ describe('Copy and Save', () => {
     net.fetch.mockResolvedValue(reply(PNG));
     expect(await runPictureAction('copy', 'https://example.com/a.png', null)).toEqual({ ok: true });
     expect(h.written).toHaveLength(1);
+    // The website's own bytes never reach the clipboard, only the picture we redrew.
+    expect(await h.written[0][0].items['image/png'].text()).toBe('png');
   });
   it('saves the picture bytes, naming the file from the DETECTED type, never the address ending', async () => {
     net.fetch.mockResolvedValue(reply(JPG, 'image/jpeg'));

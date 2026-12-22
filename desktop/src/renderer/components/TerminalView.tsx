@@ -12,7 +12,6 @@ import {
 } from './terminal-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { usePtyOutput } from '../hooks/useIpc';
-import { usePtyRawBytes } from '../hooks/usePtyRawBytes';
 import { usePtyReset } from '../hooks/usePtyReset';
 import { createTerminalFeeder, type TerminalFeeder } from '../hooks/terminal-feeder';
 import { noteTerminalShown } from '../state/switch-marks';
@@ -829,18 +828,6 @@ function TerminalView({ sessionId, visible }: Props) {
   }, [visible, sessionId]);
 
   // Write PTY output to terminal; notify registry when buffer is updated.
-  // The old Kotlin Android runtime consumed pty:raw-bytes (Uint8Array). Everything consumes pty:output
-  // (string), which is all a desktop host ever sends, to a window or a phone.
-  // WHY not isTouchDevice(), and WHY !isRemoteMode(): a phone BROWSER is a touch
-  // device too (it reports 'browser' — remote-shim auth:ok), and the Android app
-  // PAIRED to a computer still reports 'android' (preservePlatform) — both talk to
-  // a desktop host, which never emits raw bytes, so keying on either would wait for
-  // a stream that never comes and draw a blank terminal.
-  // Both hooks are called every render; only their argument depends on this.
-  // WHY a capability read (one-core R4-1): the host says which stream it sends this screen (shared/capabilities.ts), so
-  // the old two-flag guess ("Android and not paired") is gone. Every host says 'text' since the 2026-10-14 Android rebuild
-  // (the Android app runs this backend); the raw-bytes branch is unused and can go with the next cleanup of that path.
-  const useRawBytes = getCapabilities().terminalTransport === 'raw-bytes';
   // Remote access batch 2 (§7): the host could not continue this terminal from
   // where the phone left off (a host restart, or a session destroyed and
   // recreated), so it says "start over" and then sends the whole buffer. Clear
@@ -852,7 +839,7 @@ function TerminalView({ sessionId, visible }: Props) {
     terminalRef.current?.reset();
     terminalRef.current?.scrollToBottom();
   });
-  usePtyOutput(useRawBytes ? null : sessionId, (data) => {
+  usePtyOutput(sessionId, (data) => {
     let held = feederRef.current;
     if (!held || held.id !== sessionId) {
       held?.feeder.dispose();
@@ -880,9 +867,6 @@ function TerminalView({ sessionId, visible }: Props) {
       feederRef.current = held;
     }
     held.feeder.push(data);
-  });
-  usePtyRawBytes(useRawBytes ? sessionId : null, (data) => {
-    terminalRef.current?.write(data, () => notifyBufferReady(sessionId));
   });
 
   // xterm opacity is driven by `--terminal-xterm-opacity` (theme-engine writes

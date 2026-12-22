@@ -7,7 +7,7 @@ import { HOME_ASSISTANT_PAGE_HTML } from '../src/renderer/dev/workbench/fixtures
 
 afterEach(() => { unmount(); vi.useRealTimers(); });
 const text = (e: Element | null) => (e?.textContent ?? '').replace(/\s+/g, ' ').trim();
-const OPEN = { startOpen: ['destins_room', 'kitchen'] };
+const OPEN = { startOpen: ['study', 'kitchen'] };
 
 it('U7: Edit and the gear stay pinned to the top of the header row, whatever the tabs do', () => {
   expect(HOME_ASSISTANT_PAGE_HTML).toMatch(/\.toprow \{[^}]*align-items: flex-start/);
@@ -16,7 +16,7 @@ it('U7: Edit and the gear stay pinned to the top of the header row, whatever the
 
 it('U8: the Home tab says "not responding" for a room with a dead light, like the Lights tab', async () => {
   await mount({ data: OPEN, fetchHook: noCameraPicture });
-  expect(text(q('[data-room="destins_room"]').querySelector('.sub'))).toBe('3 of 3 on · 1 not responding');
+  expect(text(q('[data-room="study"]').querySelector('.sub'))).toBe('3 of 3 on · 1 not responding');
 });
 
 it('U8: a room that is on only through a light that cannot dim shows its bar full, not at zero', async () => {
@@ -32,7 +32,7 @@ it('U9: a change made from the page shows in Activity, newest first, with no rep
   q('[data-view="activity"]').click(); await tick(1000);
   const rows = qa('.ev');
   expect(text(rows[0])).toContain('Under cabinet turned off');
-  expect(text(rows[0])).toContain('by Destin');
+  expect(text(rows[0])).toContain('by Demo resident');
   const times = rows.map((r) => Number(r.getAttribute('data-k')!.split('|')[1]));
   expect(times).toEqual([...times].sort((a, b) => b - a));
   expect(text(q('#view'))).not.toContain('on the device or another app');
@@ -113,7 +113,7 @@ it('Escape: closing the pop-up uses the key (the frame must not also leave the p
 });
 
 it('Escape: closing the Lights colour panel uses the key too', async () => {
-  await mount({ data: { view: 'lights', startOpen: ['destins_room'] }, fetchHook: noCameraPicture });
+  await mount({ data: { view: 'lights', startOpen: ['study'] }, fetchHook: noCameraPicture });
   q('.cbtn').click(); await frame();
   expect(qa('.ltp')).toHaveLength(1);
   expect(esc()).toBe(true);

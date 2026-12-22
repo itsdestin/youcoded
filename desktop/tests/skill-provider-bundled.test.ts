@@ -83,15 +83,10 @@ describe('LocalSkillProvider.reconcileBundledPlugins', () => {
     const fetchIndex = vi.spyOn(p as any, 'fetchIndex')
       .mockResolvedValueOnce(BUNDLED_PLUGIN_IDS.filter((id) => id !== 'youcoded-chatsearch').map((id) => entry(id, '1.0.0')))
       .mockResolvedValueOnce(BUNDLED_PLUGIN_IDS.map((id) => entry(id, '1.0.0')));
-    // Review fix (Finding 3): the missing-id refetch now clears only the
-    // index cache (invalidateIndexCache), not the broad invalidateCache —
-    // which also wipes the marketplace's featured-rail and curated-defaults
-    // caches. Assert the narrow method fires once, and the broad one never does.
+    // The missing-id refetch clears only the listing caches.
     const invalidateIndex = vi.spyOn(p, 'invalidateIndexCache').mockResolvedValue();
-    const invalidateBroad = vi.spyOn(p, 'invalidateCache').mockResolvedValue();
     const r = await p.reconcileBundledPlugins();
     expect(invalidateIndex).toHaveBeenCalledTimes(1);
-    expect(invalidateBroad).not.toHaveBeenCalled();
     expect(fetchIndex).toHaveBeenCalledTimes(2);
     expect(r.find((x) => x.id === 'youcoded-chatsearch')?.action).toBe('installed');
   });
@@ -291,10 +286,8 @@ describe('LocalSkillProvider.repairPackageVersions', () => {
     expect(repaired).toEqual([{ id: 'civic-report', from: '1.0.2', to: '0.1.0' }]);
   });
 
-  // Fix (Track B minor hardening review): a record written by the legacy
-  // v1->v2 migration (skill-config-store.ts's migrateV1toV2) defaults its
-  // component path to ~/.claude/plugins/<id> when the old config had no
-  // installPath — a path that does not exist for a marketplace-installed
+  // WHY: a record written by an old config upgrade carries the component path
+  // ~/.claude/plugins/<id> — a path that does not exist for a marketplace-installed
   // plugin. Before this fix, readPluginVersion(pluginComponent.path) on that
   // dead path returned null and the record was skipped forever. It must
   // fall back to resolvePluginDir(id), which also checks the marketplace

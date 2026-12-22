@@ -100,10 +100,7 @@ async function settlePendingMetaWrites(): Promise<void> {
 }
 let projectsDir = '';
 let topicsDir = '';
-// Test-overridable ~/.youcoded parent root (see startConversationStore's
-// nativeHomeRoot opt) — localJsonlPath's native branch needs the SAME override
-// pruneNativePhantomRecords already accepts, so tests can point both at one
-// tmp dir instead of the real home directory.
+// Test-only override of the ~/.youcoded parent root (startConversationStore's nativeHomeRoot).
 let nativeHomeRootOpt: string | undefined;
 let device = '';
 let unsubscribe: (() => void) | null = null;
@@ -238,13 +235,6 @@ export async function startConversationStore(opts?: {
   // transcript is dangerous without single-writer guarantees).
   void materializeSweep();
 
-  // One-shot cleanup of the PR #176 phantom records (see the function's comment).
-  // Detached + never-throws, same as the two sweeps above — it must not delay
-  // startup, and finding nothing (the steady state after the first run) is cheap.
-  void pruneNativePhantomRecords({ nativeHomeRoot: opts?.nativeHomeRoot })
-    .then((n) => { if (n > 0) log('INFO', 'ConversationStore', 'phantom native record cleanup complete', { pruned: n }); })
-    .catch(() => { /* best-effort — never block startup */ });
-
   reconcileTimer = setInterval(() => { runReconcile(); }, RECONCILE_INTERVAL_MS);
   reconcileTimer.unref?.();
 }
@@ -281,70 +271,6 @@ export function stopConversationStore(): void {
 
 export function noteSessionStarted(claudeSessionId: string, cwd: string, sessionProvider: SessionProvider): void {
   sessions.set(claudeSessionId, { cwd, provider: sessionProvider });
-}
-
-/**
- * One-shot cleanup for the phantom records PR #176 caused (2026-07-18).
- *
- * Flagging or noting a NATIVE session seeded a record under `claude/` with a
- * hardcoded provider — blank projectName / originalPath / transcriptRef, EPOCH
- * lastActive — which synced everywhere and was never pruned (flagged records are
- * deliberately kept). The write path is gated at its source now (ipc-handlers'
- * canWriteStoreRecord), but records already on disk need clearing, or they stay
- * forever AND collide with the real `native/` record once the parity work lands:
- * two Resume Browser rows for one conversation, one of them unopenable.
- *
- * DELIBERATELY CONSERVATIVE. Every condition must hold before anything is
- * deleted — this is the store's only destructive caller, and a false positive
- * would delete a real conversation record on every synced device:
- *   1. transcriptRef is blank — a real CC record always points at a transcript, AND
- *   2. projectName AND originalPath are blank, AND
- *   3. lastActive is EPOCH — the record never saw a single turn, AND
- *   4. a persisted ~/.youcoded/sessions file exists for the id, so the id is
- *      confirmed native rather than merely shaped like a phantom.
- * A phantom whose native session file was since deleted therefore survives. That
- * is the intended trade: leaving one stale row beats deleting a real one.
- *
- * Idempotent (a second run finds nothing) and best-effort — a failure here must
- * never block store startup.
- */
-// Exported for tests (conversations-service.test.ts imports the module namespace
-// and calls this directly); production callers use the in-scope reference above.
-export async function pruneNativePhantomRecords(opts?: { nativeHomeRoot?: string }): Promise<number> {
-  const s = store;
-  if (!s) return 0;
-  let records: ConversationRecord[];
-  // WHY hardcoded 'claude' (not threaded): this cleanup targets records
-  // mislabeled UNDER the 'claude' bucket by definition (PR #176's bug wrote
-  // native sessions there with a hardcoded provider) — it is never called for
-  // any other bucket, so there is no sessionProvider to thread here.
-  try { records = await s.list('claude'); } catch { return 0; }
-  // Cheap shape filter FIRST, so the sessions-dir listing below is only paid for
-  // when a candidate actually exists (the common case is zero candidates).
-  const candidates = records.filter(
-    (r) => !r.transcriptRef && !r.projectName && !r.originalPath && Date.parse(r.lastActive) === 0,
-  );
-  if (candidates.length === 0) return 0;
-  // Read-only listing (readdir + stat, no file contents) of every persisted
-  // native session id on this device.
-  let nativeIds: Set<string>;
-  try {
-    const home = new NativeHome(opts?.nativeHomeRoot);
-    nativeIds = new Set(home.listSessionFiles().map((f) => f.sessionId));
-  } catch { return 0; } // can't confirm nativeness → delete nothing
-  let pruned = 0;
-  for (const rec of candidates) {
-    if (!nativeIds.has(rec.id)) continue;
-    try {
-      // Same WHY as the list() call above — this ONLY ever removes from the
-      // 'claude' bucket, by definition of what a phantom-prune target is.
-      if (await s.remove('claude', rec.id)) {
-        pruned++;
-        log('INFO', 'ConversationStore', 'pruned a phantom native record mislabeled as claude', { id: rec.id });
-      }
-    } catch { /* per-record isolation — one failure must not abort the pass */ }
-  }
-  return pruned;
 }
 
 // <root>/<sessionProvider>/transcripts/<projectKey>/<id>.jsonl — the durable
@@ -585,8 +511,7 @@ export async function setManualSessionName(
 // isNativeSessionId can't see it (session-store.ts has() is live/on-disk only).
 // Without this probe, tagging/noting such a row wrote provider 'claude', seeding
 // a phantom claude/<id>.json (blank transcriptRef, EPOCH lastActive) that syncs
-// out, gets pruned on the origin device (the user's tag silently lost), shadows
-// the real native record in materializeOne, and litters browse with a ghost row.
+// out, shadows the real native record in materializeOne, and litters browse with a ghost row.
 //
 // Probed INSIDE the metaWrite thunk (which runs only once storePhase==='ready',
 // so `store` is non-null) rather than at handler entry. That closes the boot
@@ -630,7 +555,7 @@ export function noteSessionNote(claudeSessionId: string, note: string, knownNati
  * NEVER seeds a record on its own: an upsert carrying only `lastUsedModel`
  * (no lastActive) on a session with no existing record would be exactly the
  * §3.2 phantom shape (blank transcriptRef, EPOCH lastActive, synced
- * everywhere) that pruneNativePhantomRecords exists to clean up. When no
+ * everywhere) that nothing ever deletes. When no
  * record exists yet, the ref rides the NEXT transcript-event upsert instead
  * (see noteTranscriptEvent's ctx.pendingModelRef fold-in).
  */

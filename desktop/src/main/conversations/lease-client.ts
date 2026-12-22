@@ -104,7 +104,7 @@ function tryParseLease(file: string): LeaseFileContent | null {
  *  it can never expire out on its own.
  *
  *  Only touches `*.json` REGULAR files (dirent.isFile() does not follow symlinks)
- *  and never recurses — same discipline as sweepProjectSymlinks. */
+ *  and never recurses. */
 export function sweepExpiredLeases(dir: string): number {
   let removed = 0;
   let entries: fs.Dirent[];
@@ -117,40 +117,6 @@ export function sweepExpiredLeases(dir: string): number {
     if (lease && lease.expiresAt > Date.now()) continue; // still live
     try { fs.rmSync(file, { force: true }); removed++; } catch { /* best-effort */ }
   }
-  return removed;
-}
-
-/** One-time migration: empty the LEGACY in-space lease dir (`<personalRoot>/Leases`).
- *  Returns how many lease files were removed.
- *
- *  WHY: before 2026-07-30 leases were written inside the personal sync space, so
- *  the pre-existing files are tracked in that space's git repo. Removing them
- *  produces ONE final delete-commit and then permanent silence — whereas leaving
- *  them tracked means `git add -A` keeps re-staging them (exclude rules only
- *  silence UNTRACKED files).
- *
- *  Deletes regardless of expiry: a still-live lease is re-written to the new
- *  userData location within one renew (30s), so nothing is actually lost.
- *
- *  Deliberately conservative — this runs inside the user's own synced folder, so
- *  it removes ONLY regular `*.json` files that positively parse as leases, never
- *  recurses into subdirectories, and drops the directory itself only once it is
- *  completely empty. */
-export function sweepLegacyLeaseDir(personalRoot: string): number {
-  const dir = path.join(personalRoot, 'Leases');
-  let removed = 0;
-  let entries: fs.Dirent[];
-  try { entries = fs.readdirSync(dir, { withFileTypes: true }); }
-  catch { return 0; } // never existed (fresh install) — nothing to migrate
-  for (const e of entries) {
-    if (!e.isFile() || !e.name.endsWith('.json')) continue;
-    const file = path.join(dir, e.name);
-    if (!tryParseLease(file)) continue; // not ours — leave the user's file alone
-    try { fs.rmSync(file, { force: true }); removed++; } catch { /* best-effort */ }
-  }
-  // Only remove the dir when nothing at all survived; rmdirSync fails loudly on a
-  // non-empty dir, which is exactly the guard we want (never a recursive delete).
-  try { fs.rmdirSync(dir); } catch { /* something survived — correct to keep it */ }
   return removed;
 }
 

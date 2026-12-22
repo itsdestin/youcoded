@@ -117,9 +117,9 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'browser.openWindowForHandoff', 'browser.setShowWindow', 'browser.updateSettings', 'browser.removeSite',
   'browser.clearSignins', 'browser.stop', 'browser.closeSession', 'browser.download', 'browser.cancelDownload',
   'browser.checkMyChrome', 'browser.onState', 'browser.onFrame', 'browser.onInfoChanged',
-  'devLabel', 'capabilities', 'protocolVersion', 'getPlatform', 'getHomePath', 'getFavorites', 'setFavorites',
+  'devLabel', 'capabilities', 'protocolVersion', 'getPlatform', 'getFavorites', 'setFavorites',
   'getIncognito', 'setIncognito', 'fireRemoteAttentionChanged',
-  'off', 'removeAllListeners',
+  'off',
   'session.list', 'session.create', 'session.browse', 'session.destroy',
   'session.setFlag', 'session.setTag', 'session.setNote', 'session.getMeta',
   'session.sendInput', 'session.respondToPermission', 'session.handoff', 'on.transcriptEvent', 'on.hookEvent',
@@ -138,7 +138,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   // panel calls it at mount.
   'models.detectEndpoints',
   'engine.status', 'engine.models', 'engine.install', 'engine.restart', 'engine.setContext',
-  'engine.onInstallProgress', 'engine.onStatusChanged', 'engine.onModelsChanged',
+  'engine.onInstallProgress', 'engine.onStatusChanged',
   // Local-engine upgrades (2026-09-05, docs/archive/design/2026-09-04-local-engine-upgrades).
   // Real channels given fixture data so the redesigned panel has something to show:
   'models.quants', 'models.search', 'models.download', 'models.setBackend',
@@ -203,7 +203,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'on.sessionCreated', 'on.sessionDestroyed', 'on.sessionRenamed',
   'on.sessionMetaChanged',
   'theme.list', 'theme.readFile', 'theme.writeFile', 'theme.onReload',
-  'firstRun.getState', 'terminal.getScreenText',
+  'firstRun.getState',
   // First-run local models (2026-09-14) — real channels, faked so the setup card and
   // the band above the message box can be walked without a machine or a download.
   'firstRun.localSetup', 'firstRun.localDownload',
@@ -280,7 +280,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   // (remote:, syncSpaces.lease*), hand-written so a filmed take shows the QR/
   // takeover states on demand instead of whatever the catch-all's [] renders as.
   'remote.getConfig', 'remote.setConfig', 'remote.setPassword', 'remote.detectTailscale',
-  'remote.getClientCount', 'remote.getClientList', 'remote.devices', 'remote.getStatus', 'remote.onStatus',
+  'remote.getClientCount', 'remote.devices', 'remote.getStatus', 'remote.onStatus',
   'syncSpaces.leaseQuery', 'syncSpaces.leaseTakeover', 'syncSpaces.leaseForce',
   // ?update=available (error-state review, 2026-09-11) — the real update:* channels, so the
   // Update panel can be opened and its download made to fail. onProgress is left to the
@@ -676,7 +676,7 @@ export function createMockShim(store: MockStore): Window['claude'] {
     // Top-level CALLABLE bridge members — NOT namespaces. The catch-all is
     // callable now, so a missing one degrades instead of crashing; these are
     // hand-written anyway because a bare `[]` is the wrong ANSWER for most of
-    // them (getIncognito must be a boolean, getHomePath a string).
+    // them (getIncognito must be a boolean).
     //
     // Enumerated from preload.ts, which is the authority — deriving this list
     // from useIpc.ts instead is what missed getIncognito/setIncognito and the
@@ -684,7 +684,6 @@ export function createMockShim(store: MockStore): Window['claude'] {
     // app down at boot with "is not a function".
     // Verified 2026-07-29: preload.ts:372,518,523,525,586,808,810,900-905.
     getPlatform: async () => 'linux' as const,
-    getHomePath: async () => '/home/destin',
     getFavorites: async () => [],
     setFavorites: async () => undefined,
     // `?incognito=1` (games-social round 2): start hidden from friends, for the incognito state.
@@ -692,7 +691,6 @@ export function createMockShim(store: MockStore): Window['claude'] {
     setIncognito: async () => undefined,
     fireRemoteAttentionChanged: () => undefined,
     off: () => {},
-    removeAllListeners: () => {},
   };
   // Union, NOT just NAMESPACES: a hand-written namespace missing from that list
   // would otherwise be silently REPLACED by an empty catch-all, and the symptom
@@ -1152,7 +1150,6 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     savedCopy: async (id: string) => handoffOpen(id, 'saved-copy'),
     force: async (id: string) => handoffOpen(id, 'saved-copy'),
     cancel: async (id: string) => { const h = handoffs.get(id); if (h) h.state = { id, status: 'cancelled' }; return h?.state ?? { id, status: 'cancelled' }; },
-    setCreateParams: async (id: string, create: any) => { const h = handoffs.get(id)!; h.create = create; return h.state; },
   };
   const session: Ns<'session'> & UntypedSessionWrites = {
     handoff: handoff as any,
@@ -1278,7 +1275,6 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       : { status: 'unavailable' as const }),
     queue: { action: async () => ({ status: 'unavailable' as const }) },
     // No main process here: the screen verdict has no automated writer to gate.
-    reportInputBlocked: () => {},
     // Real signature is Promise<boolean> (useIpc.ts/preload.ts), not {ok} —
     // resolvePermission already returns a boolean (false = stale/unknown id).
     respondToPermission: async (requestId: string, decision: any) => {
@@ -2094,7 +2090,6 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       statusListeners.add(cb);
       return () => { statusListeners.delete(cb); };
     },
-    onModelsChanged: () => () => {},
   };
 
   // Development: tickets and the contribution workspace (design
@@ -2478,16 +2473,6 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     },
   };
 
-
-  // The attention classifier polls this every second while a turn is in flight
-  // and does `raw.split('\n')` (useAttentionClassifier.ts:126,133). The catch-all
-  // `[]` has no .split, so the workbench threw once per second — non-fatal, but
-  // it buries real errors in the console during a design review, which is the
-  // console you are actually reading. An empty STRING is the honest answer:
-  // there is no PTY here, so the screen is blank.
-  const terminal: Ns<'terminal'> = {
-    getScreenText: async () => '',
-  };
 
   // Another routing-shaped gate the `[]` default gets WRONG rather than merely
   // empty: sync-dot-state.ts:38 does `status.spaces.find(...)` behind a
@@ -3000,7 +2985,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
 
   // Shapes: SettingsPanel.tsx RemoteConfig / TailscaleInfo / ClientInfo.
   const remoteClients = remoteSwitch === 'connected'
-    ? [{ id: 'c-phone', ip: '100.92.14.9', connectedAt: Date.now() - 600_000 }] : [];
+    ? [{ id: 'c-phone', ip: '100.64.0.74', connectedAt: Date.now() - 600_000 }] : [];
   let remoteConfig = { enabled: true, port: 7842, hasPassword: true, keepAwakeHours: 4, clientCount: remoteClients.length };
   // Ns<'remote'> (Partial<Window['claude']['remote']>) rejects this literal: the real
   // setConfig/setPassword resolve to void, but the mock returns the updated config so
@@ -3043,9 +3028,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     getConfig: async () => remoteConfig,
     setConfig: async (updates: Partial<typeof remoteConfig>) => { remoteConfig = { ...remoteConfig, ...updates }; return remoteConfig; },
     setPassword: async () => { remoteConfig = { ...remoteConfig, hasPassword: true }; return remoteConfig; },
-    detectTailscale: async () => ({ installed: true, connected: true, ip: '100.92.14.3', hostname: 'destin-laptop', url: 'http://destin-laptop:7842' }),
+    detectTailscale: async () => ({ installed: true, connected: true, ip: '100.64.0.75', hostname: 'demo-laptop', url: 'http://demo-laptop:7842' }),
     getClientCount: async () => remoteClients.length,
-    getClientList: async () => remoteClients,
     getStatus: async () => ({ state: 'listening', port: 7842, clientCount: remoteClients.length }),
     onStatus: () => () => {},
     devices: {
@@ -4409,11 +4393,11 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // and the workbench has no clipboard or file picker. Both routes answer with the same practice picture path.
     ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('pastedPicture') === '1' ? { dialog: {
       openFile: async () => ['/home/you/uploads/pasted-image.png'],
-      openFolder: async () => null, openSound: async () => null, readTranscriptMeta: async () => null,
+      openFolder: async () => null, openSound: async () => null,
       saveClipboardImage: async () => '/home/you/uploads/pasted-image.png',
     } } : {}),
     session, providers, permissions, models, engine, defaults, native, detach, tags, on, theme, firstRun,
-    terminal, artifacts, syncSpaces, sync, project, account, social, appearance, specialists, shell,
+    artifacts, syncSpaces, sync, project, account, social, appearance, specialists, shell,
     // WHY only on the buddy chat view (buddy rebuild, 2026-10-25): the buddy draws every dot from main's merged summary, and its
     // review needs each colour on screen. The main window computes its own dots and is left exactly as it was.
     ...(typeof location !== 'undefined' && new URLSearchParams(location.search).get('view') === 'buddy-chat' ? { attention: { getSummary: async () => {
@@ -4640,14 +4624,14 @@ function createPagesMock(scenario: string): PagesBridge {
   // rest folded, two favourites starred. `?pagesHome=edit`: the same page in
   // Edit mode (home-page-v2 round 4).
   const homeView = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('pagesHome') : null;
-  // `?pagesHome=remote`: Destin's Room with its TV's remote open (round 5).
+  // `?pagesHome=remote`: Study with its TV's remote open (round 5).
   // Round 4: `?pagesHome=view-lights|view-media|view-climate|view-problems`
   // opens on that chip's page; `settings` opens the gear's panel.
   // `camera-limited` is the Cameras tab with Google refusing every live start (the page's back-off, fake-camera.ts).
   const chipView = homeView && homeView.startsWith('view-') ? homeView.slice(5) : homeView === 'camera-limited' ? 'cameras' : homeView === 'lights-colour' ? 'lights' : homeView && /^thermo-\d+-climate/.test(homeView) ? 'climate' : null;
   // `chips-pills|chips-sentence|chips-tiles`: the main page in that chip style.
   const chipStyle = homeView && homeView.startsWith('chips-') ? homeView.slice(6) : null;
-  // `group`: Destin's Room soundbar with its Sonos tick list open (round 5).
+  // `group`: Study soundbar with its Sonos tick list open (round 5).
   // `device`: the Floor lamp's pop-up open (round 5); `view-activity` is the
   // Activity tab, through the same switch as the other pills.
   // `camera`: only the cameras, so the camera card (recent events, Watch live)
@@ -4655,7 +4639,7 @@ function createPagesMock(scenario: string): PagesBridge {
   // `camera-events`: the same, with cameras whose events have no recording (fake-home-assistant.ts `fakeHomeAssistantCameraEvents`).
   const onlyCameras = homeView === 'camera' || homeView === 'camera-events';
   // `remote`: the Home page with the TV's remote open and nothing else in the way (every other device hidden), so the card is the whole picture.
-  const tvOnly = fakeHomeAssistantIds().filter((id) => id !== 'media_player.destins_room_google_tv' && id !== 'remote.destins_room_tv_remote');
+  const tvOnly = fakeHomeAssistantIds().filter((id) => id !== 'media_player.study_google_tv' && id !== 'remote.study_tv_remote');
   // `v-<task>-<key>`: one redesign option (fixtures/home-variants/), on the
   // connected page, starting from the option's own saved data if it has any.
   const variant = homeView && homeView.startsWith('v-') ? findHomeVariant(homeView.slice(2)) : null;
@@ -4685,10 +4669,10 @@ function createPagesMock(scenario: string): PagesBridge {
         const still = (h: string) => wide(shooting ? h.replace('<body>', '<body><script>window.__feelOff = true;</script>') : h);
         return variant ? { html: withHomeVariant(p.html, variant) } /* WHY not still(): redesign options carry their own motion switches, and a motion-only option must keep looking different from its 'before' */ : shooting || homeView === 'remote-wide' ? { html: still(p.html) } : {};
       })(),
-      connections: (p.connections ?? []).map((c) => (c.kind === 'device' ? { ...c, address: site ? 'home.demo.invalid:8123' : '100.99.234.114:8123', approved: true, savedKey: true } : c)),
+      connections: (p.connections ?? []).map((c) => (c.kind === 'device' ? { ...c, address: site ? 'home.demo.invalid:8123' : '100.64.0.50:8123', approved: true, savedKey: true } : c)),
       refresh: { at: new Date().toISOString(), failed: false },
-      data: variant?.data ? variant.data : thermo && !thermo[2] ? { hidden: fakeHomeAssistantIds().filter((id) => id !== 'climate.thermostat'), startOpen: ['upstairs'] } : onlyCameras ? { hidden: fakeHomeAssistantIds().filter((id) => !id.startsWith('camera.')), startOpen: [] } : homeView === 'group' ? { groupOpen: ['media_player.destins_room'] } : homeView === 'device' ? { dlg: 'light.living_room_lamp' } : chipStyle ? { chipStyle, startOpen: ['destins_room'] } : chipView ? { view: chipView, startScenes: ['destins_room'], ...(chipView === 'lights' ? { startOpen: ['destins_room'] } : {}), ...(homeView === 'lights-colour' ? { startPalettes: ['light.desk_backlight'] } : {}) } : homeView === 'settings' ? { settingsOpen: true } : homeView === 'remote' ? { remote: ['remote.destins_room_tv_remote'], startOpen: ['destins_room'], hidden: tvOnly } : homeView === 'remote-media' ? { view: 'media', remote: ['remote.destins_room_tv_remote'] } : homeView === 'remote-wide' ? { view: 'media', remote: ['remote.destins_room_tv_remote'], hidden: tvOnly } : homeView === 'media-group' ? { view: 'media' } : {
-        startOpen: ['destins_room'], startPalettes: ['light.desk_backlight'],
+      data: variant?.data ? variant.data : thermo && !thermo[2] ? { hidden: fakeHomeAssistantIds().filter((id) => id !== 'climate.thermostat'), startOpen: ['upstairs'] } : onlyCameras ? { hidden: fakeHomeAssistantIds().filter((id) => !id.startsWith('camera.')), startOpen: [] } : homeView === 'group' ? { groupOpen: ['media_player.study'] } : homeView === 'device' ? { dlg: 'light.living_room_lamp' } : chipStyle ? { chipStyle, startOpen: ['study'] } : chipView ? { view: chipView, startScenes: ['study'], ...(chipView === 'lights' ? { startOpen: ['study'] } : {}), ...(homeView === 'lights-colour' ? { startPalettes: ['light.desk_backlight'] } : {}) } : homeView === 'settings' ? { settingsOpen: true } : homeView === 'remote' ? { remote: ['remote.study_tv_remote'], startOpen: ['study'], hidden: tvOnly } : homeView === 'remote-media' ? { view: 'media', remote: ['remote.study_tv_remote'] } : homeView === 'remote-wide' ? { view: 'media', remote: ['remote.study_tv_remote'], hidden: tvOnly } : homeView === 'media-group' ? { view: 'media' } : {
+        startOpen: ['study'], startPalettes: ['light.desk_backlight'],
         fav: ['light.living_room_lamp', 'climate.thermostat'],
         ...(homeView === 'edit' ? { editing: true } : {}),
       },

@@ -81,7 +81,7 @@ export type KwinHelperIo = {
 };
 
 // The package name, and the prefix every install of it shares. The full plugin
-// id is `<PLUGIN_ID_BASE>-<token>`: see helperPluginId().
+// id is `<PLUGIN_ID_BASE>-<token>`: see pluginId().
 const PLUGIN_ID_BASE = 'youcodedbuddyhelper';
 
 // What counts as "one of ours" when sweeping for orphans. The un-suffixed form
@@ -681,11 +681,6 @@ function helper(): KwinHelper {
     now: () => Date.now(),
   });
   return instance;
-}
-
-/** youcodedbuddyhelper-<per-install token>. */
-export function helperPluginId(): string {
-  return helper().pluginId();
 }
 
 export function helperStatus(): Promise<HelperStatus> {

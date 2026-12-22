@@ -197,7 +197,7 @@ function isSubagentDisplayEvent(e: TranscriptEvent): e is StampableEvent {
  * or dropping other parent events to make room would both be worse than
  * simply not replaying that one child's segments.
  *
- * Pure and side-effect-free: computed fresh from each `getHistory()` call
+ * Pure and side-effect-free: computed fresh from each `getHistoryAsync()` call
  * rather than written back to the parent's own file, so calling it (or
  * resuming) more than once can never accumulate duplicate entries — there is
  * nothing on disk for a second call to duplicate.
@@ -1172,7 +1172,7 @@ export class NativeSessionHost extends EventEmitter {
       return { status: 'ok-background', childId: opts.childId, title };
     }
 
-    const run = await this.runDelegation(parentId, opts.childId, title, spawnOptsLike, opts.reservation);
+    const run = await this.runDelegation(parentId, opts.childId, title, spawnOptsLike);
     // Merge note (Tasks 6 + 10): formatSpecialistReport returns { text, reportPath }
     // since Task 10 — a truncated report spills its full body to a file. The
     // resumed-child path records that path the same way the fresh-spawn path
@@ -1257,9 +1257,8 @@ export class NativeSessionHost extends EventEmitter {
    *  down — always, success or failure (Task 2's leak guard, Task 7's run
    *  loop). Shared by the foreground path (spawnSpecialist awaits this
    *  directly) and the background path (spawnSpecialistBackground lets this
-   *  run un-awaited); `reservation` is threaded through for parity with a
-   *  future resumed-child caller (Task 6's resumeSpecialist) — this method
-   *  itself never releases it, by design: release ownership belongs to
+   *  run un-awaited). It never releases the caller's reservation:
+   *  release ownership belongs to
    *  whichever caller reserved it (tools/task.ts for foreground,
    *  spawnSpecialistBackground's own `.finally` for background).
    *
@@ -1270,9 +1269,8 @@ export class NativeSessionHost extends EventEmitter {
    *  leaves it for the idle-boundary delivery loop's confirmDelivered() to
    *  flip once the injected turn has actually run. */
   private async runDelegation(
-    parentId: string, childId: string, title: string, opts: SpecialistSpawnOpts, reservation: SpecialistReservation,
+    parentId: string, childId: string, title: string, opts: SpecialistSpawnOpts,
   ): Promise<SpecialistRunResult> {
-    void reservation; // not consumed here — see the WHY above; kept for signature parity with future resume callers
     const parentCwd = this.live.get(parentId)?.cwd;
     try {
       // PRODUCE THE REPORT FIRST (Task 6 review handoff note 1): once the run
@@ -1564,7 +1562,7 @@ export class NativeSessionHost extends EventEmitter {
     // tool reserves, this binds, the tool releases).
     this.bindReservation(opts.token, childId);
     await this.recordDelegationStart(parentId, childId, title, opts, false);
-    const run = await this.runDelegation(parentId, childId, title, opts, opts.token);
+    const run = await this.runDelegation(parentId, childId, title, opts);
     // Minor (external review 2026-08-13): deliberately NOT plumbing
     // runDelegation's own reportPath (if it already spilled run.report for
     // exceeding RAW_REPORT_CAP_CHARS, a few lines up its own call stack) in
@@ -1651,7 +1649,7 @@ export class NativeSessionHost extends EventEmitter {
     // besides the run outcome itself is already in scope as plain local
     // variables, so no extra read is needed to build one.
     const startedAt = Date.now();
-    void this.runDelegation(parentId, childId, title, opts, reservation)
+    void this.runDelegation(parentId, childId, title, opts)
       .then(
         (run) => {
           // WHY: retain the actual outcome BEFORE readback. Both the write
@@ -1713,7 +1711,7 @@ export class NativeSessionHost extends EventEmitter {
    *  appended at the history TAIL only: never inside a stream, a tool run or a call/result
    *  group, so role alternation and the local prompt cache's prefix stay intact.
    *
-   *  `entry.inFlight = true` claims the idle slot SYNCHRONOUSLY, in the same
+   *  startTurns() claims the idle slot SYNCHRONOUSLY, in the same
    *  tick as the isIdle() check — mirroring send()'s own dispatch — so a
    *  send() racing in right after this call queues behind the delivery pass
    *  instead of racing HarnessSession's turn re-entrancy guard. The
@@ -1747,10 +1745,7 @@ export class NativeSessionHost extends EventEmitter {
     // Nor while a takeover winds the session down (quiesce): the report stays
     // queued rather than waking the model past the flush.
     if (entry.quiescing) return;
-    entry.inFlight = true;
-    entry.running = new Promise<void>((resolve) => {
-      setImmediate(() => { void this.runTurns(parentId, entry, IDLE_PASS).then(resolve, resolve); });
-    });
+    this.startTurns(parentId, entry, IDLE_PASS);
   }
 
   /** Plan 1b Task 8 — queue a plain-text notice for `parentId`, delivered the
@@ -3483,7 +3478,6 @@ export class NativeSessionHost extends EventEmitter {
     // WHY (thinking rule 7): plain-text thinking is rebuilt from the saved chat; the session says
     // whether this route and setting allow it (signed thinking comes back only from the private sidecar).
     const thinking = session.thinkingRebuildMode();
-    const rebuilt = rebuildHistoryWithOrigins(persisted, readImage, thinking);
     const portable = restorePortableHistory(persisted, readImage,
       reason => this.logContinuation(sessionId, `portable-${reason}`, 'restore'), thinking);
     if (portable) this.restoredCompactionGeneration.set(session, portable.generation);
@@ -3541,6 +3535,7 @@ export class NativeSessionHost extends EventEmitter {
     // Ordinary reconstruction: seed persisted UUIDs after the last
     // clear so cross-device, legacy and fallback histories become durable again
     // at their next publication.
+    const rebuilt = rebuildHistoryWithOrigins(persisted, readImage, thinking);
     session.seedHistory(rebuilt.messages, { restoreMode: 'reconstructed',
       eventUuids: persistedUuidsAfterLastClear(persisted), messageOrigins: rebuilt.origins });
   }
@@ -4418,22 +4413,9 @@ export class NativeSessionHost extends EventEmitter {
       });
       return { status: 'queued', queueId };
     }
-    entry.inFlight = true;
-    // WHY: defer the turn dispatch one macrotask so the invoke reply (the renderer's
-    // 'sent' ack) is flushed BEFORE HarnessSession emits the user-message transcript
-    // event — otherwise the transcript confirm can beat the ack to the renderer and
-    // duplicate the bubble (final-review finding, 2026-07-22). inFlight is set
-    // synchronously above, so queueing semantics are unchanged. Edge: an interrupt
-    // arriving inside this one-tick gap no-ops (abort doesn't exist yet) and the
-    // turn still starts — same outcome as stopping a millisecond before sending.
-    // Capture an awaitable handle on this turn's whole drain (current turn +
-    // queued follow-ups) so quiesce()/teardown can await it settling. The
-    // setImmediate defer is unchanged (see the WHY above); runTurns try/catches
-    // its send() so this promise never rejects — .then(resolve, resolve) is
-    // belt-and-suspenders against a future throw path.
-    entry.running = new Promise<void>((resolve) => {
-      setImmediate(() => { void this.runTurns(sessionId, entry, { text, attachments, modelAttachments }).then(resolve, resolve); });
-    });
+    // WHY the deferred start (startTurns): inFlight is set synchronously, so queueing is unchanged;
+    // an interrupt inside the one-tick gap no-ops and the turn still starts, as if stopped before sending.
+    this.startTurns(sessionId, entry, { text, attachments, modelAttachments });
     return { status: 'sent' };
   }
 
@@ -4445,10 +4427,7 @@ export class NativeSessionHost extends EventEmitter {
   continueTurn(sessionId: string): boolean {
     const entry = this.live.get(sessionId);
     if (!entry || !this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting) return false;
-    entry.inFlight = true;
-    entry.running = new Promise<void>((resolve) => {
-      setImmediate(() => { void this.runTurns(sessionId, entry, () => entry.session.continueTurn()).then(resolve, resolve); });
-    });
+    this.startTurns(sessionId, entry, () => entry.session.continueTurn());
     return true;
   }
 
@@ -4515,9 +4494,16 @@ export class NativeSessionHost extends EventEmitter {
    *  Never bypass an unready FIFO head; runTurns does the actual shift. */
   private kickReadyQueue(sessionId: string, entry: LiveEntry): void {
     if (!this.entryReady(entry) || entry.inFlight || entry.quiescing || entry.compacting || !entry.queue[0] || entry.queue[0].ready === false) return;
+    this.startTurns(sessionId, entry, IDLE_PASS);
+  }
+
+  /** The only way a turn starts. `running` is what quiesce() and teardown await.
+   *  Deferred one macrotask so the IPC reply reaches the renderer before the turn's first transcript event,
+   *  or the confirm can beat the ack and duplicate the bubble. */
+  private startTurns(sessionId: string, entry: LiveEntry, first: SendUnit | (() => Promise<void>)): void {
     entry.inFlight = true;
     entry.running = new Promise<void>((resolve) => {
-      setImmediate(() => { void this.runTurns(sessionId, entry, IDLE_PASS).then(resolve, resolve); });
+      setImmediate(() => { void this.runTurns(sessionId, entry, first).then(resolve, resolve); });
     });
   }
 
@@ -4982,8 +4968,8 @@ export class NativeSessionHost extends EventEmitter {
    *  releaseClaim failure would be the one ledger call in the file that fails
    *  SILENTLY — the throw would propagate out of drainDeliveries and then out
    *  of runTurns with nothing left to log it, and it would never even surface
-   *  as a rejection for anything to notice: both places that build
-   *  `entry.running` resolve on rejection too (`.then(resolve, resolve)`), so
+   *  as a rejection for anything to notice: startTurns resolves
+   *  `entry.running` on rejection too (`.then(resolve, resolve)`), so
    *  the error would vanish with no record anywhere, not even a delayed one.
    *  Not releasing leaves the lease claimed by this (live) session's owner
    *  marker, so claimUndelivered won't reclaim it until this session dies
@@ -5022,13 +5008,17 @@ export class NativeSessionHost extends EventEmitter {
     // provider. A simultaneous send must receive a refusal, not a false 'sent'
     // acknowledgement for a turn the session's re-entrancy guard will drop.
     entry.compacting = true;
+    // A summary appends to the transcript, so quiesce() must be able to wait for it like a turn.
+    let settled!: () => void;
+    entry.running = new Promise<void>((resolve) => { settled = resolve; });
     // One-core R5-4a: say a compaction began, so every screen draws the spinner (it used to be drawn only by the screen that typed /compact).
     // The success case ends with the harness's own compact-summary line, which every screen turns into the "Compacted" note; only a
     // compaction that ends WITHOUT one needs an explicit end.
     const operation = { id: randomUUID(), startedAt: Date.now() };
     entry.compactionOperation = operation;
-    this.emit('compaction', { sessionId, phase: 'start', ...operation });
     try {
+      // Inside the try: a listener that throws must not leave the chat marked as summarizing.
+      this.emit('compaction', { sessionId, phase: 'start', ...operation });
       const result = await entry.session.compactNow(focus, targetContextLength);
       // Failed candidates do not rewrite history or publish a checkpoint.
       if (result.ok) this.publishAcceptedHistory(sessionId, entry, 'compaction');
@@ -5040,6 +5030,7 @@ export class NativeSessionHost extends EventEmitter {
     } finally {
       entry.compactionOperation = undefined;
       entry.compacting = false;
+      settled();
       // WHY: a report queued while the summary held the idle slot has no
       // runTurns tail to wake it; give pending deliveries an idle pass now.
       if (this.live.get(sessionId) === entry &&
@@ -5122,20 +5113,14 @@ export class NativeSessionHost extends EventEmitter {
     // its header. It also places the user's own args last.
     const body = frameSkillInvocation(loaded.id, fitted.text, args);
 
-    entry.inFlight = true;
-    // Same setImmediate defer as send(): the IPC reply must flush BEFORE the
-    // session emits its transcript event, or the confirm can beat the ack to the
-    // renderer. runTurns owns inFlight teardown and queue draining from here.
-    setImmediate(() => {
-      void this.runTurns(sessionId, entry, () => entry.session.runSkill({
-        skillId: loaded.id,
-        displayName: loaded.displayName,
-        body,
-        // NOT passed to runSkill: frameSkillInvocation already placed them last
-        // inside `body`. Passing them here too would repeat the user's words.
-        skillPath: loaded.file, cut: fitted.truncated, // a cut body must not count as loaded
-      }));
-    });
+    this.startTurns(sessionId, entry, () => entry.session.runSkill({
+      skillId: loaded.id,
+      displayName: loaded.displayName,
+      body,
+      // NOT passed to runSkill: frameSkillInvocation already placed them last
+      // inside `body`. Passing them here too would repeat the user's words.
+      skillPath: loaded.file, cut: fitted.truncated, // a cut body must not count as loaded
+    }));
     return { ok: true };
   }
 
@@ -5504,31 +5489,9 @@ export class NativeSessionHost extends EventEmitter {
    *  e.g. drainDeliveries) — guarded the same way: log and fall back to the
    *  parent's own events alone, because a broken ledger read must degrade
    *  replay, never break it outright. */
-  /**
-   * Perf cycle 2: one page of a native session's history — the last PAGE_TURNS
-   * user turns before `beforeIndex` (null = the end). Returns null for a
-   * non-native id, exactly like getHistory.
-   *
-   * Windows the ALREADY-MERGED event array rather than paging the store's raw
-   * lines: mergeChildEvents interleaves each delegated child's events into the
-   * parent's, so slicing before the merge would drop a child whose parent card
-   * is in the page. Native transcripts are small (<=3 MB), so a full read +
-   * slice is cheap; a true byte-tail reader is a later optimisation.
-   *
-   * The "cursor" is an ARRAY INDEX, not a byte offset. The renderer treats the
-   * cursor as opaque, so the two source kinds can disagree about what it means.
-   */
-  getHistoryPage(sessionId: string, beforeIndex: number | null): { events: TranscriptEvent[]; nextIndex: number | null; hasMore: boolean } | null {
-    const all = this.getHistory(sessionId);
-    if (all === null) return null;
-    return pageOf(all, beforeIndex);
-  }
-
-  /** getHistoryPage with the reads off the main thread — the IPC page handler's
-   *  form. WHY (2026-09-16 C2): every scroll-up page re-read the whole
-   *  transcript (parent and every helper child) synchronously, so scrolling
-   *  back through a long native chat stuttered progressively and froze every
-   *  other window for each page. Same window, same cursor meaning. */
+  /** One page of a live native session's history: the last PAGE_TURNS user turns before `beforeIndex` (null = the end).
+   *  It windows the MERGED events, so a helper's events stay with their parent card; the cursor is an array index the
+   *  screen treats as opaque. null for a non-live id. */
   async getHistoryPageAsync(sessionId: string, beforeIndex: number | null): Promise<{ events: TranscriptEvent[]; nextIndex: number | null; hasMore: boolean } | null> {
     const all = await this.getHistoryAsync(sessionId);
     if (all === null) return null;
@@ -5556,16 +5519,7 @@ export class NativeSessionHost extends EventEmitter {
     return this.live.get(sessionId)?.sessionContext ?? null;
   }
 
-  getHistory(sessionId: string): TranscriptEvent[] | null {
-    const plan = this.historyPlan(sessionId);
-    if (!plan) return null;
-    const parentEvents = this.store.readEvents(sessionId, plan.cwd);
-    if (plan.records.length === 0) return parentEvents;
-    const children = plan.records.map((record) => ({ record, events: this.store.readEvents(record.childId, record.workDir) }));
-    return mergeChildEvents(sessionId, parentEvents, children);
-  }
-
-  /** getHistory with every file read off the main thread; identical result. */
+  /** A live session's events with each helper's spliced in, read off the main thread; null for a non-live id. */
   async getHistoryAsync(sessionId: string): Promise<TranscriptEvent[] | null> {
     const plan = this.historyPlan(sessionId);
     if (!plan) return null;
@@ -5575,8 +5529,8 @@ export class NativeSessionHost extends EventEmitter {
     return mergeChildEvents(sessionId, parentEvents, children);
   }
 
-  /** The one decision both getHistory forms share: which files make up this
-   *  session's history. null for a non-live id; an empty `records` when there
+  /** Which files make up this
+   *  session's history: null for a non-live id; an empty `records` when there
    *  is no ledger or it could not be read (logged, replay degrades to the
    *  parent's own events — a broken ledger read must never break replay). */
   private historyPlan(sessionId: string): { cwd: string; records: DelegationRecord[] } | null {
@@ -5670,12 +5624,7 @@ export class NativeSessionHost extends EventEmitter {
     await this.live.get(sessionId)?.appendChain;
   }
 
-  /** Resume Browser rows — every persisted native session, tagged 'native'. */
-  list(): (NativeSessionListEntry & { provider: 'native' })[] {
-    return this.store.list().map((r) => ({ ...r, provider: 'native' as const }));
-  }
-
-  /** list() with the disk reads off the main thread (2026-09-16 C6). */
+  /** Resume Browser rows: every persisted native session, tagged 'native', read off the main thread. */
   async listAsync(): Promise<(NativeSessionListEntry & { provider: 'native' })[]> {
     return (await this.store.listAsync()).map((r) => ({ ...r, provider: 'native' as const }));
   }

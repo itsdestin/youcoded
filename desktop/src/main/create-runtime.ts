@@ -644,6 +644,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       return rec;
     },
     getBinding: (sessionId: string) => nativeHost.getBinding(sessionId),
+    isOpen: (sessionId: string) => !!sessionManager.getSession(sessionId),
     // Bounded with a 15s abort — a bare unbounded generateText await would
     // hang the namer (same hazard class as the compaction-hang rule).
     // providerRegistry.languageModel() throws for an unconfigured/disabled/

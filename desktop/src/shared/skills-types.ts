@@ -23,19 +23,6 @@ export type SkillUninstallResult = { type: 'plugin' | 'prompt' } | { ok: false; 
 
 export interface SkillUpdateResult { ok: boolean; newVersion?: string; error?: string }
 
-export interface SkillIntegrationInfo {
-  optionalIntegrations: Array<{
-    capability: string;
-    installed: boolean;
-    providerPackageId?: string;
-    whenAvailable?: string;
-    whenUnavailable?: string;
-  }>;
-  provides: Array<{ capability: string; description: string; skill: string }>;
-}
-
-export type SkillInstallManyResult = Array<{ id: string; status: string; error?: string }>;
-
 export type SkillFeatured = FeaturedData;
 export type MarketplacePackages = Record<string, PackageInfo>;
 

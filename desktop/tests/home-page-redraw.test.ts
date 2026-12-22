@@ -50,9 +50,9 @@ describe('Home page draws changes in place', () => {
   });
 
   it('draws "All lights" once for the press, not once per light', async () => {
-    const m = await mount({ data: { startOpen: ['destins_room'] }, fetchHook: noCameraPicture });
+    const m = await mount({ data: { startOpen: ['study'] }, fetchHook: noCameraPicture });
     m.puts.length = 0;
-    q('[data-room="destins_room"]').click();
+    q('[data-room="study"]').click();
     expect(m.puts.filter((p) => p === 'rooms')).toHaveLength(1);
   });
 

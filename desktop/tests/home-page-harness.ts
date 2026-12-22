@@ -11,7 +11,7 @@ import { HOME_ASSISTANT_PAGE_HTML } from '../src/renderer/dev/workbench/fixtures
 import { fakeHomeAssistantFetch, fakeHomeAssistantLive, fakeHomeAssistantReset, fakeHomeAssistantSocket } from '../src/renderer/dev/workbench/fixtures/fake-home-assistant';
 import { ROOMS_TEMPLATE } from '../src/renderer/dev/workbench/fixtures/home-assistant-page-templates';
 
-export const BASE = 'http://100.99.234.114:8123';
+export const BASE = 'http://100.64.0.50:8123';
 export const flush = async () => { await vi.advanceTimersByTimeAsync(0); await vi.advanceTimersByTimeAsync(0); };
 export const frame = async () => { await vi.advanceTimersByTimeAsync(20); await flush(); };
 export const tick = async (ms: number) => { await vi.advanceTimersByTimeAsync(ms); await flush(); };
@@ -59,7 +59,7 @@ export async function mount(opts: { data?: Record<string, unknown>; fetchHook?: 
   const saves: unknown[] = [];
   const videos: Array<{ target: string; at: number; stop: ReturnType<typeof vi.fn>; o: { onFrame: (b: unknown, ack: () => void) => void; onState: (s: string, why?: string) => void } }> = [];
   (window as any).youcoded = {
-    devices: { ha: BASE }, data: opts.data ?? { startOpen: ['living_room', 'destins_room'] },
+    devices: { ha: BASE }, data: opts.data ?? { startOpen: ['living_room', 'study'] },
     // Like the real bridge: a save is what the page sees as its data from then on, and every save is kept to read.
     save: (d: unknown) => { saves.push(d); (window as any).youcoded.data = d; }, onRefresh: () => undefined, onData: () => undefined,
     fetch: async (url: string, o: Record<string, unknown> = {}) => {

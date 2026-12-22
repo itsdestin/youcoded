@@ -248,7 +248,7 @@ function connectedPages(): PageDocument[] {
       ...base, id: 'page-weather', name: 'Weather (saved key, asks first)', icon: 'page',
       description: 'Today and the next five days for the places you care about.',
       updatedAt: '2026-09-19T07:10:00.000Z', htmlStamp: 1789801800000,
-      html: simplePage('Phoenix', 'Weather', [['Now', '38° clear'], ['Tonight', '29°'], ['Sat', '39° clear'], ['Sun', '37° wind']]),
+      html: simplePage('Springfield', 'Weather', [['Now', '38° clear'], ['Tonight', '29°'], ['Sat', '39° clear'], ['Sun', '37° wind']]),
       // First ask, and a key for this service is already saved: offered, still asks.
       connections: [{ id: 'weather', kind: 'key', service: 'OpenWeather', address: 'api.openweathermap.org', access: 'lookup', approved: false, savedKey: true }],
     },

@@ -65,6 +65,69 @@ describe('mirrorIn (local → space, add/update-only)', () => {
   // the space copy to a fixed past time, mirror, and assert the mtime is
   // unchanged (a rename would bump it to "now"). This is stronger than checking
   // the return flag alone and immune to coarse Windows mtime resolution.
+  it.each(['into the space', 'out to this device'])('keeps the losing side when a chat was continued on two devices (%s)', async (direction) => {
+    const [src, dest] = direction === 'into the space' ? [localPath, spacePath] : [spacePath, localPath];
+    put(src, 'shared\nturns from device A, longer\n');
+    put(dest, 'shared\nturns from B\n');
+    const run = direction === 'into the space'
+      ? mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: spacePath })
+      : materializeOut({ spaceTranscriptPath: spacePath, localJsonlPath: localPath });
+    expect(await run).toEqual({ copied: true });
+    expect(fs.readFileSync(dest, 'utf8')).toBe('shared\nturns from device A, longer\n');
+    const kept = fs.readdirSync(path.dirname(dest)).filter((n) => n !== path.basename(dest));
+    expect(kept).toHaveLength(1);
+    expect(kept[0].endsWith('.jsonl')).toBe(false);
+    expect(fs.readFileSync(path.join(path.dirname(dest), kept[0]), 'utf8')).toBe('shared\nturns from B\n');
+  });
+
+  it('keeps no copy when the longer file simply carries on', async () => {
+    put(localPath, 'one\ntwo\n');
+    put(spacePath, 'one\n');
+    await mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: spacePath });
+    expect(fs.readdirSync(path.dirname(spacePath))).toEqual([path.basename(spacePath)]);
+  });
+
+  it('keeps no copy when the write is called off', async () => {
+    put(spacePath, 'shared\nturns from device A, longer\n');
+    put(localPath, 'shared\nturns from B\n');
+    let asked = 0; // allowed when first asked, called off by the last look before the rename
+    await materializeOut({ spaceTranscriptPath: spacePath, localJsonlPath: localPath, shouldCommit: () => ++asked === 1 });
+    expect(read(localPath)).toBe('shared\nturns from B\n');
+    expect(fs.readdirSync(path.dirname(localPath))).toEqual([path.basename(localPath)]);
+  });
+
+  it('keeps at most three copies of a chat, dropping one the current file already contains', async () => {
+    put(spacePath, 'start\n');
+    const dir = path.dirname(spacePath);
+    put(`${spacePath}.diverged-1`, 'lost 1\n');
+    put(`${spacePath}.diverged-2`, 'start\n'); // contained in what the chat holds now
+    put(`${spacePath}.diverged-3`, 'lost 3\n');
+    const kept = () => fs.readdirSync(dir).filter((n) => n.includes('.diverged-')).map((n) => read(path.join(dir, n))).sort();
+    put(localPath, 'start\nmore\n');
+    put(spacePath, 'start\nB\n');
+    await mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: spacePath });
+    expect(kept()).toEqual(['lost 1\n', 'lost 3\n', 'start\nB\n']);
+    put(localPath, 'start\nmore\nand more\n');
+    put(spacePath, 'start\nC\n');
+    await mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: spacePath });
+    expect(kept()).toEqual(['lost 1\n', 'lost 3\n', 'start\nB\n', 'start\nC\n']); // none contained: all stay
+  });
+
+  it('never deletes a copy that holds something no other file has', async () => {
+    const dir = path.dirname(spacePath);
+    put(`${spacePath}.diverged-1`, 'lost 1\n');
+    put(`${spacePath}.diverged-2`, 'lost 2\n');
+    put(`${spacePath}.diverged-3`, 'start\nB\n'); // the same as the copy about to be made
+    put(localPath, 'start\nmore\n');
+    put(spacePath, 'start\nB\n');
+    await mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: spacePath });
+    put(localPath, 'start\nmore\nand more\n');
+    put(spacePath, 'start\nC\n');
+    await mirrorIn({ localJsonlPath: localPath, spaceTranscriptPath: spacePath });
+    const kept = fs.readdirSync(dir).filter((n) => n.includes('.diverged-')).map((n) => read(path.join(dir, n))).sort();
+    expect(kept).toEqual(['lost 1\n', 'lost 2\n', 'start\nB\n', 'start\nC\n']);
+  });
+
   it('does not write when sizes are identical (mtime unchanged)', async () => {
     put(spacePath, 'same-size\n');
     put(localPath, 'same-size\n'); // identical byte length

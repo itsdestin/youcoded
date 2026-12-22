@@ -10,7 +10,7 @@ import { fakeHomeAssistantCalls, fakeHomeAssistantPcNeverWakes, fakeHomeAssistan
 afterEach(() => { unmount(); vi.useRealTimers(); });
 const SENSOR = 'binary_sensor.desktop_pc';
 const BUTTON = 'button.wake_desktop_pc';
-const HOME = { startOpen: ['destins_room'] };
+const HOME = { startOpen: ['study'] };
 const card = () => q(`[data-eid="${SENSOR}"]`);
 const status = () => card().querySelector('.sub')?.textContent ?? '';
 const wake = () => card().querySelector<HTMLElement>('[data-wake]');
@@ -21,7 +21,7 @@ describe('the Computer card', () => {
     await mount({ data: HOME });
     expect(qa(`[data-eid="${SENSOR}"]`)).toHaveLength(1);
     expect(qa(`[data-eid="${BUTTON}"]`)).toHaveLength(0); // the button is folded into the sensor's card
-    expect(card().closest('.room')!.querySelector('h2')!.textContent).toBe("Destin's Room");
+    expect(card().closest('.room')!.querySelector('h2')!.textContent).toBe("Study");
     expect(card().querySelector('.mname')!.textContent).toBe('Desktop PC');
     expect(card().querySelector('.kind')!.textContent).toBe('Computer');
     expect(status()).toBe('Off');

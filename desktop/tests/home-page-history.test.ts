@@ -16,7 +16,7 @@ beforeAll(async () => {
   document.head.innerHTML = /<head>([\s\S]*?)<\/head>/.exec(html)![1];
   document.body.innerHTML = /<body>([\s\S]*?)<script>/.exec(html)![1];
   (window as unknown as { youcoded: unknown }).youcoded = {
-    devices: { ha: 'http://100.99.234.114:8123' }, data: {},
+    devices: { ha: 'http://100.64.0.50:8123' }, data: {},
     save: () => undefined, onRefresh: () => undefined, onData: () => undefined,
     fetch: async (url: string, opts: Omit<PageFetchRequest, 'url'> = {}) => {
       const req = { url, ...opts } as PageFetchRequest;
@@ -33,14 +33,14 @@ describe('the Activity tab', () => {
     document.querySelector<HTMLButtonElement>('[data-view="activity"]')!.click();
     await vi.waitFor(() => expect(document.querySelectorAll('.ev').length).toBeGreaterThan(3));
     const rows = text('.ev');
-    expect(rows.some((r) => r.includes('Thermostat set to Cool') && r.includes('by Destin'))).toBe(true);
+    expect(rows.some((r) => r.includes('Thermostat set to Cool') && r.includes('by Demo resident'))).toBe(true);
     expect(rows.some((r) => r.includes('Overhead light turned off') && r.includes('by Lights out at 8'))).toBe(true);
     // No source in the logbook: no name is guessed; one note above the list explains such rows (U9), not a line on every row.
     expect(rows.some((r) => r.includes('Overhead light turned on') && !r.includes(' by '))).toBe(true);
     expect(rows.some((r) => r.includes('on the device or another app'))).toBe(false);
     // A TV's remote is told as the TV, and a repeat of the same state is dropped.
     expect(rows.some((r) => r.includes('TV remote'))).toBe(false);
-    expect(rows.filter((r) => r.includes("Destin's Room TV started playing")).length).toBe(1);
+    expect(rows.filter((r) => r.includes("Study TV started playing")).length).toBe(1);
   });
 
   it('filters by room and by kind, and the same chip again shows everything', () => {

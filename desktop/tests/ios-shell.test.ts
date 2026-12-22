@@ -253,7 +253,7 @@ describe('what an iPhone can do', () => {
   });
 
   it('nothing that needs a program is on: no git, no terminal to read, no ripgrep search box', () => {
-    expect([IOS_LOCAL_CAPABILITIES.git, IOS_LOCAL_CAPABILITIES.terminalScreenRead, IOS_LOCAL_CAPABILITIES.contentSearch]).toEqual([false, false, false]);
+    expect([IOS_LOCAL_CAPABILITIES.git, IOS_LOCAL_CAPABILITIES.contentSearch]).toEqual([false, false]);
     expect(IOS_LOCAL_CAPABILITIES.nativeSessions).toBe(true);
   });
 
@@ -310,8 +310,9 @@ describe('the backend bundle the app carries', () => {
       }
     };
     walk(srcMain);
-    // Desktop-only workers the headless backend never starts (no PTY, no voice engine, no browser on a phone).
-    const notOnPhones = new Set(['main/pty-worker.ts', 'main/voice/voice-worker.ts']);
+    // Desktop-only workers the headless backend never starts (no PTY, no voice engine, no browser on a phone; no desktop
+    // clipboard or screen capture either, and its stand-in nativeImage is always empty, so nothing asks for a PNG).
+    const notOnPhones = new Set(['main/pty-worker.ts', 'main/voice/voice-worker.ts', 'main/png-encode-worker.ts']);
     const wanted = [...new Set(starters)].filter((s) => !notOnPhones.has(s)).sort();
     expect(wanted.length).toBeGreaterThan(1);
     expect([...WORKER_ENTRIES].sort()).toEqual(wanted);

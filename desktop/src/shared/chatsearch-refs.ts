@@ -185,10 +185,6 @@ export type ResolvedConversation =
   | { status: 'unknown'; query: string }
   | { status: 'ambiguous'; query: string; candidates: string[] };
 
-export type ChatsearchResolveResponse =
-  | { ok: true; results: ResolvedConversation[] }
-  | { ok: false; error: string };
-
 export interface ChatsearchReadRequest {
   provider: ChatsearchProvider;
   id: string;

@@ -207,7 +207,7 @@ export async function serveRemoteChannel(
   opts: { owner?: boolean } = {},
 ): Promise<RemoteOutcome> {
   const owner = opts.owner === true;
-  if (((def.desktopOnly || def.remoteAllowed === false) && !owner) || def.kind === 'push') {
+  if ((def.desktopOnly || def.remoteAllowed === false) && !owner) {
     const refusal = def.refusal ?? { kind: 'unsupported' as const };
     if (refusal.kind === 'silent') return { reply: false };
     if (refusal.kind === 'reply') return { reply: true, payload: refusal.payload };

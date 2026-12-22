@@ -22,9 +22,7 @@ import { log } from './logger';
  *      original, additive-only path. Only auto-registers `auto: true`
  *      entries, filtered by `platform` / `platforms`, expanding
  *      `{{plugin_root}}` and its alias `${PACKAGE_DIR}`. Never removes an
- *      existing entry and never overwrites one, except an untouched entry an
- *      older build wrote with a literal `${PACKAGE_DIR}` (see
- *      applyManifestEntries).
+ *      existing entry and never overwrites one.
  *   2. The YouCoded MCP registry (~/.youcoded/mcp.json, via McpRegistry) —
  *      new in Task 7. See `projectToClaudeJson`'s header comment for the
  *      ownership rule that governs this source, INCLUDING the collision
@@ -131,7 +129,6 @@ export function platformMatches(
 // not just the two known ones.
 const PLUGIN_ROOT_TOKENS = /\{\{plugin_root\}\}|\$\{PACKAGE_DIR\}/g;
 // Built by concatenation so it cannot be mistaken for a template string.
-const UNEXPANDED_PACKAGE_DIR = '$' + '{PACKAGE_DIR}';
 
 export function expandTokens(s: string, pluginRoot: string): string {
   // A replacer function, not a string, so a `$` in a real path is never read
@@ -281,33 +278,20 @@ function buildServerConfig(
   return config;
 }
 
-/** What older builds wrote for this entry: `{{plugin_root}}` expanded but
- *  `${PACKAGE_DIR}` left literal. */
-function legacyExpand(s: string, root: string): string {
-  return s.replace(/\{\{plugin_root\}\}/g, () => root);
-}
-
 /**
  * Pure manifest-scan step of reconcileMcp (exported for tests). Mutates
  * `servers` in place and returns the counts.
  *
- * Additive-only, as before, with ONE narrow exception: an existing entry that
- * is exactly what an older build wrote for this same manifest entry AND still
- * carries the literal `${PACKAGE_DIR}` placeholder is replaced. WHY: that
- * entry can never have worked (nothing expands the token), and without the
- * repair every user who installed such a plugin before this fix would keep the
- * broken entry forever because the scan never overwrites. The deep-equality
- * check means an entry the user touched in any way is still left alone.
+ * Additive-only: an existing entry is never overwritten.
  */
 export function applyManifestEntries(
   servers: Record<string, unknown>,
   manifests: Array<{ entries: McpManifestEntry[]; pluginRoot: string }>,
   opts: { platform?: ManifestPlatform; isWindows?: boolean } = {},
-): { added: number; repaired: number; skippedPlatform: number; skippedManual: number; changed: boolean } {
+): { added: number; skippedPlatform: number; skippedManual: number; changed: boolean } {
   const platform = opts.platform ?? currentPlatform();
   const isWindows = opts.isWindows ?? process.platform === 'win32';
   let added = 0;
-  let repaired = 0;
   let skippedPlatform = 0;
   let skippedManual = 0;
   for (const { entries, pluginRoot } of manifests) {
@@ -318,24 +302,12 @@ export function applyManifestEntries(
       const config = buildServerConfig(entry, pluginRoot, isWindows);
       if (!config) continue;
       const existing = servers[entry.name];
-      if (existing) {
-        // Never overwrite a user-configured entry — trust their customizations
-        // (see the repair exception in this function's header).
-        const legacy = buildServerConfig(entry, pluginRoot, isWindows, legacyExpand);
-        // Structural, not text, equality: ~/.claude.json may have been rewritten
-        // by another tool with its keys in a different order (review 2026-09-23;
-        // Android's jsonEquals is the same rule).
-        if (JSON.stringify(legacy).includes(UNEXPANDED_PACKAGE_DIR) && isDeepStrictEqual(existing, legacy)) {
-          servers[entry.name] = config;
-          repaired++;
-        }
-        continue;
-      }
+      if (existing) continue; // never overwrite a user-configured entry
       servers[entry.name] = config;
       added++;
     }
   }
-  return { added, repaired, skippedPlatform, skippedManual, changed: added + repaired > 0 };
+  return { added, skippedPlatform, skippedManual, changed: added > 0 };
 }
 
 /** Convert one RESOLVED registry server (secrets already decrypted) into the
@@ -492,9 +464,8 @@ export function reconcileMcp(): Promise<ReconcileMcpResult> {
  * WHY (plugin off-switch, 2026-11-05): the manifest scan is additive-only, so a plugin's connected
  * tools stayed in ~/.claude.json after Uninstall — and one that is an online service (`type: http`)
  * or an `npx` command would keep being started by Claude Code with the plugin gone. An entry goes
- * only when it is STRUCTURALLY IDENTICAL to what we wrote for this plugin (current or older token
- * expansion, either platform's command), the same "untouched" test the repair path above uses, so
- * an entry the person edited or one that merely shares a name is left alone.
+ * only when it is STRUCTURALLY IDENTICAL to what we wrote for this plugin (either platform's
+ * command), so an entry the person edited or one that merely shares a name is left alone.
  */
 export function removeManifestEntries(
   servers: Record<string, unknown>,
@@ -505,10 +476,7 @@ export function removeManifestEntries(
   for (const entry of Array.isArray(manifest.entries) ? manifest.entries : []) {
     if (!entry || typeof entry.name !== 'string' || !entry.name || !(entry.name in servers)) continue;
     const existing = servers[entry.name];
-    const candidates = [false, true].flatMap((isWindows) => [
-      buildServerConfig(entry, manifest.pluginRoot, isWindows),
-      buildServerConfig(entry, manifest.pluginRoot, isWindows, legacyExpand),
-    ]);
+    const candidates = [false, true].map((isWindows) => buildServerConfig(entry, manifest.pluginRoot, isWindows));
     if (candidates.some((c) => c !== null && isDeepStrictEqual(existing, c))) {
       delete servers[entry.name];
       removed.push(entry.name);
@@ -559,9 +527,7 @@ async function reconcileMcpNow(): Promise<ReconcileMcpResult> {
     const servers = (claudeJson.mcpServers as Record<string, unknown>) || {};
 
     // Legacy path (decomposition v3 §9.3): plugin-bundled servers declared in
-    // mcp-manifest.json. Additive-only — never removed, and never overwritten
-    // except the one never-worked `${PACKAGE_DIR}` repair documented on
-    // applyManifestEntries.
+    // mcp-manifest.json. Additive-only — never removed, never overwritten.
     const m = applyManifestEntries(servers, manifests);
     ({ added, skippedPlatform, skippedManual } = m);
     claudeJson.mcpServers = servers;

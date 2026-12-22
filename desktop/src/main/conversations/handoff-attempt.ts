@@ -249,15 +249,6 @@ export function createHandoffAttempts<T extends { id: string }, O>(deps: {
       }, true);
       return { id, status: 'waiting' as const };
     },
-    setCreateParams(owner: Owner, id: string, options: O) {
-      const a = owned(owner, id);
-      if (a.state.status !== 'incomplete' || a.task || a.options || !options || typeof options !== 'object' ||
-          (deps.validate && !deps.validate(a.context, options))) throw new Error('Stale handoff create parameters.');
-      const copied = structuredClone(options);
-      for (const value of Object.values(copied)) if (value && typeof value === 'object') Object.freeze(value);
-      a.options = Object.freeze(copied);
-      return snapshot(a);
-    },
     status(owner: Owner, id: string) { return snapshot(owned(owner, id)); },
     context(owner: Owner, id: string) { return { ...owned(owner, id).context }; },
     wait(owner: Owner, id: string) { const a = owned(owner, id); return a.task ?? Promise.resolve(snapshot(a)); },

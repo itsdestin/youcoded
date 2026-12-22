@@ -361,7 +361,7 @@ describe('session:create — an Antigravity chat and the first-use notice', () =
     const agyOpts = { provider: 'antigravity', cwd: '/tmp', name: 'New chat', skipPermissions: false };
     try {
       await expect(runSessionCreate({ ...agyOpts, agyNoticeAccepted: true }, 2, [], managerExtras)).rejects.toThrow('past the notice');
-      expect(JSON.parse(fs.readFileSync(stateFile, 'utf8'))).toEqual(process.platform === 'win32' ? { acceptedWithoutPlugin: true } : { accepted: true });
+      expect(JSON.parse(fs.readFileSync(stateFile, 'utf8'))).toEqual({ accepted: true }); // the plugin is added on every desktop
       await expect(runSessionCreate(agyOpts, 2, [], managerExtras)).rejects.toThrow('past the notice'); // the next chat, without the yes
     } finally { fs.rmSync(stateFile, { force: true }); }
   });

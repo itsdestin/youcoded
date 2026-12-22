@@ -161,8 +161,6 @@ export function buildLayoutAttrs(
 }
 
 const EFFECTS_OVERLAY_ID = 'theme-effects-overlay';
-// Legacy per-effect divs that need cleanup when applying a new theme
-const LEGACY_EFFECT_IDS = ['effect-vignette', 'effect-noise', 'effect-scanlines'] as const;
 
 /** Builds a single consolidated overlay div with combined backgrounds for all effects.
  *  Reduces compositor layers from 3 to 1 compared to the previous per-effect divs. */
@@ -221,9 +219,6 @@ export function buildEffectLayers(
 }
 
 function applyEffects(effects: ThemeEffects | undefined): void {
-  // Remove any legacy per-effect divs from previous theme applications
-  for (const id of LEGACY_EFFECT_IDS) document.getElementById(id)?.remove();
-
   const { backgrounds, sizes } = buildEffectLayers(effects);
 
   if (backgrounds.length === 0) {

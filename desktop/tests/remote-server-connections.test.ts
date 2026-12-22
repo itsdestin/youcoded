@@ -308,7 +308,7 @@ describe('RemoteServer — pairing', () => {
       for (const ws of [first, second]) {
         expect(ws.last()).toMatchObject({ type: 'auth:ok', platform: 'desktop', sessionNaming: true, protocolVersion: 1 });
         // A screen watching a computer cannot open the computer's folders or tear a window out; it MAY drive the app's own engine, which runs on the computer.
-        expect(ws.last()!.capabilities).toMatchObject({ nativeWindows: false, openInOs: false, nativeSessions: true, terminalTransport: 'text', terminalScreenRead: false });
+        expect(ws.last()!.capabilities).toMatchObject({ nativeWindows: false, openInOs: false, nativeSessions: true });
       }
     });
 
@@ -580,28 +580,17 @@ describe('RemoteServer — readiness', () => {
     expect(ws.frames.length).toBe(4);
   });
 
-  it('an older page (client:ready with a seq and no version, expecting a chat snapshot) is answered with a degraded snapshot of one refresh notice, not left blank and not looped (tests/old-phone-page.test.ts drives the real old page)', async () => {
+  it('a page saying an old version, or only a seq, gets the ordinary hello: no close, no snapshot', async () => {
     const server = await makeServer();
-    const { ws } = connect(server);
-    const close = vi.spyOn(ws, 'close');
-    ws.emit('message', JSON.stringify({ type: 'client:ready', payload: { seq: 1, reconnect: false, ptyOffsets: {} } }));
-    await tick(); await tick();
-    expect(close).not.toHaveBeenCalled();
-    const hydrate = ws.frames.find((f: any) => f.type === 'chat:hydrate');
-    expect(hydrate.payload).toMatchObject({ degraded: true, seq: 1 });
-  });
-
-  it('a page that says its version is welcome; a page that says an old version is refused', async () => {
-    const server = await makeServer();
-    const a = connect(server);
-    a.ws.emit('message', JSON.stringify({ type: 'client:ready', payload: { reconnect: false, protocolVersion: 2 } }));
-    await tick(); await tick();
-    expect(a.ws.types()).toContain('session:created');
-    const b = connect(server);
-    const close = vi.spyOn(b.ws, 'close');
-    b.ws.emit('message', JSON.stringify({ type: 'client:ready', payload: { protocolVersion: 1 } }));
-    await tick(); await tick();
-    expect(close).toHaveBeenCalledWith(4005, expect.any(String));
+    for (const payload of [{ seq: 1, reconnect: false }, { protocolVersion: 1 }]) {
+      const { ws } = connect(server);
+      const close = vi.spyOn(ws, 'close');
+      ws.emit('message', JSON.stringify({ type: 'client:ready', payload }));
+      await tick(); await tick();
+      expect(close).not.toHaveBeenCalled();
+      expect(ws.types()).toContain('session:created');
+      expect(ws.types()).not.toContain('chat:hydrate');
+    }
   });
 
   it('a second client:ready on one connection is ignored', async () => {
@@ -911,7 +900,7 @@ describe('RemoteServer — a phone\'s live page sockets', () => {
     close() { this.readyState = 3; this.emit('close'); }
     ping() {}
   }
-  const HOME = { id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.4.54:8123', access: 'full', socketHello: '{"type":"auth","access_token":"{{key}}"}' };
+  const HOME = { id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.0.50:8123', access: 'full', socketHello: '{"type":"auth","access_token":"{{key}}"}' };
   let root: string;
   let service: ReturnType<typeof import('../src/main/pages/pages-service').initPagesService>;
 
@@ -946,7 +935,7 @@ describe('RemoteServer — a phone\'s live page sockets', () => {
     server.addClient(ws, 'phone-a', '100.64.0.2');
     const client = [...server.clients].find((c: any) => c.ws === ws);
     client.phase = 'live';
-    await server.handleMessage(client, JSON.stringify({ type: 'pages:socket-open', id: 'r1', payload: { page: 'personal:home', frame: 'f', url: 'http://192.168.4.54:8123/api/websocket' } }));
+    await server.handleMessage(client, JSON.stringify({ type: 'pages:socket-open', id: 'r1', payload: { page: 'personal:home', frame: 'f', url: 'http://192.168.0.50:8123/api/websocket' } }));
     expect(ws.frames.find((f) => f.id === 'r1')?.payload).toMatchObject({ ok: true });
     return { server, ws };
   }

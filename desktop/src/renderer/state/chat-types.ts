@@ -418,8 +418,8 @@ export interface SessionChatState {
   lastBufferActivityAt: number;
   /**
    * Compaction in flight — set by /compact (typed or resume-from-summary click),
-   * cleared by transcript-shrink event OR first turn-complete after pending was set
-   * (resume-from-summary writes to a NEW file, so shrink on the old file never fires).
+   * cleared by the compact summary OR first turn-complete after pending was set
+   * (resume-from-summary writes to a NEW file).
    * Holds the pre-compaction contextTokens count so COMPACTION_COMPLETE can compute
    * how much was freed.
    */
@@ -1268,7 +1268,7 @@ export type ChatAction =
   // spinner with NO marker — nothing was compacted, and nothing "may have failed".
   | { type: 'COMPACTION_CANCELLED'; sessionId: string; operationId?: string }
   // Compaction finished — remove spinner, clear timeline, add marker with diff.
-  // Triggered by transcript-shrink OR first turn-complete (resume-from-summary).
+  // Triggered by the compact summary OR first turn-complete (resume-from-summary).
   | {
       type: 'COMPACTION_COMPLETE';
       sessionId: string;

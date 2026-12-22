@@ -32,7 +32,7 @@ function slowHouse(lag = 1000) {
 
 it('a light slider stays at its released value while the house answers late: 74, 28, 23 then the stale 74 and the real 23', async () => {
   const h = slowHouse();
-  const m = await mount({ data: { startOpen: ['destins_room'] }, fetchHook: h.hook });
+  const m = await mount({ data: { startOpen: ['study'] }, fetchHook: h.hook });
   const id = 'light.overhead_light', el = bar(id);
   el.focus(); pointer(el, 'pointerdown');
   el.value = '74'; input(el); await tick(230);
@@ -57,9 +57,9 @@ it('a light slider stays at its released value while the house answers late: 74,
 
 it('a room bar holds every light at its target through late answers and a group light\'s ramp, and sends a room command once a second', async () => {
   const h = slowHouse();
-  const m = await mount({ data: { startOpen: ['destins_room'] }, fetchHook: h.hook });
+  const m = await mount({ data: { startOpen: ['study'] }, fetchHook: h.hook });
   const kids = ['light.overhead_light', 'light.desk_backlight', 'light.hue_play_1'];
-  const room = q('[data-gbright="destins_room"]') as HTMLInputElement;
+  const room = q('[data-gbright="study"]') as HTMLInputElement;
   room.focus(); pointer(room, 'pointerdown');
   for (const pct of [98, 60, 40, 38]) { room.value = String(pct); input(room); await tick(150); }
   change(room);
@@ -117,7 +117,7 @@ it('quick presses of + add up from what is shown, and late answers never take th
 });
 
 it('accepts the device\'s word when it never reaches the target (it capped the value)', async () => {
-  await mount({ data: { startOpen: ['destins_room'] }, fetchHook: (req) => { noCameraPicture(req); return /light\/turn_on$/.test(req.url) ? { ok: true, status: 200, headers: {}, body: '[]' } : undefined; } });
+  await mount({ data: { startOpen: ['study'] }, fetchHook: (req) => { noCameraPicture(req); return /light\/turn_on$/.test(req.url) ? { ok: true, status: 200, headers: {}, body: '[]' } : undefined; } });
   const el = bar('light.overhead_light');
   el.focus(); pointer(el, 'pointerdown'); el.value = '50'; input(el); change(el);
   await tick(100);

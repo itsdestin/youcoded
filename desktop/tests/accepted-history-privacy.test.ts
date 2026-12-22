@@ -157,7 +157,7 @@ describe('accepted history privacy sentinels', () => {
     await vi.waitFor(() => expect(host.isIdle(sessionId)).toBe(true));
     await host.drain(sessionId);
 
-    const history = host.getHistory(sessionId);
+    const history = await host.getHistoryAsync(sessionId);
     await host.destroyAll();
 
     // ---- The sentinel IS in the private manifest -------------------------

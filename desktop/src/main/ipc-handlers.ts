@@ -133,7 +133,6 @@ import { setPermissionOverridesSink } from './prefs-service';
 import { withResumeModel } from './conversations/resume-model';
 import type { SessionInfo } from '../shared/types';
 import { PROVIDER_CAPS, isClaudeCode, providerOrLegacyClaude } from '../shared/session-capabilities';
-import { ARTIFACT_IPC } from './artifacts/ipc-channels';
 import { createPublish } from './publish';
 import { rendererGeneration, sendToRenderer } from './renderer-recovery';
 import { SessionLiveFacts } from './session-live';
@@ -599,9 +598,6 @@ export function registerIpcHandlers(
   // extracted to its own file (session-lifecycle.ts) to keep this file under
   // its own line budget; see that file's own header for the full WHY.
   wireDocCommentsSessionLifecycle(sessionManager);
-
-  // WHY (2026-10-01 one-core R3-8): terminal:get-screen-text is a table entry (main/ipc/ui.ts).
-
   // Deps for the resume-time title re-apply (native-resume-title.ts). These are
   // exactly the two calls the title feeder's own onTitle makes — the pill only
   // updates when BOTH fire (sendForSession reaches the owning window's
@@ -1183,7 +1179,6 @@ export function registerIpcHandlers(
   const updateService = getUpdateService();
   const getUpdateStatus = () => updateService.getUpdateStatus();
   updateService.fetchLatestRelease().catch(() => {});
-  const defaultsPrefPath = path.join(os.homedir(), '.claude', 'youcoded-defaults.json');
 
   // WHY async (2026-09-16 smoothness sweep, C5): these three readers feed the
   // 10 s status push, which read 6 files plus 3 per open session synchronously
@@ -1990,12 +1985,6 @@ export function registerIpcHandlers(
     if (p.state === 'done') void engineManager.refreshModels().catch(() => { /* pick-time retry covers it */ });
   });
 
-  // /clear and /compact both truncate or rewrite the JSONL. App.tsx listens
-  // to detect compaction completion (pending → COMPACTION_COMPLETE).
-  transcriptWatcher.on('transcript-shrink', (payload: any) => {
-    publish(payload.sessionId, IPC.TRANSCRIPT_SHRINK, payload);
-  });
-
   // Broadcast session rename to remote WebSocket clients + update SessionInfo
   function broadcastRename(desktopId: string, name: string) {
     const session = sessionManager.getSession(desktopId);
@@ -2158,6 +2147,8 @@ export function registerIpcHandlers(
       const desktopId = event.sessionId; // _desktop_session_id (set by parseHookPayload)
       const claudeId = event.payload?.session_id as string;
       if (!desktopId || !claudeId) return;
+      // Hooks outlive a close (the exit is announced before Claude is dead); mapping one would rebuild the closed chat's watchers.
+      if (!sessionManager.getSession(desktopId)) return;
 
       // Decide whether to (re)map this desktop session to a Claude session id.
       // Not set-once: Claude Code rotates its session id mid-PTY on `/clear`, so
@@ -2166,7 +2157,7 @@ export function registerIpcHandlers(
       // (payload.hook_event_name is CC's raw field, distinct from the
       // normalized event.type which coerces missing names to 'unknown'.)
       // /compact is safe here: it rewrites the SAME transcript file without
-      // rotating the id (the transcript-shrink machinery depends on that), so
+      // rotating the id (the watcher's shrink handling depends on that), so
       // its SessionStart arrives with a matching id and resolves to 'ignore'.
       //
       // `source` (startup|resume|clear|compact) gates the REMAP specifically:
@@ -2292,18 +2283,17 @@ export function registerIpcHandlers(
   // is the proof needed to release a transferred Claude writer's pin.
   sessionManager.on('session-stopped', transferredExit.onStopped);
   // Stop watching when a session is destroyed
-  sessionManager.on('session-exit', (sessionId: string) => {
+  // The provider arrives with the event: the chat is already removed, so it cannot be looked up here.
+  sessionManager.on('session-exit', (sessionId: string, _exitCode: number, provider?: string) => {
     if (nativeStarting.has(sessionId)) nativeExited.add(sessionId);
     teardownSessionWatchers(sessionId);
     // WHY: exit also occurs without SESSION_DESTROY. Coordinate the native
     // append-chain drain with lease release; a failed stop must retain the hold.
     // Native drains its in-process host here; Antigravity has its own teardown just below (AgyManager).
-    const isNative = sessionManager.getSession(sessionId)?.provider === 'native';
     // Antigravity: the same backstop for exits that never went through SESSION_DESTROY (it also closes the `agy acp` child).
     void runtime.agy.destroy(sessionId).catch((e) => log('ERROR', 'IPC', 'antigravity teardown on session-exit failed', { sessionId, error: failureKind(e) }));
     const stop = nativeHost.destroy(sessionId);
-    // WHY: capture provider before the await; SessionManager deletes its entry after emit.
-    void stop.then(() => { if (isNative) handoffAttempts?.ended(sessionId); },
+    void stop.then(() => { if (provider === 'native') handoffAttempts?.ended(sessionId); },
       (e) => log('ERROR', 'IPC', 'native teardown on session-exit failed', { sessionId, error: String(e) }));
     // Task 7: same backstop reasoning as the destroy() call above — this
     // path also covers crashes/takeovers that never went through
@@ -2546,7 +2536,7 @@ export function registerIpcHandlers(
     for (const id of subscriberIds) {
       try {
         const wc = byId(id);
-        if (wc && !wc.isDestroyed()) wc.send(ARTIFACT_IPC.CHANGED, evt);
+        if (wc && !wc.isDestroyed()) wc.send(IPC.ARTIFACTS_CHANGED, evt);
       } catch { /* a window closing mid-send must not cost the others their event */ }
     }
     // A phone subscribed over remote access (remote-server.ts watch-project)
@@ -2554,7 +2544,7 @@ export function registerIpcHandlers(
     // updated while the assistant worked (contract row R12). Every consumer
     // filters on its own projectRoot, so an unrelated root costs one dropped
     // message.
-    remoteServer?.broadcast({ type: ARTIFACT_IPC.CHANGED, payload: evt });
+    remoteServer?.broadcast({ type: IPC.ARTIFACTS_CHANGED, payload: evt });
     // A change under a known project's Pages/ is a pages change too (F8).
     getPagesService()?.onProjectChange(evt);
   });

@@ -90,7 +90,3 @@ export interface GitOpResult {
   ok: boolean;
   error?: string;
 }
-
-export interface GitChangedEvent {
-  repoRoot: string;
-}

@@ -19,8 +19,8 @@ import { MESSAGE_KIND } from '../src/renderer/remote-shim';
 import type { PageSocketEvent } from '../src/shared/pages-types';
 
 const KEY = 'ha-long-lived-token-value';
-const HOME = { id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.4.54:8123', access: 'full', socketHello: '{"type":"auth","access_token":"{{key}}"}' };
-const URL_HA = 'http://192.168.4.54:8123/api/websocket';
+const HOME = { id: 'ha', kind: 'device', service: 'Home Assistant', address: '192.168.0.50:8123', access: 'full', socketHello: '{"type":"auth","access_token":"{{key}}"}' };
+const URL_HA = 'http://192.168.0.50:8123/api/websocket';
 
 class FakeWs extends EventEmitter { sent: string[] = []; send(d: string) { this.sent.push(d); } terminate() { /* gone */ } }
 const fakeClient = (id: string, over: Partial<RemotePagesClient['ws']> = {}) => {

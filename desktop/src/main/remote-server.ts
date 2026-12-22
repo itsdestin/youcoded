@@ -29,8 +29,6 @@ import type { LocalSkillProvider } from './skill-provider';
 import { VITE_DEV_PORT } from '../shared/ports';
 import { ANDROID_LOCAL_CAPABILITIES, IOS_LOCAL_CAPABILITIES, PROTOCOL_VERSION, REMOTE_SCREEN_CAPABILITIES } from '../shared/capabilities';
 import { hostOs } from './headless/host-bridge';
-import { isOldFillClient, CLOSE_OLD_CLIENT, OLD_APP_REASON, REFRESH_NOTICE } from '../shared/fill-protocol';
-import { createSessionChatState, serializeChatState } from '../renderer/state/chat-types';
 import type { NativeSendResult } from '../shared/types';
 import type { ProviderRegistry } from './providers/provider-registry';
 import type { ModelCatalog } from './providers/model-catalog';
@@ -159,12 +157,6 @@ export interface SocketAudience {
   getSocketWatchers?(sessionId: string): number[];
   /** Phones to send terminal frames to: watchers plus terminal-only subscribers (sync-fix2). */
   getPtyWatchers?(sessionId: string): number[];
-}
-
-export interface ClientInfo {
-  id: string;
-  ip: string;
-  connectedAt: number;
 }
 
 // WHY (2026-10-01 one-core R3-8): HOST_ADMIN_REFUSAL moved with the admin channels to main/ipc/remote-admin.ts.
@@ -718,15 +710,6 @@ export class RemoteServer {
     return this.lastClientActivityMs;
   }
 
-  /** List all connected remote clients. */
-  getClientList(): ClientInfo[] {
-    return Array.from(this.clients).map(c => ({
-      id: c.id,
-      ip: c.ip,
-      connectedAt: c.connectedAt,
-    }));
-  }
-
   /** Contract R11: every device that has paired, until it is unpaired. */
   getDeviceList(): RemoteDeviceView[] {
     const online = new Set<string>();
@@ -1264,7 +1247,7 @@ export class RemoteServer {
           pageSocketPush: (event) => sendToClient(client, event),
           // WHY: only a page that declared `binary` at sign-in may be handed raw bytes (see respond()).
           acceptsBinary: () => client.binary === true,
-          host: { config: this.config, getClientCount: () => this.getClientCount(), getClientList: () => this.getClientList(), getStatus: () => this.getStatus(), getDeviceList: () => this.getDeviceList() },
+          host: { config: this.config, getClientCount: () => this.getClientCount(), getStatus: () => this.getStatus(), getDeviceList: () => this.getDeviceList() },
         },
         // Every screen: all phones (the sender included), then this computer's windows.
         broadcast: (channel, data) => {
@@ -1287,26 +1270,6 @@ export class RemoteServer {
       // --- Readiness ---
       case 'client:ready': {
         // Push, no reply: the page has mounted its listeners, so the global state it needs can be sent (sendHello). Once per connection.
-        // A page from before the one fill path expects a chat snapshot that is gone; it would show empty conversations with no
-        // explanation. Say so and let it go (its shipped code treats 4005 as final, so it does not retry in a loop).
-        if (isOldFillClient(payload)) {
-          this.logDevice(client, 'older page (expects a chat snapshot); told to refresh');
-          if (typeof payload?.seq === 'number') {
-            // A page loaded BEFORE this computer updated (a phone browser left open). Nothing in it reloads itself on a close code (its
-            // 4005 handling forgets the key and shows the password box with no message), so instead of a refusal loop it is answered
-            // the way it understands: the session list, then a degraded snapshot whose every conversation holds ONE plain notice. Its
-            // own strip says the copy may be behind; reloading the tab fetches the new page (index.html is served no-cache).
-            this.sendHello(client);
-            const notice = { id: 'refresh-notice', timestamp: Date.now(), label: REFRESH_NOTICE, variant: 'info' as const };
-            const sessions = new Map(this.sessionManager.listSessions().map((s: { id: string }) => [s.id, { ...createSessionChatState(), timeline: [{ kind: 'system-marker' as const, marker: notice }] }]));
-            const snapshot = { ...serializeChatState(sessions), degraded: true, focus: { sessionId: this.getFocusSessionId() }, seq: payload.seq };
-            if (client.ws.readyState === WebSocket.OPEN) client.ws.send(JSON.stringify({ type: 'chat:hydrate', payload: snapshot }));
-            break;
-          }
-          client.ws.close(CLOSE_OLD_CLIENT, OLD_APP_REASON);
-          this.removeClient(client);
-          break;
-        }
         if (client.helloSent) break;
         client.helloSent = true;
         this.logDevice(client, 'page ready');
@@ -1372,16 +1335,8 @@ export class RemoteServer {
         // Fire-and-forget message types legitimately have no id; only answer
         // when the client is actually awaiting something.
         if (id) {
-          // Warn ONCE per channel. useAttentionClassifier polls the unbridged
-          // `terminal:get-screen-text` every second, so an unconditional warn
-          // wrote a line per second for the life of the connection — drowning
-          // the log and, because stdout writes can throw, multiplying the odds
-          // of hitting the EPIPE crash guarded in main.ts.
-          //
-          // Deduped by channel (not by client) deliberately: the point is to
-          // tell a developer which channels are missing, and that set does not
-          // change when another phone connects. Mirrors the shim's
-          // feature-level dedup in remote-unsupported.ts.
+          // Warn ONCE per channel, not per client: a page can ask on a loop, a line per request floods the log,
+          // and a write to a closed stdout throws EPIPE (guarded in main.ts).
           if (!this.warnedChannels.has(type)) {
             this.warnedChannels.add(type);
             console.warn(`[RemoteServer] unhandled channel: ${type}`);

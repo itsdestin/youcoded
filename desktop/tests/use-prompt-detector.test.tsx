@@ -49,7 +49,7 @@ import { usePromptDetector, UNSURE_SETTLE_MS } from '../src/renderer/hooks/usePr
 import { DESKTOP_WINDOW_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES, ANDROID_LOCAL_CAPABILITIES } from '../src/shared/capabilities';
 // A screen whose host keeps no session record and that reads its own terminal — the old Android runtime's shape, kept
 // for an older computer that sends no record (the Android app now runs the desktop backend, 2026-10-14).
-const NO_RECORD_SCREEN = { ...ANDROID_LOCAL_CAPABILITIES, sessionRecord: false, terminalTransport: 'raw-bytes' as const };
+const NO_RECORD_SCREEN = { ...ANDROID_LOCAL_CAPABILITIES, sessionRecord: false };
 
 // The lifecycle tests below pin WHEN the detector decides to show or dismiss a card. That reading runs in the renderer only on a host with no record of
 // its own (the Android app's own runtime); everywhere else the computer's main process reads the terminal (tests/session-screens.test.ts runs the SAME
@@ -496,8 +496,7 @@ describe('usePromptDetector — every readable dialog ends up with a card', () =
 
 // The REAL multi-server MCP dialog as the terminal screen shows it (captured from Claude Code).
 // Until the session has started — "Claude Code ran a hook", never "the screen showed
-// something" — it must reach the safety net, and a menu card must not count as "started".
-import { promptShowMeansStarted } from '../src/renderer/state/startup-dialog-store';
+// something" — it must reach the safety net.
 
 describe('Startup: the multi-server MCP dialog', () => {
   const rule = '\u2500'.repeat(100);
@@ -519,11 +518,6 @@ describe('Startup: the multi-server MCP dialog', () => {
     expect(getUnreadableStartupDialog('startup-1')).toEqual({ heading: '2 new MCP servers found in this project' });
   });
 
-  it('only the explicit ready signal starts a session — a dialog card never does', () => {
-    expect(promptShowMeansStarted('_session_ready')).toBe(true);
-    expect(promptShowMeansStarted('menu_no_exit_yes_i_trus')).toBe(false);
-    expect(promptShowMeansStarted('bypass_warning')).toBe(false);
-  });
 });
 
 describe('usePromptDetector — re-issuing a card for an identical follow-up, guarded', () => {

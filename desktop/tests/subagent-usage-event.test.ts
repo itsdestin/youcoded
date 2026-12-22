@@ -381,7 +381,7 @@ describe('subagent-usage — the producer half', () => {
     expect(parentEvents[0].data.agentId).toBe(childId);
     // And it comes back out of getHistory() — the exact list the replay handler
     // streams to a resuming window.
-    expect(host.getHistory('root-1')!.filter((e) => e.type === 'subagent-usage')).toHaveLength(1);
+    expect((await host.getHistoryAsync('root-1'))!.filter((e) => e.type === 'subagent-usage')).toHaveLength(1);
   });
 
   // Task 23 item 1 — the specialist-path twin of Task 22 item 1 (which fixed
