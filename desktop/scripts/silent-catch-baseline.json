@@ -559,9 +559,6 @@
     "dragEnded": 1,
     "dropResolve": 1
   },
-  "main/ipc/file-gates.ts": {
-    "refuseUnlessRecorded": 1
-  },
   "main/ipc/first-run.ts": {
     "handler": 2
   },
