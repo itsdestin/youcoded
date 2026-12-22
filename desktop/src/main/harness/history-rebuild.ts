@@ -251,7 +251,7 @@ export function rebuildHistory(events: TranscriptEvent[], readImage?: RebuildIma
         // The live driver's names for prepared derivatives.
         const labels = Array.isArray(e.data?.imageLabels) ? (e.data.imageLabels as string[]) : [];
         for (const p of imagePaths) {
-          // Same derivation as resolveToolImages in harness-session.ts.
+          // Same derivation as deliverToolImages (tool-images.ts).
           const label = labels[imagePaths.indexOf(p)] ?? path.basename(p);
           const img = readImage(p);
           if (img.ok) files.push({ type: 'file', mediaType: img.mediaType, data: { type: 'data', data: img.data }, filename: label });

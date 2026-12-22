@@ -265,7 +265,7 @@ interface StepResult {
   providerCostUsd?: number;
   /** The saved message carries its thinking into the next request. */
   reasoningReplayed?: boolean;
-  servedBy?: string; // card #69: company OpenRouter says served this request; diagnostic only
+  servedBy?: string; // company OpenRouter says served this request; diagnostic only
   /** First output chunk to stream end; excludes prefill, tools and asks. */
   generationMs: number;
   /** Preparing cards whose call never completed; the empty-step retry withdraws them or they spin beside the retry's. */
@@ -1058,7 +1058,7 @@ export class HarnessSession extends EventEmitter {
   /** Collapses over-limit images to a note, in memory only: a rebuild writes the same shape. */
   private collapseOversizedImages(limits: ImageLimits): boolean { return this.adoptImageRewrite(collapseOversizedImageParts(this.history, limits)); }
 
-  private imagesRefitPending = false;   // set by a model switch; see setBinding's WHY (card #66 f3)
+  private imagesRefitPending = false;   // set by a model switch (see setBinding)
   /** Shrinks first. A switch mid-shrink rewrites history, so a stale result is discarded and refitted once; a Stop
    *  re-marks. */
   private async fitImagesToLimits(again = true): Promise<boolean> {
@@ -1809,7 +1809,8 @@ export class HarnessSession extends EventEmitter {
       if (this.interrupted || this.abort?.signal.aborted || (!(err instanceof PermissionCallbackFailure) && err?.name === 'AbortError')) {
         this.emitEvent('user-interrupt', meter.abandoned());
       } else {
-        const sorted = logTurnFailure(this.opts.sessionId, failure); // WHY model-load first (card #333 round 3): classifyProviderError named the router's bare 500 by its HTTP-level
+        const sorted = logTurnFailure(this.opts.sessionId, failure);
+        // Model-load is sorted first: classifyProviderError names the engine's bare 500 by its HTTP status.
         // A load failure keeps its own code for the card.
         const errorCode = sorted.kind === 'model-load' ? sorted.code : (classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined));
         this.emitEvent('session-error', { text: describeProviderError(failure), ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind, ...meter.abandoned() });

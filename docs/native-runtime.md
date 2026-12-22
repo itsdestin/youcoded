@@ -875,14 +875,14 @@ minutes later still lands in the loop and finishes the turn as if nothing happen
   (the card still appears) intact — which is exactly why it is pinned by a test rather
   than by a comment. Guard: `tests/harness-stall-watchdog.test.ts`.
 - **The park guard, and the clock split it encodes.** Read it off the expression in
-  `harness-session.ts`, never off prose — this one boundary was **mis-stated five times**
+  `step-stream.ts`, never off prose — this one boundary was **mis-stated five times**
   during the build, four of them in code comments, and the fifth statement was the first
   accurate one:
 
   ```ts
   const willRetry = !emittedAny && isFirstAttempt;
   …
-  if (!this.opts.isSpecialistChild && (sawFirstChunk || this.turnEverParked) && !willRetry) {
+  if (!this.deps.opts.isSpecialistChild && (sawFirstChunk || this.turnEverParked) && !willRetry) {
   ```
 
   The subtlety that keeps getting lost is that **`willRetry` tests `emittedAny`, not
@@ -900,8 +900,8 @@ minutes later still lands in the loop and finishes the turn as if nothing happen
   it never began, which on a local model usually means it is still doing prefill on a long
   prompt. Spec §8 records the decision; `harness-stall-watchdog.test.ts` pins it with
   "a stall with NOTHING ever streamed still ENDS the turn — Clock 1 is out of scope".
-- **`turnEverParked` is per-TURN, not per-step.** It is cleared once at the top of
-  `send()` (the only turn entry point — `compactNow`'s own `AbortController` never touches
+- **`turnEverParked` is per-TURN, not per-step.** It is cleared by `StepStreams.startTurn()` at the top
+  of each turn (`beginTurn`, the only turn entry point — `compactNow`'s own `AbortController` never touches
   the watchdog) and set the first time a step parks. Consequence: once a turn has parked
   and the user has pressed Retry, a LATER step of that same turn that goes silent before
   streaming anything **parks again** instead of dying on Clock 1. A retry the user asked
