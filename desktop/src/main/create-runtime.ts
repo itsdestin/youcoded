@@ -564,8 +564,9 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     providers: () => providerRegistry.list(),
     openRouterKey: async () => {
       const p = (await providerRegistry.list()).find((x) => x.type === 'openrouter');
-      // Only a key OpenRouter has accepted: a refused or unchecked one shows no balance.
-      if (!p?.hasKey || p.health?.verdict !== 'verified') return null;
+      // A refused key shows no balance. One saved before keys were checked has no verdict: the balance
+      // request itself answers, and a key OpenRouter will not take gets no figure.
+      if (!p?.hasKey || p.health?.verdict === 'rejected') return null;
       const key = await providerRegistry.endpointKey(p.id);
       return key ? { key, baseUrl: p.baseUrl ?? OPENROUTER_BASE_URL } : null;
     },

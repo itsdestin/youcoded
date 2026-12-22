@@ -147,6 +147,7 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/status-bar/themes', 'dialog'),
   // Usage: what a usage or cost chip opens, one account per tab.
   ...(['', '/chatgpt', '/openrouter', '/24h'] as const).map((k) => ({ ...chat(`chat/usage${k}`, 'dialog'), params: { planUsage: '1', openrouter: 'verified' } })),
+  { ...chat('chat/usage#failed', 'dialog', 'error-state'), mark: 'chat/usage', params: { planUsage: '1', fail: 'usage.history' } },
   { ...chat('chat/usage#phone', 'dialog', 'narrow'), params: { planUsage: '1', openrouter: 'verified' }, viewport: { width: 390, height: 844 } },
   chat('chat/context', 'dialog'),
   ...(['standard', 'other', 'small', 'off', 'fixed'] as const).map((z) => ({ ...chat(`chat/context#auto-${z}`, 'dialog'), session: 'wb-1', params: { autoCompact: z } })),

@@ -93,6 +93,31 @@ describe('UsageView states', () => {
   });
 });
 
+describe('a first-time or unlucky click still has its way out', () => {
+  it('keeps the website and Manage accounts when there is nothing yet', async () => {
+    bridge(async () => nothing());
+    render(<UsageView initial="claude-code" onManage={() => {}} />);
+    expect(await screen.findByText('No usage yet. Counting from today.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'claude.ai ↗' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Manage accounts' })).toBeInTheDocument();
+  });
+
+  it('keeps them when the totals cannot be read', async () => {
+    bridge(async () => { throw new Error('EACCES'); });
+    render(<UsageView initial="claude-code" onManage={() => {}} />);
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'claude.ai ↗' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Manage accounts' })).toBeInTheDocument();
+  });
+
+  it('opens on the account that was clicked even with nothing counted for it', async () => {
+    bridge(async () => only([{ provider: 'claude-code', model: 'Sonnet', tokens: 10, costUsd: null, estimateUsd: null }]));
+    render(<UsageView initial="openrouter" />);
+    expect(await screen.findByRole('tab', { name: 'OpenRouter' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Nothing used in this time.')).toBeInTheDocument();
+  });
+});
+
 describe('the status bar chips', () => {
   const statusData = {
     usage: { five_hour: { utilization: 42, resets_at: new Date(Date.now() + 3_600_000).toISOString() } },

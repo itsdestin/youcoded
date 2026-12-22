@@ -635,7 +635,7 @@ export function OpenRouterBlock() {
     await readSignIn();
   };
 
-  // Read only for a key OpenRouter accepted (main/usage-service.ts), so a figure here always belongs to it.
+  // Only OpenRouter's own answer for the saved key is ever shown (main/usage-service.ts).
   const balance = useUsageAccounts()?.openrouter;
   const connected = openrouter?.hasKey === true;
   const words = openRouterKeyWords(openrouter?.health);

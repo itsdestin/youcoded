@@ -336,6 +336,8 @@ export class ModelCatalog {
 
   /** The loaded model lists, waiting only briefly for them: a usage screen must not sit behind two slow fetches. */
   private async listsSoon(): Promise<CacheShape> {
+    // A saved copy of any age will do for naming and pricing past work.
+    this.memo ??= this.readCache();
     if (this.memo) return this.memo;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<CacheShape>((r) => { timer = setTimeout(() => r(EMPTY_CACHE), 2000); });

@@ -84,15 +84,34 @@ export function UsageView({ initial, initialRange, onManage }: {
 }) {
   const { history, failed, retry } = useUsageHistory();
   const accounts = useUsageAccounts();
-  const present = useMemo(() => (history ? accountsPresent(history, accounts) : []), [history, accounts]);
+  const present = useMemo(() => {
+    const found = history ? accountsPresent(history, accounts) : [];
+    // The chat that was clicked from keeps its tab even with nothing counted, so it never opens on another account.
+    return initial && found.length && !found.includes(initial) ? ORDER.filter((p) => p === initial || found.includes(p)) : found;
+  }, [history, accounts, initial]);
   const [picked, setPicked] = useState<UsageProviderId | null>(initial ?? null);
   const account = picked && present.includes(picked) ? picked : present[0];
 
-  if (failed) return <ErrorState mode="recoverable" message="Your usage totals couldn't be read." onRetry={retry} />;
+  // Every state keeps these: the chip used to lead to the website, so it must never end at a blank window.
+  const links = <Links account={account ?? initial} onManage={onManage} />;
+  if (failed) {
+    return (
+      <div className="space-y-3">
+        <ErrorState mode="recoverable" message="Your usage totals couldn't be read." onRetry={retry} />
+        {links}
+      </div>
+    );
+  }
   if (!history || (!account && (history.stillReading || !accounts))) return <LoadingState what="usage" />;
-  if (!account) return <EmptyState message="No usage yet. Counting from today." />;
+  if (!account) {
+    return (
+      <div className="space-y-3">
+        <EmptyState message="No usage yet. Counting from today." />
+        {links}
+      </div>
+    );
+  }
 
-  const site = SITE[account];
   return (
     <div className="space-y-3">
       <div className="flex items-start justify-between gap-2">
@@ -114,17 +133,24 @@ export function UsageView({ initial, initialRange, onManage }: {
         <LoadingState variant="inline" verb="Still reading" what="Claude Code's records" />
       )}
 
-      {(site || onManage) && (
-        <div className="flex flex-wrap justify-end gap-1.5">
-          {site && (
-            <Button variant="secondary" size="sm"
-              onClick={() => void Promise.resolve(window.claude.shell.openExternal(site.url)).catch((e) => announceFailed('open the browser', e))}>
-              {site.label}
-            </Button>
-          )}
-          {onManage && <Button variant="secondary" size="sm" onClick={onManage}>Manage accounts</Button>}
-        </div>
+      {links}
+    </div>
+  );
+}
+
+/** The account's website and, in the popup, the way to the accounts page. */
+function Links({ account, onManage }: { account?: UsageProviderId; onManage?: () => void }) {
+  const site = account && SITE[account];
+  if (!site && !onManage) return null;
+  return (
+    <div className="flex flex-wrap justify-end gap-1.5">
+      {site && (
+        <Button variant="secondary" size="sm"
+          onClick={() => void Promise.resolve(window.claude.shell.openExternal(site.url)).catch((e) => announceFailed('open the browser', e))}>
+          {site.label}
+        </Button>
       )}
+      {onManage && <Button variant="secondary" size="sm" onClick={onManage}>Manage accounts</Button>}
     </div>
   );
 }
