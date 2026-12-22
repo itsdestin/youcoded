@@ -14,7 +14,7 @@ import { log } from '../logger';
 import { IPC } from '../../shared/backend-contract';
 import { MESH_RELAY_URL } from '../../shared/mesh-protocol';
 import { NativeHome } from '../native-home';
-import { setMeshStartFailed, setMeshStartTrouble } from './active';
+import { noteMeshStarting, setMeshStartFailed, setMeshStartTrouble } from './active';
 import { troubleFrom } from '../headless/superhost-health';
 import { trailingThrottle } from './trailing-throttle';
 import { moveHost } from './move-bridge';
@@ -69,7 +69,10 @@ export const runningMeshForImport = async (): Promise<{ svc: import('./service')
 };
 
 /** WHY a wrapper: with the switch on, the SAVED PHASE decides whether and when the Mesh starts (old and new sync never run together); `runSwitchover` starts it through `startMeshNow` at the right step. */
-export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle | null> {
+export function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle | null> {
+  const run = startIfSwitchedOn(i); noteMeshStarting(run); return run;
+}
+async function startIfSwitchedOn(i: MeshBootInput): Promise<MeshHandle | null> {
   const sw = await meshSwitch({ userData: i.userData, packaged: i.packaged });
   if (!sw.on) return null;
   // WHY first of all (before the key store, the switch-over phase file, any folder): a runtime whose Ed25519/X25519 do not work cannot pair or talk, so the Mesh does not half-start; the reason is named in mesh:state
@@ -154,10 +157,11 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
   let tellPresence: (() => void) | null = null;
   let stopAwake: (() => void) | null = null;
   let stopRecords: (() => void) | null = null;
+  let stopProjects: (() => void) | null = null;
   let stopPlugged: (() => void) | null = null;
   let stopNight: (() => void) | null = null;
   const teardown = async (): Promise<void> => {
-    stopAwake?.(); stopAwake = null; stopRecords?.(); stopRecords = null; stopPlugged?.(); stopPlugged = null; stopNight?.(); stopNight = null; setSuperHostRole(false); setMoveProbe(null);
+    stopAwake?.(); stopAwake = null; stopRecords?.(); stopRecords = null; stopProjects?.(); stopProjects = null; stopPlugged?.(); stopPlugged = null; stopNight?.(); stopNight = null; setSuperHostRole(false); setMoveProbe(null);
     chatsThrottle?.cancel(); chatsThrottle = null; tell = null; tellChats = null; tellPresence = null; if (presenceTimer) clearTimeout(presenceTimer);
     (await import('./active')).setActiveMeshUi(null);
     // WHY each step on its own (review): a socket that throws on close must not skip stopping the service
@@ -216,6 +220,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       syncSpacesRoots: async () => (await import('../sync-spaces/service')).getManagedRoots()?.spaces().map((x) => x.root) ?? [],
       // WHY: the folder list above counts only while two-way sync is really running (see oldTwoWaySyncActive)
       oldSyncTwoWay: async () => (await import('../sync-spaces/service')).oldTwoWaySyncActive(),
+      // WHY: after the switch the projects the screens list as synced are kept in step here (design 2.9)
+      syncedProjects: async () => (await import('../sync-spaces/service')).syncedProjectFolders(),
       // Super-host role (design 2.5): explicit, default off. The service itself refuses it without the chat store.
       // A device with the Mesh on and nobody paired yet is its own set of one (the service needs the replicator for it).
       setOfOne: on('YOUCODED_MESH_SET_OF_ONE'),
@@ -229,6 +235,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
     });
     started = svc;
     await svc.start();
+    // WHY: "turn on sync", "stop" and a new project on a switched device reach the Mesh through this
+    { const sp = await import('../sync-spaces/service'); sp.setDeviceSyncProjects({ turnOn: (f) => svc.shareFolder(f), reconcile: () => svc.reconcileSyncedProjects() }); stopProjects = () => sp.setDeviceSyncProjects(null); }
     // WHY here: the Devices screens (ipc/mesh.ts) reach the running service through this holder; with the switch off this line is never reached, so every call there answers "off".
     const { MeshDevicesUi } = await import('./devices-ui');
     const { setActiveMeshUi } = await import('./active');
@@ -241,7 +249,8 @@ async function startMeshNow(i: MeshBootInput, dry = false): Promise<MeshHandle |
       const { startRecordsBridge } = await import('../mesh-records-bridge');
       const [sp, cv, { IPC: ipcNames }] = await Promise.all([import('../sync-spaces/service'), import('../conversations/service'), import('../../shared/backend-contract')]);
       stopRecords = startRecordsBridge(ui, { personalRoot: () => sp.getManagedRoots()?.personalRoot ?? null, store: () => cv.getConversationStore(), refreshed: (what, detail) => {
-        if (what === 'notes' && detail) void import('../chatsearch-index/outbox-drain').then((o) => o.announceNoteChange(detail.sessionId, detail.note));
+        // WHY per chat for notes and flags: the screens already showing that chat update its one row from the event
+        if (detail) void import('../chatsearch-index/outbox-drain').then((o) => o.announceMetaChange(detail.sessionId, detail.note !== undefined ? { note: detail.note } : { flag: detail.flag!, value: detail.value! }));
         if (what === 'tags') { pushToWindows(ipcNames.TAGS_CHANGED, {}); cv.emitConversationMetaChanged(); }
         else if (what === 'projects') sp.notifyProjectsChanged(); else cv.emitConversationMetaChanged();
       } }).stop;

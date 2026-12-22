@@ -245,6 +245,7 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.NATIVE_SET_BINDING, kind: 'handle',
     handler: async ({ sessionId, binding }, ctx) => {
+      if (meshMoveHold(sessionId)) return false;   // WHY: the chat is moving with the model it has; a change now would be lost or split the two devices
       const ok = ctx.runtime ? await ctx.runtime.nativeHost.setBinding(sessionId, binding) : false;
       if (ok) await recordModelUsed(ctx, sessionId);
       return ok;
@@ -255,7 +256,8 @@ export const nativeChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.NATIVE_SET_PERMISSION_MODE, kind: 'handle', peerAllowed: true, scope: 'session',
     // Destin, watching deck W-13: full parity. The mode of a chat another device runs is changed by that device (its own list of modes); a refusal THROWS, which the chip reads as "leave the mode as it was".
-    handler: ({ sessionId, mode }, ctx) => (watchedCall(sessionId, 'native:set-permission-mode', { mode }, (r) => { throw new Error(watchFailureText(r)); }) as any) ?? (ctx.runtime ? ctx.runtime.nativeHost.setPermissionMode(sessionId, mode) : null) as any,
+    // WHY the throw while moving: the mode goes with the chat; the chip reads a throw as "leave it as it was"
+    handler: ({ sessionId, mode }, ctx) => { const moving = meshMoveHold(sessionId); if (moving) throw new Error(movingWords(moving)); return (watchedCall(sessionId, 'native:set-permission-mode', { mode }, (r) => { throw new Error(watchFailureText(r)); }) as any) ?? (ctx.runtime ? ctx.runtime.nativeHost.setPermissionMode(sessionId, mode) : null) as any; },
   }),
   // Read-only, never throws; 'ask' is the host's own default for an unknown or non-live id.
   defineChannel({ name: IPC.NATIVE_GET_PERMISSION_MODE, kind: 'handle', peerAllowed: true, scope: 'session', handler: ({ sessionId }, ctx) => (watchedCall(sessionId, 'native:get-permission-mode', {}, (r) => { throw new Error(watchFailureText(r)); }) as any) ?? (ctx.runtime ? ctx.runtime.nativeHost.getPermissionMode(sessionId) : 'ask') }),

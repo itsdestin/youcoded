@@ -346,8 +346,8 @@ function drainWhenStoreReady(triesLeft: number): void {
   storeWaitTimer.unref?.();
 }
 
-/** Tell every window and phone that a chat's note changed because of another device (the Mesh), the same way a note saved here is announced. No-op before the app's windows exist. */
-export function announceNoteChange(sessionId: string, note: string): void { doorBroadcast?.sessionMeta(sessionId, { note }); }
+/** Tell every window and phone that a chat's note or a flag changed because of another device (the Mesh), the same way one saved here is announced. No-op before the app's windows exist. */
+export function announceMetaChange(sessionId: string, change: { note: string } | { flag: string; value: boolean }): void { doorBroadcast?.sessionMeta(sessionId, change); }
 
 export function startOutboxDrain(broadcast: OutboxBroadcast): void {
   stopOutboxDrain();

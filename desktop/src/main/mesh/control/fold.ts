@@ -4,7 +4,7 @@
 //
 // This is the Phase 2 subset of `decide` (design 5.4). The rules it keeps are 1 (order: an entry that had seen another is later, otherwise
 // they are concurrent) and 14 (name, flags, segment: the latest entry of that kind, concurrent ones the lower id). Phase 5 extends this file
-// with the host-change rules (takeover, relation, void and the roster); the shape `ChatControl` is what the chat list reads, and stays.
+// with the host-change rules (takeover, relation and the roster); the shape `ChatControl` is what the chat list reads, and stays.
 import { foldAt } from './clock';
 import type { SignedEntry } from '../crypto/roster';
 import { MAX_SEEN } from '../crypto/roster';
@@ -27,6 +27,8 @@ export interface ChatControl {
   summary: { title: string | null; projectId: string | null; projectName: string | null; lastLineAt: number; lines: number; replyEndLines: number; model: string | null } | null;
   /** Latest value of each flag ever set (`complete`, ...). A flag that was switched off reads false. */
   flags: Record<string, boolean>;
+  /** The signed time of the entry behind each folded flag. */
+  flagsAt: Record<string, number>;
   segment: { segment: number; previousHead: SegmentBody['previousHead'] } | null;
   /** The folded value of each setting field that has been set (settings.ts). A field this build does not know, or one that does not fit this key, is not here. */
   settings: Record<string, SettingValue>;
@@ -97,7 +99,7 @@ function latest(c: Closed, candidates: number[], byTime = false): number | null 
 }
 
 /**
- * `ignore` (Phase 5, decide.ts): ids of entries that are held but must not count (void, or parked until their signer is known). They stay in the
+ * `ignore` (Phase 5, decide.ts): ids of entries that are held but must not count (parked until their signer is known). They stay in the
  * causal order, so an entry that saw one is still ordered after it; they just never win a name, flag, summary or segment.
  */
 export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: ReadonlySet<string>): ChatControl {
@@ -128,7 +130,8 @@ export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: Rea
   const flags: Record<string, boolean> = {};
   const byName = new Map<string, number[]>();
   for (const i of of('flag')) { const n = (c.list[i].body as FlagBody).name; (byName.get(n) ?? byName.set(n, []).get(n)!).push(i); }
-  for (const name of [...byName.keys()].sort()) flags[name] = body<FlagBody>(latest(c, byName.get(name) as number[]))!.on;
+  const flagsAt: Record<string, number> = {};
+  for (const name of [...byName.keys()].sort()) { const w = latest(c, byName.get(name) as number[])!; flags[name] = body<FlagBody>(w)!.on; flagsAt[name] = foldAt(c.list[w].entry.at); }
 
   // settings: per field, the newest edit wins (what a later edit had seen first, then the later signed time, then the lower id); a 'sticky' field is true once any device said so.
   // WHY an unfitting field is skipped: a `label` written under a project's key means nothing there, and must not be able to change what the project reads.
@@ -152,7 +155,7 @@ export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: Rea
     title,
     titleSource: renamed ? 'renamed' : summary?.title ? 'summary' : null,
     summary: summary ? { title: summary.title, projectId: summary.projectId, projectName: summary.projectName, lastLineAt: summary.lastLineAt, lines: summary.lines, replyEndLines: summary.replyEndLines, model: summary.model } : null,
-    flags,
+    flags, flagsAt,
     segment: segment ? { segment: segment.segment, previousHead: segment.previousHead } : null,
     settings, settingsAt,
     waiting: c.waiting,

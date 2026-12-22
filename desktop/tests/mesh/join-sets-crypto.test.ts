@@ -143,11 +143,11 @@ describe('a join that cannot work is refused by name before anyone is asked', ()
     expect(r.prompts).toHaveLength(1);
     expect(r.N.result && r.N.result.ok).toBe(true);
   });
-  it('more companions than one device may admit (4): refused by name', () => {
+  it('a set of six joins: every other device comes along (one device may add as many as the set holds)', () => {
     const r = setup(makeSet(1, 'X'), makeSet(6, 'Y'));
     r.pipe();
-    expect(r.N.refusal?.why).toBe('too-many-companions');
-    expect(r.prompts).toHaveLength(0);
+    expect(r.N.refusal).toBeFalsy();
+    expect(r.N.result && r.N.result.ok).toBe(true);
   });
   it('a companion this set already knows (even a removed one) is refused: a removed device cannot come back through someone else\'s set', () => {
     const X = makeSet(2, 'X'); const Y = makeSet(2, 'Y');

@@ -12,8 +12,11 @@
 //
 // WHAT CHANGED FROM THE PROTOTYPE, and why (each is listed in the Phase 5 report):
 //  * Rule 2 (the roster replay: tenure, mutual removals, cycles) is NOT here. crypto/roster.ts (RosterVerifier) already settles which removals stand,
-//    the same on every device; decide takes its answer through `DecideRoster`. What decide keeps of rule 2 is what is about CHAT entries: an entry
-//    signed by a removed device is void unless it lies inside the cut-off, and a host entry only counts if some remaining device vouches for its head.
+//    the same on every device; decide takes its answer through `DecideRoster`.
+//  * A REMOVED DEVICE'S PAST (2026-12-22, replaces rule 2's cut-off and rule 3's "vouched for"): every chat entry it wrote that a member device holds
+//    counts, for ever. Removing an old laptop must not take away the titles and history of what was done on it. Nothing ever wrote the cut-off, so the
+//    old rule voided everything. What a removed device writes AFTERWARDS is stopped where it arrives: entries are only accepted from current devices.
+//  * The one thing removal changes here: a split never WAITS for a removed device (rule 5 below).
 //  * A removed device is never "re-added" under the same id (the roster refuses a second add of one key). Re-pairing makes a NEW device id, so the
 //    prototype's "readded" exception is gone.
 //  * Control entries cite only control entries (the real ControlLog writes `seen` from the control log alone), so there is one DAG here, not the
@@ -33,18 +36,6 @@ export const rootVersionId = (chat: string, root: string): string => sha(`youcod
 export const tailVersionId = (chat: string, takeover: string): string => sha(`youcoded-mesh/v1/version\0${chat}\0${takeover}\0tail`);
 
 // ---------------------------------------------------------------------------------------------------------------- the roster, as decide needs it
-/** What one device vouches that it holds for one chat, named in a removal's cut-off or in a witness (rule 2). */
-export interface CutHeld { lastEntry: string | null; backed: string[] }
-/** One EFFECTIVE removal (the roster has already settled which removals stand). `cutoff` is the remover's, `witnesses` are other devices' (valid ones only is NOT assumed: decide checks the signer). */
-export interface RemovalInfo {
-  id: string;
-  /** The removed device (hex). */
-  target: string;
-  /** The device that signed the removal (hex). */
-  by: string;
-  cutoff: Record<string, CutHeld>;
-  witnesses: Array<{ device: string; held: Record<string, CutHeld> }>;
-}
 export interface DecideRoster {
   /** Every device the roster introduced, member or removed (hex). */
   devices(): string[];
@@ -52,8 +43,6 @@ export interface DecideRoster {
   isKnown(device: string): boolean;
   /** Removed by an effective removal. */
   isRemoved(device: string): boolean;
-  /** Effective removals of this device. */
-  removalsOf(device: string): RemovalInfo[];
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the answer
@@ -67,7 +56,7 @@ export interface VersionInfo {
   candidates?: string[];
   /** Pending only: the host before the split, which a message typed here still goes to (rule 5). */
   lastKnownHost?: string | null;
-  /** The entries that DEFINE this version (rule 8): the first host entry of its line, one per branch it came from. A shown id is `rootVersionId(chat, one of these)`; if they are void the id disappears. */
+  /** The entries that DEFINE this version (rule 8): the first host entry of its line, one per branch it came from. A shown id is `rootVersionId(chat, one of these)`. */
   roots?: string[];
   /** An id that always names THIS branch, even for the main version (whose `id` is the chat id). A writer of `deleted` / `talk-only` names this, never the chat id (design 5.4 rule 13, review F2b). */
   stableId?: string;
@@ -113,12 +102,8 @@ export interface Decision {
   status: Record<string, 'host' | 'loser'>;
   entryVersion: Record<string, string>;
   relVoid: Record<string, string>;
-  /** Host entries whose signer was removed and that no remaining device vouches for (rule 3). */
-  unbacked: string[];
   /** Device -> member | removed, for every device the roster knows. */
   members: Record<string, 'member' | 'removed'>;
-  /** Entries signed by a removed device and outside its cut-off (rule 2). Not monotone: an unwitnessed entry can become valid later. */
-  void: string[];
   /** Entries held but not applied: the signer is not on the roster yet, or a cause is missing (rule 1). They apply as soon as that arrives. */
   parked: string[];
   /** 'none': no takeover entry is valid. 'pending': some version cannot be settled yet. 'settled': otherwise. */
@@ -129,7 +114,7 @@ export interface Decision {
   runtimeSessionId: string | null;
   /** Round 15, C-10: versions that stay live although another version of the chat was deleted (the deleter had not seen them). The list labels the row so it does not look like a ghost. */
   leftLive: string[];
-  /** The chat-list row: fold.ts's, with host / hostEntry / hostConflict taken from this decision and void or parked entries left out. */
+  /** The chat-list row: fold.ts's, with host / hostEntry / hostConflict taken from this decision and parked entries left out. */
   control: ChatControl;
 }
 /** Non-enumerable helpers for tests and the notice code (kept off the data so two decisions compare with plain equality). */
@@ -153,7 +138,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
   const distinct = new Map<string, ParsedEntry>();
   for (const e of entriesIn) if (!distinct.has(e.idHex)) distinct.set(e.idHex, e);
   const sorted = [...distinct.values()].sort(parseOrder);
-  const all = distinct; // every held entry, valid or not (used for roots and for parents that are void)
+  const all = distinct; // every held entry, ready or parked (used for roots and for parents that are not applied yet)
   const c: Closed = close(sorted);
   const dev = (e: ParsedEntry): string => e.entry.device.toString('hex');
   const before = (a: string, b: string): boolean => { const ia = c.index.get(a); const ib = c.index.get(b); return ia !== undefined && ib !== undefined && inPast(c, ia, ib); };
@@ -162,42 +147,9 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
   const ready = new Set<string>();
   for (const e of c.list) if (roster.isKnown(dev(e)) && e.seenHex.every((s) => ready.has(s))) ready.add(e.idHex);
 
-  // Rule 2 (the part about chat entries): the cut-off of a removal is the causal past of the `lastEntry` it names and that of every valid witness.
-  const pastOf = (id: string): Set<string> => {
-    const out = new Set<string>(); const i = c.index.get(id); if (i === undefined) return out;
-    out.add(id);
-    const row = c.anc[i];
-    for (let w = 0; w < row.length; w++) { const bits = row[w]; if (!bits) continue; for (let b = 0; b < 32; b++) if (bits & (1 << b)) out.add(c.list[(w << 5) | b].idHex); }
-    return out;
-  };
-  const witnessOk = (w: RemovalInfo['witnesses'][number], R: RemovalInfo): boolean => roster.isKnown(w.device) && w.device !== R.target && !roster.isRemoved(w.device);
-  const cutMemo = new Map<string, Set<string>>();
-  const cutSet = (R: RemovalInfo): Set<string> => {
-    const hit = cutMemo.get(R.id); if (hit) return hit;
-    const s = new Set<string>();
-    const heads = [R.cutoff[chat]?.lastEntry, ...R.witnesses.filter((w) => witnessOk(w, R)).map((w) => w.held[chat]?.lastEntry)];
-    for (const h of heads) if (h) for (const x of pastOf(h)) s.add(x);
-    cutMemo.set(R.id, s); return s;
-  };
-  const isVoid = (e: ParsedEntry): boolean => roster.removalsOf(dev(e)).some((R) => !cutSet(R).has(e.idHex));
-  const voidIds = new Set(sorted.filter(isVoid).map((e) => e.idHex));
-  const valid = (e: ParsedEntry): boolean => ready.has(e.idHex) && !voidIds.has(e.idHex);
-  let cv = c.list.filter(valid);
-
-  // Rule 3: a host entry signed by a removed device counts only if some remaining device vouches (in the cut-off or a witness) that it holds that
-  // entry's head lines. Only a device still in the set can vouch, since a removed device's copy is gone with it.
-  const backedBy = (R: RemovalInfo): Set<string> => {
-    const s = new Set<string>();
-    if (!roster.isRemoved(R.by)) for (const x of R.cutoff[chat]?.backed ?? []) s.add(x);
-    for (const w of R.witnesses) if (witnessOk(w, R)) for (const x of w.held[chat]?.backed ?? []) s.add(x);
-    return s;
-  };
-  const unbacked: string[] = [];
-  cv = cv.filter((e) => {
-    if (!isHost(e)) return true;
-    for (const R of roster.removalsOf(dev(e))) if (!backedBy(R).has(e.idHex)) { unbacked.push(e.idHex); return false; }
-    return true;
-  });
+  // Every ready entry counts, whether or not its writer has since been removed (see the header, "a removed device's past").
+  const valid = (e: ParsedEntry): boolean => ready.has(e.idHex);
+  const cv = c.list.filter(valid);
 
   // Rule 14: the latest entry of a kind; concurrent ones, the lower id.
   const latest = (es: ParsedEntry[]): ParsedEntry | null => {
@@ -209,7 +161,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
 
   // Rule 5: relations. Of several for one pair, the lowest id (every device agrees on which).
   // WHY a combine-basis relation is filtered hard (independent review F2, F3, F4, R7): it can absorb a copy, so it counts only when
-  //  * both claims it names are valid claims of this chat (in `cv`: current members, not void, backed) carrying a current-rule `combine`;
+  //  * both claims it names are claims of this chat that count (in `cv`) carrying a current-rule `combine`;
   //  * it is signed by the host of the LONGER claim (the one device that can have checked the shorter against its own copy), and says nothing impossible on the
   //    face of the two heads (equal counts need equal hashes; an empty copy is a prefix of nothing) -- acceptsCombineRelation;
   //  * the longer claim's device has not since claimed a SHORTER copy (a restore from an old backup): the winner no longer contains what it absorbed, so the
@@ -294,7 +246,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     for (const cl of clusters) {
       const excl = new Set([...cl.closure].filter((x) => count.get(x) === 1));
       const tops = [...excl].filter((x) => { const e = all.get(x); return (e ? parentsOf(e) : []).every((p) => !excl.has(p)); }).sort();
-      // last resort (a tip that is also an ancestor of another cluster's tip through a void entry): the winning host entry, unique but not stable
+      // last resort (a tip that is also an ancestor of another cluster's tip through a parked entry): the winning host entry, unique but not stable
       cl.branches = tops.length ? tops : [cl.host.idHex]; cl.minBranch = cl.branches[0]; cl.key = cl.minBranch;
     }
   };
@@ -309,7 +261,10 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     };
     if (M.length === 1) { const one: Cluster = { entries: [M[0]], host: M[0], losers: [], closure: new Set(), ...mkRoots([M[0]]) }; assignKeys([one]); return { clusters: [one], M }; }
     // Rule 5: every pair of tips needs a relation; until it has one the chat is pending.
-    for (let i = 0; i < M.length; i++) for (let j = i + 1; j < M.length; j++) if (!relOf(M[i].idHex, M[j].idHex)) {
+    // WHY not when either side's writer is removed: the relation is written by the device that wrote the longer side, and a removed device will never
+    // write one, so the chat would stay unsettled for ever. Both sides then stand as versions (nothing hidden); a relation written later still merges them.
+    const gone = (e: ParsedEntry): boolean => roster.isRemoved(hostDev(e));
+    for (let i = 0; i < M.length; i++) for (let j = i + 1; j < M.length; j++) if (!relOf(M[i].idHex, M[j].idHex) && !gone(M[i]) && !gone(M[j])) {
       const rest = Hs.filter((h) => !M.includes(h) && M.some((m) => parentsOf(m).includes(h.idHex)));
       const lk = latest(rest);
       return { pending: true, M, lastKnown: lk ? hostDev(lk) : null };
@@ -477,7 +432,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     const ver = entryVersion[E.idHex] ?? chat;
     // Rule 10c: `role` tells apart the two tails one device can owe for one takeover.
     const role = isLoser ? 'self' : 'parent';
-    // Rule 10: keyed by (takeover, owner, role); a removed device's own release counts only if inside its cut-off (void entries are already out of cv).
+    // Rule 10: keyed by (takeover, owner, role); another device may speak for an owner that is removed.
     const rs = releasedAll.filter((r) => { const b = r.body as ReleasedBody; return b.takeover === E.idHex && b.role === role && b.owner === owner && (dev(r) === owner || (owner !== null && roster.isRemoved(owner))); });
     let fate: TailInfo['fate']; let tv: string | null = null; let rel: ParsedEntry | null = null;
     if (!rs.length) fate = (E.body?.kind === 'takeover' && E.body.reason === 'chip' && !isLoser) ? 'none' : 'waiting';
@@ -513,7 +468,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     for (const es of byAuthor.values()) { const l = latest(es); if (l) loserSet.add(l.idHex); }
   }
   for (const E of hostEntries) {
-    // An absorbed entry the winner itself descends from (through a removed device's void takeover) owes no `self` tail: the lines it wrote are the winner's
+    // An absorbed entry the winner itself descends from (through another device's takeover) owes no `self` tail: the lines it wrote are the winner's
     // own chain, and what lies past each takeover point is already owed as a `parent` tail (independent review D9).
     const absorbedBy = relVoid.get(E.idHex); const winner = absorbedBy === undefined ? undefined : all.get(absorbedBy);
     const winnerDescends = winner !== undefined && hostAncestors(winner.idHex).has(E.idHex);
@@ -552,7 +507,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
   const anyTakeover = cv.some((e) => e.body?.kind === 'takeover');
   const anyPending = Object.values(versions).some((v) => v.pending);
 
-  // The chat-list row. Entries that are void or parked do not count; they stay in the causal order.
+  // The chat-list row. Parked entries do not count; they stay in the causal order.
   const ignore = new Set(sorted.filter((e) => !valid(e)).map((e) => e.idHex));
   const control = fold(chat, sorted, ignore);
   const mainV = versions[chat];
@@ -561,8 +516,7 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
   control.hostConflict = mainV.pending || Object.values(versions).filter((v) => !v.tail).length > 1;
 
   const out: Decision = {
-    chat, main: chat, versions, aliases, tails, status, entryVersion, relVoid: Object.fromEntries(relVoid), unbacked: unbacked.sort(), members,
-    void: [...voidIds].sort(), parked, takeover: anyPending ? 'pending' : anyTakeover ? 'settled' : 'none',
+    chat, main: chat, versions, aliases, tails, status, entryVersion, relVoid: Object.fromEntries(relVoid), members, parked, takeover: anyPending ? 'pending' : anyTakeover ? 'settled' : 'none',
     minAppVersion: fm.length ? Math.max(...fm) : null, runtimeSessionId: bound ? (bound.body as BoundBody).runtimeSessionId : null, leftLive, control,
   };
   Object.defineProperty(out, 'isReady', { value: (id: string) => ready.has(id), enumerable: false });

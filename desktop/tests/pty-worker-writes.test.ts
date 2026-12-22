@@ -140,6 +140,14 @@ describe('pty-worker handoff stop', () => {
     } finally { vi.clearAllTimers(); vi.useRealTimers(); }
   });
 
+  it('asked again with force, a program that ignored the first stop is killed outright', () => {
+    const { deliver, fakePty } = loadWorker();
+    deliver({ type: 'stop-for-handoff' });
+    deliver({ type: 'stop-for-handoff' });
+    deliver({ type: 'stop-for-handoff', force: true });
+    expect(fakePty.kill.mock.calls).toEqual([[], [process.platform === 'win32' ? undefined : 'SIGKILL']]);
+  });
+
   it('parent receipt wins if it arrives before the transport callback', () => {
     const { deliver, fakeProcess, exitPty } = loadWorker();
     deliver({ type: 'stop-for-handoff' });

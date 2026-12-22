@@ -46,7 +46,7 @@ import { openSecret, sealSecretTo } from './keygen';
 import { SET_SECRET_LENGTH } from './keys';
 import { MAX_ROSTER_ENTRIES, entryToValue, makeAddEntry, parseEntryValue, sanitizeDeviceName, sanitizePlatform, seenForNextEntry, verifyRosterLog, type RosterDevice, type RosterVerifier, type SignedEntry } from './roster';
 import { signApproval, verifyApproval } from './join-approval';
-import { MAX_ADMISSIONS_PER_SIGNER, MAX_KNOWN_KEYS, MAX_SET_DEVICES } from './limits';
+import { MAX_KNOWN_KEYS, MAX_SET_DEVICES } from './limits';
 
 // ---- product-format constants. The final code format is a PENDING product choice: change here only. ----
 /** 32 symbols = exactly 5 bits each. Excludes 0, 1, I and O (look-alikes); L stays because 1 and I are gone. */
@@ -231,7 +231,7 @@ export interface MergeDeclaration {
   counts: HoldingCounts | null;
 }
 /** Why a merge is refused before anything changes (named, never silent). */
-export type MergeRefusal = 'bad-roster' | 'not-in-own-set' | 'removed-device' | 'device-known' | 'same-set' | 'too-many-companions' | 'too-many-devices' | 'too-many-keys';
+export type MergeRefusal = 'bad-roster' | 'not-in-own-set' | 'removed-device' | 'device-known' | 'same-set' | 'too-many-devices' | 'too-many-keys';
 
 /** The devices of a roster that are members now (not removed), in a form a screen can show. */
 export const summarize = (v: RosterVerifier, only?: (d: RosterDevice) => boolean): DeviceSummary[] =>
@@ -541,8 +541,6 @@ export class Existing {
     if (x.removed.has(toHex(me))) return { code: 'removed-device', ...info };
     const known = new Set(x.knownDeviceIds());
     if (companions.some((d) => known.has(toHex(d.deviceId)))) return { code: 'device-known', ...info };
-    // WHY a cap of MAX_ADMISSIONS_PER_SIGNER: the joining device signs one `add` for each companion and the roster allows one signer that many admissions
-    if (companions.length > MAX_ADMISSIONS_PER_SIGNER) return { code: 'too-many-companions', ...info };
     const meActive = x.active().some((d) => d.deviceId.equals(me));
     if (have + companions.length + (meActive ? 0 : 1) > MAX_SET_DEVICES) return { code: 'too-many-devices', ...info };
     if (x.knownDeviceIds().length + companions.length + (meActive || known.has(toHex(me)) ? 0 : 1) > MAX_KNOWN_KEYS) return { code: 'too-many-keys', ...info };
@@ -592,15 +590,14 @@ export class Existing {
       // WHY heads only: `seen` cites this device's own latest entry plus the current heads, never every id,
       // so the entry stays small however long the roster is (it used to break past 1024 entries).
       const add = already ? null : makeAddEntry(this.#id, { name: p.name, platform: p.platform, signKey: p.signKey, agreeKey: p.agreeKey }, seenForNextEntry(this.#state.roster, this.#id.deviceId), this.#now());
-      // WHY (third review, serious 2): an add the roster would void (set full at MAX_SET_DEVICES, this device already admitted its MAX_ADMISSIONS_PER_SIGNER,
-      // too many keys) must not be handed to a new device as if it had worked. verifyRosterLog throws for the arrival limits and marks the rest void.
+      // WHY (third review, serious 2): an add the roster would void (set full at MAX_SET_DEVICES, too many keys) must not be handed to a new device as if it had worked. verifyRosterLog throws for the arrival limits and marks the rest void.
       if (add) {
         let probe: ReturnType<typeof verifyRosterLog> | null = null;
         try { probe = verifyRosterLog([...this.#state.roster, add]); } catch (e) {
           // only the limits matter here; any other fault in this device's own roster is what N's own checks are for
-          if (e instanceof MeshCryptoError && /admission quota|too many device keys/.test(e.message)) throw e;
+          if (e instanceof MeshCryptoError && /too many device keys/.test(e.message)) throw e;
         }
-        if (probe?.facts.get(toHex(add.id))?.void) throw new MeshCryptoError('bad-roster', 'set full or admission limit reached');
+        if (probe?.facts.get(toHex(add.id))?.void) throw new MeshCryptoError('bad-roster', 'set full');
       }
       const secrets: { [gen: string]: CborValue } = {};
       for (const [g, S] of this.#state.secrets) secrets[String(g)] = sealSecretTo(p.agreeKey, this.#state.setId, g, S, this.#id.deviceId, devId);

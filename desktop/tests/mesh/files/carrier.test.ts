@@ -420,20 +420,10 @@ describe('crash safety: no half-applied state, nothing lost', () => {
   }, 180_000);
 });
 
-describe('SyncTransport shape (what the engine sees)', () => {
-  it('push and pull return the engine\'s result shapes and history lists the versions', async () => {
-    const w = new FilesWorld(['A', 'B']); await w.all(); await w.quiesce(); const a = w.devs.get('A')!;
-    w.write('A', 'f.txt', 'x\n');
-    const pr = await a.transport.push(a.space);
-    expect(pr.commit).toMatch(/^[0-9a-f]{40}$/); expect(pr.pushed).toBe(true); expect(pr.oversize).toEqual([]);
-    const pl = await a.transport.pull(a.space); expect(pl).toMatchObject({ updated: false, conflictCopies: [] });
-    expect((await a.transport.history(a.space)).length).toBeGreaterThan(0);
-    expect(await a.transport.hasRemote(a.space)).toBe(true);
-    await a.transport.setRemote(); // ignored
-  }, 120_000);
+describe('repair and logging', () => {
   it('repair keeps working with the carrier', async () => {
     const w = await pair(); const a = w.devs.get('A')!;
-    await a.transport.repair(a.space);
+    await a.project.repair();
     w.write('A', 'later.txt', 'x\n'); expect(await w.quiesce()).not.toBeNull(); expect(w.read('B', 'later.txt')).toBe('x\n');
   }, 120_000);
   it('no log line carries file contents', async () => {

@@ -265,7 +265,7 @@ function checkShape(e: SignedEntry): ParsedBody | null {
 /**
  * Check an entry that arrived (from a frame, a peer's answer or the disk) and say what it is. The signer must be on the roster NOW (`signKeyFor` gives its
  * public key, or null for a device that is not in the set); a bad signature or a body that does not read is refused by name. Nothing is thrown quietly.
- * Phase 5 adds the rule "an entry by a removed device is void unless inside the cut-off"; that is a fold decision on stored entries, not a refusal here.
+ * An entry a removed device wrote before its removal still counts (decide.ts, "a removed device's past"), so it is not refused here.
  */
 export function openEntry(raw: Uint8Array, signKeyFor: (device: Buffer) => Buffer | null | undefined): { entry: SignedEntry; body: ParsedBody | null } {
   let entry: SignedEntry;

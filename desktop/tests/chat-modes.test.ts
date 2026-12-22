@@ -7,7 +7,7 @@ import path from 'node:path';
 // the open chat's ids come from the session layer; each test names them
 let keys: { conversationId: string; meshChat: string | null; watched: boolean } = { conversationId: 'c1', meshChat: null, watched: false };
 let meshSettings: Record<string, string | boolean> | null = null;
-vi.mock('../src/main/ipc/session', () => ({ chatKeysFor: async () => keys }));
+vi.mock('../src/main/ipc/session', () => ({ chatKeysFor: async () => keys, meshMoveHold: () => null }));
 vi.mock('../src/main/mesh/active', () => ({ activeMeshUi: () => (meshSettings ? { settingsOf: async () => meshSettings } : null) }));
 
 import { modesChannels } from '../src/main/ipc/modes';

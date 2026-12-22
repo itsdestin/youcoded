@@ -10,7 +10,7 @@ import { IPC } from '../../shared/backend-contract';
 import { atomicWrite } from '../atomic-write';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { chatModesOf, deviceModes as readDevice, setChatModes, type ChatModes } from '../chat-modes';
-import { chatKeysFor } from './session';
+import { chatKeysFor, meshMoveHold } from './session';
 import { activeMeshUi } from '../mesh/active';
 import { reportFailure } from '../report-failure';
 
@@ -60,6 +60,8 @@ export const modesChannels: MainChannelDef[] = [
         try { current = { ...current, ...JSON.parse(await fs.promises.readFile(modesPath(), 'utf-8')) }; } catch { /* no file yet */ }
         // WHY the tab id is taken out first: it names the chat the change was made in; the device file keeps only the values (the "last choice" a new chat starts from).
         const { sessionId, ...values } = (payload ?? {}) as { sessionId?: unknown } & ChatModes;
+        // WHY refused while the chat is moving (rebuild step 3): effort and Fast mode go with it; null is this channel's existing "not saved"
+        if (typeof sessionId === 'string' && (values.effort !== undefined || values.fast !== undefined) && meshMoveHold(sessionId)) return null;
         const merged = { ...current, ...values };
         await fs.promises.mkdir(path.dirname(modesPath()), { recursive: true });
         await atomicWrite(modesPath(), JSON.stringify(merged));

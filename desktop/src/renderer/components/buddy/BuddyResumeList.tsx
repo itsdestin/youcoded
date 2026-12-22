@@ -7,6 +7,7 @@ import { runLeaseTakeoverGate } from '../../state/resume-lease-gate';
 import { takeoverDialogCopy, type TakeoverDialogPhase } from '../takeover-dialog-copy';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { RESUMING_CLAUDE, RESUMING_NATIVE } from '../../../shared/session-title';
+import { elsewhereChat } from '../mesh/resume-elsewhere';
 
 /** The subset of session.browse()'s row this list reads. The full shape lives
  *  on ResumeBrowser; restating only what is used keeps the two from coupling. */
@@ -170,11 +171,13 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
       });
       if (!info) { setResuming(null); return; }
       onResumed(info.id);
-    } catch {
+    } catch (error) {
+      // WHY: another device has this chat (the start gate). The main window opens it there, or says that device is off, the same as for any resume.
+      if (elsewhereChat(error)) { await window.claude.buddy.openMain({ resume: s.sessionId }); onCancel(); return; }
       setError("Couldn't resume this conversation.");
       setResuming(null);
     }
-  }, [rowChoice, askTakeover, defaultDangerous, onResumed]);
+  }, [rowChoice, askTakeover, defaultDangerous, onResumed, onCancel]);
 
   // ── The inline takeover ask. Replaces main's modal; same words. ────────────
   if (takeover) {

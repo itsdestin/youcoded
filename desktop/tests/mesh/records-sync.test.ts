@@ -17,6 +17,8 @@ afterEach(async () => { told.length = 0; for (const k of Object.keys(sides)) { s
 
 const SESSION = '1c9a3e52-6c1e-4f0a-9d57-3a1c2e4b7f11';
 const CHAT = `claude-code:${SESSION}`;
+/** The file a device placed a chat in under a fresh name ("device:chat" -> session id), as a takeover does. */
+const placedHere: Record<string, string> = {};
 const REPO = (n: string): string => `repo-${n}`;
 
 /** One device's side of the app: its own Personal folder, its own conversation records, a bridge to its service. Two devices share one process, so each edit is announced only to the bridge of the device making it. */
@@ -31,7 +33,7 @@ function attach(name: string, svc: RecordsMesh): void {
   const store = sides[name]?.store ?? createConversationStore(path.join(personal, 'Conversations'));
   const side = { personal, tags: createTagRegistry(path.join(personal, 'Tags')), store, wrote: 0, stop: () => undefined as void, ready: Promise.resolve(), modes: sides[name]?.modes ?? {} };
   // counts the entries this device really made (a value the Mesh already held writes none): the no-echo guard
-  const counted: RecordsMesh = { ...svc, settingsOf: (k) => svc.settingsOf(k), recordSettings: () => svc.recordSettings(), chatSettings: () => svc.chatSettings(), onRecordChange: (cb) => svc.onRecordChange(cb), flagsOf: (c) => svc.flagsOf(c), flagChat: (c, n, o) => svc.flagChat(c, n, o), knowsChat: (c) => svc.knowsChat(c),
+  const counted: RecordsMesh = { ...svc, settingsOf: (k) => svc.settingsOf(k), recordSettings: () => svc.recordSettings(), chatSettings: () => svc.chatSettings(), onRecordChange: (cb) => svc.onRecordChange(cb), flagsOf: (c) => svc.flagsOf(c), flagTimesOf: (c) => (svc as Required<RecordsMesh>).flagTimesOf(c), flagChat: (c, n, o, at) => svc.flagChat(c, n, o, at), knowsChat: (c) => svc.knowsChat(c), placedSessionOf: (c) => placedHere[`${name}:${c}`] ?? null, holdsChatFile: (c) => `${name}:${c}` in placedHere || (svc as Required<RecordsMesh>).holdsChatFile(c),
     settingTimesOf: (k) => svc.settingTimesOf(k), setSetting: async (k, f, v, at, keep) => { const r = await svc.setSetting(k, f, v, at, keep); if (r) side.wrote++; return r; } };
   const b = startRecordsBridge(counted, { refreshed: (what, detail) => { told.push({ name, what, detail }); }, personalRoot: () => personal, store: () => store, localChanges: (fn: (c: RecordChange) => void) => onLocalRecordChange((c) => { if (current === name) fn(c); }),
     // each device keeps its own chat settings (two devices share one process, so the app's real file would be shared)
@@ -246,8 +248,9 @@ describe('effort and Fast mode of a chat', () => {
   }, 180_000);
   it('tags a chat already carried here are written to the log once at the next start, never over what the log already says, and never twice', async () => {
     await withChat();
-    await sides.A.store.setFlag('claude', SESSION, 'tag:work', true); await sides.A.store.setFlag('claude', SESSION, 'tag:old', true); await sides.A.store.setFlag('claude', SESSION, 'tag:off', false);
-    await W.devs.B.svc.flagChat(CHAT, 'tag:old', false);                 // another device already took "old" off: that stands
+    const before = '2026-01-01T00:00:00.000Z';   // (set long ago: the test's Mesh clock runs behind the real one that stamps records)
+    await sides.A.store.setFlag('claude', SESSION, 'tag:work', true, before); await sides.A.store.setFlag('claude', SESSION, 'tag:old', true, before); await sides.A.store.setFlag('claude', SESSION, 'tag:off', false, before);
+    await W.devs.B.svc.flagChat(CHAT, 'tag:old', false);                 // another device took "old" off later: that stands
     await W.until(async () => (await W.devs.A.svc.flagsOf(CHAT))['tag:old'] === false, 'A sees the other device take the tag off', 20_000);
     await W.stop('A'); await reboot('A');
     await W.until(async () => (await W.devs.B.svc.flagsOf(CHAT))['tag:work'] === true, 'the tag reaches the log everywhere', 30_000);
@@ -301,4 +304,91 @@ describe('the person\'s own text comes out of the Mesh exactly as it went in', (
     expect(sides.A.wrote).toBe(0); expect(sides.B.wrote).toBe(0);   // (each start makes a fresh side that counts what the import writes: nothing)
     expect((await sides.A.store.get('claude', SESSION))?.note).toBe(note);
   }, 300_000);
+});
+
+// files.md bug 3: pin, complete and tags used to be laid over the list only, so a device that started running the chat showed its own old record.
+describe('pin, complete and tags are written into the chat\'s record', () => {
+  const PLACED = '7d1b0c44-2a5e-4a1f-8a39-6b0e1f2c9d55';
+  const flagsIn = async (n: string, id = SESSION): Promise<Record<string, boolean>> => Object.fromEntries(Object.entries((await sides[n].store.get('claude', id))?.flags ?? {}).map(([k, v]) => [k, v.value]));
+
+  it('arrive in the other device\'s record, on and off, also the file the chat was placed in; a chat with no record gets none', async () => {
+    await twoDevices();
+    await sides.B.store.setTitle('claude', SESSION, 'Plans');
+    placedHere[`B:${CHAT}`] = PLACED;
+    const other = 'claude-code:2d9a3e52-6c1e-4f0a-9d57-3a1c2e4b7f22';
+    await W.devs.A.svc.flagChat(other, 'priority', true);
+    for (const f of ['priority', 'complete', 'tag:tag_a']) await W.devs.A.svc.flagChat(CHAT, f, true);
+    const hasAll = async (id?: string): Promise<boolean> => { const f = await flagsIn('B', id); return f.priority === true && f.complete === true && f['tag:tag_a'] === true; };
+    await W.until(() => hasAll(), 'B records them', 30_000);
+    await W.until(() => hasAll(PLACED), 'B records them on the placed file', 30_000);
+    expect(await sides.B.store.get('claude', other.slice('claude-code:'.length))).toBeNull();
+    await W.devs.A.svc.flagChat(CHAT, 'complete', false);
+    await W.until(async () => (await flagsIn('B')).complete === false && (await flagsIn('B', PLACED)).complete === false, 'un-complete arrives', 30_000);
+    expect((await flagsIn('B')).priority).toBe(true);
+    delete placedHere[`B:${CHAT}`];
+  }, 120_000);
+
+  it('set while the other device was off are in its record after it starts', async () => {
+    await twoDevices();
+    await sides.B.store.setTitle('claude', SESSION, 'Plans');
+    await W.stop('B');
+    await W.devs.A.svc.flagChat(CHAT, 'tag:tag_b', true);
+    await reboot('B');
+    await W.until(async () => (await flagsIn('B'))['tag:tag_b'] === true, 'B records the tag', 60_000);
+  }, 180_000);
+
+  it('a pin or a tag this device had before the Mesh goes to the other device once', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both devices know both devices', 60_000);
+    attach('A', A.svc); await sides.A.ready;
+    await A.svc.flagChat(CHAT, 'seen', true);   // the Mesh knows the chat
+    await sides.A.store.setFlag('claude', SESSION, 'priority', true); await sides.A.store.setFlag('claude', SESSION, 'tag:tag_c', true);
+    attach('A', A.svc); await sides.A.ready;
+    expect(await A.svc.flagsOf(CHAT)).toMatchObject({ priority: true, 'tag:tag_c': true });
+  }, 180_000);
+});
+
+describe('effort and Fast chosen before the other devices knew the chat (files.md bug 7)', () => {
+  it('are sent once the Mesh knows the chat, without a restart', async () => {
+    await twoDevices();
+    sides.A.modes[SESSION] = { effort: 'high', fast: true };   // as adoptChatModes leaves them: saved, never announced
+    await W.devs.A.svc.flagChat(CHAT, 'seen', true);
+    await W.until(() => sides.B.modes[SESSION]?.effort === 'high' && sides.B.modes[SESSION]?.fast === true, 'B has them', 30_000);
+  }, 120_000);
+});
+
+describe('a newer value on this device is not undone by an older one from the Mesh', () => {
+  it('a pin, a tag and a note changed here without the Mesh being told are kept and sent', async () => {
+    await twoDevices();
+    await sides.B.store.setTitle('claude', SESSION, 'Plans');
+    await W.devs.A.svc.flagChat(CHAT, 'priority', true); await W.devs.A.svc.flagChat(CHAT, 'tag:tag_a', true); await W.devs.A.svc.setSetting(CHAT, 'note', 'old note');
+    const rec = async () => (await sides.B.store.get('claude', SESSION))!;
+    await W.until(async () => (await rec()).flags.priority?.value === true && (await rec()).flags['tag:tag_a']?.value === true && (await rec()).note === 'old note', 'B has them', 30_000);
+    // the record keeps the time the value was set, not the time it arrived (else it would pass for newer than a later change made elsewhere)
+    const t = await W.devs.B.svc.flagTimesOf(CHAT);
+    expect(Date.parse((await rec()).flags.priority.updatedAt)).toBe(t.priority);
+    const later = new Date(t.priority + 60_000).toISOString();
+    await sides.B.store.setFlag('claude', SESSION, 'priority', false, later);
+    await sides.B.store.setFlag('claude', SESSION, 'tag:tag_a', false, later);
+    await sides.B.store.setNote('claude', SESSION, 'new note', later);
+    await W.devs.A.svc.flagChat(CHAT, 'complete', true);   // something else changes: B looks at the chat again
+    await W.until(async () => { const f = await W.devs.A.svc.flagsOf(CHAT); return f.priority === false && f['tag:tag_a'] === false && (await W.devs.A.svc.settingsOf(CHAT)).note === 'new note' && (await rec()).flags.complete?.value === true; }, 'the newer values reach A', 30_000);
+    expect((await rec()).flags.priority.value).toBe(false); expect((await rec()).note).toBe('new note');
+  }, 180_000);
+
+  it('tags that arrived before the chat had a file here are written when the file appears', async () => {
+    await twoDevices();
+    const put = (dir: string, text: string): void => { const d = path.join(dir, '-synthetic-project'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, `${SESSION}.jsonl`), Buffer.concat([cc.user(text, { sessionId: SESSION }), cc.block('m1', 'end_turn', 'text', { sessionId: SESSION }), cc.turnDuration()])); };
+    put(W.devs.A.claudeDir, 'the chat, as A runs it'); await W.devs.A.svc.chatFeedPoke();
+    await W.until(async () => W.devs.A.svc.knowsChat(CHAT), 'A lists the chat', 30_000);
+    await W.devs.A.svc.flagChat(CHAT, 'tag:tag_c', true);
+    await W.until(async () => (await W.devs.B.svc.flagsOf(CHAT))['tag:tag_c'] === true, 'the tag reaches B', 30_000);
+    await W.elapse(30_000, 5_000);
+    expect(await sides.B.store.get('claude', SESSION)).toBeNull();
+    put(W.devs.B.claudeDir, 'a different copy of it');   // (so B neither claims it nor writes anything about it)
+    await W.devs.B.svc.chatFeedPoke();
+    await W.until(async () => (await sides.B.store.get('claude', SESSION))?.flags['tag:tag_c']?.value === true, 'B records the tag', 30_000);
+  }, 180_000);
 });

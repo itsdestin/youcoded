@@ -28,6 +28,14 @@ describe('busy()', () => {
     q.noteSend(S, 'send-2');
     expect(q.busy(S, Date.now() + 60_000).reply).toBe(false);      // a send that never produced a line is not a reply forever
   });
+  it('a message the queue shows as unconfirmed keeps the chat from moving however long it is, until the person dismisses it', () => {
+    const r = new SessionRecords(); r.begin(S);
+    const queue = (items: unknown[]) => r.note(S, 'session:live', { sessionId: S, kind: 'queue', queue: items, paused: false, pending: { waiting: 0, delivered: items.length } });
+    queue([{ queueId: 'q1', content: 'hi', timestamp: 1, status: 'uncertain' }]);
+    expect(r.busy(S, Date.now() + 3_600_000)).toEqual({ reply: false, waiting: true });
+    queue([]);
+    expect(r.busy(S, Date.now() + 3_600_000)).toEqual({ reply: false, waiting: false });
+  });
   it('a message waiting to be sent (queued behind a card or pop-up) is "waiting", whether or not anything is working', () => {
     const r = new SessionRecords(); r.begin(S);
     r.setLiveSource(() => ({ queued: ['one'] }));

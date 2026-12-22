@@ -192,10 +192,10 @@ describe('pin and complete of a chat that runs on another device', () => {
     const [row] = mergeMeshRows([], facts);
     expect(row.flags).toEqual({ priority: true, complete: true });
   });
-  it('a chat this device also has a file for takes the shared pin and complete over its own stale record', () => {
+  it('a chat this device has a file for shows its own record (arriving changes are written into it, mesh-records-bridge.ts)', () => {
     const facts = chatFacts([chat('c1', PHONE, {}, { flags: { complete: false, priority: true } })], on(PHONE));
     const [row] = mergeMeshRows([{ ...past('c1'), flags: { complete: true } }], facts);
-    expect(row.flags).toEqual({ complete: false, priority: true });
+    expect(row.flags).toEqual({ complete: true });
   });
   it("a chat this device runs keeps its own record's flags", () => {
     const facts = chatFacts([chat('c1', SELF, { writer: SELF, mine: true, heldBy: [] }, { flags: { complete: true } })], on());
@@ -206,9 +206,9 @@ describe('pin and complete of a chat that runs on another device', () => {
 
 describe('tags travel with the chat', () => {
   const past = (id: string, over: Partial<PastSession> = {}): PastSession => ({ sessionId: id, name: id, projectSlug: 'p', projectPath: '/home/x/p', lastModified: 1, size: 10, provider: 'claude', ...over });
-  it("another device's tags show on the row as tag ids, never inside flags; a tag taken off there is gone here", () => {
+  it("another device's tags show on the row of a chat only it holds, as tag ids, never inside flags", () => {
     const facts = chatFacts([chat('a', PHONE, {}, { flags: { priority: true, 'tag:work': true, 'tag:old': false } })], on());
-    const row = mergeMeshRows([past('a', { tags: ['old', 'mine'] })], facts)[0];
+    const row = mergeMeshRows([], facts)[0];
     expect(row.tags).toEqual(['work']);
     expect(row.flags).toEqual({ priority: true });
     const only = mergeMeshRows([], chatFacts([chat('far', PHONE, { state: 'not-copied-yet' }, { flags: { 'tag:work': true } })], on())).find((r) => r.sessionId === 'far')!;

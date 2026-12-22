@@ -31,6 +31,8 @@ export interface WatchSource { close(): Promise<void> }
 
 export interface ProjectWatcherOptions {
   root: string;
+  /** Folders (relative to the root) that are not watched, beside the usual ones. */
+  ignoredDirs?: ReadonlySet<string>;
   /** One round: snapshot local edits, send them, merge what arrived. */
   pump: () => Promise<RoundResult | undefined | void>;
   /** Quiet time after the last change before a round starts (default 1 s). */
@@ -249,7 +251,7 @@ function chokidarSource(o: ProjectWatcherOptions): (root: string, h: WatchHandle
     const budget = o.budget ?? 50_000; const seen = new Set<string>(); let scanning = true; let over = false;
     const watcher = chokidar.watch(root, {
       ignored: (p: string, stats?: fs.Stats) => {
-        if (isOutOfWatchScope(root, new Set(), p, stats)) return true;
+        if (isOutOfWatchScope(root, o.ignoredDirs ?? new Set(), p, stats)) return true;
         if (scanning && stats && !seen.has(p)) { if (seen.size >= budget) { over = true; return true; } seen.add(p); }
         return false;
       },

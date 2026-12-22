@@ -804,10 +804,12 @@ export class SessionManager extends EventEmitter {
     const pending = this.handoffStops.get(id);
     if (pending) return pending.promise;
     const session = this.sessions.get(id);
-    if (!session?.worker || session.info.provider !== 'claude' || this.handoffStopping.has(id)) {
+    if (!session?.worker || session.info.provider !== 'claude') {
       return Promise.resolve({ status: 'unknown' });
     }
     const worker = session.worker;
+    // WHY (mesh move rebuild, step 3): an earlier ask timed out and the program is still not proven gone. Asking again FORCES it; a chat is handed to another device only after the exit is proven.
+    const force = this.handoffStopping.has(id);
     if (!session.spawnSent) {
       // WHY: 'spawn' was never sent (launch gate or control prepare still pending), so no terminal exists and the
       // worker will never report an exit. Waiting would only time out as 'unknown' and wrongly block the
@@ -832,7 +834,7 @@ export class SessionManager extends EventEmitter {
     });
     this.handoffStops.set(id, { worker, promise, finish });
     try {
-      worker.send({ type: 'stop-for-handoff' }, (error) => {
+      worker.send({ type: 'stop-for-handoff', ...(force ? { force: true } : {}) }, (error) => {
         if (error) finish({ status: 'unknown' });
       });
     } catch {

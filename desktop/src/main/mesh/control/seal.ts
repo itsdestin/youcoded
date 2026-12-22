@@ -33,5 +33,5 @@ export function sealOf(entries: readonly ParsedEntry[], lease: string, exclude?:
 /** The seal of the lease that hosts the chat's main version now (null while the host is pending or unknown, or the current host has not sealed). */
 export function currentSeal(entries: readonly ParsedEntry[], d: Decision): SealInfo | null {
   const lease = d.versions[d.main]?.hostEntry ?? null;
-  return lease ? sealOf(entries, lease, new Set([...d.void, ...d.parked])) : null;
+  return lease ? sealOf(entries, lease, new Set(d.parked)) : null;
 }
