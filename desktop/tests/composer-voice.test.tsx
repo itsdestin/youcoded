@@ -2,7 +2,6 @@
 // Dictation inside the message box: it belongs to the chat it was started in, and unsettled words
 // never stick. The voice bridge is the phone kind (no sendAudio), so no microphone is involved.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';
