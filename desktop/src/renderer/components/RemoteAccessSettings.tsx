@@ -75,7 +75,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
   const {
     config, tailscale, clients, status, loading, newPassword, setNewPassword: onSetNewPassword, passwordStatus, copied,
     showSetupQR, setShowSetupQR: onSetShowSetupQR, showAddDevice, setShowAddDevice: onSetShowAddDevice,
-    enableError, setupStatus, setupError, setupCheck, saveNotices,
+    enableError, setupStatus, setupError, setupDetails, setupCheck, saveNotices,
     toggleEnabled: onToggleEnabled, setKeepAwake: onSetKeepAwake, setPassword: onSetPassword,
     runSetup: onRunSetup, cancelSetup: onCancelSetup, confirmSetup: onConfirmSetup,
     unpairDevice: onUnpairDevice, copyLink: onCopyLink,
@@ -181,7 +181,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                         </p>
 
                         {/* Setup-in-motion is tested BEFORE ready, or the ready branch hides the end-of-setup result. */}
-                        {setupStatus !== 'idle' ? renderSetupProgress(setupStatus, setupError, setupCheck, onRunSetup, onReportIssue, onCancelSetup, onConfirmSetup)
+                        {setupStatus !== 'idle' ? renderSetupProgress(setupStatus, setupError, setupCheck, onRunSetup, onReportIssue, onCancelSetup, onConfirmSetup, { tailscale, details: setupDetails })
                           : tailscale?.installed && tailscale.url && config?.hasPassword ? (
                           showSetupQR ? (
                             <div className="mt-2">
@@ -398,7 +398,7 @@ export default function RemoteAccessSettings({ open: settingsOpen, onReportIssue
                             onClick={onRunSetup}
                             disabled={setupStatus === 'installing' || setupStatus === 'authenticating'}
                           >
-                            {setupStatus === 'installing' ? 'Installing...' : setupStatus === 'authenticating' ? 'Authenticating...' : 'Install Tailscale'}
+                            {setupStatus === 'installing' ? 'Installing...' : setupStatus === 'authenticating' ? 'Authenticating...' : tailscale?.canInstall === false ? 'How to install Tailscale' : 'Install Tailscale'}
                           </Button>
                         </div>
                       )}

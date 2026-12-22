@@ -8,6 +8,21 @@ export interface TailscaleInfo {
   ip: string | null;
   hostname: string | null;
   url: string | null;
+  /** False: the app has no installer to run on this computer. Absent: assume it has. */
+  canInstall?: boolean;
+}
+
+/** Where the app cannot install Tailscale: send the person to get it, then look again. */
+function TailscaleByHand({ onCheckAgain }: { onCheckAgain: () => void }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-2xs text-fg-2">YouCoded can&apos;t install Tailscale on this computer. Install it from Tailscale&apos;s website, then check again.</p>
+      <Button className="w-full" onClick={() => (window as any).claude.openExternal('https://tailscale.com/download')}>
+        Download Tailscale
+      </Button>
+      <Button variant="secondary" className="w-full" onClick={onCheckAgain}>Check again</Button>
+    </div>
+  );
 }
 
 /** What the server reports, not what settings say. No other device has been contacted. */
@@ -95,8 +110,12 @@ export function renderSetupProgress(
   onReportIssue: () => void,
   onCancelSetup: () => void,
   onConfirmSetup: () => void,
+  extra: { tailscale?: TailscaleInfo | null; details?: string } = {},
 ) {
   if (setupStatus === 'confirm') {
+    if (extra.tailscale && !extra.tailscale.installed && extra.tailscale.canInstall === false) {
+      return <TailscaleByHand onCheckAgain={onConfirmSetup} />;
+    }
     return (
       <div className="space-y-2">
         <p className="text-3xs text-fg-2 text-center">This will download and install Tailscale (~50MB) for secure remote access.</p>
@@ -138,12 +157,13 @@ export function renderSetupProgress(
   }
   if (setupStatus === 'error') {
     return setupError ? (
-      <ErrorState mode="recoverable" message={plainReason(setupError)} onRetry={onRunSetup} variant="inline" />
+      <ErrorState mode="recoverable" message={plainReason(setupError)} details={extra.details} onRetry={onRunSetup} variant="inline" />
     ) : (
       <ErrorState
         mode="general"
         title="Unable to set up remote access."
-        explainer="The installer didn't say why. Diagnose sends the log to Claude to find out."
+        explainer="We don't know why yet. Diagnose sends the log to Claude to find out."
+        details={extra.details}
         onReportBug={onReportIssue}
         onDiagnose={onReportIssue}
       />

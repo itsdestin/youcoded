@@ -45,6 +45,7 @@ export function useRemoteAccess(open: boolean) {
   const [copied, setCopied] = useState(false);
   const [setupStatus, setSetupStatus] = useState<SetupStatus>('idle');
   const [setupError, setSetupError] = useState('');
+  const [setupDetails, setSetupDetails] = useState<string | undefined>();
   const [setupCheck, setSetupCheck] = useState<SetupCheck | null>(null);
   const [enableError, setEnableError] = useState('');
   const { toggleEnabled: handleToggleEnabled, setKeepAwake: handleSetKeepAwake, enabledNotice, keepAwakeNotice } = useRemoteSaves(open, config, setConfig, setEnableError);
@@ -58,6 +59,7 @@ export function useRemoteAccess(open: boolean) {
     // Reset on open, so an old setup result is not shown.
     setSetupStatus('idle');
     setSetupError('');
+    setSetupDetails(undefined);
     setSetupCheck(null);
     const claude = (window as any).claude;
     if (!claude?.remote) { setLoading(false); return; }
@@ -113,6 +115,7 @@ export function useRemoteAccess(open: boolean) {
   const handleRunSetup = useCallback(() => {
     setSetupStatus('confirm');
     setSetupError('');
+    setSetupDetails(undefined);
     setSetupCheck(null);
   }, []);
 
@@ -140,19 +143,28 @@ export function useRemoteAccess(open: boolean) {
   }, []);
 
   const handleConfirmSetup = useCallback(async () => {
+    const fail = (error: string, details?: string) => {
+      setSetupError(error);
+      setSetupDetails(details);
+      setSetupStatus('error');
+    };
     try {
+      // "Check again" where the app cannot install: show that it is looking.
+      if (tailscale?.canInstall === false) setSetupStatus('checking');
       const check = await (window as any).claude.remote.detectTailscale();
       if (check?.installed) {
         // Already installed: skip to auth. Sign in and Turn on use this path, so no install confirm.
         setSetupStatus('authenticating');
         setTailscale(check);
         const auth = await (window as any).claude.remote.authTailscale();
-        if (auth?.error) {
-          setSetupError(String(auth.error));
-          setSetupStatus('error');
-          return;
-        }
+        if (auth?.error) return fail(String(auth.error), auth.details);
         await runSetupCheck();
+        return;
+      }
+      // Still not there: back to the download instructions.
+      if (check?.canInstall === false) {
+        setTailscale(check);
+        setSetupStatus('confirm');
         return;
       }
 
@@ -161,22 +173,16 @@ export function useRemoteAccess(open: boolean) {
       if (result?.success) {
         setSetupStatus('authenticating');
         const auth = await (window as any).claude.remote.authTailscale();
-        if (auth?.error) {
-          setSetupError(String(auth.error));
-          setSetupStatus('error');
-          return;
-        }
+        if (auth?.error) return fail(String(auth.error), auth.details);
         await runSetupCheck();
       } else {
         // No fallback reason: empty shows the general error with Report bug / Diagnose.
-        setSetupError(result?.error ? String(result.error) : '');
-        setSetupStatus('error');
+        fail(result?.error ? String(result.error) : '', result?.details);
       }
     } catch (err) {
-      setSetupError(String(err));
-      setSetupStatus('error');
+      fail('', String(err));
     }
-  }, [runSetupCheck]);
+  }, [runSetupCheck, tailscale]);
 
   useEffect(() => {
     // Subscribe too: a bind failure happens once, seconds after launch.
@@ -206,7 +212,7 @@ export function useRemoteAccess(open: boolean) {
 
   return {
     config, tailscale, clients, status: remoteStatus, loading, newPassword, setNewPassword, passwordStatus, copied,
-    showSetupQR, setShowSetupQR, showAddDevice, setShowAddDevice, enableError, setupStatus, setupError, setupCheck,
+    showSetupQR, setShowSetupQR, showAddDevice, setShowAddDevice, enableError, setupStatus, setupError, setupDetails, setupCheck,
     saveNotices: { enabled: enabledNotice, keepAwake: keepAwakeNotice, password: passwordFailed ? <FieldError as="p">Couldn't set the password.</FieldError> : null },
     toggleEnabled: handleToggleEnabled, setKeepAwake: handleSetKeepAwake, setPassword: handleSetPassword,
     runSetup: handleRunSetup, cancelSetup: handleCancelSetup, confirmSetup: handleConfirmSetup,
