@@ -61,8 +61,9 @@ export function errorCardCopy(kind: string | null | undefined, code: string | nu
     const [line, ...rest] = words.split('\n');
     return { line, details: rest.join('\n') || null, actions: ['switch-model', 'try-again'] };
   }
-  if (code === 'engine-stopped') return plain('The local engine keeps crashing.', ['switch-model', 'restart-engine']);
-  if (code === 'engine-start') return plain("The local engine couldn't start.", ['switch-model', 'restart-engine']);
+  // Why it crashed or would not start is unknown, so Report bug stays.
+  if (code === 'engine-stopped') return plain('The local engine keeps crashing.', ['switch-model', 'report-bug', 'restart-engine']);
+  if (code === 'engine-start') return plain("The local engine couldn't start.", ['switch-model', 'report-bug', 'restart-engine']);
   if (code === 'no-answer') return plain(`${who} didn't answer. The app tried twice.`, ['switch-model', 'try-again']);
   switch (kind) {
     case 'temporary': {
