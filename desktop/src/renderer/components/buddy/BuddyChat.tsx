@@ -155,7 +155,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   return (
     <ArtifactProvider store={artifactStore}>
       <CompactSurfaceContext.Provider value={compactSurface}>
-      <div className="buddy-chat-shell relative h-screen overflow-hidden">
+      <div className="buddy-chat-shell relative h-screen overflow-hidden" data-chat-drop>
         <div ref={headerRef} className="buddy-chat-header">
           <div className="header-bar">
             <SessionStrip

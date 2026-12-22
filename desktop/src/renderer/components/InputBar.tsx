@@ -1008,19 +1008,19 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // counter absorbs the enter/leave pairs each child fires mid-drag.
   const [fileDragOver, setFileDragOver] = useState(false);
   const fileDragDepth = useRef(0);
-  const carriesFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
-  const handleDragEnter = useCallback((e: React.DragEvent) => {
+  const carriesFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+  const handleDragEnter = useCallback((e: DragEvent) => {
     if (!carriesFiles(e)) return;
     fileDragDepth.current += 1;
     setFileDragOver(true);
   }, []);
-  const handleDragLeave = useCallback((e: React.DragEvent) => {
+  const handleDragLeave = useCallback((e: DragEvent) => {
     if (!carriesFiles(e)) return;
     fileDragDepth.current = Math.max(0, fileDragDepth.current - 1);
     if (fileDragDepth.current === 0) setFileDragOver(false);
   }, []);
 
-  const handleDrop = useCallback((e: React.DragEvent) => {
+  const handleDrop = useCallback((e: DragEvent) => {
     // Dragged text is the text box's to insert.
     if (!carriesFiles(e)) return;
     e.preventDefault();
@@ -1029,7 +1029,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // WHY: Electron removed File.path, so on desktop a dropped file's path comes from the preload's
     // webUtils bridge (dialog.pathForFile). A remote page has no such bridge and no paths: it uploads, below.
     const pathForFile = window.claude?.dialog?.pathForFile;
-    const files = Array.from(e.dataTransfer.files);
+    const files = Array.from(e.dataTransfer?.files ?? []);
     const paths = files
       .map((f) => (pathForFile ? pathForFile(f) : (f as any).path) as string)
       .filter(Boolean);
@@ -1047,8 +1047,26 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     })();
   }, [addFiles, sessionId]);
 
-  const handleDragOver = useCallback((e: React.DragEvent) => {
+  const handleDragOver = useCallback((e: DragEvent) => {
     if (carriesFiles(e)) e.preventDefault();
+  }, []);
+
+  // WHY listeners on the whole chat area ([data-chat-drop]), not the box alone: a file let go over the conversation
+  // did nothing, and in a browser opened the file in place of the app.
+  const dragRef = useRef({ handleDrop, handleDragOver, handleDragEnter, handleDragLeave, off: false });
+  dragRef.current = { handleDrop, handleDragOver, handleDragEnter, handleDragLeave, off: view === 'terminal' && !minimal };
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar) return;
+    const area = bar.closest<HTMLElement>('[data-chat-drop]') ?? bar;
+    // The desktop terminal view hides the box, so a file taken there would attach out of sight.
+    const listeners = (['drop', 'dragover', 'dragenter', 'dragleave'] as const).map((type) => {
+      const name = ({ drop: 'handleDrop', dragover: 'handleDragOver', dragenter: 'handleDragEnter', dragleave: 'handleDragLeave' } as const)[type];
+      const listener = (e: DragEvent) => { if (!dragRef.current.off) dragRef.current[name](e); };
+      area.addEventListener(type, listener);
+      return () => area.removeEventListener(type, listener);
+    });
+    return () => listeners.forEach((remove) => remove());
   }, []);
 
   textRef.current = text;
@@ -1059,10 +1077,6 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // `relative` holds the file-drag highlight below.
       ref={barRef}
       className="input-bar-container relative shrink-0 select-none"
-      onDrop={handleDrop}
-      onDragOver={handleDragOver}
-      onDragEnter={handleDragEnter}
-      onDragLeave={handleDragLeave}
     >
       {/* The session-tab drop highlight's own look (SessionDropZone.tsx): dashed accent
           outline over a faint accent tint. No label — the drop needs no words here. */}

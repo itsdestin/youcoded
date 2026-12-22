@@ -2055,6 +2055,7 @@ function AppInner() {
           stacking contexts trap z-index. */}
       <div
         className="flex-1 flex flex-col overflow-hidden relative"
+        data-chat-drop // a file dropped anywhere here goes to the message box (InputBar)
         // WHY not on a phone: each phone page has a solid base, so the chat stays drawn behind and a swipe-away reveals it.
         hidden={!phoneLayout && (activeView === 'marketplace' || activeView === 'library')}
         // Under a screen with a transparent floating-chrome sheet, this column would show through, so globals.css hides it

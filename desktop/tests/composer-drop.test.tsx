@@ -43,6 +43,16 @@ describe('dropping on the message box', () => {
     expect(screen.getByText('1-photo.png')).toBeInTheDocument();
   });
 
+  it('takes a file dropped on the conversation, not only on the box', async () => {
+    dialog.pathForFile = (f: File) => `/home/u/${f.name}`;
+    render(<div data-chat-drop><p>conversation</p>{composer('drop-area')}</div>);
+    const drag = fileDrag([new File(['x'], 'notes.md')]);
+    // Cancelled, or a browser would open the file and leave the app.
+    expect(fireEvent.dragOver(screen.getByText('conversation'), drag)).toBe(false);
+    await act(async () => { fireEvent.drop(screen.getByText('conversation'), drag); });
+    expect(screen.getByText('notes.md')).toBeInTheDocument();
+  });
+
   it('leaves dragged text to the text box', () => {
     render(composer('drop-text'));
     const text = { dataTransfer: { types: ['text/plain'], files: [] } };
