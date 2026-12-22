@@ -49,11 +49,11 @@ describe('placing side files', () => {
     await carry(a, b, CC_CHAT);
     const at = (h: Home, f: string): string => path.join(h.projects, PROJECT, CC_ID, f);
     fs.appendFileSync(at(a, 'subagents/agent-a1.jsonl'), '{"a":2}\n');                 // grown there
-    fs.writeFileSync(at(b, 'tool-results/toolu_01.txt'), 'long result, then ours');   // longer here
+    fs.writeFileSync(at(b, 'tool-results/toolu_01.txt'), 'our own, different result');   // longer here
     fs.writeFileSync(at(a, 'subagents/agent-a1.meta.json'), '{"agentType":"y"}');     // changed there
     const r = await carry(a, b, CC_CHAT, { aside });
     expect(read(at(b, 'subagents/agent-a1.jsonl'))).toBe('{"a":1}\n{"a":2}\n');
-    expect(read(at(b, 'tool-results/toolu_01.txt'))).toBe('long result, then ours');
+    expect(read(at(b, 'tool-results/toolu_01.txt'))).toBe('our own, different result');
     expect(read(at(b, 'subagents/agent-a1.meta.json'))).toBe('{"agentType":"x"}');
     expect(r.aside.sort()).toEqual(['side/subagents/agent-a1.meta.json', 'side/tool-results/toolu_01.txt']);
     expect(all(aside).map((n) => read(path.join(aside, n))).sort()).toEqual(['long result', '{"agentType":"y"}']);
