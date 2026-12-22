@@ -220,8 +220,18 @@ export class McpConnection {
   }
 
   async callTool(name: string, args: unknown, signal: AbortSignal): Promise<ToolCallResult> {
-    // Before sending, so a call is never run twice.
-    await this.revive();
+    // Before sending, so a call is never run twice. Stop must not wait out a slow restart.
+    let stopWaiting: (() => void) | undefined;
+    await Promise.race([
+      this.revive(),
+      new Promise<void>((resolve) => {
+        stopWaiting = resolve;
+        signal.addEventListener('abort', stopWaiting, { once: true });
+        if (signal.aborted) resolve();
+      }),
+    ]);
+    signal.removeEventListener('abort', stopWaiting!);
+    if (signal.aborted) return { text: `Call to "${name}" on ${this.server.label} was cancelled.`, isError: true };
     if (!this.client || this.state !== 'ready') {
       return { text: `${this.server.label} is not connected.`, isError: true };
     }

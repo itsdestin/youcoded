@@ -37,6 +37,22 @@ describe('McpConnection', () => {
     expect(conn.state).toBe('ready');
   });
 
+  it('Stop works while the dead server is still being started again', async () => {
+    const clients: any[] = [];
+    const conn = createConnection(server, { clientFactory: () => {
+      const c = fakeClient(clients.length ? { connect: vi.fn(() => new Promise<void>(() => {})) } : {});
+      clients.push(c); return c as any;
+    } });
+    await conn.connect();
+    clients[0].onclose();
+    const stop = new AbortController();
+    const call = conn.callTool('search', {}, stop.signal);
+    stop.abort();
+    const r = await call;
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('cancelled');
+  }, 3_000);
+
   it('a server that will not come back says so and is not started on every later call', async () => {
     const clients: any[] = [];
     const conn = createConnection(server, { clientFactory: () => {
