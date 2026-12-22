@@ -62,3 +62,12 @@ describe('Installing Claude Code', () => {
     expect(api.cancelAuth).toHaveBeenCalled();
   });
 });
+
+describe('after a sign-in found no internet', () => {
+  it('the free local-model page still offers its button', async () => {
+    await mount(state({ lastError: 'No internet', lastErrorOffline: true }));
+    fireEvent.click(screen.getByText('Free, on this computer'));
+    expect(screen.getByRole('button', { name: 'Use a local model' })).toBeTruthy();
+    expect(screen.queryByText(/No internet connection/)).toBeNull();
+  });
+});
