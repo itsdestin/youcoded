@@ -180,25 +180,27 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       if (lastTier !== 'device') player.prime?.();
       await stopping;
       resumed = false;
+      // Every way out below that reads nothing lets go of the output woken above, or it stays open with nothing on it.
+      const refuse = (error: string) => { player.stop(); set({ ...IDLE, phase: 'failed', key, sessionId, error }); };
       let list = sentencesOf(text);
-      if (list.length === 0) { set({ ...IDLE, phase: 'failed', key, sessionId, error: 'There is nothing to read.' }); return; }
+      if (list.length === 0) { refuse('There is nothing to read.'); return; }
       let prefs: ReadAloudSettings;
-      try { prefs = await deps.prefs.get(); } catch (e) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `Reading aloud could not start: ${(e as Error).message}` }); return; }
+      try { prefs = await deps.prefs.get(); } catch (e) { refuse(`Reading aloud could not start: ${(e as Error).message}`); return; }
       if (override) prefs = { ...prefs, ...override };
       ownVoice = prefs.basicVoice ?? BASIC_DEFAULT_VOICE; basicVoice = ownVoice; deviceVoice = prefs.deviceVoice; speed = clampSpeed(prefs.speed);
       // The device voice needs nothing from the computer (and works with it unreachable), so only ask otherwise.
       let st: TtsStatus | null = null;
       if (prefs.mode !== 'device') {
-        try { st = await bridge.status(); } catch (e) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `Reading aloud could not start: ${(e as Error).message}` }); return; }
+        try { st = await bridge.status(); } catch (e) { refuse(`Reading aloud could not start: ${(e as Error).message}`); return; }
       }
       route = prefs.mode === 'device' ? 'device' : effectiveTier(prefs.mode, st?.defaultTier ?? 'device');
       lastTier = route;
       if (route === 'device') {
         player.stop(); // nothing of ours will play: let go of the output woken above
         const ds = await device.status();
-        if (!ds.available) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `${ds.reason ?? 'This device has no voice the app can use.'} ${CHOOSE_ANOTHER}` }); return; }
+        if (!ds.available) { refuse(`${ds.reason ?? 'This device has no voice the app can use.'} ${CHOOSE_ANOTHER}`); return; }
       } else if (route === 'cloud') {
-        if (!st!.cloud.ready) { set({ ...IDLE, phase: 'failed', key, sessionId, error: st!.cloud.reason }); return; }
+        if (!st!.cloud.ready) { refuse(st!.cloud.reason); return; }
       } else {
         // The YouCoded basic voice runs on the computer.
         // The voice follows the message's language; a sample is always the pressed voice; "not sure" is their own.
@@ -210,10 +212,11 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
         const stateOf = (l: BasicLang) => (l === 'en' ? st!.basic : st!.basicLangs?.[l] ?? st!.basic);
         const which = stateOf(lang);
         // A notice, not the device voice: this device cannot run the saved voice.
-        if (!which) { set({ ...IDLE, phase: 'failed', key, sessionId, error: NO_BASIC_HERE }); return; }
-        if (which.state === 'unavailable') { set({ ...IDLE, phase: 'failed', key, sessionId, error: which.reason }); return; }
+        if (!which) { refuse(NO_BASIC_HERE); return; }
+        if (which.state === 'unavailable') { refuse(which.reason); return; }
         if (which.state !== 'ready') {
           pending = { key, sessionId, sentences: list, asWritten }; sentences = list;
+          player.stop(); // Download is its own tap and wakes it again
           set({ ...IDLE, phase: 'offer', key, sessionId, offer: { engine: 'basic', lang, sizeMb: which.state === 'needs-download' ? which.sizeMb : lang === 'en' ? BASIC_VOICE_DOWNLOAD_MB : BASIC_PACK_MB, instead: lang !== own && stateOf(own)?.state === 'ready' ? ownVoice : null } });
           // Already on its way (asked for before the card was closed): no second offer, show that download.
           if (which.state !== 'needs-download') await self.download();

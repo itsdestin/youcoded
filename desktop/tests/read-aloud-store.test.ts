@@ -169,6 +169,15 @@ describe('the read-aloud store', () => {
     expect(t.played).toHaveLength(0);
   });
 
+  it('lets go of the woken sound output when nothing is going to be read', async () => {
+    for (const st of [status({ basic: { state: 'needs-download', sizeMb: 64 } }), status({ basic: { state: 'unavailable', reason: 'no' } }), status({ defaultTier: 'device' })]) {
+      const t = setup(st, undefined, st.defaultTier === 'device' ? { prefs: { mode: 'cloud' } } : {});
+      await t.store.start('m1', 'One.');
+      expect(t.store.get().phase).not.toBe('reading');
+      expect((t.player.stop as any).mock.invocationCallOrder.at(-1)).toBeGreaterThan((t.player.prime as any).mock.invocationCallOrder.at(-1));
+    }
+  });
+
   it('wakes the sound output inside the tap, after ending the reading before it and before anything is awaited', async () => {
     const t = setup(status());
     const first = t.store.start('m1', 'One.');
