@@ -496,3 +496,29 @@ describe('scanOpenTable', () => {
     expect(scanOpenTable('| a |\n| not a delimiter |\n')).toBeNull();
   });
 });
+
+// A spaced-out list holds blank lines, which used to mean one parse of the whole list per update.
+describe('a spaced-out list while it streams', () => {
+  const steps = Array.from({ length: 4 }, (_, i) => `${i + 9}. **Step** number ${i} with words\n\n   \`\`\`ts\n   const a = ${i};\n\n   b();\n   \`\`\`\n\n`).join('');
+  const bullets = Array.from({ length: 4 }, (_, i) => `- point ${i} goes here\n\n  and more of it\n  - child\n\n`).join('');
+  const leaves = ['1. one\n\n2. two\n\n10. ten\n\n   ten more\n\n  not deep enough\n\nend\n', '- a b\n\n- c d\n\n* e f\n\nx\n', '- a b\n\n  [x]: /u\n\n- - -\n\n- y\n'];
+
+  it.each([steps, bullets, ...leaves])('splits exactly as a whole parse would, at every character', (md) => {
+    let state: MarkdownBlocks | null = null;
+    for (let n = 1; n <= md.length; n++) {
+      state = splitMarkdownBlocks(md.slice(0, n), state);
+      expect(pieceForest(state), `prefix ${JSON.stringify(md.slice(0, n))}`).toEqual(forest(md.slice(0, n)));
+    }
+  });
+
+  it.each([steps, bullets])('is not re-parsed for words and lines that stay inside it', (md) => {
+    let state: MarkdownBlocks | null = null;
+    parsed.chars = 0;
+    let whole = 0;
+    for (const prefix of prefixesOf(tokenDeltas(md.repeat(6)))) {
+      whole += prefix.length;
+      state = splitMarkdownBlocks(prefix, state);
+    }
+    expect(parsed.chars).toBeLessThan(whole / 4);
+  });
+});

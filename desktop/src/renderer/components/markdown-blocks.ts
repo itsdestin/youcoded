@@ -235,10 +235,31 @@ function completesFenceOpener(last: string, text: string): boolean {
 }
 
 /**
+ * Whether the appended text cannot leave the list that `last` is: every line it touches is blank, indented as
+ * deep as the current item, or the next item. A spaced-out list holds blank lines, so without this it is
+ * re-parsed per word on top of being drawn.
+ */
+function stillInsideList(last: Piece, text: string): boolean {
+  const first = /^([-+*]|\d{1,9}([.)])) {1,4}(?:\*\*)?[A-Za-z]/.exec(last.text);
+  if (!first || last.blocks.length !== 1 || last.blocks[0].kind !== 'other' || text.includes('\r')) return false;
+  const marker = first[2] ? `\\d{1,9}\\${first[2]}` : `\\${first[1]}`;
+  const item = new RegExp(`^${marker} {1,4}(?:\\*\\*)?[A-Za-z]`);
+  let offset = 0; // where the current item's text starts
+  for (const m of last.text.matchAll(new RegExp(`(?:^|\\n)(${marker} {1,4})`, 'g'))) offset = m[1].length;
+  for (const line of text.slice(lineStart(text, last.text.length)).split('\n')) {
+    if (line.trim() === '') continue;
+    const next = item.test(line) && new RegExp(`^${marker} {1,4}`).exec(line);
+    if (next) offset = next[0].length;
+    else if (/^ */.exec(line)![0].length < offset) return false;
+  }
+  return true;
+}
+
+/**
  * The previous pieces with only the LAST one grown by the appended text, or null
  * when the tail must be parsed. Safe when:
  *  - an open top-level fence: no appended line could close it;
- *  - otherwise: no blank line and no line that could start a definition or HTML.
+ *  - otherwise: no blank line (or a list the new lines stay inside) and no line that could start a definition or HTML.
  * Either way the piece's first line must be final (`startIsFinal`).
  */
 function extendLastPiece(prev: MarkdownBlocks, content: string): MarkdownBlocks | null {
@@ -252,7 +273,7 @@ function extendLastPiece(prev: MarkdownBlocks, content: string): MarkdownBlocks 
     // Lines of the fence before the old text's last line were already checked.
     const from = Math.max(last.fenceBody, lineStart(text, Math.max(0, last.text.length - 1)));
     if (FENCE_CLOSE_LINE.test(text.slice(from))) return null;
-  } else if (hasBlankLine(text) || mayHoldDefinitionOrHtml(text)) {
+  } else if ((hasBlankLine(text) && !stillInsideList(last, text)) || mayHoldDefinitionOrHtml(text)) {
     return null;
   } else if (completesFenceOpener(last.text, text)) {
     // One parse per fence, so the piece records where the code starts.
