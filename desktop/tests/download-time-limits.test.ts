@@ -47,3 +47,15 @@ describe('download time limits', () => {
     for (const c of calls) expect(c.signal, c.url).toBeInstanceOf(AbortSignal);
   });
 });
+
+describe('integrations list', () => {
+  it('is still listed offline from an old cached copy after a restart', async () => {
+    const online = { version: '1', integrations: [{ slug: 'x', status: 'available' }] };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(online))));
+    await new IntegrationInstaller().listCatalog();
+    vi.useFakeTimers({ now: Date.now() + 48 * 3600_000, toFake: ['Date'] });
+    stubFetch();
+    await expect(new IntegrationInstaller().listCatalog()).resolves.toEqual(online);
+    vi.useRealTimers();
+  });
+});

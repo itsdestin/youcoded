@@ -581,9 +581,6 @@ export function registerIpcHandlers(
       }
     },
   });
-  // Drop any stale cached integrations index so the new schema fields
-  // (iconUrl, platforms, plugin setup) are picked up on first read.
-  integrationInstaller.invalidateCatalogCache();
 
   // Forward session-created to the owning window. Deferred via nextTick so
   // the SESSION_CREATE IPC handler can run assignSession first — otherwise

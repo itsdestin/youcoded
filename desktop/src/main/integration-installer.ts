@@ -73,13 +73,6 @@ export class IntegrationInstaller {
     }
   }
 
-  // Bust the cache — used after a cross-version schema bump so old cached
-  // entries without the new fields (iconUrl, platforms, plugin setup type)
-  // don't linger for 24h.
-  invalidateCatalogCache(): void {
-    try { fs.rmSync(INTEGRATIONS_CACHE, { force: true }); } catch { /* ignore */ }
-  }
-
   // Manifest = ~/.claude/integrations.json. Single source of truth for which
   // integrations are installed/connected on this machine. Atomic rewrites.
   readManifest(): Record<string, IntegrationState> {

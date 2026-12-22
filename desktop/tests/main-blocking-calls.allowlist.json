@@ -274,7 +274,6 @@
     {"file": "hook-relay.ts", "fn": "HookRelay.stop", "call": "fs.unlinkSync", "count": 1},
     {"file": "integration-installer.ts", "fn": "IntegrationInstaller.constructor", "call": "fs.existsSync", "count": 1},
     {"file": "integration-installer.ts", "fn": "IntegrationInstaller.constructor", "call": "fs.mkdirSync", "count": 1},
-    {"file": "integration-installer.ts", "fn": "IntegrationInstaller.invalidateCatalogCache", "call": "fs.rmSync", "count": 1},
     {"file": "integration-installer.ts", "fn": "IntegrationInstaller.readCache", "call": "fs.readFileSync", "count": 1},
     {"file": "integration-installer.ts", "fn": "IntegrationInstaller.writeCache", "call": "fs.writeFileSync", "count": 1},
     {"file": "ipc-handlers.ts", "fn": "nativeTranscriptExists", "call": "fs.existsSync", "count": 1},
