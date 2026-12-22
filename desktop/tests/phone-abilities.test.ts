@@ -91,7 +91,7 @@ describe('skills:update from a phone', () => {
 });
 
 describe('rate, vote, comment, report and the install count from a phone, as the owner', () => {
-  it('the write channels reach the owner\'s signed-in client; config, cache and the file viewer stay refused', async () => {
+  it('the write channels reach the owner\'s signed-in client; config and the file viewer stay refused', async () => {
     const client: any = {
       postRating: vi.fn(async () => ({ ok: true })), deleteRating: vi.fn(async () => ({ ok: true })),
       setThumb: vi.fn(async () => ({ vote: 1, thumbs_up: 3, thumbs_down: 0, extra: 'dropped' })), getThumb: vi.fn(async () => ({ vote: 0, thumbs_up: 3, thumbs_down: 0 })),
@@ -114,7 +114,7 @@ describe('rate, vote, comment, report and the install count from a phone, as the
     expect(client.postReport).toHaveBeenCalledWith({ rating_user_id: 'u', rating_plugin_id: 'p', reason: 'spam' });
     expect(await phone('marketplace:install', { pluginId: 'p' })).toMatchObject({ reply: true });
     expect(client.postInstall).toHaveBeenCalledWith('p');
-    for (const name of ['marketplace:invalidate-cache', 'marketplace:read-component']) {
+    for (const name of ['marketplace:read-component']) {
       expect(await phone(name, {}), name).toEqual(refusalOf(name));
     }
   });
@@ -342,7 +342,7 @@ describe('native sessions from a phone: remote access is identical to the deskto
   });
   it('only that one capability changed in the handshake', () => {
     const c: any = authOkMessage({ deviceId: 'd' }).capabilities;
-    expect(c).toMatchObject({ nativeWindows: false, openInOs: false, openExternal: false, git: false, themePictures: false, themeRigs: false, terminalScreenRead: false, buddy: false, projectWrites: false, contentSearch: false, sessionRecord: true, nativeSessions: true });
+    expect(c).toMatchObject({ nativeWindows: false, openInOs: false, openExternal: false, git: false, themePictures: false, themeRigs: false, buddy: false, projectWrites: false, contentSearch: false, sessionRecord: true, nativeSessions: true });
   });
 });
 

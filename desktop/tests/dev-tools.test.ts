@@ -1,5 +1,5 @@
 // dev-tools — the pure pieces of the bug-report / feature-request flow: the
-// diagnostics block, workspace classification, issue body and log truncation, log
+// diagnostics block, issue body, log
 // redaction and the prefilled GitHub URL. These run against the real fs, os and
 // child_process; the handler logic that needs those faked lives in
 // dev-tools-handlers.test.ts (a vi.mock is file-wide).
@@ -7,11 +7,9 @@ import { describe, it, expect } from 'vitest';
 import {
   buildIssueBody,
   buildPrefillUrl,
-  classifyExistingWorkspace,
   formatDiagnosticsBlock,
   gatherDiagnostics,
   redactLog,
-  smartTruncateLog,
 } from '../src/main/dev-tools';
 
 // Covers the bug-report environment-snapshot block:
@@ -105,33 +103,6 @@ describe('gatherDiagnostics integration', () => {
   }, 30_000); // 30s budget — 9 probes × 5s timeout each, mostly parallel
 });
 
-describe('classifyExistingWorkspace', () => {
-  it('treats https:// remote as the workspace', () => {
-    expect(classifyExistingWorkspace('https://github.com/itsdestin/youcoded-dev'))
-      .toBe('workspace');
-    expect(classifyExistingWorkspace('https://github.com/itsdestin/youcoded-dev.git'))
-      .toBe('workspace');
-    expect(classifyExistingWorkspace('https://github.com/itsdestin/youcoded-dev/'))
-      .toBe('workspace');
-  });
-
-  it('treats git@ remote as the workspace', () => {
-    expect(classifyExistingWorkspace('git@github.com:itsdestin/youcoded-dev.git'))
-      .toBe('workspace');
-  });
-
-  it('treats unrelated remote as wrong-remote', () => {
-    expect(classifyExistingWorkspace('https://github.com/someone-else/youcoded-dev'))
-      .toBe('wrong-remote');
-    expect(classifyExistingWorkspace('https://github.com/itsdestin/some-other-repo'))
-      .toBe('wrong-remote');
-  });
-
-  it('treats empty string (no remote) as not-git', () => {
-    expect(classifyExistingWorkspace('')).toBe('not-git');
-  });
-});
-
 describe('buildIssueBody', () => {
   it('builds a bug body with the log details block', () => {
     const out = buildIssueBody({
@@ -165,22 +136,6 @@ describe('buildIssueBody', () => {
     expect(out).toContain('Add dark mode for the input bar.');
     expect(out).not.toContain('<details>');
     expect(out).not.toContain('should not appear');
-  });
-});
-
-describe('smartTruncateLog', () => {
-  it('returns the input unchanged when under the line limit', () => {
-    const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`).join('\n');
-    expect(smartTruncateLog(lines, 50)).toBe(lines);
-  });
-
-  it('keeps the last N lines and prepends an omission marker', () => {
-    const lines = Array.from({ length: 200 }, (_, i) => `line ${i}`).join('\n');
-    const out = smartTruncateLog(lines, 50);
-    const outLines = out.split('\n');
-    expect(outLines[0]).toBe('… (150 earlier lines omitted)');
-    expect(outLines.at(-1)).toBe('line 199');
-    expect(outLines.length).toBe(51); // marker + 50 kept lines
   });
 });
 

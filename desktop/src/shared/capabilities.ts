@@ -30,13 +30,6 @@ export interface Capabilities {
   themePictures: boolean;
   /** Animated theme mascots (rigs) draw inline. They fetch theme-asset:// files at draw time. */
   themeRigs: boolean;
-  /** How the terminal receives its bytes: 'text' = pty:output strings (what a computer sends to a window or a phone),
-   *  'raw-bytes' = pty:raw-bytes (the old Kotlin Android runtime; no host sends it since the 2026-10-14 rebuild, when the
-   *  Android app began running this backend and receiving 'text'). Waiting for the wrong one draws a blank terminal. */
-  terminalTransport: 'text' | 'raw-bytes';
-  /** The terminal's screen text can be read on this device (the "is Claude stuck?" check). A screen watching a
-   *  computer has no buffer of its own; the computer reports attention instead. */
-  terminalScreenRead: boolean;
   /** The app's own assistant engine (native sessions, local models, provider keys) can be started and used from this screen.
    *  A model picker offers native models only when this is true. A phone watching a computer gets true from a computer with the
    *  engine on (one-core R6-1): the session runs on the computer, the phone only drives it. */
@@ -98,8 +91,6 @@ export const DESKTOP_WINDOW_CAPABILITIES: Capabilities = {
   git: true,
   themePictures: true,
   themeRigs: true,
-  terminalTransport: 'text',
-  terminalScreenRead: true,
   nativeSessions: true,
   chatgptAccount: true,
   buddy: true,
@@ -125,8 +116,6 @@ export const REMOTE_SCREEN_CAPABILITIES: Capabilities = {
   git: false,
   themePictures: false,
   themeRigs: false,
-  terminalTransport: 'text',
-  terminalScreenRead: false,
   // FALSE on purpose, like sessionRecord: a computer older than R6-1 says nothing and cannot run a native session for a phone. A
   // current host says true in its handshake (remote-server.ts authOkMessage), never by this default.
   nativeSessions: false,
@@ -159,8 +148,6 @@ export const ANDROID_LOCAL_CAPABILITIES: Capabilities = {
   git: true,
   themePictures: true,
   themeRigs: false,
-  terminalTransport: 'text',
-  terminalScreenRead: true,
   nativeSessions: true,
   chatgptAccount: true,
   buddy: false,
@@ -186,8 +173,6 @@ export const IOS_LOCAL_CAPABILITIES: Capabilities = {
   git: false,
   themePictures: true,
   themeRigs: false,
-  terminalTransport: 'text',
-  terminalScreenRead: false,
   nativeSessions: true,
   chatgptAccount: true,
   buddy: false,
@@ -213,7 +198,7 @@ export function normalizeCapabilities(raw: unknown): Capabilities {
   if (raw && typeof raw === 'object') {
     for (const k of KEYS) {
       const v = (raw as Record<string, unknown>)[k];
-      if (k === 'terminalTransport' ? (v === 'text' || v === 'raw-bytes') : typeof v === 'boolean') out[k] = v;
+      if (typeof v === 'boolean') out[k] = v;
     }
   }
   return out as unknown as Capabilities;

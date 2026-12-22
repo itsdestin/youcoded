@@ -1119,12 +1119,12 @@ cap is gone). `BashOutput` reads new output since the last look (or lists this c
 `KillShell` stops one. The finished result always arrives on its own.
 
 - **`ShellRegistry` (`harness/shell-registry.ts`) is the one owner of every such run; the HOST
-  owns its lifetime.** One per session id in `NativeSessionHost.shellRegistries`, handed to the
+  owns its lifetime.** One per session id in `HostedShells` (`harness/hosted-shells.ts`), handed to the
   `HarnessSession` as `opts.shells` → `ToolContext.shells`. Why host-owned and not session-owned:
   a remote takeover and the session-exit backstop destroy the session but must leave its commands
   running (D2 — the conversation is still open, elsewhere); those runs still need an owner that
   can kill them at app quit and re-attach them if the same conversation is resumed in this process.
-  <!-- verify: {"path": "youcoded/desktop/src/main/harness/native-session-host.ts", "contains": "shellRegistries"} -->
+  <!-- verify: {"path": "youcoded/desktop/src/main/harness/hosted-shells.ts", "contains": "registries"} -->
 - **Honest family kill, foreground too.** Every Bash child is spawned in its own process group
   (`spawnDetached`); a kill is `SIGTERM` to the group then `SIGKILL` after 2 s (`killTree`),
   `taskkill /PID <pid> /T /F` on Windows. Escape used to kill only the outer bash and orphan a

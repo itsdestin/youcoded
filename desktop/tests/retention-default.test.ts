@@ -22,11 +22,15 @@ afterEach(() => {
 const settingsPath = () => path.join(tmpHome, '.claude', 'settings.json');
 
 async function seed() {
-  const mod = await import('../src/main/retention-default');
-  return mod.seedCleanupPeriodDefault();
+  const { seedCleanupPeriodInto } = await import('../src/main/retention-default');
+  const { mutateSettings } = await import('../src/main/claude-settings');
+  // One locked read/write of settings.json, as the launch chores run it.
+  let result!: ReturnType<typeof seedCleanupPeriodInto>;
+  await mutateSettings((settings) => { result = seedCleanupPeriodInto(settings); });
+  return result;
 }
 
-describe('seedCleanupPeriodDefault', () => {
+describe('seedCleanupPeriodInto', () => {
   it('writes the default when settings.json does not exist', async () => {
     const r = await seed();
     expect(r.changed).toBe(true);

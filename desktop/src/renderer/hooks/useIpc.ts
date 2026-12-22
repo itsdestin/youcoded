@@ -14,21 +14,7 @@ export function usePtyOutput(
   useEffect(() => {
     if (!sessionId) return;
 
-    // Use per-session channel if available (avoids N+1 callback amplification)
-    const claude = window.claude as any;
-    if (claude?.on?.ptyOutputForSession) {
-      return claude.on.ptyOutputForSession(sessionId, (data: string) => cbRef.current(data));
-    }
-
-    // Fallback: global channel with client-side filter
-    const handler = window.claude.on.ptyOutput((sid, data) => {
-      if (sid === sessionId) {
-        cbRef.current(data);
-      }
-    });
-
-    return () => {
-      window.claude.off('pty:output', handler);
-    };
+    // Per-session channel: a global listener per terminal would run every callback for every chunk.
+    return window.claude.on.ptyOutputForSession(sessionId, (data: string) => cbRef.current(data));
   }, [sessionId]);
 }

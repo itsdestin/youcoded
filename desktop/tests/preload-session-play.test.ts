@@ -42,7 +42,7 @@ describe('the desktop preload replays a fill to the same listeners a live push r
     expect(reached).toEqual([...replayable]);
   });
 
-  // The phone's replay (remote-shim playPushes) hands every push to routePush, whose switch drops a kind it has no case for, as the
+  // The phone's replay (remote-shim playPushes) hands every push to routePush, which drops a kind it has no case or list entry for, as the
   // preload's allow-list did. WHY read from the source: the list is main's (session-record.ts) and the switch the phone page's; no
   // ast-grep rule relates a constant list in one file to case labels in another, and booting the page's shim needs a socket and a host.
   it('the phone replays every session push the computer keeps for a late screen, too', () => {
@@ -51,6 +51,10 @@ describe('the desktop preload replays a fill to the same listeners a live push r
     const start = shim.indexOf('function routePush(');
     const body = shim.slice(start, shim.indexOf('\n}\n', start));
     const handled = new Set([...body.matchAll(/^\s*case '([^']+)':/gm)].map((m) => m[1]));
+    // The kinds with no case of their own are handled by the default branch from one list.
+    expect(body).toContain('if (PLAIN_PUSHES.has(type)) dispatchEvent(type, payload);');
+    const plain = /const PLAIN_PUSHES[^\n]*\[([\s\S]*?)\n\]\);/.exec(shim)![1];
+    for (const m of plain.replace(/\/\/.*$/gm, '').matchAll(/'([^']+)'/g)) handled.add(m[1]);
     expect(SESSION_SCOPED_PUSHES.filter((t) => !handled.has(t))).toEqual([]);
   });
 });

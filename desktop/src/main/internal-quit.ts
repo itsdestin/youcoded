@@ -10,8 +10,6 @@
 // purpose: both are a person's own quit continuing.
 let internalQuit = false;
 
-export function markInternalQuit(): void { internalQuit = true; }
-
 /** An app.quit() raised by our own code: mark first, then quit. */
 export function internalAppQuit(quit: () => void): void {
   internalQuit = true;

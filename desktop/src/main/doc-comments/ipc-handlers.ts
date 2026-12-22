@@ -7,7 +7,7 @@
 // every phone. `deps` is deliberately a couple of plain functions (not the `webContents` module or a RemoteServer),
 // so tests/doc-comments-ipc-handlers.test.ts can drive it without standing up registerIpcHandlers.
 import { initDocCommentsWatcher } from './doc-comments-watcher';
-import { DOC_COMMENTS_IPC } from './ipc-channels';
+import { IPC } from '../../shared/backend-contract';
 
 export interface DocCommentsPushDeps {
   /** Fan `docComments:changed` out to every window (pages:changed's own pattern — §1.5 "Broadcast scope": un-filtered,
@@ -23,8 +23,8 @@ export function wireDocCommentsPush(deps: DocCommentsPushDeps): void {
     // have a `README.md`) re-lists the RIGHT one — see doc-comments-store.ts's (renderer) `keyFor`.
     const payload = { path: sourcePath, projectRoot };
     for (const wc of deps.getAllWebContents()) {
-      if (!wc.isDestroyed()) wc.send(DOC_COMMENTS_IPC.CHANGED, payload);
+      if (!wc.isDestroyed()) wc.send(IPC.DOC_COMMENTS_CHANGED, payload);
     }
-    deps.remoteBroadcast?.({ type: DOC_COMMENTS_IPC.CHANGED, payload });
+    deps.remoteBroadcast?.({ type: IPC.DOC_COMMENTS_CHANGED, payload });
   });
 }

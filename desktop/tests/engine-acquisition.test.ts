@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { execFileSync } from 'child_process';
 import {
-  EngineAcquisition, EngineInstallDeferred, parseDeviceList, isGpuDeviceName, firstGpuDevice,
+  EngineAcquisition, EngineInstallDeferred, parseDeviceList, isGpuDeviceName,
 } from '../src/main/engine/engine-acquisition';
 import { ENGINE_VERSION } from '../src/main/engine/engine-pin';
 import type { EngineAsset } from '../src/main/engine/engine-pin';
@@ -292,8 +292,6 @@ describe('parseDeviceList — against the real b10665 output', () => {
     expect(devices).toHaveLength(1);
     expect(devices[0].name).toContain('llvmpipe');
     expect(devices[0].isGpu).toBe(false);
-    // …and nothing downstream may take it for the graphics pool.
-    expect(firstGpuDevice(devices)).toBeNull();
   });
 
   it('classifies SwiftShader as CPU too', () => {
@@ -301,11 +299,10 @@ describe('parseDeviceList — against the real b10665 output', () => {
     expect(isGpuDeviceName('AMD Radeon 8060S Graphics (RADV STRIX_HALO)')).toBe(true);
   });
 
-  it('keeps several devices in order and picks the first REAL gpu', () => {
+  it('keeps several devices in order and marks only the REAL gpu', () => {
     const devices = parseDeviceList(REAL_TWO_DEVICES)!;
     expect(devices.map((d) => d.backend)).toEqual(['Vulkan0', 'Vulkan1']);
     expect(devices.map((d) => d.isGpu)).toEqual([true, false]);
-    expect(firstGpuDevice(devices)!.totalMiB).toBe(86016);
   });
 
   it('"(none)" is an EMPTY list, and unreadable output is NULL — never the same answer', () => {

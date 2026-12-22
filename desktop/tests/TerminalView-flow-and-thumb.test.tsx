@@ -49,7 +49,7 @@ vi.mock('../src/renderer/platform', () => ({
   isRemoteMode: vi.fn().mockReturnValue(false),
   getPlatform: vi.fn().mockReturnValue('browser'),
   // The desktop window's capabilities: it is the one screen that throttles a hidden terminal (nativeWindows) and reads the 'text' stream.
-  getCapabilities: vi.fn().mockReturnValue({ terminalTransport: 'text', nativeWindows: true }),
+  getCapabilities: vi.fn().mockReturnValue({ nativeWindows: true }),
 }));
 vi.mock('../src/renderer/state/theme-context', () => ({ useTheme: () => ({ activeTheme: null, reducedEffects: false }) }));
 vi.mock('../src/renderer/hooks/terminal-registry', () => ({ registerTerminal: vi.fn(), unregisterTerminal: vi.fn(), notifyBufferReady: vi.fn() }));
@@ -73,7 +73,6 @@ beforeEach(() => {
     on: {
       ptyOutputForSession: (_sid: string, cb: (d: string) => void) => { onOutput = cb; return () => {}; },
       ptyResetForSession: () => () => {},
-      ptyRawBytesForSession: () => () => {},
     },
     off: vi.fn(),
   };

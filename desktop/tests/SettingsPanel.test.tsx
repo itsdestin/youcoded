@@ -55,7 +55,7 @@ describe('SettingsPanel — remote access panel', () => {
       return <RemoteButton
         config={{ enabled: true, port: 9900, hasPassword: true, keepAwakeHours: 4, clientCount: clients.length }}
         tailscale={{ installed: true, connected: true, state: 'running', ip: '100.64.0.70', hostname: 'home-laptop', url: address }}
-        status={{ state: 'listening', port: 9900, clientCount: clients.length }}
+        status={{ state: 'listening', port: 9900 }}
         clients={clients} loading={false} hasActiveSession={false}
         newPassword={newPassword} onSetNewPassword={setNewPassword} passwordStatus="idle"
         copied={false} showSetupQR={false} showAddDevice={showAddDevice}

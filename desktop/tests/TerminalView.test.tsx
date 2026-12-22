@@ -2,7 +2,7 @@
 // TerminalView — the xterm pane, mounted with xterm, its addons and the IPC
 // hooks faked.
 // WHY a second file: TerminalView-pty-reset.test.tsx drives the REAL useIpc /
-// usePtyRawBytes hooks through window.claude.on, which this file replaces with a
+// hooks through window.claude.on, which this file replaces with a
 // file-wide vi.mock; a vi.mock cannot be scoped to part of a file.
 import React from 'react';
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
@@ -137,7 +137,7 @@ vi.mock('../src/renderer/platform', () => ({
   isRemoteMode: vi.fn().mockReturnValue(false),
   getPlatform: vi.fn().mockReturnValue('electron'),
   // The terminal reads which stream the host sends from the screen's capabilities (R4-1), not from the platform name.
-  getCapabilities: vi.fn().mockReturnValue({ terminalTransport: 'text' }),
+  getCapabilities: vi.fn().mockReturnValue({}),
 }));
 
 // Avoid pulling theme context — the component reads CSS vars from
@@ -165,10 +165,6 @@ vi.mock('../src/renderer/hooks/useIpc', () => ({
   usePtyOutput: vi.fn(),
 }));
 
-vi.mock('../src/renderer/hooks/usePtyRawBytes', () => ({
-  usePtyRawBytes: vi.fn(),
-}));
-
 import { join } from 'node:path';
 import { readSource } from './helpers/guard-scope';
 // The UNMEMOISED component: this file's useTheme mock is a plain getter, and
@@ -178,7 +174,6 @@ import { readSource } from './helpers/guard-scope';
 import { UnmemoizedTerminalView as TerminalView } from '../src/renderer/components/TerminalView';
 import * as platform from '../src/renderer/platform';
 import { usePtyOutput } from '../src/renderer/hooks/useIpc';
-import { usePtyRawBytes } from '../src/renderer/hooks/usePtyRawBytes';
 import { getAtlasClears } from '../src/renderer/hooks/terminal-registry';
 import { webglLayerCount, WEBGL_LAYER_LIMIT } from '../src/renderer/components/terminal-webgl';
 import { renderTerminalScreen } from '../src/renderer/dev/workbench/fixtures/terminal-screen';
@@ -422,7 +417,6 @@ describe('mount logic', () => {
     terminalCtorArgs.length = 0;
     onDataSpy.mockReset();
     vi.mocked(usePtyOutput).mockReset();
-    vi.mocked(usePtyRawBytes).mockReset();
     // Stub session.signalReady to no-op (it's called on mount).
     (globalThis as any).window.claude = {
       session: {
@@ -458,43 +452,22 @@ describe('mount logic', () => {
       expect(terminalCtorArgs[0]).toMatchObject({ fontSize: 12 });
     });
 
-    // Implementation calls BOTH hooks every render (rules-of-hooks: stable hook
-    // order). On touch, the raw-bytes hook gets the real sessionId and the
-    // string hook gets null (early-returns inside the hook). Asserting which
-    // hook got the real sessionId is the meaningful check, not which got called.
-    it('passes sessionId to usePtyRawBytes and null to usePtyOutput on the Android app', () => {
-      vi.mocked(platform.getCapabilities).mockReturnValue({ terminalTransport: 'raw-bytes' } as any);
-      try {
-        render(<TerminalView sessionId="s1" visible={true} />);
-        expect(usePtyRawBytes).toHaveBeenCalledWith('s1', expect.any(Function));
-        expect(usePtyOutput).toHaveBeenCalledWith(null, expect.any(Function));
-      } finally {
-        vi.mocked(platform.getCapabilities).mockReturnValue({ terminalTransport: 'text' } as any);
-      }
-    });
-
-    // The Android app PAIRED to a computer still reports 'android', but the computer says it sends the
-    // terminal as text — waiting for raw bytes there drew a blank terminal.
+    // The Android app paired to a computer still reports 'android' and must draw the computer's stream.
     it('the Android app paired to a computer draws the text stream the computer sends', () => {
       vi.mocked(platform.isAndroid).mockReturnValue(true);
       vi.mocked(platform.isRemoteMode).mockReturnValue(true);
       try {
         render(<TerminalView sessionId="s1" visible={true} />);
         expect(usePtyOutput).toHaveBeenCalledWith('s1', expect.any(Function));
-        expect(usePtyRawBytes).toHaveBeenCalledWith(null, expect.any(Function));
       } finally {
         vi.mocked(platform.isAndroid).mockReturnValue(false);
         vi.mocked(platform.isRemoteMode).mockReturnValue(false);
       }
     });
 
-    // A phone BROWSER is a touch device too, but the computer it talks to sends the
-    // terminal as text and never as raw bytes — only the Android app's own runtime
-    // does. Listening for raw bytes there would draw a blank terminal.
     it('a phone browser draws the text stream the computer sends', () => {
       render(<TerminalView sessionId="s1" visible={true} />);
       expect(usePtyOutput).toHaveBeenCalledWith('s1', expect.any(Function));
-      expect(usePtyRawBytes).toHaveBeenCalledWith(null, expect.any(Function));
     });
   });
 
@@ -542,10 +515,9 @@ describe('mount logic', () => {
       expect(send).toHaveBeenCalledTimes(1);
     });
 
-    it('passes sessionId to usePtyOutput and null to usePtyRawBytes', () => {
+    it('passes sessionId to usePtyOutput', () => {
       render(<TerminalView sessionId="s1" visible={true} />);
       expect(usePtyOutput).toHaveBeenCalledWith('s1', expect.any(Function));
-      expect(usePtyRawBytes).toHaveBeenCalledWith(null, expect.any(Function));
     });
   });
 });

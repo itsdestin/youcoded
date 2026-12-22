@@ -1,6 +1,5 @@
 // AttachmentChip — one attached file in the composer's row above the input
-// box. Design C from dev/workbench/mockups/AttachmentChips.tsx, picked by
-// Destin 2026-08-27 (ledger P-19): a 128×96 card, preview on top, the file
+// box: a 128×96 card, preview on top, the file
 // name in a 12px strip along the bottom with its type glyph, the ✕ ALWAYS
 // visible top-right (the old 48px chip hid it until hover — invisible on a
 // phone, where there is no hover).

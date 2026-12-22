@@ -159,12 +159,6 @@ export interface SocketAudience {
   getPtyWatchers?(sessionId: string): number[];
 }
 
-export interface ClientInfo {
-  id: string;
-  ip: string;
-  connectedAt: number;
-}
-
 // WHY (2026-10-01 one-core R3-8): HOST_ADMIN_REFUSAL moved with the admin channels to main/ipc/remote-admin.ts.
 
 export interface RemoteStatus {
@@ -716,15 +710,6 @@ export class RemoteServer {
     return this.lastClientActivityMs;
   }
 
-  /** List all connected remote clients. */
-  getClientList(): ClientInfo[] {
-    return Array.from(this.clients).map(c => ({
-      id: c.id,
-      ip: c.ip,
-      connectedAt: c.connectedAt,
-    }));
-  }
-
   /** Contract R11: every device that has paired, until it is unpaired. */
   getDeviceList(): RemoteDeviceView[] {
     const online = new Set<string>();
@@ -1262,7 +1247,7 @@ export class RemoteServer {
           pageSocketPush: (event) => sendToClient(client, event),
           // WHY: only a page that declared `binary` at sign-in may be handed raw bytes (see respond()).
           acceptsBinary: () => client.binary === true,
-          host: { config: this.config, getClientCount: () => this.getClientCount(), getClientList: () => this.getClientList(), getStatus: () => this.getStatus(), getDeviceList: () => this.getDeviceList() },
+          host: { config: this.config, getClientCount: () => this.getClientCount(), getStatus: () => this.getStatus(), getDeviceList: () => this.getDeviceList() },
         },
         // Every screen: all phones (the sender included), then this computer's windows.
         broadcast: (channel, data) => {
@@ -1350,16 +1335,8 @@ export class RemoteServer {
         // Fire-and-forget message types legitimately have no id; only answer
         // when the client is actually awaiting something.
         if (id) {
-          // Warn ONCE per channel. useAttentionClassifier polls the unbridged
-          // `terminal:get-screen-text` every second, so an unconditional warn
-          // wrote a line per second for the life of the connection — drowning
-          // the log and, because stdout writes can throw, multiplying the odds
-          // of hitting the EPIPE crash guarded in main.ts.
-          //
-          // Deduped by channel (not by client) deliberately: the point is to
-          // tell a developer which channels are missing, and that set does not
-          // change when another phone connects. Mirrors the shim's
-          // feature-level dedup in remote-unsupported.ts.
+          // Warn ONCE per channel, not per client: a page can ask on a loop, a line per request floods the log,
+          // and a write to a closed stdout throws EPIPE (guarded in main.ts).
           if (!this.warnedChannels.has(type)) {
             this.warnedChannels.add(type);
             console.warn(`[RemoteServer] unhandled channel: ${type}`);

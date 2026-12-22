@@ -1,6 +1,3 @@
-// Registers window.__terminalRegistry so main-process executeJavaScript
-// can call getScreenText for the attention classifier's ~1s buffer reads.
-// Must run before any TerminalView mounts (which call registerTerminal).
 import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
 import { withoutSession, pendingModelAfterClose } from './state/closed-session-state';
 import { nativeModelChangedHandler, withSessionModel } from './state/session-model-update';
@@ -118,7 +115,7 @@ import CommandDrawer from './components/CommandDrawer';
 import { TerminalScrollButtons } from './components/TerminalToolbar';
 import { InitializingCover } from './components/InitializingCover';
 import { useExpiredSignIns } from './hooks/useExpiredSignIns';
-import { promptShowMeansStarted, composerDisabled, usePendingPromptActive, startedIds, announcedAsStarted, startedFromSummaries } from './state/startup-dialog-store';
+import { composerDisabled, usePendingPromptActive, startedIds, announcedAsStarted, startedFromSummaries } from './state/startup-dialog-store';
 import MovedGate from './components/MovedGate';
 import { readBuddyStyle } from './components/BuddyStyleRow';
 import QuitSessionsPrompt from './components/QuitSessionsPrompt';
@@ -908,7 +905,7 @@ function AppInner() {
   // re-subscribing on every reducer tick.
   const artifactStateRef = useRef(artifactState);
   useEffect(() => { artifactStateRef.current = artifactState; }, [artifactState]);
-  // Latest-value ref so transcript-shrink and turn-complete handlers see
+  // Latest-value ref so turn-complete handlers see
   // up-to-date compactionPending state without re-subscribing on every reducer tick.
   // Tranche 1: fed by a store subscription instead of a [chatStateMap] effect,
   // so AppInner no longer re-renders per dispatch just to keep this ref current.
@@ -1762,36 +1759,6 @@ function AppInner() {
       dispatch(action);
     });
 
-    // Prompt events — Android bridge broadcasts Ink menu prompts detected from PTY screen
-    const promptShowHandler = (window.claude.on as any).promptShow?.((payload: any) => {
-      // Only Android's explicit ready signal (first hook) starts the session — a
-      // startup-dialog card must not (review F1; startup-dialog-store.ts).
-      if (promptShowMeansStarted(payload.promptId)) setInitializedSessions((prev) => (prev.has(payload.sessionId) ? prev : new Set(prev).add(payload.sessionId)));
-      dispatch({
-        type: 'SHOW_PROMPT',
-        sessionId: payload.sessionId,
-        promptId: payload.promptId,
-        title: payload.title,
-        description: payload.description,
-        buttons: payload.buttons || [], defaultIndex: payload.defaultIndex,
-      });
-    });
-    const promptDismissHandler = (window.claude.on as any).promptDismiss?.((payload: any) => {
-      dispatch({
-        type: 'DISMISS_PROMPT',
-        sessionId: payload.sessionId,
-        promptId: payload.promptId,
-      });
-    });
-    const promptCompleteHandler = (window.claude.on as any).promptComplete?.((payload: any) => {
-      dispatch({
-        type: 'COMPLETE_PROMPT',
-        sessionId: payload.sessionId,
-        promptId: payload.promptId,
-        selection: payload.selection || '',
-      });
-    });
-
     // Android-only: corrects optimistic permission-mode cycling. Desktop's
     // detection runs through ptyOutput above, but Android doesn't forward
     // raw PTY bytes — ManagedSession.detectPermissionMode broadcasts this
@@ -1903,9 +1870,6 @@ function AppInner() {
       transcriptOff();
       liveOff();
       if (uiActionHandler) window.claude.off('ui:action:received', uiActionHandler);
-      if (promptShowHandler) window.claude.off('prompt:show', promptShowHandler);
-      if (promptDismissHandler) window.claude.off('prompt:dismiss', promptDismissHandler);
-      if (promptCompleteHandler) window.claude.off('prompt:complete', promptCompleteHandler);
       if (sessionPermissionModeHandler) window.claude.off('session:permission-mode', sessionPermissionModeHandler);
       if (typeof seedChatOff === 'function') seedChatOff();
       if (typeof hookReplayCompleteOff === 'function') hookReplayCompleteOff();

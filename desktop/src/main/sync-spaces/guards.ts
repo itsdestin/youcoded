@@ -137,13 +137,3 @@ export function conflictCopyName(relPath: string, deviceName: string, when: Date
   if (dot > slash + 1) return `${relPath.slice(0, dot)}${suffix}${relPath.slice(dot)}`;
   return `${relPath}${suffix}`;
 }
-
-/** Case-insensitive collision groups — these break macOS/Windows checkouts. */
-export function findCaseCollisions(paths: string[]): string[][] {
-  const byLower = new Map<string, string[]>();
-  for (const p of paths) {
-    const k = p.toLowerCase();
-    byLower.set(k, [...(byLower.get(k) ?? []), p]);
-  }
-  return [...byLower.values()].filter(g => g.length > 1);
-}

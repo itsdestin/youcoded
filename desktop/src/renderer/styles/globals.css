@@ -47,7 +47,7 @@
      cards 18px, popups 24px — and every button, tab strip, filter chip and search box takes
      --radius-control (14px here), which is derived from the theme's own medium corner so it
      moves with a theme's shape setting and the Appearance roundness choice instead of a fixed
-     pill. Values copied from the approved preview (dev/workbench/proposals/shape-round.css).
+     pill.
      A theme without its own shape gets this level too (themeRoundness reads it as 0.75). */
   --radius: 4px;
   --radius-sm: 6px;

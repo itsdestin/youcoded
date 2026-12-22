@@ -9,9 +9,7 @@
 // past, and what is still waiting. R5-3 will filter delivery by it.
 //
 // Per session:
-//   - an EPOCH: random, new when the record is created, never bumped by /clear or /compact
-//     (transcript:shrink is itself a numbered event, so a client inside the ring range replays
-//     it and a client outside the range gets a fresh page instead);
+//   - an EPOCH: random, new when the record is created, never bumped by /clear or /compact;
 //   - a numbered event RING: at most RING_MAX_EVENTS events or RING_MAX_BYTES, whichever is
 //     reached first. It only has to cover a reconnect gap; history comes from the page;
 //   - a TAIL: the same recent transcript events with a streaming answer's per-word deltas merged into
@@ -63,7 +61,7 @@ const TOMBSTONES_MAX = 256;
 /** The session-scoped pushes `publish` carries. tests/session-publish-coverage.test.ts pins that
  *  every one of these is sent through publish (or is listed in SPLIT_DELIVERY below with its reason). */
 export const SESSION_SCOPED_PUSHES = [
-  'transcript:event', 'transcript:shrink', 'hook:event', 'specialists:event',
+  'transcript:event', 'hook:event', 'specialists:event',
   'native:shell-event', 'native:session-context', 'native:permission-mode', 'native:model-state',
   'agy:side-update', 'session:meta-changed',
   // One-core R5-4a: the shared lines and live facts (queue, model, dividers, compaction spinner, prompt cards), and the permission mode a
@@ -449,7 +447,7 @@ export class SessionRecords {
     // fill (a late phone, a reload, a second window) would never draw them; they sit in the tail in order with the messages they fell between.
     // The screen draws them once: their ids are deterministic and the reducer drops a marker whose id it already holds (HISTORY_PAGE_LOADED too).
     const dividerLive = type === 'session:live' && TAIL_LIVE_KINDS.has(String(asObject(payload).kind));
-    if (type !== 'transcript:event' && type !== 'transcript:shrink' && !dividerLive) return;
+    if (type !== 'transcript:event' && !dividerLive) return;
     const e = asObject(payload);
     const d = asObject(e.data);
     const last = rec.tail[rec.tail.length - 1];
@@ -851,9 +849,6 @@ export class SessionRecords {
       return;
     }
     if (type === 'session:live') { this.foldLive(rec, asObject(payload) as Record<string, any>); return; }
-    // WHY: /clear, file rotation and stale rewrites also shrink transcripts.
-    // With no operation identity a shrink cannot finish the currently pending work.
-    if (type === 'transcript:shrink') return;
     if (type !== 'transcript:event') return;
 
     const ev = asObject(payload);

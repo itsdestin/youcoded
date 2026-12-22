@@ -545,10 +545,6 @@ export function backendOptions(input: BackendOptionInput): BackendOption[] {
  *  separately what counts as a GPU is how the card ends up claiming hardware
  *  acceleration for work the processor is doing.
  *
- *  Matches `firstGpuDevice()` in engine-acquisition.ts, which is the same rule
- *  in the module that owns the marker. It is not imported because that function
- *  lands with T2, which is not merged here yet; when it is, this can call it.
- *
  *  Deliberately shape-checked rather than typed: an install made before the
  *  field existed has no `devices` key at all, and a marker is a file on disk
  *  that can be anything. A device whose `isGpu` cannot be read is skipped

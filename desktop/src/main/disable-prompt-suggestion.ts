@@ -1,5 +1,3 @@
-import { mutateSettings } from './claude-settings';
-
 // Force `promptSuggestionEnabled: false` in the user's ~/.claude/settings.json
 // at every app launch. Claude Code 2.1.x ships an opt-out next-prompt
 // suggestion (system prompt: "[SUGGESTION MODE: Suggest what the user might
@@ -30,11 +28,4 @@ export function applyPromptSuggestionDisabled(settings: Record<string, unknown>)
   if (prior === false) return { changed: false, prior };
   settings.promptSuggestionEnabled = false;
   return { changed: true, prior };
-}
-
-/** Standalone form: one locked read/write cycle of settings.json. */
-export async function enforcePromptSuggestionDisabled(): Promise<EnforcePromptSuggestionResult> {
-  let result: EnforcePromptSuggestionResult = { changed: false, prior: undefined };
-  const r = await mutateSettings((settings) => { result = applyPromptSuggestionDisabled(settings); });
-  return r.refused ? { changed: false, prior: result.prior } : result;
 }

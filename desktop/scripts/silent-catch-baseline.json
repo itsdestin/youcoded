@@ -473,8 +473,7 @@
     "localModelForSession": 1,
     "prewarmLocal": 1,
     "quiesce": 1,
-    "destroy": 2,
-    "destroyAllInner": 1
+    "destroy": 2
   },
   "main/harness/pdf-text.ts": {
     "serialized": 1,
@@ -966,8 +965,7 @@
     "walkSlugParts": 1,
     "readTopic": 1,
     "readSessionTranscriptMeta": 1,
-    "listPastSessions": 1,
-    "loadHistory": 1
+    "listPastSessions": 1
   },
   "main/session-discovery.ts": {
     "run": 2
@@ -1003,7 +1001,6 @@
   },
   "main/skill-provider.ts": {
     "uninstall": 1,
-    "invalidateCache": 1,
     "invalidateIndexCache": 1,
     "fetchIndex": 2,
     "writeCache": 1,
@@ -1120,9 +1117,6 @@
   },
   "main/transcript-page.ts": {
     "readTranscriptPage": 1
-  },
-  "main/transcript-utils.ts": {
-    "readTranscriptMeta": 2
   },
   "main/update-exit.ts": {
     "runExitPlan": 1
@@ -1513,9 +1507,6 @@
   },
   "renderer/hooks/useProjectWatch.ts": {
     "useProjectWatch": 1
-  },
-  "renderer/hooks/usePtyRawBytes.ts": {
-    "usePtyRawBytes": 1
   },
   "renderer/hooks/useRemoteWatch.ts": {
     "useRemoteWatch": 2

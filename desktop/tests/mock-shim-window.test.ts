@@ -413,7 +413,7 @@ describe('mock contract', () => {
 
       // Sanity: if this scan returns nothing the assertion below is vacuous.
       expect(topLevel).toContain('getIncognito');
-      expect(topLevel.length).toBeGreaterThanOrEqual(10);
+      expect(topLevel.length).toBeGreaterThanOrEqual(9);
 
       const written = new Set(HAND_WRITTEN);
       expect(topLevel.filter((m) => !written.has(m))).toEqual([]);

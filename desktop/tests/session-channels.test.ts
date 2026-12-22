@@ -21,7 +21,7 @@ const NOT_YET = new Set<string>([
 ]);
 const PUSHES = new Set<string>([
   IPC.SESSION_CREATED, IPC.SESSION_DESTROYED, IPC.SESSION_MOVED, IPC.SESSION_RENAMED, IPC.SESSION_META_CHANGED,
-  IPC.TRANSCRIPT_EVENT, IPC.TRANSCRIPT_SHRINK, IPC.SESSION_REFILL, IPC.SESSION_SUMMARY, IPC.SESSION_LIVE, IPC.SESSION_PERMISSION_MODE,
+  IPC.TRANSCRIPT_EVENT, IPC.SESSION_REFILL, IPC.SESSION_SUMMARY, IPC.SESSION_LIVE, IPC.SESSION_PERMISSION_MODE,
 ]);
 
 const desktopCtx = (extra: any = {}): any => ({ door: 'desktop', runtime: null, broadcast: () => {}, ...extra });
@@ -33,10 +33,10 @@ describe('session channels: what is in the table and who may call it', () => {
   it('every session, naming and transcript request name in the contract has an entry, except the desktop window plumbing left for its own group', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v) && !NOT_YET.has(v));
-    // 24 = create destroy list selected switch input resize terminal-ready terminal-ack terminal-repaint menu-lock browse history read-meta
+    // 22 = create destroy list selected switch input resize terminal-ready terminal-ack terminal-repaint menu-lock browse
     //      page open unwatch prompt-report set-flag set-tag set-note get-meta reopen-list forget-reopen + 4 naming; a new one must be decided here.
     // +2: peer-titles (your titles for other sessions' codes) and workflow-stop (the workflow card's Stop button).
-    expect(names.length).toBe(32); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
+    expect(names.length).toBe(30); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
 
