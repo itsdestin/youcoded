@@ -609,6 +609,8 @@ export function registerIpcHandlers(
     return started ? result : { ...result, reused: true as const };
   };
 
+  // Chats whose program ended with an error: still on screen, and theirs to close.
+  const crashedChats = new Set<string>();
   // The teardown behind session:destroy (table entry, main/ipc/session.ts): the computer's windows AND a
   // phone run this one body, so a phone's close also releases the hold and forgets it for Welcome back.
   const destroySession = async (sessionId: string): Promise<boolean> => {
@@ -645,6 +647,9 @@ export function registerIpcHandlers(
       sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, 0]);
       windowRegistry?.endSession(sessionId); // the session is over: windows' AND phones' interest ends (R5-3)
       // Only this path means "the person closed it": exit and quit also destroy, and must keep it for Welcome back.
+      untrackWelcomeBack(sessionId);
+    } else if (crashedChats.delete(sessionId)) {
+      // Closing a chat that already crashed: the person is done with it.
       untrackWelcomeBack(sessionId);
     }
     return result;
@@ -717,6 +722,7 @@ export function registerIpcHandlers(
     const conversation = sessionIdMap.get(sessionId);
     const projectPath = startedIn.get(sessionId);
     startedIn.delete(sessionId);
+    if (exitCode !== 0) crashedChats.add(sessionId);
     const resume = exitCode !== 0 && conversation && projectPath ? [{ claudeSessionId: conversation, projectSlug: ccProjectSlug(projectPath), projectPath }] : [];
     sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode, ...resume]);
     // Before the record goes, so withdrawing the media card publishes its clear.

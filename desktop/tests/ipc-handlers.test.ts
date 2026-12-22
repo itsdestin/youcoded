@@ -1415,6 +1415,21 @@ describe('Welcome back tracking hooks', () => {
     expect(store.untrack).not.toHaveBeenCalled();
   });
 
+  it('closing a chat that already crashed drops it from Welcome back', async () => {
+    const ipc = { handle: vi.fn(), on: vi.fn() };
+    const manager: any = {
+      createSession: vi.fn(), getSession: vi.fn(() => undefined), listSessions: vi.fn(() => []),
+      destroySession: vi.fn(() => false), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
+    };
+    const store = makeFakeStore();
+    registerWithRuntime(registerIpcHandlers, ipc as any, manager, mainWindow(), skillProvider(),
+      undefined as any, undefined, undefined, undefined, undefined, undefined, undefined, store as any);
+    for (const [event, listener] of manager.on.mock.calls) if (event === 'session-exit') listener('desktop-c1', 1);
+    expect(store.untrack).not.toHaveBeenCalled(); // the crash itself keeps it: a restart still offers it
+    await findChannel('session:destroy')!.handler({ sessionId: 'desktop-c1' }, { door: 'remote', runtime: null, broadcast: () => {} } as any);
+    expect(store.untrack).toHaveBeenCalledWith('desktop-c1');
+  });
+
   it('the first user-message transcript event tracks a brand-new session, once', async () => {
     const { TranscriptWatcher } = await import('../src/main/transcript-watcher');
     const listeners: Record<string, Array<(...args: any[]) => void>> = {};

@@ -727,8 +727,9 @@ function AppInner() {
       // command's, and a chat the person is closing just goes.
       const crashed = exitCode !== 0 ? registry.get().sessions.find((s) => s.id === id) : undefined;
       if (crashed && crashed.provider !== 'shell' && !isPending(`close:${id}`)) {
-        const talked = !!crashed.resumeSessionId || !!chatStore.getState().get(id)?.timeline.some((e) => e.kind === 'user');
-        registry.dispatch({ type: 'ended', id, info: { talked, resume } });
+        const messages = chatStore.getState().get(id)?.timeline ?? [];
+        const talked = !!crashed.resumeSessionId || messages.some((e) => e.kind === 'user');
+        registry.dispatch({ type: 'ended', id, info: { talked, readable: messages.length > 0, resume } });
         forgetPendingSwitch(id);
         return;
       }
@@ -1444,6 +1445,12 @@ function AppInner() {
     // WHY: drop the gone session's file-pane entries too (they were never freed).
     dispatchArtifact({ type: 'SESSION_REMOVED', sessionId: id });
   }, [dispatch, dispatchArtifact, registry]);
+  // The person is done with a chat that ended by itself: the computer is told too, or Welcome back offers it again.
+  const dismissEnded = useCallback((id: string) => {
+    // benign: the chat is already gone there; this only drops it from Welcome back.
+    void Promise.resolve(window.claude.session.destroy(id)).catch(() => {});
+    removeSessionLocally(id);
+  }, [removeSessionLocally]);
   // A conversation that ended while this screen was away: shown the way an ended one is (its pill goes away), never as "may be behind".
   useEffect(() => { goneRef.current = removeSessionLocally; }, [removeSessionLocally]);
   // A phone's instant Close and mode chip; the computer's own window acts directly.
@@ -1790,6 +1797,24 @@ function AppInner() {
   // A taken-over chat's details: <MovedGate> is drawn over its dead views.
   const movedGate = sessionId ? movedSessions.get(sessionId) : undefined;
   const endedGate = sessionId ? endedSessions.get(sessionId) : undefined;
+  // Close and Resume (or Try again) for a chat that ended by itself: on its cover, or on its notice under the messages.
+  const endedActions = (id: string) => {
+    const info = endedSessions.get(id);
+    if (!info) return undefined;
+    const was = sessions.find((s) => s.id === id);
+    return {
+      talked: info.talked,
+      onClose: () => dismissEnded(id),
+      onAgain: () => {
+        // Only Claude Code resumes under a new id; the others reuse this one, so closing it would end the new chat.
+        if (info.resume && (!was?.provider || was.provider === 'claude')) dismissEnded(id); else removeSessionLocally(id);
+        const r = info.resume;
+        if (!info.talked) { if (was) void createSession(was.cwd, was.skipPermissions, was.model, was.provider); }
+        else if (r) void handleResumeSession(r.claudeSessionId, r.projectSlug, r.projectPath, undefined, undefined, undefined, was?.provider);
+        else setResumeRequested(true); // no ids here: the person picks it from the list
+      },
+    };
+  };
 
   // The init warning's button is a one-way door: switching to terminal view also
   // hides the overlay that named the toggle. This coach mark is the way back.
@@ -1978,7 +2003,7 @@ function AppInner() {
     // synchronously; session:destroy and the ordinary close prompt are wrong here.
     if (pendingRef.current?.close(id)) { removeSessionLocally(id); return; }
     // Already gone on the computer: nothing to ask about, and destroy() would answer nothing.
-    if (registry.get().ended.has(id)) { removeSessionLocally(id); return; }
+    if (registry.get().ended.has(id)) { dismissEnded(id); return; }
     // "Don't show again" closes without flags. session:destroy is keyed by id, so it also works for another window's chat.
     if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1') {
       lastClosedRef.current = { id, name };
@@ -1987,7 +2012,7 @@ function AppInner() {
       setClosePromptName(name);
       setClosePromptFor(id);
     }
-  }, [removeSessionLocally, closeNow]);
+  }, [removeSessionLocally, closeNow, dismissEnded]);
   const handleReorderSessions = useCallback((fromIndex: number, toIndex: number) => {
     registry.dispatch({ type: 'reorder', from: fromIndex, to: toIndex });
   }, [registry]);
@@ -2148,6 +2173,7 @@ function AppInner() {
                       gamePane={s.id === sessionId ? activeSidePane : null}
                       {...chatViewProps}
                       filling={remoteWatch.isFilling(s.id)}
+                      ended={endedActions(s.id)}
                       modelLoadingDemo={s.id === sessionId /* the workbench's ?modelLoading= demo applies to the visible chat only */}
                     />
                   </ErrorBoundary>}
@@ -2221,19 +2247,8 @@ function AppInner() {
                   }}
                 />
               )}
-              {endedGate && sessionId && (
-                <EndedGate
-                  talked={endedGate.talked}
-                  onClose={() => removeSessionLocally(sessionId)}
-                  onAgain={() => {
-                    const was = currentSession;
-                    removeSessionLocally(sessionId);
-                    const r = endedGate.resume;
-                    if (!endedGate.talked) { if (was) void createSession(was.cwd, was.skipPermissions, was.model, was.provider); }
-                    else if (r) void handleResumeSession(r.claudeSessionId, r.projectSlug, r.projectPath, undefined, undefined, undefined, was?.provider);
-                    else setResumeRequested(true); // no ids here: the person picks it from the list
-                  }}
-                />
+              {endedGate && !endedGate.readable && sessionId && (
+                <EndedGate {...endedActions(sessionId)!} />
               )}
               {currentViewMode === 'chat' && (
                 <CommandDrawer

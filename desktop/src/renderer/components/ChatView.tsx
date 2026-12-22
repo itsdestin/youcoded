@@ -108,6 +108,8 @@ interface Props {
   /** The buddy's chat window hosts this view. No room for a side pane, so it never opens the files drawer or a
    *  game, and a Preview card asks the main window. Spacing is the buddy's own CSS (buddy.css), not this flag. */
   compact?: boolean;
+  /** Set when this chat crashed: Close and Resume for its 'Session ended unexpectedly.' notice. */
+  ended?: React.ComponentProps<typeof AttentionBanner>['ended'];
 }
 
 // Memoised at the bottom of the file (WHY there).
@@ -122,7 +124,7 @@ const MODEL_LOADING_DEMOS: Record<string, Omit<React.ComponentProps<typeof Model
   unloaded: { ...DEMO_BASE, modelState: 'sleeping', everResident: true },
 };
 
-function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact }: Props) {
+function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane, provider, onOpenProviderSettings, onSwitchProviders, accountLinks, onCancelQueued, onEditQueued, onSendQueuedNow, filling, modelLoadingDemo, model, providerType, compact, ended }: Props) {
   const demoLoading = modelLoadingDemo ? workbenchModelLoading() : null; // workbench review only
   // Paused while hidden: an unstamped session's lookup registers a listener and reads
   // the provider lists, and a hidden tab does no work (performance.md rule 2).
@@ -968,6 +970,7 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
                 return (
                   <AttentionBanner
                     state={state.attentionState}
+                    ended={ended}
                     anthropicRequestId={lastTurnRequestId}
                     errorMessage={state.errorMessage}
                     errorCode={state.errorCode}

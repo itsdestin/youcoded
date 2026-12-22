@@ -459,7 +459,9 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     expect(active()).toBe(a);
     expect(document.body.textContent).toContain('Session ended unexpectedly.');
     expect(composer().disabled).toBe(true);
-    // Closing it asks nothing and reaches no computer: it is already gone there.
+    // It has messages, so they stay readable and the way back is on the notice, not on a cover over them.
+    expect(button('Resume')!.closest('.attention-bubble')).not.toBeNull();
+    // Closing it asks nothing.
     await openStrip();
     await click(button('Close session', row(a)), 'close ended');
     expect(dialogs()).toEqual([]);
