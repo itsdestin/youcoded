@@ -1269,9 +1269,15 @@
     "loadVisibility": 1,
     "saveVisibility": 1
   },
+  "renderer/components/SyncAdditionalBackups.tsx": {
+    "useBackupActions": 1
+  },
+  "renderer/components/SyncMainBackup.tsx": {
+    "useMainBackup": 3
+  },
   "renderer/components/SyncPanel.tsx": {
     "SyncSection": 1,
-    "SyncPopup": 6
+    "SyncPopup": 2
   },
   "renderer/components/SyncSetupWizard.tsx": {
     "PrereqCheckStep": 1

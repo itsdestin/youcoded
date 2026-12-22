@@ -189,7 +189,7 @@ const NOT_CALLOUTS: Record<string, { count: number; why: string }> = {
   // 3 -> 2 (fix batch 2, 2026-09-26): the Remote access setup banner lost its
   // outer box — the intro is plain text and the status strip stands alone.
   // 2 -> 1 (2026-09-28): Package tier's options are the shared radio rows now.
-  'SettingsPanel.tsx': {
+  'ConnectToDesktop.tsx': {
     count: 1,
     why: 'the phone\'s "Connected to X" banner (green, with a Disconnect button — not yet moved onto '
       + '<Callout actions>, outside fix batch 2\'s screens)',
