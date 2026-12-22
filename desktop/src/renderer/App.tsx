@@ -152,6 +152,7 @@ import { agyContextLeft, forgetAgySide, getAgySide } from './state/agy-side-stor
 import { agyGroupFor } from '../shared/agy-usage';
 import { agyErrorCopy } from './utils/agy-error-copy';
 import { reportAgyFailure } from './state/agy-sign-in-retry';
+import { reportStartFailure, startFailedText } from './state/start-failure';
 import { AgyNoticeDeclined, createWithAgyNotice, gateAgyNotice, type StartAnswer } from './state/agy-notice';
 import { AgyNoticeDialog } from './components/AgyNoticeDialog';
 import { reconcilePending, confirmPending } from './state/pending-action';
@@ -1395,15 +1396,17 @@ function AppInner() {
       // Never a silent return to the empty screen.
       setStartingSession(false);
       if (err instanceof AgyNoticeDeclined) return 'declined'; // the person's own Cancel: no chat, no error, and the form that asked comes back
-      // WHY the notice instead of setStartFailed when other chats are open: the in-place AgyStartError is drawn only on the empty screen, so
-      // setting it here would leave a stale error that appears when the LAST chat is later closed. An Antigravity start failure (not installed,
-      // signed out ...) must still not vanish silently behind a chat that is already open.
+      // WHY a notice instead of setStartFailed when other chats are open: the in-place error is drawn only on the empty screen, so setting it
+      // here would show nothing now and a stale error when the LAST chat is later closed.
       const agy = agyErrorCopy(err?.message);
-      const otherChatsOpen = !!agy && registry.get().sessions.length > 0;
+      const otherChatsOpen = registry.get().sessions.length > 0;
+      const reason = err?.message ? String(err.message) : '';
       // WHY startArgs and not whatever startArgsRef holds by now: another chat may have been started while this one was still starting, and
       // "again" must mean the chat that failed.
-      if (!otherChatsOpen) { startArgsRef.current = startArgs; setStartFailed(err?.message ? String(err.message) : ''); }
-      if (agy && otherChatsOpen) reportAgyFailure({ copy: agy, retry: () => { setStartFailed(null); void (createSession as any)(...startArgs!); } });
+      const again = () => { setStartFailed(null); void (createSession as any)(...startArgs!); };
+      if (!otherChatsOpen) { startArgsRef.current = startArgs; setStartFailed(reason); }
+      else if (agy) reportAgyFailure({ copy: agy, retry: again });
+      else reportStartFailure(reason, again);
       return;
     }
     if (epoch !== sessionEpochRef.current) return;
@@ -2000,7 +2003,7 @@ function AppInner() {
   const startFailedNotice = (
     <ErrorState
       variant="inline"
-      message={startFailed ? `Couldn't start the session: ${startFailed}` : "Couldn't start the session."}
+      message={startFailedText(startFailed)}
       onRetry={retryStart}
     />
   );
