@@ -2413,8 +2413,12 @@ export class MeshService {
     // WHY exact matches only: the chat whose bound file, followed file, or own id-named file IS the started-on file (no prefix-stripped ids, so two kinds of chat can never collide)
     const hits = new Set<string>();
     for (const [c, f] of this.#boundFile) if (f === startedOn) hits.add(c);
-    for (const c of this.#hostEntries.keys()) if (this.#feed?.pathOf(c) === startedOn) hits.add(c);
-    for (const c of this.#hostEntries.keys()) if (c === `claude-code:${path.basename(startedOn, '.jsonl')}`) hits.add(c);
+    // WHY the binding answers alone when there is one (found by the random-moves simulator): after a restart an earlier session file can have been claimed as a hidden chat of its own (#foldedStrays). Counting it made two
+    // owners, the new file was followed by neither, and everything typed from then on was on no screen.
+    if (hits.size === 0) {
+      for (const c of this.#hostEntries.keys()) if (this.#feed?.pathOf(c) === startedOn && !this.#foldedStrays.has(c)) hits.add(c);
+      for (const c of this.#hostEntries.keys()) if (c === `claude-code:${path.basename(startedOn, '.jsonl')}` && !this.#foldedStrays.has(c)) hits.add(c);
+    }
     if (hits.size !== 1) return;
     const chat = [...hits][0];
     if (!this.runsHere(chat) || this.#boundFile.get(chat) === file) return;
