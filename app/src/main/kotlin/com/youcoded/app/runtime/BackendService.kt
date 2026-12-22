@@ -181,6 +181,8 @@ class BackendService : Service() {
             "YOUCODED_ANDROID_ID" to androidId(),
         ))
         val launchedAt = System.currentTimeMillis() // logged when ready: how long "Starting the assistant…" stays up
+        // Before the process starts: this can throw, and must not leave a backend waiting on stdin.
+        val secretKey = SecretKeyStore.key(applicationContext)
         val pb = ProcessBuilder(File(installer.bin, "node").path, "dist/main/headless/headless-main.js")
             .directory(installer.backend)
             .redirectErrorStream(true)
@@ -188,7 +190,7 @@ class BackendService : Service() {
         pb.environment().putAll(env)
         val p = pb.start()
         p.outputStream.use { stdin ->
-            val secrets = org.json.JSONObject().put("token", token).put("key", SecretKeyStore.key(applicationContext))
+            val secrets = org.json.JSONObject().put("token", token).put("key", secretKey)
             stdin.write((secrets.toString() + "\n").toByteArray())
         }
         synchronized(this) {

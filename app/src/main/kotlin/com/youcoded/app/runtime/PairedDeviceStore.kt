@@ -64,6 +64,16 @@ object PairedDeviceStore {
         }
     }
 
+    fun isEncrypted(p: SharedPreferences): Boolean = p === encrypted
+
+    /** Has the encrypted store ever been written on this phone, readable right now or not? */
+    fun hasEncryptedStore(context: Context): Boolean =
+        java.io.File(context.applicationInfo.dataDir, "shared_prefs/$ENCRYPTED_PREFS.xml").exists()
+
+    /** The unencrypted store prefs() falls back to. */
+    fun plainPrefs(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+
     /**
      * Save or remove a computer. `listJson` is the full new list; `op` describes the change.
      * WHY: with the keystore down the change goes to the plain store, and the op is logged so it can be
