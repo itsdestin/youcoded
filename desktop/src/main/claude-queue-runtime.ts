@@ -207,8 +207,11 @@ export class ClaudeQueueRuntime {
  }
  /** Wake only after authoritative parsed terminal changes/reconnect, never from a guessed timer. */
  wake(id: string): void {
-  if (!this.service || !this.options.inputSafe(id)) return;
+  if (!this.service) return;
   void this.service.then(s => {
+   // WHY the early return: this runs for every chunk of terminal output, and each wake is a round trip through Claude Code.
+   if (!this.issues.get(id)?.sendNow && !s.transport.wakeMatters(id)) return;
+   if (!this.options.inputSafe(id)) return;
    // The input just became safe: a Send now note naming what blocked it is stale now (publish drops it).
    const root = this.bindings.get(id)?.queueId;
    if (this.issues.get(id)?.sendNow && root) this.publish(id, s.queue.snapshot(root));
