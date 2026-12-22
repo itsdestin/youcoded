@@ -1775,10 +1775,11 @@ export class MeshService {
         if (!asked && !on) return { refuse: true };
         return { talkOnly: true, note: talkOnlyNote(this.#talkAsked.get(c) ?? null), ...(on ? {} : { after: () => this.writeTalkOnly(c, true) }) };
       },
-      // WHY the fresh id when the transcript was placed BESIDE an older file: that is the file the app resumes (become-host.ts `beside`)
+      // WHY the followed file first (found by the random-moves simulator): it is where the last session wrote. Then the fresh id a transcript was placed under BESIDE an older file (become-host.ts `beside`), then the chat's own.
+      // The other two are what the chat was FIRST resumed from here: starting on one of those forgot every turn since.
       log: (e, f) => this.o.log(e, f ?? {}),
       afterStart: (c) => { const s = meshHost()?.sessionIdForChat(c) ?? undefined; meshWatcher()?.closeWatchesOf?.(c, s); if (s) this.shownHere(c, s); },   // WHY: the chat now runs here; a watch tab of it from when it ran elsewhere would show it twice
-      sessionIdOf: (c) => { const st = this.hostStatus(c); return st && 'beside' in st && st.beside ? st.beside.sessionId : c.slice(c.indexOf(':') + 1); },
+      sessionIdOf: (c) => { const st = this.hostStatus(c); return this.placedSessionOf(c) ?? (st && 'beside' in st && st.beside ? st.beside.sessionId : c.slice(c.indexOf(':') + 1)); },
     }, chat);
   }
   /** This device's final transcript of a chat it runs: the version the chat feed writes into, its lines and the chain value at that count. Null when this device holds none. */
