@@ -405,6 +405,8 @@ export class NativeSessionHost extends EventEmitter {
     continuation: Continuation = {},
     // Null = the catalog does not say; nothing about thinking is then sent.
     reasoningFactsLookup: (binding: ModelBinding) => Promise<ReasoningFacts | null> = async () => null,
+    // The spending pause in USD, or null. Read by each root chat at the start of every reply, never saved per chat.
+    private readSpendPause: () => number | null = () => null,
   ) {
     super();
     this.broker.on('hook-event', (event) => this.emit('hook-event', event));
@@ -721,8 +723,10 @@ export class NativeSessionHost extends EventEmitter {
       : this.skillCatalog ?? createSkillCatalog(undefined, cwd));
   }
 
-  private toolWiring(sessionId: string, cwd: string, preset: ResolvedPreset, profile: CapabilityProfile, gitSnapshot: string, triggers: TriggerIndex, projectInstructionFiles: readonly ProjectInstructionFile[], skillCatalog: SkillCatalog): Pick<HarnessSessionOpts, 'tools' | 'decide' | 'askUser' | 'systemPrompt' | 'promptParts' | 'toolServices' | 'skillCatalog' | 'triggers' | 'internalReadRoots' | 'specialistRoster' | 'shells' | 'runningCalls' | 'adminPasswordEnv' | 'adminPasswordService'> {
+  private toolWiring(sessionId: string, cwd: string, preset: ResolvedPreset, profile: CapabilityProfile, gitSnapshot: string, triggers: TriggerIndex, projectInstructionFiles: readonly ProjectInstructionFile[], skillCatalog: SkillCatalog): Pick<HarnessSessionOpts, 'tools' | 'decide' | 'askUser' | 'systemPrompt' | 'promptParts' | 'toolServices' | 'skillCatalog' | 'triggers' | 'internalReadRoots' | 'specialistRoster' | 'shells' | 'runningCalls' | 'adminPasswordEnv' | 'adminPasswordService' | 'spendPause'> {
     return {
+      // Root chats only: buildSpecialistSession does not use this.
+      spendPause: () => this.readSpendPause(),
       shells: this.shells.registryFor(sessionId, cwd),
       runningCalls: this.runningCalls,
       // Spread so the key is absent, not undefined, when nothing is attached.
@@ -890,6 +894,9 @@ export class NativeSessionHost extends EventEmitter {
       // Not gated on disk.
       this.emit('transcript-event', withLiveCompactionOperation(event, entry.compactionOperation));
       this.history.persist(sessionId, cwd, entry, event, 'append failed');
+      // A spending pause holds helper reports as Stop does, or a finished helper would start a paid reply by itself.
+      // Keep going or the next message delivers them.
+      if (event.type === 'turn-complete' && event.data.stopReason === 'spend_limit') this.holdReports(sessionId, entry);
     });
     // Every chat carries the "what the assistant was given" line: after the listeners, before held messages run. Never
     // fatal.
@@ -1577,13 +1584,16 @@ export class NativeSessionHost extends EventEmitter {
     if (entry) entry.compactionGeneration++; // cancels a candidate BEFORE append starts
     entry?.session.interrupt();
     // Stop means quiet until the user speaks. Root chats only.
-    if (entry && !entry.parentSessionId) {
-      entry.holdDeliveries = true;
-      entry.holdFromReopen = false; // a Stop hold is never lifted by a live arrival
-      // No ledger write happens, so push the held cards here.
-      this.delegations.pushUndeliveredReports(sessionId, records);
-    }
+    if (entry && !entry.parentSessionId) this.holdReports(sessionId, entry, records);
     return !!entry;
+  }
+
+  /** Parks finished helpers' reports until the user acts. */
+  private holdReports(sessionId: string, entry: LiveEntry, records?: DelegationRecord[]): void {
+    entry.holdDeliveries = true;
+    entry.holdFromReopen = false; // this hold is never lifted by a live arrival
+    // No ledger write happens, so push the held cards here.
+    this.delegations.pushUndeliveredReports(sessionId, records ?? (this.ledger?.listFor(entry.cwd, sessionId) ?? []));
   }
 
   /** Retry on a stalled card: re-runs only the parked step; helpers and asks are untouched. */

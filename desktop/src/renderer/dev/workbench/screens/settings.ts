@@ -127,6 +127,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/assistant/specialists#load-failed', 'dialog', 'error-state'), params: { fail: 'specialists.getDelegatedModels' } },
   { ...settings('settings/assistant/permissions#load-failed', 'dialog', 'error-state'), params: { fail: 'permissions.list' }, open: [{ do: 'scroll', dir: 'down', times: 3 }] },
   { ...settings('settings/assistant/general#step-guard-failed', 'dialog', 'error-state'), params: { fail: 'native.getStepGuard' }, open: [{ do: 'scroll', dir: 'down', times: 2 }] },
+  { ...settings('settings/assistant/general#spending-pause', 'dialog', 'fold'), params: { spendPause: '2' }, open: [{ do: 'scroll', dir: 'down', times: 2 }] },
   settings('settings/appearance', 'dialog'),
   { ...settings('settings/appearance#custom-open', 'dialog', 'fold'), open: ['Additional customizations Message bubbles, corners, glass, particles', { do: 'scroll', dir: 'down', times: 2 }] },
   { ...settings('settings/appearance#finetune-open', 'dialog', 'fold'), open: ['Additional customizations Message bubbles, corners, glass, particles', { do: 'scroll', dir: 'down', times: 8 }, 'Fine-tune glass Set each blur and see-through level', { do: 'scroll', dir: 'down', times: 8 }] },
