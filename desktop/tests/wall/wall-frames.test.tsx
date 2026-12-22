@@ -139,6 +139,19 @@ describe('PageHost on a host with NO wall', () => {
       view.unmount();
     });
   }
+  // The Android app can never serve the wall yet, so "Try again" would promise something that cannot happen: the design's
+  // sentence for a phone that failed the wall (sharing design, section 8) says where the page does open.
+  it('on the Android app a stranger\'s page says it only opens on the computer, with no Try again', async () => {
+    (window as any).__PLATFORM__ = 'android';
+    try {
+      snapshot.current.pages = [{ ...page, html: undefined, foreign: true }];
+      const view = render(<Host />);
+      await waitFor(() => expect(document.body.textContent).toContain('This page came from someone else. For now it can only be opened on your computer.'));
+      expect(document.body.textContent).not.toContain('Try again');
+      expect(document.querySelector('iframe')).toBeNull();
+      view.unmount();
+    } finally { delete (window as any).__PLATFORM__; }
+  });
   it('the person\'s own page opens the old way, in the in-page frame', async () => {
     snapshot.current.pages = [{ ...page, html: undefined }];
     const view = render(<Host />);
