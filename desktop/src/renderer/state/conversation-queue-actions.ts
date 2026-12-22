@@ -7,6 +7,9 @@ import { RESTORE_UNSENT_EVENT } from './submit-outgoing';
 import { nativeQueuedDraft } from '../components/native-send';
 import { raiseNotice } from './raise-notice';
 import { QUEUE_ACTION_UNSURE } from '../utils/notice-words';
+import { refusedWhileDisconnected } from './not-connected';
+import { buildOutgoingMessage } from '../components/outgoing-message';
+import { newSendId, KEPT_ID_PREFIX } from './send-ids';
 interface Options {
  provider(id: string): string | undefined;
  composer(): InputBarHandle | null;
@@ -26,21 +29,32 @@ export function createConversationQueueActions(o: Options) {
  // the chat the queued message belongs to, not whichever chat is open.
  const failure = (sid: string, e: unknown) => { console.warn('[queue-action] not confirmed:', e); raiseNotice(sid,'warn','queue-action-unconfirmed',QUEUE_ACTION_UNSURE); };
  // Antigravity never reaches here: its waiting rows have no Cancel / Edit / Send now.
+ // Takes the row down unless the computer never answered. False = it was already on its way (or the chat is gone).
+ const removeNative = async (sid: string, id: string): Promise<boolean | null> => {
+   let ok: boolean;
+   try { ok = await window.claude.native.queueRemove(sid,id); } catch (e) { failure(sid,e); return null; }
+   o.dispatch({type:'QUEUED_MESSAGE_REMOVED',sessionId:sid,queueId:id});
+   return ok;
+ };
+ // Each refuses while disconnected: the bridge would hold the press and run it on reconnect, long after.
  return {
   cancel: async (sid: string,id: string) => {
-   if(o.provider(sid)==='native'){const ok=await window.claude.native.queueRemove(sid,id);o.dispatch({type:'QUEUED_MESSAGE_REMOVED',sessionId:sid,queueId:id});if(!ok)failure(sid,'native queueRemove: already sending');return;}
+   if(refusedWhileDisconnected())return;
+   if(o.provider(sid)==='native'){if(await removeNative(sid,id)===false)o.toast('Already sending — too late to cancel.');return;}
    try{const kind=o.session(sid)?.queuedMessages.find(q=>q.queueId===id)?.status==='uncertain'?'dismiss':'remove';const r=await action(sid,{kind,itemId:id});if(r.status!=='done')throw Error('message'in r?r.message:'Queue removal was not confirmed.');
     // A dismissed unconfirmed message goes back into this screen's empty message box.
     if(r.restore){const detail:{sessionId:string;text:string;paths:string[];restored?:boolean}={sessionId:sid,text:r.restore.text,paths:[...r.restore.attachments]};window.dispatchEvent(new CustomEvent(RESTORE_UNSENT_EVENT,{detail}));
-     // The box holds a draft (never overwritten): keep the words reachable.
-     if(!detail.restored&&r.restore.text.trim()){void navigator.clipboard?.writeText(r.restore.text).catch(()=>{});o.toast('Your message box wasn\'t empty, so the dismissed message was copied to the clipboard.');}}}catch(e){failure(sid,e);}
+     // The box holds a draft (never overwritten), or the chat is not on screen: keep the words and files as a message.
+     const kept=detail.restored?null:buildOutgoingMessage(detail.text,detail.paths);
+     if(kept)o.dispatch({type:'UNSENT_RETAINED',sessionId:sid,content:kept.content,timestamp:Date.now(),attachments:detail.paths,sendId:KEPT_ID_PREFIX+newSendId(),note:'unsure'});}}catch(e){failure(sid,e);}
   },
   edit: async (sid: string,id: string,text: string) => {
+   if(refusedWhileDisconnected())return;
    if(o.provider(sid)==='native'){
     if(o.composer()?.hasDraft()){o.toast('Finish or clear your current draft first.');return;}
     // The strip's text has file paths joined in front: split them so files return as chips.
     const draft=nativeQueuedDraft(text,o.session(sid)?.queuedMessages.find(q=>q.queueId===id)?.attachments);
-    const ok=await window.claude.native.queueRemove(sid,id);o.dispatch({type:'QUEUED_MESSAGE_REMOVED',sessionId:sid,queueId:id});if(!ok){o.toast('Already sending — too late to edit.');return;}
+    const ok=await removeNative(sid,id);if(ok===null)return;if(!ok){o.toast('Already sending — too late to edit.');return;}
     if(draft.paths.length)o.composer()?.fillDraft(draft.text,draft.paths);else o.composer()?.fillDraft(text);return;
    }
    const item=o.session(sid)?.queuedMessages.find(q=>q.queueId===id);
@@ -51,7 +65,8 @@ export function createConversationQueueActions(o: Options) {
    else o.toast(outcome==='draft-busy'||outcome==='draft-changed'?'Your draft changed. It was not overwritten.':'The queued message could not be edited.');
   },
   sendNow: async (sid: string,id: string) => {
-   if(o.provider(sid)==='native'){const ok=await window.claude.native.queueSendNow(sid,id).catch(()=>null);if(ok!==true)failure(sid,'native queueSendNow not confirmed');return;}
+   if(refusedWhileDisconnected())return;
+   if(o.provider(sid)==='native'){const ok=await window.claude.native.queueSendNow(sid,id).catch(()=>null);if(ok===false)o.toast('Already sending.');else if(ok!==true)failure(sid,'native queueSendNow not confirmed');return;}
    try{const r=await action(sid,{kind:'send-now',itemId:id});if(r.status!=='done')throw Error('message'in r?r.message:'Send now was not confirmed.');}catch(e){failure(sid,e);}
   },
  };

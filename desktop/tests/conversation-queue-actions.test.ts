@@ -82,3 +82,53 @@ describe('Claude Code queued message — an action the computer does not confirm
     expect(warn).toHaveBeenCalledWith('[queue-action] not confirmed:', expect.objectContaining({ message: 'Stale send epoch 7 (queue root mismatch)' }));
   });
 });
+
+// A message dismissed or cancelled must end up somewhere the person can see, with words that match what happened.
+describe('queued message — dismiss, cancel and a dropped connection', () => {
+  let toast: ReturnType<typeof vi.fn<(value: unknown) => void>>;
+  let dispatch: ReturnType<typeof vi.fn<(action: unknown) => void>>;
+  const make = (provider: string, queue: QueuedItem[] = []) => createConversationQueueActions({
+    provider: () => provider, composer: () => ({ hasDraft: () => false, fillDraft: vi.fn() } as never),
+    session: () => ({ queuedMessages: queue } as never), dispatch, toast,
+  });
+  beforeEach(() => { toast = vi.fn<(value: unknown) => void>(); dispatch = vi.fn<(action: unknown) => void>(); });
+  afterEach(() => { delete (window as any).claude; clearChatNotice('s7'); vi.restoreAllMocks(); });
+
+  it('a dismissed message the message box cannot take stays in the chat with its files, and claims no clipboard copy', async () => {
+    (window as any).claude = { session: { queue: { action: vi.fn(async () => ({ status: 'done', restore: { text: 'look at this', attachments: ['/tmp/a.png'] } })) } } };
+    await make('claude', [{ queueId: 'q1', content: 'x', timestamp: 1, status: 'uncertain' }]).cancel('s7', 'q1');
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'UNSENT_RETAINED', sessionId: 's7', content: '/tmp/a.png look at this', attachments: ['/tmp/a.png'], note: 'unsure' }));
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it('Cancel on a message already being sent says it was too late, not that the app cannot tell', async () => {
+    (window as any).claude = { native: { queueRemove: vi.fn(async () => false), queueSendNow: vi.fn(async () => false) } };
+    await make('native').cancel('s7', 'q1');
+    expect(toast).toHaveBeenLastCalledWith('Already sending — too late to cancel.');
+    await make('native').sendNow('s7', 'q1');
+    expect(toast).toHaveBeenLastCalledWith('Already sending.');
+    expect(getChatNotice('s7')).toBeUndefined();
+  });
+
+  it('a Cancel or Edit that gets no answer says so', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    (window as any).claude = { native: { queueRemove: vi.fn(async () => { throw new Error('timed out'); }) } };
+    await make('native').cancel('s7', 'q1');
+    expect(getChatNotice('s7')?.text).toBe(QUEUE_ACTION_UNSURE);
+    clearChatNotice('s7');
+    await make('native').edit('s7', 'q1', 'words');
+    expect(getChatNotice('s7')?.text).toBe(QUEUE_ACTION_UNSURE);
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+
+  it('while disconnected nothing is sent or held to run later', async () => {
+    const queueRemove = vi.fn(), queueSendNow = vi.fn(), action = vi.fn();
+    (window as any).claude = { session: { canSend: () => false, queue: { action } }, native: { queueRemove, queueSendNow } };
+    for (const provider of ['native', 'claude']) {
+      const a = make(provider);
+      await a.cancel('s7', 'q1'); await a.edit('s7', 'q1', 'words'); await a.sendNow('s7', 'q1');
+    }
+    expect(queueRemove).not.toHaveBeenCalled(); expect(queueSendNow).not.toHaveBeenCalled(); expect(action).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+  });
+});
