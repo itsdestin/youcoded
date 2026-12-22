@@ -69,14 +69,14 @@ export async function saveSpecialist(catalog: SpecialistCatalog, request: Specia
     const personalDir = catalog.snapshot(request.cwd).folders.personal;
     const editing = request.id === undefined ? undefined : entries.find((e) => e.source === 'personal' && e.definition.id === request.id);
     if (request.id !== undefined && !editing) return { ok: false, error: GONE };
-    const id = editing?.definition.id ?? slugifyId(name);
-
     // Unchanged names skip the check, so an older clash never blocks saving the instructions.
     if (!editing || editing.definition.displayName.toLowerCase() !== name.toLowerCase()) {
-      const taken = entries.some((e) => e !== editing
-        && (e.definition.displayName.toLowerCase() === name.toLowerCase() || e.definition.id === slugifyId(name)));
+      const taken = entries.some((e) => e !== editing && e.definition.displayName.toLowerCase() === name.toLowerCase());
       if (taken) return { ok: false, field: 'name', error: `A specialist called “${name}” already exists. Choose another name.` };
     }
+    // A renamed one keeps its id, so a new name can meet an id no row shows: number it rather than refuse.
+    let id = editing?.definition.id ?? slugifyId(name);
+    for (let n = 2; !editing && entries.some((e) => e.definition.id === id); n++) id = `${slugifyId(name)}-${n}`;
 
     const source = request.copyOf === undefined ? undefined : entries.find((e) => e.source === 'builtin' && e.definition.id === request.copyOf);
     const base = editing?.definition ?? source?.definition;

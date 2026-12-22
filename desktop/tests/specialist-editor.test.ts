@@ -8,6 +8,7 @@ import { NativeHome } from '../src/main/native-home';
 import { SpecialistCatalog } from '../src/main/harness/specialists/catalog';
 import { loadPersonalDefinition, STARTER_FILE_NAME } from '../src/main/harness/specialists/definition-files';
 import { readSpecialistDraft, saveSpecialist, deleteSpecialist } from '../src/main/harness/specialists/personal-editor';
+import { createTaskTool } from '../src/main/harness/tools/task';
 import type { SpecialistSaveRequest } from '../src/shared/types';
 
 let root: string;
@@ -119,6 +120,28 @@ describe('creating', () => {
     const res = await saveSpecialist(catalog, req());
     expect(res.ok).toBe(false);
     expect(res.ok ? undefined : res.field).toBeUndefined();
+  });
+});
+
+describe('after a rename', () => {
+  it('the old name is free again, for a new one or another rename', async () => {
+    await saveSpecialist(catalog, req());
+    expect(await saveSpecialist(catalog, req({ id: 'editor', name: 'Scribe' }))).toEqual({ ok: true, id: 'editor' });
+    // editor.md still holds Scribe, so the new one takes the next file name.
+    expect(await saveSpecialist(catalog, req())).toEqual({ ok: true, id: 'editor-2' });
+    expect(load('editor-2.md').definition.displayName).toBe('Editor');
+    expect(load('editor.md').definition.displayName).toBe('Scribe');
+
+    await saveSpecialist(catalog, req({ id: 'editor-2', name: 'Other' }));
+    expect((await saveSpecialist(catalog, req({ id: 'editor-2', name: 'Editor' }))).ok).toBe(true);
+  });
+
+  it('the assistant is told the name its user calls it by', async () => {
+    await saveSpecialist(catalog, req());
+    const told = () => createTaskTool(catalog.roster(cwd), cwd).description;
+    expect(told()).not.toContain('called "');
+    await saveSpecialist(catalog, req({ id: 'editor', name: 'Scribe' }));
+    expect(told()).toContain('- editor, called "Scribe" (');
   });
 });
 

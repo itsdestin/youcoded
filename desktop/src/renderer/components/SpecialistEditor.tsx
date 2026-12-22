@@ -104,7 +104,7 @@ export default function SpecialistEditor({ target, draft, cwd, onDraft, onClose 
 
           <div className="space-y-1">
             <label htmlFor="specialist-when" className="text-2xs text-fg-muted">When to use it</label>
-            <Textarea id="specialist-when" rows={2} value={draft.description} onChange={(e) => set({ description: e.target.value })} placeholder="e.g. Proofreading a draft before it is sent." className="w-full" />
+            <Textarea id="specialist-when" rows={3} value={draft.description} onChange={(e) => set({ description: e.target.value })} placeholder="e.g. Proofreading a draft before it is sent." className="w-full" />
             {fieldError('description')}
           </div>
 

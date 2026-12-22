@@ -98,8 +98,9 @@ export default function SpecialistsSection({ cwd }: {
       target={editor.target}
       draft={editor.draft}
       cwd={cwd}
-      onDraft={(draft) => setEditor((e) => e && { ...e, draft })}
-      onClose={() => setEditor(null)}
+      // A read or save that lands after its form was closed must not touch the one open now.
+      onDraft={(draft) => setEditor((e) => e && e.target === editor.target ? { ...e, draft } : e)}
+      onClose={() => setEditor((e) => e?.target === editor.target ? null : e)}
     />
   );
 

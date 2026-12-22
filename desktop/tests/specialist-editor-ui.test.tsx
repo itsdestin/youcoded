@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Settings -> Specialists: New / Edit / Delete / Make a copy, and what each state shows.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { render, cleanup, fireEvent, screen, waitFor, within, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import SpecialistsSection from '../src/renderer/components/SpecialistsSection';
 import { DESKTOP_WINDOW_CAPABILITIES, REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
@@ -144,6 +144,20 @@ describe('the form', () => {
     fireEvent.click(button('Add specialist'));
     await waitFor(() => expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ copyOf: 'worker', name: 'Worker copy' })));
     expect(api.save.mock.calls[0][0]).not.toHaveProperty('id');
+  });
+
+  it('a slow read for a form since closed never lands in the next one', async () => {
+    const answers: ((v: unknown) => void)[] = [];
+    mockClaude({ read: vi.fn(() => new Promise((resolve) => { answers.push(resolve); })) });
+    render(<SpecialistsSection cwd="ui-stale-read" />);
+    fireEvent.click((await row('docs')).getByRole('button', { name: 'Edit' }));
+    fireEvent.click(button('Stop editing'));
+    fireEvent.click((await row('worker')).getByRole('button', { name: 'Make a copy' }));
+    const draft = (name: string) => ({ ok: true, draft: { name, description: 'd', instructions: 'i', access: 'read-only', model: 'budget' } });
+    await act(async () => { answers[0](draft('Docs Writer')); });
+    expect(screen.queryByDisplayValue(/Docs Writer/)).toBeNull();
+    await act(async () => { answers[1](draft('Worker')); });
+    expect(screen.getByLabelText('Name')).toHaveValue('Worker copy');
   });
 
   it('shows loading, then why the words could not be read, with Try again', async () => {
