@@ -74,7 +74,7 @@ const OPEN_SETTINGS_CODES = new Set([
 // older main process must still get its button. Runtime/stream failures
 // ("502…", "The model request failed.") name no screen, so they never match.
 function isProviderConfigError(message: string | null | undefined): boolean {
-  return !!message && /Settings → (Providers|Model Providers)|Assistant settings → Cloud providers/.test(message);
+  return !!message && /Settings → (Providers|Model Providers)|Assistant settings → (Cloud providers|Local models)/.test(message);
 }
 
 const openPage = (url: string) => () => { void window.claude.shell.openExternal(url); };

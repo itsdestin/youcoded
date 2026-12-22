@@ -1218,7 +1218,7 @@ export class EngineManager extends EventEmitter {
       ensureRunning: async () => {
         const inst = this.currentInstall();
         if (!inst) {
-          throw new Error('Local models need a one-time engine install — open Settings → Providers and press Install.');
+          throw new Error('Local models need a one-time engine install — open Assistant settings → Local models and press Install.');
         }
         await this.rebuildSupervisor(inst);
         return this.supervisor!.ensureRunning();

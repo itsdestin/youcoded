@@ -438,9 +438,11 @@ export class EngineSupervisor extends EventEmitter {
       this.touch();
       return Promise.resolve(this.baseUrl()!);
     }
+    // The strikes are for a crash loop, not a life sentence: once the last one is old, try again.
+    if (this.state === 'error' && Date.now() - (this.crashTimes.at(-1) ?? 0) >= STRIKE_WINDOW_MS) this.resetStrikes();
     if (this.state === 'error') {
       return Promise.reject(new Error(
-        'The local engine keeps crashing — open Settings → Providers and press "Restart engine".'
+        'The local engine keeps crashing — open Assistant settings → Local models and press "Restart engine".'
       ));
     }
     if (!this.startPromise) {

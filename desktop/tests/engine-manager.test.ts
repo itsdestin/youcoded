@@ -431,7 +431,7 @@ describe('EngineManager — on a temp home', () => {
       const mgr = new EngineManager(home, userData, 9999);
       const hook = mgr.registryHook();
       expect(hook.installed()).toBe(false);
-      await expect(hook.ensureRunning()).rejects.toThrow(/Settings/);
+      await expect(hook.ensureRunning()).rejects.toThrow(/Assistant settings → Local models/);
     });
 
     it('catalogModels(): cache-scan models become providerId "local" CatalogModel rows carrying the CONFIGURED context size', async () => {

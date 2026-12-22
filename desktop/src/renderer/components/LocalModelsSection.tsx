@@ -91,7 +91,7 @@ function OtherLocalApps() {
                         {hit.modelCount != null ? ` (${hit.modelCount} models)` : ''}
                       </p>
                       {isAdded && (
-                        <p className="text-3xs text-fg-muted mt-0.5">Added — manage it in Providers above.</p>
+                        <p className="text-3xs text-fg-muted mt-0.5">Added — manage it in Providers below.</p>
                       )}
                       {addError[hit.baseUrl] && (
                         <FieldError as="p" className="mt-0.5">{addError[hit.baseUrl]}</FieldError>
