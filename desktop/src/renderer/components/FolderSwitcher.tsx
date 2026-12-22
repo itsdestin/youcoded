@@ -155,13 +155,23 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
   // Escape goes through the central useEscClose stack.
   const handleEscClose = useCallback(() => {
     setOpen(false);
+    triggerRef.current?.focus();
   }, []);
   useEscClose(open, handleEscClose);
 
   const handleSelect = useCallback((path: string) => {
     onChange(path);
     setOpen(false);
+    triggerRef.current?.focus();
   }, [onChange]);
+
+  // The list is portaled to the end of the page, out of Tab's reach from the field: opening it moves focus onto the chosen row.
+  const shownPanel = open && !!panelPos;
+  useEffect(() => {
+    if (!shownPanel) return;
+    const rows = panelRef.current;
+    (rows?.querySelector<HTMLElement>('[aria-current="true"]') ?? rows?.querySelector<HTMLElement>('button'))?.focus();
+  }, [shownPanel]);
 
   // Find nickname for current value
   const currentFolder = folders.find(f => f.path === value);
@@ -207,10 +217,12 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
           {/* "No folder" is always first; main swaps the sentinel for the app-owned
               empty folder (shared/no-folder.ts), on the phone too. */}
           <div className="py-1 border-b border-edge-dim">
-            <div
+            <button
+              type="button"
               onClick={() => handleSelect(NO_FOLDER_CWD)}
               data-no-folder-row=""
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer transition-colors ${
+              aria-current={value === NO_FOLDER_CWD || undefined}
+              className={`w-full text-left flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer transition-colors ${
                 value === NO_FOLDER_CWD ? 'bg-accent/10 text-fg' : 'text-fg-2 hover:bg-inset hover:text-fg'
               }`}
             >
@@ -221,7 +233,7 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
                 <div className="text-xs truncate">{NO_FOLDER_DIR_NAME}</div>
                 <div className="text-3xs text-fg-muted truncate">Just chat — no files, no instructions</div>
               </div>
-            </div>
+            </button>
           </div>
           {loadFailed && folders.length === 0 && (
             <div className="p-2">
@@ -239,10 +251,12 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
                 const shown = ((findSpaceFor(f.path, syncStatus) as any)?.displayName as string | undefined) || f.nickname;
 
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={f.path}
                     onClick={() => handleSelect(f.path)}
-                    className={`flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer transition-colors ${
+                    aria-current={isSelected || undefined}
+                    className={`w-full text-left flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer transition-colors ${
                       isSelected
                         ? 'bg-accent/10 text-fg'
                         : f.exists
@@ -296,7 +310,7 @@ export default function FolderSwitcher({ value, onChange, autoSelect = true, onM
                       />
                       </Tooltip>
                     )}
-                  </div>
+                  </button>
                 );
               })}
               </div>

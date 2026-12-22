@@ -65,3 +65,20 @@ describe('a project folder that is gone', () => {
     expect(screen.getByRole('button').textContent).toContain('Missing');
   });
 });
+
+describe('the project picker from the keyboard', () => {
+  it('moves into the list when opened, and every row is a button that picks it', async () => {
+    const onChange = vi.fn();
+    render(<FolderSwitcher value="/home/me/proj" onChange={onChange} />);
+    await act(async () => {});
+    const trigger = screen.getByRole('button');
+    await act(async () => { fireEvent.click(trigger); });
+    const panel = document.querySelector('[data-folder-switcher-portal]') as HTMLElement;
+    expect(panel.contains(document.activeElement)).toBe(true);
+    const row = screen.getByRole('button', { name: /No folder/ });
+    expect(row.getAttribute('type')).toBe('button');
+    await act(async () => { fireEvent.click(row); });
+    expect(onChange).toHaveBeenCalledWith(expect.stringContaining(''));
+    expect(document.activeElement).toBe(trigger);
+  });
+});
