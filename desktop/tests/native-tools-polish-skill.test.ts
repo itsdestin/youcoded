@@ -1,10 +1,6 @@
-// The Skill tool, as the MODEL sees it (Destin, 2026-09-23 — transcripts showed
-// GPT models loading one skill up to 33 times a chat and writing status notes
-// into an `args` field no skill needed):
-// - no `args` field (the user's own /skill-name arguments are a separate path);
-// - a repeat load gets a short "already loaded" reply, not the body again;
-// - each listed description is capped at its first 300 + last 200 characters.
-// G-12's original `args` delivery is superseded by the first point.
+// The Skill tool as the MODEL sees it: no `args` field, a repeat load gets "already loaded" instead
+// of the body, and each listed description is capped to its head and tail. (Models otherwise reload
+// skills endlessly and write notes into `args`.)
 import { describe, it, expect } from 'vitest';
 import { createSkillTool, alreadyLoadedNotice, clipDescription } from '../src/main/harness/tools/skill';
 import type { SkillCatalog } from '../src/main/harness/skills/skill-catalog';

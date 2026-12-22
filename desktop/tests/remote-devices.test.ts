@@ -99,9 +99,7 @@ describe('paired device store', () => {
     expect(listed[0].lastSeenAt).toBe(5000);
   });
 
-  // Destin, 2026-09-11: "each sign in seems to create a new device entry in the remote access
-  // menu? even though all the same device". A password sign-in always paired a NEW row, so one
-  // phone that lost its key a few times was listed four times.
+  // A password sign-in from a device that still has a row must reuse it, or one phone is listed many times.
   it('a password sign-in from a device that still has a row reuses it, with a new key', async () => {
     const store = mk();
     const phone = store.pair('Chrome on Android');

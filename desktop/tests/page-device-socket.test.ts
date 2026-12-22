@@ -1,10 +1,6 @@
-// A page's one-shot socket exchange with its allowed home device
-// (home-page-v2 deck, Q-where: renames and room moves happen in Home Assistant
-// itself, which offers them only over its websocket).
-//
-// A real `ws` server stands in for the device; the injected `connect` points
-// the app's socket at it, while every rule (which connection, which address,
-// the home check, the key) runs on the address the page asked for.
+// A page's one-shot socket exchange with its allowed device (Home Assistant offers renames and room
+// moves only over its websocket). A real `ws` server stands in; `connect` points the socket at it,
+// while every rule runs on the address the page asked for.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import WebSocket, { WebSocketServer } from 'ws';
 import type { AddressInfo } from 'node:net';

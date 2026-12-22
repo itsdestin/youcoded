@@ -1,7 +1,5 @@
-// The provider's own cost figure, read off a response and carried on the turn.
-//
-// THE RULE THIS FILE ENFORCES: an absent provider figure must never read as zero.
-// Only OpenRouter-shaped providers report one.
+// The provider's own cost figure, read off a response and carried on the turn. An absent figure must
+// never read as zero; only OpenRouter-shaped providers report one.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs'; import * as path from 'path'; import * as os from 'os';
 import { streamText } from 'ai';
@@ -13,13 +11,9 @@ import {
   providerCostFromMetadata, servedByFromMetadata,
 } from '../src/main/harness/pricing';
 
-// A streamed OpenRouter response, byte-for-byte in the wire shape OpenRouter
-// publishes for it. PROVENANCE, stated plainly so no later reader over-trusts
-// it: the usage block is OpenRouter's own documented example (Usage Accounting,
-// openrouter.ai/docs/use-cases/usage-accounting, fetched 2026-08-27), NOT a
-// capture of a live billed request — nobody here has spent real money on a real
-// model to record one. It pins that we read the shape OpenRouter documents; it
-// does NOT establish that our dollar figure matches a real bill.
+// A streamed OpenRouter response in its published wire shape. The usage block is OpenRouter's documented
+// example, not a captured billed request: it pins that we read the documented shape, not that our dollar
+// figure matches a bill.
 function openRouterSse(
   usage: Record<string, unknown> | null,
   opts: { thenASilentChunk?: boolean; provider?: unknown } = {},
@@ -37,12 +31,8 @@ function openRouterSse(
     lines.push(`data: ${JSON.stringify({ id: 'gen-1', object: 'chat.completion.chunk', ...P, model: 'openai/gpt-4o', choices: [], usage })}`);
   }
   if (opts.thenASilentChunk) {
-    // SYNTHETIC, said plainly so nobody over-trusts it: nobody here has seen
-    // OpenRouter send a chunk AFTER its usage block. This exists to exercise
-    // the extractor's "last one wins, but only a real reading overwrites"
-    // guard — a figure an earlier chunk carried must survive a later chunk
-    // that carries none. Every other fixture puts the usage in the final
-    // chunk, so without this the guard is never exercised at all.
+    // SYNTHETIC (a chunk after the usage block has not been observed): a figure an earlier chunk carried
+    // must survive a later one without it.
     lines.push(`data: ${JSON.stringify({ id: 'gen-1', object: 'chat.completion.chunk', ...P, model: 'openai/gpt-4o', choices: [] })}`);
   }
   lines.push('data: [DONE]');
@@ -78,10 +68,8 @@ describe('reading the provider’s own cost off a recorded response', () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); fs.rmSync(root, { recursive: true, force: true }); });
 
-  /** Runs one real streamText turn against a stubbed HTTP response and returns
-   *  what the provider metadata carried. This is the only way to express a raw
-   *  `cost` field in a test: every other stub in this repo returns SDK-level
-   *  doStream parts, which sit ABOVE where `usage.cost` lives on the wire. */
+  /** One real streamText turn against a stubbed HTTP response: the only way to put a raw `cost` field on
+  *  the wire, since other stubs return SDK-level doStream parts above it. */
   async function turnAgainst(body: string): Promise<{ meta: any; sentBody: any }> {
     let sentBody: any;
     vi.stubGlobal('fetch', async (_url: any, init: any) => {
@@ -115,25 +103,16 @@ describe('reading the provider’s own cost off a recorded response', () => {
     expect(providerCostFromMetadata(meta)).toBe(0);
   });
 
-  // Plan Task 30 item 4. The extractor only overwrites its running figure with
-  // a REAL reading; a later chunk with no usage block must leave the earlier
-  // one standing. Deleting that guard used to turn nothing red.
+  // Only a REAL reading overwrites the running figure.
   it('keeps the figure an earlier chunk carried when a later chunk carries none', async () => {
     const { meta } = await turnAgainst(openRouterSse(RECORDED_USAGE, { thenASilentChunk: true }));
     expect(providerCostFromMetadata(meta)).toBeCloseTo(0.95, 10);
   });
 
-  // Plan Task 30 items 2 + 3. The old guard for this claim asserted only that
-  // no `transformRequestBody` hook was installed — which stayed true while the
-  // body itself still carried `stream_options: { include_usage: true }`, the
-  // very parameter the code's own comment quotes OpenRouter calling inert.
-  // The request body is the thing the claim is about, so assert on the body.
+  // Asserted on the request body itself: absence of a `transformRequestBody` hook proves nothing about it.
   it('asks for the cost in NO request-body parameter — the ones that would are documented no-ops', async () => {
     const { sentBody } = await turnAgainst(openRouterSse(RECORDED_USAGE));
-    // OpenRouter's Usage Accounting docs (fetched 2026-08-27) call both of
-    // these "deprecated and have no effect": full usage details are always
-    // included now. The read side is the metadataExtractor; the body is left
-    // exactly as the SDK builds it.
+    // OpenRouter documents `usage` and `stream_options` as having no effect; full usage always comes.
     expect(sentBody.usage).toBeUndefined();
     expect(sentBody.stream_options).toBeUndefined();
     // Not a body assertion by mistake: the turn really did happen and really
@@ -169,12 +148,8 @@ describe('providerCostFromMetadata', () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Threading the provider's figure through a turn.
-//
-// The provider reports per REQUEST, while a turn has N steps: a turn where only some
-// steps reported a cost must publish NO provider figure, never a partial sum.
-// ---------------------------------------------------------------------------
+// ── Threading the figure through a turn: the provider reports per REQUEST, so a turn where only some
+// steps reported a cost publishes NO figure, never a partial sum ──
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import { HarnessSession } from '../src/main/harness/harness-session';
 import { makeOpts, fakeTool } from './helpers/harness-fakes';

@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// Remote access, 2026-09-11 phone pass sweep: screens that load once on mount and swallow a
-// failure stayed empty or wrong after one request was lost during a drop ("No skills installed
-// yet", "Sign in" for a signed-in user, no default project). Each now asks again after a remote
-// reconnect, and a failure is no longer remembered as the answer.
+// Screens that load once on mount must ask again after a remote reconnect, and must not remember a lost
+// request as the answer ("No skills installed yet", "Sign in" for a signed-in user).
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { REMOTE_RECONNECTED_EVENT } from '../src/renderer/remote-events';

@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// The host side of a page's camera video: what PageHost does between the
-// page's `youcoded.video(...)` and main. Everything real here except the
-// browser's own peer connection, <video> and bitmap maker, which are scripted
-// fakes (no camera, no network, no sleeping: fake timers and explicit "frame
-// arrives" calls drive every step).
+// Host side of a page's camera video. Only the browser's peer connection, <video> and bitmap maker are
+// scripted fakes; fake timers and explicit "frame arrives" calls drive every step.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { createPageVideoHub, DISCONNECT_MS, ICE_GATHER_CAP_MS, QUIET_MS, VIDEO_MAX_MS, VIDEO_PING_MS, type PeerLike, type VideoElLike, type VideoHostDeps } from '../src/renderer/components/pages/page-video-host';

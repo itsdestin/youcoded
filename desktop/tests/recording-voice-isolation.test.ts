@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Recordings (card 267 task 10, review 2026-12-13 item 7): the written copy of a recording goes through the same engine as voice typing; voice typing must never
-// take that pass's final text into the message box.
+// The written copy of a recording uses the voice-typing engine; voice typing must never take that pass's
+// final text into the message box.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import type { VoiceEvent } from '../src/shared/voice-types';

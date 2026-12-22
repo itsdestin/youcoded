@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Card #134 round 4: the chat's "Reload model" button says "Couldn't reload the model." when the load request itself fails.
-// The real ChatView is rendered against a session whose local model was dropped while idle (the state that shows the button).
+// "Reload model" says "Couldn't reload the model." when the load request fails. Real ChatView with a
+// local model dropped while idle.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, fireEvent, cleanup, screen, act } from '@testing-library/react';

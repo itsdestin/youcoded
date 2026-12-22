@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Pins 2026-11-01 findings #10/#11: a phone can't run a model, so it is never offered "Free, on this computer"; since
-// 2026-11-25 it sees a greyed "Free on this phone · Coming soon" row that cannot be opened.
+// A phone can't run a model, so it is never offered "Free, on this computer": it sees a greyed "Free
+// on this phone · Coming soon" row that cannot be opened.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { SignInChoices } from '../src/renderer/components/first-run/SignInChoices';
@@ -28,8 +28,7 @@ describe('first-run provider choice on a phone', () => {
   });
 });
 
-// Review fix after the merge with master (task 40): the plan row's two sentences are only ever the three pairs either
-// side wrote. "No Claude" (an older iPhone) never offers Antigravity, so no "ChatGPT or Google" sentence is composed.
+// The plan row has only three wording pairs: with no Claude, Antigravity is never offered either.
 describe('the plan row wording, by what this screen offers', () => {
   const cases = [
     { claude: true, agy: 'signed-in' as const, summary: 'Use your Claude, ChatGPT or Google subscription.', privacy: 'Messages go to Anthropic, OpenAI or Google, as in their own apps.', agyButton: true },

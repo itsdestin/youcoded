@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
-// WHY (error inventory 2026-09-10, Projects row 8): a failed read of a project's conversations or
-// context files used to be turned into an empty list, so the tabs said "No conversations in this
-// project yet." / "No context files found for this project." - false. They now say it could not load.
+// A failed read of a project's conversations or context files says it could not load, never "No … yet."
 import React, { useState } from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, cleanup, waitFor, act, fireEvent } from '@testing-library/react';
@@ -80,7 +78,7 @@ describe('Project View when a list will not load', () => {
     await waitFor(() => expect(view.getByText('No context files found for this project.')).toBeTruthy());
   });
 
-  // Card #134 round 4: the project list itself failing used to leave "Select a project to view its artifacts." with no hint.
+  // The project list itself failing must say so too.
   it('Project list: says it could not load with Try again, which re-reads and clears the notice', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     setup(() => Promise.resolve({ ok: true, conversations: [] }), () => Promise.resolve({ ok: true, groups: [] }));

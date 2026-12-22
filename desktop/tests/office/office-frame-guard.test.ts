@@ -1,6 +1,5 @@
-// An Office editor frame may load its own office://<token> pages and nothing else (final review,
-// finding 2). CSP already stops it fetching off its origin; this guard stops it NAVIGATING off
-// it, which would carry text out in a URL. Other app frames (HTML preview, Pages) are untouched.
+// CSP stops an Office editor frame fetching off its office://<token> origin; this guard stops it
+// NAVIGATING off it, which would carry text out in a URL. Other app frames are untouched.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';

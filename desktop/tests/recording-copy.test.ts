@@ -10,7 +10,7 @@ describe('isRecordingPath', () => {
     expect(isRecordingPath('/home/me/proj/Recordings/Recording 2026-12-13 14.05.09.wav')).toBe(true);
     expect(isRecordingPath('C:\\Users\\me\\proj\\Recordings\\Recording 2026-12-13 14.05.09 (2).wav')).toBe(true);
     expect(isRecordingPath('/home/me/Music/YouCoded/Recording 2026-12-13 14.05.09.wav')).toBe(true);
-    // the app's own per-chat folder (2026-12-19)
+    // the app's own per-chat folder
     expect(isRecordingPath('/home/me/.youcoded/recordings/abc-123/Recording 2026-12-13 14.05.09.wav')).toBe(true);
     expect(isRecordingPath('C:\\Users\\me\\.youcoded\\recordings\\abc-123\\Recording 2026-12-13 14.05.09.wav')).toBe(true);
     expect(isRecordingPath('/home/me/.youcoded/other/abc-123/Recording 2026-12-13 14.05.09.wav')).toBe(false);

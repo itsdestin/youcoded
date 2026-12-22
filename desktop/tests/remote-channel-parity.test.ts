@@ -23,10 +23,9 @@ describe('remote channels — every channel is answered', () => {
     return [...new Set([...shim.matchAll(/invoke\('(remote:[^']+)'/g)].map(m => m[1]))].sort();
   }
 
-  // WHY (2026-10-01 one-core R3-8): the remote:* administration channels are channel-table entries (main/ipc/remote-admin.ts), so a
-  // channel the host "answers" is a `case` OR an entry the phone is not left to the unsupported default for: one it may call, or one
-  // that carries the refusal `refusal: hostAdminRefusal` (the answer a phone has always been given). The entries are read as text, one
-  // `defineChannel({ name: IPC.X ...` each, with each constant resolved to its channel string through the contract.
+  // A remote:* channel is "answered" by a `case` or a channel-table entry (main/ipc/remote-admin.ts) the
+  // phone may call or one carrying `refusal: hostAdminRefusal`. Entries are read as text and each
+  // constant resolved through the contract.
   const contractSource = read('../src/shared/backend-contract.ts');
   const adminSource = readStripped(fileURLToPath(new URL('../src/main/ipc/remote-admin.ts', import.meta.url)));
   const adminEntries = adminSource.split('defineChannel({').slice(1).map((chunk) => {
@@ -48,16 +47,9 @@ describe('remote channels — every channel is answered', () => {
   }
 
   /**
-   * A channel has five surfaces (`.claude/rules/ipc-bridge.md`), and `remote-server.ts` — the
-   * host a remote BROWSER talks to — is the one that gets forgotten, because every other
-   * surface is exercised by simply running the desktop app.
-   *
-   * This is the guard that was missing. `remote:status` shipped to preload, the shim, the
-   * desktop IPC handlers, and not to the host; the panel requests it in the same
-   * `Promise.all` as the config, the Tailscale info and the device list, so one missing case
-   * opened the whole Remote access screen blank on a phone. Every test that could have caught
-   * it was a `toContain` over source text for the channels somebody remembered to list.
-   */
+  * remote-server.ts, the host a remote BROWSER talks to, is the channel surface that gets forgotten
+  * (desktop works without it). One missing case in a `Promise.all` blanks a whole screen on a phone.
+  */
   describe('every remote channel the shim invokes is answered by the host', () => {
     it('leaves none of them to the unsupported default', () => {
       const missing = invokedRemoteChannels().filter(c => !hostedRemoteChannels().includes(c));
@@ -72,11 +64,8 @@ describe('remote channels — every channel is answered', () => {
     });
 
     it('rejects, rather than resolving, on every channel the host refuses', () => {
-      // The host answers `{ok:false}` to host administration. The shim turns that into a
-      // rejection only for channels in REJECT_ON_NOT_OK; anywhere else it resolves as an
-      // ordinary value and the caller reads a refusal as success — which is how Unpair
-      // removed a row from the list for a device that kept full access.
-      // WHY (2026-10-01 one-core R3-8): the refusals are table entries that carry `refusal: hostAdminRefusal`.
+      // The host answers `{ok:false}` to host administration, and the shim turns that into a rejection only for
+      // channels in REJECT_ON_NOT_OK; otherwise a refusal reads as success. Refusals carry `hostAdminRefusal`.
       expect(adminEntries.filter(e => e.name.startsWith('?'))).toEqual([]);
       const refused = adminEntries.filter(e => e.refused).map(e => e.name).sort();
       expect(refused.length).toBeGreaterThan(0);
@@ -86,25 +75,16 @@ describe('remote channels — every channel is answered', () => {
     });
   });
 
-  // ── Batch 3: the file channels (design 2026-09-10 §8, review R2-16) ──────────
-  //
-  // The same shape of guard, for the prefixes the phone's Files screens live on.
-  // Before batch 3 the shim invoked fourteen `artifacts:` / `project:` channels
-  // and the host had a case for ONE; every other request fell to the unsupported
-  // default and the phone's file lists were empty. This is the guard that would
-  // have said so.
+  // ── The file channels the phone's Files screens use: the shim's prefixes need a host answer ──
 
   const INVOKE = (prefix: string) => new RegExp(`invoke\\('(${prefix}[^']+)'`, 'g');
   const CASE = (prefix: string) => new RegExp(`case '(${prefix}[^']+)':`, 'g');
   const unique = (src: string, re: RegExp) => [...new Set([...src.matchAll(re)].map(m => m[1]))].sort();
 
   /**
-   * The file channels the host deliberately does NOT answer: every one is a
-   * WRITE, and editing over remote is not in batch 3 ("Not in this batch"). A
-   * phone that asks gets the honest `unsupported` refusal and the toast that
-   * names the feature. Bridge one and delete its row here — the honesty checks
-   * below fail on a stale exemption.
-   */
+  * File channels the host deliberately does NOT answer: every one is a WRITE. A phone that asks gets the
+  * `unsupported` refusal. Bridge one and delete its row (the checks fail on a stale exemption).
+  */
   const FILE_WRITES_NOT_OVER_REMOTE = [
     'artifacts:save',
     'artifacts:append-version',
@@ -117,11 +97,8 @@ describe('remote channels — every channel is answered', () => {
     'project:write-context-file',
   ];
 
-  // WHY (2026-09-30 one-core R3-7): the artifacts: and project: channels are channel-table entries
-  // (main/ipc/artifacts.ts, project.ts), so "answered by the host" is now "has a table entry the phone is not
-  // refused from". The scan reads those two files as text (one `defineChannel({ name: IPC.X ...` per entry; a
-  // `remoteAllowed: false` on the entry is the refusal) and resolves each constant to its channel string through
-  // the contract, so an entry that loses its name or its refusal changes this answer.
+  // The artifacts: and project: channels are channel-table entries, so "answered" means an entry without
+  // `remoteAllowed: false`. Read as text, constants resolved through the contract.
   const contract = read('../src/shared/backend-contract.ts');
   const valueOf = (konst: string) => new RegExp(`\\b${konst}: '([^']+)'`).exec(contract)?.[1];
   function tableEntries(file: string): Array<{ name: string; phone: boolean }> {
@@ -169,16 +146,10 @@ describe('remote channels — every channel is answered', () => {
     });
   });
 
-  // ── Batch 2's bare frames (design 2026-09-10 §1, §7; review R2-16) ────────────
-  //
-  // `client:ready` is sent by the shim with no id and no reply; `pty:reset:<sid>`
-  // is pushed by the host. Neither goes through invoke() or a response, so the
-  // prefix guards above cannot see them. Checked as a PAIR — if either side names
-  // the string, the other must — rather than as presence, because batch 2 is
-  // built on a sibling branch: presence would be red here until the merge, and a
-  // one-sided name after the merge is exactly the drift this file exists to catch.
+  // ── Bare frames: `client:ready` has no id and no reply, so the prefix guards cannot see it. Checked as a
+  // PAIR: if either side names it, the other must ──
   describe('the bare frames batch 2 adds are named on both ends or neither', () => {
-    // pty:reset is no longer pushed by the host (one-core R5-2): a session:open answer carries `reset`, and the shim replays it locally.
+    // pty:reset is not pushed by the host: a session:open answer carries `reset`, replayed locally.
     for (const name of ['client:ready']) {
       it(`${name}`, () => {
         const inShim = shimCode.includes(`'${name}`);
@@ -205,7 +176,7 @@ describe('remote channels — device list channels', () => {
         expect(preload).toContain(`'${c}'`);
         expect(shim).toContain(`'${c}'`);
       }
-      // WHY remote-admin.ts (2026-10-01 one-core R3-8): the three are channel-table entries now, not ipc-handlers.ts handlers.
+      // The three are channel-table entries (remote-admin.ts).
       const adminEntries = read('../src/main/ipc/remote-admin.ts');
       expect(adminEntries).toContain('name: IPC.REMOTE_DEVICES_LIST');
       expect(adminEntries).toContain('name: IPC.REMOTE_DEVICES_RENAME');
@@ -220,22 +191,15 @@ describe('remote channels — device list channels', () => {
       expect(preload).not.toContain('disconnectClient');
       expect(shim).not.toContain('disconnectClient:');
       expect(read('../src/main/remote-server.ts')).not.toContain('disconnectClient(clientId: string)');
-      // And it has no case in the WS host either. It briefly had one, answering an explicit
-      // `{ok:false}` so an un-upgraded client would be told no — but a shim only converts
-      // `{ok:false}` into an error for channels in its own REJECT_ON_NOT_OK list, and no
-      // released version lists this one, so that "refusal" resolved as an ordinary value.
-      // The `default:` arm answers `{unsupported:true}`, which every shim version rejects.
+      // No case in the WS host either: an explicit `{ok:false}` would resolve as a value in released shims,
+      // while the default `{unsupported:true}` every version rejects.
       expect(read('../src/main/remote-server.ts')).not.toContain("case 'remote:disconnect-client'");
     });
   });
 });
 
-// Remote access batch 2, design §6 "Surfaces" (T4): the strip's two channels on
-// every surface. Preload declares them (desktop never shows the strip), desktop
-// IPC answers not-remote, the shim implements them, and the host handles
-// remote:rehydrate (remote-channel-parity.test.ts checks the host case). App's own use was pinned in
-// remote-place-app-wiring.test.ts, deleted 2026-09-16 (Plan B Task 4, no replacement —
-// see state/remote-place.ts).
+// The strip's two channels on every surface: preload declares them, desktop IPC answers not-remote, the
+// shim implements them, the host handles remote:rehydrate.
 describe('remote channels — rehydrate channels', () => {
   const src = (...p: string[]) => readStripped(join(__dirname, '..', 'src', ...p));
 
@@ -268,7 +232,7 @@ describe('remote channels — rehydrate channels', () => {
 
     it('the shim starts a Refresh round and exposes reportFill and the status push', () => {
       const shim = bridgeSource('shim');
-      // WHY no invoke any more (one-core R5-2): Refresh is filled by App through session:open; the shim only starts the round.
+      // Refresh is filled by App through session:open; the shim only starts the round.
       const start = /dispatchEvent\(new CustomEvent\(REMOTE_REFRESH_EVENT/;
       assertPatternMatches(start, 'window.dispatchEvent(new CustomEvent(REMOTE_REFRESH_EVENT, {', 'the shim Refresh');
       expect(shim).toMatch(start);

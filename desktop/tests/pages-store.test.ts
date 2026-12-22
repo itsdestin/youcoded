@@ -1,7 +1,6 @@
-// YouCoded Pages — the store behind window.claude.pages (Phase 1).
-// Pins: ids match across devices, conflict copies fold the way the design says
-// (data by savedAt, html remote-wins), the pin cap and the data cap are
-// enforced in main, and a folder without a document is not a page.
+// The store behind window.claude.pages: ids match across devices, conflict copies fold (data by
+// savedAt, html remote-wins), main enforces the pin and data caps, a folder without a document is
+// not a page.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { promises as fs } from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';

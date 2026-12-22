@@ -2,12 +2,9 @@ import { join } from 'path';
 import { describe, it, expect } from 'vitest';
 import { readSource } from './helpers/guard-scope';
 
-// The perf lab (youcoded-dev/scripts/perf-lab) parses these names verbatim.
-// Renaming or dropping one silently blanks a column in every future report.
-// The ORDER of this array is the order main.ts executes them — the rig derives
-// each chore's duration as mark[n] − mark[n−1], so a mark in the wrong place
-// doesn't fail loudly, it just bills the time to the wrong chore. That's what
-// the source-order test below guards.
+// The perf lab (youcoded-dev/scripts/perf-lab) parses these names verbatim, and derives each chore's
+// duration as mark[n] − mark[n−1], so this array is in main.ts execution order: a misplaced mark
+// silently bills time to the wrong chore.
 const read = (f: string) => readSource(join(__dirname, '..', 'src', 'main', f));
 // The chores main.ts runs live in launch-chores.ts, so their marks are spliced in where main.ts calls them.
 const chores = read('launch-chores.ts');

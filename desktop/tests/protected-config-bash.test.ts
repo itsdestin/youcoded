@@ -1,7 +1,6 @@
-// The Bash half of the protected-config floor: a command asks when it CHANGES (or might change) a control
-// file, never merely because it names a folder that also holds the assistant's own chat history.
-// Cases come from the 2026-12-13 report (every read of ~/.youcoded asked in Full auto) and from the two
-// independent reviews of the design (redirect spellings, wrappers, cd tracking, exempt-folder escapes).
+// The Bash half of the protected-config floor: a command asks when it CHANGES (or might change) a
+// control file, never merely for naming a folder that also holds chat history. Covers redirect
+// spellings, wrappers, cd tracking and exempt-folder escapes.
 import { describe, it, expect } from 'vitest';
 import * as os from 'os';
 import * as path from 'path';

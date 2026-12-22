@@ -1,23 +1,12 @@
 // @vitest-environment jsdom
 /**
- * Pins the Resume Session / setup-prompt card (PromptCard.tsx) after the
- * 2026-07-26 keystroke fix.
- *
- * The bug being guarded against: every button used to send
- * `UP×(n+2) + DOWN×index + \r` in ONE pty write, and CC discards arrows that
- * share a write with the Enter — so all three options confirmed option 1
- * ("Resume from summary"), which runs /compact. Destin's report was "all options
- * just compact the session regardless of my intention".
- *
- * What must keep holding:
- *  1. A click sends the clicked option's OWN keystroke (its printed digit), and
- *     each button sends a distinct one.
- *  2. The number-key shortcuts answer the same option the digit does — they are
- *     the same mapping, not a parallel one that can drift.
- *  3. "Don't ask me again" needs two clicks. It writes `resumeReturnDismissed`
- *     into ~/.claude.json, so the prompt never appears again on ANY session; a
- *     mis-click there is unrecoverable from inside the app.
- */
+* The Resume Session / setup-prompt card.
+* 1. A click sends the clicked option's OWN keystroke (its printed digit): Claude Code discards arrows
+*    that share a write with Enter, so arrow-plus-Enter always confirms option 1 (which compacts).
+* 2. Number-key shortcuts use the same mapping.
+* 3. "Don't ask me again" needs two clicks: it writes `resumeReturnDismissed` into ~/.claude.json and
+*    cannot be undone from inside the app.
+*/
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import PromptCard from '../src/renderer/components/PromptCard';
@@ -118,8 +107,7 @@ describe('PromptCard — Resume Session', () => {
   });
 
   it('shows the folder-trust question as an ordinary card with Claude Code\'s own two choices', () => {
-    // WHY (2026-11-01): the full-screen trust takeover was removed; trust is a
-    // card like every other menu, answered through the same onSelect path.
+    // Trust is a card like every other menu, answered through the same onSelect.
     const menu = parseInkSelect(' ❯ 1. Yes, I trust this folder\n   2. No, exit');
     if (!menu) throw new Error('trust fixture no longer parses');
     const prompt: InteractivePrompt = {
@@ -198,7 +186,7 @@ describe('PromptCard — a dialog answered by verified navigation', () => {
 
 describe('PromptCard — a popup open over the chat', () => {
   it('ignores Enter and the number keys: they belong to the popup', () => {
-    // Destin, approved in chat 2026-10-12: Enter in a popup answered the card behind it.
+    // Enter in a popup must not answer the card behind it.
     const onSelect = vi.fn();
     render(
       <EscCloseProvider>

@@ -1,6 +1,6 @@
-// The thinking layer (plan 2026-12-18 §1a-c): model facts from the three catalogs, the effort ladder and
-// its clamp, the per-provider wire table, Auto = nothing but summaries, the per-step override, helpers at
-// the lowest level, and the refused-level retry. Pure functions plus one session round trip.
+// The thinking layer: model facts from the three catalogs, the effort ladder and its clamp, the
+// per-provider wire table, Auto = nothing but summaries, the per-step override, helpers at the lowest
+// level, and the refused-level retry.
 import { describe, it, expect, vi } from 'vitest';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import {
@@ -165,7 +165,7 @@ describe('what each provider is sent', () => {
     // An allowance too small to leave the answer its room switches thinking off rather than leaving it unlimited.
     expect(send({ facts: f, provider: 'local-engine', modelId: 'qwen3-8b', effort: 'auto', maxOutputTokens: 1024, optionsKey: 'local' }))
       .toEqual({ local: { chat_template_kwargs: { enable_thinking: false } } });
-    // A new chat (and Max) only keeps the answer's room: a quarter of the cap (Destin, 2026-12-19).
+    // A new chat (and Max) keeps only a quarter of the cap for the answer.
     expect(send({ facts: f, provider: 'local-engine', modelId: 'qwen3-8b', effort: 'auto', maxOutputTokens: 32768, optionsKey: 'local' }).local)
       .toMatchObject({ thinking_budget_tokens: 24576 });
     expect(send({ facts: { ...f, levels: [...f.levels, 'max'] }, provider: 'local-engine', modelId: 'qwen3-8b', effort: 'max', maxOutputTokens: 32768, optionsKey: 'local' }).local)
@@ -358,8 +358,8 @@ describe('the session sends the options and shows summaries', () => {
     expect(seen[0]).toEqual({ anthropic: { thinking: { type: 'adaptive', display: 'summarized' } } }); // Auto: summaries, no level
     expect(thinking).toEqual(['Checking the file first.']);
     chat = 'high';
-    // WHY the Keep-going flag: the public per-step field was removed (review F12); a thinking-retry is the one real source of an override.
-    // On Anthropic it keeps thinking ON at the lowest level (no mid-turn off/on switch, review F11), even for a model that could turn off.
+    // A thinking-retry is the one real source of a per-step override; on Anthropic it keeps thinking ON at
+    // the lowest level (no mid-turn off/on switch), even for a model that could turn it off.
     (session as any).resumeThinkingOff = true;
     await session.send('again');
     expect(seen[1].anthropic.effort).toBe('low');

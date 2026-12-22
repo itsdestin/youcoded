@@ -5,21 +5,16 @@ import { REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 
 import { readStripped } from './helpers/guard-scope';
 
-// Comments stripped: a WHY note that QUOTES the old code will otherwise satisfy an
-// assertion about the new code. See .claude/rules/test-suite-hygiene.md.
-// fileURLToPath, not `.pathname`: on Windows that is `/D:/a/…` and the read fails
-// with ENOENT (the red Windows CI leg, dev-workspace.md; fixed 2026-09-16).
+// Comments stripped, or a note quoting code satisfies an assertion about it. fileURLToPath, not
+// `.pathname`, which is `/D:/a/…` on Windows.
 const read = (rel: string) => readStripped(fileURLToPath(new URL(rel, import.meta.url)));
 const server = read('../src/main/remote-server.ts');
 const shim = read('../src/renderer/remote-shim.ts');
 const themeCtx = read('../src/renderer/state/theme-context.tsx');
-// The sign-in screen moved out of index.tsx into remote-gate.tsx (2026-09-11) so it could be tested.
+// The sign-in screen lives in remote-gate.tsx.
 const index = read('../src/renderer/remote-gate.tsx');
 
-/**
- * Three things Destin hit the first time a phone actually connected to a computer through
- * this app (2026-09-10). Everything before that point was tests and screenshots.
- */
+// What a phone connected to a computer must get right.
 describe('a phone is never shown a channel id', () => {
   it('says nothing at all rather than reading an unnamed channel out loud', () => {
     // A toast must never name an internal channel to someone who does not write code.
@@ -52,11 +47,8 @@ describe('connecting a phone does not open with a list of what is broken', () =>
 
 describe('a phone browser knows it is remote', () => {
   it('declares remote mode on auth, not only on the Android pairing path', () => {
-    // The flag that names this whole situation was set in exactly one place: connectToHost,
-    // which is how an ANDROID app pairs to a desktop. A plain phone browser opening the
-    // host's address goes through connect(), so isRemoteMode() was false there — on the one
-    // surface the flag exists for. Everything keyed on it was inert: the terminal poll, the
-    // wallpaper, the disabled Unpair button.
+    // A plain phone browser connects through connect(), not connectToHost (that is the Android pairing), so
+    // connect() must set remote mode or everything keyed on it is inert.
     expect(shim).toContain("if (!isAndroidLocal()) setConnectionMode('remote');");
     expect(shim).toMatch(/markConnectedForNotices\(\);[\s\S]{0,2000}setConnectionMode\('remote'\)/);
   });
@@ -91,10 +83,7 @@ describe('a load that failed is not a list that is empty', () => {
   const resume = read('../src/renderer/components/ResumeBrowser.tsx');
 
   it('never reports someone\u2019s own history as absent because a request failed', () => {
-    // "oh wait it worked the second try for resume. idk why nothing appeared the first
-    // time." — Destin, 2026-09-10, over remote access. The first attempt failed and the
-    // screen said "No previous sessions found", which is a confident claim about his own
-    // history. He had 946 conversations at that moment; the host function was fine.
+    // A failed session list must not say "No previous sessions found".
     expect(resume).not.toContain('.catch(() => setSessions([]))');
     expect(resume).toContain('setLoadError(err?.message ? String(err.message) : \'\');');
     // A failure is a failure on screen, and it offers the one thing that fixes a
@@ -111,10 +100,8 @@ describe('a load that failed is not a list that is empty', () => {
 
 describe('a phone paired to this computer looks like this computer', () => {
   it('the host will hand over a theme definition, read-only and path-guarded', () => {
-    // The phone already learned WHICH theme (appearance:get was bridged); it could not
-    // find out what the name meant, so a community theme fell back to a built-in.
-    // WHY appearance.ts (2026-10-01 one-core R3-8): theme:read-file and theme:write-file are channel-table entries now; the same two guards
-    // sit in the one handler both doors run, and the phone's soft answers are the entry's remoteOnError.
+    // appearance:get names the theme but a phone also needs theme:read-file (a channel-table entry, one
+    // handler for both doors, with the slug guard), or community themes fall back to built-in.
     const entries = read('../src/main/ipc/appearance.ts');
     expect(entries).toContain('name: IPC.THEME_READ_FILE');
     expect(entries).toContain("const SAFE_SLUG_RE = /^[a-z0-9_]+(?:-[a-z0-9_]+)*$/;");
@@ -126,9 +113,8 @@ describe('a phone paired to this computer looks like this computer', () => {
   });
 
   it('takes the colours and leaves the wallpaper behind', () => {
-    // A theme's background files live on the computer that owns them, so their paths mean
-    // nothing in a phone browser. Dropping `background` also zeroes the glass knobs.
-    // R4-1: asked as the `themePictures` capability, which the host reports false to every remote screen.
+    // Theme background files live on the computer, so a remote screen (`themePictures` false) drops
+    // `background`, which also zeroes the glass knobs.
     expect(themeCtx).toMatch(/!getCapabilities\(\)\.themePictures \? \{ \.\.\.activeTheme, background: undefined \}/);
     expect(REMOTE_SCREEN_CAPABILITIES.themePictures).toBe(false);
   });

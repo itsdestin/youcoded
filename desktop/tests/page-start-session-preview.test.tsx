@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// Review F4 (Destin picked "preview", 2026-10-14): the new-conversation window a
-// page opens shows the page's whole message, read-only, ABOVE the project /
-// model / permission choices, so it is read before Create Session. And when the
-// chat opens, the caret sits at the START of that message, so a long one shows
-// its beginning rather than its tail. Normal new-session windows are unchanged.
+// The new-conversation window a page opens shows the whole message, read-only, ABOVE the choices, so
+// it is read before Create; the caret lands at the START of it. Normal windows are unchanged.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, act, renderHook, waitFor } from '@testing-library/react';

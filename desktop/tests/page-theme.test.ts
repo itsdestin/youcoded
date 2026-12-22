@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// The document a page is framed in is the first of the two things that keep
-// Phase 2's promise ("a page reaches exactly what its approval lists"), so what
-// is pinned here is that OUR shell always wins: the policy, the theme and the
-// bootstrap cannot be moved, commented out or faked by anything the page's
-// author writes, and the bootstrap only believes the host.
+// OUR shell must always win over the page's author: the policy, theme and bootstrap cannot be moved,
+// commented out or faked, and the bootstrap only believes the host.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { prepareHostedDocument } from '../src/renderer/components/pages/page-theme';
 
@@ -253,10 +250,8 @@ describe('what a page can call', () => {
   });
 });
 
-// ── See-through (owner, 2026-10-05: "peek through to the real theme background") ──────────────
-// A page turns see-through ONLY when the app's page pane is glass AND the person has the page's
-// switch on. These pin the three places that decide it: the pane test, the first-paint document,
-// and the live message the page's own bootstrap obeys.
+// ── See-through ── a page turns see-through ONLY when the app's page pane is glass AND the person has
+// the page's switch on: the pane test, the first-paint document and the live message.
 import { paneIsGlass, readThemeCss, watchThemeCss, PAGE_SEE_THROUGH_ATTR } from '../src/renderer/components/pages/page-theme';
 import { PAGES_SOLID_ATTR } from '../src/renderer/themes/look-overrides';
 import { PAGE_KIT_CSS } from '../src/renderer/components/pages/page-kit';
@@ -355,7 +350,7 @@ describe('the watcher', () => {
   });
 });
 
-// U1 (ux review 2, 2026-10-05): Esc that the PAGE used (closing its own pop-up) must not also drop the Pages view back to chat.
+// Esc that the PAGE used (closing its own pop-up) must not also drop the Pages view back to chat.
 describe('Escape inside a page', () => {
   afterEach(() => { vi.useRealTimers(); });
   it('is forwarded to the app when the page left it alone (old behaviour)', () => {
@@ -383,16 +378,13 @@ describe('Escape inside a page', () => {
   });
 });
 
-// Page start session (spec 2026-10-14, §2): the page asks the app to open the
-// new-conversation window with a message waiting. Only a page whose manifest
-// declares it gets the call at all (feature detection keeps older pages'
-// fallbacks working), and a broken page's empty or runaway message never
-// reaches the host.
+// The startSession call exists only if the page's manifest declares it (older pages' fallbacks keep
+// working), and an empty or runaway message never reaches the host.
 describe('opening a new conversation from a page', () => {
   const SESSION = [{ kind: 'session', id: 'start-session', approved: true }];
   it('is only there when the page declares it and the person allowed it', () => {
     expect(runBootstrap().yc.startSession).toBeUndefined();
-    // Declared but still waiting for a yes (review F7): no call at all.
+    // Declared but not yet allowed: no call at all.
     expect(runBootstrap('<p>hi</p>', [{ kind: 'session', id: 'start-session', approved: false }]).yc.startSession).toBeUndefined();
     expect(typeof runBootstrap('<p>hi</p>', SESSION).yc.startSession).toBe('function');
   });
@@ -460,8 +452,7 @@ describe('opening a new conversation from a page', () => {
   });
 });
 
-// Chats and programs (spec 2026-10-16). Like startSession, a page gets the calls only when its manifest line
-// is allowed — and only the access it was allowed (a look-up line has no way to change anything at all).
+// A page gets the calls only when its manifest line is allowed, and only the access allowed.
 describe('seeing chats from a page', () => {
   const chats = (access: 'lookup' | 'full', approved = true) => [{ kind: 'chats', id: 'chats', approved, access }];
   const api = (r: ReturnType<typeof runBootstrap>) => r.yc.chats as unknown as Record<string, (...a: unknown[]) => Promise<unknown>> | undefined;

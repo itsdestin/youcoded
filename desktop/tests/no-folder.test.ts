@@ -1,7 +1,5 @@
-// Pins "No folder" (first-run guide round 2, N-6): the renderer's sentinel
-// becomes <userData>/No folder, created on demand; any real cwd passes
-// through untouched — including an empty one, which keeps its existing
-// "fall back to home" meaning in the session manager.
+// "No folder": the renderer's sentinel becomes <userData>/No folder, created on demand. Any real cwd
+// passes through, including an empty one, which the session manager reads as "home".
 import { describe, expect, it } from 'vitest';
 import fs from 'fs';
 import os from 'os';

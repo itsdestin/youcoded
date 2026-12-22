@@ -13,12 +13,9 @@ import { registerTerminal, unregisterTerminal } from '../src/renderer/hooks/term
 import { createSessionChatState, SessionChatState, HISTORY_EXPAND_PROMPT_ID } from '../src/renderer/state/chat-types';
 import type { ToolCallState } from '../src/renderer/state/chat-types';
 
-// Why these tests exist: Claude Code keeps its native Ink select menu live in
-// the PTY while YouCoded shows a permission / AskUserQuestion / plan card.
-// Any programmatic byte written to the PTY in that window is menu input — a
-// bare `\r` selects the highlighted option, silently auto-answering the
-// question (or auto-approving the permission). These predicates are the
-// shared gate every automated PTY writer must consult first.
+// Claude Code keeps its menu live in the PTY while YouCoded shows a permission, question or plan card,
+// so any programmatic byte is menu input (a bare `\r` auto-answers). Every automated PTY writer must
+// consult these predicates first.
 
 function makeTool(overrides: Partial<ToolCallState>): ToolCallState {
   return {
@@ -79,10 +76,8 @@ describe('hasPendingInteraction', () => {
   });
 
   it('is false when the ONLY uncompleted prompt is the "See previous messages" marker', () => {
-    // Regression (2026-07-17): HISTORY_LOADED pushes this marker (no buttons,
-    // no `completed`) on EVERY resumed session with history. It rides the
-    // `prompt` kind for rendering but is not a live Ink menu — counting it here
-    // silently locked all sends until the user clicked "See previous messages".
+    // HISTORY_LOADED pushes this marker (kind `prompt`, no buttons) on every resumed session; it is not a
+    // live menu and must not lock sends.
     const session = createSessionChatState();
     session.timeline.push({
       kind: 'prompt',
@@ -129,10 +124,8 @@ describe('canRetrySubmit', () => {
   });
 
   it('blocks retry while an assistant turn is in flight (currentTurnId set)', () => {
-    // Covers the queued-message case: CC queues messages sent mid-turn and
-    // only writes their transcript line when consumed, so `pending` stays set
-    // for the whole turn. Retrying mid-turn risks pressing Enter on a menu
-    // that appears later in the turn.
+    // A message queued mid-turn keeps `pending` set for the whole turn; retrying then risks Enter on a menu
+    // that appears later.
     const session = createSessionChatState();
     session.currentTurnId = 'turn-1';
     expect(canRetrySubmit(session)).toBe(false);

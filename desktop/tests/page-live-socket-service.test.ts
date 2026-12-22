@@ -1,7 +1,6 @@
-// The service side of a page's live socket: the approval chain it runs on every
-// connect, and the five things that must close a page's sockets — a connection
-// removed, a new approval, a saved key deleted, the page's code changing and its
-// manifest changing. Plus: live traffic never counts as "fresh".
+// The service side of a page's live socket: the approval chain on every connect, what must close a
+// page's sockets (connection removed, new approval, key deleted, code or manifest changed), and that
+// live traffic never counts as "fresh".
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { EventEmitter } from 'node:events';
 import { promises as fs, mkdtempSync, rmSync } from 'node:fs';
@@ -133,8 +132,8 @@ describe('a live socket and the approvals it stands on', () => {
   });
 
   it('a manifest change is noticed even when the page was never listed before its socket opened', async () => {
-    // A remote client lists through the store, so the app can start with a socket open on a page that
-    // listAndWatch has never seen. That first sighting used to only record, so the edit below closed nothing.
+    // A remote client lists through the store, so a socket can be open on a page listAndWatch has never
+    // seen; a change after that first sighting must still close it.
     await service.approve(PAGE, { ha: KEY, weather: 'w-key-12345' }, { remote: false });
     service.stop();
     const userData = path.join(root, 'userData');

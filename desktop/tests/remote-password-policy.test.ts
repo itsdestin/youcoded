@@ -3,8 +3,8 @@ import { bindRemoteAdmin, remoteAdminChannels } from '../src/main/ipc/remote-adm
 import { IPC } from '../src/shared/backend-contract';
 import { MIN_REMOTE_PASSWORD_LENGTH } from '../src/main/remote-config';
 
-// Destin 2026-10-31: a NEW or CHANGED remote password must be at least 8 characters, enforced in the main
-// process (not only the Settings box). Existing short passwords keep working.
+// A NEW or CHANGED remote password needs 8+ characters, enforced in main; existing short ones keep
+// working.
 describe('remote password minimum is enforced where the password is stored', () => {
   const entry = remoteAdminChannels.find((c) => c.name === IPC.REMOTE_SET_PASSWORD)!;
   const setup = () => {

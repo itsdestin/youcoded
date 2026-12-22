@@ -46,10 +46,8 @@ describe('isNeverDialIp', () => {
   ])('%s is allowed', (ip) => expect(isNeverDialIp(ip)).toBe(false));
 });
 
-// The home-address guard (page device connections) compares an IPv4 literal
-// only AFTER `new URL` has rewritten it, so shorthand / hex / octal / decimal
-// spellings arrive dotted and IPv6 literals are refused outright. Pinned here
-// because a bypass was feared; none exists, and this keeps it that way.
+// The home-address guard compares IPv4 literals only after `new URL` rewrites them, so shorthand,
+// hex, octal and decimal spellings arrive dotted; IPv6 literals are refused outright.
 describe('assertHomeHttpUrl: other spellings of an outside address stay refused', () => {
   const none = async () => { throw new Error('no dns'); };
   it.each([
@@ -268,9 +266,8 @@ describe('guardedFetch', () => {
     expect(finalUrl).toBe('https://example.com/final');
   });
 
-  // The redirect hole design review 1 (finding 4) found: the guard used to
-  // spread the caller's headers into EVERY hop and re-check only that the hop
-  // was public, so one 302 handed a page's API key to whatever host answered.
+  // The caller's headers must not follow a redirect to another host, or one 302 hands a page's API key
+  // to whoever answers.
   describe('a credential does not walk to a redirect target', () => {
     const redirectThen200 = (location: string) => vi.fn()
       .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location } }))
@@ -370,7 +367,7 @@ describe('guardedFetch', () => {
   });
 });
 
-// Review 2026-11-13: ranges that are never a public website.
+// Ranges that are never a public website.
 describe('isPrivateIp: multicast, benchmark and reserved ranges', () => {
   it.each(['224.0.0.1', '239.255.255.250', '240.0.0.1', '255.255.255.255', '198.18.0.1', '198.19.255.254', 'ff02::1', 'ff00::', '::ffff:224.0.0.1'])('%s is refused', (ip) => {
     expect(isPrivateIp(ip)).toBe(true);

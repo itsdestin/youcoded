@@ -1,21 +1,10 @@
 /**
- * A ratchet on provider branches written as `=== 'native'` / `!== 'native'`.
- *
- * WHY: the sessions that existed first were claude and native, so dozens of sites were written "native, else Claude".
- * Adding Antigravity (and any later provider) made every such `else` silently take Claude's path. The census in
- * docs/archive/investigations/2026-12-13-agy-session-provider/04-provider-branch-census.md lists them; each one was
- * either rewritten (isClaudeCode / capsOf / an exhaustive switch) or marked `AGY-SILENT-DEFAULT` with the reason.
- *
- * HOW: every comparison of anything with the literal 'native' in src/ (tests excluded) is counted per file. A file
- * may hold at most the count in provider-native-branches.allowlist.json; a file that is not listed holds none. The
- * allowlist may only SHRINK: a count above it fails (a NEW site — use isClaudeCode()/capsOf() or a switch), and a
- * count below it fails as stale (lower the number, or delete the entry) so removed sites cannot come back unseen.
- * WHY a test and not an ast-grep rule: an ast-grep rule can exempt a whole file but cannot count, and nearly every
- * file here is already on the list, so a per-file exemption would admit exactly the new sites this guards against.
- *
- * Not every hit is a provider: `runtime`, `lane`, `format` and `kind` also have a 'native' member. They are counted
- * too — the cost of a false hit is one allowlist number, the cost of a missed provider site is a silent default.
- */
+* A ratchet on branches written `=== 'native'` / `!== 'native'`: "native, else Claude" silently gives
+* any other provider (Antigravity) Claude's path. Use isClaudeCode()/capsOf() or an exhaustive switch,
+* or mark `AGY-SILENT-DEFAULT` with a reason. Comparisons are counted per file in src/ against
+* provider-native-branches.allowlist.json, which may only shrink (too high and too low both fail). Other
+* unions with a 'native' member are counted too. A test because an ast-grep rule cannot count.
+*/
 import { describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -51,11 +40,8 @@ export function countNativeComparisons(text: string, fileName: string): number {
   return n;
 }
 
-/**
- * WHY a text check before the parse: parsing every one of ~1,800 source files took 3-4 s alone and over 100 s with the shared machine
- * busy (a verify run timed out at 30 s). Only ~90 files contain the literal at all; a comparison with 'native' cannot exist without it.
- * (A literal spelled with escapes, `'nat\\u0069ve'`, would be missed by both; nobody writes that.)
- */
+/** A text check before the parse: parsing every source file takes over 100 s on a busy machine, and a
+*  comparison with 'native' cannot exist without the literal. */
 const MAY_HOLD = /(['"`])native\1/;
 
 function census(): Record<string, number> {

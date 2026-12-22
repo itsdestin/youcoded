@@ -64,8 +64,8 @@ describe('recoverable safeStorage', () => {
   });
 });
 
-// WHY (2026-11-28): Electron's first wallet call in a process blocks until KDE's wallet answers: 4.5-7.8 s at login on the laptop,
-// 50 s on the desktop PC with a cold wallet. The helper process takes that call; this process touches the wallet only after a yes.
+// Electron's first wallet call blocks until KDE's wallet answers (seconds to nearly a minute cold), so
+// a helper process takes it and this process touches the wallet only after a yes.
 describe('the helper takes the first, slow wallet call on Linux', () => {
   it('never touches the native wallet before the helper has answered yes, then uses it directly and stops the helper', async () => {
     const h = setup();
