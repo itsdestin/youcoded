@@ -254,6 +254,35 @@ describe('a watch tab replaced by this device\u2019s own session of the chat', (
   });
 });
 
+// The person presses "Open chat" on the old tab while the automatic open of the moved chat is still waiting for the other device: both ask for the same watched copy.
+describe('"Open chat" pressed while the automatic open is mid-request', () => {
+  it.each(['the automatic open asked first', 'the person asked first'] as const)('%s: one tab is announced, the other ask says only "id-clash", and the old tab still gives way', async (order) => {
+    const { AudienceFills } = await import('../../src/main/audience-fill');
+    const { RemoteChats } = await import('../../src/main/mesh-remote-chats');
+    const { IPC } = await import('../../src/shared/backend-contract');
+    const created: unknown[] = []; const swaps: unknown[][] = []; const subs: Array<{ onOpen(r: unknown): void }> = []; let closed = 0;
+    const proxy = { version: 'v1', hostDevice: 'd', state: 'live', subscribe(l: { onOpen(r: unknown): void }) { subs.push(l); return () => undefined; }, close() { closed++; } };
+    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { if (channel === IPC.SESSION_CREATED) created.push(args[0]); }, isLocalSession: () => false, defaultWindowId: () => 7 });
+    const opens = new WatchOpens({
+      paired: async () => true, open: async (_c, w, ended, wanted) => rc.show(proxy as never, { windowId: w ?? undefined, replacesTab: ended, stillWanted: wanted }),
+      swap: (...a) => { swaps.push(a); }, runsHere: () => false, finished: () => false, after: () => ({ cancel: () => undefined }), log: () => undefined,
+    });
+    // devices-ui.ts openChat without `replacesTab`: the person's own ask, which tells the pending open when it succeeded
+    const press = async () => { const r = await rc.show(proxy as never, {}); if (r.ok) opens.shownHere('c', r.sessionId); return r; };
+    let person!: ReturnType<typeof press>; let auto!: Promise<boolean>;
+    if (order === 'the person asked first') { person = press(); auto = opens.open('c', 3, 'old'); } else { auto = opens.open('c', 3, 'old'); await Promise.resolve(); await Promise.resolve(); person = press(); }
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    for (const l of [...subs]) l.onOpen({ ok: true, hostSessionId: 's1', before: [], after: [], headSeq: 0 });
+    const [mine] = await Promise.all([person, auto]);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    expect(created.length).toBe(1);
+    expect(closed).toBe(0);
+    // the old tab is replaced exactly once: by the pending open's swap, or (the person's ask lost) by the same swap the automatic one makes
+    expect(swaps).toEqual([[3, 'old', 's1']]);
+    if (!mine.ok) expect(mine.reason).toBe('id-clash');   // which the window treats as "already open": no message (App.openMovedChat)
+  });
+});
+
 describe('is the device a moved chat is on still one of the paired devices', () => {
   const rows = [{ chatId: 'on-b', hostDevice: 'b' }, { chatId: 'unsettled', hostDevice: 'pending' }, { chatId: 'nobody', hostDevice: '' }];
   const member = (d: string) => d === 'a';
