@@ -1,7 +1,7 @@
 // Start at login on Linux: a systemd USER unit for the super-host (design 5.10 "start at login").
 //
 // WHAT THIS FILE NEVER DOES: call systemctl, enable or start anything, or touch the real ~/.config on its own (superhost-cli.ts `setup` is the one place that runs systemctl, because the person asked for setup). installUnit() writes ONE file under the
-// configDir the CALLER names (the launcher passes the owner's XDG config folder only when the owner runs `install-unit`; every test passes a temp folder) and
+// configDir the CALLER names (setup passes the owner's XDG config folder; every test passes a temp folder) and
 // RETURNS the commands the person would run to turn it on; uninstallUnit() removes only that one file. dryRun writes nothing and returns the same text.
 // The unit holds no secret: the secret-store key reaches the process through the provider the owner chooses (superhost-key.ts), never through this file.
 import fs from 'fs';

@@ -1,7 +1,7 @@
-// youcoded-superhost: `<app binary, run as plain Node> dist/main/headless/superhost-main.js <setup|status|stop|start|pair|install-unit|uninstall-unit>`.
+// youcoded-superhost: `<app binary, run as plain Node> dist/main/headless/superhost-main.js <setup|status|stop|start|pair>`.
 // The installed app has no `node`: the `youcoded-superhost` wrapper (linux/youcoded-superhost) starts the app's own binary with ELECTRON_RUN_AS_NODE=1 on this file (the app's run-as-node fuse is on, see electron-builder.yml).
 // `start` is the windowless desktop backend (headless-main.ts) started as a Mesh super-host on LINUX: no window, no phone app around it.
-// Everything else (pair, install-unit, uninstall-unit) is superhost-cli.ts and boots nothing.
+// Everything else (pair) is superhost-cli.ts and boots nothing.
 //
 // `start` REFUSES, with a named exit code and nothing created, when: the Mesh is switched off in this folder (a super-host without the Mesh does nothing), or the secret store
 // cannot be opened safely (superhost-key.ts: a lost key or damaged key file; a missing OS keeper is NOT a refusal, the key file stands in). Exit code 3 means "refused on purpose": the start-at-login unit does not retry it in a loop; a locked keeper exits 1 and IS retried.

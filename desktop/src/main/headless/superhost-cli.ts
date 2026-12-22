@@ -1,8 +1,6 @@
 // The super-host's command line (everything EXCEPT `start`, which boots the whole backend and lives in superhost-main.ts):
 //   setup                                         the one command: start, pair, turn super-host on, start at login (talks to the running backend over its local socket)
 //   status | stop                                 is it running / stop the running one
-//   install-unit [--config-dir DIR] [--dry-run]   write the start-at-login unit (never runs systemctl; prints what to run)
-//   uninstall-unit [--config-dir DIR] [--dry-run]
 //   pair                                          type the code a screen device shows
 // WHY a separate, plain module: none of this needs Electron, the app's data or the network, so it loads and tests without booting anything.
 // Everything that touches the machine (starting the backend, systemctl, loginctl) comes in through CliEnv, so tests run with fakes and never touch a real one.
@@ -96,7 +94,6 @@ export function superHostPaths(c: CliEnv): { userData: string; socket: string; c
   return { userData, socket: path.join(userData, 'superhost', 'control.sock'), configDir: c.env.XDG_CONFIG_HOME || path.join(c.home, '.config'), log: path.join(userData, 'superhost', 'superhost.log') };
 }
 
-function flag(argv: string[], name: string): string | undefined { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; }
 
 const REASONS: Record<string, string> = {
   'no-chat-store': 'The chat store is not on.',
@@ -366,7 +363,7 @@ async function setupSteps(c: CliEnv, io: PairIo, tx: Changes): Promise<number> {
   else if (!holds) {
     if (wasSetUp && st.holder && !(await askToMove(io, st.holder))) {
       await tx.undo();
-      io.print(started ? 'Nothing was changed. The super-host stays off.' : 'Nothing was changed.');
+      await sayHowItEnded(c, io, 'no-move');
       return 1;
     }
     const r = await t.makeSuperHost();
@@ -379,9 +376,7 @@ async function setupSteps(c: CliEnv, io: PairIo, tx: Changes): Promise<number> {
   if (started) await endOurs(c, io, p.socket, ours);
   if (!(await startAtLogin(c, io, tx, { layout, wasRunning: wasRunning || (!started && !!target) }))) {
     await tx.undo();
-    // already running before this setup: it is left running
-    if (!started && !wasRunning) { io.print('This computer is the super-host, but it could not be set to start at login.'); io.print(`To do it yourself, run: systemctl --user enable --now ${UNIT_NAME}`); }
-    else { io.print('It could not be set to start at login, so the super-host is off.'); io.print(`To try again, run: ${await commandName(c)} setup`); }
+    await sayHowItEnded(c, io, 'not-at-login');
     return 1;
   }
   // WHY a moment first: a Ctrl+C or a lost terminal that arrived during the last step must still count, and it is only heard on a later turn
@@ -394,6 +389,16 @@ async function setupSteps(c: CliEnv, io: PairIo, tx: Changes): Promise<number> {
   io.print(holds ? 'Done. This computer is now your super-host.' : 'Done. The super-host is on.');
   if (claudeRefusal) io.print("Claude chats can't run here until Claude Code is installed and signed in on this computer.");
   return 0;
+}
+
+/** What to say when setup gives up, after everything has been put back. WHY one place that looks (review): a running service that setup had stopped is started
+ *  again, so what setup itself started says nothing about whether it is on now. */
+async function sayHowItEnded(c: CliEnv, io: PairIo, why: 'no-move' | 'not-at-login'): Promise<void> {
+  const state = await unitState(c);
+  const on = state === 'active' || state === 'activating' || (await isUp(c, superHostPaths(c).socket)) !== null;
+  if (why === 'no-move') { io.print(`Nothing was changed. The super-host ${on ? 'is still on' : 'stays off'}.`); return; }
+  if (on) { io.print('It could not be set to start at login. The super-host is still on.'); io.print(`To do it yourself, run: systemctl --user enable --now ${UNIT_NAME}`); return; }
+  io.print('It could not be set to start at login, so the super-host is off.'); io.print(`To try again, run: ${await commandName(c)} setup`);
 }
 
 /** Waits (briefly) until this box is connected to the others and has had a moment to hear what changed while it was off. */
@@ -432,7 +437,7 @@ async function startAtLogin(c: CliEnv, io: PairIo, tx: Changes, o: { layout: App
   return true;
 }
 
-/** Runs setup / status / stop / install-unit / uninstall-unit / pair. Returns the process exit code (0 fine, 1 failed, 2 not understood). */
+/** Runs setup / status / stop / pair. Returns the process exit code (0 fine, 1 failed, 2 not understood). */
 export async function runCli(argv: string[], c: CliEnv, io: PairIo): Promise<number> {
   const real = realCliEnv(c.launcherPath);
   const full: CliEnv = { ...c, run: c.run ?? real.run, startBackend: c.startBackend ?? real.startBackend, onInterrupt: c.onInterrupt ?? real.onInterrupt };
@@ -443,15 +448,16 @@ export async function runCli(argv: string[], c: CliEnv, io: PairIo): Promise<num
     return 1;
   }
   const p = superHostPaths(full);
-  const dryRun = argv.includes('--dry-run');
-  const configDir = flag(argv, '--config-dir') ?? p.configDir;
   if (cmd === 'setup') return setup(full, io);
   if (cmd === 'status') {
     const t = await isUp(full, p.socket);
     if (!t) {
       const name = await commandName(full);
       if (!(await isSetUp(p.configDir))) { io.print(`The super-host is not running. To set it up, run: ${name} setup`); return 1; }
-      if ((await unitState(full)) === 'activating') { io.print('The super-host is starting. Try again in a minute.'); return 1; }
+      const state = await unitState(full);
+      if (state === 'activating') { io.print('The super-host is starting. Try again in a minute.'); return 1; }
+      // running but silent: a slow start, or a version staying up to fetch a fix
+      if (state === 'active') { io.print('The super-host is not responding yet. It may still be starting.'); io.print(`If this lasts, look at ${p.log}.`); return 1; }
       io.print('The super-host is stopped.');
       io.print(`To turn it back on, run: ${name} setup`);
       return 1;
@@ -465,24 +471,10 @@ export async function runCli(argv: string[], c: CliEnv, io: PairIo): Promise<num
     return 0;
   }
   if (cmd === 'stop') return stopSuperHost(full, io);
-  if (cmd === 'install-unit') {
-    const plan = await installUnit(configDir, { nodePath: c.nodePath, launcherPath: c.launcherPath, userDataDir: p.userData }, { dryRun });
-    io.print(dryRun ? `Would write ${plan.file}:` : `Wrote ${plan.file}:`);
-    for (const l of plan.text.trimEnd().split('\n')) io.print(`  ${l}`);
-    io.print(dryRun ? 'Then you would run (nothing was changed):' : 'Nothing is switched on yet. To start it at login, run:');
-    for (const l of plan.nextSteps) io.print(`  ${l}`);
-    return 0;
-  }
-  if (cmd === 'uninstall-unit') {
-    const r = await uninstallUnit(configDir, { dryRun });
-    io.print(r.removed ? `Removed ${r.file}.` : dryRun ? `Would remove ${r.file} (nothing was changed).` : `Nothing to remove at ${r.file}.`);
-    for (const l of r.nextSteps) io.print(`  ${l}`);
-    return 0;
-  }
   if (cmd === 'pair') {
     try { return (await pairWithoutScreen(socketTarget(p.socket), io)) === 'paired' ? 0 : 1; }
     catch { io.print(`The super-host is not running. To set it up, run: ${await commandName(full)} setup`); return 1; }
   }
-  io.print(`Usage: ${await commandName(full)} setup | status | stop | start | pair | install-unit [--dry-run] [--config-dir DIR] | uninstall-unit [--dry-run] [--config-dir DIR]`);
+  io.print(`Usage: ${await commandName(full)} setup | status | stop | start | pair`);
   return 2;
 }

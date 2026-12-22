@@ -68,19 +68,6 @@ describe('platform word', () => {
 
 describe('command line', () => {
   const quiet = (out: string[]): PairIo => ({ readLine: async () => null, print: (l) => out.push(l), sleep: async () => undefined });
-  it('install-unit --dry-run prints the unit and the commands and writes nothing; the real run writes only under --config-dir', async () => {
-    const dir = tmp('cli-'); const out: string[] = [];
-    const env = { env: { YOUCODED_USER_DATA: '/home/u/sh' } as NodeJS.ProcessEnv, home: '/home/u', nodePath: '/usr/bin/node', launcherPath: IN.launcherPath };
-    expect(await runCli(['install-unit', '--dry-run', '--config-dir', dir], env, quiet(out))).toBe(0);
-    expect(out.join('\n')).toContain('Would write');
-    expect(out.join('\n')).toContain('YOUCODED_USER_DATA=/home/u/sh');
-    expect(fs.readdirSync(dir)).toEqual([]);
-    expect(await runCli(['install-unit', '--config-dir', dir], env, quiet([]))).toBe(0);
-    expect(fs.existsSync(path.join(dir, 'systemd', 'user', UNIT_NAME))).toBe(true);
-    expect(await runCli(['uninstall-unit', '--config-dir', dir], env, quiet([]))).toBe(0);
-    expect(fs.existsSync(path.join(dir, 'systemd', 'user', UNIT_NAME))).toBe(false);
-    expect(await runCli(['nonsense'], env, quiet([]))).toBe(2);
-  });
   it('default folders are the super-host\'s own and are only computed, never created', () => {
     const p = superHostPaths({ env: {}, home: '/home/u', nodePath: '', launcherPath: '' });
     expect(p.userData).toBe('/home/u/.local/share/youcoded-superhost');
@@ -650,6 +637,31 @@ describe('pairing a box with no screen', () => {
       out.length = 0;
       expect(await runCli([cmd], { ...f.cli, uid: 0, normalUsers: async () => [] }, io([], out))).toBe(1);
       expect(out).toEqual(['Do not run this as root. Make a normal user first (adduser youcoded), log in as it, and run setup there.']);
+    });
+
+    it('status on a service that is running but silent (slow start, overnight wait) does not call it stopped', async () => {
+      const f = fake(); const out: string[] = [];
+      await installUnit(f.p.configDir, IN);
+      const run = async (cmd: string, args: string[]) => (args.includes('is-active') ? { code: 0, out: 'active\n' } : f.cli.run!(cmd, args));
+      expect(await runCli(['status'], { ...f.cli, run }, io([], out))).toBe(1);
+      expect(out).toEqual(['The super-host is not responding yet. It may still be starting.', `If this lasts, look at ${f.p.log}.`]);
+    });
+
+    // review: after stopping a running service and putting it back, "it is off" and "stays off" were untrue
+    it.each([['the move is refused', 'no'], ['it cannot be set to start at login', 'enable']] as const)('a service that was running is called still on when setup gives up because %s', async (_n, why) => {
+      const b = await setUp({ enabled: true }); let unitOn = true; const out: string[] = [];
+      const run: NonNullable<CliEnv['run']> = async (cmd, args, ms) => {
+        if (args.includes('is-active')) return { code: unitOn ? 0 : 3, out: unitOn ? 'active\n' : 'inactive\n' };
+        if (args.includes('stop')) unitOn = false;
+        if (args.includes('start')) unitOn = true;
+        if (why === 'enable' && args.includes('enable')) return { code: 1, out: '' };
+        return b.cli.run!(cmd, args, ms);
+      };
+      const target = () => ({ ...b.cli.target!(''), status: async () => { if (!b.isOn()) throw new Error('superhost-not-running'); return { inSet: true, alone: false, keeper: why === 'enable', holder: why === 'no' ? 'Laptop' : null, online: true, deviceId: 'x' }; } });
+      expect(await runCli(['setup'], { ...b.cli, run, target }, io(['n'], out))).toBe(1);
+      expect(unitOn).toBe(true);
+      expect(out.join('\n')).not.toMatch(/stays off|is off/);
+      expect(out).toContain(why === 'no' ? 'Nothing was changed. The super-host is still on.' : 'It could not be set to start at login. The super-host is still on.');
     });
 
     it('status during a restart says it is starting, not stopped', async () => {
