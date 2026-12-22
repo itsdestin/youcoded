@@ -293,7 +293,10 @@ export const artifactsChannels: MainChannelDef[] = [
     handler: async ({ projectRoot, artifactId, newName }, ctx) => {
       const result = await renameArtifact(projectRoot, artifactId, newName);
       invalidateSidecarIdCache(projectRoot); // watcher path-to-id map is stale
-      if (result.ok) sendChanged(ctx, { projectRoot, artifactId, kind: 'rename', by: 'user' });
+      if (result.ok) {
+        invalidateDiscoveryCache(projectRoot); // or the project's file list keeps the old name
+        sendChanged(ctx, { projectRoot, artifactId, kind: 'rename', by: 'user' });
+      }
       return result;
     },
   }),
