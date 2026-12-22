@@ -43,7 +43,7 @@ import { CPace, calculateGenerator } from './cpace';
 import { MeshCryptoError } from './errors';
 import { fingerprintFor, deviceIdFor, INSPECT_CUSTOM, requireAgreeKey, signWith, verifySig, type DeviceIdentity } from './identity';
 import { openSecret, sealSecretTo } from './keygen';
-import { SET_SECRET_LENGTH } from './keys';
+import { SET_SECRET_LENGTH, MAX_KEPT_SECRETS } from './keys';
 import { MAX_ROSTER_ENTRIES, entryToValue, makeAddEntry, parseEntryValue, sanitizeDeviceName, sanitizePlatform, seenForNextEntry, verifyRosterLog, type RosterDevice, type RosterVerifier, type SignedEntry } from './roster';
 import { signApproval, verifyApproval } from './join-approval';
 import { MAX_KNOWN_KEYS, MAX_SET_DEVICES } from './limits';
@@ -63,7 +63,6 @@ export const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 /** Digits of the matching number, a constant on both sides. One guess succeeds with probability 10^-SAS_DIGITS. */
 export const SAS_DIGITS = 6;
 const SAS_NONCE_BYTES = 16;
-const MAX_GENERATIONS = 256;
 const HALF_OPEN_TTL_MS = 60_000;
 
 /** Uniform random code. 256 is a multiple of 32, so masking gives each symbol exactly 1/32 (no bias). */
@@ -834,7 +833,7 @@ export class NewDevice {
     }
     const sealed = asMap(w.secrets, 'secrets');
     const gens = Object.keys(sealed);
-    if (gens.length === 0 || gens.length > MAX_GENERATIONS) return this.failWith('secrets');
+    if (gens.length === 0 || gens.length > MAX_KEPT_SECRETS) return this.failWith('secrets');
     const secrets = new Map<number, Buffer>();
     for (const g of gens) {
       const gen = asUint(Number(g), 'gen', 0xffffffff);

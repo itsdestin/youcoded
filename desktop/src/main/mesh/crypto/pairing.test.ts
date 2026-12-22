@@ -106,6 +106,13 @@ describe('typed code, honest devices, a recording pipe', () => {
     const rx = new FrameReceiver({ setId: N.result.setId, secretFor: (g) => N.result?.ok ? N.result.secrets.get(g) : undefined, signKeyFor: (d) => (N.result?.ok ? N.result.devices.get(toHex(d))?.signKey : undefined) });
     expect((rx.open(wire).body as { ok: number }).ok).toBe(1);
   });
+  it('a set that keeps more than 256 secrets can still take a new device', () => {
+    const big = makeSet();
+    for (let g = 2; g <= 300; g++) (big.state.secrets as Map<number, Buffer>).set(g, newSetSecret());
+    const n = newDev(big.E.openInvite());
+    pipeRun(big.E, n);
+    expect(n.result?.ok && n.result.secrets.size).toBe(300);
+  });
   it('the recording pipe saw none of: the device name, the code, the set secret', () => {
     const seen = Buffer.concat(log.map((l) => l.bytes));
     expect(seen.includes(Buffer.from('Phone'))).toBe(false);

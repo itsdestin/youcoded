@@ -26,6 +26,7 @@
 import fs from 'fs';
 import path from 'path';
 import { asArray, asBytes, asMap, asText, asUint, decode, encode, onlyKeys } from './crypto/cbor';
+import { MAX_KEPT_SECRETS } from './crypto/keys';
 import { LABEL } from './crypto/bytes';
 import { generateIdentity, parseIdentity, serializeIdentity, type DeviceIdentity } from './crypto/identity';
 import { readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
@@ -136,8 +137,8 @@ function decodeKeys(plain: Buffer): MeshKeys {
   if (asUint(m.v, 'v') !== 1 || asText(m.label, 'label') !== BLOB_LABEL) throw new MeshKeyStoreRefused('corrupt');
   const secrets = new Map<number, Buffer>();
   const stmts = new Map<number, Buffer>();
-  // 256: a set that has lived through many removals (and a few takeovers) keeps every secret, so older frames stay readable.
-  for (const e of asArray(m.secrets, 'secrets', 256)) {
+  // A set keeps every secret, so older frames stay readable.
+  for (const e of asArray(m.secrets, 'secrets', MAX_KEPT_SECRETS)) {
     const em = asMap(e, 'secret');
     const g = asUint(em.g, 'g', 0xffffffff);
     secrets.set(g, asBytes(em.s, 's', 32));
