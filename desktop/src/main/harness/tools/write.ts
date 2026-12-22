@@ -3,7 +3,7 @@ import * as path from 'path';
 import { z } from 'zod';
 import { defineTool } from './registry';
 import { canonicalize, resolveP } from './guards';
-import { toHunks, preserveFormat } from './edit';
+import { diffHunks, preserveFormat } from './edit';
 import { fingerprintOf } from './file-fingerprint';
 import { withPathLock } from './path-lock';
 import { officeOverwriteRefusal } from '../office-text';
@@ -115,6 +115,6 @@ async function writeLocked(args: z.infer<typeof WRITE_INPUT>, ctx: ToolContext):
       // Tell the model this Write satisfied the read gate; it cannot learn that otherwise.
       text: `${exists ? 'Overwrote' : 'Created'} ${args.file_path} (${args.content.length} chars). `
         + 'This counts as having Read it — you can Edit it now without reading it first.',
-      structuredPatch: toHunks(lf(old), lf(args.content), args.file_path),
+      structuredPatch: await diffHunks(lf(old), lf(args.content), args.file_path),
     };
 }

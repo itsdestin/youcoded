@@ -215,6 +215,14 @@ export function friendlyToolDisplay(
       };
     }
 
+    case 'MakeDocument': {
+      const fp = asString(input.file_path);
+      return {
+        label: toolActionLabel('Write', active, failed),
+        detail: fp ? `· ${basename(fp)}` : '',
+      };
+    }
+
     case 'Edit': {
       const fp = asString(input.file_path);
       let detail = fp ? `· ${basename(fp)}` : '';

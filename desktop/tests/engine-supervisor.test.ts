@@ -273,7 +273,8 @@ describe('EngineSupervisor', () => {
       (mockSpawn.mock.results[mockSpawn.mock.calls.length - 1].value as any).emit('exit', 1);
     }
     expect(sup.status()).toBe('error');
-    await expect(sup.ensureRunning()).rejects.toThrow(/keeps crashing/i);
+    // Tagged so the chat card offers Restart engine instead of Report bug.
+    await expect(sup.ensureRunning()).rejects.toMatchObject({ message: expect.stringMatching(/keeps crashing/i), engineFailure: 'crashed' });
     sup.resetStrikes();
     await sup.ensureRunning();
     expect(sup.status()).toBe('running');

@@ -944,3 +944,62 @@ describe('listPastSessions Antigravity rows', () => {
     expect(rows.find((r) => r.sessionId === 'agy-here')?.name).toBe('Kept name');
   });
 });
+
+// Count work, not time: a large history has thousands of records, and one awaited file call each adds up.
+describe('listPastSessions — file calls per scan', () => {
+  async function seeded() {
+    const root = path.join(tmpHome, 'YouCoded', 'Personal', 'Conversations');
+    const store = createConversationStore(root);
+    storeHolder.current = store;
+    const cwd = path.join(tmpHome, 'proj');
+    fs.mkdirSync(cwd, { recursive: true });
+    const { ccProjectSlug } = await import('../src/main/slug-encoding');
+    writeTranscript(ccProjectSlug(cwd), SID_A);
+    writeNativeTranscript(cwd, SID_B);
+    for (const [id, provider] of [[SID_A, 'claude'], [SID_B, 'native']] as const) {
+      await store.upsert({ id, provider, projectName: 'proj', originalPath: cwd, title: `T ${provider}`, lastActive: '2026-06-20T10:00:00Z' } as any);
+    }
+    vi.resetModules();
+    return { mod: await import('../src/main/session-browser'), cwd };
+  }
+  // session-browser imports `fs` itself, so spy on the object it holds.
+  const spyFs = async () => (await import('fs')).default.promises;
+
+  it('asks the disk nothing more about transcripts it has just listed, or topic files that are not there', async () => {
+    const { mod, cwd } = await seeded();
+    const p = await spyFs();
+    const access = vi.spyOn(p, 'access');
+    const readFile = vi.spyOn(p, 'readFile');
+    try {
+      const rows = await mod.listPastSessions(undefined, [nativeEntry({ sessionId: SID_B, cwd })]);
+      expect(rows.map((r) => [r.sessionId, r.notSyncedYet ?? false]).sort()).toEqual([[SID_A, false], [SID_B, false]]);
+      expect(access.mock.calls.filter((c) => String(c[0]).endsWith('.jsonl'))).toHaveLength(0);
+      expect(readFile.mock.calls.filter((c) => path.basename(String(c[0])).startsWith('topic-'))).toHaveLength(0);
+    } finally { access.mockRestore(); readFile.mockRestore(); }
+  });
+
+  it('shares one whole-list scan between callers that ask at the same moment', async () => {
+    const { mod } = await seeded();
+    const readdir = vi.spyOn(await spyFs(), 'readdir');
+    const projects = path.join(tmpHome, '.claude', 'projects');
+    try {
+      const [a, b] = await Promise.all([mod.listPastSessions(), mod.listPastSessions()]);
+      expect(b).toBe(a);
+      expect(readdir.mock.calls.filter((c) => c[0] === projects)).toHaveLength(1);
+      // Not kept afterwards: the next ask reads the disk again.
+      expect(await mod.listPastSessions()).not.toBe(a);
+    } finally { readdir.mockRestore(); }
+  });
+});
+
+// A brand-new user has no projects folder, and the welcome screen waits for this list at launch.
+describe('listPastSessions with no projects folder', () => {
+  it('asks once: a missing folder is an answer, not a fault to retry', async () => {
+    const readdir = vi.spyOn(fs.promises, 'readdir');
+    try {
+      await expect(listSessions()).resolves.toEqual([]);
+      const asked = readdir.mock.calls.filter(([p]) => String(p) === path.join(tmpHome, '.claude', 'projects'));
+      expect(asked).toHaveLength(1);
+    } finally { readdir.mockRestore(); }
+  });
+});

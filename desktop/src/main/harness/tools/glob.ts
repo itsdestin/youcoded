@@ -14,6 +14,8 @@ const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', 've
 const RESULT_LIMIT = 2_000;
 /** Cap on matches held while walking: a runaway guard. */
 const WALK_CEILING = 50_000;
+/** Date lookups in flight at once. One at a time was 90% of a large search's time. */
+const STAT_BATCH = 64;
 
 // The matcher is file-glob.ts. Nested braces are refused out loud by hasNestedBrace rather
 // than silently matching nothing.
@@ -106,7 +108,7 @@ export const GlobTool = defineTool({
     const matches = fileGlobMatcher(pattern);
     let pausedAt = cost.steps;
     const admitHidden = hiddenAdmitters(pattern);
-    const hits: Array<{ rel: string; mtime: number }> = [];
+    const found: Array<{ rel: string; file: string }> = [];
     let ceilingHit = false;
     // An interrupted walk must not hand back a partial list as complete.
     let interrupted = false;
@@ -114,7 +116,7 @@ export const GlobTool = defineTool({
     // ceiling exact.
     const walk = async (dir: string, rel: string): Promise<void> => {
       if (ctx.signal.aborted) { interrupted = true; return; }
-      if (hits.length >= WALK_CEILING) { ceilingHit = true; return; }
+      if (found.length >= WALK_CEILING) { ceilingHit = true; return; }
       let entries: fs.Dirent[];
       try {
         entries = await fs.promises.readdir(dir, { withFileTypes: true });
@@ -123,7 +125,7 @@ export const GlobTool = defineTool({
       }
       for (const e of entries) {
         // Checked per entry: one directory can hold hundreds of thousands of matches.
-        if (hits.length >= WALK_CEILING) { ceilingHit = true; break; }
+        if (found.length >= WALK_CEILING) { ceilingHit = true; break; }
         if (ctx.signal.aborted) { interrupted = true; break; }
         // Hidden check comes before SKIP_DIRS. Yield periodically: star-heavy patterns are slow.
         if (cost.steps - pausedAt > 500_000) { await new Promise((resume) => setImmediate(resume)); pausedAt = cost.steps; }
@@ -133,19 +135,26 @@ export const GlobTool = defineTool({
           continue;
         }
         const r = rel ? `${rel}/${e.name}` : e.name;
-        if (matches(r)) {
-          try {
-            hits.push({ rel: r, mtime: (await fs.promises.stat(path.join(dir, e.name))).mtimeMs });
-          } catch {
-            /* raced delete */
-          }
-        }
+        if (matches(r)) found.push({ rel: r, file: path.join(dir, e.name) });
       }
     };
     await walk(root, '');
+    // Written by index, so files with the same date keep walk order in the sort below.
+    const dated: Array<{ rel: string; mtime: number } | undefined> = [];
+    for (let at = 0; at < found.length && !interrupted; at += STAT_BATCH) {
+      if (ctx.signal.aborted) { interrupted = true; break; }
+      await Promise.all(found.slice(at, at + STAT_BATCH).map(async ({ rel, file }, i) => {
+        try {
+          dated[at + i] = { rel, mtime: (await fs.promises.stat(file)).mtimeMs };
+        } catch {
+          // benign: deleted between the walk and this lookup, so it is not a match
+        }
+      }));
+    }
     if (interrupted) {
       return { text: 'Canceled: the user interrupted this search.', isError: true };
     }
+    const hits = dated.filter((h) => h !== undefined);
     // Sort the whole walk BEFORE capping, so "newest first" is true of a capped list.
     hits.sort((a, b) => b.mtime - a.mtime);
     const shown = hits.slice(0, Math.round(RESULT_LIMIT * (ctx.outputScale ?? 1)));
