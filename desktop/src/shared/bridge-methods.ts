@@ -290,6 +290,7 @@ export function bridgeMethods(wire: BridgeWire) {
       checkMyChrome: () => call('browser:check-my-chrome'),
       open: (req: Req<'browser:open'>) => call('browser:open', req),
       selection: (sessionId: string) => call('browser:selection', { sessionId }),
+      capture: (sessionId: string, picture: boolean) => call('browser:capture', { sessionId, picture }),
     },
     performance: {
       get: (): Promise<PerformanceConfigSnapshot> => call('performance:get-config'),
