@@ -813,7 +813,7 @@ export class MeshService {
     const dopt = this.o.direct;
     await this.loadSettings();   // WHY here: the person's same-wifi choice decides whether the path starts listening at all (loaded again later with the rest; reading is harmless)
     this.#direct = dopt ? await startDirect({ switch: { on: true, testMode: this.o.testMode }, env: dopt.env, carrier: {
-      identity: this.id, secrets: () => this.#book.secrets(), signKeyFor: (d) => this.roster.signKeyFor(d),
+      identity: this.id, secrets: () => this.#book.secrets(), currentLabel: () => this.#core?.currentLabel() ?? null, signKeyFor: (d) => this.roster.signKeyFor(d),
       bindHosts: dopt.bindHosts ?? (() => privateInterfaceAddresses()), allowLoopback: dopt.allowLoopback, port: dopt.port, discovery: dopt.discovery,
       log: (e, f) => this.o.log(`direct-${e}`, f), startPaused: this.#directChosen === false || this.directNeedsAsk(),
     } }) : null;
