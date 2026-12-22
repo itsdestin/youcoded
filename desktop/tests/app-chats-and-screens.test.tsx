@@ -252,6 +252,31 @@ describe('App: each chat keeps its own values', () => {
     expect((await openIds()).length).toBe(count);
   });
 
+  it('a new chat that fails while another is open says why, and Try again starts it', async () => {
+    let failures = 0; // armed after mounting: the harness makes its own chats through the same door
+    let starts = 0;
+    await mount(2, (claude) => {
+      const session = claude.session;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'create' ? (...a: any[]) => {
+          starts++;
+          return failures-- > 0 ? Promise.reject(new Error('That folder is no longer there: /gone')) : session.create(...a);
+        } : session[k]),
+      });
+    });
+    const front = active();
+    failures = 1;
+    starts = 0;
+    await openStrip();
+    await click(button('+New session'), 'New session');
+    await click(button('Create session'), 'Create session');
+    expect(active()).toBe(front);
+    expect(document.body.textContent).toContain('Couldn\'t start the session: That folder is no longer there: /gone');
+    await click(button('Try again'), 'Try again');
+    expect(starts).toBe(2);
+    expect(app.sessionIds).not.toContain(active());
+  });
+
   it('with no chat left, the welcome screen starts one and it takes the screen', async () => {
     await mount(2);
     for (const id of [...app.sessionIds].reverse()) await close(id);

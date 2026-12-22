@@ -1374,7 +1374,7 @@ function AppInner() {
     // shared/session-create-args.ts adjusts what a native or Claude chat needs. The screen changes on the tap, not on the answer.
     setStartingSession(true);
     setStartFailed(null);
-    const startArgs: typeof startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset];
+    const startArgs: typeof startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset, initialInput];
     startArgsRef.current = startArgs;
     let info: any;
     try {
@@ -1395,15 +1395,15 @@ function AppInner() {
       // Never a silent return to the empty screen.
       setStartingSession(false);
       if (err instanceof AgyNoticeDeclined) return 'declined'; // the person's own Cancel: no chat, no error, and the form that asked comes back
-      // WHY the notice instead of setStartFailed when other chats are open: the in-place AgyStartError is drawn only on the empty screen, so
-      // setting it here would leave a stale error that appears when the LAST chat is later closed. An Antigravity start failure (not installed,
-      // signed out ...) must still not vanish silently behind a chat that is already open.
+      // WHY a floating notice over an open chat: the in-place error is drawn only on the empty screen, so there it showed nothing now and
+      // turned up as a stale error when the last chat was closed.
       const agy = agyErrorCopy(err?.message);
-      const otherChatsOpen = !!agy && registry.get().sessions.length > 0;
       // WHY startArgs and not whatever startArgsRef holds by now: another chat may have been started while this one was still starting, and
       // "again" must mean the chat that failed.
-      if (!otherChatsOpen) { startArgsRef.current = startArgs; setStartFailed(err?.message ? String(err.message) : ''); }
-      if (agy && otherChatsOpen) reportAgyFailure({ copy: agy, retry: () => { setStartFailed(null); void (createSession as any)(...startArgs!); } });
+      const retry = () => { setStartFailed(null); void (createSession as any)(...startArgs!); };
+      if (registry.get().sessions.length === 0 && !pastTabRef.current) { startArgsRef.current = startArgs; setStartFailed(err?.message ? String(err.message) : ''); }
+      else if (agy) reportAgyFailure({ copy: agy, retry });
+      else announce(err?.message ? `Couldn't start the session: ${err.message}` : "Couldn't start the session.", { untilClosed: true, tone: 'error', action: { label: 'Try again', onClick: retry } });
       return;
     }
     if (epoch !== sessionEpochRef.current) return;
