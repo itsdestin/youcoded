@@ -375,6 +375,8 @@ export function bridgeMethods(wire: BridgeWire) {
     },
     fs: {
       readHead: (filePath: string, maxBytes?: number) => call('fs:read-head', { filePath, maxBytes }),
+      findFiles: (folder: string, query: string) => call('fs:find-files', { folder, query }),
+      savePastedText: (text: string) => call('fs:save-pasted-text', { text }),
     },
     arcade: {
       status: () => call('arcade:status'),
@@ -395,6 +397,9 @@ export function bridgeMethods(wire: BridgeWire) {
       setDelegatedModel: (tier: 'budget' | 'frontier', binding: { providerId: string; modelId: string } | null) => call('specialists:delegated-set', { tier, binding }),
       steer: (sessionId: string, childId: string, text: string) => call('specialists:steer', { sessionId, childId, text }),
       interrupt: (sessionId: string, childId: string) => call('specialists:interrupt', { sessionId, childId }),
+      read: (id: string, cwd?: string) => call('specialists:read', { id, cwd }),
+      save: (request: Req<'specialists:save'>) => call('specialists:save', request),
+      delete: (id: string, cwd?: string) => call('specialists:delete', { id, cwd }),
     },
     engine: {
       status: (): Promise<unknown> => call('engine:status'),

@@ -132,7 +132,7 @@ export class PageLiveVideos {
       // One pass, so an offer containing "{{target}}" cannot change the message. Values go in as JSON.
       const filled = profile.send.replace(/\{\{(offer|target)\}\}/g, (_m, k: string) => JSON.stringify(k === 'offer' ? req.offer : req.target));
       // Same check as a page-written message, so the template is no back door.
-      const vetted = checkOutgoingSocketMessage(filled, access.connection.socketDeny);
+      const vetted = checkOutgoingSocketMessage(filled, access.connection.socketDeny, { format: access.connection.socketFormat, typeField: access.connection.socketTypeField });
       if (!vetted.ok) { this.finish(v, 'The app could not start that video.', true); return; }
       try { ws.send(vetted.text); v.phase = 'negotiating'; }
       catch (e) { this.finish(v, redact(e instanceof Error ? e.message : String(e), v.secrets), true); }
@@ -155,7 +155,8 @@ export class PageLiveVideos {
       // Redacted before anything reads it.
       let msg: unknown;
       try { msg = JSON.parse(redact(raw, v.secrets)); } catch { return; }
-      const type = (msg as { type?: unknown } | null)?.type;
+      // The field that names a reply: Home Assistant's `type` unless the manifest says (step 1b).
+      const type = (msg as Record<string, unknown> | null)?.[access.connection.socketTypeField ?? 'type'];
       if (typeof type !== 'string') return;
       if (authFailed && type === authFailed) { this.finish(v, 'The device refused the saved key. Remove this connection on the page and add the key again.', true); return; }
       if (v.phase === 'greeting') {

@@ -280,6 +280,17 @@ describe('AttentionBanner — the sorted error card (error-card.questions)', () 
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
+  // While a summary runs the computer refuses these, and Try again is fire-and-forget: it looked broken.
+  it('while a summary runs, the card drops the buttons that would do nothing', () => {
+    const all = { onRetry: vi.fn(), onSummarise: vi.fn(), onRestartEngine: vi.fn(), onSwitchProviders: vi.fn() };
+    const { container } = render(<AttentionBanner state="error" errorKind="temporary" errorCode="overloaded" errorMessage="x" {...all} summarising />);
+    expect(buttons(container)).toContain('Switch model');
+    expect(buttons(container)).not.toContain('Try again');
+    cleanup();
+    const tooLong = render(<AttentionBanner state="error" errorKind="too-long" errorCode="context-too-long" errorMessage="x" {...all} summarising />);
+    expect(buttons(tooLong.container)).not.toContain('Summarise and continue');
+  });
+
   it('an account failure offers no Try again', () => {
     const { container } = render(
       <AttentionBanner state="error" errorKind="account" errorCode="key-rejected" providerType="anthropic"

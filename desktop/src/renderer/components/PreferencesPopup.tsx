@@ -319,13 +319,15 @@ function PreferencesPopup({ open, onClose, onOpenAdvanced, showAdvanced }: Props
                 value={prefs.systemPrompt}
                 onChange={(e) => save('systemPrompt', e.target.value)}
                 onBlur={() => flush('systemPrompt')}
-                placeholder="Instructions appended to every session..."
+                placeholder="Instructions added to every new Claude Code chat..."
                 rows={4}
+                // Windows refuses a command line much past this (claude-start-mode.ts).
+                maxLength={20_000}
                 aria-label="System prompt"
                 className="w-full"
               />
               {notice('systemPrompt')}
-              <p className="text-2xs text-fg-muted">Applied globally. Leave blank to use Claude Code defaults.</p>
+              <p className="text-2xs text-fg-muted">For Claude Code chats started from now on. Leave blank to use Claude Code defaults.</p>
               </div>
             </section>
 

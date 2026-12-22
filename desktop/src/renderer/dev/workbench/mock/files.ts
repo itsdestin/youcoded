@@ -1,4 +1,5 @@
 import { APP_VERSION } from '../../../app-version';
+import { rankFiles } from '../../../../shared/file-mention';
 import { FULL_READ_MAX_BYTES } from '../../../../shared/artifacts/editable-path-policy';
 import { REMOTE_TEXT_PREVIEW_MAX_BYTES, REMOTE_BINARY_PREVIEW_MAX_BYTES } from '../../../../shared/remote-file-limits';
 import { isRemoteMode } from '../../../platform';
@@ -135,10 +136,12 @@ export function createFileMocks(ctx: MockContext) {
       ok: true,
       groups: studentSwitch ? studentContextGroups(projectPath) : contextGroups(projectPath),
     }),
-    readContextFile: async (_root: string, absolutePath: string) => ({
-      ok: true,
-      content: ARTIFACT_CONTENT[absolutePath.split('/').pop() ?? ''] ?? `# ${absolutePath}\n`,
-    }),
+    readContextFile: async (_root: string, absolutePath: string) => {
+      // `?yours=`: the every-project file that is not there yet, or cannot be read.
+      const yours = absolutePath.endsWith('/.claude/CLAUDE.md') && typeof location !== 'undefined' ? new URLSearchParams(location.search).get('yours') : null;
+      if (yours === 'unreadable') return { ok: false, error: `EACCES: permission denied, open '${absolutePath}'` };
+      return { ok: true, content: yours === 'none' ? '' : ARTIFACT_CONTENT[absolutePath.split('/').pop() ?? ''] ?? `# ${absolutePath}\n` };
+    },
     writeContextFile: async () => ({ ok: true }),
     repoInfo: async () => ({ ok: true, branch: 'master', dirty: false }),
   };
@@ -546,6 +549,13 @@ export function createFileMocks(ctx: MockContext) {
   };
   // fs:read-head for the attachment cards, canned per file kind; non-text is refused like the real one.
   const fs: Ns<'fs'> = {
+    // The message box's "@" list and long-paste card.
+    findFiles: async (_folder: string, query: string) => ({
+      ok: true,
+      files: rankFiles(['README.md', 'plan.md', 'budget.xlsx', 'venue-photos/front.jpg', 'notes/plan-meeting.md', 'notes/2026/plan-archive.txt', 'invoices/march.pdf'], query),
+      truncated: false,
+    }),
+    savePastedText: async (text: string) => `/home/me/.cache/youcoded/pastes/youcoded-paste-${text.length}-abc123.txt`,
     readHead: async (filePath: string, maxBytes?: number) => {
       const cap = Math.min(READ_HEAD_MAX_BYTES, Math.max(1, maxBytes ?? READ_HEAD_DEFAULT_BYTES));
       const kind = previewKind(filePath);

@@ -86,7 +86,9 @@ function plainHunks(hunks: StructuredPatchHunk[]): StructuredPatchHunk[] {
 /** Preserve the original line endings and BOM. Write's overwrite uses the same rule. */
 export function preserveFormat(original: string, edited: string): string {
   const hasBom = original.charCodeAt(0) === 0xfeff;
-  const crlf = original.includes('\r\n');
+  // By majority: one stray CRLF must not turn every line of a Unix file into CRLF.
+  const pairs = original.split('\r\n').length - 1;
+  const crlf = pairs > original.split('\n').length - 1 - pairs;
   let out = edited;
   // A CRLF file stays uniformly CRLF: normalize to LF first, then expand, so a
   // new_string carrying \r\n cannot leave mixed endings.

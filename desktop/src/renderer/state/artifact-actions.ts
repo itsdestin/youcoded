@@ -29,7 +29,8 @@ export type ArtifactAction =
   | { type: 'PAGES_VIEW_OPENED' }
   | { type: 'PAGES_VIEW_CLOSED' }
   // `focus`: the page fills the view with the panel hidden (pinned buttons).
-  | { type: 'PAGE_OPENED'; pageId: string; focus?: boolean }
+  // `chat`: open the page with its assistant open (Edit in chat).
+  | { type: 'PAGE_OPENED'; pageId: string; focus?: boolean; chat?: boolean }
   | { type: 'PAGE_CLOSED' }
   | { type: 'GIT_REVIEW_OPENED'; sessionId: string }
   | { type: 'GIT_REVIEW_CLOSED'; sessionId: string }

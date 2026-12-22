@@ -20,7 +20,7 @@ import { withLiveCompactionOperation } from './compaction-record';
 import { PAGE_TURNS } from '../transcript-page';
 import type { ModelAttachment } from './busy-message-boundary';
 import { SessionStore, type NativeSessionListEntry } from './session-store';
-import { PermissionBroker } from './permission-broker';
+import { PermissionBroker, type AskDecision, type AskRequest } from './permission-broker';
 import { AdminPasswordService, type AdminPasswordServiceLike } from './admin-password-service';
 import { RunningCalls } from './askpass/running-calls';
 import type { AskpassServer } from './askpass/askpass-server';
@@ -29,9 +29,9 @@ import { decidePermission, decideChainParts } from './permission-engine';
 import { splitChain, plainCdTarget } from '../../shared/bash-chain';
 import { readOnlyChecksFor } from './tools/readonly-guard';
 import { getShell } from './tools/bash';
-import { rulesForMode, sameRule, isCrossProjectRule, CROSS_PROJECT_SLUG, DESTRUCTIVE_DENY_LIST, type NativePermissionMode, type PermissionRule } from '../../shared/permission-types';
+import { rulesForMode, sameRule, isCrossProjectRule, CROSS_PROJECT_SLUG, DESTRUCTIVE_DENY_LIST, type NativePermissionMode, type PermissionDecision, type PermissionRule } from '../../shared/permission-types';
 import { assembleSystemPrompt, assembleSystemPromptParts, gitSnapshotAsync } from './prompt-assembly';
-import { prepareProjectInstructions, type ProjectInstructionFile } from './injection/project-instructions';
+import { everyProjectInstructionsPath, prepareProjectInstructions, type ProjectInstructionFile } from './injection/project-instructions';
 import { resolveProfile, effectiveContextForModel, IMAGE_LIMITS_DEFAULT, type CapabilityProfile, type ProfileProviderType, type ImageLimits } from './capability-profile';
 import { deviceTools } from './tools';
 import type { ToolServices, SpecialistReservation, SpecialistSpawnOpts, SpecialistManageOutcome, SpecialistResumeOutcome } from './tools/types';
@@ -62,6 +62,7 @@ import { log } from '../logger';
 // app-private permissions.json.
 import { nativeStoreSlug } from '../slug-encoding';
 import type { McpLease } from './mcp/mcp-manager';
+import type { ReadyServer } from './mcp/mcp-manager';
 import { SessionToolsStartup } from './session-tools-startup';
 import { SessionStartRegistry, type SessionStartTicket } from './session-start-registry';
 import type { NativeStartupAction, NativeStartupState } from '../../shared/native-startup';
@@ -208,6 +209,12 @@ function skillLabel(id: string): string {
 
 export class NativeSessionHost extends EventEmitter {
   private live = new Map<string, LiveEntry>();
+  /** A page's assistant (pages-finish step 3): the page's opening note, set by main before create/resume and read
+   *  when the session's instructions are assembled. Dropped with the session. */
+  private pageNotes = new Map<string, string>();
+  setPageNote(sessionId: string, note: string | null): void {
+    if (note) this.pageNotes.set(sessionId, note); else this.pageNotes.delete(sessionId);
+  }
   // modelId to the sessions using it; when a set empties the engine frees the model at once.
   private modelRefs = new Map<string, Set<string>>();
   private onModelReleased?: (modelId: string) => void;
@@ -782,7 +789,7 @@ export class NativeSessionHost extends EventEmitter {
       // model switch, which keeps the cache prefix stable. Built once as parts, so the context panel shows exactly
       // what the model got.
       ...(() => {
-        const promptParts = assembleSystemPromptParts({ presetBody: preset.body, cwd, appVersion: this.appVersion, promptVariant: profile.promptVariant, hasTools: profile.supportsTools, instructionBudgetTokens: profile.injectionBudgetTokens, supportsParallelToolCalls: profile.supportsParallelToolCalls, audience: 'user', canNotify: profile.runsHere === false, presetName: preset.manifest.name, gitSnapshot, projectInstructionFiles, media: !!this.toolServices?.media && profile.maxToolPresentation !== 'simplified' });
+        const promptParts = assembleSystemPromptParts({ presetBody: preset.body, cwd, appVersion: this.appVersion, promptVariant: profile.promptVariant, hasTools: profile.supportsTools, instructionBudgetTokens: profile.injectionBudgetTokens, supportsParallelToolCalls: profile.supportsParallelToolCalls, audience: 'user', canNotify: profile.runsHere === false, presetName: preset.manifest.name, gitSnapshot, projectInstructionFiles, media: !!this.toolServices?.media && profile.maxToolPresentation !== 'simplified', pageNote: this.pageNotes.get(sessionId) });
         return { promptParts, systemPrompt: promptParts.map((p) => p.text).join('\n\n') };
       })(),
     };
@@ -906,7 +913,21 @@ export class NativeSessionHost extends EventEmitter {
   private buildSessionContext(entry: LiveEntry): SessionContext {
     const session = entry.session;
     const inv = session.contextInventory();
-    const files = entry.projectInstructionFiles ?? [];
+    const captured = entry.projectInstructionFiles ?? [];
+    // The every-project file is told apart here: it belongs to the pop-up's Global tab.
+    const files = captured.filter((f) => f.scope !== 'user');
+    const own = captured.find((f) => f.scope === 'user');
+    const ruleFiles = inv.ruleFiles.map((r) => ({
+      name: path.basename(r.path), path: r.path, scope: 'project' as const,
+      when: r.globs.length === 1 ? r.globs[0] : `${r.globs[0]} +${r.globs.length - 1} more`,
+    }));
+    // Helpers from folders, and only when the chat has the tool that starts them. Built-ins are the engine's own.
+    const helperFiles = !inv.toolNames.includes('Task') ? [] : this.specialistCatalog.snapshot(entry.cwd).entries
+      .filter((e) => e.offered && e.source !== 'builtin' && e.path)
+      .map((e) => ({
+        name: e.definition.displayName, path: e.path!, description: e.definition.description,
+        scope: e.definition.grantScope === 'project' ? 'project' as const : 'global' as const,
+      }));
     return {
       modelLabel: session.binding.modelId,
       contextWindowTokens: session.contextWindowTokens,
@@ -918,6 +939,10 @@ export class NativeSessionHost extends EventEmitter {
         ? { path: files[files.length - 1].path, truncated: files[files.length - 1].truncated, note: files[files.length - 1].note ?? null }
         : null,
       projectInstructionFiles: files.map(f => ({ path: f.path, truncated: f.truncated, note: f.note ?? null, ...(f.notUsed ? { notUsed: f.notUsed } : {}) })),
+      userInstructions: own ? { path: own.path, truncated: own.truncated, note: own.note ?? null, ...(own.unreadable ? { unreadable: true } : {}) } : null,
+      userInstructionsPath: everyProjectInstructionsPath(),
+      ...(ruleFiles.length ? { ruleFiles } : {}),
+      ...(helperFiles.length ? { helperFiles } : {}),
       skills: inv.skills.map((s) => ({ id: s.id, label: skillLabel(s.id), description: s.description, ...(s.scope ? { scope: s.scope } : {}) })),
       skillsOffered: inv.skillsOffered,
       tools: inv.toolNames,
@@ -939,15 +964,16 @@ export class NativeSessionHost extends EventEmitter {
   }
 
   /** One file's text for the panel, cut by the same fitter and budget the model gets. */
-  sessionContextText(sessionId: string, kind: 'project' | 'skill', id?: string): SessionContextText | { error: string } {
+  sessionContextText(sessionId: string, kind: 'project' | 'user' | 'skill', id?: string): SessionContextText | { error: string } {
     const entry = this.live.get(sessionId);
     if (!entry) return { error: 'not-live' };
     const budget = entry.session.profileSnapshot.injectionBudgetTokens;
-    if (kind === 'project') {
-      const files = entry.projectInstructionFiles ?? [];
+    if (kind === 'project' || kind === 'user') {
+      const files = (entry.projectInstructionFiles ?? []).filter((f) => (f.scope === 'user') === (kind === 'user'));
       // `id` only selects from the captured list; it is never read as a path.
-      const found = id ? files.find(f => f.path === id) : files[files.length - 1];
+      const found = id && kind === 'project' ? files.find(f => f.path === id) : files[files.length - 1];
       if (!found) return { error: 'not-found' };
+      if (found.unreadable) return { error: 'unreadable' };
       return { path: found.path, text: found.text, full: found.full, truncated: found.truncated };
     }
     if (!id) return { error: 'not-found' };
@@ -1027,6 +1053,70 @@ export class NativeSessionHost extends EventEmitter {
     if (start.value.hasOutcome) await start.value.pending;
     this.assertStartup(start);
     if (slotsUnknown) this.live.get(opts.sessionId)!.refreshSlotsAfterTurn = true;
+  }
+
+  /** A session for one automation run (pages-finish step 4; main/automations/native-engine.ts).
+   *
+   *  The same assistant loop as a chat, but deliberately NOT a chat: it is never put in `live`, never
+   *  wire()'d and never written to the session store, so it emits no session-created event and reaches
+   *  none of the things a chat reaches (the strip, the phone list, restore, welcome-back, the namer,
+   *  search, sync). The caller keeps its conversation in its own file.
+   *
+   *  Everything a person set for the automation arrives as arguments: `decide` is that automation's own
+   *  permission list (no chat mode, no saved "Always allow", no deny-list config — the Bash floors and
+   *  the credential-path refusals inside HarnessSession still run beneath it), `askUser` goes to the
+   *  automation runner, `toolNames` is what it may ever use. No skills, no MCP servers, no helpers. */
+  async createAutomationSession(opts: {
+    runId: string; workDir: string; binding: ModelBinding; systemPrompt: string; toolNames: string[];
+    decide: (tool: string, subject: string | undefined) => Promise<PermissionDecision>;
+    askUser: (req: AskRequest) => Promise<AskDecision>;
+    onStepUsage: (u: { tokens: number; costUsd: number | null }) => Promise<void>;
+    mcpServers?: ReadyServer[];
+  }): Promise<{ session: HarnessSession; dispose: () => Promise<void> }> {
+    const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(opts.binding);
+    const preset = resolvePreset(undefined);
+    const allowed = new Set(opts.toolNames);
+    const gitSnapshot = await gitSnapshotAsync(opts.workDir);
+    const session = new HarnessSession(
+      {
+        sessionId: opts.runId, cwd: opts.workDir, binding: opts.binding, contextLength, profile, pricing, free,
+        harness: preset.manifest,
+        tools: deviceTools().filter((t) => allowed.has(t.name)),
+        shells: this.shells.registryFor(opts.runId),
+        runningCalls: this.runningCalls,
+        // The automation's brief stands where a chat's preset would; the <env> block describes its work folder.
+        systemPrompt: assembleSystemPrompt({
+          presetBody: opts.systemPrompt, cwd: opts.workDir, appVersion: this.appVersion, gitSnapshot, projectInstructionFiles: [],
+          promptVariant: profile.promptVariant, hasTools: profile.supportsTools,
+          instructionBudgetTokens: profile.injectionBudgetTokens,
+          supportsParallelToolCalls: profile.supportsParallelToolCalls, audience: 'parent',
+        }),
+        // An explicit EMPTY skill list: leaving it out would hand the run every installed skill.
+        skillCatalog: { list: () => [], load: (id: string) => { throw new SkillNotFound(id, []); } },
+        // Only what the caller hands over (the page tools, limited to this automation's pages): none of the
+        // person's own MCP servers reach a run.
+        ...(opts.mcpServers ? { mcpServers: opts.mcpServers } : {}),
+        decide: opts.decide,
+        decideJudgesOutsidePaths: true,
+        askUser: opts.askUser,
+        onStepUsage: opts.onStepUsage,
+        ...(this.toolServices ? { toolServices: this.toolServices } : {}),
+        // Borrowed for two effects a run needs: it can never start helpers of its own, and it never
+        // "parks" on a slow model (a parked run would wait forever with nobody watching).
+        isSpecialistChild: true,
+      },
+      this.modelFactory,
+    );
+    this.retainModel(opts.runId, opts.binding.modelId);
+    return {
+      session,
+      dispose: async () => {
+        session.destroy();
+        this.releaseModel(opts.runId, opts.binding.modelId);
+        // The run is over: any command it left going is stopped, as when a chat is closed.
+        this.shells.release(opts.runId);
+      },
+    };
   }
 
   // Helpers live in Delegations; these are what the Task tool and the app's channels call.
@@ -1482,7 +1572,9 @@ export class NativeSessionHost extends EventEmitter {
       this.emit('compaction', { sessionId, phase: 'start', ...operation });
       const result = await entry.session.compactNow(focus, targetContextLength);
       if (result.ok) this.history.publish(sessionId, entry, 'compaction');
-      else this.emit('compaction', { sessionId, id: operation.id, phase: 'end', outcome: result.reason === 'interrupted' ? 'cancelled' : 'failed' });
+      // Only a summary that was tried and failed leaves the "may have failed" line; a Stop or a refusal just
+      // takes the spinner away.
+      else this.emit('compaction', { sessionId, id: operation.id, phase: 'end', outcome: result.reason === 'summary-failed' || result.reason === 'cannot-fit' ? 'failed' : 'cancelled' });
       return result;
     } catch (err) {
       this.emit('compaction', { sessionId, id: operation.id, phase: 'end', outcome: 'failed' });
@@ -1898,6 +1990,7 @@ export class NativeSessionHost extends EventEmitter {
     // survive close and resume.
     this.rememberedFor.delete(sessionId);
     this.presetIdFor.delete(sessionId);
+    this.pageNotes.delete(sessionId); // WHY: a closed page chat's note was kept forever (per-chat-maps guard)
     // A slot may still be reserved by an interrupted Task call.
     this.specialistSlots.delete(sessionId);
     this.activeWriterChild.delete(sessionId);
