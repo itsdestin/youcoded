@@ -54,7 +54,7 @@ export class AgyAppTools {
       }
       const file = await this.files.create(cwd, settings);
       const servers = Object.entries(settings).map(([name, server]): AcpMcpServer => ({ name, command: server.command, args: [file.launcher, file.settings, name], env: [] }));
-      const tools: AgyChatTools = { servers, shownNames, ensure: () => file.ensure() };
+      const tools: AgyChatTools = { servers, shownNames, ...(attached.appendPrompt ? { instructions: attached.appendPrompt } : {}), ensure: () => file.ensure() };
       this.chats.set(sessionId, { tools, allowed: new Set(attached.allowedToolNames), file, release, ...(attached.docCommentsServerId ? { docCommentsServerId: attached.docCommentsServerId } : {}) });
       return tools;
     } catch (error) {

@@ -6,7 +6,6 @@
 // and shows the same notice (utils/blocked-send-toast.ts). Kept out of App.tsx,
 // which is over its line budget.
 import { useCallback, useRef } from 'react';
-import type { SessionChatState } from '../state/chat-types';
 import { useChatStore } from '../state/chat-context';
 import { sendBlock, pendingCardRef } from '../state/pty-input-gate';
 import { clearChatNotice, showChatNotice } from '../state/chat-notice-store';
@@ -17,8 +16,6 @@ export type SendBlock = NonNullable<ReturnType<typeof sendBlock>>;
 interface Io {
   /** Switches a session to terminal view. */
   openTerminal: (sessionId: string) => void;
-  /** The current chat state, read at the moment of the send. */
-  chatState: { current: Map<string, SessionChatState> };
 }
 
 export function useBlockedSend(io: Io) {
@@ -29,8 +26,8 @@ export function useBlockedSend(io: Io) {
 
   /** The refusal notice for `block` in that chat's strip; `retry` (InputBar's sends) adds Send anyway. */
   const showBlockedSend = useCallback((sid: string, block: SendBlock, retry?: () => void) => {
-    const { openTerminal, chatState } = ioRef.current;
-    const notice = blockedSendNotice(block, pendingCardRef(chatState.current.get(sid)), {
+    const { openTerminal } = ioRef.current;
+    const notice = blockedSendNotice(block, pendingCardRef(store.getState().get(sid)), {
       dismiss: () => clearChatNotice(sid, 'held'), retry,
       openTerminal: () => openTerminal(sid),
     });
@@ -47,7 +44,7 @@ export function useBlockedSend(io: Io) {
 
   /** True (and the notice shown) when a send to `sid` must not happen now. */
   const notifyIfPtyBlocked = useCallback((sid: string): boolean => {
-    const block = sendBlock(ioRef.current.chatState.current.get(sid), sid);
+    const block = sendBlock(store.getState().get(sid), sid);
     if (block) showBlockedSend(sid, block);
     return !!block;
   }, [showBlockedSend]);

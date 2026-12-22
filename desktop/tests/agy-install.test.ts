@@ -89,12 +89,18 @@ describe.skipIf(process.platform === 'win32')('an installer that runs out of tim
     const script = path.join(tmp, `slow-${n++}.sh`);
     // A stand-in for curl | bash | agy install: a child that would outlive a kill of the parent alone.
     fs.writeFileSync(script, `#!/bin/bash\nsleep 600 &\necho $! > "${pidFile}"\nwait\n`);
-    const ran = runAgyInstaller({ platform: 'linux', command: { file: 'bash', args: [script] }, timeoutMs: 1500 });
-    await vi.waitFor(() => expect(fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').trim()).toBeTruthy());
-    const child = Number(fs.readFileSync(pidFile, 'utf8'));
-    started.push(child);
-    expect(await ran).toEqual({ success: false, error: "Antigravity's installer didn't finish within 5 minutes." });
-    expect(alive(child)).toBe(false);
+    // WHY the test's own clock (2026-12-21): with a real limit, a busy computer can stop the script before it has started its child.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const ran = runAgyInstaller({ platform: 'linux', command: { file: 'bash', args: [script] }, timeoutMs: 60_000 });
+      await vi.waitFor(() => expect(fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8').trim()).toBeTruthy(), 20_000);
+      const child = Number(fs.readFileSync(pidFile, 'utf8'));
+      started.push(child);
+      expect(alive(child)).toBe(true);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await ran).toEqual({ success: false, error: "Antigravity's installer didn't finish within 5 minutes." });
+      expect(alive(child)).toBe(false);
+    } finally { vi.useRealTimers(); }
   });
   it('is stopped whole when the app closes', async () => {
     const pidFile = path.join(tmp, `child-${n++}.pid`);
