@@ -43,4 +43,12 @@ describe('dropping on the message box', () => {
     expect(screen.getByText('1-photo.png')).toBeInTheDocument();
   });
 
+  it('leaves dragged text to the text box', () => {
+    render(composer('drop-text'));
+    const text = { dataTransfer: { types: ['text/plain'], files: [] } };
+    // fireEvent answers false when something called preventDefault, which cancels the browser's own insertion.
+    expect(fireEvent.dragOver(box(), text)).toBe(true);
+    expect(fireEvent.drop(box(), text)).toBe(true);
+    expect(fireEvent.dragOver(box(), fileDrag([]))).toBe(false);
+  });
 });

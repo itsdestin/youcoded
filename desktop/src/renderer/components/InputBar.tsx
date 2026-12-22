@@ -1021,6 +1021,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   }, []);
 
   const handleDrop = useCallback((e: React.DragEvent) => {
+    // Dragged text is the text box's to insert.
+    if (!carriesFiles(e)) return;
     e.preventDefault();
     fileDragDepth.current = 0;
     setFileDragOver(false);
@@ -1046,7 +1048,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   }, [addFiles, sessionId]);
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
+    if (carriesFiles(e)) e.preventDefault();
   }, []);
 
   textRef.current = text;
