@@ -16,7 +16,7 @@ import { useFileMention } from './composer/use-file-mention';
 import { useLongPaste } from './composer/use-long-paste';
 import { PastedTextDialog } from './composer/PastedTextDialog';
 import { isPastedTextPath, PASTED_TEXT_LABEL } from '../../shared/pasted-text';
-import { rememberPastedText } from '../state/pasted-text-store';
+import { rememberPastedText, inlinePastedText } from '../state/pasted-text-store';
 import { ScreenMark, useScreenOpen } from '../shoot-mode';
 // Reference tokens ride INSIDE the draft as invisible markers, with a pill drawn over each by the mirror layer
 // below (why: compose-ref.ts header).
@@ -972,7 +972,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // anyway" override, which re-enters here past the gate (see sendMessage).
     // WHY guard here, not only on the button: Enter, form submit, global keys,
     // and the pending-prompt retry all reach this path. No override grants freshness.
-    if (sendBlocked || !sendMessage(withWrittenCopies(currentText, attachments), attachments, force)) return;
+    const out = inlinePastedText(currentText, attachments);
+    if (sendBlocked || !sendMessage(withWrittenCopies(out.text, out.files), out.files, force)) return;
     // The message has gone, so the dictation behind it goes too, or the unsettled grey words are sent AND left
     // in the box to be re-typed. `cancel` emits nothing (voice-types.ts), so no late words arrive.
     setVoiceTail('');

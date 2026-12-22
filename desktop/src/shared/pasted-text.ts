@@ -1,5 +1,6 @@
-// A very long paste is saved as a text file and attached like any other file, so drafts, the queue and both
-// assistant engines carry it without special cases.
+// A very long paste shows as a card in the message box. It is also saved as a text file, whose path is what the
+// draft holds, so the card survives a reload like any attachment. Send puts the words themselves in the message
+// (renderer/state/pasted-text-store.ts).
 
 /** A paste longer than this becomes a "Pasted text" card instead of filling the box. */
 export const LONG_PASTE_CHARS = 5000;

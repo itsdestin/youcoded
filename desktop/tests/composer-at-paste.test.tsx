@@ -9,6 +9,7 @@ import InputBar from '../src/renderer/components/InputBar';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import { buildContextMenu } from '../src/renderer/components/context-menu/build-menu';
 import { flushRecoveryDrafts } from '../src/renderer/state/draft-recovery';
+import { writeComposerDraft } from '../src/renderer/components/composer-draft-recovery';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
 const PASTE_PATH = '/home/me/.youcoded/pasted-text/youcoded-paste-1-abc.txt';
@@ -150,16 +151,28 @@ describe('typing "@"', () => {
 });
 
 describe('a very long paste', () => {
-  it.each(['native', 'claude'] as const)('becomes a card, and %s gets the file', async (provider) => {
+  it.each(['native', 'claude'] as const)('becomes a card, and %s gets the words, not a file to open', async (provider) => {
     render(tree('p1', '/work', provider));
     expect(paste(LONG)).toBe(false); // the box does not take it
     expect(await screen.findByRole('button', { name: 'Remove Pasted text' })).toBeInTheDocument();
     expect(savePastedText).toHaveBeenCalledWith(LONG);
     expect(box()).toHaveValue('');
-    if (provider === 'native') {
-      enter();
-      await waitFor(() => expect(send).toHaveBeenCalledWith('p1', PASTE_PATH, [PASTE_PATH], expect.anything()));
-    }
+    enter();
+    const sendInput = (window as any).claude.session.sendInput as ReturnType<typeof vi.fn>;
+    const words = () => (provider === 'native' ? String(send.mock.calls[0]?.[1] ?? '') : sendInput.mock.calls.map((c) => c[1]).join(''));
+    await waitFor(() => expect(words()).toContain('line line line'));
+    await waitFor(() => expect(words().match(/line/g)).toHaveLength(1001));
+    expect(words()).not.toContain(PASTE_PATH);
+    if (provider === 'native') expect(send.mock.calls[0][2]).toEqual([]);
+    expect(screen.queryByRole('button', { name: 'Remove Pasted text' })).toBeNull();
+  });
+
+  it('with no copy of the words left on this screen, sends the saved file', async () => {
+    writeComposerDraft('composer:p9', { text: '', attachments: ['/home/me/.youcoded/pasted-text/youcoded-paste-9-old.txt'] });
+    render(tree('p9', '/work'));
+    enter();
+    const old = '/home/me/.youcoded/pasted-text/youcoded-paste-9-old.txt';
+    await waitFor(() => expect(send).toHaveBeenCalledWith('p9', old, [old], expect.anything()));
   });
 
   it('5,000 characters or fewer is an ordinary paste', () => {
@@ -180,7 +193,7 @@ describe('a very long paste', () => {
     expect(box()).toHaveValue('summarise');
     await act(async () => { done(PASTE_PATH); });
     enter();
-    await waitFor(() => expect(send).toHaveBeenCalledWith('p3', `${PASTE_PATH} summarise`, [PASTE_PATH], expect.anything()));
+    await waitFor(() => expect(send).toHaveBeenCalledWith('p3', expect.stringMatching(/^summarise +line line/), [], expect.anything()));
   });
 
   it('goes into the box when it cannot be saved: nothing is lost', async () => {
