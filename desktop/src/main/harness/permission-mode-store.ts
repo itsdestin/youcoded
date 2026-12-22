@@ -28,16 +28,19 @@ export class PermissionModeStore extends PerChatValueStore<SavedPermissionMode> 
 export const MODE_REST_MS = 1500;
 
 /** Which mode "Approve" goes back to. The chip CYCLES, so the mode right before Plan is often one
- *  the person only tapped past. It is the narrower of the last mode a turn started in and the last
- *  one they stayed on, so planning can never end wider than what they had. */
+ *  the person only tapped past. It is the narrower of the last mode a turn started in (before the
+ *  first message: the mode the chat opened in) and the last one they stayed on, so planning can never
+ *  end wider than what they had. */
 export class PlanReturnMemory {
   private sent = new Map<string, WorkingPermissionMode>();
   private rested = new Map<string, WorkingPermissionMode>();
   private since = new Map<string, number>();
 
-  /** A conversation's opening mode, unless something is already known. */
+  /** A conversation's opening mode, unless something is already known. It counts as in use: in a new
+   *  chat, pausing on Auto edit while tapping round to Plan must not make Approve go there. */
   seed(sessionId: string, mode: WorkingPermissionMode): void {
     if (!this.rested.has(sessionId)) this.rested.set(sessionId, mode);
+    if (!this.sent.has(sessionId)) this.sent.set(sessionId, mode);
   }
 
   /** A mode known to be in use: a turn starting, a resume, an approved plan. */

@@ -36,10 +36,10 @@ export function usePermissionCycling({ sessionId, registry, currentModel, canByp
     // 'unknown' gives -1, wrapping to 0.
     const idx = NATIVE_MODES.indexOf(currentNativeMode as NativePermissionMode);
     const next = NATIVE_MODES[(idx + 1) % NATIVE_MODES.length];
-    const apply = async () => {
-    if (cycleNativeNow(sessionId, currentNativeMode, next)) return;   // R6-2: a phone draws the new mode at once (hooks/usePhoneSessionActions.ts)
+    const apply = async (to = next) => {
+    if (cycleNativeNow(sessionId, currentNativeMode, to)) return;   // R6-2: a phone draws the new mode at once (hooks/usePhoneSessionActions.ts)
     try {
-      const applied = await window.claude.native.setPermissionMode(sessionId, next);
+      const applied = await window.claude.native.setPermissionMode(sessionId, to);
       // A remote refusal is an object: keep the old mode.
       if (NATIVE_MODES.includes(applied as NativePermissionMode)) {
         registry.dispatch({ type: 'nativeMode', id: sessionId, mode: applied as NativePermissionMode });
@@ -52,7 +52,8 @@ export function usePermissionCycling({ sessionId, registry, currentModel, canByp
     }
     };
     // Cycling INTO Full auto switches it on: first time, warn.
-    if (next === 'full-auto') { gateFullAuto(() => { void apply(); }); return; }
+    // WHY: Plan's next stop is Full auto, so Cancel goes on to Ask first (as Antigravity's Auto does); else Plan has no way out.
+    if (next === 'full-auto') { gateFullAuto(() => { void apply(); }, currentNativeMode === 'plan' ? () => { void apply('ask'); } : undefined); return; }
     await apply();
   }, [sessionId, currentNativeMode, gateFullAuto, cycleNativeNow]);
 

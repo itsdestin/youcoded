@@ -93,6 +93,12 @@ describe('which mode Approve goes back to', () => {
     expect(m.returnTo('s')).toBe('ask');
   });
 
+  it('never ends wider than a new chat opened in, though Auto edit was read before tapping on', () => {
+    const m = start();
+    tap(m, 'ask', 5000); tap(m, 'auto-edit', 5000);  // no message yet
+    expect(m.returnTo('s')).toBe('ask');
+  });
+
   it('never ends wider than the last message was sent in, even after resting on a wider mode', () => {
     const m = start(); m.used('s', 'ask');
     tap(m, 'ask', 5000); tap(m, 'auto-edit', 5000);
