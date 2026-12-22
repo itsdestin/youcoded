@@ -495,3 +495,19 @@ describe('ModelDownloader on a bad connection', () => {
       .toBe('The download kept failing over the connection. The part already downloaded is kept.');
   });
 });
+
+describe('ModelDownloader — Pause during the check', () => {
+  it('publishes nothing and keeps the part-file', async () => {
+    const dl = new ModelDownloader(dir, fetchServing(bodies));
+    const events: DownloadProgress[] = [];
+    let id = '';
+    id = await dl.start('unsloth/M-GGUF', quantOpt(), (p) => {
+      events.push(p);
+      if (p.state === 'verifying') dl.cancel(p.downloadId);
+    });
+    await expect(dl.wait(id)).rejects.toThrow(/cancel/i);
+    expect(events.at(-1)?.state).toBe('cancelled');
+    expect(fs.existsSync(path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'M-UD-Q4_K_XL-00001-of-00002.gguf.partial'))).toBe(true);
+  });
+});

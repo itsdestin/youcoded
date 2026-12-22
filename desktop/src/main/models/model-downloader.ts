@@ -160,6 +160,8 @@ export class ModelDownloader {
             throw new Error(`${fileName} failed its integrity check — the download was corrupted. Please try again.`);
           }
         }
+        // Pause pressed during the check: nothing is published; Resume finds the part-file whole.
+        if (entry.abort.signal.aborted) throw new Error('paused');
         // Atomic publish.
         await fs.promises.rename(partialPath, finalPath);
         doneBytes += received;
@@ -190,6 +192,7 @@ export class ModelDownloader {
               throw new Error(`${fileName} failed its integrity check — the download was corrupted. Please try again.`);
             }
           }
+          if (entry.abort.signal.aborted) throw new Error('paused');
           await fs.promises.rename(partialPath, finalPath);
           doneBytes += received;
         }
