@@ -43,7 +43,7 @@ import { dispatchSlashCommand, type ViewMode } from '../state/slash-command-disp
 import { runNativeSlashAction, routeSlashResult } from '../state/native-slash-actions';
 import { isAgyUsageCard, isAppCommandInAgyChat } from '../state/agy-slash-commands';
 import type { UsageSnapshot } from '../state/chat-types';
-import { sendBlock, pendingInteractionRefusalCopy, waitForMessageBox } from '../state/pty-input-gate';
+import { sendBlock, hasPendingInteraction, pendingInteractionRefusalCopy, waitForMessageBox } from '../state/pty-input-gate';
 import { buildOutgoingMessage } from './outgoing-message';
 import { sendToClaudeCode, sendToNative, retainFailedOutgoing, typeIntoTerminal, canDrawSendNow, RESTORE_UNSENT_EVENT } from '../state/submit-outgoing';
 import { sendClaudeCommand } from '../state/claude-control';
@@ -73,6 +73,13 @@ const isInteractiveTarget = (el: Element | null | undefined): boolean => {
   return !!target.closest?.(
     'button, a[href], input, textarea, select, summary, [role="application"], [role="button"], [role="link"], [role="menu"], [role="menuitem"], [role="listbox"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"]',
   );
+};
+
+// Keys that move the cursor or edit what is typed. Up, Down, Home and End stay with chat scrolling.
+const isEditingKey = (e: KeyboardEvent): boolean => {
+  if (e.altKey) return false;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Delete') return true;
+  return (e.ctrlKey || e.metaKey) && ['a', 'c', 'x', 'z', 'y'].includes(e.key.toLowerCase());
 };
 
 export interface InputBarHandle {
@@ -433,6 +440,12 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // preventDefault and send — otherwise the browser inserts a newline
   // into the newly-focused textarea instead of submitting the message.
   const popupOpen = usePopupOpen();
+  // Read by the once-installed handler below: a waiting card owns Left and Right.
+  const cardWaitingRef = useRef(() => false);
+  cardWaitingRef.current = () => {
+    const chat = getSessionState?.(sessionId);
+    return !!chat && hasPendingInteraction(chat);
+  };
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (disabled) return;
@@ -446,6 +459,14 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // Focus textarea for paste shortcuts so Ctrl+V lands in the input
       // even after the idle blur timer has unfocused it
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        inputRef.current?.focus();
+        return;
+      }
+      // The idle unfocus must not cost the draft its cursor and undo keys. Not when something elsewhere is selected:
+      // focusing the box would drop it, and Ctrl+C would copy nothing.
+      if (isEditingKey(e)) {
+        if (!textValue.current || popupOpen() || window.getSelection()?.toString()) return;
+        if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && cardWaitingRef.current()) return;
         inputRef.current?.focus();
         return;
       }
@@ -502,11 +523,15 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         if (document.activeElement === el) el.blur();
       }, 750);
     };
+    // A click in the box calls off a pending unfocus, or the cursor vanished just after being placed.
+    const keepFocus = () => { if (idleBlurTimer.current) clearTimeout(idleBlurTimer.current); };
+    el.addEventListener('pointerdown', keepFocus);
     el.addEventListener('keydown', resetTimer);
     el.addEventListener('input', resetTimer);
     el.addEventListener('paste', resetTimer);
     return () => {
       window.removeEventListener('pointerdown', notePointer, true);
+      el.removeEventListener('pointerdown', keepFocus);
       el.removeEventListener('keydown', resetTimer);
       el.removeEventListener('input', resetTimer);
       el.removeEventListener('paste', resetTimer);
