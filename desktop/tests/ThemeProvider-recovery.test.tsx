@@ -48,3 +48,16 @@ it('a theme that fails to read at launch keeps your choice, and comes back once 
   await pushReload('mine');
   expect(view.result.current.activeTheme.slug).toBe('mine');
 });
+
+it('a second preview reverts to the theme you picked in between, not an older one', async () => {
+  installed = ['first', 'second'];
+  storage.set('youcoded-theme', 'first');
+  const view = await mount();
+  installed.push('_preview');
+  await pushReload('_preview');
+  act(() => view.result.current.setTheme('second'));
+  await pushReload('_preview');
+  installed = ['first', 'second'];
+  await pushReload('_preview');
+  expect(view.result.current.theme).toBe('second');
+});

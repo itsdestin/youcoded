@@ -587,7 +587,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           if (slug === PREVIEW_SLUG) {
             // Auto-switch to preview theme, remembering previous
             setActiveSlug(prev => {
-              setPrePreviewSlug(p => p ?? prev); // only if not already previewing
+              // Each takeover: a theme picked since the last preview is the one to return to.
+              if (prev !== PREVIEW_SLUG) setPrePreviewSlug(prev);
               return slug;
             });
           } else {
