@@ -449,6 +449,8 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
       chatgptAuth,
       hasUsableProvider,
       antigravitySignedInLastTime: () => nativeRuntime!.agy.signedInLastTime(),
+      claudeAccount: nativeRuntime.claudeAccount,
+      askNow: true,
       onReopened: (manager) => {
         wireSetupDownloadHandoff(() => manager, ipcWiring.firstRunDeps);
         manager.on('state-changed', (state) => {
