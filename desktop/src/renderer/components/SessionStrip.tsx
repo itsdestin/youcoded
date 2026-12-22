@@ -22,6 +22,7 @@ import { isTypingTarget } from '../utils/is-typing-target';
 import { ContextMenu } from './context-menu/ContextMenu';
 import SessionRenameDialog from './SessionRenameDialog';
 import { useRenamedSessions } from './assistant-settings/use-renamed-sessions';
+import { useTagRegistry } from '../hooks/useTagRegistry';
 import { useNewSessionForm } from './NewSessionForm';
 import { gateAgyNotice, type StartAnswer } from '../state/agy-notice';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
@@ -106,6 +107,7 @@ export default function SessionStrip({
   // A past chat continued from the reader closes the menu that was waiting under it.
   const continuedCount = usePastChatContinued();
   useEffect(() => { if (continuedCount) setMenuOpen(false); }, [continuedCount]);
+  useTagRegistry(); // loads the tags before the menu opens: the buddy's window has no other early reader
   const [shiftNavIdx, setShiftNavIdx] = useState<number>(-1);
   const shiftNavActive = useRef(false);
   // Photo-only build: `shoot` opens the list, or the Shift-hold switcher (the same list, Shift-navigation armed).

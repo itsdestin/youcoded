@@ -178,4 +178,10 @@ describe('check 3: hook scripts read only what something writes', () => {
     const r = checkHooks({ appRoot: root, files: files(), allowlist: [] });
     expect(r.misses.some((m: any) => m.token === '.only-commented')).toBe(true);
   });
+  it("a function's own variable of the same name as one written elsewhere is not a writer", () => {
+    put('desktop/hook-scripts/r3.sh', 'A="$HOME/.claude/.nobody-writes"\ncat "$A"\n');
+    put('desktop/src/main/w3.ts', `function a() {\n  const p = '.nobody-writes';\n  return p;\n}\n${'\n'.repeat(20)}function b(p) {\n  fs.mkdirSync(p);\n}\n`);
+    const r = checkHooks({ appRoot: root, files: files(), allowlist: [] });
+    expect(r.misses.some((m: any) => m.token === '.nobody-writes')).toBe(true);
+  });
 });
