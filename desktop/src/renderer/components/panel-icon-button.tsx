@@ -26,6 +26,8 @@ const PANEL_ICON_PATHS: Record<string, string> = {
   link: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71',
   // "New tab".
   plus: 'M12 5v14M5 12h14',
+  // "Add a picture of this page" (Browser panel).
+  camera: 'M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3ZM15 13a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
   // Play / pause (chat sound box).
   play: 'M7 4.5v15a.5.5 0 0 0 .76.43l12-7.5a.5.5 0 0 0 0-.86l-12-7.5A.5.5 0 0 0 7 4.5Z',
   pause: 'M8 5v14M16 5v14',
@@ -45,6 +47,7 @@ export function PanelIconButton({ name, title, onClick, active, glyph }: { name?
     <button
       type="button"
       onClick={onClick}
+      aria-label={title}
       className={`w-7 h-7 rounded-md inline-flex items-center justify-center shrink-0 border transition-colors ${
         active ? 'text-fg bg-well border-edge' : 'text-fg-dim border-transparent hover:text-fg hover:bg-well hover:border-edge'
       }`}
