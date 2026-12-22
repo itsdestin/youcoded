@@ -3,7 +3,6 @@
 import { useEffect, useState } from 'react';
 import { Button, CARD_LEVEL_1, Dialog, EmptyState, ErrorState, LoadingState } from '../ui';
 import type { FileRestoreResult, FileVersion, FileVersionList } from '../../../shared/artifacts/file-versions-types';
-import { getCapabilities } from '../../platform';
 import { formatVersionTime } from '../../utils/format-time';
 import { formatBytes } from '../../../shared/format-bytes';
 import { confirmMessage } from './edit-permission';
@@ -37,8 +36,6 @@ export function FileVersionsDialog({ open, onClose, projectRoot, artifactId, fil
     return () => { current = false; };
   }, [open, projectRoot, artifactId, asked]);
 
-  // A paired phone or a browser may look, not change (the same rule as Edit and Save).
-  const canRestore = getCapabilities().projectWrites;
   const missing = list?.missing === true;
 
   const ask = (v: FileVersion, confirmed?: boolean): Promise<FileRestoreResult> =>
@@ -75,7 +72,6 @@ export function FileVersionsDialog({ open, onClose, projectRoot, artifactId, fil
         {missing && list.versions.length > 0 && (
           <p className="text-xs text-fg">This file has been moved or deleted. Recreate puts it back where it was.</p>
         )}
-        {!canRestore && list && list.versions.length > 0 && <p className="text-xs text-fg">To restore one, open this file on your computer.</p>}
         {listFailed && <ErrorState message="Couldn't load the earlier versions of this file." onRetry={() => setAsked((n) => n + 1)} />}
         {list === null && !listFailed && <LoadingState what="versions" />}
         {list && list.versions.length === 0 && (
@@ -98,7 +94,7 @@ export function FileVersionsDialog({ open, onClose, projectRoot, artifactId, fil
                   <div className="text-2xs text-fg-muted truncate">{why(v)}</div>
                   {v.tooLarge && <div className="text-2xs text-fg-muted">Too large to keep ({formatBytes(v.bytes)})</div>}
                 </div>
-                {canRestore && !v.tooLarge && (
+                {!v.tooLarge && (
                   <Button variant="secondary" size="sm" onClick={() => void restore(v)} disabled={restoring !== null}>
                     {restoring === v.id ? 'Restoring…' : verb}
                   </Button>

@@ -319,7 +319,8 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     {
       search: searchService,
       // Keeps what Write and Edit replace; a helper's change is listed under the chat that hired it.
-      fileVersions: { keep: (p, before, sessionId) => fileVersions.keep(p, before, nativeHost.rootChatOf(sessionId)) },
+      // Return type written out: without it the build's type check sees nativeHost referring to itself.
+      fileVersions: { keep: (p: string, before: Buffer, sessionId: string): Promise<void> => fileVersions.keep(p, before, nativeHost.rootChatOf(sessionId)) },
       // Its presence attaches the Browser tools (syncBrowserTools).
       ...(deps.browser ? { browser: deps.browser } : {}),
       // Its presence attaches make_picture (syncMediaTools); registerIpcHandlers installs the real runner

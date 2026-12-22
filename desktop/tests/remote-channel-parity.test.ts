@@ -95,6 +95,7 @@ describe('remote channels — every channel is answered', () => {
     'artifacts:rename',
     'artifacts:remove-record',
     'artifacts:restore-version',
+    'artifacts:versions',
     'project:write-context-file',
   ];
 

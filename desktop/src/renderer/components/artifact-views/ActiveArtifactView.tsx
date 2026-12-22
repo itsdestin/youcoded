@@ -600,7 +600,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   // Tells the host header so it can swap pencil and save/cancel.
   // Office files have their own version history; during an edit a restore would fight the draft.
   useEffect(() => {
-    onEditStateChange?.({ isEditable, editing, autosaves: office, versions: !office && !editing });
+    onEditStateChange?.({ isEditable, editing, autosaves: office, versions: !office && !editing && getCapabilities().projectWrites });
   }, [isEditable, editing, office, onEditStateChange]);
 
   // Read mode routes by file type (heavy viewers are lazy). Edit mode always routes to an
@@ -737,7 +737,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   const missing = !editing && readState.phase === 'missing';
   useEffect(() => {
     setCanRecreate(false);
-    if (!missing || office) return;
+    if (!missing || office || !getCapabilities().projectWrites) return;
     let current = true;
     Promise.resolve(window.claude.artifacts?.versions?.(projectRoot, artifact.id))
       .then((r) => { if (current && r?.ok) setCanRecreate(r.versions.some((v) => !v.tooLarge)); })

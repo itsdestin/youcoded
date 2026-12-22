@@ -28,7 +28,6 @@ import {
 } from '../artifacts/read-service';
 import { getFileVersions } from '../artifacts/file-versions';
 import { getConversationStore, resolveSessionName } from '../conversations/service';
-import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { isRealSessionName } from '../../shared/session-title';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import { refuseUnknownRoot, refuseUnknownProject, refuseUnlessRecorded, refuseUnseenRecording } from './file-gates';
@@ -58,17 +57,6 @@ const toCanonicalAbs = (projectRoot: string, p: string): string => {
   const isAbs = /^[a-zA-Z]:\//.test(fwd) || fwd.startsWith('/');
   return canonicalize(isAbs ? fwd : `${projectRoot.replace(/\\/g, '/')}/${fwd}`, null);
 };
-
-/** A phone's gate for one record: in a session-only folder, only a file that session recorded, by record id. */
-async function gateRecordRead(p: any, ctx: MainChannelCtx) {
-  if (typeof p?.artifactId !== 'string') return badRequest;
-  if (await refuseUnknownRoot(p.projectRoot, ctx)) {
-    return (await refuseUnknownRoot(p.projectRoot, ctx, { records: true }))
-      ?? (await refuseUnlessRecorded(p.projectRoot, p.artifactId))
-      ?? undefined;
-  }
-  return undefined;
-}
 
 /** Where a record's file is, for Save and for earlier versions. Callers still authorize the path. */
 async function recordFile(projectRoot: string, artifactId: string) {
@@ -175,7 +163,16 @@ export const artifactsChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.ARTIFACTS_GET, kind: 'handle',
     remoteOnError: readFailure,
-    remoteGuard: gateRecordRead,
+    remoteGuard: async (p, ctx) => {
+      if (typeof p?.artifactId !== 'string') return badRequest;
+      // In a session-only folder, only a file that session recorded, by record id.
+      if (await refuseUnknownRoot(p.projectRoot, ctx)) {
+        return (await refuseUnknownRoot(p.projectRoot, ctx, { records: true }))
+          ?? (await refuseUnlessRecorded(p.projectRoot, p.artifactId))
+          ?? undefined;
+      }
+      return undefined;
+    },
     remotePayload: (p) => ({ ...p, maxBytes: REMOTE_TEXT_PREVIEW_MAX_BYTES }),
     // maxBytes applies to a phone only.
     handler: ({ projectRoot, artifactId, full, maxBytes }, ctx) => readArtifactText(projectRoot, artifactId, { full: full === true, maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote' }),
@@ -209,11 +206,10 @@ export const artifactsChannels: MainChannelDef[] = [
   }),
 
   // Earlier versions of a file the assistant changed. Names, dates and chat titles only, never contents.
+  // Not for a paired phone: the list of what a phone may call is Destin's to widen, and it cannot restore.
   defineChannel({
-    name: IPC.ARTIFACTS_VERSIONS, kind: 'handle',
-    remoteOnError: readFailure,
-    remoteGuard: gateRecordRead,
-    handler: async ({ projectRoot, artifactId }, ctx) => {
+    name: IPC.ARTIFACTS_VERSIONS, kind: 'handle', remoteAllowed: false,
+    handler: async ({ projectRoot, artifactId }) => {
       const store = getFileVersions();
       if (!store) return { ok: false as const, error: 'unavailable' };
       const file = await recordFile(projectRoot, artifactId);
@@ -221,7 +217,6 @@ export const artifactsChannels: MainChannelDef[] = [
       if (!file.ok) {
         return file.refusal.error === 'artifact-not-found' ? { ok: true as const, versions: [], missing: true, excluded: false } : { ok: false as const, error: file.refusal.error };
       }
-      if (ctx.door === 'remote' && await isPhoneDeniedFile(file.fullPath)) return { ok: false as const, error: KEPT_ON_COMPUTER };
       const found = await store.list(file.fullPath);
       const names = new Map<string, string | undefined>();
       for (const id of new Set(found.versions.flatMap((v) => (v.chatId ? [v.chatId] : [])))) {
