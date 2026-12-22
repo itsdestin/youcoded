@@ -215,7 +215,7 @@ export class ThemeMarketplaceProvider {
       // recorded are removed.
       const previous = this.configStore?.getPackage?.(`theme:${slug}`);
       if (previous && fs.existsSync(themeDir)) {
-        if (!previous.filesHash || folderHash(themeDir) !== previous.filesHash) {
+        if (!previous.filesHash || (await folderHash(themeDir)) !== previous.filesHash) {
           // A new name every time: a later update must not overwrite the copy holding the edits.
           const backup = path.join(marketplaceHome(), 'previous', `theme-${slug}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
           await fs.promises.cp(themeDir, backup, { recursive: true });
@@ -252,7 +252,7 @@ export class ThemeMarketplaceProvider {
             // version number) is noticed. Undefined when the store listed no hashes -> stays quiet.
             themeFingerprint: themeFingerprint(entry),
             themeFiles: Object.keys(entry.assetUrls ?? {}),
-            filesHash: folderHash(themeDir) || undefined,
+            filesHash: (await folderHash(themeDir)) || undefined,
             components: [{
               type: 'theme',
               path: themeDir,

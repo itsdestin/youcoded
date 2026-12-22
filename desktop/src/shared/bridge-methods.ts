@@ -292,6 +292,12 @@ export function bridgeMethods(wire: BridgeWire) {
       selection: (sessionId: string) => call('browser:selection', { sessionId }),
       capture: (sessionId: string, picture: boolean) => call('browser:capture', { sessionId, picture }),
     },
+    // Computer alerts (Settings → Notifications). Screens offer them only when capabilities.systemAlerts.
+    alerts: {
+      get: () => call('alerts:get'),
+      set: (patch: Req<'alerts:set'>) => call('alerts:set', patch),
+      test: () => call('alerts:test'),
+    },
     performance: {
       get: (): Promise<PerformanceConfigSnapshot> => call('performance:get-config'),
       set: (preferPowerSaving: boolean): Promise<{ ok: true }> => call('performance:set-config', { preferPowerSaving }),
@@ -322,6 +328,8 @@ export function bridgeMethods(wire: BridgeWire) {
       setContextPreferences: (patch: Req<'native:set-context-preferences'>['patch']) => call('native:set-context-preferences', { patch }),
       getStepGuard: () => call('native:get-step-guard'),
       setStepGuard: (value: number | null) => call('native:set-step-guard', { value }),
+      getSpendPause: () => call('native:get-spend-pause'),
+      setSpendPause: (value: number | null) => call('native:set-spend-pause', { value }),
       sessionsList: () => call('native:sessions-list'),
       // The card's Stop button; {ok, reason} ends "Stopping…". Not gated on `supported`: a phone stops a command
       // running on the computer.
