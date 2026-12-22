@@ -22,7 +22,6 @@ const LISTS: Record<string, Record<string, string>> = {
     rememberedFor: F, contextModeFor: F, effortFor: F, reasoningFacts: 'exempt: keyed by model (a catalog fact), not per chat', childrenOf: F, takenNamesOf: F, specialistSlots: F, activeWriterChild: F, specialistSpawnCounts: F,
     contextSizeWrites: 'exempt: each save removes itself when it settles',
     effortWrites: 'exempt: each save removes itself when it settles (same as contextSizeWrites)',
-   
     presetIdFor: F, lastQueueAnnounced: F, destroying: 'exempt: holds a teardown only while it runs',
   },
 };

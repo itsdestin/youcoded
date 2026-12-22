@@ -53,14 +53,6 @@ export class Delegations {
 
   constructor(private host: DelegationHost) {}
 
-  private report(parentId: string, input: Parameters<typeof formatSpecialistReport>[1]): { text: string; reportPath?: string } {
-    return formatSpecialistReport({ nativeHome: this.host.nativeHome, parent: this.host.get(parentId) }, input);
-  }
-
-  private runSpecialist(childId: string, prompt: string): Promise<SpecialistRunResult> {
-    return runSpecialistTurns(this.host, childId, prompt);
-  }
-
   /** The own-helpers-only gate. Falls back to the ledger for finished ones. Null covers both "no such helper" and
    *  "another chat's", so a refusal leaks neither. */
   private locateOwnChild(
@@ -232,7 +224,7 @@ export class Delegations {
     }
 
     const run = await this.runDelegation(parentId, opts.childId, title, spawnOptsLike);
-    const { text: report, reportPath } = this.report(parentId, { parentId, childId: opts.childId, specialist, title, body: run.report });
+    const { text: report, reportPath } = formatSpecialistReport(this.host, { parentId, childId: opts.childId, specialist, title, body: run.report });
     if (this.host.ledger && parent.cwd) {
       if (reportPath) {
         try {
@@ -293,7 +285,7 @@ export class Delegations {
   ): Promise<SpecialistRunResult> {
     const parentCwd = this.host.get(parentId)?.cwd;
     try {
-      const run = await this.runSpecialist(childId, opts.prompt);
+      const run = await runSpecialistTurns(this.host, childId, opts.prompt);
       // The child's spend is the parent's, priced by the child's model. Before teardown, while its price is readable.
       this.reportSpecialistSpend(parentId, childId, opts.parentToolCallId, run.usage);
       // Steers that never applied are only readable before teardown.
@@ -431,7 +423,7 @@ export class Delegations {
     this.host.bindReservation(opts.token, childId);
     await this.recordDelegationStart(parentId, childId, title, opts, false);
     const run = await this.runDelegation(parentId, childId, title, opts);
-    const { text: report, reportPath } = this.report(parentId, { parentId, childId, specialist: opts.specialist, title, body: run.report });
+    const { text: report, reportPath } = formatSpecialistReport(this.host, { parentId, childId, specialist: opts.specialist, title, body: run.report });
     const parentCwd = this.host.get(parentId)?.cwd;
     if (this.host.ledger && parentCwd) {
       if (reportPath) {
