@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef, useContext } from 'react';
-import { announceFailed } from '../utils/announce';
+import { announce, announceFailed } from '../utils/announce';
 import { NARROW_VIEWPORT_QUERY } from '../hooks/use-narrow-viewport';
 import { useChatDispatch } from '../state/chat-context';
 import QuickChips from './QuickChips';
@@ -23,6 +23,7 @@ import { ScreenMark, useScreenOpen } from '../shoot-mode';
 import { makeDraftToken, splitDraftTokens, draftTokenRanges, expandDraftTokens, draftRef, dispatchRefHover, jumpToRef, type ComposeRef } from './context-menu/compose-ref';
 import { useOpenFilepath } from '../hooks/useOpenFilepath';
 import { installChatRefHighlight } from './context-menu/chat-ref-highlight';
+import { COMPOSE_INSERT, type ComposeInsert } from './context-menu/compose-insert';
 import { AttachIcon, CompassIcon } from './Icons';
 import { VoiceButton, VoiceListeningStrip, VoiceMeter, VoiceStyleContext } from './VoiceButton';
 import { LocalModelDownloadStrip } from './LocalModelDownloadStrip';
@@ -698,12 +699,28 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   useEffect(() => {
     const listener = (e: Event) => {
-      const ref = (e as CustomEvent<{ ref?: ComposeRef }>).detail?.ref;
+      const { sessionId: to, ref, path } = (e as CustomEvent<ComposeInsert>).detail ?? {};
+      // A sender that names its chat (the Browser panel, which reads the page first) may answer after the person
+      // has switched: it goes into that chat's saved draft, never the one now on screen.
+      if (to && to !== activeSessionRef.current) {
+        const saved = readComposerDraft(`composer:${to}`);
+        const held = draftsRef.current.get(to) ?? { text: tokenizeComposeRefs(saved?.text ?? ''), attachments: chipsFor(saved?.attachments ?? []) };
+        const next = {
+          text: ref ? `${held.text}${held.text && !/\s$/.test(held.text) ? ' ' : ''}${makeDraftToken(ref)} ` : held.text,
+          attachments: path ? [...held.attachments, ...chipsFor([path])] : held.attachments,
+        };
+        draftsRef.current.set(to, next);
+        writeComposerDraft(`composer:${to}`, { text: next.text, attachments: next.attachments.map((a) => a.path) });
+        return;
+      }
       if (ref) insertRefs([ref]);
+      if (path) { addFiles([path]); requestAnimationFrame(() => inputRef.current?.focus()); }
+      // Terminal view hides this box, and the Browser panel is open there too: say where it went.
+      if (view === 'terminal' && !minimal) announce('Added to your message in Chat view.');
     };
-    window.addEventListener('youcoded:compose-insert', listener);
-    return () => window.removeEventListener('youcoded:compose-insert', listener);
-  }, [insertRefs]);
+    window.addEventListener(COMPOSE_INSERT, listener);
+    return () => window.removeEventListener(COMPOSE_INSERT, listener);
+  }, [insertRefs, addFiles, view, minimal]);
 
   // Comments mode's "Send to assistant" — ONE system with "Ask about this"
   // above (same ComposeRef/pill), but this one calls the composer's normal
