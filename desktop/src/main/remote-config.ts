@@ -42,6 +42,7 @@ interface ConfigData {
   port: number;
   passwordHash: string | null;
   keepAwakeHours: number; // 0 = off
+  keepAwakeUntil?: number; // when the chosen hours end (epoch ms)
   everPaired: boolean;
   weakPassword?: boolean;
 }
@@ -51,6 +52,7 @@ export class RemoteConfig {
   port: number;
   passwordHash: string | null;
   keepAwakeHours: number;
+  keepAwakeUntil = 0;
   everPaired: boolean;
   // Drives a "short password" note in Settings; never forces a change. Persisted because
   // the hash does not reveal the length.
@@ -76,6 +78,7 @@ export class RemoteConfig {
         this.port = data.port ?? defaults.port;
         this.passwordHash = data.passwordHash ?? defaults.passwordHash;
         this.keepAwakeHours = data.keepAwakeHours ?? defaults.keepAwakeHours;
+        this.keepAwakeUntil = data.keepAwakeUntil ?? 0;
         this.everPaired = data.everPaired ?? defaults.everPaired;
         this.weakPassword = data.weakPassword === true;
         return;
@@ -125,6 +128,7 @@ export class RemoteConfig {
       port: this.port,
       passwordHash: this.passwordHash,
       keepAwakeHours: this.keepAwakeHours,
+      keepAwakeUntil: this.keepAwakeUntil,
       everPaired: this.everPaired,
       weakPassword: this.weakPassword,
     }, null, 2), { mode: 0o600 });

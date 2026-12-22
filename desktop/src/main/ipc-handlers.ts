@@ -27,7 +27,7 @@ import { RemoteServer } from './remote-server';
 import { TranscriptWatcher } from './transcript-watcher';
 import { createStatusFeed } from './status-feed';
 import { createWindowDelivery } from './window-delivery';
-import { createKeepAwake } from './keep-awake';
+import { createKeepAwake, resumeKeepAwake } from './keep-awake';
 import { createClaudeTopicWatch } from './claude-topic-watch';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
 // The first-party harness: providers and keys, the model catalog, and the live sessions it owns and persists.
@@ -666,8 +666,7 @@ export function registerIpcHandlers(
 
   bindRemoteAdmin({ config: remoteConfig, server: remoteServer, applyKeepAwake });
   if (remoteConfig) {
-    // Apply saved keep-awake on startup
-    if (remoteConfig.keepAwakeHours > 0) applyKeepAwake(remoteConfig.keepAwakeHours);
+    resumeKeepAwake(remoteConfig, applyKeepAwake);
     // remote:rehydrate is connection housekeeping: the phone's answer is in remote-server.ts, and a window is the copy.
     ipcMain.handle(IPC.REMOTE_REHYDRATE, async () => ({ ok: false, code: 'not-remote' }));
 
