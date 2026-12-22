@@ -441,6 +441,7 @@ export class FirstRunManager extends EventEmitter {
       this.updateState({ statusMessage: 'Installing Node.js...' });
       const nodeResult = await ensureNode();
       if (!nodeResult.success) {
+        if (round !== this.authRound) return this.abandonInstall(); // cancelled: no card for it
         this.updatePrereq('node', { status: 'failed', error: nodeResult.error });
         this.updatePrereq('claude', { status: 'skipped' });
         this.updatePrereq('auth', { status: 'waiting' });

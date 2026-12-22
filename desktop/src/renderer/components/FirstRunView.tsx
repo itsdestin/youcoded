@@ -56,7 +56,7 @@ function ProgressBar({ percent, eased = false }: { percent: number; eased?: bool
 }
 
 /** Its own component because the bar's easing is a hook. */
-function ClaudeInstallCard({ install }: { install: NonNullable<FirstRunState['claudeInstall']> }) {
+function ClaudeInstallCard({ install, onCancel }: { install: NonNullable<FirstRunState['claudeInstall']>; onCancel: () => void }) {
   const { stage, ratio, mb, toolsDone, toolsTotal } = install;
   const toolsRatio = toolsTotal ? Math.min(1, (toolsDone ?? 0) / toolsTotal) : 0;
   const reported = stage === 'download' ? 30 + 70 * Math.min(1, Math.max(0, ratio ?? 0)) : stage === 'tools' ? 3 + 27 * toolsRatio : 3;
@@ -72,6 +72,8 @@ function ClaudeInstallCard({ install }: { install: NonNullable<FirstRunState['cl
       <p className="text-sm text-fg flex items-center gap-2"><BrailleSpinner size="sm" />{title}</p>
       <ProgressBar percent={pct} eased />
       <p className="text-xs text-fg-muted">{detail}You will be asked to sign in shortly.</p>
+      {/* A stalled download must not hold the person here: the other ways in are behind this. */}
+      <Button variant="ghost" className="self-center" onClick={onCancel}>Cancel</Button>
     </div>
   );
 }
@@ -116,7 +118,7 @@ function AuthScreen({
   const card = 'brand-card w-full p-6 flex flex-col items-center gap-4';
 
   if (authMode === 'oauth' && claudeInstalling && claudeInstall) {
-    return <ClaudeInstallCard install={claudeInstall} />;
+    return <ClaudeInstallCard install={claudeInstall} onCancel={onCancel} />;
   }
   if (authMode === 'oauth' && claudeInstalling) {
     return (
@@ -124,6 +126,7 @@ function AuthScreen({
         <StatusStrip tone="busy" className="w-full" detail="Your browser opens to sign in as soon as it finishes.">
           Installing Claude Code…
         </StatusStrip>
+        <Button variant="ghost" onClick={onCancel}>Cancel</Button>
       </div>
     );
   }
