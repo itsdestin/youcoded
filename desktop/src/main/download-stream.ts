@@ -83,6 +83,8 @@ interface Attempt { transient?: 'connection' | number }
 
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
+    // An abort that came while the part-file was being measured fires no event any more.
+    if (signal?.aborted) return reject(new DOMException('Aborted', 'AbortError'));
     const abort = () => { clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')); };
     const t = setTimeout(() => { signal?.removeEventListener('abort', abort); resolve(); }, ms);
     signal?.addEventListener('abort', abort, { once: true });

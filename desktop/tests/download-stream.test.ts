@@ -218,6 +218,15 @@ describe('fetchToFile with retry', () => {
     expect(down).toHaveBeenCalledTimes(1);
   });
 
+  it('a pause that lands while the part-file is being measured is not slept through', async () => {
+    const ac = new AbortController();
+    // nextTick: after the failure is handled, before the file measurement that follows it comes back.
+    const down = vi.fn<DownloadFetch>(async () => { process.nextTick(() => ac.abort()); throw new TypeError('fetch failed'); });
+    await expect(fetchToFile({ fetchImpl: down, url: 'u', dest, errors, signal: ac.signal, retry: { ...retry, delaysMs: [60_000] } }))
+      .rejects.toMatchObject({ name: 'AbortError' });
+    expect(down).toHaveBeenCalledTimes(1);
+  });
+
   it('a request that never answers is given up after the stall limit, and tried again', async () => {
     const good = serving();
     let n = 0;
