@@ -5,6 +5,7 @@ import { mutateSettings } from './claude-settings';
 import { atomicWriteSync } from './atomic-write';
 import { isRecord, readStoreFile } from './store-file';
 import { log } from './logger';
+import { anyLeftAtOldAddress, hasMoved, legacyMarketplaceRoot, linkOldAddress, markMoved, marketplaceRoot, movePlugins, pluginsRoot } from './plugin-home';
 
 /**
  * Claude Code Registry Integration.
@@ -31,8 +32,6 @@ const CLAUDE_DIR = path.join(os.homedir(), '.claude');
 const PLUGIN_CACHE_DIR = path.join(CLAUDE_DIR, 'plugins');
 
 const YOUCODED_MARKETPLACE_ID = 'youcoded';
-const YOUCODED_MARKETPLACE_ROOT = path.join(PLUGIN_CACHE_DIR, 'marketplaces', YOUCODED_MARKETPLACE_ID);
-export const YOUCODED_PLUGINS_DIR = path.join(YOUCODED_MARKETPLACE_ROOT, 'plugins');
 
 /** Does this directory carry a plugin.json manifest, in either standard layout? */
 function hasPluginManifest(dir: string): boolean {
@@ -61,11 +60,12 @@ export function listInstalledPluginDirs(): string[] {
     }
   }
 
-  if (fs.existsSync(YOUCODED_PLUGINS_DIR)) {
-    for (const entry of fs.readdirSync(YOUCODED_PLUGINS_DIR, { withFileTypes: true })) {
+  const root = pluginsRoot();
+  if (fs.existsSync(root)) {
+    for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       if (entry.name.startsWith('.')) continue;
-      const candidate = path.join(YOUCODED_PLUGINS_DIR, entry.name);
+      const candidate = path.join(root, entry.name);
       if (hasPluginManifest(candidate)) {
         dirs.push(candidate);
       }
@@ -75,7 +75,7 @@ export function listInstalledPluginDirs(): string[] {
   return dirs;
 }
 
-const MARKETPLACE_MANIFEST = path.join(YOUCODED_MARKETPLACE_ROOT, '.claude-plugin', 'marketplace.json');
+const marketplaceManifest = () => path.join(marketplaceRoot(), '.claude-plugin', 'marketplace.json');
 const KNOWN_MARKETPLACES = path.join(PLUGIN_CACHE_DIR, 'known_marketplaces.json');
 const INSTALLED_PLUGINS = path.join(PLUGIN_CACHE_DIR, 'installed_plugins.json');
 
@@ -88,7 +88,7 @@ function pluginKey(id: string): string {
 
 /** Absolute install dir for a plugin under our marketplace. */
 export function pluginInstallDir(id: string): string {
-  return path.join(YOUCODED_PLUGINS_DIR, id);
+  return path.join(pluginsRoot(), id);
 }
 
 function writeJson(file: string, data: unknown): void {
@@ -112,15 +112,17 @@ function ensureMarketplaceRegistered(): void {
   const now = new Date().toISOString();
   const existing: Record<string, KnownMarketplaceEntry> = readStoreFile(KNOWN_MARKETPLACES) ?? {};
 
-  // Only write if missing or the installLocation has drifted (e.g. different OS home)
+  // Only write if missing or the installLocation has drifted (moved home, or an older app put it back)
+  const root = marketplaceRoot();
   const current = existing[YOUCODED_MARKETPLACE_ID];
-  if (current && current.installLocation === YOUCODED_MARKETPLACE_ROOT) return;
+  if (current && current.installLocation === root) return;
 
   existing[YOUCODED_MARKETPLACE_ID] = {
     // `autoUpdate: false` — we manage marketplace.json ourselves, don't let
     // Claude Code try to refetch it over the network.
-    source: { source: 'github', repo: 'itsdestin/wecoded-marketplace' },
-    installLocation: YOUCODED_MARKETPLACE_ROOT,
+    // 'directory' makes Claude Code read our folder in place instead of copying or re-cloning it.
+    source: hasMoved() ? { source: 'directory', path: root } : { source: 'github', repo: 'itsdestin/wecoded-marketplace' },
+    installLocation: root,
     lastUpdated: now,
     autoUpdate: false,
   };
@@ -148,7 +150,7 @@ interface MarketplaceManifest {
 }
 
 function readMarketplaceManifest(): MarketplaceManifest {
-  const existing = readStoreFile<MarketplaceManifest>(MARKETPLACE_MANIFEST, (v) => isRecord(v) && Array.isArray(v.plugins));
+  const existing = readStoreFile<MarketplaceManifest>(marketplaceManifest(), (v) => isRecord(v) && Array.isArray(v.plugins));
   return existing ?? {
     name: YOUCODED_MARKETPLACE_ID,
     owner: { name: 'YouCoded', url: 'https://github.com/itsdestin/youcoded' },
@@ -161,7 +163,7 @@ function upsertPluginInManifest(entry: MarketplacePluginEntry): void {
   const idx = manifest.plugins.findIndex(p => p.name === entry.name);
   if (idx >= 0) manifest.plugins[idx] = entry;
   else manifest.plugins.push(entry);
-  writeJson(MARKETPLACE_MANIFEST, manifest);
+  writeJson(marketplaceManifest(), manifest);
 }
 
 function removePluginFromManifest(id: string): void {
@@ -169,7 +171,7 @@ function removePluginFromManifest(id: string): void {
   const next = manifest.plugins.filter(p => p.name !== id);
   if (next.length === manifest.plugins.length) return;
   manifest.plugins = next;
-  writeJson(MARKETPLACE_MANIFEST, manifest);
+  writeJson(marketplaceManifest(), manifest);
 }
 
 // --- installed_plugins.json ---
@@ -245,6 +247,46 @@ async function disablePluginInSettings(id: string): Promise<void> {
   });
 }
 
+// --- Move to the app's own folder ---
+
+/** Launch: move plugins into the app's folder (plugin-home.ts) and point Claude Code at it. Every step
+ *  can be repeated, so a kill part-way finishes next launch. */
+export function moveToAppHome(): void {
+  // WHY: ~/.claude is shared with the live app; a run-dev.sh copy must never move the real install.
+  if (process.env.YOUCODED_PROFILE && process.env.YOUCODED_BUNDLED_UPGRADE !== '1') return;
+  readInstalledPlugins(); // a list we may not rewrite stops the move before anything changes
+  const moved = movePlugins();
+  if (anyLeftAtOldAddress()) return; // something could not move: stay on the old address
+
+  const old = readStoreFile<MarketplaceManifest>(path.join(legacyMarketplaceRoot(), '.claude-plugin', 'marketplace.json'), (v) => isRecord(v) && Array.isArray(v.plugins));
+  const first = !hasMoved();
+  markMoved();
+  // The list of plugins travels with them, keeping any the new list already has.
+  if (old && (first || moved.length > 0)) {
+    const manifest = readMarketplaceManifest();
+    for (const entry of old.plugins) {
+      if (!manifest.plugins.some((p) => p.name === entry.name) && fs.existsSync(pluginInstallDir(entry.name))) manifest.plugins.push(entry);
+    }
+    fs.mkdirSync(path.dirname(marketplaceManifest()), { recursive: true });
+    writeJson(marketplaceManifest(), manifest);
+  }
+  ensureMarketplaceRegistered();
+  const db = readInstalledPlugins();
+  let changed = false;
+  for (const [key, entries] of Object.entries(db.plugins)) {
+    if (!key.endsWith(`@${YOUCODED_MARKETPLACE_ID}`)) continue;
+    const dir = pluginInstallDir(key.slice(0, key.lastIndexOf('@')));
+    for (const entry of entries) {
+      if (entry.installPath !== dir && fs.existsSync(dir)) { entry.installPath = dir; changed = true; }
+    }
+  }
+  if (changed) writeJson(INSTALLED_PLUGINS, db);
+  for (const entry of fs.readdirSync(pluginsRoot(), { withFileTypes: true })) {
+    if (entry.isDirectory() && !entry.name.startsWith('.')) linkOldAddress(entry.name);
+  }
+  if (moved.length > 0) notifyRegistryChanged();
+}
+
 // --- Public API ---
 
 export interface RegisterInstallInput {
@@ -289,6 +331,7 @@ export async function registerPluginInstall(input: RegisterInstallInput): Promis
   });
   writeInstalledPlugin(id, installPath, version || '1.0.0');
   await enablePluginInSettings(id, input.keepEnabledState);
+  linkOldAddress(id);
   notifyRegistryChanged();
 }
 
