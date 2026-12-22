@@ -122,9 +122,9 @@ export const browserChannels: MainChannelDef[] = [
       if (!sender) return false;
       let ws = watchers.get(sessionId);
       if (!ws) { ws = new Map(); watchers.set(sessionId, ws); }
-      if (!ws.has(sender.id)) {
-        ws.set(sender.id, sender);
-      }
+      // Asking again while already watching means its picture isn't arriving: stop the stream so it starts afresh.
+      if (ws.has(sender.id) && streaming.delete(sessionId)) getBrowserClient().commandIfAlive({ cmd: 'unwatch', sessionId });
+      ws.set(sender.id, sender);
       // A window that closes stops watching every conversation.
       if (!destroyHooked.has(sender.id) && sender.once) {
         destroyHooked.add(sender.id);

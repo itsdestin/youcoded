@@ -1279,6 +1279,7 @@ class LiveView {
       await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 60, maxWidth: PICTURE_MAX, maxHeight: PICTURE_MAX, everyNthFrame: 1 });
     } catch (err) {
       this.warn('Browser: the live picture could not start', err);
+      if (gen === this.generation) await this.detach(); // or the next attach takes this one for a working picture
     }
   }
 

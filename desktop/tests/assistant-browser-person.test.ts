@@ -249,3 +249,22 @@ describe('an address the person typed that did not load', () => {
     expect(loading).toBe(true);
   });
 });
+
+describe('the panel\'s live picture', () => {
+  it('can be started again after failing to start', async () => {
+    const { service, page } = setup();
+    let fail = true;
+    const sessions: unknown[] = [];
+    (service as any).context = { close: async () => {}, newCDPSession: async () => {
+      const cdp = { on: vi.fn(), detach: vi.fn(async () => {}), send: vi.fn(async (m: string) => { if (fail && m === 'Page.startScreencast') throw new Error('no picture'); }) };
+      sessions.push(cdp);
+      return cdp;
+    } };
+    service.watch('s');
+    await vi.waitFor(() => expect((sessions[0] as any).detach).toHaveBeenCalled());
+    fail = false;
+    (service as any).retargetWatcher('s');
+    await vi.waitFor(() => expect(sessions).toHaveLength(2));
+    expect(page.closed).toBe(false);
+  });
+});
