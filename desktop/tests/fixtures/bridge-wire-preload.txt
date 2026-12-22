@@ -1005,9 +1005,10 @@ skills.setFavorite#2 | invoke skills:set-favorite {"id":{"sessionId":"s","id":"i
 skills.uninstall#0 | invoke skills:uninstall {"id":"<undefined>"} | = | = | =
 skills.uninstall#1 | invoke skills:uninstall {"id":"s0"} | = | = | =
 skills.uninstall#2 | invoke skills:uninstall {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
-skills.update#0 | invoke skills:update {"id":"<undefined>"} | = | = | =
-skills.update#1 | invoke skills:update {"id":"s0"} | = | = | =
-skills.update#2 | invoke skills:update {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+skills.update#0 | invoke skills:update {"id":"<undefined>","confirmed":"<undefined>"} | = | = | =
+skills.update#1 | invoke skills:update {"id":"s0","confirmed":"s1"} | = | = | =
+skills.update#2 | invoke skills:update {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"confirmed":{"raw":true}} | = | = | =
+skills.updates | invoke skills:updates  | = | = | =
 social.acceptRequest#0 | invoke social:accept-request {"id":"<undefined>"} | = | = | =
 social.acceptRequest#1 | invoke social:accept-request {"id":"s0"} | = | = | =
 social.acceptRequest#2 | invoke social:accept-request {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
@@ -1173,9 +1174,9 @@ theme.marketplace.resolvePublishState#2 | invoke theme-marketplace:resolve-publi
 theme.marketplace.uninstall#0 | invoke theme-marketplace:uninstall {"slug":"<undefined>"} | = | = | =
 theme.marketplace.uninstall#1 | invoke theme-marketplace:uninstall {"slug":"s0"} | = | = | =
 theme.marketplace.uninstall#2 | invoke theme-marketplace:uninstall {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
-theme.marketplace.update#0 | invoke theme-marketplace:update {"slug":"<undefined>"} | = | = | =
-theme.marketplace.update#1 | invoke theme-marketplace:update {"slug":"s0"} | = | = | =
-theme.marketplace.update#2 | invoke theme-marketplace:update {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+theme.marketplace.update#0 | invoke theme-marketplace:update {"slug":"<undefined>","confirmed":"<undefined>"} | = | = | =
+theme.marketplace.update#1 | invoke theme-marketplace:update {"slug":"s0","confirmed":"s1"} | = | = | =
+theme.marketplace.update#2 | invoke theme-marketplace:update {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"confirmed":{"raw":true}} | = | = | =
 theme.onReload |  | fn | fn | fn
 theme.readFile#0 | invoke theme:read-file {"slug":"<undefined>"} | = | = | =
 theme.readFile#1 | invoke theme:read-file {"slug":"s0"} | = | = | =

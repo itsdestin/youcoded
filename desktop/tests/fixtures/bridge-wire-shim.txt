@@ -930,8 +930,9 @@ skills.uninstall#0 | skills:uninstall {} wait 30000 | = | = | reject unsupported
 skills.uninstall#1 | skills:uninstall {"id":"s0"} wait 30000 | = | = | reject unsupported
 skills.uninstall#2 | skills:uninstall {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 skills.update#0 | skills:update {} wait 300000 | = | = | reject unsupported
-skills.update#1 | skills:update {"id":"s0"} wait 300000 | = | = | reject unsupported
-skills.update#2 | skills:update {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 300000 | = | = | reject unsupported
+skills.update#1 | skills:update {"id":"s0","confirmed":"s1"} wait 300000 | = | = | reject unsupported
+skills.update#2 | skills:update {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"confirmed":{"raw":true}} wait 300000 | = | = | reject unsupported
+skills.updates | skills:updates "<undefined>" wait 30000 | = | = | reject unsupported
 social.acceptRequest#0 | social:accept-request {} wait 30000 | = | = | reject unsupported
 social.acceptRequest#1 | social:accept-request {"id":"s0"} wait 30000 | = | = | reject unsupported
 social.acceptRequest#2 | social:accept-request {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
@@ -1098,8 +1099,8 @@ theme.marketplace.uninstall#0 | theme-marketplace:uninstall {} wait 30000 | = | 
 theme.marketplace.uninstall#1 | theme-marketplace:uninstall {"slug":"s0"} wait 30000 | = | = | reject unsupported
 theme.marketplace.uninstall#2 | theme-marketplace:uninstall {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 30000 | = | = | reject unsupported
 theme.marketplace.update#0 | theme-marketplace:update {} wait 300000 | = | = | reject unsupported
-theme.marketplace.update#1 | theme-marketplace:update {"slug":"s0"} wait 300000 | = | = | reject unsupported
-theme.marketplace.update#2 | theme-marketplace:update {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} wait 300000 | = | = | reject unsupported
+theme.marketplace.update#1 | theme-marketplace:update {"slug":"s0","confirmed":"s1"} wait 300000 | = | = | reject unsupported
+theme.marketplace.update#2 | theme-marketplace:update {"slug":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"confirmed":{"raw":true}} wait 300000 | = | = | reject unsupported
 theme.onReload |  | fn | fn | fn
 theme.readFile#0 | theme:read-file {} wait 30000 | = | = | null
 theme.readFile#1 | theme:read-file {"slug":"s0"} wait 30000 | = | = | null
