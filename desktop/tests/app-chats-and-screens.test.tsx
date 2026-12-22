@@ -21,6 +21,8 @@ vi.mock('../src/renderer/components/ChatView', async (importOriginal) => {
 
 import { mountBusyApp, FAKE_TIMERS, type BusyApp } from './helpers/busy-app';
 import { setConnectionMode } from '../src/renderer/platform';
+import { flushRecoveryDrafts, writeRecoveryDraft } from '../src/renderer/state/draft-recovery';
+import { ReplyAttention } from '../src/main/reply-attention';
 
 // The screens App loads on demand are warmed too: a first open would otherwise wait on real file reads the fake clock cannot advance.
 beforeAll(async () => {
@@ -50,6 +52,7 @@ async function mount(sessions = 3, before?: (claude: any) => void): Promise<Busy
       const spy = (ns: any, name: string, keys: string[]) => new Proxy({}, {
         get: (_t, k: string) => (keys.includes(k) ? note(`${name}.${k}`, (...a: any[]) => ns[k](...a)) : ns[k]),
       });
+      claude.attention = spy(claude.attention, 'attention', ['presence']);
       claude.session = spy(session, 'session', ['sendInput', 'noteSelected']);
       claude.native = spy(native, 'native', ['setPermissionMode', 'interrupt', 'send']);
       claude.detach = new Proxy({}, {
@@ -96,7 +99,7 @@ const dialogs = () => $$('[role="dialog"]');
 
 async function click(el: Element | null | undefined, what = 'element'): Promise<void> {
   if (!el) throw new Error(`nothing to click: ${what}`);
-  await act(async () => { fireEvent.click(el, { detail: 1 }); });
+  await act(async () => { fireEvent.pointerDown(el); fireEvent.pointerUp(el); fireEvent.click(el, { detail: 1 }); });
   await app.wait(400);
 }
 async function key(init: KeyboardEventInit, target: Element | Window = window): Promise<void> {
@@ -291,12 +294,98 @@ describe('App: each chat keeps its own values', () => {
   });
 });
 
+describe('App: a model switch', () => {
+  it('shows on the status bar and in the list alike, and both go back when Claude reports the old model', async () => {
+    await mount();
+    const [a] = app.sessionIds;
+    // What the row says after the folder: the engine and model, without the status dot's word.
+    const listed = async () => (await stripRows())[a].split('busy-app')[1];
+    const before = { chip: chip(), row: await listed() };
+    await key({ key: ' ', shiftKey: true });
+    const switched = { chip: chip(), row: await listed() };
+    expect(switched.chip).not.toBe(before.chip);
+    expect(switched.row).not.toBe(before.row);
+
+    // The next turn says Claude is still on Sonnet.
+    const event = (e: Record<string, unknown>) => app.emit('transcriptEvent', { sessionId: a, timestamp: Date.now(), ...e });
+    await event({ type: 'user-message', uuid: 'u-m', data: { text: 'hi' } });
+    await event({ type: 'assistant-text', uuid: 't-m', data: { text: 'yes', model: 'claude-sonnet-4-6' } });
+    await event({ type: 'turn-complete', uuid: 'tc-m', data: {} });
+    await app.wait(1000);
+    expect(chip()).toBe(before.chip);
+    expect(await listed()).toBe(before.row);
+  });
+
+  const LEAVES: Array<[string, (id: string) => Promise<unknown>]> = [
+    ['moves to another window', (id) => act(async () => { windows.lost!({ sessionId: id }); })],
+    ['ends', (id) => app.emit('sessionDestroyed', id, 0)],
+  ];
+  it.each(LEAVES)('stops being checked when the chat %s', async (_how, leave) => {
+    const preference = vi.fn(async () => {});
+    await mount(3, (claude) => {
+      const model = claude.model;
+      claude.model = new Proxy({}, { get: (_t, k: string) => (k === 'setPreference' ? preference : model[k]) });
+    });
+    const [a, , c] = app.sessionIds;
+    const turn = async (id: string, uuid: string) => {
+      const event = (e: Record<string, unknown>) => app.emit('transcriptEvent', { sessionId: id, timestamp: Date.now(), ...e });
+      await event({ type: 'user-message', uuid: `u-${uuid}`, data: { text: 'hi' } });
+      await event({ type: 'assistant-text', uuid: `t-${uuid}`, data: { text: 'yes', model: 'claude-sonnet-4-6' } });
+      await event({ type: 'turn-complete', uuid: `tc-${uuid}`, data: {} });
+      await app.wait(1000);
+    };
+    // c's model is known before a's is switched, so only a check of the switch could write a preference for c.
+    await app.switchTo(c);
+    await turn(c, 'w1');
+    await app.switchTo(a);
+    await key({ key: ' ', shiftKey: true });
+    await leave(a);
+    await app.wait(1000);
+    expect(Object.keys(await stripRows())).not.toContain(a); // c, last in the list, takes the screen
+    preference.mockClear();
+
+    await turn(c, 'w2');
+    expect(preference.mock.calls).toEqual([]);
+  });
+});
+/** The computer's side of "has this reply been seen": the real rules (main/reply-attention.ts), fed with what the app reports.
+ *  `tell` pushes its answer to the app, as the computer's per-session summary does. */
+async function unreadKeeper(ids: string[]) {
+  const computer = new ReplyAttention({
+    conversationOf: (id) => id, sessionIds: () => ids, screenShowing: () => true, buddySession: () => null,
+    reevaluate: () => {}, chime: () => {}, load: async () => ({}), save: () => {},
+  });
+  await computer.start();
+  let heard = 0;
+  const hear = () => {
+    const reports = asked.filter((c) => c[0] === 'attention.presence');
+    for (const r of reports.slice(heard)) computer.report('desktop', 1, r[1] as Parameters<ReplyAttention['report']>[2]);
+    heard = reports.length;
+  };
+  const tell = async () => {
+    hear();
+    await app.emit('sessionSummary', { summaries: Object.fromEntries(ids.map((id) => [id, {
+      working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: computer.isReady(id),
+    }])) });
+  };
+  const finishes = async (id: string) => {
+    hear();
+    const done = { working: false, held: false, settling: false, readable: true };
+    computer.settle(id, { ...done, working: true, readable: false });
+    computer.settle(id, done);
+    await tell();
+  };
+  return { tell, finishes };
+}
+
 describe('App: what a chat you are not looking at is doing', () => {
   it('its row in the list alone says so, until you have looked, and every row keeps its own folder', async () => {
     await mount();
     const [a, b, c] = app.sessionIds;
     await announce('elsewhere-1');
+    const computer = await unreadKeeper([a, b, c, 'elsewhere-1']);
     await go(a);
+    await computer.tell();
     const quiet = await stripRows();
     expect(quiet['elsewhere-1']).toContain('elsewhere');
     expect(quiet[a]).toContain('busy-app');
@@ -305,6 +394,7 @@ describe('App: what a chat you are not looking at is doing', () => {
     const reply = await app.beginReply(b);
     await reply.words(2);
     await reply.end();
+    await computer.finishes(b);
     app.permissionRequest(c, 'ask-1', 'Bash', { command: 'ls' });
     await app.wait(1000);
     const busy = await stripRows();
@@ -316,7 +406,9 @@ describe('App: what a chat you are not looking at is doing', () => {
 
     // Looking at B reads it; C still waits for an answer.
     await go(b);
+    await computer.tell();
     await go(a);
+    await computer.tell();
     const after = await stripRows();
     expect(after[b]).toBe(quiet[b]);
     expect(after[c]).toBe(busy[c]);
@@ -451,7 +543,57 @@ describe('App: a command does the same thing wherever it is started', () => {
   });
 });
 
+describe('App: a terminal chat (a plain shell, no assistant)', () => {
+  it('is only ever its terminal: no message box or model, and no shortcut types into the person\'s own prompt', async () => {
+    await mount(1);
+    const [a] = app.sessionIds;
+    await announce('shell-1', { provider: 'shell', shellName: 'fish' });
+    await app.wait(500);
+    expect(active()).toBe('shell-1');
+    const asTerminal = () => ({ view: view(), box: !!composer(), chip: chip(), dialogs: dialogs().length });
+    const plain = { view: 'terminal', box: false, chip: '', dialogs: 0 };
+    expect(asTerminal()).toEqual(plain);
+    for (const press of [{ key: '`', ctrlKey: true }, { key: 'Tab', shiftKey: true }, { key: ' ', shiftKey: true }]) {
+      await key(press);
+      expect(asTerminal()).toEqual(plain);
+    }
+    expect(asked.filter((c) => c[0] === 'session.sendInput')).toEqual([]);
+    // The same keys still work in the Claude Code chat beside it.
+    await go(a);
+    expect(view()).toBe('chat');
+    await key({ key: 'Tab', shiftKey: true });
+    expect(asked.filter((c) => c[0] === 'session.sendInput').map((c) => c[1])).toEqual([a]);
+  });
+});
+
+describe('App: a window that opens onto chats already running', () => {
+  it('keeps the box closed on a chat still at its own start-up questions, and open on the others; the list counts once', async () => {
+    await mount();
+    const [a, , c] = app.sessionIds;
+    (window as any).__workbenchStore.setState((s: any) => ({ ...s, sessions: s.sessions.map((x: any) => (x.id === c ? { ...x, awaitingStart: true } : x)) }));
+    const marked = vi.spyOn(performance, 'mark');
+    await app.reload();
+    // The start-up timing tool reads these two marks.
+    expect(['yc:app-mounted', 'yc:sessions-listed'].map((m) => marked.mock.calls.filter((c) => c[0] === m).length)).toEqual([1, 1]);
+    marked.mockRestore();
+    await go(a);
+    expect(composer().disabled).toBe(false);
+    await go(c);
+    expect(composer().disabled).toBe(true);
+  });
+});
+
 describe('App: screens open, close and take Escape one at a time', () => {
+  it('a shell chat that arrives closes Settings, so its terminal is seen', async () => {
+    await mount(1);
+    const settingsOpen = () => !!$('.settings-drawer')?.parentElement?.classList.contains('translate-x-0');
+    await click(button('Settings'), 'settings');
+    expect(settingsOpen()).toBe(true);
+    await announce('shell-1', { provider: 'shell' });
+    await app.wait(500);
+    expect(settingsOpen()).toBe(false);
+  });
+
   it('update, marketplace, settings and a popup over settings; Escape never reaches the assistant while one is open', async () => {
     await mount(2);
     const [a] = app.sessionIds;
@@ -511,5 +653,126 @@ describe('App: first run', () => {
     await act(async () => { push!(state('COMPLETE')); });
     await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
     expect(composer() ?? button('Start session') ?? button('All sessions')).toBeTruthy();
+  });
+});
+
+describe('App: what the computer reported after the window opened', () => {
+  it('a finished compaction says what was freed, using the latest status reading', async () => {
+    await mount(1);
+    const [a] = app.sessionIds;
+    const status = (used: number) => app.emit('statusData', {
+      usage: null, contextMap: {}, gitBranchMap: {}, syncWarnings: [], sessionStatsMap: { [a]: { contextUsedTokens: used } },
+    });
+    await status(50_000);
+    await app.emit('sessionLive', { kind: 'compact-start', sessionId: a, id: 'op-1' });
+    await status(10_000);
+    await app.emit('transcriptEvent', { type: 'compact-summary', sessionId: a, uuid: 'cs-1', timestamp: Date.now(), data: { operationId: 'op-1' } });
+    expect(document.body.textContent).toContain((40_000).toLocaleString());
+  });
+
+  it('a chat list that failed to load is asked for again', async () => {
+    let failed = false;
+    asked = [];
+    app = await mountBusyApp({
+      sessions: 1,
+      firstScreenOnly: true,
+      beforeMount: (claude) => {
+        const { session } = claude;
+        claude.session = new Proxy({}, {
+          get: (_t, k: string) => (k === 'list' ? () => {
+            if (failed) return session.list();
+            failed = true;
+            return Promise.reject(new Error('not ready'));
+          } : session[k]),
+        });
+      },
+    });
+    await app.wait(5000);
+    expect(composer()).not.toBeNull();
+  });
+
+  it('a late answer from the computer left behind does not add its chats', async () => {
+    let late: ((list: unknown[]) => void) | undefined;
+    let hold = false;
+    await mount(1, (claude) => {
+      const { session } = claude;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'list' ? () => {
+          if (!hold) return session.list();
+          hold = false;
+          return new Promise((resolve) => { late = resolve; });
+        } : session[k]),
+      });
+    });
+    hold = true;
+    await act(async () => { setConnectionMode('remote'); });
+    await app.wait(100);
+    await act(async () => { setConnectionMode('local'); });
+    await app.wait(1000);
+    await act(async () => { late!([{ id: 'left-behind', name: 'theirs', cwd: '/there', provider: 'claude' }]); });
+    await app.wait(1000);
+    expect(await openIds()).toEqual(app.sessionIds);
+  });
+
+  it('words saved across a reload still come back when the computer changes before the first list answers', async () => {
+    let first = true;
+    let late: ((list: unknown[]) => void) | undefined;
+    asked = [];
+    app = await mountBusyApp({
+      sessions: 1,
+      firstScreenOnly: true,
+      beforeMount: (claude) => {
+        writeRecoveryDraft('waiting:busy-1', { text: 'typed before the reload', attachments: [] });
+        flushRecoveryDrafts();
+        const { session } = claude;
+        claude.session = new Proxy({}, {
+          get: (_t, k: string) => (k === 'list' ? () => {
+            if (!first) return session.list();
+            first = false;
+            return new Promise((resolve) => { late = resolve; });
+          } : session[k]),
+        });
+      },
+    });
+    await act(async () => { setConnectionMode('remote'); });
+    await app.wait(100);
+    await act(async () => { late!([]); });
+    await app.wait(1500);
+    expect(composer().value).toContain('typed before the reload');
+  });
+
+  it('after switching to a computer with no chats, the next chat made there takes the screen', async () => {
+    let empty = false;
+    await mount(1, (claude) => {
+      const { session } = claude;
+      claude.session = new Proxy({}, {
+        get: (_t, k: string) => (k === 'list' ? () => (empty ? Promise.resolve([]) : session.list()) : session[k]),
+      });
+    });
+    empty = true;
+    await act(async () => { setConnectionMode('remote'); });
+    await app.wait(1000);
+    await announce('new-there');
+    await app.wait(500);
+    expect(active()).toBe('new-there');
+  });
+
+  it('tells other devices once that a chat has started, even when React renders twice', async () => {
+    const told: string[] = [];
+    asked = [];
+    app = await mountBusyApp({
+      sessions: 1,
+      strict: true,
+      firstScreenOnly: true,
+      beforeMount: (claude) => {
+        const { remote } = claude;
+        claude.remote = new Proxy({}, {
+          get: (_t, k: string) => (k === 'broadcastAction' ? (a: any) => told.push(a.sessionId) : remote[k]),
+        });
+      },
+    });
+    await announce('new-1', { awaitingStart: true });
+    await app.emit('hookEvent', { type: 'SessionStart', sessionId: 'new-1', payload: {} });
+    expect(told).toEqual(['new-1']);
   });
 });

@@ -84,7 +84,7 @@ describe('transcript event surface parity', () => {
   describe('the two screens share ONE listener, with no ledger of skipped types', () => {
     const src = (p: string) => readFileSync(fileURLToPath(new URL(`../src/renderer/${p}`, import.meta.url)), 'utf8');
     it('App and the buddy both attach through state/screen-feed, and neither translates events itself', () => {
-      for (const file of ['App.tsx', 'components/buddy/useBuddyFeed.ts']) {
+      for (const file of ['hooks/useChatFeeds.ts', 'components/buddy/useBuddyFeed.ts']) {
         const code = src(file);
         expect(code, file).toContain('attachTranscriptFeed(');
         expect(code, file).toContain('attachSessionLiveFeed(');

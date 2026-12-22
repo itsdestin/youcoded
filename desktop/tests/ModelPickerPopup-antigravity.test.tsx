@@ -9,6 +9,7 @@ import { hasModelPickerPopup } from '../src/shared/session-capabilities';
 import { modelChipFor } from '../src/renderer/components/model-chip';
 import { applyAgySideUpdate, resetAgySideForTests } from '../src/renderer/state/agy-side-store';
 import { nativeModelChangedHandler } from '../src/renderer/state/session-model-update';
+import { useSessionRegistry } from '../src/renderer/hooks/useSessionRegistry';
 
 // The in-chat model popup for an Antigravity chat: agy's own model list only, switching live through native:switch-model.
 afterEach(() => { cleanup(); resetAgySideForTests(); delete (window as any).claude; });
@@ -244,11 +245,13 @@ describe("the Effort control in an Antigravity chat's popup", () => {
     let seen: Row[] = [];
     let moveTo!: (id: string) => void;
     function Harness() {
-      const [sessions, setSessions] = React.useState<Row[]>([{ id: 'agy-1', model: 'gemini-4-neon' }, { id: 'agy-2', model: 'gemini-4-neon' }]);
+      const [chats, registry] = useSessionRegistry();
+      React.useEffect(() => { registry.dispatch({ type: 'add', arriving: [{ info: { id: 'agy-1', model: 'gemini-4-neon' } }, { info: { id: 'agy-2', model: 'gemini-4-neon' } }] }); }, [registry]);
+      const sessions: Row[] = chats.sessions;
       const [onScreen, setOnScreen] = React.useState('agy-1');
       seen = sessions; moveTo = setOnScreen;
       return <ModelPickerPopup open onClose={() => {}} sessionId={onScreen} currentModel={null} onSelectModel={() => {}} sendPtyCommand={() => true}
-        provider="antigravity" currentModelId={sessions.find((s) => s.id === onScreen)?.model} onNativeModelChanged={nativeModelChangedHandler(setSessions)} />;
+        provider="antigravity" currentModelId={sessions.find((s) => s.id === onScreen)?.model} onNativeModelChanged={nativeModelChangedHandler(registry.dispatch)} />;
     }
     render(<Harness />);
     fireEvent.click(await screen.findByText('Claude Opus 5.5'));

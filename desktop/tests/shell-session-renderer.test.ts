@@ -8,13 +8,7 @@
 // toggle that strands them on an empty chat pane, or a Claude Code slash command
 // typed at their shell prompt.
 //
-// The pure functions are CALLED here — that is the real behaviour. The App.tsx /
-// HeaderBar / SessionStrip branches (App.tsx cannot be mounted in a unit test)
-// used to be pinned here as source text. WHY they are not any more (Plan B,
-// 2026-09-16): they are ast-grep rules in youcoded-dev's scripts/ast-grep/rules/ —
-// shell-session-view-forced, shell-session-view-toggle-hidden,
-// shell-session-no-claude-ui, shell-session-permission-cycle-guarded,
-// and runtime-union-has-no-shell.
+// The pure functions are called here; the screen around them is driven in app-chats-and-screens.test.tsx.
 import { describe, it, expect } from 'vitest';
 import { sessionRuntimeLabel } from '../src/renderer/components/header/session-runtime-label';
 import { modelChipFor, supportsAliasCycling } from '../src/renderer/components/model-chip';

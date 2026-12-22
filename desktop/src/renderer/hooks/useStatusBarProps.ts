@@ -1,3 +1,4 @@
+import { useChatStore } from '../state/chat-context';
 import { useCallback, useMemo } from 'react';
 import type React from 'react';
 import { dispatchSlashCommand, type DispatcherCallbacks, type DispatcherResult, type ViewMode } from '../state/slash-command-dispatcher';
@@ -53,17 +54,16 @@ export function useStatusBarDispatch(a: {
   /** The active session's provider; a native session defers UI effects to the runtime. */
   provider: string | undefined;
   dispatch: React.Dispatch<ChatAction>;
-  /** Read at dispatch time, never a dependency — see the header. */
-  chatStateMapRef: { current: Map<string, { timeline: any[] }> };
   runSlashResult: (sid: string, result: DispatcherResult) => boolean;
   callbacks: DispatcherCallbacks;
 }): (input: string) => void {
-  const { sessionId, view, provider, dispatch, chatStateMapRef, runSlashResult, callbacks } = a;
+  const { sessionId, view, provider, dispatch, runSlashResult, callbacks } = a;
+  const chatStore = useChatStore();
   return useCallback((input: string) => {
     if (!sessionId) return;
     // Pass live timeline (drawer paths pass []) so future popup-dispatched commands
     // that inspect history can read it without rewiring this wrapper.
-    const timeline = chatStateMapRef.current.get(sessionId)?.timeline ?? [];
+    const timeline = chatStore.getState().get(sessionId)?.timeline ?? [];
     const result = dispatchSlashCommand({
       raw: input,
       sessionId,
@@ -79,5 +79,5 @@ export function useStatusBarDispatch(a: {
     // COMPACTION_PENDING / CLEAR_TIMELINE reducer actions already update the timeline, so a
     // USER_PROMPT bubble would render redundantly alongside them.
     runSlashResult(sessionId, result);
-  }, [sessionId, view, provider, dispatch, chatStateMapRef, runSlashResult, callbacks]);
+  }, [sessionId, view, provider, dispatch, chatStore, runSlashResult, callbacks]);
 }

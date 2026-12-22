@@ -518,9 +518,6 @@
   "main/harness/tools/web-fetch.ts": {
     "htmlToMarkdown": 2
   },
-  "main/headless/headless-boot.ts": {
-    "bootHeadless": 3
-  },
   "main/headless/host-bridge.ts": {
     "connect": 1
   },
@@ -546,7 +543,6 @@
     "installedMarketplaceIds": 1
   },
   "main/integration-installer.ts": {
-    "invalidateCatalogCache": 1,
     "writeCache": 1
   },
   "main/ipc/account.ts": {
@@ -596,9 +592,7 @@
   },
   "main/ipc-handlers.ts": {
     "startSession": 2,
-    "registerIpcHandlers": 6,
-    "warmLocalModel": 1,
-    "applyTopic": 1
+    "registerIpcHandlers": 4
   },
   "main/kwin-helper.ts": {
     "readSettings": 1,
@@ -613,11 +607,8 @@
   },
   "main/main.ts": {
     "registerFirstRunIpc": 1,
-    "createAppWindow": 4,
-    "createWindow": 1,
-    "lateFirstRunState": 1,
-    "<top-level>": 4,
-    "runShutdown": 9
+    "runShutdown": 9,
+    "<top-level>": 1
   },
   "main/marketplace-file-reader.ts": {
     "readComponent": 1
@@ -993,7 +984,7 @@
   "main/skill-provider.ts": {
     "uninstall": 1,
     "invalidateIndexCache": 1,
-    "fetchIndex": 2,
+    "fetchIndex": 1,
     "writeCache": 1,
     "touchCache": 1
   },
@@ -1166,8 +1157,7 @@
     "apply": 2
   },
   "renderer/App.tsx": {
-    "AppInner": 8,
-    "load": 1,
+    "AppInner": 1,
     "onHandoff": 1,
     "bootBuddyOnLaunch": 1
   },

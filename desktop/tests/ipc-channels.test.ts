@@ -891,9 +891,9 @@ describe('engine:* channel parity (Plan B)', () => {
   it('every request-response engine channel is a table entry (main/ipc/engine.ts)', () => {
     for (const c of ['ENGINE_STATUS', 'ENGINE_INSTALL', 'ENGINE_RESTART']) expectTableEntry('engine', c, `engine:${c.slice(7).toLowerCase()}`);
   });
-  // The pushes stay in ipc-handlers.ts and reach every window AND every phone.
+  // The pushes are in local-model-pushes.ts and reach every window AND every phone.
   it('the engine pushes still go to every window and every phone', () => {
-    const src = read('src', 'main', 'ipc-handlers.ts');
+    const src = read('src', 'main', 'local-model-pushes.ts');
     for (const ch of ['engine:install-progress', 'engine:status-changed']) {
       expect(src).toContain(`remoteServer?.broadcast({ type: '${ch}'`);
     }
@@ -984,7 +984,7 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
     }
   });
   it('the download progress push still goes to every window and every phone', () => {
-    const src = read('src', 'main', 'ipc-handlers.ts');
+    const src = read('src', 'main', 'local-model-pushes.ts');
     expect(src).toContain('send(IPC.MODELS_DOWNLOAD_PROGRESS, p)');
     expect(src).toContain("remoteServer?.broadcast({ type: 'models:download-progress'");
   });
@@ -1050,7 +1050,7 @@ describe('model memory lifecycle channel parity', () => {
     for (const [ch, konst] of invokeChannels) expectTableEntry(ch.startsWith('engine:') ? 'engine' : 'models', konst, ch);
   });
   it('the model-state push still reaches every window and every phone', () => {
-    const src = read('src', 'main', 'ipc-handlers.ts');
+    const src = read('src', 'main', 'local-model-pushes.ts');
     // One publish reaches the windows and every phone (publish.ts); the equivalence test pins what each receives.
     expect(src).toContain('publish(sessionId, IPC.NATIVE_MODEL_STATE, full)');
   });
@@ -1905,6 +1905,7 @@ describe('Sign in with ChatGPT - the wiring that has no other guard', () => {
     // one-core R1 hoist moved it out of ipc-handlers.ts); both doors read the switched value.
     const handlers = read('src', 'main', 'create-runtime.ts');
     const main = read('src', 'main', 'main.ts');
+    const chores = read('src', 'main', 'launch-chores.ts'); // both boot files build the account object here
     // 1. The handlers, the provider row and the catalog.
     expect(handlers, 'the kill switch no longer gates the user-facing handle')
       .toMatch(/chatgptForUi[^\n]*process\.env\.YOUCODED_CHATGPT !== '0'/);
@@ -1912,9 +1913,9 @@ describe('Sign in with ChatGPT - the wiring that has no other guard', () => {
     //    refreshes the token, and a rejected refresh deletes the saved sign-in -
     //    so an ungated poll turns "turn the feature off" into "sign the user
     //    out", the opposite of what the switch promises.
-    expect(main, 'ChatGptAuth is constructed without the pollUsage gate')
+    expect(chores, 'ChatGptAuth is constructed without the pollUsage gate')
       .toMatch(/pollUsage:\s*chatgptEnabled/);
-    expect(main, 'the kill switch is not read into chatgptEnabled')
+    expect(chores, 'the kill switch is not read into chatgptEnabled')
       .toMatch(/const chatgptEnabled = process\.env\.YOUCODED_CHATGPT !== '0'/);
     // 3. The first-run arm, which would otherwise still open a browser tab and
     //    bind port 1455 with the feature turned off.
@@ -1927,9 +1928,9 @@ describe('Sign in with ChatGPT - the wiring that has no other guard', () => {
   });
 
   it('re-showing the setup wizard marks setup complete first, so it cannot strand an established install', () => {
-    const main = read('src', 'main', 'main.ts');
+    const main = read('src', 'main', 'launch-chores.ts'); // createLateFirstRun, used by both boot files
     const i = main.indexOf("forceStep('AUTHENTICATE')");
-    expect(i, 'main.ts no longer re-shows the wizard - update this guard').toBeGreaterThan(0);
+    expect(i, 'the wizard is no longer re-shown - update this guard').toBeGreaterThan(0);
     // The 400 characters before it must contain the completion mark. WHY:
     // forceStep() writes 'AUTHENTICATE' to the state file and isFirstRun() reads
     // exactly that - so without the mark, closing the window without signing in

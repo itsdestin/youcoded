@@ -368,8 +368,10 @@ const CWD = '/home/destin/busy-app';
  *  so a member write silently lands on the Proxy's own throwaway target and
  *  the `get` trap goes on answering from its closed-over impl forever. */
 export async function mountBusyApp(
-  { sessions, beforeMount, firstScreenOnly }: {
+  { sessions, beforeMount, firstScreenOnly, strict }: {
     sessions: number; beforeMount?: (claude: any) => void;
+    /** Mount under React.StrictMode, which runs state updaters twice: shows one that does more than compute. */
+    strict?: boolean;
     /** Hand back right after the first render: for a screen with no chats to open (first-run setup). */
     firstScreenOnly?: boolean;
   },
@@ -408,7 +410,7 @@ export async function mountBusyApp(
   root.id = 'root';
   document.body.appendChild(root);
   let view!: ReturnType<typeof render>;
-  await act(async () => { view = render(<App />, { container: root }); });
+  await act(async () => { view = render(strict ? <React.StrictMode><App /></React.StrictMode> : <App />, { container: root }); });
   await wait(500);
 
   // A Claude Code session is "Initializing…" until its first hook event.
