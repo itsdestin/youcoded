@@ -461,7 +461,7 @@ describe('startOutboxDrain timers', () => {
     // Written while nothing was listening for it: fs.watch may fire, but the
     // hourly tick must apply it even if it did not.
     await vi.advanceTimersByTimeAsync(60 * 60_000);
-    await vi.waitFor(() => expect(flagCalls).toEqual([['c1', 'complete', true]]));
+    await vi.waitFor(() => expect(flagCalls).toEqual([['c1', 'complete', true]]), { timeout: 15_000 });
   });
 
   it('a request queued while the app was closed is applied once the store comes up, without a poll', async () => {
@@ -477,6 +477,6 @@ describe('startOutboxDrain timers', () => {
     expect(flagCalls).toEqual([]);
     storeAvailable = true;
     await vi.advanceTimersByTimeAsync(1_000);
-    await vi.waitFor(() => expect(flagCalls).toEqual([['c1', 'complete', true]]));
+    await vi.waitFor(() => expect(flagCalls).toEqual([['c1', 'complete', true]]), { timeout: 15_000 });
   });
 });

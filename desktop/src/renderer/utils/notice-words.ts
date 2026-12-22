@@ -45,6 +45,7 @@ export const modelSwitchFailedAgain = (model: string): string => `Couldn't switc
 
 // ---- Can't be done here or now ----
 export const commandNotInNativeChat = (command: string): string => `${command} isn't available in YouCoded-runtime sessions yet.`;
+export const commandNeedsEmptyBox = (command: string): string => `Send or clear your message first, then choose ${command}.`;
 export const SKILL_CANT_START_NATIVE = "That skill can't be started from here in a YouCoded-runtime session yet.";
 const WAIT_OR_STOP = 'Stop the current turn (or wait for it to finish) and try again.';
 /** `doing` is "compact", "clear" or "start a skill". */
@@ -52,6 +53,9 @@ export const busyWith = (doing: string): string => `Can't ${doing} while your as
 /** "This session isn't running, so there's nothing to compact." */
 export const notRunning = (nothingTo: string): string => `This session isn't running, so there's nothing to ${nothingTo}.`;
 export const NOTHING_TO_COMPACT = 'Nothing to compact yet — there needs to be at least a couple of exchanges before there’s anything to summarize.';
+/** The too-long card's Summarise, with everything already kept. Claims no cause: the message or the model's own
+ *  instructions can each be what does not fit. */
+export const NOTHING_OLDER_TO_SUMMARISE = 'There’s nothing older left to summarise. Send a shorter message, or pick a model with more room.';
 export const NOT_AN_INSTALLED_SKILL = "That isn't an installed skill, and it isn't a command YouCoded-runtime sessions support yet. Browse the marketplace to install skills.";
 
 // ---- /compact or /clear failed after it ran (the in-chat card) ----
@@ -99,6 +103,7 @@ export const SEND_HELD_BACK = {
 /** Names the picture to remove. A replacer function, so `$` in a file name is literal. */
 export const aboutPicture = (words: string, file: string): string => words.replace(/^A picture/, () => file);
 /** Claude Code's queue not ready (retryable): nothing was sent. */
+export const attachmentGone = (file: string): string => `Your message wasn't sent: "${file}" is no longer there.`;
 export const CHAT_NOT_ANSWERING = "Claude Code isn't answering in this chat yet. Your message wasn't sent.";
 /** This device cannot do a live handoff. */
 export const LIVE_HANDOFF_UNAVAILABLE = 'Live handoff is available from a computer or a remote connection to one.';

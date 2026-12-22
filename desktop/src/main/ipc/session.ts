@@ -23,6 +23,7 @@ import { menuAnswerLock } from '../menu-answer-lock';
 import { stopWorkflow } from '../../shared/workflow-stop-driver';
 import { shareInFlight } from '../share-in-flight';
 import { perfMark } from '../perf-marks';
+import { isAutomationSlug } from '../slug-encoding';
 import { getConversationStore, noteFlagChanged, noteSessionNote, emitConversationMetaChanged } from '../conversations/service';
 import type { SessionManager } from '../session-manager';
 import type { NativeSessionHost } from '../harness/native-session-host';
@@ -149,7 +150,8 @@ export async function findTranscriptSlug(sessionId: string, slugHint: unknown): 
   if (hint && await exists(hint)) return { slug: hint, projectsDir };
   const slugs = await fs.promises.readdir(projectsDir).catch(() => [] as string[]);
   for (const slug of slugs) {
-    if (slug !== hint && await exists(slug)) return { slug, projectsDir };
+    // WHY skipped: an automation run's saved session is never a chat transcript (isAutomationSlug).
+    if (slug !== hint && !isAutomationSlug(slug) && await exists(slug)) return { slug, projectsDir };
   }
   return { slug: '', projectsDir };
 }

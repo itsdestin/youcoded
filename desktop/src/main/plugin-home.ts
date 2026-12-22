@@ -10,7 +10,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { keepCopy, marketplaceHome } from './plugin-files';
+import { keepCopySync, marketplaceHome } from './plugin-files';
 
 /** Claude Code's folder for our marketplace: the plugins' home before the move. */
 export function legacyMarketplaceRoot(): string {
@@ -111,8 +111,8 @@ export function movePlugins(): { moved: string[]; complete: boolean } {
     try {
       // Both exist: an older app reinstalled it. The newer of the two stays; the other is kept aside.
       if (fs.existsSync(to)) {
-        if (fs.statSync(from).mtimeMs > fs.statSync(to).mtimeMs) { keepCopy(to, entry.name); moveDir(from, to); }
-        else keepCopy(from, entry.name);
+        if (fs.statSync(from).mtimeMs > fs.statSync(to).mtimeMs) { keepCopySync(to, entry.name); moveDir(from, to); }
+        else keepCopySync(from, entry.name);
       } else {
         moveDir(from, to);
       }
@@ -145,7 +145,7 @@ export function setAsideRemoved(known: Set<string>): void {
   const root = path.join(marketplaceHome(), 'plugins');
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('.') || known.has(entry.name)) continue;
-    if (!lstat(path.join(legacyMarketplaceRoot(), 'plugins', entry.name))) keepCopy(path.join(root, entry.name), entry.name);
+    if (!lstat(path.join(legacyMarketplaceRoot(), 'plugins', entry.name))) keepCopySync(path.join(root, entry.name), entry.name);
   }
 }
 

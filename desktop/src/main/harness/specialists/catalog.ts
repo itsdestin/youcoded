@@ -316,11 +316,15 @@ export class SpecialistCatalog {
     };
   }
 
-  /** Writes the starter file into the personal folder (creating it) the first time only, then re-reads the personal source. */
+  /** Creates the personal folder with the starter file the first time only, then re-reads the personal source. */
   async ensurePersonalFolder(): Promise<void> {
     if (!this.home) return; // no personal source configured (host tests) — nothing to create
-    await this.home.ensureTextFile(path.join('specialists', STARTER_FILE_NAME), STARTER_FILE_CONTENTS);
-    // Re-read even if the file already existed, so callers see current contents.
+    // Keyed on the FOLDER: keyed on the file, a deleted example came back on the next visit to Settings.
+    const created = await fs.promises.mkdir(this.personalDir, { recursive: true });
+    if (created !== undefined) {
+      await this.home.ensureTextFile(path.join('specialists', STARTER_FILE_NAME), STARTER_FILE_CONTENTS);
+    }
+    // Re-read even if the folder already existed, so callers see current contents.
     this.globals.personal = emptySourceState();
     this.refreshPersonal();
   }
