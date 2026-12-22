@@ -440,7 +440,6 @@
   },
   "main/harness/harness-session.ts": {
     "describeProviderError": 1,
-    "runStreamOnce": 10,
     "withRetry": 1
   },
   "main/harness/image-prepare.ts": {
@@ -482,6 +481,9 @@
     "unlinkEnvFile": 1,
     "read": 1,
     "readOnce": 1
+  },
+  "main/harness/step-stream.ts": {
+    "read": 10
   },
   "main/harness/tool-args.ts": {
     "parseToolArgs": 1

@@ -11,6 +11,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { HarnessSession } from '../src/main/harness/harness-session';
+import { deliverToolImages } from '../src/main/harness/tool-images';
 import { BashTool } from '../src/main/harness/tools/bash';
 import { settleAdminCapability, resetAdminCapabilityForTests } from '../src/main/harness/admin-capability';
 import { isContextOverflow } from '../src/main/providers/context-overflow';
@@ -2724,7 +2725,7 @@ describe('turn-complete tokensPerSecond', () => {
 // never disagree.
 // ---------------------------------------------------------------------------
 describe('image tool-results', () => {
-  // Real files on disk: resolveToolImages calls fs.statSync/readFileSync
+  // Real files on disk: deliverToolImages calls fs.statSync/readFileSync
   // directly (no injection seam like history-rebuild's fakeReader), so the
   // dedupe/vanish contracts need a real mtime and a real disappearance.
   function tmpImage(dir: string, name: string): string {
@@ -2870,7 +2871,7 @@ describe('image tool-results', () => {
     // Simulate the tool having stat'd the file before promising it, but the
     // file vanishing before the DRIVER delivers it: delete it inside execute()
     // itself, right before returning the promise — the driver's own
-    // fs.statSync (resolveToolImages) then finds nothing.
+    // fs.statSync (deliverToolImages) then finds nothing.
     const read = fakeTool('Read', {
       onExecute: () => { fs.unlinkSync(goneP); return { text: 'Read image', images: [goneP] }; },
     });
@@ -2894,7 +2895,7 @@ describe('image tool-results', () => {
   // that the driver previously collapsed into one guessed "vanished or
   // exceeds the per-image size limit" note — an unverified-cause message this
   // repo's error standard forbids, and this branch had no test coverage at
-  // all. Each case below calls resolveToolImages directly (same private-method
+  // all. Each case below calls deliverToolImages directly (same private-method
   // pattern the byte-budget test already uses) so it can construct the exact
   // filesystem shape that isolates one cause from the other two.
   describe('readImageFromDisk-null skip reasons are named, not guessed (Fix 4)', () => {
@@ -2905,7 +2906,7 @@ describe('image tool-results', () => {
       const imgPath = path.join(dir, 'x.bmp');
       fs.writeFileSync(imgPath, Buffer.from([1, 2, 3]));
       const session = new HarnessSession(makeOpts({ decide: async () => ALLOW }), async () => ({}) as any);
-      const result = (session as any).resolveToolImages({ text: 'Read image', images: [imgPath] }, { count: 0, bytes: 0 });
+      const result = deliverToolImages((session as any).shownImages, { text: 'Read image', images: [imgPath] }, { count: 0, bytes: 0 }, 'c1', session.imageLimits);
       expect(result.images).toHaveLength(0);
       expect(result.text).toContain('not a deliverable image format');
     });
@@ -2921,7 +2922,7 @@ describe('image tool-results', () => {
       fs.closeSync(fs.openSync(imgPath, 'w'));
       fs.truncateSync(imgPath, MAX_ATTACHMENT_BYTES + 1);
       const session = new HarnessSession(makeOpts({ decide: async () => ALLOW }), async () => ({}) as any);
-      const result = (session as any).resolveToolImages({ text: 'Read image', images: [imgPath] }, { count: 0, bytes: 0 });
+      const result = deliverToolImages((session as any).shownImages, { text: 'Read image', images: [imgPath] }, { count: 0, bytes: 0 }, 'c1', session.imageLimits);
       expect(result.images).toHaveLength(0);
       expect(result.text).toContain('MB per-image size limit');
     });
@@ -2929,21 +2930,21 @@ describe('image tool-results', () => {
     it('a read that throws behind a successful stat is named as unreadable, not guessed as vanished', () => {
       const dir = mkTmpDir();
       // A directory named like an image: fs.statSync succeeds (real mtime,
-      // small reported size) so it clears both of resolveToolImages' own
+      // small reported size) so it clears both of deliverToolImages' own
       // checks and readImageFromDisk's format/size checks, but
       // fs.readFileSync(directory) throws EISDIR — the one genuine "could not
       // be read" case, isolated from the format and size branches above.
       const dirLikeImage = path.join(dir, 'x.png');
       fs.mkdirSync(dirLikeImage);
       const session = new HarnessSession(makeOpts({ decide: async () => ALLOW }), async () => ({}) as any);
-      const result = (session as any).resolveToolImages({ text: 'Read image', images: [dirLikeImage] }, { count: 0, bytes: 0 });
+      const result = deliverToolImages((session as any).shownImages, { text: 'Read image', images: [dirLikeImage] }, { count: 0, bytes: 0 }, 'c1', session.imageLimits);
       expect(result.images).toHaveLength(0);
       expect(result.text).toContain('could not be read');
     });
   });
 
   // The count budget (tested above) and the byte budget are two DISTINCT `if`
-  // branches in resolveToolImages — a passing count-budget test gives zero
+  // branches in deliverToolImages — a passing count-budget test gives zero
   // coverage of the byte one. Driving it through a full turn would mean
   // writing >20 MB of fixture images to disk per run; instead this calls the
   // private method directly (same pattern this file already uses for
@@ -2955,7 +2956,7 @@ describe('image tool-results', () => {
     const fileSize = fs.statSync(imgPath).size;
     const session = new HarnessSession(makeOpts({ decide: async () => ALLOW }), async () => ({}) as any);
     const budget = { count: 0, bytes: MAX_IMAGE_BYTES_PER_TURN - fileSize + 1 };   // one byte short of room for this file
-    const result = (session as any).resolveToolImages({ text: 'Read image', images: [imgPath] }, budget);
+    const result = deliverToolImages((session as any).shownImages, { text: 'Read image', images: [imgPath] }, budget, 'c1', session.imageLimits);
     expect(result.images).toHaveLength(0);
     expect(result.text).toContain('MB-per-turn image budget');
   });
@@ -2972,7 +2973,7 @@ describe('image tool-results', () => {
     const fileSize = fs.statSync(imgPath).size;
     const session = new HarnessSession(makeOpts({ decide: async () => ALLOW }), async () => ({}) as any);
     const budget = { count: 0, bytes: 0 };
-    const result = (session as any).resolveToolImages({ text: 'Read image', images: [imgPath] }, budget);
+    const result = deliverToolImages((session as any).shownImages, { text: 'Read image', images: [imgPath] }, budget, 'c1', session.imageLimits);
     expect(result.images).toHaveLength(1);
     expect(budget.bytes).toBe(fileSize);
     expect(budget.count).toBe(1);
@@ -3039,7 +3040,7 @@ describe('shown-image cache resets on history-discarding events', () => {
       model: scriptModel([{ text: FAKE_SUMMARY }, { text: 'here is the answer' }]),
     });
     // Seed the cache as if an image had been delivered earlier in the
-    // (about to be summarized) history — resolveToolImages itself is not
+    // (about to be summarized) history — deliverToolImages itself is not
     // exercised here; this isolates the cache-reset behavior maybeCompact
     // owns from the delivery path already covered above.
     (session as any).shownImages.set('/fake/already-shown.png', 111);

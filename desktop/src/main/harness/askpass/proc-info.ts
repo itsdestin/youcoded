@@ -1,13 +1,5 @@
-// proc-info.ts — reads the process facts verify.ts's chain needs (real exe,
-// exact argv/environ, ppid, start time, TracerPid, and the setuid/ownership
-// chain up to a genuine sudo), behind an injectable `ProcReader` interface so
-// askpass-verify.test.ts can drive every refusal with fakes instead of real
-// /proc state (design §3, §9).
-//
-// Every read here is ASYNC (fs.promises / a promisified koffi call) — this
-// runs on a connection to a listening socket, which is exactly the kind of
-// "IPC call reached this" path .claude/rules/performance.md rule 1 bans
-// blocking calls on.
+// Reads the process facts verify.ts needs, behind an injectable ProcReader so tests
+// can use fakes. Every read is async: a socket connection reaches this.
 'use strict';
 
 import { promises as fs } from 'fs';
@@ -19,60 +11,34 @@ export interface ProcStat {
   isDirectory: boolean;
 }
 
-/** A pinned process instance (design §3 item 0, review 2 E7). Holding this
- *  open prevents the KERNEL from recycling the pid number for as long as it
- *  stays open, on platforms where pidfd_open (or the moral equivalent) is
- *  available. Callers MUST close() every handle they open, in a `finally`,
- *  regardless of verification outcome. */
+/**
+ * A pinned process instance: the kernel cannot recycle the pid while it is open.
+ * Callers MUST close() every handle in a `finally`.
+ */
 export interface PidHandle {
   close(): void;
 }
 
 export interface ProcReader {
-  /** Real absolute path of `pid`'s executable (Linux `readlink
-   *  /proc/pid/exe`; macOS `proc_pidpath`/sysctl). Null if unreadable or the
-   *  pid is gone — never throws. */
+  /** Real path of the executable. Null if unreadable or gone; never throws. */
   exePath(pid: number): Promise<string | null>;
-  /** argv, in order, NUL-split (never `ps` text — design §3 item 1, review 2
-   *  E3: NUL-separated is the only unambiguous representation). Null if
-   *  unreadable. */
+  /** argv, NUL-split (`ps` text is ambiguous). Null if unreadable. */
   cmdline(pid: number): Promise<string[] | null>;
-  /** name → value, NUL-split (same reasoning as cmdline). Null if
-   *  unreadable. */
+  /** NUL-split environment. Null if unreadable. */
   environ(pid: number): Promise<Map<string, string> | null>;
-  /** Parent pid, or null if unreadable / the pid is gone. */
+  /** Parent pid, or null. */
   ppid(pid: number): Promise<number | null>;
-  /** Monotonic identity of THIS pid incarnation (Linux `/proc/pid/stat`
-   *  field 22; macOS `kinfo_proc.kp_proc.p_starttime`) — the standard way to
-   *  detect a recycled pid number between two reads of it (design §3 item 0,
-   *  review 2 E7). Null if unreadable / the pid is gone. */
+  /** Start time of this pid incarnation, to detect a recycled pid number. Null if unreadable. */
   startTime(pid: number): Promise<number | null>;
-  /** Linux `TracerPid` from `/proc/pid/status`; 0 = untraced. Always 0 on
-   *  platforms with no such concept, so callers can uniformly treat
-   *  "non-zero" as a refusal reason without a platform branch. */
+  /** TracerPid; 0 = untraced. Treat any non-zero as a refusal. */
   tracerPid(pid: number): Promise<number>;
-  /** `stat()` of an arbitrary filesystem path — a parent's real exe, or a
-   *  directory on the walk up to `/` — for the setuid/owner/writability
-   *  chain (design §3 item 2). Null if unreadable/missing. */
+  /** stat() of a path for the ownership/setuid/writability chain. Null if unreadable. */
   statPath(targetPath: string): Promise<ProcStat | null>;
-  /** Best-effort pin of `pid` (design §3 item 0). Returns null when the
-   *  primitive is unavailable on this platform/kernel — callers fall back to
-   *  the startTime re-check, which is why this is optional rather than
-   *  required for correctness. */
+  /** Null when unavailable; callers then rely on the startTime re-check. */
   pidfdOpen(pid: number): Promise<PidHandle | null>;
-  /** Real + effective uid (Linux `/proc/pid/status`'s `Uid:` line; macOS
-   *  unimplemented — see MAC_ENABLED). Unlike exe/environ/maps, this file
-   *  stays readable for a setuid process regardless of the kernel's
-   *  "dumpable" flag (confirmed empirically against /proc/1: exe/environ
-   *  EACCES, status/comm/cmdline/stat all readable) — verify.ts's
-   *  redesigned item 2 relies on this instead of a readlink it can no
-   *  longer perform against a real sudo. Null if unreadable / pid gone. */
+  /** Real and effective uid. Readable even for a setuid process, unlike exe/environ/maps. */
   uids(pid: number): Promise<{ real: number; effective: number } | null>;
-  /** Linux `/proc/pid/comm` (macOS unimplemented). Set by the KERNEL from
-   *  the EXECUTED FILE's own basename at exec time — never from the
-   *  caller-supplied argv[0] — which is what makes it a meaningful
-   *  identity signal despite argv[0] itself being freely chosen by
-   *  whoever calls execve(). Null if unreadable / pid gone. */
+  /** Set by the KERNEL from the executed file's name, unlike argv[0]. Null if unreadable. */
   comm(pid: number): Promise<string | null>;
 }
 
@@ -80,14 +46,10 @@ export interface ProcReader {
 // Linux
 // ---------------------------------------------------------------------------
 
-/** Parse `/proc/<pid>/stat`'s fields AFTER `comm)` — comm itself can contain
- *  spaces and parens, so the only safe split point is the LAST `)` on the
- *  line (proc(5); the kernel never emits a bare `)` after the real one
- *  because it prints comm inside one open/close paren pair verbatim, but a
- *  process can name itself with a `)` earlier — lastIndexOf handles both).
- *  Returned array is 0-indexed starting at proc(5) field 3 (`state`), so
- *  `fields[1]` is field 4 (`ppid`) and `fields[19]` is field 22
- *  (`starttime`). */
+/**
+ * Fields of /proc/<pid>/stat after comm. comm may contain spaces and parens, so
+ * split at the LAST ')'. fields[0] is proc(5) field 3: [1] ppid, [19] starttime.
+ */
 async function readStatFields(pid: number): Promise<string[] | null> {
   let raw: string;
   try {
@@ -121,8 +83,7 @@ async function linuxTracerPid(pid: number): Promise<number> {
   try {
     const status = await fs.readFile(`/proc/${pid}/status`, 'utf8');
     const match = status.match(/^TracerPid:\s*(\d+)/m);
-    // Unreadable or missing field: fail closed, i.e. report "traced" rather
-    // than assume the best — same posture as askpass.cjs's own isTraced().
+    // Unreadable: fail closed (report traced).
     if (!match) return -1;
     return Number.parseInt(match[1], 10);
   } catch {
@@ -138,12 +99,7 @@ async function linuxExePath(pid: number): Promise<string | null> {
   }
 }
 
-/** `Uid:` line of `/proc/pid/status` is `Uid:\t<real>\t<effective>\t<saved>\t<fs>`
- *  — only the first two columns matter here (verify.ts's redesigned item
- *  2). Unlike `exe`/`environ`, this file is NOT gated by the kernel's
- *  "dumpable" flag, so it stays readable for a setuid-root process even
- *  though its euid differs from ours (empirically confirmed against
- *  /proc/1, a root-owned process: exe/environ EACCES, status readable). */
+/** `Uid:` line: real, effective, ... . status stays readable for a setuid-root process. */
 async function linuxUids(pid: number): Promise<{ real: number; effective: number } | null> {
   try {
     const status = await fs.readFile(`/proc/${pid}/status`, 'utf8');
@@ -164,7 +120,6 @@ async function linuxComm(pid: number): Promise<string | null> {
   }
 }
 
-// knip: not exported — only used within this file's own environ()/cmdline() readers.
 function splitNulRecords(buf: Buffer): string[] {
   const out: string[] = [];
   let start = 0;
@@ -194,7 +149,7 @@ async function linuxEnviron(pid: number): Promise<Map<string, string> | null> {
     const map = new Map<string, string>();
     for (const entry of entries) {
       const eq = entry.indexOf('=');
-      if (eq === -1) continue; // malformed entry — never happens for a real environ, ignore rather than guess
+      if (eq === -1) continue;  // malformed entry
       map.set(entry.slice(0, eq), entry.slice(eq + 1));
     }
     return map;
@@ -212,12 +167,8 @@ async function statPathImpl(targetPath: string): Promise<ProcStat | null> {
   }
 }
 
-// pidfd_open(2) — Linux 5.3+, wrapped by glibc since 2.36. Loaded lazily and
-// disabled outright (pidfdOpen resolves null forever after) the first time
-// it fails for ANY reason: wrong kernel, wrong libc, sandboxed seccomp
-// profile, whatever — design §3 item 0 explicitly allows falling back to the
-// startTime re-check alone when this primitive isn't available, so there is
-// nothing to gain from retrying a call that has already failed once.
+// pidfd_open (Linux 5.3+, glibc 2.36+), loaded lazily; disabled after any failure
+// and the startTime re-check covers it.
 type PidfdOpenFn = (pid: number, flags: number) => number;
 let pidfdOpenFn: PidfdOpenFn | null | undefined;
 function loadPidfdOpen(): PidfdOpenFn | null {
@@ -246,12 +197,7 @@ async function linuxPidfdOpen(pid: number): Promise<PidHandle | null> {
       close(): void {
         if (closed) return;
         closed = true;
-        // A pidfd is an ordinary fd from the kernel's point of view —
-        // close(2) is all it needs. The callback form (not closeSync) so
-        // this synchronous-looking `close()` never blocks the main thread
-        // (.claude/rules/performance.md rule 1); the callback is a no-op
-        // because there is nothing left to do once the fd is released
-        // (best-effort pin teardown — errors here mean it was already gone).
+        // Callback close so the main thread never blocks; errors mean it is already gone.
         require('fs').close(fd, () => {});
       },
     };
@@ -274,18 +220,13 @@ const linuxReader: ProcReader = {
 };
 
 // ---------------------------------------------------------------------------
-// macOS — written per design §3 item 1's requirement, but UNVERIFIED on a
-// real Mac (same posture as askpass.cjs's own ptrace(PT_DENY_ATTACH) call).
-// `MAC_ENABLED` below is the off switch verify.ts checks before ever calling
-// into any of this — flipping it on is a separate, deliberate change once
-// KERN_PROCARGS2 / kinfo_proc reads are proven against SIP-enabled macOS.
+// macOS: UNVERIFIED on a real Mac and switched off by MAC_ENABLED.
 // ---------------------------------------------------------------------------
 
-/** Ships false. Do not flip without proving, on a real Mac with SIP on,
- *  that a non-ancestor same-uid process can read another process's argv
- *  and environ via `sysctl(KERN_PROCARGS2)` — review 2 E2/E3's whole point
- *  is that `ps` cannot (SIP-gated display path), and this has never been
- *  confirmed for the raw syscall used here instead. */
+/**
+ * Do not flip without proving, on a real Mac with SIP on, that a non-ancestor
+ * same-uid process can read argv and environ via sysctl(KERN_PROCARGS2).
+ */
 export const MAC_ENABLED = false;
 
 const CTL_KERN = 1;
@@ -310,15 +251,12 @@ function loadSysctl(): SysctlFns {
   return sysctlFns;
 }
 
-/** Raw KERN_PROCARGS2 bytes for `pid`: `argc` (int32) then NUL-separated
- *  argv, then NUL-separated environ, then padding. Null on any failure — an
- *  unreadable result must fail closed (design §3 item 1), never be treated
- *  as "nothing to disagree with" (review 2 E2's exact failure mode). */
+/** Raw KERN_PROCARGS2 bytes. Null on any failure: unreadable must fail closed. */
 async function macProcArgs2(pid: number): Promise<Buffer | null> {
   try {
     const { sysctl } = loadSysctl();
     const name = [CTL_KERN, KERN_PROCARGS2, pid];
-    // First call: discover the required buffer size (oldp = null idiom).
+    // First call gets the required size.
     const lenBuf = Buffer.alloc(8);
     lenBuf.writeUInt32LE(0, 0);
     let rc = sysctl(name, name.length, null, lenBuf, null, 0);
@@ -336,21 +274,17 @@ async function macProcArgs2(pid: number): Promise<Buffer | null> {
   }
 }
 
-/** Splits KERN_PROCARGS2's raw layout into argv and environ, both
- *  NUL-delimited — never text-parsed (review 2 E3: `ps -Eww`'s
- *  space-joined `KEY=VALUE KEY=VALUE …` dump is fundamentally ambiguous for
- *  a value containing a space or `=`; this reads the same bytes the kernel
- *  itself handed `ps`, before any of that formatting). */
+/** Splits the raw NUL-delimited layout into argv and environ; never text-parsed. */
 function parseProcArgs2(buf: Buffer): { argv: string[]; environ: Map<string, string> } | null {
   if (buf.length < 4) return null;
   const argc = buf.readInt32LE(0);
-  // Layout: argc(int32) | exec_path NUL | padding NULs | argv[0] NUL ... argv[argc-1] NUL | environ entries NUL ... | trailing NULs
+  // Layout: argc(int32) | exec_path NUL | padding NULs | argv[0..argc-1] NUL | environ NUL ... | NULs
   let offset = 4;
-  // Skip the saved exec_path (a duplicate of argv[0], NUL-terminated).
+  // Skip the saved exec_path.
   const execEnd = buf.indexOf(0, offset);
   if (execEnd === -1) return null;
   offset = execEnd + 1;
-  // Skip NUL padding up to the next non-NUL byte (alignment filler).
+  // Skip NUL padding.
   while (offset < buf.length && buf[offset] === 0) offset++;
   const records = splitNulRecords(buf.subarray(offset));
   const argv = records.slice(0, argc);
@@ -377,10 +311,7 @@ async function macEnviron(pid: number): Promise<Map<string, string> | null> {
   return parsed ? parsed.environ : null;
 }
 
-// kinfo_proc's fields this needs: p_ppid, p_starttime (a struct timeval),
-// kp_proc/kp_eproc layout differs across Darwin versions — this reads only
-// the byte offsets published in <sys/sysctl.h>/<sys/proc.h> for the extern
-// kinfo_proc struct, unverified on a real machine (see MAC_ENABLED above).
+// kinfo_proc byte offsets from the Darwin headers; unverified on a real machine.
 const KINFO_PROC_SIZE_HINT = 648; // sizeof(struct kinfo_proc) on x86_64/arm64 Darwin
 const KP_EPROC_PPID_OFFSET = 560; // kp_eproc.e_ppid
 const KP_PROC_STARTTIME_OFFSET = 16; // kp_proc.p_starttime (struct timeval, first field tv_sec)
@@ -411,9 +342,7 @@ async function macPpid(pid: number): Promise<number | null> {
 async function macStartTime(pid: number): Promise<number | null> {
   const buf = await macKinfoProc(pid);
   if (!buf || buf.length < KP_PROC_STARTTIME_OFFSET + 8) return null;
-  // tv_sec (a long) — treat as the identity value the same way Linux's
-  // starttime (clock ticks) is used: an opaque, comparable-for-equality
-  // number, never a wall-clock time to reason about otherwise.
+  // An opaque value compared for equality, not a wall-clock time.
   return Number(buf.readBigInt64LE(KP_PROC_STARTTIME_OFFSET));
 }
 
@@ -432,20 +361,13 @@ async function macExePath(pid: number): Promise<string | null> {
   }
 }
 
-// macOS has no TracerPid concept exposed this way; P_TRACED lives in
-// kinfo_proc.kp_proc.p_flag, unread here (unverified layout, and the whole
-// macOS path is switched off — MAC_ENABLED). Reporting 0 unconditionally
-// would be a silent pass on a real tracer; reporting "always traced" (-1)
-// would break the platform outright once someone flips MAC_ENABLED. Neither
-// is safe to guess, so this reader is honest about not implementing it yet.
+// P_TRACED is not read. Returning 0 would silently pass a tracer, so this fails
+// closed (-1) until implemented.
 async function macTracerPid(_pid: number): Promise<number> {
-  return -1; // fail closed: "cannot confirm untraced" until this is implemented for real
+  return -1;  // fail closed
 }
 
-// Uid/comm reads for macOS are unimplemented — same posture as
-// macTracerPid above (MAC_ENABLED gates the whole platform off regardless,
-// and verify.ts's redesigned item 2 has never been exercised against a
-// real Mac). Failing closed (null) rather than guessing a layout.
+// uid/comm are unimplemented on macOS: fail closed.
 async function macUids(_pid: number): Promise<{ real: number; effective: number } | null> {
   return null;
 }
@@ -461,8 +383,7 @@ const darwinReader: ProcReader = {
   startTime: macStartTime,
   tracerPid: macTracerPid,
   statPath: statPathImpl,
-  // No pidfd_open equivalent is used on macOS — design §3 item 0 relies on
-  // the startTime re-check there regardless.
+  // No pidfd on macOS; the startTime re-check applies.
   pidfdOpen: async () => null,
   uids: macUids,
   comm: macComm,
@@ -481,9 +402,7 @@ const unsupportedReader: ProcReader = {
   comm: async () => null,
 };
 
-/** Real, platform-appropriate `ProcReader`. `askpass-verify.test.ts` never
- *  calls this — it drives verify.ts with hand-built fakes — this is what
- *  askpass-server.ts wires up for real use. */
+/** The real platform ProcReader. */
 export function createProcReader(platform: NodeJS.Platform = process.platform): ProcReader {
   if (platform === 'linux') return linuxReader;
   if (platform === 'darwin') return darwinReader;

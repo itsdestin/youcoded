@@ -11,7 +11,8 @@
 // Windows CI run.
 import { describe, it, expect, vi } from 'vitest';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
-import { HarnessSession, type HarnessSessionOpts, StreamStallError } from '../src/main/harness/harness-session';
+import { HarnessSession, type HarnessSessionOpts } from '../src/main/harness/harness-session';
+import { StreamStallError } from '../src/main/harness/step-stream';
 import type { HarnessManifest } from '../src/shared/harness-manifest';
 import { looseData, type TranscriptEvent, type EventOf } from '../src/shared/types';
 import { textChunks, finishChunk, stream } from './helpers/scripted-model';

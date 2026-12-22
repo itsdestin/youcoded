@@ -76,7 +76,7 @@ function fakeHost(fit: 'fits' | 'needs-summary' | 'too-small', compactResult: an
   const host: any = {
     entryReady: (NativeSessionHost.prototype as any).entryReady,
     live: new Map([['s', entry]]),
-    contextModeFor: new Map(),
+    settings: { contextMode: () => undefined },
     resolveContextAndProfile: vi.fn(async () => ({ contextLength: 32_768 })),
     compact: vi.fn(async () => compactResult),
     setBinding: vi.fn(async () => true),
@@ -139,10 +139,10 @@ it('Summarize and switch says a compaction began, on the same push every screen 
   const host: any = {
     entryReady: (NativeSessionHost.prototype as any).entryReady,
     live: new Map([['s', entry]]),
-    contextModeFor: new Map(),
+    settings: { contextMode: () => undefined },
     resolveContextAndProfile: vi.fn(async () => ({ contextLength: 32_768 })),
     setBinding: vi.fn(async () => true),
-    publishAcceptedHistory: vi.fn(),
+    history: { publish: vi.fn() },
     emit: (name: string, payload: any) => emitted.push([name, payload]),
     deliveries: { hasWaiting: () => false, kickIdle: vi.fn() },
   };

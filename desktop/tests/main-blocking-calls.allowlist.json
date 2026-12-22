@@ -234,7 +234,7 @@
     {"file": "harness/accepted-history-store.ts", "fn": "AcceptedHistoryStore.cleanupOrphans", "call": "fs.readdirSync", "count": 1},
     {"file": "harness/accepted-history-store.ts", "fn": "AcceptedHistoryStore.readBoundedJson", "call": "fs.readFileSync", "count": 1},
     {"file": "harness/accepted-history-store.ts", "fn": "AcceptedHistoryStore.readBoundedJson", "call": "fs.statSync", "count": 1},
-    {"file": "harness/harness-session.ts", "fn": "HarnessSession.resolveToolImages", "call": "fs.statSync", "count": 1},
+    {"file": "harness/tool-images.ts", "fn": "deliverToolImages", "call": "fs.statSync", "count": 1},
     {"file": "harness/harness-session.ts", "fn": "isExistingFile", "call": "fs.statSync", "count": 1},
     {"file": "harness/image-support.ts", "fn": "readImageFromDisk", "call": "fs.readFileSync", "count": 1},
     {"file": "harness/image-support.ts", "fn": "readImageFromDisk", "call": "fs.statSync", "count": 1},

@@ -1,18 +1,11 @@
-// in-process-search.ts — a stand-in for the `rg` program on a device that cannot start programs.
+// A stand-in for the `rg` program where a device cannot start programs (iOS), so
+// grep.ts's caps, notes and error wording apply unchanged behind the same
+// child-process shape.
 //
-// WHY (2026-11-25, iPhone app, card #89): the Grep tool runs the bundled ripgrep as a separate program
-// (grep.ts). iOS forbids an app from starting any program, so on an iPhone there is no ripgrep to run — and an
-// assistant that cannot search the files it is working on is not much of an assistant. This does the same search
-// inside the backend and answers in ripgrep's own output format, behind the same "child process" shape
-// (stdout / stderr / close code / kill), so everything grep.ts does with ripgrep's output — the caps, the
-// truncation notes, the error wording — applies unchanged and there is one Grep tool, not two.
-//
-// It understands exactly the arguments grep.ts builds, nothing more. Differences from real ripgrep, on purpose:
-//  - patterns are JavaScript regular expressions (ripgrep's are Rust's). Everyday patterns are the same in both;
-//    a Rust-only construct is reported as a regex error, never silently mis-searched.
-//  - ignore rules: `.git` is skipped and the search root's own `.gitignore` is honoured for simple patterns;
-//    nested `.gitignore` files are not read.
-//  - binary files (a NUL byte in the first 8 KB) and files over 5 MB are skipped.
+// Understands exactly the arguments grep.ts builds. Differences from ripgrep:
+//  - patterns are JavaScript regexes; a Rust-only construct is reported as an error;
+//  - `.git` is skipped and only the search root's `.gitignore` is read;
+//  - binary files (NUL in the first 8 KB) and files over 5 MB are skipped.
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -138,8 +131,7 @@ async function buildFilters(p: ParsedArgs, rootDir: string): Promise<Filters | {
   try {
     for (const raw of (await fs.promises.readFile(path.join(rootDir, '.gitignore'), 'utf8')).split(/\r?\n/)) {
       const line = raw.trim();
-      // Comments, blanks and re-include rules ("!x") are left out: a simple reading that only ever skips MORE
-      // than git would is not possible, so re-includes are ignored rather than mis-applied.
+      // Re-include rules ("!x") are ignored rather than mis-applied.
       if (!line || line.startsWith('#') || line.startsWith('!')) continue;
       try { f.ignore.push(globToRegExp(line)); } catch { /* benign: an ignore pattern this reader cannot turn into a test is skipped, so that file is searched rather than hidden */ }
     }

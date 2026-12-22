@@ -9,8 +9,8 @@ import { APPROX_CHARS_PER_TOKEN } from '../message-size';
 import { computeReportBudget } from './report-budget';
 import type { SpecialistDefinition } from './registry';
 
-// Where oversized reports spill, under a project's sessions/<slug>/. Security: the only folder a chat may read without
-// an outside-folder prompt, since its parent holds other chats' transcripts.
+// Where oversized reports spill. SECURITY: the only folder under sessions/<slug>/ a
+// chat may read without an outside-folder prompt; the parent holds other chats' transcripts.
 export const SPECIALIST_REPORT_SPILL_SUBDIR = 'specialist-reports';
 
 export interface ReportContext {
@@ -19,16 +19,15 @@ export interface ReportContext {
   get(parentId: string): { session: HarnessSession; cwd: string } | undefined;
 }
 
-/** The tool result the parent reads: who reported, the body cut to what the parent can afford, and a readable file for
- *  the rest. A capped stand-in (`bodyIsFull` false) is never written to that file. */
+/** The tool result the parent reads: who reported, the body cut to what the parent
+*  can afford, and a file for the rest. */
 export function formatSpecialistReport(ctx: ReportContext, i: {
   parentId: string; childId: string; specialist: SpecialistDefinition; title: string; body: string;
   // Reports landing together split the parent's headroom. Default 1.
   concurrentReporters?: number;
   // A spill file the caller has just confirmed is readable, so it is not rewritten.
   reportPath?: string;
-  // False when `body` is the ledger's capped copy: then nothing is written and no path is claimed to hold the full
-  // report.
+  // False when `body` is the ledger's capped copy: nothing is written or claimed.
   bodyIsFull?: boolean;
 }): { text: string; reportPath?: string } {
   const live = ctx.get(i.parentId);

@@ -1,18 +1,10 @@
-// The spending meter for the paid reasoning check (test-engine/reasoning-live-check.mjs).
+// The spending meter for the paid reasoning check. A `fetch` wrapper because the
+// registry reads global `fetch` when building the model: it sees the real request
+// and the real answer without changing the code under test.
 //
-// WHY a fetch wrapper and not a model wrapper: the app builds its OpenRouter model through the real
-// provider registry (provider-registry.ts), which reads the global `fetch` when it builds the model.
-// Wrapping `fetch` is the one place that sees BOTH what the harness really put on the wire (max_tokens, the
-// reasoning/verbosity fields, replayed thinking) and what OpenRouter really answered (cost, tokens, a 402's
-// exact words), without changing a line of the code under test.
-//
-// THE CAP (--max-usd) IS ENFORCED HERE, in three places, because the failure that costs the most (a model that
-// loops, or a request that is allowed to write 128,000 tokens) is exactly the one no estimate predicts:
-//   1. before a request: running total + that request's WORST case (its own input estimate + max_tokens at the
-//      output price) must fit in what is left, or the run stops before sending it;
-//   2. while a request streams (only for a request whose worst case did not fit, see `inflightGuard`): the
-//      streamed text is priced as it arrives and the connection is cut when the cap would be passed;
-//   3. a request count ceiling, so a loop that makes cheap requests still ends.
+// --max-usd is enforced three ways: (1) before a request, its worst case must fit;
+// (2) with `inflightGuard`, streamed text is priced and the connection cut at the
+// cap; (3) a request-count ceiling ends a cheap loop.
 import type { RequestRecord } from './reasoning-live-types';
 
 interface MeterPrices { inPerToken: number; outPerToken: number }
@@ -20,28 +12,29 @@ interface MeterPrices { inPerToken: number; outPerToken: number }
 export interface MeterOpts {
   realFetch: typeof fetch;
   prices: MeterPrices;
-  /** Dollars this run may still spend (the caller already subtracted earlier runs). */
+  /** Dollars this run may still spend. */
   maxUsd: number;
-  /** Used when a request carries no max_tokens at all (OpenRouter then reserves the model's whole maximum). */
+  /** Used when a request has no max_tokens (OpenRouter reserves the model's maximum). */
   modelOutputMax: number;
-  /** Hard ceiling on chat requests in this run. */
+  /** Hard ceiling on chat requests. */
   maxRequests: number;
-  /** A request whose WORST case does not fit is still allowed (only its input must fit) and is cut off in flight at
-   *  the cap. Used by the 402 test alone: OpenRouter refuses such a request for free when the key's credit is low,
-   *  and when it is not refused the stream guard still holds the line. */
+  /**
+   * Allow a request whose worst case does not fit (input must) and cut it off in
+   * flight. For the 402 test only.
+   */
   inflightGuard?: boolean;
-  /** Called once when the meter stops the run, so the session can end its turn cleanly instead of retrying. */
+  /** Called once on stop, so the turn ends instead of retrying. */
   onStop?: (why: string) => void;
-  /** Exact strings that must never appear in anything recorded (the API key). */
+  /** Strings that must never appear in anything recorded (the API key). */
   secrets?: string[];
 }
 
-/** Thrown into the harness when the meter refuses a request. */
+/** Thrown into the harness when a request is refused. */
 export class BudgetStop extends Error {
   constructor(message: string) { super(message); this.name = 'BudgetStop'; }
 }
 
-// Three characters per token: deliberately pessimistic (English averages ~4), so an estimate errs toward stopping.
+// Pessimistic (English is ~4), so estimates err toward stopping.
 const CHARS_PER_TOKEN_PESSIMISTIC = 3;
 
 function redact(text: string, secrets: string[] | undefined): string {
@@ -60,7 +53,7 @@ function hasReplayedReasoning(body: any): boolean {
 
 export class LiveMeter {
   readonly records: RequestRecord[] = [];
-  /** Why the meter ended the run, if it did. */
+  /** Why the meter ended the run. */
   stopped: string | undefined;
   private spent = 0;
   private pending = new Set<Promise<void>>();
@@ -69,7 +62,7 @@ export class LiveMeter {
 
   get spentUsd(): number { return this.spent; }
 
-  /** Wait for every streamed answer to finish being read, so the running total is complete before the next check. */
+  /** Wait for streamed answers so the total is complete before the next check. */
   async settle(): Promise<void> { await Promise.allSettled([...this.pending]); }
 
   private stop(why: string): never {
@@ -78,7 +71,7 @@ export class LiveMeter {
     throw new BudgetStop(why);
   }
 
-  /** The fetch to install as `globalThis.fetch` for the duration of one run. */
+  /** Install as `globalThis.fetch` for one run. */
   readonly fetch: typeof fetch = (async (input: any, init?: any) => this.handle(input, init)) as typeof fetch;
 
   private async handle(input: any, init?: any): Promise<Response> {
@@ -129,7 +122,7 @@ export class LiveMeter {
     rec.status = res.status;
 
     if (!res.ok || !res.body) {
-      // A refused request is not billed. The body is read from a clone so the harness still sees the real answer.
+      // Refused requests are not billed. Read a clone so the harness still sees the body.
       rec.ms = Date.now() - rec.startedAt;
       rec.errorText = redact((await res.clone().text().catch(() => '')).slice(0, 4_000), this.o.secrets);
       return res;
@@ -150,12 +143,12 @@ export class LiveMeter {
       rec.ms = Date.now() - rec.startedAt;
       const outEstimate = Math.ceil((rec.contentChars + rec.reasoningChars + rec.toolCallChars) / CHARS_PER_TOKEN_PESSIMISTIC);
       if (typeof rec.costUsd === 'number' && rec.costSource === 'provider') {
-        // OpenRouter's own figure for this request: the one number the biller will agree with.
+        // The biller's own figure.
       } else if (sawUsage && rec.promptTokens !== null && rec.completionTokens !== null) {
         rec.costUsd = rec.promptTokens * prices.inPerToken + rec.completionTokens * prices.outPerToken;
         rec.costSource = 'estimated-from-tokens';
       } else {
-        // The stream ended (or was cut) before a usage report: price what was seen, pessimistically.
+        // No usage report: price what was seen, pessimistically.
         rec.costUsd = inputUsd + outEstimate * prices.outPerToken;
         rec.costSource = 'estimated-in-flight';
       }
@@ -219,7 +212,7 @@ export class LiveMeter {
     return new Response(body2, { status: res.status, statusText: res.statusText, headers: res.headers });
   }
 
-  /** Sums over every request this meter saw. */
+  /** Sums over every request seen. */
   totals(): { requests: number; inputTokens: number; outputTokens: number; reasoningTokens: number; costUsd: number; unreportedCostRequests: number } {
     let inputTokens = 0, outputTokens = 0, reasoningTokens = 0, unreported = 0;
     for (const r of this.records) {
