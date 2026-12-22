@@ -91,7 +91,7 @@ export function FileVersionsDialog({ open, onClose, projectRoot, artifactId, fil
               <div key={v.id} className="flex items-center gap-3 min-h-11 py-1 px-2 rounded-md hover:bg-inset">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm text-fg">{formatVersionTime(v.at)}</div>
-                  <div className="text-2xs text-fg-muted truncate">{why(v)}</div>
+                  <div className="text-2xs text-fg-muted line-clamp-2 break-words">{why(v)}</div>
                   {v.tooLarge && <div className="text-2xs text-fg-muted">Too large to keep ({formatBytes(v.bytes)})</div>}
                 </div>
                 {!v.tooLarge && (
