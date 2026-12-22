@@ -92,9 +92,6 @@ function describeRefusal(error: string, name: string): string {
     case 'not-allowed':
       // Remote host only: the folder is not one it knows, so nothing in it is handed out.
       return `Couldn’t open ${name} from this device — this chat’s folder isn’t available to remote devices (it isn’t a saved project or the folder of an open chat on the computer).`;
-    case 'not-tracked':
-      // Remote host only: a folder known only from a running chat serves only its recorded files.
-      return `Couldn’t open ${name} from this device. This chat’s folder isn’t saved as a project on the computer, so only files the assistant has already worked with in it can be opened.`;
     case 'outside-project':
       return `Couldn’t open ${name} from this device — it’s outside this chat’s project folder.`;
     default:
@@ -167,8 +164,8 @@ export async function openFilepath(
       return;
     }
 
-    // Nothing matched: ARTIFACTIFY, the only path that persists a new record. It is a WRITE, not
-    // bridged over remote access. `unrecordable` is what is known about a path that cannot be
+    // Nothing matched: ARTIFACTIFY, the only path that persists a new record.
+    // `unrecordable` is what is known about a path that cannot be
     // recorded. Without a root there is nothing to resolve.
     if (!cwd) { failed('YouCoded doesn’t know which folder this conversation is in.'); return; }
     const folder: string = cwd;
@@ -181,8 +178,8 @@ export async function openFilepath(
       if (!args) { failed(unrecordable ?? 'paths that start with ~ can’t be opened from chat yet.'); return null; }
       const recorded = await (window.claude as any).artifacts.appendVersion(folder, sessionId, args);
       if (!isCurrent()) return null;
-      // A device, pipe or folder: nothing was recorded.
-      if (recorded?.error === 'not-a-file') { failWith(describeRefusal(recorded.error, name)); return null; }
+      // Refused (a folder or device, or a private file over remote access): nothing was recorded.
+      if (typeof recorded?.error === 'string') { failWith(describeRefusal(recorded.error, name)); return null; }
       const refreshed = await (window.claude as any).artifacts.listSession(sessionId, folder);
       if (!isCurrent()) return null;
       let selected: string | null = null;

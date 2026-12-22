@@ -42,6 +42,8 @@ export interface MintRequest {
   absolutePath?: unknown;
   projectRoot?: unknown;
   artifactId?: unknown;
+  /** Folders of open chats, set by the host; never taken from the phone. */
+  chatRoots?: readonly string[];
 }
 
 /**
@@ -170,7 +172,7 @@ export class RemoteDownloads {
     // Download is phone-only, so the phone deny list applies, to the given and resolved paths.
     if (await isPhoneDeniedFile(absolutePath, realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
 
-    const bytes = await authorizeBytesRead(realPath);
+    const bytes = await authorizeBytesRead(realPath, req.chatRoots);
     let allowed = bytes.ok;
     if (!allowed && typeof req.projectRoot === 'string' && typeof req.artifactId === 'string') {
       allowed = await this.authorizedAsArtifact(req.projectRoot, req.artifactId, realPath);

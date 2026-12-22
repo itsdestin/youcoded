@@ -71,7 +71,7 @@ function readStoredFileView(): FileViewMode {
 import { Button, SearchFilterPill, ErrorState } from '../ui';
 import { ImportFileDialog } from './ImportFileDialog';
 import { readStoredShowHidden, storeShowHidden } from './hidden-files';
-import { getCapabilities } from '../../platform';
+import { featureWorks } from '../../feature-gate';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { Tooltip } from '../ui';
 
@@ -814,7 +814,7 @@ export function ProjectView(props: ProjectViewProps) {
                     )}
                   </SearchFilterPill>
                   {/* Hidden where writes are refused (remote): a dead button reads as broken. */}
-                  {getCapabilities().projectWrites && (
+                  {featureWorks('add-project-files') && (
                     <Button
                       variant="secondary"
                       className="shrink-0"

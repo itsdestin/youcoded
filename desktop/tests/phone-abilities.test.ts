@@ -332,9 +332,9 @@ describe('native sessions from a phone: remote access is identical to the deskto
     vi.stubEnv('YOUCODED_NATIVE', '0');
     expect(authOkMessage({ deviceId: 'd' }).capabilities.nativeSessions).toBe(false);
   });
-  it('only that one capability changed in the handshake', () => {
+  it('the handshake opens file changes and search, and nothing that needs the computer itself', () => {
     const c: any = authOkMessage({ deviceId: 'd' }).capabilities;
-    expect(c).toMatchObject({ nativeWindows: false, openInOs: false, openExternal: false, git: false, themePictures: false, themeRigs: false, buddy: false, projectWrites: false, contentSearch: false, sessionRecord: true, nativeSessions: true });
+    expect(c).toMatchObject({ nativeWindows: false, openInOs: false, openExternal: false, git: false, themePictures: false, themeRigs: false, buddy: false, projectWrites: true, contentSearch: true, sessionRecord: true, nativeSessions: true });
   });
 });
 

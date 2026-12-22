@@ -86,15 +86,10 @@ describe('remote channels — every channel is answered', () => {
   * `unsupported` refusal. Bridge one and delete its row (the checks fail on a stale exemption).
   */
   const FILE_WRITES_NOT_OVER_REMOTE = [
-    'artifacts:save',
-    'artifacts:append-version',
     'artifacts:import-file',
     'artifacts:include-external',
     'artifacts:exclude',
     'artifacts:delete-project',
-    'artifacts:rename',
-    'artifacts:remove-record',
-    'project:write-context-file',
   ];
 
   // The artifacts: and project: channels are channel-table entries, so "answered" means an entry without

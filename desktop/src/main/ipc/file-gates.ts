@@ -9,7 +9,6 @@ import { isKnownRoot, isKnownProjectRef } from '../artifacts/read-service';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { uploadDir } from '../upload-store';
 import { canonicalize } from '../../shared/artifacts/canonicalize';
-import { readSidecarShared } from '../artifacts/artifact-store';
 import * as os from 'os';
 import { ownRecordingKey, recordingsRootReal } from '../media/recording-store';
 import type { MainChannelCtx } from './channel-def';
@@ -28,13 +27,6 @@ export async function refuseUnknownRoot(root: unknown, ctx: MainChannelCtx, opts
 export async function refuseUnknownProject(projectId: unknown, ctx: MainChannelCtx, opts: { records?: boolean } = {}): Promise<Refusal | null> {
   if (typeof projectId !== 'string' || projectId.length === 0) return { ok: false, error: 'bad-request' };
   return (await isKnownProjectRef(projectId, opts.records ? sessionRoots(ctx) : [])) ? null : { ok: false, error: 'not-allowed' };
-}
-
-/** A record id the folder's sidecar actually holds. */
-export async function refuseUnlessRecorded(root: string, artifactId: string): Promise<Refusal | null> {
-  const sidecar = await readSidecarShared(root).catch(() => null);
-  const recorded = !!sidecar && !('corrupted' in sidecar) && sidecar.artifacts.some((a) => a.id === artifactId);
-  return recorded ? null : { ok: false, error: 'not-allowed' };
 }
 
 /**

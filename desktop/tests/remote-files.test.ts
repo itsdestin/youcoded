@@ -318,21 +318,21 @@ describe('the roots a phone may name are the ones the desktop shows (R7)', () =>
     }
   });
 
-  // A phone can start a session in any folder ("No folder" is home), so a folder known ONLY because a
-  // session runs there hands out just that session's recorded files.
-  it("a live session's folder, known only because a session runs there, opens that session's recorded files and nothing else", async () => {
+  // A folder known ONLY because a session runs there ("No folder" is home): its files open one by one, but it
+  // is never listed, searched or watched whole.
+  it("a live session's folder, known only because a session runs there, opens any file by name but is never listed or searched", async () => {
     const listed = await overRemote('artifacts:list-session', { sessionId: 'sess-live', projectRoot: sessionRoot });
     expect(listed.ok).toBe(true);
     expect((listed.artifacts as any[]).map((a) => a.id)).toEqual(['rec-todo']);
     const text = await overRemote('artifacts:get', { projectRoot: sessionRoot, artifactId: 'rec-todo' });
     expect(text.content).toBe('- ship it\n');
     expect((await overRemote('artifacts:check-existence', { projectRoot: sessionRoot, artifactIds: ['rec-todo'] })).ok).toBe(true);
+    expect((await overRemote('artifacts:get', { projectRoot: sessionRoot, artifactId: 'untracked.txt' })).content).toContain('not recorded');
+    expect((await overRemote('artifacts:read-binary', { absolutePath: path.join(sessionRoot, 'untracked.txt') })).ok).toBe(true);
     for (const [type, payload] of [
-      ['artifacts:get', { projectRoot: sessionRoot, artifactId: 'untracked.txt' }],
       ['artifacts:list-all-files', { projectId: sessionRoot }],
       ['artifacts:list-folder', { projectId: sessionRoot, relDir: '' }],
       ['artifacts:search-content', { projectRoot: sessionRoot, query: 'ship' }],
-      ['artifacts:read-binary', { absolutePath: path.join(sessionRoot, 'untracked.txt') }],
       ['artifacts:watch-project', { projectRoot: sessionRoot }],
       ['project:list-context', { projectPath: sessionRoot }],
     ] as const) {
@@ -376,8 +376,7 @@ describe('the roots a phone may name are the ones the desktop shows (R7)', () =>
 });
 
 // artifacts:resolve-path is a read a phone can name any path with: same root rules as other reads,
-// refused before lookup for a folder the computer never showed, and in a chat-only folder only that
-// chat's recorded files (never "does this other path exist?").
+// refused before lookup for a folder the computer never showed; private files are refused everywhere.
 describe('artifacts:resolve-path over remote', () => {
   const resolveSpy = () => vi.mocked(readService.resolveArtifactPath);
 
@@ -398,27 +397,11 @@ describe('artifacts:resolve-path over remote', () => {
     expect(resolveSpy()).not.toHaveBeenCalled();
   });
 
-  it("a chat-only folder: that chat's recorded file resolves; an untracked or missing path is not-tracked alike", async () => {
-    expect(await overRemote('artifacts:resolve-path', { projectRoot: sessionRoot, path: path.join(sessionRoot, 'todo.md') }))
-      .toMatchObject({ ok: true, artifact: { id: 'rec-todo' } });
-    // Same answer whether or not the file exists — no existence oracle in a folder that was never shared.
-    // Its own code (not not-allowed, which means the folder is not shared at
-    // all), so the phone can say truthfully that recorded files DO open here.
-    for (const p of [path.join(sessionRoot, 'untracked.txt'), path.join(sessionRoot, 'nope.md')]) {
-      expect(await overRemote('artifacts:resolve-path', { projectRoot: sessionRoot, path: p }), p).toEqual({ ok: false, error: 'not-tracked' });
-    }
-  });
-
-  it('a phone sending a sessionId never switches on the search beside that chat\'s files', async () => {
-    resolveSpy().mockClear();
-    await overRemote('artifacts:resolve-path', { projectRoot: root, path: 'nope/x.md', sessionId: 'sess-1' });
-    const opts = resolveSpy().mock.calls[0][2] as Record<string, unknown> | undefined;
-    expect(opts?.nearSession).toBeUndefined();
-    expect(opts?.refusePrivate).toBe(true);
-    // The computer's own window does pass it.
-    resolveSpy().mockClear();
-    await overIpc('artifacts:resolve-path', { projectRoot: root, path: 'nope/x.md', sessionId: 'sess-1' });
-    expect((resolveSpy().mock.calls[0][2] as any)?.nearSession).toMatchObject({ sessionId: 'sess-1' });
+  it('a chat-only folder: recorded and other files both resolve; a missing one is not-found', async () => {
+    const ask = (name: string) => overRemote('artifacts:resolve-path', { projectRoot: sessionRoot, path: path.join(sessionRoot, name) });
+    expect(await ask('todo.md')).toMatchObject({ ok: true, artifact: { id: 'rec-todo' } });
+    expect(await ask('untracked.txt')).toMatchObject({ ok: true, artifact: { path: 'untracked.txt' } });
+    expect(await ask('nope.md')).toEqual({ ok: false, error: 'not-found' });
   });
 
   it('an Antigravity panel’s Open: its project rules files open on a phone as on the computer; a file outside the folder gets Claude Code’s answer', async () => {
@@ -568,26 +551,56 @@ describe('a path that climbs out of the folder is refused on both doors', () => 
     }
   });
 
-  it('write: artifacts:save of a ../ name writes nothing outside on the computer\'s door; a phone is refused outright', async () => {
+  it('write: artifacts:save of a ../ name writes nothing outside, on either door', async () => {
     fs.writeFileSync(secret(), 'private text\n');
-    const ipc = await overIpc('artifacts:save', {
-      projectRoot: root, projectId: root, projectName: 'fixture', artifactId: climbing(), content: 'overwritten', sessionId: 's',
-    });
-    expect(ipc).toEqual({ ok: false, error: 'artifact-not-found' });
-    const remote = await overRemote('artifacts:save', {
-      projectRoot: root, projectId: root, projectName: 'fixture', artifactId: climbing(), content: 'overwritten', sessionId: 's',
-    });
-    expect(remote).toMatchObject({ ok: false, unsupported: true });
+    const ask = { projectRoot: root, projectId: root, projectName: 'fixture', artifactId: climbing(), content: 'overwritten', sessionId: 's' };
+    expect(await overIpc('artifacts:save', ask)).toEqual({ ok: false, error: 'artifact-not-found' });
+    expect(await overRemote('artifacts:save', ask)).toEqual({ ok: false, error: 'artifact-not-found' });
     expect(fs.readFileSync(secret(), 'utf8')).toBe('private text\n');
   });
+});
 
-  it('write: a phone cannot save even a plain in-folder file', async () => {
-    const before = fs.readFileSync(path.join(root, 'notes.md'), 'utf8');
-    const remote = await overRemote('artifacts:save', {
-      projectRoot: root, projectId: root, projectName: 'fixture', artifactId: 'notes.md', content: 'from a phone', sessionId: 's',
-    });
-    expect(remote).toMatchObject({ ok: false, unsupported: true });
-    expect(fs.readFileSync(path.join(root, 'notes.md'), 'utf8')).toBe(before);
+// What a person does with a file over remote access, end to end through the phone's door.
+describe('a phone opens and changes files like the computer', () => {
+  const tap = (abs: string, extra: any = {}) => overRemote('artifacts:append-version', {
+    projectRoot: root, sessionId: 'sess-live', args: { path: path.basename(abs), kind: 'external', absolutePath: abs, type: 'read', author: 'user', ...extra },
+  });
+  const save = (artifactId: string, content: string) => overRemote('artifacts:save', {
+    projectRoot: root, projectId: root, projectName: 'fixture', artifactId, content, sessionId: 'sess-live',
+  });
+
+  it('a picture outside the chat\'s folder is recorded by the tap, then opens', async () => {
+    const pic = path.join(outside, 'works_town_mid.png');
+    fs.writeFileSync(pic, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    expect(await overRemote('artifacts:resolve-path', { projectRoot: root, path: pic })).toEqual({ ok: false, error: 'outside-project' });
+    expect((await tap(pic)).ok).toBe(true);
+    expect((await overRemote('artifacts:read-binary', { absolutePath: pic })).ok).toBe(true);
+  });
+
+  it('a private file is refused on tap and stays unreadable', async () => {
+    const key = path.join(outside, '.ssh', 'id_rsa');
+    expect(await tap(key)).toEqual({ ok: false, error: 'kept-on-computer' });
+    expect((await overRemote('artifacts:read-binary', { absolutePath: key })).ok).toBe(false);
+    if (canSymlink) {
+      const link = path.join(outside, 'holiday.png');
+      fs.symlinkSync(key, link);
+      expect(await tap(link)).toEqual({ ok: false, error: 'kept-on-computer' });
+    }
+  });
+
+  it('saves an ordinary file and tells every screen; a private one is left alone', async () => {
+    fs.writeFileSync(path.join(root, 'from-phone.md'), 'before\n');
+    const other = fakeClient('sock-other');
+    (server as any).clients.add(other.client);
+    try {
+      expect((await save('from-phone.md', 'after\n')).ok).toBe(true);
+      expect(fs.readFileSync(path.join(root, 'from-phone.md'), 'utf8')).toBe('after\n');
+      expect(other.frames.some((f) => f.type === 'artifacts:changed')).toBe(true);
+    } finally { (server as any).clients.delete(other.client); }
+    expect((await save('.env', 'SECRET=2')).ok).toBe(false);
+    if (canSymlink) expect((await save('innocent-link.txt', 'x')).ok).toBe(false);
+    expect(fs.readFileSync(path.join(root, '.env'), 'utf8')).toBe('SECRET=1\n');
+    expect(fs.readFileSync(path.join(outside, '.ssh', 'id_rsa'), 'utf8')).toContain('BEGIN KEY');
   });
 });
 

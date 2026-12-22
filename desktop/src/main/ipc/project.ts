@@ -1,8 +1,7 @@
 // project.ts — the Project View channels (project:*), one table entry each, served to the computer's
 // windows and (for the reads) to a phone.
 //
-// A phone may use the four reads for a folder the computer shows (`remoteGuard`); writing instruction
-// files is the computer's windows only.
+// A phone may use them for a folder the computer shows, never for a private file (`remoteGuard`).
 import { IPC } from '../../shared/backend-contract';
 import { listConversations, repoInfo, listContextFiles, readContext } from '../project-read-service';
 import { writeContextFile } from '../project-context';
@@ -50,7 +49,12 @@ export const projectChannels: MainChannelDef[] = [
     handler: ({ projectPath, absolutePath }) => readContext(projectPath, absolutePath),
   }),
   defineChannel({
-    name: IPC.PROJECT_WRITE_CONTEXT_FILE, kind: 'handle', remoteAllowed: false,
+    name: IPC.PROJECT_WRITE_CONTEXT_FILE, kind: 'handle',
+    remoteGuard: async (p, ctx) => {
+      if (typeof p?.absolutePath !== 'string' || typeof p?.content !== 'string') return { ok: false, error: 'bad-request' };
+      if (await isPhoneDeniedFile(p.absolutePath)) return { ok: false, error: KEPT_ON_COMPUTER };
+      return (await refuseUnknownRoot(p.projectPath, ctx)) ?? undefined;
+    },
     handler: ({ projectPath, absolutePath, content }) => writeContextFile(projectPath, absolutePath, content),
   }),
 ];

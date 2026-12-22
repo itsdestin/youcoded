@@ -138,6 +138,8 @@ export function authOkMessage(who: { deviceId: string; secret?: string }, focusS
       ...(local ? (hostOs() === 'ios' ? IOS_LOCAL_CAPABILITIES : ANDROID_LOCAL_CAPABILITIES) : REMOTE_SCREEN_CAPABILITIES),
       // An iPhone has Claude Code only if its iOS can run the box (claude-box.ts).
       ...(local && hostOs() === 'ios' ? { claudeCode: canRunClaudeCode() } : {}),
+      // A paired screen changes files as the computer does; private files stay refused (phone-read-deny.ts).
+      ...(local ? {} : { projectWrites: true, contentSearch: true }),
       sessionRecord: true,
       nativeSessions: process.env.YOUCODED_NATIVE !== '0',
       // Set by the host, not the transport.
@@ -941,7 +943,7 @@ export class RemoteServer {
           watchSubscriberId: () => this.watchSubscriberId(client),
           currentWatchId: () => client.watchId,
           get watchedRoots() { return (client.watchedRoots ??= new Set<string>()); },
-          mintDownload: (request) => this.downloads.mint(request as any, { deviceId: client.deviceId, socketId: client.id }),
+          mintDownload: (request) => this.downloads.mint({ ...request, chatRoots: this.sessionRoots() }, { deviceId: client.deviceId, socketId: client.id }),
           docCommentsSubscriberId: () => this.docCommentsSubscriberId(client),
           currentDocCommentsId: () => client.docCommentsWatchId,
           relayToOthers: (message) => {

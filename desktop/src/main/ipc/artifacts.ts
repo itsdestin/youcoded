@@ -1,5 +1,6 @@
 // The artifact viewer / Project Files channels (artifacts:*). Phone limits (folder gate, smaller
-// size ceiling, watch cap) are declared on each entry; every write is `remoteAllowed: false`.
+// size ceiling, watch cap, private files) are declared on each entry. A phone may open, record a tapped file,
+// save, rename and un-list; the remaining writes are `remoteAllowed: false`.
 //
 // SECURITY: read roots and the write boundary are enforced inside read-service.ts and
 // write-authorization.ts; do not add a second copy here.
@@ -27,7 +28,8 @@ import {
   isWithinRoot,
 } from '../artifacts/read-service';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
-import { refuseUnknownRoot, refuseUnknownProject, refuseUnlessRecorded, refuseUnseenRecording } from './file-gates';
+import { refuseUnknownRoot, refuseUnknownProject, refuseUnseenRecording } from './file-gates';
+import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { getMediaSupport } from '../media/service';
 
 // The central index lives here.
@@ -37,7 +39,16 @@ const CLAUDE_DIR = path.join(os.homedir(), '.claude');
 const MAX_WATCHED_ROOTS_PER_SOCKET = 4;
 
 const ARTIFACT_CHANGED = IPC.ARTIFACTS_CHANGED;
-const sendChanged = (ctx: MainChannelCtx, payload: unknown) => ctx.desktop?.sendToWindows(ARTIFACT_CHANGED, payload);
+/** A phone's change reaches every screen, itself included: own writes are hidden from the folder watcher. */
+const sendChanged = (ctx: MainChannelCtx, payload: unknown) => {
+  if (ctx.desktop) ctx.desktop.sendToWindows(ARTIFACT_CHANGED, payload);
+  else ctx.broadcast(ARTIFACT_CHANGED, payload);
+};
+/** A paired phone or browser; the phone app on its own backend has `desktop` and is the owner. */
+const isVisitor = (ctx: MainChannelCtx) => ctx.door === 'remote' && !ctx.desktop;
+/** A phone may change files in a folder the computer shows or an open chat runs in. */
+const phoneFolderGate = async (p: { projectRoot?: unknown } | undefined, ctx: MainChannelCtx) =>
+  (await refuseUnknownRoot(p?.projectRoot, ctx, { records: true })) ?? undefined;
 /** A phone's answer when a read throws. */
 const readFailure = (e: unknown) => ({ ok: false, error: String((e as Error)?.message ?? e) });
 const badRequest = { ok: false, error: 'bad-request' };
@@ -99,8 +110,7 @@ export const artifactsChannels: MainChannelDef[] = [
     handler: ({ projectId, relDir, opts }, ctx) => listFolder(projectId, relDir, ctx.door === 'remote' ? { ...opts, refusePrivate: true } : opts),
   }),
 
-  // A path tapped in chat. A phone can name ANY path: folder gate first, and a session-only folder
-  // answers only files that chat recorded, identically whether other paths exist (trackedOnly).
+  // A path tapped in chat. A phone may open any file except private ones (phone-read-deny.ts).
   defineChannel({
     name: IPC.ARTIFACTS_RESOLVE_PATH, kind: 'handle',
     remoteOnError: readFailure,
@@ -108,18 +118,14 @@ export const artifactsChannels: MainChannelDef[] = [
       if (typeof p?.path !== 'string' || p.path.length === 0) return badRequest;
       return (await refuseUnknownRoot(p.projectRoot, ctx, { records: true })) ?? undefined;
     },
-    // Forced by the door, whatever the phone sent.
-    remotePayload: async (p) => ({ ...p, trackedOnly: !(await isKnownRoot(p.projectRoot)) }),
-    // Only the phone's door sets `trackedOnly`; the computer's ignores it.
-    handler: ({ projectRoot, path: filePath, trackedOnly, sessionId }, ctx) =>
-      resolveArtifactPath(projectRoot, filePath, ctx.door === 'remote'
-        // A phone's `sessionId` is dropped: looking beside a chat's files checks paths OUTSIDE the
-        // folder, which a phone must never ask about.
-        ? { ...(trackedOnly !== undefined ? { trackedOnly } : {}), refusePrivate: true }
+    handler: ({ projectRoot, path: filePath, sessionId }, ctx) =>
+      resolveArtifactPath(projectRoot, filePath, {
+        refusePrivate: ctx.door === 'remote',
         // A path relative to a folder the assistant `cd`d into is also tried beside this chat's files.
-        : typeof sessionId === 'string' && sessionId
+        ...(typeof sessionId === 'string' && sessionId
           ? { nearSession: { sessionId, conversationId: conversationIdFor(ctx, sessionId) } }
-          : undefined),
+          : {}),
+      }),
   }),
 
   defineChannel({
@@ -134,13 +140,7 @@ export const artifactsChannels: MainChannelDef[] = [
     remoteOnError: readFailure,
     remoteGuard: async (p, ctx) => {
       if (typeof p?.artifactId !== 'string') return badRequest;
-      // In a session-only folder, only a file that session recorded, by record id.
-      if (await refuseUnknownRoot(p.projectRoot, ctx)) {
-        return (await refuseUnknownRoot(p.projectRoot, ctx, { records: true }))
-          ?? (await refuseUnlessRecorded(p.projectRoot, p.artifactId))
-          ?? undefined;
-      }
-      return undefined;
+      return phoneFolderGate(p, ctx);
     },
     remotePayload: (p) => ({ ...p, maxBytes: REMOTE_TEXT_PREVIEW_MAX_BYTES }),
     // maxBytes applies to a phone only.
@@ -156,7 +156,7 @@ export const artifactsChannels: MainChannelDef[] = [
     // A recording is readable by a phone only for a chat it can see.
     remoteGuard: async (p, ctx) => (await refuseUnseenRecording(p?.absolutePath, ctx, (k) => getMediaSupport()?.chatKeys.sessionsOf(k) ?? [])) ?? undefined,
     // `raw` (bytes, not base64) for computer windows and phones that accept binary frames.
-    handler: ({ absolutePath, maxBytes, raw }, ctx) => readArtifactBytes(absolutePath, { maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote', raw: raw === true && (ctx.door !== 'remote' || ctx.remote?.acceptsBinary?.() === true) }),
+    handler: ({ absolutePath, maxBytes, raw }, ctx) => readArtifactBytes(absolutePath, { extraRoots: ctx.remote?.sessionRoots(), maxBytes: ctx.door === 'remote' ? maxBytes : undefined, refusePrivate: ctx.door === 'remote', raw: raw === true && (ctx.door !== 'remote' || ctx.remote?.acceptsBinary?.() === true) }),
   }),
 
   defineChannel({
@@ -250,12 +250,24 @@ export const artifactsChannels: MainChannelDef[] = [
     },
   }),
 
-  // ── Writes: the computer's windows only. A phone is refused before the handler runs. ──
+  // ── Writes ───────────────────────────────────────────────────────────────────
 
   // Opening a long conversation replays ~1,000 of these at once: use the coalesced helpers and
   // appendVersion's per-project queue. Never call appendVersionsDirect from a handler.
   defineChannel({
-    name: IPC.ARTIFACTS_APPEND_VERSION, kind: 'handle', remoteAllowed: false,
+    name: IPC.ARTIFACTS_APPEND_VERSION, kind: 'handle',
+    // A phone records only the file its user tapped. The assistant's own changes are recorded by the
+    // computer; a phone replaying a long chat would otherwise send them all again.
+    remoteGuard: async (p, ctx) => {
+      const a = p?.args;
+      if (typeof p?.sessionId !== 'string' || typeof a?.path !== 'string') return badRequest;
+      if (a.type !== 'read' || a.author !== 'user') return { ok: false, error: 'recorded-by-computer' };
+      const refused = await phoneFolderGate(p, ctx);
+      if (refused) return refused;
+      const target = a.kind === 'external' ? a.absolutePath : path.join(p.projectRoot, a.path);
+      if (typeof target !== 'string' || !path.isAbsolute(target)) return badRequest;
+      return (await isPhoneDeniedFile(target)) ? { ok: false, error: KEPT_ON_COMPUTER } : undefined;
+    },
     handler: async ({ projectRoot, sessionId, args }, ctx) => {
       // A tapped path can name anything (`/dev/zero`). The assistant's own were files when made.
       if (args.type === 'read' && args.author === 'user') {
@@ -289,8 +301,18 @@ export const artifactsChannels: MainChannelDef[] = [
   }),
 
   defineChannel({
-    name: IPC.ARTIFACTS_RENAME, kind: 'handle', remoteAllowed: false,
+    name: IPC.ARTIFACTS_RENAME, kind: 'handle',
+    remoteGuard: phoneFolderGate,
     handler: async ({ projectRoot, artifactId, newName }, ctx) => {
+      if (isVisitor(ctx)) {
+        // Neither a private file, nor a new name that would make one (the extension is kept).
+        const sidecar = await readSidecarShared(projectRoot);
+        const a = sidecar && !('corrupted' in sidecar) ? sidecar.artifacts.find((x) => x.id === artifactId) : undefined;
+        const from = a && (a.kind === 'internal' ? path.join(projectRoot, a.path) : a.absolutePath);
+        if (from && await isPhoneDeniedFile(from, path.join(path.dirname(from), String(newName).trim() + path.extname(a!.path)))) {
+          return { ok: false as const, error: KEPT_ON_COMPUTER };
+        }
+      }
       const result = await renameArtifact(projectRoot, artifactId, newName);
       invalidateSidecarIdCache(projectRoot); // watcher path-to-id map is stale
       if (result.ok) sendChanged(ctx, { projectRoot, artifactId, kind: 'rename', by: 'user' });
@@ -300,7 +322,8 @@ export const artifactsChannels: MainChannelDef[] = [
 
   // Removes the tracking RECORD, never the file.
   defineChannel({
-    name: IPC.ARTIFACTS_REMOVE_RECORD, kind: 'handle', remoteAllowed: false,
+    name: IPC.ARTIFACTS_REMOVE_RECORD, kind: 'handle',
+    remoteGuard: phoneFolderGate,
     handler: async ({ projectRoot, artifactId }, ctx) => {
       const result = await removeArtifactRecord(projectRoot, artifactId);
       invalidateSidecarIdCache(projectRoot); // watcher path-to-id map is stale
@@ -312,7 +335,8 @@ export const artifactsChannels: MainChannelDef[] = [
   // baseMtimeMs rejects a save ('conflict') if the file changed. `confirmed` is required here for
   // needs-confirm paths so a caller cannot skip the dialog.
   defineChannel({
-    name: IPC.ARTIFACTS_SAVE, kind: 'handle', remoteAllowed: false,
+    name: IPC.ARTIFACTS_SAVE, kind: 'handle',
+    remoteGuard: phoneFolderGate,
     handler: async ({ projectRoot, projectId, projectName, artifactId, content: newContent, sessionId, ...opts }, ctx) => {
       const sidecar = await readSidecarShared(projectRoot);
       const artifact = (sidecar && !('corrupted' in sidecar))
@@ -350,6 +374,7 @@ export const artifactsChannels: MainChannelDef[] = [
       });
       if (!auth.ok) return auth;
       const realPath = auth.realPath;
+      if (isVisitor(ctx) && await isPhoneDeniedFile(fullPath, realPath)) return { ok: false as const, error: KEPT_ON_COMPUTER };
 
       // Atomic write with a pid+time temp name (dev and built app must not share one). It lands in
       // the user's tree and is never overwritten, so sweep orphans and unlink on failure.

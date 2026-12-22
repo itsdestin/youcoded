@@ -147,8 +147,7 @@ type ResolvePathError =
   | 'not-a-file'       // inside the folder, but a folder (or other non-file)
   | 'protected-path'   // a credential location refused for reads (editable-path-policy.ts)
   | 'kept-on-computer' // a PHONE only: the phone deny list (phone-read-deny.ts) — a key, a credential, .git…
-  | 'outside-project'  // not inside the folder and not a tracked file
-  | 'not-tracked';     // trackedOnly: not a file this folder's records name (not the gate's not-allowed)
+  | 'outside-project'; // not inside the folder and not a tracked file
 
 export type ResolvePathResult =
   | { ok: true; artifact: ArtifactRecord }
@@ -199,6 +198,7 @@ async function findBesideSessionFiles(
   alreadyTried: string,
   artifacts: readonly ArtifactRecord[],
   near: NearSession,
+  refusePrivate?: boolean,
 ): Promise<string[]> {
   const mine = artifacts
     .filter((a) => a.versions.some((v) => v.sessionId === near.sessionId
@@ -211,6 +211,7 @@ async function findBesideSessionFiles(
     try {
       const auth = await authorizeArtifactRead(projectRoot, candidate, false);
       if (!auth.ok) continue;
+      if (refusePrivate && await isPhoneDeniedFile(candidate, auth.realPath)) continue;
       if ((await fs.promises.stat(auth.realPath)).isFile()) found.push(candidate);
     } catch { /* unreadable: not offered */ }
   }
@@ -234,20 +235,18 @@ function trackedAbsolutePlain(a: ArtifactRecord, projectRoot: string): string | 
 /**
  * Which file does a tapped chat path name? Order matters:
  * 1. tracked records, so a file keeps its id even when gone
- * 2. trackedOnly stops here (a chat-only folder must not reveal other paths)
- * 3. outside the folder is decided from strings alone, so this cannot test whether paths exist
- * 4. else symlink-resolving read check, then stat
- * 5. nearSession (never a phone): a short path is also tried beside the chat's files
+ * 2. outside the folder is decided from strings alone, so this cannot test whether paths exist
+ * 3. else symlink-resolving read check, then stat
+ * 4. nearSession: a short path is also tried beside the chat's files
  */
 export async function resolveArtifactPath(
   projectRoot: unknown,
   clickedPath: unknown,
-  opts?: { trackedOnly?: boolean; refusePrivate?: boolean; nearSession?: NearSession },
+  opts?: { refusePrivate?: boolean; nearSession?: NearSession },
 ): Promise<ResolvePathResult> {
   const answer = await resolveInFolder(projectRoot, clickedPath, opts);
   const near = opts?.nearSession;
-  // Phone options switch the nearby search off even if both are passed.
-  if (answer.ok || answer.error !== 'not-found' || !near || opts?.trackedOnly || opts?.refusePrivate) return answer;
+  if (answer.ok || answer.error !== 'not-found' || !near) return answer;
   // The renderer's message claims a nearby search only when one ran.
   if (!shortPathSegments(clickedPath as string)) return answer;
   const root = projectRoot as string;
@@ -255,14 +254,14 @@ export async function resolveArtifactPath(
   const sidecar = await readSidecarShared(root);
   const artifacts = sidecar && !('corrupted' in sidecar) ? sidecar.artifacts : [];
   const tried = canonicalize(path.resolve(root, tapped), null);
-  const elsewhere = await findBesideSessionFiles(root, tapped, tried, artifacts, near);
+  const elsewhere = await findBesideSessionFiles(root, tapped, tried, artifacts, near, opts?.refusePrivate);
   return { ok: false, error: 'not-found', searchedNearby: true, ...(elsewhere.length > 0 ? { elsewhere } : {}) };
 }
 
 async function resolveInFolder(
   projectRoot: unknown,
   clickedPath: unknown,
-  opts?: { trackedOnly?: boolean; refusePrivate?: boolean },
+  opts?: { refusePrivate?: boolean },
 ): Promise<ResolvePathResult> {
   if (typeof projectRoot !== 'string' || projectRoot.length === 0
       || typeof clickedPath !== 'string' || clickedPath.length === 0) {
@@ -282,7 +281,6 @@ async function resolveInFolder(
     const hit = matches.find((a) => a.status !== 'deleted') ?? matches[0];
     if (hit) return { ok: true, artifact: hit };
   }
-  if (opts?.trackedOnly) return { ok: false, error: 'not-tracked' };
 
   // path.relative, not canonicalize(): canonicalize treats backslash as a separator, so a crafted path read as inside
   // while realpath ran outside. It is also case-insensitive on Windows.
@@ -467,7 +465,7 @@ export type BytesAuthorization =
  * May this path be handed out as raw bytes? Resolved first: canonicalize() is string work, so a link inside a project
  * pointing at a secret would otherwise pass. Used by read-binary and Download.
  */
-export async function authorizeBytesRead(absolutePath: unknown): Promise<BytesAuthorization> {
+export async function authorizeBytesRead(absolutePath: unknown, extraRoots: readonly string[] = []): Promise<BytesAuthorization> {
   if (typeof absolutePath !== 'string' || absolutePath.length === 0) {
     return { ok: false, error: 'no path' };
   }
@@ -478,10 +476,10 @@ export async function authorizeBytesRead(absolutePath: unknown): Promise<BytesAu
     return { ok: false, error: e?.code === 'ENOENT' ? 'orphan' : String(e?.message ?? e) };
   }
   const canon = canonicalize(realPath, null);
-  // Saved and indexed roots only, never a mere session cwd (a phone can start one anywhere). The one other exception:
-  // the recorder's own files under ~/.youcoded/recordings.
+  // Saved and indexed roots, plus open chats' folders when a phone asks (extraRoots). The one other exception: the
+  // recorder's own files under ~/.youcoded/recordings.
   if (!isSensitivePath(canon) && isOwnRecordingFile(realPath, (await recordingsRootReal(os.homedir())) ?? '')) return { ok: true, realPath };
-  const roots = await knownRoots();
+  const roots = [...new Set([...await knownRoots(), ...await withRealForms(extraRoots)])];
   let verdict = evaluateBinaryRead(canon, roots, new Set());
   if (verdict === 'outside-roots') {
     verdict = evaluateBinaryRead(canon, roots, await trackedExternalPaths(roots));
@@ -491,9 +489,9 @@ export async function authorizeBytesRead(absolutePath: unknown): Promise<BytesAu
 }
 
 /** Base64 for the binary viewers; the renderer cannot fetch file:// URLs. */
-export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling & { raw?: boolean }) {
+export async function readArtifactBytes(absolutePath: unknown, opts?: ReadCeiling & { raw?: boolean; extraRoots?: readonly string[] }) {
   try {
-    const auth = await authorizeBytesRead(absolutePath);
+    const auth = await authorizeBytesRead(absolutePath, opts?.extraRoots);
     if (!auth.ok) return auth;
     if (opts?.refusePrivate && await isPhoneDeniedFile(absolutePath as string, auth.realPath)) return { ok: false, error: KEPT_ON_COMPUTER };
     // The phone's ceiling is the smaller one.

@@ -20,7 +20,7 @@ const m = vi.hoisted(() => {
     authorizeArtifactWrite: f(), importFile: f(), noteProjectActive: f(),
     listSessionFiles: f(), listProjectFiles: f(), listAllFiles: f(), listFolder: f(), readArtifactText: f(), readArtifactBytes: f(),
     searchArtifactContent: f(), checkArtifactExistence: f(), resolveArtifactPath: f(), judgeRecordLocation: f(), isKnownRoot: f(),
-    refuseUnknownRoot: f(), refuseUnknownProject: f(), refuseUnlessRecorded: f(),
+    refuseUnknownRoot: f(), refuseUnknownProject: f(),
   };
 });
 
@@ -51,7 +51,7 @@ vi.mock('../src/main/artifacts/read-service', async (importOriginal) => ({
   judgeRecordLocation: m.judgeRecordLocation, isKnownRoot: m.isKnownRoot,
 }));
 vi.mock('../src/main/ipc/file-gates', () => ({
-  refuseUnknownRoot: m.refuseUnknownRoot, refuseUnknownProject: m.refuseUnknownProject, refuseUnlessRecorded: m.refuseUnlessRecorded,
+  refuseUnknownRoot: m.refuseUnknownRoot, refuseUnknownProject: m.refuseUnknownProject,
 }));
 
 import { artifactsChannels } from '../src/main/ipc/artifacts';
@@ -72,13 +72,11 @@ beforeEach(() => {
   sendToWindows.mockReset();
   m.refuseUnknownRoot.mockResolvedValue(null);
   m.refuseUnknownProject.mockResolvedValue(null);
-  m.refuseUnlessRecorded.mockResolvedValue(null);
 });
 
 describe('door policy', () => {
-  it('refuses every write channel to a phone and allows every read', () => {
-    const writes = [IPC.ARTIFACTS_APPEND_VERSION, IPC.ARTIFACTS_RENAME, IPC.ARTIFACTS_REMOVE_RECORD, IPC.ARTIFACTS_SAVE,
-      IPC.ARTIFACTS_IMPORT_FILE, IPC.ARTIFACTS_INCLUDE_EXTERNAL, IPC.ARTIFACTS_EXCLUDE, IPC.ARTIFACTS_DELETE_PROJECT];
+  it('refuses a phone the project-wide writes and allows the rest', () => {
+    const writes = [IPC.ARTIFACTS_IMPORT_FILE, IPC.ARTIFACTS_INCLUDE_EXTERNAL, IPC.ARTIFACTS_EXCLUDE, IPC.ARTIFACTS_DELETE_PROJECT];
     for (const c of artifactsChannels as any[]) {
       expect(c.remoteAllowed === false, c.name).toBe(writes.includes(c.name));
     }
@@ -110,22 +108,27 @@ describe('phone read guards', () => {
     expect(await rp(undefined, remoteCtx())).toEqual({ ok: false, error: 'bad-request' });
   });
 
-  it('get: a root the computer does not show falls back to the session-record gate, then to "recorded by id"', async () => {
-    const g = chan(IPC.ARTIFACTS_GET).remoteGuard;
-    expect(await g({ projectRoot: '/p' }, remoteCtx())).toEqual({ ok: false, error: 'bad-request' });
-    // Known root: passes with a single gate call.
-    expect(await g({ projectRoot: '/p', artifactId: 'a' }, remoteCtx())).toBeUndefined();
-    expect(m.refuseUnlessRecorded).not.toHaveBeenCalled();
-    // Unknown root, but a live session's folder, and the id is recorded.
-    m.refuseUnknownRoot.mockImplementation(async (_r: any, _c: any, o: any) => (o?.records ? null : { ok: false, error: 'not-allowed' }));
-    expect(await g({ projectRoot: '/p', artifactId: 'a' }, remoteCtx())).toBeUndefined();
-    expect(m.refuseUnlessRecorded).toHaveBeenCalledWith('/p', 'a');
-    // Same, but the id is not one the session recorded.
-    m.refuseUnlessRecorded.mockResolvedValueOnce({ ok: false, error: 'not-allowed' });
-    expect(await g({ projectRoot: '/p', artifactId: 'x' }, remoteCtx())).toEqual({ ok: false, error: 'not-allowed' });
-    // Not even a session folder.
-    m.refuseUnknownRoot.mockResolvedValue({ ok: false, error: 'not-allowed' });
-    expect(await g({ projectRoot: '/p', artifactId: 'a' }, remoteCtx())).toEqual({ ok: false, error: 'not-allowed' });
+  it('get, save, rename and remove-record: any folder the computer shows or an open chat runs in, no other', async () => {
+    expect(await chan(IPC.ARTIFACTS_GET).remoteGuard({ projectRoot: '/p' }, remoteCtx())).toEqual({ ok: false, error: 'bad-request' });
+    for (const name of [IPC.ARTIFACTS_GET, IPC.ARTIFACTS_SAVE, IPC.ARTIFACTS_RENAME, IPC.ARTIFACTS_REMOVE_RECORD]) {
+      const g = chan(name).remoteGuard;
+      expect(await g({ projectRoot: '/p', artifactId: 'a' }, remoteCtx()), name).toBeUndefined();
+      expect(m.refuseUnknownRoot).toHaveBeenLastCalledWith('/p', expect.anything(), { records: true });
+      m.refuseUnknownRoot.mockResolvedValueOnce({ ok: false, error: 'not-allowed' });
+      expect(await g({ projectRoot: '/p', artifactId: 'a' }, remoteCtx()), name).toEqual({ ok: false, error: 'not-allowed' });
+    }
+  });
+
+  it('append-version: only a file its user tapped, never the assistant\'s changes or a private file', async () => {
+    const g = chan(IPC.ARTIFACTS_APPEND_VERSION).remoteGuard;
+    const root = mkTemp('yc-append-guard-');
+    const ask = (args: any) => g({ projectRoot: root, sessionId: 's', args }, remoteCtx());
+    const tap = { type: 'read', author: 'user', kind: 'external', path: 'a.png' };
+    expect(await ask({ ...tap, absolutePath: path.join(root, 'a.png') })).toBeUndefined();
+    expect(await ask({ ...tap, author: 'agent', absolutePath: path.join(root, 'a.png') })).toEqual({ ok: false, error: 'recorded-by-computer' });
+    expect(await ask({ ...tap, type: 'edit', absolutePath: path.join(root, 'a.png') })).toEqual({ ok: false, error: 'recorded-by-computer' });
+    expect(await ask({ ...tap, absolutePath: path.join(root, '.ssh', 'id_rsa') })).toEqual({ ok: false, error: 'kept-on-computer' });
+    expect(await ask({ ...tap, absolutePath: 'relative.png' })).toEqual({ ok: false, error: 'bad-request' });
   });
 
   it('a throwing read answers a phone with {ok:false,error:<message>}', () => {
@@ -175,29 +178,24 @@ describe('what each door forces on a read', () => {
     expect(m.searchArtifactContent).toHaveBeenLastCalledWith('/p', 'q', { refusePrivate: false });
   });
 
-  it('resolve-path: the phone door decides trackedOnly itself and never passes a sessionId', async () => {
+  it('resolve-path: a phone is refused private files, and gets the same look beside the chat', async () => {
     const c = chan(IPC.ARTIFACTS_RESOLVE_PATH);
-    m.isKnownRoot.mockResolvedValueOnce(false);
-    expect((await c.remotePayload({ projectRoot: '/p', path: 'a', trackedOnly: false })).trackedOnly).toBe(true);
-    m.isKnownRoot.mockResolvedValueOnce(true);
-    expect((await c.remotePayload({ projectRoot: '/p', path: 'a', trackedOnly: true })).trackedOnly).toBe(false);
-
-    await c.handler({ projectRoot: '/p', path: 'a', trackedOnly: true, sessionId: 's' }, remoteCtx());
-    expect(m.resolveArtifactPath).toHaveBeenLastCalledWith('/p', 'a', { trackedOnly: true, refusePrivate: true });
     await c.handler({ projectRoot: '/p', path: 'a', sessionId: 's' }, remoteCtx());
+    expect(m.resolveArtifactPath).toHaveBeenLastCalledWith('/p', 'a', { refusePrivate: true, nearSession: { sessionId: 's', conversationId: undefined } });
+    await c.handler({ projectRoot: '/p', path: 'a' }, remoteCtx());
     expect(m.resolveArtifactPath).toHaveBeenLastCalledWith('/p', 'a', { refusePrivate: true });
   });
 
-  it('resolve-path: the computer ignores trackedOnly and looks beside the chat only for a real sessionId', async () => {
+  it('resolve-path: the computer looks beside the chat only for a real sessionId', async () => {
     const c = chan(IPC.ARTIFACTS_RESOLVE_PATH);
     const ctx = desktopCtx();
     ctx.runtime.sessionState.sessionIdMap.set('s', 'conv-1');
-    await c.handler({ projectRoot: '/p', path: 'a', trackedOnly: true, sessionId: 's' }, ctx);
-    expect(m.resolveArtifactPath).toHaveBeenLastCalledWith('/p', 'a', { nearSession: { sessionId: 's', conversationId: 'conv-1' } });
-    await c.handler({ projectRoot: '/p', path: 'a', trackedOnly: true, sessionId: '' }, ctx);
-    expect(m.resolveArtifactPath).toHaveBeenLastCalledWith('/p', 'a', undefined);
+    await c.handler({ projectRoot: '/p', path: 'a', sessionId: 's' }, ctx);
+    expect(m.resolveArtifactPath).toHaveBeenLastCalledWith('/p', 'a', { refusePrivate: false, nearSession: { sessionId: 's', conversationId: 'conv-1' } });
+    await c.handler({ projectRoot: '/p', path: 'a', sessionId: '' }, ctx);
+    expect(m.resolveArtifactPath).toHaveBeenLastCalledWith('/p', 'a', { refusePrivate: false });
     await c.handler({ projectRoot: '/p', path: 'a', sessionId: 42 }, ctx);
-    expect(m.resolveArtifactPath).toHaveBeenLastCalledWith('/p', 'a', undefined);
+    expect(m.resolveArtifactPath).toHaveBeenLastCalledWith('/p', 'a', { refusePrivate: false });
   });
 
   it('list-session passes a conversation id only when it differs from the desktop id', async () => {

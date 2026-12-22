@@ -49,6 +49,7 @@ function installClaudeArtifacts(stubs: {
   listSession?: (sessionId: string, cwd: string) => Promise<any>;
   appendVersion?: (cwd: string, sessionId: string, args: any) => Promise<any>;
   resolvePath?: (cwd: string, path: string, sessionId?: string) => Promise<any>;
+  olderHost?: boolean;
 }) {
   const listProject = vi.fn(stubs.listProject ?? (async () => ({ ok: true, artifacts: [] })));
   const listAllFiles = vi.fn(stubs.listAllFiles ?? (async () => ({ ok: true, files: [] })));
@@ -58,9 +59,9 @@ function installClaudeArtifacts(stubs: {
   (globalThis as any).window = {
     ...(globalThis as any).window,
     claude: {
-      // The host's answer for this screen: a screen watching a computer may not write (`projectWrites`). Picked by the
+      // The host's answer for this screen; today's hosts let a paired screen write (`projectWrites`). Picked by the
       // connection mode each test sets before installing, so the cases keep naming the screen they are about.
-      capabilities: isRemoteMode() ? REMOTE_SCREEN_CAPABILITIES : DESKTOP_WINDOW_CAPABILITIES,
+      capabilities: isRemoteMode() ? { ...REMOTE_SCREEN_CAPABILITIES, projectWrites: !stubs.olderHost } : DESKTOP_WINDOW_CAPABILITIES,
       artifacts: { listProject, listAllFiles, listSession, appendVersion, ...(resolvePath ? { resolvePath } : {}) },
     },
   };
@@ -312,11 +313,7 @@ describe('openFilepath — one host lookup replaces listing the project', () => 
       ['local', 'not-found', /no file exists at that path/],
       ['local', 'not-a-file', /isn’t a file/],
       ['local', 'protected-path', /protected location/],
-      // Two different truths: a folder the computer does not share at all, and a chat-only folder that
-      // shares only its recorded files.
       ['remote', 'not-allowed', /isn’t available to remote devices/],
-      ['remote', 'not-tracked', /already worked with/],
-      ['remote', 'outside-project', /outside this chat’s project folder/],
       // A code this client does not know is shown as the host said it — never replaced with a guess.
       ['remote', 'EACCES: permission denied', /EACCES: permission denied/],
     ];
@@ -360,9 +357,23 @@ describe('openFilepath — one host lookup replaces listing the project', () => 
     expect(dispatched[dispatched.length - 1]).toMatchObject({ type: 'PILL_RESOLVE_FAILED', message: expect.stringContaining('isn’t a file') });
   });
 
-  it('over remote access, a file outside the folder gets a note — no write is attempted', async () => {
+  it('over remote access, a file outside the folder opens too; a private one says it stays on the computer', async () => {
     setConnectionMode('remote');
-    const stubs = installClaudeArtifacts({ resolvePath: async () => ({ ok: false, error: 'outside-project' }) });
+    const outsideFile = { resolvePath: async () => ({ ok: false, error: 'outside-project' }) };
+    installClaudeArtifacts({ ...outsideFile, listSession: async () => ({ ok: true, artifacts: [{ ...record('art-x', 'mid.png'), kind: 'external', absolutePath: '/tmp/out/mid.png' }] }) });
+    const opened = makeCtx(makeState({ sessionCwd: { s1: '/proj' } }));
+    await openFilepath(opened.ctx, 's1', '/tmp/out/mid.png');
+    expect(opened.dispatched[opened.dispatched.length - 1]).toMatchObject({ type: 'ACTIVE_ARTIFACT_SET', artifactId: 'art-x' });
+
+    installClaudeArtifacts({ ...outsideFile, appendVersion: async () => ({ ok: false, error: 'kept-on-computer' }) });
+    const refused = makeCtx(makeState({ sessionCwd: { s1: '/proj' } }));
+    await openFilepath(refused.ctx, 's1', '/tmp/out/id_rsa');
+    expect(refused.dispatched[refused.dispatched.length - 1]).toMatchObject({ type: 'PILL_RESOLVE_FAILED', message: expect.stringMatching(/computer/) });
+  });
+
+  it('an older computer that does not allow it gets a note — no write is attempted', async () => {
+    setConnectionMode('remote');
+    const stubs = installClaudeArtifacts({ olderHost: true, resolvePath: async () => ({ ok: false, error: 'outside-project' }) });
     const { ctx, dispatched } = makeCtx(makeState({ sessionCwd: { s1: '/proj' } }));
     await openFilepath(ctx, 's1', '/tmp/out/report.xlsx');
     expect(stubs.appendVersion).not.toHaveBeenCalled();
@@ -475,9 +486,9 @@ describe('openFilepath — deferred mode with the host lookup', () => {
     expect(selected).toEqual(['art-9']);
   });
 
-  it('a DISCOVERED answer over remote access (no write possible) is a silent no-op', async () => {
+  it('a DISCOVERED answer from an older computer (no write possible) is a silent no-op', async () => {
     setConnectionMode('remote');
-    const stubs = installClaudeArtifacts({ resolvePath: async () => ({ ok: true, artifact: discoveredRecord('e.md') }) });
+    const stubs = installClaudeArtifacts({ olderHost: true, resolvePath: async () => ({ ok: true, artifact: discoveredRecord('e.md') }) });
     const { ctx, dispatched } = makeCtx(makeState({ sessionCwd: { s1: '/proj' } }));
     await openFilepath(ctx, 's1', '/proj/e.md', { drawerOpensImmediately: false });
     expect(dispatched).toEqual([]);

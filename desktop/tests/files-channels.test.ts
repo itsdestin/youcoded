@@ -115,8 +115,8 @@ afterAll(async () => {
 });
 beforeEach(() => { windowPushes.length = 0; phoneBroadcasts.length = 0; pagesOn = true; for (const fn of Object.values(pagesFake)) if (typeof fn === 'function' && 'mockClear' in fn) (fn as any).mockClear(); });
 
-describe('the computer\'s door ignores the two keys only the phone door sets', () => {
-  it('a window that sends maxBytes or trackedOnly gets the unlimited read the old desktop handlers gave', async () => {
+describe('the computer\'s door ignores the ceiling only the phone door sets', () => {
+  it('a window that sends maxBytes gets the unlimited read the old desktop handlers gave', async () => {
     const big = path.join(folder, 'big-desktop.txt');
     fs.writeFileSync(big, 'b'.repeat(1.5 * 1024 * 1024));
     // The phone's 1 MiB preview ceiling refuses this file; the computer never had one, even if a window sends a smaller number.
@@ -124,13 +124,10 @@ describe('the computer\'s door ignores the two keys only the phone door sets', (
     expect(viaWindow).not.toMatchObject({ error: 'too-large' });
     const bin = await overIpc('artifacts:read-binary', { absolutePath: big, maxBytes: 10 });
     expect(bin).not.toMatchObject({ error: 'too-large' });
-    // trackedOnly:true would refuse every path that is not on the folder's records; the window's lookup is not narrowed.
-    const resolved = await overIpc('artifacts:resolve-path', { projectRoot: folder, path: 'notes.md', trackedOnly: true });
-    expect(resolved).not.toMatchObject({ error: 'not-tracked' });
   });
 });
 
-describe('which of these a phone may call: exactly what it could before', () => {
+describe('which of these a phone may call', () => {
   const entries = CHANNEL_TABLE.filter((d) => inFamily(d.name));
   const phoneOpen = (d: (typeof entries)[number]) => !d.desktopOnly && d.remoteAllowed !== false;
 
@@ -140,29 +137,27 @@ describe('which of these a phone may call: exactly what it could before', () => 
 
   it('exactly these are open to a phone; everything else is refused', () => {
     expect(entries.filter(phoneOpen).map((d) => d.name).sort()).toEqual([
-      'artifacts:check-existence', 'artifacts:download', 'artifacts:get', 'artifacts:list-all-files', 'artifacts:list-folder',
+      'artifacts:append-version', 'artifacts:check-existence', 'artifacts:download', 'artifacts:get', 'artifacts:list-all-files', 'artifacts:list-folder',
       'artifacts:list-project', 'artifacts:list-projects-index', 'artifacts:list-session', 'artifacts:read-binary',
-      'artifacts:resolve-path', 'artifacts:search-content', 'artifacts:unwatch-project', 'artifacts:watch-project',
+      'artifacts:remove-record', 'artifacts:rename', 'artifacts:resolve-path', 'artifacts:save', 'artifacts:search-content', 'artifacts:unwatch-project', 'artifacts:watch-project',
       'chatsearch:read', 'chatsearch:resolve', 'file:upload', 'fs:read-head',
       'pages:approve', 'pages:delete-saved-key', 'pages:fetch', 'pages:get', 'pages:list', 'pages:refresh',
       'pages:remove-connection', 'pages:saved-keys', 'pages:set-data', 'pages:set-pinned',
       // The live socket and camera video (HA-pages branch): open to a phone, each owned by the phone that opened it.
       'pages:socket-close', 'pages:socket-open', 'pages:socket-ping', 'pages:socket-send', 'pages:video-ping', 'pages:video-start', 'pages:video-stop',
-      'project:list-context', 'project:list-conversations', 'project:read-context-file', 'project:repo-info',
+      'project:list-context', 'project:list-conversations', 'project:read-context-file', 'project:repo-info', 'project:write-context-file',
     ]);
   });
 
-  it('a phone can read and Project-View, but never write, rename, import, commit or stage', () => {
+  it('a phone never imports files, deletes a project, commits or stages', () => {
     const refused = entries.filter((d) => !phoneOpen(d)).map((d) => d.name).sort();
     expect(refused).toEqual([
-      'artifacts:append-version', 'artifacts:delete-project', 'artifacts:exclude', 'artifacts:import-file', 'artifacts:include-external',
-      'artifacts:remove-record', 'artifacts:rename', 'artifacts:save',
+      'artifacts:delete-project', 'artifacts:exclude', 'artifacts:import-file', 'artifacts:include-external',
       'git:commit', 'git:commit-file-diff', 'git:discard', 'git:file-review', 'git:file-status', 'git:stage', 'git:unstage', 'git:unwatch', 'git:watch',
       // A bank sign-in opens a browser on the computer, so a phone never reaches Plaid.
       'pages:plaid',
       // A program runs with the computer account's full access, so a phone is refused.
       'pages:run-program', 'pages:stop-programs',
-      'project:write-context-file',
     ]);
   });
 
