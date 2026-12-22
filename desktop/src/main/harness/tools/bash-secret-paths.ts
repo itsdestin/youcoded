@@ -118,9 +118,9 @@ const ANYWHERE: NonNullable<WildcardPlaces['anywhere']> = [
 ];
 /** WHY (2026-12-21): PowerShell's `*` also fits hidden names, so a plain `*.json` could be `.credentials.json`, and `cp *.json backup/` asked
  *  every time. That file lives in `.claude`. WHY a list of what is fine and not of what is risky: two reviews each found more ways to reach
- *  that folder (`-Depth`, `/s`, a variable). So: one of these programs, then only relative names, 'quoted text', -Raw or -Force. PowerShell also
- *  ends quoted text at a curly quote (\u2018 to \u201b), so text holding one does not count. */
-const EVERYDAY_JSON = /^[ \t]*(?:cat|type|gc|get-content|cp|copy|copy-item|jq)(?:[ \t]+(?:'[^'\u2018-\u201b]*'|-raw|-force|[\w.*][\w.*\\/-]*))+[ \t]*$/i;
+ *  that folder (`-Depth`, `/s`, a variable). So: one of these programs, then only relative names, quoted text, -Raw or -Force. PowerShell also
+ *  ends quoted text at a curly quote (\u2018 to \u201b, \u201c to \u201e), so text holding one does not count. */
+const EVERYDAY_JSON = /^[ \t]*(?:cat|type|gc|get-content|cp|copy|copy-item|jq)(?:[ \t]+(?:'[^'\u2018-\u201b]*'|"[^"$`\u201c-\u201e]*"|-raw|-force|[\w.*][\w.*\\/-]*))+[ \t]*$/i;
 const readsNearby = (command: string): boolean => EVERYDAY_JSON.test(command) && !/claude|\.\./i.test(command);
 const plainJson = (word: Word): boolean => /(?:^|[\\/])\*\.json$/i.test(word.value) && word.glob.filter(Boolean).length === 1;
 const strayCredentials = (p: string): boolean => /(?:^|[\\/])\.credentials\.json$/i.test(p) && !/[\\/]\.claude[\\/][^\\/]*$/i.test(p);

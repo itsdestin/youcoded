@@ -42,6 +42,8 @@ export interface Word {
   loose?: boolean;
   /** Places in `value` where a backslash stood that the shell keeps (`"a\nb"`). Only `echo … | bash` needs to know. */
   slashes?: number[];
+  /** PowerShell only: one more entry of a comma list. */
+  listed?: boolean;
   op?: undefined;
 }
 export interface Op { op: string }
@@ -191,7 +193,7 @@ function expandBraces(word: Word, room: { left: number }): Word[] {
 export type Reading = 'plain' | 'bash' | 'bash-extglob' | 'powershell';
 /** `posix` false: the command goes to PowerShell. */
 export function readingsOf(command: string, posix = true): Reading[] {
-  if (!posix && /['"\u2018-\u201e]/.test(command) && /[*?[~\\]/.test(command)) return [...readingsOf(command), 'powershell'];
+  if (!posix && (/[,\u2018-\u201e]|-[A-Za-z]+:/.test(command) || (/['"]/.test(command) && /[*?[~\\]/.test(command)))) return [...readingsOf(command), 'powershell'];
   if (/extglob/.test(command) && /[?*+@!]\(/.test(command)) return ['plain', 'bash-extglob'];
   return /\{|\$['"]|\\\r?\n|\S[<>]/.test(command) ? ['plain', 'bash'] : ['plain'];
 }
@@ -213,8 +215,11 @@ export function tokenize(typed: string, backslashEscapes: boolean, reading: Read
   });
 }
 
-/** PowerShell's own file commands: every `Verb-Noun`, and the short names for them. */
-const CMDLET = /^(?:[a-z]+-[a-z]+|cat|gc|type|cp|copy|cpi|mv|move|mi|ren|rni|rm|del|erase|ri|rd|rmdir|sc|ac|clc|sls|ls|dir|gci|gi|gp|sp|ii|ni|si|cd|chdir|sl|pushd|ipcsv|epcsv|tee|rvpa|cvpa)$/i;
+/** PowerShell's own file commands: `Verb-Noun` with one of its verbs, and the short names. Not every `word-word`: `docker-compose` is a program. */
+const CMDLET = /^(?:(?:get|set|add|clear|copy|move|remove|rename|new|import|export|convertfrom|convertto|convert|resolve|test|select|split|join|push|invoke|out|tee|start|compress|expand|unblock)-[a-z]+|cat|gc|type|cp|copy|cpi|mv|move|mi|ren|rni|rm|del|erase|ri|rd|rmdir|sc|ac|clc|sls|ls|dir|gci|gi|gp|sp|ii|ni|si|cd|chdir|sl|pushd|ipcsv|epcsv|tee|rvpa|cvpa)$/i;
+const NOT_FILES = /^(?:select-object|get-date)$/i; // what they are given is no path on this computer
+/** The place where text, not a path, is typed: what to search for, and what to write into the file. */
+const textPlace = (program: string): number => (/^(?:select-string|sls)$/i.test(program) ? 0 : /^(?:set-content|add-content|sc|ac)$/i.test(program) ? 1 : -1);
 
 /**
  * WHY (2026-12-21): `cat 'C:\Users\me\.cl*\*.json'` read a sign-in file with no question. Quotes keep `*` and `~` as plain text in bash, but
@@ -223,11 +228,19 @@ const CMDLET = /^(?:[a-z]+-[a-z]+|cat|gc|type|cp|copy|cpi|mv|move|mi|ren|rni|rm|
  */
 function openQuotedPaths(tokens: Token[]): void {
   let program: string | null = null;
+  let place = 0; // -1 once an option was typed: from there on nobody can count places, so everything counts as a path
+  let option = '';
   for (const token of tokens) {
     // A command also starts after `$x =`.
     if (token.op !== undefined || token.value === '.' || token.value.endsWith('=')) { program = null; continue; }
-    if (program === null) { program = token.value; continue; }
-    if (!CMDLET.test(program)) continue;
+    if (program === null) { program = token.value; place = 0; option = ''; continue; }
+    if (!CMDLET.test(program) || NOT_FILES.test(program)) continue;
+    const before = option;
+    option = token.value.startsWith('-') ? token.value.toLowerCase() : '';
+    if (option) { place = -1; continue; }
+    if (/^-(?:pattern|value|exclude)$/.test(before) || /^https?:/i.test(token.value)) continue;
+    if (token.listed) place = -1;
+    if (place !== -1 && place++ === textPlace(program)) continue;
     token.glob = token.glob.map((wild, i) => wild || '*?['.includes(token.value[i]));
     token.bare = token.glob.map(() => true);
     token.tilde ||= token.value.startsWith('~');
@@ -243,7 +256,8 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
   let lostAt = -1; // the first quote or `$(` nothing closes
   const lost = (at: number) => { if (lostAt === -1 || at < lostAt) lostAt = at; };
   let sign = false; // the word so far is a redirect sign (`2>`), with no file name yet
-  const start = (): Word => (cur ??= { value: '', glob: [], vars: [], subs: [], tilde: false, bare: [] });
+  let listed = false; // the next word follows a comma (PowerShell)
+  const start = (): Word => { if (!cur) { cur = { value: '', glob: [], vars: [], subs: [], tilde: false, bare: [], ...(listed ? { listed } : {}) }; listed = false; } return cur; };
   const push = (ch: string, isGlob = false, bare = false) => { const w = start(); w.value += ch; w.glob.push(isGlob); w.bare!.push(bare); sign = false; };
   // WHY by position and not `for…of`: an emoji is two places in `value`, and `glob` must have one entry for each.
   const pushRaw = (text: string) => { for (let k = 0; k < text.length; k++) push(text[k]); };
@@ -317,6 +331,8 @@ function cutIntoWords(command: string, backslashEscapes: boolean, reading: Readi
     }
     // PowerShell runs what stands between `{` and `}` as commands of their own, with or without spaces.
     if (reading === 'powershell' && (c === '{' || c === '}')) { end(); out.push({ op: ';' }); i++; continue; }
+    // `a,b` is a list of two, and `-Path:x` is an option and its value.
+    if (reading === 'powershell' && (c === ',' || (c === ':' && /^-[A-Za-z]+$/.test((cur as Word | null)?.value ?? '')))) { end(); listed = c === ','; i++; continue; }
     if (asBash && c === '\\' && /^\r?\n/.test(command.slice(i + 1, i + 3))) { i += command[i + 1] === '\r' ? 3 : 2; continue; }
     if (asBash && c === '$' && command[i + 1] === "'") {
       start();
