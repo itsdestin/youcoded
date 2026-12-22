@@ -107,3 +107,13 @@ describe('switching to the terminal', () => {
   });
 });
 
+describe('an engine error that is not this box’s dictation', () => {
+  it('(writing out a recording uses the same engine) raises no voice typing card', async () => {
+    render(wrap('voice-other'));
+    await act(async () => { await Promise.resolve(); });
+    emit({ type: 'error', message: 'engine stopped while writing out' });
+    expect(screen.queryByRole('dialog', { name: 'Voice' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Speak your message' })).toBeInTheDocument();
+  });
+});
+

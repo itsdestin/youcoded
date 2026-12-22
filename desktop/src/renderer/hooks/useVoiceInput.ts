@@ -198,6 +198,8 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
         }
         break;
       case 'error':
+        // Not ours while idle: writing out a recording drives the same engine and reports its own failure.
+        if (idle) break;
         // An error can arrive while capture is still opening: the late mic must close.
         if (startingRef.current) abortStartRef.current = true;
         clearWatchdog();
