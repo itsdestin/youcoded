@@ -84,6 +84,9 @@ export function buildAppWindow(opts: AppWindowOptions | undefined, hooks: AppWin
     titleBarStyle: opts?.buddy ? undefined : (isMac ? 'hiddenInset' as const : 'hidden' as const),
     // A live tear-off must not steal focus from the window being dragged from; buddies are shown by their manager.
     show: !opts?.inactive && !opts?.buddy,
+    // The window shows before the page has painted: without this it is white for that moment. Same colour as
+    // index.html's loading screen. A buddy's clear background (below) overrides it.
+    backgroundColor: '#030712',
     ...buddyExtras,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
