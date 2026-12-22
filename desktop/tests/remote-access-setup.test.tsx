@@ -84,6 +84,10 @@ describe('where the app cannot install Tailscale itself', () => {
     await click('Check again'); // still not there
     await tick(10);
     screen.getByRole('button', { name: 'Download Tailscale' });
+    // A way back out, or the box stays until Settings is closed.
+    await click('Cancel');
+    expect(screen.queryByRole('button', { name: 'Download Tailscale' })).toBeNull();
+    await click('Set up');
     detectTailscale.mockImplementation(async () => signedOut);
     await click('Check again');
     await tick(10);

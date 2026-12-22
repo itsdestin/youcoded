@@ -13,14 +13,17 @@ export interface TailscaleInfo {
 }
 
 /** Where the app cannot install Tailscale: send the person to get it, then look again. */
-function TailscaleByHand({ onCheckAgain }: { onCheckAgain: () => void }) {
+function TailscaleByHand({ onCancel, onCheckAgain }: { onCancel: () => void; onCheckAgain: () => void }) {
   return (
     <div className="space-y-2">
       <p className="text-2xs text-fg-2">YouCoded can&apos;t install Tailscale on this computer. Install it from Tailscale&apos;s website, then check again.</p>
       <Button className="w-full" onClick={() => (window as any).claude.openExternal('https://tailscale.com/download')}>
         Download Tailscale
       </Button>
-      <Button variant="secondary" className="w-full" onClick={onCheckAgain}>Check again</Button>
+      <div className="flex gap-2">
+        <Button variant="secondary" onClick={onCancel} className="flex-1">Cancel</Button>
+        <Button variant="secondary" onClick={onCheckAgain} className="flex-1">Check again</Button>
+      </div>
     </div>
   );
 }
@@ -114,7 +117,7 @@ export function renderSetupProgress(
 ) {
   if (setupStatus === 'confirm') {
     if (extra.tailscale && !extra.tailscale.installed && extra.tailscale.canInstall === false) {
-      return <TailscaleByHand onCheckAgain={onConfirmSetup} />;
+      return <TailscaleByHand onCancel={onCancelSetup} onCheckAgain={onConfirmSetup} />;
     }
     return (
       <div className="space-y-2">

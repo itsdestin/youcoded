@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { useRemoteSaves, usePasswordFailed } from '../hooks/useRemoteSaves';
 import { useSaveNotice } from '../hooks/useSaveNotice';
@@ -194,7 +194,8 @@ export function useRemoteAccess(open: boolean) {
   // A device that stays paired keeps its access, so a failed unpair says so.
   const { run: runUnpair, notice: unpairNotice } = useSaveNotice(open);
   const handleUnpairDevice = useCallback(async (deviceId: string) => {
-    await runUnpair('unpair', 'the unpairing', async () => {
+    // Keyed by device: one shared key let a later success swallow an earlier, slower failure.
+    await runUnpair(`unpair:${deviceId}`, 'the unpairing', async () => {
       // Works for an offline device.
       let failure: unknown;
       const removed = await (window as any).claude.remote.devices.unpair(deviceId).catch((e: unknown) => { failure = e; return false; });
@@ -225,7 +226,7 @@ export function useRemoteAccess(open: boolean) {
   return {
     config, tailscale, clients, status: remoteStatus, loading, newPassword, setNewPassword, passwordStatus, copied,
     showSetupQR, setShowSetupQR, showAddDevice, setShowAddDevice, enableError, setupStatus, setupError, setupDetails, setupCheck,
-    saveNotices: { enabled: enabledNotice, keepAwake: keepAwakeNotice, password: passwordFailed ? <FieldError as="p">Couldn't set the password.</FieldError> : null, unpair: unpairNotice('unpair', 'mt-2') },
+    saveNotices: { enabled: enabledNotice, keepAwake: keepAwakeNotice, password: passwordFailed ? <FieldError as="p">Couldn't set the password.</FieldError> : null, unpair: clients.map((c) => <Fragment key={c.id}>{unpairNotice(`unpair:${c.id}`, 'mt-2')}</Fragment>) },
     toggleEnabled: handleToggleEnabled, setKeepAwake: handleSetKeepAwake, setPassword: handleSetPassword,
     runSetup: handleRunSetup, cancelSetup: handleCancelSetup, confirmSetup: handleConfirmSetup,
     unpairDevice: handleUnpairDevice, copyLink: handleCopyLink,
