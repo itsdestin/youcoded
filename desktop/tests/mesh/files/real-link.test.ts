@@ -11,6 +11,7 @@ import { MemoryHub } from '../../../src/main/mesh/carrier-memory';
 import { Link } from '../../../src/main/mesh/link';
 import { RosterStore } from '../../../src/main/mesh/roster-store';
 import { MeshFilesTransport } from '../../../src/main/mesh/files/transport';
+import type { MeshProject } from '../../../src/main/mesh/files/project';
 import type { SyncSpace } from '../../../src/main/sync-spaces/types';
 import { tmp } from '../helpers';
 
@@ -23,7 +24,7 @@ async function twoDevices() {
   const setId = setIdFor(ids.A.signKey);
   const entries = [makeGenesisEntry(ids.A, 'A', 'linux', 1)];
   entries.push(makeAddEntry(ids.A, { name: 'B', platform: 'linux', signKey: ids.B.signKey, agreeKey: ids.B.agreeKey }, seenForNextEntry(entries, ids.A.deviceId), 2));
-  const out: Record<string, { transport: MeshFilesTransport; space: SyncSpace; root: string; link: Link }> = {};
+  const out: Record<string, { transport: MeshFilesTransport; project: MeshProject; space: SyncSpace; root: string; link: Link }> = {};
   for (const n of ['A', 'B'] as const) {
     const dir = tmp(`rl-${n}-`); const roster = new RosterStore(dir); await roster.load(); for (const e of entries) await roster.append(e);
     const other = n === 'A' ? ids.B : ids.A; const self = ids[n];
@@ -39,10 +40,10 @@ async function twoDevices() {
       onFrame: async (f) => { if (MeshFilesTransport.handles(f.header.kind)) await holder.t!.handleFrame(f); },
     });
     const transport = new MeshFilesTransport({ deviceName: n, selfId: self.deviceId.toString('hex'), link, peers: () => [other.deviceId.toString('hex')], online: (h) => [...hub.members.values()].some((c) => c.deviceHex === h && c.online) });
-    holder.t = transport; transport.register(space, { projectId: 'p1' });
+    holder.t = transport; const project = transport.register(space, { projectId: 'p1' });
     await link.start(['project:p1']);
-    await transport.init(space);
-    out[n] = { transport, space, root, link };
+    await project.init();
+    out[n] = { transport, project, space, root, link };
   }
   // WHY each told of the other's "I hold this project, with nothing yet" first: the service does it with a hello right after it registers a folder, and a project goes only to devices that have said they hold it
   // (this rig's link passes durable frames only, so the hello is handed over directly, as the link would deliver it)
@@ -57,21 +58,21 @@ describe('project files over the real link', () => {
     const { hub, out } = await twoDevices();
     const text = 'PROJECT-FILE-CONTENT-THAT-MUST-STAY-PRIVATE\n';
     fs.writeFileSync(path.join(out.A.root, 'note.txt'), text);
-    await out.A.transport.push(out.A.space);
+    await out.A.project.pump();
     await until(() => fs.existsSync(path.join(out.B.root, 'note.txt')));
     expect(fs.readFileSync(path.join(out.B.root, 'note.txt'), 'utf8')).toBe(text);
     // WHY nothing at all: project files travel as live frames, the relay keeps none of them (and what it passes is sealed)
     expect(hub.stored.length).toBe(0);
     // and back: B edits, A follows
     fs.writeFileSync(path.join(out.B.root, 'note.txt'), text + 'second line\n');
-    await out.B.transport.push(out.B.space);
+    await out.B.project.pump();
     await until(() => fs.readFileSync(path.join(out.A.root, 'note.txt'), 'utf8').includes('second line'));
   }, 180_000);
   it('a device that was offline gets nothing stored at the relay; when it comes back and says hello, it is sent the update', async () => {
     const { hub, out } = await twoDevices();
     hub.members.get('B')!.setOnline(false);
     fs.writeFileSync(path.join(out.A.root, 'later.txt'), 'while you were away\n');
-    await out.A.transport.push(out.A.space);
+    await out.A.project.pump();
     // nothing was put in the relay for the absent device (its storage share must never carry a project's files)
     expect(hub.stored.length).toBe(0);
     hub.members.get('B')!.setOnline(true);

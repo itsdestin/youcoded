@@ -1,12 +1,7 @@
-// Mesh project files: the `SyncTransport` the sync engine talks to (design S8: "Project carrier <-> GitTransport"), and the router that
-// hands verified frames to the right project. NOTHING here is switched on: no existing code constructs these classes. The service
-// (mesh/service.ts, owned by the spine builder) starts them; see the "How the service starts this" block in index.ts.
-//
-// WHY a SyncTransport of its own and not a change to GitTransport: GitTransport keeps staging, guards, repair and the history listing
-// exactly as today (it is composed inside MeshProject and its own push() is the snapshot step), and the part the design says must change
-// (how history travels, how a clash is settled) is new code in this folder. Today's GitHub path is untouched, and old and new sync are
-// never wired to the same project.
-import type { SyncSpace, SyncTransport, PushResult, PullResult, SpaceVersion, RepairOutcome } from '../../sync-spaces/types';
+// Mesh project files: the set of projects this device shares, and the router that hands verified frames to the right one.
+// The service (mesh/service.ts) registers each shared folder here; the folder watcher and arriving frames drive its rounds (project.ts `pump`).
+// The older sync engine is never given these projects: old and new sync are never wired to the same folder.
+import type { SyncSpace } from '../../sync-spaces/types';
 import { MeshProject, type FilesEvent, type FilesLink, type ProjectOptions } from './project';
 import { FILES_KINDS, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, parseChunkBody, parseHaveBody, parseTipBody, parseWantBody } from './wire';
 import { FrameReject } from '../link';
@@ -41,12 +36,12 @@ export interface FilesTransportOptions {
   trash?: (absPath: string) => Promise<void>;
 }
 
-export class MeshFilesTransport implements SyncTransport {
+export class MeshFilesTransport {
   private readonly projects = new Map<string, MeshProject>(); // by space id
   private readonly byProjectId = new Map<string, MeshProject>();
   constructor(private readonly o: FilesTransportOptions) {}
 
-  /** Attach a synced folder to a project id. Call before init(). */
+  /** Attach a synced folder to a project id. Call the project's init() next. */
   register(space: SyncSpace, r: RegisterOptions): MeshProject {
     const p = new MeshProject({
       space, projectId: r.projectId, deviceName: this.o.deviceName, selfId: this.o.selfId, link: this.o.link,
@@ -58,27 +53,6 @@ export class MeshFilesTransport implements SyncTransport {
     return p;
   }
   unregister(space: SyncSpace): void { const p = this.projects.get(space.id); if (p) { this.byProjectId.delete(p.o.projectId); p.dropAcks(); } this.projects.delete(space.id); }
-  project(space: SyncSpace): MeshProject {
-    const p = this.projects.get(space.id);
-    if (!p) throw new Error(`project ${space.id} is not set up for sharing between devices`);
-    return p;
-  }
-
-  // ---- SyncTransport ----------------------------------------------------------------------------------------------------------
-  init(space: SyncSpace): Promise<void> { return this.project(space).init(); }
-  /** There is no GitHub remote to ask about; "has a remote" means the carrier is set up. */
-  async hasRemote(space: SyncSpace): Promise<boolean> { return this.projects.has(space.id); }
-  /** The mesh carrier has no remote address; the engine's GitHub provisioning must not run for these spaces (the service decides), and a call here is ignored. */
-  async setRemote(): Promise<void> { /* intentionally nothing: see hasRemote */ }
-  async push(space: SyncSpace): Promise<PushResult> { return MeshProject.toPushResult(await this.project(space).pump()); }
-  pull(space: SyncSpace): Promise<PullResult> { return this.project(space).integrate(); }
-  history(space: SyncSpace, limit?: number): Promise<SpaceVersion[]> { return this.project(space).inner.history(space, limit); }
-  maybeGc(space: SyncSpace): Promise<void> { return this.project(space).gcLocked(); }
-  gitDirSizeBytes(space: SyncSpace): Promise<number> { return this.project(space).inner.gitDirSizeBytes(space); }
-  ignoredDirs(space: SyncSpace): Promise<string[] | null> { return this.project(space).inner.ignoredDirs(space); }
-  async repair(space: SyncSpace): Promise<RepairOutcome | void> {
-    return this.project(space).repair();
-  }
 
   // ---- frames ------------------------------------------------------------------------------------------------------------------
   /** Is this frame kind ours? (the service routes by this). */

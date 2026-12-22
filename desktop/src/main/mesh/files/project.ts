@@ -26,13 +26,14 @@ import fs from 'fs';
 import path from 'path';
 import { createHash, randomBytes } from 'crypto';
 import { GitTransport } from '../../sync-spaces/git-transport';
-import type { PullResult, PushResult, SyncSpace } from '../../sync-spaces/types';
+import type { RepairOutcome, SyncSpace } from '../../sync-spaces/types';
 import { conflictCopyName, MAX_SYNC_FILE_BYTES } from '../../sync-spaces/guards';
 import { inspectSyncRepo, untrustedRepoError } from '../../sync-spaces/repo-trust';
 import { reportFailure } from '../../report-failure';
 import { removeToTrash, sweepHolding, type TrashFn } from './trash';
 import { ensureDir, ensureDirOne, readFileIfExists, writeFileDurable } from '../fs-durable';
-import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError } from './git-run';
+import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError, CarrierProgramsRefused } from './git-run';
+import { deleteZeroByteObjects } from '../../sync-spaces/repair';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { neverSyncRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
 import { formatMbWhole } from '../../../shared/format-bytes';
@@ -229,6 +230,12 @@ export class MeshProject {
   // ---- setup ------------------------------------------------------------------------------------------------------------------
 
   async init(): Promise<void> {
+    // WHY: after a power cut the damage is usually met here, at the next start; without this the project never started again and no round could find it
+    try { await this.initOnce(); }
+    catch (e) { if (!(await this.repairIfDamaged(e))) throw e; await this.initOnce(); }
+  }
+
+  private initOnce(): Promise<void> {
     return this.serial(async () => {
       const v = await installedGitVersion();
       // WHY refuse: older gits have known ways for a crafted history to write outside the folder (design 5.7)
@@ -1146,6 +1153,11 @@ export class MeshProject {
     return this.serial(async () => { for (const p of this.o.peers()) this.o.link.sendLive({ group: this.o.group, kind: KIND_WANT, body: wantBody({ project: this.o.projectId, tip: '0'.repeat(40) }), to: Buffer.from(p, 'hex') }); });
   }
   async hello(): Promise<void> {
+    // WHY the same repair as a round's: a project that starts is greeted before its first round, and a damaged history fails right here (which would take the project back out)
+    try { await this.helloOnce(); }
+    catch (e) { if (!(await this.repairIfDamaged(e))) throw e; await this.helloOnce(); }
+  }
+  private helloOnce(): Promise<void> {
     return this.serial(async () => {
       const head = await this.head();
       // no history yet: say so with the all-zero id, so peers send the whole project instead of assuming what we hold
@@ -1387,18 +1399,10 @@ export class MeshProject {
     return round.then(async ({ snap, merged, head, plan }) => {
       const sendFailures = await plan.finish();
       return { committed: snap.commit, braked: snap.braked, held: snap.held, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: plan.sent, sendFailures, head };
-    });
-  }
-
-  /** Pull-only half of the loop (the SyncTransport `pull`). */
-  integrate(): Promise<PullResult> {
-    return this.serial(async () => {
-      await this.guardRootThere();
-      await this.loadState(); await this.recoverLocked(); await this.leftoverBundles();
-      const snap = await this.snapshot();
-      if (!this.mayMerge(snap.held, snap.braked)) return { updated: false, conflictCopies: [], contacted: true };   // see pump: nothing is merged while a file is held back (for up to MERGE_BLOCK_MAX_MS)
-      const m = await this.integrateLocked(snap.held ? this.heldPaths : undefined);
-      return { updated: m.updated, conflictCopies: m.copies, contacted: true };
+    }, async (e: unknown) => {
+      // WHY here (and not at each caller): the watcher, an arriving message and a test all drive rounds through pump. repairIfDamaged answers true at most once per run, so this cannot loop.
+      if (await this.repairIfDamaged(e)) return this.pump();
+      throw e;
     });
   }
 
@@ -1412,11 +1416,6 @@ export class MeshProject {
     }
   }
 
-  /** The PushResult shape the engine expects, from one pump. */
-  static toPushResult(r: PumpResult): PushResult {
-    return { pushed: r.sent > 0, contacted: r.sent > 0, commit: r.committed, oversize: r.oversize, updated: r.updated, conflictCopies: r.copies };
-  }
-
   /** Can every commit and file of the history be read? (Used before a repair would replace it.) */
   private async historyReadable(): Promise<'readable' | 'broken' | 'unknown'> {
     const h = (await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true })).out.trim();
@@ -1425,11 +1424,63 @@ export class MeshProject {
     const r = await this.sgit.run(['rev-list', '--objects', '--quiet', h], { ok: true, timeoutMs: 20_000 });
     return r.code === 0 ? 'readable' : r.code === 124 ? 'unknown' : 'broken';
   }
+  /** Set once this run has repaired (or tried to): damage that comes back is something a repair does not fix, and it is left for the person to hear about. */
+  private repairSpent = false;
+  private repairing: Promise<boolean> | null = null;
+  /** A round or a start failed. If the history itself is damaged, repair it and answer true (try again). The person's files are never touched: everything repaired is inside `.youcoded`. */
+  private repairIfDamaged(cause: unknown): Promise<boolean> {
+    // WHY shared: a watcher round and a message's round can fail together; the second waits for the one repair
+    if (this.repairing) return this.repairing;
+    const code = (cause as { syncErrorCode?: string } | null)?.syncErrorCode;
+    // WHY excluded: a folder that is gone is not damage, a phone without git cannot look, and a history holding settings this app did not write is refused on purpose (never "repaired" into use)
+    if (this.repairSpent || cause instanceof ProjectRootGone || cause instanceof CarrierProgramsRefused || code === 'sync-repo-untrusted') return Promise.resolve(false);
+    this.repairing = (async () => {
+      try {
+        if (!(await this.damaged(cause))) return false;
+        this.repairSpent = true;
+        this.log('the hidden history is damaged: repairing it');
+        if (await this.mend()) return true;
+        if (!(await this.repair())) { this.repairSpent = false; return false; }   // put off (nothing replaced): a later failed round asks again
+        return true;
+      } catch (e) {
+        reportFailure({ what: 'repair a project\'s damaged history', cause: e, where: 'mesh.files', scope: this.o.projectId });
+        return false;   // the caller still gets the round's own failure
+      }
+    })().finally(() => { this.repairing = null; });
+    return this.repairing;
+  }
+  private async damaged(cause: unknown): Promise<boolean> {
+    if (await inspectSyncRepo(this.histDir, this.root)) return false;
+    if ((cause as { syncErrorCode?: string } | null)?.syncErrorCode === 'repo-corrupt') return true;
+    if ((await this.sgit.run(['rev-parse', '--git-dir'], { ok: true })).code !== 0) return true;
+    const head = await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true });
+    // WHY the file is looked for: a project that never saved anything has no branch either, and that is not damage
+    if (head.code !== 0) return head.code !== 124 && !!(await this.lstatOrNull(path.join(this.histDir, 'refs', 'heads', 'main')));
+    if ((await this.historyReadable()) === 'broken') return true;
+    return (await this.sgit.run(['diff-index', '--cached', '--quiet', head.out.trim()], { ok: true })).code === 128;
+  }
+  /** The small repair, tried first: empty object files and a garbled index are rebuilt from the folder; the history itself is kept. False: not enough, the history has to be replaced. */
+  private mend(): Promise<boolean> {
+    return this.serial(async () => {
+      await this.storeIdle();
+      deleteZeroByteObjects(this.histDir);
+      // WHY the index goes: it names objects that may just have been removed, and without it the next round reads every file again and stores what is missing
+      await fs.promises.rm(path.join(this.histDir, 'index'), { force: true });
+      this.resetCaches();
+      const head = await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true });
+      if (head.code !== 0 || (await this.historyReadable()) !== 'readable') return false;
+      await this.loadState();
+      await this.sgit.run(['read-tree', head.out.trim()]);
+      // WHY after read-tree: a new index forgets which tracked files are deliberately not written here; without this the next save would record them as deleted
+      await this.syncView(null, head.out.trim());
+      return true;
+    });
+  }
   private repairPostponed = 0; private lastPostponeAt = -Infinity;
   /** GitTransport's repair, then bring the history back. WHY: its second tier moves a broken hidden history aside and starts an EMPTY one, whose
    *  first snapshot would be a new root that shares nothing with the other devices ("diverged"). The carrier repository holds the last head this
    *  device published, so the history is restored from it; the folder is untouched, so anything changed since shows up as an ordinary local edit. */
-  repair(): Promise<import('../../sync-spaces/types').RepairOutcome | void> {
+  repair(): Promise<RepairOutcome | void> {
     return this.serial(async () => {
       // WHY a running gathering of packs finishes first (review): a repair replaces the history's store
       await this.storeIdle();
@@ -1465,14 +1516,17 @@ export class MeshProject {
       await this.checkMr();
       const mrHead = (await this.mgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true })).out.trim();
       // WHY the object check: the quarantine no longer keeps its own copy of our history (it reads it from the history that was just replaced), so the head may be unreachable now
-      if (!SHA.test(mrHead) ? hadPublished : (await this.mgit.run(['cat-file', '-e', `${mrHead}^{commit}`], { ok: true })).code !== 0) {
+      // WHY every object and not only the commit: restoring a history with a hole in it would fail every round again
+      const whole = SHA.test(mrHead) && (await this.mgit.run(['rev-list', '--objects', '--quiet', mrHead], { ok: true })).code === 0;
+      // WHY the peers are asked about too: a start that met the damage has already dropped the carrier's dead references, and with them the other sign that this device had shared a history (found: it stayed "diverged" for good)
+      if (!whole && (hadPublished || SHA.test(mrHead) || Object.keys(this.state.peerHeads).length > 0)) {
         this.log('the carrier copy no longer holds the history; peers will send it again');
         // WHY the re-setup rules (review): the next snapshot is a NEW root that shares nothing with the other devices; without this they would refuse it as "diverged" for good, and so would this device refuse theirs. Joined with no common base nothing is deleted
         // or replaced anywhere. Loud: the list of problems says so until the histories are joined again.
         await this.rejoinNow();
         reportFailure({ what: 'repair a project\'s history (it was rebuilt from the files and is joined with the other devices again)', cause: new Error('history-rebuilt'), where: 'mesh.files', scope: this.o.projectId });
       }
-      else if (SHA.test(mrHead)) {
+      else if (whole) {
         await this.sgit.run(['fetch', '--quiet', this.mrDir, '+refs/heads/main:refs/remotes/mesh/self']);
         await this.sgit.run(['update-ref', 'refs/heads/main', mrHead]);
         await this.sgit.run(['read-tree', mrHead]);
