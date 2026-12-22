@@ -83,6 +83,8 @@ export interface ListInput {
   chat: string; roots: ChatRoot[];
   /** This device's file of the chat (it may have another id than the chat's: a transcript placed beside an older one), or null when not known. */
   file: string | null;
+  /** Helper and report keys this device has taken before. WHY: the notes file that names a YouCoded chat's helpers is only taken when the chat is opened or moved here, and a device that only keeps the files must still be able to list them. */
+  known?: Iterable<string>;
 }
 
 export async function listSide(i: ListInput): Promise<SideList> {
@@ -107,6 +109,12 @@ export async function listSide(i: ListInput): Promise<SideList> {
   // YouCoded's own chats: the notes file of each conversation names its helpers and where each one worked
   let parent: { id: string; folder: string } | null = null;
   for (const id of ids) { const folder = folders.find((f) => fs.existsSync(path.join(f, `${id}.jsonl`)) || fs.existsSync(path.join(f, `${id}.delegations.json`))); if (folder) { parent = { id, folder }; break; } }
+  for (const key of i.known ?? []) {
+    if (!validKey(p.runtime, key)) continue;
+    const [area, name] = key.split('/');
+    if (area !== 'helper' && area !== 'report') continue;
+    for (const f of folders) { await add(out, p.runtime, key, area === 'report' ? path.join(f, 'specialist-reports', name) : path.join(f, name)); if (out.has(key)) break; }
+  }
   if (!parent) return out;
   for (const s of SIDECARS) await add(out, p.runtime, `own/${s}`, path.join(parent.folder, `${parent.id}.${s}`));
   const queue = [parent]; const seen = new Set(ids);
@@ -124,6 +132,11 @@ export async function listSide(i: ListInput): Promise<SideList> {
     }
   }
   return out;
+}
+/** A file that is rewritten as a whole (to-do lists, plans, a YouCoded chat's notes files, a workflow's summary), not only added to. Under the never-overwrite rule a device keeps the first copy it takes,
+ *  so these are taken only when a chat is opened or moved here, when they are current. */
+export function isRewritable(key: string): boolean {
+  return key.startsWith('task/') || key.startsWith('plan/') || key.startsWith('own/') || key.startsWith('side/workflows/') || (key.startsWith('helper/') && key.endsWith('.json'));
 }
 /** A project folder name made from a folder path: one plain name, never a way up or down. */
 export const SAFE_SLUG = (s: string): boolean => s !== '' && s !== '.' && s !== '..' && !/[/\\\0]/.test(s) && Buffer.byteLength(s) <= 255;
