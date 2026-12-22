@@ -5,7 +5,7 @@ import { EventEmitter } from 'events';
 import { log } from './logger';
 import { returnToApp } from './headless/host-bridge';
 // WHY shared: first launch and "Sign in again" must open Claude's login the same way.
-import { openClaudeLogin, NO_LOGIN_LINK_MESSAGE } from './claude-sign-in';
+import { openClaudeLogin, NO_LOGIN_LINK_MESSAGE, SIGN_IN_ENDED_MESSAGE } from './claude-sign-in';
 import { canRunPrograms } from './headless/host-bridge';
 import { claudeBox, claudeBoxSetUp, onClaudeBoxProgress } from './claude-box';
 import {
@@ -465,9 +465,21 @@ export class FirstRunManager extends EventEmitter {
 
     // openClaudeLogin waits for the auth link (or gives up and ends the process). WHY stopOAuth is
     // set before that wait: Cancel must end it, or it holds the callback port a retry needs.
+    let over = false; // this round's wait has its answer: a later exit is only our own kill
     const oauth = await openClaudeLogin(() => {
       const l = startOAuthLogin();
       this.stopOAuth = () => l.kill();
+      // Denied, or the CLI failed, after the browser opened: say so now, not at the time-out. Before the link there is
+      // nothing to say here: the no-link path below reports it.
+      l.onExit?.((code) => {
+        if (code === 0 || !l.url || over || round !== this.authRound) return;
+        this.authRound++; // the status poll below now answers nobody
+        this.stopOAuth = null;
+        returnToApp();
+        this.updateState({ authMode: 'none', lastError: SIGN_IN_ENDED_MESSAGE });
+        this.noteSetupFailure('claudeerror');
+        this.updatePrereq('auth', { status: 'failed', error: SIGN_IN_ENDED_MESSAGE });
+      });
       return l;
     });
     if (round !== this.authRound) { oauth?.kill(); return { url: null }; } // cancelled while waiting
@@ -485,6 +497,7 @@ export class FirstRunManager extends EventEmitter {
 
     // The caller opens the URL; auth completion is polled in the background.
     void pollAuthStatus(CLAUDE_FIRST_RUN_TIMEOUT_MS, 2000).then((success) => {
+      if (round === this.authRound) over = true;
       oauth.kill();
       if (round !== this.authRound) return; // cancelled meanwhile — the buttons are already back
       this.stopOAuth = null;
@@ -503,6 +516,7 @@ export class FirstRunManager extends EventEmitter {
       }
     }).catch((err: unknown) => {
       // The poll itself failed: report the real reason, never an endless spinner or an unhandled rejection.
+      over = true;
       oauth.kill();
       if (round !== this.authRound) return;
       const detail = err instanceof Error ? err.message : String(err);
