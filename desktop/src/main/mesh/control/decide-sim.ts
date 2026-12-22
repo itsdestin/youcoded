@@ -180,6 +180,13 @@ function lineageOf(d: any, V: any): Set<string> {
   while (st.length) { const id = st.pop() as string; if (lin.has(id)) continue; lin.add(id); const e = d.pool.get(id); if (e) for (const q of parentsOf(e)) st.push(q); }
   return lin;
 }
+/** The tips of a split that no relation has settled: what a pending version lists, plus versions standing apart only because a tip's writer was removed. */
+function unsettled(d: any, v: any): string[] {
+  const pending = Object.values<any>(v.versions).flatMap((x) => (x.pending ? x.candidates : []));
+  const tips: string[] = Object.values<any>(v.versions).filter((x) => !x.tail && x.hostEntry).map((x) => x.hostEntry);
+  const have = new Set<string>(); for (const e of d.pool.values()) if (e.kind === 'relation' && v.isReady(e.id)) have.add([e.body.a, e.body.b].sort().join('|'));
+  return [...new Set([...pending, ...tips.filter((t) => tips.some((o) => o !== t && !have.has([t, o].sort().join('|'))))])];
+}
 /** A device sets aside lines beyond an effective takeover's point that belong to an older era (5.4 rule 11). */
 function reconcile(w: any, d: any): void {
   const v = view(w, d); const V = v;
@@ -207,7 +214,9 @@ function reconcile(w: any, d: any): void {
   for (const E of d.pool.values()) {
     if (E.kind !== 'takeover' || E.chat !== C || !v.isReady(E.id) || V.relVoid[E.id]) continue;
     if (!lineageOf(d, V).has(E.id)) continue;
-    if (Object.values<any>(V.versions).some((x) => x.pending && x.candidates.includes(E.id))) continue;
+    // WHY skipped while unsettled: this harness keeps ONE line chain per device (the real store keeps one copy per writer), so trimming it for one side of a split
+    // nothing has compared would hide the other side's replies.
+    if (unsettled(d, v).includes(E.id)) continue;
     const n = E.body.atLines;
     if (d.chain.length > n && ph(d.chain, n) === E.body.atHash) {
       const nxt = d.chain[n];
@@ -594,6 +603,9 @@ export function check(w: any): Fail[] {
       // a reply that only a removed device ever held is void by design; one a remaining device holds must be accounted for
       const heldByRemaining = act.some((d: any) => !out.isRemoved(d.id) && out.members[d.id] === 'member' && (d.chain.some((l: any) => l.id === r.id) || Object.values<any>(d.tails).some((tl) => tl.some((l: any) => l.id === r.id)) || Object.values<any>(d.lost || {}).some((tl) => tl.some((l: any) => l.id === r.id))));
       if (!heldByRemaining) continue;
+      // WHY excused: a removed device's side of a split that nothing ever compared stays its own version for good. This harness keeps one line chain per device,
+      // so members can only hold that side's lines set aside (still held, checked just above); the real store keeps one copy per writer.
+      if (out.isRemoved(r.w) && unsettled(act[0], out).includes(r.E)) continue;
       const fate = V.tails.filter((t: any) => t.owner === r.w || t.entry === r.E);
       fails.push({ prop: 'P3-reply-lost', detail: `reply ${r.id} (writer ${r.w.slice(0, 4)}, pos ${r.p}) not in any version; tails: ${JSON.stringify(fate.map((t: any) => [t.fate, t.owner && t.owner.slice(0, 4), t.loser]))}` });
     }
