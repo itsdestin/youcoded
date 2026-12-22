@@ -11,7 +11,7 @@ import { useEscClose } from '../hooks/use-esc-close';
 import { MicIcon } from './Icons';
 import { PanelIcon } from './panel-icon-button';
 import { SpeakerGlyph } from './media/MediaFileBox';
-import type { VoiceReadiness } from '../../shared/voice-types';
+import { VOICE_NO_SPACE_START, type VoiceReadiness } from '../../shared/voice-types';
 import type { VoiceNotice, VoicePhase } from '../hooks/useVoiceInput';
 
 /**
@@ -248,6 +248,7 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
   // An error while the engine is not yet installed can only be the download (voice-service.ts `download()`):
   // show the offer card with that reason and Retry.
   const downloadFailed = !!error && state === 'needs-download';
+  const diskFull = !!error?.startsWith(VOICE_NO_SPACE_START);
 
   const label = downloadFailed ? 'Voice download failed — see why'
     : error ? 'Voice stopped — see why'
@@ -273,13 +274,13 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
         {/* Written out, not computed from `sizeMb`, so it does not shift when the engine pin moves. */}
         <p className="text-2xs text-fg-muted mt-2">One-time download: about 650 MB.</p>
         {downloadFailed ? (
-          // The computer's own words go under Details; the sentence is fixed.
+          // The computer's own words go under Details and the sentence is fixed, except a full disk, which is ours.
           <div className="mt-3 space-y-2">
             <ErrorState
-              message="The voice download didn't finish."
+              message={diskFull ? error : "The voice download didn't finish."}
               moreActions={[{ label: 'Not now', onClick: () => { onClearError(); setOpen(false); } }]}
               onRetry={onDownload}
-              details={error}
+              details={diskFull ? undefined : error}
             />
           </div>
         ) : (

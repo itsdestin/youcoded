@@ -15,6 +15,7 @@ import * as zlib from 'zlib';
 import * as electron from 'electron';
 import { formatBytes } from '../../shared/format-bytes';
 import type { DigestPin, VoiceArchive } from './voice-pin';
+import { VOICE_NO_SPACE_START } from '../../shared/voice-types';
 import { fetchToFile, type OpenWrite } from '../download-stream';
 import { fileDigest } from '../file-digest';
 import {
@@ -479,7 +480,7 @@ function describeDigest(pin: DigestPin): string {
 
 /** One sentence for both the up-front check and mid-download. */
 function noSpaceMessage(neededBytes: number): string {
-  return `There is not enough free space on this computer for the voice. About ${formatBytes(neededBytes)} is needed.`;
+  return `${VOICE_NO_SPACE_START} on this computer for the voice. About ${formatBytes(neededBytes)} is needed.`;
 }
 function capitalise(s: string): string {
   return s.length > 0 ? s[0].toUpperCase() + s.slice(1) : s;
