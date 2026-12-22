@@ -1,5 +1,4 @@
-// Single entry for the "AI-made" label. Fails soft: any problem returns
-// {labelled:false, reason} and the file on disk is exactly as it was.
+// The "AI-made" label. Fails soft: on any problem the file is left as it was.
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { buildXmp, LabelError, type LabelInfo } from './xmp';
@@ -26,10 +25,10 @@ export async function writeLabel(filePath: string, kind: LabelKind, info: LabelI
     const embed = EMBED[kind];
     if (!embed) return { labelled: false, reason: `unsupported kind ${String(kind)}` };
     const original = await fs.readFile(filePath);
-    // WHY unchanged: a second label would only duplicate the first; the packet is plain ASCII in every container.
+    // Already labelled.
     if (original.includes(ALREADY)) return { labelled: true };
     const labelled = embed(original, xmp);
-    // WHY temp + rename: the rename is atomic, so a crash or full disk can never leave a half-written image.
+    // Temp + rename: never a half-written image.
     tmpPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.label-${process.pid}-${Date.now()}.tmp`);
     await fs.writeFile(tmpPath, labelled, { flag: 'wx' });
     await fs.rename(tmpPath, filePath);

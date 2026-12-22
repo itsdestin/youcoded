@@ -1,6 +1,4 @@
-// Readers that walk a labelled file's structure and return the XMP packet.
-// They throw on any broken structure (bad CRC, wrong length, bad sizes), so a
-// test that reads a file back also proves the writer did not corrupt it.
+// Readers that return the XMP packet and throw on broken structure, so tests also prove the writer did not corrupt the file.
 import * as fs from 'fs/promises';
 import { crc32 } from './xmp';
 import { walkMp4, XMP_UUID } from './mp4';
@@ -118,7 +116,7 @@ export function readLabel(buf: Buffer, kind: LabelKind): string | null {
   }
 }
 
-/** Streaming MP4 reader for big files: header walk plus one read of the label box. */
+/** Header walk plus one read of the label box. */
 export async function readMp4Label(filePath: string): Promise<string | null> {
   const fh = await fs.open(filePath, 'r');
   try {

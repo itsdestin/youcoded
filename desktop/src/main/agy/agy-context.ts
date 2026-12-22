@@ -1,47 +1,23 @@
-// What an ANTIGRAVITY chat was given — the third engine of the "What the assistant was given" panel (claude-code-context.ts is the
-// second; NativeSessionHost.buildSessionContext the first).
-//
-// The same rule as the Claude Code record: say what we actually know, mark the rest as Antigravity's own, never present a guess as a
-// fact. Three sources, kept apart because they are trusted differently:
-//
-//  · What agy TOLD us over ACP (exact): the model family, effort and mode (configOptions), the context window (usage_update.size),
-//    the plan name (session/new _meta.antigravity.tier), its version (initialize agentInfo), and the commands and skills it offers
-//    (available_commands_update). The manager collects these as `AgyLive`.
-//  · What agy LISTS through a documented command (exact): `agy plugin list --json` — plugins, on or off, and what each brings.
-//  · What we READ from the same files agy's documentation says it reads (accurate, not exact): GEMINI.md / AGENTS.md from the chat
-//    folder up to the repository top, `.agents/rules/*.md` that are always on, `~/.gemini/GEMINI.md`, the skills folders and the
-//    `skills.json` files that declare more, the global tool servers and the hooks files of every customization root. `scanAgyDisk`
-//    below; it runs in the session-discovery worker (performance rule 1).
-//
-// What is NOT here and never will be: agy's system prompt, its built-in tool list and its memory (all Google's own; reading them would
-// mean opening agy's private store, which the Terms forbid). Credentials are never touched: the scan opens only the named paths below.
-// Not shown although computable: agy cuts each rules file at 24,000 bytes. The panel's only "shortened" wording blames the model's
-// window, which would name the wrong cause, and agy's `@[label](path)` includes change the size, so the cut is left out.
+// "What the assistant was given" for an Antigravity chat. State only what is known, from three sources: what agy told us over ACP
+// (AgyLive), `agy plugin list --json`, and the files agy documents reading (`scanAgyDisk`, runs in the session-discovery worker).
+// Never agy's system prompt, tools or memory (Terms) or credentials: the scan opens only named paths. agy's 24,000-byte cut of rules
+// files is not shown: the panel's "shortened" wording would blame the wrong thing.
 import fs from 'node:fs';
 const fsp = fs.promises;
 import path from 'node:path';
 import type { SessionContext, SessionContextSkill } from '../../shared/types';
 import type { AcpCommand } from './acp-types';
 
-/**
- * Every location the scan reads, in one table, with the agy version it was checked against (bundled `agy-customizations` docs of
- * 1.6.1, which win where they speak, plus https://antigravity.google/docs/skills.md and https://antigravity.google/docs/cli/commands/context, 2026-12-21). WHY one pinned
- * table: agy updates itself weekly and the doc pages already disagree between versions; a change here must be deliberate (pinned by
- * agy-context.test.ts).
- *  - globalRules: the bundled rules.md names NO every-project file. `~/.gemini/GEMINI.md` is kept because agy's own `/context` page
- *    lists it among the files it loads. Left out: `~/.gemini/AGENTS.md` and `~/.gemini/config/{AGENTS,GEMINI}.md` (one web page
- *    version each), `~/.gemini/config/rules/` and `~/.gemini/antigravity-cli/rules/` (not in the bundled docs).
- *  - `.agents/rules.json`: the bundled SKILL.md names it but documents no format, so it is not read.
- *  - skills.json: documented (json_configs.md) in every `.agents/` folder of the walk and at `~/.gemini/config/skills.json`.
- *  - hooks.json: in each customization root (hooks.md), and the bundled SKILL.md finds those roots by the same walk as the rules,
- *    with `~/.gemini/config/` as the global one.
- */
+/** Every location the scan reads, against agy 1.6.1's bundled docs and antigravity.google/docs (pinned by agy-context.test.ts: agy
+ *  updates weekly, so changes are deliberate). `~/.gemini/GEMINI.md` is listed by agy's `/context` page only. Not read, being
+ *  undocumented or in one doc version only: `~/.gemini/AGENTS.md`, `~/.gemini/config/{AGENTS,GEMINI}.md` and `rules/`,
+ *  `.agents/rules.json`. */
 export const AGY_LOOKUP = {
   checkedAgainst: '1.6.1',
   ruleNames: ['GEMINI.md', 'AGENTS.md'],
-  /** A customization root: the folder that holds rules/, skills/ and hooks.json. agy accepts all four spellings. */
+  /** A customization root holds rules/, skills/ and hooks.json. */
   customizationDirs: ['.agents', '.agent', '_agents', '_agent'],
-  /** The repository top, where the walk up stops (a non-colocated jj repo has only `.jj`). */
+  /** The walk up stops here (a non-colocated jj repo has only `.jj`). */
   repoMarkers: ['.git', '.jj'],
   globalRules: [['.gemini', 'GEMINI.md']],
   skillsJson: 'skills.json',
@@ -57,9 +33,9 @@ export interface AgyPluginInfo { name: string; enabled: boolean; path: string; s
 
 interface AgyDiskSkill { name: string; description?: string; scope: 'global' | 'project'; file: string }
 interface AgyHookFile { path: string; scope: 'global' | 'project'; hooks: Array<{ name: string; enabled: boolean; events: string[] }> }
-/** What the scan found on disk. Paths stay in main: the record carries only what the panel shows. */
+/** Paths stay in main: the record carries only what the panel shows. */
 export interface AgyDisk {
-  /** Broad to narrow (the repository top first, the chat folder last) — the order the panel lists a chain in. */
+  /** Repository top first. */
   projectFiles: string[];
   globalFiles: Array<{ path: string; plugin?: string }>;
   skills: AgyDiskSkill[];
@@ -73,8 +49,7 @@ export interface AgyLive {
   commands?: AcpCommand[];
 }
 
-// WHY all asynchronous although the scan runs in the discovery worker: this file sits under src/main, whose blocking-call list may only
-// shrink (performance rule 1), and an async scan costs the worker nothing.
+// Async although in a worker: src/main's blocking-call list may only shrink.
 const isFile = async (p: string): Promise<boolean> => { try { return (await fsp.stat(p)).isFile(); } catch { return false; /* benign: absent */ } };
 const isPresent = async (p: string): Promise<boolean> => { try { await fsp.lstat(p); return true; } catch { return false; /* benign: absent */ } };
 const listDir = async (p: string): Promise<string[]> => { try { return (await fsp.readdir(p)).sort(); } catch { return []; /* benign: no such folder */ } };
@@ -85,8 +60,7 @@ const filterAsync = async <T>(items: T[], keep: (x: T) => Promise<boolean>): Pro
   return out;
 };
 
-/** The first few KB of a file: enough for its front matter. WHY not the whole file: a rules file or SKILL.md may be large, and only the
- *  header is needed here (the panel reads a body when its row is opened). */
+/** The first few KB, enough for front matter. */
 async function head(file: string, bytes = 8192): Promise<string> {
   let fh: fs.promises.FileHandle | null = null;
   try {
@@ -97,18 +71,14 @@ async function head(file: string, bytes = 8192): Promise<string> {
   } catch { return ''; /* benign: unreadable = no front matter */ } finally { if (fh) await fh.close().catch(() => { /* benign */ }); }
 }
 
-/** One front-matter field, unquoted. Plain YAML scalars only, which is what agy's docs show for these fields. */
+/** One plain YAML scalar from front matter, unquoted. */
 function frontField(text: string, field: string): string | undefined {
   const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1];
   const raw = fm ? new RegExp(`^${field}:[ \\t]*(.+)$`, 'm').exec(fm)?.[1]?.trim() : undefined;
   return raw ? raw.replace(/^(['"])(.*)\1$/, '$2') : undefined;
 }
 
-/**
- * The folders agy reads rules from: the chat folder and each parent, up to and including the repository top. WHY only the chat folder
- * outside a repository: agy documents the walk as "up to the repository root" and nothing for the case without one, so claiming a
- * parent's file would be a guess.
- */
+/** The chat folder and parents up to the repository top. Outside a repository only the chat folder: agy documents no other walk. */
 async function walkUp(cwd: string): Promise<string[]> {
   const dirs: string[] = [];
   let dir = path.resolve(cwd);
@@ -121,7 +91,7 @@ async function walkUp(cwd: string): Promise<string[]> {
   }
 }
 
-/** Whether `file`'s real path lies inside `folder`'s real path (both with links resolved). False when either cannot be resolved. */
+/** By real paths; false when either cannot be resolved. */
 async function insideRealFolder(file: string, folder: string): Promise<boolean> {
   try {
     const [rf, rd] = await Promise.all([fsp.realpath(file), fsp.realpath(folder)]);
@@ -131,8 +101,7 @@ async function insideRealFolder(file: string, folder: string): Promise<boolean> 
 
 async function realOr(p: string): Promise<string> { try { return await fsp.realpath(p); } catch { return p; /* benign: compared by its own name */ } }
 
-/** The `.agents/rules/*.md` of one folder that agy puts in every chat. WHY only `always_on`: `model_decision` gives agy a path and a
- *  description only, `glob` and `manual` load later or never, and a file with no `trigger:` is discarded (rules.md). */
+/** Only `always_on`: other triggers load later or never, and a file without `trigger:` is discarded. */
 async function alwaysOnRules(dir: string): Promise<string[]> {
   const out: string[] = [];
   for (const c of AGY_LOOKUP.customizationDirs) {
@@ -159,24 +128,19 @@ async function hookFile(file: string, scope: 'global' | 'project'): Promise<AgyH
 /** One `entries` item of a skills.json, ready to scan: the folder (scanned one level deep) and which of its items load. */
 interface SkillsEntry { dir: string; keep: (folder: string, full: string) => boolean }
 
-/** json_configs.md's matching for `exclude` and an inherit's `include_only`: a value without `/` is an exact folder name; with `/` it is a
- *  raw suffix of the item's folder path (a leading `/` anchors it on a segment boundary, which a suffix starting with a separator already
- *  is). WHY the value's `/` turned into the system's separator: the docs write paths with `/`, while the scan's paths use `\` on Windows,
- *  where a plain `/` suffix would never match. `sep` is a parameter only so a test can check the Windows form on any computer. */
+/** json_configs.md matching: no `/` = exact folder name; with `/` = raw suffix of the folder path. `/` becomes `sep` for Windows
+ *  (a parameter so tests can check it anywhere). */
 export function skillsItemMatches(value: string, folder: string, full: string, sep: string = path.sep): boolean {
   return value.includes('/') ? full.endsWith(value.split('/').join(sep)) : folder === value;
 }
-/** An entry's `include_only`: an item name, or a subpath under the entry (no leading `/`), matched on a segment boundary. */
+/** `include_only`: an item name or a subpath under the entry, matched on a segment boundary. */
 export function skillsEntryIncludes(value: string, folder: string, full: string, sep: string = path.sep): boolean {
   return value === folder || full.endsWith(sep + value.split('/').join(sep));
 }
 const stringList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0) : []);
 
-/**
- * The folders a skills.json declares (json_configs.md). Path rules: absolute; `~/` from home; anything else from `base` (the folder
- * holding the `.agents` that declares it), falling back to the repository top when nothing is there. `inherits` are followed (at most
- * four deep, never in a circle) and their `include_only`/`exclude` apply on top. A torn or odd file adds nothing.
- */
+/** Folders a skills.json declares. `~/` is home; relative is from `base`, else the repository top. `inherits` go four deep, no cycles.
+ *  A torn file adds nothing. */
 async function skillsJsonEntries(file: string, where: { home: string; base: string | null; repoTop: string | null }, depth = 0, visited = new Set<string>()): Promise<SkillsEntry[]> {
   if (depth > 4 || visited.has(file)) return [];
   visited.add(file);
@@ -196,7 +160,7 @@ async function skillsJsonEntries(file: string, where: { home: string; base: stri
     if (!e || typeof e !== 'object' || typeof (e as { path?: unknown }).path !== 'string') continue;
     const dir = await resolve((e as { path: string }).path);
     if (!dir) continue;
-    // For entries, include_only names items (or subpaths) under the folder; a value starting with `/` or holding `..` is ignored.
+    // include_only values starting with `/` or holding `..` are ignored.
     const only = stringList((e as { include_only?: unknown }).include_only).filter((v) => !v.startsWith('/') && !v.includes('..'));
     const exclude = stringList((e as { exclude?: unknown }).exclude);
     out.push({ dir, keep: (folder, full) => (only.length === 0 || only.some((v) => skillsEntryIncludes(v, folder, full))) && !exclude.some((v) => skillsItemMatches(v, folder, full)) });
@@ -214,14 +178,13 @@ async function skillsJsonEntries(file: string, where: { home: string; base: stri
   return out;
 }
 
-/** Scan the disk the way agy's documentation says agy does. Runs in the session-discovery worker. Never throws for a missing or
- *  unreadable file (each is simply not listed). `plugins` = agy's own list (only enabled ones bring anything). */
+/** Runs in the session-discovery worker. Never throws for an unreadable file. Only enabled plugins count. */
 export async function scanAgyDisk(cwd: string, home: string, plugins: AgyPluginInfo[]): Promise<AgyDisk> {
   const dirs = await walkUp(cwd);
   const seen = new Set<string>();
   const once = async (p: string) => { const r = await realOr(p); if (seen.has(r)) return false; seen.add(r); return true; };
 
-  // Narrow to broad while walking, then reversed: the panel lists a chain top folder first, the chat folder last.
+  // Collected narrow to broad, then reversed.
   const perDir: string[][] = [];
   for (const dir of dirs) perDir.push([...await filterAsync(AGY_LOOKUP.ruleNames.map((n) => path.join(dir, n)), isFile), ...await alwaysOnRules(dir)]);
   const projectFiles = await filterAsync(perDir.reverse().flat(), once);
@@ -232,20 +195,18 @@ export async function scanAgyDisk(cwd: string, home: string, plugins: AgyPluginI
     ...await filterAsync(on.flatMap((p) => p.rules.map((r) => ({ path: path.join(p.path, 'rules', r), plugin: p.name }))), async (f) => await isFile(f.path) && await once(f.path)),
   ];
 
-  // Skills, in agy's own order of precedence (bundled SKILL.md): the walk's folders, then the skills.json of that walk, then the global
-  // folders and enabled plugins, then the global skills.json. A name clash keeps the first, as agy does.
+  // agy's precedence: the walk's folders, its skills.json, global folders and plugins, global skills.json. First name wins.
   const skills: AgyDiskSkill[] = [];
   const names = new Set<string>();
-  // WHY by the name in SKILL.md: agy's name for a skill is its frontmatter `name` (skills.md), which need not match its folder.
+  // agy names a skill by its frontmatter `name`, which need not match the folder.
   const addOne = async (file: string, folder: string, scope: 'global' | 'project', wanted?: ReadonlySet<string>, root?: string) => {
     if (!await isFile(file)) return;
-    // WHY (a folder a skills.json names): such a file can be anywhere a project points, and its text can be read from the panel (also
-    // on a phone). Like Claude Code's skills check, its real path, links resolved, must stay inside the real folder that declared it,
-    // so a SKILL.md that is a link to some other file is not listed (and so never read).
+    // Security: a skills.json folder can be anywhere and its text is readable from the panel (phones too), so a SKILL.md whose real
+    // path leaves the declaring folder is not listed.
     if (root && !await insideRealFolder(file, root)) return;
     const text = await head(file);
     const name = frontField(text, 'name') ?? folder;
-    // A plugin's list may give either the skill's name or its folder (1.6.1's output does not say which), so either one counts.
+    // The plugin list may give a skill's name or its folder.
     if (wanted && !wanted.has(name) && !wanted.has(folder)) return;
     if (names.has(name)) return;
     names.add(name);
@@ -261,15 +222,13 @@ export async function scanAgyDisk(cwd: string, home: string, plugins: AgyPluginI
   const repoTop = dirs[dirs.length - 1];
   for (const dir of dirs) for (const c of AGY_LOOKUP.customizationDirs) await addDir(path.join(dir, c, 'skills'), 'project');
   for (const dir of dirs) {
-    // json_configs.md: skills.json is honoured in every `.agents/` folder between the chat folder and the project root.
     for (const entry of await skillsJsonEntries(path.join(dir, '.agents', AGY_LOOKUP.skillsJson), { home, base: dir, repoTop })) {
       await addDir(entry.dir, 'project', entry.keep, undefined, true);
     }
   }
   for (const parts of AGY_LOOKUP.globalSkillDirs) await addDir(path.join(home, ...parts), 'global');
   for (const p of on) await addDir(path.join(p.path, 'skills'), 'global', undefined, new Set(p.skills));
-  // WHY no base for the global file: json_configs.md resolves a relative path against "the repository root", which says nothing
-  // certain for a file outside every project, so only absolute and `~/` entries of the global file are read.
+  // No base for the global file: "relative to the repository root" means nothing there, so only absolute and `~/` entries load.
   for (const entry of await skillsJsonEntries(path.join(home, ...AGY_LOOKUP.globalSkillsJson), { home, base: null, repoTop: null })) {
     await addDir(entry.dir, 'global', entry.keep, undefined, true);
   }
@@ -281,7 +240,6 @@ export async function scanAgyDisk(cwd: string, home: string, plugins: AgyPluginI
 
   const hookPaths: [string, 'global' | 'project'][] = [
     [path.join(home, ...AGY_LOOKUP.globalHooks), 'global'],
-    // WHY broad to narrow like the rules: hooks.json sits in a customization root, and those are found by the same walk.
     ...[...dirs].reverse().flatMap((dir) => AGY_LOOKUP.customizationDirs.map((c): [string, 'project'] => [path.join(dir, c, 'hooks.json'), 'project'])),
   ];
   const hookFiles: AgyHookFile[] = [];
@@ -292,8 +250,7 @@ export async function scanAgyDisk(cwd: string, home: string, plugins: AgyPluginI
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
-/** `agy plugin list --json` output, or null when it is not the list 1.6.1 printed (an error, another version's shape). Entries
- *  without a name or path are dropped rather than guessed at. */
+/** Null when the output is not 1.6.1's list; entries without name or path are dropped. */
 export function parseAgyPluginList(stdout: string): AgyPluginInfo[] | null {
   let raw: unknown;
   try { raw = JSON.parse(stdout); } catch { return null; /* benign: not JSON = not the list */ }
@@ -304,13 +261,8 @@ export function parseAgyPluginList(stdout: string): AgyPluginInfo[] | null {
   });
 }
 
-/**
- * The record the panel draws. `plugins` null = agy's list could not be had (the panel then leaves the group out rather than say
- * "none"); `appServers` = YouCoded's own tool servers for this chat, which we passed to agy ourselves (exact).
- * Skills: once agy has listed its commands, only the skills agy OFFERS are shown (exact), with the folder they came from taken from
- * the disk; whatever else it offers is its own (built in, or set up somewhere the scan does not look). Before that list arrives the disk
- * scan stands in.
- */
+/** The panel's record. `plugins` null = unknown (omit the group, never say "none"). Once agy lists its commands only the skills it
+ *  OFFERS are shown; until then the disk scan stands in. */
 export function buildAgyContext(disk: AgyDisk, plugins: AgyPluginInfo[] | null, live: AgyLive, appServers: string[]): SessionContext {
   const offered = live.commands ? new Set(live.commands.map((c) => c.name)) : null;
   const onDisk = new Set(disk.skills.map((s) => s.name));
@@ -323,7 +275,7 @@ export function buildAgyContext(disk: AgyDisk, plugins: AgyPluginInfo[] | null, 
     assembledBy: 'antigravity',
     modelLabel: live.model ?? null,
     contextWindowTokens: live.window ?? null,
-    // Google's own; never sent over ACP.
+    // Never sent over ACP.
     systemPrompt: null,
     systemPromptSections: null,
     projectInstructions: nearest ? { path: nearest, truncated: false, note: null } : null,
@@ -331,10 +283,10 @@ export function buildAgyContext(disk: AgyDisk, plugins: AgyPluginInfo[] | null, 
     userInstructions: null,
     globalInstructionFiles: disk.globalFiles.map((f) => ({ path: f.path, truncated: false, ...(f.plugin ? { plugin: f.plugin } : {}) })),
     skills,
-    // agy lists its skills to the model itself (name + description, skills.md).
+    // agy lists its skills to the model itself.
     skillsOffered: true,
     ...(live.commands ? { offeredCommands: live.commands.filter((c) => !onDisk.has(c.name)).map((c) => ({ name: c.name, ...(c.description ? { description: c.description } : {}) })) } : {}),
-    // Not ours to list: agy's built-in tools are its own, and a tool server's tools are known only to agy.
+    // agy's tools are known only to agy.
     tools: null,
     droppedMcpServers: [],
     toolServers: [
@@ -348,8 +300,7 @@ export function buildAgyContext(disk: AgyDisk, plugins: AgyPluginInfo[] | null, 
   };
 }
 
-/** The file behind one of the panel's rows, or null. WHY only from the scan: a row's text may be read on a phone, so the path is never
- *  taken from the request — it must be one this chat's record names. */
+/** The file behind a panel row. Security: a row's text may be read from a phone, so the path comes only from the scan, never the request. */
 export function agyContextFile(disk: AgyDisk, kind: 'project' | 'user' | 'skill', id: string | undefined): string | null {
   if (typeof id !== 'string') return null;
   if (kind === 'project') return disk.projectFiles.includes(id) ? id : null;

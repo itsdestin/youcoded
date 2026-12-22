@@ -1,6 +1,5 @@
-// The private channel the reporter plugin (reporter-plugin.ts) sends to: one local socket for the app, one secret per running `agy`.
-// WHY a socket of its own, not HookRelay's: that one trusts a session id anybody can write. Here a report counts only with the secret
-// given to that one chat's process, so another program on the computer (or another chat) cannot put anything into a chat.
+// The reporter plugin's private channel: one local socket, one secret per running `agy`. Not HookRelay's socket, which trusts a
+// session id anybody can write.
 import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import path from 'node:path';
@@ -10,7 +9,7 @@ import { isRecord } from './acp-types';
 import { REPORT_RUNTIME_ENV, REPORT_SOCKET_ENV, REPORT_TOKEN_ENV } from './reporter-plugin';
 import { failureKind } from './helpers';
 
-/** What one hook run said. `conversation` is the agent it is about, `root` the chat's own Antigravity conversation. */
+/** `conversation` is the agent it is about, `root` the chat's own conversation. */
 export interface AgyReport {
   event: 'PostToolUse' | 'Stop';
   root: string;
@@ -27,7 +26,7 @@ export interface AgyReport {
 /** One chat's line: what its `agy` process must be given, and how to stop listening. */
 export interface AgyReportLine { env: Record<string, string>; close(): void }
 
-/** Far above what the script sends (it shortens long text itself). Past it the sender is cut off, so memory stays bounded. */
+/** The script shortens long text itself; a longer sender is cut off to bound memory. */
 const MAX_LINE_BYTES = 512 * 1024;
 const MAX_CONNECTIONS = 64;
 const SENDER_IDLE_MS = 5000;
@@ -53,7 +52,7 @@ function asReport(m: Record<string, unknown>): AgyReport | null {
 
 export class AgyReportChannel {
   private readonly lines = new Map<string, (report: AgyReport) => void>();
-  // WHY all kept: closing a Unix socket server deletes whatever file is at its path, which would be its replacement's (socket-repair.ts).
+  // All kept: closing a Unix socket server deletes whatever file is at its path, even a replacement's.
   private readonly servers: net.Server[] = [];
   private listening: Promise<void> = Promise.resolve();
   private stopped = false;
@@ -61,10 +60,9 @@ export class AgyReportChannel {
   constructor(private readonly socketPath: string = reportSocketPath(), private readonly runtime: string = process.execPath,
     private readonly log?: (message: string, data?: Record<string, unknown>) => void) {}
 
-  /** Open a line for one `agy` process. Null when there is no safe place to listen: the chat then runs without reports. */
+  /** Null = no safe place to listen: the chat runs without reports. */
   async open(onReport: (report: AgyReport) => void): Promise<AgyReportLine | null> {
-    // WHY at every chat start: it starts the listener the first time, and puts the socket file back if something cleaned it away.
-    // WHY the catch: one failure must not stop every later chat from trying again.
+    // At every chat start: recreates a cleaned-away socket file. One failure must not stop later chats.
     this.listening = this.listening.then(() => this.listen()).catch((error) => { this.log?.('antigravity reports: could not listen', { error: failureKind(error) }); });
     await this.listening;
     if (this.stopped || !this.servers.length) return null;
@@ -124,12 +122,12 @@ export class AgyReportChannel {
     const onReport = this.lines.get(message.token);
     const report = onReport && asReport(message);
     if (!report) return;
-    // WHY caught: this runs inside a socket's event, where a fault in drawing one report would otherwise reach the whole app.
+    // A throw inside a socket event would reach the whole app.
     try { onReport(report); } catch (error) { this.log?.('an antigravity report could not be used', { error: failureKind(error) }); }
   }
 }
 
-/** Beside the app's hook socket, in the folder only this user can enter. WHY random: nothing can be waiting at the name already. */
+/** In the user-only folder of the hook socket. */
 function reportSocketPath(): string {
   const name = `agy-reports-${process.pid}-${randomBytes(4).toString('hex')}`;
   return process.platform === 'win32' ? `\\\\.\\pipe\\youcoded-${name}` : path.join(path.dirname(hookPipeName()), `${name}.sock`);

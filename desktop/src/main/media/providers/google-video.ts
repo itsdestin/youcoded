@@ -1,17 +1,6 @@
-// Google video via Gemini Omni on the Interactions API.
-// Docs: https://aistudio.google.com/docs/omni (read 2026-12-13):
-//  - The documented flow is SYNCHRONOUS ("set background=false ... stream=false for synchronous unary
-//    generation"); the clip comes back in the creation reply. Omni is not documented as running in the
-//    background, so we do not use background mode.
-//  - `response_format {type:'video', delivery:'uri', aspect_ratio, resolution, duration:'8s'}` returns a
-//    Google-hosted file link for clips over 4 MB; it needs store=true.
-//  - "The uri field is only guaranteed to be present in the initial creation response or SSE stream"; a later
-//    GET /v1beta/interactions/{id} returns the clip INLINE as base64 `data` instead. So the creation reply's
-//    link is captured into the job (`videoUri`).
-//  - The linked file is polled until state ACTIVE (FAILED = generation failed), then downloaded from
-//    files/{id}:download?alt=media.
-// WHY Omni and not Veo: https://aistudio.google.com/docs/video says the Gemini API's Veo models were shut down
-// 2026-10-22 and points to gemini-omni-1.2-flash.
+// Google video via Gemini Omni (aistudio.google.com/docs/omni; Veo is shut down). Synchronous Interactions call with
+// delivery:'uri' (needs store=true). The file link is guaranteed only in the creation reply, so it is kept as `videoUri`; poll
+// the file until ACTIVE, then download files/{id}:download?alt=media.
 import { MediaProviderError } from '../errors';
 import { computeVideoCost } from '../catalog';
 import type { VideoJob, VideoPollOptions, VideoPollResult, VideoStartRequest } from '../types';
@@ -24,7 +13,6 @@ const INTERACTIONS = `${BASE}/interactions`;
 const headers = (key: string) => ({ 'x-goog-api-key': key });
 const describeErrors = (parsed: any, key: string) => redact(parsed?.errors ? `errors: ${JSON.stringify(parsed.errors)}`.slice(0, 600) : `status: ${parsed?.status ?? 'none'}`, key);
 
-/** The video part of an interaction reply, if any. */
 function findVideo(parsed: any): { uri?: string; data?: string } | null {
   let found: { uri?: string; data?: string } | null = null;
   for (const step of Array.isArray(parsed?.steps) ? parsed.steps : []) {
@@ -42,10 +30,9 @@ export async function startVideo(req: VideoStartRequest): Promise<VideoJob> {
     headers: { ...headers(req.key), 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: req.model, input: req.prompt,
-      // WHY store:true (PRIVACY NOTE): the file link only works for a stored interaction, so Google keeps this
-      // prompt and clip on its side for its own retention period, unlike speech, which sends store:false.
+      // PRIVACY: the link needs a stored interaction, so Google keeps the prompt and clip.
       background: false, stream: false, store: true,
-      // WHY 720p: the pinned price is Omni's 720p rate.
+      // 720p is the priced rate.
       response_format: { type: 'video', delivery: 'uri', aspect_ratio: req.aspect, resolution: '720p', duration: `${req.durationSec}s` },
     }),
     signal: req.signal,
@@ -66,12 +53,12 @@ const jobUrl = (job: VideoJob) => `${INTERACTIONS}/${encodeURIComponent(job.jobI
 
 function completed(job: VideoJob): VideoPollResult {
   const c = computeVideoCost(job.model, job.durationSec);
-  // WHY computed + approximate: the reply carries no dollars, and the page's rate is "about $0.07/s".
+  // No dollars in the reply; Google's rate is "about".
   return { state: 'completed', ...(c !== undefined ? { costUsd: c, costComputed: true, approximate: true } : {}) };
 }
 
 export async function pollVideo(job: VideoJob, o: VideoPollOptions): Promise<VideoPollResult> {
-  // With a file link the FILE's state is the truth (ACTIVE = downloadable); otherwise the interaction's.
+  // With a file link the file's state is the truth.
   const id = job.videoUri ? fileId(job.videoUri) : undefined;
   const url = id ? `${BASE}/files/${encodeURIComponent(id)}` : jobUrl(job);
   let status: number; let text: string;
@@ -108,10 +95,7 @@ export async function downloadVideo(job: VideoJob, destPath: string, o: VideoPol
   const f = o.fetch ?? fetch;
   if (job.videoUri) return downloadToFile(f, job.videoUri, headers(o.key), destPath, o.key, o.signal, GOOGLE_VIDEO_HOSTS);
 
-  // No file link was captured (the reply came back without one). The documented GET then returns the clip
-  // INLINE as base64 inside one JSON reply. LEAST-BAD FALLBACK: the JSON reply cannot be streamed apart, so the
-  // whole clip is held in memory once (the reply text, then the decoded bytes) before one async write. The
-  // service says inline delivery is for clips under ~4 MB, so this stays small; it is never the normal path.
+  // No link: the GET returns the clip inline as base64, held in memory once. Small (<4 MB) and not the normal path.
   const { status, text } = await sendOnce(f, jobUrl(job), { method: 'GET', headers: headers(o.key), signal: o.signal }, o.key);
   const parsed = tryJson(text);
   if (status < 200 || status >= 300) throw new MediaProviderError('unknown', `The service returned an error (HTTP ${status}).`, describeFailure(status, text, parsed, o.key));

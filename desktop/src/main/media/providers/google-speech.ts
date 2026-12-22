@@ -1,10 +1,5 @@
-// Google Gemini speech via the Interactions API.
-// Docs: https://aistudio.google.com/docs/speech-generation — gemini-3.8-flash-tts takes
-// `response_format {type:'audio', mime_type, sample_rate}` and `generation_config.speech_config [{voice}]`;
-// audio comes back base64 in steps[].content[].data. We ask for audio/wav (the documented default, 24 kHz 16-bit
-// mono) because the AI label is written into WAV; if the service sends raw PCM anyway it is wrapped with
-// pcmToWav (design §2). A WAV is never wrapped twice.
-// WHY not generateContent as the design says: the current docs describe only Interactions for the 3.8 models.
+// Gemini speech via the Interactions API (the 3.8 models document no generateContent): aistudio.google.com/docs/speech-generation.
+// Asks for WAV (the AI label goes in WAV); raw PCM is wrapped.
 import { MediaProviderError } from '../errors';
 import { computeSpeechCost } from '../catalog';
 import { pcmToWav } from '../label';
@@ -14,7 +9,7 @@ import { failureStatus, fromBase64, parseWav, mapGoogleFailure, redact, sendOnce
 const GOOGLE_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 const SAMPLE_RATE = 24000;
 
-/** Find the audio part the service returned (base64 + its stated mime type). */
+/** Base64 audio and its mime type. */
 function findAudio(parsed: any): { data: string; mime: string } | null {
   for (const step of Array.isArray(parsed?.steps) ? parsed.steps : []) {
     if (step?.type !== 'model_output') continue;
@@ -28,11 +23,11 @@ function findAudio(parsed: any): { data: string; mime: string } | null {
 export async function makeSound(req: SoundRequest): Promise<SoundResult> {
   const { status, text } = await sendOnce(req.fetch ?? fetch, GOOGLE_INTERACTIONS_URL, {
     method: 'POST',
-    // WHY header, not ?key=: keeps the key out of URLs that might be logged.
+    // Header, not ?key=, so the key stays out of logged URLs.
     headers: { 'x-goog-api-key': req.key, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: req.model, input: req.text,
-      // WHY store:false: nothing here needs the interaction kept on Google's side.
+      // Google need not keep it.
       store: false,
       generation_config: { speech_config: [{ voice: req.voice }] },
       response_format: { type: 'audio', mime_type: 'audio/wav', sample_rate: SAMPLE_RATE },
@@ -45,7 +40,7 @@ export async function makeSound(req: SoundRequest): Promise<SoundResult> {
   const failed = failureStatus(status, parsed, !!audio);
   if (failed !== null) throw mapGoogleFailure(failed, text, parsed, req.key);
   if (!parsed || typeof parsed !== 'object') throw unreadableReply('audio', 'Reply was not JSON', text, req.key);
-  // WHY: a failed interaction answers HTTP 200 with status 'failed' and its reasons in `errors`.
+  // A failed interaction answers 200 with `errors`.
   if (!audio) {
     const bits = [`status: ${parsed.status ?? 'none'}`];
     if (parsed.errors) bits.push(`errors: ${JSON.stringify(parsed.errors)}`.slice(0, 600));
@@ -58,10 +53,10 @@ export async function makeSound(req: SoundRequest): Promise<SoundResult> {
   let wav: Buffer; let durationSec: number;
   const info = parseWav(buf);
   if (info) {
-    // WHY parse the chunks: the header is not always 44 bytes, so length comes from `fmt `/`data`, not offsets.
+    // The header is not always 44 bytes.
     wav = buf; durationSec = info.durationSec;
   } else {
-    // PCM fallback. WHY the mime check: only wrap what the service says is 16-bit PCM at the rate we assume.
+    // Wrap only PCM at the rate we assume.
     const rate = /rate=(\d+)/i.exec(audio.mime)?.[1];
     if (audio.mime && !/l16|pcm/i.test(audio.mime)) throw unreadableReply('audio', `Unexpected audio type ${audio.mime}`, text.length > 400 ? '' : text, req.key);
     const sr = rate ? Number(rate) : SAMPLE_RATE;
@@ -71,7 +66,7 @@ export async function makeSound(req: SoundRequest): Promise<SoundResult> {
   return {
     bytes: new Uint8Array(wav.buffer, wav.byteOffset, wav.byteLength),
     mime: 'audio/wav', durationSec,
-    // WHY computed: the reply carries no dollars; exact audio length x the pinned token rate.
+    // No price in the reply.
     costUsd: computeSpeechCost('google', req.text.length, durationSec, req.now), costComputed: true, approximate: false,
   };
 }

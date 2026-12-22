@@ -1,22 +1,19 @@
-// Could this command touch Antigravity's own settings folders (its permissions, hooks and connected servers)? Asked before an
-// "Always allow" is offered or used: such a command could switch off the asking itself, so it always gets a card.
-// The words are read by the shared tokenizer, so quotes and backslashes cannot hide a name. Where the words cannot be known for certain
-// (a variable, a substitution, a brace list, an unfinished quote) the answer is yes.
-// WHAT it is not: a sandbox. A command that names nothing (`cp -r evil/. ~`), a program that builds a name itself (`python -c`, `find`,
-// `printf … | xargs`), or a wildcard that happens to pass through a link is not seen here.
+// Could this command touch agy's settings folders (permissions, hooks, servers)? If so it always gets a card and never "Always
+// allow": it could switch off the asking. Anything not knowable for certain counts as yes.
+// NOT a sandbox: `cp -r evil/. ~`, names built by a program, or a wildcard through a link are not seen.
 import os from 'node:os';
 import path from 'node:path';
 import { realpathNearestSync } from '../harness/tools/guards';
 import { baseName, expandHome, inlineShellScript, tokenize, type Word } from '../../shared/shell-words';
 
 const FOLDERS = ['.gemini', '.agent', '.agents', '.antigravity'];
-// WHY `.agents.md` is not one of them but `.gemini./` is: Windows drops a trailing dot from a folder's name.
+// Windows drops a trailing dot from a folder name, so `.gemini./` counts; `.agents.md` does not.
 const NAMED = /(?:^|[^\w.-])\.(?:gemini|agents?|antigravity)(?![\w-]|\.\w)/i;
 
-/** A path or text that spells one of the folders. WHY normalised: macOS and Windows treat look-alike and invisible letters as the same name. */
+/** Normalised: macOS and Windows treat look-alike and invisible letters as the same name. */
 export const namesAgySettings = (text: string): boolean => NAMED.test(text) || NAMED.test(text.normalize('NFKC').replace(/\p{Cf}/gu, ''));
 
-/** The command with every quoted or escaped part replaced by `x`, or null when its quoting cannot be read with certainty. */
+/** Quoted and escaped parts become `x`; null when the quoting cannot be read for certain. */
 function outsideQuotes(command: string, windows: boolean): string | null {
   let out = '';
   for (let i = 0; i < command.length; i++) {
@@ -43,20 +40,17 @@ function outsideQuotes(command: string, windows: boolean): string | null {
   return out;
 }
 
-/** How much one command has been read. WHY counted: this runs in the app's main process, so a slow command stops every chat and window. */
+/** Counted because this blocks the main process. `used`: names whose value the reading relied on. */
 export interface Work { steps: number; lookups: number; /** Names whose value the reading relied on, in the command or in a script inside it. */ used: Set<string> }
 export const newWork = (): Work => ({ steps: 0, lookups: 0, used: new Set() });
-/** A longer command is not read at all and always gets a card, without Always allow. The limits below add up to at most this much work. */
+/** A longer command always gets a card. The limits below bound the work. */
 export const MAX_READ = 2000;
-/** Places looked up on disk for one command. WHY a limit: each lookup waits for the disk. */
+/** Disk lookups per command. */
 export const MAX_LOOKUPS = 150;
-/** WHY: `eval eval eval …` is read again from every word on. */
+/** `eval eval eval …` rereads from every word. */
 export const MAX_STEPS = 40 * MAX_READ;
 
-/**
- * Can the wildcard text from `start` to the end of its path part spell one of the folders? Walks it once, keeping which lengths of the name
- * are matched so far. WHY not a regular expression: `**********` takes one exponentially longer with every star.
- */
+/** Can the wildcard text from `start` spell a folder name? Not a regex: many stars take exponential time. */
 function canSpell(value: string, start: number, glob: boolean[], strict: boolean, work: Work): boolean {
   return FOLDERS.some((folder) => {
     let matched = new Set([0]);
@@ -74,7 +68,6 @@ function canSpell(value: string, start: number, glob: boolean[], strict: boolean
   });
 }
 
-/** Could an unquoted wildcard in this word spell one of the folders? */
 function wildcardCouldName(word: Word, strict: boolean, work: Work): boolean {
   const { value, glob } = word;
   let start = 0; // where the name being read began
@@ -82,8 +75,7 @@ function wildcardCouldName(word: Word, strict: boolean, work: Work): boolean {
   for (let i = 0; i < value.length; i++) {
     work.steps++;
     if (glob[i]) {
-      // WHY the dot: bash only lets a wildcard match a dot name when the dot itself is typed. PowerShell does not need it.
-      // WHY a run of stars tried once: the second star of a run can spell nothing the first could not.
+      // bash matches a dot name only when the dot is typed (PowerShell differs). A run of stars is tried once.
       const repeated = value[i] === '*' && i > 0 && glob[i - 1] && value[i - 1] === '*';
       if (!tried && !(repeated && start === i) && (strict || value[start] === '.') && canSpell(value, start, glob, strict, work)) return true;
       tried = true;
@@ -94,10 +86,10 @@ function wildcardCouldName(word: Word, strict: boolean, work: Work): boolean {
 }
 
 const HOME_ONLY = { posix: /^(?:\$HOME|\$\{HOME\})(?=$|\/)/, strict: /^(?:\$HOME|\$\{HOME\}|\$env:USERPROFILE|\$env:HOME)(?=$|[\\/])/ };
-/** Text whose value is known: the folder the command is in, and a number. WHY only these spellings, and only before `/`, `:` or the end: `$(pwd)ini` would write a new name. */
+/** Only these spellings, before `/`, `:` or the end: `$(pwd)ini` would make a new name. */
 const HERE = /(?:\$PWD|\$\(pwd\))(?=$|[/:])/g;
 
-/** Every variable and substitution in the word is one whose value is known. Adds the names it relied on to `used`. */
+/** Every variable and substitution has a known value. */
 function allKnown(word: Word, cwd: string, strict: boolean, used: Set<string>): boolean {
   const { value } = word;
   return [...word.vars, ...word.subs].every(({ start, end }) => {
@@ -110,7 +102,7 @@ function allKnown(word: Word, cwd: string, strict: boolean, used: Set<string>): 
   });
 }
 
-/** Does the command name HOME, PWD or pwd other than to read it? Then its value may have been changed (`printf -v PWD …`). */
+/** HOME/PWD possibly reassigned (`printf -v PWD …`). */
 function mayRedefine(words: Word[], used: Set<string>): boolean {
   return words.some((word) => {
     const rest = word.value.replace(/\$\(pwd\)|\$(?:env:)?\w+|\$\{HOME\}/g, ' ');
@@ -119,7 +111,7 @@ function mayRedefine(words: Word[], used: Set<string>): boolean {
 }
 
 export function mayTouchAgySettings(command: string, cwd: string, strict: boolean, work: Work = newWork(), depth = 0): boolean {
-  // The blank run: it was refused while the shared checks were slow on one, and what asks must not start running by itself.
+  // Long blank runs are slow to check, so they always ask.
   if (command.length > MAX_READ || /\s{50}/.test(command)) return true;
   work.steps += command.length;
   if (work.steps > MAX_STEPS) return true;
@@ -136,7 +128,7 @@ export function mayTouchAgySettings(command: string, cwd: string, strict: boolea
   if (/[?*+@!]\(/.test(plain) || /dotglob|extglob|GLOBIGNORE/.test(command)) return true; // wider wildcards than the ones read below
   if (strict && (/[(^]/.test(plain) || /%\w+%|~\d/.test(command))) return true; // code in brackets, and Windows' short names
 
-  // On Windows a wildcard inside quotes counts too (shell-words.ts openQuotedPaths): that reading holds every word of the plain one.
+  // On Windows quoted wildcards count too.
   const { tokens } = tokenize(command, !windows, windows ? 'powershell' : 'plain');
   const words = tokens.filter((t): t is Word => t.op === undefined);
   const folders = [cwd]; // where a path in the command may start from

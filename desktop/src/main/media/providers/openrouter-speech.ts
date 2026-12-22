@@ -1,8 +1,5 @@
-// OpenRouter speech via POST /api/v1/audio/speech, WAV out (Gemini TTS is the one family that can answer WAV).
-// Docs: https://openrouter.ai/docs/guides/overview/multimodal/tts (read 2026-12-13): OpenAI-Audio-Speech compatible; body
-// {model, input, voice, response_format}; the reply is RAW audio bytes (not JSON), with the generation id in the X-Generation-Id header.
-// WHY wav, as with the OpenAI client: a WAV states its own length exactly, so the price can be worked out from the real length and the
-// AI label can be written into WAV (design §7). `pcm` is the service default, so wav must be asked for.
+// OpenRouter speech (/api/v1/audio/speech): OpenAI-compatible, reply is raw audio. Ask for WAV (default is pcm): it states its
+// length and takes the AI label.
 import { computeSpeechCost } from '../catalog';
 import type { SoundRequest, SoundResult } from '../types';
 import { failureStatus, mapOpenRouterFailure, parseWav, sendOnceBytes, tryJson, unreadableReply } from './common';
@@ -17,20 +14,19 @@ export async function makeSound(req: SoundRequest): Promise<SoundResult> {
     signal: req.signal,
   }, req.key);
 
-  // WHY a JSON body is looked at even on 200: OpenRouter can answer 200 with the real status inside an `error` object, and a success body is audio, never JSON.
+  // A 200 can carry an `error` object; a success body is never JSON.
   const jsonBody = status >= 200 && status < 300 ? (bytes[0] === 0x7b ? bytes.toString('utf8') : '') : text;
   const parsed = jsonBody ? tryJson(jsonBody) : undefined;
   const failed = failureStatus(status, parsed, status >= 200 && status < 300 && !parsed?.error);
   if (failed !== null) throw mapOpenRouterFailure(failed, jsonBody, parsed, req.key);
 
-  // WHY parse: an empty 200, or any non-WAV body, is not audio we can play or price, and the money may be spent.
+  // A non-WAV 200 is not usable, and the money may be spent.
   const info = parseWav(bytes);
   if (!info || info.dataBytes === 0) throw unreadableReply('audio', bytes.length === 0 ? 'The reply was empty' : 'The reply was not a WAV file', bytes[0] === 0x7b ? bytes.toString('utf8') : '', req.key);
   return {
     bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength),
     mime: 'audio/wav', durationSec: info.durationSec,
-    // WHY approximate and NOT computed: the reply carries no dollars (only a generation id), and OpenRouter's own date for the Gemini price
-    // change is not stated, so the Google rates (length exact, rate pinned) are shown as "about", never as OpenRouter's stated figure.
+    // Approximate: no dollars in the reply, so Google's pinned rate is shown as "about".
     costUsd: computeSpeechCost('google', req.text.length, info.durationSec, req.now), costComputed: false, approximate: true,
   };
 }

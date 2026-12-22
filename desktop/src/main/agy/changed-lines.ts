@@ -1,29 +1,25 @@
-// Which lines a finished edit changed. Antigravity sends the whole file before and after; the card and the chat's count of changed lines
-// must hold only the difference. Pure.
+// The changed lines of a finished edit (agy sends whole files before and after). Pure.
 import { toHunksWithin } from '../harness/tools/edit';
 import type { StructuredPatchHunk } from '../../shared/types';
 
-/** WHY limits, counted in steps: this runs in the app's main process, where every chat waits for it. (The app's comparison worker belongs
- *  to the window and draws cards; the count is needed here, in order with the chat's other events.) With all three at their limit it takes
- *  about a fifth of a second (measured). Past any of them the answer is "large change": never a guess. */
+/** Limits in diff steps because this blocks the main process (about 0.2 s at all three). Past them: "large change". */
 const LIMITS = { changed: 2_000, compared: 1_000_000 };
 const MAX_CHARS = 4_000_000;
-/** Unchanged lines kept on each side, as many as the app's own edits keep. */
+/** Unchanged lines kept each side, as the app's own edits do. */
 const AROUND = 4;
-/** Says only that the change was too large to compare. No lines, so nothing is counted; the card then shows the call's own text. */
+/** No lines, so nothing is counted; the card shows the call's own text. */
 const LARGE: StructuredPatchHunk = { oldStart: 0, oldLines: 0, newStart: 0, newLines: 0, lines: [], tooLarge: true };
 
-/** WHY both line endings read the same, as in the app's own edits: otherwise one changed line in a Windows file marks every line. */
+/** Line endings read the same, or one change in a Windows file marks every line. */
 const plain = (text: string): string => {
   const lf = text.includes('\r') ? text.replace(/\r\n/g, '\n') : text;
   return lf === '' || lf.endsWith('\n') ? lf : `${lf}\n`; // a missing last line break is not a change worth a row
 };
 
-/** The changed lines with a few around them. No `before` = a new file, all of it added. */
+/** No `before` = a new file. */
 export function changedLines(before: string | undefined, after: string, file: string): StructuredPatchHunk[] {
   const [from, to] = [plain(before ?? ''), plain(after)];
   if (from === to) return [];
-  // WHY the identical start and end go first: what is left is usually a few lines, however long the file is.
   const start = sameStart(from, to);
   const end = sameEnd(from, to, start);
   const [fromEnd, toEnd] = [from.length - end, to.length - end];
@@ -42,7 +38,7 @@ export function changedLines(before: string | undefined, after: string, file: st
 }
 
 const BLOCK = 4_096;
-/** Where the first line that differs begins; the same place in both. WHY in blocks: comparing two slices is many times faster than two letters at a time. */
+/** In blocks: comparing slices is much faster than letter by letter. */
 function sameStart(a: string, b: string): number {
   const most = Math.min(a.length, b.length);
   let at = 0;
@@ -51,7 +47,7 @@ function sameStart(a: string, b: string): number {
   return at && a.lastIndexOf('\n', at - 1) + 1;
 }
 
-/** How long the identical end is, in whole lines, never reaching back past `start`. */
+/** Length of the identical end in whole lines, never reaching back past `start`. */
 function sameEnd(a: string, b: string, start: number): number {
   const most = Math.min(a.length, b.length) - start;
   let n = 0;
