@@ -177,7 +177,7 @@ describe('listNativeComments — fallback (no projectRoot) source-file gate (pos
 // T11: the docx mutation dispatch functions get the SAME containment/
 // untracked-source gate as listNativeComments, before ever reaching
 // docx-comments.ts's write module.
-describe('addNativeDocxComment / replyToNativeDocxComment / etc. — gated the same way listNativeComments is', () => {
+describe('Word changes are gated the same way listNativeComments is', () => {
   it('adds a real comment through the containment-checked path inside a project', async () => {
     await fs.promises.mkdir(path.join(root, 'docs'), { recursive: true });
     const target = path.join(root, 'docs', 'launch-brief.docx');
@@ -234,7 +234,7 @@ describe('addNativeDocxComment / replyToNativeDocxComment / etc. — gated the s
 // T13: the xlsx mutation dispatch functions get the SAME containment/
 // untracked-source gate as listNativeComments/docx's own write dispatch,
 // before ever reaching xlsx-comments.ts's write module.
-describe('addNativeXlsxComment / replyToNativeXlsxComment / etc. — gated the same way listNativeComments is', () => {
+describe('Excel changes are gated the same way listNativeComments is', () => {
   it('adds a real comment through the containment-checked path inside a project', async () => {
     await fs.promises.mkdir(path.join(root, 'reports'), { recursive: true });
     const target = path.join(root, 'reports', 'q3-sales-by-rep.xlsx');
