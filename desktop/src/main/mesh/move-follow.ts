@@ -26,6 +26,8 @@ export interface HandOverDeps {
   /** Show the chat, in that window, as a chat another device runs. True when it opened. */
   /** `endedSessionId`: the old tab this device just ended (so the window can carry its typed text to the new tab). */
   openWatch(chat: string, windowId: number | null, endedSessionId?: string): Promise<boolean>;
+  /** After a `false` from openWatch: is it still trying (the other device cannot be reached just now)? */
+  openPending?(chat: string): boolean;
   /** Chats this device's own window is moving away itself right now. */
   /** This device is moving the chat itself and has no answer yet. */
   moving?(chat: string): boolean;
@@ -118,7 +120,7 @@ export class HandOver {
         // The window that made the move opens the other device's copy itself.
         if (this.#d.initiated(chat)) this.#d.log?.('handover-watch-left-to-window', { chat: shortChat(chat) });
         else if (await this.#d.openWatch(chat, windowId, endedId)) this.#d.log?.('handover-watch-opened', { chat: shortChat(chat), to: to.slice(0, 8) });
-        else this.#d.log?.('handover-open-failed');
+        else this.#d.log?.(this.#d.openPending?.(chat) ? 'handover-open-waiting' : 'handover-open-failed');
       }
       await fs.promises.rm(file(this.#d, chat), { force: true });
       await this.#d.moved?.(chat);

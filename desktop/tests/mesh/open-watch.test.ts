@@ -140,6 +140,17 @@ describe('WatchOpens: the pending open of a chat that moved away', () => {
     const tick = async () => { sleeps.shift()?.fire(); await settle(); };
     return { w, st, sleeps, swaps, asks, settle, tick };
   };
+  it('says it is still trying, not that it failed, and logs the late opening (a connection cut just after a move)', async () => {
+    const lines: string[] = []; const sleeps: Array<() => void> = [];
+    let reply: { ok: true } | { ok: false; reason: string } = { ok: false, reason: 'device-offline' };
+    const w = new WatchOpens({ paired: async () => true, open: async () => reply, swap: () => undefined, runsHere: () => false, finished: () => false, after: (_ms, fn) => { sleeps.push(fn); return { cancel: () => undefined }; }, log: (e) => lines.push(e) });
+    const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
+    expect(await w.open('c', 3, 'old')).toBe(false);
+    expect(w.pending('c')).toBe(true);
+    reply = { ok: true }; sleeps.shift()!(); await settle();
+    expect(lines).toContain('handover-watch-opened');
+    expect(w.pending('c')).toBe(false);
+  });
   it('answers the hand-over at once when unreachable, keeps asking more and more slowly, and swaps the tab when it opens', async () => {
     const r = rig();
     expect(await r.w.open('c', 3, 'old')).toBe(false);          // the hand-over is not held up

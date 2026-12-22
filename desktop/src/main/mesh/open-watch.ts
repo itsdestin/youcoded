@@ -73,14 +73,14 @@ export class WatchOpens {
     const over = (): boolean => this.d.finished() || w.cancelled || this.d.runsHere(chat);
     let answer!: (ok: boolean) => void;
     w.run = new Promise<boolean>((res) => { answer = res; });
-    let pause = PAUSE_MS; let lastRefusal = 'none';
+    let pause = PAUSE_MS; let lastRefusal = 'none'; let toldEarly = false;
     void openWatchRetrying(
       // WHY asked here each time: a removed device never comes back on, so "off" would be waited out for ever
       async () => { const r = (await this.d.paired(chat)) ? await this.d.open(chat, windowId, endedSessionId, () => !over()) : { ok: false as const, reason: 'unpaired' }; if (r && !r.ok) lastRefusal = r.reason; return r; },
       (reason) => new Promise<void>((res) => {
         const slow = !!reason && UNREACHABLE.has(reason);
         const ms = slow ? pause : PAUSE_MS;
-        if (slow) { pause = Math.min(pause * 2, UNREACHABLE_PAUSE_MAX_MS); answer(false); }
+        if (slow) { pause = Math.min(pause * 2, UNREACHABLE_PAUSE_MAX_MS); toldEarly = true; answer(false); }
         const timer = this.d.after(ms, () => done());
         const done = (): void => { w.wake = null; timer.cancel(); res(); };
         w.wake = done;
@@ -90,12 +90,17 @@ export class WatchOpens {
       (reason, attempt) => this.d.log('handover-open-retry', { reason, attempt }),
     ).then((ok) => {
       w.done = true;
+      // WHY logged here: the hand-over was already answered, so nobody else records that the tab did open (run 19r, an 8 s cut)
+      if (ok && toldEarly) this.d.log('handover-watch-opened', { late: 'yes' });
       // WHY the entry stays after a refusal: the old tab is still there, and `shownHere` must still be able to replace it
       if (!ok && !over()) this.d.log('handover-open-refused', { reason: lastRefusal });
       answer(ok);
     }, () => { w.done = true; this.d.log('handover-open-threw'); answer(false); /* benign: the old tab stays and says the chat moved, with its own button to open it */ });
     return w.run;
   }
+
+  /** Is an automatic open of this chat still asking? */
+  pending(chat: string): boolean { const w = this.#by.get(chat); return !!w && !w.done && !w.cancelled; }
 
   /** A tab of `chat` is on screen by another route (opened from a list or the old tab's button, or the chat runs here again): the pending open stops and the old tab gives way to it. */
   shownHere(chat: string, sessionId: string): void {
