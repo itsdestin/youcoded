@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { agyErrorCopy, agyNoticeText } from '../../utils/agy-error-copy';
 import { withReason } from '../../utils/ipc-error';
-import { Button, ErrorState, FieldError, SectionLabel } from '../ui';
+import { Button, ErrorState, FieldError, SectionLabel, Toggle } from '../ui';
+import { SkipPermissionsInfoTooltip } from '../SkipPermissionsInfoTooltip';
+import { SkipPermissionsCaption } from '../SkipPermissionsCaption';
+import { useFirstTimeGate } from '../FirstTimeWarning';
 import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
 import { persistLastBinding } from '../RuntimeBinding';
 import { runLeaseTakeoverGate } from '../../state/resume-lease-gate';
@@ -54,6 +57,10 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
 
   const [defaultAlias, setDefaultAlias] = useState('sonnet');
   const [defaultDangerous, setDefaultDangerous] = useState(false);
+  // The open row's own Skip permissions switch; null = the default. Shown before it can apply, as on every Resume with the switch.
+  const [skipChoice, setSkipChoice] = useState<boolean | null>(null);
+  const skip = skipChoice ?? defaultDangerous;
+  const { gate, dialog: skipWarning } = useFirstTimeGate('skip-permissions');
 
   useEffect(() => {
     let cancelled = false;
@@ -126,7 +133,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
         cwd: s.projectPath,
         runtime: picked.runtime,
         model: picked.runtime === 'claude' ? picked.alias : undefined,
-        skipPermissions: defaultDangerous,
+        skipPermissions: isClaudeCode(s.provider) && skip,
         binding: native ? { providerId: picked.providerId, modelId: picked.modelId } : null,
         resumeSessionId: s.sessionId,
         })),
@@ -140,7 +147,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
       }
       setResuming(null);
     }
-  }, [rowChoice, askTakeover, defaultDangerous, onResumed]);
+  }, [rowChoice, askTakeover, skip, onResumed]);
 
   if (takeover) {
     const copy = takeoverDialogCopy(takeover.phase, takeover.device);
@@ -189,6 +196,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                   disabled={!!blocked}
                   onClick={() => {
                     setChoice(null);
+                    setSkipChoice(null);
                     setExpandedId(expanded ? null : s.sessionId);
                   }}
                   style={{
@@ -222,13 +230,25 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                       includeNative={s.provider === 'native'}
                       emptyLabel="Choose a model…"
                     />}
+                    {isClaudeCode(s.provider) && (
+                      <>
+                        <div className="flex items-center justify-between">
+                          <label className="text-xs font-medium text-fg-muted inline-flex items-center">
+                            Skip permissions
+                            <SkipPermissionsInfoTooltip />
+                          </label>
+                          <Toggle checked={skip} onChange={(on) => (on ? gate(() => setSkipChoice(true)) : setSkipChoice(false))} tone="danger" aria-label="Skip permissions" />
+                        </div>
+                        {skip && <SkipPermissionsCaption />}
+                      </>
+                    )}
                     <Button
                       size="sm"
-                      variant="primary"
+                      variant={isClaudeCode(s.provider) && skip ? 'danger' : 'primary'}
                       disabled={!picked || resuming === s.sessionId}
                       onClick={() => resume(s)}
                     >
-                      {resuming === s.sessionId ? 'Resuming…' : 'Resume'}
+                      {resuming === s.sessionId ? 'Resuming…' : isClaudeCode(s.provider) && skip ? 'Resume (dangerous)' : 'Resume'}
                     </Button>
                   </div>
                 )}
@@ -238,6 +258,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
         </div>
       )}
 
+      {skipWarning}
       {warning && <FieldError as="p">{warning}</FieldError>}
       {error && <FieldError as="p">{error}</FieldError>}
     </div>

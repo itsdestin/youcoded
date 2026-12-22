@@ -89,6 +89,19 @@ describe('BuddyResumeList admission', () => {
     expect(await screen.findByText("Couldn't resume this conversation: This conversation's project folder isn't on this device.")).toBeInTheDocument();
   });
 
+  it('with Skip permissions as the default, shows the switch and a red button, and sends what the switch says', async () => {
+    (window.claude.defaults.get as any).mockResolvedValue({ model: 'sonnet', skipPermissions: true });
+    create.mockResolvedValue({ id: 'opened', status: 'active' });
+    render(<BuddyResumeList onResumed={vi.fn()} onCancel={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /A conversation/ }));
+    const toggle = screen.getByRole('switch', { name: 'Skip permissions' });
+    await screen.findByRole('button', { name: 'Resume (dangerous)' });
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    await waitFor(() => expect(create).toHaveBeenCalled());
+    expect(create.mock.calls[0][0]).toMatchObject({ skipPermissions: false });
+  });
+
   it('does not create while the user is deciding whether to hand off', async () => {
     query.mockResolvedValue({ held: true, device: 'laptop' });
     const { unmount, onResumed } = await start();
