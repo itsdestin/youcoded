@@ -227,7 +227,7 @@ describe('driver compaction', () => {
     ] as any;
     (session as any).abort = new AbortController();
     try {
-      await (session as any).generateSummary(model, span, {});
+      await (session as any).summary.generate(model, span, {});
       expect(calls).toHaveLength(1);
       const plan = planContextBudget({ contextLength: 8192,
         fixedCost: requestFixedTokens((session as any).systemText, {}),
@@ -253,7 +253,7 @@ describe('driver compaction', () => {
       // Force the consumer (not SDK setup) to throw during a text chunk.
       // This pinpoints the finally path after the watchdog has been armed.
       let watchdog: (() => void) | null = null;
-      Object.defineProperty(session, 'rearmSummaryWatchdog', {
+      Object.defineProperty((session as any).summary, 'rearmWatchdog', {
         configurable: true,
         set(fn: (() => void) | null) { watchdog = fn ? () => { throw new Error('stream consumer broke'); } : null; },
         get() { return watchdog; },
@@ -261,18 +261,18 @@ describe('driver compaction', () => {
       const span = [{ role: 'user', content: 'goal' }] as any;
       const first = new AbortController();
       (session as any).abort = first;
-      const failed = (session as any).generateSummary(model, span, {});
+      const failed = (session as any).summary.generate(model, span, {});
       const rejection = expect(failed).rejects.toThrow();
       await vi.advanceTimersByTimeAsync(0);
       await rejection;
       expect(vi.getTimerCount()).toBe(0);
-      expect((session as any).rearmSummaryWatchdog).toBeNull();
-      delete (session as any).rearmSummaryWatchdog;
+      expect((session as any).summary.rearmWatchdog).toBeNull();
+      delete (session as any).summary.rearmWatchdog;
       const next = new AbortController();
       (session as any).abort = next;
       await vi.advanceTimersByTimeAsync(5 * 60_000 + 1);
       expect(next.signal.aborted).toBe(false);
-      const succeeded = expect((session as any).generateSummary(model, span, {})).resolves.toMatchObject({ text: 'summary' });
+      const succeeded = expect((session as any).summary.generate(model, span, {})).resolves.toMatchObject({ text: 'summary' });
       await vi.advanceTimersByTimeAsync(0);
       await succeeded;
       expect(next.signal.aborted).toBe(false);

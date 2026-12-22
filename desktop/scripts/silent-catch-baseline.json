@@ -449,7 +449,6 @@
   },
   "main/harness/harness-session.ts": {
     "describeProviderError": 1,
-    "generateSummary": 2,
     "runStreamOnce": 10,
     "withRetry": 1
   },

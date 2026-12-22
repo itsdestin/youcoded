@@ -32,13 +32,9 @@ import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { LanguageModel, ModelMessage } from 'ai';
-// WHY (launch speed, 2026-12-01): the `ai` package (~80 ms on a PC, more on the phone) used to load
-// at every app start through this file. It now loads the first time a chat turn needs it and is
-// kept. A plain require() (not import()) because the call sites below include synchronous ones.
-type AiSdk = typeof import('ai');
-let aiSdk: AiSdk | undefined;
-// eslint-disable-next-line @typescript-eslint/no-require-imports -- deferred load, see WHY above
-const ai = (): AiSdk => (aiSdk ??= require('ai') as AiSdk);
+import { ai } from './ai-sdk';
+import { SessionTools } from './session-tools';
+import { CompactionSummary } from './compaction-summary';
 import { openAIContinuationBinding, openAIContinuationMessages } from './openai-continuation';
 import {
   keptStepContent, holdsThinking, withoutThinkingMessage, withoutThinking, tagThinkingRoute, thinkingRouteOf,
@@ -434,7 +430,7 @@ interface ToolCall {
 }
 // Normalized per-step usage (v7's nested cache details flattened into our fixed
 // transcript usage shape).
-interface StepUsage {
+export interface StepUsage {
   inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number;
   /** Thinking tokens, a SUBSET of outputTokens (pi Usage.reasoning; opencode, Hermes agree). Absent = provider did not say. */
   reasoningTokens?: number;
@@ -885,9 +881,6 @@ export class HarnessSession extends EventEmitter {
    *  after the step threw and so never saw a StepResult. */
   private lastAttempt: AttemptId | undefined;
 
-  // Tool runtime state. readRegistry + todos are per-SESSION runtime
-  // state — NOT persisted transcript. seedHistory() clears both on resume.
-  private toolByName: Map<string, NativeTool>;
   private readRegistry = new Map<string, string>();  // canonical path → content fingerprint at last Read (tools/file-fingerprint.ts)
   /** What Read already served this session (`path|offset|limit`), so a repeat can say "still current".
    *  Clear it wherever history is cut or replaced, or Read vouches for text the model no longer sees.
@@ -998,8 +991,6 @@ export class HarnessSession extends EventEmitter {
   private failedCompactionRevision: number | null = null;
   private overflowOutputStarted = false;
   private legacyReopenFit = false;
-  private summaryInputCannotFit = false;
-  private activeSizingTools: Record<string, { description?: string; inputSchema?: unknown }> | null = null;
   /** Tokens occupying this session's window after its last COMPLETED step. Mid-
    *  turn it is stale by at most one step, which is fine for a budget heuristic
    *  — the alternative is a per-step event nobody else needs.
@@ -1025,39 +1016,33 @@ export class HarnessSession extends EventEmitter {
    *  re-resolves it on a mid-session model swap. */
   get contextWindowTokens(): number | null { return this.opts.contextLength ?? null; }
 
-  // Ids of MCP servers left off the LAST buildAiTools() pass for budget reasons
-  // — recomputed every call, so a UI reading this after buildAiTools
-  // always sees the CURRENT reason, not a stale one from a prior model/binding.
-  private _droppedMcpServers: string[] = [];
-  /** Read-only view for the UI (a later task wires the actual surface — this
-   *  task only guarantees the field exists and is accurate). Empty when every
-   *  configured MCP server fit the budget. */
-  get droppedMcpServers(): readonly string[] { return this._droppedMcpServers; }
-
-  // Tool names CURRENTLY attached by syncMcpTools (not merely name-prefixed
-  // "mcp__*") — tracked rather than pattern-matched so a tool that HAPPENS to
-  // be named like an MCP tool but was placed in toolByName some other way
-  // (e.g. harness-raw-schema.test.ts injects one directly via `extraTools` to
-  // test schema passthrough in isolation, with opts.mcpServers empty) is never
-  // touched by this sync. Only opts.mcpServers is this method's domain.
-  // (Fix pass 1 / Finding 5: moved up here with the rest of the Task 6 MCP
-  // fields — it was declared mid-class, between unrelated methods.)
-  private mcpToolNames = new Set<string>();
-  /** Fix pass 1 / Finding 4: the (budget, servers-array-identity) pair
-   *  syncMcpTools last computed itself against — its cheap dirty-check. undefined
-   *  until the first sync runs. See syncMcpTools' header for why this exists. */
-  private mcpSyncedFor: { budget: number; servers: ReadyServer[] | undefined } | undefined;
-
   /** This chat's thinking policy (reasoning/session-policy.ts): picks the provider options for every request. */
   private reasoningPolicy: SessionReasoning;
   // WHY no public per-step effort field (review F12): `stepOptions.stepEffortOverride` is the single source of a one-step override.
+
+  private readonly tools: SessionTools;
+  private readonly summary: CompactionSummary;
+
+  get droppedMcpServers(): readonly string[] { return this.tools.dropped; }
+  private get toolByName(): Map<string, NativeTool> { return this.tools.byName; }
+  private buildAiTools(): Record<string, any> { return this.tools.build(); }
+  private requestFixedCost(): number { return this.tools.fixedCost(this.systemText); }
+  loadSkillBody(id: string): { text: string; file: string } {
+    const loaded = this.tools.scopedSkills().load(id);
+    return { text: loaded.body, file: loaded.file };
+  }
 
   constructor(private opts: HarnessSessionOpts, private modelFactory: ModelFactory) {
     super();
     this.binding = opts.binding;
     this.reasoningPolicy = new SessionReasoning(opts.reasoning, () => this.profile.providerType, () => this.binding);
-    this.toolByName = new Map((opts.tools ?? []).map((t) => [t.name, t]));
+    this.summary = new CompactionSummary({
+      sessionId: opts.sessionId, reasoning: this.reasoningPolicy,
+      systemText: () => this.systemText, profile: () => this.profile, contextLength: () => this.opts.contextLength,
+      maxOutputTokens: () => this.maxOutputTokens, abort: () => this.abort, interrupted: () => this.interrupted,
+    });
     this.retryDelays = opts.retryDelays ?? TEMPORARY_RETRY_DELAYS_MS;
+    this.tools = new SessionTools(opts, () => this.profile);
     this.profile = opts.profile ?? CLOUD_DEFAULT;
   }
 
@@ -1160,7 +1145,7 @@ export class HarnessSession extends EventEmitter {
     this.continuationBinding = undefined;
     this.seededContinuationBinding = undefined;
     this.opts.mcpServers = servers;
-    this.mcpSyncedFor = undefined;
+    this.tools.mcpChanged();
     this.buildAiTools();
   }
 
@@ -1182,7 +1167,7 @@ export class HarnessSession extends EventEmitter {
     // refresh) moves nothing and must not claim to.
     if (changed) {
       this.prefixMoved = true;
-      this.activeSizingTools = null;
+      this.tools.forgetSizing();
       this.usageAnchor = null;
       this._contextUsedTokens = null; this.tightenedEdgePx = null;   // the new provider may not have that cap
     }
@@ -1332,36 +1317,11 @@ export class HarnessSession extends EventEmitter {
   /** Effective system prompt: the assembled one or the harness's own. */
   private get systemText(): string { return this.opts.systemPrompt ?? this.opts.harness.systemPrompt; }
 
-  /** Chars/4 estimate of everything the model currently holds — system prompt,
-   *  the attached tool schemas, and the whole history. ONLY a fallback for when
-   *  the provider reports no usage; a measured prompt-token count is always
-   *  preferred.
-   *
-   *  Fix (2026-09-16): the tool schemas were missing. They ride EVERY request —
-   *  the full CORE_TOOLS suite plus whatever MCP tools are attached — and this
-   *  class already prices them elsewhere (syncMcpTools budgets servers with the
-   *  same estimator), so leaving them out was an omission, not a simplification.
-   *  It mattered in the two places this estimate is the ANSWER rather than a
-   *  budget: the turn-complete fallback for a provider that reports no prompt
-   *  tokens (small local servers — the smallest windows, where being optimistic
-   *  hurts most), and the occupancy left after a /clear, which is the system
-   *  prompt and the tool schemas and nothing else. */
-  private requestFixedCost(): number {
-    return this.activeSizingTools
-      ? requestFixedTokens(this.systemText, this.activeSizingTools)
-      : Math.ceil(this.systemText.length / APPROX_CHARS_PER_TOKEN)
-        + (this.profile.supportsTools ? estimateToolSchemaTokens([...this.toolByName.values()]) : 0);
-  }
-
   private requestSizingIdentity(): string {
     // WHY: names alone cannot fence a changed schema or prompt. Never mix an old
     // provider's measured input with a new model's (or newly configured tools').
     return JSON.stringify([this.binding.providerId, this.binding.modelId, this.continuationBinding,
-      this.systemText, this.profile.maxToolPresentation, this.profile.supportsVision,
-      this.activeSizingTools ? Object.entries(this.activeSizingTools).map(([name, t]) =>
-        [name, t.description, (t.inputSchema as { jsonSchema?: unknown })?.jsonSchema ?? t.inputSchema])
-        : this.profile.supportsTools && [...this.toolByName.values()].map(t =>
-          [t.name, t.description, t.rawInputSchema ?? null, String(t.inputSchema)]),
+      this.systemText, this.profile.maxToolPresentation, this.profile.supportsVision, this.tools.signature(),
     ]);
   }
 
@@ -1542,38 +1502,6 @@ export class HarnessSession extends EventEmitter {
     this.appendPathTriggers(this.pendingPathTriggers(calls));
   }
 
-  /** Add or remove the Skill tool to match the CURRENT profile (M3 item 1).
-   *  Skill is the one conditional tool: its description lists every offered
-   *  skill's id and one-liner, and that rides the schema on every turn, so a
-   *  small window cannot afford it. Those sessions still reach skills through
-   *  the user-invoked /skill-name path.
-   *
-   *  Run per buildAiTools rather than once in the constructor because
-   *  setBinding() re-resolves the profile on a model swap: a tool attached under
-   *  a 128k model must come back OFF when the user switches to an 8k one, and
-   *  back on when they switch back. The has()/delete() pair makes both
-   *  directions idempotent, so the filesystem scan happens once per attachment,
-   *  not once per turn.
-   */
-  /** The skills this session may be told about: the catalog, narrowed by the
-   *  preset's own allowlist.
-   *
-   *  Split out of syncSkillTool (2026-09-10) so the session-context panel lists
-   *  the SAME set the model is offered. Deriving it a second time in the host
-   *  would drift the moment a preset changed its allowlist, and the panel exists
-   *  precisely to be trusted about what the assistant was given. */
-  private scopedSkillCatalog(): SkillCatalog {
-    const catalog = this.opts.skillCatalog ?? createSkillCatalog();
-    const allow = this.opts.harness.skills;
-    // Per-preset allowlist (the manifest's `skills` field, dead until now):
-    // Assistant may offer fewer skills than Coder. load() stays unscoped — an
-    // allowlist decides what the model is TOLD about, and a request for anything
-    // outside it can't arrive because it was never advertised.
-    return allow
-      ? { list: () => catalog.list().filter((s) => allow.includes(s.id)), load: (id) => catalog.load(id), scopeOf: catalog.scopeOf ? (id) => catalog.scopeOf?.(id) : undefined }
-      : catalog;
-  }
-
   /** What this session actually has, for the "What the assistant was given"
    *  panel. Bodies are deliberately NOT included: 47 skills are 619 KB on this
    *  machine (measured 2026-09-10), which is not something to push into every
@@ -1593,179 +1521,14 @@ export class HarnessSession extends EventEmitter {
       presetName: this.opts.harness.name,
       injectionBudgetTokens: this.profile.injectionBudgetTokens,
       toolNames: [...this.toolByName.keys()],
-      droppedMcpServers: [...this._droppedMcpServers],
-      skills: ((c) => c.list().map((sk) => ({ ...sk, scope: c.scopeOf?.(sk.id) })))(this.scopedSkillCatalog()), // scope: the panel's Global/Project tabs sort on it (#251)
+      droppedMcpServers: [...this.tools.dropped],
+      skills: ((c) => c.list().map((sk) => ({ ...sk, scope: c.scopeOf?.(sk.id) })))(this.tools.scopedSkills()), // scope: the panel's Global/Project tabs sort on it (#251)
       // The whole point of the panel on a small model: below the catalog
       // threshold the Skill tool is never attached, so the model is never told a
       // single skill exists. The user can still run one with /name — which is
       // why this is reported rather than the list simply being emptied.
       skillsOffered: this.profile.exposeSkillCatalog && this.profile.supportsTools,
     };
-  }
-
-  /** Load one skill's full text — the panel's on-demand fetch (2026-09-10).
-   *  Scoped exactly like the model's own access, so the panel can never show a
-   *  skill this session was not offered. */
-  loadSkillBody(id: string): { text: string; file: string } {
-    const loaded = this.scopedSkillCatalog().load(id);
-    return { text: loaded.body, file: loaded.file };
-  }
-
-  private syncSkillTool(): void {
-    const wanted = this.profile.exposeSkillCatalog;
-    if (!wanted) { this.toolByName.delete('Skill'); return; }
-    if (this.toolByName.has('Skill')) return;
-
-    const scoped = this.scopedSkillCatalog();
-
-    // No offerable skills → no tool. A catalog that lists nothing still reads as
-    // "you may load a skill", which invites the model to invent an id and burn a
-    // step discovering it doesn't exist.
-    if (scoped.list().length === 0) return;
-    // Same budget the /name route uses, so one skill is one size however it was reached.
-    this.toolByName.set('Skill', createSkillTool(scoped, this.profile.injectionBudgetTokens * 4));
-  }
-
-  /** Add or remove the Task tool — and, since Task 14, ModelSearch alongside
-   *  it — to match the CURRENT profile + session kind.
-   *
-   *  Two independent gates, BOTH required:
-   *   - profile.canDelegate: a weak/unverified orchestrator serial-collapses
-   *     delegated work instead of actually parallelizing it — see
-   *     capability-profile.ts's own WHY comment on the field.
-   *   - !opts.isSpecialistChild: belt-and-suspenders against depth-2
-   *     delegation (see isSpecialistChild's own comment on HarnessSessionOpts).
-   *
-   *  ModelSearch rides the IDENTICAL gate and never attaches alone: it exists
-   *  to name a specific model for a Task delegation, so a session that
-   *  cannot delegate has nothing for it to do.
-   *
-   *  Run per buildAiTools (not once in the constructor), same reason
-   *  syncSkillTool is: setBinding() re-resolves the profile on a model swap,
-   *  so Task must come back OFF when a session swaps down to a weak local
-   *  model and back ON when it swaps back up. The has()/delete() pair keeps
-   *  both directions idempotent.
-   */
-  private syncTaskTool(): void {
-    const wanted = this.profile.canDelegate && !this.opts.isSpecialistChild;
-    if (!wanted) { this.toolByName.delete('Task'); this.toolByName.delete('ModelSearch'); return; }
-    // Task 4: Task is rebuilt UNCONDITIONALLY every turn (no
-    // has()-guard, unlike ModelSearch below) — it has to be, since the
-    // in-memory specialist catalog can change between turns (a file dropped
-    // into a specialists folder) and this is the one place that shows up in
-    // what the model reads. An UNCHANGED roster produces an identical
-    // description string, so this costs nothing extra in the prompt cache;
-    // a changed one produces a new one, with no version counter anywhere
-    // that could drift out of sync with reality.
-    //
-    // WHY this comment was rewritten: the description string IS frozen for
-    // the turn (buildAiTools only runs at the start of a turn), but the
-    // roster it describes is NOT. `roster.resolve()`/`roster.list()`
-    // (catalog.ts) read the catalog's in-memory state at CALL time, not at
-    // buildAiTools time — and that state can change mid-turn: the renderer
-    // calls `specialists:list`, which calls `specialistCatalog.reload()`,
-    // on every hire-card mount and every Settings open, and the catalog
-    // instance is shared across the host, the IPC handler, and the WS case.
-    // So a model can read a description listing specialist X, then have its
-    // `Task` call for X resolve against a roster where X was just removed.
-    // This is safe, not merely tidy: an id that vanished from the live
-    // roster falls back to `roster.resolve()` returning undefined, which
-    // `task.ts` refuses outright ("Unknown specialist...") before doing
-    // anything else — it never reaches a stale permission grant, because the
-    // permission subject for an unresolved Task call is a bare path that
-    // cannot match any remembered Task rule (see harness-session.ts's own
-    // comment on Task's subject, above). Nothing here should be read as "the
-    // roster is stable for the turn" — it isn't.
-    this.toolByName.set('Task', createTaskTool(this.opts.specialistRoster ?? BUILTIN_ROSTER, this.opts.cwd));
-    if (!this.toolByName.has('ModelSearch')) this.toolByName.set('ModelSearch', ModelSearchTool);
-  }
-
-  /** Attach WHOLE servers in registry order; the first over-budget server ends
-   *  the walk, so the user controls the kept prefix by ordering the registry.
-   *  Partial servers let the model plan against a capability it cannot finish.
-   *  WHY budget + array identity: ordinary turns must not rebuild schemas and
-   *  closures. Model switches may change the budget; startup attachment supplies
-   *  a new array before any turn is admitted. Re-sync removes only its own tools.
-   *  Guards: mcp-gating.test.ts (whole-server prefix, re-gating and dirty check). */
-  private syncMcpTools(): void {
-    const rawServers = this.opts.mcpServers;
-    const budget = this.profile.mcpToolBudgetTokens;
-    // Nothing this method reads has changed since the last sync — skip the
-    // teardown/rebuild entirely. `rawServers` (not `servers` below) is the
-    // comparison target: defaulting to `[]` here would allocate a NEW empty
-    // array on every undefined-mcpServers call, which would never compare
-    // equal to itself and defeat the whole point of the check.
-    if (this.mcpSyncedFor && this.mcpSyncedFor.budget === budget && this.mcpSyncedFor.servers === rawServers) return;
-    this.mcpSyncedFor = { budget, servers: rawServers };
-
-    for (const name of this.mcpToolNames) this.toolByName.delete(name);
-    this.mcpToolNames.clear();
-    const servers = rawServers ?? [];
-    this._droppedMcpServers = [];
-    let spent = 0;
-    for (let i = 0; i < servers.length; i++) {
-      const server = servers[i];
-      const tools = mcpToolsFor(server);
-      const cost = estimateToolSchemaTokens(tools);
-      if (spent + cost > this.profile.mcpToolBudgetTokens) {
-        // Everything from HERE ON is dropped (see header) — not just this one
-        // server — so the recorded list must cover the whole remaining tail,
-        // or the UI would under-report what the user actually lost.
-        this._droppedMcpServers = servers.slice(i).map((s) => s.id);
-        // Fix (Finding 5): droppedMcpServers has had zero non-test consumers
-        // since it was written — a UI reading it is still a later task, but
-        // until one exists this is the ONLY place a dropped-for-budget server
-        // is observable at all. One line naming the whole dropped tail.
-        log('WARN', 'HarnessSession', 'MCP server(s) dropped from this session — over the tool budget', {
-          sessionId: this.opts.sessionId, droppedServerIds: this._droppedMcpServers, mcpToolBudgetTokens: this.profile.mcpToolBudgetTokens,
-        });
-        break;
-      }
-      spent += cost;
-      for (const t of tools) { this.toolByName.set(t.name, t); this.mcpToolNames.add(t.name); }
-    }
-  }
-
-  /** NativeTool → ai `tool({description, inputSchema})` WITHOUT execute, keyed by
-   *  name. No execute => the SDK emits 'tool-call' parts and finishes with
-   *  'tool-calls' WITHOUT looping (verified ai@7 contract) — WE own the loop. */
-  private buildAiTools(): Record<string, any> {
-    // Plain-chat model (profile.supportsTools === false): attach NO tools so the
-    // SDK never sends a tool schema. WHY: a small local model the registry marks
-    // tool-less would otherwise emit malformed tool-calls we can't honor. Also
-    // clear any stale drop list from a PRIOR (tool-capable) binding — "no tools
-    // at all" is a different reason than "dropped for budget", and leaving the
-    // old list around would misreport why MCP servers are unavailable.
-    if (!this.profile.supportsTools) { this._droppedMcpServers = []; this.activeSizingTools = {}; return {}; }
-    this.syncSkillTool();
-    this.syncTaskTool();
-    syncBrowserTools(this.toolByName, !!this.opts.toolServices?.browser && !this.opts.isSpecialistChild && this.profile.maxToolPresentation !== 'simplified');
-    this.syncMcpTools();
-    // Simplified presentation: small local models get each tool's
-    // compact shortDescription (falling back to the full description when a tool
-    // defines none) so the schema stays small enough for a weak model to follow.
-    // The tool SET is identical either way — we only shrink the wording.
-    const simplified = this.profile.maxToolPresentation === 'simplified';
-    const out: Record<string, any> = {};
-    for (const t of this.toolByName.values()) {
-      // MCP tools carry the server's own JSON Schema; everything else is zod.
-      const schema = t.rawInputSchema ? ai().jsonSchema(t.rawInputSchema as any) : ai().zodSchema(t.inputSchema);
-      // descriptionFor lets a tool vary its wording by capability (Read + vision).
-      // Simplified presentation still wins for small local models — shortDescription
-      // stays the schema-size escape hatch.
-      const full = t.descriptionFor?.({ supportsVision: this.profile.supportsVision }) ?? t.description;
-      // Fix (2026-08-11 review): the simplified branch used to drop straight to the
-      // static shortDescription, discarding the vision-aware wording above. That
-      // silently reopened the Roo Code #10440 gap for exactly the tier — small
-      // local models — simplified presentation targets: a vision model never told
-      // Read handles images never tries. shortDescriptionFor mirrors descriptionFor
-      // at short-text length; only falls through to the static text/full when a
-      // tool doesn't define one (or the model has no vision).
-      const shortDesc = t.shortDescriptionFor?.({ supportsVision: this.profile.supportsVision }) ?? t.shortDescription ?? full;
-      out[t.name] = ai().tool({ description: simplified ? shortDesc : full, inputSchema: schema });
-    }
-    this.activeSizingTools = out;
-    return out;
   }
 
   /** Assistant history message: text part (if any) + one tool-call part per call.
@@ -1993,8 +1756,8 @@ export class HarnessSession extends EventEmitter {
     const keep = this.history.slice(cut);
     const sourceRevision = this.capture.revision;
     let generated: { text: string; usage?: StepUsage; threw?: boolean } = { text: '' };
-    this.summaryInputCannotFit = false;
-    generated = await this.summaryWithRetry(model, span, aiTools);
+    this.summary.inputCannotFit = false;
+    generated = await this.summary.withRetry(model, span, aiTools);
     const summary = summaryOrStandIn(generated.text, s => this.compactionCandidateFits(s, keep), span, (force || plan.replyCap <= 0) && !generated.threw && !this.interrupted && this.abort?.signal.aborted !== true);   // force = the engine itself refused the request
     if (!summary.trim() || !this.compactionCandidateFits(summary, keep)) {
       this.failedCompactionRevision = this.capture.revision;
@@ -2006,14 +1769,14 @@ export class HarnessSession extends EventEmitter {
     const estimateBefore = this.rewriteBaseline();
     const contextUsedBefore = this._contextUsedTokens;
     // WHY: claim every billed summary request so far (retries and earlier failed summaries too), not just this one.
-    const summaryUsage = this.takeSummaryUsage();
+    const summaryUsage = this.summary.takeUsage();
     const committed = await this.commitSummaryCandidate({
       summary, autoCompaction: true, retainedFromUuid: this.retainedTurnStart(cut),
       contextUsedAfter: this.previewReprojectedContext(estimateBefore, replacement),
       ...(contextUsedBefore === null ? {} : { contextUsedBefore }),
       ...(summaryUsage ? { usage: this.priceSummaryUsage(summaryUsage) } : {}),
     }, cut, sourceRevision);
-    if (!committed) { this.restoreSummaryUsage(summaryUsage); this.failedCompactionRevision = this.capture.revision; return false; }
+    if (!committed) { this.summary.restoreUsage(summaryUsage); this.failedCompactionRevision = this.capture.revision; return false; }
     // Every bail-out above returns before the first history mutation.
     // WHY servedSkills too: a skill body in the retired span is now only in
     // the summary, so the repeat guard must not call it "already loaded".
@@ -2073,52 +1836,6 @@ export class HarnessSession extends EventEmitter {
     return { used, plan: planContextBudget({ assumedWindow: this.profile.assumedContextWindow, contextLength: this.opts.contextLength ?? null,
       fixedCost: this.requestFixedCost(), summaryOverhead: Math.ceil(summarizePrompt().length / APPROX_CHARS_PER_TOKEN),
       maxTokens: this.maxOutputTokens, estimatedInput: used }) };
-  }
-
-  /** WHY: summary requests are billed even when their answer is thrown away (junk, retried, or
-   *  too big to fit). Their usage waits here until a summary is actually committed, and then
-   *  rides that compact-summary event, the only place a summary's spend is reported. */
-  private unreportedSummaryUsage: StepUsage | null = null;
-  private addSummaryUsage(u: StepUsage | undefined): void {
-    if (!u) return;
-    const p = this.unreportedSummaryUsage;
-    this.unreportedSummaryUsage = p ? {
-      inputTokens: p.inputTokens + u.inputTokens, outputTokens: p.outputTokens + u.outputTokens,
-      cacheReadTokens: p.cacheReadTokens + u.cacheReadTokens, cacheCreationTokens: p.cacheCreationTokens + u.cacheCreationTokens,
-    } : { ...u };
-  }
-  private takeSummaryUsage(): StepUsage | undefined {
-    const u = this.unreportedSummaryUsage; this.unreportedSummaryUsage = null; return u ?? undefined;
-  }
-  /** A commit that fell through must not lose the bill it claimed. */
-  private restoreSummaryUsage(u: StepUsage | undefined): void { this.addSummaryUsage(u); }
-
-  /** Ask for a summary; a junk answer (empty, tool-call markup, implausibly short — isJunkSummary) is
-   *  asked for ONCE more with a plain-prose reminder. Returns '' when both are junk, so the caller
-   *  keeps history untouched (fault 2). A thrown request counts as junk. */
-  private async summaryWithRetry(model: LanguageModel, span: ModelMessage[], aiTools: Record<string, any>, focus?: string): Promise<{ text: string; usage?: StepUsage; threw?: boolean }> {
-    // WHY tokens x 4, not JSON length: the span's real size as the budget sees it. Opaque reasoning ciphertext
-    // makes the JSON ~100k characters for a few hundred tokens, which would demand an impossibly long summary.
-    const spanChars = messagesTokens(span) * APPROX_CHARS_PER_TOKEN;
-    this.summaryInputCannotFit = false;   // per-request flag; a stale true from an earlier call must not skip this one
-    // WHY `threw`: a request that FAILED (engine down, no network, timeout) may work in a minute, so
-    // it must never be answered by dropping history — only a model that answered uselessly is.
-    let threw = false;
-    // WHY (plan §6; opencode compaction.ts NUDGE): a usable answer that skipped the template headings is asked for ONCE more
-    // with the template named. The first answer is kept as the fallback: a model that cannot follow the template twice still
-    // gets its (non-junk) prose used rather than losing the summary.
-    let unstructured: { text: string; usage?: StepUsage; threw?: boolean } | undefined;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      if (this.interrupted || this.abort?.signal.aborted || this.summaryInputCannotFit) break;   // retrying cannot help these
-      let generated: { text: string; usage?: StepUsage; threw?: boolean } = { text: '' };
-      try { generated = await this.generateSummary(model, span, aiTools, focus, attempt === 0 ? false : unstructured ? 'template' : 'prose'); threw = generated.threw === true; } catch { threw = true; }
-      this.addSummaryUsage(generated.usage);   // WHY: bill is owed even if this answer is junk
-      if (isJunkSummary(generated.text, spanChars)) continue;
-      if (hasSummaryHeadings(generated.text) || attempt > 0) return generated;
-      unstructured = generated;
-    }
-    if (unstructured) return unstructured;
-    return { text: '', threw };
   }
 
   /** The gate re-applied to history (size, then per-request count); true if it changed. */
@@ -2218,7 +1935,6 @@ export class HarnessSession extends EventEmitter {
    *  RETRIED from scratch, which is what made progress appear to reset itself
    *  (Destin, 2026-07-26). */
   private rearmStallWatchdog: (() => void) | null = null;
-  private rearmSummaryWatchdog: (() => void) | null = null;
   /** True once THIS turn has parked on a stall the user was told about.
    *  WHY it outlives the step: a manual Retry re-runs the step from the top,
    *  which lands back on the FIRST-BYTE clock (Clock 1). Without this flag a
@@ -2272,7 +1988,7 @@ export class HarnessSession extends EventEmitter {
     if (this.abort == null) return;
     // Proof of life FIRST, before any throttling — a throttled-away report must
     // still reset the stall clock, or the throttle itself could cause a stall.
-    this.rearmStallWatchdog?.(); this.rearmSummaryWatchdog?.();   // a summary request still READING is alive too (final review F6)
+    this.rearmStallWatchdog?.(); this.summary.rearmWatchdog?.();   // a summary request still READING is alive too (final review F6)
     // Same local-only gate as the opening estimate below — one rule for the
     // whole affordance, so a hosted provider that ever started reporting
     // progress still can't put a prefill readout on a cloud session. Deliberately
@@ -2374,12 +2090,12 @@ export class HarnessSession extends EventEmitter {
       try {
         const model = await this.modelFactory(this.binding, {
           serialToolCalls: this.profile.constrainToolArgs && !this.profile.supportsParallelToolCalls,
-          onPrefillProgress: () => this.rearmSummaryWatchdog?.(),   // a slow local read must not be timed out while it is progressing
+          onPrefillProgress: () => this.summary.rearmWatchdog?.(),   // a slow local read must not be timed out while it is progressing
           cacheKey: this.opts.sessionId, helper: this.opts.isSpecialistChild === true,
         });
         // The same tool set a turn would carry, so the summary request's
         // prefix matches the conversation's (see generateSummary).
-        generated = await this.summaryWithRetry(model, span, this.buildAiTools(), focus);
+        generated = await this.summary.withRetry(model, span, this.buildAiTools(), focus);
       } catch {
         generated = { text: '', threw: true };
       }
@@ -2402,14 +2118,14 @@ export class HarnessSession extends EventEmitter {
       // images this summary just removed.
       const estimateBeforeSummary = this.rewriteBaseline();
       const replacement = [markAppGenerated({ role: 'user', content: `[Earlier conversation summary]\n${summary}` } as ModelMessage), ...keep];
-      const summaryUsage = this.takeSummaryUsage();   // WHY: same as maybeCompact
+      const summaryUsage = this.summary.takeUsage();   // WHY: same as maybeCompact
       const committed = await this.commitSummaryCandidate({
         summary, retainedFromUuid: this.retainedTurnStart(cut),
         contextUsedAfter: this.previewReprojectedContext(estimateBeforeSummary, replacement),
         ...(contextUsedBefore === null ? {} : { contextUsedBefore }),
         ...(summaryUsage ? { usage: this.priceSummaryUsage(summaryUsage) } : {}),
       }, cut, sourceRevision);
-      if (!committed) { this.restoreSummaryUsage(summaryUsage); return { ok: false, reason: 'summary-failed' }; }
+      if (!committed) { this.summary.restoreUsage(summaryUsage); return { ok: false, reason: 'summary-failed' }; }
       this.shownImages.clear();
       this.servedReads.clear(); this.servedSkills.clear(); // same reason as maybeCompact
       this.history = replacement;
@@ -2500,134 +2216,6 @@ export class HarnessSession extends EventEmitter {
     const tail = manual && targetContextLength === undefined
       ? Math.min(plan.tail, Math.floor(estimateTokens(this.history) / 2)) : plan.tail;
     return selectCompactionCut(this.history, tail);
-  }
-
-  /** Model-generated summary of the retired span. Only the summarizer's tool
-   * output copy may be shortened; the accepted history is never front-trimmed.
-   * WHY: incomplete streams and failed fits must leave history untouched. */
-  private async generateSummary(model: LanguageModel, span: ModelMessage[], aiTools: Record<string, any>, focus?: string, nudge: false | 'prose' | 'template' = false): Promise<{ text: string; usage?: StepUsage; threw?: boolean }> {
-    // The summariser reads what was said and done, never the model's thinking (pi; plan §1d item 8). Request copy only.
-    span = withoutReasoning(span);
-    // Preserve the whole retired prefix. The old hard trim removed messages
-    // from the front of this span, potentially losing the original request or
-    // a paired tool batch before the model could summarize either.
-    // Provenance rides at the END of the instruction so the span stays
-    // byte-identical to what the provider cached (see summaryProvenanceNote).
-    // WHY the nudge (retry only): the first answer was junk, often a tool call from a small model; say plainly what is wanted.
-    const instruction = summarizePrompt(focus) + summaryProvenanceNote(span)
-      + (nudge === 'prose' ? '\n\nReply with the written summary only, as plain text. Do not call any tool or write tool-call markup.' : nudge === 'template' ? `\n\n${SUMMARY_NUDGE}` : '');
-    const instructionTokens = Math.ceil(instruction.length / APPROX_CHARS_PER_TOKEN);
-    const plan = planContextBudget({ assumedWindow: this.profile.assumedContextWindow, contextLength: this.opts.contextLength ?? null,
-      fixedCost: requestFixedTokens(this.systemText, aiTools), summaryOverhead: instructionTokens,
-      maxTokens: this.maxOutputTokens });
-    // WHY: the summary has its own output allowance. An oversized tool result
-    // may push this request past that limit between steps; shorten only its
-    // summarizer copy, largest first, never the accepted history or recent tail.
-    const spanBudget = plan.contextLength - plan.fixedCost
-      - messageTokens({ role: 'user', content: instruction }) - plan.summaryAllowance - plan.margin
-      - 32; // SDK wire envelope/role conversion varies by provider; leave small additional headroom.
-    if (spanBudget <= 0 || plan.summaryAllowance <= 0) {
-      this.summaryInputCannotFit = true;
-      return { text: '' };
-    }
-    const bounded = fitSummaryToolOutputs(span, spanBudget);
-    if (!bounded) {
-      this.summaryInputCannotFit = true;
-      return { text: '' };
-    }
-    // WHY the request is shaped like the CONVERSATION's own request (cache
-    // follow-ups item 4, 2026-09-10): the span IS the front of the history, so
-    // a request that starts with the same system text, the same tools and the
-    // same messages — then one instruction — begins with exactly the bytes the
-    // provider just cached for the chat. On OpenAI/ChatGPT, DeepSeek and
-    // llama.cpp (prefix-hash caches) the whole span reads warm instead of being
-    // billed again at full price; the summary used to be a fresh "You compress
-    // conversation history" prompt with no tools and images stripped, which
-    // matched nothing. Same profile options as the chat request for the same
-    // reason: a stripped image is a different byte. `toolChoice: 'none'` makes
-    // a tool call impossible (no retry ladder); Anthropic's SDK drops the tools
-    // on 'none', so there this is simply the plain 1x request it always was —
-    // and prompt-cache.ts gives a summary no cache marker for exactly that reason.
-    const streamArgs: Parameters<AiSdk['streamText']>[0] = {
-      model,
-      system: this.systemText,
-      messages: [...adaptForWire(withoutThinking(bounded), {   // WHY withoutThinking: thinking rule 8 — the summariser never reads the model's reasoning
-         nativeImageToolResults: this.profile.nativeImageToolResults, supportsVision: this.profile.supportsVision }), { role: 'user', content: instruction } as ModelMessage],
-      maxOutputTokens: plan.summaryAllowance,
-      toolChoice: 'none',
-      abortSignal: this.abort!.signal,
-    };
-    if (Object.keys(aiTools).length > 0) streamArgs.tools = aiTools;
-    // A summary is a helper: the lowest thinking the model allows, so thinking cannot empty its allowance.
-    const summaryReasoning = await this.reasoningPolicy.optionsFor({ model, maxOutputTokens: plan.summaryAllowance, helper: true });
-    if (Object.keys(summaryReasoning).length > 0) streamArgs.providerOptions = summaryReasoning;
-    const result = withChatGptRequest(this.opts.sessionId, 'summary', () => ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages as ModelMessage[]) }));  // WHY: same once-per-image base64 as the chat request
-
-    // Read fullStream so reasoning counts as activity and the final output is
-    // accepted only when the provider reports a normal stop. Race every read
-    // against cancellation/watchdogs because local providers may ignore abort.
-    const iterator = result.fullStream[Symbol.asyncIterator]();
-    const abortSignal = this.abort!.signal;
-    let stopTimer: ReturnType<typeof setTimeout> | undefined;
-    let active = false;
-    let stopped = false;
-    let resolveStop!: () => void;
-    const stopPromise = new Promise<'stop'>((resolve) => {
-      resolveStop = () => { stopped = true; clearTimeout(stopTimer); resolve('stop'); };
-      if (abortSignal.aborted) { resolveStop(); return; }
-      abortSignal.addEventListener('abort', resolveStop, { once: true });
-      const arm = () => {
-        clearTimeout(stopTimer);
-        stopTimer = setTimeout(() => { this.abort?.abort(); resolveStop(); }, active ? 60_000 : 5 * 60_000);
-      };
-      this.rearmSummaryWatchdog = () => { active = true; arm(); };
-      arm();
-    });
-
-    try {
-    let text = '';
-    while (true) {
-      const nextPromise = iterator.next();
-      const chunk = await Promise.race([nextPromise, stopPromise]);
-      if (chunk === 'stop') {
-        nextPromise.catch(() => {});
-        iterator.return?.().catch(() => {});
-        break;
-      }
-      if (chunk.done) break;
-      const part = chunk.value;
-      if (part.type === 'text-delta') text += part.text;
-      if (part.type === 'text-delta' || part.type === 'reasoning-delta') this.rearmSummaryWatchdog?.();
-    }
-    // The summary call's own usage, raced against the SAME stop promise so it
-    // can never reintroduce the hang C1 exists to prevent: after a clean finish
-    // result.usage settles at once; after an abort/timeout it may never settle,
-    // and the race returns without it. It rides the compact-summary event
-    // (cache follow-ups item 4) instead of being folded into turnUsage, which
-    // sums the CONVERSATION's requests — a summary is a different request whose
-    // cost used to vanish entirely.
-    // Bookkeeping must never cost the payload: a rejected usage or metadata
-    // promise (a provider error surfaced after the text, a malformed usage
-    // frame) reads as "no reading", and the summary text is still returned
-    // (review finding 2). Metadata rides along so a local summary's cache_n and
-    // an OpenRouter summary's cache writes are counted like a step's are.
-    let usage: StepUsage | undefined;
-    const settled = await Promise.race([
-      Promise.all([result.usage, result.providerMetadata, result.finishReason]).then(([u, meta, finishReason]) => ({ u, meta, finishReason }), () => 'stop' as const),
-      stopPromise,
-    ]);
-    let complete = false;
-    if (settled !== 'stop') {
-      const { u, meta, finishReason } = settled;
-      complete = finishReason === 'stop' && text.trim().length > 0;
-      usage = { inputTokens: u?.inputTokens ?? 0, outputTokens: u?.outputTokens ?? 0, ...cacheTokensForStep(u, meta) };
-    }
-    return { text: complete && !stopped ? text.trim() : '', usage, ...(settled === 'stop' ? { threw: true } : {}) };   // 'stop' here = the request failed, timed out or was stopped: not an answer
-    } finally {
-      clearTimeout(stopTimer);
-      abortSignal.removeEventListener('abort', resolveStop);
-      this.rearmSummaryWatchdog = null;
-    }
   }
 
   /** Run a user-invoked skill (/skill-name, M3 item 1).
@@ -3781,7 +3369,7 @@ export class HarnessSession extends EventEmitter {
     this.lastAttempt = attempt;
     // The moving-front guard is reserved for an old rebuilt reopen after a
     // summary failed. Normal requests preserve the accepted prefix intact.
-    let fittedHistory = this.legacyReopenFit && this.summaryInputCannotFit && this.failedCompactionRevision === this.capture.revision
+    let fittedHistory = this.legacyReopenFit && this.summary.inputCannotFit && this.failedCompactionRevision === this.capture.revision
       ? this.fitToContext(this.history) : this.history;
     // Kept by name: the Anthropic budget check below measures the window's room with the same figure.
     const estimatedInput = requestOccupancy({ history: fittedHistory, identity: this.requestSizingIdentity(),
@@ -3850,7 +3438,7 @@ export class HarnessSession extends EventEmitter {
     if (dispatchBinding !== this.continuationBinding) {
       if (this.continuationBinding !== undefined) this.stripOpenAIContinuation();
       this.continuationBinding = dispatchBinding;
-      fittedHistory = this.legacyReopenFit && this.summaryInputCannotFit && this.failedCompactionRevision === this.capture.revision
+      fittedHistory = this.legacyReopenFit && this.summary.inputCannotFit && this.failedCompactionRevision === this.capture.revision
         ? this.fitToContext(this.history) : this.history;
       streamArgs.messages = adaptForWire(fittedHistory, {
         nativeImageToolResults: this.profile.nativeImageToolResults,
