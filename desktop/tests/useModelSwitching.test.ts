@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The check that a model switch took effect belongs to the chat it was made in, not to whichever is open later.
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { it, expect, vi, afterEach } from 'vitest';
 import { renderHook, act, cleanup } from '@testing-library/react';
 import { useModelSwitching } from '../src/renderer/hooks/useModelSwitching';
 import { APP_NOTICE_EVENT } from '../src/renderer/utils/announce';
@@ -25,7 +25,7 @@ it('ignores the replies of another chat, and reports and retries the chat that w
   const registry = { dispatch: vi.fn(), get: () => ({ moved: new Set() }) } as any;
   const guardedPtySend = vi.fn(() => true);
   const hook = renderHook(({ sessionId }) => useModelSwitching({ sessionId, sessions, sessionModels, currentModel: 'sonnet', registry, guardedPtySend }), { initialProps: { sessionId: 'a' } });
-  act(() => { hook.result.current.switchSessionModel('a', 'opus'); });
+  act(() => { hook.result.current.switchSessionModel('a', 'haiku'); });
 
   hook.rerender({ sessionId: 'b' });
   setPreference.mockClear();
@@ -37,8 +37,8 @@ it('ignores the replies of another chat, and reports and retries the chat that w
   // The switched chat answers with the old model while the person is still elsewhere.
   emit('a', 'user-message');
   emit('a', 'assistant-text', 'claude-sonnet-4-5');
-  expect(notices.map((n) => n.message)).toEqual(["Couldn't switch to Opus."]);
+  expect(notices.map((n) => n.message)).toEqual(["Couldn't switch to Haiku."]);
   act(() => { notices[0].action.onClick(); });
-  expect(guardedPtySend).toHaveBeenLastCalledWith('a', '/model opus\r', undefined);
+  expect(guardedPtySend).toHaveBeenLastCalledWith('a', '/model haiku\r', undefined);
   window.removeEventListener(APP_NOTICE_EVENT, hear);
 });

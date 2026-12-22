@@ -3,7 +3,7 @@
 // no terminal and no Claude queue.
 import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest';
-import { render, screen, cleanup, act, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, cleanup, act, fireEvent } from '@testing-library/react';
 
 vi.mock('../src/renderer/components/ChatView', () => ({ default: () => <div data-testid="chatview" /> }));
 vi.mock('../src/renderer/components/SessionStrip', () => ({ default: () => <div /> }));

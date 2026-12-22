@@ -2,7 +2,6 @@
 // A "/skill" message in a YouCoded-runtime chat: a skill that does not start gives the words back, and attached
 // files (which a skill cannot take yet) are never thrown away.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, act, waitFor } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // Shift+Tab changes the permission mode from the chat, never from inside a popup.
-import React from 'react';
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { it, expect, vi, afterEach } from 'vitest';
 import { renderHook, cleanup, act } from '@testing-library/react';
 import { usePermissionCycling } from '../src/renderer/hooks/usePermissionCycling';
 import { EscCloseProvider, useEscClose } from '../src/renderer/hooks/use-esc-close';

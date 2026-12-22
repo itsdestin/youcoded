@@ -2,7 +2,6 @@
 // Dragging onto the message box: files attach (by path on the computer, by upload in a browser); anything else is
 // left to the text box.
 import '@testing-library/jest-dom/vitest';
-import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
 import { ChatProvider } from '../src/renderer/state/chat-context';
