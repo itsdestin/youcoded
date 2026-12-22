@@ -43,6 +43,22 @@ function types(events: TranscriptEvent[]) { return events.map((e) => e.type); }
 
 const ALLOW: PermissionDecision = { action: 'allow', denyListed: false };
 
+describe('HarnessSession — what is cleared to run', () => {
+  // WHY: an automation picked up after a restart asks about a half-done step only if that step had begun.
+  it('reports each step just before it runs, and not one that was refused', async () => {
+    const order: string[] = [];
+    const tool = fakeTool('Read', { onExecute: () => { order.push('ran'); return { text: 'ok' }; } });
+    const session = makeSession({
+      model: scriptModel([{ toolCalls: [{ name: 'Read', input: { file_path: 'a' } }, { name: 'Read', input: { file_path: 'b' } }] }, { text: 'done' }]),
+      tools: [tool],
+      decide: (() => { let n = 0; return async () => (n++ === 0 ? ALLOW : { action: 'deny' as const, denyListed: false }); })(),
+      onToolRuns: async (id: string) => { order.push(`cleared ${id}`); },
+    });
+    await drainTurn(session, 'go');
+    expect(order).toEqual(['cleared c0-0', 'ran']);
+  });
+});
+
 describe('HarnessSession — multi-step turn driver', () => {
   it.each([
     ['openrouter', { error: { metadata: { error_type: 'context_length_exceeded' } } }, true],

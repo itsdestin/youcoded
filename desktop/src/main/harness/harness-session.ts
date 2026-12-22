@@ -190,6 +190,9 @@ export interface HarnessSessionOpts {
   /** Set ONLY for an automation's run: told what each step used the moment it finishes. Absent for every
    *  chat and helper (their totals still ride `turn-complete`, unchanged). */
   onStepUsage?: (u: { tokens: number; costUsd: number | null }) => Promise<void> | void;
+  /** A step has its OK and is about to run (awaited). Automations write it down, so a run cut off by the app
+   *  closing asks only about steps that had actually begun. */
+  onToolRuns?: (toolCallId: string) => Promise<void> | void;
   /** Raise an interactive permission ask (broker.ask bound to this session).
    *  Also the surface for the max_steps / doom_loop budget asks. */
   askUser?: (req: AskRequest) => Promise<AskDecision>;
@@ -2312,6 +2315,7 @@ export class HarnessSession extends EventEmitter {
     }
 
     // 5. Execute (defineTool owns truncation + the actionable-error catch).
+    await this.opts.onToolRuns?.(call.toolCallId);
     this.toolCallCount += 1;
     return tool.execute(execArgs, {
       sessionId: this.opts.sessionId,
