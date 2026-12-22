@@ -23,7 +23,7 @@ const HEAVY_PACKAGES = ['linkedom', 'jszip', 'ai', '@mozilla/readability', 'turn
 const HEAVY_PREFIXES = ['@ai-sdk/', '@modelcontextprotocol/'];
 // Our own files that are nothing but the heavy part. (mcp-client.ts and harness-session.ts are
 // loaded at startup on purpose: they are light now, and the package check above guards them.)
-const HEAVY_FILES = ['doc-comments/docx-comments.ts', 'doc-comments/xlsx-comments.ts'];
+const HEAVY_FILES = ['doc-comments/docx-comments.ts', 'doc-comments/xlsx-comments.ts', 'doc-comments/ooxml.ts'];
 
 function resolveRelative(from: string, spec: string): string | null {
   const base = path.resolve(path.dirname(from), spec);

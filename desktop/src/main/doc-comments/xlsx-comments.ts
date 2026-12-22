@@ -39,10 +39,11 @@
 // OOXML; same-cell Note+thread coexistence).
 import { randomUUID } from 'crypto';
 import JSZip from 'jszip';
-import { DOMParser } from 'linkedom';
+import { elementsByTag, nextRelId, parseXml, writePart } from './ooxml';
+import { displayNameFor, personAuthor, replyOrdinalFromId } from './comment-names';
 import type { CellSelector, CommentAuthor, CommentReply, CommentSelector, PersistedComment } from '../../shared/doc-comments-types';
 import { checkNamedEntriesWithinCeiling, decompressBounded } from './zip-size-guard';
-import { writeFileMutation } from './write-pipeline';
+import { writeFileMutation, type PipelineError } from './write-pipeline';
 // WHY (launch speed, 2026-12-01): the thread-id helpers + cell check live in their own tiny file so
 // live-comments.ts can use them without loading this whole module (jszip + linkedom) at startup.
 import { buildXlsxThreadId, isValidCellAddress, parseXlsxThreadId } from './xlsx-thread-id';
@@ -220,25 +221,6 @@ function decodeXmlEntities(s: string): string {
   });
 }
 
-function toCommentAuthor(name: string): CommentAuthor {
-  return `person:${name || 'Unknown'}`;
-}
-
-/** §3.4/§4.1's own rule, mirrored from docx-comments.ts's
- *  `commentAuthorToDisplayName` (duplicated here rather than imported — the
- *  two write modules are deliberately independent, same reasoning as
- *  write-pipeline.ts's own header): a reply/add made from this app must
- *  round-trip into a real `personId`->`displayName` mapping naming "the
- *  account's display name or 'You'", never overwriting a colleague's own
- *  `<person>` entry. No accounts exist yet (§1.2), so 'user' is literally
- *  "You"; 'assistant' is a plain, honest label. */
-function commentAuthorToDisplayName(author: CommentAuthor): string {
-  if (author === 'user') return 'You';
-  if (author === 'assistant') return 'Assistant';
-  if (author.startsWith('person:')) return author.slice('person:'.length) || 'Unknown';
-  return 'Unknown';
-}
-
 /** `"B5"` -> `{col: 2, row: 5}`, BOTH 1-based (Excel-native) — the shape the
  *  VML shape's `<x:Anchor>` default-rect math and `<x:Row>`/`<x:Column>`
  *  (which subtract 1 themselves) both need. Caller must already have
@@ -318,14 +300,6 @@ function worksheetRelsPathFor(partPath: string): string {
 // own header).
 // -----------------------------------------------------------------------
 
-function parseXml(xml: string): Document {
-  return new DOMParser().parseFromString(xml, 'text/xml') as unknown as Document;
-}
-
-function elementsByTag(node: Document | Element, tag: string): Element[] {
-  return Array.from((node as unknown as { getElementsByTagName(t: string): ArrayLike<Element> }).getElementsByTagName(tag));
-}
-
 /** §4.2's own load-bearing gotcha, confirmed by the second real sample:
  *  namespace prefixes vary by writer (real Excel declares the threaded-
  *  comments namespace as the DEFAULT, unprefixed namespace; real Google
@@ -360,37 +334,6 @@ function elementsByLocalName(root: Document | Element, name: string): Element[] 
  *  own order is what makes the OUTPUT come out in `attrs`' order. */
 function setOrderedAttributes(el: Element, attrs: ReadonlyArray<readonly [string, string]>): void {
   for (let i = attrs.length - 1; i >= 0; i--) el.setAttribute(attrs[i][0], attrs[i][1]);
-}
-
-const XML_DECL_RE = /^<\?xml[^>]*\?>/;
-// Matches a self-closing tag's OPENING `<tag ...` up to the space linkedom
-// inserts before `/>` — requiring the leading `<` is what keeps this from
-// ever touching plain text content (a literal `<` in XML text is always
-// escaped as `&lt;`). Identical to docx-comments.ts's own regex of the same
-// name/purpose.
-const SELF_CLOSING_SPACE_RE = /(<[\w:.-]+(?:\s+[^<>]*)?) \/>/g;
-
-/** Re-serializes `doc` through linkedom, then restores the ORIGINAL XML
- *  declaration verbatim (linkedom's own `toString()` lowercases `encoding`
- *  and drops `standalone="yes"`) and undoes the space linkedom adds before a
- *  self-closing tag's `/>`. `originalXml` is the part's real prior bytes for
- *  an EXISTING part, or `null` for a brand-new one this operation minted
- *  (only the self-closing-tag normalization applies then). */
-function serializeXlsxPart(doc: Document, originalXml: string | null): string {
-  let out = doc.toString();
-  if (originalXml !== null) {
-    const originalDecl = originalXml.match(XML_DECL_RE);
-    out = originalDecl ? out.replace(XML_DECL_RE, originalDecl[0]) : out.replace(XML_DECL_RE, '');
-  }
-  return out.replace(SELF_CLOSING_SPACE_RE, '$1/>');
-}
-
-function writeXlsxPart(zip: JSZip, name: string, changed: boolean, doc: Document, originalXml: string | null): void {
-  if (!changed && originalXml !== null) {
-    zip.file(name, originalXml);
-    return;
-  }
-  zip.file(name, serializeXlsxPart(doc, originalXml));
 }
 
 // -----------------------------------------------------------------------
@@ -950,15 +893,6 @@ async function getWorksheetContext(
   return { ok: true, ctx };
 }
 
-function nextRelId(relsDoc: Document): string {
-  let max = 0;
-  for (const el of elementsByTag(relsDoc, 'Relationship')) {
-    const m = /^rId(\d+)$/.exec(el.getAttribute('Id') ?? '');
-    if (m) max = Math.max(max, Number.parseInt(m[1], 10));
-  }
-  return `rId${max + 1}`;
-}
-
 function addXlsxRelationship(relsDoc: Document, id: string, type: string, target: string): void {
   const el = relsDoc.createElement('Relationship');
   setOrderedAttributes(el, [
@@ -1130,7 +1064,7 @@ function ensurePersonsPart(archive: XlsxArchive): void {
  *  this app has no real account-linked identity to put there yet, §1.2). */
 function resolveOrCreatePerson(archive: XlsxArchive, author: CommentAuthor): string {
   ensurePersonsPart(archive);
-  const displayName = commentAuthorToDisplayName(author);
+  const displayName = displayNameFor(author);
   const existing = elementsByLocalName(archive.personsDoc!, 'person').find(
     (el) => el.getAttribute('providerId') === 'YouCoded' && decodeXmlEntities(el.getAttribute('displayName') ?? '') === displayName
   );
@@ -1356,15 +1290,6 @@ function removeThreadFromWorksheet(ctx: WorksheetContext, cell: string, rootEl: 
 // — decisions.json (doc-comments.edit-delete.questions.answers.json).
 // -----------------------------------------------------------------------
 
-/** Shared across every reply-id convention this feature mints — see
- *  docx-comments.ts's own copy of this helper for the full reasoning (kept
- *  as a small per-module duplicate rather than a shared import: neither
- *  module otherwise depends on the other, and the shape is one line). */
-function replyOrdinalFromId(replyId: string): number | null {
-  const m = /-r(\d+)$/.exec(replyId);
-  return m ? Number.parseInt(m[1], 10) : null;
-}
-
 /** Overwrites a `<threadedComment>` element's OWN `<text>` child in place —
  *  `ref`/`dT`/`personId`/`id`/`parentId`/`done` all stay untouched, so
  *  "keep author/date" (the task brief's own docx wording, equally true
@@ -1481,6 +1406,11 @@ function cleanupEmptyCommentPartsIfNeeded(archive: XlsxArchive, ctx: WorksheetCo
   ctx.threadedDoc = null;
 }
 
+/** A thread's reply elements, oldest first: the order reply ordinals count in. */
+function sortByDate(replies: Element[]): Element[] {
+  return replies.slice().sort((a, b) => parseThreadedDate(a.getAttribute('dT') ?? '') - parseThreadedDate(b.getAttribute('dT') ?? ''));
+}
+
 interface ThreadSnapshotReply {
   id: string;
   personId: string;
@@ -1499,9 +1429,7 @@ interface ThreadSnapshot {
 
 function snapshotThread(ctx: WorksheetContext, rootEl: Element): ThreadSnapshot {
   const rootId = rootEl.getAttribute('id') ?? '';
-  const replies = repliesOfRoot(ctx.threadedDoc!, rootId)
-    .slice()
-    .sort((a, b) => parseThreadedDate(a.getAttribute('dT') ?? '') - parseThreadedDate(b.getAttribute('dT') ?? ''))
+  const replies = sortByDate(repliesOfRoot(ctx.threadedDoc!, rootId))
     .map((r) => ({
       id: r.getAttribute('id') ?? '',
       personId: r.getAttribute('personId') ?? '',
@@ -1580,25 +1508,25 @@ function insertThreadIntoWorksheet(archive: XlsxArchive, ctx: WorksheetContext, 
 
 function serializeXlsxArchive(archive: XlsxArchive): Promise<Buffer> {
   if (archive.contentTypesChanged) {
-    writeXlsxPart(archive.zip, '[Content_Types].xml', true, archive.contentTypesDoc, archive.contentTypesXmlOriginal);
+    writePart(archive.zip, '[Content_Types].xml', true, archive.contentTypesDoc, archive.contentTypesXmlOriginal);
   }
   if (archive.workbookRelsChanged) {
-    writeXlsxPart(archive.zip, 'xl/_rels/workbook.xml.rels', true, archive.workbookRelsDoc, archive.workbookRelsXmlOriginal);
+    writePart(archive.zip, 'xl/_rels/workbook.xml.rels', true, archive.workbookRelsDoc, archive.workbookRelsXmlOriginal);
   }
   if (archive.personsChanged && archive.personsDoc) {
-    writeXlsxPart(archive.zip, archive.personsPartPath, true, archive.personsDoc, archive.personsXmlOriginal);
+    writePart(archive.zip, archive.personsPartPath, true, archive.personsDoc, archive.personsXmlOriginal);
   }
   for (const ctx of archive.worksheetContexts.values()) {
-    if (ctx.worksheetChanged) writeXlsxPart(archive.zip, ctx.partPath, true, ctx.worksheetDoc, ctx.worksheetXmlOriginal);
-    if (ctx.relsChanged) writeXlsxPart(archive.zip, ctx.relsPartPath, true, ctx.relsDoc, ctx.relsXmlOriginal);
+    if (ctx.worksheetChanged) writePart(archive.zip, ctx.partPath, true, ctx.worksheetDoc, ctx.worksheetXmlOriginal);
+    if (ctx.relsChanged) writePart(archive.zip, ctx.relsPartPath, true, ctx.relsDoc, ctx.relsXmlOriginal);
     if (ctx.commentsChanged && ctx.commentsDoc && ctx.commentsPartPath) {
-      writeXlsxPart(archive.zip, ctx.commentsPartPath, true, ctx.commentsDoc, ctx.commentsXmlOriginal);
+      writePart(archive.zip, ctx.commentsPartPath, true, ctx.commentsDoc, ctx.commentsXmlOriginal);
     }
     if (ctx.vmlChanged && ctx.vmlDoc && ctx.vmlPartPath) {
-      writeXlsxPart(archive.zip, ctx.vmlPartPath, true, ctx.vmlDoc, ctx.vmlXmlOriginal);
+      writePart(archive.zip, ctx.vmlPartPath, true, ctx.vmlDoc, ctx.vmlXmlOriginal);
     }
     if (ctx.threadedChanged && ctx.threadedDoc && ctx.threadedPartPath) {
-      writeXlsxPart(archive.zip, ctx.threadedPartPath, true, ctx.threadedDoc, ctx.threadedXmlOriginal);
+      writePart(archive.zip, ctx.threadedPartPath, true, ctx.threadedDoc, ctx.threadedXmlOriginal);
     }
   }
   // Every OTHER part (styles, other sheets, images, a genuine Note…) is never
@@ -1717,14 +1645,12 @@ export async function readXlsxComments(bytes: Uint8Array | Buffer, path: string)
       const dT = rootEl.getAttribute('dT') ?? '';
       const resolved = rootEl.getAttribute('done') === '1';
       const text = textOfThreadedComment(rootEl);
-      const replyEls = (repliesByRoot.get(normalizeGuid(rootId)) ?? [])
-        .slice()
-        .sort((a, b) => parseThreadedDate(a.getAttribute('dT') ?? '') - parseThreadedDate(b.getAttribute('dT') ?? ''));
+      const replyEls = sortByDate(repliesByRoot.get(normalizeGuid(rootId)) ?? []);
 
       const appId = buildXlsxThreadId(sheetMeta.sheetId, ref, rootId);
       const replies: CommentReply[] = replyEls.map((r, i) => ({
         id: `${appId}-r${i + 1}`,
-        author: toCommentAuthor(personMap.get(normalizeGuid(r.getAttribute('personId') ?? '')) ?? 'Unknown'),
+        author: personAuthor(personMap.get(normalizeGuid(r.getAttribute('personId') ?? '')) ?? 'Unknown'),
         text: textOfThreadedComment(r),
         createdAt: parseThreadedDate(r.getAttribute('dT') ?? ''),
       }));
@@ -1740,7 +1666,7 @@ export async function readXlsxComments(bytes: Uint8Array | Buffer, path: string)
         path,
         selector: { kind: 'cell', selector: cellSelector },
         text,
-        author: toCommentAuthor(personMap.get(normalizeGuid(personId)) ?? 'Unknown'),
+        author: personAuthor(personMap.get(normalizeGuid(personId)) ?? 'Unknown'),
         createdAt: parseThreadedDate(dT),
         replies,
         resolved,
@@ -1806,11 +1732,7 @@ type XlsxWriteError =
   | 'destination-cell-occupied'
   | 'ambiguous-comment-wiring'
   | 'comment-scan-too-large'
-  | 'read-failed'
-  | 'backup-failed'
-  | 'write-failed'
-  | 'verify-failed'
-  | 'file-open-elsewhere';
+  | PipelineError;
 
 export type XlsxWriteResult<Extra extends Record<string, unknown> = {}> = ({ ok: true } & Extra) | { ok: false; error: XlsxWriteError };
 
@@ -1893,9 +1815,7 @@ async function mutateReplyToXlsxComment(
   // reply's persisted id the way it can a brand-new comment's, so this
   // enriches the response with the real `CommentReply`, mirroring
   // docx-comments.ts's/the JSON sidecar's own already-built pattern).
-  const repliesSorted = repliesOfRoot(ctx.threadedDoc!, rootId)
-    .slice()
-    .sort((a, b) => parseThreadedDate(a.getAttribute('dT') ?? '') - parseThreadedDate(b.getAttribute('dT') ?? ''));
+  const repliesSorted = sortByDate(repliesOfRoot(ctx.threadedDoc!, rootId));
   const ordinal = repliesSorted.findIndex((r) => normalizeGuid(r.getAttribute('id') ?? '') === normalizeGuid(replyId)) + 1;
   const replyTexts = repliesSorted.map((r) => textOfThreadedComment(r));
 
@@ -2020,9 +1940,7 @@ async function mutateEditXlsxReply(
   if (!found.ok) return found;
   const { ctx, rootEl } = found.target;
   const rootId = rootEl.getAttribute('id') ?? '';
-  const repliesSorted = repliesOfRoot(ctx.threadedDoc!, rootId)
-    .slice()
-    .sort((a, b) => parseThreadedDate(a.getAttribute('dT') ?? '') - parseThreadedDate(b.getAttribute('dT') ?? ''));
+  const repliesSorted = sortByDate(repliesOfRoot(ctx.threadedDoc!, rootId));
   const target = repliesSorted[ordinal - 1];
   if (!target) return { ok: false, error: 'comment-not-found' };
   setThreadedCommentText(ctx.threadedDoc!, target, text);
@@ -2032,7 +1950,7 @@ async function mutateEditXlsxReply(
   const bytes = await serializeXlsxArchive(archive);
   const reply: CommentReply = {
     id: args.replyId,
-    author: toCommentAuthor(personDisplayName(archive, personId)),
+    author: personAuthor(personDisplayName(archive, personId)),
     text,
     createdAt: parseThreadedDate(target.getAttribute('dT') ?? ''),
   };
@@ -2075,9 +1993,7 @@ async function mutateDeleteXlsxReply(
   if (!found.ok) return found;
   const { ctx, rootEl } = found.target;
   const rootId = rootEl.getAttribute('id') ?? '';
-  const repliesSorted = repliesOfRoot(ctx.threadedDoc!, rootId)
-    .slice()
-    .sort((a, b) => parseThreadedDate(a.getAttribute('dT') ?? '') - parseThreadedDate(b.getAttribute('dT') ?? ''));
+  const repliesSorted = sortByDate(repliesOfRoot(ctx.threadedDoc!, rootId));
   const target = repliesSorted[ordinal - 1];
   if (!target) return { ok: false, error: 'comment-not-found' };
   target.parentNode?.removeChild(target as unknown as Node);
@@ -2096,6 +2012,18 @@ async function mutateDeleteXlsxReply(
 // module's own reader during verification.
 // -----------------------------------------------------------------------
 
+/** One write: apply `mutate`, then re-read the result; a failed `check` rolls the file back. */
+function xlsxWrite<Extra extends Record<string, unknown>>(
+  args: { absolutePath: string; path: string },
+  mutate: (bytes: Buffer) => Promise<XlsxMutateResult<Extra & { bytes: Buffer }>>,
+  check: (comments: PersistedComment[], extra: Extra) => boolean
+): Promise<XlsxWriteResult<Extra>> {
+  return writeFileMutation<Extra, XlsxErrorResult>(args.absolutePath, XLSX_BACKUP_SUFFIX, mutate, async (newBytes, extra) => {
+    const result = await readXlsxComments(newBytes, args.path);
+    return result.ok && check(result.comments, extra);
+  });
+}
+
 export async function addXlsxComment(args: {
   absolutePath: string;
   path: string;
@@ -2103,19 +2031,10 @@ export async function addXlsxComment(args: {
   text: string;
   author: CommentAuthor;
 }): Promise<XlsxWriteResult<{ id: string; text: string }>> {
-  return writeFileMutation<{ id: string; text: string }, XlsxErrorResult>(
-    args.absolutePath,
-    XLSX_BACKUP_SUFFIX,
-    (bytes) => mutateAddXlsxComment(bytes, args),
-    async (newBytes, extra) => {
-      const result = await readXlsxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const added = result.comments.find((c) => c.id === extra.id);
-      // WHY `extra.text` (the STRIPPED, persisted value), not `args.text` —
-      // see docx-comments.ts's `addDocxComment` for the same reasoning.
-      return !!added && added.text === extra.text && added.replies.length === 0;
-    }
-  );
+  return xlsxWrite<{ id: string; text: string }>(args, (bytes) => mutateAddXlsxComment(bytes, args), (comments, extra) => {
+    const added = comments.find((c) => c.id === extra.id);
+    return !!added && added.text === extra.text && added.replies.length === 0;
+  });
 }
 
 /** Review leftover (a): enriches the response with the persisted
@@ -2132,20 +2051,8 @@ export async function replyToXlsxComment(args: {
   text: string;
   author: CommentAuthor;
 }): Promise<XlsxWriteResult<{ reply: CommentReply }>> {
-  return writeFileMutation<{ reply: CommentReply }, XlsxErrorResult>(
-    args.absolutePath,
-    XLSX_BACKUP_SUFFIX,
-    (bytes) => mutateReplyToXlsxComment(bytes, args),
-    async (newBytes, extra) => {
-      const result = await readXlsxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const target = findByThreadIdPrefix(result.comments, args.id);
-      // WHY `extra.reply.text` (the STRIPPED, persisted value), not
-      // `args.text` — see docx-comments.ts's `addDocxComment` for the same
-      // reasoning.
-      return !!target && target.replies.some((r) => r.id === extra.reply.id && r.text === extra.reply.text);
-    }
-  );
+  return xlsxWrite<{ reply: CommentReply }>(args, (bytes) => mutateReplyToXlsxComment(bytes, args), (comments, extra) =>
+    !!findByThreadIdPrefix(comments, args.id)?.replies.some((r) => r.id === extra.reply.id && r.text === extra.reply.text));
 }
 
 /** `by` (§1.6's generic `{path, id, by}` payload) is accepted for call-site
@@ -2154,31 +2061,11 @@ export async function replyToXlsxComment(args: {
  *  a threaded comment's resolve/reopen has no separate audit trail — only the
  *  current `done` bit exists in the file itself. */
 export async function resolveXlsxComment(args: { absolutePath: string; path: string; id: string }): Promise<XlsxWriteResult> {
-  return writeFileMutation<{}, XlsxErrorResult>(
-    args.absolutePath,
-    XLSX_BACKUP_SUFFIX,
-    (bytes) => mutateSetResolvedXlsx(bytes, args, true),
-    async (newBytes) => {
-      const result = await readXlsxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const target = findByThreadIdPrefix(result.comments, args.id);
-      return !!target && target.resolved === true;
-    }
-  );
+  return xlsxWrite(args, (bytes) => mutateSetResolvedXlsx(bytes, args, true), (comments) => findByThreadIdPrefix(comments, args.id)?.resolved === true);
 }
 
 export async function reopenXlsxComment(args: { absolutePath: string; path: string; id: string }): Promise<XlsxWriteResult> {
-  return writeFileMutation<{}, XlsxErrorResult>(
-    args.absolutePath,
-    XLSX_BACKUP_SUFFIX,
-    (bytes) => mutateSetResolvedXlsx(bytes, args, false),
-    async (newBytes) => {
-      const result = await readXlsxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const target = findByThreadIdPrefix(result.comments, args.id);
-      return !!target && target.resolved === false;
-    }
-  );
+  return xlsxWrite(args, (bytes) => mutateSetResolvedXlsx(bytes, args, false), (comments) => findByThreadIdPrefix(comments, args.id)?.resolved === false);
 }
 
 /** Review F3 (Medium) partial fix: returns the moved thread's FRESH id
@@ -2191,21 +2078,14 @@ export async function moveXlsxComment(args: {
   id: string;
   newSelector: CommentSelector;
 }): Promise<XlsxWriteResult<{ id: string }>> {
-  return writeFileMutation<{ id: string }, XlsxErrorResult>(
-    args.absolutePath,
-    XLSX_BACKUP_SUFFIX,
-    (bytes) => mutateMoveXlsxComment(bytes, args),
-    async (newBytes, extra) => {
-      if (args.newSelector.kind !== 'cell') return false;
-      const result = await readXlsxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const target = result.comments.find((c) => c.id === extra.id) ?? findByThreadIdPrefix(result.comments, args.id);
-      if (!target || target.selector.kind !== 'cell') return false;
-      const wantSheet = args.newSelector.selector.sheet;
-      const gotSheet = target.selector.selector.sheet;
-      return target.selector.selector.cell === args.newSelector.selector.cell && (wantSheet ?? '') === (gotSheet ?? '');
-    }
-  );
+  return xlsxWrite<{ id: string }>(args, (bytes) => mutateMoveXlsxComment(bytes, args), (comments, extra) => {
+    if (args.newSelector.kind !== 'cell') return false;
+    const target = comments.find((c) => c.id === extra.id) ?? findByThreadIdPrefix(comments, args.id);
+    if (!target || target.selector.kind !== 'cell') return false;
+    const want = args.newSelector.selector;
+    const got = target.selector.selector;
+    return got.cell === want.cell && (want.sheet ?? '') === (got.sheet ?? '');
+  });
 }
 
 /** A move changes the id's own embedded CELL (the hint), so the id a caller
@@ -2236,17 +2116,7 @@ export async function editXlsxComment(args: {
   id: string;
   text: string;
 }): Promise<XlsxWriteResult<{ text: string }>> {
-  return writeFileMutation<{ text: string }, XlsxErrorResult>(
-    args.absolutePath,
-    XLSX_BACKUP_SUFFIX,
-    (bytes) => mutateEditXlsxComment(bytes, args),
-    async (newBytes, extra) => {
-      const result = await readXlsxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const target = findByThreadIdPrefix(result.comments, args.id);
-      return !!target && target.text === extra.text;
-    }
-  );
+  return xlsxWrite<{ text: string }>(args, (bytes) => mutateEditXlsxComment(bytes, args), (comments, extra) => findByThreadIdPrefix(comments, args.id)?.text === extra.text);
 }
 
 export async function editXlsxReply(args: {
@@ -2256,30 +2126,12 @@ export async function editXlsxReply(args: {
   replyId: string;
   text: string;
 }): Promise<XlsxWriteResult<{ reply: CommentReply }>> {
-  return writeFileMutation<{ reply: CommentReply }, XlsxErrorResult>(
-    args.absolutePath,
-    XLSX_BACKUP_SUFFIX,
-    (bytes) => mutateEditXlsxReply(bytes, args),
-    async (newBytes, extra) => {
-      const result = await readXlsxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const target = findByThreadIdPrefix(result.comments, args.id);
-      return !!target && target.replies.some((r) => r.id === extra.reply.id && r.text === extra.reply.text);
-    }
-  );
+  return xlsxWrite<{ reply: CommentReply }>(args, (bytes) => mutateEditXlsxReply(bytes, args), (comments, extra) =>
+    !!findByThreadIdPrefix(comments, args.id)?.replies.some((r) => r.id === extra.reply.id && r.text === extra.reply.text));
 }
 
 export async function deleteXlsxComment(args: { absolutePath: string; path: string; id: string }): Promise<XlsxWriteResult> {
-  return writeFileMutation<{}, XlsxErrorResult>(
-    args.absolutePath,
-    XLSX_BACKUP_SUFFIX,
-    (bytes) => mutateDeleteXlsxComment(bytes, args),
-    async (newBytes) => {
-      const result = await readXlsxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      return !findByThreadIdPrefix(result.comments, args.id);
-    }
-  );
+  return xlsxWrite(args, (bytes) => mutateDeleteXlsxComment(bytes, args), (comments) => !findByThreadIdPrefix(comments, args.id));
 }
 
 export async function deleteXlsxReply(args: {
@@ -2288,15 +2140,8 @@ export async function deleteXlsxReply(args: {
   id: string;
   replyId: string;
 }): Promise<XlsxWriteResult> {
-  return writeFileMutation<{}, XlsxErrorResult>(
-    args.absolutePath,
-    XLSX_BACKUP_SUFFIX,
-    (bytes) => mutateDeleteXlsxReply(bytes, args),
-    async (newBytes) => {
-      const result = await readXlsxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const target = findByThreadIdPrefix(result.comments, args.id);
-      return !!target && !target.replies.some((r) => r.id === args.replyId);
-    }
-  );
+  return xlsxWrite(args, (bytes) => mutateDeleteXlsxReply(bytes, args), (comments) => {
+    const target = findByThreadIdPrefix(comments, args.id);
+    return !!target && !target.replies.some((r) => r.id === args.replyId);
+  });
 }

@@ -39,7 +39,8 @@
 // was already present on disk; this is a metadata-only declaration.
 import { randomBytes } from 'crypto';
 import JSZip from 'jszip';
-import { DOMParser } from 'linkedom';
+import { elementsByTag, nextRelId, parseXml, writePart } from './ooxml';
+import { displayNameFor, personAuthor, replyOrdinalFromId } from './comment-names';
 import type {
   CommentAuthor,
   CommentReply,
@@ -50,7 +51,7 @@ import { checkNamedEntriesWithinCeiling, decompressBounded } from './zip-size-gu
 import { resolveSelector } from '../../shared/doc-comments-anchor';
 // T11 review (F1/F5): docx's own write pipeline is now a thin wrapper around
 // this shared one — see the doc comment on `writeDocxMutation` below.
-import { writeFileMutation } from './write-pipeline';
+import { writeFileMutation, type PipelineError } from './write-pipeline';
 import { stripIllegalXmlChars } from './xml-text-safety';
 
 // Not exported: nothing outside this module needs the error union by name
@@ -292,7 +293,7 @@ interface RawComment {
 }
 
 function parseCommentsXml(xml: string): RawComment[] {
-  const doc = new DOMParser().parseFromString(xml, 'text/xml') as unknown as Document;
+  const doc = parseXml(xml);
   const nodes = Array.from(doc.getElementsByTagName('w:comment'));
   return nodes.map((node) => {
     const el = node as unknown as Element;
@@ -330,7 +331,7 @@ interface ExtendedInfo {
 }
 
 function parseCommentsExtendedXml(xml: string): Map<string, ExtendedInfo> {
-  const doc = new DOMParser().parseFromString(xml, 'text/xml') as unknown as Document;
+  const doc = parseXml(xml);
   const nodes = Array.from(doc.getElementsByTagName('w15:commentEx'));
   const map = new Map<string, ExtendedInfo>();
   for (const node of nodes) {
@@ -343,15 +344,6 @@ function parseCommentsExtendedXml(xml: string): Map<string, ExtendedInfo> {
     });
   }
   return map;
-}
-
-function toCommentAuthor(name: string): CommentAuthor {
-  // Every Word comment author is a real, named colleague from this reader's
-  // point of view (§3.4: "a colleague's Word comment reads as an ordinary
-  // thread... person:Priya Shah") — reading never has grounds to claim an
-  // author is 'user' or 'assistant' (those only apply to comments THIS app
-  // itself created, a write-path concern, not this read path's).
-  return `person:${name || 'Unknown'}`;
 }
 
 function parseDate(iso: string): number {
@@ -443,7 +435,7 @@ export async function readDocxComments(bytes: Uint8Array | Buffer, path: string)
 
   const rawComments = parseCommentsXml(commentsXml);
   const extended = extendedXml ? parseCommentsExtendedXml(extendedXml) : new Map<string, ExtendedInfo>();
-  const { fullText, ranges } = walkDocument(new DOMParser().parseFromString(documentXml, 'text/xml') as unknown as Document);
+  const { fullText, ranges } = walkDocument(parseXml(documentXml));
 
   const byParaId = new Map<string, RawComment>();
   for (const c of rawComments) if (c.paraId) byParaId.set(c.paraId, c);
@@ -460,7 +452,7 @@ export async function readDocxComments(bytes: Uint8Array | Buffer, path: string)
       const list = repliesByRootParaId.get(rootParaId!) ?? [];
       list.push({
         id: `w-${root.id}-r${list.length + 1}`,
-        author: toCommentAuthor(c.author),
+        author: personAuthor(c.author),
         text: c.text,
         createdAt: parseDate(c.date),
       });
@@ -489,7 +481,7 @@ export async function readDocxComments(bytes: Uint8Array | Buffer, path: string)
       path,
       selector,
       text: c.text,
-      author: toCommentAuthor(c.author),
+      author: personAuthor(c.author),
       createdAt: parseDate(c.date),
       replies: (c.paraId && repliesByRootParaId.get(c.paraId)) || [],
       resolved: ext?.done ?? false,
@@ -557,15 +549,7 @@ type DocxWriteError =
   | 'comment-not-found'
   | 'selector-not-found'
   | 'invalid-selector'
-  | 'read-failed'
-  | 'backup-failed'
-  | 'write-failed'
-  | 'verify-failed'
-  | 'file-open-elsewhere';
-
-function parseXml(xml: string): Document {
-  return new DOMParser().parseFromString(xml, 'text/xml') as unknown as Document;
-}
+  | PipelineError;
 
 /** Copies every ATTRIBUTE (not child element) from `from` onto `to` — used by
  *  `splitRunAtOffsets` (F3, T11 review — major) so a run's own `<w:r
@@ -580,10 +564,6 @@ function copyAttributes(from: Element, to: Element): void {
   for (let i = 0; i < attrs.length; i++) {
     to.setAttribute(attrs[i].name, attrs[i].value);
   }
-}
-
-function elementsByTag(doc: Document, tag: string): Element[] {
-  return Array.from(doc.getElementsByTagName(tag)) as unknown as Element[];
 }
 
 function findByAttr(doc: Document, tag: string, attr: string, value: string): Element | null {
@@ -601,20 +581,6 @@ function findByAttr(doc: Document, tag: string, attr: string, value: string): El
 function stripWPrefix(id: string): string | null {
   const m = /^w-([^-]+)$/.exec(id);
   return m ? m[1] : null;
-}
-
-/** §3.4: a reply/add made from this app must round-trip back into
- *  `w:author` naming "the account's display name or 'You'" — NEVER
- *  overwriting a colleague's own original `w:author` (this function is only
- *  ever called to author a BRAND NEW `<w:comment>` this app is creating,
- *  never to rewrite an existing one). No accounts exist yet (§1.2), so
- *  `'user'` is literally "You"; `'assistant'` is a plain, honest label
- *  rather than inventing a persona name nobody configured. */
-function commentAuthorToDisplayName(author: CommentAuthor): string {
-  if (author === 'user') return 'You';
-  if (author === 'assistant') return 'Assistant';
-  if (author.startsWith('person:')) return author.slice('person:'.length) || 'Unknown';
-  return 'Unknown';
 }
 
 function maxExistingCommentId(commentsDoc: Document): number {
@@ -828,15 +794,6 @@ function recordCommentExtensionParts(archive: LoadedArchive, paraId: string): vo
     appendCommentExtensibleEntry(archive.commentsExtensibleDoc, durableId, new Date().toISOString());
     archive.commentsExtensibleChanged = true;
   }
-}
-
-function nextRelId(relsDoc: Document): string {
-  let max = 0;
-  for (const el of elementsByTag(relsDoc, 'Relationship')) {
-    const m = /^rId(\d+)$/.exec(el.getAttribute('Id') ?? '');
-    if (m) max = Math.max(max, Number.parseInt(m[1], 10));
-  }
-  return `rId${max + 1}`;
 }
 
 function addContentTypeOverride(contentTypesDoc: Document, partName: string, contentType: string): void {
@@ -1124,15 +1081,6 @@ function removeCommentRangeAndReference(doc: Document, id: string, tolerateMissi
 // — decisions.json (doc-comments.edit-delete.questions.answers.json).
 // -----------------------------------------------------------------------
 
-/** Shared across every reply-id convention this feature mints (the plain
- *  JSON sidecar's `${commentId}-r${n}`, docx's `w-{id}-r{n}`, xlsx's
- *  `xt-...-r{n}`) — the ordinal is always the trailing `-r<N>`, so one tiny
- *  regex serves all three runtimes' edit-reply/delete-reply lookups. */
-function replyOrdinalFromId(replyId: string): number | null {
-  const m = /-r(\d+)$/.exec(replyId);
-  return m ? Number.parseInt(m[1], 10) : null;
-}
-
 /** Removes every `w:p` child from `commentEl` and rewrites it with ONE
  *  paragraph carrying `text` — mirrors `appendCommentEntry`'s own shape
  *  exactly, so an edited comment/reply round-trips through the read path
@@ -1361,47 +1309,6 @@ async function loadArchiveForWrite(
   return { ok: true, archive };
 }
 
-const XML_DECL_RE = /^<\?xml[^>]*\?>/;
-// Matches a self-closing tag's OPENING `<tag ...` up to the space linkedom
-// inserts before `/>` — requiring the leading `<` is what keeps this from
-// ever touching plain text content, since a literal `<` in XML text is
-// always escaped as `&lt;` (this module's own fixtures/writers escape it the
-// same way every real Word writer does).
-const SELF_CLOSING_SPACE_RE = /(<[\w:.-]+(?:\s+[^<>]*)?) \/>/g;
-
-/**
- * F2 (T11 review — major): re-serializes `doc` through linkedom, then undoes
- * the TWO pieces of pure serializer noise linkedom's `toString()` introduces
- * that a byte-identical-when-unchanged contract can't tolerate on a part that
- * DID change: (1) its own XML declaration, which lowercases `encoding` and
- * drops `standalone="yes"` outright — replaced with the ORIGINAL declaration
- * verbatim, since the declaration itself is never something this module's
- * mutations actually change; (2) a space linkedom adds before every
- * self-closing tag's `/>` that the original never had. `originalXml === null`
- * means there IS no original (a brand-new part) — nothing to match, so only
- * the self-closing-tag normalization applies.
- */
-function serializePart(doc: Document, originalXml: string | null): string {
-  let out = doc.toString();
-  if (originalXml !== null) {
-    const originalDecl = originalXml.match(XML_DECL_RE);
-    out = originalDecl ? out.replace(XML_DECL_RE, originalDecl[0]) : out.replace(XML_DECL_RE, '');
-  }
-  return out.replace(SELF_CLOSING_SPACE_RE, '$1/>');
-}
-
-/** F2: writes `name` into the zip using the ORIGINAL bytes verbatim when this
- *  operation never changed the part (guaranteeing byte-identical output),
- *  or the re-serialized (and declaration/self-closing-tag normalized) DOM
- *  when it did. */
-function writePart(zip: JSZip, name: string, changed: boolean, doc: Document, originalXml: string | null): void {
-  if (!changed && originalXml !== null) {
-    zip.file(name, originalXml);
-    return;
-  }
-  zip.file(name, serializePart(doc, originalXml));
-}
-
 async function serializeArchive(archive: LoadedArchive): Promise<Buffer> {
   writePart(archive.zip, 'word/document.xml', archive.documentChanged, archive.documentDoc, archive.documentXmlOriginal);
   if (archive.commentsTouched) {
@@ -1475,7 +1382,7 @@ async function mutateAddComment(
   archive.documentChanged = true; // F2: this operation touched document.xml
   appendCommentEntry(archive.commentsDoc, {
     id: newId,
-    author: commentAuthorToDisplayName(args.author),
+    author: displayNameFor(args.author),
     date: new Date().toISOString(),
     paraId,
     text,
@@ -1533,7 +1440,7 @@ async function mutateReplyToComment(
   const paraId = generateParaId(collectAllParaIds(archive));
   appendCommentEntry(archive.commentsDoc, {
     id: newId,
-    author: commentAuthorToDisplayName(args.author),
+    author: displayNameFor(args.author),
     date: createdAtIso,
     paraId,
     text,
@@ -1653,7 +1560,7 @@ async function mutateEditReply(
   replaceCommentParagraphText(archive.commentsDoc, target, text);
   archive.commentsChanged = true;
   const bytes = await serializeArchive(archive);
-  return { ok: true, bytes, reply: { id: args.replyId, author: toCommentAuthor(author), text, createdAt: parseDate(date) } };
+  return { ok: true, bytes, reply: { id: args.replyId, author: personAuthor(author), text, createdAt: parseDate(date) } };
 }
 
 /** Delete build: removes the ROOT `<w:comment>` AND every reply chained to
@@ -1897,6 +1804,19 @@ async function verifyOoxmlWiring(bytes: Buffer, originalBytes: Buffer): Promise<
 // here only to re-run T10's own reader during verification.
 // -----------------------------------------------------------------------
 
+/** One write: apply `mutate`, then check the package wiring and re-read; a failure rolls back. */
+function docxWrite<Extra extends Record<string, unknown>>(
+  args: { absolutePath: string; path: string },
+  mutate: MutateFn<Extra>,
+  check: (comments: PersistedComment[], extra: Extra, newBytes: Buffer) => boolean | Promise<boolean>
+): Promise<({ ok: true } & Extra) | { ok: false; error: DocxWriteError }> {
+  return writeDocxMutation<Extra>(args.absolutePath, mutate, async (newBytes, extra, originalBytes) => {
+    if (!(await verifyOoxmlWiring(newBytes, originalBytes))) return false;
+    const result = await readDocxComments(newBytes, args.path);
+    return result.ok && check(result.comments, extra, newBytes);
+  });
+}
+
 export async function addDocxComment(args: {
   absolutePath: string;
   path: string;
@@ -1904,22 +1824,8 @@ export async function addDocxComment(args: {
   text: string;
   author: CommentAuthor;
 }): Promise<{ ok: true; id: string; text: string } | { ok: false; error: DocxWriteError }> {
-  return writeDocxMutation(
-    args.absolutePath,
-    (bytes) => mutateAddComment(bytes, args),
-    async (newBytes, extra, originalBytes) => {
-      if (!(await verifyOoxmlWiring(newBytes, originalBytes))) return false;
-      const result = await readDocxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const added = result.comments.find((c) => c.id === extra.id);
-      // WHY `extra.text` (the STRIPPED value `mutateAddComment` actually
-      // wrote), never `args.text` (the caller's raw, pre-strip draft) — after
-      // the strip fix these can legitimately differ, and comparing against
-      // the raw value would make this verify step fail every write that
-      // stripped anything, rolling back a perfectly good save.
-      return !!added && added.text === extra.text;
-    }
-  );
+  return docxWrite<{ id: string; text: string }>(args, (bytes) => mutateAddComment(bytes, args), (comments, extra) =>
+    comments.find((c) => c.id === extra.id)?.text === extra.text);
 }
 
 /** T5 review (design §1.6, F2 — the enrichment round 2 already fixed for
@@ -1935,19 +1841,8 @@ export async function replyToDocxComment(args: {
   text: string;
   author: CommentAuthor;
 }): Promise<{ ok: true; reply: CommentReply } | { ok: false; error: DocxWriteError }> {
-  return writeDocxMutation<{ reply: CommentReply }>(
-    args.absolutePath,
-    (bytes) => mutateReplyToComment(bytes, args),
-    async (newBytes, extra, originalBytes) => {
-      if (!(await verifyOoxmlWiring(newBytes, originalBytes))) return false;
-      const result = await readDocxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const target = result.comments.find((c) => c.id === args.id);
-      // WHY `extra.reply.text` (the STRIPPED, persisted value), not
-      // `args.text` — see `addDocxComment`'s own comment on the same swap.
-      return !!target && target.replies.some((r) => r.id === extra.reply.id && r.text === extra.reply.text);
-    }
-  );
+  return docxWrite<{ reply: CommentReply }>(args, (bytes) => mutateReplyToComment(bytes, args), (comments, extra) =>
+    !!comments.find((c) => c.id === args.id)?.replies.some((r) => r.id === extra.reply.id && r.text === extra.reply.text));
 }
 
 /** `by` (§1.6's generic `{path, id, by}` payload) is accepted for call-site
@@ -1961,17 +1856,7 @@ export async function resolveDocxComment(args: {
   path: string;
   id: string;
 }): Promise<{ ok: true } | { ok: false; error: DocxWriteError }> {
-  return writeDocxMutation(
-    args.absolutePath,
-    (bytes) => mutateSetResolved(bytes, args, true),
-    async (newBytes, _extra, originalBytes) => {
-      if (!(await verifyOoxmlWiring(newBytes, originalBytes))) return false;
-      const result = await readDocxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const target = result.comments.find((c) => c.id === args.id);
-      return !!target && target.resolved === true;
-    }
-  );
+  return docxWrite<{}>(args, (bytes) => mutateSetResolved(bytes, args, true), (comments) => comments.find((c) => c.id === args.id)?.resolved === true);
 }
 
 export async function reopenDocxComment(args: {
@@ -1979,17 +1864,37 @@ export async function reopenDocxComment(args: {
   path: string;
   id: string;
 }): Promise<{ ok: true } | { ok: false; error: DocxWriteError }> {
-  return writeDocxMutation(
-    args.absolutePath,
-    (bytes) => mutateSetResolved(bytes, args, false),
-    async (newBytes, _extra, originalBytes) => {
-      if (!(await verifyOoxmlWiring(newBytes, originalBytes))) return false;
-      const result = await readDocxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const target = result.comments.find((c) => c.id === args.id);
-      return !!target && target.resolved === false;
-    }
-  );
+  return docxWrite<{}>(args, (bytes) => mutateSetResolved(bytes, args, false), (comments) => comments.find((c) => c.id === args.id)?.resolved === false);
+}
+
+/** A move left exactly one start, end and reference marker, on the asked-for text. */
+async function movedOnce(newBytes: Buffer, comments: PersistedComment[], args: { id: string; newSelector: CommentSelector }): Promise<boolean> {
+  const rawId = stripWPrefix(args.id);
+  if (rawId === null || args.newSelector.kind !== 'text') return false;
+
+  // "The OLD range is gone" (review 3, F2) — a low-level marker COUNT,
+  // since readDocxComments' PersistedComment shape (one record per
+  // comments.xml id) can't itself distinguish "exactly one range" from
+  // "two ranges, `ranges.set()` silently kept only the last one".
+  let zip: JSZip;
+  try {
+    zip = await JSZip.loadAsync(newBytes);
+  } catch {
+    return false;
+  }
+  let documentXml: string | null;
+  try {
+    documentXml = await readPartBounded(zip, 'word/document.xml');
+  } catch {
+    return false;
+  }
+  if (documentXml === null) return false;
+  if (countAttrOccurrences(documentXml, 'w:commentRangeStart', 'w:id', rawId) !== 1) return false;
+  if (countAttrOccurrences(documentXml, 'w:commentRangeEnd', 'w:id', rawId) !== 1) return false;
+  if (countAttrOccurrences(documentXml, 'w:commentReference', 'w:id', rawId) !== 1) return false;
+  const target = comments.find((c) => c.id === args.id);
+  if (!target || target.selector.kind !== 'text') return false;
+  return target.selector.selector.exact === args.newSelector.selector.exact;
 }
 
 export async function moveDocxComment(args: {
@@ -1998,42 +1903,7 @@ export async function moveDocxComment(args: {
   id: string;
   newSelector: CommentSelector;
 }): Promise<{ ok: true } | { ok: false; error: DocxWriteError }> {
-  return writeDocxMutation(
-    args.absolutePath,
-    (bytes) => mutateMoveComment(bytes, args),
-    async (newBytes, _extra, originalBytes) => {
-      if (!(await verifyOoxmlWiring(newBytes, originalBytes))) return false;
-      const rawId = stripWPrefix(args.id);
-      if (rawId === null || args.newSelector.kind !== 'text') return false;
-
-      // "The OLD range is gone" (review 3, F2) — a low-level marker COUNT,
-      // since readDocxComments' PersistedComment shape (one record per
-      // comments.xml id) can't itself distinguish "exactly one range" from
-      // "two ranges, `ranges.set()` silently kept only the last one".
-      let zip: JSZip;
-      try {
-        zip = await JSZip.loadAsync(newBytes);
-      } catch {
-        return false;
-      }
-      let documentXml: string | null;
-      try {
-        documentXml = await readPartBounded(zip, 'word/document.xml');
-      } catch {
-        return false;
-      }
-      if (documentXml === null) return false;
-      if (countAttrOccurrences(documentXml, 'w:commentRangeStart', 'w:id', rawId) !== 1) return false;
-      if (countAttrOccurrences(documentXml, 'w:commentRangeEnd', 'w:id', rawId) !== 1) return false;
-      if (countAttrOccurrences(documentXml, 'w:commentReference', 'w:id', rawId) !== 1) return false;
-
-      const result = await readDocxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const target = result.comments.find((c) => c.id === args.id);
-      if (!target || target.selector.kind !== 'text') return false;
-      return target.selector.selector.exact === args.newSelector.selector.exact;
-    }
-  );
+  return docxWrite<{}>(args, (bytes) => mutateMoveComment(bytes, args), (comments, _extra, newBytes) => movedOnce(newBytes, comments, args));
 }
 
 // -----------------------------------------------------------------------
@@ -2047,17 +1917,7 @@ export async function editDocxComment(args: {
   id: string;
   text: string;
 }): Promise<{ ok: true; text: string } | { ok: false; error: DocxWriteError }> {
-  return writeDocxMutation(
-    args.absolutePath,
-    (bytes) => mutateEditComment(bytes, args),
-    async (newBytes, extra, originalBytes) => {
-      if (!(await verifyOoxmlWiring(newBytes, originalBytes))) return false;
-      const result = await readDocxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const target = result.comments.find((c) => c.id === args.id);
-      return !!target && target.text === extra.text;
-    }
-  );
+  return docxWrite<{ text: string }>(args, (bytes) => mutateEditComment(bytes, args), (comments, extra) => comments.find((c) => c.id === args.id)?.text === extra.text);
 }
 
 export async function editDocxReply(args: {
@@ -2067,17 +1927,8 @@ export async function editDocxReply(args: {
   replyId: string;
   text: string;
 }): Promise<{ ok: true; reply: CommentReply } | { ok: false; error: DocxWriteError }> {
-  return writeDocxMutation<{ reply: CommentReply }>(
-    args.absolutePath,
-    (bytes) => mutateEditReply(bytes, args),
-    async (newBytes, extra, originalBytes) => {
-      if (!(await verifyOoxmlWiring(newBytes, originalBytes))) return false;
-      const result = await readDocxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const target = result.comments.find((c) => c.id === args.id);
-      return !!target && target.replies.some((r) => r.id === extra.reply.id && r.text === extra.reply.text);
-    }
-  );
+  return docxWrite<{ reply: CommentReply }>(args, (bytes) => mutateEditReply(bytes, args), (comments, extra) =>
+    !!comments.find((c) => c.id === args.id)?.replies.some((r) => r.id === extra.reply.id && r.text === extra.reply.text));
 }
 
 export async function deleteDocxComment(args: {
@@ -2085,56 +1936,7 @@ export async function deleteDocxComment(args: {
   path: string;
   id: string;
 }): Promise<{ ok: true } | { ok: false; error: DocxWriteError }> {
-  return writeDocxMutation(
-    args.absolutePath,
-    (bytes) => mutateDeleteThread(bytes, args),
-    async (newBytes, _extra, originalBytes) => {
-      if (!(await verifyOoxmlWiring(newBytes, originalBytes))) return false;
-      const rawId = stripWPrefix(args.id);
-      if (rawId === null) return false;
-      let zip: JSZip;
-      try {
-        zip = await JSZip.loadAsync(newBytes);
-      } catch {
-        return false;
-      }
-      // WHY (review M-4a): check every comment the delete removed (the root
-      // AND its replies), not just the root — Word anchors each reply in
-      // document.xml with its own markers. Removed ids = ids in the original
-      // comments.xml that are no longer in the new one.
-      let documentXml: string | null;
-      let originalCommentsXml: string | null;
-      let newCommentsXml: string | null;
-      try {
-        documentXml = await readPartBounded(zip, 'word/document.xml');
-        newCommentsXml = await readPartBounded(zip, 'word/comments.xml');
-        originalCommentsXml = await readPartBounded(await JSZip.loadAsync(originalBytes), 'word/comments.xml');
-      } catch {
-        return false;
-      }
-      const idsOf = (xml: string | null): Set<string> =>
-        new Set(
-          xml === null
-            ? []
-            : elementsByTag(parseXml(xml), 'w:comment')
-                .map((el) => el.getAttribute('w:id'))
-                .filter((v): v is string => v !== null)
-        );
-      const stillThere = idsOf(newCommentsXml);
-      const removedIds = [...idsOf(originalCommentsXml)].filter((id) => !stillThere.has(id));
-      if (!removedIds.includes(rawId)) removedIds.push(rawId);
-      if (documentXml !== null) {
-        for (const id of removedIds) {
-          if (countAttrOccurrences(documentXml, 'w:commentRangeStart', 'w:id', id) !== 0) return false;
-          if (countAttrOccurrences(documentXml, 'w:commentRangeEnd', 'w:id', id) !== 0) return false;
-          if (countAttrOccurrences(documentXml, 'w:commentReference', 'w:id', id) !== 0) return false;
-        }
-      }
-      const result = await readDocxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      return !result.comments.some((c) => c.id === args.id);
-    }
-  );
+  return docxWrite<{}>(args, (bytes) => mutateDeleteThread(bytes, args), (comments) => !comments.find((c) => c.id === args.id));
 }
 
 export async function deleteDocxReply(args: {
@@ -2143,15 +1945,8 @@ export async function deleteDocxReply(args: {
   id: string;
   replyId: string;
 }): Promise<{ ok: true } | { ok: false; error: DocxWriteError }> {
-  return writeDocxMutation(
-    args.absolutePath,
-    (bytes) => mutateDeleteReply(bytes, args),
-    async (newBytes, _extra, originalBytes) => {
-      if (!(await verifyOoxmlWiring(newBytes, originalBytes))) return false;
-      const result = await readDocxComments(newBytes, args.path);
-      if (!result.ok) return false;
-      const target = result.comments.find((c) => c.id === args.id);
-      return !!target && !target.replies.some((r) => r.id === args.replyId);
-    }
-  );
+  return docxWrite<{}>(args, (bytes) => mutateDeleteReply(bytes, args), (comments) => {
+    const target = comments.find((c) => c.id === args.id);
+    return !!target && !target.replies.some((r) => r.id === args.replyId);
+  });
 }

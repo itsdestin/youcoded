@@ -24,6 +24,7 @@ import { promises as fs } from 'fs';
 // the first Word/Excel comment read instead; nothing happens differently once loaded.
 import { buildXlsxThreadId, parseXlsxThreadId } from './xlsx-thread-id';
 import type { NativeFormat } from './native-format';
+import { displayNameFor, personAuthor } from './comment-names';
 import type { CommentAuthor, CommentReply, CommentSelector, PersistedComment } from '../../shared/doc-comments-types';
 
 /** One operation for the editor (the add-on's yc-comments.js). */
@@ -79,17 +80,6 @@ let router: LiveCommentsRouter | null = null;
 export function setLiveCommentsRouter(r: LiveCommentsRouter | null): void {
   router = r;
 }
-
-// ── Names ──
-/** The name a new comment carries — the same names docx-comments.ts / xlsx-comments.ts write. */
-function displayNameFor(author: CommentAuthor): string {
-  if (author === 'user') return 'You';
-  if (author === 'assistant') return 'Assistant';
-  if (author.startsWith('person:')) return author.slice('person:'.length) || 'Unknown';
-  return 'Unknown';
-}
-// Read back the way the file readers do: every name is a person (the reading view shows it).
-const authorOf = (name: string): CommentAuthor => `person:${name || 'Unknown'}`;
 
 // ── The file's own view, for matching ids ──
 interface FileView { comments: PersistedComment[]; sheetIds: Map<string, number>; singleSheet: boolean }
@@ -149,13 +139,12 @@ function matchWordFile(live: LiveComment[], file: FileView): Map<string, Persist
   const out = new Map<string, PersistedComment>();
   const unused = file.comments.slice();
   for (const c of live) {
-    const i = unused.findIndex((f) => displayNameOf(f.author) === c.author && norm(f.text) === norm(c.text)
+    const i = unused.findIndex((f) => displayNameFor(f.author) === c.author && norm(f.text) === norm(c.text)
       && (f.selector.kind !== 'text' || norm(f.selector.selector.exact) === norm(c.quote ?? '')));
     if (i >= 0) { out.set(c.id, unused[i]); unused.splice(i, 1); }
   }
   return out;
 }
-const displayNameOf = (a: CommentAuthor) => (a.startsWith('person:') ? a.slice('person:'.length) : displayNameFor(a));
 
 function toPersisted(format: NativeFormat, path: string, live: LiveComment[], file: FileView): PersistedComment[] {
   const ids = appIds(format, live, file);
@@ -168,9 +157,9 @@ function toPersisted(format: NativeFormat, path: string, live: LiveComment[], fi
       ? { kind: 'cell', selector: { type: 'CellSelector', cell: c.cell ?? 'A1', ...(file.singleSheet ? {} : { sheet: c.sheet }) } }
       // The saved comment's selector carries the context around the quote; a new one has only the quote.
       : saved?.selector ?? { kind: 'text', selector: { type: 'TextQuoteSelector', exact: c.quote ?? '', prefix: '', suffix: '', occurrence: 0 } };
-    const replies: CommentReply[] = c.replies.map((r, i) => ({ id: `${id}-r${i + 1}`, author: authorOf(r.author), text: r.text, createdAt: r.time || saved?.replies[i]?.createdAt || Date.now() }));
+    const replies: CommentReply[] = c.replies.map((r, i) => ({ id: `${id}-r${i + 1}`, author: personAuthor(r.author), text: r.text, createdAt: r.time || saved?.replies[i]?.createdAt || Date.now() }));
     return {
-      id, path, selector, text: c.text, author: authorOf(c.author),
+      id, path, selector, text: c.text, author: personAuthor(c.author),
       createdAt: c.time || saved?.createdAt || Date.now(),
       replies, resolved: c.solved, history: saved?.history ?? [],
       // The editor holds every comment it lists on its own text: anchored by definition.
@@ -306,7 +295,7 @@ function replyOp<T>(t: Target, a: { id: string; replyId: string }, fallback: () 
 export function liveEditReply(t: Target, a: { id: string; replyId: string; text: string }, fallback: () => Promise<unknown>): Live<{ ok: true; reply: CommentReply } | NotFound> {
   return replyOp(t, a, fallback, async (ask, editorId, index, reply) => {
     await must(ask, { kind: 'edit-reply', id: editorId, index, text: a.text });
-    return { ok: true as const, reply: { id: a.replyId, author: authorOf(reply.author), text: a.text, createdAt: reply.time || Date.now() } };
+    return { ok: true as const, reply: { id: a.replyId, author: personAuthor(reply.author), text: a.text, createdAt: reply.time || Date.now() } };
   });
 }
 
