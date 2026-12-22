@@ -11,7 +11,7 @@
 // ("wrongly showing two versions is acceptable; wrongly absorbing a copy never is").
 //
 // NOT built here (listed in the Phase 5 report): roster `witness` writing, quit/sleep rules, reservations on a keeper, the keeper register.
-import { stoppedTurnEnd } from './store/file-messages';
+import { lastReplyLine, stoppedTurnEnd } from './store/file-messages';
 import type { Replicator } from './replicator';
 import type { ChatStore } from './store';
 import type { ControlLog, ParsedEntry, Decision, DecisionTools } from './control';
@@ -77,6 +77,20 @@ export class HostChange {
   }
 
   // ---------------------------------------------------------------- actions
+  /**
+   * The takeover point `atLines`, moved forward over any finished reply it would otherwise cut off. WHY: nothing may be left out that the old holder sealed as its complete chat, or that it was itself handed as finished
+   * when it took the chat over (with no seal, e.g. "Continue here" after it went offline). A missing confirmation then cannot start the chat without a whole finished turn. Outside those two ranges the rule in takeOver stands.
+   */
+  async #pointWithin(chat: string, local: Buffer, atLines: number, held: ParsedEntry['body'] | undefined, sealedAt: number | null): Promise<number> {
+    const complete = sealedAt ?? (held?.kind === 'takeover' ? (held as TakeoverBody).atLines : null);
+    if (complete === null) return atLines;
+    const to = Math.min(complete, (await this.#d.store.head(local)).lines);
+    const last = await lastReplyLine(this.#d.store, local, atLines, to, chat.startsWith('native:') ? 'native' : 'claude-code');
+    // WHY refused when a sealed head cannot be read: no point is signed that might leave out what the seal covers; asking again once the lines are here works
+    if (last === 'evicted') { if (sealedAt !== null) throw new Error('checking'); return atLines; }
+    return last === null ? atLines : last + 1;
+  }
+
   /** "Continue here" / the chip: make THIS device the host. The point is this device's last finished reply of the host's copy. Throws by name when it must not. */
   async takeOver(chat: string, o: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: FinalCopy; finalWaitMs?: number } = {}): Promise<string> {
     const d = await this.decision(chat);
@@ -138,6 +152,8 @@ export class HostChange {
       // person's own messages (and what came before them) cross. "The last whole line" would also carry a half-written reply or a tool call without its result, which the old device may still be writing. A single reply that looks
       // finished but is not confirmed yet is cut off too (the point is before it); it still reaches the new device as the OTHER copy of the chat, so nothing is lost. No prompt at all = nothing to continue: no host change.
       if (ends.length === 0) { atLines = await keepThroughLastPrompt(this.#d.store, copy.local, chat.startsWith('native:') ? 'native' : 'claude-code'); if (atLines === 0) throw new Error('nothing-to-continue'); }
+      // WHY the lines themselves are read too, never only the confirmed ends (run 19c, a turn lost): see #pointWithin
+      atLines = await this.#pointWithin(chat, copy.local, atLines, mv.hostEntry ? entries.find((e) => e.idHex === mv.hostEntry)?.body : null, sealedAt);
       // WHY a stopped turn at the end of the head is kept (Destin, Dec 17): a prompt the person sent and then stopped before Claude answered stays in the chat after a move, shown where and how the old device showed it. The last
       // confirmed reply end cannot see it (nothing follows an interrupt line to confirm it), so the point reaches through the interrupt line when the lines after the last reply end are exactly such a turn. The new device then
       // resumes Claude from a transcript that holds it, so Claude sees that prompt too (the accepted trade-off).

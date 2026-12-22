@@ -83,6 +83,18 @@ describe('the holder seals its head; the taker waits for it', () => {
     expect(row.versions.find((v) => v.version === row.mainVersion)!.lines, 'the point is the end of the sealed head\'s last reply').toBe(2);
   }, 120_000);
 
+  it('the sealed head is taken whole even when its last reply has no line confirming it yet', async () => {
+    const history = [...done(1), ...done(2).slice(0, 2)];   // the second reply is written, the turn-time line that would confirm it is not
+    const { A, B } = await two(history);
+    const fin = (await A.svc.finalTranscriptOf(CHAT))!;
+    await A.svc.sealHead(CHAT, fin);
+    await W.until(async () => (await B.svc.sealOf(CHAT)) !== null, 'B hears the seal', 20_000);
+    await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true });
+    await W.until(async () => (await rowOf(B))?.hostDeviceName === 'B', 'B is the host', 30_000, 100);
+    const row = (await rowOf(B))!;
+    expect(row.versions.find((v) => v.version === row.mainVersion)!.lines, 'both turns, the second reply included').toBe(history.length);
+  }, 120_000);
+
   it('a holder on an older build never seals: a move with no named copy still goes through, after a short wait', async () => {
     const { B } = await two([...done(1), ...done(2)]);
     let settled = false; let err = '';

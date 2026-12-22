@@ -40,6 +40,29 @@ describe('the takeover point', () => {
     [u1, a1, u2].forEach((l, i) => { const s = replyEndStep('claude-code', rs, analyseLine('claude-code', l), i); rs = s.rs; ends.push(...s.confirmed); });
     expect(ends).toEqual([1]); // the first answer is line index 1 = the second line
   });
+  // WHY (run 19c): the point is right after the reply, so the copy the new host resumes from holds no line that CONFIRMS that reply. What it was handed as finished still counts when the chat moves on without a new message.
+  it('a chat moved on again before any new message keeps the last reply it was handed', async () => {
+    const turnTime = Buffer.from(JSON.stringify({ type: 'system', subtype: 'turn_duration', uuid: 'td-1' }) + '\n');
+    const n = new SimNet(2); const [A, B] = n.devs;
+    A.setOwn([u1, a1, u2, a2, turnTime]);   // B holds only its replica until it resumes the chat
+    A.write(CHAT, await claimBody(A.id, CHAT, A.own!.lines, true), []); n.syncAll();
+    await B.hc.takeOver(CHAT, { reason: 'chip', knowing: true });
+    B.setOwn([u1, a1, u2, a2]); n.syncAll();   // what B resumed: the lines up to the point, nothing after the reply
+    await A.hc.takeOver(CHAT, { reason: 'host-offline', knowing: true });
+    const points = [...A.entries.values()].filter((e) => e.body?.kind === 'takeover').map((e) => (e.body as { atLines: number }).atLines);
+    expect(points).toEqual([4, 4]);
+  });
+  it('a stopped message stays when the chat moves on again before any new message', async () => {
+    const stop = Buffer.from(JSON.stringify({ type: 'user', uuid: 'int-1', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }) + '\n');
+    const n = new SimNet(2); const [A, B] = n.devs;
+    A.setOwn([u1, a1, u2, stop]);
+    A.write(CHAT, await claimBody(A.id, CHAT, A.own!.lines, true), []); n.syncAll();
+    await B.hc.takeOver(CHAT, { reason: 'chip', knowing: true });
+    B.setOwn([u1, a1, u2, stop]); n.syncAll();
+    await A.hc.takeOver(CHAT, { reason: 'host-offline', knowing: true });
+    const points = [...A.entries.values()].filter((e) => e.body?.kind === 'takeover').map((e) => (e.body as { atLines: number }).atLines);
+    expect(points).toEqual([4, 4]);
+  });
   // With no confirmed finished reply the cut is right after the LAST REAL PROMPT: nothing the old device may still be writing crosses.
   const cutFor = async (own: Buffer[]): Promise<number> => {
     const n = new SimNet(2); const [A, B] = n.devs;

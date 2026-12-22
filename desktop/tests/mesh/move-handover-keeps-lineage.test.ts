@@ -215,6 +215,9 @@ describe('a chat resumed in place and moved back and forth keeps every turn', ()
     fs.writeFileSync(path.join(dir, `${STRAY_A}.jsonl`), Buffer.concat([...lines.slice(0, 3), prompt(SESSION, 'stopped'), cc.block('partial', null), cc.interrupt()]));
     fs.appendFileSync(path.join(dir, `${STRAY_A}.jsonl`), Buffer.concat([prompt(SESSION, 'typed after the move'), reply(SESSION, 'answered'), cc.turnDuration()]));
     expect(await A.svc.hideableLeftoversOf(CHAT), 'a leftover with a new FINISHED turn is not hidden').toEqual([]);
+    // run 19c: a file made by a move ends right at its reply, with no line confirming it; a turn only that file holds must still keep its row
+    fs.writeFileSync(path.join(dir, `${STRAY_A}.jsonl`), Buffer.concat([...lines.slice(0, 3), prompt(SESSION, 'only here'), reply(SESSION, 'only-here')]));
+    expect(await A.svc.hideableLeftoversOf(CHAT), 'a leftover holding a finished, unconfirmed turn the chat lacks is not hidden').toEqual([]);
     for (const D of [A, B]) {
       const shown = (await D.svc.chatList()).map((r) => r.chatId).sort();
       expect(shown, 'the chat and the real fork, not the placed leftovers').toEqual([CHAT, `claude-code:${FORK}`].sort());

@@ -71,6 +71,23 @@ export async function repeatedPromptsOf(file: string): Promise<number> {
 }
 
 /**
+ * The last line in [from, to) that finishes a Claude Code reply, read from the lines themselves whether or not the store has CONFIRMED it; null when there is none, 'evicted' when the lines cannot be read.
+ * WHY (two-computer run 19c, a turn lost): the store confirms a reply only once a LATER line shows it is complete (the turn-time line, or the next message). A move keeps the lines up to the reply itself, so on the
+ * device that received the chat the last reply stays unconfirmed until the person writes again; moving on before that read the chat as ending one turn earlier and dropped the person's last message and its reply.
+ * ONLY for a range already known to be complete (a sealed head, or what the current host was handed when it took over): on lines still being written, the newest block may not be the reply's last.
+ */
+export async function lastReplyLine(store: ChatStore, version: Buffer, from: number, to: number, runtime: 'claude-code' | 'native' = 'claude-code'): Promise<number | null | 'evicted'> {
+  if (runtime !== 'claude-code' || to <= from) return null;   // (a native turn's end is confirmed by its own line)
+  let last: number | null = null;
+  for (let a = from; a < to; a += 512) {
+    const batch = await store.read(version, 0, a, Math.min(to, a + 512));
+    if (batch === 'evicted') return 'evicted';
+    for (let i = 0; i < batch.length; i++) if (analyseLine(runtime, batch[i]).endLooking) last = a + i;
+  }
+  return last;
+}
+
+/**
  * Where a STOPPED turn ends in lines [from, to) of a stored version, or null. A stopped turn is the person's prompt, Claude's cut-off reply (maybe nothing) and the interrupt line Claude Code writes when Stop is pressed: the
  * last conversation line in the range is that interrupt. The store cannot confirm such a reply end (nothing follows it), yet it is the end of a turn the person has seen and stopped. Returns the 0-based position of the interrupt line.
  * WHY (Destin, Dec 17: a stopped message stays in the chat after a move): a move's point is the last CONFIRMED reply end, which dropped this turn; the point now reaches through it.

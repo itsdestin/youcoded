@@ -2451,6 +2451,8 @@ export class MeshService {
       for (const l of (await fs.promises.readFile(f, 'utf8')).split('\n')) {
         if (!l) continue; const at = n++;
         const info = analyseLine('claude-code', Buffer.from(l)); const step = replyEndStep('claude-code', rs, info, at); rs = step.rs; for (const c of step.confirmed) end = Math.max(end, c);
+        // WHY a finished but unconfirmed last reply counts too (run 19c): a file made by a move ends right at its reply; a turn only that file holds must keep its Resume row
+        if (info.endLooking) end = Math.max(end, at);
         if (!l.includes('"uuid"') || !/"type":"(user|assistant)"/.test(l)) continue;
         try { const j = JSON.parse(l) as { uuid?: string; timestamp?: string | number }; if (j.uuid) found.push({ uuid: j.uuid, n: at, ts: j.timestamp === undefined ? 0 : typeof j.timestamp === 'number' ? j.timestamp : Date.parse(j.timestamp) || 0 }); } catch { /* benign: a half-written last line holds no message yet */ }
       }

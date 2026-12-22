@@ -32,16 +32,14 @@ const reply = (sid: string, text: string): Buffer => nl({ type: 'assistant', uui
 const prompt = (sid: string, text: string): Buffer => cc.user(text, { sessionId: sid, cwd: os.tmpdir() });
 const marks = (sid: string): Buffer[] => [cc.title(), ...['mode', 'permission-mode', 'session-owner'].map((t) => nl({ type: t, sessionId: sid }))];
 
-describe('a chat moved back and forth keeps every turn', () => {
-  it('run 12 replayed: seven turns, seven moves (four mid-reply), and every turn is in the chat everywhere at the end', async () => {
-    W = serviceWorld(['A', 'B'], { feedWatch: true });
-    const A = await W.boot('A'); const B = await W.boot('B');
-    await A.svc.createSet(); await W.pair('A', 'B');
-    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
-    const hexA = A.svc.status().deviceId; const hexB = B.svc.status().deviceId;
-    const devs: Record<string, Dev> = { [hexA]: A, [hexB]: B };
-    (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [hexB];
-    (B.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [hexA];
+/** Real services plus a stand-in for the app and Claude Code, with turn 1 ("tides") already had on A. */
+async function rig(names: string[] = ['A', 'B']) {
+        W = serviceWorld(names, { feedWatch: true });
+    const all: Dev[] = []; for (const n of names) all.push(await W.boot(n));
+    const [A, B] = all;
+    await A.svc.createSet(); for (const n of names.slice(1)) await W.pair('A', n);
+    await W.until(() => all.every((d) => d.svc.status().rosterCount >= names.length + 1), 'all know all', 60_000);
+    for (const d of all) (d.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => all.filter((x) => x !== d).map((x) => x.svc.status().deviceId);
 
     // --- the stand-in for the app and Claude Code (one for both devices: only one runs the chat at a time)
     let runsOn: Dev | null = null; let target: Dev | null = null; let replying = false;
@@ -88,6 +86,9 @@ describe('a chat moved back and forth keeps every turn', () => {
     const move = async (to: Dev): Promise<void> => {
       const from = runsOn as Dev; target = to;
       await W.inSync(60_000);   // (the other device holds what this one wrote: the real world moves at network speed, this one at the speed of the virtual clock)
+      // WHY also "every device has heard who runs it" (chains with no message between moves): in sync covers the chat's lines, not a takeover still on its way to the device that just gave the chat away
+      const t0 = Date.now();
+      await W.until(async () => (await Promise.all(all.map((d) => d.svc.chats()))).every((rows) => rows.find((x) => x.chatId === CHAT)?.hostDeviceName === from.name), `all have heard that ${from.name} runs the chat`, 180_000, 500);
       // WHY the clock is moved while the move runs: a refusal that is retried ("still checking") waits on the virtual clock, which stands still while the test only awaits the call
       let done = false; const mp = from.svc.moveChatTo(to.svc.status().deviceId, CHAT).finally(() => { done = true; });
       await W.until(() => done, `the move to ${to.name} finishes`, 120_000, 250); const r = await mp;
@@ -95,6 +96,14 @@ describe('a chat moved back and forth keeps every turn', () => {
       await W.until(() => runsOn === to, `the chat runs on ${to.name}`, 60_000);
     };
 
+    /** Every turn so far is in the file the app resumes now (what Claude remembers and the person reads). */
+    const resumed = (): string => fs.readFileSync(file as string, 'utf8');
+    return { A, B, all, turns, say, move, resumed, runsOn: () => runsOn as Dev, file: () => file as string };
+}
+
+describe('a chat moved back and forth keeps every turn', () => {
+  it('run 12 replayed: seven turns, seven moves (four mid-reply), and every turn is in the chat everywhere at the end', async () => {
+    const { A, B, turns, say, move, runsOn, file } = await rig();
     // run 12's script: A -> B (trust prompt: nothing written there) -> A (two replies) -> B, then four moves made while an essay was being written
     await move(B);
     await move(A); await say('LAPTOP-A'); await say('LAPTOP-B');
@@ -108,8 +117,8 @@ describe('a chat moved back and forth keeps every turn', () => {
 
     // --- the questions: every turn in the file the app resumes on the device that runs the chat, and on every device's screen state (the chat's main version)
     const missing = (text: string): string[] => turns.filter((t) => !text.includes(`"text":"${t}"`) && !text.includes(`Write a note about ${t}`) && !text.includes(`Write about ${t}.`));
-    const hostFile = fs.readFileSync(file as string, 'utf8');
-    expect(missing(hostFile), `the file the app resumes on ${(runsOn as Dev).name} (${path.basename(file as string)}, ${hostFile.split('\n').length - 1} lines) lacks turns`).toEqual([]);
+    const hostFile = fs.readFileSync(file(), 'utf8');
+    expect(missing(hostFile), `the file the app resumes on ${runsOn().name} (${path.basename(file())}, ${hostFile.split('\n').length - 1} lines) lacks turns`).toEqual([]);
     for (const d of [A, B]) {
       const row = (await d.svc.chats()).find((r) => r.chatId === CHAT)!;
       const mainRow = row.versions.find((v) => v.version === row.mainVersion);
@@ -117,6 +126,34 @@ describe('a chat moved back and forth keeps every turn', () => {
       expect(mainRow, `${d.name}: the chat has no main copy here (copies: ${all})`).toBeTruthy();
       const body = Buffer.concat(await d.svc.chatLines((mainRow as { version: string }).version, 0, (mainRow as { lines: number }).lines)).toString('utf8');
       expect(missing(body), `${d.name}: the chat's main version (${(mainRow as { lines: number }).lines} lines; all copies: ${all}) lacks turns`).toEqual([]);
+    }
+  }, 600_000);
+
+  // WHY (two-computer run 19c): a move cut the copy right after the last reply, leaving off the two lines Claude Code writes to mark it finished. A chat moved again BEFORE any new message
+  // was then read as ending one turn earlier, and the next device resumed without the person's last message and its reply.
+  const lost = (text: string, turns: string[]): string[] => turns.filter((t) => !text.includes(`"text":"${t}"`));
+  it('moves with no new message between them keep the last turn (there, back, there, back)', async () => {
+    const { A, B, turns, say, move, resumed, runsOn } = await rig();
+    await say('clocks'); await say('bridges');
+    for (const [i, to] of [B, A, B, A, B, A].entries()) {
+      await move(to);
+      expect(lost(resumed(), turns), `move ${i + 1}, to ${to.name} (runs on ${runsOn().name})`).toEqual([]);
+    }
+    // and the other way round: the device that received the chat writes, then it goes to and fro untouched
+    await move(B); await say('rivers');
+    for (const [i, to] of [A, B, A, B].entries()) {
+      await move(to);
+      expect(lost(resumed(), turns), `after B's turn, move ${i + 1}, to ${to.name}`).toEqual([]);
+    }
+  }, 600_000);
+
+  it('a chain across three devices with no new message keeps the last turn on a device that never had the chat open', async () => {
+    const { all, turns, say, move, resumed } = await rig(['A', 'B', 'C']);
+    const [A, B, C] = all;
+    await say('clocks');
+    for (const to of [B, C, A, C, B]) {
+      await move(to);
+      expect(lost(resumed(), turns), `moved to ${to.name}`).toEqual([]);
     }
   }, 600_000);
 
