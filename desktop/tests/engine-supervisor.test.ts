@@ -279,6 +279,21 @@ describe('EngineSupervisor', () => {
     expect(sup.status()).toBe('running');
   });
 
+  it('a strike-out expires once the last crash is older than the window: the next message tries again', async () => {
+    mockSpawn.mockImplementation(() => makeFakeChild());
+    sup = makeSupervisor(healthAfter(0));
+    for (let i = 0; i < 3; i++) {
+      await sup.ensureRunning();
+      (mockSpawn.mock.results[mockSpawn.mock.calls.length - 1].value as any).emit('exit', 1);
+    }
+    const later = Date.now() + 6 * 60_000;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+    try {
+      await sup.ensureRunning();
+      expect(sup.status()).toBe('running');
+    } finally { clock.mockRestore(); }
+  });
+
   it('idle shutdown: stops after idleMs with no requests, but NEVER mid-stream', async () => {
     vi.useFakeTimers();
     try {
