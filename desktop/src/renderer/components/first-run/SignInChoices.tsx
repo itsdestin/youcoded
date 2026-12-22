@@ -215,5 +215,8 @@ export function SignInChoices({ chatGpt, antigravity, antigravityInstallHere = f
       ? { ...g, title: 'Free on this phone', badge: 'Coming soon', summary: 'Local models not yet available on mobile', unavailable: true }
       : g))
     .filter((g) => g.unavailable || g.ways.length > 0);
-  return <Guided list={list} onPick={onPick} initial={pick} offline={offline} lastWay={lastWay} />;
+  // This list is unmounted while a browser sign-in opens. Come back to that sign-in's page, or an
+  // offline press, Cancel or failure lands on the three choices with the reason out of sight.
+  const from = lastWay && lastWay !== 'apikey' && lastWay !== 'local' ? list.find((g) => g.ways.some((w) => w.id === lastWay))?.id : undefined;
+  return <Guided list={list} onPick={onPick} initial={pick ?? from ?? null} offline={offline} lastWay={lastWay} />;
 }
