@@ -85,8 +85,8 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
     return { handled: false };
   }
 
-  // Command lowercased; args keep their case.
-  const spaceIdx = trimmed.indexOf(' ');
+  // Command lowercased; args keep their case. Any space ends the word: a new line after it starts the args.
+  const spaceIdx = trimmed.search(/\s/);
   const cmd = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
   const args = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1);
 

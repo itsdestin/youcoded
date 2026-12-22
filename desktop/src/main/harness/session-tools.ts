@@ -42,7 +42,7 @@ export class SessionTools {
     const catalog = this.opts.skillCatalog ?? createSkillCatalog();
     const allow = this.opts.harness.skills;
     return allow
-      ? { list: () => catalog.list().filter((s) => allow.includes(s.id)), load: (id) => catalog.load(id), scopeOf: catalog.scopeOf ? (id) => catalog.scopeOf?.(id) : undefined }
+      ? { list: () => catalog.list().filter((s) => allow.includes(s.id)), load: (id) => catalog.load(id), scopeOf: catalog.scopeOf ? (id) => catalog.scopeOf?.(id) : undefined, refresh: catalog.refresh ? async () => { await catalog.refresh?.(); } : undefined }
       : catalog;
   }
 

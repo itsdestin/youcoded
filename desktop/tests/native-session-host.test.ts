@@ -2727,7 +2727,7 @@ describe('NativeSessionHost', () => {
       const started = new Promise<void>((r) => { entered = r; });
       const hold = async () => { entered(); await gate; };
       if (kind === 'a skill turn') {
-        vi.spyOn(qHost as any, 'prepareSkillCatalog').mockResolvedValue({ load: () => ({ id: 's', displayName: 's', body: 'b', file: '/s' }) });
+        vi.spyOn(qHost as any, 'prepareSkillCatalog').mockResolvedValue({ list: () => [{ id: 's' }], load: () => ({ id: 's', displayName: 's', body: 'b', file: '/s' }) });
         vi.spyOn(entry.session, 'runSkill').mockImplementation(hold);
         expect(await qHost.invokeSkill('qz5', 's')).toEqual({ ok: true });
       } else {

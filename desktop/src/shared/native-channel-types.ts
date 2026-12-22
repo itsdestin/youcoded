@@ -13,7 +13,7 @@ import type { NativeSessionHost } from '../main/harness/native-session-host';
 /** A model a native session is bound to: which provider row, which model on it. */
 type ModelBinding = { providerId: string; modelId: string };
 /** What compact / clear / invoke-skill answer: done, or a coded reason the screen can explain. */
-type NativeActionResult = { ok: true } | { ok: false; reason: string; detail?: string };
+type NativeActionResult = { ok: true } | { ok: false; reason: string; detail?: string; /** a command file that could not be read */ file?: string };
 type SpecialistsWriteResult = { ok: true } | { ok: false; error: string };
 
 export interface NativeChannelTypes {
