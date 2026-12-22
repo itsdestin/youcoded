@@ -36,8 +36,10 @@ export async function makeRoomForUpload(incoming: number, dir = uploadDir()): Pr
   if (total + incoming <= MAX_UPLOAD_FOLDER_BYTES) return true;
   await sweepOldUploads(dir);
   const files: { full: string; size: number; mtimeMs: number }[] = [];
+  // benign: no folder yet is an empty one; the upload creates it.
   for (const name of await fs.promises.readdir(dir).catch(() => [] as string[])) {
     const full = path.join(dir, name);
+    // benign: removed between the listing and here, so it holds no room.
     const st = await fs.promises.lstat(full).catch(() => null);
     if (st?.isFile()) files.push({ full, size: st.size, mtimeMs: st.mtimeMs });
   }
