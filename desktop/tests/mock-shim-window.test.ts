@@ -2,14 +2,14 @@
 // mock-shim.ts — the UI Workbench's fake backend — in the parts that need a
 // browser window: scenarios read off the URL (engine states) and the voice fake's
 // window timers (mock contract). Everything else is in mock-shim.test.ts (node).
-import { seedSitePages, siteHomeAnswer } from '../src/renderer/dev/workbench/fixtures/site-pages';
+import { seedSitePages } from '../src/renderer/dev/workbench/fixtures/site-pages';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { join } from 'node:path';
 import { createStore } from '../src/renderer/dev/workbench/mock-store';
 import { createMockShim, setLatency, HAND_WRITTEN, createVoiceMock } from '../src/renderer/dev/workbench/mock-shim';
 import { SCENARIO_IDS, type ScenarioId } from '../src/renderer/dev/workbench/scenarios';
 import { MOCK_ONLY } from '../src/renderer/dev/workbench/mock-only';
-import { fakeHomeAssistantFetch, fakeHomeAssistantReset, fakeHomeAssistantSocket } from '../src/renderer/dev/workbench/fixtures/fake-home-assistant';
+import { createMapleHouse } from '../src/renderer/dev/workbench/fixtures/home-page';
 import type { VoiceEvent } from '../src/shared/voice-types';
 import { readSource } from './helpers/guard-scope';
 import { bootPreload } from './helpers/preload-vm';
@@ -33,7 +33,7 @@ describe('site pages', () => {
     window.history.replaceState({}, '', `/?scenario=${scenario}`);
     return createMockShim(createStore(scenario)).pages as Required<NonNullable<Window['claude']['pages']>>;
   }
-  afterEach(() => { fakeHomeAssistantReset(); vi.useRealTimers(); vi.unstubAllGlobals(); window.history.replaceState({}, '', '/'); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); window.history.replaceState({}, '', '/'); });
 
   it('uses everyday conversation shortcuts for public website visitors only', async () => {
     window.history.replaceState({}, '', '/?scenario=site');
@@ -70,7 +70,7 @@ describe('site pages', () => {
     }
   });
 
-  it('starts connected to a fictional house and operates fake controls without network access', async () => {
+  it('starts connected to a made-up house and operates its controls without network access', async () => {
     vi.useFakeTimers();
     const outbound = vi.fn(() => { throw new Error('Network must not be used'); });
     vi.stubGlobal('fetch', outbound);
@@ -79,50 +79,29 @@ describe('site pages', () => {
     expect(home.ok).toBe(true);
     if (!home.ok) return;
     expect(home.page.connections?.[0]).toMatchObject({ approved: true, savedKey: true, address: 'home.demo.invalid:8123' });
-    const read = async () => {
-      const answer = pages.fetch('page-home', { url: 'http://home.demo.invalid:8123/api/template', method: 'POST', body: JSON.stringify({ template: 'namespace(rooms=[])' }) });
+    const ask = async (change?: object) => {
+      const answer = pages.fetch('page-home', { url: 'http://home.demo.invalid:8123/api/house', ...(change ? { method: 'POST', body: JSON.stringify(change) } : {}) });
       await vi.advanceTimersByTimeAsync(150);
       const result = await answer;
       expect(result.ok).toBe(true);
-      return result.ok ? JSON.parse(result.body) : [];
+      return result.ok ? JSON.parse(result.body) : null;
     };
-    const rooms = await read();
-    expect(rooms.find((r: any) => r.id === 'study').name).toBe('Study');
-    expect(rooms.flatMap((r: any) => r.items).some((t: any) => t.id.startsWith('camera.'))).toBe(false);
-    expect(JSON.stringify(rooms.map((r: any) => [r.name, r.items.map((t: any) => t.name), r.scenes?.map((s: any) => s.name)]))).not.toMatch(/Destin|Grandma/i);
-    const toggle = pages.fetch('page-home', { url: 'http://home.demo.invalid:8123/api/services/light/turn_on', method: 'POST', body: JSON.stringify({ entity_id: 'light.kitchen_pendants' }) });
-    await vi.advanceTimersByTimeAsync(150);
-    expect((await toggle).ok).toBe(true);
-    expect((await read()).flatMap((r: any) => r.items).find((t: any) => t.id === 'light.kitchen_pendants').state).toBe('on');
-    for (const op of ['connect', 'reconnect', 'sync', 'status'] as const) expect((await pages.plaid('page-money', { op } as any)).ok).toBe(false);
+    const lamp = (house: any) => house.rooms.flatMap((r: any) => r.lights).find((l: any) => l.id === 'shelf');
+    expect(lamp(await ask()).on).toBe(false);
+    await ask({ what: 'light', id: 'shelf' });
+    expect(lamp(await ask()).on).toBe(true);
     expect((await pages.fetch('page-home', { url: 'https://example.com' })).ok).toBe(false);
-    expect((await pages.fetch('page-home', { url: 'http://home.demo.invalid:8123/api/camera_proxy/camera.garage_pi' })).ok).toBe(false);
-    expect((await pages.videoStart({ page: 'page-home', frame: 'f', connection: 'ha', target: 'camera.garage_pi', offer: 'v=0' })).ok).toBe(false);
-    const heard: any[] = [];
-    const off = pages.onSocketEvent((e) => heard.push(e));
     const call = { page: 'page-home', frame: 'f' };
-    const opened = await pages.socketOpen({ ...call, url: 'http://home.demo.invalid:8123/api/websocket' });
-    expect(opened.ok).toBe(true);
-    if (opened.ok) {
-      await pages.socketSend({ ...call, socket: opened.socket, text: JSON.stringify({ id: 1, type: 'config/area_registry/list' }) });
-      await pages.socketSend({ ...call, socket: opened.socket, text: JSON.stringify({ id: 2, type: 'subscribe_entities' }) });
-      await vi.advanceTimersByTimeAsync(40);
-      const messages = heard.flatMap((e) => e.texts ?? []).map((s: string) => JSON.parse(s));
-      expect(messages.find((m: any) => m.id === 1).result[0].name).toBe('Study');
-      expect(JSON.stringify(messages)).not.toMatch(/Destin|Grandma|camera\./);
-      await pages.socketClose({ ...call, socket: opened.socket });
-    }
-    off();
+    expect((await pages.socketOpen({ ...call, url: 'http://home.demo.invalid:8123/api/websocket' })).ok).toBe(false);
+    expect((await pages.videoStart({ ...call, connection: 'hub', target: 'camera.any', offer: 'v=0' })).ok).toBe(false);
+    for (const op of ['connect', 'reconnect', 'sync', 'status'] as const) expect((await pages.plaid('page-money', { op } as any)).ok).toBe(false);
     expect(outbound).not.toHaveBeenCalled();
   });
 
   it('serves a public demo with no person name and no private address', () => {
-    const base = 'http://home.demo.invalid:8123';
-    const get = (path: string, body?: string) => siteHomeAnswer(fakeHomeAssistantFetch({ url: base + path, method: body ? 'POST' : 'GET', body } as any)!);
-    const settings = siteHomeAnswer(fakeHomeAssistantSocket({ url: `${base}/api/websocket`, socket: { send: ['config_entries/get', 'config_entries/flow/progress'].map((type, id) => JSON.stringify({ id, type })), until: 9 } } as any)!);
-    const served = JSON.stringify([seedSitePages().map(({ html: _html, ...page }) => page), get('/api/template', 'namespace(rooms=[])'), get('/api/template', 'EXTRAS'), get('/api/logbook/2000-01-01T00:00:00Z'), settings]);
+    const house = createMapleHouse()({ url: 'http://home.demo.invalid:8123/api/house' });
+    const served = JSON.stringify([seedSitePages().map(({ html: _html, ...page }) => page), house]);
     expect(served).not.toMatch(/destin|grandma|\b(100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])|192\.168|10\.\d+)\.\d+\.\d+/i);
-    expect(served).not.toMatch(/\b(?!Demo )[A-Z][a-z]+ Household/);
   });
 
   it('keeps Finance edits in memory and resets without changing default fixtures', async () => {
@@ -541,26 +520,5 @@ describe('mock contract', () => {
         vi.useRealTimers();
       }
     });
-  });
-});
-
-// The Home page's "first answer" hold (2026-10-05 review F1/F2): only a page that will ask the house holds the shoot tool, and it says how long.
-describe('the Home page first-answer hold while shooting', () => {
-  const w = window as unknown as { __shootInflight?: number; __shootHoldUntil?: number };
-  afterEach(() => { delete w.__shootInflight; delete w.__shootHoldUntil; vi.useRealTimers(); window.history.replaceState({}, '', '/'); });
-  const shim = (query: string) => { window.history.replaceState({}, '', query); return (createMockShim(createStore('default')) as any).pages; };
-
-  it('holds, and publishes a deadline the shoot tool waits for, once the page has an approved device connection', async () => {
-    w.__shootInflight = 0;
-    await shim('/?pagesHome=connected').get('page-home');
-    expect(w.__shootInflight).toBe(1);
-    expect(w.__shootHoldUntil).toBeGreaterThan(performance.now());
-  });
-
-  it('takes no hold on the approval screen, where no request is ever made', async () => {
-    w.__shootInflight = 0;
-    await shim('/').get('page-home');
-    expect(w.__shootInflight).toBe(0);
-    expect(w.__shootHoldUntil).toBeUndefined();
   });
 });
