@@ -184,7 +184,9 @@ describe('the removed device', () => {
     const A = await first(); const B = await mk('Bravo');
     await pair(A, B);
     await A.svc.removeDevice(idOf(B));
-    expect(await summary(B)).toEqual([]);                           // it has not learned of the removal yet, so it cannot name anyone and says nothing
+    // WHY either: the relay tells Bravo by itself, on its own time. Requiring "nothing yet" failed whenever a busy machine let it arrive first (reproduced by waiting here).
+    // Before it arrives Bravo can name nobody and says nothing; after it, only the one true notice.
+    expect([[], ['removed-here:Bravo<-Alpha']]).toContainEqual(await summary(B));
     await learnRemoval(B, A);
     const n = await B.ui.notices();
     expect(n).toEqual([{ keys: [`removed:${idOf(B)}`], kind: 'removed-here', names: ['Bravo'], by: 'Alpha' }]);
