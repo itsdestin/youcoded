@@ -35,7 +35,6 @@
   /* Darker link pair: must pass contrast on --inset, where most links render. */
   --link: #2055CA;
   --link-hover: #1E4395;
-  --hl-theme: light;
   color-scheme: light;
   /* "Round" is the built-in roundness level (a theme without a shape gets it too). Controls take --radius-control,
      derived from the theme's medium corner. */
@@ -101,7 +100,6 @@
   --scrollbar-hover: #555555;
   --link: #66AAFF;
   --link-hover: #88CCFF;
-  --hl-theme: dark;
   color-scheme: dark;
   --radius: 4px;
   --radius-sm: 6px;
@@ -152,7 +150,6 @@
   --scrollbar-hover: #484F58;
   --link: #58A6FF;
   --link-hover: #79C0FF;
-  --hl-theme: dark;
   color-scheme: dark;
   --radius: 4px;
   --radius-sm: 6px;
@@ -204,7 +201,6 @@
   --scrollbar-hover: #8B47B8;
   --link: #6A2FB0;
   --link-hover: #4F1F8A;
-  --hl-theme: light;
   color-scheme: light;
   --status-auto:   #B45309;
   --status-bypass: #BE123C;
@@ -227,7 +223,6 @@
   --scrollbar-hover: #7A5A9A;
   --link: #CDA8FF;
   --link-hover: #E2CCFF;
-  --hl-theme: dark;
   color-scheme: dark;
   --status-auto:   #F2B33D;
   --status-bypass: #FA8072;
@@ -256,7 +251,6 @@
   --scrollbar-hover: #A89A8A;
   --link: #5B4A1E;
   --link-hover: #3D3219;
-  --hl-theme: light;
   color-scheme: light;
   --radius: 4px;
   --radius-sm: 6px;
@@ -1642,8 +1636,7 @@ html[data-phone-tab] .phone-page-shell { transition: none !important; }
 
 /* 'float' does NOT use display:none: the clip-path element is promoted and leaked a hairline, and it owns
    --top-chrome-bottom / --bottom-chrome-height that others read. The donut is collapsed instead. */
-[data-chrome-style='float'] .chrome-glass,
-[data-chrome-style='float'] .app-mockup .chrome-glass {
+[data-chrome-style='float'] .chrome-glass {
   background-color: transparent !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
