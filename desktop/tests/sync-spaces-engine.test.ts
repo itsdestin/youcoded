@@ -182,26 +182,68 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     await engine.stop();
   });
 
-  it('re-asks the transport after a new folder appears and stops watching it once it is ignored', async () => {
+  // A rebuild re-reads the whole project (about a second of CPU on a large one), so it must not happen
+  // just because a new ignored folder turned up.
+  it('stops watching a folder that turns out to be ignored, without re-reading the project', async () => {
     const t: any = fakeTransport();
     let ignored: string[] = [];
     t.ignoredDirs = vi.fn(async () => ignored);
     const engine = new SpaceSyncEngine(t, { debounceMs: 100, pollMs: 0, onEvent: () => {} });
     await engine.addSpace({ id: 'project:x', kind: 'project', root: tmp });
     await drainStartupSync(t);
-    // A custom-named venv: no default rule knows it, only the project's
-    // .gitignore does — which the transport reports on its next refresh.
-    ignored = ['.venv-rocm'];
     const before = created.length;
+    const watcher = created[before - 1];
+    await untilWatcherLive(watcher, tmp);
+    // A custom-named venv: no default rule knows it, only the project's .gitignore does. Learned only after
+    // the watcher has taken it, as happens with a build that writes before the next sync.
+    fs.mkdirSync(path.join(tmp, '.venv-rocm', 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(tmp, '.venv-rocm', 'lib', 'torch.so'), 'x');
+    await vi.waitFor(() => expect(watchedUnder(tmp).has('.venv-rocm/lib/torch.so')).toBe(true), { timeout: WAIT_MS });
+    ignored = ['.venv-rocm'];
+    fs.mkdirSync(path.join(tmp, 'trigger'));
+    await vi.waitFor(() => expect(watchedUnder(tmp).has('.venv-rocm/lib/torch.so')).toBe(false), { timeout: WAIT_MS });
+    expect(watchedUnder(tmp).has('.venv-rocm')).toBe(false);
+    const held = [...(watcher as unknown as { _closers: Map<string, unknown> })._closers.keys()];
+    expect(held.filter(p => p.includes('.venv-rocm'))).toEqual([]);   // no OS watch left inside it
+    // Nothing in it is reported any more; a normal file still is.
+    const seen: string[] = [];
+    watcher.on('all', (_e: string, p: string) => seen.push(path.relative(tmp, p)));
+    fs.writeFileSync(path.join(tmp, '.venv-rocm', 'lib', 'torch.so'), 'xx');
+    fs.writeFileSync(path.join(tmp, '.venv-rocm', 'new.so'), 'x');
+    fs.writeFileSync(path.join(tmp, 'trigger', 'a.md'), 'x');
+    await vi.waitFor(() => expect(seen).toContain(path.join('trigger', 'a.md')), { timeout: WAIT_MS });
+    expect(seen.filter(p => p.startsWith('.venv-rocm'))).toEqual([]);
+    expect(created.length).toBe(before);
+    expect(watcher.closed).toBe(false);
+
+    // The folder is deleted (so git stops listing it): still no rebuild, and a new one of that name is watched.
+    ignored = [];
+    fs.rmSync(path.join(tmp, '.venv-rocm'), { recursive: true });
+    const asked = t.ignoredDirs.mock.calls.length;
+    fs.mkdirSync(path.join(tmp, 'trigger2'));
+    await vi.waitFor(() => expect(t.ignoredDirs.mock.calls.length).toBeGreaterThan(asked), { timeout: WAIT_MS });
     fs.mkdirSync(path.join(tmp, '.venv-rocm'));
-    fs.writeFileSync(path.join(tmp, '.venv-rocm', 'torch.so'), 'x');
-    // The sync that folder triggered re-asks the transport and rebuilds the
-    // watcher without it.
+    fs.writeFileSync(path.join(tmp, '.venv-rocm', 'now-synced.md'), 'x');
+    await vi.waitFor(() => expect(seen).toContain(path.join('.venv-rocm', 'now-synced.md')), { timeout: WAIT_MS });
+    expect(created.length).toBe(before);
+    await engine.stop();
+  });
+
+  it('re-reads the project when a folder that is still there stops being ignored', async () => {
+    const t: any = fakeTransport();
+    let ignored = ['data'];
+    t.ignoredDirs = vi.fn(async () => ignored);
+    fs.mkdirSync(path.join(tmp, 'data'));
+    fs.writeFileSync(path.join(tmp, 'data', 'old.md'), 'x');
+    const engine = new SpaceSyncEngine(t, { debounceMs: 100, pollMs: 0, onEvent: () => {} });
+    await engine.addSpace({ id: 'project:x', kind: 'project', root: tmp });
+    await drainStartupSync(t);
+    const before = created.length;
+    await untilWatcherLive(created[before - 1], tmp);
+    ignored = [];
+    fs.mkdirSync(path.join(tmp, 'trigger'));
     await vi.waitFor(() => expect(created.length).toBe(before + 1), { timeout: WAIT_MS });
-    await vi.waitFor(() => expect(t.pushes.length).toBeGreaterThanOrEqual(2), { timeout: WAIT_MS }); // rebuild's catch-up sync
-    const watched = watchedUnder(tmp);
-    expect(watched.has('.venv-rocm')).toBe(false);
-    expect(watched.has('.venv-rocm/torch.so')).toBe(false);
+    await vi.waitFor(() => expect(watchedUnder(tmp).has('data/old.md')).toBe(true), { timeout: WAIT_MS });
     expect(created[before - 1].closed).toBe(true);     // the old watcher's handles are released
     await engine.stop();
   });
@@ -260,6 +302,31 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
       expect(latest.closed).toBe(false);                                                 // …then re-armed
     }, { timeout: WAIT_MS });
     expect(watchedUnder(tmp).has('.venv-rocm')).toBe(false);
+    await engine.stop();
+  });
+
+  // All spaces at once is ~17 git starts each in one instant, each holding the main thread.
+  it('a poll starts the spaces one after another across the period, not all at once', async () => {
+    const t = fakeTransport();
+    const timers = vi.spyOn(globalThis, 'setInterval');
+    const engine = new SpaceSyncEngine(t, { debounceMs: 600_000, pollMs: 120_000, onEvent: () => {} });
+    const tick = timers.mock.calls.find(c => c[1] === 120_000)![0] as () => void;
+    timers.mockRestore();
+    const ids = ['project:a', 'project:b', 'project:c', 'project:d'];
+    for (const id of ids) {
+      const root = path.join(tmp, id.slice(-1)); fs.mkdirSync(root);
+      await engine.addSpace({ id, kind: 'project', root });
+    }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      tick();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(t.pulls).toEqual(['project:a']);
+      for (let n = 2; n <= ids.length; n++) {
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(t.pulls).toEqual(ids.slice(0, n));
+      }
+    } finally { vi.useRealTimers(); }
     await engine.stop();
   });
 

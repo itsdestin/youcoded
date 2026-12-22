@@ -168,7 +168,9 @@ describe('the shell registry hooks', () => {
 describe('the Bash tool on an iPhone', () => {
   it('is a built-in bash, and offered together with BashOutput and KillShell', () => {
     expect(getShell()).toEqual({ cmd: 'built-in', args: ['-c'], label: 'bash (built-in)' });
-    expect(deviceTools()).toBe(CORE_TOOLS);
+    // Everything except proposing an automation: nothing on an iPhone can run one, so it is not offered there.
+    expect(deviceTools().map((t) => t.name)).toEqual(CORE_TOOLS.map((t) => t.name).filter((n) => n !== 'ProposeAutomation'));
+    expect(CORE_TOOLS.map((t) => t.name)).toContain('ProposeAutomation');
     expect(deviceTools().map((t) => t.name)).toEqual(expect.arrayContaining(['Bash', 'BashOutput', 'KillShell']));
   });
 

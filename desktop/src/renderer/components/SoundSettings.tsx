@@ -1,8 +1,10 @@
-// Settings → Sound: the row, its popup, and the list of notification sounds per category.
+// Settings → Notifications: the row, its popup, and the list of notification sounds per category.
+// The computer-alert switches in the same popup are AlertSettings.tsx.
 import { useState, useCallback } from 'react';
 import { getCapabilities } from '../platform';
 import { useScreenOpen } from '../shoot-mode';
 import { Toggle } from './settings-toggle';
+import { AlertsSection, useAlertSettings } from './AlertSettings';
 import { Button, CARD_LEVEL_1, Slider, RadioGroup, SegmentedTabs, Dialog, SettingRow, SectionLabel } from './ui';
 import {
   SOUND_MUTED_KEY, SOUND_VOLUME_KEY,
@@ -175,10 +177,13 @@ const SOUND_CATEGORY_META: Record<SoundCategory, { label: string; description: s
   },
 };
 
-/** Sound settings — compact row that opens a popout modal (matches ThemeButton pattern) */
-export default function SoundButton() {
+/** Notifications — compact row that opens a popout modal (matches ThemeButton pattern) */
+export default function NotificationsButton() {
   const [open, setOpen] = useState(false);
   useScreenOpen('settings/sound', () => setOpen(true)); // photo-only build: `shoot` opens it by name
+  const alerts = useAlertSettings();
+  // Opening re-reads: an alert may have failed since the settings screen appeared.
+  const openPopup = () => { setOpen(true); alerts.reload(); };
   // Which notification the shared sound list is currently editing.
   const [soundCategory, setSoundCategory] = useState<SoundCategory>('attention');
   const [muted, setMuted] = useState(() => {
@@ -194,6 +199,7 @@ export default function SoundButton() {
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
       const next = !prev;
+      // benign: storage full or blocked only means the choice is not remembered after a restart
       try { localStorage.setItem(SOUND_MUTED_KEY, next ? '1' : '0'); } catch {}
       return next;
     });
@@ -202,45 +208,38 @@ export default function SoundButton() {
   // The shared Slider hands over the number, not an event.
   const setVolumeValue = useCallback((v: number) => {
     setVolume(v);
+    // benign: storage full or blocked only means the choice is not remembered after a restart
     try { localStorage.setItem(SOUND_VOLUME_KEY, String(v)); } catch {}
   }, []);
 
   // Summary text for the compact row
   const summaryParts: string[] = [];
-  if (muted) { summaryParts.push('Muted'); }
-  else { summaryParts.push(`${Math.round(volume * 100)}%`); }
+  const s = alerts.settings;
+  if (s) summaryParts.push(s.supported && (s.replyFinished || s.waiting) ? 'Alerts on' : 'Alerts off');
+  summaryParts.push(muted ? 'Sound muted' : `Sound ${Math.round(volume * 100)}%`);
 
   return (
     <>
       <SettingRow
         icon={
           <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-            {muted ? (
-              <>
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <line x1="23" y1="9" x2="17" y2="15" />
-                <line x1="17" y1="9" x2="23" y2="15" />
-              </>
-            ) : (
-              <>
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                {volume > 0.5 && <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />}
-              </>
-            )}
+            <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
           </svg>
         }
-        title="Sound"
+        title="Notifications"
         description={summaryParts.join(' · ')}
-        onClick={() => setOpen(true)}
+        onClick={openPopup}
       />
 
       <Dialog screen="settings/sound"
         open={open}
         onClose={() => setOpen(false)}
-        title="Sound & notifications"
+        title="Notifications"
         size="panel"
       >
+                <AlertsSection alerts={alerts} />
+
                 {/* Master volume */}
                 <section>
                   <SectionLabel className="mb-2">Volume</SectionLabel>
@@ -270,7 +269,7 @@ export default function SoundButton() {
 
                 {/* `key` remounts the list so it re-reads that category's saved values. */}
                 <section>
-                  <SectionLabel className="mb-2">Notification</SectionLabel><div className={`${CARD_LEVEL_1} p-3`}>
+                  <SectionLabel className="mb-2">Sounds</SectionLabel><div className={`${CARD_LEVEL_1} p-3`}>
                   <SegmentedTabs
                     variant="contained"
                     aria-label="Notification type"

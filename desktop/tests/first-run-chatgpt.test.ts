@@ -80,7 +80,8 @@ function authPrereq(m: FirstRunManager) {
 }
 
 beforeEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
-afterEach(() => { rmSync(SCRATCH_HOME, { recursive: true, force: true }); });
+// The wizard saves its state without waiting: let that finish before removing the folder it writes to.
+afterEach(async () => { await flushFirstRunWrites(); rmSync(SCRATCH_HOME, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); });
 
 describe('FirstRunManager — a stale key error', () => {
   it('does not stay on screen once ChatGPT sign-in starts', async () => {
