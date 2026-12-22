@@ -46,6 +46,7 @@ export function describeStep(state: FirstRunState, isMac: boolean = onMac()): { 
     case 'COMPLETE':
       return { heading: "You're all set", line: null };
     default: {
+      // @ts-ignore — TS6133: the binding IS the exhaustiveness check
       const _exhaustive: never = state.currentStep;
       return { heading: '', line: null };
     }

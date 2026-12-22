@@ -39,5 +39,7 @@ export function usePageSockets(
     };
     window.addEventListener('message', onMessage);
     return () => { window.removeEventListener('message', onMessage); hub.dispose(); video.dispose(); };
+    // `bridge` and `frameRef` are stable for the life of the host.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, pageId, docKey]);
 }

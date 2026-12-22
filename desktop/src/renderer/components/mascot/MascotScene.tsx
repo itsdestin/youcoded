@@ -35,6 +35,8 @@ export function MascotScene({ companions, reducedEffects, children }: MascotScen
       setSvgs(map);
     });
     return () => { alive = false; };
+    // Keyed on the joined URLs: the array identity churns with theme state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible.map((c) => c.asset).join('|')]);
 
   return (

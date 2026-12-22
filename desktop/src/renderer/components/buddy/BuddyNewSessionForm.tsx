@@ -44,7 +44,8 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
       }
     })();
     return () => { cancelled = true; };
-    // Mount-only, or it would stomp the person's pick. eslint-disable-next-line react-hooks/exhaustive-deps
+    // Mount-only, or it would stomp the person's pick.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const request = buildSessionCreateArgs({
@@ -81,7 +82,8 @@ export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initial
       if (!(e instanceof AgyNoticeDeclined)) setError(e?.message ?? 'Could not start a session.');
       setCreating(false);
     }
-    // requestKey, not request: request is new every render. eslint-disable-next-line react-hooks/exhaustive-deps
+    // requestKey, not request: request is new every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [creating, cwd, runtime, nb.effectiveBinding, requestKey, onCreated]);
   // Folder check before the explainer.
   const press = () => {
