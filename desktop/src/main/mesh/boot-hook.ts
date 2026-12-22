@@ -12,7 +12,7 @@ import { meshSwitch, readSuperHostSetting, writeSuperHostSetting } from './confi
 import type { SafeStorageLike } from './keystore';
 import { log } from '../logger';
 import { IPC } from '../../shared/backend-contract';
-import { MESH_RELAY_URL } from '../../shared/mesh-protocol';
+import { MESH_RELAY_URL } from './relay-url';
 import { NativeHome } from '../native-home';
 import { noteMeshStarting, setMeshStartFailed, setMeshStartTrouble } from './active';
 import { troubleFrom } from '../headless/superhost-health';
