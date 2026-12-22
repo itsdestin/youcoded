@@ -1,13 +1,6 @@
-// Pins the fork-hold gate added to conversations/service.ts (found on the
-// real-data run, T18 run-3): a session id listed as held in slug-repair's
-// state file (surfacedForks — see heldForkIds' WHY in slug-repair-state.ts)
-// must be frozen out of BOTH mirror directions — materializeSweep/
-// materializeOne (space -> local) and the reconciler's mirror closure
-// (local -> space) — until a human resolves the fork. A non-held session in
-// the SAME run must still mirror/materialize normally, proving the hold is
-// per-id, not global. Mirrors the mocking setup in
-// conversations-service.test.ts (same collaborators faked via
-// vi.hoisted), plus a mock of the new slug-repair-state leaf module.
+// Pins the fork-hold gate in conversations/service.ts: a session id held in slug-repair's state file
+// (surfacedForks) is frozen out of BOTH mirror directions until a human resolves the fork; others in the same
+// run still mirror, so the hold is per-id.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -164,11 +157,8 @@ describe('conversations service — fork hold', () => {
     opts.mirror(path.join(tmpRoot, 'held-proj', 'held-session-id.jsonl'), 'held-proj', 'held-session-id');
     opts.mirror(path.join(tmpRoot, 'free-proj', 'free-session-id.jsonl'), 'free-proj', 'free-session-id');
 
-    // WHY waitFor: reconciler mirrors now queue on one serial chain (service.ts
-    // reconcileMirrorTail), so mirrorIn runs a microtask after mirror() returns
-    // and a synchronous "not called" check would pass vacuously. A held session
-    // that leaked through would be queued FIRST, so the first call being the
-    // free session — and the only call — proves the hold.
+    // WHY waitFor: reconciler mirrors queue on one serial chain (reconcileMirrorTail), so a synchronous
+    // "not called" check passes vacuously. A leaked held session would be queued first.
     await vi.waitFor(() => expect(h.mirrorIn).toHaveBeenCalled());
     expect(h.mirrorIn.mock.calls[0][0].localJsonlPath).toContain('free-session-id.jsonl');
     expect(h.mirrorIn).toHaveBeenCalledTimes(1);

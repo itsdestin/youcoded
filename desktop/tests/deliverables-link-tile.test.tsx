@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// Pins the SendUserLink tile in the Deliverables card (spec 2026-09-02,
-// slice A): a link tile renders for a SendUserLink call, clicks open via
-// shell.openExternal (never the artifact viewer — a URL has no artifact to
-// preview), and a visually-distinct label/url is shown. The model never
-// triggers navigation itself: only the user's click opens.
+// A SendUserLink call renders a link tile with a distinct label/url; a click opens via shell.openExternal
+// (never the artifact viewer), and only the user's click navigates.
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/react';

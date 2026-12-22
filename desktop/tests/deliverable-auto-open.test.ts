@@ -1,8 +1,6 @@
-// Spec 2026-08-25 §3.1: a SendUserFile result with display:"render" opens the
-// FIRST file, once per reply, only when seven guards hold. Each guard is pinned
-// alone. The replay pin is the one that matters most: every old conversation
-// replays its tool calls through this handler, and a wrong gate would yank
-// the file panel open on every session switch.
+// A SendUserFile result with display:"render" opens the FIRST file, once per reply, only when seven guards
+// hold, each pinned alone. Replay matters most: old conversations replay their tool calls, and a wrong gate
+// would open the file panel on every session switch.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createDeliverableAutoOpen, FRESH_WINDOW_MS } from '../src/renderer/state/deliverable-auto-open';
 import { ev } from './helpers/transcript-events';

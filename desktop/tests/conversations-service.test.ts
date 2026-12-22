@@ -1,15 +1,10 @@
-// Pins the Conversation Store composition root (conversations/service.ts):
-// the startup + periodic reconciler kick, live transcript-event intake
-// (debounced activity upserts + prompt mirror/push on turn-end), title/flag
-// write-through, and the materialize-on-synced sweep. All collaborators
-// (store, mirror, reconciler, sync-spaces) are faked via vi.hoisted, mirroring
-// sync-spaces-service.test.ts — this tests ONLY the wiring, not the IO shells.
+// Pins only the WIRING of conversations/service.ts (reconciler kicks, transcript-event intake, title/flag
+// write-through, materialize sweep); every collaborator is faked via vi.hoisted.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-// Real (pure) — used to compute the exact on-disk transcript path the service
-// derives, so the quiescence tests can grow the same file the loop stats.
+// Real (pure): computes the transcript path the service derives, so quiescence tests can grow that file.
 import { ccProjectSlug } from '../src/main/slug-encoding';
 // Real (pure) — mirrors localJsonlPath's native branch so Task 8 tests can
 // compute the exact ~/.youcoded/sessions/<slug>/<id>.jsonl path the service derives.
@@ -31,8 +26,7 @@ const h = vi.hoisted(() => {
       setFlag: vi.fn(async () => {}),
       setTitle: vi.fn(async () => {}),
       setNote: vi.fn(async () => {}),
-      // The store's only destructive op — used solely by the native
-      // phantom-record cleanup (2026-07-18).
+      // Used only by the native phantom-record cleanup.
       root: vi.fn(() => ''),
     },
     // Default reconciler NEVER resolves — that's how the non-blocking-start test
@@ -45,8 +39,7 @@ const h = vi.hoisted(() => {
     mirrorIn: vi.fn(async (_o: any) => ({ copied: true })),
     materializeOut: vi.fn(async (_o: any) => ({ copied: true })),
     syncSpacesSyncNow: vi.fn(async (_spaceId?: string) => ({ ok: true })),
-    // Awaitable variant (2026-07-18): flushSessionToSpace now pushes via this, not
-    // the fire-and-forget syncSpacesSyncNow, so the handoff barrier is real.
+    // Awaitable: flushSessionToSpace pushes via this, so the handoff barrier is real.
     syncSpacesSyncNowAwaited: vi.fn(async (_spaceId?: string, _timeoutMs?: number) => {}),
     // onSyncSpacesEvent subscribers — fireSync() drives them like the real
     // broadcast() fan-out would.
@@ -123,13 +116,7 @@ describe('conversations service composition root', () => {
     h.savedFolders = [];
     tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'conv-svc-'));
     h.managedRoots = { personalRoot: path.join(tmpRoot, 'Personal'), listProjects: () => [] };
-    // Review fix (MINOR): service.ts's heldForkIds() calls resolve their
-    // default state file to ~/.youcoded/slug-repair-state.json with no seam
-    // plumbed through from here — without this override these tests read the
-    // DEVELOPER'S REAL state file (non-hermetic; this dev machine's file
-    // already holds a real fork id, which would silently change what a test
-    // observes). Points every heldForkIds() call in this suite at a tmp file
-    // instead. See slug-repair-state.ts's defaultStateFile.
+    // heldForkIds() would otherwise read the developer's real ~/.youcoded/slug-repair-state.json.
     process.env.YOUCODED_SLUG_REPAIR_STATE = path.join(tmpRoot, 'slug-repair-state.json');
   });
   afterEach(() => {
@@ -182,9 +169,7 @@ describe('conversations service composition root', () => {
     expect(h.mirrorIn.mock.calls[1][0].localJsonlPath).toContain('sess-2.jsonl');
   });
 
-  // 1b — the reconciler is handed this device's known folders (managed projects
-  // + saved folders) so it can recover exact projectKeys (whole-branch review
-  // Finding 1). Without this wiring the reconciler truncates hyphenated names.
+  // Without the known folders the reconciler truncates hyphenated project names.
   it('passes managed + saved folder paths as knownFolders to the reconciler', async () => {
     h.managedRoots = {
       personalRoot: path.join(tmpRoot, 'Personal'),
@@ -277,10 +262,7 @@ describe('conversations service composition root', () => {
     void svc;
   });
 
-  // 4b — Part 1 (2026-07-13 dogfood): a catch-up sweep runs at STARTUP with no
-  // synced event, so a peer version already sitting in the local space from a
-  // previous run is materialized on launch. Records are set BEFORE start here so
-  // the synchronous startup sweep observes them.
+  // A catch-up sweep runs at STARTUP with no synced event, so records are set before start.
   it('runs a catch-up materialize sweep on startup (no synced event needed)', async () => {
     const dir = path.join(tmpRoot, 'startup-proj');
     fs.mkdirSync(dir, { recursive: true });
@@ -295,12 +277,8 @@ describe('conversations service composition root', () => {
     expect(h.materializeOut.mock.calls[0][0].localJsonlPath).toContain(`${rec.id}.jsonl`);
   });
 
-  // Review fix 1: the sweep must NEVER touch a LIVE session's transcript. A
-  // same-conversation-on-two-devices pull would otherwise materializeOut over
-  // the JSONL Claude Code is actively appending to (Windows EPERM containment
-  // is unreliable — libuv opens with FILE_SHARE_DELETE; on POSIX the rename
-  // always succeeds and CC keeps appending to the unlinked inode → chat view
-  // freezes, local turns lost on handle close).
+  // The sweep must never touch a LIVE session's transcript: CC is appending to it, and a rename over it
+  // freezes the chat view and loses turns (POSIX keeps appending to the unlinked inode).
   it('the sweep SKIPS records whose id is a live session; others still materialize', async () => {
     const liveDir = path.join(tmpRoot, 'live-proj');
     const idleDir = path.join(tmpRoot, 'idle-proj');
@@ -327,15 +305,8 @@ describe('conversations service composition root', () => {
     expect(h.materializeOut.mock.calls[0][0].localJsonlPath).toContain(`${idleRec.id}.jsonl`);
   });
 
-  // New (review round 1, IMPORTANT finding): the live-session check at the top
-  // of the sweep and materializeOut's actual rename are no longer adjacent —
-  // several threadpool steps separate them, and a resume can land in that gap
-  // (SessionStart re-acquiring this id, or a takeover resuming right after
-  // materializeOne). service.ts passes `shouldCommit: () => !sessions.has(id)`
-  // so the real transcript-mirror re-checks liveness right before its rename.
-  // Since materializeOut is mocked here, this test instead proves the WIRING:
-  // the closure reads LIVE state at call time, not a value snapshotted when
-  // the sweep started — calling it again after a session starts must flip.
+  // A resume can land between the sweep's live check and materializeOut's rename, so service.ts passes
+  // `shouldCommit`, which must read LIVE state at call time.
   it('the shouldCommit passed to materializeOut reflects a session that starts WHILE the copy is pending', async () => {
     const idleDir = path.join(tmpRoot, 'resume-mid-copy-proj');
     fs.mkdirSync(idleDir, { recursive: true });
@@ -355,11 +326,8 @@ describe('conversations service composition root', () => {
     expect(shouldCommit()).toBe(false); // same closure, now refuses the rename
   });
 
-  // Bug 2 Part 2 (Plan 2b Task 7): noteSessionEnded releases the per-session
-  // materialize guard. A record that was SKIPPED while its session was live
-  // must materialize once the session ends — proven here via the full sweep
-  // (store.get returns null by default, so the targeted materialize is a no-op
-  // and the sweep is the sole materializer).
+  // A record skipped while its session was live must materialize once it ends (store.get returns null here,
+  // so the sweep is the only materializer).
   it('noteSessionEnded releases the guard so a later sweep materializes the record', async () => {
     const dir = path.join(tmpRoot, 'ended-proj');
     fs.mkdirSync(dir, { recursive: true });
@@ -476,10 +444,8 @@ describe('conversations service composition root', () => {
     vi.useRealTimers();
   });
 
-  // Data-loss guard: if the local transcript NEVER stops growing before
-  // QUIESCE_MAX_MS, CC is still flushing — the materialize must SKIP, never
-  // rename over the file CC still has open (POSIX inode-detach → chat freeze +
-  // lost turns). The reconciler/startup sweep catch up once it's quiet.
+  // If the transcript never stops growing before QUIESCE_MAX_MS, CC is still flushing: SKIP, never rename
+  // over its open file.
   it('materialize-after-end SKIPS (does not materialize) when the file never stabilizes', async () => {
     vi.useFakeTimers();
     vi.resetModules();
@@ -537,11 +503,8 @@ describe('conversations service composition root', () => {
     vi.useRealTimers();
   });
 
-  // Plan 2b Task 8: flushSessionToSpace waits for the local transcript to go
-  // quiescent, then mirrors local->space and nudges a personal-space sync. Used
-  // by the holder-side takeover to push the FINAL interrupted turn before the
-  // lease releases. Unlike materializeEndedSession it pushes REGARDLESS of the
-  // quiescence result (mirrorIn is grow-only, never touches CC's open file).
+  // flushSessionToSpace pushes the final turn before a takeover releases the lease. It pushes REGARDLESS of
+  // the quiescence result: mirrorIn is grow-only and never touches CC's open file.
   it('flushSessionToSpace mirrors local->space after quiescence and pushes personal', async () => {
     vi.useFakeTimers();
     vi.resetModules();
@@ -613,10 +576,7 @@ describe('conversations service composition root', () => {
     vi.useRealTimers();
   });
 
-  // Security: transcriptRef arrives from synced peer records (and is reachable
-  // over remote WS). A crafted record must never let materialize join outside
-  // the space root — same refuse-on-escape stance as providerDir/recordPath in
-  // conversation-store.ts.
+  // transcriptRef comes from synced peer records, so materialize must never join outside the space root.
   describe('transcriptRef containment guard', () => {
     it('containedTranscriptPath accepts a normal relative ref and refuses traversal/absolute/empty refs', async () => {
       const svc = await freshService(startOpts());
@@ -628,12 +588,7 @@ describe('conversations service composition root', () => {
       expect(svc.containedTranscriptPath(root, '')).toBeNull();
     });
 
-    // I1 (final review): pins the trailing `+ path.sep` in containedTranscriptPath.
-    // A SIBLING-PREFIX dir shares the root's string prefix but is a DIFFERENT
-    // directory — root `<p>/space`, ref resolving to `<p>/space-evil`. A bare
-    // `startsWith(resolvedRoot)` (dropping `+ path.sep`) would WRONGLY accept it;
-    // the sep-terminated boundary is what refuses it. Mutation-verified: without
-    // the `+ path.sep` this assertion goes red (the escape is accepted).
+    // The trailing `+ path.sep`: a sibling `<p>/space-evil` shares root `<p>/space`'s string prefix.
     it('containedTranscriptPath refuses a sibling-prefix dir that shares the root name (pins the trailing path.sep)', async () => {
       const svc = await freshService(startOpts());
       const root = path.join(tmpRoot, 'x', 'space');
@@ -647,12 +602,8 @@ describe('conversations service composition root', () => {
         .toBe(path.resolve(root, 'space-evil', 't.jsonl'));
     });
 
-    // I1 integration twin: the same sibling-prefix escape refused at the
-    // materializeOne level. The ref keeps its `claude/` lane prefix (so it clears
-    // the lane assertion that runs FIRST) yet resolves to a sibling of the space
-    // root — proving the containment guard, not the lane check, is what stops the
-    // materialize. root here is <tmpRoot>/Conversations, so the sibling is
-    // <tmpRoot>/Conversations-evil. Mutation-verified alongside the unit case.
+    // The same escape through materializeOne; the ref keeps its `claude/` prefix so it passes the lane check
+    // and only containment can refuse it.
     it('materializeOne refuses a sibling-prefix escape that still passes the lane check', async () => {
       const svc = await freshService(startOpts());
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -761,10 +712,8 @@ describe('conversations service composition root', () => {
     expect(h.store.setFlag).toHaveBeenCalledWith('native', 'nat-f', 'complete', true);
   });
 
-  // C1: the core misroute fix — knownNative=false, but a native record EXISTS in
-  // the store (a store-only native browse row: synced, transcript not local, so
-  // isNativeSessionId is false). The write must probe the native bucket and land
-  // there, NOT seed a claude phantom.
+  // A store-only native record (synced, transcript not local) makes isNativeSessionId false: the write must
+  // probe the native bucket, not seed a claude phantom.
   it('noteFlagChanged probes the store and routes to native when a store-only native record exists', async () => {
     const svc = await freshService(startOpts());
     h.store.get.mockResolvedValue({ id: 'store-only-nat', provider: 'native' } as any);
@@ -817,9 +766,8 @@ describe('conversations service composition root', () => {
   });
 
   // --- noteModelUsed (Task 3) ------------------------------------------------
-  // Never seeds a record on its own (a model-only upsert would be exactly the
-  // §3.2 phantom shape) — it either upserts into an EXISTING record right
-  // away, or stashes on ctx and rides the next transcript-event upsert.
+  // Never seeds a record on its own (that would be a phantom): it upserts an existing one or rides the next
+  // transcript event.
   describe('noteModelUsed', () => {
     const ref = { modelId: 'claude-opus-4-7', providerType: 'anthropic', providerLabel: 'Claude Pro' };
 
@@ -857,14 +805,9 @@ describe('conversations service composition root', () => {
     });
   });
 
-  // --- Native transcript events (Task 4) -------------------------------------
-  // Native sessions ride the SAME noteTranscriptEvent/noteModelUsed entry points
-  // as CC, just keyed by sessionProvider:'native' — ipc-handlers.ts's native
-  // listener calls noteTranscriptEvent(event.sessionId, event, 'native') directly
-  // (native ids are identity-mapped in sessionIdMap, no lookup needed). This pins
-  // that the native lane upserts provider:'native' with the native transcriptRef
-  // shape and folds in a stashed lastUsedModel — exactly like the CC lane, just
-  // parameterized by the threaded provider (Task 3), not a separate code path.
+  // --- Native transcript events ---
+  // Native sessions use the same entry points with sessionProvider:'native' (ids need no lookup): a
+  // native-lane record carrying lastUsedModel.
   describe('native transcript events', () => {
     it('native turn-complete upserts a native-lane record carrying lastUsedModel', async () => {
       const svc = await freshService(startOpts());
@@ -878,11 +821,7 @@ describe('conversations service composition root', () => {
       expect(up.lastUsedModel?.modelId).toBe('qwen-3');
     });
 
-    // Ordering hazard the plan pins explicitly: the SAME debounce-clear rule the
-    // CC path relies on (test above, "turn-complete cancels a pending debounce
-    // timer") must also hold for a native-keyed session — it's the same code
-    // path keyed by session id, not a provider-specific branch, but the plan
-    // asks to confirm rather than assume.
+    // Same session-keyed debounce-clear path as CC; confirmed for a native id too.
     it('native: turn-complete cancels a pending debounce timer (same ordering rule as CC)', async () => {
       vi.useFakeTimers();
       vi.resetModules();
@@ -900,12 +839,9 @@ describe('conversations service composition root', () => {
     });
   });
 
-  // --- Native flush / materialize (Task 8) -----------------------------------
-  // flushSessionToSpace/materializeOne/materializeSweep go fully provider-aware:
-  // native sessions mirror their ~/.youcoded/sessions/ transcript into the
-  // native/ space lane, and the materialize direction respects the SAME lane
-  // (D5, never cross-materialize) plus the live-session guard, kept for native
-  // for a different reason than CC's (see the WHY comments in service.ts).
+  // --- Native flush / materialize ---
+  // Native transcripts mirror from ~/.youcoded/sessions/ into the native/ lane; materialize respects the same
+  // lane (never cross-materialize) and the live-session guard.
   describe('native flush / materialize', () => {
     it('flushes a native session from ~/.youcoded/sessions into the native/ space lane', async () => {
       vi.useFakeTimers();
@@ -939,11 +875,8 @@ describe('conversations service composition root', () => {
       vi.useRealTimers();
     });
 
-    // Honest no-op: a missing local source must never throw and must never
-    // block the handoff barrier — flushSessionToSpace doesn't inspect mirrorIn's
-    // return value at all, it always proceeds to the awaited sync push. This
-    // pins that "copied:false" (the real mirrorIn's answer for a missing local
-    // file — see transcript-mirror.test.ts) is a legitimate, silent outcome here.
+    // flushSessionToSpace ignores mirrorIn's result, so a missing local source is a silent no-op that still
+    // awaits the sync push.
     it('flush against a MISSING local source discards {copied:false} and pushes nothing, but still syncs (honest no-op, no throw)', async () => {
       vi.useFakeTimers();
       vi.resetModules();
@@ -1006,11 +939,8 @@ describe('conversations service composition root', () => {
       expect(h.materializeOut.mock.calls[0][0].localJsonlPath).toContain(`${rec.id}.jsonl`);
     });
 
-    // Live-session guard, kept for native for a DIFFERENT reason than CC (no
-    // long-lived fd; a mid-session materializeOut would redirect subsequent
-    // native appends onto the freshly-materialized file instead of losing an
-    // inode) — see the WHY comment in materializeSweep. This proves the sweep
-    // actually widens to list('native') AND still honors the guard there.
+    // Native has no long-lived fd, but a mid-session materializeOut would redirect later appends onto the
+    // new file.
     it('materialize sweep skips a LIVE native session; an idle native record still materializes', async () => {
       const liveDir = path.join(tmpRoot, 'native-live-proj');
       const idleDir = path.join(tmpRoot, 'native-idle-proj');
@@ -1033,14 +963,8 @@ describe('conversations service composition root', () => {
       expect(h.materializeOut.mock.calls[0][0].localJsonlPath).toContain(`${idleRec.id}.jsonl`);
     });
 
-    // Sweep-level counterpart to "materializeOne refuses a claude/ transcriptRef
-    // on a native record" above: the SAME lane assertion runs inside
-    // materializeSweep (service.ts ~:479), but until now that copy had ZERO
-    // test coverage — neutralizing it broke nothing, silently reopening
-    // cross-lane materialization on every 'synced' event AND at every startup
-    // sweep (unattended paths, not just the one-off materializeOne call).
-    // Proves SKIP-not-abort: the mismatched record is silently skipped while a
-    // well-formed sibling in the SAME sweep still materializes.
+    // materializeSweep has its own copy of the lane assertion: a mismatched record is skipped, not aborting
+    // the sweep.
     it('materializeSweep refuses a lane-mismatched native record but still materializes a valid native sibling', async () => {
       const badDir = path.join(tmpRoot, 'native-lane-bad-proj');
       const goodDir = path.join(tmpRoot, 'native-lane-good-proj');
@@ -1067,13 +991,9 @@ describe('conversations service composition root', () => {
     });
   });
 
-  // --- Meta-write honesty (Item 6) ------------------------------------------
-  // IPC meta handlers go live (main.ts:745) before the store starts
-  // (main.ts:1701, fire-and-forget) — a tag/flag/note set in that boot window
-  // used to silently vanish while the store?. chains no-op'd and the IPC
-  // handler still answered ok:true (the 2026-07-19 incident class, for the
-  // store-availability dimension). These pin the buffer-until-ready /
-  // honest-ok:false behavior at the composition root.
+  // --- Meta-write honesty ---
+  // IPC meta handlers go live before the store starts, so a write in that window is buffered until ready,
+  // or answers ok:false, never a silent ok:true.
   describe('meta-write buffering (Item 6)', () => {
     it('buffers a flag write made before the store starts, flushes it in order, resolves ok:true', async () => {
       vi.resetModules();
@@ -1109,10 +1029,8 @@ describe('conversations service composition root', () => {
       expect(await svc.noteFlagChanged('id1', 'complete', true, false)).toEqual({ ok: true });
     });
 
-    // stopConversationStore's idempotent-teardown call (fired at the top of
-    // EVERY startConversationStore, including the very first) must NOT settle
-    // writes that arrived before the store ever got a chance to come up — only
-    // a stop of an ALREADY-RUNNING store (app quit / explicit restart) does.
+    // The stop at the top of every startConversationStore must NOT settle writes made before the store came
+    // up; only stopping a RUNNING store does.
     it('after stopConversationStore on a running store, a NEW write re-buffers instead of resolving', async () => {
       vi.resetModules();
       const svc = await import('../src/main/conversations/service');
@@ -1217,15 +1135,9 @@ describe('conversations service composition root', () => {
   });
 });
 
-// Pause/resume gate (service.ts pauseSweeps/resumeSweeps): the startup
-// reconcile + materialize sweeps must NOT run while pauseSweeps() is active —
-// any trigger while paused (startup kick, periodic tick, a Personal 'synced'
-// event) coalesces into ONE deferred run once resumeSweeps() lifts the gate.
-// This is what lets main.ts run the one-shot slug repair without racing the
-// sweeps (see pauseSweeps' WHY comment in service.ts). Unlike the section
-// above, this one WANTS reconcile to resolve (so a resumed run is observable
-// as "completed"), so its beforeEach resets it to an immediately-resolving
-// mock rather than the never-resolving one.
+// Pause/resume gate: while paused, sweep triggers coalesce into ONE deferred run on resume, so main.ts can run
+// slug repair without racing them. Unlike the section above, reconcile resolves here so a resumed run is
+// observable.
 describe('conversations service — sweep pause/resume gate', () => {
   beforeEach(() => {
     vi.useRealTimers();

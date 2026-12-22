@@ -11,8 +11,7 @@ import { ContributePopup } from '../src/renderer/components/development/Contribu
 // DOM accumulation that causes "multiple elements found" errors in subsequent tests.
 afterEach(cleanup);
 
-// Development's rows moved into Help & feedback (2026-09-28, help-merge#HM-1..3); the
-// promises the old DevelopmentPopup suite kept are kept here against their new home.
+// Development's rows live in Help & feedback.
 describe('Help & feedback carries the development rows', () => {
   const renderHelp = (over: Partial<Parameters<typeof HelpPopup>[0]> = {}) =>
     render(<HelpPopup open={true} onClose={() => undefined} onOpenBug={() => undefined} onOpenContribute={() => undefined} {...over} />);
@@ -22,8 +21,7 @@ describe('Help & feedback carries the development rows', () => {
     expect(screen.getByText(/Report a bug or request a feature/i)).toBeInTheDocument();
     expect(screen.getByText(/Contribute to YouCoded/i)).toBeInTheDocument();
     expect(screen.getByText(/^Known issues$/)).toBeInTheDocument();
-    // Roadmap was designed and approved, then shipped invisible once already
-    // (grader, 2026-09-10) — keep it pinned.
+    // Easy to ship invisible; keep it pinned.
     expect(screen.getByText(/^Roadmap$/)).toBeInTheDocument();
   });
 
@@ -90,11 +88,7 @@ describe('BugReportPopup', () => {
     };
   });
 
-  // Rewritten 2026-09-10, when the gate came off and the legacy screen was deleted.
-  // The promises below are real and kept; only the screen carrying them changed.
-  // The one that did NOT survive is "the title follows the Bug/Feature switch" —
-  // R2-10 replaced it with a single "Submit a ticket" heading for both tabs, which
-  // Destin approved, so asserting the old behaviour would pin a reverted decision.
+  // One "Submit a ticket" heading for both tabs, on purpose: the title does not follow the Bug/Feature switch.
   it('keeps one heading for both kinds, and offers a ✕', () => {
     const onClose = vi.fn();
     render(<BugReportPopup open={true} onClose={onClose} />);
@@ -156,11 +150,8 @@ describe('BugReportPopup', () => {
 });
 
 describe('ContributePopup', () => {
-  // Rewritten 2026-09-10. These two tests protected real behaviour — setup runs,
-  // then you can open the project — but against the legacy screen's fixed-folder
-  // installer, which was deleted. Same promises, current mechanism: contract R9
-  // (never touch an existing folder) is why dev:setup-workspace exists, and R10
-  // ("setup finishes and the project opens") is why "Open it" must actually open it.
+  // Setup runs, never touching an existing folder (hence dev:setup-workspace), and "Open it" actually opens
+  // the project.
   beforeEach(() => {
     (window as any).claude = {
       dev: {
