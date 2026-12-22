@@ -9,6 +9,7 @@ import { getSecretStorage } from '../src/main/providers/secret-storage';
 import { ProviderRegistry } from '../src/main/providers/provider-registry';
 import { OpenRouterHealth } from '../src/main/providers/openrouter-health';
 import { ModelCatalog } from '../src/main/providers/model-catalog';
+import { classifyFailure } from '../src/main/providers/provider-failure';
 import { openRouterCostExtractor, compatibleCacheExtractor } from '../src/main/harness/pricing';
 import type { LocalEngineHook } from '../src/main/engine/engine-manager';
 import type { ChatGptAuth } from '../src/main/providers/chatgpt-auth';
@@ -137,7 +138,7 @@ describe('ProviderRegistry', () => {
     await expect(reg.languageModel({ providerId: 'local', modelId: 'x' }))
       .rejects.toThrow(/not available yet/i);
     await expect(reg.languageModel({ providerId: 'ghost', modelId: 'x' }))
-      .rejects.toThrow(/not configured/i);
+      .rejects.toThrow(/no longer set up/i);
   });
 
   it('languageModel() returns an AI SDK handle for a keyed openrouter binding', async () => {
@@ -188,6 +189,16 @@ describe('ProviderRegistry', () => {
     await reg.setKey('openrouter', 'sk-2');
     const ref2 = (await reg.list()).find((p) => p.id === 'openrouter')!.secretRef;
     expect(ref2).toBe(ref1);
+  });
+
+  // A plain Error read as 'unknown': Report bug and a Try again that could only fail again, no way to settings.
+  it('languageModel() marks a missing key, a removed and a switched-off provider as an account problem', async () => {
+    const sorted = async (providerId: string) => classifyFailure(await reg.languageModel({ providerId, modelId: 'x' }).catch((e) => e));
+    const notSetUp = { kind: 'account', code: 'not-set-up' };
+    expect(await sorted('openrouter')).toEqual(notSetUp);
+    expect(await sorted('ghost')).toEqual(notSetUp);
+    await reg.upsert({ id: 'off', type: 'openai-compatible', label: 'Off', enabled: false, baseUrl: 'http://127.0.0.1:1/v1' } as any);
+    expect(await sorted('off')).toEqual(notSetUp);
   });
 
   it('languageModel() throws when the provider is disabled', async () => {

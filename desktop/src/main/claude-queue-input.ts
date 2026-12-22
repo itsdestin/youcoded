@@ -81,7 +81,8 @@ export async function prepareClaudeQueueInput(input: QueueInput): Promise<{ wire
     const file = path.resolve(cwd, attachment);
     let stat;
     try { stat = await fs.stat(file); } catch { throw Error('A queued attachment is unavailable: ' + attachment); }
-    if (!stat.isFile()) throw Error('Queued attachment is not a file: ' + attachment);
+    // A folder (dragged onto the box) is passed on by path, like a mention; its contents are never read here.
+    if (!stat.isFile() && !stat.isDirectory()) throw Error('Queued attachment is not a file or folder: ' + attachment);
     add(file); if (!attached.includes(file)) attached.push(file);
   }
 

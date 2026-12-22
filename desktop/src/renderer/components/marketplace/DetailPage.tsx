@@ -12,6 +12,8 @@ export type DetailSection = {
   node: React.ReactNode;
   /** Short facts: the right-hand column. */
   side?: boolean;
+  /** With `balanceColumns`: this card, not the column's last one, takes the spare height (a preview scales to fill it). */
+  grow?: boolean;
 };
 
 /** Inside the narrow column buttons stack full width. */
@@ -20,17 +22,18 @@ const NarrowColumn = React.createContext(false);
 /** `iconLayout="row"`: buttons sit on the text's line, right-aligned. */
 const InlineActions = React.createContext(false);
 
-function LabelledCard({ section }: { section: DetailSection }) {
+/** A labelled group: the small label, then one first-level card holding it. */
+function LabelledCard({ section, grow = false }: { section: DetailSection; grow?: boolean }) {
   return (
-    <section data-detail-section={section.id}>
+    <section data-detail-section={section.id} className={grow ? 'flex flex-col flex-1' : undefined}>
       {section.label && <SectionLabel className="mb-2">{section.label}</SectionLabel>}
-      <div className={`${CARD_LEVEL_1} p-3`}>{section.node}</div>
+      <div className={`${CARD_LEVEL_1} p-3${grow ? ' flex flex-col flex-1' : ''}`}>{section.node}</div>
     </section>
   );
 }
 
 export function DetailPage({
-  title, screen, onClose, identity, sections, hero, identitySide = false,
+  title, screen, onClose, identity, sections, hero, identitySide = false, balanceColumns = false, sideFirst = false, layer,
 }: {
   title: string;
   /** Photo-only: the shoot screen name. */
@@ -42,6 +45,14 @@ export function DetailPage({
   hero?: React.ReactNode;
   /** Top card at the head of the right column instead. */
   identitySide?: boolean;
+  /** Two columns end at the same height: the last card in each grows to fill (Destin, round 3: no blank block under the
+   *  shorter column). Opt-in so the real marketplace pages keep their layout. */
+  balanceColumns?: boolean;
+  /** Wide popup: the narrow facts column goes on the LEFT and the reading on the right (Destin, round 5: "put the name/primary card on the
+   *  lefthand side"). Widths unchanged; one column at phone width as always. */
+  sideFirst?: boolean;
+  /** WHY: a detail page opened from inside another popup (a listing opened from Page settings) must draw above it. */
+  layer?: 2 | 3;
 }) {
   const narrow = useNarrowViewport();
   const main = sections.filter((s) => !s.side);
@@ -50,7 +61,12 @@ export function DetailPage({
     ...(identitySide ? [<NarrowColumn.Provider key="identity" value>{identity}</NarrowColumn.Provider>] : []),
     ...side.map((s) => <LabelledCard key={s.id} section={s} />),
   ];
-  const mainItems = main.map((s) => <LabelledCard key={s.id} section={s} />);
+  const mainItems = main.map((s, i) => <LabelledCard key={s.id} section={s} grow={balanceColumns && (main.some((m) => m.grow) ? !!s.grow : i === main.length - 1)} />);
+  if (balanceColumns) {
+    // The side column's last card is the last of the side sections (the identity, when beside, comes first).
+    const last = side.length - 1;
+    side.forEach((s, i) => { sideItems[sideItems.length - side.length + i] = <LabelledCard key={s.id} section={s} grow={i === last} />; });
+  }
 
   let body: React.ReactNode;
   if (narrow) {
@@ -61,16 +77,19 @@ export function DetailPage({
     body = <>{identitySide && identity}{mainItems}{side.map((s) => <LabelledCard key={s.id} section={s} />)}</>;
   } else {
     body = (
-      <div className="grid grid-cols-3 gap-4 items-start">
-        <div className="col-span-2 space-y-4 min-w-0">{mainItems}</div>
-        <div className="col-span-1 space-y-4 min-w-0">{sideItems}</div>
+      // WHY a 2:1 grid and not a fixed side width: the guide keeps exact sizes in the
+      // shared pieces, and a ratio reflows with the window instead of needing a number.
+      <div className={`grid grid-cols-3 gap-4 ${balanceColumns ? 'items-stretch' : 'items-start'}`}>
+        {/* WHY order classes, not a second layout: the same two columns, only the narrow one first (sideFirst). */}
+        <div className={`col-span-2 min-w-0 ${sideFirst ? 'order-2' : ''} ${balanceColumns ? 'flex flex-col gap-4' : 'space-y-4'}`}>{mainItems}</div>
+        <div className={`col-span-1 min-w-0 ${sideFirst ? 'order-1' : ''} ${balanceColumns ? 'flex flex-col gap-4' : 'space-y-4'}`}>{sideItems}</div>
       </div>
     );
   }
 
   return (
     // `wide` is the only shared width with room for a facts column.
-    <Dialog open onClose={onClose} title={title} size="wide" screen={screen}>
+    <Dialog open onClose={onClose} title={title} size="wide" screen={screen} layer={layer}>
       {hero}
       {!identitySide && identity}
       {body}

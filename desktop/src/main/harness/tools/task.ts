@@ -14,6 +14,7 @@ import { HOSTED_MAX_CONCURRENT_SPECIALISTS, SPECIALIST_SPAWN_BUDGET_PER_SESSION 
 import {
   resolveDelegatedBinding, resolveRequestedModel, DelegatedModelRefused, DelegatedModelUnavailable,
 } from '../specialists/delegated-models';
+import { slugifyId } from '../specialists/definition-files';
 import type { CatalogModel, ModelBinding } from '../../../shared/provider-types';
 
 // A specialist has no access to the parent conversation, so a one-line prompt
@@ -113,7 +114,10 @@ function describeSpecialists(roster: SpecialistRoster): string {
   const lines = specialists
     .map((s) => {
       const hasShell = s.allowedTools.includes('Bash');
-      return `- ${s.id} (${charterLabel(s)}; tools: ${s.allowedTools.join(', ')}${hasShell ? '' : ' — no shell'}): ${s.description}`;
+      // The user calls their own by its name, which a rename leaves unlike the id. Theirs only: a repo's
+      // name is uncapped text that would repeat every turn.
+      const called = s.source === 'personal' && slugifyId(s.displayName) !== s.id ? `, called "${s.displayName.slice(0, 60)}"` : '';
+      return `- ${s.id}${called} (${charterLabel(s)}; tools: ${s.allowedTools.join(', ')}${hasShell ? '' : ' — no shell'}): ${s.description}`;
     });
   const shellOwners = specialists.filter((s) => s.allowedTools.includes('Bash')).map((s) => s.id);
   const shellRule = shellOwners.length === 1

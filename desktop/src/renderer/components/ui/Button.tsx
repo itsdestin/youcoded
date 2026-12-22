@@ -6,7 +6,7 @@ import { Tooltip } from './Tooltip';
  */
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-outline' | 'charge' | 'on-accent' | 'on-accent-outline' | 'on-accent-solid' | 'raised' | 'toggle';
-export type ButtonSize = 'sm' | 'md' | 'lg' | 'xl' | 'icon' | 'icon-sm' | 'icon-xs';
+export type ButtonSize = 'sm' | 'md' | 'lg' | 'xl' | 'icon' | 'icon-sm' | 'icon-xs' | 'icon-lg';
 
 /**
  * The one focus ring, imported by the other controls. The offset paints a canvas-coloured
@@ -57,6 +57,7 @@ const BUTTON_VARIANT: Record<ButtonVariant, string> = {
  * sm: inline row actions. md: forms and footers. lg: page CTAs. xl: first-run sign-in pills,
  * the one pill exception. icon: square (aria-label required). icon-sm: on chip-height bars.
  * icon-xs: 16px on a thumbnail, with the touch hit area.
+ * icon-lg: 48px round, floating over content (a page's chat button).
  */
 const BUTTON_SIZE: Record<ButtonSize, string> = {
   sm: 'text-2xs px-2.5 py-1',
@@ -66,6 +67,7 @@ const BUTTON_SIZE: Record<ButtonSize, string> = {
   icon: 'w-7 h-7 p-0',
   'icon-sm': 'w-5 h-5 p-0',
   'icon-xs': 'w-4 h-4 p-0 rounded-full text-3xs leading-none',
+  'icon-lg': 'w-12 h-12 p-0 rounded-full justify-center',
 };
 
 /** Under the touch guideline: .coarse-hit widens the tap area on touch devices only. */
@@ -79,8 +81,8 @@ type CommonProps = NativeButtonProps & {
 
 /** No text, so the type requires aria-label. */
 type SizeProps =
-  | { size?: Exclude<ButtonSize, 'icon' | 'icon-sm' | 'icon-xs'> }
-  | { size: 'icon' | 'icon-sm' | 'icon-xs'; 'aria-label': string };
+  | { size?: Exclude<ButtonSize, 'icon' | 'icon-sm' | 'icon-xs' | 'icon-lg'> }
+  | { size: 'icon' | 'icon-sm' | 'icon-xs' | 'icon-lg'; 'aria-label': string };
 
 export type ButtonProps = CommonProps & SizeProps;
 
