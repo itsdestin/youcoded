@@ -276,7 +276,8 @@ function bashDescription(): string {
     // Small visible slice; the full output is saved to disk on overflow. Name BOTH caps: the
     // line cap usually fires first, and a model told only about chars reads a cut result as whole.
     'Output over ~4,000 chars OR ~100 lines shows only the first and last ~50 lines — ' +
-    'whichever cap trips first, so a 120-line result is truncated even when it is short. ' +
+    'whichever cap trips first, so a 120-line result is truncated even when it is short ' +
+    '(both caps shrink for a small context window and grow for a very large one). ' +
     'The FULL output is then always saved to a file, with its path in the result — Read ' +
     'that file rather than guessing from the truncated preview; do not just re-run the ' +
     'same command hoping for more. ' +
@@ -360,7 +361,7 @@ export const BashTool = defineTool({
       .optional()
       .describe('Start the command and return at once with a shell id; you are told when it finishes. For servers, long builds, anything over a couple of minutes.'),
   }).strict(), // .strict(): an unknown parameter is an error the model can fix, never silently dropped
-  caps: { maxChars: 30_000 },
+  caps: { maxChars: 30_000, fitsWindow: true },
   // For the rare case the 30k pipeline cap fires though `truncated` is false (a very long
   // workspace path). No pipe advice: it hides exit codes.
   moreHint: 'Read the saved full-output file; if you must re-run, redirect to a file and print the exit code (cmd > out.txt 2>&1; echo exit=$?)',
@@ -460,12 +461,16 @@ export const BashTool = defineTool({
       // Bounded head + rolling tail + an unconditional byte counter, so the reported total is
       // true. The two buffers are independent: the tail is fed even while the head fills,
       // because the LINE budget can truncate output that fits under the char cap.
-      const HEAD_RETAIN_CHARS = 4_000; // margin over the 2,000-char visible target below, so a line-aware trim always has real lines to choose from
-      const TAIL_RETAIN_CHARS = 4_000;
-      const HEAD_CHARS_TARGET = 2_000;
-      const HEAD_LINES_TARGET = 50;
-      const TAIL_CHARS_TARGET = 2_000;
-      const TAIL_LINES_TARGET = 50;
+      // The visible slice follows the model's context window; floors keep a small model's readable.
+      const scale = ctx.outputScale ?? 1;
+      const HEAD_CHARS_TARGET = Math.max(1_000, Math.round(2_000 * scale));
+      const HEAD_LINES_TARGET = Math.max(30, Math.round(50 * scale));
+      const TAIL_CHARS_TARGET = HEAD_CHARS_TARGET;
+      const TAIL_LINES_TARGET = HEAD_LINES_TARGET;
+      // Twice the visible target, so a line-aware trim always has real lines to choose from and an
+      // output under both targets is held whole.
+      const HEAD_RETAIN_CHARS = HEAD_CHARS_TARGET * 2;
+      const TAIL_RETAIN_CHARS = TAIL_CHARS_TARGET * 2;
       let headBuf = '';
       let tailBuf = '';
       let totalChars = 0;

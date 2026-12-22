@@ -180,6 +180,9 @@ export interface ToolContext {
   /** Whether the SESSION's current model can see images (profile.supportsVision).
    *  Optional so test/one-off contexts default to the conservative false. */
   supportsVision?: boolean;
+  /** toolOutputScale() of the session's context window: Read, Bash, Grep and Glob size their output
+   *  limits by it. Absent → 1. */
+  outputScale?: number;
   /** The session's picture limits (profile.imageLimits); Read prepares against them. Absent → prepare uses IMAGE_LIMITS_DEFAULT. */
   imageLimits?: ImageLimits;
   /** This session's background shell registry. Absent → Bash refuses

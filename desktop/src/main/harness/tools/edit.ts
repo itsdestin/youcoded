@@ -5,6 +5,7 @@ import { defineTool } from './registry';
 import { canonicalize, resolveP } from './guards';
 import { fingerprintOf } from './file-fingerprint';
 import { withPathLock } from './path-lock';
+import { officeOverwriteRefusal } from '../office-text';
 import type { ToolContext, ToolResultPayload } from './types';
 import type { StructuredPatchHunk } from '../../../shared/types';
 
@@ -154,6 +155,8 @@ export const EditTool = defineTool({
 async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): Promise<ToolResultPayload> {
     const abs = resolveP(args.file_path, ctx.cwd);
     const canonical = canonicalize(args.file_path, ctx.cwd);
+    const office = await officeOverwriteRefusal(abs);
+    if (office) return { text: `Edit rejected: ${args.file_path} ${office}`, isError: true };
     // Read-before-edit gate: the single rule that prevents blind overwrites.
     const readFingerprint = ctx.readRegistry.get(canonical);
     if (readFingerprint === undefined) {

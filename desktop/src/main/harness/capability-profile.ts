@@ -136,6 +136,15 @@ function cloudVariant(t: ProfileProviderType): PromptVariant {
 // small. Not openai-compatible (often a local model in disguise). chatgpt is hosted (272k windows).
 const FRONTIER_PROVIDERS: ReadonlySet<ProfileProviderType> = new Set(['anthropic', 'openai', 'google', 'openrouter', 'chatgpt']);
 
+/** How much one Read, Bash, Grep or Glob may return, as a multiple of the usual limits. The usual limits
+ *  suit windows of 100k-500k tokens; a smaller window gets a share of them (a 50k-character Read is most
+ *  of an 8k model's window), a very large one gets double, so long files take fewer turns. */
+export function toolOutputScale(windowTokens: number | null | undefined): number {
+  if (!windowTokens) return 1;
+  if (windowTokens >= 500_000) return 2;
+  return Math.max(0.12, Math.min(1, windowTokens / 100_000));
+}
+
 // The tool presentation this model will run with; separate so injectionSizing shares the precedence.
 function presentationFor(d: DiscoveredModel, registry: KnownModelEntry[]): ToolPresentation {
   if (d.providerType !== 'local-engine') return CLOUD_DEFAULT.maxToolPresentation;

@@ -115,12 +115,12 @@ export interface ContentCapResult {
 /** Trims content output to `maxMatches` matches. The cut lands only on a match or separator
  *  line, so a kept match keeps its whole context (a merged group may overshoot a little).
  *  CONTENT_LINE_SAFETY stops heavy -C runs first. */
-export function capContentMatches(out: string, maxMatches: number, singleFile?: string): ContentCapResult {
+export function capContentMatches(out: string, maxMatches: number, singleFile?: string, maxLines = CONTENT_LINE_SAFETY): ContentCapResult {
   const lines = out.split('\n');
   let matchesTotal = 0;
   for (const line of lines) if (classifyContentLine(line, singleFile) === 'match') matchesTotal++;
   // Both conditions: few matches with heavy context can still exceed the line margin.
-  if (matchesTotal <= maxMatches && lines.length <= CONTENT_LINE_SAFETY) {
+  if (matchesTotal <= maxMatches && lines.length <= maxLines) {
     return { text: out, matchesShown: matchesTotal, matchesTotal, truncated: false };
   }
   const kept: string[] = [];
@@ -129,7 +129,7 @@ export function capContentMatches(out: string, maxMatches: number, singleFile?: 
     const kind = classifyContentLine(line, singleFile);
     if (kind === 'match' || kind === 'separator') {
       // Only a match/separator line can END the kept region.
-      if (matchesShown >= maxMatches || kept.length >= CONTENT_LINE_SAFETY) break;
+      if (matchesShown >= maxMatches || kept.length >= maxLines) break;
       if (kind === 'match') matchesShown++;
     }
     kept.push(line);
@@ -142,7 +142,7 @@ export const GrepTool = defineTool({
   description:
     'Search file contents with a regex (ripgrep). output_mode: "content" (matching lines), "files_with_matches" (default), or "count". ' +
     // State the limit up front.
-    'In "content" mode, output stops after the first 100 matches (each with its full requested ' +
+    'In "content" mode, output stops after the first 100 matches (fewer or more for a small or very large context window; each with its full requested ' +
     'context, never cut short) — narrow the pattern, add a `glob` filter, or use output_mode: "count" for an exhaustive total.',
   // For small local models.
   shortDescription: 'Search file contents with a regular expression.',
@@ -167,13 +167,16 @@ export const GrepTool = defineTool({
     multiline: z.boolean().optional().describe('Let the pattern span lines: `.` also matches a newline (ripgrep -U --multiline-dotall). Default: one line at a time.'),
   }).strict(), // .strict(): an unknown parameter is an error the model can fix, never silently dropped
   // timeoutMs: a search inside a cloud-drive mount can hang for hours.
-  caps: { maxChars: 30_000, maxLines: 250, timeoutMs: SEARCH_TIMEOUT_MS },
+  caps: { maxChars: 30_000, maxLines: 250, timeoutMs: SEARCH_TIMEOUT_MS, fitsWindow: true },
   // A one-file, many-match content search sets no `bounds` yet still hits maxLines. Same string
   // as `bounds.moreHint` below.
   moreHint: 'narrow the pattern, add a glob filter, or use output_mode: "count"',
   permissionSubject: (a) => a.path ?? '.',
   async execute(args, ctx) {
     const mode = args.output_mode ?? 'files_with_matches';
+    const scale = ctx.outputScale ?? 1;
+    const headChars = Math.round(24_000 * scale);
+    const tailChars = Math.round(6_000 * scale);
     // `--path-separator /` so Windows paths match Glob's. Do NOT hand-rewrite rg's stdout
     // instead: matched text contains backslashes and colons.
     const rgArgs = ['--no-config', '--hidden', '--glob', '!.git', '--path-separator', '/'];
@@ -242,8 +245,8 @@ export const GrepTool = defineTool({
       child.stdout.on('data', (d) => {
         const s = String(d);
         totalChars += s.length;
-        if (head.length < 24_000) head += s;
-        else tailBuf = (tailBuf + s).slice(-6_000);
+        if (head.length < headChars) head += s;
+        else tailBuf = (tailBuf + s).slice(-tailChars);
       });
       child.stderr.on('data', (d) => {
         err += String(d);
@@ -292,7 +295,9 @@ export const GrepTool = defineTool({
         let displayText = out;
         let matchBounds: ResultBounds | undefined;
         if (mode === 'content') {
-          const capResult = capContentMatches(rawOut, MAX_CONTENT_MATCHES, singleFileLabel);
+          // The floors keep a small model's search useful; both stay under the pipeline's line cap.
+          const capResult = capContentMatches(rawOut, Math.max(20, Math.round(MAX_CONTENT_MATCHES * scale)), singleFileLabel,
+            Math.max(24, Math.round(CONTENT_LINE_SAFETY * scale)));
           if (capResult.truncated) {
             displayText = restoreNulPaths(capResult.text);
             matchBounds = {
