@@ -891,9 +891,9 @@ describe('engine:* channel parity (Plan B)', () => {
   it('every request-response engine channel is a table entry (main/ipc/engine.ts)', () => {
     for (const c of ['ENGINE_STATUS', 'ENGINE_INSTALL', 'ENGINE_RESTART']) expectTableEntry('engine', c, `engine:${c.slice(7).toLowerCase()}`);
   });
-  // The pushes stay in ipc-handlers.ts and reach every window AND every phone.
+  // The pushes are in local-model-pushes.ts and reach every window AND every phone.
   it('the engine pushes still go to every window and every phone', () => {
-    const src = read('src', 'main', 'ipc-handlers.ts');
+    const src = read('src', 'main', 'local-model-pushes.ts');
     for (const ch of ['engine:install-progress', 'engine:status-changed']) {
       expect(src).toContain(`remoteServer?.broadcast({ type: '${ch}'`);
     }
@@ -984,7 +984,7 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
     }
   });
   it('the download progress push still goes to every window and every phone', () => {
-    const src = read('src', 'main', 'ipc-handlers.ts');
+    const src = read('src', 'main', 'local-model-pushes.ts');
     expect(src).toContain('send(IPC.MODELS_DOWNLOAD_PROGRESS, p)');
     expect(src).toContain("remoteServer?.broadcast({ type: 'models:download-progress'");
   });
@@ -1050,7 +1050,7 @@ describe('model memory lifecycle channel parity', () => {
     for (const [ch, konst] of invokeChannels) expectTableEntry(ch.startsWith('engine:') ? 'engine' : 'models', konst, ch);
   });
   it('the model-state push still reaches every window and every phone', () => {
-    const src = read('src', 'main', 'ipc-handlers.ts');
+    const src = read('src', 'main', 'local-model-pushes.ts');
     // One publish reaches the windows and every phone (publish.ts); the equivalence test pins what each receives.
     expect(src).toContain('publish(sessionId, IPC.NATIVE_MODEL_STATE, full)');
   });
