@@ -6,7 +6,7 @@ import { deliveryFor, writtenCopyBlock } from './copy';
 
 interface Attachment { path: string; name: string; isImage: boolean }
 
-/** The sentences a person can be shown (MOCKUP wording; listed for Destin). Each says what is known and nothing about a cause the app has not seen. */
+/** The sentences a person can be shown. Each says what is known and nothing about a cause the app has not seen. */
 function recordingProblemCopy(kind: RecordingProblem, detail?: string): string {
   switch (kind) {
     case 'too-short': return 'That recording was too short, so it was not attached.';
