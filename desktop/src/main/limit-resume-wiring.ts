@@ -127,7 +127,7 @@ export function wireLimitResume(w: LimitResumeWiring): LimitResume {
         // A built-in assistant chat carries on from its history, as "Try again" does: no message is made up.
         case 'native': return w.nativeContinue(id);
         case 'claude': return typeContinue(id);
-        case null: return false;
+        default: return false; // gone, or a kind this does not cover
       }
     },
   });
