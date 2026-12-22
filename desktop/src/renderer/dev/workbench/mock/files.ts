@@ -135,10 +135,12 @@ export function createFileMocks(ctx: MockContext) {
       ok: true,
       groups: studentSwitch ? studentContextGroups(projectPath) : contextGroups(projectPath),
     }),
-    readContextFile: async (_root: string, absolutePath: string) => ({
-      ok: true,
-      content: ARTIFACT_CONTENT[absolutePath.split('/').pop() ?? ''] ?? `# ${absolutePath}\n`,
-    }),
+    readContextFile: async (_root: string, absolutePath: string) => {
+      // `?yours=`: the every-project file that is not there yet, or cannot be read.
+      const yours = absolutePath.endsWith('/.claude/CLAUDE.md') && typeof location !== 'undefined' ? new URLSearchParams(location.search).get('yours') : null;
+      if (yours === 'unreadable') return { ok: false, error: `EACCES: permission denied, open '${absolutePath}'` };
+      return { ok: true, content: yours === 'none' ? '' : ARTIFACT_CONTENT[absolutePath.split('/').pop() ?? ''] ?? `# ${absolutePath}\n` };
+    },
     writeContextFile: async () => ({ ok: true }),
     repoInfo: async () => ({ ok: true, branch: 'master', dirty: false }),
   };

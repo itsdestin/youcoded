@@ -421,6 +421,25 @@ export interface SpecialistsListResult {
   folders: { personal: string; claudeUser: string; project?: string };
 }
 
+/** What the Specialists editor in Settings holds. Two access levels only: main turns them into tool lists. */
+export interface SpecialistDraft {
+  name: string;
+  description: string;
+  instructions: string;
+  access: 'read-only' | 'can-edit';
+  model: 'budget' | 'frontier' | 'parent';
+}
+
+/** `specialists:save`: `id` edits that file of yours; without it a new one is created (`copyOf` a built-in keeps
+ *  its tools while the access level is unchanged). */
+export type SpecialistSaveRequest = SpecialistDraft & { cwd?: string; id?: string; copyOf?: string };
+
+export type SpecialistSaveResult =
+  | { ok: true; id: string }
+  | { ok: false; error: string; field?: 'name' | 'description' | 'instructions' };
+
+export type SpecialistReadResult = { ok: true; draft: SpecialistDraft } | { ok: false; error: string };
+
 /** The specialist model overrides; `null` = the reviewed provider-matched automatic model, never the parent's. */
 export interface DelegatedModelsView {
   budget: { providerId: string; modelId: string; label: string } | null;
@@ -513,6 +532,16 @@ export interface SessionContextSkill {
   scope?: 'global' | 'project';
 }
 
+/** One command, rules-folder file or helper this chat can use (card #255). */
+export interface SessionContextFile {
+  name: string;
+  path: string;
+  scope: 'global' | 'project';
+  description?: string;
+  /** A rules file that applies only to matching files: the patterns, in one line. */
+  when?: string;
+}
+
 export interface SessionContext {
   /** Who assembled the instructions; never present one engine's as another's.
    *  'youcoded': the native harness built it, so every field records what it did.
@@ -544,12 +573,20 @@ export interface SessionContext {
     note?: string | null;
   } | null;
   projectInstructionFiles?: ProjectInstructionSummary[]; // Captured chain; bodies on demand.
-  /** `~/.claude/CLAUDE.md`. Claude Code reads it; the native harness does NOT (it walks up from the folder). */
+  /** `~/.claude/CLAUDE.md`, the every-project file, as it was when the chat started. */
   userInstructions?: {
     path: string;
     truncated: boolean;
     note?: string | null;
+    /** There, but it could not be read, so the assistant did not get it. */
+    unreadable?: boolean;
   } | null;
+  /** Where the every-project file lives, set by engines that read it: the pop-up offers to create it there. */
+  userInstructionsPath?: string;
+  /** Commands, rules-folder files and helpers read from `.claude` folders (never an engine's built-ins). */
+  commandFiles?: SessionContextFile[];
+  ruleFiles?: SessionContextFile[];
+  helperFiles?: SessionContextFile[];
   skills?: SessionContextSkill[] | null;
   /** Whether the model was told its skills exist (false below the catalog threshold; /name still works). */
   skillsOffered?: boolean;
