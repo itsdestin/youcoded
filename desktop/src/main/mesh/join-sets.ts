@@ -33,7 +33,7 @@ import { openSecret, sealSecretTo } from './crypto/keygen';
 import { parseStatement, secretMatches, verifyStatement } from './crypto/generation';
 import { parseApproval, verifyApproval } from './crypto/join-approval';
 import { encodeEntry, entryToValue, parseEntry, parseEntryValue, seenForNextEntry, signEntry, verifyRosterLog, MAX_ROSTER_ENTRIES, type RosterDevice, type RosterVerifier, type SignedEntry } from './crypto/roster';
-import { MAX_ADMISSIONS_PER_SIGNER, MAX_SET_DEVICES } from './crypto/limits';
+import { MAX_SET_DEVICES } from './crypto/limits';
 import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
 import { MeshKeyStore, type MeshKeys, type SecretSealer } from './keystore';
 import { RelaySyncState } from './relay-sync';
@@ -42,7 +42,7 @@ import { reportFailure } from '../report-failure';
 
 /** A join refused BEFORE anything changed: a named reason, never silence. */
 export class JoinRefused extends Error {
-  constructor(readonly why: 'too-many-devices' | 'too-many-companions' | 'device-known' | 'same-set' | 'removed-device' | 'too-big' | 'offer-mismatch' | 'not-in-set' | 'bad-offer' | 'joining-another' | 'hosting-invite' | 'set-receiving' | 'set-leaving', readonly detail?: string) {
+  constructor(readonly why: 'too-many-devices' | 'device-known' | 'same-set' | 'removed-device' | 'too-big' | 'offer-mismatch' | 'not-in-set' | 'bad-offer' | 'joining-another' | 'hosting-invite' | 'set-receiving' | 'set-leaving', readonly detail?: string) {
     super(`join refused: ${why}${detail ? ` (${detail})` : ''}`);
     this.name = 'JoinRefused';
   }
@@ -104,7 +104,7 @@ export interface JoinPlan {
 /**
  * Build the merged roster. `declared` is the joining set's roster EXACTLY as this device sent it in its hello (what the host's person approved);
  * `welcomeRoster` is the surviving set's log as the host sent it (it already contains this device's own add).
- * Refuses by name, before anything is written: a device the surviving set already knows (removed or not), too many companions for one signer,
+ * Refuses by name, before anything is written: a device the surviving set already knows (removed or not),
  * a merged set over MAX_SET_DEVICES.
  * WHY from `declared` and not from the roster this device holds now (late companion, review finding 2): a device admitted to the old set after the two people looked at the lists is
  * not on what they approved, so it is never brought; it is told so by name (classifyMoved 'left-behind').
@@ -117,7 +117,6 @@ export function planJoin(o: { me: DeviceIdentity; declared: readonly SignedEntry
   const companions = old.active().filter((d) => !d.deviceId.equals(o.me.deviceId)).sort((a, b) => Buffer.compare(a.deviceId, b.deviceId));
   const known = new Set(x.knownDeviceIds());
   for (const c of companions) if (known.has(toHex(c.deviceId))) throw new JoinRefused('device-known', c.name);
-  if (companions.length > MAX_ADMISSIONS_PER_SIGNER) throw new JoinRefused('too-many-companions', `${companions.length} other devices`);
   if (x.active().length + companions.length > MAX_SET_DEVICES) throw new JoinRefused('too-many-devices', `${x.active().length + companions.length} of ${MAX_SET_DEVICES}`);
   const roster = [...o.welcomeRoster];
   const legacy = [old.setId, ...legacySetIds(o.declared, old).filter((s) => !s.equals(old.setId))].slice(0, MAX_LEGACY);

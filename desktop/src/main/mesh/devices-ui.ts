@@ -32,7 +32,7 @@ const fail = (reason: MeshFailure['reason'], detail?: string | number): { ok: fa
 /** The engine's refusal words for two sets that cannot join, as the screen's named reasons. */
 function refusalReason(why: string): MeshFailure['reason'] {
   switch (why) {
-    case 'too-many-devices': case 'too-many-companions': case 'too-many-keys': case 'too-big': return 'too-many-devices';
+    case 'too-many-devices': case 'too-many-keys': case 'too-big': return 'too-many-devices';
     case 'device-known': return 'device-known';
     case 'same-set': return 'same-set';
     case 'removed-device': return 'removed-device';

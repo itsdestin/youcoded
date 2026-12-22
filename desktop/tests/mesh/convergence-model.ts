@@ -180,7 +180,7 @@ class Sim {
     const id = this.ident();
     const e = makeAddEntry(host.id, { name, platform: 'linux', signKey: id.signKey, agreeKey: id.agreeKey }, seenForNextEntry(host.roster.entries, host.id.deviceId), this.now);
     this.trace.push(`add ${host.name} -> ${name}`);
-    // WHY (third review): a device may admit at most MAX_ADMISSIONS_PER_SIGNER devices and a set holds at most MAX_SET_DEVICES; the service refuses beyond that, so the model does too
+    // WHY (third review): a set holds at most MAX_SET_DEVICES and MAX_KNOWN_KEYS; the service refuses beyond that, so the model does too
     try { await host.roster.append(e); } catch { return null; }
     host.created.push(e);
     this.allEntries.set(toHex(e.id), e);
