@@ -1,17 +1,8 @@
 // @vitest-environment jsdom
 /**
- * "No tags yet" means there are no tags — not that they could not be read.
- *
- * Error inventory 2026-09-10, false message 16. A failed tag read became an empty list
- * in THREE places: main's `tags:list` handler (`catch { return []; }`), remote-server's
- * (`.catch(() => [])`), and useTagRegistry (`.catch(() => setTags([]))`, plus
- * `Array.isArray(list) ? list : []`). So the tag manager told someone with tags "No tags
- * yet — create one above" — inviting duplicates of tags they already had — and a failed
- * REFRESH wiped tags that were already on screen.
- *
- * The hosts now answer `{ ok: false, error }`; this drives the real hook and the real
- * Tags card (TagCloud — the Manage tags popup and the tag picker were folded into it,
- * pick-menus-14, 2026-10-04) against both that answer and a rejected call.
+ * "No tags yet" means there are none, not that the read failed (which invited duplicates
+ * and wiped tags on a failed refresh). Drives the real hook and TagCloud against
+ * `{ ok: false, error }` and a rejected call.
  */
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';

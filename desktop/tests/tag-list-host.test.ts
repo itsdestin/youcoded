@@ -1,16 +1,7 @@
 /**
- * The hosts answer a failed tag read as a failure, not as an empty registry.
- *
- * Error inventory 2026-09-10, false message 16 — the host half. Main's `tags:list`
- * handler did `if (!reg) return []; try { return await reg.list(); } catch { return []; }`
- * and remote-server's did `reg ? await reg.list().catch(() => []) : []`, so an unreadable
- * or absent registry reached every screen as "this person has no tags". Both now go
- * through listTagsForHost, which answers `{ ok: false, error }` for either failure; the
- * renderer half (tests/tag-list-honest.test.tsx) turns that into "Couldn't load your tags".
- *
- * That both hosts still go through it, with no empty-list fallback, is the workspace
- * ast-grep rules tags-list-no-empty-fallback (+ -remote) — they replaced two source-text
- * cases here (Plan B, 2026-09-16).
+ * Both hosts answer a failed tag read as `{ ok: false, error }` (listTagsForHost), never an
+ * empty list. Their use of it is held by the workspace ast-grep rules
+ * tags-list-no-empty-fallback (+ -remote).
  */
 import { describe, it, expect, vi } from 'vitest';
 

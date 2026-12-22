@@ -1,15 +1,6 @@
 // @vitest-environment jsdom
-// The thinking indicator answers exactly one question: "is it alive?" — and it
-// should appear ONLY when the user has no other evidence of progress.
-//
-// Destin, 2026-07-26: "during live token output/generation, there really
-// shouldn't be any spinner or thinking indicator at all (for either local or
-// cloud models). The thinking indicator/spinner only exists to show that the
-// model isn't stalled when no output is actively being produced."
-//
-// ChatView already suppresses it for running tools and pending approvals; the
-// streaming case had no signal at all until `lastOutputAt` was added, so a
-// spinner sat under a bubble that was actively filling.
+// The thinking indicator means "not stalled" and shows ONLY when no output is visibly being
+// produced; during streaming (`lastOutputAt`) it is hidden.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, act } from '@testing-library/react';
 import React from 'react';
@@ -54,8 +45,7 @@ describe('ThinkingIndicator — what it says while waiting', () => {
   });
 
   it('names TOOL OUTPUT after a tool call — "your prompt" is wrong there', () => {
-    // The exact confusion Destin flagged: this text appeared after a Read, where
-    // the new context is the file, not anything the user typed.
+    // After a Read the new context is the file, not anything the user typed.
     render(<ThinkingIndicator promptProcessing={{ promptTokens: 98_000, budgetMs: 600_000, source: 'tool-output' }} />);
     expect(screen.getByText(/Reading tool output — 98,000 tokens/)).toBeTruthy();
     expect(screen.queryByText(/your prompt/i)).toBeNull();
@@ -133,11 +123,8 @@ describe('prefillLabel', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Smoothing. llama.cpp reports once per 2,048-token batch, so a 7,149-token
-// prompt yields ~4 readings — 0%, 29%, 57%, 100% — which reads as broken:
-// "starts at 0%, sits there for a long time, jumps to 29, sits there, jumps to
-// 57, jumps to 100" (Destin, 2026-07-26). We extrapolate between reports from
-// the rate the server itself measured.
+// llama.cpp reports once per 2,048-token batch, so progress is extrapolated between
+// reports to avoid long stalls and jumps.
 // ---------------------------------------------------------------------------
 import { interpolateProcessed } from '../src/renderer/components/ThinkingIndicator';
 
@@ -173,10 +160,8 @@ describe('interpolateProcessed', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Rules of hooks. The suppression branch once sat ABOVE the prefill hooks, so a
-// render that returned early ran fewer hooks than the previous one — React threw
-// "Rendered fewer hooks than expected" and the ErrorBoundary took the whole chat
-// view down (Destin, 2026-07-26). These drive the exact transitions that crashed.
+// Rules of hooks: the suppressed early return must not run fewer hooks, which crashed the
+// whole chat view.
 // ---------------------------------------------------------------------------
 describe('ThinkingIndicator — hook order survives every transition', () => {
   it('survives toggling from suppressed to shown and back', () => {
@@ -212,18 +197,8 @@ describe('ThinkingIndicator — hook order survives every transition', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Monotonic display. Destin, 2026-07-28: "the percentage constantly jumps up and
-// then back down, which doesn't make any sense (it should only be able to count
-// upward)."
-//
-// Two things could move it backwards, and the fix has to survive BOTH because
-// neither is fully eliminable:
-//   - interpolateProcessed extrapolates between the server's sparse per-batch
-//     reports; when the next real report lands lower than the projection, the
-//     raw value drops.
-//   - toReport's warm-cache origin is unverified, so a reading can legitimately
-//     come in below the previous one.
-// Prefill only ever moves forward, so the DISPLAY refuses to go backwards.
+// The displayed percentage never goes backwards, though extrapolation and warm-cache
+// readings can.
 // ---------------------------------------------------------------------------
 import { monotonic } from '../src/renderer/components/ThinkingIndicator';
 
@@ -260,9 +235,7 @@ describe('monotonic', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The clamp has to be WIRED, not merely exported. `monotonic` had five green
-// tests while nothing in the component called it — coverage that proved nothing
-// about the pixels (caught in the 2026-07-28 review).
+// The clamp must be WIRED into the component, not merely exported.
 // ---------------------------------------------------------------------------
 describe('ThinkingIndicator — the displayed percentage never counts down', () => {
   const reading = (processed: number) => ({
@@ -299,15 +272,8 @@ describe('ThinkingIndicator — the displayed percentage never counts down', () 
 });
 
 // ---------------------------------------------------------------------------
-// The stale-stamp bug. `prefillSeenAt` has always stored `{ key, at }` — but the
-// elapsed-time calculation never compared the key, so the render that RECEIVES a
-// new report measured elapsed time from the PREVIOUS report's stamp (effects run
-// after render, so the new stamp isn't written yet).
-//
-// That made every new reading project a full batch ahead on arrival. Latent and
-// self-correcting until the monotonic clamp latched the overshoot — which is
-// what turned smooth counting into "27 -> 52 -> 70 -> 85 -> 100"
-// (Destin, 2026-07-28).
+// A new report must not be projected from the PREVIOUS report's stamp (effects write the
+// new one after render), or the clamp latches the overshoot.
 // ---------------------------------------------------------------------------
 describe('ThinkingIndicator — a new reading is not projected forward on arrival', () => {
   const reading = (processed: number, timeMs: number) => ({
@@ -343,10 +309,7 @@ describe('ThinkingIndicator — a new reading is not projected forward on arriva
 });
 
 // ---------------------------------------------------------------------------
-// A chat that is not on screen. Every open session keeps its chat mounted, so a
-// thinking line in a background tab used to run its word rotation, countdown
-// and prefill ticks for nobody. They stand still while hidden; each number is
-// worked out from timestamps, so the first frame back is already right.
+// A hidden chat stays mounted, so its timers stand still; values come from timestamps.
 // ---------------------------------------------------------------------------
 import { OnScreenContext } from '../src/renderer/state/on-screen-context';
 import BrailleSpinner from '../src/renderer/components/BrailleSpinner';

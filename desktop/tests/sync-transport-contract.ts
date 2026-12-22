@@ -15,20 +15,8 @@ export interface TransportHarness {
 
 export function describeTransportContract(name: string, makeHarness: () => Promise<TransportHarness>) {
   describe(`SyncTransport contract: ${name}`, () => {
-    // Real transports are I/O-bound (git spawns today, network later) — the
-    // slowest contract test does ~6 sequential git round-trips (~8s on Windows).
-    // Own a generous timeout here so bare `vitest run` stays green while the
-    // global default stays tight for fast unit tests.
-    //
-    // 30_000 -> 120_000 (2026-07-17): the old ceiling was sized against that ~8s
-    // ISOLATED measurement, but these tests spawn real `git`, so their wall-clock
-    // scales with machine load — and vitest's parallel pool guarantees load. At
-    // 30s this timed out nondeterministically under a full-suite run and blocked
-    // release builds (`npm test` gates Build). The ceiling only bounds the
-    // FAILURE case: a passing test returns as soon as it finishes, so a higher
-    // number costs nothing on green runs. NOTE this is file-wide (vi.setConfig
-    // is per-file, not per-describe), so it also governs the calling transport
-    // file's own tests.
+    // Real git subprocesses: wall-clock scales with load, so the ceiling is generous (it only
+    // bounds failures). vi.setConfig is per file, so it also covers the calling file's tests.
     vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
     let h: TransportHarness;
@@ -169,11 +157,8 @@ export function describeTransportContract(name: string, makeHarness: () => Promi
       fs.writeFileSync(path.join(a.root, 'doc.md'), 'base\n');
       await h.transport.push(a, 'base');
       await h.transport.pull(b);
-      // A pushes first; B commits locally and pushes second → non-fast-forward.
-      // B's push must recover (merge + retry) AND report that the recovery pull
-      // applied A's changes — swallowing `updated` here left peers' data on disk
-      // with no downstream reaction (materialize sweep, discovery) until some
-      // unrelated later pull. (2026-07-15 review finding.)
+      // A rejected push recovers by merge + retry and must report `updated`, or the peer's
+      // changes get no materialize sweep or discovery.
       fs.writeFileSync(path.join(a.root, 'a-file.md'), 'from A\n');
       await h.transport.push(a, 'A change');
       fs.writeFileSync(path.join(b.root, 'b-file.md'), 'from B\n');

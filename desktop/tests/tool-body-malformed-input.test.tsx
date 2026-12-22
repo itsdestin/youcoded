@@ -1,21 +1,8 @@
 // @vitest-environment jsdom
 /**
- * Pins malformed-input hardening for the EXPANDED tool card (ToolBody.tsx) and
- * the AskUserQuestion card's deep fields (ToolCard.tsx).
- *
- * Tool inputs are unknown-typed JSON from the model/provider. PR #295 fixed the
- * collapsed header (friendlyToolDisplay), but the expanded body kept the same
- * lie-casts: `input.x as string` guarded only by truthiness. An object survives
- * `(x as string) || ''` (objects are truthy), then either
- *  - a string method / basename() throws, or
- *  - React throws "Objects are not valid as a React child",
- * taking down the whole Chat pane via its ErrorBoundary. Template-literal sites
- * instead render "[object Object]".
- *
- * Exposure is on card expand, so these tests drive the real ToolCard the way
- * ToolCard.test.tsx's Always-allow section does: mount inside ChatProvider, click the
- * header to expand, and assert the body rendered without crashing or leaking
- * "[object Object]".
+ * Tool inputs are unknown-typed model JSON. A non-string in the EXPANDED card (ToolBody.tsx,
+ * AskUserQuestion fields) must not crash the chat pane or render "[object Object]". The
+ * exposure is on expand, so these click the real ToolCard open.
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';

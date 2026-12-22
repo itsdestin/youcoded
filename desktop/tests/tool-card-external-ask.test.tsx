@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
 /**
- * Pins the "Always allow" suppression for an EXTERNAL-directory ask (ToolCard.tsx).
- *
- * A path outside the session's folder forces an ask and skips the permission
- * rules entirely on every future call (harness-session.ts, step 4), so a rule
- * remembered from this card could never fire. Offering the button would promise
- * the user something the engine will not honor — so the card offers Yes/No only.
- * See spec 2026-08-11 (permissions management UI), finding 3.
+ * A path outside the session folder forces an ask and skips permission rules on every later
+ * call, so the card offers no "Always allow": it could never fire.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';

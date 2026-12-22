@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
 /**
- * A preparing card is an ORDINARY running card — spinner, header, chevron — with
- * two text surfaces swapped. If it ever needs a bespoke visual state, the
- * "preparing is a flag, not a status" decision needs revisiting first.
- *
- * Drives the real ToolCard inside ChatProvider and expands by clicking, the same
- * way tool-body-malformed-input.test.tsx does — ToolBody calls useChatState and
- * cannot be rendered bare.
+ * A preparing card is an ordinary running card with two text surfaces swapped ("preparing is
+ * a flag, not a status"). Expanded by clicking: ToolBody cannot render bare.
  */
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';

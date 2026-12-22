@@ -65,10 +65,8 @@ describe('R1 vs R2 — a transcript whose cwd switches past line 200', () => {
 });
 
 describe('a failing file close never costs the read', () => {
-  // WHY: a rejection inside `finally` replaces the return value. Uncaught, a
-  // failed close would turn a good read into a throw that climbs
-  // firstCwd -> r1CwdForDir -> resolveSlugToPath, which the Resume Browser
-  // awaits outside any try — so the whole listing would come back empty.
+  // A rejecting close() in `finally` replaces the return value and would empty the whole
+  // Resume Browser listing.
   it('firstCwd still returns the cwd it read when close() rejects', async () => {
     const PROJ = '/home/u/proj';
     const f = path.join(tmp, 'close-fails.jsonl');

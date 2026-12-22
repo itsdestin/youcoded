@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Destin R3-6b: a long notice puts its buttons on their own row, right-aligned; a short one keeps them beside the words.
-// jsdom has no layout, so this pins the pure-CSS recipe (flex-wrap + ml-auto) rather than measuring a line count.
+// A long notice puts its buttons on their own row. jsdom has no layout, so this pins the CSS
+// recipe (flex-wrap + ml-auto).
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import { Toast } from '../src/renderer/components/ui/Toast';

@@ -1,5 +1,5 @@
-// "Back up now" / "Upload now" must copy conversations and project files too, and must never say
-// "finished" for a backup that copied nothing (backup fixes 2026-11-18, items 1 and 3).
+// "Back up now" must copy conversations and project files, and never say "finished" for a
+// backup that copied nothing.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -203,7 +203,7 @@ describe('warnings raised by the conversations half of "Back up now"', () => {
   });
 });
 
-// "A backup copy is running" must be real state from both halves (backup fixes 2026-11-18, B-1).
+// "A backup copy is running" must be real state from both halves.
 describe('which backups a copy is running for', () => {
   it('is empty when nothing runs', async () => {
     writeBackends([drive]);

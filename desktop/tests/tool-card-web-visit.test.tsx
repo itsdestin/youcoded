@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 /**
- * Ask first, websites (2026-10-31): the permission card for a native WebFetch asks
- * "Visit <site>?", folds the site the same way the engine does, and keeps the generic
- * Yes / Always allow / No answers unchanged (what is SENT is what every other card sends).
+ * The native WebFetch card asks "Visit <site>?", folding the site as the engine does; the
+ * answers it sends are the generic ones.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';

@@ -99,21 +99,14 @@ describe('computeOverlayTokens — --on-destructive', () => {
     ];
 
   it('derives white for the default destructive', () => {
-    // Guards a real spec bug: change 43 was written believing white-on-#DD4444
-    // (the OLD default) scored 4.7:1 and so specified "white if >= 4.5, else
-    // near-black". White actually scored 4.213:1, so that rule would have
-    // flipped EVERY danger button to near-black — which is also LOWER contrast
-    // (4.131:1). We pick the better of the two instead. If this ever returns
-    // #1A1A1A, danger buttons across every built-in theme just silently changed.
+    // White on #DD4444 is 4.21:1 but near-black is worse (4.13:1): pick the better of the two,
+    // not "white only if >= 4.5".
     expect(derive()).toBe('#FFFFFF');
   });
 
   it('the default destructive can carry an AA label at small text sizes', () => {
-    // ROADMAP :141. The old default #DD4444 could NOT: 4.213:1 vs white and
-    // 4.131:1 vs near-black, both under the 4.5 AA bar for text below 18px —
-    // and danger labels render at text-xs (12px) / text-2xs (11px). No label
-    // colour fixed it; only darkening the red did. This pins the property, not
-    // the hex, so a future repalette is free as long as it stays legible.
+    // The destructive red itself must clear AA against its label (labels are 11-12px). The
+    // property is pinned, not the hex.
     const tokens = computeOverlayTokens(TOKENS, undefined, undefined, false);
     const destructive = tokens['--destructive'];
     const onDestructive = tokens['--on-destructive'];
@@ -195,20 +188,14 @@ describe('computeOverlayTokens — --link / --link-hover', () => {
   });
 
   it('derives link from accent when accent is far enough from fg', () => {
-    // Community packs declare no link and used to inherit :root's #2563EB —
-    // light-blue links on every pack regardless of palette. The derived value is
-    // accent NUDGED to AA (change 36), not accent verbatim: this fixture's
-    // #7C6AF7 only scores 3.98:1 on its own inset, so the nudge lightens it.
+    // A pack declaring no link gets the accent nudged to AA, not :root's blue.
     const link = derive(TOKENS)['--link'];
     expect(link).not.toBe(TOKENS.accent);
     expect(worstOf(link, TOKENS)).toBeGreaterThanOrEqual(4.5);
   });
 
   it('leaves an already-readable accent alone', () => {
-    // The nudge is a floor, not a filter — a pack whose accent already reads
-    // must keep its exact colour rather than being shifted for no reason.
-    // Far enough from fg to clear the distance guard AND already 10.5:1 on the
-    // tightest surface, so nothing but a no-op is correct here.
+    // An accent that already reads keeps its exact colour.
     const readable = { ...TOKENS, accent: '#FFD166' };
     expect(worstOf(readable.accent, readable)).toBeGreaterThanOrEqual(4.5);
     expect(derive(readable)['--link']).toBe(readable.accent);
@@ -278,12 +265,8 @@ describe('computeOverlayTokens — --link / --link-hover', () => {
 });
 
 describe('buildEffectLayers', () => {
-  // A theme's scanline strength has to reach the shipped theme. `scan-lines` is
-  // a bare boolean, so the only channel is a CSS custom property set from
-  // custom_css — which is exactly what the theme-builder Kit's intensity slider
-  // writes. When this rule baked its alpha as the literal 0.012, the slider
-  // worked in the Kit preview and silently did nothing in the real app. A
-  // literal here would regress that invisibly, so pin the var.
+  // `scan-lines` is a bare boolean, so intensity travels by CSS variable (the theme-builder
+  // slider writes it): a literal alpha would silently ignore it.
   it('drives scanline alpha from --scanline-opacity, not a literal', () => {
     const { backgrounds } = buildEffectLayers({ 'scan-lines': true });
     expect(backgrounds).toHaveLength(1);
@@ -328,11 +311,7 @@ describe('buildEffectLayers', () => {
 });
 
 describe('--destructive-fg (text-on-surface variant)', () => {
-  // ROADMAP: --destructive is over-constrained. It is used BOTH as a filled
-  // surface (label needs contrast against it -> wants dark) and, via
-  // text-destructive-fg, as text on the canvas (-> wants light on dark themes).
-  // A sweep of the red space found ZERO values satisfying both at AA across the
-  // five shipped themes, which is why the token is split.
+  // --destructive cannot serve both as a fill and as text on the canvas at AA, hence two tokens.
   const lum = (hex: string) => {
     const ch = (i: number) => {
       const c = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255;
@@ -406,9 +385,7 @@ describe('--destructive-fg (text-on-surface variant)', () => {
   });
 });
 
-// P-20.2 (decided 2026-08-27): under a wallpaper/gradient the terminal paints
-// the panel colour at no less than 0.8; flat themes are untouched. This is the
-// single decision point applyThemeToDom and TerminalView both consume.
+// Under a wallpaper/gradient the terminal panel is at least 0.8 opaque; flat themes untouched.
 describe('computeTerminalSurface — the terminal surface guarantee', () => {
   const image = { type: 'image' as const, value: 'theme-asset://x/wall.jpg' };
 

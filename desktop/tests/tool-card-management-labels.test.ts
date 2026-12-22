@@ -1,9 +1,5 @@
-// Cards that MANAGE a helper or a background task say what they do — never "Hiring a
-// specialist" for a status check or a note, never a bare tool name (Destin, 2026-10-22:
-// "checking the status of subagents or sending additional notes often still reports as
-// 'hiring specialist', which makes it seem like were adding a new subagent when we arent").
-// Covers the single card's label (friendlyToolDisplay) and the collapsed group's sentence
-// (buildToolGroupHeadline), which must agree.
+// Cards that MANAGE a helper or background task say what they do, never "Hiring a
+// specialist". The single card label and the collapsed group sentence must agree.
 import { describe, it, expect } from 'vitest';
 import { friendlyToolDisplay } from '../src/renderer/components/tool-card/tool-display';
 import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';
