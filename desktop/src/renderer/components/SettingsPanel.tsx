@@ -1,51 +1,16 @@
-declare const __APP_VERSION__: string;
-// Baked in by Vite from YOUCODED_BUILD_CHANNEL. '' for release builds, 'BETA'
-// for desktop-test-build.yml artifacts. See src/shared/version-line.ts.
-declare const __BUILD_CHANNEL__: string;
 import WallpaperBackdrop from './WallpaperBackdrop';
 import './SettingsDrawer.css';
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { createPortal } from 'react-dom';
-import { isAndroid, getCapabilities, useCurrentPlatform } from '../platform';
-import { prefersTouchInput } from '../utils/touch-input';
-import SyncSection from './SyncPanel';
-import { InfoIconButton } from './SettingsExplainer';
+import React, { useState, useEffect } from 'react';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { Scrim } from './overlays/Overlay';
 import { useEscClose } from '../hooks/use-esc-close';
 import { PhonePlaceFoot } from './header/phone-place-nav';
 import { usePhoneNoChatYet } from './header/phone-first-session';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
-import AboutPopup from './AboutPopup';
-import { HelpPopup } from './HelpPopup';
-import { BugReportPopup } from './development/BugReportPopup';
-import type { ReportContext } from './development/ReportDesign';
-import { workbenchReportContext } from '../ticket-practice';
 import { memoWhileClosed } from './memo-while-closed';
-import { ContributePopup } from './development/ContributePopup';
-import PerformanceButton from './PerformanceButton';
-import AccountSection from './AccountSection';
-import { DonateConfirm } from './DonateConfirm';
-import AssistantSettingsRow from './assistant-settings/AssistantSettings';
-import { useScreenOpen, ScreenMark } from '../shoot-mode';
-import type { AssistantDefaults } from './assistant-settings/pages';
-import { useAndroidSettingsData } from './android-settings-data';
-import { formatVersionLine } from '../../shared/version-line';
-import { Button, CARD_LEVEL_1, CloseButton, Slider, TextInput, RadioGroup, SegmentedTabs, Dialog, SettingRow, Callout, ErrorState, SectionLabel } from './ui';
-import { plainMessage } from '../utils/ipc-error';
-import { useDefaultsSaver } from '../hooks/useDefaultsSaver';
-import { useEditableSessionDefaults } from '../hooks/useSessionDefaults';
-import RemoteAccessSettings from './RemoteAccessSettings';
-import ShortcutsPopup from './ShortcutsPopup';
-import SoundButton from './SoundSettings';
-import ThemeButton from './AppearanceSettings';
-import BuddyButton from './BuddySettings';
-import ConnectToDesktopButton from './ConnectToDesktop';
-
-// Both are Vite `define` substitutions, so they're constants at module scope.
-// The typeof guard covers paths where the define isn't applied (unit tests).
-const desktopVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '';
-const desktopChannel = typeof __BUILD_CHANNEL__ !== 'undefined' ? __BUILD_CHANNEL__ : '';
+import { ScreenMark } from '../shoot-mode';
+import SettingsBody from './SettingsBody';
+import { CloseButton } from './ui';
 
 interface Props {
   open: boolean;
@@ -60,30 +25,25 @@ interface Props {
   // folder so the roster it shows includes that project's OWN .claude/agents
   // specialists, not just the two global sources. Undefined when there is no
   // active session — the section just shows the global sources then.
-  // Desktop-only (see the DesktopSettings-only render below).
   activeSessionCwd?: string;
   onOpenThemeMarketplace?: () => void;
   onPublishTheme?: (slug: string) => void;
   // Opens Claude Code's preferences popup (/config). Consumed by the Model
-  // Providers popup's Claude Code section. Desktop-only.
+  // Providers page's Claude Code section. Computer only.
   onOpenClaudePreferences?: () => void;
   syncAutoOpen?: boolean;
   onSyncAutoOpenHandled?: () => void;
-  // Deep-link the Model Providers popup open on panel mount — used by the
-  // provider-error bubble's "Open settings" jump. Desktop-only (the Model
-  // Providers section isn't mounted in AndroidSettings).
+  // Deep links: open Assistant settings on mount, on the providers or the specialists page.
   providersAutoOpen?: boolean;
   onProvidersAutoOpenHandled?: () => void;
   specialistsAutoOpen?: boolean;
   onSpecialistsAutoOpenHandled?: () => void;
   // Help & feedback → "Show me around" replays the buddy's tour (first-run
-  // guide design 2026-09-10 §1.6). Desktop-only: the tour does not ship on the
-  // phone or in the browser, so those variants leave it undefined and the row
-  // just closes the popup.
+  // guide design 2026-09-10 §1.6). The phone app has no tour.
   onShowMeAround?: () => void;
 }
 
-function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSession, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, specialistsAutoOpen, onSpecialistsAutoOpenHandled, onShowMeAround }: Props) {
+function SettingsPanel({ open, onClose, onSendInput, onRunCommand, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, specialistsAutoOpen, onSpecialistsAutoOpenHandled, onShowMeAround }: Props) {
   useEscClose(open, onClose);
   // Phone layout: Settings is a page pushed from the full-screen menu, not the desktop drawer (render below).
   const phone = usePhoneLayout();
@@ -210,28 +170,22 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
               its fade does not replace the list's own scroll fade. */}
           <div data-tab-push className="flex-1 min-h-0 flex flex-col">
           <div ref={outerScrollRef} className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none settings-drawer-scroll flex-1">
-            {isAndroid() ? (
-              <AndroidSettings open={open} onClose={onClose} onSendInput={onSendInput} onRunCommand={onRunCommand} onOpenThemeMarketplace={onOpenThemeMarketplace} onPublishTheme={onPublishTheme} syncAutoOpen={syncAutoOpen} onSyncAutoOpenHandled={onSyncAutoOpenHandled} providersAutoOpen={providersAutoOpen} onProvidersAutoOpenHandled={onProvidersAutoOpenHandled} />
-            ) : (
-              <DesktopSettings
-                open={open}
-                onClose={onClose}
-                onSendInput={onSendInput}
-                onRunCommand={onRunCommand}
-                hasActiveSession={hasActiveSession}
-                activeSessionCwd={activeSessionCwd}
-                onOpenThemeMarketplace={onOpenThemeMarketplace}
-                onPublishTheme={onPublishTheme}
-                onOpenClaudePreferences={onOpenClaudePreferences}
-                syncAutoOpen={syncAutoOpen}
-                onSyncAutoOpenHandled={onSyncAutoOpenHandled}
-                providersAutoOpen={providersAutoOpen}
-                onProvidersAutoOpenHandled={onProvidersAutoOpenHandled}
-                specialistsAutoOpen={specialistsAutoOpen}
-                onSpecialistsAutoOpenHandled={onSpecialistsAutoOpenHandled}
-                onShowMeAround={onShowMeAround}
-              />
-            )}
+            <SettingsBody
+              open={open}
+              onSendInput={onSendInput}
+              onRunCommand={onRunCommand}
+              activeSessionCwd={activeSessionCwd}
+              onOpenThemeMarketplace={onOpenThemeMarketplace}
+              onPublishTheme={onPublishTheme}
+              onOpenClaudePreferences={onOpenClaudePreferences}
+              syncAutoOpen={syncAutoOpen}
+              onSyncAutoOpenHandled={onSyncAutoOpenHandled}
+              providersAutoOpen={providersAutoOpen}
+              onProvidersAutoOpenHandled={onProvidersAutoOpenHandled}
+              specialistsAutoOpen={specialistsAutoOpen}
+              onSpecialistsAutoOpenHandled={onSpecialistsAutoOpenHandled}
+              onShowMeAround={onShowMeAround}
+            />
           </div>
           </div>
           {/* Phone: the tab bar at the foot, as under Projects, Pages and Games (Destin, 2026-12-10: "the bottom nav should
@@ -246,310 +200,6 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
 // WHY there is no "Package tier" row any more (Destin, 2026-12-07): the old Android app installed extra programs per
 // tier; since the 2026-10-14 rebuild neither phone could act on the choice (both answered "Core" and installed
 // nothing), so the row let people pick something that silently did nothing. Removed on both phones.
-
-// ─── Android Settings ───────────────────────────────────────────────────────
-
-function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketplace, onPublishTheme, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled }: { open: boolean; onClose: () => void; onSendInput: (text: string) => void; onRunCommand?: (command: string) => void; onOpenThemeMarketplace?: () => void; onPublishTheme?: (slug: string) => void; syncAutoOpen?: boolean; onSyncAutoOpenHandled?: () => void; providersAutoOpen?: boolean; onProvidersAutoOpenHandled?: () => void }) {
-  // Read at startup and refreshed quietly on each open, so opening never flashes "Loading..." (android-settings-data.ts).
-  const { loading, aboutInfo, defaults, setDefaults } = useAndroidSettingsData(open);
-  const [showAbout, setShowAbout] = useState(false);
-  const [showDonateConfirm, setShowDonateConfirm] = useState(false);
-  const [showHelp, setShowHelp] = useState(false);
-  // WHY the context object doubles as the open flag: two states that must agree
-  // (is it open / what is it about) drift; one cannot.
-  const [reportContext, setReportContext] = useState<ReportContext | null>(null);
-  const [showContribute, setShowContribute] = useState(false);
-
-  const claude = (window as any).claude;
-
-  // Card #134 r4: see useDefaultsSaver.
-  const handleDefaultsChange = useDefaultsSaver(defaults, setDefaults, (updates) => claude.defaults?.set?.(updates));
-
-  if (loading) {
-    return (
-      <div className="flex-1 flex items-center justify-center text-fg-muted text-sm">
-        Loading...
-      </div>
-    );
-  }
-
-  return (
-    <>
-      <div className="flex-1 px-4 pt-2 pb-4 space-y-2">{/* WHY pt-2: header-line gap = the 8px between rows (Destin, surface-levels#SL-13) */}
-
-        {/* Account leads the stack — your identity is the first thing settings should show (Destin, 2026-07-08) */}
-        <AccountSection />
-
-        {/* Assistant settings sits right under Account (Destin, 2026-09-08) — the
-            same row as desktop, with the pages the phone can serve today —
-            General. (Originally added here as Q-6b, 2026-09-05.) */}
-        {/* WHY autoOpen here too (iPhone sweep F-8): the phone's settings ignored the "go to provider settings" request, so an error card's
-            Open settings / Paste a new key landed on the top of Settings and the person had to find the key themselves. */}
-        <AssistantSettingsRow platform="android" defaults={defaults} onDefaultsChange={handleDefaultsChange} autoOpen={providersAutoOpen} autoOpenPage="cloud" onAutoOpenHandled={onProvidersAutoOpenHandled} />
-
-        <ThemeButton onSendInput={onSendInput} onRunCommand={onRunCommand} onOpenMarketplace={onOpenThemeMarketplace} onPublishTheme={onPublishTheme} />
-
-        {/* No <BuddyButton /> on Android — the floater relies on an Electron always-on-top window that Android doesn't support yet */}
-
-        <PerformanceButton />
-
-        {/* WHY hidden where `cloudSync` is false (the iPhone, card #352; Destin 2026-12-12 "we can hide github for
-            now"): GitHub sync and Drive backup both need a program iOS cannot start, so every choice inside was a dead
-            end. Android keeps it. Bringing it back is card #352. */}
-        {getCapabilities().cloudSync && <SyncSection autoOpen={syncAutoOpen} onAutoOpenHandled={onSyncAutoOpenHandled} />}
-
-        <ConnectToDesktopButton />
-
-        {/* Help & feedback — the tour, tips, the community, bug reports, the
-            version (first-run guide design 2026-09-10 §1.6). Sits above
-            Development on purpose: a new user's help is this row; Development
-            stays for contributors. */}
-        <div data-guide-anchor="help">
-        <SettingRow
-          icon={
-            <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="10" />
-              <path d="M9.2 9.2 a2.8 2.8 0 1 1 4 2.6 c-.9 .5 -1.2 1 -1.2 2" />
-              <line x1="12" y1="17" x2="12.01" y2="17" />
-            </svg>
-          }
-          title="Help & feedback"
-          // No tour or tips on a phone (guide-state.ts guideOffHere), so the line does not offer them.
-          description="Feedback, contributing"
-          onClick={() => setShowHelp(true)}
-          // data-guide-anchor (on the wrapper below): the tour's last stop
-          // presses this row to open the page it talks about. SettingRow
-          // forwards no data attributes, hence the wrapper.
-        />
-        </div>
-        <HelpPopup
-          open={showHelp}
-          onClose={() => setShowHelp(false)}
-          onOpenBug={() => { setShowHelp(false); setReportContext({}); }}
-          onOpenContribute={() => { setShowHelp(false); setShowContribute(true); }}
-        />
-        <BugReportPopup open={!!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} />
-        <ContributePopup open={showContribute} onClose={() => setShowContribute(false)} />
-
-        {/* Keyboard shortcuts intentionally omitted on Android — no physical keyboard. */}
-
-        <SettingRow
-          icon={
-            <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-              <path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 000-7.78z" />
-            </svg>
-          }
-          title="Donate"
-          description="Support YouCoded development"
-          onClick={() => setShowDonateConfirm(true)}
-        />
-
-        <DonateConfirm open={showDonateConfirm} onClose={() => setShowDonateConfirm(false)} />
-
-        {aboutInfo && (
-          <>
-            <SettingRow
-              icon={
-                <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="12" r="10" />
-                  <line x1="12" y1="16" x2="12" y2="12" />
-                  <line x1="12" y1="8" x2="12.01" y2="8" />
-                </svg>
-              }
-              title="About"
-              description={formatVersionLine({ version: aboutInfo.version, build: aboutInfo.build })}
-              onClick={() => setShowAbout(true)}
-            />
-            <AboutPopup
-              open={showAbout}
-              onClose={() => setShowAbout(false)}
-              platform="android"
-              version={aboutInfo.version}
-              build={aboutInfo.build}
-            />
-          </>
-        )}
-      </div>
-    </>
-  );
-}
-
-// ─── Desktop Settings (existing, unchanged) ─────────────────────────────────
-
-function DesktopSettings({ open, onSendInput, onRunCommand, hasActiveSession, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, specialistsAutoOpen, onSpecialistsAutoOpenHandled, onShowMeAround }: {
-  open: boolean;
-  onClose: () => void;
-  onSendInput: (text: string) => void;
-  onRunCommand?: (command: string) => void;
-  hasActiveSession: boolean;
-  // Task 10: threaded to SpecialistsButton → SpecialistsSection.
-  activeSessionCwd?: string;
-  onOpenThemeMarketplace?: () => void;
-  onPublishTheme?: (slug: string) => void;
-  // Opens Claude Code's preferences popup (/config). Consumed by the Model
-  // Providers popup's Claude Code section. Desktop-only.
-  onOpenClaudePreferences?: () => void;
-  syncAutoOpen?: boolean;
-  onSyncAutoOpenHandled?: () => void;
-  // Deep-link the Model Providers popup open (provider-error bubble jump).
-  providersAutoOpen?: boolean;
-  onProvidersAutoOpenHandled?: () => void;
-  specialistsAutoOpen?: boolean;
-  onSpecialistsAutoOpenHandled?: () => void;
-  // Help & feedback → Show me around (see Props above).
-  onShowMeAround?: () => void;
-}) {
-  const { defaults, setDefaults } = useEditableSessionDefaults(open);
-  const [showDonateConfirm, setShowDonateConfirm] = useState(false);
-  const [showShortcuts, setShowShortcuts] = useState(false);
-  const [showAbout, setShowAbout] = useState(false);
-  const [showHelp, setShowHelp] = useState(false);
-  // WHY the context object doubles as the open flag: two states that must agree
-  // (is it open / what is it about) drift; one cannot.
-  const [reportContext, setReportContext] = useState<ReportContext | null>(null);
-  const [showContribute, setShowContribute] = useState(false);
-  // Photo-only build: `shoot` opens these by name (shoot-mode.tsx). The two
-  // development sub-screens open the way their menu rows do — the menu closes
-  // and the popup takes its place.
-  useScreenOpen('settings/help', () => setShowHelp(true));
-  // `?reportFrom=error` (practice app only) opens it the way an error's Report bug does.
-  useScreenOpen('settings/development/bug-report', () => setReportContext(workbenchReportContext() ?? {}));
-  useScreenOpen('settings/development/contribute', () => setShowContribute(true));
-  useScreenOpen('settings/shortcuts', () => setShowShortcuts(true));
-  useScreenOpen('settings/donate', () => setShowDonateConfirm(true));
-  useScreenOpen('settings/about', () => setShowAbout(true));
-
-  const handleDefaultsChange = useDefaultsSaver(defaults, setDefaults, (updates) => (window as any).claude.defaults?.set?.(updates));
-
-  return (
-    <>
-      <div className="flex-1 px-4 pt-2 pb-4 space-y-2">{/* WHY pt-2: header-line gap = the 8px between rows (Destin, surface-levels#SL-13) */}
-
-        {/* Account leads the stack — your identity is the first thing settings should show (Destin, 2026-07-08).
-            GitHub (and future providers) live INSIDE it on the Connected
-            accounts page — a sibling GitHub row read as a second, contradictory
-            sign-in (Destin feedback, 2026-07-22). */}
-        <AccountSection />
-
-        {/* Assistant settings sits right under Account (Destin, 2026-09-08) — ONE
-            row where Model Providers, Defaults, Permissions and Specialists were
-            four. The deep link that used to open Model Providers now opens this
-            panel on its first provider page. Provider pages self-gate on
-            native.supported, so over remote access the panel still shows
-            General, Permissions and Specialists — the three that never had the
-            gate. */}
-        <AssistantSettingsRow
-          defaults={defaults}
-          onDefaultsChange={handleDefaultsChange}
-          cwd={activeSessionCwd}
-          onOpenClaudePreferences={onOpenClaudePreferences}
-          autoOpen={providersAutoOpen || specialistsAutoOpen}
-          autoOpenPage={specialistsAutoOpen ? 'specialists' : 'cloud'}
-          onAutoOpenHandled={specialistsAutoOpen ? onSpecialistsAutoOpenHandled : onProvidersAutoOpenHandled}
-        />
-
-        {/* The Browser's settings are a page of Assistant settings (Destin, 2026-10-15). */}
-        <ThemeButton onSendInput={onSendInput} onRunCommand={onRunCommand} onOpenMarketplace={onOpenThemeMarketplace} onPublishTheme={onPublishTheme} />
-
-        {/* WHY hidden wherever the buddy cannot exist: the floater is a separate always-on-top computer window. Asks the
-            screen's own `buddy` ability (shared/capabilities.ts) instead of guessing from the device kind, so a laptop
-            on remote access no longer shows a row that cannot act (2026-11-10 tidy). */}
-        {getCapabilities().buddy && <BuddyButton />}
-
-        <SoundButton />
-
-        <PerformanceButton />
-
-        <SyncSection autoOpen={syncAutoOpen} onAutoOpenHandled={onSyncAutoOpenHandled} />
-
-        <RemoteAccessSettings open={open} onReportIssue={(c) => setReportContext(c ?? {})} />
-
-        {/* Help & feedback — the tour, tips, the community, bug reports, the
-            version (first-run guide design 2026-09-10 §1.6). Sits above
-            Development on purpose: a new user's help is this row; Development
-            stays for contributors. */}
-        <div data-guide-anchor="help">
-        <SettingRow
-          icon={
-            <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="10" />
-              <path d="M9.2 9.2 a2.8 2.8 0 1 1 4 2.6 c-.9 .5 -1.2 1 -1.2 2" />
-              <line x1="12" y1="17" x2="12.01" y2="17" />
-            </svg>
-          }
-          title="Help & feedback"
-          description="Tour, tips, feedback, contributing"
-          onClick={() => setShowHelp(true)}
-          // data-guide-anchor (on the wrapper below): the tour's last stop
-          // presses this row to open the page it talks about. SettingRow
-          // forwards no data attributes, hence the wrapper.
-        />
-        </div>
-        <HelpPopup
-          open={showHelp}
-          onClose={() => setShowHelp(false)}
-          onShowMeAround={onShowMeAround}
-          onOpenBug={() => { setShowHelp(false); setReportContext({}); }}
-          onOpenContribute={() => { setShowHelp(false); setShowContribute(true); }}
-        />
-        <BugReportPopup open={!!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} />
-        <ContributePopup open={showContribute} onClose={() => setShowContribute(false)} />
-
-        {/* WHY hidden on touch screens (phone browser): no physical keyboard, so a hotkey list is noise. Android's own
-            settings already omit it; this keeps both phones consistent. */}
-        {!prefersTouchInput() && (<>
-        <SettingRow
-          icon={
-            <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-              <rect x="2" y="4" width="20" height="16" rx="2" />
-              <path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M8 16h8" />
-            </svg>
-          }
-          title="Keyboard shortcuts"
-          description="View all hotkeys"
-          onClick={() => setShowShortcuts(true)}
-        />
-        <ShortcutsPopup open={showShortcuts} onClose={() => setShowShortcuts(false)} />
-        </>)}
-
-        <SettingRow
-          icon={
-            <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-              <path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 000-7.78z" />
-            </svg>
-          }
-          title="Donate"
-          description="Support YouCoded development"
-          onClick={() => setShowDonateConfirm(true)}
-        />
-
-        <DonateConfirm open={showDonateConfirm} onClose={() => setShowDonateConfirm(false)} />
-
-        {/* About — popup on click, styled like other settings popups */}
-        <SettingRow
-          icon={
-            <svg className="w-4 h-4 text-fg-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="10" />
-              <line x1="12" y1="16" x2="12" y2="12" />
-              <line x1="12" y1="8" x2="12.01" y2="8" />
-            </svg>
-          }
-          title="About"
-          description={formatVersionLine({ version: desktopVersion, channel: desktopChannel })}
-          onClick={() => setShowAbout(true)}
-        />
-        <AboutPopup
-          open={showAbout}
-          onClose={() => setShowAbout(false)}
-          platform="desktop"
-          version={desktopVersion}
-          channel={desktopChannel}
-        />
-      </div>
-    </>
-  );
-}
-
 
 // WHY (2026-10-05): the shell re-renders on every session switch and used to rebuild this whole
 // tree each time while closed. See memo-while-closed.ts.

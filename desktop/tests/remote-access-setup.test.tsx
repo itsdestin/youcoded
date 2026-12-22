@@ -13,8 +13,8 @@ vi.mock('../src/renderer/components/header/phone-place-nav', () => ({ PhonePlace
 
 const quiet = (): any => new Proxy(() => Promise.resolve(undefined), { get: (_t, k) => (k === 'then' ? undefined : quiet()), apply: () => Promise.resolve(undefined) });
 const address = 'http://100.64.0.70:9900';
-const signedOut = { installed: true, connected: false, state: 'signed-out', ip: null, hostname: null, url: null };
-const running = { installed: true, connected: true, state: 'running', ip: '100.64.0.70', hostname: 'home-laptop', url: address };
+const signedOut: Record<string, unknown> = { installed: true, connected: false, state: 'signed-out', ip: null, hostname: null, url: null };
+const running: Record<string, unknown> = { installed: true, connected: true, state: 'running', ip: '100.64.0.70', hostname: 'home-laptop', url: address };
 
 function claude(remote: Record<string, any> = {}, defaults?: Record<string, any>) {
   const fake = {
@@ -86,7 +86,7 @@ describe('setup checks this computer at the end', () => {
   });
 
   it('installs, signs in and checks when Tailscale is missing', async () => {
-    const missing = { installed: false, connected: false, state: 'not-installed', ip: null, hostname: null, url: null };
+    const missing: Record<string, unknown> = { installed: false, connected: false, state: 'not-installed', ip: null, hostname: null, url: null };
     const detectTailscale = vi.fn(async () => running).mockResolvedValueOnce(missing).mockResolvedValueOnce(missing);
     const fake = claude({ detectTailscale });
     await openRemote();
