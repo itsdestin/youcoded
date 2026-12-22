@@ -320,6 +320,8 @@ function XlsxSheets({ bytes, path, projectRoot }: { bytes: Uint8Array; path: str
   const [sel, setSel] = useState<Selection | null>(null);
   const [parseError, setParseError] = useState<string | null>(null);
   const [timedOut, setTimedOut] = useState(false);
+  // The tab on screen, so a changed file reopens on it.
+  const shownName = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     let cancelled = false;
@@ -329,8 +331,10 @@ function XlsxSheets({ bytes, path, projectRoot }: { bytes: Uint8Array; path: str
       if (cancelled) return;
       const built = all.map((ws) => ({ name: ws.name || 'Sheet', ws }));
       setSheets(built.length ? built : null);
-      setActive(0);
-      setSel(null);
+      const same = built.findIndex((s) => s.name === shownName.current);
+      setActive(Math.max(same, 0));
+      if (same < 0) setSel(null);
+      setTimedOut(false);
       setParseError(built.length ? null : 'empty');
     }, (e: any) => {
       if (cancelled) return;
@@ -354,7 +358,12 @@ function XlsxSheets({ bytes, path, projectRoot }: { bytes: Uint8Array; path: str
   builder.current ??= createSheetBuilder();
   const [, setBuiltTick] = useState(0);
   const entry = sheets?.[active];
-  const sheet = entry ? vmCache.current.map.get(entry.ws) : undefined;
+  shownName.current = entry?.name;
+  // While a changed file's tab is being built, the old grid stays, with its scroll place.
+  const lastShown = useRef<SheetVM | undefined>(undefined);
+  const sheet = (entry ? vmCache.current.map.get(entry.ws) : undefined)
+    ?? (lastShown.current?.name === entry?.name ? lastShown.current : undefined);
+  lastShown.current = sheet;
   useEffect(() => {
     if (!entry || vmCache.current.map.has(entry.ws)) return undefined;
     let live = true;

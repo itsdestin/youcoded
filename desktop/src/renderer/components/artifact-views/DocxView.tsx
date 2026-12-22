@@ -38,7 +38,7 @@ function DocxContent({ bytes, path, commentsMode, onOpenComments, focusThreadId,
     const job = convertDocx(bytes);
     job.promise
       // Cleaned before it is ever stored for render — see sanitize-doc-html.ts.
-      .then((value) => { if (!cancelled) setHtml(sanitizeDocHtml(value)); })
+      .then((value) => { if (!cancelled) { setHtml(sanitizeDocHtml(value)); setParseError(null); setTimedOut(false); } })
       .catch((e: any) => {
         if (cancelled) return;
         setParseError(String(e?.message ?? e));

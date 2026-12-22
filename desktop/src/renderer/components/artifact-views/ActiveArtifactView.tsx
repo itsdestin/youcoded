@@ -7,6 +7,7 @@ import { getViewer, getEditViewer, rendersFromBytesOnly, isTextContentViewer, is
 import { PartialFileBanner } from './PartialFileBanner';
 import { canEditArtifact, draftFileStatus, absoluteArtifactPath } from './edit-permission';
 import { ViewerErrorBoundary } from './ViewerErrorBoundary';
+import { FileReloadContext } from './useArtifactBytes';
 import type { ArtifactRecord } from '../../../shared/artifacts/types';
 import { editTier, EDIT_MAX_BYTES } from '../../../shared/artifacts/editable-path-policy';
 import { canonicalize } from '../../../shared/artifacts/canonicalize';
@@ -336,6 +337,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   // A ref, so the watcher subscribes once per file instead of on every keystroke, and still
   // sees the current dirty state when a disk reply arrives.
   const watchRef = useRef({ dirty, draft, content, onContentChange, onDiskRead });
+  const [fileChanges, setFileChanges] = useState(0);
   watchRef.current = { dirty, draft, content, onContentChange, onDiskRead };
   useEffect(() => {
     const scope = readScope.current;
@@ -343,6 +345,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     const unsubFn = window.claude.artifacts?.onChanged?.((evt: any) => {
       if (!scope.active || evt.projectRoot !== projectRoot || evt.artifactId !== artifact.id) return;
       if (evt.kind === 'remove') return; // orphan handling is the host's concern
+      setFileChanges((n) => n + 1);
       // These render from their own bytes. artifacts:get would set an image's content to ''
       // and make it look like an editable text file.
       if (rendersFromBytesOnly(artifact.path)) return;
@@ -798,6 +801,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
           <Suspense fallback={<CenterLoading what="file" />}>
             {/* Inside Suspense, so `shoot` marks the file only once its viewer loaded. */}
             <ScreenMark name={`chat/files/open/${artifact.id}`} />
+            <FileReloadContext.Provider value={fileChanges}>
             <ViewerComponent
               path={commentAt.path}
               artifactId={artifact.id}
@@ -817,6 +821,7 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
               focusThreadId={focusThreadId}
               projectRoot={commentAt.projectRoot}
             />
+            </FileReloadContext.Provider>
           </Suspense>
           </ViewerErrorBoundary>
         </div>

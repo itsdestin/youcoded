@@ -41,6 +41,8 @@ function PdfPages({ bytes, findBarOpen }: { bytes: Uint8Array; findBarOpen?: boo
   // Held in a ref: `scale` in the loading effect's deps would re-parse the file on every zoom.
   const docRef = useRef<any>(null);
   const [numPages, setNumPages] = useState(0);
+  // Raised per loaded document, so pages already on screen draw again from a changed file.
+  const [version, setVersion] = useState(0);
   const [parseError, setParseError] = useState<string | null>(null);
   const [pageSize, setPageSize] = useState({ w: 0, h: 0 });
 
@@ -59,6 +61,8 @@ function PdfPages({ bytes, findBarOpen }: { bytes: Uint8Array; findBarOpen?: boo
       if (cancelled) { pdf.destroy?.(); return; }
       docRef.current = pdf;
       setNumPages(pdf.numPages);
+      setVersion((v) => v + 1);
+      setParseError(null);
       // The first page's size drives the ceiling, so "+" disables before a blank canvas.
       const first = await pdf.getPage(1);
       if (cancelled) return;
@@ -70,6 +74,7 @@ function PdfPages({ bytes, findBarOpen }: { bytes: Uint8Array; findBarOpen?: boo
     });
     return () => {
       cancelled = true;
+      docRef.current = null; // no page may draw from a destroyed document
       // destroy() aborts an in-flight load and frees the worker transport of a finished one.
       loadingTask.destroy().catch(() => {});
     };
@@ -113,7 +118,7 @@ function PdfPages({ bytes, findBarOpen }: { bytes: Uint8Array; findBarOpen?: boo
     <div data-zoomable className="relative h-full">
       <div ref={rootRef} className="scroll-mask absolute inset-0 overflow-auto p-4">
         {Array.from({ length: numPages }, (_, i) => (
-          <PdfPage key={i} doc={docRef} index={i + 1} scale={BASE_SCALE * zoom} fitWidth={zoom <= 1 + 1e-6} scroller={rootRef} />
+          <PdfPage key={i} doc={docRef} version={version} index={i + 1} scale={BASE_SCALE * zoom} fitWidth={zoom <= 1 + 1e-6} scroller={rootRef} />
         ))}
       </div>
 
@@ -137,8 +142,9 @@ function PdfPages({ bytes, findBarOpen }: { bytes: Uint8Array; findBarOpen?: boo
 
 /** One page, owning its canvas and render task. The task must be cancelled before redrawing:
  *  pdf.js refuses two render() calls on one canvas. */
-function PdfPage({ doc, index, scale, fitWidth, scroller }: {
+function PdfPage({ doc, version, index, scale, fitWidth, scroller }: {
   doc: React.MutableRefObject<any>;
+  version: number;
   /** The scrolling list: a page draws only while it is within about a screen of what is shown. */
   scroller: React.RefObject<HTMLDivElement | null>;
   index: number;
@@ -167,7 +173,7 @@ function PdfPage({ doc, index, scale, fitWidth, scroller }: {
   // A far page still takes its size at the current zoom (which clears an old drawing), so the
   // list keeps its true length.
   useEffect(() => {
-    const want = `${scale}|${fitWidth}`;
+    const want = `${version}|${scale}|${fitWidth}`;
     if (near || drawnRef.current === want) return;
     let cancelled = false;
     (async () => {
@@ -185,10 +191,10 @@ function PdfPage({ doc, index, scale, fitWidth, scroller }: {
       canvas.style.marginBottom = '8px';
     })();
     return () => { cancelled = true; };
-  }, [doc, index, scale, fitWidth, near]);
+  }, [doc, version, index, scale, fitWidth, near]);
 
   useEffect(() => {
-    const want = `${scale}|${fitWidth}`;
+    const want = `${version}|${scale}|${fitWidth}`;
     if (!near || drawnRef.current === want) return;
     let cancelled = false;
     (async () => {
@@ -222,7 +228,7 @@ function PdfPage({ doc, index, scale, fitWidth, scroller }: {
       cancelled = true;
       taskRef.current?.cancel?.();
     };
-  }, [doc, index, scale, fitWidth, near]);
+  }, [doc, version, index, scale, fitWidth, near]);
 
   return (
     <>
