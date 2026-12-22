@@ -4,6 +4,8 @@ import { useRemoteSaves, usePasswordFailed } from '../hooks/useRemoteSaves';
 import { isUnsupportedHere } from '../utils/ipc-error';
 import { FieldError } from './ui';
 import type { RemoteStatus, SetupCheck, SetupStatus, TailscaleInfo } from './remote-access-setup';
+import { announceFailed } from '../utils/announce';
+import { copyText } from './context-menu/clipboard';
 
 export interface RemoteConfig {
   enabled: boolean;
@@ -198,9 +200,11 @@ export function useRemoteAccess(open: boolean) {
 
   const handleCopyLink = useCallback(() => {
     if (tailscale?.url) {
-      navigator.clipboard.writeText(tailscale.url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      void copyText(tailscale.url).then((ok) => {
+        if (!ok) { announceFailed('copy'); return; }
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      });
     }
   }, [tailscale]);
 

@@ -10,6 +10,8 @@ import BrailleSpinner from './BrailleSpinner';
 import { BugReportPopup } from './development/BugReportPopup';
 import { BetaChannelRow, useAutoInstall } from './BetaChannelToggle';
 import { plainMessage, stripInvokeWrapper } from '../utils/ipc-error';
+import { announceFailed } from '../utils/announce';
+import { copyText } from './context-menu/clipboard';
 import { startedHere } from '../state/screen-place'; // a chat started here counts as going to it
 
 // Error codes where a fresh download may succeed; for the rest the browser link is the way out.
@@ -179,11 +181,9 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
     : undefined;
 
   const copyFinishCommand = useCallback(async (command: string) => {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopiedCommand(true);
-      setTimeout(() => setCopiedCommand(false), 1500);
-    } catch { /* clipboard blocked — the command is on screen and selectable */ }
+    if (!(await copyText(command))) { announceFailed('copy'); return; }
+    setCopiedCommand(true);
+    setTimeout(() => setCopiedCommand(false), 1500);
   }, []);
 
   const runFinishCommand = useCallback(async (command: string) => {

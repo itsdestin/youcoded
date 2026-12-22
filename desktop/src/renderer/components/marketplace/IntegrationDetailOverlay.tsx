@@ -6,6 +6,8 @@ import { platformListDisplay } from "../../../shared/platform-display";
 import { Button, Callout, Chip, Pill, SettingRow } from "../ui";
 import type { PillTone } from "../ui/Pill";
 import { DetailActions, DetailIdentity, DetailPage, InstallFailed, type DetailSection } from "./DetailPage";
+import { announceFailed } from '../../utils/announce';
+import { copyText } from '../context-menu/clipboard';
 
 export type IntegrationCardItem = IntegrationEntry & { state: IntegrationState };
 
@@ -149,14 +151,11 @@ function SetupHint({ command, onDismiss, onOpenSetupSession }: {
 }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
-    try {
-      if (navigator?.clipboard?.writeText) {
-        void navigator.clipboard.writeText(command).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 2000);
-        });
-      }
-    } catch { /* the command stays readable */ }
+    void copyText(command).then((ok) => {
+      if (!ok) { announceFailed('copy'); return; }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
   };
   return (
     <Callout

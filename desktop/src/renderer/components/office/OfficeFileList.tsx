@@ -9,6 +9,8 @@ import { MenuIcon } from '../context-menu/menu-icons';
 import { genRefId } from '../context-menu/compose-ref';
 import { Button, Dialog, ErrorState, OneJobCard, OneJobLabel, TextInput, Tooltip } from '../ui';
 import { OfficeKindGlyph } from './office-icons';
+import { announceFailed } from '../../utils/announce';
+import { copyText } from '../context-menu/clipboard';
 
 /** What a row's actions do. One object for every row (OfficeHome keeps it stable), so a memoised
  *  row is not redrawn by its parent's re-render (renderer-lists: stable props). */
@@ -35,7 +37,7 @@ function viewInFolder(f: OfficeFile): void {
 }
 
 function copyPath(f: OfficeFile): void {
-  void navigator.clipboard?.writeText(f.path).catch(() => {});
+  void copyText(f.path).then((ok) => { if (!ok) announceFailed('copy'); });
 }
 
 const stem = (name: string) => { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(0, i) : name; };
