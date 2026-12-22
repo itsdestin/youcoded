@@ -1,9 +1,5 @@
-// Tests for the IO SHELL of the Conversation Store (Phase 2a design §1).
-// Uses REAL temp dirs (fs.mkdtempSync) — no memfs, no fs mocking — because the
-// whole point of this module is real disk behavior: on-demand dir creation,
-// locked read-modify-write, and heal-on-read that deletes only folded copies.
-// The pure record logic it sits on top of is tested separately in
-// conversation-store-core.test.ts.
+// The IO shell of the Conversation Store, on REAL temp dirs: on-demand dir creation, locked read-modify-write,
+// heal-on-read that deletes only folded copies. Pure logic: conversation-store-core.test.ts.
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'fs';
 import os from 'os';
@@ -39,9 +35,7 @@ function recJson(over: Partial<ConversationRecord> = {}): string {
   return JSON.stringify(base, null, 2);
 }
 
-// Write a raw file directly into a provider dir, bypassing the store — used to
-// stage on-disk state (canonical records, conflict copies, garbage) before a
-// read/heal path runs.
+// Writes a raw file into a provider dir, bypassing the store, to stage on-disk state.
 function stage(root: string, provider: string, fileName: string, content: string): void {
   const dir = path.join(root, provider);
   fs.mkdirSync(dir, { recursive: true });
@@ -558,10 +552,8 @@ describe('createConversationStore', () => {
     expect(rec!.title).toBe('Canonical');
   });
 
-  // Review fix 4: heal failure (a live/contended lock on the canonical) must
-  // NOT reject reads — get/list serve the un-healed canonical and the next read
-  // retries healing. A fresh lock dir makes mutateFileUnderLock wait its 3s max
-  // and give up, hence the long test timeout.
+  // A heal that cannot get the canonical's lock must not reject reads. A fresh lock dir makes
+  // mutateFileUnderLock wait its 3 s max, hence the long timeout.
   it('get and list still return data when heal cannot acquire the lock', async () => {
     stage(tmp, 'claude', 'sess-1.json', recJson({ id: 'sess-1', title: 'Survivor' }));
     stage(tmp, 'claude', 'sess-1 (from Laptop, 2026-07-03).json', recJson({ id: 'sess-1' }));
@@ -636,10 +628,7 @@ describe('createConversationStore', () => {
     expect(rec!.device).toBe('Laptop');                       // untouched
   });
 
-  // Contract 8: two concurrent upserts to the SAME id both land — the final
-  // record contains the union of both. Without the lock, both would read a
-  // missing file, both create, and the second rename would clobber the first
-  // (lost update). The union proves mutateFileUnderLock serialized them.
+  // Without the lock both would create the file and the second rename would clobber the first.
   it('concurrent upserts to the same id both land (no lost update)', async () => {
     await Promise.all([
       store.upsert({
@@ -665,10 +654,8 @@ describe('createConversationStore', () => {
   });
 });
 
-// Review fix 1 (CRITICAL): id/provider become path segments — traversal
-// attempts must never escape the store root. Writes throw; reads fail soft
-// (null / []). Uses a NESTED store root so "escaped outside the root" is
-// observable inside the test's own temp dir.
+// id/provider become path segments: traversal must never escape the store root (writes throw, reads fail
+// soft). The NESTED store root makes an escape observable inside the temp dir.
 describe('path traversal guard', () => {
   let base: string;
   let root: string;

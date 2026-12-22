@@ -13,11 +13,8 @@ import { deployClaudeCodePagesMcp } from '../src/main/claude-code-pages-mcp';
 import { deployClaudeCodeDocCommentsMcp } from '../src/main/claude-code-doc-comments-mcp';
 import { deployBrowserRelay } from '../src/main/assistant-browser/claude-code-browser-mcp';
 
-// Functional test of the SendUserLink MCP server the app attaches to CLAUDE
-// CODE sessions: it deploys the real files and then speaks real JSON-RPC to a
-// real node subprocess over stdio, exactly as Claude Code does. A unit test of
-// the source string would have proved nothing about whether the server starts,
-// frames its messages, or answers the handshake.
+// Functional test of the SendUserLink server: deploys the real files and speaks JSON-RPC to a real node
+// subprocess over stdio, as Claude Code does.
 describe('the deployed server over stdio', () => {
   let baseDir: string;
   let deployment: ReturnType<typeof deployClaudeCodeLinkMcp>;
@@ -182,27 +179,16 @@ describe('the deployed server over stdio', () => {
       server.stdin.write('this is not json\n');
       const res = await request('ping');
       expect(res.result).toEqual({});
-      // WAIT for it. `request()` resolves on STDOUT; this asserts on STDERR, and
-      // they are separate pipes with independent buffering — so the server's
-      // parse-error write can still be in flight when the ping reply lands. The
-      // failure is `expected '' to contain …` (empty, not partial), it only
-      // shows under CI's parallel load, and it cost a red ubuntu leg on
-      // youcoded#386. The assertion itself is right and stays: an unparseable
-      // line must be survived AND reported.
-      // 5s to match request()'s own reply timeout above: latency here is
-      // microseconds, so a real regression should surface fast rather than
-      // costing waitFor's 15s default (measured: with the server's report
-      // removed, this fails — the wait tolerates arrival, it does not mask
-      // absence).
+      // WAIT for it: `request()` resolves on stdout and this reads stderr, a separate pipe, so the
+      // server's write can still be in flight under load. 5 s matches request()'s reply timeout.
       await vi.waitFor(() => expect(stderrText).toContain('unparseable line'), { timeout: 5000 });
     });
   });
 });
 
-// Guard: the SendUserLink server is embedded in claude-code-mcp.ts (written into userData at
-// session start). Android clean rebuild (2026-10-14): the phone runs the desktop backend, so there is no second copy.
-// A `package.json` saying `"type": "module"` in the home folder (people who write JavaScript have one) makes node read every `.js` file
-// below it as a module, where these scripts cannot start.
+// Guard: the server source is embedded in claude-code-mcp.ts and written into userData at session start.
+// A home-folder `package.json` with `"type": "module"` makes node read every `.js` below it as a module,
+// where these scripts cannot start.
 describe('every tool server starts in a home folder that declares its JavaScript as modules', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-module-home-'));
   fs.writeFileSync(path.join(home, 'package.json'), '{"type":"module"}');

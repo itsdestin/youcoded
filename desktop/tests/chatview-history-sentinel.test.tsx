@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// Paged history (perf cycle 2): ChatView fetches the next OLDER page when the
-// top of the list scrolls into view. Scaffolding mirrors
-// chatview-empty-response-gate.test.tsx (the established ChatView pattern).
+// Paged history: ChatView fetches the next OLDER page when the top of the list scrolls into view.
+// Scaffolding mirrors chatview-empty-response-gate.test.tsx.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 
@@ -36,7 +35,7 @@ vi.mock('../src/renderer/state/chat-context', () => ({
 }));
 
 vi.mock('../src/renderer/state/ArtifactContext', () => {
-  // ChatView reads the artifact store through narrow selectors (perf, 2026-09-23).
+  // ChatView reads the artifact store through narrow selectors.
   const state = { drawerOpenBySession: {}, drawerExpanded: false };
   return {
     useArtifactSelector: (select: (s: any) => unknown) => select(state),
@@ -116,12 +115,8 @@ describe('ChatView history sentinel', () => {
     await vi.waitFor(() => expect(mocks.dispatch).toHaveBeenCalledWith({ type: 'HISTORY_PAGE_FAILED', sessionId: 's1' }));
   });
 
-  // "I could not locate the transcript" used to be indistinguishable from "you
-  // have reached the beginning of the conversation" — both were an empty page
-  // with hasMore:false — so a page that merely was not resolvable YET (a
-  // just-resumed CC session before its hook lands, a session whose process has
-  // exited) permanently removed the cursor and the sentinel, and the rest of
-  // the conversation became unreachable in that window. Destin, 2026-09-07.
+  // A page that is merely not resolvable yet (a just-resumed session before its hook lands, an exited
+  // process) must not be taken for the start of the conversation and drop the sentinel for good.
   describe('an unresolved page', () => {
     beforeEach(() => {
       requestPage.mockResolvedValue({ events: [], cursor: null, hasMore: false, unresolved: true });
@@ -169,7 +164,7 @@ describe('ChatView history sentinel', () => {
   });
 });
 
-// Card #134 round 4: scrolling up used to just stop when an older page could not be read.
+// An older page that cannot be read says so instead of scrolling just stopping.
 describe('an older page that could not be read', () => {
   const live = { cursor: { path: 'p', offset: 100, sizeAtRead: 900 }, hasMore: true, loading: false };
   it('says so with Try again, hides the top marker (no request loop), and Try again asks once more', async () => {

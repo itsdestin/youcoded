@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// Compact and Clear asked for while a phone or visiting browser is disconnected: nothing goes out, in any kind of chat.
-// WHY it matters: the bridge holds such a request and sends it on reconnect, so a Clear could run long after the press and take out what
-// another device had said in between.
+// Compact and Clear while a phone or browser is disconnected send nothing: the bridge would hold the request
+// and send it on reconnect, taking out what another device had said in between.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';

@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
-// Typing after "/" filters the command drawer WITHOUT re-rendering the App shell.
-//
-// The filter used to be App-level useState, so every letter of "/abc" re-rendered
-// the whole shell (header, session strip, chat) to pass one string to the drawer.
-// It now lives in a store only the drawer subscribes to. These tests drive the
-// real InputBar and the real CommandDrawer, wired exactly the way App wires them,
-// next to a sentinel that stands in for "the rest of the App shell".
+// Typing after "/" filters the command drawer WITHOUT re-rendering the App shell: the filter lives in a store
+// only the drawer subscribes to. A sentinel stands in for the rest of the shell.
 import '@testing-library/jest-dom/vitest';
 import { useState } from 'react';
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';

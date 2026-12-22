@@ -1,15 +1,6 @@
 // @vitest-environment jsdom
-/**
- * The chatsearch cards (ChatsearchFindCard / ChatsearchShowCard) have their own
- * unit tests in chatsearch-cards.test.tsx, driven with hand-built props. Those
- * tests never touch the WIRING: the two switches inside ToolBody.tsx and
- * ToolCard.tsx that decide "is this Bash call a chatsearch call" and swap in
- * the card instead of the plain shell view. ToolBody and ToolCard are two of
- * the most widely shared components in the app — a regression there would
- * silently affect every ordinary tool card, not just chatsearch's own. This
- * file drives real ToolCallState values through the real ToolBody/ToolCard so
- * that wiring is pinned, not just the cards it renders.
- */
+// The wiring the card tests skip: ToolBody.tsx and ToolCard.tsx must recognise a chatsearch Bash call
+// and swap in the card. Both are widely shared, so real ToolCallState values go through the real ones.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import ToolCard from '../src/renderer/components/ToolCard';
@@ -17,11 +8,8 @@ import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { ToolCallState } from '../src/shared/types';
 import { COPY, type ResolvedConversation } from '../src/shared/chatsearch-refs';
 
-// Fixtures below are the same shape as chatsearch-refs.test.ts's FIND_OUT
-// / SHOW_OUT — byte-for-byte what chatsearch.js's formatRows()/cmdShow() print
-// (two-space column gaps, uuid-first metadata line) — so the real parser this
-// suite exercises (describeChatsearchCall, via ToolBody/ToolCard) actually
-// recognizes them as chatsearch output, not a hand-simplified stand-in.
+// Same byte-for-byte chatsearch.js output shape as chatsearch-refs.test.ts, so the real parser
+// recognises it.
 const FIND_CMD = `node "/home/x/.claude/plugins/marketplaces/youcoded/plugins/youcoded-chatsearch/skills/chatsearch/scripts/chatsearch.js" '{"cmd":"find","query":"sync"}'`;
 const FIND_OUT = [
   'a3f2   2026-07-26  youcoded      ✓   Permission ask timeout         #perm #ui',
@@ -51,10 +39,7 @@ const okResult = (over: Partial<Extract<ResolvedConversation, { status: 'ok' }>>
 });
 
 beforeEach(() => {
-  // Fix: the cards resolve tag labels against the tag registry (chatsearch-tags.tsx)
-  // via window.claude.tags.list() — without this mock, useTagRegistry's reload()
-  // throws synchronously on the undefined `.tags` before the resolve() mock ever
-  // gets a chance to matter.
+  // The cards resolve tag labels via window.claude.tags.list(); without the mock useTagRegistry throws.
   (window as any).claude = { chatsearch: { resolve: vi.fn() }, tags: { list: vi.fn().mockResolvedValue([]) }, on: {} };
 });
 // Several tests mount cards in the same run; without this a leftover DOM tree
@@ -69,10 +54,7 @@ describe('chatsearch wiring — ToolBody + ToolCard', () => {
   it('renders the find card (not the plain shell view) for a finished find call, and the collapsed header reads the chatsearch label', async () => {
     (window as any).claude.chatsearch.resolve.mockResolvedValue({ ok: true, results: [okResult(), okResult({ id: 'b', title: 'Native runtime parity program' }), okResult({ id: 'c', title: 'Row with no known date' })] });
     render(<ChatProvider><ToolCard tool={finishedBash(FIND_CMD, FIND_OUT)} sessionId="s1" /></ChatProvider>);
-    // Header label: friendlyToolDisplay must read the chatsearch header text
-    // (3 rows parsed from FIND_OUT), never the raw "Running node" shell label.
-    // This is visible whether or not the card is expanded — ToolCard's header
-    // renders unconditionally.
+    // The header shows the chatsearch text, never the raw "Running node" label, expanded or not.
     expect(screen.getByText(COPY.headerFind(3))).toBeTruthy();
     expect(screen.queryByText(/Running node/)).toBeNull();
     // Chatsearch cards now start COLLAPSED like every other tool card (Task 4)
@@ -94,14 +76,7 @@ describe('chatsearch wiring — ToolBody + ToolCard', () => {
     expect(screen.getByRole('button', { name: COPY.preview })).toBeTruthy();
   });
 
-  // Was "starts a chatsearch card expanded, while an ordinary Bash call in the
-  // same run still starts collapsed" — INVERTED by the owner's Task 4 decision
-  // (compare surface 'chatsearch-results', Round 2 'b-closed'): a chatsearch
-  // card's whole point used to be forcing the Preview/Resume buttons open, but
-  // the owner picked closed-by-default, so it must now behave EXACTLY like an
-  // ordinary tool card. Keeping the ordinary-Bash control alongside it so this
-  // still guards a real distinction (both start collapsed) rather than a
-  // vacuous one.
+  // A chatsearch card starts closed like any other tool card; the plain Bash control guards that.
   it('starts a chatsearch card collapsed, same as an ordinary Bash call — and it still opens on click', () => {
     // Never resolves — this test only cares about the SYNCHRONOUS initial
     // expanded state, decided by ToolCard the same way for every tool now
@@ -138,12 +113,8 @@ describe('chatsearch wiring — ToolBody + ToolCard', () => {
     (window as any).claude.chatsearch.resolve.mockResolvedValue({ ok: false, error: 'not-implemented-on-mobile' });
     render(<ChatProvider><ToolCard tool={finishedBash(FIND_CMD, FIND_OUT)} sessionId="s1" /></ChatProvider>);
     openCard();
-    // Positive, BEFORE the resolve promise settles: the card view is up, and
-    // the only thing under it is the line naming what Claude searched for.
-    // (This replaced the "Raw output" disclosure at the 2026-08-27 gate.) The
-    // raw command text is on screen in BOTH states, so its presence alone
-    // cannot prove the fallback — this line disappearing is what proves
-    // ToolBody actually swapped to the plain shell view.
+    // Before the resolve settles the card is up with the "searched for" line. The raw command shows in
+    // both states, so only that line disappearing proves ToolBody swapped to the shell view.
     expect(screen.getByText(COPY.searchedFor('sync'))).toBeTruthy();
     await waitFor(() => expect(screen.queryByText(COPY.searchedFor('sync'))).toBeNull());
     // Positive: the plain shell view is now the WHOLE body — same raw command,

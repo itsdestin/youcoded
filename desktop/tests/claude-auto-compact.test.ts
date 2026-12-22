@@ -1,6 +1,5 @@
-// The Claude Code chat's context numbers are measured against the size Claude Code really summarizes at.
-// WHY: since 2.1.336 its percentage is of the auto-compact size, and the app multiplied it by the model's full window, so a chat
-// holding 193k showed as 480k of 1M (Destin, 2026-12).
+// Claude Code chat context numbers are measured against the size it really summarizes at.
+// WHY: since 2.1.336 its percentage is of the auto-compact size, not the model's full window.
 import { describe, expect, it } from 'vitest';
 import { AutoCompactSizes, withAutoCompact } from '../src/main/claude-auto-compact';
 import { isClaudeControlRequest } from '../src/shared/claude-control-types';

@@ -5,9 +5,8 @@ import path from 'path';
 import { readdirSync, statSync } from 'fs';
 import { readStripped, assertPatternMatches } from './helpers/guard-scope';
 
-// The one reader/writer of ~/.claude/settings.json (2026-09-16 audit D5/W4).
-// Everything here runs against a temp home: the real file is shared between
-// the dev instance and Destin's built app.
+// The one reader/writer of ~/.claude/settings.json. Everything runs against a temp home: the real file
+// is shared with the built app.
 
 const mod = await import('../src/main/claude-settings');
 const { readSettings, mutateSettings, getField, setField, settingsPath, __resetSettingsMemo } = mod;
@@ -83,8 +82,7 @@ describe('mutateSettings', () => {
     expect(await readSettings()).toEqual({ keep: true, added: 'yes' });
   });
 
-  // THE RULE (Destin, 2026-09-17): a corrupt file is moved aside, never lost,
-  // and a fresh one is written so the app keeps working.
+  // A corrupt file is moved aside, never lost, and a fresh one written.
   it('backs up a file that does not parse beside itself and writes a fresh one', async () => {
     write('{ "hooks": { broken');
     const r = await mutateSettings((s) => { s.x = 1; });
@@ -124,16 +122,9 @@ describe('mutateSettings', () => {
 
   it('serialises concurrent mutators under the lock so neither update is lost', async () => {
     write(JSON.stringify({ base: true }));
-    // WHY freeze Date (and nothing else): the lock gives up after a 3s WALL-CLOCK
-    // wait (LOCK_MAX_WAIT_MS in cas-write.ts) and reports `refused: 'locked'`.
-    // On a loaded Windows CI runner one write took 1–3s (fsync + rename), so the
-    // third queued mutator waited 3171ms, was refused — correctly and loudly — and
-    // this test, which never looked at the results, reported it as a "lost"
-    // update (run 35322390667). Freezing Date.now makes that budget unreachable,
-    // so this test measures what it names — the lock serialises and no read goes
-    // stale — not how fast the disk is. setTimeout and fs stay real, so the
-    // mutators genuinely contend and retry. The timeout itself is not this
-    // test's subject.
+    // WHY freeze Date only: the lock gives up after a 3 s wall-clock wait (LOCK_MAX_WAIT_MS), which a
+    // slow CI disk can exceed, refusing a queued mutator. Frozen, this measures serialisation and no stale
+    // reads; setTimeout and fs stay real so the mutators still contend.
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       const results = await Promise.all([
@@ -210,10 +201,8 @@ describe('getField / setField', () => {
   });
 });
 
-// Source guard: nothing outside claude-settings.ts names the settings file in
-// code. The two allowed mentions are reads of the PATH for transport, not of
-// the file's content. Comments are blanked first (readStripped), so the WHY
-// notes that quote the old readers do not count.
+// Source guard: nothing outside claude-settings.ts names the settings file in code (two allowed reads of
+// the path for transport). Comments are blanked first (readStripped).
 describe('settings.json has one reader and one writer', () => {
   const MAIN = path.join(__dirname, '..', 'src', 'main');
   const ALLOWED: Record<string, string> = {

@@ -1,8 +1,6 @@
-// The last channels to enter the table: document comments, themes and appearance, favourites and the arcade, zoom, the small
-// phone singles, the shell pieces, windows / detach / buddy, integrations, remote-access administration, voice, social and the
-// transcript replays. The generic checks (channel-table-families.test.ts) already prove every entry runs ONE handler for both doors;
-// channel-table-complete.test.ts proves nothing hand-written is left. This file pins what those cannot see: exactly who may call
-// what, the refusals a phone gets (byte for byte), and the places the two doors legitimately differ.
+// The channel table's remaining families. Generic checks live in channel-table-families.test.ts and
+// channel-table-complete.test.ts; this file pins who may call what, the refusals a phone gets (byte
+// for byte), and where the two doors legitimately differ.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -65,11 +63,6 @@ describe('attention:presence', () => {
 
 describe('which of the last channels a phone may call: exactly what it could before', () => {
   it('the table holds every channel of the group', () => {
-    // 12 docComments + 3 theme + 5 appearance + 2 favorites + 2 game + 4 arcade + 4 zoom + platform + commands + 2 ui action + system +
-    // terminal + app:restart + 3 performance (performance:drawing, card #351) + 3 attention + 5 shell (the fifth is the picture right-click, card #143 a) + 3 dialog + clipboard + 10 window (minimize maximize close
-    // traffic-light icon get-id get-directory answer-close open-detached focus-and-switch) + detach:claim-pending + 8 detach/drag
-    // + 16 buddy (buddy:mascot-hit joined with the taskbar-icon buddy, 2026-10-02; the buddy rebuild 2026-10-26 removed
-    // subscribe/unsubscribe and added toggle-chat-size) + 6 integrations + 12 remote admin + 9 voice (two desktop-only vocabulary channels) + 14 social
     expect(entries.length).toBe(130);
   });
 
@@ -77,7 +70,7 @@ describe('which of the last channels a phone may call: exactly what it could bef
     expect(entries.filter(phoneOpen).map((d) => d.name).sort()).toEqual([
       'appearance:broadcast', 'appearance:get', 'appearance:get-favorite-themes', 'appearance:set',
       'arcade:leaderboard', 'arcade:records', 'arcade:room-ticket', 'arcade:status', 'arcade:submit-score',
-      // A phone says what it shows, so a reply read there is read everywhere (card #232).
+      // A phone says what it shows, so a reply read there is read everywhere.
       'attention:presence',
       'commands:list',
       'docComments:add', 'docComments:delete', 'docComments:delete-reply', 'docComments:edit', 'docComments:edit-reply', 'docComments:list',

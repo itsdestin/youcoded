@@ -1,13 +1,6 @@
 // @vitest-environment jsdom
-// A hidden chat holds still while its reply streams, and is current the
-// instant it is shown.
-//
-// App keeps a ChatView mounted for every open session; a hidden one used to
-// re-draw its whole timeline once per streamed word. ChatView now reads its
-// state with useChatState(id, { paused: !visible }). Pinned here: while paused
-// the reader neither re-renders nor sees new state; the render that un-pauses
-// already carries the LIVE state (no stale frame to catch up from); and the
-// store itself kept every event the whole time.
+// A hidden chat holds still while its reply streams, and is current the instant it is shown:
+// useChatState(id, { paused: !visible }).
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, act, cleanup } from '@testing-library/react';
 import { ChatProvider, useChatStore, useChatState, PAUSED_REFRESH_MS, type ChatStore } from '../src/renderer/state/chat-context';
@@ -46,8 +39,7 @@ const text = (i: number): ChatAction => ({ type: 'TRANSCRIPT_ASSISTANT_TEXT', se
 afterEach(() => { cleanup(); seen = []; vi.useRealTimers(); });
 
 describe('useChatState while paused', () => {
-  // WHY (2026-09-23): never catching up moved a whole background reply's drawing
-  // into the tab-switch click (rig: ~150 -> ~360 ms p95 into a streaming tab).
+  // WHY: never catching up moves a whole background reply's drawing into the tab-switch click.
   it('a paused reader catches up at most once per refresh interval, not per word', () => {
     vi.useFakeTimers();
     const { store, rerender } = mount(false);

@@ -1,16 +1,8 @@
 // @vitest-environment jsdom
-// desktop/tests/close-session-prompt.test.tsx
-//
-// The close prompt is Session details (backlog row 17, deck close-session-1): the session's
-// own card, the Tags card edited in place, one card for Pin to top and Mark complete. What
-// these pin is easy to undo by accident:
-//
-//   1. Nothing is written until Close session. The cards edit local state and the caller
-//      writes a DELTA — Cancel (the ✕) leaves nothing behind.
-//   2. Reserved flags PRELOAD from the session and round-trip: a session already pinned
-//      shows pinned, and un-pinning must CLEAR it (the old set-only contract ignored it).
-//   3. Enter closes the session only from outside the controls — Enter on a tag, a switch
-//      or "+ New tag" is that control's own (it used to close the session mid-edit).
+// The close prompt is Session details. Pinned, because easy to undo by accident:
+//   1. Nothing is written until Close session; the caller writes a DELTA, so Cancel leaves nothing behind.
+//   2. Reserved flags PRELOAD and round-trip, so un-pinning CLEARS them.
+//   3. Enter closes only from outside the controls; on a tag, switch or "+ New tag" it belongs to the control.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -134,9 +126,7 @@ describe('CloseSessionPrompt', () => {
     expect(onConfirm.mock.calls[0][0].flags).toEqual({});
   });
 
-  // P-15 (2026-08-25 UI audit): header comes from the shared Dialog shell (so
-  // the ✕ exists), and "Don't show again" is a real switch on its own row
-  // rather than a bespoke pill wedged beside the buttons.
+  // The header comes from the shared Dialog shell (so the ✕ exists).
   it('uses the shared header and a real switch for "Don\'t show again"', async () => {
     mockWindowClaude({ tags: [], note: '', supported: true, flags: {} });
     // jsdom here has no localStorage; install a Map-backed stub (same shape
@@ -167,7 +157,7 @@ describe('CloseSessionPrompt', () => {
   });
 
   it('Enter honours "Don\'t show again", the same as the button', async () => {
-    // Enter used to call onConfirm directly and skip the suppress write.
+    // Enter must write the suppress flag too.
     mockWindowClaude({ tags: [], note: '', supported: true, flags: {} });
     const store = new Map<string, string>();
     const stub = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, String(v)), removeItem: (k: string) => void store.delete(k), clear: () => store.clear() };
@@ -190,8 +180,7 @@ describe('CloseSessionPrompt', () => {
   });
 });
 
-// Final review F39: the Enter that confirms a word in an input method (Japanese, Chinese…) must
-// not create the tag; the next plain Enter does.
+// The Enter that confirms a composed word in an input method must not create the tag.
 describe('creating a tag while an input method is composing', () => {
   it('waits for the Enter that is not confirming a composed word', async () => {
     mockWindowClaude({ tags: [], note: '', supported: true, flags: {} });
