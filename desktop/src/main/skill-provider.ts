@@ -293,7 +293,7 @@ export class LocalSkillProvider {
         // The commit actually checked out; the marketplace's update comparison is silent without it.
         ...(result.status === 'installed' && result.commit ? { commit: result.commit } : {}),
         ...(marketplaceEntry.catalog?.sourceTree ? { tree: marketplaceEntry.catalog.sourceTree } : {}),
-        filesHash: folderHash(pluginInstallDir(id)) || undefined,
+        filesHash: (await folderHash(pluginInstallDir(id))) || undefined,
         components: [{
           type: 'plugin',
           // New install location under our Claude Code marketplace root —
@@ -394,7 +394,7 @@ export class LocalSkillProvider {
       // WHY stamps only when files were rewritten: otherwise a no-op clears the Update badge.
       this.configStore.updatePackageVersion(id, newVersion || '1.0.0', landedCommit,
         result.status === 'installed' || keptCopy !== undefined || gitUpgradeCommit !== undefined || marketplaceEntry.sourceType === 'local'
-          ? { tree: marketplaceEntry.catalog?.sourceTree, filesHash: folderHash(installDir) || undefined }
+          ? { tree: marketplaceEntry.catalog?.sourceTree, filesHash: (await folderHash(installDir)) || undefined }
           : {});
       this.installedCache = null;
       this.onCacheInvalidated();
@@ -720,7 +720,7 @@ export class LocalSkillProvider {
     }
 
     // Clear what a kill mid-upgrade left behind. After the dev guard, so a dev launch never changes the real ~/.claude.
-    sweepStaleUpgradeDirs();
+    await sweepStaleUpgradeDirs();
 
     let index = await this.fetchIndex();
     // Once per process, and only the index cache: a built-in id can stay missing for good, and clearing everything
@@ -836,7 +836,7 @@ export class LocalSkillProvider {
 
       // The pin's plugin.json may (rarely) carry no version; only record one we actually read.
       const landed = readPluginVersion(installDir) ?? available;
-      if (landed) this.configStore.updatePackageVersion(id, landed, undefined, { filesHash: folderHash(installDir) || undefined });
+      if (landed) this.configStore.updatePackageVersion(id, landed, undefined, { filesHash: (await folderHash(installDir)) || undefined });
       this.installedCache = null;
       this.onCacheInvalidated();
       out.push({ id, action: 'upgraded', from: installed ?? undefined, to: available ?? undefined });
