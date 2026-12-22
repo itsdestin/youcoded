@@ -31,6 +31,14 @@ describe('prune-renderer-tsc', () => {
     expect(fs.existsSync(path.join(dist, 'renderer/App.js'))).toBe(false);
   });
 
+  it('fails on a renderer file named any other way than require, but allows the asset folders', () => {
+    dist = fs.mkdtempSync(path.join(os.tmpdir(), 'prune-renderer-'));
+    put('main/a.js', 'path.join(__dirname, "../renderer/index.html"); path.join(__dirname, "..", "renderer", \'data\', "x.json"); path.join(d, "..", "renderer");');
+    expect(() => pruneRenderer(dist)).not.toThrow();
+    put('main/b.js', "path.join(__dirname, '..', 'renderer', 'x.js')");
+    expect(() => pruneRenderer(dist)).toThrow(/x\.js/);
+  });
+
   it('refuses to run before the backend is compiled, so it cannot delete everything', () => {
     dist = fs.mkdtempSync(path.join(os.tmpdir(), 'prune-renderer-'));
     put('renderer/App.js');

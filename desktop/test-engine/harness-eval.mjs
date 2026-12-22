@@ -162,6 +162,7 @@ function loadApiKey({ keyFile, env = process.env } = {}) {
   try {
     raw = fs.readFileSync(keyFile, 'utf8');
   } catch (err) {
+    // Report the real error, never a guess at which cause it was.
     throw new Error(`harness-eval: could not read --key-file "${keyFile}": ${err.message}`);
   }
   const key = raw.trim();
@@ -631,6 +632,7 @@ async function fetchPrices(roster, parsePriceCatalog, judgeModelId) {
     }
     byModelId = parsePriceCatalog(await res.json());
   } catch (err) {
+    // Report the real fetch error, never a guess at why.
     return { prices: {}, judgePrice: null, error: `GET ${OPENROUTER_MODELS_URL} failed: ${err.message}` };
   }
   const prices = {};

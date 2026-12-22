@@ -9,6 +9,11 @@ import { fileURLToPath } from 'node:url';
 // Over-matching (a require named in a comment) only keeps an extra file.
 const REQUIRE = /\b(?:require|import)\s*\(\s*(["'])(\.{1,2}\/[^"'\n]+)\1/g;
 
+// A quoted path into renderer/ outside require(), with any path.join segments after it.
+const NAMED = /(?<!\b(?:require|import)\s*\(\s*)(["'])(?:\.\.?\/)*renderer(\/[^"'\n]*)?\1((?:\s*,\s*(?:"[^"\n]*"|'[^'\n]*'))*)/g;
+// What the build writes into dist/renderer after this runs.
+const ASSETS = /^(?:$|index\.html$|assets\b|data\b)/;
+
 const walk = (dir) => fs.existsSync(dir)
   ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]))
   : [];
@@ -22,7 +27,13 @@ export function pruneRenderer(dist) {
   const kept = new Set();
   while (queue.length) {
     const file = queue.pop();
-    for (const [, , spec] of fs.readFileSync(file, 'utf8').matchAll(REQUIRE)) {
+    const code = fs.readFileSync(file, 'utf8');
+    // The prune cannot follow any other kind of load, so fail the build rather than ship without the file.
+    if (!file.startsWith(renderer)) for (const [hit, , sub = '', args] of code.matchAll(NAMED)) {
+      const named = [sub, ...[...args.matchAll(/["']([^"']*)["']/g)].map((m) => m[1])].join('/').replace(/^\/+/, '');
+      if (!ASSETS.test(named)) throw new Error(`${file} names a renderer file the prune cannot follow: ${hit}`);
+    }
+    for (const [, , spec] of code.matchAll(REQUIRE)) {
       const base = path.resolve(path.dirname(file), spec);
       const target = [base, `${base}.js`, `${base}.json`, path.join(base, 'index.js')].find(isFile);
       if (!target?.startsWith(renderer) || kept.has(target)) continue;
