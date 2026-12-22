@@ -29,7 +29,7 @@ import {
 } from './prerequisite-installer';
 import type { ChatGptAuth } from './providers/chatgpt-auth';
 import type { CuratedModel, DownloadProgress } from '../shared/model-manager-types';
-import { writeSetupDownload } from './first-run-local';
+import { ensureSetupRunner, readSetupDownload, writeSetupDownload } from './first-run-local';
 import { noteMilestone } from './analytics-service';
 import { checkInternet } from './network-check';
 import { atomicWrite } from './atomic-write';
@@ -98,6 +98,10 @@ export function flushFirstRunWrites(): Promise<void> {
   return firstRunWriteChain;
 }
 
+export function setupDownloadPending(): boolean {
+  return readSetupDownload(STATE_DIR) !== null;
+}
+
 /** The wizard's state folder — also where first-run-local keeps the record of
  *  the download setup finished on, so it follows the same dev-instance redirect. */
 export function firstRunStateDir(): string {
@@ -147,11 +151,14 @@ export async function setupIsUsable(io: {
   hasUsableProvider: () => Promise<boolean>;
   /** As last heard, from our own file: agy is never started to decide a launch. */
   antigravitySignedInLastTime: () => Promise<boolean>;
+  /** Setup finished on a local model that is still arriving: not a reason to ask for a sign-in again. */
+  setupDownloadPending?: () => boolean;
   /** `claude auth status`. Reports not-installed on any throw. */
   detectAuth: () => Promise<{ installed: boolean }>;
 }): Promise<boolean> {
   if (io.isSignedIn()) return true;
   if (await io.hasUsableProvider()) return true;
+  if (io.setupDownloadPending?.()) return true;
   if (await io.antigravitySignedInLastTime()) return true;
   return (await io.detectAuth()).installed;
 }
@@ -623,9 +630,7 @@ export class FirstRunManager extends EventEmitter {
     } catch (err) {
       log('WARN', 'first-run', 'Could not record the setup download', { error: String(err) });
     }
-    if (!deps.engine.installed()) {
-      void deps.engine.install().catch((err) => log('WARN', 'first-run', 'Model runner install failed', { error: String(err) }));
-    }
+    void ensureSetupRunner(deps.engine);
     log('INFO', 'first-run', 'Local model download started — finishing setup', { repo: p.repo, quant: p.quant });
     this.finishNativeSetup({ authMode: 'local', setupProvider: 'local' });
   }

@@ -15,6 +15,7 @@ vi.mock('electron', () => ({ app: { getVersion: () => '1.0.0', getPath: () => '/
 const wizard = vi.hoisted(() => ({ usable: true, marked: vi.fn(async () => {}), built: 0 }));
 vi.mock('../src/main/first-run', () => ({
   setupIsUsable: vi.fn(async () => wizard.usable),
+  setupDownloadPending: () => false,
   markSetupCompleted: wizard.marked,
   FirstRunManager: class { step = ''; constructor() { wizard.built++; } forceStep(s: string) { this.step = s; } getState() { return { currentStep: this.step }; } },
 }));

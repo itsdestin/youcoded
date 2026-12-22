@@ -49,8 +49,13 @@ export type NativeKeyService = 'anthropic' | 'openai' | 'google' | 'openrouter';
 
 /** What the band above the message box shows about the download setup finished on. */
 export interface SetupDownloadStatus {
-  state: 'downloading' | 'stopped' | 'done';
+  /** 'finishing': the model is here, the runner is still installing. */
+  state: 'downloading' | 'finishing' | 'stopped' | 'done';
   modelLabel: string;
   percent: number;
   minutesLeft: number | null;
+  /** Why it stopped, when this launch saw it happen. */
+  problem?: string;
+  /** The model is downloaded; the runner is what failed. */
+  runnerFailed?: boolean;
 }

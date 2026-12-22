@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSecondsTick } from '../hooks/useSecondsTick';
 import { useOnScreen } from '../state/on-screen-context';
+import { plainMessage } from '../utils/ipc-error';
 import { Button } from './ui';
 import { ProgressBar } from './ui/ProgressBar';
 import { StatusStrip } from './ui/StatusStrip';
@@ -65,22 +66,34 @@ export function LocalModelDownloadStrip({ sessionId }: { sessionId: string | nul
     return () => { alive = false; };
   }, [sessionId, readKey, wake]);
 
+  const [refusal, setRefusal] = useState<string | null>(null);
   const resume = useCallback(() => {
-    void window.claude?.firstRun?.resumeLocalDownload?.();
+    setRefusal(null);
+    window.claude?.firstRun?.resumeLocalDownload?.()?.catch((e: unknown) => setRefusal(plainMessage(e, 'The download did not resume.')));
   }, []);
 
   if (!status || status.state === 'done') return null;
 
   if (status.state === 'stopped') {
+    const why = refusal ?? status.problem
+      ?? `Setup closed before the download finished, so ${sessionId ? 'this chat' : 'your assistant'} can’t answer yet.`;
     return (
       <div className="px-2 sm:px-3 pb-1.5">
         <StatusStrip
           tone="warn"
-          detail={`Setup closed before the download finished, so ${sessionId ? 'this chat' : 'your assistant'} can’t answer yet.`}
-          action={<Button variant="secondary" size="sm" onClick={resume}>Resume download</Button>}
+          detail={why}
+          action={<Button variant="secondary" size="sm" onClick={resume}>{status.runnerFailed ? 'Try again' : 'Resume download'}</Button>}
         >
-          {status.modelLabel} isn’t downloaded yet
+          {status.runnerFailed ? `The program that runs ${status.modelLabel} couldn’t be installed` : `${status.modelLabel} isn’t downloaded yet`}
         </StatusStrip>
+      </div>
+    );
+  }
+
+  if (status.state === 'finishing') {
+    return (
+      <div className="px-2 sm:px-3 pb-1.5">
+        <StatusStrip tone="busy" detail="Your assistant can answer once this finishes.">Finishing setting up {status.modelLabel}…</StatusStrip>
       </div>
     );
   }
