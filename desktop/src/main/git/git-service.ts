@@ -241,20 +241,31 @@ export function gitStage(projectRoot: string, relPath: string): Promise<GitOpRes
   return simpleOp(projectRoot, relPath, (rel) => ['add', '--', rel]);
 }
 
+// The old name of a staged rename. Asked of the whole repo: a path-limited status cannot see it.
+async function renameSource(repoRoot: string, rel: string): Promise<string | undefined> {
+  const full = await execGit(repoRoot, ['status', '--porcelain=v2', '-z', '--untracked-files=no']);
+  if (full.code !== 0) return undefined;
+  const entry = parsePorcelainV2(full.stdout).files.find((f) => f.path === rel);
+  // Not a copy: its source is a file of its own, with its own staged changes.
+  return entry?.kind === 'renamed' ? entry.origPath : undefined;
+}
+
 export async function gitUnstage(projectRoot: string, relPath: string): Promise<GitOpResult> {
-  const first = await simpleOp(projectRoot, relPath, (rel) => ['restore', '--staged', '--', rel]);
-  if (first.ok) return first;
+  const loc = await locate(projectRoot, relPath);
+  if (loc === 'outside') return { ok: false, error: 'path-outside-project' };
+  if (!loc) return { ok: false, error: 'not-a-git-repository' };
+  // A rename is two staged changes: taking out only the new name leaves the old one's deletion to be committed.
+  const origPath = await renameSource(loc.repoRoot, loc.rel);
+  const first = await execGit(loc.repoRoot, ['restore', '--staged', '--', loc.rel, ...(origPath ? [origPath] : [])]);
+  if (first.code === 0) return { ok: true };
   // With no commits yet, restore --staged cannot resolve HEAD; rm --cached is the equivalent. Fall back only
   // when HEAD verifiably does not resolve.
-  const loc = await locate(projectRoot, relPath);
-  if (loc && loc !== 'outside') {
-    const head = await execGit(loc.repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD']);
-    if (head.code !== 0) {
-      const rm = await execGit(loc.repoRoot, ['rm', '--cached', '--force', '--', loc.rel]);
-      if (rm.code === 0) return { ok: true };
-    }
+  const head = await execGit(loc.repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  if (head.code !== 0) {
+    const rm = await execGit(loc.repoRoot, ['rm', '--cached', '--force', '--', loc.rel]);
+    if (rm.code === 0) return { ok: true };
   }
-  return first;
+  return { ok: false, error: errText(first) };
 }
 
 export async function gitCommit(projectRoot: string, message: string, relPath?: string): Promise<GitOpResult> {
@@ -289,12 +300,9 @@ export async function gitDiscard(projectRoot: string, relPath: string): Promise<
   if (entry.untracked) return trash();
   const inHead = (await execGit(loc.repoRoot, ['cat-file', '-e', `HEAD:${loc.rel}`])).code === 0;
   if (!inHead) {
-    // No committed copy (staged-new or no commits): unstage with rm --cached, then trash. For a staged rename
-    // the path-limited status cannot see the old path, so ask the whole repo and restore that file too.
-    const full = await execGit(loc.repoRoot, ['status', '--porcelain=v2', '-z', '--untracked-files=no']);
-    const origPath = full.code === 0
-      ? parsePorcelainV2(full.stdout).files.find((f) => f.path === loc.rel)?.origPath
-      : undefined;
+    // No committed copy (staged-new or no commits): unstage with rm --cached, then trash. A staged rename's old
+    // file is restored too.
+    const origPath = await renameSource(loc.repoRoot, loc.rel);
     const rm = await execGit(loc.repoRoot, ['rm', '--cached', '--force', '--', loc.rel]);
     if (rm.code !== 0) return { ok: false, error: errText(rm) };
     if (origPath) {
