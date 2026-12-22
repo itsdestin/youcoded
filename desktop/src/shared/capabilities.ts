@@ -7,9 +7,7 @@
 // can do, once, in the handshake (`auth:ok`), and the desktop window reads the same object locally from its preload.
 // A screen asks `capabilities.openInOs`, never "am I Android".
 //
-// Keep this file DATA ONLY (no imports, literal values): scripts/generate-preload-channels.mjs copies
-// PROTOCOL_VERSION and DESKTOP_WINDOW_CAPABILITIES into preload.ts, because Electron's sandboxed preload cannot import
-// another module.
+// Keep this file DATA ONLY (no imports): it is bundled into the sandboxed preload.
 
 /** The version of the handshake and message shapes between a screen and its host. Bump it when a message changes in a
  *  way an older screen or host would misread; a screen never refuses a host over it (it falls back to

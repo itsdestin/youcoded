@@ -1,15 +1,11 @@
 // Renderer half of the hitch recorder, which lives INLINE in the sandboxed preload (it cannot
 // import modules). Same approach as buddy-zoom.test.ts: transpile the real preload and run it in a
 // vm with fake browser objects, so what is tested is the code that ships.
-import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
+import { preloadJs } from './helpers/preload-vm';
 
-const preload = ts.transpileModule(
-  readFileSync(new URL('../src/main/preload.ts', import.meta.url), 'utf8'),
-  { compilerOptions: { module: ts.ModuleKind.CommonJS } },
-).outputText;
 
 /** A PerformanceObserver double that lets the test push entries by type. */
 function fakePO(types: string[]) {
@@ -48,7 +44,7 @@ function boot(opts: { types?: string[]; env?: Record<string, string>; search?: s
       webFrame: { setZoomFactor: vi.fn() },
     }),
   };
-  vm.runInNewContext(preload, sandbox);
+  vm.runInNewContext(preloadJs, sandbox);
   const fire = (ms: number) => { for (const t of timers.filter((x) => !x.done && x.ms === ms)) { t.done = true; t.f(); } };
   return { ...po, sent, timers, exposed, listeners, sandbox, fire, advance: (ms: number) => { nowMs += ms; } };
 }
@@ -277,6 +273,6 @@ describe('renderer hitch recorder (inlined in preload)', () => {
 
   it('a missing browser API never breaks the preload', () => {
     const sandbox: any = { exports: {}, process: { env: {} }, location: { search: '' }, URLSearchParams, require: () => ({ contextBridge: { exposeInMainWorld: vi.fn() }, ipcRenderer: { on: vi.fn() }, webFrame: {} }) };
-    expect(() => vm.runInNewContext(preload, sandbox)).not.toThrow();
+    expect(() => vm.runInNewContext(preloadJs, sandbox)).not.toThrow();
   });
 });

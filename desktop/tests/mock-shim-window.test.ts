@@ -12,6 +12,8 @@ import { MOCK_ONLY } from '../src/renderer/dev/workbench/mock-only';
 import { fakeHomeAssistantFetch, fakeHomeAssistantReset, fakeHomeAssistantSocket } from '../src/renderer/dev/workbench/fixtures/fake-home-assistant';
 import type { VoiceEvent } from '../src/shared/voice-types';
 import { readSource } from './helpers/guard-scope';
+import { bootPreload } from './helpers/preload-vm';
+import { bridgeMethods } from '../src/shared/bridge-methods';
 
 setLatency(0);
 
@@ -275,31 +277,11 @@ describe('mock contract', () => {
   const remoteShim = readSource(join(__dirname, '../src/renderer/remote-shim.ts'));
   const mockOnly = new Set(MOCK_ONLY.map((m) => m.channel));
 
-  // WHY namespace-scoped and not a bare `\blist\s*:` over the whole file: `list:`
-  // exists under session, tags, providers, theme and more, so a file-wide regex
-  // matches a channel that lives in a DIFFERENT namespace than the one the mock
-  // claims. The test would read green while proving nothing — worse than absent,
-  // because it is cited as the thing keeping the mock honest.
-  //
-  // preload.ts's exposed object puts namespaces at indent 2 (`  session: {`) and
-  // their members at indent 4, so scoping is a brace scan rather than a guess.
-  function namespaceBlock(ns: string): string | null {
-    const start = preload.search(new RegExp(`^  ${ns}: \\{`, 'm'));
-    if (start < 0) return null;
-    const end = preload.indexOf('\n  },', start);
-    return end < 0 ? preload.slice(start) : preload.slice(start, end);
-  }
-
-  /** `'session.list'` -> is there a `list` inside preload's `session` block?
-   *  A dotless path like `'getPlatform'` is a top-level bridge member (indent 2). */
-  function existsInPreload(path: string): boolean {
-    const parts = path.split('.');
-    if (parts.length === 1) {
-      return new RegExp(`^  ${parts[0]}\\s*[:(]`, 'm').test(preload);
-    }
-    const block = namespaceBlock(parts[0]);
-    return !!block && new RegExp(`^    ${parts[1]}\\s*[:(]`, 'm').test(block);
-  }
+  // `'session.list'` -> a `list` inside `session`, on the preload as a window boots it or in the shared member table.
+  const has = (root: any, p: string) => p.split('.').reduce((o, k) => (o == null ? undefined : o[k]), root) !== undefined;
+  const booted = bootPreload().claude;
+  const sharedMembers = bridgeMethods({ call: async () => undefined });
+  const existsInPreload = (p: string) => has(booted, p);
 
   // remote-shim nests its namespaces one level deeper than preload (indent 4, with
   // members at indent 6), so it needs its own brace scan rather than reusing
@@ -321,6 +303,7 @@ describe('mock contract', () => {
    *  `*.remove` channel too. Scoping is strictly stronger; `on.something`, the
    *  one channel that legitimately relies on this fallback, still resolves. */
   function existsInRemoteShim(path: string): boolean {
+    if (has(sharedMembers, path)) return true;
     const parts = path.split('.');
     if (parts.length === 1) {
       return new RegExp(`\\b${parts[0]}\\s*:`).test(remoteShim);
@@ -404,12 +387,7 @@ describe('mock contract', () => {
     // not a function` took the app down at boot. A new top-level callable in
     // preload now fails this test instead of the workbench.
     it('implements every top-level callable preload exposes', () => {
-      const exposed = preload.slice(preload.indexOf("exposeInMainWorld('claude'"));
-      // Filter in JS, not with a lookahead: `(?!\{)` after `\s*` backtracks the
-      // whitespace to zero-width and then passes, so namespaces match too.
-      const topLevel = [...exposed.matchAll(/^ {2}([a-zA-Z_]\w*):(.*)$/gm)]
-        .filter(([, , rest]) => !rest.trim().startsWith('{'))
-        .map(([, name]) => name);
+      const topLevel = Object.keys(booted).filter((k) => !booted[k] || typeof booted[k] !== 'object'); // members, not namespaces
 
       // Sanity: if this scan returns nothing the assertion below is vacuous.
       expect(topLevel).toContain('getIncognito');

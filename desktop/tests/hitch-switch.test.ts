@@ -2,15 +2,11 @@
 // streaming / cap / hidden / closed), driven with a virtual clock, fake timers, a fake requestAnimationFrame, a fake
 // MutationObserver and fake PerformanceObservers. Same approach as hitch-preload.test.ts: the REAL preload source is transpiled and run
 // in a vm, so what is tested is the code that ships.
-import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
+import { preloadJs } from './helpers/preload-vm';
 
-const preload = ts.transpileModule(
-  readFileSync(new URL('../src/main/preload.ts', import.meta.url), 'utf8'),
-  { compilerOptions: { module: ts.ModuleKind.CommonJS } },
-).outputText;
 
 const ORIGIN = 1_800_000_000_000 - 5000;
 const FRAME = 16;
@@ -73,7 +69,7 @@ function rig(opts: { panes?: Record<string, number>; types?: string[] } = {}) {
       webFrame: { setZoomFactor: vi.fn() },
     }),
   };
-  vm.runInNewContext(preload, sandbox);
+  vm.runInNewContext(preloadJs, sandbox);
 
   /** Run every timer/frame due up to `ms` from now, in time order (virtual time). */
   const advance = (ms: number) => {

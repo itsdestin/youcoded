@@ -55,7 +55,8 @@ async function recordPreload(): Promise<string[]> {
   const { claude, ipc } = bootPreload();
   const sent: string[] = [];
   let answer: unknown;
-  const invoke = (ch: string, ...rest: unknown[]) => { sent.push(`invoke ${ch} ${rest.map(json).join(' ')}`); return Promise.resolve(answer); };
+  const invoke = (ch: string, ...rest: unknown[]) => { if (rest.at(-1) === undefined) rest.pop(); // invoke(ch) and invoke(ch, undefined) reach a handler alike
+    sent.push(`invoke ${ch} ${rest.map(json).join(' ')}`); return Promise.resolve(answer); };
   Object.assign(ipc, { invoke, send: (ch: string, ...rest: unknown[]) => { sent.push(`send ${ch} ${rest.map(json).join(' ')}`); } });
   const lines: string[] = [];
   for (const [name, fn] of methods(claude)) {

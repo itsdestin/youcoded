@@ -19,6 +19,7 @@ import { REMOTE_UNSUPPORTED_EVENT, hasFeatureName, remoteFeatureName, remoteUnsu
 import { REMOTE_RECONNECTED_EVENT, REMOTE_REFRESH_EVENT, OUTCOME_UNKNOWN_EVENT } from './remote-events';
 import { FILL_PROTOCOL_VERSION } from '../shared/fill-protocol';
 import { COMPACT_CONTROL_TIMEOUT_MS } from '../shared/claude-control-types';
+import { bridgeMethods } from '../shared/bridge-methods';
 import { CLOSE_REPLACED, CLOSE_DEVICE_EXPIRED } from '../shared/remote-close-codes';
 import { firstFrameProtocols, TOOK_FRAMES_PROTOCOL } from '../shared/first-frames';
 import { markPage, startConnection, markConnection, markWake, takeReport } from './remote-timings';
@@ -498,10 +499,6 @@ const MAX_QUEUE = 256;
 /** How long a request waits for an answer, and therefore how long a queued message can
  *  still have somebody waiting on it. The two must be the same number. */
 const REQUEST_TIMEOUT_MS = 30_000;
-/** WHY (iPhone sweep): a skill or theme install downloads and unpacks files and can take over 30 s on a phone, so the
- *  page gave up with a raw "Request skills:install timed out" while the install kept running. Installs wait this long. */
-export const INSTALL_TIMEOUT_MS = 5 * 60_000;
-const INSTALL = { timeoutMs: INSTALL_TIMEOUT_MS };
 /**
  * Queued while the socket is down, with the time each was queued.
  *
@@ -2177,7 +2174,11 @@ export function installShim(): void {
     }
   }
 
+  const shared = bridgeMethods({ call: invoke });
   (window as any).claude = {
+  setFavorites: shared.setFavorites,
+  getIncognito: shared.getIncognito,
+  setIncognito: shared.setIncognito,
     // Conservative until the host's auth:ok says more (see the auth:ok branch).
     capabilities: { ...REMOTE_SCREEN_CAPABILITIES },
     protocolVersion: 0,
@@ -2193,25 +2194,16 @@ export function installShim(): void {
     // offering them: naming-api.ts treats available:false exactly like a host
     // that never heard of naming, which is today's behaviour there.
     sessionNaming: {
+...shared.sessionNaming,
       available: false,
-      get: () => invoke('session-naming:get'),
       set: (value: unknown) => unwrapRemote(invoke('session-naming:set', { value })),
-      title: (sessionId: string, fallback: string) =>
-        invoke('session-naming:title', { sessionId, fallback }),
       rename: (sessionId: string, title: string) =>
         unwrapRemote(invoke('session-naming:rename', { sessionId, title })),
     },
     session: {
+...shared.session,
       // WHY: the Android-local router explicitly refuses these; a paired desktop uses its real admission owner.
-      handoff: {
-        begin: (conversationId: string, provider: 'claude' | 'native', create?: import('../shared/types').HandoffCreateParams) => invoke('handoff:begin', { conversationId, provider, create }),
-        status: (id: string) => invoke('handoff:status', { id }),
-        wait: (id: string) => invoke('handoff:wait', { id }),
-        retry: (id: string) => invoke('handoff:retry', { id }),
-        savedCopy: (id: string, consent: boolean) => invoke('handoff:saved-copy', { id, consent }),
-        force: (id: string, consent: boolean, expectedHolderId: string) => invoke('handoff:force', { id, consent, expectedHolderId }),
-        cancel: (id: string) => invoke('handoff:cancel', { id }),
-      },
+      handoff: shared.session.handoff,
       create: (opts: any) => invoke('session:create', withStartSize(opts)),   // the size it will keep: terminal-hidden-size.ts
       // The ONE way a conversation is filled (one-core R5-2; the host half is main/session-open.ts). Sends where this page got to (`have`,
       // and how far the terminal drew) and answers with a page or just the events it missed; the caller applies the answer and then
@@ -2225,8 +2217,6 @@ export function installShim(): void {
         ptyEarly.delete(sessionId);
         return invoke('session:unwatch', { sessionId });
       },
-      peerTitles: () => invoke('session:peer-titles') as Promise<Record<string, string>>,
-      stopWorkflow: (sessionId: string, name?: string) => invoke('session:workflow-stop', { sessionId, name }),
       // Hand a list of pushes (an open's `before` / `after`) to the same listeners a live push reaches.
       play: (pushes: Array<{ type: string; payload: unknown }>) => playPushes(pushes),
       // The host asks a PHONE to fill again by closing its connection (the reconnect fills everything), so this never fires here.
@@ -2235,33 +2225,10 @@ export function installShim(): void {
         const handler = addListener('session:refill', (p: { sessionId?: unknown }) => { if (typeof p?.sessionId === 'string') cb(p.sessionId); });
         return () => removeListener('session:refill', handler);
       },
-      destroy: (sessionId: string) => invoke('session:destroy', { sessionId }),
       list: () => takeEarlyList() ?? invoke('session:list'),
-      // includeOpen: also list the chats open right now, marked `open` (a page's chat list; the Resume list leaves them out).
-      browse: (opts?: { includeOpen?: boolean }) => invoke('session:browse', opts?.includeOpen ? { includeOpen: true } : undefined),
-      switch: (sessionId: string) => invoke('session:switch', { sessionId }),
       // Shape parity with preload (batch 2 §2). A phone or browser has no desktop window
       // whose selection main could cache, and the host ignores the channel anyway.
       noteSelected: (_sessionId: string | null) => {},
-      // Set a named flag on a past session (complete, priority; helpful retired).
-      setFlag: (sessionId: string, flag: string, value: boolean) =>
-        invoke('session:set-flag', { sessionId, flag, value }),
-      // The host's per-session answer lock (menu-answer-lock.ts, review F4).
-      menuLock: (sessionId: string, holder: string, action: 'acquire' | 'release'): Promise<boolean> =>
-        invoke('session:menu-lock', { sessionId, holder, action }),
-      // Toggle a custom user tag on a past session.
-      setTag: (sessionId: string, tagId: string, value: boolean) =>
-        invoke('session:set-tag', { sessionId, tagId, value }),
-      // Set the freeform note on a past session.
-      setNote: (sessionId: string, note: string) =>
-        invoke('session:set-note', { sessionId, note }),
-      // Read a session's applied tag ids + note (used by the in-session Tag chip).
-      getMeta: (sessionId: string) => invoke('session:get-meta', { sessionId }),
-      // Welcome back (design §3): implemented for SharedBridge parity, but the
-      // renderer's own gating (App.tsx, T4) never calls this off-desktop —
-      // remote browsers and Android don't show the Welcome back screen (S-phone).
-      reopenList: () => invoke('session:reopen-list'),
-      forgetReopen: (ids: string[]) => invoke('session:forget-reopen', { ids }),
       canSend: () => ws?.readyState === WebSocket.OPEN && connectionState === 'connected',
       sendInput: (sessionId: string, text: string, notice?: 'model-switch', sendId?: string) => (noteSendEpoch(sessionId, sendId), fire('session:input', { sessionId, text, notice, sendId })),
       queue: { action: (sessionId: string, action: import('../shared/conversation-queue-channel-types').ConversationQueueAction) => {
@@ -2306,12 +2273,7 @@ export function installShim(): void {
     // Tag registry CRUD (custom user-defined tags shared across sessions).
     // Args wrapped as objects to match this transport's handler read-shape
     // (preload passes them positionally — intentional, mirrors setFlag).
-    tags: {
-      list: () => invoke('tags:list'),
-      create: (label: string, color: string) => invoke('tags:create', { label, color }),
-      update: (id: string, patch: object) => invoke('tags:update', { id, patch }),
-      delete: (id: string) => invoke('tags:delete', { id }),
-    },
+    tags: shared.tags,
     on: {
       sessionCreated: (cb: Callback) => addListener('session:created', cb),
       sessionDestroyed: (cb: Callback) => addListener('session:destroyed', cb),
@@ -2373,35 +2335,10 @@ export function installShim(): void {
       transcriptEvent: (cb: (event: import('../shared/types').TranscriptEvent) => void) => addListener('transcript:event', cb),
       // Full chat state snapshot received from host on connect (remote browsers only).
     },
-    skills: {
-      list: () => invoke('skills:list'),
-      listMarketplace: (filters?: any) => invoke('skills:list-marketplace', filters),
-      search: (query: string) => invoke('skills:search', { query }),
-      install: (id: string) => invoke('skills:install', { id }, INSTALL),
-      uninstall: (id: string) => invoke('skills:uninstall', { id }),
-      getFavorites: () => invoke('skills:get-favorites'),
-      setFavorite: (id: string, favorited: boolean) => invoke('skills:set-favorite', { id, favorited }),
-      getChips: () => invoke('skills:get-chips'),
-      setChips: (chips: any[]) => invoke('skills:set-chips', { chips }),
-      publish: (id: string) => invoke('skills:publish', { id }),
-      getCuratedDefaults: () => invoke('skills:get-curated-defaults'),
-      getFeatured: () => invoke('skills:get-featured'),
-      // Phase 3b: update a plugin (re-installs at the same path)
-      update: (id: string) => invoke('skills:update', { id }, INSTALL),
-    },
-    commands: {
-      list: () => invoke('commands:list'),
-    },
+    skills: shared.skills,
+    commands: shared.commands,
     // Marketplace redesign Phase 3 — integrations namespace.
-    integrations: {
-      list: () => invoke('integrations:list'),
-      install: (slug: string) => invoke('integrations:install', { slug }),
-      uninstall: (slug: string) => invoke('integrations:uninstall', { slug }),
-      status: (slug: string) => invoke('integrations:status', { slug }),
-      configure: (slug: string, settings: Record<string, any>) =>
-        invoke('integrations:configure', { slug, settings }),
-      connect: (slug: string) => invoke('integrations:connect', { slug }),
-    },
+    integrations: shared.integrations,
     // Platform detection for renderer-level UI gating. Desktop returns the
     // raw string; Android wraps in {platform}. Normalize both here so callers
     // see a consistent union type.
@@ -2414,87 +2351,29 @@ export function installShim(): void {
       return 'linux'; // degenerate fallback; shouldn't hit in practice
     },
     // Phase 3: unified marketplace (packages map + per-entry config)
-    marketplace: {
-      getPackages: () => invoke('marketplace:get-packages'),
-      readComponent: (args: { pluginId: string; kind: 'skill' | 'command' | 'agent'; name: string }) =>
-        invoke('marketplace:read-component', args),
-    },
+    marketplace: shared.marketplace,
     // YouCoded account (device-code OAuth) — same shape as preload.ts. The
     // phone runs the same main-process handlers. The shim wraps args in objects; start/poll/updateProfile/setHandle/deleteAccount
     // return ApiResult. signedIn is a pure local read; user may lazily heal via
     // /auth/me; signOut best-effort revokes server-side. No ApiResult wrapper on those.
-    account: {
-      start: (): Promise<ApiResult<unknown>> => invoke('account:start'),
-      poll: (deviceCode: string): Promise<ApiResult<unknown>> =>
-        invoke('account:poll', { deviceCode }),
-      signedIn: (): Promise<boolean> => invoke('account:signed-in'),
-      user: (): Promise<MarketplaceUser | null> => invoke('account:user'),
-      // Force a /auth/me round-trip; returns the fresh profile or null (401-cleared).
-      refresh: (): Promise<MarketplaceUser | null> => invoke('account:refresh'),
-      signOut: (): Promise<void> => invoke('account:sign-out'),
-      signOutAll: (): Promise<ApiResult<unknown>> => invoke('account:sign-out-all'),
-      updateProfile: (displayName: string): Promise<ApiResult<unknown>> =>
-        invoke('account:update-profile', { displayName }),
-      setHandle: (handle: string): Promise<ApiResult<unknown>> =>
-        invoke('account:set-handle', { handle }),
-      deleteAccount: (): Promise<ApiResult<unknown>> => invoke('account:delete'),
-      // Export account data. On a remote browser the SAVE DIALOG opens on the
-      // HOST desktop (the file is written host-side) — a browser can't drive a
-      // native save dialog; acceptable pre-existing remote-host pattern.
-      exportData: (): Promise<unknown> => invoke('account:export'),
-    },
+    account: shared.account,
     // Social graph (accounts Phase 2) — friends / requests / blocks. Same shape
     // as preload.ts; args are object-wrapped. Every method returns ApiResult so the
     // renderer sees .status (404 unknown/blocked handle, 429 caps, 400 self-request).
     social: {
-      lookupHandle: (handle: string): Promise<ApiResult<unknown>> => invoke('social:lookup-handle', { handle }),
-      sendRequest: (handle: string): Promise<ApiResult<unknown>> => invoke('social:send-request', { handle }),
-      listRequests: (): Promise<ApiResult<unknown>> => invoke('social:list-requests'),
-      acceptRequest: (id: string): Promise<ApiResult<unknown>> => invoke('social:accept-request', { id }),
-      declineRequest: (id: string): Promise<ApiResult<unknown>> => invoke('social:decline-request', { id }),
-      cancelRequest: (id: string): Promise<ApiResult<unknown>> => invoke('social:cancel-request', { id }),
-      listFriends: (): Promise<ApiResult<unknown>> => invoke('social:list-friends'),
-      unfriend: (userId: string): Promise<ApiResult<unknown>> => invoke('social:unfriend', { userId }),
-      block: (userId: string): Promise<ApiResult<unknown>> => invoke('social:block', { userId }),
-      unblock: (userId: string): Promise<ApiResult<unknown>> => invoke('social:unblock', { userId }),
-      listBlocks: (): Promise<ApiResult<unknown>> => invoke('social:list-blocks'),
-      // Presence socket (Task 6). connect/disconnect/send resolve to { ok:true };
-      // events flow back via the 'social:presence-event' push (handleMessage below).
-      presenceConnect: (opts?: { hidden?: boolean }): Promise<{ ok: true }> => invoke('social:presence-connect', opts ?? {}),
-      presenceDisconnect: (): Promise<{ ok: true }> => invoke('social:presence-disconnect'),
-      // presenceSend returns an honest receipt: { ok:false, status:0, message }
-      // when the platform socket isn't connected (frame would silently drop).
-      presenceSend: (message: Record<string, unknown>): Promise<{ ok: true } | { ok: false; status: number; message: string }> =>
-        invoke('social:presence-send', { message }),
+...shared.social,
       onPresenceEvent: (cb: (ev: Record<string, unknown>) => void) => {
         const handler = addListener('social:presence-event', cb as Callback);
         return () => removeListener('social:presence-event', handler);
       },
     },
     // Marketplace write endpoints — same shape as preload.ts.
-    marketplaceApi: {
-      install: (pluginId: string): Promise<ApiResult<unknown>> =>
-        invoke('marketplace:install', { pluginId }, INSTALL),
-      likeTheme: (themeId: string): Promise<ApiResult<unknown>> =>
-        invoke('marketplace:theme:like', { themeId }),
-      // WHY flat: the host reads payload.plugin_id, not payload.input.plugin_id.
-      thumb: (input: { plugin_id: string; value: 'up' | 'down' | null }): Promise<ApiResult<unknown>> =>
-        invoke('marketplace:thumb', input),
-      // WHY the object wrapper: every shim call sends an OBJECT payload, and the
-      // Android arm reads `msg.payload.optString("plugin_id")`. A bare string
-      // makes `payload` not a JSON object, so Android reads an empty id and the
-      // thumb never lights up on a phone — silently, with no error either side.
-      myThumb: (pluginId: string): Promise<ApiResult<unknown>> =>
-        invoke('marketplace:thumb:get', { plugin_id: pluginId }),
-      comment: (input: { plugin_id: string; text: string }): Promise<ApiResult<unknown>> =>
-        invoke('marketplace:comment', input),
-      reportItem: (input: { item_kind: 'plugin' | 'theme'; item_id: string; reason?: string }): Promise<ApiResult<unknown>> =>
-        invoke('marketplace:report-item', input),
-    },
+    marketplaceApi: shared.marketplaceApi,
     // Phase 3: theme namespace (stub + marketplace endpoints) so the unified
     // Marketplace modal can reach theme install/uninstall/update on Android.
     // Only marketplace methods are exposed — native theme editor lives elsewhere.
     theme: {
+...shared.theme,
       list: () => invoke('theme:list').catch(() => []),
       readFile: (slug: string) => invoke('theme:read-file', { slug }).catch(() => null),
       writeFile: (slug: string, content: string) => invoke('theme:write-file', { slug, content }).catch(() => {}),
@@ -2507,13 +2386,7 @@ export function installShim(): void {
         return () => removeListener('theme:reload', handler);
       },
       marketplace: {
-        list: (filters?: any) => invoke('theme-marketplace:list', filters),
-        detail: (slug: string) => invoke('theme-marketplace:detail', { slug }),
-        install: (slug: string) => invoke('theme-marketplace:install', { slug }, INSTALL),
-        uninstall: (slug: string) => invoke('theme-marketplace:uninstall', { slug }),
-        update: (slug: string) => invoke('theme-marketplace:update', { slug }, INSTALL),
-        publish: (slug: string) => invoke('theme-marketplace:publish', { slug }),
-        generatePreview: (slug: string) => invoke('theme-marketplace:generate-preview', { slug }),
+...shared.theme.marketplace,
         // Publish-lifecycle: read-side APIs work on Android (registry fetch + gh PR lookup)
         // if gh is installed. If IPC itself fails, degrade to unknown so the UI shows the
         // same "couldn't verify" state as a gh auth failure rather than crashing.
@@ -2577,8 +2450,7 @@ export function installShim(): void {
       openPath: async () => '',
     },
     update: {
-      changelog: async (opts: { forceRefresh: boolean }) =>
-        invoke('update:changelog', opts),
+...shared.update,
       // Mirrors main-side IPC channels for parity (see tests/update-install-ipc.test.ts):
       //   'update:download'           — stub below (throws remote-unsupported)
       //   'update:cancel'             — stub below (returns { success: false })
@@ -2594,21 +2466,6 @@ export function installShim(): void {
         error: 'remote-unsupported' as const,
       }),
       getCachedDownload: async (_version: string) => null,
-      // Unlike download/launch, the channel is a HOST setting, not a local
-      // process — a paired desktop can answer both, so these go over the socket
-      // instead of stubbing. Android has no in-app updater and no branch for
-      // them, so it answers `{ok:false, unsupported:true}`; the About toggle is
-      // desktop-gated and never calls them there.
-      getBetaChannel: (): Promise<{ betaChannel: boolean | null; effective: boolean; unsupported?: true }> =>
-        invoke('update:get-beta-channel'),
-      setBetaChannel: (enabled: boolean): Promise<{ betaChannel: boolean | null; effective: boolean }> =>
-        invoke('update:set-beta-channel', { enabled }),
-      // Same reasoning as the beta channel: a HOST setting, so a paired phone reads and writes the
-      // computer's. Android's own backend answers {supported:false} (no in-app updater).
-      getAutoInstall: (): Promise<import('../shared/update-install-types').UpdateAutoInstallState> =>
-        invoke('update:get-auto-install'),
-      setAutoInstall: (enabled: boolean): Promise<import('../shared/update-install-types').UpdateAutoInstallState> =>
-        invoke('update:set-auto-install', { enabled }),
       // 'update:restart-to-update' installs and reopens THIS computer: never from a phone or a browser
       // (desktopOnly in the channel table), so this is a stub like launch.
       restartToUpdate: async () => ({ restarting: false }),
@@ -2620,21 +2477,14 @@ export function installShim(): void {
       },
     },
     remote: {
-      getConfig: () => invoke('remote:get-config'),
-      setPassword: (password: string) => invoke('remote:set-password', password),
-      setConfig: (updates: { enabled?: boolean }) =>
-        invoke('remote:set-config', updates),
-      detectTailscale: () => invoke('remote:detect-tailscale'),
-      getClientCount: () => invoke('remote:get-client-count'),
-      getStatus: () => invoke('remote:status'),
+...shared.remote,
       // No push channel over the socket yet: a remote client reads the state when it opens
       // the panel. Returning a no-op unsubscribe keeps the caller's cleanup honest.
       onStatus: () => () => {},
       // Renaming and unpairing are refused over this socket by design; list is read-only.
       devices: {
+...shared.remote.devices,
         list: () => invoke('remote:devices:list').then((r: { devices?: unknown[] }) => r?.devices ?? []),
-        rename: (deviceId: string, name: string) => invoke('remote:devices:rename', { deviceId, name }),
-        unpair: (deviceId: string) => invoke('remote:devices:unpair', { deviceId }),
       },
       broadcastAction: (action: any) => fire('ui:action', action),
       // Batch 2 (§6): Refresh on the may-be-behind strip, and App's report of how a round of fills went (the shim
@@ -2643,18 +2493,9 @@ export function installShim(): void {
       focus: () => hostFocusSessionId,
       reportFill: (report: { round?: number; failed?: number }) => reportFill(report),
     },
-    model: {
-      getPreference: () => invoke('model:get-preference'),
-      setPreference: (model: string) => invoke('model:set-preference', { model }),
-      // Returns the last-used model name from a JSONL transcript file.
-      readLastModel: (transcriptPath: string) => invoke('model:read-last', { transcriptPath }),
-    },
+    model: shared.model,
     appearance: {
-      get: () => invoke('appearance:get'),
-      set: (prefs: Record<string, any>) => invoke('appearance:set', prefs),
-      // Parity with preload.ts — theme favorites stored in appearance prefs.
-      favoriteTheme: (slug: string, favorited: boolean) =>
-        invoke('appearance:favorite-theme', { slug, favorited }),
+...shared.appearance,
       getFavoriteThemes: () => invoke('appearance:get-favorite-themes', {}),
       // WHY these are real now (Destin, 2026-09-11: the phone kept an old theme until it was
       // reloaded): a phone is one more window on the computer's appearance. A change here
@@ -2666,51 +2507,27 @@ export function installShim(): void {
         return () => removeListener('appearance:sync', handler);
       },
     },
-    defaults: {
-      get: () => invoke('defaults:get'),
-      set: (updates: Record<string, any>) => invoke('defaults:set', updates),
-    },
+    defaults: shared.defaults,
     // Anonymous analytics opt-out — mirror of preload.ts.
-    analytics: {
-      getOptIn: (): Promise<boolean> => invoke('analytics:get-opt-in'),
-      setOptIn: (enabled: boolean): Promise<void> =>
-        invoke('analytics:set-opt-in', { enabled }),
-    },
+    analytics: shared.analytics,
     // Parity with preload.ts — Preferences panel uses this over remote too
     settings: {
-      get: (field: string) => invoke('settings:get', { field }),
-      set: (field: string, value: unknown) => invoke('settings:set', { field, value }),
+...shared.settings,
       takeRepairNotice: (): Promise<{ backupPath: string } | null> => invoke('settings:repair-notice').catch(() => null), // open to a phone since card #11 a (deck C-1); an older computer refuses it, which reads as no notice
     },
-    modes: {
-      get: () => invoke('modes:get'),
-      set: (modes: Record<string, any>) => invoke('modes:set', modes),
-    },
+    modes: shared.modes,
     sync: {
-      getStatus: () => invoke('sync:get-status'),
-      getConfig: () => invoke('sync:get-config'),
-      setConfig: (updates: any) => invoke('sync:set-config', { updates }),
+...shared.sync,
       // Full sync can transfer megabytes across slow cellular — 10 min ceiling.
       force: () => invoke('sync:force', undefined, { timeoutMs: 10 * 60_000 }),
-      getLog: (lines?: number) => invoke('sync:get-log', { lines }),
-      dismissWarning: (warning: string) => invoke('sync:dismiss-warning', { warning }),
-      // V2: Per-instance backend management
-      addBackend: (instance: any) => invoke('sync:add-backend', instance),
-      removeBackend: (id: string) => invoke('sync:remove-backend', { id }),
-      updateBackend: (id: string, updates: any) => invoke('sync:update-backend', { id, updates }),
-      pushBackend: (id: string) => invoke('sync:push-backend', { id }),
-      openFolder: (id: string) => invoke('sync:open-folder', { id }),
       // Guided setup wizard
       setup: {
-        checkPrereqs: (backend: string) => invoke('sync:setup:check-prereqs', { backend }),
-        installRclone: () => invoke('sync:setup:install-rclone'),
-        checkGdrive: () => invoke('sync:setup:check-gdrive'),
+...shared.sync.setup,
         // OAuth waits on the user completing sign-in in a browser tab; Android
         // side has a 180s rclone wait, gh device flow can poll longer — give a
         // 4 min ceiling so the shim doesn't cut the kotlin timeout short.
         authGdrive: () => invoke('sync:setup:auth-gdrive', undefined, { timeoutMs: 4 * 60_000 }),
         authGithub: () => invoke('sync:setup:auth-github', undefined, { timeoutMs: 4 * 60_000 }),
-        createRepo: (repoName: string) => invoke('sync:setup:create-repo', { repoName }),
       },
     },
     // Cross-device sync spaces (spec 2026-07-03). Same shared shape as
@@ -2718,40 +2535,7 @@ export function installShim(): void {
     // browsers + Android (PITFALLS parity rule). onEvent returns an
     // unsubscribe function to match preload's shape.
     syncSpaces: {
-      status: () => invoke('syncspaces:status'),
-      enable: (enabled: boolean) => invoke('syncspaces:enable', { enabled }),
-      // Optional spaceId narrows to one space (Project View "Sync now"); omit for all.
-      // Resolves only when the sync has finished (it drives "Syncing…"), and a
-      // big upload or a slow link can take many minutes — each git step alone
-      // may run 5. The 30s default would report a working sync as failed.
-      syncNow: (spaceId?: string) => invoke('syncspaces:sync-now', { spaceId }, { timeoutMs: 30 * 60_000 }),
-      createProject: (name: string) => invoke('syncspaces:create-project', { name }),
-      // Spec §3 import: move an existing folder into ~/YouCoded/Projects/<name>.
-      // Shim wraps args in an object (the established convention).
-      importProject: (sourcePath: string, name: string) =>
-        invoke('syncspaces:import-project', { sourcePath, name }),
-      // Cross-device rename (display-name only) + stop-syncing (2026-07-12).
-      renameProject: (name: string, displayName: string) =>
-        invoke('syncspaces:rename-project', { name, displayName }),
-      stopProject: (name: string) => invoke('syncspaces:stop-project', { name }),
-      removeProject: (name: string) => invoke('syncspaces:remove-project', { name }),
-      // Synced project description (Task 3) — payload-object shape, matching
-      // preload's renameProject/setProjectDescription convention.
-      setProjectDescription: (name: string, description: string) =>
-        invoke('syncspaces:set-project-description', { name, description }),
-      // Conversation-lease takeover (Plan 2b Task 9). Same shape as preload for
-      // parity (PITFALLS rule) so a remote browser doesn't crash when the resume
-      // dialog calls leaseQuery. Remote-server routing lands in Task 11 — until
-      // then these reject/time out and the renderer resume gate degrades (proceeds
-      // with the resume, never hard-blocks — spec §3 never-block).
-      leaseQuery: (claudeSessionId: string) => invoke('syncspaces:lease-query', { claudeSessionId }),
-      leaseTakeover: (claudeSessionId: string) => invoke('syncspaces:lease-takeover', { claudeSessionId }),
-      leaseForce: (claudeSessionId: string) => invoke('syncspaces:lease-force', { claudeSessionId }),
-      // Device registry (Plan 2b spec §10a). Object-payload invoke over WS to
-      // match the shim's convention; routed by remote-server (Task 11).
-      listDevices: () => invoke('syncspaces:list-devices'),
-      renameDevice: (id: string, name: string) => invoke('syncspaces:rename-device', { id, name }),
-      removeDevice: (id: string) => invoke('syncspaces:remove-device', { id }),
+...shared.syncSpaces,
       onEvent: (cb: (e: unknown) => void) => {
         const handler: Callback = (e: any) => cb(e);
         addListener('syncspaces:event', handler);
@@ -2763,50 +2547,18 @@ export function installShim(): void {
     // The whole flow is main-process; the shim just relays requests + the
     // connect-done push. Token never crosses the WS (only status/login/error do).
     github: {
-      status: () => invoke('github:status'),
-      connectStart: () => invoke('github:connect-start'),
-      connectCancel: () => invoke('github:connect-cancel'),
-      installGh: () => invoke('github:install-gh'),
-      disconnect: () => invoke('github:disconnect'),
+...shared.github,
       onConnectDone: (cb: (payload: { ok: boolean; login?: string; error?: string }) => void) => {
         const handler: Callback = (p: any) => cb(p);
         addListener('github:connect-done', handler);
         return () => removeListener('github:connect-done', handler);
       },
     },
-    folders: {
-      list: () => invoke('folders:list'),
-      add: (folderPath: string, nickname?: string) => invoke('folders:add', { folderPath, nickname }),
-      remove: (folderPath: string) => invoke('folders:remove', { folderPath }),
-      rename: (folderPath: string, nickname: string) => invoke('folders:rename', { folderPath, nickname }),
-      setDescription: (folderPath: string, description: string) =>
-        invoke('folders:set-description', { folderPath, description }),
-    },
+    folders: shared.folders,
     artifacts: {
-      listSession: (sessionId: string, projectRoot: string) =>
-        invoke('artifacts:list-session', { sessionId, projectRoot }),
-      listProject: (projectId: string, opts?: { withCount?: boolean }) =>
-        invoke('artifacts:list-project', { projectId, opts }),
-      listAllFiles: (projectId: string, opts?: { force?: boolean }) =>
-        invoke('artifacts:list-all-files', { projectId, opts }),
-      // One folder, a page at a time (folder-listing.ts on the host). Its
-      // { ok:false, error } answers are DATA the Files tab words for the person
-      // (permission-denied, not-found…), so it is not in REJECT_ON_NOT_OK.
-      listFolder: (projectId: string, relDir: string, opts?: { sort?: 'name' | 'recent'; offset?: number; limit?: number; snapshot?: string; namesOnly?: boolean }) =>
-        invoke('artifacts:list-folder', { projectId, relDir, opts }),
-      // One tapped chat path, resolved on the host (remote-server.ts, same
-      // root gate as the other reads). Its { ok:false, error } answers are DATA
-      // the caller words for the person (not-found, not-allowed…), so this
-      // channel is deliberately NOT in REJECT_ON_NOT_OK. On the Android app the
-      // bridge answers not-implemented-on-mobile and the caller falls back. The host drops `sessionId` for this door (card #40).
-      resolvePath: (projectRoot: string, filePath: string, sessionId?: string) =>
-        invoke('artifacts:resolve-path', { projectRoot, path: filePath, sessionId }),
+...shared.artifacts,
       listProjectsIndex: (opts?: { withCounts?: boolean }) =>
         invoke('artifacts:list-projects-index', opts ?? {}),
-      // This transport sends an OBJECT payload, not positional args — `full`
-      // has to be spread in by name or it is dropped silently.
-      get: (projectRoot: string, artifactId: string, opts?: { full?: boolean }) =>
-        invoke('artifacts:get', { projectRoot, artifactId, full: opts?.full }),
       // Bridged by remote-server.ts since batch 3 (with the phone's smaller
       // preview ceiling — over it the host answers too-large with the size).
       // `opts.raw` (2026-12-21): when the host said at sign-in it can send a binary frame (`binaryFrames`), the bytes come back as a
@@ -2826,49 +2578,6 @@ export function installShim(): void {
         openAsDownload(url, typeof res.name === 'string' ? res.name : '');
         return { ...res, url };
       },
-      save: (projectRoot: string, projectId: string, projectName: string,
-             artifactId: string, content: string, sessionId: string,
-             opts?: { baseMtimeMs?: number; confirmed?: boolean }) =>
-        invoke('artifacts:save', { projectRoot, projectId, projectName, artifactId, content, sessionId, ...opts }),
-      // Fix: data-flow gap — renderer Tracker calls this on Write/Edit/MultiEdit
-      // transcript events so the central index is populated automatically on Android.
-      appendVersion: (projectRoot: string, sessionId: string, args: any) =>
-        invoke('artifacts:append-version', { projectRoot, sessionId, args }),
-      // Copy or move a picked file INTO the project folder — see
-      // artifacts/import-file.ts for the traversal/collision/protected-path policy.
-      importFile: (projectRoot: string, sourcePath: string, destDir: string,
-                   opts: {
-                     mode: 'move' | 'copy';
-                     onCollision: 'replace' | 'keep-both' | 'skip';
-                     // The colliding basenames the dialog NAMED to the user —
-                     // 'replace' is limited to these, so an undisclosed
-                     // collision can never be overwritten.
-                     disclosedCollisions?: string[];
-                   }) =>
-        invoke('artifacts:import-file', { projectRoot, sourcePath, destDir, opts }),
-      includeExternal: (projectRoot: string, absolutePath: string) =>
-        invoke('artifacts:include-external', { projectRoot, absolutePath }),
-      exclude: (projectRoot: string, canonicalPath: string) =>
-        invoke('artifacts:exclude', { projectRoot, canonicalPath }),
-      // Task 7.3: remove a project from the central index (files untouched)
-      deleteProject: (projectId: string, deleteSidecar: boolean) =>
-        invoke('artifacts:delete-project', { projectId, deleteSidecar }),
-      // Returns the subset of artifactIds whose underlying file is missing from
-      // disk. Android stub returns empty missingIds (existence check is desktop-only
-      // until Project View ships on mobile).
-      checkExistence: (projectRoot: string, artifactIds: string[]) =>
-        invoke('artifacts:check-existence', { projectRoot, artifactIds }),
-      rename: (projectRoot: string, artifactId: string, newName: string) =>
-        invoke('artifacts:rename', { projectRoot, artifactId, newName }),
-      // Remove a tracking RECORD from the sidecar (never the file on disk).
-      removeRecord: (projectRoot: string, artifactId: string) =>
-        invoke('artifacts:remove-record', { projectRoot, artifactId }),
-      watchProject: (projectRoot: string) =>
-        invoke('artifacts:watch-project', { projectRoot }),
-      unwatchProject: (projectRoot: string) =>
-        invoke('artifacts:unwatch-project', { projectRoot }),
-      searchContent: (projectRoot: string, query: string) =>
-        invoke('artifacts:search-content', { projectRoot, query }),
       onChanged: (cb: (event: any) => void) => {
         const handler: Callback = (evt: any) => cb(evt);
         addListener('artifacts:changed', handler);
@@ -2880,35 +2589,7 @@ export function installShim(): void {
     // build-design.md §1.6) — mirrors preload.ts's docComments namespace
     // exactly (core parity invariant: SAME shared window.claude shape).
     docComments: {
-      list: (filePath: string, projectRoot?: string) => invoke('docComments:list', { path: filePath, projectRoot }),
-      // `id` (F4, T5 review): mirrors preload.ts — the renderer mints the
-      // comment id, main uses it instead of minting its own.
-      add: (filePath: string, selector: unknown, text: string, author: string, projectRoot?: string, id?: string) =>
-        invoke('docComments:add', { path: filePath, selector, text, author, projectRoot, id }),
-      reply: (filePath: string, id: string, text: string, author: string, projectRoot?: string) =>
-        invoke('docComments:reply', { path: filePath, id, text, author, projectRoot }),
-      resolve: (filePath: string, id: string, by: string, projectRoot?: string) =>
-        invoke('docComments:resolve', { path: filePath, id, by, projectRoot }),
-      reopen: (filePath: string, id: string, by: string, projectRoot?: string) =>
-        invoke('docComments:reopen', { path: filePath, id, by, projectRoot }),
-      move: (filePath: string, id: string, newSelector: unknown, projectRoot?: string) =>
-        invoke('docComments:move', { path: filePath, id, newSelector, projectRoot }),
-      // Edit/delete build (2026-09-28, design doc §"Edit and delete") —
-      // mirrors preload.ts exactly.
-      edit: (filePath: string, id: string, text: string, projectRoot?: string) =>
-        invoke('docComments:edit', { path: filePath, id, text, projectRoot }),
-      editReply: (filePath: string, id: string, replyId: string, text: string, projectRoot?: string) =>
-        invoke('docComments:edit-reply', { path: filePath, id, replyId, text, projectRoot }),
-      delete: (filePath: string, id: string, projectRoot?: string) =>
-        invoke('docComments:delete', { path: filePath, id, projectRoot }),
-      deleteReply: (filePath: string, id: string, replyId: string, projectRoot?: string) =>
-        invoke('docComments:delete-reply', { path: filePath, id, replyId, projectRoot }),
-      // REJECT_ON_NOT_OK below (new channels, no existing caller tolerates
-      // {ok:false} itself — review 1, F10): a failed watch must reach the
-      // caller's catch, never resolve as a value a comments pane could
-      // misread as "subscribed, no changes yet".
-      watch: (filePath: string, projectRoot?: string) => invoke('docComments:watch', { path: filePath, projectRoot }),
-      unwatch: (filePath: string, projectRoot?: string) => invoke('docComments:unwatch', { path: filePath, projectRoot }),
+...shared.docComments,
       // `projectRoot` (F3, T5 review): mirrors preload.ts's onChanged shape.
       onChanged: (cb: (evt: { path: string; projectRoot?: string }) => void) => {
         const handler: Callback = (evt: any) => cb(evt);
@@ -2917,20 +2598,7 @@ export function installShim(): void {
       },
     },
     git: {
-      fileStatus: (projectRoot: string, relPath: string) =>
-        invoke('git:file-status', { projectRoot, relPath }),
-      fileReview: (projectRoot: string, relPath: string, opts?: { logSkip?: number }) =>
-        invoke('git:file-review', { projectRoot, relPath, ...opts }),
-      // prevPath (project-root-relative old name) is passed for the rename
-      // commit itself so pairing with -M can happen, same as preload.ts.
-      commitFileDiff: (projectRoot: string, sha: string, relPath: string, prevPath?: string) =>
-        invoke('git:commit-file-diff', { projectRoot, sha, relPath, prevPath }),
-      stage: (projectRoot: string, relPath: string) => invoke('git:stage', { projectRoot, relPath }),
-      unstage: (projectRoot: string, relPath: string) => invoke('git:unstage', { projectRoot, relPath }),
-      commit: (projectRoot: string, message: string, relPath?: string) => invoke('git:commit', { projectRoot, message, relPath }),
-      discard: (projectRoot: string, relPath: string) => invoke('git:discard', { projectRoot, relPath }),
-      watch: (projectRoot: string) => invoke('git:watch', { projectRoot }),
-      unwatch: (projectRoot: string) => invoke('git:unwatch', { projectRoot }),
+...shared.git,
       onChanged: (cb: (event: any) => void) => {
         const handler: Callback = (evt: any) => cb(evt);
         addListener('git:changed', handler);
@@ -2941,43 +2609,16 @@ export function installShim(): void {
     // call is refused ("Office isn't available via remote access yet.") — not a "not a function" crash.
     // No onUnsavedPrompt: the quit gate is the desktop window's own (unsaved-quit.ts). onChanged never fires (restore is refused).
     office: {
-      status: (projectRoot: string | null) => invoke('office:status', { projectRoot }),
-      create: (kind: string, projectRoot: string | null) => invoke('office:create', { kind, projectRoot }),
-      pick: () => invoke('office:pick'),
-      open: (filePath: string) => invoke('office:open', { path: filePath }),
-      invoke: (token: string, cmd: string, args: unknown) => invoke('office:invoke', { token, cmd, args }),
-      close: (token: string) => invoke('office:close', { token }),
-      versions: (filePath: string) => invoke('office:versions', { path: filePath }),
-      restore: (filePath: string, versionId: string) => invoke('office:restore', { path: filePath, versionId }),
+...shared.office,
       onChanged: (cb: (p: { path: string; token: string }) => void) => { const h: Callback = (p: any) => cb(p); addListener('office:changed', h); return () => removeListener('office:changed', h); },
-      saveCopy: (token: string, mode: string, data?: string | Uint8Array | ArrayBuffer) => invoke('office:save-copy', { token, mode, data }),
-      // Office Home's row actions (card #143): refused like the rest.
-      rename: (filePath: string, newName: string) => invoke('office:rename', { path: filePath, newName }),
-      duplicate: (filePath: string) => invoke('office:duplicate', { path: filePath }),
-      forgetRecent: (filePath: string) => invoke('office:forget-recent', { path: filePath }),
     },
     // Project View IPC — sibling to artifacts. Object-payload invoke style
     // mirrors the artifacts namespace above; the literal 'project:*' channel
     // strings are required by the IPC parity test.
-    project: {
-      listConversations: (projectPath: string) =>
-        invoke('project:list-conversations', { projectPath }),
-      repoInfo: (projectPath: string) =>
-        invoke('project:repo-info', { projectPath }),
-      listContext: (projectPath: string) =>
-        invoke('project:list-context', { projectPath }),
-      readContextFile: (projectPath: string, absolutePath: string) =>
-        invoke('project:read-context-file', { projectPath, absolutePath }),
-      writeContextFile: (projectPath: string, absolutePath: string, content: string) =>
-        invoke('project:write-context-file', { projectPath, absolutePath, content }),
-    },
+    project: shared.project,
     // Session references. Object payloads, like project.* above — the remote
     // server reads named fields off `payload`, never positional arguments.
-    chatsearch: {
-      resolve: (shortIds: string[]) => invoke('chatsearch:resolve', { shortIds }),
-      read: (req: { provider: string; id: string; before?: number; projectSlug?: string }) =>
-        invoke('chatsearch:read', req),
-    },
+    chatsearch: shared.chatsearch,
     // Voice typing — the PHONE's half of window.claude.voice.
     //
     // Written as a plain, unconditional `voice: {` rather than a conditional
@@ -3059,33 +2700,7 @@ export function installShim(): void {
     // WHY: remote-browser users (and Android WebView) load remote-shim instead
     // of preload.ts. Without this, DevelopmentPopup crashes when it calls
     // window.claude.dev.logTail (parity invariant from PITFALLS.md).
-    dev: {
-      logTail: (maxLines: number) =>
-        invoke('dev:log-tail', maxLines),
-      diagnostics: (): Promise<string> =>
-        invoke('dev:diagnostics') as Promise<string>,
-      summarizeIssue: (args: { kind: 'bug' | 'feature'; description: string; log?: string }) =>
-        invoke('dev:summarize-issue', args),
-      submitIssue: (args: { kind: 'bug' | 'feature'; title: string; summary: string; description: string; log?: string; label: 'bug' | 'enhancement' }) =>
-        invoke('dev:submit-issue', args),
-      openSessionIn: (args: { cwd: string; initialInput?: string }) =>
-        invoke('dev:open-session-in', args),
-      // WHY these are here even though the server has no handler for them
-      // (code review C6): this namespace is HAND-BUILT, so a member that is
-      // merely absent is `undefined`, and calling it throws
-      // "window.claude.dev.setupWorkspace is not a function" — a raw JavaScript
-      // error shown to a phone user as the explanation for why setup failed.
-      // Routing them through invoke() means the server answers `unsupported`,
-      // the shim rejects with `remote-unsupported: dev:setup-workspace`, and
-      // plainMessage turns that into "Developer tools isn't available via remote
-      // access yet." Desktop-only has to be a REFUSAL, not an omission.
-      setupWorkspace: () =>
-        invoke('dev:setup-workspace'),
-      setupStatus: () =>
-        invoke('dev:setup-status'),
-      clearSetupStatus: () =>
-        invoke('dev:setup-clear'),
-    },
+    dev: shared.dev,
     // First-run is the device's own setup. A browser reaching a computer never runs it: COMPLETE, so the renderer
     // never enters first-run mode. WHY the Android app's own page does (2026-10-14, Android clean rebuild): its
     // backend runs on the phone, so signing in to Claude there IS this device's setup — the same channels a window uses.
@@ -3130,9 +2745,6 @@ export function installShim(): void {
     },
     off: (channel: string, handler: Callback) => removeListener(channel, handler),
     getFavorites: () => invoke('favorites:get'),
-    setFavorites: (favorites: string[]) => invoke('favorites:set', favorites),
-    getIncognito: () => invoke('game:getIncognito'),
-    setIncognito: (incognito: boolean) => invoke('game:setIncognito', incognito),
     // Zoom — when connected to a remote desktop, delegate to the desktop's
     // Electron zoom. On local Android/browser, use CSS transform as fallback.
     zoom: (() => {
@@ -3281,26 +2893,10 @@ export function installShim(): void {
     // Browser's card the computer publishes (PhoneBrowserAskCard, card #205).
     // No pushes reach a phone, so the listeners never fire.
     browser: {
-      state: (sessionId: string) => invoke('browser:state', { sessionId }),
-      info: () => invoke('browser:info'),
-      watch: (sessionId: string) => invoke('browser:watch', { sessionId }),
-      unwatch: (sessionId: string) => invoke('browser:unwatch', { sessionId }),
+...shared.browser,
       ackFrame: (_sessionId: string) => { /* no pictures reach a phone */ },
-      answer: (sessionId: string, promptId: string, answer: string) => invoke('browser:answer', { sessionId, promptId, answer }),
-      openWindowForHandoff: (sessionId: string) => invoke('browser:open-window-for-handoff', { sessionId }),
-      setShowWindow: (show: boolean) => invoke('browser:set-show-window', { show }),
-      updateSettings: (patch: Record<string, unknown>) => invoke('browser:update-settings', patch),
-      removeSite: (host: string, form?: boolean) => invoke('browser:remove-site', { host, form }),
-      clearSignins: () => invoke('browser:clear-signins'),
-      stop: () => invoke('browser:stop'),
-      closeSession: (sessionId: string) => invoke('browser:close-session', { sessionId }),
-      download: () => invoke('browser:download'),
-      cancelDownload: () => invoke('browser:cancel-download'),
-      checkMyChrome: () => invoke('browser:check-my-chrome'),
-      open: (req: Record<string, unknown>) => invoke('browser:open', req),
       input: (_sessionId: string, _event: unknown) => { /* no browser page reaches a phone */ },
       viewSize: (_sessionId: string, _width: number, _height: number) => { /* no browser page reaches a phone */ },
-      selection: (sessionId: string) => invoke('browser:selection', { sessionId }),
       onState: (_cb: (state: any) => void) => () => {},
       onFrame: (_cb: (frame: any) => void) => () => {},
       onInfoChanged: (_cb: () => void) => () => {},
@@ -3308,9 +2904,7 @@ export function installShim(): void {
     // GPU / performance preference — mirrors preload.ts performance namespace.
     // multiGpuDetected: false in the response means the UI section stays hidden.
     performance: {
-      get: () => invoke('performance:get-config'),
-      set: (preferPowerSaving: boolean) =>
-        invoke('performance:set-config', { preferPowerSaving }),
+...shared.performance,
       // WHY a fixed answer, not invoke: a phone or remote browser draws with its own graphics chip, and the host's
       // answer is about the host's screen. The Reduce visual effects offer never shows here (deck D-4).
       drawing: async (_opts?: { claim?: boolean }) => ({ withoutGpu: false, claimed: false }),
@@ -3318,57 +2912,18 @@ export function installShim(): void {
     },
     // WHY: named 'app:restart' (not 'performance:restart') so any future
     // restart-required setting can reuse this single generic channel.
-    app: {
-      restart: () => invoke('app:restart'),
-    },
+    app: shared.app,
     // Native capability comes from the host handshake, including Android's own backend.
     native: {
-      get supported(): boolean { return (window as any).claude?.capabilities?.nativeSessions === true; }, // WHY a getter (R6-1): the host's handshake says whether a phone may drive a native session; it arrives after this object is built
-      // Object payloads match how remote-server.ts's WS cases read them
-      // (payload.sessionId / payload.text / payload.binding).
-      startupAction: (sessionId: string, attemptId: string, action: 'retry' | 'continue') => invoke('native:startup-action', { sessionId, attemptId, action }),
+...shared.native,
+      get supported(): boolean { return (window as any).claude?.capabilities?.nativeSessions === true; },
       // M1: invoke — returns {status,reason} so remote UI matches desktop
       send: (sessionId: string, text: string, attachments?: string[], sendId?: string) => (noteSendEpoch(sessionId, sendId), invoke('native:send', { sessionId, text, attachments, sendId })),
-      // Task 11: cancel/edit a queued message — request/response (mirrors preload.ts).
-      queueRemove: (sessionId: string, queueId: string) => invoke('native:queue-remove', { sessionId, queueId }),
-      queueSendNow: (sessionId: string, queueId: string) => invoke('native:queue-send-now', { sessionId, queueId }),
       // Fire-and-forget: no response expected
       interrupt: (sessionId: string) => fire('native:interrupt', { sessionId }),
       // Fire-and-forget like interrupt above — the stalled card needs no answer.
       retry: (sessionId: string) => fire('native:retry', { sessionId }),
       continueTurn: (sessionId: string) => fire('native:continue-turn', { sessionId }),
-      // Request/response (mirrors preload.ts) — the remote UI needs the same
-      // {ok, reason} so a refused compaction explains itself over remote too.
-      // WHY the long wait, like Claude Code's own /compact: the answer comes when the compaction is DONE, which can take minutes (Antigravity:
-      // up to ten); at the usual 30 s a phone called a working one failed.
-      compact: (sessionId: string, focus?: string) => invoke('native:compact', { sessionId, focus }, { timeoutMs: COMPACT_CONTROL_TIMEOUT_MS }),
-      clear: (sessionId: string) => invoke('native:clear', { sessionId }),
-      invokeSkill: (sessionId: string, skill: string, args?: string) => invoke('native:invoke-skill', { sessionId, skill, args }),
-      setBinding: (sessionId: string, binding: unknown) => invoke('native:set-binding', { sessionId, binding }),
-      switchModel: (sessionId: string, binding: unknown, summarize?: boolean) => invoke('native:switch-model', { sessionId, binding, summarize }),
-      setContextSize: (sessionId: string, mode: unknown, summarize?: boolean) => invoke('native:set-context-size', { sessionId, mode, summarize }),
-      setEffort: (sessionId: string, effort: unknown) => invoke('native:set-effort', { sessionId, effort }),
-      setPermissionMode: (sessionId: string, mode: string) => invoke('native:set-permission-mode', { sessionId, mode }),
-      getPermissionMode: (sessionId: string) => invoke('native:get-permission-mode', { sessionId }),
-      getContextPreferences: () => invoke('native:get-context-preferences'),
-      setContextPreferences: (patch: unknown) => invoke('native:set-context-preferences', { patch }),
-      getStepGuard: () => invoke('native:get-step-guard'),
-      setStepGuard: (value: number | null) => invoke('native:set-step-guard', { value }),
-      sessionsList: () => invoke('native:sessions-list'),
-      // G-1: NOT gated on `supported` — a phone must be able to Stop a command
-      // running on the DESKTOP, whose runtime is the one that owns it.
-      killShell: (sessionId: string, shellId: string) => invoke('native:kill-shell', { sessionId, shellId }),
-      // admin-password design §2.5, contract R6: a paired phone or browser may
-      // answer the password card too — NOT gated on `supported`, same as
-      // killShell above. `password` is never logged or echoed on this hop
-      // either; it rides straight inside the WS frame to remote-server.ts.
-      submitAdminPassword: (requestId: string, password: string) =>
-        invoke('native:submit-admin-password', { requestId, password }),
-      // One file's text for the session-context panel. NOT gated on `supported`,
-      // for the same reason killShell is not: the desktop owns the session and
-      // its files, and a phone looking at that chat must be able to read them.
-      sessionContextText: (sessionId: string, kind: 'project' | 'user' | 'skill', id?: string) =>
-        invoke('native:session-context-text', { sessionId, kind, id }),
       onSessionContext: (cb: (e: unknown) => void) => {
         const handler: Callback = (payload: any) => cb(payload);
         addListener('native:session-context', handler);
@@ -3389,15 +2944,8 @@ export function installShim(): void {
     // payload (remote-server reads `payload` directly); remove/test read
     // payload.id; set-key reads payload.id + payload.key.
     providers: {
-      list: () => invoke('provider:list'),
-      upsert: (config: unknown) => invoke('provider:upsert', config),
-      remove: (id: string) => invoke('provider:remove', { id }),
+...shared.providers,
       test: (id: string, key?: string) => invoke('provider:test', key === undefined ? { id } : { id, key }),
-      setKey: (id: string, key: string) => invoke('provider:set-key', { id, key }),
-      catalog: (opts?: { antigravity?: boolean }) => invoke('provider:catalog', opts),
-      services: () => invoke('provider:services'),
-      refreshCatalog: () => invoke('provider:refresh-catalog'),
-      agySkillsStatus: () => invoke('provider:agy-skills-status'),
       refreshAgyUsage: () => invoke('provider:agy-refresh-usage', undefined, { timeoutMs: 2 * 60_000 }), // a phone is answered at once inside the minute (last numbers); otherwise a running or fresh read, up to 30 s
     },
     // WHY a host-derived getter: Android's own backend supports ChatGPT sign-in.
@@ -3422,25 +2970,17 @@ export function installShim(): void {
     // Antigravity's own Google sign-in. A visiting phone may read the status (a fresh ask at most once a minute); the verbs answer false: the
     // page opens on the computer, so its cards say to sign in there. The invokes exist for parity.
     antigravity: {
-      status: (opts?: { refresh?: boolean }) => invoke('antigravity:status', opts),
+...shared.antigravity,
       signIn: () => invoke('antigravity:sign-in'),
       cancelSignIn: () => invoke('antigravity:cancel-sign-in'),
       signOut: () => invoke('antigravity:sign-out'),
-      install: (opts?: { noticeAccepted?: boolean }) => invoke('antigravity:install', opts),
-      pluginStatus: () => invoke('antigravity:plugin-status'),
-      installPlugin: () => invoke('antigravity:plugin-install'),
-      removePlugin: () => invoke('antigravity:plugin-remove'),
     },
     // Claude Code's live sign-in (2026-09-09). Real over the wire: remote-server
     // answers from the DESKTOP's probe, which is the machine the session
     // actually runs on. A browser has no `claude` binary of its own, so asking
     // locally would be meaningless.
     claudeCode: {
-      status: (opts?: { refresh?: boolean }) => invoke('claude-code:status', opts),
-      // Installs on the DESKTOP: the table entry (main/ipc/claude-code.ts) runs the installer
-      // for a phone too. A failure or refusal answers {ok:false}, which REJECT_ON_NOT_OK turns
-      // into an error the Settings card shows.
-      install: () => invoke('claude-code:install'),
+...shared.claudeCode,
       // Card #236: refused over remote access (a visiting phone answers false; the card tells
       // people to sign in from the host computer). Invokes exist for parity.
       signIn: () => invoke('claude-code:sign-in'),
@@ -3448,17 +2988,10 @@ export function installShim(): void {
     },
     // Card #236: the computer's own connection check. Refused to a visiting phone (main/ipc/network.ts
     // says why); the Android app's own screen, the backend's owner, gets the real answer.
-    network: {
-      check: () => invoke('network:check'),
-    },
+    network: shared.network,
     // WebSearch providers (Phase 2 Plan B) — WS transport. Object payloads match
     // remote-server's WS case reads (payload.backend / payload.key).
-    search: {
-      list: () => invoke('search:list'),
-      setKey: (backend: string, key: string) => invoke('search:set-key', { backend, key }),
-      removeKey: (backend: string) => invoke('search:remove-key', { backend }),
-      test: (backend: string, key: string) => invoke('search:test', { backend, key }),
-    },
+    search: shared.search,
     // Remembered "Always allow" rules (Settings → Permissions, M5 2a) — WS
     // transport. Object payloads match remote-server's WS case reads
     // (payload.slug / payload.rule); the desktop preload passes the same values
@@ -3466,58 +2999,23 @@ export function installShim(): void {
     // is the one a phone over remote access actually uses.
     // Object payload (this transport's convention) — remote-server.ts reads
     // payload.filePath / payload.maxBytes. Same clamp + deny list as desktop.
-    fs: {
-      readHead: (filePath: string, maxBytes?: number) => invoke('fs:read-head', { filePath, maxBytes }),
-    },
+    fs: shared.fs,
     // Games arcade scores (spec §6.1). Object payload (this transport's
     // convention) — remote-server.ts reads payload.game / payload.score.
-    arcade: {
-      status: () => invoke('arcade:status'),
-      leaderboard: (game: string) => invoke('arcade:leaderboard', { game }),
-      submitScore: (game: string, score: number) => invoke('arcade:submit-score', { game, score }),
-      // Head-to-head records. `game` is optional; the far side reads
-      // payload.game and treats an absent one as "every game".
-      records: (game?: string) => invoke('arcade:records', { game }),
-      // A one-time pass to join a two-player room (2026-11-09 final review F-3).
-      roomTicket: (game: string, room: string) => invoke('arcade:room-ticket', { game, room }),
-    },
-    permissions: {
-      list: () => invoke('permissions:list'),
-      remove: (slug: string, rule: unknown) => invoke('permissions:remove', { slug, rule }),
-      removeProject: (slug: string) => invoke('permissions:remove-project', { slug }),
-    },
+    arcade: shared.arcade,
+    permissions: shared.permissions,
     // Specialists 1c (Task 8) — object payloads, matching every other remote-
     // shim namespace above (permissions, search) — preload takes positional
     // args instead, same split as those.
     specialists: {
+...shared.specialists,
       list: (opts?: { cwd?: string; ensurePersonalFolder?: boolean }) => invoke('specialists:list', opts ?? {}),
-      getDelegatedModels: () => invoke('specialists:delegated-get'),
-      setDelegatedModel: (tier: 'budget' | 'frontier', binding: { providerId: string; modelId: string } | null) =>
-        invoke('specialists:delegated-set', { tier, binding }),
-      steer: (sessionId: string, childId: string, text: string) => invoke('specialists:steer', { sessionId, childId, text }),
-      interrupt: (sessionId: string, childId: string) => invoke('specialists:interrupt', { sessionId, childId }),
     },
     // Local llama.cpp engine (Plan B). Server pushes engine:install-progress /
     // engine:status-changed via the WS dispatcher; subscriptions return an
     // unsubscribe, matching provider/dev patterns above.
     engine: {
-      status: () => invoke('engine:status'),
-      install: () => invoke('engine:install'),
-      restart: () => invoke('engine:restart'),
-      // Plan C context-length knob. Object payload matches remote-server's
-      // WS case read (payload.contextSize).
-      setContext: (contextSize: number) => invoke('engine:set-context', { contextSize }),
-      // Every engine-wide setting in one write. The payload IS the patch —
-      // remote-server reads the whole object, not a named field.
-      setConfig: (patch: { contextSize?: number; speed?: { speculative?: boolean; compressCache?: boolean } }) =>
-        invoke('engine:set-config', patch),
-      // Opens a plain-shell session on the HOST machine and types the command
-      // onto its prompt (never runs it). The remote client selects the returned
-      // session the same way the desktop renderer does — through the
-      // session:created broadcast that follows.
-      runInTerminal: (command: string) => invoke('engine:run-in-terminal', { command }) as Promise<{ sessionId: string }>,
-      // Object payload matches remote-server's WS case read (payload.backend).
-      prereqs: (backend: string) => invoke('engine:prereqs', { backend }),
+...shared.engine,
       onInstallProgress: (cb: (p: unknown) => void) => {
         const handler: Callback = (payload: any) => cb(payload);
         addListener('engine:install-progress', handler);
@@ -3528,37 +3026,13 @@ export function installShim(): void {
         addListener('engine:status-changed', handler);
         return () => removeListener('engine:status-changed', handler);
       },
-      models: () => invoke('engine:models'),
     },
     // Model manager (Plan C) — WS transport. Positional-ish payloads match how
     // remote-server.ts's WS cases read them (payload.query / payload.repo /
     // payload.quant / payload.downloadId / payload.id / payload.backend). The
     // server pushes models:download-progress via the WS dispatcher above.
     models: {
-      curated: () => invoke('models:curated'),
-      search: (query: string) => invoke('models:search', { query }),
-      quants: (repo: string) => invoke('models:quants', { repo }),
-      download: (repo: string, quant: unknown) => invoke('models:download', { repo, quant }),
-      downloadCancel: (downloadId: string) => invoke('models:download-cancel', { downloadId }),
-      delete: (id: string, shownFiles?: string[]) => invoke('models:delete', { id, shownFiles }),
-      installed: () => invoke('models:installed'),
-      resume: (modelId: string) => invoke('models:resume', { modelId }),
-      // Per-model settings + vision (2026-09-05). Object payloads, matching how
-      // remote-server's WS cases read them (payload.modelId / payload.patch).
-      // These read and write the HOST machine's engine — the remote browser is
-      // only a window onto it — so the answers are the same ones the desktop
-      // window gets.
-      settings: (modelId: string) => invoke('models:settings', { modelId }),
-      setSettings: (modelId: string, patch: unknown) => invoke('models:set-settings', { modelId, patch }),
-      addVision: (modelId: string) => invoke('models:add-vision', { modelId }) as Promise<{ downloadId: string }>,
-      folders: (probe?: boolean) => invoke('models:folders', { probe }),
-      addFolder: (path: string) => invoke('models:add-folder', { path }),
-      removeFolder: (path: string) => invoke('models:remove-folder', { path }),
-      setDownloadFolder: (path: string | null) => invoke('models:set-download-folder', { path }),
-      detectEndpoints: () => invoke('endpoints:detect'),
-      setBackend: (backend: string) => invoke('engine:set-backend', { backend }),
-      memoryCheck: (modelId: string) => invoke('models:memory-check', { modelId }),
-      load: (modelId: string, sessionId?: string) => invoke('models:load', { modelId, sessionId }),
+...shared.models,
       onDownloadProgress: (cb: (p: unknown) => void) => {
         const handler: Callback = (payload: any) => cb(payload);
         addListener('models:download-progress', handler);

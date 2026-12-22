@@ -6,6 +6,7 @@ import path from 'path';
 // local `readSource` name below is this file's own long-standing wrapper.
 import { readSource as readSourceFile } from './helpers/guard-scope';
 import { PAGE_SOCKET_CHANNELS, PAGE_VIDEO_CHANNELS } from '../src/shared/pages-types';
+import { bridgeSource } from './helpers/bridge-source';
 
 // This test verifies that IPC channel constants in preload.ts match shared/backend-contract.ts.
 // Preload can't import from shared/types due to Electron sandbox restrictions,
@@ -47,10 +48,6 @@ function ipcConstants(source: string, decl: RegExp): Map<string, string> {
   return out;
 }
 
-// WHY (2026-09-29 one-core R2): this file used to carry two baselines of measured drift
-// (52 names only preload had, 15 only the shared list had). preload's list is now GENERATED from
-// shared/backend-contract.ts (scripts/generate-preload-channels.mjs), so both maps are equal by
-// construction and the baselines are gone — any difference at all is a failure.
 // WHY (2026-09-30 one-core R3-6): provider, chatgpt, openrouter, claude-code, search, engine and models
 // channels are ONE channel-table entry each (main/ipc/<file>.ts), served to windows and phones by one body.
 // Pinned for each: the entry exists, no hand-written ipcMain.handle is left in ipc-handlers.ts, and no
@@ -68,7 +65,7 @@ function expectTableEntry(file: string, konst: string, channel: string): void {
 // parity checks that used to sit beside these are gone. Comments below that still name SessionService.kt or
 // Android stubs describe that retired app.
 describe('IPC channel consistency', () => {
-  const preloadSource = readSource('src', 'main', 'preload.ts');
+  const preloadSource = bridgeSource('preload');
   const typesSource = readSource('src', 'shared', 'backend-contract.ts');
   const preloadIpc = ipcConstants(preloadSource, /const IPC\s*=\s*\{([\s\S]*?)\n\} as const;/);
   const typesIpc = ipcConstants(typesSource, /export const IPC\s*=\s*\{([\s\S]*?)\n\} as const;/);
@@ -77,7 +74,7 @@ describe('IPC channel consistency', () => {
     const host = readSource('src', 'main', 'remote-server.ts');
     // WHY (2026-09-30 one-core R3-5): both desktop doors now serve handoff:* from ONE table entry each.
     const entries = readSource('src', 'main', 'ipc', 'handoff.ts');
-    const shim = readSource('src', 'renderer', 'remote-shim.ts');
+    const shim = bridgeSource('shim');
     for (const [name, action] of Object.entries({ HANDOFF_BEGIN: 'begin', HANDOFF_STATUS: 'status',
       HANDOFF_WAIT: 'wait', HANDOFF_RETRY: 'retry', HANDOFF_SAVED_COPY: 'saved-copy', HANDOFF_FORCE: 'force',
       HANDOFF_CANCEL: 'cancel' })) {
@@ -88,30 +85,6 @@ describe('IPC channel consistency', () => {
       expect(host).not.toContain(`case '${channel}':`);
       expect(shim).toContain(`invoke('${channel}'`);
     }
-  });
-
-  // Without this, every assertion below passes vacuously the moment one of the
-  // two extractions stops matching — which has happened here before.
-  test('both IPC maps were actually parsed', () => {
-    expect(preloadIpc.size).toBeGreaterThan(250);
-    expect(typesIpc.size).toBeGreaterThan(250);
-    expect(preloadIpc.get('BUDDY_SHOW')).toBe('buddy:show');
-    expect(typesIpc.get('BUDDY_SHOW')).toBe('buddy:show');
-  });
-
-  test('a constant in both maps has the same channel string in both', () => {
-    const mismatched = [...preloadIpc]
-      .filter(([name, value]) => typesIpc.has(name) && typesIpc.get(name) !== value)
-      .map(([name, value]) => `${name}: preload '${value}' vs types '${typesIpc.get(name)}'`);
-    expect(mismatched).toEqual([]);
-  });
-
-  test('no constant is added to one map and forgotten in the other', () => {
-    const preloadOnly = [...preloadIpc.keys()].filter((n) => !typesIpc.has(n)).sort();
-    const typesOnly = [...typesIpc.keys()].filter((n) => !preloadIpc.has(n)).sort();
-    // Compared as ARRAYS so a failure names the exact constant that drifted.
-    expect(preloadOnly, 'preload-only constant(s): add them to shared/backend-contract.ts and regenerate').toEqual([]);
-    expect(typesOnly, 'contract-only constant(s): run node scripts/generate-preload-channels.mjs').toEqual([]);
   });
 
   // Channel strings preload passes to ipcRenderer directly, without going
@@ -168,8 +141,8 @@ describe('dev:* channel parity', () => {
   // `undefined`, and calling it throws "…is not a function" — which a phone user then
   // reads as the explanation for why setup failed.
   it('a desktop-only dev channel is refused on remote, never merely missing', () => {
-    const preload = readSource('src', 'main', 'preload.ts');
-    const shim = readSource('src', 'renderer', 'remote-shim.ts');
+    const preload = bridgeSource('preload');
+    const shim = bridgeSource('shim');
     const unsupported = readSource('src', 'renderer', 'remote-unsupported.ts');
     for (const t of DESKTOP_ONLY) {
       expect(preload, `${t} must exist on desktop`).toContain(`'${t}'`);
@@ -182,12 +155,12 @@ describe('dev:* channel parity', () => {
   });
 
   it('all dev:* types are declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
+    const src = bridgeSource('preload');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
 
   it('all dev:* types are referenced in remote-shim.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
+    const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
 
@@ -207,8 +180,8 @@ describe('shell:open-external channel parity', () => {
   const readFrom = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
   it('is declared in preload.ts and invoked by remote-shim.ts', () => {
-    expect(readFrom('src', 'main', 'preload.ts')).toContain("'shell:open-external'");
-    expect(readFrom('src', 'renderer', 'remote-shim.ts')).toContain("invoke('shell:open-external'");
+    expect(bridgeSource('preload')).toContain("'shell:open-external'");
+    expect(bridgeSource('shim')).toContain("invoke('shell:open-external'");
   });
 
   it('every surface gates on the SCHEME, http/https only', () => {
@@ -230,11 +203,11 @@ describe('account:* channel parity', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
   it('all account:* types are declared in preload.ts', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
   it('all account:* types are referenced in remote-shim.ts', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
   it('all account:* types are served by the channel table (main/ipc/account.ts)', () => {
@@ -273,8 +246,8 @@ describe('browser:* channel parity', () => {
   const PHONE_ALLOWED = ['BROWSER_ANSWER'];
   it('each is a desktopOnly table entry (but the card answer), in preload and remote-shim', () => {
     const table = readSource('src', 'main', 'ipc', 'browser.ts');
-    const preload = readSource('src', 'main', 'preload.ts');
-    const shim = readSource('src', 'renderer', 'remote-shim.ts');
+    const preload = bridgeSource('preload');
+    const shim = bridgeSource('shim');
     for (const [, konst, channel] of REQUESTS) {
       if (PHONE_ALLOWED.includes(konst)) expect(table, `${channel}: must be answerable from a phone`).toMatch(new RegExp(`name: IPC\\.${konst}, kind: 'handle',\\n`));
       else expect(table, `${channel}: no desktopOnly entry`).toMatch(new RegExp(`name: IPC\\.${konst}, kind: '(handle|on)', desktopOnly: true`));
@@ -301,11 +274,11 @@ describe('social:* channel parity', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
   it('all social:* types are declared in preload.ts', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
   it('all social:* types are referenced in remote-shim.ts', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
   it('all social:* request types are served by one channel-table entry each, with no hand-written copy left', () => {
@@ -330,14 +303,14 @@ describe('native:retry channel parity', () => {
     expect(read('src', 'shared', 'backend-contract.ts')).toContain(`'${CHANNEL}'`);
   });
   it('is declared in preload.ts', () => {
-    expect(read('src', 'main', 'preload.ts')).toContain(`'${CHANNEL}'`);
+    expect(bridgeSource('preload')).toContain(`'${CHANNEL}'`);
   });
   // WHY (2026-09-30 one-core R3-5): one table entry serves both the computer's windows and a phone.
   it('is served by one channel-table entry (main/ipc/native.ts)', () => {
     expect(read('src', 'main', 'ipc', 'native.ts')).toContain('IPC.NATIVE_RETRY');
   });
   it('is referenced in remote-shim.ts', () => {
-    expect(read('src', 'renderer', 'remote-shim.ts')).toContain(`'${CHANNEL}'`);
+    expect(bridgeSource('shim')).toContain(`'${CHANNEL}'`);
   });
   it('has no leftover case in remote-server.ts (the table answers first)', () => {
     expect(read('src', 'main', 'remote-server.ts')).not.toContain(`case '${CHANNEL}'`);
@@ -352,11 +325,11 @@ describe('native:continue-turn channel parity', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
   it('is declared in shared/backend-contract.ts and preload.ts', () => {
     expect(read('src', 'shared', 'backend-contract.ts')).toContain(`'${CHANNEL}'`);
-    expect(read('src', 'main', 'preload.ts')).toContain(`'${CHANNEL}'`);
+    expect(bridgeSource('preload')).toContain(`'${CHANNEL}'`);
   });
   it('is served by one channel-table entry (main/ipc/native.ts) and referenced in remote-shim.ts', () => {
     expect(read('src', 'main', 'ipc', 'native.ts')).toContain('IPC.NATIVE_CONTINUE_TURN');
-    expect(read('src', 'renderer', 'remote-shim.ts')).toContain(`'${CHANNEL}'`);
+    expect(bridgeSource('shim')).toContain(`'${CHANNEL}'`);
     expect(read('src', 'main', 'remote-server.ts')).not.toContain(`case '${CHANNEL}'`);
   });
 });
@@ -375,10 +348,10 @@ describe('session:menu-lock channel parity', () => {
 
   it('is declared in shared/backend-contract.ts and preload.ts under the same constant', () => {
     expect(read('src', 'shared', 'backend-contract.ts')).toMatch(/SESSION_MENU_LOCK:\s*'session:menu-lock'/);
-    expect(read('src', 'main', 'preload.ts')).toMatch(/SESSION_MENU_LOCK:\s*'session:menu-lock'/);
+    expect(bridgeSource('preload')).toMatch(/SESSION_MENU_LOCK:\s*'session:menu-lock'/);
   });
   it('is invoked by preload.ts', () => {
-    expect(read('src', 'main', 'preload.ts')).toMatch(/ipcRenderer\.invoke\(IPC\.SESSION_MENU_LOCK\b/);
+    expect(bridgeSource('preload')).toMatch(/ipcRenderer\.invoke\(IPC\.SESSION_MENU_LOCK\b/);
   });
   // WHY (2026-09-30 one-core R3-4): one table entry serves both doors, so the ONE shared host lock is
   // asserted once, where the entry is (main/ipc/session.ts).
@@ -387,7 +360,7 @@ describe('session:menu-lock channel parity', () => {
     expect(read('src', 'main', 'remote-server.ts')).not.toContain("case 'session:menu-lock'");
   });
   it('is invoked by remote-shim.ts', () => {
-    expect(read('src', 'renderer', 'remote-shim.ts')).toContain(`invoke('${CHANNEL}'`);
+    expect(bridgeSource('shim')).toContain(`invoke('${CHANNEL}'`);
   });
 });
 
@@ -400,12 +373,12 @@ describe('update:changelog channel parity', () => {
   ];
 
   it('update:changelog type is declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
+    const src = bridgeSource('preload');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
 
   it('update:changelog type is referenced in remote-shim.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
+    const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
 
@@ -424,12 +397,12 @@ describe('analytics:* channel parity', () => {
   ];
 
   it('both analytics:* types are declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
+    const src = bridgeSource('preload');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
 
   it('both analytics:* types are referenced in remote-shim.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
+    const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
 
@@ -449,9 +422,9 @@ describe('system:back and system:notify-stack-state parity', () => {
   // Android clean rebuild (2026-10-14): the Kotlin side is now HostJsBridge.kt (the stack state arrives as a
   // host message; back is pushed to the page).
   const sites = {
-    'preload.ts': readSourceFile(path.join(__dirname, '../src/main/preload.ts')),
+    'preload.ts': bridgeSource('preload'),
     'types.ts': readSourceFile(path.join(__dirname, '../src/shared/backend-contract.ts')),
-    'remote-shim.ts': readSourceFile(path.join(__dirname, '../src/renderer/remote-shim.ts')),
+    'remote-shim.ts': bridgeSource('shim'),
     'HostJsBridge.kt': readSourceFile(path.join(__dirname, '../../app/src/main/kotlin/com/youcoded/app/bridge/HostJsBridge.kt')),
   };
   test.each(['system:notify-stack-state', 'system:back'])('%s appears in every file that carries it', (channel) => {
@@ -465,16 +438,14 @@ describe('performance:* and app:restart parity', () => {
   const channels = ['performance:get-config', 'performance:set-config', 'app:restart'];
 
   it('all three types are declared in preload.ts', () => {
-    const preload = readSourceFile(
-      path.join(__dirname, '../src/main/preload.ts'));
+    const preload = bridgeSource('preload');
     for (const ch of channels) {
       expect(preload, `${ch} missing from preload.ts`).toContain(`'${ch}'`);
     }
   });
 
   it('all three types are referenced in remote-shim.ts', () => {
-    const shim = readSourceFile(
-      path.join(__dirname, '../src/renderer/remote-shim.ts'));
+    const shim = bridgeSource('shim');
     for (const ch of channels) {
       expect(shim, `${ch} missing from remote-shim.ts`).toContain(`'${ch}'`);
     }
@@ -497,8 +468,8 @@ describe('artifact IPC parity', () => {
   const channels = Object.values(IPC).filter((v) => v.startsWith('artifacts:') && v !== 'artifacts:download');
 
   // Resolve paths relative to the desktop directory (where vitest is invoked from)
-  const preload = readSourceFile('src/main/preload.ts');
-  const shim = readSourceFile('src/renderer/remote-shim.ts');
+  const preload = bridgeSource('preload');
+  const shim = bridgeSource('shim');
 
   for (const channel of channels) {
     it(`channel ${channel} is referenced in preload.ts`, () => {
@@ -529,11 +500,11 @@ describe('project:* channel parity', () => {
   const NEW_TYPES = ['project:list-conversations', 'project:repo-info', 'project:list-context', 'project:read-context-file', 'project:write-context-file'];
 
   it('declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
+    const src = bridgeSource('preload');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
   it('referenced in remote-shim.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
+    const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
   // WHY (2026-09-30 one-core R3-7): one table entry each (main/ipc/project.ts).
@@ -550,11 +521,11 @@ describe('chatsearch:* channel parity', () => {
   const NEW_TYPES = ['chatsearch:resolve', 'chatsearch:read'];
 
   it('declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
+    const src = bridgeSource('preload');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
   it('referenced in remote-shim.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
+    const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
   });
   // WHY (2026-09-30 one-core R3-7): one table entry each (main/ipc/chatsearch.ts), served to windows and phones.
@@ -590,8 +561,8 @@ describe('syncspaces:* channel parity (desktop surfaces)', () => {
     ['syncspaces:rename-device', 'IPC.SYNC_SPACES_RENAME_DEVICE'],
     ['syncspaces:remove-device', 'IPC.SYNC_SPACES_REMOVE_DEVICE'],
   ];
-  const preload = readSourceFile(path.join(__dirname, '../src/main/preload.ts'));
-  const shim = readSourceFile(path.join(__dirname, '../src/renderer/remote-shim.ts'));
+  const preload = bridgeSource('preload');
+  const shim = bridgeSource('shim');
   // WHY (2026-09-30 one-core R3-4): the desktop and phone halves are ONE table entry now
   // (main/ipc/sync-spaces.ts), so the two host-side surfaces collapse to one check; that both doors
   // serve it from the table is channel-table-families.test.ts.
@@ -628,8 +599,8 @@ describe('folders:set-description channel parity (desktop surfaces)', () => {
   const channels: Array<[string, string]> = [
     ['folders:set-description', 'IPC.FOLDERS_SET_DESCRIPTION'],
   ];
-  const preload = readSourceFile(path.join(__dirname, '../src/main/preload.ts'));
-  const shim = readSourceFile(path.join(__dirname, '../src/renderer/remote-shim.ts'));
+  const preload = bridgeSource('preload');
+  const shim = bridgeSource('shim');
   // WHY (2026-09-30 one-core R3-1): the desktop and phone halves are ONE table entry now
   // (main/ipc/folders.ts), so the two host-side surfaces collapse to one check; that both doors
   // serve it from the table is channel-table-families.test.ts.
@@ -659,8 +630,8 @@ describe('github:* channel parity (desktop surfaces)', () => {
     // Connected accounts (Phase 3, 2026-07-22): deletes the app's stored token.
     ['github:disconnect', 'IPC.GITHUB_DISCONNECT'],
   ];
-  const preload = readSourceFile(path.join(__dirname, '../src/main/preload.ts'));
-  const shim = readSourceFile(path.join(__dirname, '../src/renderer/remote-shim.ts'));
+  const preload = bridgeSource('preload');
+  const shim = bridgeSource('shim');
   // WHY (2026-09-30 one-core R3-4): one table entry serves both doors (main/ipc/github.ts).
   const table = readSourceFile(path.join(__dirname, '../src/main/ipc/github.ts'));
   for (const [ch, constant] of channels) {
@@ -687,12 +658,12 @@ describe('github:* channel parity (desktop surfaces)', () => {
 // SessionService.kt row — this describe pins shape parity only.
 describe('native runtime capability parity', () => {
   it('preload.ts exposes native.supported', () => {
-    const src = readSourceFile(path.join(__dirname, '../src/main/preload.ts'));
+    const src = bridgeSource('preload');
     expect(src).toMatch(/native:\s*\{/);
     expect(src).toMatch(/supported:/);
   });
   it('remote-shim.ts exposes native.supported: false', () => {
-    const src = readSourceFile(path.join(__dirname, '../src/renderer/remote-shim.ts'));
+    const src = bridgeSource('shim');
     expect(src).toMatch(/native:\s*\{/);
     expect(src).toMatch(/supported:\s*false/);
   });
@@ -731,11 +702,11 @@ describe('native:*/provider:* channel parity', () => {
   };
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
   it('exposed in preload.ts', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     for (const t of NEW_TYPES) expect(src.includes(`'${t}'`) || src.includes(CHANNEL_TO_CONST[t]), `${t} missing from preload.ts`).toBe(true);
   });
   it('exposed in remote-shim.ts', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
   });
   // WHY (2026-09-30 one-core R3-5): native:* are channel-table entries (main/ipc/native.ts), served to windows
@@ -756,9 +727,9 @@ describe('native:*/provider:* channel parity', () => {
     });
   // chip in every window and on every phone depends on receiving it.
   it('native:permission-mode push is sent by main and consumed by preload + remote-shim', () => {
-    expect(read('src', 'main', 'preload.ts')).toContain(`NATIVE_PERMISSION_MODE: 'native:permission-mode'`);
-    expect(read('src', 'main', 'preload.ts')).toContain('onPermissionMode:');
-    const shim = read('src', 'renderer', 'remote-shim.ts');
+    expect(bridgeSource('preload')).toContain(`NATIVE_PERMISSION_MODE: 'native:permission-mode'`);
+    expect(bridgeSource('preload')).toContain('onPermissionMode:');
+    const shim = bridgeSource('shim');
     expect(shim).toContain(`'native:permission-mode'`);
     expect(shim).toContain('onPermissionMode:');
     const main = read('src', 'main', 'ipc-handlers.ts');
@@ -784,11 +755,11 @@ describe('search:* channel parity', () => {
   };
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
   it('exposed in preload.ts', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     for (const t of NEW_TYPES) expect(src, `${t} missing from preload.ts`).toContain(`'${t}'`);
   });
   it('exposed in remote-shim.ts', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
   });
   // WHY (2026-09-30 one-core R3-6): one table entry each (main/ipc/search.ts).
@@ -803,8 +774,8 @@ describe('search:* channel parity', () => {
 // browsers (remote-shim/WebSocket); the phone runs the desktop backend.
 describe('custom tags + notes channel parity', () => {
   const read = (rel: string) => readSourceFile(path.join(__dirname, rel));
-  const preload = read('../src/main/preload.ts');
-  const remoteShim = read('../src/renderer/remote-shim.ts');
+  const preload = bridgeSource('preload');
+  const remoteShim = bridgeSource('shim');
   const channels = [
     'session:set-tag', 'session:set-note', 'session:get-meta',
     'tags:list', 'tags:create', 'tags:update', 'tags:delete',
@@ -825,8 +796,8 @@ describe('custom tags + notes channel parity', () => {
 // answer as if nothing is offered, never carry the real store.
 describe('session:reopen-list / session:forget-reopen channel parity (Welcome back)', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
-  const preload = read('src', 'main', 'preload.ts');
-  const remoteShim = read('src', 'renderer', 'remote-shim.ts');
+  const preload = bridgeSource('preload');
+  const remoteShim = bridgeSource('shim');
   const remoteServer = read('src', 'main', 'remote-server.ts');
   const ipcHandlers = read('src', 'main', 'ipc-handlers.ts');
 
@@ -869,9 +840,9 @@ describe('session:reopen-list / session:forget-reopen channel parity (Welcome ba
 // from remote-shim.ts and SessionService.kt, not answered there.
 describe('window:close-request / window:answer-close / window:close-request-cancelled parity (Welcome back)', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
-  const preload = read('src', 'main', 'preload.ts');
+  const preload = bridgeSource('preload');
   const sharedTypes = read('src', 'shared', 'backend-contract.ts');
-  const remoteShim = read('src', 'renderer', 'remote-shim.ts');
+  const remoteShim = bridgeSource('shim');
   const ipcHandlers = read('src', 'main', 'ipc-handlers.ts');
   const main = read('src', 'main', 'main.ts');
 
@@ -915,11 +886,11 @@ describe('engine:* channel parity (Plan B)', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
   it('preload exposes every engine channel (request + push)', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     for (const ch of [...channels, ...pushChannels]) expect(src).toContain(`'${ch}'`);
   });
   it('remote-shim exposes every engine channel (request + push)', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const ch of [...channels, ...pushChannels]) expect(src).toContain(`'${ch}'`);
   });
   it('every request-response engine channel is a table entry (main/ipc/engine.ts)', () => {
@@ -988,7 +959,7 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
   // nobody wired to a method, which is a channel the renderer cannot call —
   // exactly the drift this file exists to catch.
   it('preload declares AND wires every request-response channel', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     for (const [ch, konst] of channels) {
       expect(src).toContain(`'${ch}'`);
       expect(src).toContain(`IPC.${konst}`);
@@ -1000,7 +971,7 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
   // (REJECT_ON_NOT_OK names three of them), which would keep this green with the
   // method itself deleted.
   it('remote-shim invokes every request-response channel', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const [ch] of channels) expect(src).toContain(`invoke('${ch}'`);
     for (const ch of pushChannels) expect(src).toContain(`'${ch}'`);
   });
@@ -1028,7 +999,7 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
   // reopens, and it is off again with no error. preload cannot be imported (it
   // calls contextBridge at load), so the call shape is pinned as text.
   it('preload forwards every argument of the two-argument channels', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     // One object per call since one-core R2 (same keys the phone shim sends).
     expect(src).toContain('ipcRenderer.invoke(IPC.MODELS_SET_SETTINGS, { modelId, patch })');
     expect(src).toContain('ipcRenderer.invoke(IPC.MODELS_DOWNLOAD, { repo, quant })');
@@ -1072,12 +1043,12 @@ describe('model memory lifecycle channel parity', () => {
   const pushChannels = ['native:model-state'];
 
   it('preload exposes every channel (request + push)', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     for (const [ch] of invokeChannels) expect(src).toContain(`'${ch}'`);
     for (const ch of pushChannels) expect(src).toContain(`'${ch}'`);
   });
   it('remote-shim exposes every channel (request + push)', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const [ch] of invokeChannels) expect(src).toContain(`'${ch}'`);
     for (const ch of pushChannels) expect(src).toContain(`'${ch}'`);
   });
@@ -1092,8 +1063,8 @@ describe('model memory lifecycle channel parity', () => {
 });
 
 describe('git:* IPC parity (git surface)', () => {
-  const preload = readSourceFile(path.join(__dirname, '../src/main/preload.ts'));
-  const shim = readSourceFile(path.join(__dirname, '../src/renderer/remote-shim.ts'));
+  const preload = bridgeSource('preload');
+  const shim = bridgeSource('shim');
 
   const channels = ['git:file-status', 'git:file-review', 'git:commit-file-diff', 'git:stage', 'git:unstage', 'git:commit', 'git:discard', 'git:watch', 'git:unwatch'];
 
@@ -1117,8 +1088,8 @@ describe('git:* IPC parity (git surface)', () => {
 // a remote call is refused rather than being "not a function", office-ipc so main answers,
 // and SessionService.kt so the phone answers unsupported at once instead of hanging.
 describe('office:* channel parity', () => {
-  const preload = readSourceFile(path.join(__dirname, '../src/main/preload.ts'));
-  const shim = readSourceFile(path.join(__dirname, '../src/renderer/remote-shim.ts'));
+  const preload = bridgeSource('preload');
+  const shim = bridgeSource('shim');
   const handlers = readSourceFile(path.join(__dirname, '../src/main/office/office-ipc.ts'));
   const unsupported = readSourceFile(path.join(__dirname, '../src/renderer/remote-unsupported.ts'));
 
@@ -1181,8 +1152,8 @@ describe('office:* channel parity', () => {
 // docComments:* IPC parity — T3/T4 of the doc-comments build (design
 // docs/archive/specs/2026-09-26-doc-comments-build-design.md §1.6). T4 adds
 describe('docComments:* IPC parity', () => {
-  const preload = readSourceFile(path.join(__dirname, '../src/main/preload.ts'));
-  const shim = readSourceFile(path.join(__dirname, '../src/renderer/remote-shim.ts'));
+  const preload = bridgeSource('preload');
+  const shim = bridgeSource('shim');
   const handlers = readSourceFile(path.join(__dirname, '../src/main/ipc-handlers.ts'));
   const server = readSourceFile(path.join(__dirname, '../src/main/remote-server.ts'));
 
@@ -1277,13 +1248,13 @@ describe('native:* channel parity', () => {
   ];
 
   it('every native:* channel is declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
+    const src = bridgeSource('preload');
     for (const t of NATIVE_CHANNELS) expect(src, t).toContain(`'${t}'`);
   });
 
   it('every native:* channel is referenced in remote-shim.ts', () => {
     // The remote web client is in scope for every milestone (program §9 (c)).
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
+    const src = bridgeSource('shim');
     for (const t of NATIVE_CHANNELS) expect(src, t).toContain(`'${t}'`);
   });
 
@@ -1301,11 +1272,11 @@ describe('permissions:* channel parity', () => {
   };
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
   it('exposed in preload.ts', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     for (const t of NEW_TYPES) expect(src, `${t} missing from preload.ts`).toContain(`'${t}'`);
   });
   it('exposed in remote-shim.ts', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
   });
   // WHY (2026-09-30 one-core R3-5): served by ONE channel-table entry each (main/ipc/permissions.ts).
@@ -1341,11 +1312,11 @@ describe('specialists:* channel parity', () => {
   };
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
   it('exposed in preload.ts', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     for (const t of NEW_TYPES) expect(src, `${t} missing from preload.ts`).toContain(`'${t}'`);
   });
   it('exposed in remote-shim.ts', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
   });
   // WHY (2026-09-30 one-core R3-5): served by ONE channel-table entry each (main/ipc/specialists.ts).
@@ -1364,8 +1335,8 @@ describe('specialists:* channel parity', () => {
   // BOTH client surfaces (preload + remote-shim) so a subscriber compiles and
   // actually receives it on either platform.
   it('specialists:event push channel present in preload + remote-shim only', () => {
-    const preload = read('src', 'main', 'preload.ts');
-    const shim = read('src', 'renderer', 'remote-shim.ts');
+    const preload = bridgeSource('preload');
+    const shim = bridgeSource('shim');
     expect(preload).toContain(`'specialists:event'`);
     expect(shim).toContain(`'specialists:event'`);
     // Never a request stub: unlike the five channels above, this is push-only
@@ -1380,11 +1351,11 @@ describe('fs:* channel parity', () => {
   const NEW_TYPES = ['fs:read-head'];
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
   it('exposed in preload.ts', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     for (const t of NEW_TYPES) expect(src, `${t} missing from preload.ts`).toContain(`'${t}'`);
   });
   it('exposed in remote-shim.ts', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
   });
   // WHY (2026-09-30 one-core R3-7): one table entry (main/ipc/files.ts), served to windows and phones.
@@ -1406,11 +1377,11 @@ describe('marketplace feedback channel parity', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
   it('exposed in preload.ts', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     for (const t of NEW_TYPES) expect(src, `${t} missing from preload.ts`).toContain(`'${t}'`);
   });
   it('exposed in remote-shim.ts', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const t of NEW_TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
   });
   // WHY retargeted (2026-09-30 one-core R3-3): these eight handlers are channel-table entries now
@@ -1447,7 +1418,7 @@ describe('marketplace feedback channel parity', () => {
     // an object literal (`{ plugin_id: pluginId }`) or the conventional `input`
     // variable, which is always an object type; anything else — `pluginId`,
     // `themeId`, `slug` — is the bug.
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const t of NEW_TYPES) {
       const call = src.match(new RegExp(`invoke\\('${t}',\\s*([^)]*)\\)`));
       expect(call, `no invoke('${t}', ...) found in remote-shim.ts`).toBeTruthy();
@@ -1473,12 +1444,12 @@ describe('arcade:* channel parity', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
   it('exposed in preload.ts', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     for (const t of TYPES) expect(src, `${t} missing from preload.ts`).toContain(`'${t}'`);
   });
 
   it('exposed in remote-shim.ts', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const t of TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
   });
 
@@ -1491,7 +1462,7 @@ describe('arcade:* channel parity', () => {
   });
 
   it('the shim sends an OBJECT payload, never bare positional args', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const t of TYPES) {
       const call = src.match(new RegExp(`invoke\\('${t}'(,\\s*([^)]*))?\\)`));
       expect(call, `no invoke('${t}', ...) found in remote-shim.ts`).toBeTruthy();
@@ -1524,7 +1495,7 @@ describe('buddy:* helper channel parity', () => {
   });
 
   it("declared in preload.ts's duplicate of that map", () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     for (const t of TYPES) expect(src, `${t} missing from preload.ts`).toContain(`'${t}'`);
   });
 
@@ -1538,14 +1509,14 @@ describe('buddy:* helper channel parity', () => {
   });
 
   it('exposed on the buddy API preload hands the renderer', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     for (const m of ['helperStatus', 'installHelper', 'removeHelper']) {
       expect(src, `buddy.${m} is not exposed by preload.ts`).toContain(`${m}: (`);
     }
   });
 
   it('answered by remote-shim.ts, so a remote browser cannot fall through', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     // The shim answers these locally instead of sending them over the wire, so
     // it never names the channel — the methods are what must exist.
     for (const m of ['helperStatus', 'installHelper', 'removeHelper']) {
@@ -1580,8 +1551,8 @@ describe('buddy:* helper channel parity', () => {
 // remote-shim-voice-gate.test.ts, not by a string search.
 describe('voice:* channel parity', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
-  const preload = read('src', 'main', 'preload.ts');
-  const shim = read('src', 'renderer', 'remote-shim.ts');
+  const preload = bridgeSource('preload');
+  const shim = bridgeSource('shim');
   const handlers = read('src', 'main', 'voice', 'voice-handlers.ts');
 
   /** The five calls every surface that has a microphone can answer. */
@@ -1676,7 +1647,7 @@ describe('openrouter:* sign-in channel parity', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
   it('exposed in preload.ts and actually invoked there', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     for (const t of TYPES) {
       expect(src, t + ' missing from preload.ts').toContain("'" + t + "'");
       expect(src, t + ' is only in the constants table').toContain('ipcRenderer.invoke(IPC.' + CONSTS[t] + ')');
@@ -1695,16 +1666,16 @@ describe('openrouter:* sign-in channel parity', () => {
 
   // WHY (2026-09-30 one-core R3-6): a phone is answered by the table entry; sign-in is its policy refusal (`false`).
   it('exposed in remote-shim.ts and answered by the table (sign-in refused to a phone with false)', () => {
-    const shim = read('src', 'renderer', 'remote-shim.ts');
+    const shim = bridgeSource('shim');
     const entries = read('src', 'main', 'ipc', 'openrouter.ts');
     for (const t of TYPES) expect(shim, `${t} missing from remote-shim.ts`).toContain(`invoke('${t}')`);
     expect(entries).toMatch(/name: IPC\.OPENROUTER_SIGN_IN, kind: 'handle', remoteAllowed: false, refusal: \{ kind: 'reply', payload: false \}/);
   });
 
   it('supported is set on every surface: on in preload and the workbench, off over remote', () => {
-    expect(read('src', 'main', 'preload.ts')).toMatch(/openrouter:\s*\{\s*supported: process\.env\.YOUCODED_NATIVE !== '0'/);
+    expect(bridgeSource('preload')).toMatch(/openrouter:\s*\{\s*supported: process\.env\.YOUCODED_NATIVE !== '0'/);
     expect(read('src', 'renderer', 'dev', 'workbench', 'mock-shim.ts')).toMatch(/const openrouter = \{[\s\S]*?supported: true,/);
-    expect(read('src', 'renderer', 'remote-shim.ts')).toMatch(/openrouter:\s*\{\s*supported: false,/);
+    expect(bridgeSource('shim')).toMatch(/openrouter:\s*\{\s*supported: false,/);
   });
 });
 
@@ -1718,8 +1689,8 @@ describe('antigravity:* channel parity', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
   it('is invoked by preload and the remote shim, and registered by the table', () => {
     for (const [type, name] of Object.entries(CONSTS)) {
-      expect(read('src', 'main', 'preload.ts'), type).toContain(`ipcRenderer.invoke(IPC.${name}`);
-      expect(read('src', 'renderer', 'remote-shim.ts'), type).toContain(`invoke('${type}'`);
+      expect(bridgeSource('preload'), type).toContain(`ipcRenderer.invoke(IPC.${name}`);
+      expect(bridgeSource('shim'), type).toContain(`invoke('${type}'`);
       expectTableEntry('antigravity', name, type);
     }
   });
@@ -1743,7 +1714,7 @@ describe('chatgpt:* channel parity', () => {
   // get "window.claude.chatgpt.status is not a function" the moment they opened
   // the Settings card. Assert the actual invoke through the constant instead.
   it('exposed in preload.ts', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     const CONSTS: Record<string, string> = {
       'chatgpt:status': 'CHATGPT_STATUS',
       'chatgpt:sign-in': 'CHATGPT_SIGN_IN',
@@ -1758,7 +1729,7 @@ describe('chatgpt:* channel parity', () => {
   });
 
   it('exposed in remote-shim.ts', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const t of TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
   });
 
@@ -1790,15 +1761,15 @@ describe('chatgpt:* channel parity', () => {
     // Review R1-9: a `supported` the renderer reads as `=== true` must be SET
     // on every surface — undefined hides the card in the workbench and on the
     // acceptance deck for a tooling reason.
-    expect(read('src', 'main', 'preload.ts')).toMatch(/chatgpt:\s*\{\s*supported: process\.env\.YOUCODED_CHATGPT !== '0'/);
+    expect(bridgeSource('preload')).toMatch(/chatgpt:\s*\{\s*supported: process\.env\.YOUCODED_CHATGPT !== '0'/);
     expect(read('src', 'renderer', 'dev', 'workbench', 'mock-shim.ts')).toMatch(/const chatgpt = \{[\s\S]*?supported: true,/);
     // WHY: visibility follows the host's account capability now; local Android
     // sign-in and remote read-only visibility are exercised in remote-shim-connection.
-    expect(read('src', 'renderer', 'remote-shim.ts')).toMatch(/chatgpt:\s*\{\s*get supported\(\): boolean \{ return .*capabilities\?\.chatgptAccount === true;/);
+    expect(bridgeSource('shim')).toMatch(/chatgpt:\s*\{\s*get supported\(\): boolean \{ return .*capabilities\?\.chatgptAccount === true;/);
   });
 
   it('the shim sends an OBJECT payload or nothing, never bare positional args', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
+    const src = bridgeSource('shim');
     for (const t of TYPES) {
       const call = src.match(new RegExp(`invoke\\('${t}'(,\\s*([^)]*))?\\)`));
       expect(call, `no invoke('${t}', ...) found in remote-shim.ts`).toBeTruthy();
@@ -1820,14 +1791,14 @@ describe('claude-code:status channel parity', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
   it('exposed in preload.ts, through the constant (not just the constants table)', () => {
-    const src = read('src', 'main', 'preload.ts');
+    const src = bridgeSource('preload');
     expect(src, `${T} missing from preload.ts`).toContain(`'${T}'`);
     expect(src, 'preload never invokes CLAUDE_CODE_STATUS — the namespace would be a dead object')
       .toContain('ipcRenderer.invoke(IPC.CLAUDE_CODE_STATUS');
   });
 
   it('exposed in remote-shim.ts', () => {
-    expect(read('src', 'renderer', 'remote-shim.ts'), `${T} missing from remote-shim.ts`).toContain(`'${T}'`);
+    expect(bridgeSource('shim'), `${T} missing from remote-shim.ts`).toContain(`'${T}'`);
   });
 
   it('registered in ipc-handlers.ts (through the IPC constant)', () => {
@@ -1881,8 +1852,8 @@ describe('claude-code:install channel parity', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
   it('exposed in preload.ts through the constant, and in remote-shim.ts', () => {
-    expect(read('src', 'main', 'preload.ts')).toContain('ipcRenderer.invoke(IPC.CLAUDE_CODE_INSTALL');
-    expect(read('src', 'renderer', 'remote-shim.ts')).toContain(`invoke('${T}')`);
+    expect(bridgeSource('preload')).toContain('ipcRenderer.invoke(IPC.CLAUDE_CODE_INSTALL');
+    expect(bridgeSource('shim')).toContain(`invoke('${T}')`);
   });
 
   it('registered in ipc-handlers.ts and remote-server.ts', () => {
@@ -1896,8 +1867,8 @@ describe('first-run local channels', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
   it('every one is invoked by preload and answered by the remote shim', () => {
-    const preload = read('src', 'main', 'preload.ts');
-    const shim = read('src', 'renderer', 'remote-shim.ts');
+    const preload = bridgeSource('preload');
+    const shim = bridgeSource('shim');
     for (const [constName, method] of [
       ['FIRST_RUN_LOCAL_SETUP', 'localSetup'],
       ['FIRST_RUN_CONNECT_LOCAL_APP', 'connectLocalApp'],
@@ -2000,7 +1971,7 @@ describe('pages:* Phase 2 channel parity', () => {
 
   it('every type is declared in shared/backend-contract.ts and preload.ts, which cannot import it', () => {
     const shared = read('src', 'shared', 'backend-contract.ts');
-    const preload = read('src', 'main', 'preload.ts');
+    const preload = bridgeSource('preload');
     for (const t of PHASE_2) {
       expect(shared, t).toContain(`'${t}'`);
       expect(preload, t).toContain(`'${t}'`);
@@ -2032,7 +2003,7 @@ describe('pages:* Phase 2 channel parity', () => {
   // phone (pages/page-owner.ts); behaviour is pinned in pages-ipc.test.ts and pages-remote.test.ts.
   it('every live socket and camera video call is ONE table entry, declared in the contract, preload and the phone shim', () => {
     const types = read('src', 'shared', 'pages-types.ts');
-    const preload = read('src', 'main', 'preload.ts');
+    const preload = bridgeSource('preload');
     const contract = read('src', 'shared', 'backend-contract.ts');
     const shim = read('src', 'renderer', 'remote-pages-bridge.ts');
     for (const t of [...SOCKET, ...VIDEO]) {
@@ -2049,8 +2020,8 @@ describe('pages:* Phase 2 channel parity', () => {
 
   it('the socket-event push is declared, subscribed in preload, handled by the shim, and sent only to the owner', () => {
     expect(read('src', 'shared', 'pages-types.ts')).toContain(`'${SOCKET_EVENT}'`);
-    expect(read('src', 'main', 'preload.ts')).toContain(`'${SOCKET_EVENT}'`);
-    expect(read('src', 'renderer', 'remote-shim.ts')).toContain(`case '${SOCKET_EVENT}':`);
+    expect(bridgeSource('preload')).toContain(`'${SOCKET_EVENT}'`);
+    expect(bridgeSource('shim')).toContain(`case '${SOCKET_EVENT}':`);
     const owner = read('src', 'main', 'pages', 'page-owner.ts');
     expect(owner).toContain('PAGE_SOCKET_CHANNELS.event');
     // A phone's events never go through broadcast or the restore queue.
@@ -2073,11 +2044,11 @@ describe('pages:* Phase 2 channel parity', () => {
 // quietly give phones the brake. (Merged onto one-core: the two channels are table entries in main/ipc/session.ts
 // that the phone door refuses silently, so there is no hand-written case in remote-server.ts any more.)
 describe('session:terminal-ack (terminal flow control)', () => {
-  const preload = readSource('src', 'main', 'preload.ts');
+  const preload = bridgeSource('preload');
   const contract = readSource('src', 'shared', 'backend-contract.ts');
   const sessionTable = readSource('src', 'main', 'ipc', 'session.ts');
   const handlers = readSource('src', 'main', 'ipc-handlers.ts');
-  const shim = readSource('src', 'renderer', 'remote-shim.ts');
+  const shim = bridgeSource('shim');
 
   it('desktop: the same channel string in preload and the contract, sent by ackOutput, handled in main through the table', () => {
     expect(preload).toContain("TERMINAL_ACK: 'session:terminal-ack'");
