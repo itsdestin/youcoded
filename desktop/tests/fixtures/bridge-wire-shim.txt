@@ -257,7 +257,7 @@ dev.submitIssue#2 | dev:submit-issue {"sessionId":"s","id":"i","toEnd":true,"raw
 dev.summarizeIssue#0 | dev:summarize-issue "<undefined>" wait 30000 | = | = | reject unsupported
 dev.summarizeIssue#1 | dev:summarize-issue "s0" wait 30000 | = | = | reject unsupported
 dev.summarizeIssue#2 | dev:summarize-issue {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} wait 30000 | = | = | reject unsupported
-dialog.openFile | dialog:open-file "<undefined>" wait 30000 | = | = | []
+dialog.openFile |  | [] | [] | []
 dialog.openFolder | dialog:open-folder "<undefined>" wait 30000 | = | = | null
 dialog.openSound | dialog:open-sound "<undefined>" wait 30000 | = | = | null
 dialog.saveClipboardImage#0 |  | "<undefined>" | "<undefined>" | "<undefined>"
