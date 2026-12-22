@@ -9,7 +9,7 @@ import { imageTooLarge, manyImageEdgeLimit } from '../providers/image-too-large'
 import { attemptWasCostly } from './retry-cost';
 import { classifyFailure, abortableDelay, retryWaitMs, logTurnFailure, NoInternetError, failedAgainstLocalServer, TEMPORARY_RETRY_DELAYS_MS } from '../providers/provider-failure';
 import { checkInternet as realCheckInternet } from '../network-check';
-import { truncationRecovery, CONTINUE_TURN_TEXT, newRecoveryState, noteProgress, retryWithoutThinkingOptions, reasoningMetadataIsSigned, THOUGHT_BUT_NO_ANSWER_TEXT, type StepOptions } from './truncation-recovery';
+import { truncationRecovery, CONTINUE_TURN_TEXT, newRecoveryState, noteProgress, retryWithoutThinkingOptions, THOUGHT_BUT_NO_ANSWER_TEXT, type StepOptions } from './truncation-recovery';
 import { judgeToolCall } from './tool-loop-guard';
 import { boostedOutputCap } from '../providers/output-cap';
 import { cacheTokensForStep } from './cache-usage';
@@ -132,8 +132,9 @@ import type { AskRequest, AskDecision } from './permission-broker';
 import { CLOUD_DEFAULT, type CapabilityProfile, type ImageLimits } from './capability-profile';
 import { adaptForWire, encodeImagesForWire } from './wire-adapter';
 import { LocalPrewarm } from './local-prewarm';
+import { StepStreams, STALL_RETRY, validParallelToolCall } from './step-stream';
 import { summarizePrompt, estimateTokens, contextBudget, planContextBudget, selectCompactionCut, isJunkSummary, summaryOrStandIn, summaryProvenanceNote, markAppGenerated, fitSummaryToolOutputs, validateCompactionCandidate, hasSummaryHeadings, withoutReasoning, SUMMARY_NUDGE } from './compaction';
-import { toReport, type PrefillProgress } from '../providers/prefill-progress';
+import { type PrefillProgress } from '../providers/prefill-progress';
 import { messageTokens, messagesTokens, requestOccupancy, requestFixedTokens, type UsageAnchor, APPROX_CHARS_PER_TOKEN } from './message-size';
 import { createSkillTool } from './tools/skill';
 import { createTaskTool } from './tools/task';
@@ -232,10 +233,10 @@ export type ModelFactory = (
   opts?: { serialToolCalls?: boolean; onPrefillProgress?: (p: PrefillProgress) => void; cacheKey?: string; helper?: boolean },
 ) => Promise<LanguageModel>;
 
-interface ParallelToolCallMetadata {
+export interface ParallelToolCallMetadata {
   itemId: string; toolCallId: string; toolName: string; input: string; index: number; count: number;
 }
-interface ToolCall {
+export interface ToolCall {
   toolCallId: string; toolName: string; input: any;
   parallelToolCall?: ParallelToolCallMetadata;
 }
@@ -274,9 +275,6 @@ interface StepResult {
   reasoningText?: string;
   reasoningSigned?: boolean;
 }
-
-// One accessor for the chunk field.
-function deltaText(part: any): string { return part.text ?? part.delta ?? ''; }
 
 function mapStopReason(finishReason: string | undefined): string {
   switch (finishReason) {
@@ -386,43 +384,6 @@ const DISMISSED_STOP_REASON = 'question_dismissed';
 /** Record the result, then end the turn. Not a ToolResultPayload flag, so no ordinary tool can end a turn. */
 type EndTurnResult = { kind: 'end-turn'; payload: ToolResultPayload };
 
-// A provider can hold the socket open and send nothing: warn after the first delay, act after the second.
-const STALL_WARNING_MS = 60_000;          // silence tolerated before we warn
-const STALL_RETRY_COUNTDOWN_MS = 15_000;  // grace after the warning before acting
-/** Minimum gap between argument-progress emits per call. */
-const TOOL_PREPARING_EMIT_MS = 300;
-// consumeStep's retry signal. Automatic: only on the first attempt with nothing countable streamed (argument fragments
-// do not count: nothing ran or shows). Manual: must emit dropPart first, or the re-run merges into the old text.
-const STALL_RETRY = Symbol('stall-retry');
-// Silence outlasted the countdown and no retry is safe.
-export class StreamStallError extends Error {
-  /** A model still reading its prompt has not "stopped responding". */
-  constructor(totalMs: number, phase: 'prefill' | 'streaming' = 'streaming', promptTokens = 0) {
-    const secs = Math.round(totalMs / 1000);
-    super(
-      phase === 'prefill'
-        ? `The model didn't begin responding within ${secs} seconds while reading a `
-          + `${promptTokens.toLocaleString()}-token prompt. Local models process long prompts slowly; `
-          + `a shorter prompt (read less of the file, or use Grep) will start faster.`
-        : `The model stopped responding — no data received for ${secs} seconds. `
-          + `The provider may be stalled; send your message again to retry.`,
-    );
-    this.name = 'StreamStallError';
-  }
-}
-
-// Under this prompt size, no "reading your prompt" notice (it would only flicker).
-const PROMPT_PROCESSING_NOTICE_TOKENS = 2_000;
-// Before prefill the engine may load a model for minutes with no signal, so the base is generous.
-const PREFILL_BASE_MS = 240_000;
-const PREFILL_MS_PER_TOKEN = 20;          // ≈50 tok/s of prompt processing
-const PREFILL_MAX_MS = 15 * 60_000;       // a hung server must still surface
-
-export function prefillBudgetMs(promptTokens: number): number {
-  const scaled = PREFILL_BASE_MS + Math.max(0, promptTokens) * PREFILL_MS_PER_TOKEN;
-  return Math.min(scaled, PREFILL_MAX_MS);
-}
-
 /** What a durable history checkpoint is made of. */
 export interface AcceptedHistorySnapshot {
   revision: number;
@@ -457,8 +418,6 @@ export class HarnessSession extends EventEmitter {
   get currentUsageProgress(): TranscriptEvent | null { return this._currentUsageProgress; }
   // Steers drained at the top of the next iteration; leftovers are reported via drainUnappliedSteers().
   private pendingSteers: string[] = [];
-  // Previous step's prompt size, for "how much is new". 0 = full prefill (first step, or history rewritten).
-  private lastStepPromptTokens = 0;
   binding: ModelBinding;
   /** Provider, model and account as stamped by the factory; an account can change with no setBinding. */
   private continuationBinding: string | undefined;
@@ -554,6 +513,7 @@ export class HarnessSession extends EventEmitter {
 
   private readonly tools: SessionTools;
   private readonly summary: CompactionSummary;
+  private readonly stream: StepStreams;
 
   get droppedMcpServers(): readonly string[] { return this.tools.dropped; }
   private get toolByName(): Map<string, NativeTool> { return this.tools.byName; }
@@ -572,6 +532,10 @@ export class HarnessSession extends EventEmitter {
       sessionId: opts.sessionId, reasoning: this.reasoningPolicy,
       systemText: () => this.systemText, profile: () => this.profile, contextLength: () => this.opts.contextLength,
       maxOutputTokens: () => this.maxOutputTokens, abort: () => this.abort, interrupted: () => this.interrupted,
+    });
+    this.stream = new StepStreams({
+      opts, running: () => this.abort != null, announcePrefill: () => this.profile.announcePrefill,
+      rearmSummary: () => this.summary.rearmWatchdog?.(), emit: (type, data) => this.emitEvent(type, data),
     });
     this.retryDelays = opts.retryDelays ?? TEMPORARY_RETRY_DELAYS_MS;
     this.tools = new SessionTools(opts, () => this.profile);
@@ -920,19 +884,6 @@ export class HarnessSession extends EventEmitter {
     return { role: 'assistant', content } as ModelMessage;
   }
 
-  private validParallelToolCall(value: unknown): ParallelToolCallMetadata | undefined {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
-    const v = value as Record<string, unknown>;
-    if (typeof v.itemId !== 'string' || typeof v.toolCallId !== 'string'
-      || typeof v.toolName !== 'string' || typeof v.input !== 'string'
-      || !Number.isInteger(v.index) || !Number.isInteger(v.count)
-      || Number(v.index) < 0 || Number(v.count) <= Number(v.index)) return undefined;
-    return {
-      itemId: v.itemId, toolCallId: v.toolCallId, toolName: v.toolName,
-      input: v.input, index: Number(v.index), count: Number(v.count),
-    };
-  }
-
   /** `{type:'text', value}` is the required shape; with images it becomes 'content' output. */
   private toolResultPart(call: ToolCall, text: string, images: Array<{ mediaType: string; data: Buffer; filename?: string }> = []): any {
     const providerOptions = call.parallelToolCall
@@ -1180,17 +1131,6 @@ export class HarnessSession extends EventEmitter {
     return true;
   }
 
-  // llama.cpp prefill progress on the same notice as the estimate, throttled to 400ms; the final reading always goes
-  // through.
-  private lastPrefillEmitAt = 0;
-  /** Prefill progress is proof of life and must reset the watchdog, or a slow prefill is killed and restarted. */
-  private rearmStallWatchdog: (() => void) | null = null;
-  /** This turn already parked on a stall: later steps and retries park too instead of failing on the first-byte clock.
-   *  Cleared each turn. */
-  private turnEverParked = false;
-  /** Set only while a step is parked, which is the race guard for Retry. */
-  private resolveRetry: (() => void) | null = null;
-  private lastPrefillReading: PrefillProgress | null = null; // previous reading → toReport's per-batch ETA rate
   // While a turn waits on it, its progress is the turn's.
   private readonly warmup = new LocalPrewarm();
   private warmupLast: PrefillProgress | null = null;
@@ -1204,7 +1144,7 @@ export class HarnessSession extends EventEmitter {
       this.warmupLast = null;
       const model = await this.modelFactory(binding, {
         serialToolCalls: this.profile.constrainToolArgs && !this.profile.supportsParallelToolCalls,
-        onPrefillProgress: (p) => { this.warmupLast = p; if (this.warmupWaiting) this.emitPrefillProgress(p); },
+        onPrefillProgress: (p) => { this.warmupLast = p; if (this.warmupWaiting) this.stream.prefillProgress(p); },
         cacheKey: this.opts.sessionId, helper: this.opts.isSpecialistChild === true,
       });
       const prefix = [...this.history];
@@ -1216,37 +1156,6 @@ export class HarnessSession extends EventEmitter {
       return { prefix, modelId: binding.modelId, promptTokens: messagesTokens(messages) + Math.ceil(this.systemText.length / APPROX_CHARS_PER_TOKEN) };
     });
   }
-
-  private emitPrefillProgress(p: PrefillProgress): void {
-    // Only meaningful before output.
-    if (this.abort == null) return;
-    // Re-arm before throttling, or the throttle could cause a stall.
-    this.rearmStallWatchdog?.(); this.summary.rearmWatchdog?.();   // a summary request still READING is alive too (final review F6)
-    // Below the re-arm on purpose.
-    if (!this.profile.announcePrefill) return;
-    const report = toReport(p, this.lastPrefillReading); // kept even when throttled below; other streams ignored
-    this.lastPrefillReading = p;
-    const isFinal = report.newProcessed >= report.newTotal;
-    const now = Date.now();
-    if (!isFinal && now - this.lastPrefillEmitAt < 400) return;
-    this.lastPrefillEmitAt = now;
-    this.emitEvent('assistant-thinking', {
-      promptProcessing: {
-        // New work only, so the percentage does not fall.
-        promptTokens: report.newTotal,
-        budgetMs: 0,
-        source: this.prefillSource,
-        processed: report.newProcessed,
-        cached: report.cache,
-        etaMs: report.etaMs,
-        // The screen extrapolates the rate from it.
-        timeMs: report.timeMs,
-      },
-    });
-  }
-
-  /** What grew the context this step. */
-  private prefillSource: 'prompt' | 'tool-output' = 'prompt';
 
   /** /compact, unlike the automatic path: no size threshold, no `autoCompaction` flag (the screen already shows
    *  pending), and a reason on refusal. Holds `this.abort`, so Stop works and send() is refused. */
@@ -1514,8 +1423,7 @@ export class HarnessSession extends EventEmitter {
     if (text !== null) this.acceptUserMessage(text, attachments, emit, appGenerated);
     else if (this.history.at(-1)?.role === 'assistant') { this.modelHistory.append(markAppGenerated({ role: 'user', content: CONTINUE_TURN_TEXT }), null); this.capture.mutated(); }
     this.abort = new AbortController();
-    this.turnEverParked = false;   // cleared at the start of every turn — see field WHY
-    this.lastStepPromptTokens = 0;   // a new turn always begins with a full prefill
+    this.stream.startTurn();
 
     const startedAt = Date.now();
     // These belong to one turn only.
@@ -1553,13 +1461,13 @@ export class HarnessSession extends EventEmitter {
       // Wait for a background read of the opening rather than read it twice.
       const warm = await this.warmup.beforeTurn(this.abort.signal, () => {
         this.warmupWaiting = true;
-        if (this.warmupLast) this.emitPrefillProgress(this.warmupLast);
+        if (this.warmupLast) this.stream.prefillProgress(this.warmupLast);
       });
       this.warmupWaiting = false;
-      if (warm && warm.modelId === this.binding.modelId && warm.prefix.every((m, i) => this.history[i] === m)) this.lastStepPromptTokens = warm.promptTokens;
+      if (warm && warm.modelId === this.binding.modelId && warm.prefix.every((m, i) => this.history[i] === m)) this.stream.alreadyRead(warm.promptTokens);
       const model = await this.modelFactory(this.binding, {
         serialToolCalls: this.profile.constrainToolArgs && !this.profile.supportsParallelToolCalls,
-        onPrefillProgress: (p) => this.emitPrefillProgress(p),
+        onPrefillProgress: (p) => this.stream.prefillProgress(p),
         cacheKey: this.opts.sessionId, helper: this.opts.isSpecialistChild === true,
       });
       const modelContinuationBinding = this.continuationKey(model);
@@ -2066,259 +1974,19 @@ export class HarnessSession extends EventEmitter {
     }
     const result = ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages) });  // WHY: base64 once per image, not per step in the SDK; streamArgs.messages stays Buffers for the anchor/token checks
 
-    let assistantText = '';
-    let reasoningText = '';
-    // Only the provider knows whether thinking is signed.
-    let reasoningSigned = !!chatGptBinding;
-    let outputChars = 0;
-    const toolCalls: ToolCall[] = [];
-    let interrupted = false;
-    // After any output a retry would duplicate, so a later stall must not re-run.
-    let emittedAny = false;
-
-    // Raced against abort: a stream that ignores it would hang `for await` forever.
-    const iterator = (result.fullStream as AsyncIterable<any>)[Symbol.asyncIterator]();
-    const abortSignal = this.abort!.signal;
-    // The turn's signal outlives the step; remove the listener in finally.
-    let onAbort: (() => void) | undefined;
-    const abortPromise = new Promise<'aborted'>((resolve) => {
-      if (abortSignal.aborted) resolve('aborted');
-      else {
-        onAbort = () => resolve('aborted');
-        abortSignal.addEventListener('abort', onAbort, { once: true });
-      }
+    const read = await this.stream.read(result, {
+      messages: streamArgs.messages as ModelMessage[], systemText: this.systemText,
+      abortSignal: this.abort!.signal, isFirstAttempt, signed: !!chatGptBinding,
+      reportPartial, registerRetraction,
+      onOutput: () => { this.overflowOutputStarted = true; },
+      onInterrupted: () => { this.interrupted = true; },
+      onSpend: (spend) => { this.attemptSpend = spend; },
+      recordEvent: (uuid, kind) => this.capture.recordAttemptEvent(attempt, uuid, kind),
+      abandonAttempt: () => this.capture.abandonAttempt(attempt),
     });
-
-    // Watchdog: a warning after silence, then 'stall'. Re-armed on every real chunk.
-    const warnMs = this.opts.stallWarningMs ?? STALL_WARNING_MS;
-    const countdownMs = this.opts.stallCountdownMs ?? STALL_RETRY_COUNTDOWN_MS;
-    // Before the first chunk the model is reading the prompt, which can take minutes locally. Use messagesTokens:
-    // stringifying image bytes inflates hugely.
-    const promptTokens = messagesTokens(streamArgs.messages as ModelMessage[])
-      + Math.ceil(this.systemText.length / APPROX_CHARS_PER_TOKEN);
-    // Only the new part is prefilled (cached prefix); a shrunk total means a full prefill.
-    const newTokens = this.lastStepPromptTokens > 0 && promptTokens >= this.lastStepPromptTokens
-      ? promptTokens - this.lastStepPromptTokens
-      : promptTokens;
-    this.lastStepPromptTokens = promptTokens;
-    // The budget scales on the total: cache reuse is optimistic.
-    const firstChunkMs = this.opts.prefillWarningMs ?? this.opts.stallWarningMs ?? prefillBudgetMs(promptTokens);
-    // After a tool call the new content is the tool output, not "your prompt".
-    const lastMsg = (streamArgs.messages as ModelMessage[])[streamArgs.messages.length - 1];
-    const source: 'prompt' | 'tool-output' = lastMsg?.role === 'tool' ? 'tool-output' : 'prompt';
-    this.prefillSource = source;
-    this.lastPrefillEmitAt = 0;   // fresh throttle window per step
-    let sawFirstChunk = false;
-    let firstChunkAt = 0;   // when generation actually began (see StepResult.generationMs)
-    // Billed only once output was produced; an error before that is a refusal.
-    this.attemptSpend = () => sawFirstChunk && outputChars > 0
-      ? { inputTokens: promptTokens, outputTokens: Math.ceil(outputChars / APPROX_CHARS_PER_TOKEN) } : null;
-    let warned = false;
-    let parked = false;
-    let stageTimer: ReturnType<typeof setTimeout> | undefined;
-    let resolveStall: (v: 'stall') => void;
-    const stallPromise = new Promise<'stall'>((resolve) => { resolveStall = resolve; });
-    // Separate from abort: Retry must not end the turn.
-    let signalRetry!: () => void;
-    const retryPromise = new Promise<'retry'>((resolve) => { signalRetry = () => resolve('retry'); });
-    const armWatchdog = () => {
-      clearTimeout(stageTimer);
-      stageTimer = setTimeout(() => {
-        warned = true;
-        // Silent re-run only on the first attempt with nothing countable streamed (argument fragments do not count).
-        const willRetry = !emittedAny && isFirstAttempt;
-        this.emitEvent('assistant-thinking', { stallWarning: { retryInMs: countdownMs, willRetry } });
-        stageTimer = setTimeout(() => {
-          // Park (leave the reader open, keep listening) when not auto-retrying and this attempt streamed or the turn
-          // parked before. A never-started first attempt still errors. Never for a helper: it has no card, so it would
-          // hang its parent.
-          if (!this.opts.isSpecialistChild && (sawFirstChunk || this.turnEverParked) && !willRetry) {
-            parked = true;
-            this.turnEverParked = true;
-            this.resolveRetry = signalRetry;
-            this.emitEvent('assistant-thinking', { stalled: true });
-            return;
-          }
-          resolveStall('stall');
-        }, countdownMs);
-      }, sawFirstChunk ? warnMs : firstChunkMs);
-    };
-    this.rearmStallWatchdog = armWatchdog;
-    // Local engines only, on the new tokens: say the model is reading rather than hung.
-    if (this.profile.announcePrefill && newTokens >= PROMPT_PROCESSING_NOTICE_TOKENS) {
-      this.emitEvent('assistant-thinking', {
-        promptProcessing: { promptTokens: newTokens, budgetMs: firstChunkMs, source },
-      });
-    }
-    armWatchdog();
-
-    // Fresh per attempt; display only.
-    const preparing = new Map<string, { toolName: string; chars: number; lastEmitAt: number }>();
-    // A manual Retry removes these.
-    const emittedPartIds = new Set<string>();
-    const textPartIds = new Set<string>();
-    // Only a retry erases an attempt, on every surface.
-    const retractAttempt = () => {
-      reportPartial('');
-      for (const [prepId, entry] of preparing) {
-        this.emitEvent('assistant-thinking', {
-          toolPreparing: { toolCallId: prepId, toolName: entry.toolName, chars: entry.chars, cleared: true },
-        });
-      }
-      if (emittedPartIds.size > 0) {
-        this.emitEvent('assistant-thinking', { dropPart: { partIds: [...emittedPartIds] } });
-      }
-      this.capture.abandonAttempt(attempt);
-    };
-    registerRetraction(retractAttempt);
-
-    try {
-      while (true) {
-        const nextPromise = iterator.next();
-        const chunk = await Promise.race([nextPromise, abortPromise, stallPromise, retryPromise]);
-        if (chunk === 'aborted') {
-          // Swallow the late rejection and release the reader.
-          nextPromise.catch(() => {});
-          iterator.return?.().catch(() => {});
-          this.interrupted = true;
-          interrupted = true;
-          break;
-        }
-        if (chunk === 'retry') {
-          // Same teardown as the stall path.
-          nextPromise.catch(() => {});
-          iterator.return?.().catch(() => {});
-          void Promise.resolve(result.usage).catch(() => {});
-          void Promise.resolve(result.finishReason).catch(() => {});
-          this.resolveRetry = null;
-          retractAttempt();
-          return STALL_RETRY;
-        }
-        if (chunk === 'stall') {
-          // Swallow rejections nothing awaits.
-          nextPromise.catch(() => {});
-          iterator.return?.().catch(() => {});
-          void Promise.resolve(result.usage).catch(() => {});
-          void Promise.resolve(result.finishReason).catch(() => {});
-          if (!emittedAny && isFirstAttempt) {
-            retractAttempt();   // the re-run starts this step over
-            return STALL_RETRY;
-          }
-          // A model that never started has not "stopped responding".
-          throw new StreamStallError(
-            (sawFirstChunk ? warnMs : firstChunkMs) + countdownMs,
-            sawFirstChunk ? 'streaming' : 'prefill',
-            promptTokens,
-          );
-        }
-        if (chunk.done) break;
-        // The first real chunk ends prefill. The SDK's synthetic `start` parts do not count, or the prefill budget
-        // never applies.
-        if (chunk.value?.type !== 'start' && chunk.value?.type !== 'start-step') {
-          // Generation starts here.
-          if (!sawFirstChunk) firstChunkAt = Date.now();
-          sawFirstChunk = true;
-        }
-        if (warned || parked) {
-          warned = false;
-          parked = false;
-          this.resolveRetry = null;
-          this.emitEvent('assistant-thinking', {});
-        }
-        armWatchdog();
-        const part = chunk.value;
-        switch (part.type) {
-          case 'text-delta': {
-            const t = deltaText(part);
-            if (!t) break;
-            emittedAny = true;
-            this.overflowOutputStarted = true;
-            assistantText += t; outputChars += t.length;
-            reportPartial(assistantText);
-            emittedPartIds.add(part.id ?? 'text-0');
-            textPartIds.add(part.id ?? 'text-0');
-            this.capture.recordAttemptEvent(
-              attempt, this.emitEvent('assistant-text', { text: t, partId: part.id ?? 'text-0' }), 'text');
-            break;
-          }
-          case 'reasoning-delta': {
-            if (reasoningMetadataIsSigned(part.providerMetadata)) reasoningSigned = true;
-            const t = deltaText(part);
-            if (!t) break;
-            reasoningText += t;
-            emittedAny = true;
-            this.overflowOutputStarted = true;
-            outputChars += t.length;
-            // Reasoning path; without text it is only a heartbeat.
-            emittedPartIds.add(part.id ?? 'reasoning-0');
-            // Heartbeats are never persisted.
-            this.capture.recordAttemptEvent(
-              attempt, this.emitEvent('assistant-thinking', { text: t, partId: part.id ?? 'reasoning-0' }), 'reasoning');
-            break;
-          }
-          case 'tool-input-start': {
-            // Emitted unthrottled so the card appears at once. Here the call id is `id`, matching the later
-            // toolCallId.
-            const prepId = typeof part.id === 'string' ? part.id : '';
-            const prepName = typeof part.toolName === 'string' ? part.toolName : '';
-            if (!prepId || !prepName) break;
-            preparing.set(prepId, { toolName: prepName, chars: 0, lastEmitAt: Date.now() });
-            this.emitEvent('assistant-thinking', {
-              toolPreparing: { toolCallId: prepId, toolName: prepName, chars: 0 },
-            });
-            break;
-          }
-          case 'tool-input-delta': {
-            // Fragments are only counted. Not emittedAny: a stall mid-arguments must stay retryable.
-            const deltaId = typeof part.id === 'string' ? part.id : '';
-            const entry = preparing.get(deltaId);
-            if (!entry) break;
-            entry.chars += typeof part.delta === 'string' ? part.delta.length : 0;
-            const nowMs = Date.now();
-            if (nowMs - entry.lastEmitAt < TOOL_PREPARING_EMIT_MS) break;
-            entry.lastEmitAt = nowMs;
-            this.emitEvent('assistant-thinking', {
-              toolPreparing: { toolCallId: deltaId, toolName: entry.toolName, chars: entry.chars },
-            });
-            break;
-          }
-          case 'tool-call': {
-            // `input` is already parsed.
-            emittedAny = true;
-            this.overflowOutputStarted = true;
-            const rawParallel = (part.providerMetadata ?? part.providerOptions)?.openai?.parallelToolCall;
-            const parallelToolCall = this.validParallelToolCall(rawParallel);
-            toolCalls.push({
-              toolCallId: part.toolCallId, toolName: part.toolName, input: part.input,
-              ...(parallelToolCall ? { parallelToolCall } : {}),
-            });
-            break;
-          }
-          case 'abort':
-            // The SDK may report a Stop as an 'abort' part.
-            this.interrupted = true;
-            interrupted = true;
-            break;
-          case 'error':
-            this.overflowOutputStarted ||= emittedAny;
-            // `.error` is often a plain object: copy its fields, or it becomes "[object Object]" and loses statusCode.
-            throw part.error instanceof Error
-              ? part.error
-              : (part.error && typeof part.error === 'object'
-                ? Object.assign(new Error(), part.error as object)
-                : new Error(String(part.error)));
-        }
-      }
-    } finally {
-      clearTimeout(stageTimer);
-      if (onAbort) abortSignal.removeEventListener('abort', onAbort);
-      // Late progress must not re-arm a finished step.
-      this.rearmStallWatchdog = null;
-      // A late Retry click is a no-op.
-      this.resolveRetry = null;
-      // `done` breaks before the clear above, so clear a parked card here on every exit.
-      if (parked) this.emitEvent('assistant-thinking', {});
-    }
+    if (read === STALL_RETRY) return STALL_RETRY;
+    const { assistantText, reasoningText, reasoningSigned, outputChars, toolCalls, interrupted, firstChunkAt, preparing, textPartIds } = read;
+    const abortSignal = this.abort!.signal;
 
     if (interrupted || this.interrupted || abortSignal.aborted) {
       // Never await usage after an interrupt: it may never settle.
@@ -2346,17 +2014,13 @@ export class HarnessSession extends EventEmitter {
     const responseParts = responseMessages.flatMap(message => Array.isArray(message.content) ? message.content as any[] : []);
     for (const call of toolCalls) {
       const part = responseParts.find(candidate => candidate?.type === 'tool-call' && candidate.toolCallId === call.toolCallId);
-      const parallel = this.validParallelToolCall(part?.providerOptions?.openai?.parallelToolCall);
+      const parallel = validParallelToolCall(part?.providerOptions?.openai?.parallelToolCall);
       if (parallel) call.parallelToolCall = parallel;
     }
     if (acceptanceBinding !== this.continuationBinding) {
       if (this.continuationBinding !== undefined) this.stripOpenAIContinuation();
       this.continuationBinding = acceptanceBinding;
     }
-    // Completed cards keep their id, so filter them out.
-    const pendingPreparing = [...preparing]
-      .filter(([prepId]) => !toolCalls.some((c) => c.toolCallId === prepId))
-      .map(([prepId, entry]) => ({ toolCallId: prepId, toolName: entry.toolName, chars: entry.chars }));
     const cacheTokens = cacheTokensForStep(usage, providerMetadata);
     const hasMeasuredUsage = usage?.inputTokens != null || usage?.outputTokens != null
       || usage?.inputTokenDetails?.cacheReadTokens != null || usage?.inputTokenDetails?.cacheWriteTokens != null
@@ -2367,8 +2031,8 @@ export class HarnessSession extends EventEmitter {
       requestAnchor,
       responseMessages,
       rawResponseMessages,
-      pendingPreparing,
-      textPartIds: [...textPartIds],
+      pendingPreparing: preparing,
+      textPartIds,
       reasoningText,
       reasoningSigned,
       usage: {
@@ -2742,13 +2406,8 @@ export class HarnessSession extends EventEmitter {
     this.abort?.abort();
   }
 
-  /** Manual Retry of the parked step; completed calls stay. False if it already moved on (the race guard). */
   retryStalledStep(): boolean {
-    const resolve = this.resolveRetry;
-    if (!resolve) return false;
-    this.resolveRetry = null;
-    resolve();
-    return true;
+    return this.stream.retryStalled();
   }
 
   /** Queues a correction for the next step boundary. False when no turn is running: the caller records it as missed. */
