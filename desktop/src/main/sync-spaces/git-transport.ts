@@ -760,6 +760,7 @@ export class GitTransport implements SyncTransport {
     const tracked = new Set(await names(['ls-files', '-z']));
     const edited = new Set(await names(['diff', '--name-only', '-z', '--no-renames']));
     const files: HeldFiles['files'] = [];
+    const places = new Map<string, 'folder' | 'file' | 'nothing'>();
     for (const rel of incoming) {
       const heldBack = tracked.has(rel) && edited.has(rel) && isNeverSyncPath(rel);
       if (tracked.has(rel) && !heldBack) continue;
@@ -771,15 +772,15 @@ export class GitTransport implements SyncTransport {
         await fs.promises.copyFile(full, path.join(dir, rel));
         saved = true;
       } catch (e: any) {
-        if (e?.code !== 'ENOENT' && e?.code !== 'ENOTDIR') throw e; // could not save it: do not let the remote land
-        // Windows says ENOENT, not ENOTDIR, when a file sits where a folder of `rel` is coming.
-        const above = await this.fileAbove(space, rel);
+        // Windows says ENOENT, not ENOTDIR, for a path below a file.
+        const above = e?.code === 'ENOTDIR' || e?.code === 'ENOENT' ? await this.fileAbove(space, rel, places) : null;
         if (above !== null) {
-          if (this.isSynced(space, above, tracked)) continue; // git merges that file
-          // git would replace it with nothing holding its bytes.
-          throw Object.assign(new Error(`ENOTDIR: a file kept only on this computer is where a synced folder goes, '${path.join(space.root, above)}'`), { code: 'ENOTDIR' });
+          // Either spelling: git keeps the old one when only the capitals of a name change on this disk.
+          const asSent = rel.split('/').slice(0, above.split('/').length).join('/');
+          if (this.isSynced(space, above, tracked) || this.isSynced(space, asSent, tracked)) continue; // git merges that file
+          throw Object.assign(new Error(`ENOTDIR: a file that does not sync is where a folder is coming: ${above}`), { code: 'ENOTDIR' });
         }
-        if (e.code === 'ENOTDIR') throw e;
+        if (e?.code !== 'ENOENT') throw e; // could not save it: do not let the remote land
         if (!heldBack) continue; // absent — nothing to keep
         // A held-back local DELETION: remember it so the file stays deleted.
       }
@@ -788,24 +789,35 @@ export class GitTransport implements SyncTransport {
     return { dir, files };
   }
 
-  /** The file (or link to one) sitting where a folder of `rel` is coming, or null. */
-  private async fileAbove(space: SyncSpace, rel: string): Promise<string | null> {
+  /** The file sitting where a folder of `rel` is coming, as it is spelled on this disk, or null when
+   *  nothing is in the way. `places` keeps each folder's answer for one pull of many files. */
+  private async fileAbove(space: SyncSpace, rel: string, places: Map<string, 'folder' | 'file' | 'nothing'>): Promise<string | null> {
     const parts = rel.split('/');
     for (let i = 1; i < parts.length; i++) {
       const above = parts.slice(0, i).join('/');
-      const full = path.join(space.root, above);
-      try {
-        let st = await fs.promises.lstat(full);
-        if (st.isSymbolicLink()) st = await fs.promises.stat(full);
-        if (!st.isDirectory()) return above;
-      } catch (e: any) {
-        if (e?.code === 'ENOENT') return null; // nothing there, or a broken link
-        throw e;
+      let place = places.get(above);
+      if (!place) {
+        try { place = (await fs.promises.stat(path.join(space.root, above))).isDirectory() ? 'folder' : 'file'; }
+        catch (e: any) { if (e?.code !== 'ENOENT') throw e; place = 'nothing'; }
+        places.set(above, place);
       }
+      if (place === 'nothing') return null; // so nothing below it either
+      if (place === 'file') return this.nameOnDisk(space, parts.slice(0, i));
     }
     return null;
   }
 
+  /** On Windows and Mac `notes` also finds `Notes`; git's list has only the real spelling. */
+  private async nameOnDisk(space: SyncSpace, parts: string[]): Promise<string> {
+    const real: string[] = [];
+    for (const part of parts) {
+      const names = await fs.promises.readdir(path.join(space.root, ...real));
+      real.push(names.includes(part) ? part : names.find((n) => n.toLowerCase() === part.toLowerCase()) ?? part);
+    }
+    return real.join('/');
+  }
+
+  /** A file git does not sync could be replaced with nothing holding its bytes. */
   private isSynced(space: SyncSpace, rel: string, tracked: Set<string>): boolean {
     return tracked.has(rel) && !isNeverSyncPath(rel) && !(space.kind === 'personal' && isPersonalKeptHere(rel));
   }
