@@ -1065,6 +1065,7 @@ export class GitTransport implements SyncTransport {
         await fs.promises.copyFile(full, path.join(dir, rel));
         saved = true;
       } catch (e: any) {
+        if (e?.code === 'ENOTDIR' && await this.syncedFileAbove(space, rel, tracked)) continue; // git merges that file
         if (e?.code !== 'ENOENT') throw e; // could not save it: do not let the remote land
         if (!heldBack) continue; // absent — nothing to keep
         // A held-back local DELETION: remember it so the file stays deleted.
@@ -1072,6 +1073,18 @@ export class GitTransport implements SyncTransport {
       files.push({ rel, saved, heldBack });
     }
     return { dir, files };
+  }
+
+  /** True when the file sitting where a folder of `rel` is coming is one git syncs, so it cannot be lost unsaved.
+   *  Untracked, ignored or kept-here, git could replace it and nothing would hold its bytes. */
+  private async syncedFileAbove(space: SyncSpace, rel: string, tracked: Set<string>): Promise<boolean> {
+    const parts = rel.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const above = parts.slice(0, i).join('/');
+      if ((await fs.promises.lstat(path.join(space.root, above))).isDirectory()) continue;
+      return tracked.has(above) && !isNeverSyncPath(above) && !(space.kind === 'personal' && isPersonalKeptHere(above));
+    }
+    return false;
   }
 
   /** Put held files back after the remote landed. A secret keeps this

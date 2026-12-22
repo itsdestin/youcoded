@@ -66,6 +66,49 @@ describe('GitTransport specifics', () => {
     } finally { await h.cleanup(); }
   });
 
+  // A file where a folder is coming. A synced one is git's to merge; one git does not manage must not be replaced.
+  describe('a file turned into a folder on another device', () => {
+    const texts = (root: string): string => fs.readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.name !== '.youcoded')
+      .map((e) => e.isDirectory() ? texts(path.join(root, e.name)) : fs.readFileSync(path.join(root, e.name), 'utf8')).join('');
+    async function turned(rel: string) {
+      const h = await makeHarness();
+      const a = await h.makeDeviceSpace(); const b = await h.makeDeviceSpace();
+      const put = (s: SyncSpace, name: string, text: string) => { fs.mkdirSync(path.dirname(path.join(s.root, name)), { recursive: true }); fs.writeFileSync(path.join(s.root, name), text); };
+      put(a, rel, 'first\n'); await h.transport.push(a, 'file'); await h.transport.pull(b);
+      fs.rmSync(path.join(a.root, rel)); put(a, `${rel}/in.md`, 'from A\n'); await h.transport.push(a, 'folder');
+      return { h, a, b, put };
+    }
+
+    it.each([['unchanged', false], ['edited', true]])('a synced file, %s here: sync goes on and nothing typed is lost', async (_n, edit) => {
+      const { h, a, b, put } = await turned('z');
+      try {
+        if (edit) put(b, 'z', 'typed on B\n');
+        await h.transport.pull(b); await h.transport.push(b, 'b'); await h.transport.pull(a);
+        for (const s of [a, b]) {
+          expect(texts(s.root)).toContain('from A');
+          if (edit) expect(texts(s.root)).toContain('typed on B');
+        }
+      } finally { await h.cleanup(); }
+    });
+
+    it.each([
+      ['an ignored file', 'z', 'project', (b: SyncSpace) => fs.appendFileSync(path.join(b.root, '.youcoded', 'sync.git', 'info', 'exclude'), '/z\n')],
+      ['a file kept on this computer', PERSONAL_KEPT_HERE[0].slice(0, -1), 'personal', () => {}],
+    ] as const)('%s in the way keeps its text', async (_n, rel, kind, arrange) => {
+      const h = await makeHarness();
+      try {
+        const a = await h.makeDeviceSpace(); const b: SyncSpace = { ...(await h.makeDeviceSpace()), kind };
+        const put = (s: SyncSpace, name: string, text: string) => { fs.mkdirSync(path.dirname(path.join(s.root, name)), { recursive: true }); fs.writeFileSync(path.join(s.root, name), text); };
+        put(a, 'other.md', 'other\n'); await h.transport.push(a, 'base'); await h.transport.pull(b);
+        arrange(b); put(b, rel, 'only here\n');
+        put(a, `${rel}/in.md`, 'from A\n'); await h.transport.push(a, 'folder');
+        await expect(h.transport.pull(b)).rejects.toThrow('ENOTDIR');
+        expect(fs.readFileSync(path.join(b.root, rel), 'utf8')).toBe('only here\n');
+      } finally { await h.cleanup(); }
+    });
+  });
+
   // WHY: the phone's git has an empty template folder, so `git init` makes no info/ and sync died with ENOENT.
   it('init works when git creates no info/ folder (the phone)', async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-gt-noinfo-'));
