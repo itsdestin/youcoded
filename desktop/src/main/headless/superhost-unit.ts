@@ -55,6 +55,8 @@ export function unitText(i: UnitInput): string {
       'Environment=YOUCODED_SUPERHOST_UPDATES=1',
       `ExecStartPre=/bin/sh ${absWord(i.appImage.preStart)} ${absWord(i.appImage.file)} ${absWord(i.appImage.appDir)}`,
       `ExecStart=${absWord(i.appImage.exec)} ${absWord(i.appImage.launcher)} start`,
+      // WHY: only systemd knows HOW it ended (a crash or a deliberate stop); the start script counts real failures from this. The leading '-' keeps a problem here from marking the unit failed.
+      `ExecStopPost=-/bin/sh ${absWord(i.appImage.preStart)} ${absWord(i.appImage.file)} ${absWord(i.appImage.appDir)} stopped`,
     ] : [`ExecStart=${absWord(i.nodePath)} ${absWord(i.launcherPath)} start`]),
     // WHY always (with an AppImage) and on-failure otherwise: the night update replaces the AppImage and then exits cleanly so the new version starts; a crash comes back by itself too.
     // A refusal (a lost key, a damaged key file) exits with a named code and is NOT retried in a tight loop (RestartPreventExitStatus), and `systemctl stop` is a stop, not an exit.

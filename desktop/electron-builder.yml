@@ -119,6 +119,21 @@ linux:
 deb:
   afterInstall: linux/after-install.sh
   afterRemove: linux/after-remove.sh
+  # WHY the list is written out: setting any replaces electron-builder's own, which lacks the sound and graphics-buffer libraries the program is linked
+  # against. A desktop already has them; a bare server (the super-host) does not, and `youcoded-superhost` then died on start (VM test, Debian 13).
+  # The first nine are electron-builder's defaults. "libasound2t64 | libasound2": the new name on Debian 13 and Ubuntu 24.04, the old one before.
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+    - libgbm1
+    - libasound2t64 | libasound2
 rpm:
   afterInstall: linux/after-install.sh
   afterRemove: linux/after-remove.sh

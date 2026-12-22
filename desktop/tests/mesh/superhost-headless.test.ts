@@ -304,8 +304,187 @@ describe('pairing a box with no screen', () => {
       expect(out).toContain('This computer is not in a set yet. Run: youcoded-superhost setup');
       expect(out).toContain('It cannot update itself: its own copy of YouCoded is missing.');   // the fake setup never made one
       expect(await runCli(['stop'], { ...w.cli, run: m.run }, typist([], out))).toBe(0);
-      expect(m.calls).toContain(`systemctl --user stop ${UNIT_NAME}`);
       await until(() => w.counts().quits === 1, 'the quit is carried out');
+    });
+  });
+
+  describe('setup leaves nothing behind when it does not finish', () => {
+    /** A box that answers over a fake control line, so no relay or real Mesh is needed. */
+    const fake = (o: { status?: Partial<{ inSet: boolean; alone: boolean; keeper: boolean; canPair: boolean }>; join?: { ok: boolean; error?: string }; claude?: string | null; up?: boolean; comesUp?: boolean } = {}) => {
+      const root = tmp('fk-'); let up = o.up ?? false; const seen = { quits: 0, kills: 0, starts: 0, interrupt: null as null | (() => void) };
+      const target = () => ({
+        status: async () => { if (!up) throw new Error('superhost-not-running'); return { inSet: true, alone: true, keeper: false, canPair: true, deviceId: 'x', ...o.status }; },
+        join: async () => o.join ?? { ok: false, error: 'could-not-join' },
+        joinStatus: async () => ({ stage: 'idle', done: false }),
+        makeSuperHost: async () => ({ ok: true }),
+        claude: async () => ({ refusal: o.claude ?? null }),
+        quit: async () => { seen.quits++; up = false; return { ok: true }; },
+      });
+      const calls: string[] = [];
+      const cli: CliEnv = {
+        env: { USER: 'u', XDG_DATA_HOME: path.join(root, 'data'), XDG_CONFIG_HOME: path.join(root, 'config') }, home: path.join(root, 'home'), nodePath: '/x', launcherPath: '/x.js', platform: 'linux', arch: 'x64',
+        prepareAppImage: async () => true, target,
+        startBackend: async () => { seen.starts++; up = o.comesUp ?? true; return { kill: () => { seen.kills++; up = false; } }; },
+        run: async (cmd, args) => { calls.push([cmd, ...args].join(' ')); if (args.includes('is-active')) return { code: 3, out: 'inactive\n' }; if (args.includes('show-user')) return { code: 0, out: 'yes\n' }; return { code: 0, out: '' }; },
+        onInterrupt: (fn) => { seen.interrupt = fn; return () => { seen.interrupt = null; }; },
+      };
+      return { cli, seen, calls, isUp: () => up, p: superHostPaths(cli) };
+    };
+    const io = (lines: string[], out: string[]): PairIo => ({ readLine: async () => lines.shift() ?? null, print: (l) => out.push(l), sleep: async () => undefined });
+
+    it.each([['cancelled', [] as string[]], ['a code the other device cannot be reached with', ['abcd']]])('%s: the copy it started is stopped', async (_n, lines) => {
+      const f = fake(); const out: string[] = [];
+      expect(await runCli(['setup'], f.cli, io([...lines], out))).toBe(1);
+      expect(f.isUp()).toBe(false);
+      expect(f.calls.some((c) => c.includes('enable'))).toBe(false);
+    });
+
+    it('a super-host that was already running is left running', async () => {
+      const f = fake({ up: true }); 
+      expect(await runCli(['setup'], f.cli, io([], []))).toBe(1);
+      expect(f.isUp()).toBe(true);
+      expect(f.seen.quits).toBe(0);
+    });
+
+    it('a copy that never answers is ended, not left behind', async () => {
+      const f = fake({ comesUp: false }); const out: string[] = [];
+      expect(await runCli(['setup'], f.cli, io([], out))).toBe(1);
+      expect(f.seen.kills).toBe(1);
+      expect(out.join('\n')).toContain('It did not start.');
+    });
+
+    it('Ctrl+C or a dropped connection while it waits for the code ends the copy it started', async () => {
+      const f = fake(); let ended = false;
+      const waiting: PairIo = { readLine: () => new Promise(() => { f.seen.interrupt!(); ended = true; }), print: () => undefined, sleep: async () => undefined };
+      void runCli(['setup'], f.cli, waiting);
+      await expect.poll(() => ended).toBe(true);
+      expect(f.seen.kills).toBe(1);
+      expect(f.isUp()).toBe(false);
+    });
+
+    it('a build with no relay server says so, asks for no code and leaves nothing running', async () => {
+      const f = fake({ status: { canPair: false } }); const out: string[] = []; let asked = 0;
+      expect(await runCli(['setup'], f.cli, { ...io([], out), readLine: async () => { asked++; return 'x'; } })).toBe(1);
+      expect(asked).toBe(0);
+      expect(out).toContain("This version of YouCoded can't pair devices yet: it has no relay server set up.");
+      expect(out.join('\n')).not.toContain('other device');
+      expect(f.isUp()).toBe(false);
+    });
+
+    it('ends with one line about Claude when Claude chats could not run here, and none when they could', async () => {
+      const line = "Claude chats can't run here until Claude Code is installed and signed in on this computer.";
+      const no = fake({ status: { alone: false }, claude: 'signed-out' }); const a: string[] = [];
+      expect(await runCli(['setup'], no.cli, io([], a))).toBe(0);
+      expect(a[a.length - 1]).toBe(line);
+      const yes = fake({ status: { alone: false } }); const b: string[] = [];
+      expect(await runCli(['setup'], yes.cli, io([], b))).toBe(0);
+      expect(b).not.toContain(line);
+    });
+
+    it('messages name the command that works on this install', async () => {
+      const pkg = fake(); const a: string[] = [];
+      await runCli(['status'], pkg.cli, io([], a));
+      expect(a).toEqual(['The super-host is not running. To set it up, run: youcoded-superhost setup']);
+      const img = fake(); const b: string[] = [];
+      const mine = { ...img.cli, env: { ...img.cli.env, APPIMAGE: path.join(img.cli.home, 'Downloads', 'Y.AppImage') } };
+      await runCli(['status'], mine, io([], b));
+      expect(b).toEqual(['The super-host is not running. To set it up, run: ~/Downloads/Y.AppImage --super-host setup']);
+      const kept = path.join(img.cli.home, '.local', 'bin', 'YouCoded.AppImage'); fs.mkdirSync(path.dirname(kept), { recursive: true }); fs.writeFileSync(kept, 'x');
+      b.length = 0; await runCli(['status'], mine, io([], b));
+      expect(b[0]).toContain('run: ~/.local/bin/YouCoded.AppImage --super-host setup');
+      b.length = 0; await runCli(['nonsense'], mine, io([], b));
+      expect(b[0]).toContain('Usage: ~/.local/bin/YouCoded.AppImage --super-host setup | status');
+    });
+
+    it('status and stop on a set-up box that is stopped say it is stopped and how to start it', async () => {
+      const f = fake(); const out: string[] = [];
+      await installUnit(f.p.configDir, IN);
+      expect(await runCli(['status'], f.cli, io([], out))).toBe(1);
+      expect(out).toEqual(['The super-host is stopped.', 'To turn it back on, run: youcoded-superhost setup']);
+      out.length = 0;
+      expect(await runCli(['stop'], f.cli, io([], out))).toBe(0);
+      expect(out).toEqual(['The super-host is already stopped.']);
+      const never = fake(); out.length = 0;
+      expect(await runCli(['stop'], never.cli, io([], out))).toBe(0);
+      expect(out).toEqual(['The super-host is not running.']);
+    });
+
+    // Owner, 2026-12-21: stop means off until someone turns it back on, also across a restart of the computer, a login and the nightly update.
+    /** A set-up box: the unit file and the kept copy exist; systemd's on/off switch is played by `sw`. */
+    const setUp = async (o: { enabled?: boolean; comesUp?: boolean } = {}) => {
+      const f = fake({ status: { alone: false, keeper: true } }); const sw = { enabled: o.enabled ?? false }; let prepared = 0; let on = false;
+      await installUnit(f.p.configDir, IN);
+      const kept = path.join(f.cli.home, '.local', 'bin', 'YouCoded.AppImage'); fs.mkdirSync(path.dirname(kept), { recursive: true }); fs.writeFileSync(kept, 'x');
+      const target = () => ({ ...f.cli.target!(''), status: async () => { if (!on) throw new Error('superhost-not-running'); return { inSet: true, alone: false, keeper: true, canPair: true, deviceId: 'x' }; }, quit: async () => { on = false; return { ok: true }; } });
+      const run: NonNullable<CliEnv['run']> = async (cmd, args) => {
+        f.calls.push([cmd, ...args].join(' '));
+        if (args.includes('disable')) { sw.enabled = false; on = false; }
+        if (args.includes('enable')) { sw.enabled = true; on = o.comesUp ?? true; }
+        if (args.includes('is-enabled')) return { code: sw.enabled ? 0 : 1, out: '' };
+        if (args.includes('is-active')) return { code: on ? 0 : 3, out: on ? 'active\n' : 'inactive\n' };
+        return { code: 0, out: args.includes('show-user') ? 'yes\n' : '' };
+      };
+      const cli: CliEnv = { ...f.cli, target, run, prepareAppImage: async () => { prepared++; return true; } };
+      return { f, cli, sw, kept, prepared: () => prepared, isOn: () => on, turnOn: () => { on = true; } };
+    };
+    const DISABLE = `systemctl --user disable --now ${UNIT_NAME}`;
+
+    it('stop turns it off for good and says how to turn it back on', async () => {
+      const b = await setUp({ enabled: true }); b.turnOn(); const out: string[] = [];
+      expect(await runCli(['stop'], b.cli, io([], out))).toBe(0);
+      expect(b.f.calls).toContain(DISABLE);
+      expect(b.sw.enabled).toBe(false);
+      expect(out).toEqual(['Stopped. It stays off, also after a restart, until you run: ~/.local/bin/YouCoded.AppImage --super-host setup'.replace('~/.local/bin/YouCoded.AppImage --super-host', 'youcoded-superhost')]);
+      out.length = 0;
+      expect(await runCli(['stop'], b.cli, io([], out))).toBe(0);
+      expect(out).toEqual(['The super-host is already stopped.']);
+      expect(b.sw.enabled).toBe(false);
+    });
+
+    it('stop on one that is off now but would start at the next boot turns that off too', async () => {
+      const b = await setUp({ enabled: true });
+      expect(await runCli(['stop'], b.cli, io([], []))).toBe(0);
+      expect(b.sw.enabled).toBe(false);
+    });
+
+    it('stop says so when it could not be turned off for good', async () => {
+      const b = await setUp({ enabled: true }); b.turnOn(); const out: string[] = [];
+      const run: NonNullable<CliEnv['run']> = async (cmd, args) => (args.includes('disable') ? { code: 1, out: '' } : b.cli.run!(cmd, args));
+      expect(await runCli(['stop'], { ...b.cli, run }, io([], out))).toBe(1);
+      expect(out).toEqual(['Could not turn the super-host off.', `To do it yourself, run: systemctl --user disable --now ${UNIT_NAME}`]);
+    });
+
+    it('setup on a stopped box only turns it back on: no download, no unpacking, no pairing', async () => {
+      const b = await setUp(); const out: string[] = [];
+      expect(await runCli(['setup'], b.cli, io([], out))).toBe(0);
+      expect(b.prepared()).toBe(0);
+      expect(b.f.seen.starts).toBe(0);
+      expect(b.sw.enabled && b.isOn()).toBe(true);
+      expect(out[0]).toBe('Turning the super-host back on...');
+      expect(out.join('\n')).not.toContain('Type the code');
+      expect(out).toContain('Done. This computer is now your super-host.');
+    });
+
+    it('setup that cannot turn it back on leaves it off', async () => {
+      const b = await setUp({ comesUp: false }); const out: string[] = [];
+      expect(await runCli(['setup'], b.cli, io([], out))).toBe(1);
+      expect(b.sw.enabled).toBe(false);
+      expect(out).toContain(`It did not start. To see why, run: journalctl --user -u ${UNIT_NAME}`);
+    });
+
+    it('setup from another AppImage than the kept one still puts that file in place first', async () => {
+      const b = await setUp();
+      const cli = { ...b.cli, env: { ...b.cli.env, APPIMAGE: path.join(b.cli.home, 'Downloads', 'Newer.AppImage') } };
+      await runCli(['setup'], cli, io([], []));
+      expect(b.prepared()).toBe(1);
+    });
+
+    it('status during a restart says it is starting, not stopped', async () => {
+      const f = fake(); const out: string[] = [];
+      await installUnit(f.p.configDir, IN);
+      const run = async (cmd: string, args: string[]) => (args.includes('is-active') ? { code: 3, out: 'activating\n' } : f.cli.run!(cmd, args));
+      expect(await runCli(['status'], { ...f.cli, run }, io([], out))).toBe(1);
+      expect(out).toEqual(['The super-host is starting. Try again in a minute.']);
     });
   });
 });

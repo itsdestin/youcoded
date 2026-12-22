@@ -6,11 +6,15 @@
 // `start` REFUSES, with a named exit code and nothing created, when: the Mesh is switched off in this folder (a super-host without the Mesh does nothing), or the secret store
 // cannot be opened safely (superhost-key.ts: a lost key or damaged key file; a missing OS keeper is NOT a refusal, the key file stands in). Exit code 3 means "refused on purpose": the start-at-login unit does not retry it in a loop; a locked keeper exits 1 and IS retried.
 // WHY the platform words are set here and not by the caller: so a super-host can never be started as a "phone" by mistake (host-os.ts).
+import { execFile } from 'child_process';
 import { randomBytes } from 'crypto';
 import net from 'net';
+import { appImageLayout, HEALTHY_AFTER_MS, noteWhenAskedToStop, reportUp, type AppImageLayout } from './superhost-appimage';
 import { realCliEnv, runCli, superHostPaths } from './superhost-cli';
+import { socketTarget } from './superhost-control';
 
 const REFUSED = 3;
+const RETRY_LATER = 4;
 const argv = process.argv.slice(2);
 const cli = realCliEnv(__filename);
 
@@ -48,11 +52,25 @@ async function start(): Promise<void> {
   if (!sw.on) { console.error('[superhost] The Mesh is switched off in this folder, so there is nothing for a super-host to do. Nothing was created.'); process.exit(REFUSED); }
   const { superHostKeyGate } = await import('./superhost-key');
   const gate = await superHostKeyGate({ userData: p.userData, safeStorage: shim.safeStorage, backend: () => shim.hostSecretStoreBackend(), testMode: sw.testMode });
-  if (!gate.ok) { console.error(`[superhost] ${gate.message}`); process.exit(gate.retry ? 1 : REFUSED); }
+  // WHY its own code for "try again": the start script must not count a locked keeper as this version failing to start
+  if (!gate.ok) { console.error(`[superhost] ${gate.message}`); process.exit(gate.retry ? RETRY_LATER : REFUSED); }
   // the local door the backend needs (loopback only, a random owner token nobody is given: a super-host has no phone app to hand it to)
   process.env.YOUCODED_HEADLESS_PORT = String(await freePort());
   process.env.YOUCODED_HEADLESS_TOKEN = randomBytes(32).toString('hex');
+  const health = process.env.YOUCODED_SUPERHOST_UPDATES === '1' ? appImageLayout(cli.home, p.userData) : null; // only under the unit or setup
+  if (health) noteWhenAskedToStop(health.appDir);
   await import('./headless-main');
+  if (health) void watchHealth(p.socket, health);
+}
+
+/** Tells the start script how this run is going: up (the control socket answers), and good once it has stayed up two minutes. Only this is what lets a later crash roll back. */
+async function watchHealth(socket: string, l: AppImageLayout): Promise<void> {
+  const t = socketTarget(socket);
+  for (;;) {
+    try { await t.status(); break; } catch { await new Promise((r) => setTimeout(r, 500).unref()); /* benign: not up yet; a run that never gets here counts as not up */ }
+  }
+  await reportUp(l.appDir).catch((e: Error) => console.error(`[superhost] Could not record that it is up: ${e.message}`));
+  setTimeout(() => { execFile('/bin/sh', [l.preStart, l.target, l.appDir, 'healthy'], (e) => { if (e) console.error(`[superhost] Could not keep this version to go back to: ${e.message}`); }); }, Math.max(0, HEALTHY_AFTER_MS - process.uptime() * 1000)).unref();
 }
 
 if (argv[0] === 'start') {

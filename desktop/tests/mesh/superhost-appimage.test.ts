@@ -174,6 +174,7 @@ describe('the super-host copy: stable path, extract before every start, replaced
     expect(t).toContain('Environment=YOUCODED_SUPERHOST_UPDATES=1');
     expect(t).toContain('Environment=ELECTRON_RUN_AS_NODE=1');
     expect(t).toContain('Restart=always');
+    expect(t).toContain(`ExecStopPost=-/bin/sh "${l.preStart}" "${l.target}" "${l.appDir}" stopped`);
     expect(t).toContain('RestartPreventExitStatus=3');
     expect(t).toContain('TimeoutStartSec=15min');
   });
@@ -223,30 +224,80 @@ describe('setup puts the super-host copy in place', () => {
     expect(out).toEqual(['This computer is not supported yet.', 'The super-host needs an Intel or AMD computer for now.']);
     expect(fs.existsSync(path.join(root, 'data'))).toBe(false);
   });
-  it('a new build that keeps crashing at start-up is replaced by the previous AppImage after the fourth start, and status says so', async () => {
-    const root = tmp('crash-'); const c = env(root); const l = appImageLayout(c.home, superHostPathsOf(c));
+  /** The service's life as systemd runs it: the start script before every start, the same script after every stop with systemd's words for how it ended. */
+  const box = async () => {
+    const root = tmp('life-'); const c = env(root); const l = appImageLayout(c.home, superHostPathsOf(c));
     fs.mkdirSync(path.dirname(l.target), { recursive: true }); fs.writeFileSync(l.target, fakeAppImage('1.0.0'), { mode: 0o755 });
-    await writePreStart(l.preStart); sh(l.preStart, l.target, l.appDir);
-    // 1.0.0 stayed up for a while (the next start sees an old start time), so it becomes the one to go back to
-    fs.writeFileSync(`${l.appDir}.tries`, `1 ${Math.floor(Date.now() / 1000) - 600}\n`);
-    sh(l.preStart, l.target, l.appDir);
-    expect(fs.existsSync(`${l.target}.prev`)).toBe(true);
-    fs.writeFileSync(`${l.appDir}.tries`, `1 ${Math.floor(Date.now() / 1000) - 600}\n`);   // it ran for ten minutes more
-    // the update: 2.0.0 replaces the file (a new name for the file, as the updater's rename does) and then crashes at every start
-    const next = `${l.target}.upd`; fs.writeFileSync(next, fakeAppImage('2.0.0'), { mode: 0o755 }); fs.utimesSync(next, new Date(Date.now() + 5_000), new Date(Date.now() + 5_000)); fs.renameSync(next, l.target);
-    sh(l.preStart, l.target, l.appDir);                                            // start 1 of the new one: unpacked
-    expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('2.0.0');
-    sh(l.preStart, l.target, l.appDir); sh(l.preStart, l.target, l.appDir);        // starts 2 and 3: nothing changes
-    expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('2.0.0');
-    expect(await selfUpdateLines(c)).toEqual([]);
-    sh(l.preStart, l.target, l.appDir);                                            // start 4: it goes back
-    expect(execFileSync(l.exec, { encoding: 'utf8' }).trim()).toBe('1.0.0');
-    expect(execFileSync(l.target, { encoding: 'utf8' }).trim()).toBe('1.0.0');
-    expect((await selfUpdateLines(c))[0]).toContain('the previous one was put back');
-    // the failed version is written down, status says it will not be installed again, and the night job reads it
-    expect(fs.readFileSync(`${l.appDir}.skip`, 'utf8').trim()).toBe('2.0.0');
-    expect(await readSkippedVersion(superHostPathsOf(c))).toBe('2.0.0');
-    expect((await selfUpdateLines(c)).join('\n')).toContain('It will not install version 2.0.0 again, only a newer one.');
+    await writePreStart(l.preStart);
+    const start = () => sh(l.preStart, l.target, l.appDir);
+    const stop = (result: string, code = '', status = '') => execFileSync('/bin/sh', [l.preStart, l.target, l.appDir, 'stopped'], { env: { ...process.env, SERVICE_RESULT: result, EXIT_CODE: code, EXIT_STATUS: status } });
+    const up = () => fs.writeFileSync(`${l.appDir}.ready`, '1\n');                                   // the process says it is up
+    const healthy = () => sh(l.preStart, l.target, l.appDir, 'healthy');                             // ...and has stayed up two minutes
+    const ran = (secs: number) => { const [, id] = fs.readFileSync(`${l.appDir}.started`, 'utf8').trim().split(' '); fs.writeFileSync(`${l.appDir}.started`, `${Math.floor(Date.now() / 1000) - secs} ${id}\n`); };
+    /** An update renames a new file over the AppImage. The clock is nudged so "newer" holds on a coarse filesystem. */
+    let tick = 1;
+    const update = (version: string) => { const next = `${l.target}.upd`; fs.writeFileSync(next, fakeAppImage(version), { mode: 0o755 }); const t = new Date(Date.now() + 5_000 * tick++); fs.utimesSync(next, t, t); fs.renameSync(next, l.target); };
+    const runs = () => execFileSync(l.exec, { encoding: 'utf8' }).trim();
+    return { c, l, start, stop, up, healthy, ran, update, runs };
+  };
+
+  it('deliberate stops, reboots, setup unpacking and an outside kill of a running super-host never count as a failed start', async () => {
+    const b = await box();
+    b.start(); b.up(); b.healthy(); b.stop('success', 'killed', 'TERM');
+    b.update('2.0.0');
+    for (let i = 0; i < 4; i++) {
+      b.start();                                                   // setup's own unpack run: nothing is stopped after it
+      b.start(); b.stop('success', 'killed', 'TERM');              // stopped before it was up (stop, reboot)
+      b.start(); b.up(); b.stop('success', 'exited', '0');         // stop / reboot of a running one
+      b.start(); b.up(); b.stop('success', 'killed', 'TERM');      // outside kill -TERM
+      b.start(); b.up(); b.stop('signal', 'killed', 'KILL');       // outside kill -KILL
+      b.start(); b.ran(600); b.stop('exit-code', 'exited', '1');   // it ran ten minutes: not a start failure
+      b.start(); b.stop('exit-code', 'exited', '3');               // refused on purpose
+      b.start(); b.stop('exit-code', 'exited', '4');               // the password keeper is locked: retried, not the version's fault
+    }
+    b.start();
+    expect(b.runs()).toBe('2.0.0');
+    expect(fs.existsSync(b.l.rolledBack)).toBe(false);
+  });
+
+  it('a new build that really fails at start-up is replaced by the previous AppImage after the third failure, and status says so', async () => {
+    for (const [result, code, status] of [['exit-code', 'exited', '1'], ['core-dump', 'dumped', 'SEGV'], ['signal', 'killed', 'KILL'], ['success', 'exited', '0']] as const) {
+      const b = await box();
+      b.start(); b.up(); b.healthy(); b.stop('success', 'killed', 'TERM');
+      expect(fs.existsSync(`${b.l.target}.prev`)).toBe(true);
+      b.update('2.0.0');
+      for (let i = 0; i < 3; i++) { b.start(); expect(b.runs()).toBe('2.0.0'); b.stop(result, code, status); }
+      expect(await selfUpdateLines(b.c)).toEqual([]);
+      b.start();                                                   // the fourth start goes back
+      expect(b.runs()).toBe('1.0.0');
+      expect(execFileSync(b.l.target, { encoding: 'utf8' }).trim()).toBe('1.0.0');
+      expect(fs.readFileSync(`${b.l.appDir}.skip`, 'utf8').trim()).toBe('2.0.0');
+      expect(await readSkippedVersion(superHostPathsOf(b.c))).toBe('2.0.0');
+      expect((await selfUpdateLines(b.c))[0]).toContain('the previous one was put back');
+      expect((await selfUpdateLines(b.c)).join('\n')).toContain('It will not install version 2.0.0 again, only a newer one.');
+    }
+  });
+
+  it('an update that lands while the old version is still failing does not get the old version\'s failures', async () => {
+    const b = await box();
+    b.start(); b.up(); b.healthy(); b.stop('success', 'killed', 'TERM');
+    b.update('2.0.0');
+    for (let i = 0; i < 2; i++) { b.start(); b.stop('exit-code', 'exited', '1'); }
+    b.start(); b.update('3.0.0'); b.stop('exit-code', 'exited', '1');     // 2.0.0 fails a third time as 3.0.0 lands
+    b.start();
+    expect(b.runs()).toBe('3.0.0');
+    expect(fs.existsSync(b.l.rolledBack)).toBe(false);
+  });
+
+  it('a newer AppImage put in place after earlier failures gets its own fresh tries and is not reverted', async () => {
+    const b = await box();
+    b.start(); b.up(); b.healthy(); b.stop('success', 'killed', 'TERM');
+    b.update('2.0.0');
+    for (let i = 0; i < 3; i++) { b.start(); b.stop('exit-code', 'exited', '1'); }
+    b.update('3.0.0');                                             // the person runs setup with a newer download
+    b.start(); b.stop('exit-code', 'exited', '1'); b.start();
+    expect(b.runs()).toBe('3.0.0');
+    expect(fs.existsSync(b.l.rolledBack)).toBe(false);
   });
   it('status only says it cannot update itself when its own copy is missing, and says how to fix it', async () => {
     const root = tmp('status-'); const c = env(root);
