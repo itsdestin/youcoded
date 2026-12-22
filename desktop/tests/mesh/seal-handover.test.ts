@@ -69,7 +69,7 @@ describe('the holder seals its head; the taker waits for it', () => {
     expect((await rowOf(B))!.hostDeviceName).toBe('B');
   }, 120_000);
 
-  it('a move with no named copy uses the seal when it is already in the log: its point is the sealed head\'s last reply, never the longest copy held', async () => {
+  it('a move with no named copy uses the seal when it is already in the log: its point is the whole sealed head, never the longest copy held', async () => {
     const { A, B } = await two([...done(1)]);
     const fin3 = (await A.svc.finalTranscriptOf(CHAT))!;
     fs.appendFileSync(fileOf(A), Buffer.concat(done(2))); await A.svc.chatFeedPoke();   // the holder wrote more AFTER the sealed head, and it reached B
@@ -80,7 +80,7 @@ describe('the holder seals its head; the taker waits for it', () => {
     await W.until(async () => { await Promise.race([call, Promise.resolve()]); return (await rowOf(B))?.hostDeviceName === 'B'; }, 'B is the host', 30_000, 100); await call;
     expect(err).toBe('');
     const row = (await rowOf(B))!;
-    expect(row.versions.find((v) => v.version === row.mainVersion)!.lines, 'the point is the end of the sealed head\'s last reply').toBe(2);
+    expect(row.versions.find((v) => v.version === row.mainVersion)!.lines, 'the point is the end of the sealed head (nothing written after it)').toBe(3);
   }, 120_000);
 
   it('the sealed head is taken whole even when its last reply has no line confirming it yet', async () => {

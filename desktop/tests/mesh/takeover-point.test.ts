@@ -2,7 +2,7 @@
 // The store names a reply end as the 0-based position of the reply's last line; the takeover point is a COUNT of lines kept. Reading the position as the count cut the finished reply's own final line off:
 // a chat moved to another device arrived without its last answer, and the assistant there did not know what it had said.
 import { describe, expect, it } from 'vitest';
-import { SimNet, claimBody, CHAT } from './combine-kit/kit';
+import { SimNet, claimBody, rawHashAt, CHAT } from './combine-kit/kit';
 import { L } from './combine-kit/lines';
 import { isRealUserPrompt } from '../../src/main/mesh/real-prompt';
 import { analyseLine, replyEndStep } from '../../src/main/mesh/store/classify';
@@ -62,6 +62,24 @@ describe('the takeover point', () => {
     await A.hc.takeOver(CHAT, { reason: 'host-offline', knowing: true });
     const points = [...A.entries.values()].filter((e) => e.body?.kind === 'takeover').map((e) => (e.body as { atLines: number }).atLines);
     expect(points).toEqual([4, 4]);
+  });
+  // Stopped before anything came back: the question is the last line that means anything, with no interrupt line and no reply.
+  it('a sealed head is taken whole, and what was handed over stays when the chat moves on with the other device off', async () => {
+    const n = new SimNet(2); const [A, B] = n.devs; const own = [u1, a1, u2];
+    A.setOwn(own);
+    A.write(CHAT, await claimBody(A.id, CHAT, A.own!.lines, true), []); n.syncAll();
+    await B.hc.takeOver(CHAT, { reason: 'chip', knowing: true, final: { v: '', lines: 3, hash: rawHashAt(own, 3) as string } });
+    B.setOwn(own); n.syncAll();
+    await A.hc.takeOver(CHAT, { reason: 'host-offline', knowing: true });
+    expect([...A.entries.values()].filter((e) => e.body?.kind === 'takeover').map((e) => (e.body as { atLines: number }).atLines)).toEqual([3, 3]);
+  });
+  it('a device that drops off with no seal keeps the old rule: a reply still being written does not cross', async () => {
+    const half = Buffer.from(JSON.stringify({ type: 'assistant', uuid: 'h-1', message: { id: 'msg_h', role: 'assistant', stop_reason: null, content: [{ type: 'text', text: 'half' }] } }) + '\n');
+    const n = new SimNet(2); const [A, B] = n.devs;
+    A.setOwn([u1, a1, u2, half]); B.setOwn([u1, a1, u2, half]);
+    A.write(CHAT, await claimBody(A.id, CHAT, A.own!.lines, true), []); n.syncAll();
+    await B.hc.takeOver(CHAT, { reason: 'host-offline', knowing: true });
+    expect(([...B.entries.values()].find((e) => e.body?.kind === 'takeover')!.body as { atLines: number }).atLines).toBe(2);
   });
   // With no confirmed finished reply the cut is right after the LAST REAL PROMPT: nothing the old device may still be writing crosses.
   const cutFor = async (own: Buffer[]): Promise<number> => {

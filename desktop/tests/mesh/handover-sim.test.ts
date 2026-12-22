@@ -107,15 +107,15 @@ async function runOrder(order: Ev[], cfg: Cfg): Promise<void> {
     expect((await d.svc.chats()).filter((x) => x.chatId !== CHAT && x.chatId.includes(SESSION.slice(0, 8))), `${where}: no other chat`).toEqual([]);
     const copies = await Promise.all(r.versions.map(async (v) => ({ main: v.version === r.mainVersion, text: await text(d, v.version, v.lines) })));
     const mainText = copies.find((c) => c.main)!.text; const otherText = copies.find((c) => !c.main)!.text;
-    // I1 and I5 the main lineage holds the sealed head up to its last finished reply and the taker's own turn; whatever the holder wrote after its seal is in the holder's copy only, exactly once
+    // I1 and I5 the main lineage holds the whole sealed head and the taker's own turn; whatever the holder wrote after its seal is in the holder's copy only, exactly once
     for (const n of [1, 2, 3, 4]) expect(mainText, `${where}: main has reply ${n}`).toContain(mark(n));
     expect(mainText, `${where}: the holder's late reply never enters the main lineage (I5)`).not.toContain(mark(5));
-    expect(mainText, `${where}: an unanswered prompt of the sealed head is not carried into the main lineage`).not.toContain('question U');
-    // Destin, Dec 17: a STOPPED prompt (prompt, cut-off reply, interrupt line) stays in the chat after a move, in the taker's lineage and shown once
-    if (cfg.head === 'stopped') { expect(mainText, `${where}: the stopped prompt is in the main lineage`).toContain('question S'); expect(mainText.split('question S').length - 1, `${where}: and only once`).toBe(1); }
-    else expect(mainText, `${where}: no stopped prompt, none carried`).not.toContain('question S');
+    // Destin: a STOPPED message stays in the chat after a move, shown once. Stopped before anything came back, Claude Code writes no interrupt line and no reply, so the file holds just the question ("unanswered"):
+    // that is in the sealed head too, and the sealed head is taken whole.
+    const asked = cfg.head === 'stopped' ? 'question S' : cfg.head === 'unanswered' ? 'question U' : null;
+    for (const q of ['question S', 'question U']) expect(mainText.split(q).length - 1, `${where}: ${q} in the main lineage exactly as often as it was asked`).toBe(q === asked ? 1 : 0);
     expect(copies.filter((c) => c.text.includes(mark(5))), `${where}: the late reply is kept in exactly ${lateReal ? 'one' : 'no'} copy`).toHaveLength(lateReal ? 1 : 0);
-    // nothing the person typed is dropped from the store: the unanswered prompt is kept in the holder's copy (what is SHOWN of it is item 2 of the review, reported separately)
+    // nothing the person typed is dropped from the store either
     if (cfg.head === 'unanswered' || cfg.head === 'stopped') expect(otherText, `${where}: the unanswered prompt is still held, in the holder's copy`).toContain(cfg.head === 'stopped' ? 'question S' : 'question U');
     expect(otherText, `${where}: the taker's turn is not in the holder's copy`).not.toContain(mark(4));
     // I6 nothing deleted
@@ -124,13 +124,12 @@ async function runOrder(order: Ev[], cfg: Cfg): Promise<void> {
   // EVIDENCE for the interim pieces (not a promise): in a plain handover none of the feed's repair paths fires: no second file judged ("chat-in-two-places"), no file called rewritten, no catch-up by rebind or restart.
   // The stand-in for Claude Code here resumes in place; the paths stay as safety nets for the ways the real one differs (run 13), which this world does not reproduce.
   expect(W.logs.filter((l) => /chat-in-two-places|chat-rewritten|move-catch-up|chat-note-ahead-of-store/.test(l)), `${tag}: a repair path fired`).toEqual([]);
-  // I4 EXACT: the taker's resumed file is the sealed head up to its last finished reply (reply 3), then the taker's own lines, and nothing else
-  const cut = cfg.head === 'stopped' ? sealedFile.findIndex((l) => l.includes('[Request interrupted by user]')) + 1 : sealedFile.findIndex((l) => l.includes(mark(3))) + 1;
+  // I4 EXACT: the taker's resumed file is the whole sealed head, then the taker's own lines, and nothing else
   // (the fixture numbers every line's id from a counter, so ids are blanked: what is compared is every line's content and its place)
   const blank = (l: string): string => l.replace(/"uuid":"[^"]*"/g, '"uuid":"_"');
-  const expected = [...sealedFile.slice(0, cut), ...done(4).map((b) => b.toString('utf8').trim())].map(blank);
+  const expected = [...sealedFile.slice(0, fin!.lines), ...done(4).map((b) => b.toString('utf8').trim())].map(blank);
   const resumed = fs.readFileSync(resumedFile(B)!, 'utf8').split('\n').filter(Boolean).map(blank);
-  expect(resumed, `${tag}: B's file = the sealed head's finished part + B's own lines, exactly`).toEqual(expected);
+  expect(resumed, `${tag}: B's file = the sealed head + B's own lines, exactly`).toEqual(expected);
 }
 
 describe('the handover, in every order that respects cause and effect', () => {

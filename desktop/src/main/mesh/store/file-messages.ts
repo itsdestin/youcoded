@@ -71,24 +71,6 @@ export async function repeatedPromptsOf(file: string): Promise<number> {
 }
 
 /**
- * The last line in [from, to) that finishes a Claude Code reply, read from the lines themselves whether or not the store has CONFIRMED it; null when there is none, 'evicted' when the lines cannot be read.
- * WHY (two-computer run 19c, a turn lost): the store confirms a reply only once a LATER line shows it is complete (the turn-time line, or the next message). A move keeps the lines up to the reply itself, so on the
- * device that received the chat the last reply stays unconfirmed until the person writes again; moving on before that read the chat as ending one turn earlier and dropped the person's last message and its reply.
- * ONLY for a range already known to be complete (a sealed head, or what the current host was handed when it took over): on lines still being written, the newest block may not be the reply's last.
- */
-export async function lastReplyLine(store: ChatStore, version: Buffer, from: number, to: number, runtime: 'claude-code' | 'native' = 'claude-code'): Promise<number | null | 'evicted'> {
-  if (runtime !== 'claude-code' || to <= from) return null;   // (a native turn's end is confirmed by its own line)
-  // WHY from the END backwards: the last reply is almost always within a few lines of `to`; reading forwards went through the whole chat first (about a second for 60 MB)
-  for (let b = to; b > from; b -= 512) {
-    const a = Math.max(from, b - 512);
-    const batch = await store.read(version, 0, a, b);
-    if (batch === 'evicted') return 'evicted';
-    for (let i = batch.length - 1; i >= 0; i--) if (analyseLine(runtime, batch[i]).endLooking) return a + i;
-  }
-  return null;
-}
-
-/**
  * How far a stored copy is made of FINISHED turns, as a count of lines: all of them when nothing was said after the last finished reply (bookkeeping such as the turn-time line does not count), else through that reply.
  * The chat summary's `replyEndLines`: "there are lines past this" means a turn was left open.
  * WHY it exists: the number of replies was saved there, so nearly every chat read as cut off mid-reply.
