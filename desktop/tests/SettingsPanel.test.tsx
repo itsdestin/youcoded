@@ -307,3 +307,22 @@ describe('SettingsPanel — the Android app\'s saved computers', () => {
     expect(screen.queryByText(/Couldn't remove/)).toBeNull();
   });
 });
+
+describe('SettingsPanel — leaving the computer this phone is connected to', () => {
+  afterEach(async () => { cleanup(); delete (window as any).claude; vi.doUnmock('../src/renderer/remote-shim'); (await import('../src/renderer/platform')).setConnectionMode('local'); });
+
+  it('a Disconnect that fails says why, and Try again asks again', async () => {
+    const disconnectFromHost = vi.fn().mockRejectedValueOnce(new Error('The computer did not answer.')).mockResolvedValue(undefined);
+    vi.doMock('../src/renderer/remote-shim', () => ({ connectToHost: vi.fn(), disconnectFromHost }));
+    (await import('../src/renderer/platform')).setConnectionMode('remote');
+    const { ConnectToDesktopButton } = await import('../src/renderer/components/SettingsPanel');
+    (window as any).claude = { android: { getPairedDevices: async () => ({ devices: [] }), tailscaleStatus: async () => ({ on: true }) } };
+    render(<ConnectToDesktopButton />);
+    fireEvent.click(await screen.findByText('Connect to Desktop'));
+    fireEvent.click(await screen.findByRole('button', { name: /Disconnect/ }));
+    expect(await screen.findByText('The computer did not answer.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(disconnectFromHost).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText('The computer did not answer.')).toBeNull();
+  });
+});

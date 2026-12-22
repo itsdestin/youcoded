@@ -1985,11 +1985,8 @@ export function ConnectToDesktopButton() {
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [connectedDeviceName, setConnectedDeviceName] = useState('');
   const [connecting, setConnecting] = useState(false);
-  // The failed connection AND the computer it was for, so its notice can try that one again.
-  // WHY (small-fixes-1): the message used to be a red box with nothing to press — a dead end
-  // (error-message-standards "Every error state offers an action"); deviceError below is the
-  // same shape.
-  const [connectError, setConnectError] = useState<{ message: string; device: PairedDevice } | null>(null);
+  // A connect or disconnect that failed, with what Try again runs.
+  const [connectError, setConnectError] = useState<{ message: string; retry: () => void } | null>(null);
   // A saved computer that could not be saved or removed, with the action to try again.
   // WHY: while paired, Save and Remove really ask the phone's own runtime now, and that can
   // fail or time out; before, the failure went nowhere and the row just stayed.
@@ -2065,7 +2062,7 @@ export function ConnectToDesktopButton() {
       setConnectedDeviceName(device.name);
       setOpen(false);
     } catch (err: any) {
-      setConnectError({ message: plainMessage(err, "Couldn't connect to this computer."), device });
+      setConnectError({ message: plainMessage(err, "Couldn't connect to this computer."), retry: () => { void doConnect(device); } });
     } finally {
       setConnecting(false);
     }
@@ -2110,12 +2107,13 @@ export function ConnectToDesktopButton() {
 
   const handleDisconnect = useCallback(async () => {
     setConnecting(true);
+    setConnectError(null);
     try {
       const { disconnectFromHost } = await import('../remote-shim');
       await disconnectFromHost();
       setConnectedDeviceName('');
     } catch (err: any) {
-      setConnectError(err?.message || 'Disconnect failed');
+      setConnectError({ message: plainMessage(err, 'Disconnect failed'), retry: () => { void handleDisconnect(); } });
     } finally {
       setConnecting(false);
     }
@@ -2215,11 +2213,8 @@ export function ConnectToDesktopButton() {
                 </div>
               )}
 
-              {/* Error */}
               {connectError && (
-                // The shared error box with Try again for the same computer (small-fixes-1),
-                // as the saved-computer error just below.
-                <ErrorState mode="recoverable" message={connectError.message} onRetry={() => void doConnect(connectError.device)} variant="inline" />
+                <ErrorState mode="recoverable" message={connectError.message} onRetry={connectError.retry} variant="inline" />
               )}
 
               {deviceError && (
