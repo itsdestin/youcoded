@@ -35,6 +35,8 @@ export interface AppToolAttachment {
   servers: Record<string, ToolServerConfig>;
   /** Tools that never need a permission card, as Claude Code names them (`mcp__<server>__<tool>`). */
   allowedToolNames: string[];
+  /** What the assistant is told about these tools in its main instructions. */
+  appendPrompt?: string;
   /** This chat's own document-comments server name; absent when that server could not be set up. */
   docCommentsServerId?: string;
 }
@@ -450,10 +452,12 @@ export class SessionManager extends EventEmitter {
       // path and tool name are pushed FIRST so session-manager.test.ts's own
       // "first --mcp-config/--allowedTools value" assertions keep working
       // unchanged.
-      const { mcpConfigPaths, allowedToolNames } = this.attachAppTools(id, resolvedCwd, nodePath);
+      const { mcpConfigPaths, allowedToolNames, appendPrompt } = this.attachAppTools(id, resolvedCwd, nodePath);
       // WHY not in the box (yet): each of these helpers is started by Claude Code with this backend's own Node and
       // talks back to the backend over a local socket; neither exists inside the box until a tunnel is built for them.
       // (Master's box gating, applied to this branch's attachAppTools refactor.)
+      // Only with the tool it names (card #232).
+      if (appendPrompt && !box) args.push('--append-system-prompt', appendPrompt);
       if (mcpConfigPaths.length && !box) args.push('--mcp-config', ...mcpConfigPaths);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);
       // The docx/xlsx pending-mutation queue's main-process half (T9b) is
@@ -796,6 +800,7 @@ export class SessionManager extends EventEmitter {
     const mcpConfigPaths: string[] = [];
     const allowedToolNames: string[] = [];
     const servers: Record<string, ToolServerConfig> = {};
+    let appendPrompt: string | undefined;
     // Give this session YouCoded's SendUserLink tool (claude-code-mcp.ts) —
     // Claude Code has no link deliverable of its own. Best-effort: if the
     // deploy throws (read-only userData, disk full) the session still starts,
@@ -805,6 +810,7 @@ export class SessionManager extends EventEmitter {
       const link = deployClaudeCodeLinkMcp(app.getPath('userData'), nodePath);
       mcpConfigPaths.push(link.configPath);
       Object.assign(servers, link.servers);
+      appendPrompt = link.appendPrompt;
       allowedToolNames.push(...link.args.slice(link.args.indexOf('--allowedTools') + 1));
     } catch (err) {
       log('WARN', 'SessionManager', 'SendUserLink MCP deploy failed — this session starts without the link tool', { error: String(err) });
@@ -859,7 +865,7 @@ export class SessionManager extends EventEmitter {
     // the same rules native sessions get. Null until startup finished.
     const browserRelay = browserRelayAttachment();
     if (browserRelay) { mcpConfigPaths.push(browserRelay.configPath); Object.assign(servers, browserRelay.servers); allowedToolNames.push(...browserRelay.allowedTools); }
-    return { mcpConfigPaths, servers, allowedToolNames, ...(docCommentsServerId ? { docCommentsServerId } : {}) };
+    return { mcpConfigPaths, servers, allowedToolNames, ...(appendPrompt ? { appendPrompt } : {}), ...(docCommentsServerId ? { docCommentsServerId } : {}) };
   }
 
   destroySession(id: string): boolean {

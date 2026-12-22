@@ -9,6 +9,7 @@ import path from 'path';
 import { deployClaudeCodeLinkMcp, CLAUDE_CODE_MCP_DIR, LINK_SERVER_JS } from '../src/main/claude-code-mcp';
 import { CLAUDE_CODE_LINK_TOOL, CLAUDE_CODE_MCP_SERVER_ID, SEND_USER_LINK_TOOL } from '../src/shared/send-user-link';
 import { readSource } from './helpers/guard-scope';
+import { CLAUDE_CODE_NOTIFY_TOOL, NOTIFY_ANSWER_DESCRIPTION, NOTIFY_LABEL_DESCRIPTION, NOTIFY_MESSAGE_DESCRIPTION, NOTIFY_USER_DESCRIPTION, NOTIFY_USER_TOOL } from '../src/shared/notify-user';
 import { deployClaudeCodePagesMcp } from '../src/main/claude-code-pages-mcp';
 import { deployClaudeCodeDocCommentsMcp } from '../src/main/claude-code-doc-comments-mcp';
 import { deployBrowserRelay } from '../src/main/assistant-browser/claude-code-browser-mcp';
@@ -85,7 +86,7 @@ describe('the deployed server over stdio', () => {
     it('returns a config FILE path plus the one pre-approved tool', () => {
       // A path, never inline JSON: these args are re-joined into a command line
       // by node-pty on Windows, where braces and quotes do not survive.
-      expect(deployment.args).toEqual(['--mcp-config', deployment.configPath, '--allowedTools', CLAUDE_CODE_LINK_TOOL]);
+      expect(deployment.args).toEqual(['--mcp-config', deployment.configPath, '--allowedTools', CLAUDE_CODE_LINK_TOOL, CLAUDE_CODE_NOTIFY_TOOL]);
     });
 
     it('re-deploying is idempotent — an app update just refreshes the files', () => {
@@ -117,9 +118,21 @@ describe('the deployed server over stdio', () => {
       expect(res.result.serverInfo.name).toBe(CLAUDE_CODE_MCP_SERVER_ID);
     });
 
-    it('lists exactly one tool, SendUserLink, with a links array', async () => {
+    it('NotifyUser says the same as the native tool, needs only a label, and is not hidden behind the tool search', async () => {
       const res = await request('tools/list');
-      expect(res.result.tools).toHaveLength(1);
+      const notify = res.result.tools[1];
+      expect(notify._meta).toEqual({ 'anthropic/alwaysLoad': true });
+      expect(notify.description).toBe(NOTIFY_USER_DESCRIPTION);
+      expect(Object.values(notify.inputSchema.properties).map((p: any) => p.description)).toEqual([NOTIFY_LABEL_DESCRIPTION, NOTIFY_MESSAGE_DESCRIPTION, NOTIFY_ANSWER_DESCRIPTION]);
+      const call = (args: object) => request('tools/call', { name: NOTIFY_USER_TOOL, arguments: args });
+      expect((await call({ label: 'Draft ready' })).result).toEqual({ content: [{ type: 'text', text: 'Notified the user.' }], isError: false });
+      expect((await call({ label: 'A label far longer than the list has room for' })).result.content[0].text).toContain('cut to 24 characters');
+      expect((await call({ label: ' ' })).result.isError).toBe(true);
+    });
+
+    it('lists SendUserLink, with a links array, and NotifyUser', async () => {
+      const res = await request('tools/list');
+      expect(res.result.tools.map((t: { name: string }) => t.name)).toEqual(['SendUserLink', NOTIFY_USER_TOOL]);
       const tool = res.result.tools[0];
       expect(tool.name).toBe('SendUserLink');
       expect(tool.inputSchema.required).toEqual(['links']);

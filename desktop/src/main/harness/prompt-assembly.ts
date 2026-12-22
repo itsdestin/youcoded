@@ -41,7 +41,7 @@ const DEFAULT_INSTRUCTION_BUDGET_TOKENS = 20_000;
 // gitSnapshot: the <env> git line, computed AHEAD by the caller with
 // gitSnapshotAsync (2026-09-16 C3). When absent the sync shell-out below runs,
 // which only the evaluator and tests should reach — see the WHY on gitSnapshotAsync.
-export interface PromptInputs { presetBody: string; cwd: string; appVersion: string; promptVariant?: PromptVariant; hasTools?: boolean; instructionBudgetTokens?: number; supportsParallelToolCalls?: boolean; audience?: 'user' | 'parent'; presetName?: string; gitSnapshot?: string; projectInstructionFiles?: readonly ProjectInstructionFile[] }
+export interface PromptInputs { presetBody: string; cwd: string; appVersion: string; promptVariant?: PromptVariant; hasTools?: boolean; instructionBudgetTokens?: number; supportsParallelToolCalls?: boolean; audience?: 'user' | 'parent'; canNotify?: boolean; presetName?: string; gitSnapshot?: string; projectInstructionFiles?: readonly ProjectInstructionFile[] }
 
 const GIT_TIMEOUT_MS = 3000;
 
@@ -204,6 +204,7 @@ export function assembleSystemPromptParts(i: PromptInputs): PromptPart[] {
       // batch. The "Prefer dedicated tools over shell" sentence lives inside it.
       text: sharedDoctrine({
         audience: i.audience ?? 'user',
+        notify: hasTools && i.canNotify === true,
         tools: hasTools,
         batching: hasTools && i.supportsParallelToolCalls === true && i.promptVariant !== 'local-small',
         compact: i.promptVariant === 'local-small',

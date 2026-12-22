@@ -40,7 +40,7 @@ export function markNotifySeen(toolUseId: string): void {
   set.add(toolUseId);
   seenOrder!.push(toolUseId);
   while (seenOrder!.length > SEEN_MAX) set.delete(seenOrder!.shift()!);
-  try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seenOrder)); } catch { /* storage full or blocked: clicks just aren't remembered */ }
+  try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(seenOrder)); } catch { /* benign: storage full or blocked: clicks just aren't remembered */ }
   for (const l of seenListeners) l();
 }
 

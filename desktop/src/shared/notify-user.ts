@@ -17,7 +17,7 @@ export function isNotifyUserToolName(name: string): boolean {
 }
 
 /** The session list's status pill holds about three words; anything longer is cut with an ellipsis rather than stretching the row. */
-export const NOTIFY_LABEL_MAX = 24;
+const NOTIFY_LABEL_MAX = 24;
 
 /** Fixed words for the red kind (deck e1-Q-4: "Red, labelled Needs your answer"), so red always reads the same. */
 export const NEEDS_ANSWER_LABEL = 'Needs your answer';
@@ -35,4 +35,27 @@ export function notifyFieldsOf(input: Record<string, unknown> | undefined): Noti
 /** The label as the status pill shows it. */
 export function shortNotifyLabel(label: string): string {
   return label.length <= NOTIFY_LABEL_MAX ? label : `${label.slice(0, NOTIFY_LABEL_MAX - 1).trimEnd()}…`;
+}
+
+// ── What the assistant is told. The same words in every kind of session. ──
+
+export const NOTIFY_USER_DESCRIPTION = [
+  'Notify the user with a short label of your own. It shows on this conversation in their list, where they may be looking at another one, and at the top of your reply.',
+  'Use it when something is worth coming back for: a result or draft is ready, a checkpoint they could steer from while you keep working, or a finished job you can name better than the app can.',
+  'The app itself tells them when you finish, so skip this for quick answers, routine progress, and pauses where you only wait for your own helpers or background work.',
+  'It sits beside your reply, so never repeat what the reply says.',
+].join(' ');
+export const NOTIFY_LABEL_DESCRIPTION = `Two or three words, such as Draft ready or Tests passing. At most ${NOTIFY_LABEL_MAX} characters.`;
+export const NOTIFY_MESSAGE_DESCRIPTION = 'Optional. One short sentence: what to look at or decide.';
+export const NOTIFY_ANSWER_DESCRIPTION = 'Rare. True only when you are stopping and nothing at all can move forward until the user answers. Leave it out for an optional question, an offer to do more, or when other work can continue.';
+
+/** The sentence in the main instructions. WHY one is needed: measured 2026-10-26, a model that only had the tool's description did not call it.
+ *  WHY no quotes, apostrophes or braces: Claude Code gets it on a command line, which Windows re-joins. */
+export const NOTIFY_INSTRUCTION = 'The user may be in another conversation while you work. When you reach something worth coming back for, a finished result, a checkpoint they could steer from, or a question you cannot go on without, call the NotifyUser tool with a two or three word label. '
+  + 'If they asked to hear about a step, call it right after that step, before you go on. Skip it for quick answers and while you only wait for background work.';
+
+export function notifyReply(label: string): string {
+  return label.trim().length > NOTIFY_LABEL_MAX
+    ? `Notified the user. The label was cut to ${NOTIFY_LABEL_MAX} characters in their list; keep labels to two or three words.`
+    : 'Notified the user.';
 }

@@ -17,6 +17,7 @@
 // capability profile or its role, both fixed at session start.
 
 import { ADMIN_WORK_GUIDANCE } from './admin-work-guidance';
+import { NOTIFY_INSTRUCTION } from '../../../shared/notify-user';
 
 export interface DoctrineOpts {
   /** 'user' — the root session, whose reader is the person. 'parent' — a
@@ -24,6 +25,8 @@ export interface DoctrineOpts {
    *  block and the "your last message does one of three things" rule are
    *  dropped because specialists/builtins.ts already governs the report. */
   audience: 'user' | 'parent';
+  /** The session has NotifyUser (tools/notify-user.ts). */
+  notify?: boolean;
   /** profile.supportsTools — a tool-less model gets only the rules that make
    *  sense without tools (honesty, writing). */
   tools: boolean;
@@ -73,6 +76,7 @@ const WORK_FULL = (o: DoctrineOpts) => [
   o.audience === 'user'
     ? 'When you name a file in a reply, give its full absolute path, so the user can open it.'
     : null,
+  o.notify ? NOTIFY_INSTRUCTION : null,
   ADMIN_WORK_GUIDANCE,
   // WHY: admin-work scope approval is deliberately separate from per-command cards.
   'Except for admin work as described above, approval is the app\'s job. When an action needs the user\'s permission, the app shows them a card; do not also ask in chat. If they decline, take a different approach or ask what they would prefer.',

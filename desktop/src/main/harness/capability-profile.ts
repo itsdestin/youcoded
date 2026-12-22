@@ -14,6 +14,8 @@ export type ToolPresentation = 'full' | 'simplified';
 export type PromptVariant = 'anthropic' | 'gpt' | 'default' | 'local-small';
 
 export interface CapabilityProfile {
+  /** The model runs on this computer: the app's own engine, or a custom address on this machine. It gets no NotifyUser (card #232). */
+  runsHere?: boolean;
   maxToolPresentation: ToolPresentation;   // simplified = compact descriptions + serial calls
   promptVariant: PromptVariant;            // which steering overlay to append
   doomLoopThreshold: number;               // identical-call repeats that trip the ask (2 for small)
@@ -535,7 +537,8 @@ export function resolveProfile(d: DiscoveredModel, registry: KnownModelEntry[] =
   // registry entry can never override a picture-size limit.
   const imageLimits = imageLimitsFor(d.providerType);
   // PROVIDER-TYPE facts too, spread LAST on every return so no base or registry entry overrides them.
-  const assumedContextWindow = d.providerType === 'local-engine' || (d.providerType === 'openai-compatible' && d.onThisComputer === true)
+  const runsHere = d.providerType === 'local-engine' || (d.providerType === 'openai-compatible' && d.onThisComputer === true);
+  const assumedContextWindow = runsHere
     ? UNKNOWN_LOCAL_WINDOW : UNKNOWN_CLOUD_WINDOW;
   const providerType = d.providerType;
   if (d.providerType !== 'local-engine') {
@@ -543,7 +546,7 @@ export function resolveProfile(d: DiscoveredModel, registry: KnownModelEntry[] =
     // (output-cap.ts).
     // WHY the window is passed: a custom endpoint's cap is limited to half its window (output-cap.ts); cloud types ignore it.
     const outputCap = outputCapFor(d.providerType, d.maxOutputTokens, d.contextLength ?? assumedContextWindow);
-    return { ...CLOUD_DEFAULT, promptVariant: cloudVariant(d.providerType), ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, providerType, ...(outputCap !== undefined ? { outputCap } : {}), ...(publishedOutputMax(d.maxOutputTokens) !== undefined ? { modelMaxOutput: publishedOutputMax(d.maxOutputTokens)! } : {}) };
+    return { ...CLOUD_DEFAULT, promptVariant: cloudVariant(d.providerType), ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, runsHere, providerType, ...(outputCap !== undefined ? { outputCap } : {}), ...(publishedOutputMax(d.maxOutputTokens) !== undefined ? { modelMaxOutput: publishedOutputMax(d.maxOutputTokens)! } : {}) };
   }
   const base = localFallback(d.contextLength);
   const known = matchKnownModel(d.modelId, registry);   // LAYER 2 overlay
@@ -551,7 +554,7 @@ export function resolveProfile(d: DiscoveredModel, registry: KnownModelEntry[] =
   // half the window at most, so a 32k-window model gets 16k and keeps room for the chat. See output-cap.ts.
   const localCap = outputCapFor(d.providerType, d.maxOutputTokens, d.contextLength ?? assumedContextWindow);
   const outputCapPart = { ...(localCap !== undefined ? { outputCap: localCap } : {}), ...(publishedOutputMax(d.maxOutputTokens) !== undefined ? { modelMaxOutput: publishedOutputMax(d.maxOutputTokens)! } : {}) };
-  if (!known) return { ...base, ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, providerType, ...outputCapPart };
+  if (!known) return { ...base, ...sizing, mcpToolBudgetTokens, supportsVision, nativeImageToolResults, imageLimits, announcePrefill, assumedContextWindow, runsHere, providerType, ...outputCapPart };
   return {
     maxToolPresentation: known.maxToolPresentation ?? base.maxToolPresentation,
     promptVariant: known.promptVariant ?? base.promptVariant,
