@@ -77,6 +77,11 @@ export class TurnUsageMeter {
     return preferredCostUsd({ free: this.free, providerCostUsd: covered ? this.providerCost! + failedCost : undefined, estimatedCostUsd: estimated });
   }
 
+  /** Estimated USD so far, for the spending pause. 0 when free or unpriced: an unknown price is never guessed. */
+  spentUsd(): number {
+    return this.free || !this.pricing ? 0 : this.shownCostUsd() ?? 0;
+  }
+
   /** The live figures after `step` (already added). */
   progress(step: CountedStep, contextLength: number | null) {
     return {

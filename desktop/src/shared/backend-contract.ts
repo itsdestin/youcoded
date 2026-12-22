@@ -353,6 +353,10 @@ export const IPC = {
   // Every screen says what it has in front; the computer plays the ready sound on one window and every phone.
   ATTENTION_PRESENCE: 'attention:presence',
   ATTENTION_CHIME: 'attention:chime',
+  // Computer alerts: this computer's own windows only.
+  ALERTS_GET: 'alerts:get',
+  ALERTS_SET: 'alerts:set',
+  ALERTS_TEST: 'alerts:test',
   // Settings → Development (bug report, contribute, known issues)
   DEV_LOG_TAIL: 'dev:log-tail',
   DEV_DIAGNOSTICS: 'dev:diagnostics',
@@ -451,6 +455,8 @@ export const IPC = {
   NATIVE_SET_CONTEXT_PREFERENCES: 'native:set-context-preferences',
   NATIVE_GET_STEP_GUARD: 'native:get-step-guard',
   NATIVE_SET_STEP_GUARD: 'native:set-step-guard',
+  NATIVE_GET_SPEND_PAUSE: 'native:get-spend-pause',
+  NATIVE_SET_SPEND_PAUSE: 'native:set-spend-pause',
   NATIVE_SESSIONS_LIST: 'native:sessions-list',
   NATIVE_KILL_SHELL: 'native:kill-shell',   // the Bash card's Stop button
   // The admin-password card's Confirm button; the boolean tells it whether to show the ask as ended.
@@ -834,6 +840,9 @@ export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChan
   'defaults:get': { request: void; response: SessionDefaults };
   'defaults:set': { request: Partial<SessionDefaults>; response: SessionDefaults | null };
   'settings:get': { request: { field: string }; response: unknown };
+  'alerts:get': { request: void; response: import('./alert-types').AlertSettings };
+  'alerts:set': { request: Partial<import('./alert-types').AlertPrefs>; response: import('./alert-types').AlertSettings };
+  'alerts:test': { request: void; response: import('./alert-types').AlertTestResult };
   'settings:set': { request: { field: string; value: unknown }; response: boolean };
   'settings:repair-notice': { request: void; response: DamagedFileNotice | null };
   'modes:get': { request: void; response: ModelModes };
@@ -1270,6 +1279,12 @@ interface ClaudeApi {
   media: MediaBridge;
   /** Read aloud (shared/tts-types.ts). */
   tts: TtsBridge;
+  /** Computer alerts (shared/alert-types.ts). */
+  alerts: {
+    get: () => Promise<import('./alert-types').AlertSettings>;
+    set: (patch: Partial<import('./alert-types').AlertPrefs>) => Promise<import('./alert-types').AlertSettings>;
+    test: () => Promise<import('./alert-types').AlertTestResult>;
+  };
   performance: {
     get: () => Promise<import('./types').PerformanceConfigSnapshot>;
     set: (preferPowerSaving: boolean) => Promise<{ ok: true }>;
@@ -1320,6 +1335,8 @@ interface ClaudeApi {
     setContextPreferences: (patch: Partial<import('./context-preferences').ContextPreferences>) => Promise<import('./context-preferences').ContextPreferences>;
     getStepGuard: () => Promise<number | null>;
     setStepGuard: (value: number | null) => Promise<number | null>;
+    getSpendPause: () => Promise<number | null>;
+    setSpendPause: (value: number | null) => Promise<number | null>;
     sessionsList: () => Promise<any[]>;
     killShell: (sessionId: string, shellId: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
     // The admin-password card's Confirm. false = the ask expired: show it as ended, never retry the field.
