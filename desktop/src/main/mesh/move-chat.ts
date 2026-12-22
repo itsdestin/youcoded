@@ -107,6 +107,8 @@ export type MoveOutcome =
 export interface MoveTargetPort {
   /** Run this device's own take-over of the chat. `ok` also when the chat is ALREADY this device's (a repeat after a restart). Answers a named refusal otherwise. Nothing is left half done when it refuses. */
   takeOver(chat: string, final?: FinalCopy): Promise<{ ok: true } | { ok: false; reason: MoveRefusal }>;
+  /** Is that device connected right now? */
+  online?(deviceHex: string): Promise<boolean>;
   /** This device's own final transcript of a chat it runs (its newest version, the lines it holds and the chain value at that count), after anything written to the chat's file was copied into the store. Null: none to name. */
   finalOf?(chat: string): Promise<FinalCopy | null>;
   /** One writer per chat: make the head `finalOf` named durable (a signed seal in the control log) BEFORE it is answered. Throws when it cannot be written; the move is then refused as still checking. */
@@ -281,10 +283,13 @@ export class ChatMover {
       if (fin && !check) { try { await this.#o.port.sealHead?.(chat, fin); } catch { this.#o.log?.('move-seal-failed'); this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'chat-checking', notes }, notes, held: null, from: host, prov: null }; /* benign: nothing is moved; the person asks again */ } }
       if (check) this.releaseHold(chat, owner); else held = { device: 'here', owner, to: this.#o.nameOf?.(taker) ?? undefined };
     } else if (host && host !== taker && host !== this.#o.self) {
-      const r = await this.askRole(host, chat, 'hold', check, { tries: 1, waitMs: 4000, id: owner, from: host });
+      // WHY asked twice when it is connected (rebuild step 3): online but silent is not off. Its chat is not taken on the strength of a slow answer; "That device did not answer" and the person tries again.
+      const on = (await this.#o.port.online?.(host)) ?? false;
+      const r = await this.askRole(host, chat, 'hold', check, { tries: on ? 2 : 1, waitMs: 4000, id: owner, from: host });
+      if (!r.ok && on && r.reason === 'no-answer') return { refused: { ok: false, reason: 'no-answer', notes }, notes, held: null, from: host, prov: null };
       if (!r.ok && (r.reason === 'reply-running' || r.reason === 'message-waiting')) { this.noteWaiting(chat, r.reason, 'asked'); return { refused: r, notes, held: null, from: host, prov: null }; }
       if (!r.ok && (r.reason === 'busy' || r.reason === 'chat-checking')) return { refused: r, notes, held: null, from: host, prov: null };
-      // a running device that is off or silent is not running the chat for anyone: nothing to hold, and the target's own checks decide
+      // a running device that is off is not running the chat for anyone: nothing to hold, and the target's own checks decide
       if (r.ok) { notes.push(...r.notes); prov = r.prov ?? null; fin = r.fin ?? null; lease = r.lease ?? lease; if (!check) held = { device: host, owner }; }
       // WHY (a device whose news is behind): what the asked device named must be in this log, and must still leave the chat where it was thought to be. If it moved on, the device asked to stop taking messages is the wrong one: refused, and the next try asks the right one.
       if (r.ok && !check && !(await this.stillAt(chat, r.lease, [host, taker]))) { this.letGo(chat, held); return { refused: { ok: false, reason: 'chat-checking', notes }, notes, held: null, from: host, prov: null }; }

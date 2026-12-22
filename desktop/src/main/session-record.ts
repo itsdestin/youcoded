@@ -809,7 +809,9 @@ export class SessionRecords {
     // line arrives. Handed over and not yet recorded counts from the moment it was handed over, within the same cap; one still waiting for its turn is "waiting", as a native chat's queued message is.
     const handedOver = rec.queueDelivered > 0 && now - rec.queueDeliveredAt < SEND_IN_FLIGHT_MS;
     const stillWaiting = (Number((rec.queueSnapshot as { pending?: { waiting?: number } } | undefined)?.pending?.waiting) || 0) > 0;
-    return { reply: rec.facts.working || inFlight || inputOnItsWay || handedOver || rec.sending > 0 || asking, waiting: (this.facts(sessionId)?.queued.length ?? 0) > 0 || stillWaiting };
+    // WHY no time limit (mesh move rebuild, step 3): a message the queue shows as "Unconfirmed" stays not proven until it is found or the person presses Check Delivery or Dismiss on that row. It used to stop counting after 10 s.
+    const unconfirmed = !!(rec.queueSnapshot as { queue?: Array<{ status?: string }> } | undefined)?.queue?.some((q) => q.status === 'uncertain');
+    return { reply: rec.facts.working || inFlight || inputOnItsWay || (handedOver && !unconfirmed) || rec.sending > 0 || asking, waiting: unconfirmed || (this.facts(sessionId)?.queued.length ?? 0) > 0 || stillWaiting };
   }
 
   facts(sessionId: string): SessionFacts | null {

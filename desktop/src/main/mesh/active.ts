@@ -10,6 +10,16 @@ let current: MeshDevicesUi | null = null;
 export const setActiveMeshUi = (ui: MeshDevicesUi | null): void => { current = ui; };
 export const activeMeshUi = (): MeshDevicesUi | null => current;
 
+// WHY (mesh move rebuild, step 2): right after app launch the Mesh is still loading its log. A resume waits for it a short while, then starts anyway (a damaged Mesh must never lock anyone out);
+// the start is looked at again when the loading ends, and ended if another device has the chat.
+let starting: Promise<unknown> = Promise.resolve();
+export const noteMeshStarting = (p: Promise<unknown>): void => { starting = p.catch(() => undefined /* benign: the start's own caller reports the failure */); };
+/** Resolves when the Mesh has finished starting (or failed to), or after `limitMs`. At once when it never started. */
+export const meshSettled = (limitMs?: number): Promise<void> => new Promise((resolve) => {
+  const t = limitMs === undefined ? undefined : setTimeout(resolve, limitMs);
+  void starting.then(() => { clearTimeout(t); resolve(); });
+});
+
 // WHY: the switch is on but the engine failed to start. `mesh:state` then says so (`startFailed`) instead of the same plain "off" as a switched-off Mesh; the screens decide how to show it.
 let startFailed = false;
 let startFailedReason: string | null = null;

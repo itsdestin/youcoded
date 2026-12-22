@@ -318,6 +318,14 @@ export class MeshDevicesUi {
    * Safe to repeat: a chat that is already this device's answers ok. The engine's named refusals become named reasons (never a guessed cause, error-message-standards).
    * WHY `knowing: true`: the person pressed the button on a screen that said the other device is off, so the engine does not ask again.
    */
+  /** The start gate for every resume a window or phone asks for: the Mesh's id of the chat when another device has it, else null. */
+  async chatElsewhere(kind: 'claude-code' | 'native', conversationId: string): Promise<string | null> {
+    if (!this.#svc.inSet()) return null;
+    const chat = this.chatKeyFor(kind, conversationId);
+    return (await this.#svc.runsElsewhere(chat)) ? chat : null;
+  }
+  /** The window's start came up (see MeshService.sessionAppeared). */
+  sessionAppeared(kind: 'claude-code' | 'native', conversationId: string): Promise<void> { return this.#svc.inSet() ? this.#svc.sessionAppeared(this.chatKeyFor(kind, conversationId)) : Promise.resolve(); }
   /** chat -> the device "Continue here" last took it from (only while that device was on). */
   readonly #cameFrom = new Map<string, string>();
   /** The window started the chat it brought here: did it come up? Same give-back as a talk-only start that fails (below). */
@@ -373,7 +381,7 @@ export class MeshDevicesUi {
     // WHY every refusal (not only the two reasons the screen knows): an unreadable control log answers `error`, and carrying on to take over the chat then would skip the check that the device it runs on is not mid-reply
     if (hold.refused && !hold.refused.ok) {
       const why = hold.refused.reason;
-      if (why === 'reply-running' || why === 'message-waiting' || why === 'chat-checking') return fail(why);
+      if (why === 'reply-running' || why === 'message-waiting' || why === 'chat-checking' || why === 'no-answer') return fail(why);
       // WHY `busy` is looked into and not guessed (two devices wanting one chat): another move holds the chat. The cause is told only when it is KNOWN: the chat now runs on another device than before. Otherwise the general notice, never an invented cause.
       if (why === 'busy') {
         for (let look = 0; look < 6; look++) {

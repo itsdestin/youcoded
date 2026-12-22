@@ -43,6 +43,7 @@ import { TalkOnlyOfferFlow, type OfferTarget } from './mesh/TalkOnlyOffer';
 import { reportContinueFailure } from './mesh/continue-failure';
 import { ProjectName } from './ProjectName';
 import { SignInHere } from './mesh/MoveChat';
+import { onWanted, takeWanted } from './mesh/resume-elsewhere';
 import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, type MeshPrompt } from './MeshChatBits';
 import { reportFailure } from '../utils/report-failure';
 import { confirmStarted } from './mesh/confirm-started';
@@ -1321,6 +1322,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     return true;
   };
   const [signInStop, setSignInStop] = useState<false | 'signed-out' | 'claude-missing'>(false);
+  // WHY: a resume the start gate refused (from anywhere in the app) ends up here, on the same popup a click on the row would show (components/mesh/resume-elsewhere.ts)
+  const [wantedTick, setWantedTick] = useState(0);
+  useEffect(() => onWanted(() => setWantedTick((n) => n + 1)), []);
+  useEffect(() => { const row = open ? takeWanted(sessions) : null; if (row) void handleMeshResume(row); }, [open, sessions, wantedTick]);
   const handleMeshContinue = async () => {
     const p = meshPrompt; const s = p ? sessions.find((r) => r.sessionId === p.fact.sessionId) : null;
     if (!p) return;

@@ -57,6 +57,10 @@ export class HandOver {
   /** chat -> the device it was handed to, until this device's log shows a new host. Memory mirrors the `handed-*.json` files. */
   readonly #handed = new Map<string, string>();
   readonly #retries = new Map<string, { cancel(): void }>();
+  /** Chats whose old session was asked to end here and would not. */
+  readonly #stuck = new Set<string>();
+  /** Is this chat's session here one that would not end? Nothing is taken over while it is (service.ts takeOver). */
+  stuck(chat: string): boolean { return this.#stuck.has(chat) && !!this.#d.app()?.hasSession(chat); }
   #closed = false;
   constructor(d: HandOverDeps) { this.#d = d; }
 
@@ -115,7 +119,7 @@ export class HandOver {
       if (app?.hasSession(chat)) {
         let windowId: number | null; let endedId: string | undefined;
         try { ({ windowId, sessionId: endedId } = await app.endSession(chat)); this.#d.log?.('handover-session-ended', { chat: shortChat(chat), window: windowId ?? -1 }); }
-        catch { this.#d.log?.('handover-end-failed'); return false; /* WHY the hold stays: the old session still runs, and a chat must never keep taking messages on the device it left. The note stays too; a retry (and the next start) ends it. */ }
+        catch { this.#stuck.add(chat); this.#d.log?.('handover-end-failed'); return false; /* WHY the hold stays: the old session still runs, and a chat must never keep taking messages on the device it left. The note stays too; a retry (and the next start) ends it. */ }
         // a window that cannot reach the other device now still has the chat (its copy is simply closed); the person opens it from the list. The note is deleted either way: the session HAS ended.
         // The window that made the move opens the other device's copy itself.
         if (this.#d.initiated(chat)) this.#d.log?.('handover-watch-left-to-window', { chat: shortChat(chat) });
