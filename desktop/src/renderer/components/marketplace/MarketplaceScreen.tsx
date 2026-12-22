@@ -424,6 +424,7 @@ export default function MarketplaceScreen({
       {!mp.loading && !filter.query && filter.type === 'plugin' && <ScreenMark name="marketplace/skills" />}
       {!mp.loading && !filter.query && filter.type === 'theme' && <ScreenMark name="marketplace/themes" />}
       {!mp.loading && filter.query.trim() !== '' && <ScreenMark name="marketplace/search" />}
+      {onPages && pages.browse.kind === 'ready' && <ScreenMark name="marketplace/pages" />}
       {/* Outside the scroller, so the wallpaper stays pinned. */}
       <WallpaperBackdrop />
       <ScreenBand
