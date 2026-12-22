@@ -1377,6 +1377,15 @@ export class MeshService {
     if (!this.roster.activeDevices().some((d) => toHex(d.deviceId) === to)) { await this.#handOver?.forgetHanded(chat); return false; }
     return (await this.devicesOnline()).includes(to);
   }
+  /** THE start gate's question (mesh move rebuild, step 2): the device this chat is on when that is not this one; null = a start here is fine (also: Mesh off, unknown chat, nobody's). */
+  async runsElsewhere(chat: string): Promise<string | null> {
+    if (!this.#hostChange) return null;
+    if (await this.#newsPending(chat)) return this.#handOver!.handedTo(chat);
+    const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host;
+    return typeof h === 'string' && h !== 'pending' && h !== toHex(this.id.deviceId) ? h : null;
+  }
+  /** A session came up by a window's or a phone's start. Moved while it was starting: ended like any other. Otherwise it is remembered, so that a device named LATER (the chat was nobody's) still ends it. */
+  async sessionAppeared(chat: string): Promise<void> { const to = await this.runsElsewhere(chat); if (to) await this.#handOver?.learned(chat, to); else this.#endOwed.add(chat); }
   /** A tab of `chat` came up by another route: a pending open of it stops, and the ended tab it left gives way (open-watch.ts). */
   shownHere(chat: string, sessionId: string): void { this.#watchOpens?.shownHere(chat, sessionId); }
   /** The person closed a tab (open-watch.ts). */
@@ -1497,9 +1506,14 @@ export class MeshService {
   async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string }; finalWaitMs?: number }): Promise<string> {
     // WHY counted: the quiet update must never restart in the middle of a takeover (super-host-update.ts asks moveInProgress())
     this.#takeOvers++;
-    try { return await this.#takeOverInner(chat, o); } finally { this.#takeOvers--; }
+    try { await this.#endStaleSession(chat); return await this.#takeOverInner(chat, o); } finally { this.#takeOvers--; }
   }
   #takeOvers = 0;
+  /** WHY before anything is taken: a session still open here for a chat another device has is an old one. It must be gone first; if it will not end, NOTHING is taken (it used to answer "still arriving" having already taken the chat). */
+  async #endStaleSession(chat: string): Promise<void> {
+    const app = moveHost();
+    if (app?.hasSession(chat) && (await this.runsElsewhere(chat))) await app.endSession(chat);
+  }
   /** Is a chat being moved, taken over or started here right now? The quiet update waits for this to be false. */
   moveInProgress(): boolean { return this.#takeOvers > 0 || this.#starting.size > 0 || this.#initiated.size > 0; }
   async #takeOverInner(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean; final?: { v: string; lines: number; hash: string }; finalWaitMs?: number }): Promise<string> {

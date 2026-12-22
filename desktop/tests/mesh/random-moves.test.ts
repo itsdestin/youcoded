@@ -13,6 +13,7 @@ const move = (by: number, to: number, fault: Move['fault'] = null): Step => ({ k
 const step = (k: 'say' | 'begin' | 'stopped' | 'queue' | 'offline' | 'online' | 'continue' | 'remove' | 'bare', d = -1, settle = true): Step => ({ k, d, settle });
 const seq = (devices: number, steps: Step[], skew?: number[]): Sequence => ({ seed: 0, devices, steps, skew });
 const KEPT: Array<[string, Sequence]> = [
+  ['"Continue here" takes nothing while an old session here will not end', seq(3, [{ k: 'move', by: 0, to: 1, fault: 'old-stuck', settle: false }, step('continue', 0), step('say')])],
   ['a device that continued here offline stops running a chat that moved on', seq(4, [step('offline', 3, false), step('continue', 3), move(-1, 2)])],
   ['a stopped message comes along to the device that continues here', seq(3, [step('say'), step('stopped'), step('offline', 0), step('continue', 2)])],
   ['an old seal does not cut off turns written after a failed move', seq(3, [step('say'), move(-1, 1, 'start'), step('say'), step('say'), step('bare', 2)])],
@@ -22,7 +23,6 @@ const KEPT: Array<[string, Sequence]> = [
   ['a chat is not moved away from under a waiting message', seq(2, [step('queue'), move(-1, 1), step('say')])],
 ];
 const KNOWN: Array<[string, Sequence]> = [
-  ['refused-but-owner-changed', seq(3, [{ k: 'move', by: 0, to: 1, fault: 'old-wont-end', settle: false }, step('continue')])],
   ['continue-beaten', seq(4, [step('offline', 3, false), step('continue', 3), move(-1, 2)])],
   ['started-before-old-exited', seq(2, [move(-1, 1)])],
   ['closing-lines-left-behind', seq(2, [move(-1, 1, 'slow-exit')])],

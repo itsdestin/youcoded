@@ -672,6 +672,14 @@ export function registerIpcHandlers(
     // WHY (reviewer item 1 and round 4, talk-only): every start the window makes itself (the Resume list, and "Continue here" which hands the window a resume target) is decided here from the chat's control log, in ONE place:
     // talk-only while the project folder is not on this device (never $HOME with tools), and the "files are back" note, once, when it is. Chats that are not talk-only, and a mesh that is off, are untouched.
     let afterStart: (() => Promise<void>) | undefined;
+    // WHY (mesh move rebuild, step 2): THE one gate. Every resume a window or phone asks for comes through here (Resume list, Try again, Welcome back, search, model picker); a chat another device has is never started a second time.
+    // The window answers this refusal by opening the chat where it runs (components/mesh/resume-elsewhere.ts). The Mesh's own starts are gated in move-follow.ts.
+    const resumed = opts.resumeSessionId && !opts.meshStart && !opts.talkOnly && opts.provider !== 'shell' ? { kind: opts.provider === 'native' ? 'native' as const : 'claude-code' as const, id: opts.resumeSessionId } : null;
+    if (resumed) {
+      const elsewhere = await activeMeshUi()?.chatElsewhere(resumed.kind, resumed.id);
+      checkWindow();
+      if (elsewhere) throw new Error(`mesh-chat-elsewhere:${elsewhere}`);
+    }
     if (opts.resumeSessionId && !opts.talkOnly && !opts.meshStart && !opts.contextNote && opts.provider !== 'shell' && opts.cwd) {
       // WHY the alias first: the chat records the folder as the other device has it; a project copied to this device lives at this device's own place for it (and the chat resumes THERE)
       const local = (await activeMeshUi()?.localFolder(opts.cwd)) ?? opts.cwd;
@@ -987,6 +995,8 @@ export function registerIpcHandlers(
       });
     }
     checkWindow();
+    // WHY not awaited: a move that landed while this was starting ends the session; the caller's answer does not wait for it
+    if (resumed) void activeMeshUi()?.sessionAppeared(resumed.kind, resumed.id).catch((cause) => log('WARN', 'IPC', 'could not check where a resumed chat runs', { error: String(cause) }));
     return info;
   };
   // Which OPEN of a session this is: a token minted the first time it is asked for and kept until the session ends. A restart, a resume or a move makes a NEW session, so a new token. Destin: closing a chat on one

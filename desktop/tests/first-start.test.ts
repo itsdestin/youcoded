@@ -62,7 +62,7 @@ describe('Continue here, once the window has started the chat', () => {
   const rig = (up: boolean, online = true, givenBack = true) => {
     const moveChatTo = vi.fn(async () => (givenBack ? { ok: true as const, notes: [] } : { ok: false as const, reason: 'error', notes: [] }));
     bindMoveHost({ cameUp: async () => up } as never);
-    const ui = new MeshDevicesUi({ holdForContinue: async () => ({ refused: null, notes: [], held: null }), releaseContinue: () => {}, takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, hostStatus: () => ({ outcome: 'placed' }), removedHere: () => false, roster: { activeDevices: () => [] }, moveChatTo } as never);
+    const ui = new MeshDevicesUi({ holdForContinue: async () => ({ refused: null, notes: [], held: null }), releaseContinue: () => {}, takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, placedSessionOf: () => null, hostStatus: () => ({ outcome: 'placed' }), removedHere: () => false, roster: { activeDevices: () => [] }, moveChatTo } as never);
     (ui as never as { chatFacts: () => Promise<unknown> }).chatFacts = async () => [{ chatId: 'claude-code:abc', device: 'aa', deviceName: 'Desktop', isThisDevice: false, deviceOnline: online, cwd: null }];
     return { ui, moveChatTo };
   };

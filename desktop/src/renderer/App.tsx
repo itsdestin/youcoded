@@ -123,6 +123,7 @@ import { TerminalScrollButtons } from './components/TerminalToolbar';
 import { InitializingCover } from './components/InitializingCover';
 import { useExpiredSignIns } from './hooks/useExpiredSignIns';
 import { cancelPending as cancelPendingMove } from './components/mesh/pending-move';
+import { elsewhereChat, openWhereItRuns } from './components/mesh/resume-elsewhere';
 import { promptShowMeansStarted, composerDisabled, usePendingPromptActive, startedIds, announcedAsStarted, startedFromSummaries } from './state/startup-dialog-store';
 import MovedGate from './components/MovedGate';
 import { readBuddyStyle } from './components/BuddyStyleRow';
@@ -3074,8 +3075,11 @@ function AppInner() {
       // A message sent from a past chat's tab on the phone goes out through this chat's box once it is ready (state/past-chat-reader.ts).
       if (info) claimFirstMessage(claudeSessionId, info.id);
       return info;
-    }).catch(() => {
+    }).catch(async (error: unknown) => {
       if (epoch !== sessionEpochRef.current) return null;
+      // WHY not a failure toast: another device has this chat; it opens there, or the Resume list says that device is off
+      const elsewhere = elsewhereChat(error);
+      if (elsewhere) { if (await openWhereItRuns(elsewhere, (c) => (window as any).claude.mesh?.openChat(c), () => setResumeRequested(true))) setResumeRequested(false); return null; }
       // WHY stays + Try again (deck row resume-failed): a failed resume is something to act on, so it stays until closed, and
       // Try again runs the very same resume again (same conversation, model, window and name).
       raiseResumeNotice("Couldn't resume this conversation.", { tone: 'error', stay: true,

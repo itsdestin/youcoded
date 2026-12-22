@@ -14,6 +14,7 @@
 //   started-before-old-exited    no hand-over without proof of exit: no program starts while a connected device's program still runs
 //   final-line-not-handed        the new program starts from a file holding every line the old one had written when it exited
 //   runs-what-it-does-not-own    once quiet, no program runs where the chat's log names another device
+//   stuck-session-takes-messages a session that will not end takes no new messages
 //   runs-an-old-copy             nor where its file lacks turns of the main chat (it began before the chat went elsewhere and came back)
 //   moved-with-a-message-waiting a chat is not moved away from under a message waiting to be sent
 //   continue-beaten              a person's "Continue here" is not undone by a hand-over made by a device that did not know of it
@@ -42,9 +43,9 @@ const CHAT = `claude-code:${SESSION}`;
 const NAMES = ['A', 'B', 'C', 'D'];
 
 // Faults of a move. 'refuse': the new device cannot take it. 'start': it fails to start there (after the move). 'old-drops' / 'new-drops': that device loses the network as its session is ended / started.
-// 'old-wont-end': ending the old session fails once. 'slow-exit': the program takes long to exit and writes while closing. 'late-write': something the program started writes just after it exited.
+// 'old-wont-end': ending the old session fails once. 'old-stuck': it fails every time until the end of the sequence. 'slow-exit': the program takes long to exit and writes while closing. 'late-write': something the program started writes just after it exited.
 // 'mute-target' / 'mute-old': nothing the new / old device sends on the live line arrives during the move (its answers, a readiness one included, are lost). 'seal': TIED TO TODAY (the old device cannot write its seal).
-const FAULTS = ['seal', 'refuse', 'start', 'old-drops', 'new-drops', 'old-wont-end', 'slow-exit', 'late-write', 'mute-target', 'mute-old'] as const;
+const FAULTS = ['seal', 'refuse', 'start', 'old-drops', 'new-drops', 'old-wont-end', 'old-stuck', 'slow-exit', 'late-write', 'mute-target', 'mute-old'] as const;
 type Fault = typeof FAULTS[number];
 export type Step =
   // 'queue': a message is left waiting in that app (typed while it was busy); it is sent with the next thing said there.
@@ -109,7 +110,6 @@ export const EXPECTED: Record<string, string> = {
   'closing-lines-left-behind': 'what the program writes while closing or just after stays out of the main chat (step 6: the final line is read after exit)',
   'left-main-after-removal': 'removing a device that had owned the chat puts the main chat back to an older copy: a removal carries no cut-off record (step 6, with the security work\'s rule)',
   'continue-beaten': 'a hand-over made by a device that had not heard of a "Continue here" wins over it (step 5: the order rule)',
-  'refused-but-owner-changed': 'a "Continue here" answers "still arriving" yet has already taken the chat, when an old session there had not closed (step 2: the ending rule)',
   'moves-refused-by-clock': 'two devices whose clocks differ refuse each other\'s moves as stale (step 7: STALE_MS goes with the old moves)',
 };
 const marksOf = (text: string): string[] => text.match(/«[pr]\d+»/g) ?? [];
@@ -178,11 +178,13 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
     const sid = path.basename(file, '.jsonl'); fs.appendFileSync(file, Buffer.concat([cc.user(`«p${num}» please`, { sessionId: sid, cwd: os.tmpdir() }), nl({ type: 'assistant', uuid: randomUUID(), sessionId: sid, message: { id: `m-r${num}`, role: 'assistant', model: 'synthetic-model-1', stop_reason: 'end_turn', content: [{ type: 'text', text: r }] } }), cc.turnDuration()])); };
   const end = (): void => { const a = here(); if (a) Object.assign(a, { open: false, replying: false }); };
   bindMoveHost({
-    hasSession: () => !!here()?.open, replyRunning: () => !!here()?.replying, messageWaiting: () => !!here()?.waiting, providerOf: () => null,
+    hasSession: (chat) => chat === CHAT && !!here()?.open, replyRunning: () => !!here()?.replying, messageWaiting: () => !!here()?.waiting, providerOf: () => null,
     canStart: async () => (here()?.fault === 'refuse' ? 'project-missing' : null),
     endSession: async () => {
       const d = who.getStore()!; const a = app[d]; const file = a?.file;
+      // 'old-stuck' goes on failing until everyone is back (that clears the fault)
       if (a?.fault === 'old-wont-end') { a.fault = null; throw new Error('the session would not end'); }
+      if (a?.fault === 'old-stuck') throw new Error('the session would not end');
       const fault = a?.fault;
       if (fault === 'slow-exit') { a.fault = null; await vsleep(20_000 + 50_000 * (n % 2)); if (a.open && file) { lastWords(d, file); await dev[d].svc.chatFeedPoke(); } }
       end();
@@ -275,13 +277,15 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       if (!cut) for (const m of written) if (!main.has(m.id)) breaksNow(lateMarks.has(m.id) ? 'closing-lines-left-behind' : 'not-in-main', `${m.id}, nothing was ever cut off, yet: ${shown}`);
       // (a program started before the chat went elsewhere and came back does not know the turns written there)
       if (app[d].open && host === d && app[d].file) { const has = new Set(marksOf(fs.readFileSync(app[d].file!, 'utf8'))); const miss = [...main].filter((m) => !has.has(m)); if (miss.length) breaksNow('runs-an-old-copy', `${d} runs the chat from a file without ${miss.join('')}: ${shown}`); }
-      if (app[d].open && host && host !== d) breaksNow('runs-what-it-does-not-own', `${d} runs the chat, its list says ${host} owns it`);
+      // (a session that WILL not end cannot be helped: what is promised then is that nothing is taken and it takes no new messages)
+      if (app[d].open && host && host !== d && app[d].fault === 'old-stuck' && !dev[d].svc.sendHeld?.(CHAT)) breaksNow('stuck-session-takes-messages', `${d} cannot end its old session and still lets messages into it`);
+      if (app[d].open && host && host !== d && app[d].fault !== 'old-stuck') breaksNow('runs-what-it-does-not-own', `${d} runs the chat, its list says ${host} owns it`);
       if (claim && live().includes(claim.on) && host !== claim.on) breaksNow('continue-beaten', `"Continue here" on ${claim.on} was undone: ${d} shows ${host ?? 'nobody'}`);
     }
     if (!quietNow) return;
     if (new Set(mains).size > 1) breaksNow('disagree', `the main chat differs between devices: ${mains.join(' / ')}`);
     for (const m of marksOf(mains[0] ?? '')) inMain.add(m);
-    const open = live().filter((d) => app[d].open);
+    const open = live().filter((d) => app[d].open && app[d].fault !== 'old-stuck');
     if (open.length > 1) breaksNow('two-running', `${open.join(' and ')} both run the chat`);
   };
   const breaksNow = (kind: string, detail: string): void => { if (!expected(kind)) throw new Broken(kind, detail); };
@@ -326,7 +330,7 @@ export async function run(seq: Sequence, trace?: (line: string) => void): Promis
       const muted = s.fault === 'mute-target' ? to : s.fault === 'mute-old' ? holder : undefined;
       if (muted) dev[muted].carrier.passFilter = () => 'drop';
       const r = await drive(by, `move to ${to}`, () => dev[by].svc.moveChatTo(idOf(to), CHAT));
-      restore?.(); for (const x of live()) app[x].fault = null;
+      restore?.(); for (const x of live()) if (app[x].fault !== 'old-stuck') app[x].fault = null;
       // (a network lost in the middle of a move can leave the asker without an answer to give: only a move with everyone on is held to what it said)
       if (muted) dev[muted].carrier.passFilter = null;
       const ok = !(r instanceof Error) && (r as { ok?: boolean }).ok === true;

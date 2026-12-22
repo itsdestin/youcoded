@@ -318,6 +318,14 @@ export class MeshDevicesUi {
    * Safe to repeat: a chat that is already this device's answers ok. The engine's named refusals become named reasons (never a guessed cause, error-message-standards).
    * WHY `knowing: true`: the person pressed the button on a screen that said the other device is off, so the engine does not ask again.
    */
+  /** The start gate for every resume a window or phone asks for: the Mesh's id of the chat when another device has it, else null. */
+  async chatElsewhere(kind: 'claude-code' | 'native', conversationId: string): Promise<string | null> {
+    if (!this.#svc.inSet()) return null;
+    const chat = this.chatKeyFor(kind, conversationId);
+    return (await this.#svc.runsElsewhere(chat)) ? chat : null;
+  }
+  /** The window's start came up (see MeshService.sessionAppeared). */
+  sessionAppeared(kind: 'claude-code' | 'native', conversationId: string): Promise<void> { return this.#svc.inSet() ? this.#svc.sessionAppeared(this.chatKeyFor(kind, conversationId)) : Promise.resolve(); }
   /** chat -> the device "Continue here" last took it from (only while that device was on). */
   readonly #cameFrom = new Map<string, string>();
   /** The window started the chat it brought here: did it come up? Same give-back as a talk-only start that fails (below). */
