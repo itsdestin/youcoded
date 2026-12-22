@@ -502,10 +502,8 @@ describe('SessionManager', () => {
     expect(spawnMsg.args).toContain('--dangerously-skip-permissions');
   });
 
-  // Claude Code has no link deliverable of its own; the app attaches one per
-  // session (claude-code-mcp.ts). These two flags are the whole mechanism —
-  // if they stop being passed, the link tile silently never appears in a
-  // Claude Code session and nothing else fails.
+  // Claude Code has no link deliverable, so the app attaches one per session (claude-code-mcp.ts). Losing
+  // these two flags silently removes the link tile.
   it('attaches the SendUserLink MCP server to every Claude Code session', () => {
     manager.createSession({ name: 'mcp', cwd: tmpDir, skipPermissions: false });
     const args: string[] = mockWorker.send.mock.calls[0][0].args;
@@ -530,16 +528,9 @@ describe('SessionManager', () => {
     expect(told).not.toMatch(/["'{}]/); // Windows re-joins the command line
   });
 
-  // T9a: the doc-comments MCP server rides the SAME two flags, combined into
-  // one occurrence each rather than a second `--mcp-config`/`--allowedTools`
-  // pair (claude --help documents both as variadic — see
-  // youcoded/docs/cc-dependencies.md's own entry for why repeating either
-  // flag was avoided). Only ReadFileComments is pre-approved; the five
-  // mutation tools are deliberately absent (§5.2a's own permission gate).
-  // The `mcpServers` config KEY is a fresh random id per deployment
-  // (adversarial review 2026-09-27, finding #2 — no fixed, guessable,
-  // checked-into-a-repo-able string), so this test reads it back off the
-  // config file itself rather than asserting a literal.
+  // The doc-comments MCP server rides the SAME two flags, one occurrence each (both are variadic;
+  // youcoded/docs/cc-dependencies.md). The `mcpServers` key is a fresh random id per deployment, so it is
+  // read back from the config file.
   it('attaches the doc-comments MCP server to every Claude Code session, combined into the SAME flags as SendUserLink', () => {
     manager.createSession({ name: 'doc-comments', cwd: tmpDir, skipPermissions: false });
     const args: string[] = mockWorker.send.mock.calls[0][0].args;
@@ -567,10 +558,8 @@ describe('SessionManager', () => {
     const allowedIdx = args.indexOf('--allowedTools');
     const allowedTools = args.slice(allowedIdx + 1);
     expect(allowedTools).toContain('mcp__youcoded__SendUserLink');
-    // No comment tool is pre-approved: main answers each ask itself
-    // (cc-outside-comments.ts for reads and outside files,
-    // permission-auto-approve.ts for in-project changes), which is what lets
-    // a file outside the project ask first.
+    // No comment tool is pre-approved: main answers each ask (cc-outside-comments.ts,
+    // permission-auto-approve.ts), which lets a file outside the project ask first.
     for (const bare of ['ReadFileComments', 'ReplyToComment', 'ResolveComment', 'ReopenComment', 'AddComment', 'MoveComment']) {
       expect(allowedTools).not.toContain(`mcp__${serverId}__${bare}`);
     }
@@ -627,13 +616,8 @@ describe('SessionManager', () => {
       .not.toBe(configB.mcpServers[serverIdB].env[YOUCODED_MCP_TOKEN_ENV]);
   });
 
-  // Adversarial review 2026-09-27, finding #1: the token/server id must
-  // reach the pending-mutation queue and the permission check WITHOUT
-  // riding through the renderer-facing `session-created` broadcast (that
-  // event is sent to the owning window verbatim, over IPC — a renderer-side
-  // script reading it back could otherwise forge a request or impersonate
-  // the server). `doc-comments-mcp-attached` is a SEPARATE, private event
-  // for exactly this.
+  // The token and server id must reach the queue and permission check WITHOUT riding the renderer-facing
+  // `session-created` broadcast, where a renderer script could forge requests; hence a private event.
   it('emits a PRIVATE doc-comments-mcp-attached event carrying the token/server id, never inside session-created', () => {
     const attached = vi.fn();
     const created = vi.fn();
@@ -647,10 +631,7 @@ describe('SessionManager', () => {
     expect(typeof token).toBe('string');
     expect(token.length).toBeGreaterThan(16);
     expect(serverId.startsWith(`${DOC_COMMENTS_MCP_SERVER_PREFIX}-`)).toBe(true);
-    // T9c/T20 adversarial review, finding #3: ipc-handlers.ts's own
-    // session-exit listener needs this to delete the deploy directory —
-    // carries no secret of its own (a plain filesystem path), but still
-    // rides the same PRIVATE event, never session-created.
+    // The deploy directory (deleted on session exit) rides the same private event.
     expect(typeof deployDir).toBe('string');
     expect(deployDir.length).toBeGreaterThan(0);
 
@@ -845,12 +826,9 @@ describe('SessionManager', () => {
     expect(emitted[0].initialInput).toBe('prefill text');
   });
 
-  // --- broadcastReloadPlugins gating (stray-Enter fix) ---
-  //
-  // `/reload-plugins\r` typed into a session whose PTY is showing a live Ink
-  // select menu (permission prompt / AskUserQuestion) presses Enter on the
-  // highlighted option. The broadcast must defer per-session while a
-  // permission request is pending there.
+  // --- broadcastReloadPlugins gating ---
+  // `/reload-plugins\r` typed into a live select menu presses Enter on the highlighted option, so it is
+  // deferred per session while a permission request is pending.
 
   describe('broadcastReloadPlugins gating', () => {
     const reloadSends = () =>
@@ -934,14 +912,9 @@ describe('SessionManager', () => {
   });
 });
 
-// The plain-shell session provider.
-//
-// A shell session is the user's own terminal running inside the app — no AI in
-// it at all. It exists so "Run in terminal" can put a set-up command in front of
-// the user instead of sending them off to find a terminal. Everything pinned
-// here is a way that could go wrong SILENTLY: a command that never arrives, a
-// command that runs itself, a hook pipe that makes a plain shell look like a
-// Claude Code session, or the app typing "/reload-plugins" at someone's prompt.
+// The plain-shell session provider: the user's own terminal, no AI, so "Run in terminal" can put a set-up
+// command in front of them. Each pin is a silent failure: a command that never arrives or runs itself, a
+// shell that looks like Claude Code, or "/reload-plugins" typed at their prompt.
 
 /** The 'spawn' message SessionManager sent to the worker. */
 function spawnMessage() {
@@ -1110,32 +1083,14 @@ describe('shell sessions', () => {
     });
   });
 
-  // THE property this feature rests on. The app deliberately does not APPEND a
-  // carriage return, because pressing Enter is the user's decision — but "we
-  // didn't add one" is not the same as "there isn't one". Measured on real
-  // bash, zsh and fish: a \r ALREADY INSIDE the command runs it with nobody at
-  // the keyboard. The command reaches this validator from a WebSocket frame a
-  // remote browser controls, and (in future) from a prerequisite table that
-  // could be CRLF-shaped on Windows.
-  // The validator only protects what routes through it. This is the assertion
-  // that nothing builds a shell session around it.
-  // WHY the source shapes are not here (Plan B, 2026-09-16): that both entry
-  // points call the validator, that the initial command takes the chunked
-  // channel, that ordinary typing keeps its single write, and that the remote
-  // session:create case refuses a shell provider are ast-grep rules in
-  // youcoded-dev's scripts/ast-grep/rules/ — run-in-terminal-entry-points-validate
-  // (+ -remote), run-in-terminal-chunked-write, pty-worker-passthrough-single-write
-  // and remote-session-create-refuses-shell-provider.
+  // The app appends no carriage return (pressing Enter is the user's call), but a \r ALREADY INSIDE the
+  // command runs it on bash, zsh and fish, and the command can come from a remote browser. Both entry points
+  // must validate; those source shapes are ast-grep rules (run-in-terminal-*, pty-worker-passthrough-*,
+  // remote-session-create-refuses-shell-provider).
   describe('every way to open a shell goes through the validator', () => {
     it('and there is no third way to build one — the gate is the token, not a grep', () => {
-      // This used to be a source scan for the exact string `provider: 'shell',`,
-      // which two evasions walked straight past while staying green: a whole new
-      // file in main/, and a second site in this same file written as
-      // `const SHELL_PROVIDER = 'shell' as const; … provider: SHELL_PROVIDER`.
-      // Different quoting, no trailing comma, a one-line object or a spread
-      // evaded it identically. createSession now DEMANDS a Symbol only
-      // prepareRunInTerminal mints, so however the call is written, a site that
-      // skipped the validator throws instead of opening an unchecked shell.
+      // createSession demands a Symbol only prepareRunInTerminal mints, so a site that skips the validator
+      // throws rather than opening an unchecked shell.
       expect(() => manager.createSession({
         name: 'fish', cwd: tmpDir, skipPermissions: false, provider: 'shell',
         initialCommand: 'echo hi',
@@ -1168,10 +1123,7 @@ describe('shell sessions', () => {
     });
 
     it('refuses a line feed, which submits the line just like a carriage return', () => {
-      // NOT a formatting nicety: GNU readline binds C-j to accept-line exactly
-      // as it binds C-m, so `\n` RUNS the line on bash and zsh (measured on
-      // both). An earlier comment here claimed LF was safe; it is not, and that
-      // claim is precisely what would talk someone into allowing it.
+      // GNU readline binds C-j to accept-line like C-m, so `\n` RUNS the line on bash and zsh.
       expect(() => prepareRunInTerminal('echo a\necho b')).toThrow(/line feed/);
     });
 
@@ -1287,10 +1239,7 @@ describe('shell sessions', () => {
   });
 });
 
-// A session created through session.create without a name used to carry
-// `name: undefined` to every screen, where the header's hint crashed the whole
-// window. The New session button always sends "New Session"; every other door
-// (API callers, remote clients, the Android backend) now gets the same default.
+// A session created without a name gets "New Session", not `name: undefined`, which crashes the header.
 describe('a session created without a name', () => {
   it('gets the normal default name, on both the terminal and the native branch', () => {
     const manager = new SessionManager();

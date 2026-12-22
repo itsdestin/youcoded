@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Review fixes 2-5 (2026-10-04) for the windowed spreadsheet viewers: the windowed grid must not lose copied data,
-// give an incomplete or scroll-dependent Find, cut formatted text short, or disagree with itself about row heights.
+// The windowed spreadsheet grid must not lose copied data, give a scroll-dependent Find, cut formatted text
+// short or disagree with itself about row heights.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, cleanup, fireEvent, act } from '@testing-library/react';
 import { Workbook } from 'exceljs';
@@ -12,12 +12,8 @@ import { getSheetFind } from '../src/renderer/components/artifact-views/artifact
 import { formatCellNumber } from '../src/renderer/components/artifact-views/exceljs-cell';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from './helpers/cpu-budget';
 
-// WHY a CPU budget, not the suite's 30 s wall limit (2026-10-14): every test here renders or
-// searches a 2,000 x 100 sheet in jsdom — pure CPU, about 1.3 s for the heaviest alone. In
-// verify.sh --full at load ~65 on 32 threads, "a search with thousands of matches…" passed alone
-// and timed out at 30 s in the suite: the wall clock measured the machine, not the code. Each
-// test is now charged its own CPU (helpers/cpu-budget.ts), which still catches a search or render
-// turning quadratic, and each group's wall limit is only a hang guard.
+// A CPU budget, not the 30 s wall limit: each test renders or searches a 2,000 x 100 sheet (pure CPU) and
+// times out on a loaded machine. Groups' wall limits are only hang guards.
 budgetCpuPerTest();
 import { ColumnFitter } from '../src/renderer/components/artifact-views/sheet-measure';
 import type { ArtifactViewProps } from '../src/renderer/components/artifact-views/types';

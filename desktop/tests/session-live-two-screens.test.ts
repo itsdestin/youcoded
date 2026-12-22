@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// Two screens, one record (one-core R5-4a). For each live fact: act on screen A (the computer's window) and check screen B (a phone) shows the
-// same WITHOUT B doing anything; and on the screen that typed, each divider and card appears exactly once. The host half is real (record,
-// publish, the live-facts reader); each screen is a real chat reducer fed through the real route (`routeSessionLive`).
+// Two screens, one record: act on the computer and the phone shows it without doing anything; dividers and
+// cards appear once on the typing screen. Real host half; real reducers fed through routeSessionLive.
 import { describe, it, expect, beforeEach } from 'vitest';
 import { SessionRecords } from '../src/main/session-record';
 import { createPublish } from '../src/main/publish';
@@ -12,8 +11,7 @@ import { createSessionChatState, type SessionChatState } from '../src/renderer/s
 import { routeSessionLive } from '../src/renderer/state/transcript-batch';
 import { dispatchSlashCommand } from '../src/renderer/state/slash-command-dispatcher';
 import { DESKTOP_WINDOW_CAPABILITIES, ANDROID_LOCAL_CAPABILITIES } from '../src/shared/capabilities';
-// A screen whose host keeps no session record and that reads its own terminal — the old Android runtime's shape, kept
-// for an older computer that sends no record (the Android app now runs the desktop backend, 2026-10-14).
+// A screen whose host keeps no session record and reads its own terminal (an older computer).
 const NO_RECORD_SCREEN = { ...ANDROID_LOCAL_CAPABILITIES, sessionRecord: false };
 
 const S = 's1';

@@ -1,14 +1,6 @@
-// "What the assistant was given" — the backend behind the line above every
-// conversation and the panel behind it. Design:
-// docs/archive/specs/2026-09-10-session-context-backend-design.md (workspace).
-//
-// The three things these tests exist to hold:
-//  1. EVERY chat gets the record, including one where nothing was left out
-//     (contract R23/R28) — a missing line is indistinguishable from a broken app.
-//  2. NO FILE BODIES ride in it. 47 installed skills are 619 KB on this machine;
-//     that must never start travelling with every session.
-//  3. The text the panel shows is what the MODEL would receive — same fitter,
-//     same budget — never a second implementation's idea of it.
+// The record behind the line above every conversation and its panel: every chat gets one (even with
+// nothing left out), no file bodies ride in it, and the text shown is what the MODEL receives (same
+// fitter and budget).
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'fs'; import * as path from 'path'; import * as os from 'os';
 import { NativeHome } from '../src/main/native-home';
@@ -73,9 +65,7 @@ describe('what the assistant was given', () => {
   });
 
   it('carries NO file bodies — only the system prompt already in memory', async () => {
-    // The guard that keeps 619 KB of skills out of every session's state and off
-    // every phone's connection. A body sneaking back in is invisible in review
-    // and expensive forever, so it fails here instead.
+    // No skill body may ride into session state or to a phone (hundreds of KB).
     fs.writeFileSync(path.join(root, 'CLAUDE.md'), `# Rules\n\n${'detail '.repeat(500)}`);
     const ctx = await contextFor(host, 's-nobody', root);
     expect(Object.keys(ctx.projectInstructions).sort()).toEqual(['note', 'path', 'truncated']);

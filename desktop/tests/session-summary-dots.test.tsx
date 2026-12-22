@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
-// The dot a phone draws for a conversation it does NOT watch (from the computer's summary) equals the dot the computer draws for it
-// (from the conversation's own events), after every step of a scripted session (one-core R5-3).
-//
-// WHY this is the gate: a phone that watches three conversations draws the other dots from `session:summary` alone. That is only safe
-// if the summary reaches the SAME colour the computer's chat state reaches, in every state the strip can show: red (a question waiting,
-// a parked turn, an error), amber (may be stuck, may need input), green (working), blue (finished while you were elsewhere), gray.
-// The computer side here is the REAL `useSessionAttention` over the REAL chat reducer; the phone side is the REAL session record's
-// summary through `statusFromSummary`. Neither is told the answer.
+// The dot a phone draws for an unwatched conversation (from the computer's summary) equals the computer's,
+// after every step: a phone draws unwatched dots from `session:summary` alone. Real useSessionAttention and
+// reducer on one side, real record summary through statusFromSummary on the other.
 import { describe, it, expect } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { makeStoreWrapper } from './helpers/chat-store-harness';
@@ -152,7 +147,7 @@ describe('the dot a phone draws from the summary equals the dot the computer dra
 });
 
 describe('a conversation resumed from disk (history loaded as a page, no live event yet)', () => {
-  // WHY gray: opening an old conversation is not a reply arriving. It used to turn blue the moment you looked away from it.
+  // Opening an old conversation is not a reply arriving, so it stays gray.
   it('is gray on both until a new reply lands', async () => {
     const { wrapper, store } = makeStoreWrapper(['old']);
     const records = await recordsWatching('other');
