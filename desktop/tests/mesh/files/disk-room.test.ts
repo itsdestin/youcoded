@@ -1,5 +1,8 @@
 // WHY: every incoming file was checked one at a time (each under the size cap), never all together. Git stores identical content once, so a tiny transfer
 // can unpack into far more than the disk holds. An update that would leave the disk nearly full is not written; the project says so and catches up later.
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { describe, expect, it, vi } from 'vitest';
 import { FilesWorld } from './world';
 
@@ -28,5 +31,16 @@ describe('an incoming update that would fill the disk', () => {
     w.write('A', 'note.txt', 'hello');
     expect(await w.quiesce({ cap: 80 })).not.toBeNull();
     expect(w.read('B', 'note.txt')).toBe('hello');
+  });
+  // WHY: a first copy to a device with no room ended as "refused as unsafe", which is not what happened
+  it('a first whole copy that does not fit says it is out of room, not that the files are unsafe', async () => {
+    const w = new FilesWorld(['A', 'B']);
+    const a = await w.device('A');
+    const b = await w.device('B', { freeBytes: async () => 1024 });
+    const one = 'x'.repeat(1024 * 1024);
+    for (let i = 0; i < 32; i++) w.write('A', `copy${i}.txt`, one);
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-room-')), 'whole.bundle');
+    const { tip } = await a.project.cutWholeBundle(file);
+    expect((await b.project.adoptWholeBundle(a.hex, file, tip)).refused).toBe('no-room');
   });
 });

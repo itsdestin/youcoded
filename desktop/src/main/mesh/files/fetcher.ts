@@ -451,7 +451,7 @@ export class ProjectFetcher {
       this.progress(job, 'checking', total, total, emit);
       if (ctl.signal.aborted) { result = { reason: 'cancelled' }; throw new Stop(); }
       const adopted = await project.adoptWholeBundle(f.holder, file, began!.head.tip!);
-      if (adopted.refused) { result = { reason: 'refused-unsafe' }; throw new Stop(); }
+      if (adopted.refused) { result = { reason: adopted.refused === 'no-room' ? 'not-enough-space' : 'refused-unsafe' }; throw new Stop(); }
       if (adopted.head !== began!.head.tip || adopted.dirty.length > 0) { result = { reason: 'verify-failed' }; throw new Stop(); }
       // 5. visible, all at once
       this.progress(job, 'placing', total, total, emit);

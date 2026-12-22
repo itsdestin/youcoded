@@ -64,7 +64,7 @@ export type FilesEvent =
   | { type: 'diverged'; project: string; sender: string; tip: string }
   | { type: 'bundle-rejected'; project: string; sender: string; why: string }
   | { type: 'unsafe-outgoing'; project: string; issues: Issue[] }
-  | { type: 'blocked'; project: string; why: string }
+  | { type: 'blocked'; project: string; why: string; noRoom?: true }
   | { type: 'kept-local'; project: string; paths: string[] }
   | { type: 'folder-mismatch'; project: string; paths: string[] }
   | { type: 'merged'; project: string; copies: string[] };
@@ -660,7 +660,7 @@ export class MeshProject {
     if (need <= SMALL_UPDATE_BYTES) return true;
     const free = await (this.o.freeBytes ?? freeBytesNear)(this.root).catch(() => Number.POSITIVE_INFINITY /* benign: free space cannot be read, so the write itself reports a full disk */);
     if (need + KEEP_FREE_BYTES <= free) { this.warnedNoRoom = null; return true; }
-    if (this.warnedNoRoom !== to) { this.warnedNoRoom = to; this.emit({ type: 'blocked', project: this.o.projectId, why: `not enough room on this device for the incoming files (${Math.ceil(need / 1048576)} MB)` }); }
+    if (this.warnedNoRoom !== to) { this.warnedNoRoom = to; this.emit({ type: 'blocked', project: this.o.projectId, noRoom: true, why: `not enough room on this device for the incoming files (${Math.ceil(need / 1048576)} MB)` }); }
     return false;
   }
   private warnedNoRoom: string | null = null;
@@ -1464,7 +1464,8 @@ export class MeshProject {
       const head = await this.head();
       const refused = seen.find((e) => e.type === 'refused' || e.type === 'diverged' || e.type === 'blocked');
       const dirty = head ? await this.dirtyFiles() : [];
-      return { head, refused: refused ? (refused.type === 'refused' ? `unsafe: ${refused.issues[0]?.code ?? ''}` : refused.type) : null, dirty };
+      // WHY no-room by itself: the caller tells the person why the copy failed, and "out of room" must not read as "unsafe files"
+      return { head, refused: refused ? (refused.type === 'refused' ? `unsafe: ${refused.issues[0]?.code ?? ''}` : refused.type === 'blocked' && refused.noRoom ? 'no-room' : refused.type) : null, dirty };
     });
   }
 
