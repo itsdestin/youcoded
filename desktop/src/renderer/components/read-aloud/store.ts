@@ -2,10 +2,11 @@
 // One reading at a time, in the whole window (design §9). The three tiers (this device's own voice, the YouCoded basic voice on the computer, a cloud
 // voice) are the same to the chip: they all end up as phase 'reading' with Pause / Play / Stop. Which tier is read from THIS device's saved choice.
 import React from 'react';
-import { BASIC_VOICE_DOWNLOAD_MB, clampSpeed, parseTier } from '../../../shared/tts-types';
-import type { TtsBridge, TtsEvent, DeviceTtsEvent, TtsStatus, ReadAloudSettings, ReadAloudTier } from '../../../shared/tts-types';
+import { BASIC_DEFAULT_VOICE, BASIC_VOICE_DOWNLOAD_MB, basicDefaultFor, basicLangOf, clampSpeed, parseTier } from '../../../shared/tts-types';
+import type { BasicLang, TtsBridge, TtsEvent, DeviceTtsEvent, TtsStatus, ReadAloudSettings, ReadAloudTier } from '../../../shared/tts-types';
 import type { DeviceVoice } from './device-voice';
-import { sentencesOf } from './speakable';
+import { CODE_NOTE, TABLE_NOTE, notesIn, sentencesOf } from './speakable';
+import { messageLanguage } from './message-language';
 
 export interface ReadAloudBuffer { samples?: Float32Array; sampleRate?: number; encoded?: { mime: string; base64: string } }
 export interface ReadAloudPlayer {
@@ -26,8 +27,9 @@ export interface ReadAloudState {
   error: string | null;
   /** The card's own "Try again" is only for a failed download. */
   downloadFailed: boolean;
-  /** Which downloadable voice the first-time card is offering, and its size in MB (the YouCoded basic voice, ~64). */
-  offer: { engine: 'basic'; sizeMb: number } | null;
+  /** Which language of the YouCoded basic voice the first-time card is offering, and its size in MB. `instead`: the person's own chosen voice, when that is ready and it was the
+   *  message's language that asked for another one (so a wrong guess never stands between them and hearing the message). */
+  offer: { engine: 'basic'; lang: BasicLang; sizeMb: number; instead: string | null } | null;
   /** frozen: a photo's reading shows as playing but nothing runs (workbench pictures only). */
   frozen: boolean;
 }
@@ -57,7 +59,9 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
   /** Talking speed of the reading being started (the saved choice, 1 = normal). */
   let speed = 1;
   let sentences: string[] = [];
-  let pending: { key: string; sessionId: string | null; sentences: string[] } | null = null;
+  /** The person's own chosen basic voice, whatever language the message is in. */
+  let ownVoice = BASIC_DEFAULT_VOICE;
+  let pending: { key: string; sessionId: string | null; sentences: string[]; /** the words before the skipped-code notes were put in the voice's language */ asWritten?: string[] } | null = null;
   let scheduled = 0, ended = 0, genDone = false, sentence = 0;
   let waiters: Array<() => void> = [];
   let lastAsk: { key: string; text: string; sessionId: string | null; override?: Partial<ReadAloudSettings> } | null = null;
@@ -70,7 +74,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
 
   const onEvent = (e: TtsEvent | DeviceTtsEvent) => {
     if (e.type === 'readiness') {
-      if (state.phase !== 'downloading') return;
+      if (state.phase !== 'downloading' || e.lang !== state.offer?.lang) return;
       if (e.state.state === 'downloading') set({ percent: e.state.percent });
       return;
     }
@@ -112,7 +116,7 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     if (route === 'cloud') { void runCloud(id, list, sessionId); return; }
     const r = await bridge.speak({ readId: id, sessionId, sentences: list, from: 0, tier: 'basic', basicVoice, speed });
     if (readId !== id) return;
-    if (!r.ok) { if ('needs' in r) { reset(); set({ ...IDLE, phase: 'offer', key, sessionId: state.sessionId, offer: { engine: 'basic', sizeMb: BASIC_VOICE_DOWNLOAD_MB } }); } else fail(r.error); }
+    if (!r.ok) { if ('needs' in r) { reset(); set({ ...IDLE, phase: 'offer', key, sessionId: state.sessionId, offer: { engine: 'basic', lang: basicLangOf(basicVoice), sizeMb: r.sizeMb, instead: null } }); pending = { key, sessionId: state.sessionId, sentences: list }; } else fail(r.error); }
   }
 
   /** A cloud voice is paid per part, so the next part is asked for only when the one playing is nearly finished: what is paid for is
@@ -153,12 +157,12 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
       // Built-in or Cloud, the device engine is not touched at all.
       if (lastTier === null || lastTier === 'device') device.prime();
       await self.stop();
-      const list = sentencesOf(text);
+      let list = sentencesOf(text);
       if (list.length === 0) { set({ ...IDLE, phase: 'failed', key, sessionId, error: 'There is nothing to read.' }); return; }
       let prefs: ReadAloudSettings;
       try { prefs = await deps.prefs.get(); } catch (e) { set({ ...IDLE, phase: 'failed', key, sessionId, error: `Reading aloud could not start: ${(e as Error).message}` }); return; }
       if (override) prefs = { ...prefs, ...override };
-      basicVoice = prefs.basicVoice ?? undefined; deviceVoice = prefs.deviceVoice; speed = clampSpeed(prefs.speed);
+      ownVoice = prefs.basicVoice ?? BASIC_DEFAULT_VOICE; basicVoice = ownVoice; deviceVoice = prefs.deviceVoice; speed = clampSpeed(prefs.speed);
       // WHY the computer is asked only when the device's own voice is not simply chosen: that voice needs nothing from the computer (and works with it unreachable).
       let st: TtsStatus | null = null;
       if (prefs.mode !== 'device') {
@@ -173,13 +177,20 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
         if (!st!.cloud.ready) { set({ ...IDLE, phase: 'failed', key, sessionId, error: st!.cloud.reason }); return; }
       } else {
         // The YouCoded basic voice runs on the computer.
-        const which = st!.basic;
+        // The voice follows the message's language (owner, 2026-12-22); a sample is always the voice that was pressed, and "not sure" is the person's own voice.
+        const own = basicLangOf(ownVoice);
+        const lang = override?.basicVoice ? own : messageLanguage(list.filter((s) => s !== CODE_NOTE && s !== TABLE_NOTE).join(' ')) ?? own;
+        basicVoice = lang === own ? ownVoice : prefs.basicByLang?.[lang] ?? basicDefaultFor(lang);
+        const asWritten = list;
+        list = notesIn(lang, list);
+        const stateOf = (l: BasicLang) => (l === 'en' ? st!.basic : st!.basicLangs?.[l] ?? st!.basic);
+        const which = stateOf(lang);
         // WHY a notice and not the device voice: this device cannot run the voice (the Android app, a phone browser) and the saved choice is that voice.
         if (!which) { set({ ...IDLE, phase: 'failed', key, sessionId, error: NO_BASIC_HERE }); return; }
         if (which.state === 'unavailable') { set({ ...IDLE, phase: 'failed', key, sessionId, error: which.reason }); return; }
         if (which.state !== 'ready') {
-          pending = { key, sessionId, sentences: list }; sentences = list;
-          set({ ...IDLE, phase: 'offer', key, sessionId, offer: { engine: 'basic', sizeMb: which.state === 'needs-download' ? which.sizeMb : BASIC_VOICE_DOWNLOAD_MB } });
+          pending = { key, sessionId, sentences: list, asWritten }; sentences = list;
+          set({ ...IDLE, phase: 'offer', key, sessionId, offer: { engine: 'basic', lang, sizeMb: which.state === 'needs-download' ? which.sizeMb : BASIC_VOICE_DOWNLOAD_MB, instead: lang !== own && stateOf(own)?.state === 'ready' ? ownVoice : null } });
           return;
         }
       }
@@ -192,13 +203,21 @@ export function createReadAloudStore(deps: { bridge: TtsBridge; player: ReadAlou
     async download() {
       const p = pending; if (!p) return;
       set({ phase: 'downloading', percent: 0, error: null, downloadFailed: false }); // `offer` stays, so the card keeps saying which voice
-      const r = await bridge.download().catch((e: Error) => ({ ok: false, error: e.message }));
+      const r = await bridge.download(state.offer?.lang ?? 'en').catch((e: Error) => ({ ok: false, error: e.message }));
       if (state.phase !== 'downloading') return; // Not now was pressed meanwhile
       if (!r.ok) { set({ phase: 'offer', error: r.error ?? 'The voice download did not finish.', downloadFailed: true }); return; }
       pending = null;
       route = 'basic';
       set({ ...IDLE, phase: 'reading', key: p.key, sessionId: p.sessionId, playing: true });
       await begin(p.key, p.sentences);
+    },
+    /** The first-time card's way out of a wrong guess: read this message with the person's own voice, downloading nothing. */
+    async readWithOwnVoice() {
+      const p = pending; if (!p || !state.offer?.instead) return;
+      pending = null; route = 'basic'; basicVoice = ownVoice;
+      sentences = notesIn(basicLangOf(ownVoice), p.asWritten ?? p.sentences);
+      set({ ...IDLE, phase: 'reading', key: p.key, sessionId: p.sessionId, playing: true });
+      await begin(p.key, sentences);
     },
     dismissOffer() { pending = null; set({ ...IDLE }); },
     /** The failure notice's Try again: ask for the same message again. */

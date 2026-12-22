@@ -7,8 +7,9 @@ import type { VoiceAssetProgress, VoiceFileSet } from '../src/main/voice/voice-a
 
 afterEach(() => vi.useRealTimers());
 const set = { id: 'v', label: 'the read-aloud voice', rootDir: '/x', innerDir: 'v', files: [] } as VoiceFileSet;
+const dataSet = { ...set, id: 'speech-data', files: [{ rel: 'd', url: 'x', digest: {} as any, bytes: 100 }] } as VoiceFileSet;
 
-function build(over: { installed?: boolean; platformOk?: boolean } = {}) {
+function build(over: { installed?: boolean; missing?: string[]; platformOk?: boolean } = {}) {
   let installed = over.installed ?? true;
   let removed = 0;
   const pushed: Array<[number, TtsEvent]> = [];
@@ -19,10 +20,11 @@ function build(over: { installed?: boolean; platformOk?: boolean } = {}) {
   const svc = new TtsService({
     sizeMb: 64,
     fileSet: set,
+    pack: (lang) => ({ sets: [dataSet, { ...set, id: lang }], sizeMb: 27 }),
     assets: {
-      fileSetInstalled: () => installed,
+      fileSetInstalled: (x) => installed && !(over.missing ?? []).includes(x.id),
       removeFileSet: async () => { installed = false; removed++; },
-      installFileSet: (_s, on) => new Promise<void>((res, rej) => { installProgress = on; finishInstall = () => { installed = true; on({ phase: 'ready' }); res(); }; (svc as any).__fail = rej; }),
+      installFileSet: (x, on) => new Promise<void>((res, rej) => { installProgress = on; finishInstall = () => { installed = true; over.missing = over.missing?.filter((m) => m !== x.id); on({ phase: 'ready' }); res(); }; (svc as any).__fail = rej; }),
     },
     spawnWorker: (): TtsWorkerHandle => {
       const w = { sent: [] as any[], killed: false, onMsg: (_m: any) => {}, onExit: (_c: number | null) => {} };
@@ -66,6 +68,42 @@ describe('TtsService as the YouCoded basic voice', () => {
   });
 });
 
+describe('TtsService in other languages', () => {
+  it('sends the language and that voice\'s own speaker number', async () => {
+    const t = build();
+    await t.svc.speak(1, speak({ basicVoice: 'es/pablo' }));
+    expect(t.workers[0].sent[0]).toMatchObject({ lang: 'es', sid: 2 });
+  });
+  it('asks for that language only, with its own size, and leaves English ready', async () => {
+    const t = build({ missing: ['fr'] });
+    expect(await t.svc.speak(1, speak({ basicVoice: 'fr/juliette' }))).toEqual({ ok: false, needs: 'download', sizeMb: 27 });
+    expect(t.svc.voiceState('fr')).toEqual({ state: 'needs-download', sizeMb: 27 });
+    expect(t.svc.voiceState()).toEqual({ state: 'ready' });
+    expect(t.workers).toHaveLength(0);
+  });
+  it('downloads what a language needs one after the other, as one bar, and says which language it is about', async () => {
+    const t = build({ missing: ['speech-data', 'de'] });
+    const done = t.svc.download(1, 'de');
+    t.progress()({ phase: 'downloading', receivedBytes: 50, totalBytes: 100, percent: 50 });
+    expect(t.svc.voiceState('de')).toEqual({ state: 'downloading', percent: 50 });
+    expect(t.svc.voiceState()).toEqual({ state: 'ready' }); // English is not touched
+    t.finish(); await vi.waitFor(() => expect(t.svc.voiceState('de').state).toBe('downloading')); await new Promise((r) => setTimeout(r, 0));
+    t.finish();
+    expect(await done).toEqual({ ok: true });
+    expect(t.svc.voiceState('de')).toEqual({ state: 'ready' });
+    expect(t.pushed.every(([, e]) => e.type === 'readiness' && e.lang === 'de')).toBe(true);
+  });
+  // Measured 2026-12-22: about 260 MB of memory per loaded language.
+  it('keeps two languages loaded; a third starts a fresh process, so memory is given back', async () => {
+    const t = build();
+    for (const v of ['1', 'es/sofia', '2', 'es/pablo']) await t.svc.speak(1, speak({ readId: `r-${v.replace('/', '')}`, basicVoice: v }));
+    expect(t.workers).toHaveLength(1);
+    await t.svc.speak(1, speak({ readId: 'r3', basicVoice: 'de/anna' }));
+    expect(t.workers).toHaveLength(2);
+    expect(t.workers[0].killed).toBe(true);
+  });
+});
+
 describe('TtsService', () => {
   it('says needs-download (with the size) until the voice is on this computer, then ready', () => {
     const t = build({ installed: false });
@@ -79,7 +117,7 @@ describe('TtsService', () => {
 
   it('reading before the download answers "needs download" and starts no process', async () => {
     const t = build({ installed: false });
-    expect(await t.svc.speak(1, speak())).toEqual({ ok: false, needs: 'download' });
+    expect(await t.svc.speak(1, speak())).toEqual({ ok: false, needs: 'download', sizeMb: 64 });
     expect(t.workers.length).toBe(0);
   });
 
@@ -111,7 +149,7 @@ describe('TtsService', () => {
     const t = build();
     expect(await t.svc.speak(1, speak())).toEqual({ ok: true, via: 'builtin' });
     expect(t.workers.length).toBe(1);
-    expect(t.workers[0].sent[0]).toEqual({ type: 'speak', readId: 'r1', sentences: ['One.', 'Two.'], from: 0, sid: 1, speed: 1.75 });
+    expect(t.workers[0].sent[0]).toEqual({ type: 'speak', readId: 'r1', sentences: ['One.', 'Two.'], from: 0, lang: 'en', sid: 1, speed: 1.75 });
     const samples = new Float32Array([0.5]);
     t.workers[0].emit({ type: 'chunk', readId: 'r1', seq: 0, sentence: 0, sampleRate: 22050, samples });
     t.workers[0].emit({ type: 'done', readId: 'r1' });

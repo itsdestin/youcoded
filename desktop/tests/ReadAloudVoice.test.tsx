@@ -25,20 +25,20 @@ Element.prototype.scrollIntoView = () => {};
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 import ReadAloudVoice from '../src/renderer/components/assistant-settings/ReadAloudVoice';
 
-type Setup = { mode?: any; owner?: boolean; accounts?: boolean; basic?: any; defaultTier?: 'basic' | 'device'; ua?: string; speed?: number; takesSpeed?: boolean };
+type Setup = { mode?: any; owner?: boolean; accounts?: boolean; basic?: any; defaultTier?: 'basic' | 'device'; ua?: string; langs?: any; byLang?: any; voice?: string; speed?: number; takesSpeed?: boolean };
 const WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130 Safari/537.36';
 function install(o: Setup = {}) {
   const owner = o.owner ?? true;
   Object.defineProperty(navigator, 'userAgent', { value: o.ua ?? WIN, configurable: true });
   const prefsSet = vi.fn(async (p: any) => ({ readAloud: { mode: o.mode ?? null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, speed: o.speed ?? 1.75, ...p } }));
   const accounts = o.accounts ?? true;
-  const status = async () => ({ settings: { mode: null }, basic: o.basic === undefined ? { state: 'ready' } : o.basic, defaultTier: o.defaultTier ?? 'basic',
+  const status = async () => ({ settings: { mode: null }, basic: o.basic === undefined ? { state: 'ready' } : o.basic, basicLangs: o.langs ?? null, defaultTier: o.defaultTier ?? 'basic',
     cloud: { ready: accounts, makerLabel: 'x', service: 'Google', voice: 'Kore' },
     makers: [{ id: 'gemini-voice', service: 'Google', label: 'Google voice', voices: ['Kore', 'Puck'], defaultVoice: 'Kore', hasAccount: accounts, takesSpeed: o.takesSpeed ?? false }] });
   localStorage.clear();
   (window as any).claude = {
     capabilities: { mediaOwner: owner },
-    media: owner ? { prefsGet: async () => ({ readAloud: { mode: o.mode ?? null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, speed: o.speed ?? 1.75 } }), prefsSet } : {},
+    media: owner ? { prefsGet: async () => ({ readAloud: { mode: o.mode ?? null, makerId: null, voice: null, deviceVoice: null, basicVoice: o.voice ?? null, basicByLang: o.byLang ?? {}, speed: o.speed ?? 1.75 } }), prefsSet } : {},
     tts: { status, speak: vi.fn(async () => ({ ok: true, via: 'cloud', audio: { mime: 'audio/wav', base64: 'AAAA' }, from: 0, to: 0, done: true, voiceLabel: 'Kore' })) },
   };
   return prefsSet;
@@ -84,7 +84,7 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     await waitFor(() => expect(engine.status.available).toBe(true));
     await openList();
     const groups = await screen.findAllByRole('group');
-    await waitFor(() => expect(screen.getAllByRole('group').map((g) => g.getAttribute('aria-labelledby') && document.getElementById(g.getAttribute('aria-labelledby')!)!.textContent)).toEqual(['YouCoded basic', 'Windows voices']));
+    await waitFor(() => expect(screen.getAllByRole('group').map((g) => g.getAttribute('aria-labelledby') && document.getElementById(g.getAttribute('aria-labelledby')!)!.textContent)).toEqual(['YouCoded basic · English', 'Windows voices']));
     expect(groups.length).toBe(2);
     expect(screen.queryByText('Kokoro')).toBeNull();
     for (const name of ['Bella (woman)', 'Leo (man)', 'Alice (en-US)', 'Bob (en-GB)']) {
@@ -97,7 +97,7 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     render(<ReadAloudVoice />);
     await openList();
     fireEvent.click(await screen.findByRole('option', { name: 'Leo (man)' }));
-    await waitFor(() => expect(set).toHaveBeenCalledWith({ mode: 'basic', basicVoice: '6' }));
+    await waitFor(() => expect(set).toHaveBeenCalledWith({ mode: 'basic', basicVoice: '6', basicByLang: { en: '6' } }));
     await openList();
     fireEvent.click(await screen.findByRole('option', { name: 'Bob (en-GB)' }));
     await waitFor(() => expect(set).toHaveBeenCalledWith({ mode: 'device', deviceVoice: 'v-b' }));
@@ -156,7 +156,7 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     expect(fakeStore.download).not.toHaveBeenCalled();
     await openList();
     await screen.findByText('About 64 MB to download');
-    expect(screen.getAllByLabelText(/^Download: YouCoded basic voices/, { selector: 'button' }).length).toBe(8);
+    expect(screen.getAllByLabelText(/^Download: YouCoded basic · English voices/, { selector: 'button' }).length).toBe(8);
     expect(screen.queryByLabelText('Play a sample of Bella (woman)', { selector: 'button' })).toBeNull(); // not downloaded: Download, not Play
     expect(fakeStore.download).not.toHaveBeenCalled();
   });
@@ -199,7 +199,7 @@ describe('the Read-aloud voice card: two tabs, one list', () => {
     const { unmount } = render(<ReadAloudVoice />);
     await openList();
     await screen.findByText('Alice (en-US)');
-    expect(screen.queryByText('YouCoded basic')).toBeNull();
+    expect(screen.queryByText(/^YouCoded basic/)).toBeNull();
     unmount();
     install({ owner: true, mode: 'basic', basic: null, defaultTier: 'device' });
     render(<ReadAloudVoice />);
@@ -259,10 +259,10 @@ describe('review follow-ups (card 267)', () => {
   const push = (st: any) => { fakeStore.state = st; fakeStore.listeners.forEach((l: () => void) => l()); };
   it('Download for the picked voice never takes over a pending offer for another voice', async () => {
     install({ mode: 'basic', basic: { state: 'needs-download', sizeMb: 64 } });
-    fakeStore.start.mockImplementation(async () => { push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'basic', sizeMb: 64 } }); });
+    fakeStore.start.mockImplementation(async () => { push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'basic', lang: 'en', sizeMb: 64, instead: null } }); });
     render(<ReadAloudVoice />);
     // a stale offer (from a sample of the voice the person had pressed Play on) is waiting, then the person picks another row
-    push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'basic', sizeMb: 64 } });
+    push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'basic', lang: 'en', sizeMb: 64, instead: null } });
     await openList();
     fireEvent.click(await screen.findByRole('option', { name: 'Leo (man)' }));
     expect(fakeStore.dismissOffer).toHaveBeenCalled();
@@ -299,16 +299,16 @@ describe('the grouped list: headings, progress, download turning to play, keys',
   it('the Download icon turns into Play on EVERY row of the family once it is downloaded', async () => {
     const o: any = { mode: 'basic', basic: { state: 'needs-download', sizeMb: 64 } };
     install(o);
-    fakeStore.start.mockImplementation(async () => { push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'basic', sizeMb: 64 } }); });
+    fakeStore.start.mockImplementation(async () => { push({ phase: 'offer', key: 'read-aloud-sample', sessionId: null, error: null, downloadFailed: false, offer: { engine: 'basic', lang: 'en', sizeMb: 64, instead: null } }); });
     fakeStore.download.mockImplementation(async () => { o.basic = { state: 'ready' }; push({ phase: 'idle', key: null, error: null }); });
     render(<ReadAloudVoice />);
     await openList();
     await screen.findByText('About 64 MB to download');
-    expect(screen.getAllByLabelText(/^Download: YouCoded basic voices/, { selector: 'button' }).length).toBe(8);
-    fireEvent.click(screen.getAllByLabelText(/^Download: YouCoded basic voices/, { selector: 'button' })[3]); // any row's icon, not the first
+    expect(screen.getAllByLabelText(/^Download: YouCoded basic · English voices/, { selector: 'button' }).length).toBe(8);
+    fireEvent.click(screen.getAllByLabelText(/^Download: YouCoded basic · English voices/, { selector: 'button' })[3]); // any row's icon, not the first
     for (const n of ['Jasper (man)', 'Bella (woman)', 'Kiki (woman)']) await screen.findByLabelText(`Play a sample of ${n}`, { selector: 'button' });
     expect(screen.queryByText('About 64 MB to download')).toBeNull();
-    expect(screen.queryByLabelText(/^Download: YouCoded basic voices/, { selector: 'button' })).toBeNull();
+    expect(screen.queryByLabelText(/^Download: YouCoded basic · English voices/, { selector: 'button' })).toBeNull();
     fakeStore.start.mockImplementation(async () => {}); fakeStore.download.mockImplementation(async () => {});
   });
   it('keys: arrows step over the headings, Enter chooses, Right Arrow plays, Escape closes', async () => {
@@ -448,7 +448,7 @@ describe('download started from a chat (review 3 F3)', () => {
     const store = readAloud();
     const real = store.get;
     // WHY a stand-in state: the chat's card owns the store; the list must read the same download.
-    const fake = { ...real(), key: 'chat-msg-1', phase: 'downloading', percent: 42 } as any; // one stable object: the store is read by useSyncExternalStore
+    const fake = { ...real(), key: 'chat-msg-1', phase: 'downloading', percent: 42, offer: { engine: 'basic', lang: 'en', sizeMb: 64, instead: null } } as any; // one stable object: the store is read by useSyncExternalStore
     const spy = vi.spyOn(store, 'get').mockImplementation(() => fake);
     try {
       render(<ReadAloudVoice />);
@@ -469,5 +469,37 @@ describe('voice list accessibility (review 3 F5)', () => {
     const btn = await screen.findByLabelText('Play a sample of Jasper (man)', { selector: 'button' });
     expect(btn.getAttribute('aria-hidden')).toBe('true');
     expect(btn.closest('[role=option]')!.getAttribute('aria-description')).toMatch(/Play a sample of Jasper \(man\)\. Press Right Arrow/);
+  });
+});
+
+describe('voices in other languages', () => {
+  const langs = { en: { state: 'ready' }, es: { state: 'ready' }, fr: { state: 'needs-download', sizeMb: 20 }, de: { state: 'needs-download', sizeMb: 20 } };
+  it('has a heading per language with its own download, and a sample speaks that language', async () => {
+    install({ mode: 'basic', langs });
+    render(<ReadAloudVoice />);
+    await openList();
+    expect(screen.getAllByRole('group').map((g) => document.getElementById(g.getAttribute('aria-labelledby')!)!.textContent).slice(0, 4))
+      .toEqual(['YouCoded basic · English', 'YouCoded basic · Spanish', 'YouCoded basic · FrenchAbout 20 MB to download', 'YouCoded basic · GermanAbout 20 MB to download']);
+    fireEvent.click(screen.getByLabelText('Play a sample of Sofia (woman)', { selector: 'button' }));
+    expect(fakeStore.start).toHaveBeenLastCalledWith('read-aloud-sample', 'Hola, así es como sueno.', null, { mode: 'basic', basicVoice: 'es/sofia' });
+    fireEvent.click(screen.getAllByLabelText(/^Download: YouCoded basic · French/, { selector: 'button' })[2]);
+    await waitFor(() => expect(fakeStore.start).toHaveBeenLastCalledWith('read-aloud-sample', 'Bonjour, voici ma voix.', null, { mode: 'basic', basicVoice: 'fr/juliette' }));
+  });
+  it('choosing a Spanish voice keeps the English one for English messages, and the closed field names the language', async () => {
+    const set = install({ mode: 'basic', voice: '6', langs });
+    render(<ReadAloudVoice />);
+    await openList();
+    fireEvent.click(screen.getByText('Pablo (man)'));
+    await waitFor(() => expect(set).toHaveBeenCalledWith({ mode: 'basic', basicVoice: 'es/pablo', basicByLang: { en: '6', es: 'es/pablo' } }));
+    expect((await screen.findByLabelText('Read-aloud voice', { selector: 'button' })).textContent).toContain('YouCoded basic · Pablo (man) · Spanish');
+  });
+  it('while one language downloads, only it shows progress and the others wait', async () => {
+    fakeStore.state = { phase: 'downloading', key: 'x', percent: 42, error: null, offer: { engine: 'basic', lang: 'fr', sizeMb: 20, instead: null } };
+    install({ mode: 'basic', langs });
+    render(<ReadAloudVoice />);
+    await openList();
+    expect(screen.getAllByText('Downloading 42%')).toHaveLength(1);
+    expect(screen.getByText('About 20 MB, after this download')).toBeTruthy();
+    expect(screen.queryByLabelText(/^Download: YouCoded basic · German/, { selector: 'button' })).toBeNull();
   });
 });

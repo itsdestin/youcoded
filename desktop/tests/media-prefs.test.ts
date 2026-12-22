@@ -11,7 +11,7 @@ afterEach(async () => { await fs.rm(home, { recursive: true, force: true }); });
 
 describe('MediaPrefsStore', () => {
   it('returns defaults when nothing is saved', async () => {
-    expect(await new MediaPrefsStore({ homeRoot: home }).get()).toEqual({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, speed: 1.75 } });
+    expect(await new MediaPrefsStore({ homeRoot: home }).get()).toEqual({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, basicByLang: {}, speed: 1.75 } });
   });
   it('persists across instances', async () => {
     await new MediaPrefsStore({ homeRoot: home }).update({ lastMaker: { picture: 'google/nano' }, voice: 'alloy' });
@@ -28,22 +28,22 @@ describe('MediaPrefsStore', () => {
     await fs.mkdir(path.dirname(f), { recursive: true });
     await fs.writeFile(f, '{{{');
     const s = new MediaPrefsStore({ homeRoot: home });
-    expect(await s.get()).toEqual({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, speed: 1.75 } });
+    expect(await s.get()).toEqual({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, basicByLang: {}, speed: 1.75 } });
     await s.update({ voice: 'v' });
     expect((await s.get()).voice).toBe('v');
   });
   it('the read-aloud voice defaults to none chosen (the device decides), and a patch keeps what it does not name', async () => {
     const s = new MediaPrefsStore({ homeRoot: home });
-    expect((await s.get()).readAloud).toEqual({ mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, speed: 1.75 });
+    expect((await s.get()).readAloud).toEqual({ mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, basicByLang: {}, speed: 1.75 });
     await s.update({ readAloud: { mode: 'cloud', makerId: 'openai-voice' } });
     await s.update({ readAloud: { voice: 'nova' } });
-    expect((await s.get()).readAloud).toEqual({ mode: 'cloud', makerId: 'openai-voice', voice: 'nova', deviceVoice: null, basicVoice: null, speed: 1.75 });
+    expect((await s.get()).readAloud).toEqual({ mode: 'cloud', makerId: 'openai-voice', voice: 'nova', deviceVoice: null, basicVoice: null, basicByLang: {}, speed: 1.75 });
   });
   it('ignores a saved read-aloud mode it does not know', async () => {
     const f = path.join(home, '.youcoded', 'media-prefs.json');
     await fs.mkdir(path.dirname(f), { recursive: true });
     await fs.writeFile(f, JSON.stringify({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: 'surprise', makerId: 5, voice: 'x', basicVoice: 99, deviceVoice: 7 } }));
-    expect((await new MediaPrefsStore({ homeRoot: home }).get()).readAloud).toEqual({ mode: null, makerId: null, voice: 'x', deviceVoice: null, basicVoice: null, speed: 1.75 });
+    expect((await new MediaPrefsStore({ homeRoot: home }).get()).readAloud).toEqual({ mode: null, makerId: null, voice: 'x', deviceVoice: null, basicVoice: null, basicByLang: {}, speed: 1.75 });
   });
 
   it('keeps the three tiers and this device\'s own voice, one change at a time', async () => {
@@ -63,7 +63,7 @@ describe('MediaPrefsStore', () => {
     await fs.writeFile(f, raw);
     const s = new MediaPrefsStore({ homeRoot: home });
     const ra = (await s.get()).readAloud;
-    expect(ra).toEqual({ mode: 'basic', makerId: null, voice: null, deviceVoice: 'Samantha', basicVoice: null, speed: 1.75 });
+    expect(ra).toEqual({ mode: 'basic', makerId: null, voice: null, deviceVoice: 'Samantha', basicVoice: null, basicByLang: {}, speed: 1.75 });
     expect('builtinVoice' in ra).toBe(false);
     expect(await fs.readFile(f, 'utf8')).toBe(raw); // reading never rewrites the saved file
   });
@@ -74,7 +74,7 @@ describe('MediaPrefsStore', () => {
     await fs.mkdir(path.dirname(f), { recursive: true });
     await fs.writeFile(f, JSON.stringify({ v: 1, lastMaker: {}, voice: null, readAloud: { mode: 'device', makerId: null, voice: null, deviceVoice: 'Samantha' } }));
     const s = new MediaPrefsStore({ homeRoot: home });
-    expect((await s.get()).readAloud).toEqual({ mode: 'device', makerId: null, voice: null, deviceVoice: 'Samantha', basicVoice: null, speed: 1.75 });
+    expect((await s.get()).readAloud).toEqual({ mode: 'device', makerId: null, voice: null, deviceVoice: 'Samantha', basicVoice: null, basicByLang: {}, speed: 1.75 });
     await s.update({ readAloud: { mode: 'basic', basicVoice: '6' } });
     expect((await s.get()).readAloud).toMatchObject({ mode: 'basic', basicVoice: '6', deviceVoice: 'Samantha' });
     await s.update({ readAloud: { basicVoice: 'klingon' } }); // not one of the offered voices

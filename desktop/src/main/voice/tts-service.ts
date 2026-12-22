@@ -1,8 +1,8 @@
 // The computer's side of the read-aloud basic voice (card 267 task 9). Owns: whether the voice is on this computer, its one-time
 // download, ONE speaking process (tts-worker.ts) started on first use and let go after ten idle minutes, and sending its sound to the window
 // that asked. The sound is for that window alone — never broadcast.
-import { BASIC_DEFAULT_VOICE, clampSpeed, parseBasicVoice } from '../../shared/tts-types';
-import type { TtsVoiceState, TtsEvent, TtsSpeakRequest, TtsSpeakResult } from '../../shared/tts-types';
+import { BASIC_DEFAULT_VOICE, basicSpeaker, clampSpeed, parseBasicVoice } from '../../shared/tts-types';
+import type { BasicLang, TtsVoiceState, TtsEvent, TtsSpeakRequest, TtsSpeakResult } from '../../shared/tts-types';
 import type { VoiceAssetProgress, VoiceFileSet } from './voice-assets';
 import type { TtsWorkerIn, TtsWorkerOut } from './tts-worker';
 import { TTS_AHEAD } from './tts-pin';
@@ -17,6 +17,9 @@ const TTS_STUCK_MS = 8_000;
 const TTS_SILENCE_MS = 60_000;
 const VOICE_NAME = 'The basic voice';
 
+/** WHY two: each loaded language holds about 260 MB (measured 2026-12-22: seven of them, 1.9 GB). Two covers someone who works in two languages; a third starts a fresh process. */
+const TTS_MAX_LANGS = 2;
+
 export interface TtsWorkerHandle {
   send(m: TtsWorkerIn): void;
   kill(): void;
@@ -28,6 +31,8 @@ export interface TtsServiceDeps {
   /** The first-time card's size sentence for this voice's download (MB). */
   sizeMb: number;
   fileSet: VoiceFileSet;
+  /** Another language's downloads (its voice, and the pronunciation data when this computer has none yet) and their size. Asked each time: what is missing changes. */
+  pack(lang: Exclude<BasicLang, 'en'>): { sets: VoiceFileSet[]; sizeMb: number };
   assets: { fileSetInstalled(set: VoiceFileSet): boolean; removeFileSet(set: VoiceFileSet): Promise<void>; installFileSet(set: VoiceFileSet, on: (p: VoiceAssetProgress) => void): Promise<void> };
   spawnWorker(): TtsWorkerHandle;
   deliver(windowId: number, e: TtsEvent): void;
@@ -36,57 +41,81 @@ export interface TtsServiceDeps {
   unsupportedReason(): string | null;
 }
 
+const setBytes = (x: VoiceFileSet): number => x.files.reduce((n, f) => n + f.bytes, 0) + (x.archive?.bytes ?? 0);
+
 export class TtsService {
   private worker: TtsWorkerHandle | null = null;
+  /** Languages the running process has loaded. */
+  private loaded = new Set<BasicLang>();
   private idle: ReturnType<typeof setTimeout> | null = null;
   /** `made` = sounds sent to the window, `played` = how many it has said it finished. */
   private reading: { readId: string; windowId: number; made: number; played: number } | null = null;
-  private dl: { state: 'downloading'; percent: number } | { state: 'unpacking' } | null = null;
-  private downloading: Promise<{ ok: boolean; error?: string }> | null = null;
-  private waiting = new Set<number>();
+  /** The downloads running now, one entry per language. */
+  private downloads = new Map<BasicLang, { state: Extract<TtsVoiceState, { state: 'downloading' | 'unpacking' }>; done: Promise<{ ok: boolean; error?: string }>; waiting: Set<number> }>();
   // How many speaks the process has been given and not yet "settled", and when it last showed life (took a speak while idle, made a sound, settled one).
   private outstanding = 0;
   private lifeAt = 0;
   private watchdog: ReturnType<typeof setTimeout> | null = null;
   constructor(private readonly d: TtsServiceDeps) {}
 
-  voiceState(): TtsVoiceState {
+  private needs(lang: BasicLang): { sets: VoiceFileSet[]; sizeMb: number } { return lang === 'en' ? { sets: [this.d.fileSet], sizeMb: this.d.sizeMb } : this.d.pack(lang); }
+  private isInstalled(lang: BasicLang): boolean { return this.needs(lang).sets.every((x) => this.d.assets.fileSetInstalled(x)); }
+
+  voiceState(lang: BasicLang = 'en'): TtsVoiceState {
     const why = this.d.unsupportedReason();
     if (why) return { state: 'unavailable', reason: why };
-    if (this.dl) return this.dl;
-    // WHY a short cache: the settings card asks for both voices' state on every status call, and each answer is synchronous file reads on the thread that serves every window.
+    const running = this.downloads.get(lang);
+    if (running) return running.state;
+    // WHY a short cache: the settings card asks for every language's state on every status call, and each answer is synchronous file reads on the thread that serves every window.
     // A few seconds old is fine for a card; `speak` still checks the disk itself, and a finished download clears this.
     const now = Date.now();
-    if (!this.installedCache || now - this.installedCache.at > 5000) this.installedCache = { at: now, installed: this.d.assets.fileSetInstalled(this.d.fileSet) };
-    return this.installedCache.installed ? { state: 'ready' } : { state: 'needs-download', sizeMb: this.d.sizeMb };
+    let c = this.installedCache.get(lang);
+    if (!c || now - c.at > 5000) this.installedCache.set(lang, c = { at: now, installed: this.isInstalled(lang) });
+    return c.installed ? { state: 'ready' } : { state: 'needs-download', sizeMb: this.needs(lang).sizeMb };
   }
-  private installedCache: { at: number; installed: boolean } | null = null;
+  private installedCache = new Map<BasicLang, { at: number; installed: boolean }>();
 
-  /** The one-time download; progress goes to the window that pressed Download. A second press joins the first. */
-  download(windowId: number): Promise<{ ok: boolean; error?: string }> {
+  /** The one-time download of one language; progress goes to the window that pressed Download. A second press joins the first. */
+  download(windowId: number, lang: BasicLang = 'en'): Promise<{ ok: boolean; error?: string }> {
     // WHY every window that asked: a second window pressing Download joins the first, and must see the same progress, not a card stuck at 0.
-    this.waiting.add(windowId);
-    if (this.downloading) { this.d.deliver(windowId, { type: 'readiness', state: this.voiceState() }); return this.downloading; }
-    const push = () => { for (const w of this.waiting) if (this.d.isWindowAlive(w)) this.d.deliver(w, { type: 'readiness', state: this.voiceState() }); };
-    this.dl = { state: 'downloading', percent: 0 };
+    const running = this.downloads.get(lang);
+    if (running) { running.waiting.add(windowId); this.d.deliver(windowId, { type: 'readiness', lang, state: running.state }); return running.done; }
+    const waiting = new Set([windowId]);
+    const push = () => { for (const w of waiting) if (this.d.isWindowAlive(w)) this.d.deliver(w, { type: 'readiness', lang, state: this.voiceState(lang) }); };
+    const { sets } = this.needs(lang);
+    const total = sets.reduce((n, x) => n + setBytes(x), 0);
+    const entry = { state: { state: 'downloading', percent: 0 } as Extract<TtsVoiceState, { state: 'downloading' | 'unpacking' }>, done: Promise.resolve({ ok: true } as { ok: boolean; error?: string }), waiting };
+    this.downloads.set(lang, entry);
     push();
-    this.downloading = this.d.assets.installFileSet(this.d.fileSet, (p) => {
-      if (p.phase === 'downloading') this.dl = { state: 'downloading', percent: p.percent };
-      else if (p.phase === 'unpacking') this.dl = { state: 'unpacking' };
-      else this.dl = null;
-      push();
-    }).then(() => ({ ok: true }), (e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
-      .then((r) => { this.dl = null; this.downloading = null; this.installedCache = null; push(); this.waiting.clear(); return r; });
-    return this.downloading;
+    const run = async () => {
+      let before = 0;
+      for (const x of sets) {
+        await this.d.assets.installFileSet(x, (p) => {
+          // WHY scaled over all the sets: one bar that only moves forward, not one that starts again for the second file.
+          if (p.phase === 'downloading') entry.state = { state: 'downloading', percent: sets.length === 1 ? p.percent : Math.round(((before + (setBytes(x) * p.percent) / 100) / total) * 100) };
+          else if (p.phase === 'unpacking' && x === sets[sets.length - 1]) entry.state = { state: 'unpacking' };
+          push();
+        });
+        before += setBytes(x);
+      }
+    };
+    entry.done = run().then(() => ({ ok: true }), (e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }))
+      .then((r) => { this.downloads.delete(lang); this.installedCache.clear(); push(); return r; });
+    return entry.done;
   }
 
   async speak(windowId: number, req: TtsSpeakRequest): Promise<TtsSpeakResult> {
     const why = this.d.unsupportedReason();
     if (why) return { ok: false, error: why, kind: 'failed' };
-    if (!this.d.assets.fileSetInstalled(this.d.fileSet)) return { ok: false, needs: 'download' };
+    // WHY the list check: the speaker comes from the page as text; only the offered ones reach the model, and anything else (including the old eSpeak
+    // names a saved choice may still carry) reads in the default voice instead of failing the reading.
+    const { lang, sid } = basicSpeaker(parseBasicVoice(req.basicVoice) ?? BASIC_DEFAULT_VOICE);
+    if (!this.isInstalled(lang)) return { ok: false, needs: 'download', sizeMb: this.needs(lang).sizeMb };
     // WHY here: a stuck process would hold this reading behind the one it never finished.
     this.replaceIfStuck();
+    if (this.worker && !this.loaded.has(lang) && this.loaded.size >= TTS_MAX_LANGS) this.dropWorker();
     const w = this.ensureWorker();
+    this.loaded.add(lang);
     // WHY the old window is told: one reading at a time on this computer, and the window that was reading must stop showing "Reading".
     const old = this.reading;
     if (old && old.readId !== req.readId && old.windowId !== windowId) this.d.deliver(old.windowId, { type: 'done', readId: old.readId });
@@ -97,10 +126,7 @@ export class TtsService {
     this.armIdle();
     // WHY clamped here too: a phone or an old page can send anything, and a speed outside what the model was made for is garbled or rejected.
     const speed = clampSpeed(req.speed);
-    // WHY the list check: the basic voice's speaker comes from the page as text; only the eight real ones reach the model, and anything else (including the old eSpeak
-    // names a saved choice may still carry) reads in the default voice instead of failing the reading.
-    const sid = Number(parseBasicVoice(req.basicVoice) ?? BASIC_DEFAULT_VOICE);
-    w.send({ type: 'speak', readId: req.readId, sentences: req.sentences, from: req.from, sid, speed });
+    w.send({ type: 'speak', readId: req.readId, sentences: req.sentences, from: req.from, lang, sid, speed });
     return { ok: true, via: 'builtin' };
   }
 
@@ -133,6 +159,7 @@ export class TtsService {
     if (this.worker) return this.worker;
     const w = this.d.spawnWorker();
     this.worker = w;
+    this.loaded.clear();
     w.onMessage((m) => this.fromWorker(w, m));
     w.onExit((code) => {
       if (this.worker !== w) return; // a process we let go of ourselves: nobody is told it "stopped unexpectedly"
@@ -170,8 +197,11 @@ export class TtsService {
   private replaceIfStuck(): void {
     // WHY not while the page has no room: the voice is then waiting for the page, not stuck.
     if (!this.worker || this.outstanding === 0 || !this.owes() || Date.now() - this.lifeAt <= TTS_STUCK_MS) return;
+    this.dropWorker();
+  }
+  private dropWorker(): void {
     const w = this.worker; this.worker = null; this.outstanding = 0;
-    try { w.kill(); } catch { /* benign: already gone */ }
+    try { w?.kill(); } catch { /* benign: already gone */ }
   }
   /** Does the voice owe the page a sound? Not while the page already holds as many as the voice may run ahead (it is waiting for the page then). */
   private owes(): boolean { const r = this.reading; return !r || r.made - r.played < TTS_AHEAD; }

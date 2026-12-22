@@ -15,9 +15,11 @@ import { POPOVER_Z } from '../overlays/Overlay';
 import { useEscClose } from '../../hooks/use-esc-close';
 import { REVEAL_CHUNK, useChunkedReveal } from '../../hooks/use-chunked-reveal';
 
-export type EngineId = 'device' | 'basic';
-/** One family's state as the list needs it. `failed` = the last download did not finish (the icon goes back to Download, and says so). */
-export type EngineInfo = { engine: EngineId; title: string; state: 'ready' | 'needs-download' | 'downloading' | 'unavailable' | 'checking'; sizeMb?: number; percent?: number; failed?: boolean };
+import type { BasicLang } from '../../../shared/tts-types';
+/** A family of voices with one download of its own: the device's, the basic voice in English, or the basic voice in another language. */
+export type EngineId = 'device' | 'basic' | `basic-${Exclude<BasicLang, 'en'>}`;
+/** One family's state as the list needs it. `waiting` = not downloaded, and another family's download is running (one at a time). `failed` = the last download did not finish (the icon goes back to Download, and says so). */
+export type EngineInfo = { engine: EngineId; title: string; state: 'ready' | 'needs-download' | 'waiting' | 'downloading' | 'unavailable' | 'checking'; sizeMb?: number; percent?: number; failed?: boolean };
 export type VoiceItem = { value: string; engine: EngineId; name: string; disabled?: boolean };
 
 // ── glyphs: the app's outline style (ReadAloudChip: stroke 2.25, round caps and joins) ────────────────────────────────────────────────
@@ -57,7 +59,7 @@ type Props = {
 type ControlKind = 'play' | 'stop' | 'download' | 'progress' | 'none';
 /** What a row's button is. WHY a function and not three components: the same answer decides the icon, the words read aloud and what a press does. */
 function controlFor(item: VoiceItem, e: EngineInfo | undefined, playing: boolean): { kind: ControlKind; label: string } {
-  if (item.disabled || !e || e.state === 'unavailable' || e.state === 'checking') return { kind: 'none', label: '' };
+  if (item.disabled || !e || e.state === 'unavailable' || e.state === 'checking' || e.state === 'waiting') return { kind: 'none', label: '' };
   if (e.state === 'downloading') return { kind: 'progress', label: `${e.title} is downloading, ${Math.round(e.percent ?? 0)} percent` };
   if (e.state === 'needs-download') return { kind: 'download', label: `${e.failed ? 'The download did not finish. Try again' : 'Download'}: ${e.title} voices (about ${e.sizeMb} MB)` };
   return playing ? { kind: 'stop', label: 'Stop the sample' } : { kind: 'play', label: `Play a sample of ${item.name}` };
@@ -113,6 +115,7 @@ const Heading = React.memo(function Heading(p: { id: string; title: string; note
 
 function headingNote(e: EngineInfo): string | null {
   if (e.state === 'downloading') return `Downloading ${Math.round(e.percent ?? 0)}%`;
+  if (e.state === 'waiting') return `About ${e.sizeMb} MB, after this download`;
   if (e.state === 'needs-download') return e.failed ? `Download did not finish. About ${e.sizeMb} MB` : `About ${e.sizeMb} MB to download`;
   return null;
 }

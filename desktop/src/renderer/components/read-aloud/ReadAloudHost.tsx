@@ -10,7 +10,7 @@ import { ErrorState } from '../ui/states';
 import { readAloud } from './instance';
 import { useReadAloud } from './store';
 import { ReadAloudDemo } from './ReadAloudChip';
-import { BASIC_VOICE_DOWNLOAD_MB } from '../../../shared/tts-types';
+import { BASIC_LANG_NAMES, BASIC_VOICE_DOWNLOAD_MB, basicLangOf, BASIC_VOICES_BY_LANG } from '../../../shared/tts-types';
 import { useEscClose } from '../../hooks/use-esc-close';
 
 /** Where to draw the card: just under the message it was asked for, clamped into the window. */
@@ -26,6 +26,9 @@ function useCardPosition(key: string | null) {
   }, [key]);
   return pos;
 }
+
+/** "Bella" from a voice id, for a button. */
+const voiceName = (id: string) => (BASIC_VOICES_BY_LANG[basicLangOf(id)].find((v) => v.id === id)?.label ?? '').split(' ')[0];
 
 export function ReadAloudHost({ sessionId, visible }: { sessionId: string; visible: boolean }) {
   const store = readAloud();
@@ -46,12 +49,14 @@ export function ReadAloudHost({ sessionId, visible }: { sessionId: string; visib
     <OverlayPanel layer={4} role="dialog" aria-label="Read aloud" className="fixed p-3 text-left w-72" style={{ left: pos.x, top: pos.y, maxWidth: 'calc(100vw - 1.5rem)' /* WHY style: the design lint ratchet counts arbitrary class values */ }}>
       {s.phase === 'offer' && !s.downloadFailed && (
         <>
-          <p className="text-xs font-semibold text-fg mb-1.5">Read messages aloud</p>
-          <p className="text-2xs text-fg-2 leading-snug">Right-click a message and it is read out loud. The voice runs on this computer, so your messages never leave it.</p>
+          {/* WHY its own words when another language asked: the person already has a voice, so the card must say why it wants a second one. */}
+          <p className="text-xs font-semibold text-fg mb-1.5">{s.offer?.instead ? `Get the ${BASIC_LANG_NAMES[s.offer.lang]} voice?` : 'Read messages aloud'}</p>
+          <p className="text-2xs text-fg-2 leading-snug">{s.offer?.instead ? `This message looks like ${BASIC_LANG_NAMES[s.offer.lang]}. The voice runs on this computer, so your messages never leave it.` : 'Right-click a message and it is read out loud. The voice runs on this computer, so your messages never leave it.'}</p>
           {/* WHY the size: the basic voice is about 64 MB; the number is pinned to the real archive (tests/tts-assets.test.ts). */}
           <p className="text-2xs text-fg-muted mt-2">One-time download, about {s.offer?.sizeMb ?? BASIC_VOICE_DOWNLOAD_MB} MB.</p>
           <div className="flex justify-end gap-2 mt-3">
             <Button variant="secondary" size="sm" onClick={() => store.dismissOffer()}>Not now</Button>
+            {s.offer?.instead && <Button variant="secondary" size="sm" onClick={() => { void store.readWithOwnVoice(); }}>Use {voiceName(s.offer.instead)}</Button>}
             <Button variant="primary" size="sm" onClick={() => { void store.download(); }}>Download</Button>
           </div>
         </>

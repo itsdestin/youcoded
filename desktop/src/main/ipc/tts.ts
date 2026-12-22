@@ -6,6 +6,7 @@
 // Phone policy (design §11, answered 2026-12-13: allow): status / speak / stop are open to a paired phone and a remote browser, where speak can only
 // use the cloud voice. download and ack belong to the basic voice on THIS computer, so they stay desktopOnly.
 import { IPC } from '../../shared/backend-contract';
+import { BASIC_LANGS, parseBasicLang } from '../../shared/tts-types';
 import type { TtsSpeakRequest, TtsSpeakResult, TtsStatus } from '../../shared/tts-types';
 import { getMediaSupport } from '../media/service';
 import { listSoundMakers, voiceTakesSpeed } from '../media/catalog';
@@ -47,6 +48,7 @@ async function status(ctx: MainChannelCtx): Promise<TtsStatus> {
   return {
     settings,
     basic: desktop ? getTtsService().voiceState() : null,
+    basicLangs: desktop ? Object.fromEntries(BASIC_LANGS.map((l) => [l, getTtsService().voiceState(l)])) : null,
     // WHY decided here and not in the page: only the computer knows its own system, and a phone browser connected to it must still read with the phone's own voice.
     defaultTier: desktop && basicDefaultsToThisComputer() ? 'basic' : 'device',
     cloud: pick
@@ -58,8 +60,8 @@ async function status(ctx: MainChannelCtx): Promise<TtsStatus> {
 
 export const ttsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.TTS_STATUS, kind: 'handle', handler: (_p, ctx) => status(ctx) }),
-  // WHY no voice named any more: the basic voice is the only downloadable one (Kokoro was dropped 2026-12-21), so an old caller that still sends { engine } gets it too.
-  defineChannel({ name: IPC.TTS_DOWNLOAD, kind: 'handle', desktopOnly: true, handler: (_p, ctx) => getTtsService().download(windowOf(ctx)) }),
+  // The basic voice is the only downloadable one; `lang` says which language of it. Anything else sent here (an old caller's { engine }) means English.
+  defineChannel({ name: IPC.TTS_DOWNLOAD, kind: 'handle', desktopOnly: true, handler: (p, ctx) => getTtsService().download(windowOf(ctx), parseBasicLang((p as { lang?: unknown } | undefined)?.lang) ?? 'en') }),
   defineChannel({
     name: IPC.TTS_SPEAK, kind: 'handle',
     handler: async (p, ctx): Promise<TtsSpeakResult> => {

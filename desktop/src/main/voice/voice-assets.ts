@@ -109,6 +109,8 @@ export interface VoiceFileSet {
   /** WHY (card 267, the basic voice): a voice that is published only as ONE .tar.bz2. Then `files` is empty, the archive is downloaded and checked against
    *  its digest, unpacked in this program (tar-bz2.ts), and `requiredRelPaths` (inside `innerDir`) must all exist afterwards. */
   archive?: { url: string; digest: DigestPin; bytes: number; /** the size once unpacked, for the free-space check */ unpackedBytes: number; requiredRelPaths: string[] };
+  /** A last step on the verified files, in the scratch folder before it is moved into place (so a failure leaves nothing half-made), and the files it adds. It may use up downloaded files. */
+  finish?: { run(dir: string): Promise<void>; makes: string[] };
 }
 
 interface CompleteMarker {
@@ -169,6 +171,8 @@ export class VoiceAssets {
   }
 
   private fileSetInFlight = new Map<string, Promise<void>>();
+  /** WHY one at a time (2026-12-22, voices in other languages): two sets may both need the shared runtime, and each install deletes the other's scratch copy of it. */
+  private fileSetTurn: Promise<unknown> = Promise.resolve();
 
   /** Free bytes on the disk holding `dir`. Overridable so a test can say "full". */
   protected async freeBytes(dir: string): Promise<number> {
@@ -189,12 +193,15 @@ export class VoiceAssets {
   async installFileSet(set: VoiceFileSet, onProgress: (p: VoiceAssetProgress) => void): Promise<void> {
     const running = this.fileSetInFlight.get(set.id);
     if (running) return running;
+    const turn = this.fileSetTurn;
     const p = (async () => {
+      await turn;
       // WHY wait for voice typing's own install: both unpack the runtime into one folder, and each deletes the other's scratch.
       await this.inFlight?.catch(() => {}); // benign: waiting for the earlier install to settle; its own caller already got its error
       await this.runInstallFileSet(set, onProgress);
     })().finally(() => this.fileSetInFlight.delete(set.id));
     this.fileSetInFlight.set(set.id, p);
+    this.fileSetTurn = p.catch(() => {}); // benign: the next install only waits for this one to end; its own caller got the error
     return p;
   }
 
@@ -272,7 +279,9 @@ export class VoiceAssets {
         await fsp.mkdir(partial, { recursive: true });
         await this.unpack(archiveFile, partial); // off the main thread (performance rule 1)
       }
-      const required = [...set.files.map((f) => `${set.innerDir}/${f.rel}`), ...(set.archive?.requiredRelPaths ?? []).map((r) => `${set.innerDir}/${r}`)];
+      await set.finish?.run(path.join(partial, set.innerDir));
+      const left = set.finish ? set.files.filter((f) => fs.existsSync(path.join(partial, set.innerDir, ...f.rel.split('/')))) : set.files;
+      const required = [...left.map((f) => `${set.innerDir}/${f.rel}`), ...[...(set.archive?.requiredRelPaths ?? []), ...(set.finish?.makes ?? [])].map((r) => `${set.innerDir}/${r}`)];
       requireLayout(partial, required, set.label);
       writeMarkerAndRename(partial, set.rootDir, required, set.id);
       await fsp.rm(partDir, { recursive: true, force: true });

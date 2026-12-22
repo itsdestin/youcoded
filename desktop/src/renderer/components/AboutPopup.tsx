@@ -44,7 +44,7 @@ const DESKTOP_LIBS: { lib: string; license: string; source: string }[] = [
   { lib: 'highlight.js', license: 'BSD 3-Clause', source: 'github.com/highlightjs/highlight.js' },
   { lib: 'partysocket', license: 'MIT / ISC', source: 'github.com/partykit/partykit' },
   { lib: 'Cascadia Code', license: 'SIL OFL', source: 'github.com/microsoft/cascadia-code' },
-  // WHY listed here: the YouCoded basic voice is the KittenTTS nano model (Apache-2.0). It is not part of the app: it is downloaded on first use into its own folder, with its licence text beside it.
+  // WHY listed here: the YouCoded basic voice is the KittenTTS nano models (Apache-2.0; other languages use KittenTTS 2 nano, same maker and licence). It is not part of the app: it is downloaded on first use into its own folder, with its licence text beside it.
   // (The speech data the model reads has no entry of its own; see the notes in main/voice/tts-pin.ts. Kokoro, an earlier bigger voice, was dropped 2026-12-21.)
   { lib: 'KittenTTS (YouCoded basic voice, downloaded on first use)', license: 'Apache 2.0', source: 'github.com/KittenML/KittenTTS' },
 ];

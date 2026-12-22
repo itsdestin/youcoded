@@ -66,6 +66,27 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }));
 
+describe('two voices at once, and a last step', () => {
+  it('takes turns, so two languages downloading together never delete each other\'s shared runtime, and runs the last step before the voice counts as installed', async () => {
+    const assets = new VoiceAssets(userData, fetchStub);
+    const other: VoiceFileSet = { ...set, id: 'second', rootDir: path.join(userData, 'voice', 'second'), innerDir: 'second',
+      finish: { run: async (d) => { fs.writeFileSync(path.join(d, 'made.bin'), 'x'); fs.rmSync(path.join(d, 'tokens.txt')); }, makes: ['made.bin'] } };
+    await Promise.all([assets.installFileSet(set, () => {}), assets.installFileSet(other, () => {})]);
+    expect([assets.fileSetInstalled(set), assets.fileSetInstalled(other)]).toEqual([true, true]);
+    expect(fetched.filter((u) => u === fixtures.runtime.url)).toHaveLength(1);
+    fs.rmSync(path.join(other.rootDir, 'second', 'made.bin'));
+    expect(assets.fileSetInstalled(other)).toBe(false);
+  });
+  it('a last step that fails installs nothing and does not block the next download', async () => {
+    const assets = new VoiceAssets(userData, fetchStub);
+    const bad: VoiceFileSet = { ...set, id: 'bad', rootDir: path.join(userData, 'voice', 'bad'), finish: { run: async () => { throw new Error('not as pinned'); }, makes: [] } };
+    await expect(assets.installFileSet(bad, () => {})).rejects.toThrow('not as pinned');
+    expect(fs.existsSync(bad.rootDir)).toBe(false);
+    await assets.installFileSet(set, () => {});
+    expect(assets.fileSetInstalled(set)).toBe(true);
+  });
+});
+
 describe('VoiceAssets file sets (the built-in read-aloud voice)', () => {
   it('downloads the runtime if missing and every file, keeping folders, and reports unpacking before ready', async () => {
     const assets = new VoiceAssets(userData, fetchStub);

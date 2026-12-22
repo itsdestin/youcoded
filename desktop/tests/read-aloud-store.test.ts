@@ -19,9 +19,9 @@ describe('what is read out of a message', () => {
   });
 });
 
-const prefs = (over: Partial<ReadAloudSettings> = {}): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, speed: 1, ...over });
+const prefs = (over: Partial<ReadAloudSettings> = {}): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, basicByLang: {}, speed: 1, ...over });
 const status = (over: Partial<TtsStatus> = {}): TtsStatus => ({
-  settings: prefs(), basic: { state: 'ready' }, defaultTier: 'basic',
+  settings: prefs(), basic: { state: 'ready' }, basicLangs: null, defaultTier: 'basic',
   cloud: { ready: false, reason: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.' }, makers: [], ...over,
 });
 
@@ -75,7 +75,7 @@ describe('the read-aloud store', () => {
     const t = setup(status({ basic: { state: 'needs-download', sizeMb: 64 } }), undefined, { prefs: { mode: 'builtin' as any } });
     await t.store.start('m1', 'One.');
     expect(t.store.get().phase).toBe('offer');
-    expect(t.store.get().offer).toEqual({ engine: 'basic', sizeMb: 64 });
+    expect(t.store.get().offer).toEqual({ engine: 'basic', lang: 'en', sizeMb: 64, instead: null });
     expect(t.bridge.speak).not.toHaveBeenCalled();
   });
   it('the tier a device reads with is never "builtin", whatever was saved', () => {
@@ -86,7 +86,7 @@ describe('the read-aloud store', () => {
     const t = setup(status({ basic: { state: 'needs-download', sizeMb: 65 } }), undefined, { prefs: { mode: 'basic' } });
     await t.store.start('m1', 'One.');
     expect(t.store.get().phase).toBe('offer');
-    expect(t.store.get().offer).toEqual({ engine: 'basic', sizeMb: 65 });
+    expect(t.store.get().offer).toEqual({ engine: 'basic', lang: 'en', sizeMb: 65, instead: null });
     expect(t.bridge.speak).not.toHaveBeenCalled();
     await t.store.download();
     expect(t.bridge.download).toHaveBeenCalled();
@@ -373,9 +373,9 @@ describe('the YouCoded basic voice and voice samples', () => {
     const t = setup(status({ basic: { state: 'needs-download', sizeMb: 64 } }), undefined, { prefs: { mode: 'basic' } });
     await t.store.start('m1', 'One.');
     expect(t.store.get().phase).toBe('offer');
-    expect(t.store.get().offer).toEqual({ engine: 'basic', sizeMb: 64 });
+    expect(t.store.get().offer).toEqual({ engine: 'basic', lang: 'en', sizeMb: 64, instead: null });
     await t.store.download();
-    expect(t.bridge.download).toHaveBeenCalledWith();
+    expect(t.bridge.download).toHaveBeenCalledWith('en');
     expect((t.bridge.speak as any).mock.calls[0][0].tier).toBe('basic');
   });
   it('a saved "basic" on a device that cannot run it says so and never switches voice behind the user\'s back', async () => {
@@ -421,5 +421,46 @@ describe('talking speed', () => {
     const t = setup(status(), undefined, { prefs: { mode: 'basic', speed: 99 } });
     await t.store.start('m1', 'One.');
     expect((t.bridge.speak as any).mock.calls[0][0]).toMatchObject({ speed: 3 });
+  });
+});
+
+describe('a message in another language (owner, 2026-12-22: automatic)', () => {
+  const ES = 'He revisado tu presupuesto y encontré tres gastos que puedes recortar este mes. ¿Quieres que te prepare una lista?';
+  const langs = (es: any) => status({ basicLangs: { en: { state: 'ready' }, es } });
+  const sent = (t: ReturnType<typeof setup>) => (t.bridge.speak as any).mock.calls[0][0];
+
+  it('is read by that language\'s voice: the one last chosen for it, else its first', async () => {
+    const a = setup(langs({ state: 'ready' })); await a.store.start('m', ES);
+    expect(sent(a)).toMatchObject({ basicVoice: 'es/sofia', sentences: [ES.split(' ¿')[0], '¿Quieres que te prepare una lista?'] });
+    const b = setup(langs({ state: 'ready' }), undefined, { prefs: { basicVoice: '3', basicByLang: { en: '3', es: 'es/mateo' } } }); await b.store.start('m', ES);
+    expect(sent(b).basicVoice).toBe('es/mateo');
+  });
+  it('an English message keeps its English voice when a Spanish one is the chosen voice', async () => {
+    const t = setup(langs({ state: 'ready' }), undefined, { prefs: { basicVoice: 'es/pablo', basicByLang: { en: '3', es: 'es/pablo' } } });
+    await t.store.start('m', 'I went through the budget and found three things that you can cut this month.');
+    expect(sent(t).basicVoice).toBe('3');
+  });
+  it('says the skipped-code note in the voice\'s language', async () => {
+    const t = setup(langs({ state: 'ready' })); await t.store.start('m', `${ES}\nCode skipped.`);
+    expect(sent(t).sentences.at(-1)).toBe('Código omitido.');
+  });
+  it('offers only that language when it is not downloaded, and downloads it', async () => {
+    const t = setup(langs({ state: 'needs-download', sizeMb: 20 })); await t.store.start('m', ES);
+    expect(t.store.get().offer).toEqual({ engine: 'basic', lang: 'es', sizeMb: 20, instead: '1' });
+    expect(t.bridge.speak).not.toHaveBeenCalled();
+    await t.store.download();
+    expect(t.bridge.download).toHaveBeenCalledWith('es');
+    expect(sent(t).basicVoice).toBe('es/sofia');
+  });
+  it('a wrong guess has a way out: the person\'s own voice reads it, and nothing is downloaded', async () => {
+    const t = setup(langs({ state: 'needs-download', sizeMb: 20 })); await t.store.start('m', `${ES}\nCode skipped.`);
+    await t.store.readWithOwnVoice();
+    expect(sent(t)).toMatchObject({ basicVoice: '1' });
+    expect(sent(t).sentences.at(-1)).toBe('Code skipped.');
+    expect(t.bridge.download).not.toHaveBeenCalled();
+  });
+  it('a sample is always the voice that was pressed', async () => {
+    const t = setup(langs({ state: 'ready' })); await t.store.start('s', ES, null, { mode: 'basic', basicVoice: '5' });
+    expect(sent(t).basicVoice).toBe('5');
   });
 });

@@ -83,7 +83,11 @@ describe('the YouCoded basic voice download', () => {
     await channel('tts:download').handler({ engine: 'basic' }, desktop);
     await channel('tts:download').handler(undefined, desktop);
     expect(basicDownload).toHaveBeenCalledTimes(2);
-    expect(basicDownload).toHaveBeenCalledWith(4);
+    expect(basicDownload).toHaveBeenCalledWith(4, 'en');
+    await channel('tts:download').handler({ lang: 'es' }, desktop);
+    expect(basicDownload).toHaveBeenLastCalledWith(4, 'es');
+    await channel('tts:download').handler({ lang: '../x' }, desktop); // not a language we offer
+    expect(basicDownload).toHaveBeenLastCalledWith(4, 'en');
   });
 });
 

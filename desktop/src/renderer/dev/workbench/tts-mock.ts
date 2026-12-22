@@ -2,7 +2,7 @@
 // `?readAloudDemo=` picks the story: 1 (a reading part-way, frozen), offer (the voice is not downloaded), downloading (42 percent), ready (reads
 // silently), removed (voice not on this computer, nothing started), none (no voice at all), phone (the Android app: no basic voice), browser (a phone/tablet
 // browser connected to a computer: no basic voice, its own saved choice), device (this device's voice chosen), basic-offer (the basic voice chosen but not downloaded), cloud, openrouter.
-import { SPEED_DEFAULT, type TtsBridge, type TtsStatus, type TtsEvent, type DeviceTtsEvent, type ReadAloudSettings } from '../../../shared/tts-types';
+import { BASIC_LANGS, SPEED_DEFAULT, type TtsBridge, type TtsStatus, type TtsEvent, type DeviceTtsEvent, type ReadAloudSettings } from '../../../shared/tts-types';
 
 const story = () => (typeof location === 'undefined' ? '1' : new URLSearchParams(location.search).get('readAloudDemo') ?? '1');
 /** `?readAloudOs=linux|windows|mac` (workbench only): which computer the card is drawn for. Linux defaults to the YouCoded basic voice, the others to the device's own voices; the
@@ -36,7 +36,7 @@ function installFakeSpeechEngine(): void {
 
 export function createTtsMock(): { tts: TtsBridge; prefsGet: () => Promise<{ readAloud: ReadAloudSettings }>; prefsSet: (p: Partial<ReadAloudSettings>) => Promise<{ readAloud: ReadAloudSettings }> } {
   // WHY `openrouter`: draws the Cloud card with OpenRouter already picked as the service.
-  let settings: ReadAloudSettings = { mode: story() === 'cloud' || story() === 'openrouter' ? 'cloud' : story() === 'device' || story() === 'phone' || story() === 'browser' || story() === 'novoice' || story() === 'none' ? 'device' : story() === 'basic-offer' ? 'basic' : null, deviceVoice: null, basicVoice: null, speed: SPEED_DEFAULT, makerId: story() === 'openrouter' ? 'openrouter-voice' : null, voice: story() === 'openrouter' ? 'Kore' : null };
+  let settings: ReadAloudSettings = { mode: story() === 'cloud' || story() === 'openrouter' ? 'cloud' : story() === 'device' || story() === 'phone' || story() === 'browser' || story() === 'novoice' || story() === 'none' ? 'device' : story() === 'basic-offer' ? 'basic' : null, deviceVoice: null, basicVoice: null, basicByLang: {}, speed: SPEED_DEFAULT, makerId: story() === 'openrouter' ? 'openrouter-voice' : null, voice: story() === 'openrouter' ? 'Kore' : null };
     installFakeSpeechEngine();
   let handler: (e: TtsEvent | DeviceTtsEvent) => void = () => {};
   const status = async (): Promise<TtsStatus> => {
@@ -45,6 +45,8 @@ export function createTtsMock(): { tts: TtsBridge; prefsGet: () => Promise<{ rea
       settings,
       // WHY null on phone / browser: the basic voice cannot run there, so the card hides it (same as the real backend's non-desktop answer).
       basic: s === 'phone' || s === 'browser' ? null : voicesDemo() === 'none' || s === 'removed' || s === 'offer' || s === 'basic-offer' ? { state: 'needs-download', sizeMb: 64 } : voicesDemo() === 'downloading' || s === 'downloading' ? { state: 'downloading', percent: 42 } : { state: 'ready' },
+      // Spanish is on the computer, the other languages are still to download, so both kinds of heading can be drawn. `?readAloudDemo=language-offer`: none are.
+      basicLangs: s === 'phone' || s === 'browser' ? null : Object.fromEntries(BASIC_LANGS.map((l) => [l, l === 'es' && s !== 'language-offer' ? { state: 'ready' as const } : { state: 'needs-download' as const, sizeMb: 20 }])),
       // Linux (and the plain workbench) never chose = the basic voice; any other computer, and the phone stories, = the device's own voice.
       defaultTier: s === 'phone' || s === 'browser' || (os() !== null && os() !== 'linux') ? 'device' : 'basic',
       cloud: s === 'none' ? { ready: false, reason: 'No cloud voice is connected. Connect a Google, OpenAI or OpenRouter key in Cloud providers.' } : { ready: true, makerLabel: 'Google voice', service: 'Google', voice: 'Kore' },
@@ -55,7 +57,7 @@ export function createTtsMock(): { tts: TtsBridge; prefsGet: () => Promise<{ rea
     tts: {
       status,
       download: () => {
-        if (story() === 'downloading') { setTimeout(() => handler({ type: 'readiness', state: { state: 'downloading', percent: 42 } }), 0); return new Promise(() => {}); }
+        if (story() === 'downloading') { setTimeout(() => handler({ type: 'readiness', lang: 'en', state: { state: 'downloading', percent: 42 } }), 0); return new Promise(() => {}); }
         return Promise.resolve({ ok: true });
       },
       speak: async () => ({ ok: true as const, via: 'builtin' as const }),

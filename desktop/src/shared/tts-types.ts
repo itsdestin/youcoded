@@ -29,6 +29,8 @@ export interface ReadAloudSettings {
   deviceVoice: string | null;
   /** The YouCoded basic voice's choice (a BASIC_VOICES id, the speaker number as text); null = the default (Bella). Anything else saved (including the old eSpeak names) reads as null. A saved Kokoro speaker (the old `builtinVoice`) is ignored: that voice is gone. */
   basicVoice: string | null;
+  /** The basic voice last chosen for each language (a message in Spanish is read by the Spanish one). A language never chosen uses its first voice. */
+  basicByLang: Partial<Record<BasicLang, string>>;
   /** How fast every voice talks: 1 = normal, SPEED_DEFAULT (1.75) until the person sets it, clamped to SPEED_MIN..SPEED_MAX. */
   speed: number;
 }
@@ -47,8 +49,39 @@ export const BASIC_VOICES: ReadonlyArray<{ id: string; label: string }> = [
   { id: '4', label: 'Hugo (man)' }, { id: '5', label: 'Rosie (woman)' }, { id: '6', label: 'Leo (man)' }, { id: '7', label: 'Kiki (woman)' },
 ];
 export const BASIC_DEFAULT_VOICE = '1';
+
+// ── The basic voice in other languages (owner, 2026-12-22: "at least 1 or 2 multilingual options that will still run relatively quickly/well with permissive licenses") ──
+// KittenTTS 2 nano: one small voice pack per language, each downloaded only when it is wanted. English stays the voice above.
+export const BASIC_LANGS = ['en', 'es', 'fr', 'de', 'it', 'pt', 'ru', 'hi'] as const;
+export type BasicLang = (typeof BASIC_LANGS)[number];
+export const BASIC_LANG_NAMES: Record<BasicLang, string> = { en: 'English', es: 'Spanish', fr: 'French', de: 'German', it: 'Italian', pt: 'Portuguese', ru: 'Russian', hi: 'Hindi' };
+const pack = (lang: BasicLang, ...names: string[]) => names.map((n) => ({ id: `${lang}/${n.split(' ')[0].toLowerCase()}`, label: n }));
+/** Every basic voice by language, each list in its model's own speaker order (a voice's place IS its speaker number). The first one is that language's default, except English (Bella). */
+export const BASIC_VOICES_BY_LANG: Record<BasicLang, ReadonlyArray<{ id: string; label: string }>> = {
+  en: BASIC_VOICES,
+  es: pack('es', 'Sofia (woman)', 'Elena (woman)', 'Pablo (man)', 'Mateo (man)'),
+  fr: pack('fr', 'Juliette (woman)', 'Gabriel (man)', 'Nicolas (man)'),
+  de: pack('de', 'Anna (woman)', 'Mia (woman)', 'Lukas (man)', 'Paul (man)'),
+  it: pack('it', 'Francesca (woman)', 'Alessandro (man)', 'Giorgio (man)', 'Davide (man)'),
+  pt: pack('pt', 'Juliana (woman)', 'Larissa (woman)', 'Gustavo (man)', 'Caio (man)'),
+  ru: pack('ru', 'Olga (woman)', 'Tatiana (woman)', 'Sergei (man)', 'Alexei (man)'),
+  hi: pack('hi', 'Priya (woman)', 'Ananya (woman)', 'Arjun (man)', 'Vikram (man)'),
+};
+export function parseBasicLang(v: unknown): BasicLang | null { return BASIC_LANGS.includes(v as BasicLang) ? (v as BasicLang) : null; }
+/** The language a basic voice speaks; English for the default and for anything not offered. */
+export function basicLangOf(id: string | null | undefined): BasicLang { return BASIC_LANGS.find((l) => BASIC_VOICES_BY_LANG[l].some((v) => v.id === id)) ?? 'en'; }
+export function basicDefaultFor(lang: BasicLang): string { return lang === 'en' ? BASIC_DEFAULT_VOICE : BASIC_VOICES_BY_LANG[lang][0].id; }
+/** The model's speaker number for a voice. */
+export function basicSpeaker(id: string): { lang: BasicLang; sid: number } { const lang = basicLangOf(id); return { lang, sid: Math.max(0, BASIC_VOICES_BY_LANG[lang].findIndex((v) => v.id === id)) }; }
+/** The saved per-language choices, keeping only a real voice of that very language. */
+export function parseBasicByLang(v: unknown): Partial<Record<BasicLang, string>> {
+  const out: Partial<Record<BasicLang, string>> = {};
+  if (v && typeof v === 'object') for (const l of BASIC_LANGS) { const id = (v as Record<string, unknown>)[l]; if (BASIC_VOICES_BY_LANG[l].some((x) => x.id === id)) out[l] = id as string; }
+  return out;
+}
+
 /** A saved or sent basic-voice choice as an offered id, or null for anything else. WHY: the eSpeak-era names ('en-us', 'gmw/en'…) and any stray value must mean "the default", never an error. */
-export function parseBasicVoice(v: unknown): string | null { return BASIC_VOICES.some((x) => x.id === v) ? (v as string) : null; }
+export function parseBasicVoice(v: unknown): string | null { return BASIC_LANGS.some((l) => BASIC_VOICES_BY_LANG[l].some((x) => x.id === v)) ? (v as string) : null; }
 /** What the basic voice's one-time download is, in MB (the archive is 63.8 MB). Pinned to the real archive by tests/tts-assets.test.ts. */
 export const BASIC_VOICE_DOWNLOAD_MB = 64;
 
@@ -87,6 +120,8 @@ export interface TtsStatus {
   settings: ReadAloudSettings;
   /** The YouCoded basic voice. Null on a door that cannot run it (a paired phone, a remote browser, the Android backend). */
   basic: TtsVoiceState | null;
+  /** The same voice in the other languages, a state each. Null wherever `basic` is. */
+  basicLangs: Partial<Record<BasicLang, TtsVoiceState>> | null;
   /** What a device that never chose reads with: a Linux computer the basic voice (most Linux machines have no speech voice installed), everything else its own voice. */
   defaultTier: 'basic' | 'device';
   /** The cloud voice a read would use, or why there is none. */
@@ -100,7 +135,7 @@ export type TtsEvent =
   | { type: 'chunk'; readId: string; seq: number; sentence: number; sampleRate: number; samples: ArrayBuffer }
   | { type: 'done'; readId: string }
   | { type: 'error'; readId: string; message: string }
-  | { type: 'readiness'; state: TtsVoiceState };
+  | { type: 'readiness'; lang: BasicLang; state: TtsVoiceState };
 
 export interface TtsSpeakRequest {
   /** The page makes one per reading; main keys its state by it. */
@@ -128,12 +163,12 @@ export type TtsSpeakResult =
   /** Cloud: this group of sentences as one sound; ask again with `from: to + 1` until `done`. */
   | { ok: true; via: 'cloud'; audio: { mime: string; base64: string }; from: number; to: number; done: boolean; voiceLabel: string }
   /** The basic voice is not on this computer yet: show the one-time card. */
-  | { ok: false; needs: 'download' }
+  | { ok: false; needs: 'download'; sizeMb: number }
   | { ok: false; error: string; kind?: 'no-account' | 'limit' | 'stopped' | 'failed' };
 
 export interface TtsChannelTypes {
   'tts:status': { request: void; response: TtsStatus };
-  'tts:download': { request: void; response: { ok: boolean; error?: string } };
+  'tts:download': { request: { lang?: BasicLang } | void; response: { ok: boolean; error?: string } };
   'tts:speak': { request: TtsSpeakRequest; response: TtsSpeakResult };
   'tts:stop': { request: { readId: string }; response: { ok: true } };
   /** The page has finished playing this sentence's sound; the voice may make another (a bounded queue). */
@@ -142,7 +177,8 @@ export interface TtsChannelTypes {
 
 export interface TtsBridge {
   status: () => Promise<TtsStatus>;
-  download: () => Promise<{ ok: boolean; error?: string }>;
+  /** Which language's voice to fetch; absent = English. */
+  download: (lang?: BasicLang) => Promise<{ ok: boolean; error?: string }>;
   speak: (req: TtsSpeakRequest) => Promise<TtsSpeakResult>;
   stop: (readId: string) => Promise<{ ok: true }>;
   ack: (readId: string, seq: number) => void;

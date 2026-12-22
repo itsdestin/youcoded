@@ -17,7 +17,7 @@ let home: string; let ledger: MediaLedger; let asks: MediaAsks; let facts: Array
 let rows: Record<string, ProviderConfig[]>; let sound: ReturnType<typeof vi.fn>; let reader: CloudReadAloud;
 const S = 'sess1';
 const row = (id: string, type: ProviderConfig['type']): ProviderConfig => ({ id, type, label: id, enabled: true });
-const settings = (over: Partial<ReadAloudSettings> = {}): ReadAloudSettings => ({ mode: 'cloud', makerId: null, voice: null, deviceVoice: null, basicVoice: null, speed: 1, ...over });
+const settings = (over: Partial<ReadAloudSettings> = {}): ReadAloudSettings => ({ mode: 'cloud', makerId: null, voice: null, deviceVoice: null, basicVoice: null, basicByLang: {}, speed: 1, ...over });
 const okSound = (cost = 0.01) => async () => ({ bytes: new Uint8Array([1, 2, 3]), mime: 'audio/wav', durationSec: 2, costUsd: cost, costComputed: true, approximate: false });
 const long = (n: number) => Array.from({ length: n }, (_, i) => `This is sentence number ${i} and it is a fairly ordinary one to read out.`);
 

@@ -7,11 +7,12 @@
 // THE QUEUE IS BOUNDED. A long message is half an hour of sound; making all of it at once would hold ~160 MB. The worker stays at most
 // TTS_AHEAD sentences ahead of what the page has finished playing (the page says so with `ack`), so memory stays a few sentences.
 // One reading at a time: a new `speak` replaces the old one; `stop` ends it without any event (the page already knows).
+import * as fs from 'fs';
 import * as path from 'path';
 import { createRequire } from 'module';
 import { addonPath, wrapperEntryPath } from './voice-pin';
-import { TTS_AHEAD, TTS_DATA_DIR, TTS_TOKENS_FILE, TTS_VOICES_FILE, basicModelDir, BASIC_MODEL_FILE } from './tts-pin';
-import { BASIC_DEFAULT_VOICE, clampSpeed } from '../../shared/tts-types';
+import { TTS_AHEAD, TTS_TOKENS_FILE, TTS_VOICES_FILE, BASIC_MODEL_FILE, PACK_MODEL_FILE, modelDirFor, speechDataDirs } from './tts-pin';
+import { BASIC_DEFAULT_VOICE, clampSpeed, type BasicLang } from '../../shared/tts-types';
 import { splitForEngine } from '../../shared/split-speech';
 
 /** WHY a ceiling: one very long "sentence" (a list line, a table row; sentencesOf only cuts at . ! ? before a capital) went to the engine whole, and under load a single generate took minutes
@@ -26,7 +27,7 @@ export { TTS_AHEAD };
 const KITTEN_THREADS = 2;
 
 export type TtsWorkerIn =
-  | { type: 'speak'; readId: string; sentences: string[]; from: number; /** the speaker (the basic voice's speaker id); absent = the default */ sid?: number; /** talking speed, 1 = normal; absent = 1 */ speed?: number }
+  | { type: 'speak'; readId: string; sentences: string[]; from: number; /** which language's voice; absent = English */ lang?: BasicLang; /** the speaker (the basic voice's speaker id); absent = the default */ sid?: number; /** talking speed, 1 = normal; absent = 1 */ speed?: number }
   | { type: 'stop'; readId: string }
   | { type: 'ack'; readId: string; seq: number };
 
@@ -40,14 +41,16 @@ export type TtsWorkerOut =
 export interface TtsEngine { sampleRate: number; generate(text: string, sid: number, speed: number): Float32Array }
 
 export interface TtsWorkerDeps {
-  create(): Promise<TtsEngine>;
+  create(lang: BasicLang): Promise<TtsEngine>;
   send(m: TtsWorkerOut): void;
   /** Lets a waiting message (stop, ack) be handled between two sentences. In the real process: setImmediate. */
   yieldTurn(): Promise<void>;
 }
 
 export class TtsWorkerCore {
-  private engine: Promise<TtsEngine> | null = null;
+  /** One loaded voice per language used since the process started. WHY never dropped here: an engine's memory is only given back when JavaScript
+   *  happens to collect it. The service keeps this to TTS_MAX_LANGS by starting a fresh process instead, which gives everything back for certain. */
+  private engines = new Map<BasicLang, Promise<TtsEngine>>();
   /** The current reading's id, or null. Changing it is how a reading is cancelled. */
   private current: string | null = null;
   private acked = -1;
@@ -74,9 +77,14 @@ export class TtsWorkerCore {
     const { readId } = m;
     if (this.current !== readId) return;
     let engine: TtsEngine;
-    try { engine = await (this.engine ??= this.d.create()); }
+    const lang = m.lang ?? 'en';
+    try {
+      let e = this.engines.get(lang);
+      if (!e) this.engines.set(lang, e = this.d.create(lang));
+      engine = await e;
+    }
     catch (e) {
-      this.engine = null; // WHY: a failed load may be tried again by the next reading
+      this.engines.delete(lang); // WHY: a failed load may be tried again by the next reading
       if (this.current === readId) { this.current = null; this.d.send({ type: 'error', readId, message: (e as Error)?.message ?? String(e) }); }
       return;
     }
@@ -103,7 +111,7 @@ export class TtsWorkerCore {
 
 /** Load sherpa-onnx's OfflineTts from the downloaded runtime and the KittenTTS model (the YouCoded basic voice). `requireModule` is injectable for tests.
  *  The model is loaded lazily on the first reading, kept warm until ten idle minutes (tts-service.ts) and then freed by ending the whole process. */
-export function createTtsEngine(userDataPath: string, requireModule?: (p: string) => unknown): Promise<TtsEngine> {
+export function createTtsEngine(userDataPath: string, requireModule?: (p: string) => unknown, lang: BasicLang = 'en'): Promise<TtsEngine> {
   const addon = addonPath(userDataPath);
   const req = requireModule ?? createRequire(addon);
   let sherpa: { OfflineTts: new (config: unknown) => { sampleRate: number; generate(r: { text: string; sid: number; speed: number; enableExternalBuffer?: boolean }): { samples: Float32Array } } };
@@ -112,8 +120,10 @@ export function createTtsEngine(userDataPath: string, requireModule?: (p: string
   // WHY these configs: sherpa-onnx's own examples (https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kitten.html): model, voices.bin (the speakers), tokens and the
   // espeak-ng speech data. Kitten replaced eSpeak NG as the basic voice on 2026-12-21; Kokoro was dropped the same day.
   // THREADS: see KITTEN_THREADS above (measured).
-  const dir = basicModelDir(userDataPath);
-  const kitten = { model: path.join(dir, BASIC_MODEL_FILE), voices: path.join(dir, TTS_VOICES_FILE), tokens: path.join(dir, TTS_TOKENS_FILE), dataDir: path.join(dir, TTS_DATA_DIR) };
+  const dir = modelDirFor(userDataPath, lang);
+  // WHY looked for: the pronunciation data comes with the English voice, or alone when only another language was downloaded (tts-pin.ts).
+  const dataDir = speechDataDirs(userDataPath).find((d) => fs.existsSync(path.join(d, 'phontab'))) ?? speechDataDirs(userDataPath)[0];
+  const kitten = { model: path.join(dir, lang === 'en' ? BASIC_MODEL_FILE : PACK_MODEL_FILE), voices: path.join(dir, TTS_VOICES_FILE), tokens: path.join(dir, TTS_TOKENS_FILE), dataDir };
   let tts: InstanceType<typeof sherpa.OfflineTts>;
   try { tts = new sherpa.OfflineTts({ model: { kitten, numThreads: KITTEN_THREADS, provider: 'cpu', debug: false }, maxNumSentences: 1 }); }
   catch (err) { return Promise.reject(new Error(`The basic voice could not be loaded: ${err instanceof Error ? err.message : String(err)}`)); }
@@ -127,7 +137,7 @@ export function createTtsEngine(userDataPath: string, requireModule?: (p: string
 
 function runTtsWorker(userDataPath: string, port: { on(e: 'message', cb: (ev: { data: TtsWorkerIn }) => void): void; postMessage(m: TtsWorkerOut): void }): TtsWorkerCore {
   const core = new TtsWorkerCore({
-    create: () => createTtsEngine(userDataPath),
+    create: (lang) => createTtsEngine(userDataPath, undefined, lang),
     send: (m) => port.postMessage(m),
     yieldTurn: () => new Promise<void>((r) => setImmediate(r)),
   });

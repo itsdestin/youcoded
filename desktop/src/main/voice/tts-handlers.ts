@@ -5,7 +5,7 @@ import * as path from 'path';
 import type { TtsEvent } from '../../shared/tts-types';
 import { VoiceAssets } from './voice-assets';
 import { pickRuntime, unsupportedReason as runtimeReason } from './voice-pin';
-import { basicFileSet } from './tts-pin';
+import { basicFileSet, packFileSet, packMb, speechDataFileSet } from './tts-pin';
 import { BASIC_VOICE_DOWNLOAD_MB } from '../../shared/tts-types';
 import { TtsService, type TtsWorkerHandle } from './tts-service';
 import { removeLeftoverKokoro } from './kokoro-cleanup';
@@ -32,6 +32,12 @@ export function getTtsService(): TtsService {
   const svc = new TtsService({
     sizeMb: BASIC_VOICE_DOWNLOAD_MB,
     fileSet: basicFileSet(userData),
+    pack: (lang) => {
+      // WHY asked of the disk: the English voice already carries the pronunciation data, so a computer that has it downloads only the language itself.
+      const hasData = assets.fileSetInstalled(basicFileSet(userData));
+      const data = speechDataFileSet(userData);
+      return { sets: hasData ? [packFileSet(userData, lang)] : [data, packFileSet(userData, lang)], sizeMb: packMb(lang, !hasData && !assets.fileSetInstalled(data)) };
+    },
     assets,
     // WHY the runtime check: the voice runs on the sherpa-onnx runtime voice typing also uses, so a computer with no published runtime cannot run it.
     unsupportedReason: () => unsupported(),

@@ -3,7 +3,7 @@ import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
-import { SPEED_DEFAULT, clampSpeed, parseBasicVoice, parseTier, type ReadAloudSettings } from '../../shared/tts-types';
+import { SPEED_DEFAULT, clampSpeed, parseBasicByLang, parseBasicVoice, parseTier, type ReadAloudSettings } from '../../shared/tts-types';
 
 type MediaKind = 'picture' | 'sound' | 'video';
 export interface MediaPrefs {
@@ -13,7 +13,7 @@ export interface MediaPrefs {
   /** The Read aloud voice (card 267 task 9): never chosen = the device's own default (a Linux computer: the basic voice; anything else: its own voice). */
   readAloud: ReadAloudSettings;
 }
-const defaultReadAloud = (): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, speed: SPEED_DEFAULT });
+const defaultReadAloud = (): ReadAloudSettings => ({ mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, basicByLang: {}, speed: SPEED_DEFAULT });
 const defaults = (): MediaPrefs => ({ v: 1, lastMaker: {}, voice: null, readAloud: defaultReadAloud() });
 function parseReadAloud(j: any): ReadAloudSettings {
   return {
@@ -27,6 +27,7 @@ function parseReadAloud(j: any): ReadAloudSettings {
     // WHY the list check: only the offered speakers exist in the downloaded model; and WHY the old eSpeak names ('en-us', 'gmw/en'...) land on null (the default voice)
     // instead of failing: a file saved while the basic voice was eSpeak keeps its mode 'basic' and simply reads in the new default voice.
     basicVoice: parseBasicVoice(j?.basicVoice),
+    basicByLang: parseBasicByLang(j?.basicByLang),
     // WHY clamped on every read: the file is hand-editable and a phone can send a value; a stray one must never reach an engine (a speed of 0 or 1000 breaks them).
     speed: clampSpeed(j?.speed),
     deviceVoice: typeof j?.deviceVoice === 'string' && j.deviceVoice.length <= 500 ? j.deviceVoice : null,

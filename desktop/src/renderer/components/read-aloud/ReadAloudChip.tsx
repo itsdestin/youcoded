@@ -85,7 +85,8 @@ export function ReadAloudDemo({ sessionId }: { sessionId: string }) {
       if (!el) return;
       // 1 = a reading part-way through, frozen; every other story runs the real store against the workbench's fake voice (tts-mock.ts).
       if (demo === '1') readAloud().showFrozen(el.dataset.readKey!, sessionId);
-      else void readAloud().start(el.dataset.readKey!, el.innerText, sessionId).then(() => { if (demo === 'downloading') void readAloud().download(); });
+      // `language-offer`: the message is taken to be Spanish, so the card for another language can be drawn.
+      else void readAloud().start(el.dataset.readKey!, demo === 'language-offer' ? 'He revisado tu presupuesto y encontré tres gastos que puedes recortar este mes. ¿Quieres que te prepare una lista?' : el.innerText, sessionId).then(() => { if (demo === 'downloading') void readAloud().download(); });
     }, 250);
     return () => window.clearInterval(t);
   }, [sessionId]);

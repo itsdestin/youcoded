@@ -3,11 +3,11 @@
 //  - a phone/tablet/other browser connected to a computer is NOT the owner (the backend refuses it the media settings, and the file is the computer's),
 //    so its choice lives in that browser's own localStorage. Two devices on one computer can therefore read differently.
 import type { ReadAloudSettings } from '../../../shared/tts-types';
-import { SPEED_DEFAULT, clampSpeed, parseBasicVoice, parseTier } from '../../../shared/tts-types';
+import { SPEED_DEFAULT, clampSpeed, parseBasicByLang, parseBasicVoice, parseTier } from '../../../shared/tts-types';
 import { getCapabilities } from '../../platform';
 
 const KEY = 'youcoded-read-aloud-prefs';
-const EMPTY: ReadAloudSettings = { mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, speed: SPEED_DEFAULT };
+const EMPTY: ReadAloudSettings = { mode: null, makerId: null, voice: null, deviceVoice: null, basicVoice: null, basicByLang: {}, speed: SPEED_DEFAULT };
 
 function readLocal(): ReadAloudSettings {
   try {
@@ -17,6 +17,7 @@ function readLocal(): ReadAloudSettings {
       makerId: null, voice: null, // the cloud service and voice are the computer's (shown by status), never edited from here
       deviceVoice: typeof j?.deviceVoice === 'string' ? j.deviceVoice : null,
       basicVoice: parseBasicVoice(j?.basicVoice), // WHY: old eSpeak names read as the default voice
+      basicByLang: parseBasicByLang(j?.basicByLang),
       speed: clampSpeed(j?.speed),
     };
   } catch { return { ...EMPTY }; }

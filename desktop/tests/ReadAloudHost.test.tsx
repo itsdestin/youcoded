@@ -41,6 +41,19 @@ describe('the Read aloud card with several chats mounted', () => {
   });
 });
 
+describe('the card for a message in another language', () => {
+  it('says why, names the language and size, and offers the voice you already have', async () => {
+    (window as any).claude.tts.status = async () => ({ settings: { mode: null }, basic: { state: 'ready' }, basicLangs: { es: { state: 'needs-download', sizeMb: 20 } }, defaultTier: 'basic', cloud: { ready: false, reason: 'x' }, makers: [] });
+    render(<ReadAloudHost sessionId="s1" visible />);
+    await act(async () => { await readAloud().start('k1', 'He revisado tu presupuesto y encontré tres gastos que puedes recortar este mes.', 's1'); });
+    expect(screen.getByText('Get the Spanish voice?')).toBeTruthy();
+    expect(screen.getByText('One-time download, about 20 MB.')).toBeTruthy();
+    await act(async () => { screen.getByRole('button', { name: 'Use Bella' }).click(); });
+    expect(readAloud().get().phase).toBe('reading');
+    await act(async () => { await readAloud().stop(); });
+  });
+});
+
 describe('Read aloud in the message menu', () => {
   it('is offered on your own messages as well as replies, and reads that message with its chat attached', async () => {
     const { container } = render(<div className="chat-scroll"><UserMessage message={{ id: 'u1', role: 'user', content: 'Please tidy the budget sheet.', timestamp: 1 }} sessionId="s1" showTimestamps /></div>);

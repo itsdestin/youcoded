@@ -2190,7 +2190,7 @@ contextBridge.exposeInMainWorld('claude', {
   // Read aloud (card 267 task 9). The basic voice's sound arrives as tts:chunk pushes to THIS window only.
   tts: {
     status: () => ipcRenderer.invoke(IPC.TTS_STATUS),
-    download: () => ipcRenderer.invoke(IPC.TTS_DOWNLOAD),
+    download: (lang?: string) => ipcRenderer.invoke(IPC.TTS_DOWNLOAD, { lang }),
     speak: (req: Record<string, unknown>) => ipcRenderer.invoke(IPC.TTS_SPEAK, req),
     stop: (readId: string) => ipcRenderer.invoke(IPC.TTS_STOP, { readId }),
     ack: (readId: string, seq: number) => ipcRenderer.send(IPC.TTS_ACK, { readId, seq }),
