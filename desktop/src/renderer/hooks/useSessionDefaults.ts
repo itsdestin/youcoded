@@ -41,6 +41,9 @@ export function useEditableSessionDefaults(settingsOpen: boolean) {
   const [defaults, setShown] = useState<SessionDefaults>(INITIAL);
   const [loaded, setLoaded] = useState(false);
   const shownJson = useRef(JSON.stringify(INITIAL));
+  // WHY a ref guard: React can redraw once for a set to the same value, and this is read on every window focus.
+  const answered = useRef(false);
+  const markLoaded = useCallback(() => { if (!answered.current) { answered.current = true; setLoaded(true); } }, []);
   // A value shown ahead of the file must be replaced by whatever the file says next, so it counts as "shown" here too.
   const setDefaults = useCallback((next: SessionDefaults) => {
     shownJson.current = JSON.stringify(next);
@@ -49,7 +52,7 @@ export function useEditableSessionDefaults(settingsOpen: boolean) {
   // A failed read keeps what is shown: an unknown answer is not "no defaults".
   const load = useCallback(() => {
     const read = window.claude?.defaults?.get?.();
-    if (!read) { setLoaded(true); return; }
+    if (!read) { markLoaded(); return; }
     read.then((defs: any) => {
       // Only a real change is stored. WHY: this runs on every window focus, and a fresh
       // object with the same values would redraw the whole app on each switch back to it.
@@ -58,8 +61,8 @@ export function useEditableSessionDefaults(settingsOpen: boolean) {
       const json = JSON.stringify(defs);
       if (json === shownJson.current) return;
       setDefaults(defs);
-    }).catch(() => {}).finally(() => setLoaded(true));
-  }, [setDefaults]);
+    }).catch(() => {}).finally(markLoaded);
+  }, [setDefaults, markLoaded]);
   useEffect(() => { load(); }, [settingsOpen, load]);
   useOnRemoteReconnect(load);
   useEffect(() => {
