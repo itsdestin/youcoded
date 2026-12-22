@@ -66,7 +66,7 @@ export const DEVICE_ID_LENGTH = 16;
 export const deviceIdFor = (signKey: Bytes): Buffer => sha256(utf8(LABEL + 'device-id\0'), requireLen(signKey, 32, 'sign key')).subarray(0, DEVICE_ID_LENGTH);
 /** setId is also the relay room name. Derived from a PUBLIC key, never from the set secret. */
 export const setIdFor = (firstDeviceSignKey: Bytes): Buffer => sha256(utf8(LABEL + 'room\0'), requireLen(firstDeviceSignKey, 32, 'sign key'));
-/** QR fingerprint: pins the existing device's identity into pairing. */
+/** A short, comparable name for a device's two public keys (shown beside its name when pairing). */
 export const fingerprintFor = (signKey: Bytes, agreeKey: Bytes): Buffer =>
   sha256(utf8(LABEL + 'fingerprint\0'), requireLen(signKey, 32, 'sign key'), requireLen(agreeKey, 32, 'agree key'));
 

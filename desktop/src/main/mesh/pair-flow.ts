@@ -74,7 +74,7 @@ export class PairingHost {
     this.#state.roster = [...this.#o.roster.entries];
     this.#state.secrets = this.#o.secrets();
     this.#state.stmts = this.#o.stmts?.();
-    const invite = this.#existing.openInvite('code', room);
+    const invite = this.#existing.openInvite(room);
     return { room: invite.room, code: invite.code as string, invite };
   }
   get prompt(): PendingPrompt | null {
@@ -139,7 +139,7 @@ export class PairingJoiner {
   /** `merge`: this device is already in a set of its own (two sets joining): that set's roster goes to the host inside the sealed hello. */
   constructor(identity: DeviceIdentity, invite: { room: Buffer; code: string }, me: { name: string; platform: string }, merge?: MergeDeclaration) {
     // normalizeCode throws MeshCryptoError('invalid-code') for a typo: the screen shows "check the code".
-    this.#nd = new NewDevice(identity, { room: invite.room, secret: utf8(normalizeCode(invite.code)) }, 'code', me, undefined, merge);
+    this.#nd = new NewDevice(identity, { room: invite.room, secret: utf8(normalizeCode(invite.code)) }, me, undefined, merge);
   }
   /** Two sets joining: what the host's set holds, once the host's person said yes (null before). */
   get offer(): MergeOffer | undefined {

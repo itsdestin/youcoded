@@ -32,9 +32,9 @@ function setup(host: Set, join: Set, o: { host?: number; joiner?: number; hostOp
   const state: ExistingState = { setId: host.setId, secrets: new Map([[1, host.secret]]), roster: [...host.log] };
   const prompts: AddPromptInfo[] = []; const added: SignedEntry[] = [];
   const E = new Existing(host.ids[o.host ?? 0], state, { onAddPrompt: (i) => { prompts.push(i); return undefined; }, onAdded: (e) => added.push(e), hostCounts: () => ({ chats: 630, projects: 9 }), ...o.hostOpts });
-  const inv = E.openInvite('code');
+  const inv = E.openInvite();
   const njoin = join.ids[o.joiner ?? 0];
-  const N = new NewDevice(njoin, { room: inv.room, secret: inv.secret }, 'code', { name: 'Joiner', platform: 'android' }, undefined, { roster: join.log, counts: o.counts ?? { chats: 212, projects: 4 } });
+  const N = new NewDevice(njoin, { room: inv.room, secret: inv.secret }, { name: 'Joiner', platform: 'android' }, undefined, { roster: join.log, counts: o.counts ?? { chats: 212, projects: 4 } });
   const eventsOf = (): readonly string[] => E.events;
   const pipe = (decideHost: boolean | null = true, joinYes: boolean | null = true, mangle?: (t: string, b: Buffer) => Buffer | null): void => {
     const tOf = (b: Uint8Array): string => String((decode(b) as { t: string }).t);
