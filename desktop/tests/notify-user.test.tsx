@@ -3,6 +3,7 @@
 import { describe, it, expect } from 'vitest';
 import { render } from '@testing-library/react';
 import AssistantTurnBubble from '../src/renderer/components/AssistantTurnBubble';
+import { SubagentTimeline } from '../src/renderer/components/tool-views/SubagentTimeline';
 import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
 import { StatusPill } from '../src/renderer/components/SessionStrip';
 import { notifyFieldsOf, isNotifyUserToolName, NOTIFY_INSTRUCTION } from '../src/shared/notify-user';
@@ -74,6 +75,12 @@ describe('in the chat', () => {
   });
   it('a reply holding nothing else draws no empty bubble', () => {
     expect(reply(null).querySelector('.assistant-bubble')).toBeNull();
+  });
+  it("a helper's own call is not a step in its card either", () => {
+    const step = (toolUseId: string, toolName: string) => ({ type: 'tool', id: toolUseId, toolUseId, toolName, input: { label: 'Draft ready', command: 'ls' }, status: 'complete' });
+    const text = render(<ArtifactProvider><SubagentTimeline sessionId="s" segments={[step('n1', 'mcp__youcoded__NotifyUser'), step('b1', 'Bash')] as any} /></ArtifactProvider>).container.textContent!;
+    expect(text).toContain('ls');
+    expect(text).not.toMatch(/Notif|Draft ready/);
   });
 });
 

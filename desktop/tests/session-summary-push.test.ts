@@ -9,17 +9,18 @@ describe('with every window minimised and no phone', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('a card that needs the person still goes out, once, so its alert is heard; nothing else does', () => {
+  it('a card goes out so its alert is heard, and its answer goes out so no light stays red; the same news twice does not', () => {
     let now: Record<string, SessionSummary> = { a: sum() };
     const deliver = vi.fn();
     const push = startSessionSummaryPush({ records: { summaries: () => now }, deliver, hasAudience: () => false });
     const change = (next: Record<string, SessionSummary>) => { now = next; push.notify(); vi.advanceTimersByTime(60); };
-    change({ a: sum({ working: true }) });
-    expect(deliver).not.toHaveBeenCalled();
-    change({ a: sum({ awaitingCount: 1, alerts: 1 }) });
+    change({ a: sum({ awaitingCount: 1, haltedCount: 1, alerts: 1 }) });
     expect(deliver).toHaveBeenCalledTimes(1);
     change({ a: sum({ alerts: 1 }) });
-    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(deliver).toHaveBeenCalledTimes(2);
+    change({ a: sum({ alerts: 1 }) });
+    vi.advanceTimersByTime(60_000);
+    expect(deliver).toHaveBeenCalledTimes(2);
     push.stop();
   });
 });

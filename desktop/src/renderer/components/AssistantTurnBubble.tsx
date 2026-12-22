@@ -586,7 +586,8 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
         if (bubble.text?.apiError === 'authentication_failed' && bubble.toolGroupIds.length === 0) {
           return <ClaudeSignInNotice key={bubble.key} latest={!!latest} />;
         }
-        const hasTools = bubble.toolGroupIds.length > 0;
+        // A group holding only notifications draws nothing, so it must not change the reply's spacing.
+        const hasTools = bubble.toolGroupIds.some((g) => toolGroups.get(g)?.toolIds.some((id) => !isNotifyUserToolName(toolCalls.get(id)?.toolName ?? '')) ?? true);
         // A sent-files card counts as content: a bubble holding only that card
         // must get the prose padding, not the tight tools-only padding.
         const hasContent = !!(bubble.text || bubble.plan || sentFiles.length || media.length);

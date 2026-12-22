@@ -1,4 +1,5 @@
 import { useCallback, useRef, useEffect, useState, useSyncExternalStore } from 'react';
+import { isNotifyUserToolName } from '../../shared/notify-user';
 import { useChatStore } from '../state/chat-context';
 import type { SpecialistRunView, ToolCallState, SpecialistDefinitionView, DelegatedModelsView, SubagentSegment, SpecialistsListResult } from '../../shared/types';
 import { useOnRemoteReconnect } from './useOnRemoteReconnect';
@@ -147,7 +148,7 @@ export function ccRunFromCard(
   let lastAt = 0;
   let steps = 0;
   for (const seg of tool.subagentSegments ?? []) {
-    if (seg.type === 'tool') steps++;
+    if (seg.type === 'tool' && !isNotifyUserToolName(seg.toolName)) steps++;
     if (seg.timestamp === undefined) continue;
     if (seg.timestamp < startedAt) startedAt = seg.timestamp;
     if (seg.timestamp > lastAt) lastAt = seg.timestamp;
@@ -243,7 +244,7 @@ export function useSpecialistSummary(sessionId: string | undefined): SpecialistS
       const active = tool.specialistRun ? specialistFacts(tool.specialistRun).activeToolCallId : undefined;
       if (active && active !== id && session.toolCalls.has(active)) continue;
       const tools: AskSegment[] = [];
-      for (const seg of tool.subagentSegments ?? []) if (seg.type === 'tool') tools.push(seg);
+      for (const seg of tool.subagentSegments ?? []) if (seg.type === 'tool' && !isNotifyUserToolName(seg.toolName)) tools.push(seg);
       // CC subagent asks nest when Claude Code says which helper asked: it stamps `agent_id` on
       // a subagent's PermissionRequest hook (hook-dispatcher.ts, 2026-10-22 audit A4), and the
       // reducer pins the ask on the Agent card carrying that id. The old decision (2026-09-05)

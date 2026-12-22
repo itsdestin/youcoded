@@ -190,7 +190,8 @@ interface PtyStream { chunks: string[]; length: number; base: number }
 export interface ReplyJudge {
   settle(sessionId: string, facts: ReplyFacts): void;
   unseenOf(sessionId: string): Unseen | null;
-  notified(sessionId: string, label: string): void;
+  notified(sessionId: string, label: string, silent?: boolean): void;
+  answered(sessionId: string): void;
   isHolding(sessionId: string): boolean;
   forget(sessionId: string): void;
 }
@@ -243,6 +244,8 @@ interface ReplyWork {
   failed: boolean;
   /** The assistant's "Needs your answer", until the person speaks. Red only once everything stopped. */
   answer?: 'asked' | 'raised';
+  /** It was just answered or called off; the saved copy goes too (announceIfChanged). */
+  answerOver?: boolean;
   /** The assistant notified, and has done no other work since. */
   announced: boolean;
   /** ...and its blue form was shown while background work still ran. */
@@ -447,7 +450,7 @@ export class SessionRecords {
       working: false, held, settling: waiting || waking, recheckAt,
       readable: rec.facts.hasHistory && w.fresh && this.askCount(rec) + this.cardCount(rec) === 0 && !w.answer
         && (!reported || reported === 'ok') && this.attentionOf(rec) === 'ok',
-      failed: w.failed, announced: w.announced,
+      failed: w.failed, announced: w.announced, asking: w.answer === 'asked',
     };
   }
 
@@ -475,9 +478,16 @@ export class SessionRecords {
   /** The assistant asked for an answer and has now stopped: red if nothing of its own still runs, its blue words if something does. */
   private settleAnswer(sessionId: string, rec: Rec): void {
     if (rec.reply.answer !== 'asked' || rec.facts.working) return;
-    if (!this.judge?.isHolding(sessionId)) { rec.reply.answer = 'raised'; rec.alerts++; return; }
+    if (!this.judge?.isHolding(sessionId)) {
+      rec.reply.answer = 'raised'; rec.alerts++;
+      // WHY saved as an unseen note as well: red lives in memory only, and a question nobody had seen was gone after a restart. Silent: the alert is its sound.
+      this.judge?.notified(sessionId, NEEDS_ANSWER_LABEL, true);
+      return;
+    }
     if (this.judge.unseenOf(sessionId)?.label !== NEEDS_ANSWER_LABEL && !rec.reply.answerNoted) { rec.reply.answerNoted = true; this.judge.notified(sessionId, NEEDS_ANSWER_LABEL); }
   }
+
+  private endAnswer(w: ReplyWork): void { w.answer = undefined; w.answerNoted = false; w.answerOver = true; }
 
   /** The fields a summary push is built from, as one string: equal strings mean no dot can have changed. */
   private summaryKeyOf(sessionId: string, rec: Rec): string {
@@ -501,6 +511,7 @@ export class SessionRecords {
   private announceIfChanged(sessionId: string, rec: Rec): void {
     // WHY first (card #232): the judge may mark this very reply unseen, and the light must go green → blue in ONE push, with no grey between.
     if (this.judge) {
+      if (rec.reply.answerOver) { rec.reply.answerOver = false; this.judge.answered(sessionId); }
       const facts = this.replyFacts(rec);
       this.judge.settle(sessionId, facts);
       if (rec.reply.fresh && !facts.working && !this.judge.isHolding(sessionId)) rec.reply.fresh = false; // announced, or seen as it landed
@@ -1059,7 +1070,7 @@ export class SessionRecords {
   private startTurn(rec: Rec, at?: number): void {
     const w = rec.reply;
     w.stopRead = false; w.woken = false; w.wakeUntil = undefined; w.listWaitUntil = undefined; w.fresh = false; w.failed = false; w.errorReply = false; w.announced = false;
-    if (at !== undefined) { w.startedAt = at; w.answer = undefined; w.answerNoted = false; } // the person spoke: that is the answer
+    if (at !== undefined) { w.startedAt = at; this.endAnswer(w); } // the person spoke: that is the answer
   }
 
   /** Activity with no turn running: only a finished background task that Claude Code is now answering explains it. */
@@ -1179,7 +1190,10 @@ export class SessionRecords {
           if (typeof ev.timestamp !== 'number' || ev.timestamp <= rec.progressAt) return;
         }
         if (typeof ev.timestamp === 'number' && ev.timestamp > rec.progressAt) rec.progressAt = ev.timestamp;
-        if (d.stalled && f.attention !== 'stalled') rec.alerts++; // parked on Retry or Stop: a card like any other
+        if (d.stalled && f.attention !== 'stalled') {
+          rec.alerts++; // parked on Retry or Stop: a card like any other
+          if (rec.facts.reportedAttention === 'stuck') rec.facts.reportedAttention = null; // WHY: a window's "may be stuck" would keep it amber and silent
+        }
         f.attention = d.stalled ? 'stalled' : d.stallWarning ? 'stuck' : 'ok';
         return;
       }
@@ -1194,6 +1208,8 @@ export class SessionRecords {
           if (ev.type === 'tool-use') this.noteNotify(rec, ev, d);
           if (ev.type === 'tool-use') { if (rec.runningTools.size < OPEN_ASKS_MAX) rec.runningTools.set(d.toolUseId, typeof d.toolName === 'string' ? d.toolName : ''); }
           else {
+            // WHY: it asked again on a card, and that card was answered. Red "Needs your answer" after that would be waiting for nothing.
+            if (rec.runningTools.get(d.toolUseId) === 'AskUserQuestion' && !d.isError) this.endAnswer(rec.reply);
             rec.runningTools.delete(d.toolUseId);
             const task = d.backgroundTaskId ?? d.resumedTaskId;
             if (rec.reply.ownTasks && typeof task === 'string' && task && rec.reply.ownTasks.size < OPEN_ASKS_MAX) rec.reply.ownTasks.set(task, { command: d.toolName === 'Bash', startedAt: this.now() });
@@ -1223,19 +1239,19 @@ export class SessionRecords {
         if (stamped || !this.firstTime(rec, ev.uuid)) return;
         // Stop ends Antigravity's helpers with the turn; a command it left running stays (and has its five minutes).
         for (const [id, t] of rec.reply.ownTasks ?? []) if (!t.command) rec.reply.ownTasks!.delete(id);
-        rec.reply.answer = undefined; // the person stopped it: they are here, and nothing waits for them
+        this.endAnswer(rec.reply); // the person stopped it: they are here, and nothing waits for them
         this.endTurn(rec, ev.timestamp);
         return;
       case 'context-clear':
         rec.reply.ownTasks?.clear();
         rec.asks.clear();
-        rec.reply.answer = undefined;
+        this.endAnswer(rec.reply);
         this.endTurn(rec);
         return;
       case 'session-error':
         rec.reply.ownTasks?.clear(); // WHY: a process that failed sends no end notices, and a helper would hold the light green for ever
         rec.asks.clear();
-        rec.reply.answer = undefined; // it failed, which is what the light says now
+        this.endAnswer(rec.reply); // it failed, which is what the light says now
         this.endTurn(rec, ev.timestamp);
         f.attention = 'error';
         rec.reply.failed = !(typeof ev.timestamp === 'number' && this.now() - ev.timestamp > OLD_REPLY_MS);
@@ -1257,6 +1273,7 @@ export class SessionRecords {
   private noteNotify(rec: Rec, ev: Record<string, any>, d: Record<string, any>): void {
     if (!isNotifyUserToolName(String(d.toolName ?? ''))) { rec.reply.announced = false; return; }
     if (typeof ev.timestamp === 'number' && this.now() - ev.timestamp > OLD_REPLY_MS) return; // read back from an old file
+    if (rec.reply.ownTasks && String(d.toolUseId).includes(':call_')) return; // an Antigravity helper's (mcp-calls.ts), before anybody said whose it is
     if (rec.reply.notifiedBy === d.toolUseId) return; // delivered twice: a seen one must not come back
     const input = asObject(d.toolInput);
     if (!hasNotifyLabel(input)) return; // the tool answers "nothing was shown"
@@ -1295,7 +1312,7 @@ export class SessionRecords {
         if (Array.isArray(live.queue) && live.queue.length <= 64) rec.queueSnapshot = live as import('../shared/session-live-types').SessionLiveBody & {kind:'queue'};
         return;
       case 'stop-confirmed':
-        if (rec.facts.working && live.userUuid === rec.facts.turnUserUuid) { rec.reply.answer = undefined; this.endTurn(rec, live.at); }
+        if (rec.facts.working && live.userUuid === rec.facts.turnUserUuid) { this.endAnswer(rec.reply); this.endTurn(rec, live.at); }
         return;
       case 'native-startup':
         if (isNativeStartupState(live.state)) {

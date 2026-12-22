@@ -563,6 +563,8 @@ function buildAttentionSummary(): AttentionSummary {
       // states (stuck, awaiting-input, shell-idle, error) plus active
       // awaiting-approval tools count as needing attention.
       // Red covers what the window's own chat does not count: a Browser card, a notice in the terminal, "Needs your answer" (card #232).
+      // An error's light is amber until seen; once it is any other colour the person has seen it.
+      if (state.attentionState === 'error' && state.status && state.status !== 'red' && state.status !== 'amber' && !state.awaitingApproval) continue;
       if (state.status === 'red' || state.awaitingApproval || (state.attentionState !== 'ok' && state.attentionState !== 'session-died')) {
         anyNeedsAttention = true;
       }

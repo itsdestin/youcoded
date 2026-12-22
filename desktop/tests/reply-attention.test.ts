@@ -522,7 +522,7 @@ describe('the assistant notifies', () => {
     expect(color(r, 'a')).toBe('green');
     r.end('a');
     expect(color(r, 'a')).toBe('red');
-    expect(r.records.summary('a')).toMatchObject({ note: 'Needs your answer', alerts: 1, ready: false });
+    expect(r.records.summary('a')).toMatchObject({ note: 'Needs your answer', alerts: 1 });
     expect(r.world.chimes).toBe(0); // the alert is the sound
     r.watch('a');
     expect(color(r, 'a')).toBe('red');
@@ -538,8 +538,40 @@ describe('the assistant notifies', () => {
     expect(color(r, 'a')).toBe('blue');
     expect(r.records.summary('a')).toMatchObject({ note: 'Needs your answer', awaitingCount: 0 });
     r.helper('a', 'done');
+    expect(color(r, 'a')).toBe('blue'); // it usually picks the helper's work up at once
+    r.advance(READY_GRACE_MS);
     expect(color(r, 'a')).toBe('red');
     expect(r.records.summary('a')!.alerts).toBe(1);
+  });
+
+  it('needs an answer, and the assistant picks up what its helper brought: red once, at the end', async () => {
+    const r = await ready();
+    r.start('a'); r.helper('a', 'running'); notify(r, 'a', { label: 'Pick a day', needs_answer: true }); r.end('a');
+    r.helper('a', 'done'); r.advance(500);
+    r.say('a', 'user-message', { text: 'report', injected: 'specialist-report' }); r.end('a');
+    expect(r.lights.a!.filter((l) => l === 'red')).toHaveLength(1);
+    expect(r.records.summary('a')).toMatchObject({ note: 'Needs your answer', alerts: 1 });
+  });
+
+  it('an unseen question survives a restart, and goes when it is answered', async () => {
+    const first = await ready();
+    first.start('a'); notify(first, 'a', { label: 'Pick a day', needs_answer: true }); first.end('a');
+    const saved = JSON.parse(JSON.stringify(first.replies.snapshot()!.unseen));
+    first.start('a');
+    expect(first.replies.snapshot()!.unseen).toEqual({});
+    const second = await ready({ saved });
+    second.records.begin('a');
+    expect(second.records.summary('a')).toMatchObject({ ready: true, note: 'Needs your answer' });
+  });
+
+  it('a question answered on a card is over: the end says "Response ready"', async () => {
+    const r = await ready();
+    r.start('a'); notify(r, 'a', { label: 'Pick a day', needs_answer: true });
+    r.say('a', 'tool-use', { toolUseId: 'q', toolName: 'AskUserQuestion', toolInput: {} });
+    r.say('a', 'tool-result', { toolUseId: 'q', toolResult: 'Tuesday' }); r.end('a');
+    expect(color(r, 'a')).toBe('blue');
+    expect(r.records.summary('a')).toMatchObject({ awaitingCount: 0, alerts: 0 });
+    expect(r.records.summary('a')!.note).toBeUndefined();
   });
 
   it('its words survive a restart', async () => {

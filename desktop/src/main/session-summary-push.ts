@@ -20,13 +20,11 @@ export interface SessionSummaryPushOptions {
   records: Pick<SessionRecords, 'summaries'>;
   /** Deliver to every window and every phone. */
   deliver(payload: SessionSummaryPayload): void;
-  /** Can anyone see a status bar right now? (status-push-gate's question; nothing is built for nobody.) */
+  /** Can anyone see a status bar right now? (status-push-gate's question.) Asked by the 10 s timer only. */
   hasAudience(): boolean;
   /** Called with a function that runs when a phone connects, so it gets the current summaries at once. */
   onPhoneConnected?(listener: () => void): () => void;
   intervalMs?: number;
-  /** Is a phone connected? It counts as an audience for an event-driven push, beside the windows. */
-  hasPhone?(): boolean;
   /** Quiet time before a change is pushed, so a burst of them (a turn ending, its asks closing) leaves as ONE message. */
   debounceMs?: number;
 }
@@ -57,7 +55,6 @@ export function startSessionSummaryPush(opts: SessionSummaryPushOptions): Sessio
   const empty = JSON.stringify({ summaries: {} });
   let lastSent = empty;
   let stopped = false;
-  let alertsSent: Record<string, number> = {};
 
   const push = (force = false): void => {
     if (stopped) return;
@@ -67,21 +64,18 @@ export function startSessionSummaryPush(opts: SessionSummaryPushOptions): Sessio
     if (serialized === empty && lastSent === empty) return;
     if (serialized === lastSent && !force) return;
     lastSent = serialized;
-    alertsSent = Object.fromEntries(Object.entries(payload.summaries).map(([id, s]) => [id, s.alerts ?? 0]));
     opts.deliver(payload);
   };
 
-  // WHY a new card goes out with every window minimised (card #232): the window plays the alert from this push, and that is exactly when it is
-  // needed. Nothing else is worth waking a hidden window for.
-  const newAlert = (): boolean => Object.entries(opts.records.summaries()).some(([id, s]) => (s.alerts ?? 0) > (alertsSent[id] ?? 0));
-
   const timer = setInterval(() => { if (opts.hasAudience()) push(); }, opts.intervalMs ?? 10_000);
   let pending: ReturnType<typeof setTimeout> | null = null;
+  // WHY it goes out with every window minimised too (card #232): the window plays the alert from this push, and the buddy, still on screen then,
+  // draws the light the window works out from it; a light that was only told half of it stuck on red. It is one small message per change.
   const notify = (): void => {
     if (stopped || pending) return;
     pending = setTimeout(() => {
       pending = null;
-      if (!stopped && (opts.hasAudience() || opts.hasPhone?.() || newAlert())) push();
+      if (!stopped) push();
     }, opts.debounceMs ?? 50);
     pending.unref?.();
   };

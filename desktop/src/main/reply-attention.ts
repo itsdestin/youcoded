@@ -15,6 +15,7 @@
 //
 // Electron-free, clock and timers injected, so tests drive every rule without waiting.
 import { SOUND_BURST_WINDOW_MS } from '../shared/sound-burst-window';
+import { NEEDS_ANSWER_LABEL } from '../shared/notify-user';
 
 /** No input for this long and nobody is counted as reading (Destin: "about three minutes"). */
 export const IDLE_AFTER_MS = 180_000;
@@ -51,6 +52,8 @@ export interface ReplyFacts {
   recheckAt?: number;
   /** The reply ended normally: there is something to read, nothing is wrong and nobody is being asked. */
   readable: boolean;
+  /** The assistant asked for an answer it cannot go on without, and that is not red yet. */
+  asking?: boolean;
   /** The reply ended in an error the person may not have seen. */
   failed?: boolean;
   /** The assistant notified after its last piece of work, so its words already announce this ending. */
@@ -136,7 +139,13 @@ export class ReplyAttention {
   unseenOf(sessionId: string): Unseen | null { return this.unseen.size > 0 ? this.unseen.get(this.deps.conversationOf(sessionId)) ?? null : null; }
 
   /** The assistant notified. Nothing for somebody already looking; a newer one replaces an older one, and says so with its own chime. */
-  notified(sessionId: string, label: string): void { this.mark(sessionId, { at: this.now(), kind: 'note', label }); }
+  notified(sessionId: string, label: string, silent = false): void { this.mark(sessionId, { at: this.now(), kind: 'note', label }, silent); }
+  /** The person answered: the saved "Needs your answer" is over, seen or not. */
+  answered(sessionId: string): void {
+    if (this.unseenOf(sessionId)?.label !== NEEDS_ANSWER_LABEL) return;
+    this.unseen.delete(this.deps.conversationOf(sessionId));
+    this.deps.save();
+  }
   /** The turn is over but the conversation is not finished: the light stays green. */
   isHolding(sessionId: string): boolean { return this.sessions.get(sessionId)?.busy === true; }
 
@@ -159,7 +168,8 @@ export class ReplyAttention {
       if (facts.failed) this.mark(sessionId, { at: this.now(), kind: 'failure' });
       return;
     }
-    if (st.held && facts.readable) {
+    // WHY a question waits too: the assistant usually picks up what the background work brought, and red with its alert would come and go.
+    if (st.held && (facts.readable || facts.asking)) {
       st.graceUntil ??= this.now() + READY_GRACE_MS;
       if (this.now() < st.graceUntil) { this.arm(sessionId, st, st.graceUntil); return; }
     }
@@ -206,14 +216,14 @@ export class ReplyAttention {
 
   // ── internals ──────────────────────────────────────────────────────────────
 
-  private mark(sessionId: string, unseen: Unseen): void {
+  private mark(sessionId: string, unseen: Unseen, silent = false): void {
     if (this.watchedNow().has(sessionId)) return; // you were looking as it landed: no light, no sound
     const conversation = this.deps.conversationOf(sessionId);
     this.unseen.delete(conversation); // so the newest is last, and the trim drops the oldest
     this.unseen.set(conversation, unseen);
     this.trim();
     this.deps.save();
-    if (unseen.kind === 'failure') return; // amber is silent (deck e2-R-12)
+    if (silent || unseen.kind === 'failure') return; // amber is silent (deck e2-R-12)
     const now = this.now();
     if (now - this.lastChimeAt < SOUND_BURST_WINDOW_MS) return;
     this.lastChimeAt = now;
