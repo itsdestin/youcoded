@@ -7,6 +7,7 @@
 // editor's own CSS variables. Same pattern as Pages' theme message, with its own
 // watcher (watchOfficeTheme) so a theme switch reaches an open document without a reload.
 
+import { rgbLuminance } from '../../themes/colour-math';
 import { PAGES_SOLID_ATTR } from '../../themes/look-overrides';
 
 const TOKENS = [
@@ -40,8 +41,7 @@ function luminance(color: string): number | null {
   if (hex) { const n = parseInt(hex[1], 16); r = (n >> 16) & 255; g = (n >> 8) & 255; b = n & 255; }
   else if (rgb) { r = +rgb[1]; g = +rgb[2]; b = +rgb[3]; }
   else return null;
-  const lin = (c: number) => { const v = c / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
-  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  return rgbLuminance(r, g, b);
 }
 
 export function readOfficeTheme(root: HTMLElement = document.documentElement): OfficeTheme {

@@ -1,4 +1,5 @@
 import type { ThemeDefinition } from './theme-types';
+import { parseHex, rgbLuminance } from './colour-math';
 
 const REQUIRED_TOKENS = [
   'canvas', 'panel', 'inset', 'well', 'accent', 'on-accent',
@@ -10,11 +11,7 @@ const REQUIRED_TOKENS = [
 export function luminance(hex: string): number {
   const clean = hex.replace(/^#/, '');
   if (!/^[0-9a-fA-F]{6}$/.test(clean)) return 0; // treat unparseable as black
-  const r = parseInt(clean.slice(0, 2), 16) / 255;
-  const g = parseInt(clean.slice(2, 4), 16) / 255;
-  const b = parseInt(clean.slice(4, 6), 16) / 255;
-  const toLinear = (c: number) => c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  return rgbLuminance(...parseHex(clean));
 }
 
 /** Returns '#FFFFFF' or '#000000' based on accent luminance. */
