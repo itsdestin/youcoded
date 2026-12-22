@@ -181,6 +181,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { nativeStoreSlug } from '../src/main/slug-encoding';
 import { setActiveMeshUi } from '../src/main/mesh/active';
+import { bindMeshHost } from '../src/main/mesh/watch/app-bridge';
+import { SessionRecords } from '../src/main/session-record';
 
 /**
  * Build the mock world and run one `session:create` call.
@@ -256,6 +258,7 @@ async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any
   const windowRegistry: any = {
     assignSession,
     releaseSession: vi.fn(),
+    endSession: vi.fn(),
     getOwner: vi.fn((sessionId: string) => owners.get(sessionId)),
     getSubscribers: vi.fn(() => [] as number[]),
     // The real registry's answer for this fake: the owner, else the primary-window fallback (one-core R5-1).
@@ -322,7 +325,7 @@ async function runSessionCreate(opts: any, senderWindowId = 2, liveSessions: any
   if (opts?.provider === 'claude' && mockSessionManager.createSession.mock.calls.length) {
     await vi.waitFor(() => expect(rec.sends.some((s) => s.channel === IPC.NATIVE_SESSION_CONTEXT)).toBe(true));
   }
-  return { order: [...rec.order], sends: [...rec.sends], assignSession, result, createSession: mockSessionManager.createSession };
+  return { order: [...rec.order], sends: [...rec.sends], assignSession, result, createSession: mockSessionManager.createSession, manager: mockSessionManager, create: (o: any) => handler({ sender: { id: senderWindowId } }, o) };
 }
 
 function assertAssignBeforeCreated(order: string[], sends: Array<{ window: string; channel: string }>, label: string) {
@@ -405,6 +408,30 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
       fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, '{"v":1}\n');
       return file;
     };
+    // WHY (review F1): an assistant chat keeps its id across reopens, so "this session is chat-only" must be forgotten when it ends or starts again in full, or its later mode changes are never recorded.
+    it('a chat reopened in full, or ended, has its mode changes recorded again after a chat-only run', async () => {
+      const id = 'native-session-under-test';
+      const file = place(GONE, id); const back = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-mode-')); const second = place(back, id);
+      const setSetting = vi.fn(async () => true);
+      setActiveMeshUi({ startPlanFor: async () => null, localFolder: async (d: string) => d, chatKeyFor: (k: string, c: string) => `${k}:${c}`, carriedMode: async () => null, settingsOf: async () => ({}), settingTimesOf: async () => ({}), setSetting } as never);
+      const listening = vi.spyOn(SessionRecords.prototype, 'onModeChange');
+      try {
+        const talk = { provider: 'native', resumeSessionId: id, cwd: '/tmp', name: 'x', skipPermissions: false, meshStart: true, talkOnly: { transcriptCwd: GONE }, contextNote: 'N' };
+        const world = await runSessionCreate(talk);
+        const changed = listening.mock.calls.at(-1)![0] as (s: string, m: string) => void;
+        bindMeshHost({ chatIdForSession: (s: string) => `native:${s}` } as never);
+        changed(id, 'ask');
+        expect(setSetting).not.toHaveBeenCalled();
+        world.manager.emit('session-exit', id, 0);
+        changed(id, 'ask');
+        expect(setSetting).toHaveBeenCalledTimes(1);
+        await world.create(talk);
+        world.manager.emit('session-exit', id, 0);
+        await world.create({ provider: 'native', resumeSessionId: id, cwd: back, name: 'x', skipPermissions: false });
+        changed(id, 'ask');
+        expect(setSetting).toHaveBeenCalledTimes(2);
+      } finally { listening.mockRestore(); bindMeshHost(null); setActiveMeshUi(null); fs.rmSync(file, { force: true }); fs.rmSync(second, { force: true }); fs.rmSync(back, { recursive: true, force: true }); }
+    });
     it('talk-only: the host resumes under the project path with talkOnly + the note; the session keeps the scratch folder', async () => {
       rec.resumes.length = 0;
       const file = place(GONE, 'mesh-talk-1');
