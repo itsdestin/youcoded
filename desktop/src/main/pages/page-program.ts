@@ -28,7 +28,7 @@ function interpreterFor(file: string): { command: string; env: Record<string, st
 }
 
 /** Null when missing, not a plain file, or a link (which could be re-pointed outside the folder). */
-export async function hashProgramFile(dir: string, file: string): Promise<string | null> {
+async function hashProgramFile(dir: string, file: string): Promise<string | null> {
   try {
     const full = path.join(dir, file);
     const st = await fs.lstat(full);
@@ -40,7 +40,7 @@ export async function hashProgramFile(dir: string, file: string): Promise<string
 /** The same hash for the page LISTING, which runs on every change anywhere under Pages/. Reads the file again
  *  only when its size or modified time moved. The run itself never uses this: it hashes fresh. */
 const listingHashes = new Map<string, { size: number; mtimeMs: number; hash: string | null }>();
-export async function hashProgramFileCached(dir: string, file: string): Promise<string | null> {
+async function hashProgramFileCached(dir: string, file: string): Promise<string | null> {
   const full = path.join(dir, file);
   try {
     const st = await fs.lstat(full);
@@ -51,6 +51,47 @@ export async function hashProgramFileCached(dir: string, file: string): Promise<
     listingHashes.set(full, { size: st.size, mtimeMs: st.mtimeMs, hash });
     return hash;
   } catch { listingHashes.delete(full); return null; }
+}
+
+/**
+ * ONE hash that stands for "the program this page was allowed to run" (pages sharing task 10, design 3.5).
+ *
+ * WHY one function for three places: the listing (is the line still approved), `approve` (record the hash) and
+ * the run itself (spawn only if it still matches) used to each hash the entry file. For a page that came from
+ * someone else the program usually imports helper files, and a changed helper would have gone unnoticed. Now all
+ * three call this, so they can never disagree.
+ *
+ * - a page of the person's own (no share record, or origin "local" with no outside lineage): the entry file's hash,
+ *   exactly as before, so nobody is asked again after this update;
+ * - a page that came from elsewhere, or a "Create your own" copy of one (`setHash`, from pageTrust): a hash over the whole program set (the entry file plus every file in
+ *   page.json's `programFiles`, sorted, with their paths). Any member changing changes the hash.
+ * `cached` is for the listing only (it reads a file again only when its size or time moved); the run is fresh.
+ */
+export async function programApprovalHash(
+  dir: string, entry: string, page: { setHash: boolean; programFiles?: readonly string[] }, opts: { cached?: boolean } = {},
+): Promise<string | null> {
+  const hashOne = opts.cached ? hashProgramFileCached : hashProgramFile;
+  if (!page.setHash) return hashOne(dir, entry);
+  const members = [...new Set([entry, ...(page.programFiles ?? [])])].sort();
+  const h = createHash('sha256');
+  h.update('yc-program-set-v1\0');
+  for (const m of members) {
+    const one = await hashOne(dir, m);
+    // A missing or linked member means the set cannot be vouched for at all.
+    if (one === null) return null;
+    h.update(`${m}\0${one}\n`);
+  }
+  return h.digest('hex');
+}
+
+/** The environment an imported page's program starts with: a short list, never the app's whole environment. */
+const SCRUBBED_ENV_KEYS = ['PATH', 'HOME', 'USERPROFILE', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SYSTEMROOT', 'COMSPEC', 'PATHEXT',
+  // WHY the Windows ones (review 1, finding 22): a Node or Python helper often needs them to start at all; none is a secret.
+  'APPDATA', 'LOCALAPPDATA', 'SystemDrive', 'windir', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData'];
+export function scrubbedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of SCRUBBED_ENV_KEYS) { const v = env[k]; if (typeof v === 'string') out[k] = v; }
+  return out;
 }
 
 interface Running {
@@ -77,7 +118,7 @@ export class PageProgramRunner {
   constructor(private readonly timeoutMs: number = PROGRAM_TIMEOUT_MS) {}
 
   /** Run `file` (already approved and hash-checked by the caller) with `input` on stdin. Always resolves. */
-  run(pageId: string, owner: string, dir: string, file: string, input: string): Promise<PageProgramResult> {
+  run(pageId: string, owner: string, dir: string, file: string, input: string, opts: { scrubEnv?: boolean } = {}): Promise<PageProgramResult> {
     const interp = interpreterFor(file);
     if (!interp) return Promise.resolve({ ok: false, reason: `A ${path.extname(file) || 'file without a type'} file cannot be run. Programs can be .mjs, .js, .cjs, .py or .sh files.` });
     if (Buffer.byteLength(input, 'utf8') > MAX_PAGE_PROGRAM_INPUT) return Promise.resolve({ ok: false, reason: 'The input is larger than 1 MB, which is more than a program may be given.' });
@@ -90,7 +131,9 @@ export class PageProgramRunner {
       try {
         child = spawn(interp.command, [file], {
           cwd: dir,
-          env: { ...process.env, ...interp.env },
+          // WHY scrubbed for a page that came from someone else: a stranger's program must not read secrets the
+          // app was started with. The person's own pages keep today's full environment.
+          env: { ...(opts.scrubEnv ? scrubbedEnv(process.env) : process.env), ...interp.env },
           stdio: ['pipe', 'pipe', 'pipe'],
           windowsHide: true,
           // WHY detached on POSIX: its own process group, so kill() can end a script's children too.

@@ -371,6 +371,24 @@ describe('search roots, upload ceiling and Windows names', () => {
     expect(await isPhoneDeniedFile(path.join(project, 'nope', 'id_rsa::$DATA'))).toBe(true);
     expect(await isPhoneDeniedFile(path.join(project, 'nope', 'notes.md'))).toBe(false);
   });
+  it('an upload stays for days, so a file still waiting in a message box is not taken from under it', async () => {
+    fs.mkdirSync(uploadDir(), { recursive: true });
+    const waiting = path.join(uploadDir(), `deny-test-waiting-${process.pid}`);
+    fs.writeFileSync(waiting, 'w');
+    const hoursAgo = new Date(Date.now() - 20 * 3600_000);
+    fs.utimesSync(waiting, hoursAgo, hoursAgo);
+    try {
+      await sweepOldUploads();
+      expect(fs.existsSync(waiting)).toBe(true);
+      // A full folder still makes room from files over an hour old, as before.
+      fs.truncateSync(waiting, MAX_UPLOAD_FOLDER_BYTES);
+      fs.utimesSync(waiting, hoursAgo, hoursAgo);
+      const ok = await phone('file:upload', { name: 'x.txt', data: Buffer.from('hello').toString('base64') });
+      expect(typeof ok.path).toBe('string');
+      expect(fs.existsSync(waiting)).toBe(false);
+      fs.rmSync(ok.path, { force: true });
+    } finally { fs.rmSync(waiting, { force: true }); }
+  });
   it('file:upload: when the upload folder is over its total ceiling a new upload is refused with a sentence', async () => {
     fs.mkdirSync(uploadDir(), { recursive: true });
     const filler = path.join(uploadDir(), `deny-test-filler-${process.pid}`);

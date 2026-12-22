@@ -182,7 +182,7 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   return (
     <ArtifactProvider store={artifactStore}>
       <CompactSurfaceContext.Provider value={compactSurface}>
-      <div className="buddy-chat-shell relative h-screen overflow-hidden">
+      <div className="buddy-chat-shell relative h-screen overflow-hidden" data-chat-drop>
         <div ref={headerRef} className="buddy-chat-header">
           <div className="header-bar">
             <SessionStrip
@@ -214,7 +214,8 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
           providerType={(current as any)?.providerType}
         />
         <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float buddy-chat-bottom">
-          <InputBar sessionId={viewedSession} compact onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
+          {/* WHY provider: without it a YouCoded-runtime or Antigravity chat is sent to (and stopped on) a terminal it does not have. */}
+          <InputBar sessionId={viewedSession} provider={(current as any)?.provider} compact onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
         </div>
         {resuming && (
           <>

@@ -520,6 +520,7 @@ describe('App: chats that arrive from outside, leave, or end', () => {
     expect(active()).toBe(a);
     expect(document.body.textContent).toContain('Session ended unexpectedly.');
     expect(composer().disabled).toBe(true);
+    expect(composer().placeholder).toBe('This session has ended');
     // Closing it needs no prompt. The one thing asked of the computer is to drop it, so it is not offered at next launch.
     const before = asked.length;
     await openStrip();

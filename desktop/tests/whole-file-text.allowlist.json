@@ -21,7 +21,7 @@
     "main/ipc/files.ts": { "count": 1, "reason": "small file handed to the page; bounded" },
     "main/office/office-commands.ts": { "count": 2, "reason": "Office: base64 only for an older add-on; a new add-on sends and receives bytes" },
     "main/office/office-recovery.ts": { "count": 1, "reason": "Office recovery copy: base64 only for an older add-on; a new add-on gets bytes" },
-    "main/pages/page-fetch.ts": { "count": 2, "reason": "Pages fetch bodies; bounded by the fetch cap" },
+    "main/pages/page-fetch.ts": { "count": 3, "reason": "Pages fetch bodies; bounded by the fetch cap Pages may also send and receive a small body as base64 (page bridge protocol)." },
     "main/remote-server.ts": { "count": 1, "reason": "fallback for a page that did not declare binary frames (an older phone page); binary pages get bytes" },
     "main/providers/chatgpt-oauth.ts": { "count": 1, "reason": "token encoding (bytes, not files)" },
     "main/providers/keychain-operation.ts": { "count": 2, "reason": "secret encoding (bytes, not files)" },
@@ -34,6 +34,14 @@
     "renderer/components/artifact-views/useArtifactBytes.ts": { "count": 1, "reason": "fallback when the host sends base64 (a phone's bridge)" },
     "renderer/components/thumbnails/image-thumb.worker.ts": { "count": 1, "reason": "decode in a worker, off the page's thread" },
     "renderer/components/thumbnails/image-thumbs.ts": { "count": 1, "reason": "fallback only when no worker can start" },
-    "shared/first-frames.ts": { "count": 2, "reason": "tiny inline first-frame data" }
+    "shared/first-frames.ts": { "count": 2, "reason": "tiny inline first-frame data" },
+    "main/pages/page-files.ts": { "count": 2, "reason": "A page's own file read/write protocol carries text or base64 by design; size capped in main." },
+    "main/pages/page-kinds.ts": { "count": 1, "reason": "A sign-in header (user:password) built from a short saved key." },
+    "main/pages/page-thumbs.ts": { "count": 1, "reason": "A small thumbnail as a data: link, so a phone never downloads the full file." },
+    "main/pages/sharing/carrier-gist.ts": { "count": 2, "reason": "A shared page's package is JSON holding its files as base64; capped at the package size limit." },
+    "main/pages/sharing/carrier-registry.ts": { "count": 2, "reason": "A shared page's package is JSON holding its files as base64; capped at the package size limit." },
+    "main/pages/sharing/package-format.ts": { "count": 3, "reason": "A shared page's package is JSON holding its files as base64; capped at the package size limit." },
+    "main/pages/sharing/sharing-service.ts": { "count": 2, "reason": "A shared page's package is JSON holding its files as base64; capped at the package size limit." },
+    "renderer/components/pages/sharing/use-page-share.ts": { "count": 1, "reason": "A shared page's package is JSON holding its files as base64; capped at the package size limit." }
   }
 }
