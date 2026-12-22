@@ -378,8 +378,10 @@ export interface OfficeSaveState {
   message?: string;
   /** After "Save a copy…": the folder the copy went to (its name only, never a full path). */
   copiedTo?: string;
-    /** After Save As / Export: where the separate file went, or why not. Shown briefly. */
+    /** After Save As / Export: where the separate file went (shown briefly), or why not. */
   note?: string;
+  /** The note is a failure: it stays until dismissed or the next export or print (OfficeNote). */
+  noteFailed?: boolean;
     /** A restore replaced the file under unsaved typing: only Save a copy… or Close without
    *  saving — a Retry would undo the restore. */
   keptAfterRestore?: boolean;
@@ -390,7 +392,7 @@ let saves: Record<string, OfficeSaveState> = {};
 const saveListeners = new Set<() => void>();
 function setSave(path: string, next: OfficeSaveState) {
   // A Save As note outlives the save states around it; only its timer or a new note replaces it.
-  if (!('note' in next) && saves[path]?.note) next = { ...next, note: saves[path].note };
+  if (!('note' in next) && saves[path]?.note) next = { ...next, note: saves[path].note, noteFailed: saves[path].noteFailed };
   // An identical state tells nobody, or every keystroke's "modified" would redraw the readers.
   if (sameSave(saves[path], next)) return;
   saves = { ...saves, [path]: next };
@@ -434,13 +436,16 @@ export function markCopied(path: string, folder: string): void {
   setTimeout(() => { if (copiedSeq[path] === seq && saves[path]?.copiedTo === folder && saves[path]?.phase === 'saved') setSave(path, { phase: 'saved', savedAt: saves[path]?.savedAt }); }, COPIED_NOTE_MS);
 }
 const COPIED_NOTE_MS = 8_000;
-/** Save As wrote (or failed) a separate file: say so briefly; the document itself is not saved. */
+/** Save As wrote (or failed) a separate file: say so; the document itself is not saved. A failure does not fade. */
 const noteSeq: Record<string, number> = {};
-export function markNote(path: string, note: string): void {
+export function markNote(path: string, note: string, opts: { failed?: boolean } = {}): void {
   // Numbered so an earlier note's timer cannot clear a later one.
   const seq = (noteSeq[path] = (noteSeq[path] ?? 0) + 1);
-  setSave(path, { ...saveStateFor(path), note });
-  setTimeout(() => { if (noteSeq[path] === seq && saves[path]?.note) setSave(path, { ...saves[path], note: undefined }); }, COPIED_NOTE_MS);
+  setSave(path, { ...saveStateFor(path), note, noteFailed: opts.failed });
+  if (!opts.failed) setTimeout(() => { if (noteSeq[path] === seq) clearNote(path); }, COPIED_NOTE_MS);
+}
+export function clearNote(path: string): void {
+  if (saves[path]?.note) setSave(path, { ...saves[path], note: undefined, noteFailed: undefined });
 }
 /** The editor says nothing is unsaved after all (see EditorFrame): back to the last save. */
 export function markUnchanged(path: string): void {

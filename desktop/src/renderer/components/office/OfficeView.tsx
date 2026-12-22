@@ -14,11 +14,11 @@ import { officeFileFor } from './office-files';
 import type { OfficeSaveState } from './office-store';
 import { OfficeSaveFailed } from './OfficeSaveFailed';
 import { OfficeRecoverOffer } from './OfficeRecoverOffer';
+import { OfficeNote } from './OfficeNote';
 import { EditorFrame, stripExt } from './EditorFrame';
 import type { EditorFrameHandle } from './EditorFrame';
 import { ScreenMark } from '../../shoot-mode';
 import { BugReportPopup, type ReportContext } from '../development/BugReportPopup';
-import { Tooltip } from '../ui';
 
 function officeBridge(): OfficeBridge | undefined {
   return window.claude?.office;
@@ -128,13 +128,11 @@ export function OfficeView({ projectRoot = null, visible = true }: { projectRoot
         {front && (
           <div className="shrink-0 flex items-center gap-2 pl-2">
             {/* Save As / Export: its own slot, so it never hides "Saving…". */}
-            {/* Truncated (full text on hover) so a long name never squeezes the tabs. */}
+            {/* Good news is truncated (full text on hover) so a long name never squeezes the tabs. */}
             {/* Edits kept for a file that changed since: the person chooses. */}
             {/* Keyed: a confirm opened for one document must not carry to the next tab. */}
             <OfficeRecoverOffer key={front.file.path} path={front.file.path} frame={frontFrame} visible={visible} className="max-w-xl" />
-            {saveState.phase !== 'failed' && saveState.note && <Tooltip text={saveState.note}>
-              <span className="text-2xs text-fg-muted truncate max-w-xs" role="status">{saveState.note}</span>
-            </Tooltip>}
+            <OfficeNote path={front.file.path} state={saveState} className="max-w-xs" />
             {/* Saving is automatic, so this only confirms it — or gives main's reason with Retry. */}
             {saveState.phase === 'failed'
               ? <OfficeSaveFailed

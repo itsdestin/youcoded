@@ -1033,3 +1033,35 @@ describe('a document that will not open', () => {
     getByRole('button', { name: 'Diagnose with the assistant' });
   });
 });
+
+// A failed export or print looked like nothing happened: small grey cut-off text, gone after 8 seconds.
+describe('a failed Save As or print', () => {
+  it('stays until the next export or print, not on a timer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let fail = true;
+    fakeBridge({ invoke: vi.fn(async (_t: string, cmd: string) => { if (cmd === 'print_document' && fail) throw new Error("Office couldn't print this document."); return cmd === 'save_dialog' ? null : {}; }) });
+    const { fromEditor } = await mountFrame();
+    fromEditor({ yc: 'rpc', id: 1, cmd: 'print_document', args: {} });
+    await settle();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(saveStateFor(FILE.path)).toMatchObject({ note: "Office couldn't print this document.", noteFailed: true });
+    fail = false;
+    fromEditor({ yc: 'rpc', id: 2, cmd: 'save_dialog', args: {} });
+    await settle();
+    expect(saveStateFor(FILE.path).note).toBeUndefined();
+  });
+
+  it('is an alert with a dismiss button on the Office strip', async () => {
+    const { markNote } = await import('../../src/renderer/components/office/office-store');
+    const { OfficeNote } = await import('../../src/renderer/components/office/OfficeNote');
+    function Strip() { return <OfficeNote path={FILE.path} state={useSaveState(FILE.path)} />; }
+    const { getByRole, queryByRole } = render(<Strip />);
+    act(() => markNote(FILE.path, "Office couldn't save this file.", { failed: true }));
+    expect(getByRole('alert').textContent).toContain("Office couldn't save this file.");
+    act(() => { getByRole('button', { name: 'Dismiss' }).click(); });
+    expect(queryByRole('alert')).toBeNull();
+    act(() => markNote(FILE.path, 'All changes saved.'));
+    expect(queryByRole('alert')).toBeNull();
+    expect(getByRole('status').textContent).toBe('All changes saved.');
+  });
+});

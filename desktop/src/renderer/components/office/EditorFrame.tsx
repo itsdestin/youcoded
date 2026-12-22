@@ -13,7 +13,7 @@ import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } f
 import { EmptyState, ErrorState, LoadingState } from '../ui';
 import type { OfficeBridge, OfficeFile, OfficeSaveCopyResult } from '../../../shared/office-types';
 import { OFFICE_MODE_MESSAGE, OFFICE_THEME_MESSAGE, editorFontLinks, readOfficeTheme, watchOfficeTheme } from './office-theme';
-import { claimOfficeToken, markChanged, markFailed, markNote, markSaved, markSaving, markUnchanged, mergeDuplicateTab, noteCloseFailedWhileHidden, noteCopying, noteRecoverOffer, onCommentsRequest, openCopyBeside, onDocumentReplaced, registerFlush, releaseOfficeToken, saveStateFor } from './office-store';
+import { claimOfficeToken, clearNote, markChanged, markFailed, markNote, markSaved, markSaving, markUnchanged, mergeDuplicateTab, noteCloseFailedWhileHidden, noteCopying, noteRecoverOffer, onCommentsRequest, openCopyBeside, onDocumentReplaced, registerFlush, releaseOfficeToken, saveStateFor } from './office-store';
 import type { FlushResult } from './office-store';
 import { ScreenMark } from '../../shoot-mode';
 import { useDismissTop } from '../../hooks/use-esc-close';
@@ -601,7 +601,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if (!recover) { await b.invoke(t, 'recovery_discard_held', {}).catch((cause: unknown) => reportFailure({ what: 'clear the kept changes', cause, where: 'EditorFrame.answerRecoverOffer', show: 'log-only' })); return; }
       // The kept edits become this document's journal; reopening the editor replays them.
       const ok = await b.invoke(t, 'recovery_accept_held', {}).catch(() => false);
-      if (ok !== true) { markNote(file.path, "Office couldn't recover the unsaved changes."); return; }
+      if (ok !== true) { markNote(file.path, "Office couldn't recover the unsaved changes.", { failed: true }); return; }
       discardPending();
       replacedRef.current = true;
       setPhase('starting');
@@ -698,6 +698,8 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
           markUnchanged(file.path);
         }
       }
+      // A new try: the last failure's notice is out of date.
+      if (m.cmd === 'save_dialog' || m.cmd === 'print_document') clearNote(file.path);
       // Unsaved when Save As began: still pending, or just dropped by its "not modified".
       if (m.cmd === 'save_dialog') {
         const s = save.current;
@@ -781,9 +783,9 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         // bridge.js does not show a Save As failure, so main's reason goes on our strip.
         // A bare 'refused' is no sentence for a person.
         if (isSaveAsCmd(m.cmd)) saveAsEnded();
-        if (isSaveAsCmd(m.cmd) && mountedRef.current) markNote(file.path, message === 'refused' ? "Office couldn't save this file." : message);
+        if (isSaveAsCmd(m.cmd) && mountedRef.current) markNote(file.path, message === 'refused' ? "Office couldn't save this file." : message, { failed: true });
         // bridge.js only logs a Print failure, so the reason goes on the strip.
-        if (m.cmd === 'print_document' && mountedRef.current) markNote(file.path, message === 'refused' ? "Office couldn't print this document." : message);
+        if (m.cmd === 'print_document' && mountedRef.current) markNote(file.path, message === 'refused' ? "Office couldn't print this document." : message, { failed: true });
         if (!mountedRef.current) {
           // A save the close let go of that then failed: the tab is gone, so toast it.
           if (saving && save.current.drainPending) noteCloseFailedWhileHidden(file.path);
@@ -834,6 +836,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       // else say so — a press is never met with silence.
       if (d?.type === 'yc:office-save-pressed' && !keptRef.current) {
         const s = save.current;
+        clearNote(file.path);
         if (s.saving || s.requested) { /* under way */ }
         else if (s.dirty || s.failed || s.saveAsDirty) requestSave();
         else markNote(file.path, 'All changes saved.');
