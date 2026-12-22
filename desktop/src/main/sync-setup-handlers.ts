@@ -230,9 +230,12 @@ export async function authGdrive(existingRemote?: string): Promise<GdriveAuthRes
 async function runGdriveSignIn(existingRemote: string | undefined, signal: AbortSignal): Promise<GdriveAuthResult> {
   // Pick a remote name that doesn't conflict with existing ones
   const listResult = await safeExec('rclone', ['listremotes']);
-  const existingRemotes = listResult.code === 0
-    ? listResult.stdout.split('\n').map(r => r.trim().replace(/:$/, '')).filter(Boolean)
-    : [];
+  // Without the list there is no telling which names are taken: `config create` would overwrite a working
+  // connection, and the failed-sign-in cleanup below would then delete it.
+  if (listResult.code !== 0) {
+    return { success: false, remoteName: existingRemote ?? '', error: "Couldn't read your Google Drive connections.", details: listResult.stderr };
+  }
+  const existingRemotes = listResult.stdout.split('\n').map(r => r.trim().replace(/:$/, '')).filter(Boolean);
 
   // Repairing an existing connection: sign it in again in place, or "Sign in again" would add a second account.
   // `config update` swaps the token only when sign-in finishes, so cancelling changes nothing.

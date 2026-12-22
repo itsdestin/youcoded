@@ -17,7 +17,7 @@ const realPath = process.env.PATH;
 const RCLONE = `#!/bin/sh
 echo "$@" >> "$STUB_LOG"
 case "$1" in
-  listremotes) while read -r n; do [ -n "$n" ] && echo "$n:"; done < "$STUB_REMOTES"; exit 0 ;;
+  listremotes) [ -n "$STUB_NOLIST" ] && { echo "config is locked" >&2; exit 1; }; while read -r n; do [ -n "$n" ] && echo "$n:"; done < "$STUB_REMOTES"; exit 0 ;;
   config)
     case "$2" in
       show) echo "type = drive"; grep -qx "$3" "$STUB_REMOTES.tokens" && echo 'token = {"access_token":"x"}'; exit 0 ;;
@@ -47,7 +47,7 @@ beforeEach(() => {
   process.env.PATH = `${path.join(dir, 'bin')}${path.delimiter}${realPath}`;
   process.env.STUB_LOG = log;
   process.env.STUB_REMOTES = path.join(dir, 'remotes');
-  delete process.env.STUB_FAIL;
+  delete process.env.STUB_FAIL; delete process.env.STUB_NOLIST;
 });
 afterEach(() => {
   process.env.PATH = realPath;
@@ -68,6 +68,16 @@ describe.skipIf(process.platform === 'win32')('authGdrive', () => {
     process.env.STUB_FAIL = '1';
     const r = await authGdrive();
     expect(r.success).toBe(false);
+    expect(remotes()).toEqual(['gdrive']);
+  });
+
+  // Without the list there is no telling whether 'gdrive' is free: creating it would overwrite a working one.
+  it.each([undefined, 'gdrive'])('touches nothing when the existing connections cannot be read (repairing: %s)', async (name) => {
+    process.env.STUB_NOLIST = '1';
+    process.env.STUB_FAIL = '1';
+    const r = await authGdrive(name);
+    expect(r.success).toBe(false);
+    expect(lines().filter(l => /^config (create|update|delete)/.test(l))).toEqual([]);
     expect(remotes()).toEqual(['gdrive']);
   });
 
