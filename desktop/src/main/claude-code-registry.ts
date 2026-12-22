@@ -226,13 +226,14 @@ function removeInstalledPlugin(id: string): void {
 //
 // settings.json is read and written ONLY by claude-settings.ts (lock, atomic write, corrupt-file backup).
 
-async function enablePluginInSettings(id: string): Promise<void> {
+async function enablePluginInSettings(id: string, keep = false): Promise<void> {
   const key = pluginKey(id);
   await mutateSettings((settings) => {
     if (!settings.enabledPlugins || typeof settings.enabledPlugins !== 'object') {
       settings.enabledPlugins = {};
     }
-    (settings.enabledPlugins as Record<string, unknown>)[key] = true;
+    const enabled = settings.enabledPlugins as Record<string, unknown>;
+    if (!(keep && enabled[key] === false)) enabled[key] = true;
   });
 }
 
@@ -253,6 +254,8 @@ export interface RegisterInstallInput {
   description?: string;
   author?: string;
   category?: string;
+  // An update must not switch back on a plugin the person switched off in Claude Code.
+  keepEnabledState?: boolean;
 }
 
 // Listeners live here because integration-installer and plugin-blocklist write the registries without
@@ -285,7 +288,7 @@ export async function registerPluginInstall(input: RegisterInstallInput): Promis
     strict: true,
   });
   writeInstalledPlugin(id, installPath, version || '1.0.0');
-  await enablePluginInSettings(id);
+  await enablePluginInSettings(id, input.keepEnabledState);
   notifyRegistryChanged();
 }
 
