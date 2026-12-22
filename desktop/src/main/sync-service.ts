@@ -281,14 +281,13 @@ export class SyncService extends EventEmitter {
   private async recordBackendFailure(
     instance: BackendInstance,
     stderr: string,
-    op: 'push' | 'pull' = 'push',
   ): Promise<void> {
     const warning = classifyPushError(stderr, instance.type, instance);
     await addOrReplaceWarning(warning);
     this.logBackup(
       warning.level === 'danger' ? 'WARN' : 'INFO',
       `${instance.id} classified as ${warning.code}`,
-      `sync.${op}.classify`,
+      'sync.push.classify',
       { code: warning.code, stderr: truncateStderr(stderr) },
     );
   }

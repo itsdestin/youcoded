@@ -136,68 +136,6 @@ describe('classifyPushError', () => {
     expect(w.level).toBe('danger');
   });
 
-  // ---- GitHub patterns ----
-
-  const ghInstance: BackendInstance = { ...driveInstance, id: 'gh-personal', type: 'github' };
-
-  it('returns GITHUB_AUTH for fatal: Authentication failed', () => {
-    const stderr = 'fatal: Authentication failed for https://github.com/user/repo';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('GITHUB_AUTH');
-    expect(w.fixAction?.kind).toBe('open-sync-setup');
-  });
-
-  it('returns GITHUB_AUTH for SSH publickey rejection', () => {
-    const stderr = 'git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('GITHUB_AUTH');
-  });
-
-  it('returns GITHUB_REPO_NOT_FOUND for missing repo', () => {
-    const stderr = 'remote: Repository not found.\nfatal: repository not accessible';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('GITHUB_REPO_NOT_FOUND');
-  });
-
-  it('returns GITHUB_LARGE_FILE for GH001', () => {
-    const stderr = 'remote: error: GH001: Large files detected. You may want to try Git Large File Storage';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('GITHUB_LARGE_FILE');
-  });
-
-  it('returns GITHUB_PUSH_REJECTED for non-fast-forward', () => {
-    const stderr = ' ! [rejected]        main -> main (non-fast-forward)\nUpdates were rejected because the tip of your current branch is behind';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('GITHUB_PUSH_REJECTED');
-    expect(w.level).toBe('warn');
-  });
-
-  it('returns GITHUB_NETWORK for resolve-host failures', () => {
-    const stderr = 'fatal: unable to access https://github.com/x/y.git: Could not resolve host: github.com';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('GITHUB_NETWORK');
-    expect(w.level).toBe('warn');
-  });
-
-  it('SSH connection timeout falls to GITHUB_NETWORK, not GITHUB_REPO_NOT_FOUND', () => {
-    // Real git stderr for an SSH transport timeout includes "Could not read
-    // from remote repository." as a secondary line. REPO_NOT_FOUND must NOT
-    // catch this — it's a transport issue, not a missing repo. Regression
-    // guard for the deleted match line in GITHUB_REPO_NOT_FOUND.
-    const stderr = 'ssh: connect to host github.com port 22: Connection timed out\nfatal: Could not read from remote repository.';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('GITHUB_NETWORK');
-  });
-
-  it('"Could not read from remote repository" alone does NOT match REPO_NOT_FOUND', () => {
-    // A bare "Could not read from remote repository" with no other markers is
-    // ambiguous — most likely a transport blip. It should fall through to
-    // UNKNOWN rather than misleadingly tell the user the repo is missing.
-    const stderr = 'fatal: Could not read from remote repository.';
-    const w = classifyPushError(stderr, 'github', ghInstance);
-    expect(w.code).toBe('UNKNOWN');
-  });
-
   it('GitHub patterns do not leak into drive classification', () => {
     const stderr = 'fatal: Authentication failed for https://github.com/user/repo';
     const w = classifyPushError(stderr, 'drive', driveInstance);

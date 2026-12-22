@@ -53,7 +53,6 @@ export interface HolderTakeoverDeps {
 export function createHolderTakeover(deps: HolderTakeoverDeps):
   (claudeId: string, from?: { deviceId: string; device: string }, transferNonce?: string) => Promise<void> {
   const run = async (claudeId: string, from?: { deviceId: string; device: string }, transferNonce?: string) => {
-    void transferNonce;
     // Outer backstop for the never-throw contract.
     // A failed step retains the lease, so quiesced native sessions must get their sends back.
     const quiesced: string[] = [];

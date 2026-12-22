@@ -148,94 +148,6 @@ const RCLONE_PATTERNS: Pattern[] = [
   },
 ];
 
-// Order matters: auth and missing repo before the catch-all rejected push.
-const GITHUB_PATTERNS: Pattern[] = [
-  {
-    code: 'GITHUB_AUTH',
-    level: 'danger',
-    match: (s) =>
-      s.includes('Authentication failed') ||
-      s.includes('could not read Username') ||
-      s.includes('Permission denied (publickey)') ||
-      s.includes('fatal: Authentication failed') ||
-      s.includes('remote: Invalid username or password'),
-    title: () => "GitHub sign-in needed",
-    body: () =>
-      "GitHub rejected our credentials. Reconnect or refresh your token to resume backups.",
-    fixAction: (inst) => ({
-      label: 'Reconnect GitHub',
-      kind: 'open-sync-setup',
-      payload: { backendId: inst.id },
-    }),
-  },
-  {
-    code: 'GITHUB_REPO_NOT_FOUND',
-    level: 'danger',
-    // Deliberately not `Could not read from remote repository.`: transport failures print it too.
-    match: (s) =>
-      s.includes('Repository not found') ||
-      s.includes('remote: Repository not found'),
-    title: () => "GitHub backup repo is missing",
-    body: () =>
-      "The configured backup repo doesn't exist or isn't accessible. Check the URL or create the repo, then try again.",
-    fixAction: (inst) => ({
-      label: 'Open sync settings',
-      kind: 'open-sync-setup',
-      payload: { backendId: inst.id },
-    }),
-  },
-  {
-    code: 'GITHUB_LARGE_FILE',
-    level: 'danger',
-    match: (s) =>
-      s.includes("GH001: Large files detected") ||
-      s.includes("this exceeds GitHub's file size limit") ||
-      s.includes('larger than 100.00 MB'),
-    title: () => "GitHub blocked an oversized file",
-    body: () =>
-      "GitHub rejected the push because a file is over its 100 MB limit. The file needs Git LFS or to be excluded from sync.",
-    fixAction: (inst) => ({
-      label: 'Try again',
-      kind: 'retry',
-      payload: { backendId: inst.id },
-    }),
-  },
-  {
-    code: 'GITHUB_PUSH_REJECTED',
-    level: 'warn',
-    match: (s) =>
-      s.includes('! [rejected]') ||
-      s.includes('non-fast-forward') ||
-      s.includes('Updates were rejected') ||
-      s.includes('fetch first'),
-    title: () => "GitHub push was rejected",
-    body: () =>
-      "Another device pushed to the backup repo first. Sync will reconcile on the next pull cycle.",
-    fixAction: (inst) => ({
-      label: 'Try again',
-      kind: 'retry',
-      payload: { backendId: inst.id },
-    }),
-  },
-  {
-    code: 'GITHUB_NETWORK',
-    level: 'warn',
-    match: (s) =>
-      s.includes('Could not resolve host') ||
-      s.includes('Failed to connect to') ||
-      s.includes('Connection timed out') ||
-      s.includes('Operation timed out'),
-    title: () => "Can't reach GitHub",
-    body: () =>
-      "Couldn't connect to GitHub. We'll try again on the next sync.",
-    fixAction: (inst) => ({
-      label: 'Try again',
-      kind: 'retry',
-      payload: { backendId: inst.id },
-    }),
-  },
-];
-
 // Spawn ENOENT happens before rclone writes any stderr.
 const RCLONE_MISSING: Pattern = {
   code: 'RCLONE_MISSING',
@@ -290,10 +202,7 @@ export function classifyPushError(
   instance: BackendInstance,
 ): SyncWarning {
   // iCloud has no specific patterns.
-  const backendSpecific =
-    backendType === 'drive' ? [RCLONE_MISSING, ...RCLONE_PATTERNS] :
-    backendType === 'github' ? GITHUB_PATTERNS :
-    [];
+  const backendSpecific = backendType === 'drive' ? [RCLONE_MISSING, ...RCLONE_PATTERNS] : [];
   const patterns = [...UNIVERSAL_PATTERNS, ...backendSpecific];
   const picked = patterns.find((p) => p.match(stderr)) || UNKNOWN;
 

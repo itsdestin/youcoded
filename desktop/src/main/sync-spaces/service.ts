@@ -326,7 +326,6 @@ async function startEngine(log: (m: string) => void): Promise<void> {
 
   // Register this device's projects, then reconcile. Don't await Personal's sync: it can take
   // minutes on a backlog, and discovery re-runs when it lands (broadcast).
-  if (engine !== e) return; // disabled meanwhile — bail
   backfillRegistry();
   void runDiscovery();
 
