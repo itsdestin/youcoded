@@ -230,7 +230,7 @@ export class BrowserService extends EventEmitter {
     const e = this.sessions.get(sessionId);
     const tabs = e ? e.pages.map((p, index) => {
       const n = navInfo.get(p);
-      return { index, title: tabTitle(p), url: p.url(), active: p === e.active, loading: n?.loading ?? false, canGoBack: n?.back ?? false, canGoForward: n?.forward ?? false };
+      return { index, title: tabTitle(p), url: p.url(), active: p === e.active, crashed: n?.crashed, loading: n?.loading ?? false, canGoBack: n?.back ?? false, canGoForward: n?.forward ?? false };
     }) : [];
     return {
       sessionId,
@@ -712,7 +712,7 @@ export class BrowserService extends EventEmitter {
       e.notes.push(kind === 'alert' ? `The page showed a message: "${msg}"` : `The page asked "${msg}" — it was answered No (Cancel).`);
     });
     page.on('download', (dl) => { void this.saveDownload(sessionId, dl); });
-    page.on('crash', () => { e.notes.push('A tab crashed. Reopen the page to continue.'); });
+    page.on('crash', () => { void this.onPageCrashed(sessionId, page).catch((err) => this.log('WARN', 'Browser: a crashed tab could not be reopened', { error: firstLine(err) })); });
     // The panel's address, title and buttons follow the page, whoever moved it.
     page.on('framenavigated', (f) => {
       if (f !== page.mainFrame()) return;
@@ -840,6 +840,10 @@ export class BrowserService extends EventEmitter {
     if (!page) return;
     this.byPerson(sessionId);
     this.lastActor = { sessionId, at: Date.now() };
+    if (navInfo.get(page)?.crashed) {
+      if (nav === 'reload') await this.replacePage(sessionId, page);
+      return;
+    }
     if (nav === 'stop') {
       await page.evaluate(() => window.stop()).catch(() => undefined);
       setNav(page, { loading: false });
@@ -961,12 +965,51 @@ export class BrowserService extends EventEmitter {
     this.armBrowserIdle();
   }
 
+  /** A crashed page stays a frozen picture: reopen it once; if that one crashes too, say so and wait to be asked. */
+  private async onPageCrashed(sessionId: string, page: Page): Promise<void> {
+    const e = this.sessions.get(sessionId);
+    if (!e) return;
+    e.dialog?.page === page && e.dialog.settle(false);
+    if (reopenedAfterCrash.get(page) === page.url()) {
+      setNav(page, { crashed: true, loading: false });
+      e.notes.push('A tab crashed again. Open the page again to continue.');
+      this.emitState(sessionId);
+      return;
+    }
+    e.notes.push('A tab crashed and was reopened at the same address. Take a new outline before acting.');
+    await this.replacePage(sessionId, page);
+  }
+
+  /** A fresh tab at the same address, in the same place, instead of a dead one. */
+  private async replacePage(sessionId: string, dead: Page): Promise<void> {
+    const e = this.entry(sessionId);
+    const url = dead.url();
+    const before = e.active;
+    const page = await this.newPage(sessionId);
+    reopenedAfterCrash.set(page, url);
+    e.pages = e.pages.filter((p) => p !== page);
+    const at = e.pages.indexOf(dead);
+    e.pages.splice(at < 0 ? e.pages.length : at, 0, page);
+    if (before && before !== dead) { e.active = before; this.retargetWatcher(sessionId); }
+    this.closingPages.add(dead);
+    await dead.close().catch(() => undefined); // benign: a dead tab that will not close is already gone
+    if (!isReopenable(url)) return;
+    setNav(page, { loading: true });
+    this.emitState(sessionId);
+    await page.goto(url, { waitUntil: 'commit', timeout: 20_000 }).catch(() => { setNav(page, { loading: false }); this.emitState(sessionId); });
+  }
+
   /** The conversation's active tab, opening one when `create` and none exists. */
   async activePage(sessionId: string, create: boolean): Promise<Page | null> {
     const e = this.entry(sessionId);
-    if (e.active && !e.active.isClosed()) return e.active;
+    // A crashed tab can't be driven: going somewhere starts a fresh one in its place.
+    const dead = e.active && navInfo.get(e.active)?.crashed ? e.active : null;
+    if (e.active && !e.active.isClosed() && !(create && dead)) return e.active;
     if (!create) return null;
-    return this.newPage(sessionId);
+    const page = await this.newPage(sessionId);
+    // benign: a dead tab that will not close is already gone
+    if (dead) { this.closingPages.add(dead); await dead.close().catch(() => undefined); }
+    return page;
   }
 
   pages(sessionId: string): Page[] { return this.sessions.get(sessionId)?.pages ?? []; }
@@ -1391,8 +1434,11 @@ export function firstLine(err: unknown): string {
 const titleCache = new WeakMap<Page, string>();
 
 /** Per tab: loading, and whether Back / Forward can go anywhere. */
-const navInfo = new WeakMap<Page, { loading: boolean; back: boolean; forward: boolean }>();
-function setNav(p: Page, patch: Partial<{ loading: boolean; back: boolean; forward: boolean }>): void {
+interface NavInfo { loading: boolean; back: boolean; forward: boolean; crashed?: boolean }
+const navInfo = new WeakMap<Page, NavInfo>();
+/** The address a tab was opened at to replace a crashed one: crashing there again is not retried. */
+const reopenedAfterCrash = new WeakMap<Page, string>();
+function setNav(p: Page, patch: Partial<NavInfo>): void {
   navInfo.set(p, { loading: false, back: false, forward: false, ...navInfo.get(p), ...patch });
 }
 /** Ask the page whether its history goes back/forward (the Navigation API;

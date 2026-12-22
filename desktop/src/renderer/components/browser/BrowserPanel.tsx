@@ -717,7 +717,9 @@ export default function BrowserPanel({ sessionId, chatHidden }: {
         {/* A new tab is a white page: say what to do instead (the picture is
             still drawn underneath it, so the stream stays warm). */}
         <div className="relative flex-1 min-h-0 flex flex-col rounded-lg border border-edge bg-panel overflow-hidden shadow-sm">
-          <LivePicture sessionId={sessionId} title={active?.title ?? ''} onPanelKey={onPanelKey} zoom={zoom} onZoom={onZoom} />
+          {active?.crashed
+            ? <ErrorState className="m-3" message="This page crashed." onRetry={() => { void go({ nav: 'reload' }); }} />
+            : <LivePicture sessionId={sessionId} title={active?.title ?? ''} onPanelKey={onPanelKey} zoom={zoom} onZoom={onZoom} />}
           {blank && !active?.loading && (
             <div className="absolute inset-0 flex items-center justify-center bg-panel pointer-events-none">
               <EmptyState message="Type an address or a search above." />

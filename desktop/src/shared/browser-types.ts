@@ -22,6 +22,8 @@ interface BrowserTabInfo {
   index: number; title: string; url: string; active: boolean;
   /** The page is still loading (the panel's Reload becomes Stop). */
   loading: boolean;
+  /** The page's process died twice here: the panel says so in place of the picture. */
+  crashed?: boolean;
   /** Whether Back / Forward have anywhere to go in this tab. */
   canGoBack: boolean; canGoForward: boolean;
 }

@@ -231,6 +231,17 @@ describe('Browser panel', () => {
     expect(box).toHaveValue('https://elsewhere.example/');
   });
 
+  it('says a page crashed, and Try again reloads it', () => {
+    const b = installBrowserBridge();
+    const tab = browserState().tabs[0];
+    setBrowserState(browserState({ tabs: [{ ...tab, crashed: true }] }));
+    render(<BrowserPanel sessionId="s1" />);
+    expect(screen.getByText('This page crashed.')).toBeInTheDocument();
+    expect(screen.queryByRole('img')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(b.bridge.open).toHaveBeenCalledWith({ sessionId: 's1', nav: 'reload' });
+  });
+
   it('says what the browser is doing, in plain words', () => {
     expect(browserStatusWord(null)).toBe('Idle');
     expect(browserStatusWord(browserState({ busy: true }))).toBe('Working');

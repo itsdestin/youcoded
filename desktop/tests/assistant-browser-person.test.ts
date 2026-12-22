@@ -250,6 +250,44 @@ describe('an address the person typed that did not load', () => {
   });
 });
 
+describe('a page that crashes', () => {
+  function withBrowser() {
+    const made = setup();
+    const opened: ReturnType<typeof fakePage>[] = [];
+    (made.service as any).context = { newPage: async () => { const p = fakePage('about:blank'); opened.push(p); return p; }, close: async () => {} };
+    return { ...made, opened };
+  }
+
+  it('is reopened once at its address, then says it crashed', async () => {
+    const { service, page, opened } = withBrowser();
+    page.handlers.crash();
+    await vi.waitFor(() => expect(page.closed).toBe(true));
+    expect(opened[0].goto).toHaveBeenCalledWith('https://shop.example/', expect.anything());
+    expect(service.state('s').tabs).toHaveLength(1);
+    expect(service.state('s').tabs[0].crashed).toBeFalsy();
+
+    opened[0].url = () => 'https://shop.example/';
+    opened[0].handlers.crash();
+    expect(service.state('s').tabs[0].crashed).toBe(true);
+    expect(opened).toHaveLength(1);
+    // Try again (reload) opens a fresh tab in its place.
+    await service.personNav('s', 'reload');
+    expect(opened).toHaveLength(2);
+    expect(opened[1].goto).toHaveBeenCalledWith('https://shop.example/', expect.anything());
+    expect(service.state('s').tabs.map((t) => t.crashed ?? false)).toEqual([false]);
+  });
+
+  it('keeps its place and does not take over from the tab being used', async () => {
+    const { service, page, opened } = withBrowser();
+    const second = fakePage('https://other.example/');
+    (service as any).adopt('s', second);
+    page.handlers.crash();
+    await vi.waitFor(() => expect(page.closed).toBe(true));
+    expect((service as any).sessions.get('s').pages).toEqual([opened[0], second]);
+    expect((service as any).sessions.get('s').active).toBe(second);
+  });
+});
+
 describe('the panel\'s live picture', () => {
   it('can be started again after failing to start', async () => {
     const { service, page } = setup();
