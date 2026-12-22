@@ -1,25 +1,37 @@
 // The pages service: one PagesStore, watchers on every Pages/ folder and one debounced `pages:changed`.
 // Desktop and remote both reach it through getPagesService().
+import { PageChatsStore } from './page-chats-store';
+import { PageVersions } from './page-versions';
+import { recoverSwap } from './sharing/page-swap';
+import { baseDirFor } from './sharing/page-install';
+import { keepChangesDirFor } from './sharing/page-update-chat';
 import path from 'node:path';
+import { promises as fsp } from 'node:fs';
 import chokidar, { type FSWatcher } from 'chokidar';
 import { PagesStore, PAGES_DIR, isUnderPagesDir, type PagesStoreDeps } from './pages-store';
-import { applyScheme, fingerprint, keyPlacement, savedKeyTarget, withApprovedAddress } from './page-connections';
+import { fingerprint, keyPlacement, savedKeyTarget, withApprovedAddress } from './page-connections';
+import { kindOf } from './page-kinds';
+import { decidePageOpen } from '../../shared/page-open-rule';
+import { partsLayout } from './page-connection-fields';
 import { log } from '../logger';
 import { PlaidItemsStore, cleanPlaidRequest, openPlaidLink, parseCredentials, runPlaid } from './plaid';
 import { cleanDeviceAddress } from '../../shared/page-device-address';
 import { setPersonalPagesRoot } from '../claude-code-pages-mcp';
 import { hashHtml, savedKeyId, splitSavedKeyId, type PageApproval } from './connections-store';
 import { PageRateGate, performPageFetch, type PageCredential } from './page-fetch';
-import { PageProgramRunner, hashProgramFile } from './page-program';
+import { PageProgramRunner } from './page-program';
 import { checkDeviceSocketAccess, performPageSocket, type DeviceSocketAccess, type PageSocketContext } from './page-socket';
 import { PageLiveSockets, type LiveWsLike } from './page-live-socket';
 import { PageLiveVideos } from './page-live-video';
+import { PageFiles, type FileLine, type FilesAccess, type PageFilesDeps } from './page-files';
 import type { ExternalChangeEvent } from '../artifacts/project-watcher';
 import type {
-  PageApproveResult, PageConnection, PageFetchRequest, PageFetchResult,
+  PageApproveResult, PageConnection, PageOpenResult, PageFetchRequest, PageFetchResult,
   PageProgramResult, PageRefreshState, PageSummary, PlaidResult, SavedPageKey,
+  PageAssistantChat, PageVersionsAnswer,
 } from '../../shared/pages-types';
 import { MAX_PAGE_PROGRAM_INPUT, PLAID_SERVICE, plaidAddress } from '../../shared/pages-types';
+import { reportFailure } from '../report-failure';
 
 const DEBOUNCE_MS = 300;
 
@@ -48,6 +60,15 @@ export interface PagesServiceDeps extends PagesStoreDeps {
   openExternal?: (url: string) => Promise<void> | void;
   /** Test injection: the time limit on a page's program (production: 120 s, page-program.ts). */
   programTimeoutMs?: number;
+  /** The computer's Open / Save / Choose folder windows and its bin, for a page's files
+   *  (pages-finish step 2). Absent on the headless backend and in tests: a pick then goes
+   *  through YouCoded's own chooser, and remove is refused. */
+  fileDialogs?: Pick<PageFilesDeps, 'showOpen' | 'showSave' | 'showFolder' | 'trash'>;
+  /** Test injection: the home a page's `all` files line is confined to. */
+  filesHome?: string;
+  /** A page is being deleted: delete the automations chosen and unlink the rest (automations-service.ts).
+   *  Absent in tests and until automations start: only the page itself is removed. */
+  automationsForDeletedPage?: (pageId: string, deleteAutomations: string[]) => Promise<void>;
 }
 
 class PagesService {
@@ -69,6 +90,11 @@ class PagesService {
   readonly videos: PageLiveVideos;
   /** Programs a page is running (page-program.ts): tracked per page and per window so closing either stops them. */
   readonly programs: PageProgramRunner;
+  /** A page's file door (page-files.ts): handles per page and window, dropped with either. */
+  readonly files: PageFiles;
+  /** The page's assistant (pages-finish step 3): which chats belong to which page, and the page's versions. */
+  readonly assistantChats: PageChatsStore;
+  readonly versions: PageVersions;
   /** What each page looked like last listing (code stamp + connections), so a
    *  change to either closes that page's live sockets. */
   private readonly seenSignature = new Map<string, string>();
@@ -78,7 +104,14 @@ class PagesService {
 
   constructor(private readonly deps: PagesServiceDeps) {
     this.programs = new PageProgramRunner(deps.programTimeoutMs);
-    this.store = new PagesStore({ ...deps, refreshState: (id) => this.freshness.get(id) });
+    this.store = new PagesStore({
+      ...deps, refreshState: (id) => this.freshness.get(id),
+      // WHY the pinned restore point: it is what a cut-short update rolls back to (page-swap.ts).
+      recoverSwap: deps.recoverSwap ?? ((id, dir) => recoverSwap(dir, (at) => this.versions.restorePinned(id, at))),
+    });
+    // WHY the app's own folder (userData), like the per-device pins fallback: both are about this computer.
+    this.assistantChats = new PageChatsStore(() => path.join(deps.localFallbackDir(), 'page-assistant-chats.json'));
+    this.versions = new PageVersions({ root: () => deps.localFallbackDir(), pageDir: (id) => this.store.pageDir(id) });
     this.plaidItems = deps.plaidItems ?? (deps.connections ? new PlaidItemsStore(deps.connections.userDataDir, deps.connections.secrets) : undefined);
     this.sockets = new PageLiveSockets({
       access: (pageId, url, signal) => this.socketAccess(pageId, url, signal),
@@ -90,6 +123,85 @@ class PagesService {
       gate: this.gate,
       connect: deps.liveSocketConnect,
     });
+    this.files = new PageFiles({
+      ...deps.fileDialogs,
+      access: (pageId) => this.filesAccess(pageId),
+      // A newly remembered file shows in Page settings → Files, so the list goes out again.
+      rememberFile: async (pageKey, lineId, name, filePath) => {
+        const id = (await deps.connections?.rememberFile(pageKey, lineId, name, filePath).catch(() => null)) ?? null; // benign: a file that cannot be remembered is still handed to the page, just not kept for next time
+        if (id) this.schedule();
+        return id;
+      },
+      // YouCoded's own folders: its settings and keys, and every Pages folder it knows.
+      protectedRoots: () => {
+        const personal = deps.personalRoot();
+        return [deps.localFallbackDir(), ...(personal ? [path.join(personal, PAGES_DIR)] : []), ...this.projectWatchers.keys()];
+      },
+      gate: this.gate,
+      home: deps.filesHome,
+    });
+  }
+
+  // ── The page's assistant (pages-finish step 3) ──
+  async assistantChatsOf(id: string): Promise<PageAssistantChat[]> { return this.assistantChats.list(id); }
+  async listVersions(id: string): Promise<PageVersionsAnswer> {
+    if (!(await this.store.pageDir(id))) return { ok: false, message: 'This page is no longer in your library.' };
+    return { ok: true, versions: await this.versions.list(id) };
+  }
+  /** Put a version back; what was there is saved first, labelled with the time it was replaced. */
+  async restoreVersion(id: string, at: number): Promise<PageVersionsAnswer> {
+    const when = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    const r = await this.versions.restore(id, at, `Before putting back a version at ${when}`);
+    if (!r.ok) return r;
+    this.schedule();
+    return { ok: true, versions: await this.versions.list(id) };
+  }
+
+  /** Delete a page for good (Page settings → Delete page; decks step4d Q-deletepage, step4f F-warning).
+   *  Goes: the page's folder, its saved versions, its list of chats, and its approvals, folders and open
+   *  sites (pruned with the list, as for any page that disappears). Each linked automation is deleted when
+   *  it is named in `deleteAutomations`, otherwise only unlinked and it carries on.
+   *  WHY the folder first: if that fails nothing else has been touched and the page is still whole. */
+  async deletePage(id: string, deleteAutomations: string[]): Promise<PageSummary[]> {
+    const dir = await this.store.pageDir(id);
+    // Already gone (its folder removed by hand, or deleted in another window), or a built-in page with no
+    // folder of its own: there is nothing to remove, but automations still linked to it are dealt with.
+    if (!dir) {
+      await this.deps.automationsForDeletedPage?.(id, deleteAutomations).catch((err) => reportFailure({ what: "update a deleted page's automations", cause: err, where: 'Pages' })); // WHY reported: otherwise automations stay linked to a page that is gone, with no trace of why
+      return this.listAndWatch();
+    }
+    // WHY re-checked here: this removes a whole folder, so it must be one directly inside a Pages folder
+    // and nothing else, whatever the id resolved to.
+    if (path.basename(path.dirname(dir)) !== PAGES_DIR) throw new Error('This page’s folder is not where pages are kept, so nothing was deleted.');
+    this.closeLiveFor(id, undefined, 'This page was deleted.');
+    // The bin when this computer has one (a last chance to get it back); otherwise removed outright.
+    const trash = this.deps.fileDialogs?.trash;
+    if (trash) await trash(dir).catch(() => fsp.rm(dir, { recursive: true, force: true }));
+    else await fsp.rm(dir, { recursive: true, force: true });
+    await this.versions.forget(id).catch(() => { /* benign: leftovers are harmless and unreachable */ });
+    await this.assistantChats.forgetPage(id).catch(() => {}); // benign: leftover chat-list rows for a deleted page are unreachable
+    // WHY (code review, finding 9c): a page added again under the same id would inherit the old received copy and a stale
+    // Keep / Put back note. Best effort: leftovers are only disk space.
+    const ud = this.deps.connections?.userDataDir;
+    if (ud) for (const d of [baseDirFor(ud, id), keepChangesDirFor({ userDataDir: () => ud }, id)]) await fsp.rm(d, { recursive: true, force: true }).catch(() => {}); // benign: a leftover folder is only disk space
+    await this.deps.automationsForDeletedPage?.(id, deleteAutomations).catch((err) => log('WARN', 'Pages', 'automations of a deleted page were not updated', { error: String(err) }));
+    const pages = await this.listAndWatch();
+    this.deps.broadcast(pages);
+    return pages;
+  }
+
+  /** The approved files lines of a page, with their folders and remembered files; read
+   *  fresh on every file call, so a removed line or a changed page stops at once. */
+  private async filesAccess(pageId: string): Promise<FilesAccess | null> {
+    const store = this.deps.connections;
+    const info = await this.store.connectionsOf(pageId);
+    const pageKey = await this.store.approvalKeyFor(pageId);
+    if (!store || !info || !pageKey) return null;
+    const records = await this.approvalsInForce(pageId, pageKey).catch(() => ({} as Record<string, PageApproval>));
+    const lines: FileLine[] = info.connections.flatMap((c) => (c.kind === 'files' && records[c.id]?.fingerprint === fingerprint(c)
+      ? [{ id: c.id, level: c.level, access: c.access, ...(c.types ? { types: c.types } : {}) }] : []));
+    const { folders, remembered } = await store.filesFor(pageKey);
+    return { pageKey, lines, folders, remembered, pageDir: await this.store.pageDir(pageId) };
   }
 
   /** Every site that stops a page's sockets stops its videos and programs too. */
@@ -98,6 +210,8 @@ class PagesService {
     this.videos.closeFor(pageId, connectionId, why);
     // A program was allowed for one version of the page.
     this.programs.stopPage(pageId, 'The page changed or an approval changed, so the program was stopped.');
+    // Files picked under the old yes are let go: the page asks for them again.
+    this.files.closePage(pageId);
   }
 
   /** A window or remote client went away: its sockets and videos go with it. */
@@ -105,6 +219,7 @@ class PagesService {
     this.sockets.closeOwner(ownerKey);
     this.videos.closeOwner(ownerKey);
     this.programs.stopOwner(ownerKey);
+    this.files.closeOwner(ownerKey);
   }
 
   /** Safe to call again (the Personal root can appear later). Watches the Personal ROOT, ignoring all but
@@ -205,7 +320,7 @@ class PagesService {
 
   /** Approve every waiting line. Keys are stored BEFORE any approval, so with no keychain nothing is
    *  written rather than a page marked connected with no key. */
-  async approve(id: string, keys: Record<string, string>, opts: { remote: boolean; addresses?: Record<string, string> }): Promise<PageApproveResult> {
+  async approve(id: string, keys: Record<string, string>, opts: { remote: boolean; addresses?: Record<string, string>; folders?: Record<string, string>; ownerKey?: string; acknowledgedPrograms?: string[] }): Promise<PageApproveResult> {
     const store = this.deps.connections;
     if (!store) return { ok: false, message: 'Page connections are not available on this computer.' };
     const info = await this.store.connectionsOf(id);
@@ -213,7 +328,7 @@ class PagesService {
     if (!info || !pageKey) return { ok: false, message: 'This page is no longer in your library.' };
 
     let recorded: Record<string, PageApproval>;
-    try { recorded = await store.approvalsFor(pageKey); }
+    try { recorded = await this.approvalsInForce(id, pageKey); }
     catch (e) { return { ok: false, message: messageOf(e) }; }
     // The address is re-checked here: a crafted message must not record a website.
     const waiting: PageConnection[] = [];
@@ -221,8 +336,8 @@ class PagesService {
     const programHashes = new Map<string, string | null>();
     for (const c of info.connections) {
       if (c.kind !== 'program') continue;
-      const target = await this.store.programTarget(id, c.file);
-      programHashes.set(c.id, target ? await hashProgramFile(target.dir, c.file) : null);
+      // The program SET hash for a page from elsewhere (task 10); the same function the listing and the run use.
+      programHashes.set(c.id, await this.store.programHashFor(id, c.file));
     }
     for (const c of info.connections) {
       const current = recorded[c.id]?.fingerprint === fingerprint(c)
@@ -237,6 +352,18 @@ class PagesService {
       const address = raw === undefined ? c.address : cleanDeviceAddress(raw);
       if (!address) return { ok: false, message: `${String(raw)} is not an address inside your home or Tailscale network, so it cannot be allowed.` };
       waiting.push({ ...c, address });
+    }
+    // Enforced HERE, in main, not in the card (design 3.5): the tick is only a disabled button in the renderer,
+    // and `pages:approve` is open to a phone, so a crafted call could otherwise record a program approval.
+    const waitingPrograms = waiting.filter((c) => c.kind === 'program');
+    if (waitingPrograms.length > 0) {
+      // Rule 2: a phone or remote browser never allows a program, for any page, own or shared.
+      if (opts.remote) return { ok: false, reason: 'PROGRAMS_COMPUTER_ONLY', message: 'A program can only be allowed on the computer running YouCoded. Open this page there.' };
+      // Rule 1: a page that came from someone else needs the acknowledgement for each of its program lines.
+      if ((await this.store.trustOf(id)).foreign) {
+        const acked = new Set(opts.acknowledgedPrograms ?? []);
+        if (!waitingPrograms.every((c) => acked.has(c.id))) return { ok: false, reason: 'ACK_REQUIRED', message: 'Tick the box to say you trust where this page came from before allowing its program.' };
+      }
     }
     if (waiting.length === 0) {
       // Nothing waits, so this dismisses "code changed": fingerprints are untouched, so reach never widens.
@@ -266,36 +393,124 @@ class PagesService {
       if (!reuseSaved && c.kind === 'plaid' && !parseCredentials(typed)) {
         return { ok: false, message: 'Paste both the Plaid client ID and the secret to connect.' };
       }
+      // A recipe's sign-in of several values arrives as one JSON object keyed by
+      // part id (the card builds it); refuse a missing box rather than save a
+      // sign-in that can never work.
+      const parts = c.kind === 'key' ? c.parts : undefined;
+      if (!reuseSaved && parts && !partsComplete(typed, parts)) {
+        return { ok: false, message: `Fill in every box to sign in to ${c.kind === 'key' ? c.service : ''}.` };
+      }
       try {
         if (reuseSaved) {
-          if (!(await store.savedKey(target.service, target.address))) {
+          const saved = await store.savedKey(target.service, target.address);
+          if (!saved) {
             return { ok: false, message: `No ${target.service} key is saved on this computer yet. Add one to let this page use it.` };
           }
+          // A saved sign-in is reused only by a line that places its values the
+          // same way (design review 1, finding 8).
+          if (partsLayout(saved.parts) !== partsLayout(parts)) {
+            return { ok: false, message: `The ${target.service} sign-in saved on this computer was made for a different page. Enter it again for this one.` };
+          }
         } else {
-          await store.saveKey(target.service, target.address, typed, keyPlacement(c));
+          await store.saveKey(target.service, target.address, typed, keyPlacement(c), parts);
         }
       } catch (e) { return { ok: false, message: messageOf(e) }; }
     }
 
+    // A folder line records the folder the person chose on the card, behind the token the
+    // Choose folder window gave THIS window (step 2 design §2). Checked before any approval
+    // is written, so a missing folder leaves nothing half-allowed.
+    const chosenFolders: Record<string, string> = {};
+    for (const c of waiting) {
+      if (c.kind !== 'files' || c.level !== 'folder') continue;
+      const token = opts.folders?.[c.id];
+      const folder = token && opts.ownerKey ? this.files.takeFolderToken(token, opts.ownerKey) : null;
+      if (!folder) return { ok: false, message: 'Choose the folder this page may use, then allow it.' };
+      chosenFolders[c.id] = folder;
+    }
+
     const at = new Date().toISOString();
     const htmlHash = hashHtml(info.html);
+    const foreign = await this.store.followsSomeoneElse(id);
     const fresh: Record<string, PageApproval> = {};
     for (const c of waiting) {
       // '' for session and program lines: they are not keyed to the page's code.
       fresh[c.id] = {
-        fingerprint: fingerprint(c), approvedAt: at, htmlHash: c.kind === 'session' || c.kind === 'program' ? '' : htmlHash,
+        fingerprint: fingerprint(c), approvedAt: at, htmlHash: !foreign && (c.kind === 'session' || c.kind === 'program') ? '' : htmlHash,
         ...(c.kind === 'device' ? { address: c.address } : {}),
         ...(c.kind === 'program' ? { programHash: programHashes.get(c.id) ?? '' } : {}),
       };
     }
-    try { await store.recordApprovals(pageKey, fresh); }
+    try {
+      for (const [connId, folder] of Object.entries(chosenFolders)) await store.setFolder(pageKey, connId, folder);
+      await store.recordApprovals(pageKey, fresh);
+    }
     catch (e) { return { ok: false, message: messageOf(e) }; }
+    // WHY here: a "Create your own" copy of someone else's page stays foreign (acknowledgement, scrubbed environment)
+    // until this first program approval has been recorded; after it the code is the person's own (review 1, finding 2).
+    if (waitingPrograms.length > 0) await this.store.clearForeign(id).catch(() => {}); // benign: a failed clear only keeps the stricter rules on
     // A new approval (maybe a new address or key) is a new yes: sockets opened
     // on the old one close and are asked for again under the new rules.
     this.closeLiveFor(id);
     const pages = await this.listAndWatch();
     await this.pruneAgainst(pages);
     return { ok: true, pages };
+  }
+
+  /**
+   * `pages:open-website` — the person said yes to "Open this website?", or the page
+   * asked for a site it may open without asking (pages-finish step 1). Re-checked here,
+   * whatever the screen decided: http(s) or mailto only, no user name or password in the
+   * address, at most 2,000 characters. `remember` records the site for this page (never
+   * for mailto); `open` is false when the asking screen opens the address itself (a
+   * phone's own browser — it must open on the phone, not on this computer).
+   */
+  async openWebsite(id: string, url: string, remember: boolean, open: boolean): Promise<PageOpenResult> {
+    const decision = decidePageOpen(url, [], [], false);
+    const pageKey = await this.store.approvalKeyFor(id);
+    if (decision.action === 'refuse' || !pageKey) {
+      return { ok: false, message: pageKey ? 'The app does not open that kind of address.' : 'This page is no longer in your library.', pages: await this.listAndWatch() };
+    }
+    if (remember && decision.site && this.deps.connections) {
+      try { await this.deps.connections.addOpenSite(pageKey, decision.site); }
+      catch (e) { return { ok: false, message: messageOf(e), pages: await this.listAndWatch() }; }
+    }
+    if (open) {
+      try { await (this.deps.openExternal ?? openInSystemBrowser)(decision.url); }
+      // The opener's own words: an Android app refuses mailto:, a computer with no
+      // mail program has nothing to open it with. Nothing else is guessed.
+      catch (e) { return { ok: false, message: `The address could not be opened. ${messageOf(e)}`, pages: await this.listAndWatch() }; }
+    }
+    return { ok: true, pages: await this.listAndWatch() };
+  }
+
+  /** `pages:set-folder` — Page settings → Change…: an approved folder line now reaches
+   *  another folder the person chose. Level and access are unchanged, so nothing is asked
+   *  again; files the page held in the old folder are let go. */
+  async setFolder(id: string, connectionId: string, token: string, ownerKey: string): Promise<PageSummary[]> {
+    const pageKey = await this.store.approvalKeyFor(id);
+    const info = await this.store.connectionsOf(id);
+    const line = info?.connections.find((c) => c.id === connectionId);
+    const folder = this.files.takeFolderToken(token, ownerKey);
+    if (pageKey && folder && line?.kind === 'files' && line.level === 'folder' && this.deps.connections) {
+      await this.deps.connections.setFolder(pageKey, connectionId, folder);
+      this.files.closePage(id);
+    }
+    return this.listAndWatch();
+  }
+
+  /** `pages:forget-file` — Page settings → Files: the page must ask for that file again. */
+  async forgetFile(id: string, connectionId: string, fileId: string): Promise<PageSummary[]> {
+    const pageKey = await this.store.approvalKeyFor(id);
+    if (pageKey && this.deps.connections) await this.deps.connections.forgetFile(pageKey, connectionId, fileId).catch(() => { /* benign: already gone */ });
+    return this.listAndWatch();
+  }
+
+  /** `pages:forget-open-site` — links from this page to that site ask again. */
+  async forgetOpenSite(id: string, site: string): Promise<PageSummary[]> {
+    const pageKey = await this.store.approvalKeyFor(id);
+    if (pageKey && this.deps.connections) await this.deps.connections.removeOpenSite(pageKey, site).catch(() => { /* benign: already gone */ });
+    return this.listAndWatch();
   }
 
   /** Stop using one connection. The band goes with it: a time for a page that
@@ -382,6 +597,12 @@ class PagesService {
     }
   }
 
+  /** A page's recorded permissions that still stand (PagesStore.inForce). Every check of an approval reads this. */
+  private async approvalsInForce(id: string, pageKey: string): Promise<Record<string, PageApproval>> {
+    const records = await this.deps.connections!.approvalsFor(pageKey);
+    return this.store.inForceFor(id, records);
+  }
+
   /** Only an approved `program` line whose file still has the approved hash, read fresh. */
   async runProgram(owner: string, id: string, file: string, input: string): Promise<PageProgramResult> {
     if (typeof file !== 'string' || typeof input !== 'string') return { ok: false, reason: 'The program name or its input was not valid.' };
@@ -392,13 +613,15 @@ class PagesService {
     const notAllowed: PageProgramResult = { ok: false, reason: 'This page has not been allowed to run that program.' };
     if (!store || !pageKey || !target) return notAllowed;
     let records: Record<string, PageApproval>;
-    try { records = await store.approvalsFor(pageKey); } catch (e) { return { ok: false, reason: messageOf(e) }; }
+    try { records = await this.approvalsInForce(id, pageKey); } catch (e) { return { ok: false, reason: messageOf(e) }; }
     const record = records[target.line.id];
     if (record?.fingerprint !== fingerprint(target.line)) return notAllowed;
-    const hash = await hashProgramFile(target.dir, file);
+    // WHY programHashFor and not the entry file's hash: for a page from elsewhere a changed HELPER must refuse the run too.
+    const hash = await this.store.programHashFor(id, file);
     if (hash === null) return { ok: false, reason: 'The program file is missing, so it was not run.' };
     if (record.programHash !== hash) return { ok: false, reason: 'The program file has changed since it was allowed, so this page has to ask again before it can run it.' };
-    return this.programs.run(id, owner, target.dir, file, input);
+    // An imported page's program gets a trimmed environment (design 3.5); the person's own pages keep today's.
+    return this.programs.run(id, owner, target.dir, file, input, { scrubEnv: (await this.store.trustOf(id)).foreign });
   }
 
   /** The page was closed or switched: stop what that window started for it. */
@@ -426,7 +649,7 @@ class PagesService {
     const c = info.connections.find((x) => x.kind === 'plaid');
     if (!c || c.kind !== 'plaid') return refuse('This page has no bank connection.');
     let records: Record<string, PageApproval>;
-    try { records = await store.approvalsFor(pageKey); } catch (e) { return refuse(messageOf(e)); }
+    try { records = await this.approvalsInForce(id, pageKey); } catch (e) { return refuse(messageOf(e)); }
     if (records[c.id]?.fingerprint !== fingerprint(c)) return refuse('This page has not been allowed to use your banks yet.');
     const record = await store.savedKey(PLAID_SERVICE, plaidAddress(c.environment));
     const creds = parseCredentials(record ? await store.keyValue(record).catch(() => null) : null);
@@ -479,7 +702,7 @@ class PagesService {
     let approved: Record<string, string> = {};
     let records: Record<string, PageApproval> = {};
     try {
-      records = await store.approvalsFor(pageKey);
+      records = await this.approvalsInForce(id, pageKey);
       approved = Object.fromEntries(Object.entries(records).map(([k, v]) => [k, v.fingerprint]));
     } catch (e) { return { ok: false, refusal: { ok: false, reason: 'not-approved', message: messageOf(e) } }; }
     const connections = info.connections.flatMap((c) => {
@@ -526,38 +749,10 @@ class PagesService {
   }
 
   /** Resolve what this connection sends. Nothing is decrypted until the host
-   *  match and the method check have already passed. */
+   *  match and the method check have already passed. Each kind's own rule
+   *  (page-kinds.ts) decides; app abilities and Plaid hold none for a fetch. */
   private async credentialFor(c: PageConnection): Promise<PageCredential | null> {
-    const store = this.deps.connections;
-    switch (c.kind) {
-      // Plaid keys never go on a page fetch; session, chats and program hold none.
-      case 'public':
-      case 'open':
-      case 'plaid':
-      case 'session':
-      case 'chats':
-      case 'program':
-        return null;
-      case 'device':
-      case 'key': {
-        // A keyed device is a saved key at the ALLOWED address (c.address is
-        // already the approved one by the time the door asks).
-        if (!store || (c.kind === 'device' && !c.needsKey)) return null;
-        const record = await store.savedKey(c.service, c.address);
-        if (!record) return null;
-        const value = await store.keyValue(record).catch(() => null);
-        // The RECORDED placement (what was approved). `secret` is the bare key, so redaction catches it too.
-        return value ? { in: record.in, param: record.param, value: record.in === 'header' ? applyScheme(record.scheme, value) : value, secret: value } : null;
-      }
-      case 'youcoded': {
-        const token = await this.deps.youcodedToken?.();
-        return token ? { in: 'header', param: 'authorization', value: `Bearer ${token}` } : null;
-      }
-      case 'github': {
-        const token = await this.deps.githubToken?.();
-        return token ? { in: 'header', param: 'authorization', value: `token ${token}` } : null;
-      }
-    }
+    return kindOf(c).credential(c, { store: this.deps.connections ?? undefined, youcodedToken: this.deps.youcodedToken, githubToken: this.deps.githubToken });
   }
 
   /**
@@ -602,6 +797,31 @@ class PagesService {
 /** A thrown store failure already carries a sentence the person can act on
  *  (an unreadable file, a busy lock, a computer with no keychain). Never
  *  replace it with a guess — docs/error-message-standards.md. */
+/** True when a typed multi-part sign-in names a usable value for every part:
+ *  a non-empty string of at most 1,000 characters with no line break (it would
+ *  split a header), and no ':' in a Basic user name (it would move the split
+ *  between name and password). Checked here, not only on the card, because the
+ *  card's check is a courtesy and any caller can send this message. */
+function partsComplete(typed: string, parts: ReadonlyArray<{ id: string; in: string }>): boolean {
+  let v: unknown;
+  try { v = JSON.parse(typed); } catch { return false; }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+  const o = v as Record<string, unknown>;
+  return parts.every((p) => {
+    const x = o[p.id];
+    return typeof x === 'string' && x.trim() !== '' && x.length <= 1000 && !/[\r\n]/.test(x) && !(p.in === 'basic-user' && x.includes(':'));
+  });
+}
+
+/** The system browser (or mail program), through the app's one checked door to the OS (safe-open.ts: web and mail
+ *  addresses only), which uses Electron's shell — on the phone's headless backend, the shim that asks the Android app
+ *  (the same route openPlaidLink takes). Loaded on first use so tests never touch it. WHY the door and not
+ *  shell.openExternal: the 2026-10-30 security audit made it the only way main opens an address (safe-open.test.ts). */
+async function openInSystemBrowser(url: string): Promise<void> {
+  const { safeOpenExternal } = await import('../safe-open');
+  if (!(await safeOpenExternal(url))) throw new Error('That address cannot be opened.');
+}
+
 function messageOf(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e);
   return text.trim() || 'The app could not save this approval.';

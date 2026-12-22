@@ -23,10 +23,21 @@ export function createRemotePagesBridge(invoke: Invoke, addListener: Listen, rem
       return () => removeListener('pages:changed', handler);
     },
     // A remote approval may only REUSE a saved key; the host refuses pasted key material.
-    approve: (id: string, keys: Record<string, string>, addresses?: Record<string, string>) => invoke('pages:approve', { id, keys, addresses }),
+    approve: (id: string, keys: Record<string, string>, addresses?: Record<string, string>, folders?: Record<string, string>, acknowledgedPrograms?: string[]) => invoke('pages:approve', { id, keys, addresses, folders, acknowledgedPrograms }),
     removeConnection: (id: string, connectionId: string) => invoke('pages:remove-connection', { id, connectionId }),
+    openWebsite: (id: string, url: string, remember: boolean, open: boolean) => invoke('pages:open-website', { id, url, remember, open }),
+    forgetOpenSite: (id: string, site: string) => invoke('pages:forget-open-site', { id, site }),
+    assistantChats: (id: string) => invoke('pages:assistant-chats', { id }),
+    versions: (id: string) => invoke('pages:versions', { id }),
+    restoreVersion: (id: string, at: number) => invoke('pages:restore-version', { id, at }),
+    // A page's files: the computer does every read and write; a pick or save comes back as an `ask`
+    // for YouCoded's own chooser, whose listing is answered only while that ask waits.
+    files: (id: string, request: any) => invoke('pages:files', { id, request }),
+    forgetFile: (id: string, connectionId: string, fileId: string) => invoke('pages:forget-file', { id, connectionId, fileId }),
+    listFolder: (id: string, ask: string, folder: string) => invoke('pages:list-folder', { id, ask, folder }),
     refresh: (id: string) => invoke('pages:refresh', { id }),
     savedKeys: () => invoke('pages:saved-keys'),
+    deletePage: (id: string, deleteAutomations: string[]) => invoke('pages:delete', { id, deleteAutomations }),
     deleteSavedKey: (service: string, address: string) => invoke('pages:delete-saved-key', { service, address }),
     // Runs on the desktop with its credential; only the redacted answer crosses.
     fetch: (id: string, request: any) => invoke('pages:fetch', { id, request }),
