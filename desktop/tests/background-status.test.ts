@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { backgroundStatus, describeAsk, statusText } from '../src/main/background-status';
+import { backgroundStatus, describeAsk, describeWait, statusText } from '../src/main/background-status';
 import type { SessionSummary } from '../src/shared/session-summary-types';
 
 const sum = (o: Partial<SessionSummary> = {}): SessionSummary =>
@@ -28,6 +28,15 @@ describe('the phone notification counts', () => {
 
   it('a reply with something still running counts as working', () => {
     expect(run({ a: sum({ holding: true }) }).text).toBe('1 working');
+  });
+});
+
+describe('what a waiting conversation wants', () => {
+  it('never says approval when there is nothing to approve', () => {
+    expect(describeWait(undefined, sum({ awaitingCount: 1, haltedCount: 1, note: 'Needs your answer' }))).toBe('Needs your answer');
+    expect(describeWait(undefined, sum({ awaitingCount: 1, haltedCount: 1 }))).toBe('Waiting for you');
+    expect(describeWait(undefined, sum({ awaitingCount: 1 }))).toBe('Waiting for your approval');
+    expect(describeWait({ payload: { tool_name: 'Bash', tool_input: { command: 'ls' } } }, sum({ awaitingCount: 2, haltedCount: 1 }))).toBe('Wants to run: ls');
   });
 });
 

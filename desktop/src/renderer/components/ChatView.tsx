@@ -23,7 +23,7 @@ import { useObservedRef } from '../hooks/use-observed-ref';
 import { useReturnWarm } from '../hooks/use-return-warm';
 import { useEntryFolding } from '../hooks/use-entry-folding';
 import { planFirstDraw, timelineEntryKey } from '../state/first-draw-plan';
-import { setLatestNotify, useNotifyOnScreen, useNotifySeen } from '../state/notify-seen';
+import { markNotifySeen, setLatestNotify, useNotifyOnScreen, useNotifySeen } from '../state/notify-seen';
 import { messageTimeMarks } from '../state/message-time-marks';
 import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { prefersTouchInput } from '../utils/touch-input';
@@ -749,7 +749,15 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
   const showNotifyJump = !!notifyId && !notifySeen && !notifyOnScreen;
   // Publish which call is this session's latest, so its reply knows it may glow
   // (notify-seen.ts useNotifyActive). Null once the person speaks: the glow goes.
-  useEffect(() => { setLatestNotify(sessionId, notifyId); }, [sessionId, notifyId]);
+  // Raised in a chat that is open and in front: born seen, no glow (deck e2-R-9). WHY the ref: opening a chat that already holds one also makes
+  // `notifyId` appear, and that one must glow. Only a chat that was already drawn, with a reply under way, can be watching it arrive.
+  const watchedRef = useRef(false);
+  useEffect(() => {
+    if (notifyId && watchedRef.current && visible && state.isThinking && document.hasFocus()) markNotifySeen(notifyId);
+    setLatestNotify(sessionId, notifyId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- asked once, at the moment it arrives
+  }, [sessionId, notifyId]);
+  useEffect(() => { watchedRef.current = visible && state.timeline.length > 0; });
   // Render-phase mirror so the click handler stays one stable function.
   const notifyJumpRef = useRef({ notifyId, presentation, toolGroups: state.toolGroups, revealAndPin: folding.revealAndPin });
   notifyJumpRef.current = { notifyId, presentation, toolGroups: state.toolGroups, revealAndPin: folding.revealAndPin };

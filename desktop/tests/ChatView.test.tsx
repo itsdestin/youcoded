@@ -44,6 +44,7 @@ vi.mock('../src/renderer/state/ArtifactContext', () => ({
   // ChatView reads the artifact store through narrow selectors (perf, 2026-09-23).
   useArtifactSelector: (select: (s: any) => unknown) => select(mocks.artifact),
   useArtifactDispatch: () => vi.fn(),
+  useArtifactStoreOptional: () => null,
 }));
 
 // jsdom ships no IntersectionObserver; ChatView constructs one for its
@@ -58,6 +59,7 @@ if (typeof (globalThis as any).IntersectionObserver === 'undefined') {
 }
 
 import ChatView from '../src/renderer/components/ChatView';
+import { resetNotifyStoresForTest } from '../src/renderer/state/notify-seen';
 import { ContentFindBar } from '../src/renderer/components/ContentFindBar';
 
 // The chat's Ctrl+F find bar gets its own ROW above the messages, like a
@@ -325,4 +327,26 @@ describe('ChatView window keys reach only the chat on screen', () => {
       add.mockRestore();
     }
   });
+});
+
+describe('a notification that arrives in the chat', () => {
+  const message = { kind: 'user', message: { id: 'u1', role: 'user', content: 'go', timestamp: 1 } };
+  const quiet = mocks.state;
+  let focused = true;
+  beforeEach(() => { cleanup(); resetNotifyStoresForTest(); focused = true; vi.spyOn(document, 'hasFocus').mockImplementation(() => focused); });
+  afterEach(() => { mocks.state = quiet; vi.restoreAllMocks(); });
+  // "Jump to notification" is offered only for one that is new to the person.
+  const isNew = () => screen.queryByText('Jump to notification') !== null;
+  const arrive = (visible: boolean, before: any[] = [message]) => {
+    const at = (o: object) => { mocks.state = { ...quiet, isThinking: true, timeline: before, ...o } as any; };
+    at({});
+    const view = render(<ChatView sessionId="s1" visible={visible} sessionActive model="a" />);
+    at({ timeline: [message], latestNotify: { toolUseId: 'n1', needsAnswer: false } });
+    view.rerender(<ChatView sessionId="s1" visible={visible} sessionActive model="b" />);
+    view.rerender(<ChatView sessionId="s1" visible sessionActive model="c" />);
+  };
+  it('is already seen when the chat is open and in front', () => { arrive(true); expect(isNew()).toBe(false); });
+  it('is new when another chat is open', () => { arrive(false); expect(isNew()).toBe(true); });
+  it('is new when another app is in front', () => { focused = false; arrive(true); expect(isNew()).toBe(true); });
+  it('is new when the chat was only now opened and filled', () => { arrive(true, []); expect(isNew()).toBe(true); });
 });

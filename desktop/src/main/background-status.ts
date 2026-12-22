@@ -17,6 +17,13 @@ export interface BackgroundStatus {
   needs: NeedsYou[];
 }
 
+/** What a waiting conversation wants. WHY not always the ask: a notice in Claude Code's terminal, a failed start, the Browser's card and the
+ *  assistant's own "Needs your answer" (card #232) have none, and "your approval" would be wrong for them. */
+export function describeWait(ask: unknown, summary: SessionSummary | undefined): string {
+  if (ask || !summary?.haltedCount) return describeAsk(ask);
+  return summary.note ?? 'Waiting for you';
+}
+
 /** One short line saying what a permission/question ask wants (the notification body). */
 export function describeAsk(event: unknown): string {
   const payload = (event as { payload?: Record<string, any> } | null)?.payload ?? {};
@@ -85,9 +92,10 @@ export function startBackgroundStatus(opts: BackgroundStatusOptions): Background
   const run = (): void => {
     timer = null;
     if (stopped) return;
+    const summaries = opts.records.summaries();
     const status = backgroundStatus({
-      summaries: opts.records.summaries(), nameOf: opts.nameOf,
-      askTextOf: (id) => describeAsk(opts.records.openAsks(id)[0]),
+      summaries, nameOf: opts.nameOf,
+      askTextOf: (id) => describeWait(opts.records.openAsks(id)[0], summaries[id]),
     });
     const key = JSON.stringify(status);
     if (key === last) return; // nothing a notification shows changed
