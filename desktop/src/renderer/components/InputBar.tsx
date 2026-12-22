@@ -102,6 +102,7 @@ interface Props {
   minimal?: boolean;
   compact?: boolean;                // NEW: hides QuickChips for buddy chat
   view?: ViewMode;                  // Current view mode — forwarded to dispatcher (e.g. /config behaves differently in terminal view)
+  covered?: boolean;                // A full-screen page is over the chat, so this box cannot be seen
   onOpenDrawer?: (searchMode: boolean) => void;
   onCloseDrawer?: () => void;
   onDrawerSearch?: (query: string) => void;
@@ -162,7 +163,7 @@ function fileNameFromPath(p: string): string {
 
 const chipsFor = (paths: string[]): Attachment[] => paths.map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }));
 
-const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, disabled, sendBlocked: externalSendBlocked, minimal, compact, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection }, ref) {
+const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId, disabled, sendBlocked: externalSendBlocked, minimal, compact, view, covered, onOpenDrawer, onCloseDrawer, onDrawerSearch, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, onSendInstead, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection }, ref) {
   const startup = useNativeStartup(provider === 'native' ? sessionId : null);
   const sendBlocked = externalSendBlocked || nativeStartupBlocked(startup);
   const draftAuthority = useRef(createQueueDraft(sessionId));
@@ -204,9 +205,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // Recordings: the mic menu's Attach a recording; chats whose model cannot hear sound also get its written copy when the message goes.
   const { rec, withWrittenCopies, discardRecording } = useComposerRecording({ sessionId, provider, onToast, blocked: voice.phase !== 'idle', addAttachment: (a) => setAttachments((cur) => (cur.some((x) => x.path === a.path) ? cur : [...cur, a])) });
   const recording = rec.phase !== 'idle';
-  // In terminal view on a computer this whole box is off screen (App.tsx), its Stop buttons with it: close the
-  // microphone, keeping what was said. A phone's terminal layout (`minimal`) still shows them.
-  const offScreen = view === 'terminal' && !minimal;
+  // In terminal view on a computer, or under a full-screen page (`covered`), this box is off screen and its Stop
+  // buttons with it: close the microphone, keeping what was said. A phone's terminal layout (`minimal`) still shows them.
+  const offScreen = covered || (view === 'terminal' && !minimal);
   useEffect(() => {
     if (offScreen) { void voice.stop(); void rec.stop(); }
   }, [offScreen]); // eslint-disable-line react-hooks/exhaustive-deps -- once, as the box leaves the screen

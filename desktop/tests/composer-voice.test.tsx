@@ -48,8 +48,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const wrap = (id: string, view: 'chat' | 'terminal' = 'chat') => (
-  <EscCloseProvider><ChatProvider><SkillProvider><InputBar sessionId={id} view={view} provider="native" /></SkillProvider></ChatProvider></EscCloseProvider>
+const wrap = (id: string, view: 'chat' | 'terminal' = 'chat', covered = false) => (
+  <EscCloseProvider><ChatProvider><SkillProvider><InputBar sessionId={id} view={view} covered={covered} provider="native" /></SkillProvider></ChatProvider></EscCloseProvider>
 );
 const box = () => screen.getByRole('textbox') as HTMLTextAreaElement;
 const type = (value: string) => fireEvent.change(box(), { target: { value } });
@@ -111,6 +111,19 @@ describe('switching to the terminal', () => {
     expect(voice.stop).toHaveBeenCalledOnce();
     emit({ type: 'final', text: 'keep this' });
     h.rerender(wrap('voice-term'));
+    expect(box().value).toBe('keep this ');
+  });
+});
+
+describe('a full-screen page over the chat', () => {
+  it('stops listening when it covers the message box, keeping the words', async () => {
+    const h = render(wrap('voice-cover'));
+    await talk();
+    emit({ type: 'partial', committed: 'keep this', tail: '' });
+    h.rerender(wrap('voice-cover', 'chat', true));
+    expect(voice.stop).toHaveBeenCalledOnce();
+    emit({ type: 'final', text: 'keep this' });
+    h.rerender(wrap('voice-cover'));
     expect(box().value).toBe('keep this ');
   });
 });
