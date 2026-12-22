@@ -51,6 +51,30 @@ describe('a refused queue send', () => {
     await vi.waitFor(() => expect(announce).toHaveBeenCalledWith('Your message wasn\'t sent: "report.pdf" is no longer there.'));
   });
 
+  it('a refused retry keeps the saved send id, so the first attempt cannot be delivered twice', async () => {
+    const ids: string[] = [];
+    const answers = [
+      { status: 'unknown', message: 'no answer' },
+      { status: 'rejected', message: 'Conversation queue is still starting.', retryable: true },
+      { status: 'queued' },
+    ];
+    for (let n = 0; n < answers.length; n++) {
+      const restored = vi.fn();
+      window.addEventListener(RESTORE_UNSENT_EVENT, restored);
+      send(async (_s, a) => {
+        if (a.kind === 'identity') return identity;
+        if (a.kind !== 'enqueue') return { status: 'unknown', message: '' };
+        ids.push(a.payload.sendId);
+        return answers[n];
+      });
+      if (n < 2) await vi.waitFor(() => expect(restored).toHaveBeenCalled());
+      else await vi.waitFor(() => expect(allPendingQueueSends()).toHaveLength(0));
+      window.removeEventListener(RESTORE_UNSENT_EVENT, restored);
+    }
+    expect(new Set(ids).size).toBe(1);
+    expect(ids).toHaveLength(3);
+  });
+
   it('an unanswered send stays saved for the later check and draws no second copy', async () => {
     const restored = vi.fn();
     window.addEventListener(RESTORE_UNSENT_EVENT, restored);

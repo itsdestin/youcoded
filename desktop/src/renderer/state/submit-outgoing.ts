@@ -117,6 +117,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     // The same draft resumes its saved send (same sendId: the queue cannot take it twice). A different draft is never held
     // back by an older unconfirmed one; that one is settled by asking the queue once this send is on its way.
     let request=pendingQueueSend(o.sessionId,o.originalText??o.ptyText,o.paths,inFlightQueueSends);
+    const earlier=!!request; // a saved send whose answer never came: the queue may already hold it
     // Drawn at Send, not when Claude Code records the line. Only an idle conversation gets one
     // (a busy one shows the message in the queue strip instead), never a slash command (it may get no echo), and the
     // 'queue' transport keeps the terminal's retry Enter away from it. Confirmed by identity (QUEUE_SYNCED `bound`).
@@ -145,9 +146,12 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     // WHY plain words (the computer's reason goes to the console and its log): a refusal never queued the message; any
     // other answer may have, so the person checks before sending again rather than risking a double.
     console.warn('[queue] send not accepted:', result);
-    // A refusal never queued it, so there is nothing to check later: the box or the bubble below holds the words.
-    if (result.status === 'rejected') { clearPendingQueueSend(o.sessionId,request); saved=false; }
-    throw result.status === 'rejected'
+    // A refused FIRST attempt never queued it, so there is nothing to check later: the box or the bubble below holds the
+    // words. A refused retry says nothing about the first attempt, so its saved id stays: dropping it would let the
+    // next try go out under a new id and arrive twice.
+    const refused = result.status === 'rejected' && (!earlier || !!result.missingFile);
+    if (result.status === 'rejected' && !earlier) { clearPendingQueueSend(o.sessionId,request); saved=false; }
+    throw result.status === 'rejected' && refused
       ? new QueueSendNotice(result.missingFile ? attachmentGone(result.missingFile.split(/[\\/]/).pop()!) : CHAT_COULDNT_TAKE_MESSAGE, false)
       : new QueueSendNotice(MESSAGE_UNSURE, true);
   } catch (error) {
