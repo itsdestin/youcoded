@@ -54,7 +54,8 @@ async function signedIn() {
 }
 
 async function attach(ws: FakeWebSocket) {
-  const file = new File([new Uint8Array(1024)], 'holiday.jpg', { type: 'image/jpeg' });
+  // Big enough that its own time limit is longer than the four minutes below.
+  const file = new File([new Uint8Array(6 * 1024 * 1024)], 'holiday.jpg', { type: 'image/jpeg' });
   const result = (window as any).claude.dialog.saveClipboardImage(file) as Promise<string | undefined>;
   await vi.waitFor(() => expect(ws.frames().some((f) => f.type === 'file:upload')).toBe(true));
   return { result, req: ws.frames().find((f) => f.type === 'file:upload') };
