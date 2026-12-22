@@ -2,30 +2,23 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorState } from '../components/ui';
 import { plainMessage, isUnsupportedHere } from '../utils/ipc-error';
 
-/** One failed save of a small setting, as shown beside its control. */
 interface SaveFailure { message: string; details?: string; retry: () => void }
 
 /**
- * "Couldn't save X" notices for small settings and toggles inside a popup (card #134, Destin's N1: a notice box inside the
- * popup, next to the control). His requirements, which this hook is built around:
- *  - ONLY a real failure: a save that is merely slow shows nothing (no timers here), and a save that resolves `false`, answers
- *    `{ ok:false }` or rejects is the only thing that counts as failed.
- *  - No false alarms from races: a result that arrives after the popup closed (or after the component unmounted) is ignored,
- *    and so is a result for a save that a NEWER save of the same control has already superseded.
- *  - The control snaps back to its true value: `snapBack` runs on a real failure.
- *  - The notice goes away when a later save of that control succeeds, when Try again succeeds, and when the popup closes
- *    (reopening shows none).
- * `open` is whether the popup is showing; a popup that is always mounted passes its open flag.
- */
+* "Couldn't save X" notices for small settings in a popup. Only a real failure (false,
+* `{ok:false}` or a rejection; slow is not) shows one and runs `snapBack`. Results after close
+* or superseded by a newer save of the same control are ignored; a later success or closing
+* clears it. `open` = is the popup showing.
+*/
 export function useSaveNotice(open: boolean) {
   const [failures, setFailures] = useState<Record<string, SaveFailure>>({});
   const generation = useRef(0);
-  /** Per control: the number of the newest save, how many are still running, and how the newest one ended. */
+  /** Per control: newest save number, running count, newest outcome. */
   const seq = useRef<Record<string, number>>({});
   const inFlight = useRef<Record<string, number>>({});
   const newest = useRef<Record<string, { failed: boolean; details: string; unsupported: boolean }>>({});
 
-  // Closing (or reopening) starts a new generation: pending results from the old one are ignored, and no notice survives.
+  // Closing or reopening starts a new generation.
   useEffect(() => {
     generation.current += 1;
     seq.current = {}; inFlight.current = {}; newest.current = {};
@@ -33,8 +26,7 @@ export function useSaveNotice(open: boolean) {
     return () => { generation.current += 1; };
   }, [open]);
 
-  /** Run one save of `key`. `save` resolves false / `{ok:false}` / rejects on failure. `retry` re-does the user's action with the
-   *  control's CURRENT value (the caller reads it fresh; do not capture the value that just failed). */
+  /** One save of `key`. `retry` must read the control's CURRENT value, not capture the failed one. */
   const run = useCallback(async (
     key: string,
     label: string,
@@ -62,10 +54,9 @@ export function useSaveNotice(open: boolean) {
     }
     if (gen !== generation.current) return; // popup closed, or unmounted: nothing to say
     inFlight.current[key] -= 1;
-    // Only the NEWEST save decides what the person sees; an older one just records nothing.
+    // Only the NEWEST save decides.
     if (mine === seq.current[key]) newest.current[key] = { failed, details, unsupported };
-    // Wait until every save of this control has settled, so a late result of an older one can never leave the screen and the
-    // disk disagreeing: whatever ended last, the control then shows the last value known saved unless the newest save worked.
+    // Wait for all saves of this control to settle, so screen and disk cannot end up disagreeing.
     if (inFlight.current[key] > 0) return;
     const outcome = newest.current[key];
     if (!outcome || !outcome.failed) {
@@ -77,7 +68,7 @@ export function useSaveNotice(open: boolean) {
     setFailures((f) => ({ ...f, [key]: { message: `Couldn't save ${label}`, details: outcome.details || undefined, retry } }));
   }, []);
 
-  /** The notice for one control, or null. Try again clears it and re-does the action. */
+  /** The notice for one control, or null. */
   const notice = (key: string, className?: string) => {
     const f = failures[key];
     if (!f) return null;
