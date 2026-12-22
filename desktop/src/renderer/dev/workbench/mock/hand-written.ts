@@ -48,6 +48,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   // Specialists, served as fixtures.
   'specialists.list', 'specialists.getDelegatedModels', 'specialists.setDelegatedModel',
   'specialists.steer', 'specialists.interrupt', 'on.specialistEvent',
+  'specialists.read', 'specialists.save', 'specialists.delete',
   // Voice prompting.
   'voice.status', 'voice.download', 'voice.start', 'voice.stop', 'voice.cancel', 'voice.onEvent',
   'voice.sendAudio', 'voice.micAccess',

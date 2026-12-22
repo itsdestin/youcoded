@@ -11,6 +11,7 @@ import type { NativePermissionMode } from '../../shared/permission-types';
 import { useAgyModeCycle } from './useAgyModeCycle';
 import { usePhoneSessionActions } from './usePhoneSessionActions';
 import { useFirstTimeGate } from '../components/FirstTimeWarning';
+import { usePopupOpen } from './use-esc-close';
 import type { SessionRegistry } from './useSessionRegistry';
 
 export function usePermissionCycling({ sessionId, registry, showBlockedSend, cycleNativeNow, cycleClaudeNow }: {
@@ -79,10 +80,12 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
   }, [gateSkip, cycleClaudeNow, cycleAgyMode, showBlockedSend]);
   cyclePermissionRef.current = cyclePermission;
 
+  const popupOpen = usePopupOpen();
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      // Shift+Tab in a text editor is outdent.
-      if (isTypingTarget(e.target as Element)) return;
+      // Shift+Tab in a text editor is outdent; in a popup it moves back a control, and must not change the mode behind it.
+      // The read-aloud card floats beside the chat for as long as its download runs, so only focus inside it counts.
+      if (isTypingTarget(e.target as Element) || popupOpen({ coveringOnly: true }) || (e.target as Element).closest?.('[role="dialog"]')) return;
       if (e.shiftKey && e.key === 'Tab') {
         e.preventDefault();
         cyclePermissionRef.current?.();
@@ -90,7 +93,7 @@ export function usePermissionCycling({ sessionId, registry, showBlockedSend, cyc
     };
     window.addEventListener('keydown', handler, true);
     return () => window.removeEventListener('keydown', handler, true);
-  }, []);
+  }, [popupOpen]);
 
   const sessionsRef = useRef<any[]>([]);
   sessionsRef.current = registry.get().sessions;

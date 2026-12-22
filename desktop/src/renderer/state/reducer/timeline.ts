@@ -8,7 +8,7 @@ import {
   matchingCompaction,
   replaceTrailingModelMarker,
 } from '../timeline-boundaries';
-import { reconcilePageSources } from '../page-source-anchors';
+import { reconcilePageSources, sealFoldedSources } from '../page-source-anchors';
 import { addTurnUsage, mergeTotals } from '../session-totals';
 import { stopRunningBackground, stopRunningCommands } from '../cc-background';
 import { isCompactCommandEcho, markSeen, endTurn } from './shared';
@@ -133,6 +133,7 @@ export function timelineCases(state: ChatState, action: ChatAction, next: ChatSt
       }
       // Reap on scratch before merging: live tool ids must survive.
       const replayed = scratch.get(action.sessionId)!;
+      sealFoldedSources(replayed, sources.folded);
       const interrupted = action.reconcileInterrupted ? replayed.activeTurnToolIds : new Set(action.reconcileInterruptedToolIds ?? []);
       const endedSess = interrupted.size
         ? { ...replayed, ...endTurn({ ...replayed, activeTurnToolIds: interrupted }, 'Session was interrupted while this was running') }
