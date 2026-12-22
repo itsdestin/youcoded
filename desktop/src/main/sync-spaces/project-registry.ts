@@ -31,6 +31,7 @@ import { mutateFileUnderLock } from '../artifacts/cas-write';
 import { laterOf, isConflictCopyName, extractConflictBase } from '../conversations/store-core';
 import { validateSyncName } from './guards';
 import { PROJECT_DESCRIPTION_MAX } from '../../shared/artifacts/types';
+import { atomicWrite, atomicWriteSync } from '../atomic-write';
 
 export const PROJECT_REGISTRY_SCHEMA = 1;
 
@@ -184,17 +185,8 @@ export async function readProjectRegistry(personalRoot: string): Promise<Project
   return out;
 }
 
-// Monotonic per-process counter so concurrent writes never share a temp path.
-let writeSeq = 0;
-
 function writeAtomic(file: string, entry: ProjectRegistryEntry): void {
-  // Unique tmp per write (review #8): the dev instance and the built app share
-  // ~/YouCoded and can ensureProjectEntry the same new file concurrently; a
-  // shared "<file>.tmp" would let two writers interleave into one temp file.
-  // rename() is atomic, so the target is never seen half-written.
-  const tmp = `${file}.${process.pid}.${writeSeq++}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(entry, null, 2) + '\n');
-  fs.renameSync(tmp, file);
+  atomicWriteSync(file, JSON.stringify(entry, null, 2) + '\n');
 }
 
 /** Create-if-absent an active record (displayName = name). Idempotent: a boot
@@ -316,9 +308,7 @@ export async function markProjectRemoved(personalRoot: string, name: string): Pr
   await fs.promises.mkdir(dir, { recursive: true });
   const file = path.join(dir, `${name}.json`);
   if (await fs.promises.access(file).then(() => true, () => false)) return;
-  const tmp = `${file}.${process.pid}.${writeSeq++}.tmp`;
-  await fs.promises.writeFile(tmp, JSON.stringify({ schemaVersion: PROJECT_REGISTRY_SCHEMA, name, removedAt: Date.now() }, null, 2) + '\n');
-  await fs.promises.rename(tmp, file);
+  await atomicWrite(file, JSON.stringify({ schemaVersion: PROJECT_REGISTRY_SCHEMA, name, removedAt: Date.now() }, null, 2) + '\n');
 }
 
 /** Every project name marked removed (conflict copies included — they carry the same name).

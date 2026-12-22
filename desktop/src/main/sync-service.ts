@@ -14,7 +14,6 @@
  * writers. See docs/superpowers/plans (sync-legacy-demolition).
  *
  * Actual rclone/rsync commands still shell out via child_process.execFile.
- * The bash hooks detect .app-sync-active and skip when the app is running.
  *
  * Design ref: sync-engine-integration plan (Phase 2)
  */
@@ -24,8 +23,8 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { execFile } from 'child_process';
-import { acquireOwnedLock, pidExists, type LockHandle } from './owned-lock';
-import { atomicWrite as atomicWriteAsync } from './atomic-write';
+import { acquireOwnedLock, type LockHandle } from './owned-lock';
+import { atomicWrite } from './atomic-write';
 import { readBackupConfig, updateBackupConfig } from './backup-config';
 import { promisify } from 'util';
 import {
@@ -171,7 +170,6 @@ export class SyncService extends EventEmitter {
   private lock: LockHandle | null = null;
   private skippedSincePath: string;
   private backupLogPath: string;
-  private appSyncMarkerPath: string;
   private syncSpacesStatePath: string;
   private conversationIndexPath: string;
   private pushing = false;
@@ -249,7 +247,6 @@ export class SyncService extends EventEmitter {
     this.lockDir = path.join(this.claudeDir, 'toolkit-state', '.sync-lock');
     this.skippedSincePath = path.join(this.claudeDir, 'toolkit-state', '.sync-skipped-since');
     this.backupLogPath = path.join(this.claudeDir, 'backup.log');
-    this.appSyncMarkerPath = path.join(this.claudeDir, 'toolkit-state', '.app-sync-active');
     // Owned by SpaceManager (sync-spaces/space-manager.ts) — read-only here.
     // Pinned to SpaceManager's default path by sync-service.test.ts (primary-vs-additional section).
     this.syncSpacesStatePath = path.join(this.claudeDir, 'toolkit-state', 'sync-spaces.json');
@@ -260,34 +257,12 @@ export class SyncService extends EventEmitter {
   // Lifecycle
   // =========================================================================
 
-  /** Start the sync service: write the .app-sync-active marker, run the
-   *  launch-time health check, and start the hourly daily-snapshot poll. The
+  /** Start the sync service: run the launch-time health check and start the hourly daily-snapshot poll. The
    *  legacy initial PULL (auto-restore) and the aggressive 15-min flat-overwrite
    *  push loop were removed (sync-legacy-demolition); the daily-snapshot poll
    *  below is a lightweight replacement that produces at most one dated
    *  ~/.claude snapshot per UTC day. There is no auto-restore. */
   async start(): Promise<void> {
-    // Self-heal: if a stale marker exists from a previous crash, log and overwrite.
-    // Without this, a crash leaves the marker indefinitely and hooks never sync.
-    try {
-      if (this.fileExists(this.appSyncMarkerPath)) {
-        const stalePid = parseInt(fs.readFileSync(this.appSyncMarkerPath, 'utf8').trim(), 10);
-        if (stalePid > 0 && stalePid !== process.pid && !this.isPidAlive(stalePid)) {
-          // Fix: log at INFO (was WARN).
-          // The SyncPanel log viewer renders WARN entries prominently, making this
-          // benign self-heal look like a persistent error after any system kill.
-          this.logBackup('INFO', `Cleaned stale .app-sync-active marker (PID ${stalePid} is dead — previous crash?)`, 'sync.lifecycle');
-        }
-      }
-    } catch {}
-
-
-    // Write .app-sync-active marker so bash hooks skip sync
-    try {
-      fs.mkdirSync(path.dirname(this.appSyncMarkerPath), { recursive: true });
-      fs.writeFileSync(this.appSyncMarkerPath, String(process.pid));
-    } catch {}
-
     this.logBackup('INFO', 'SyncService started', 'sync.lifecycle');
 
     // Re-home: runHealthCheck used to run at the end of the now-deleted pull()
@@ -328,8 +303,7 @@ export class SyncService extends EventEmitter {
     }, SNAPSHOT_POLL_INTERVAL_MS);
   }
 
-  /** Stop the sync service: clear the daily-snapshot poll, release locks,
-   *  remove marker. */
+  /** Stop the sync service: clear the daily-snapshot poll and release locks. */
   stop(): void {
     if (this.snapshotTimer) {
       clearInterval(this.snapshotTimer);
@@ -347,8 +321,6 @@ export class SyncService extends EventEmitter {
     // Release lock if held (sync: the app is exiting)
     this.releaseLockSync();
 
-    // Remove .app-sync-active marker so hooks resume normal operation
-    try { fs.unlinkSync(this.appSyncMarkerPath); } catch {}
 
     this.logBackup('INFO', 'SyncService stopped', 'sync.lifecycle');
   }
@@ -398,7 +370,7 @@ export class SyncService extends EventEmitter {
     const known = parseInt((await fs.promises.readFile(file, 'utf8').catch(() => '')).trim(), 10);
     if (!isNaN(known)) return known;
     const nowSec = Math.floor(Date.now() / 1000);
-    await atomicWriteAsync(file, String(nowSec)).catch(() => {}); // benign: if it cannot be written the backup just counts from now again next check
+    await atomicWrite(file, String(nowSec)).catch(() => {}); // benign: if it cannot be written the backup just counts from now again next check
     return nowSec;
   }
 
@@ -512,7 +484,7 @@ export class SyncService extends EventEmitter {
     const now = Date.now();
     let since = now;
     try { const t = parseInt(await fs.promises.readFile(this.skippedSincePath, 'utf8'), 10); if (t > 0) since = t; } catch { /* first skip */ }
-    if (since === now) { try { await atomicWriteAsync(this.skippedSincePath, String(now)); } catch { /* best effort */ } }
+    if (since === now) { try { await atomicWrite(this.skippedSincePath, String(now)); } catch { /* best effort */ } }
     if (now - since < BACKUP_SKIPPED_WARN_MS) return;
     await addOrReplaceWarning({
       code: BACKUP_SKIPPED_CODE, level: 'danger',
@@ -529,10 +501,6 @@ export class SyncService extends EventEmitter {
   }
 
   /** Is a process with this number running? WHY not `tasklist`: its English "No tasks" text misread a dead process as alive on other Windows languages. */
-  private isPidAlive(pid: number): boolean {
-    return pidExists(pid);
-  }
-
   // =========================================================================
   // Debounce
   // =========================================================================
@@ -551,9 +519,14 @@ export class SyncService extends EventEmitter {
   }
 
   /** Write current epoch to debounce marker. */
-  private debounceTouch(markerFile: string): void {
-    const epoch = String(Math.floor(Date.now() / 1000));
-    this.atomicWrite(markerFile, epoch);
+  private async debounceTouch(markerFile: string): Promise<void> {
+    await this.writeStamp(markerFile, String(Math.floor(Date.now() / 1000)));
+  }
+
+  /** A stamp that cannot be written is logged, never turned into a failed backup. */
+  private async writeStamp(file: string, content: string): Promise<void> {
+    try { await atomicWrite(file, content); }
+    catch (e) { this.logBackup('WARN', `Could not write ${path.basename(file)}: ${String(e)}`, 'sync.atomicWrite'); }
   }
 
   // =========================================================================
@@ -632,55 +605,9 @@ export class SyncService extends EventEmitter {
   // File Helpers
   // =========================================================================
 
-  // `throwOnError`: callers that will WRITE the file back must tell "missing" (ENOENT) from "unreadable" — see readConfigStrict.
-  private readJson(filePath: string, throwOnError = false): any {
-    try {
-      const raw = fs.readFileSync(filePath, 'utf8');
-      // A zero-byte or blank file is "empty, first run" — the same rule every reader of config.json follows (review F3);
-      // only a NON-empty file that fails to parse is "damaged".
-      if (throwOnError && !raw.trim()) return {};
-      return JSON.parse(raw);
-    } catch (e) {
-      if (throwOnError) throw e;
-      return null;
-    }
-  }
-
-  /** Atomic write via same-directory temp file + rename.
-   *  Retries on EPERM/EACCES (Windows file locking) before falling back
-   *  to direct overwrite. Cleans up the temp file on all paths. */
-  private atomicWrite(target: string, content: string): void {
-    const tmp = `${target}.tmp.${process.pid}`;
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    fs.writeFileSync(tmp, content);
-
-    // Retry rename up to 3 times — Windows file locks cause transient EPERM
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        fs.renameSync(tmp, target);
-        return; // Success
-      } catch (e: any) {
-        if (e.code !== 'EPERM' && e.code !== 'EACCES') {
-          // Non-locking error — clean up and rethrow
-          try { fs.unlinkSync(tmp); } catch {}
-          throw e;
-        }
-        if (attempt < 2) {
-          // Brief pause to let the other process release the handle
-          const waitMs = 100 * (attempt + 1);
-          const start = Date.now();
-          while (Date.now() - start < waitMs) { /* busy-wait in sync context */ }
-        }
-      }
-    }
-
-    // All retries exhausted — fall back to direct overwrite (non-atomic but data-preserving)
-    this.logBackup('WARN', `Atomic rename failed for ${path.basename(target)}, falling back to direct write`, 'sync.atomicWrite');
-    try {
-      fs.writeFileSync(target, content);
-    } finally {
-      try { fs.unlinkSync(tmp); } catch {}
-    }
+  private readJson(filePath: string): any {
+    try { return JSON.parse(fs.readFileSync(filePath, 'utf8')); }
+    catch { return null; }
   }
 
   private dirExists(p: string): boolean {
@@ -1137,7 +1064,7 @@ export class SyncService extends EventEmitter {
 
             // Write per-backend marker for individual status tracking
             // WHY only on success (D-19): a failed upload used to stamp this too, so the row read "backed up just now".
-            if (backendErrors === 0) { this.debounceTouch(this.perBackendMarkerPath(instance.id)); this.lastFailedAt.delete(instance.id); }
+            if (backendErrors === 0) { await this.debounceTouch(this.perBackendMarkerPath(instance.id)); this.lastFailedAt.delete(instance.id); }
             else this.lastFailedAt.set(instance.id, Date.now());
             // pushDrive/pushiCloud handle their own warning clear on success
           } catch (e) {
@@ -1162,11 +1089,8 @@ export class SyncService extends EventEmitter {
         // (rclone missing / network down) leaves the marker unwritten so the next
         // hourly-poll push retries the same day rather than silently burning it. rclone
         // copy/copyto skip unchanged files, so a retry after partial success is cheap.
-        // Best-effort write like daily-backup's marker — a read-only ~/.claude must
-        // not fail the whole push.
         if (shouldStampDailyMarker(snapshot.due, !opts?.backendId, snapshotOutcomes)) {
-          try { fs.writeFileSync(this.snapshotMarkerPath, snapshot.dated); }
-          catch (e) { this.logBackup('WARN', `Could not write snapshot marker: ${String(e)}`, 'sync.push'); }
+          await this.writeStamp(this.snapshotMarkerPath, snapshot.dated);
         }
 
         // Write backup-meta.json on success
@@ -1178,8 +1102,8 @@ export class SyncService extends EventEmitter {
         // this cycle" and feeds only the "Last backed up" time. The 24-hour "Extra backups are stale" warning does NOT read
         // it: it reads each backup's OWN success marker (written above only when that backup had 0 errors), so one healthy
         // backup can never hide another that keeps failing.
-        this.debounceTouch(this.attemptMarkerPath);
-        if (snapshotOutcomes.some(Boolean)) this.debounceTouch(this.syncMarkerPath);
+        await this.debounceTouch(this.attemptMarkerPath);
+        if (snapshotOutcomes.some(Boolean)) await this.debounceTouch(this.syncMarkerPath);
 
         this.emit('push-complete', { errors: totalErrors });
         return { success: totalErrors === 0, errors: totalErrors, backends: pushedIds };
@@ -1478,7 +1402,7 @@ export class SyncService extends EventEmitter {
       platform: process.platform,
     };
 
-    this.atomicWrite(path.join(this.claudeDir, 'backup-meta.json'), JSON.stringify(meta, null, 2));
+    await this.writeStamp(path.join(this.claudeDir, 'backup-meta.json'), JSON.stringify(meta, null, 2));
   }
 
 }

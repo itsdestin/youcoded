@@ -4,7 +4,8 @@ import type { ConversationRecord } from '../conversations/store-core';
 import { containedTranscriptPath } from '../conversations/transcript-path';
 import { laneMatches } from '../conversations/lane-guards';
 import { buildMetaFile } from './meta-builder';
-import { acquireBuildLock, atomicWriteFileSync, chatsearchDir, metaPath, refreshTurns } from './index-store';
+import { acquireBuildLock, chatsearchDir, metaPath, refreshTurns } from './index-store';
+import { atomicWrite } from '../atomic-write';
 
 interface LaneInput {
   provider: string;
@@ -63,7 +64,7 @@ export async function refreshChatsearchIndex(input: RefreshInput): Promise<boole
       // an empty store from an unreadable/unmounted sync space. Stale is repairable.
       const target = metaPath(dir, lane.provider);
       if (Object.keys(meta.conversations).length === 0 && hasNonEmptyMeta(target)) continue;
-      atomicWriteFileSync(target, JSON.stringify(meta, null, 2));
+      await atomicWrite(target, JSON.stringify(meta, null, 2));
     }
     return true;
   } finally { release(); }

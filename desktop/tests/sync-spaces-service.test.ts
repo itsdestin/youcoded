@@ -59,6 +59,7 @@ const h = vi.hoisted(() => {
     ensureEntry: vi.fn(),
     setDisplay: vi.fn(),
     setStopped: vi.fn(),
+    stopFails: false,
     removedMarks: [] as string[],
     markFails: false,
     remotes: {} as Record<string, string>,
@@ -120,7 +121,7 @@ vi.mock('../src/main/sync-spaces/project-registry', () => ({
   readProjectRegistry: async () => h.registry,
   ensureProjectEntry: (_root: string, input: any) => { h.ensureEntry(input); },
   setProjectDisplayName: async (_r: string, name: string, repo: string, dn: string) => { h.setDisplay({ name, repo, dn }); },
-  setProjectStopped: async (_r: string, name: string, repo: string) => { h.setStopped({ name, repo }); },
+  setProjectStopped: async (_r: string, name: string, repo: string) => { if (h.stopFails) throw new Error('EIO'); h.setStopped({ name, repo }); },
   markProjectRemoved: async (_r: string, name: string) => { if (h.markFails) throw new Error('EIO'); h.removedMarks.push(name); },
   readRemovedProjects: async () => { const marks = new Set(h.removedMarks); await h.readGate?.(); return marks; },
 }));
@@ -676,6 +677,39 @@ describe('sync-spaces service transition serialization', () => {
     expect(h.setStopped).toHaveBeenCalledWith(expect.objectContaining({ name: 'app' }));
     expect(engine.removed).toContain('project:app'); // detached, folder kept
     expect(h.engines[0].synced).toContain('personal'); // pushed
+  });
+
+  it('stopping a project refuses a name sync cannot use, and reports a record that cannot be written', async () => {
+    h.autoAddSpace = true; h.projects = ['app'];
+    const svc = await freshService();
+    await svc.syncSpacesEnable(true);
+    h.setStopped.mockClear();
+    expect((await svc.syncSpacesStopProject('../escape')).ok).toBe(false);
+    expect(h.setStopped).not.toHaveBeenCalled();
+    h.stopFails = true;
+    try {
+      expect((await svc.syncSpacesStopProject('app')).ok).toBe(false);
+      expect(h.engines[0].removed).toEqual([]); // nothing detached when nothing was recorded
+    } finally { h.stopFails = false; }
+  });
+
+  it('turning sync on before it has started fails with a readable reason', async () => {
+    vi.resetModules();
+    const svc = await import('../src/main/sync-spaces/service');
+    await expect(svc.syncSpacesEnable(true)).rejects.toThrow('still starting up');
+  });
+
+  it('a new project whose online copy cannot be set up is created, and the reason is logged', async () => {
+    h.autoAddSpace = true;
+    vi.resetModules();
+    h.engines.length = 0;
+    const svc = await import('../src/main/sync-spaces/service');
+    const lines: string[] = [];
+    await svc.startSyncSpaces(async () => [], (m) => lines.push(m));
+    await svc.syncSpacesEnable(true);
+    h.ensureRemoteFails = true;
+    expect((await svc.syncSpacesCreateProject('fresh')).ok).toBe(true);
+    expect(lines.join('\n')).toContain('gh not signed in');
   });
 
   it('syncSpacesRemoveProject stops it everywhere, marks it removed, and keeps the folder', async () => {
