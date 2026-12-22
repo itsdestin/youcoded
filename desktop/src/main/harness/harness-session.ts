@@ -41,7 +41,7 @@ import type { PermissionDecision, PermissionRule } from '../../shared/permission
 import { adminRuleFor } from '../../shared/admin-approval';
 import { applyAdminApproval } from './admin-approval';
 import { bashGrantOptions, type GrantScope } from '../../shared/bash-grant-shapes';
-import { folderRulesFor, isFileEditTool } from '../../shared/edit-grants';
+import { folderRulesFor, isFileEditTool, permissionToolName } from '../../shared/edit-grants';
 import { getShell } from './tools/bash';
 import type { NativeTool, ServedRead, ToolContext, ToolResultPayload, ToolServices } from './tools/types';
 import { canonicalize, checkPathGuard, workspaceMatchFor } from './tools/guards';
@@ -98,6 +98,7 @@ export function rememberedRulesFor(
   cwd?: string,
   opts: { chains?: boolean } = {},
 ): PermissionRule[] {
+  toolName = permissionToolName(toolName);
   if (toolName === 'Bash' && typeof subject === 'string') {
     // Not trimmed: the exact rule must equal what the engine compares.
     const options = bashGrantOptions(subject, opts);
@@ -1662,7 +1663,7 @@ export class HarnessSession extends EventEmitter {
               started.set(j, startTool(step.toolCalls[j]));
             }
           }
-          if ((call.toolName === 'Write' || call.toolName === 'Edit') &&
+          if (isFileEditTool(call.toolName) &&
               !this.interrupted && !this.abort.signal.aborted) {
             const newlyRelevant = this.pendingPathTriggers([call]);
             if (newlyRelevant.length) {
@@ -2102,7 +2103,7 @@ export class HarnessSession extends EventEmitter {
           // WHY: this grant removes only the outside-folder toll. The normal
           // permission decision still runs, and credential denies ran above.
           externalAsk = !(this.externalEditsAllowed && !this.opts.isSpecialistChild
-            && (call.toolName === 'Write' || call.toolName === 'Edit'));
+            && isFileEditTool(call.toolName));
         }
       }
     }
@@ -2144,7 +2145,7 @@ export class HarnessSession extends EventEmitter {
       ? { action: 'allow', denyListed: false } : decidedBase;
     let skipUpfrontAdminPassword = isAdmin && (this.adminCommandsAllowed || configuredBase.passwordlessAdminAllowed === true);
     const configured = isAdmin ? applyAdminApproval(configuredBase, subject!, skipUpfrontAdminPassword, judged?.work) : configuredBase;
-    const floorStop: FloorStop | undefined = isAdmin && !skipUpfrontAdminPassword ? 'admin' : (judged ? judged.floor : protectedConfigStop(call.toolName, subject, this.opts.cwd, false)); // saved permissions/hooks always ask (tools/protected-config.ts)
+    const floorStop: FloorStop | undefined = isAdmin && !skipUpfrontAdminPassword ? 'admin' : (judged ? judged.floor : protectedConfigStop(permissionToolName(call.toolName), subject, this.opts.cwd, false)); // saved permissions/hooks always ask (tools/protected-config.ts)
     if (floorStop) log('INFO', 'HarnessSession', 'a floor below the permission rules forced an ask', { sessionId: this.opts.sessionId, floor: floorStop });
     // denyListed: true so Full auto shows its stop band (worded per floorStop —
     // deny-list-copy.ts) like any deny-list stop, instead of silently running.
@@ -2164,7 +2165,7 @@ export class HarnessSession extends EventEmitter {
     // Q-2: the person already said "for this conversation" to file edits. Only an ordinary ask is softened: a deny, a
     // deny-list stop and every forced ask (outside the project, secrets floor, saved-permissions floor) still happen.
     const editsPreApproved = decision.action === 'ask' && !decision.denyListed && !forcedAsk && this.editsAllowedForChat
-      && !this.opts.isSpecialistChild && (call.toolName === 'Write' || call.toolName === 'Edit');
+      && !this.opts.isSpecialistChild && isFileEditTool(call.toolName);
     // Set below when the person's Always allow saves a one-website download rule (see 4b).
     let ask_savedDownloadHost: string | undefined;
     if (decision.action === 'ask' && !editsPreApproved) {
@@ -2189,9 +2190,9 @@ export class HarnessSession extends EventEmitter {
       // WHY: only the specific outside-file ask can authorize this memory-only
       // exception. Child sessions never inherit it, even when sharing a parent.
       if (externalAsk && !this.opts.isSpecialistChild && d.allowExternalEditsForSession === true
-        && (call.toolName === 'Write' || call.toolName === 'Edit')) this.externalEditsAllowed = true;
+        && isFileEditTool(call.toolName)) this.externalEditsAllowed = true;
       if (d.allowEditsForChat === true && !externalAsk && !floorStop && !this.opts.isSpecialistChild
-        && (call.toolName === 'Write' || call.toolName === 'Edit')) this.editsAllowedForChat = true;
+        && isFileEditTool(call.toolName)) this.editsAllowedForChat = true;
       // The comment-tool counterpart: main assistant only.
       if (externalAsk && commentsReach.kind === 'outside' && !this.opts.isSpecialistChild
         && d.allowOutsideCommentsForSession === true) this.outsideCommentsAllowed = true;
