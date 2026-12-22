@@ -9,7 +9,6 @@ import { tokenDeltas } from '../../../tests/helpers/markdown-stream-corpus';
 import { budgetCpuPerTest, CPU_BOUND_WALL_LIMIT_MS } from '../../../tests/helpers/cpu-budget';
 
 // Every source string handed to react-markdown, so the cost pins count real parse passes.
-// (Split out of MarkdownContent.test.tsx, which is at its line budget.)
 const markdownRenders = vi.hoisted(() => [] as string[]);
 vi.mock('react-markdown', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-markdown')>();
@@ -38,15 +37,17 @@ vi.mock('remark-parse', async (importOriginal) => {
 });
 afterEach(cleanup);
 
-// CPU each test here may use. WHY its own number, not the shared 30 s (measured 2026-10-29): these redraw a 70-100 item
-// list after every word and compare it with a full redraw, so the heaviest — "mounts in the middle of the list" — used
-// 18.5 s of CPU alone at load 7 on 32 threads, and 30.9 s inside verify.sh at load 19-28, failing a budget that was set
-// when the group used 1.5-3 s. Contention inflates a process's CPU 2-4× (tests/helpers/cpu-budget.ts), so 60 s holds a
-// correct run on a busy machine; the regression this guards — a per-character cost turning per-message — costs minutes.
-const LONG_LIST_STREAM_CPU_BUDGET_MS = 60_000;
+// The first words one at a time, then seven at a time: every kind of cut is still drawn, at a fraction of the
+// redraws. Seven shares no factor with an item's length, so the cuts keep moving through the items.
+const steps = (text: string): string[] => {
+  const words = tokenDeltas(text);
+  const out = words.slice(0, 40);
+  for (let i = 40; i < words.length; i += 7) out.push(words.slice(i, i + 7).join(''));
+  return out;
+};
 
 describe('MarkdownContent while a long list streams in', { timeout: CPU_BOUND_WALL_LIMIT_MS }, () => {
-  budgetCpuPerTest(LONG_LIST_STREAM_CPU_BUDGET_MS);
+  budgetCpuPerTest();
   const Bubble = ({ md, incremental, live = incremental }: { md: string; incremental?: boolean; live?: boolean }) => (
     <SessionRefsEnabled.Provider value={true}>
       <MarkdownContent content={md} sessionId="s1" incremental={incremental} live={live} />
@@ -78,10 +79,8 @@ describe('MarkdownContent while a long list streams in', { timeout: CPU_BOUND_WA
     return costs;
   };
 
-  // The perf-lab "pathlist-stream" class (2026-10-22): a 2000-5000 item list with no blank line is ONE piece,
-  // so every word re-parsed the whole list and the thread was busy 28-38 s of a 45 s reply. Finished items
-  // are now drawn once in chunks of 20 while the reply streams. Pinned by COUNTING the characters handed to
-  // the parser per word (not milliseconds), and by comparing the page with the whole-message render.
+  // A list with no blank line is ONE piece to the parser, so without chunking every word re-parses all of it.
+  // Checked by counting the characters parsed per word, not by time.
   describe('one very long tight list that is still being typed', () => {
     const item = (i: number) => `- path ${i}: /home/user/project/src/module${i}/file${i}.ts and **bold** \`code\` [l](https://e.com/${i})`;
     const listMd = (n: number) => `Here are the files:\n\n${lines(n, item)}\n`;
@@ -103,15 +102,15 @@ describe('MarkdownContent while a long list streams in', { timeout: CPU_BOUND_WA
 
     it('draws the same page as the whole message after every word, from a short list to a long one', () => {
       const live = render(<Bubble md="Here" incremental />);
-      // Review 2026-10-22: 25 + 25 items (was 30 + 30). Still past two chunk freezes (40+ items), about 40% less CPU.
+      // 25 + 25 items: past two chunk freezes (40+ items).
       let md = listMd(25);
       live.rerender(<Bubble md={md} incremental />);
       const whole = render(<></>);
-      const deltas = tokenDeltas(lines(25, (i) => item(i + 25)) + '\n- tail');
+      const deltas = steps(lines(25, (i) => item(i + 25)) + '\n- tail');
       deltas.forEach((d, i) => {
         md += d;
         live.rerender(<Bubble md={md} incremental />);
-        if (i % 40 === 0 || i === deltas.length - 1) {
+        if (i % 20 === 0 || i === deltas.length - 1) {
           whole.rerender(<Bubble key={i} md={md} />);
           expect(canonical(live.container), `after word ${i}`).toBe(canonical(whole.container));
         }
@@ -128,7 +127,7 @@ describe('MarkdownContent while a long list streams in', { timeout: CPU_BOUND_WA
       const ol = live.container.querySelector('ol')!;
       let md = md0;
       const whole = render(<></>);
-      for (const d of tokenDeltas(lines(60, (i) => num(i + 45)) + '\n')) {
+      for (const d of steps(lines(60, (i) => num(i + 45)) + '\n')) {
         md += d;
         live.rerender(<Bubble md={md} incremental />);
       }
@@ -147,11 +146,11 @@ describe('MarkdownContent while a long list streams in', { timeout: CPU_BOUND_WA
       const live = render(<Bubble md="Intro" incremental />);
       live.rerender(<Bubble md={md0} incremental />);
       let md = md0;
-      const deltas = tokenDeltas(lines(14, (i) => rows(i + 60)) + '\n- last item still being typed');
+      const deltas = steps(lines(14, (i) => rows(i + 60)) + '\n- last item still being typed');
       deltas.forEach((d, i) => {
         md += d;
         live.rerender(<Bubble md={md} incremental />);
-        if (i % 25 === 0 || i === deltas.length - 1) expect(canonical(live.container)).toBe(wholeHtml(md));
+        if (i % 12 === 0 || i === deltas.length - 1) expect(canonical(live.container)).toBe(wholeHtml(md));
       });
       live.unmount();
     });
@@ -176,8 +175,25 @@ describe('MarkdownContent while a long list streams in', { timeout: CPU_BOUND_WA
       });
     }
 
+    // The cases above end while the odd line is still in the live tail; here it is old enough to be finished.
+    for (const [name, odd] of [
+      ['another bullet character', '* star item\n'],
+      ['a task item', '- [ ] a task\n'],
+    ] as const) {
+      it(`draws the same page as the whole message with ${name} far above the end`, () => {
+        const live = render(<Bubble md="Here" incremental />);
+        const start = listMd(10);
+        live.rerender(<Bubble md={start} incremental />);
+        live.rerender(<Bubble md={start + odd} incremental />);
+        const full = start + odd + lines(60, (i) => item(i + 10)) + '\n';
+        live.rerender(<Bubble md={full} incremental />);
+        expect(canonical(live.container)).toBe(wholeHtml(full));
+        live.unmount();
+      });
+    }
+
     // A bubble that MOUNTS part-way through a reply (renderer busy, hidden chat) draws what it was given as
-    // one group with the reply's first paragraphs in front of the list (found by the 5000-item lab rungs).
+    // one group with the reply's first paragraphs in front of the list.
     it('stays bounded and equal to the whole message when the bubble mounts in the middle of the list', () => {
       const mount = `Here are the files:\n\nA second paragraph.\n\n${lines(70, item)}\n`;
       const live = render(<Bubble md={mount} incremental />);
@@ -185,8 +201,8 @@ describe('MarkdownContent while a long list streams in', { timeout: CPU_BOUND_WA
       let md = mount;
       const costs: number[] = [];
       const whole = render(<></>);
-      // Review 2026-10-22: mounts at 70 items and adds 30 (was 100 + 45): still mid-list, past one freeze, ~35% less CPU.
-      const more = tokenDeltas(lines(30, (i) => item(i + 70)) + '\n');
+      // 70 items + 30: still mid-list, past one freeze.
+      const more = steps(lines(30, (i) => item(i + 70)) + '\n');
       more.forEach((d, i) => {
         md += d;
         markdownRenders.length = 0;
@@ -194,7 +210,7 @@ describe('MarkdownContent while a long list streams in', { timeout: CPU_BOUND_WA
         live.rerender(<Bubble md={md} incremental />);
         costs.push(markdownRenders.reduce((n, x) => n + x.length, 0));
         if (i === 0) costs.length = 0; // the update that first splits the message may parse it once
-        if (i % 200 === 0 || i === more.length - 1) {
+        if (i % 60 === 0 || i === more.length - 1) {
           whole.rerender(<Bubble key={i} md={md} />);
           expect(canonical(live.container), `after word ${i}`).toBe(canonical(whole.container));
         }
@@ -206,7 +222,7 @@ describe('MarkdownContent while a long list streams in', { timeout: CPU_BOUND_WA
       live.unmount();
     });
 
-    // Review findings on c9c1328bc: things in FRONT of the list that change how its items read.
+    // Things in FRONT of the list that change how its items read.
     describe('text in front of the list that changes how items are drawn', () => {
       const refItem = (i: number, ref: string) => `- see ${ref} ${i}`;
       const same = (before: string, list: string, streamed = false) => {
@@ -214,7 +230,7 @@ describe('MarkdownContent while a long list streams in', { timeout: CPU_BOUND_WA
         const live = render(<Bubble md="Hi" incremental />);
         if (streamed) {
           let md = '';
-          for (const d of tokenDeltas(full)) { md += d; live.rerender(<Bubble md={md} incremental />); }
+          for (const d of steps(full)) { md += d; live.rerender(<Bubble md={md} incremental />); }
         } else {
           live.rerender(<Bubble md={full} incremental />);
         }
