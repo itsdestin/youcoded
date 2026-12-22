@@ -170,6 +170,11 @@ export const buddyChannels: MainChannelDef[] = [
       }
       const sid = manager().getViewedSession();
       if (sid) win.webContents.send(IPC.SESSION_FOCUS_REQUEST, sid);
+      // A buddy button whose screen only the main window has. Renderer input: only known screens get through.
+      const show = request?.show;
+      if (show === 'resume' || show === 'providers' || show === 'model') {
+        win.webContents.send(IPC.UI_ACTION_RECEIVED, { type: '_BUDDY_SHOW', show, keyBox: request?.keyBox === true, sessionId: sid });
+      }
     },
   }),
   defineChannel({ name: IPC.BUDDY_CAPTURE_DESKTOP, kind: 'handle', desktopOnly: true, handler: () => captureDesktop() }),

@@ -20,6 +20,7 @@ import { useBlockedSend } from '../../hooks/useBlockedSend';
 import { useChatDispatch, useChatStore } from '../../state/chat-context';
 import { createConversationQueueActions } from '../../state/conversation-queue-actions';
 import { showRoutineToast } from '../../state/floating-notices';
+import { takeOpenRouterKeyRequest } from '../../openrouter-key-request';
 import type { SessionChatState } from '../../state/chat-types';
 
 /**
@@ -112,7 +113,15 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     return undefined;
   }, [select]);
   const closeSession = useCallback((id: string) => { void window.claude.session.destroy(id); }, []);
-  const openResume = useCallback(() => { void window.claude.buddy?.openMain?.(); }, []);
+  // These screens exist only in the main window, so the buddy brings it up with that screen open.
+  const openResume = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'resume' }); }, []);
+  const openModelPicker = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'model' }); }, []);
+  const openProviders = useCallback(() => { void window.claude.buddy?.openMain?.({ show: 'providers', keyBox: takeOpenRouterKeyRequest() }); }, []);
+  // "Manage models…" asks by window event.
+  useEffect(() => {
+    window.addEventListener('youcoded:open-model-providers', openProviders);
+    return () => window.removeEventListener('youcoded:open-model-providers', openProviders);
+  }, [openProviders]);
 
   // Escape closes the window unless something inside used it.
   useEffect(() => {
@@ -200,10 +209,12 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
           onCancelQueued={queueActions.cancel}
           onEditQueued={queueActions.edit}
           onSendQueuedNow={queueActions.sendNow}
+          onOpenProviderSettings={openProviders}
+          onSwitchProviders={openModelPicker}
         />
         <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float buddy-chat-bottom">
           {/* An unknown provider reads as Claude Code, so nothing is sent until the chat's own row is in. */}
-          <InputBar ref={inputBarRef} sessionId={viewedSession} compact provider={current?.provider} sendBlocked={!current} onToast={showRoutineToast} onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
+          <InputBar ref={inputBarRef} sessionId={viewedSession} compact provider={current?.provider} sendBlocked={!current} onToast={showRoutineToast} onResumeCommand={openResume} onOpenModelPicker={openModelPicker} onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
         </div>
       </div>
       </CompactSurfaceContext.Provider>

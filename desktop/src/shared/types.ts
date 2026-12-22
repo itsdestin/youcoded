@@ -956,6 +956,13 @@ export interface BuddyShowResult {
 }
 
 /** @public (backend-contract.ts, by import()) */
+/** A screen only the main window has, asked for from a buddy button. */
+export type BuddyScreen = 'resume' | 'providers' | 'model';
+/** `keyBox`: open the OpenRouter key box too ("Paste a new key"). */
+export type BuddyOpenMainRequest = { resume?: string; show?: BuddyScreen; keyBox?: boolean };
+/** What main forwards to the main window for `show`. */
+export type BuddyShowRequest = { type: '_BUDDY_SHOW'; show: BuddyScreen; keyBox?: boolean; sessionId: string | null };
+
 export interface BuddyApi {
   // The Linux/KDE helper. Optional because this screen also runs in remote browsers and Android, where `?.()` should
   // silently do nothing.
@@ -986,7 +993,7 @@ export interface BuddyApi {
    *  through to whatever is behind (Windows/macOS). */
   mascotHit(over: boolean): void;
   /** Restore + focus main; a buddy resume is re-resolved through main's admission flow. */
-  openMain(request?: { resume: string }): Promise<void>;
+  openMain(request?: BuddyOpenMainRequest): Promise<void>;
   /** Hide the buddy for this app run only (preference stays enabled). */
   dismiss(): Promise<void>;
   getStatus(): Promise<{ dismissed: boolean; visible: boolean }>;

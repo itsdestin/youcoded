@@ -15,6 +15,7 @@ import { BuddyChat } from '../src/renderer/components/buddy/BuddyChat';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { SkillProvider } from '../src/renderer/state/skill-context';
 import { getFloatingNotices, resetFloatingNotices } from '../src/renderer/state/floating-notices';
+import { requestOpenRouterKeyBox } from '../src/renderer/openrouter-key-request';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
 let send: ReturnType<typeof vi.fn>;
@@ -94,5 +95,29 @@ describe('a queued message in the buddy', () => {
 
     await act(async () => { await seen.chat.onSendQueuedNow('s1', 'q3'); });
     expect(queueSendNow).toHaveBeenCalledWith('s1', 'q3');
+  });
+});
+
+describe('buddy buttons whose screen is in the main window', () => {
+  it('ask the main window to open that screen', async () => {
+    claudeStub({ provider: 'native' });
+    await openBuddy();
+    const openMain = (window as any).claude.buddy.openMain as ReturnType<typeof vi.fn>;
+    act(() => { seen.strip.onOpenResumeBrowser(); });
+    expect(openMain).toHaveBeenLastCalledWith({ show: 'resume' });
+    await typeAndSend('/resume');
+    expect(openMain).toHaveBeenLastCalledWith({ show: 'resume' });
+    act(() => { seen.chat.onSwitchProviders(); });
+    expect(openMain).toHaveBeenLastCalledWith({ show: 'model' });
+    await typeAndSend('/model');
+    expect(openMain).toHaveBeenLastCalledWith({ show: 'model' });
+    act(() => { seen.chat.onOpenProviderSettings(); });
+    expect(openMain).toHaveBeenLastCalledWith({ show: 'providers', keyBox: false });
+    // An error card's "Paste a new key" asks for the key box first; the request must cross to the main window.
+    act(() => { requestOpenRouterKeyBox(); seen.chat.onOpenProviderSettings(); });
+    expect(openMain).toHaveBeenLastCalledWith({ show: 'providers', keyBox: true });
+    openMain.mockClear();
+    act(() => { window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); }); // "Manage models…"
+    expect(openMain).toHaveBeenLastCalledWith({ show: 'providers', keyBox: false });
   });
 });
