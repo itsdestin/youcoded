@@ -27,7 +27,7 @@
        window, which is clear. -->
   <script>
     try {
-      var bootCanvas = localStorage.getItem('youcoded-boot-canvas');
+      var bootCanvas = localStorage.getItem('yc-boot-canvas');
       if (bootCanvas && !/[?&]mode=buddy-/.test(location.search)) document.documentElement.style.setProperty('--canvas', bootCanvas);
     } catch (e) {}
   </script>

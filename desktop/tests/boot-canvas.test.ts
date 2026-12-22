@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { applyThemeToDom } from '../src/renderer/themes/theme-engine';
 
 const html = readFileSync(resolve(__dirname, '../src/renderer/index.html'), 'utf8');
-const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((s) => s.includes('youcoded-boot-canvas'))!;
+const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((s) => s.includes('yc-boot-canvas'))!;
 const boot = (search: string) => new Function('location', script)({ search });
 const painted = () => document.documentElement.style.getPropertyValue('--canvas');
 
@@ -29,7 +29,7 @@ describe('boot canvas colour', () => {
   it('leaves a buddy window clear, and a first launch alone', () => {
     boot('');
     expect(painted()).toBe('');
-    localStorage.setItem('youcoded-boot-canvas', '#123456');
+    localStorage.setItem('yc-boot-canvas', '#123456');
     boot('?mode=buddy-mascot');
     expect(painted()).toBe('');
   });
