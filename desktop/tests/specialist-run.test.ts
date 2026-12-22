@@ -1272,7 +1272,7 @@ describe('background execution + idle-boundary delivery', () => {
     }
 
     const events = collect();
-    (host as any).queueDelivery('root-1');
+    (host as any).deliveries.queueDelivery('root-1');
     await vi.waitFor(() => {
       expect(events.filter((e) => e.data?.injected === 'specialist-report')).toHaveLength(2);
     });
@@ -1602,7 +1602,7 @@ describe('background execution + idle-boundary delivery', () => {
     // No duplicate delivery: a later idle-boundary pass must not re-inject
     // the same report — the fallback entry was consumed on delivery, not
     // left behind for a second pass to find again.
-    (host as any).queueDelivery('root-1');
+    (host as any).deliveries.queueDelivery('root-1');
     // WHY await the kicked pass itself (not one setImmediate): the idle pass
     // runs runTurns, which still writes under .youcoded/sessions. Ending the
     // test while it ran let that write land during teardown's rmSync —
@@ -1651,7 +1651,7 @@ describe('background execution + idle-boundary delivery', () => {
     // throw" shape the WHY comment on the fix names.
     entry.session.runNotice = vi.fn(async () => { enteredNotice = true; await gate; });
 
-    (host as any).queueDelivery('root-1');
+    (host as any).deliveries.queueDelivery('root-1');
     await vi.waitFor(() => expect(enteredNotice).toBe(true));
 
     // destroy() lands WHILE the delivery loop is awaiting runNotice — the
@@ -1699,7 +1699,7 @@ describe('background execution + idle-boundary delivery', () => {
     // produced — this is the exact state fix pass 2 leaves behind when the
     // ledger's completion write didn't land. This test's job is to prove a
     // THROWING ledger (not just an empty one) still lets this lane through.
-    (host as any).inMemoryFallback.set('child-fb', {
+    (host as any).deliveries.inMemoryFallback.set('child-fb', {
       parentId: 'root-1',
       rec: {
         childId: 'child-fb', parentToolCallId: 'tc', agentType: EXPLORER.id, title: 'Test child-fb', workDir: root,
@@ -1708,7 +1708,7 @@ describe('background execution + idle-boundary delivery', () => {
       },
     });
 
-    (host as any).queueDelivery('root-1');
+    (host as any).deliveries.queueDelivery('root-1');
 
     await vi.waitFor(() => {
       expect(events.filter((e) => e.data?.injected === 'specialist-report')).toHaveLength(1);
@@ -1778,7 +1778,7 @@ describe('background execution + idle-boundary delivery', () => {
     // Drive runTurns directly (not via queueDelivery) so its returned promise
     // is the one this test awaits — the same delivery-loop code path, just
     // without the fire-and-forget wrapper that would hide a rejection.
-    (host as any).pendingDeliveryParents.add('root-1');
+    (host as any).deliveries.pendingDeliveryParents.add('root-1');
     const pass = (host as any).runTurns('root-1', entry, async () => {}) as Promise<void>;
     await vi.waitFor(() => expect(enteredNotice).toBe(true));
 
@@ -1807,7 +1807,7 @@ describe('background execution + idle-boundary delivery', () => {
     );
     await host.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
 
-    (host as any).inMemoryFallback.set('child-fb', {
+    (host as any).deliveries.inMemoryFallback.set('child-fb', {
       parentId: 'root-1',
       rec: {
         childId: 'child-fb', parentToolCallId: 'tc', agentType: EXPLORER.id, title: 'Test child-fb', workDir: root,
@@ -1818,7 +1818,7 @@ describe('background execution + idle-boundary delivery', () => {
 
     await host.destroy('root-1');
 
-    const stillHeld = [...(host as any).inMemoryFallback.values()].some((e: any) => e.parentId === 'root-1');
+    const stillHeld = [...(host as any).deliveries.inMemoryFallback.values()].some((e: any) => e.parentId === 'root-1');
     expect(stillHeld).toBe(false);
   });
 
@@ -1842,13 +1842,13 @@ describe('background execution + idle-boundary delivery', () => {
     await host.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
     await host.destroy('root-1'); // parent gone BEFORE the late completion arrives
 
-    (host as any).stashFallbackIfParentAlive('root-1', 'child-late', {
+    (host as any).deliveries.stashFallbackIfParentAlive('root-1', 'child-late', {
       childId: 'child-late', parentToolCallId: 'tc', agentType: EXPLORER.id, title: 'Test child-late', workDir: root,
       description: 'a test brief', background: true, status: 'completed', startedAt: Date.now(), endedAt: Date.now(),
       steps: 1, rawReport: 'REPORT: arrived too late', delivered: false, owner: OWNER, missedSteers: [],
     });
 
-    expect((host as any).inMemoryFallback.has('child-late')).toBe(false);
+    expect((host as any).deliveries.inMemoryFallback.has('child-late')).toBe(false);
   });
 
   it('Fix pass 5: a background report is never delivered twice when runNotice succeeds but the follow-up confirmDelivered write fails', async () => {
@@ -1900,7 +1900,7 @@ describe('background execution + idle-boundary delivery', () => {
     expect(rec.delivered).toBe(false);
 
     // A second delivery pass must NOT re-inject.
-    (host as any).queueDelivery('root-1');
+    (host as any).deliveries.queueDelivery('root-1');
     await (host as any).live.get('root-1').running;
     expect(events.filter((e) => e.data?.injected === 'specialist-report')).toHaveLength(1);
   });
