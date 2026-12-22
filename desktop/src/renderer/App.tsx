@@ -4,6 +4,7 @@
 import { MeshStaleGate } from './components/mesh/mesh-gate';
 import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
 import { withoutSession, pendingModelAfterClose } from './state/closed-session-state';
+import { noteSkipChoice, takeSkipChoice } from './state/skip-choice';
 import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard';
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
@@ -2988,7 +2989,7 @@ function AppInner() {
     else showRoutineToast({ message: text, durationMs: o.durationMs });
   }, []);
   // True only for an acknowledged launch; aborted/failed/stale/model-picker replies keep modal/row UI open.
-  const handleResumeSession = useCallback(async (claudeSessionId: string, projectSlug: string, projectPath: string, resumeModel?: string, resumeDangerous?: boolean, launchInNewWindow?: boolean, provider?: string, nativeBinding?: ModelBinding, savedName?: string, skipChosen?: boolean, recovering = false): Promise<boolean> => {
+  const handleResumeSession = useCallback(async (claudeSessionId: string, projectSlug: string, projectPath: string, resumeModel?: string, resumeDangerous?: boolean, launchInNewWindow?: boolean, provider?: string, nativeBinding?: ModelBinding, savedName?: string, recovering = false): Promise<boolean> => {
     const cwd = projectPath;
 
     // Native-harness resume. Task 6 / Destin's ruling: NEVER auto-launch a
@@ -3001,6 +3002,7 @@ function AppInner() {
       setPendingNativeResume({ claudeSessionId, projectSlug, projectPath, launchInNewWindow, savedName });
       return false; // no claim or handoff while the model picker is open
     }
+    const skipChosen = takeSkipChoice(claudeSessionId); // WHY: only a switch the person set beats the chat's own permission mode (state/skip-choice.ts)
     const epoch = sessionEpochRef.current;
     const resume = (args: ReturnType<typeof buildSessionCreateArgs>) => runLeaseTakeoverGate({
       claudeSessionId,
@@ -3069,7 +3071,7 @@ function AppInner() {
       // WHY stays + Try again (deck row resume-failed): a failed resume is something to act on, so it stays until closed, and
       // Try again runs the very same resume again (same conversation, model, window and name).
       raiseResumeNotice("Couldn't resume this conversation.", { tone: 'error', stay: true,
-        retry: () => { void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, skipChosen, recovering); } });
+        retry: () => { noteSkipChoice(claudeSessionId, skipChosen); void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering); } });
       return null;
     });
     if (provider === 'native') {
@@ -3111,7 +3113,6 @@ function AppInner() {
       cwd,
       runtime: 'claude',
       skipPermissions: resumeDangerous,
-      // WHY: only a switch the person set beats the chat's own mode; main decides the rest (main/carried-start.ts).
       skipPermissionsChosen: skipChosen,
       resumeSessionId: claudeSessionId,
       model: m,
@@ -3145,7 +3146,7 @@ function AppInner() {
     const onResume = (e: Event) => {
       const d = (e as CustomEvent).detail as {
         claudeSessionId?: string; projectSlug?: string; projectPath?: string; provider?: string;
-        model?: string; dangerous?: boolean; binding?: ModelBinding; skipChosen?: boolean;
+        model?: string; dangerous?: boolean; binding?: ModelBinding;
       };
       // The three fields SessionRefActions.requestResume always sends
       // (SessionDrawer's preview header sends the same shape). A detail
@@ -3156,7 +3157,7 @@ function AppInner() {
       // Resume popover (M-header). A search row's own Resume sends none of
       // them, and undefined here is what handleResumeSession already treated
       // as "use the session defaults" — so that path is unchanged.
-      void handleResumeSession(d.claudeSessionId, d.projectSlug, d.projectPath, d.model, d.dangerous, undefined, d.provider, d.binding, undefined, d.skipChosen);
+      void handleResumeSession(d.claudeSessionId, d.projectSlug, d.projectPath, d.model, d.dangerous, undefined, d.provider, d.binding);
     };
     window.addEventListener('youcoded:resume-session', onResume);
     return () => window.removeEventListener('youcoded:resume-session', onResume);
@@ -3774,7 +3775,7 @@ function AppInner() {
         // WHY per session, never the app-wide default: this screen has no Skip permissions
         // switch, so each session returns as it was at close (Destin, 2026-10-23: always-off
         // dropped it), and the default can't turn approvals off unseen on the others.
-        welcomeBackSkipIds.current.has(r.sessionId), false, r.provider, binding, r.name, false, true,
+        welcomeBackSkipIds.current.has(r.sessionId), false, r.provider, binding, r.name, true,
       );
       return ok ? 'launched' : 'failed';
     })).finally(() => { recoveryBatchRef.current = false; });

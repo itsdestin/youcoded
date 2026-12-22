@@ -18,14 +18,13 @@ import type { PastSession } from '../../shared/types';
 import type { ModelBinding } from '../../shared/provider-types';
 import { claudeAliasForModelId } from '../../shared/model-ids';
 import { getCapabilities } from '../platform';
+import { noteSkipChoice } from '../state/skip-choice';
 
 /** App's resume entry point (App.tsx handleResumeSession). `false` = it did not
  *  launch (App has already said why), so the caller stays open for a retry. */
 export type ResumeHandler = (
   sessionId: string, projectSlug: string, projectPath: string, model: string, dangerous: boolean,
   launchInNewWindow?: boolean, provider?: string, nativeBinding?: ModelBinding, savedName?: string,
-  /** Present and true only when the person set the Skip permissions switch for this resume. */
-  skipChosen?: boolean,
 ) => void | boolean | Promise<void | boolean>;
 
 /** The launch choices, held for as long as the host is open — moving between
@@ -34,7 +33,7 @@ export type ResumeHandler = (
 export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?: boolean) {
   const [model, setModel] = useState<string>(defaultModel || 'sonnet');
   const [dangerous, setDangerousRaw] = useState(defaultSkipPermissions || false);
-  // WHY remembered apart from the value: an untouched switch is only the device default and must not override the chat's own permission mode (main/carried-start.ts).
+  // WHY remembered apart from the value: an untouched switch is only the device default and must not override the chat's own permission mode (state/skip-choice.ts).
   const [skipChosen, setSkipChosen] = useState(false);
   // First-time Skip permissions warning (spec §5).
   const { gate, dialog } = useFirstTimeGate('skip-permissions');
@@ -96,10 +95,11 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
    *  row's provider and its picked binding route App down the native path. */
   const resume = async (s: PastSession, onResume: ResumeHandler): Promise<boolean> => {
     setResumingId(s.sessionId);
+    noteSkipChoice(s.sessionId, skipChosen);
     try {
       // WHY: show the selected saved title while backend creation keeps its
       // recognizable placeholder for auto-naming on resume.
-      const result = await onResume(s.sessionId, s.projectSlug, s.projectPath, model, dangerous, newWindow, s.provider, bindingFor(s) ?? undefined, s.name, ...(skipChosen ? [true] as const : []));
+      const result = await onResume(s.sessionId, s.projectSlug, s.projectPath, model, dangerous, newWindow, s.provider, bindingFor(s) ?? undefined, s.name);
       return result !== false; // undefined (non-awaiting wiring) or true → launched
     } finally {
       setResumingId(null);

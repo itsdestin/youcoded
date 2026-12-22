@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ResumeOptionsForm, useResumeOptions } from '../src/renderer/components/ResumeOptions';
+import { takeSkipChoice } from '../src/renderer/state/skip-choice';
 import type { PastSession } from '../src/shared/types';
 import { REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 
@@ -52,10 +53,12 @@ it('says when the person set Skip permissions for this resume, and nothing when 
     </>);
   }
   render(<Choice />);
-  const go = async () => { onResume.mockClear(); fireEvent.click(screen.getByRole('button', { name: 'go' })); await waitFor(() => expect(onResume).toHaveBeenCalled()); return onResume.mock.calls[0]; };
-  expect((await go())[9]).toBeUndefined();
+  const go = async () => { onResume.mockClear(); fireEvent.click(screen.getByRole('button', { name: 'go' })); await waitFor(() => expect(onResume).toHaveBeenCalled()); return takeSkipChoice('saved-id'); };
+  expect(await go()).toBe(false);
   fireEvent.click(screen.getByRole('button', { name: 'switch off' }));
-  expect([(await go())[4], onResume.mock.calls[0][9]]).toEqual([false, true]);
+  expect(await go()).toBe(true);
+  expect(onResume.mock.calls[0][4]).toBe(false);
+  expect(takeSkipChoice('saved-id')).toBe(false);   // read once
   fireEvent.click(screen.getByRole('button', { name: 'another row' }));
-  expect((await go())[9]).toBeUndefined();
+  expect(await go()).toBe(false);
 });

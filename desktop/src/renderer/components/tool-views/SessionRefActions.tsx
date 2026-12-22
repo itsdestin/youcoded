@@ -22,7 +22,7 @@ export function requestPreview(c: Ok): void {
 /** Options the preview header's popover collects before confirming (M-header).
  *  A row's own Resume button passes none, and App then resumes on the defaults
  *  exactly as it did before the popover existed. */
-export interface ResumeOptions { model?: string; dangerous?: boolean; binding?: ModelBinding; skipChosen?: boolean }
+export interface ResumeOptions { model?: string; dangerous?: boolean; binding?: ModelBinding }
 
 export function requestResume(c: Ok, opts?: ResumeOptions): void {
   // App.tsx listens and calls handleResumeSession with exactly these fields;
@@ -30,7 +30,7 @@ export function requestResume(c: Ok, opts?: ResumeOptions): void {
   window.dispatchEvent(new CustomEvent('youcoded:resume-session', {
     detail: {
       claudeSessionId: c.id, projectSlug: c.projectSlug, projectPath: c.projectPath, provider: c.provider,
-      model: opts?.model, dangerous: opts?.dangerous, binding: opts?.binding, skipChosen: opts?.skipChosen,
+      model: opts?.model, dangerous: opts?.dangerous, binding: opts?.binding,
     },
   }));
 }
