@@ -219,7 +219,7 @@ export class ThemeMarketplaceProvider {
       let keptCopy: string | undefined;
       const previous = this.configStore?.getPackage?.(`theme:${slug}`);
       if (previous && fs.existsSync(themeDir)) {
-        if (!previous.filesHash || folderHash(themeDir) !== previous.filesHash) {
+        if (!previous.filesHash || (await folderHash(themeDir)) !== previous.filesHash) {
           // A new name every time: a later update must not overwrite the copy holding the edits.
           const backup = path.join(marketplaceHome(), 'previous', `theme-${slug}-${new Date().toISOString().replace(/[:.]/g, '-')}`);
           await fs.promises.cp(themeDir, backup, { recursive: true });
@@ -257,7 +257,7 @@ export class ThemeMarketplaceProvider {
             // version number) is noticed. Undefined when the store listed no hashes -> stays quiet.
             themeFingerprint: themeFingerprint(entry),
             themeFiles: Object.keys(entry.assetUrls ?? {}),
-            filesHash: folderHash(themeDir) || undefined,
+            filesHash: (await folderHash(themeDir)) || undefined,
             components: [{
               type: 'theme',
               path: themeDir,
@@ -283,7 +283,7 @@ export class ThemeMarketplaceProvider {
     for (const theme of (await this.fetchRegistry()).themes) {
       const pkg = packages[`theme:${theme.slug}`];
       if (!pkg || !(isNewerVersion(pkg.version, theme.version) || themeFilesChanged(pkg.themeFingerprint, themeFingerprint(theme)))) continue;
-      const changed = !!pkg.filesHash && folderHash(path.join(THEMES_DIR, theme.slug)) !== pkg.filesHash;
+      const changed = !!pkg.filesHash && (await folderHash(path.join(THEMES_DIR, theme.slug))) !== pkg.filesHash;
       out.push({ id: theme.slug, name: theme.name, kind: 'theme', ...(changed ? { changed } : {}) });
     }
     return out;
@@ -292,7 +292,7 @@ export class ThemeMarketplaceProvider {
   // Re-downloads over the same folder; the person's config is not touched.
   async updateTheme(slug: string, confirmed?: boolean): Promise<ThemeUpdateResult> {
     const recorded = this.configStore?.getPackage?.(`theme:${slug}`)?.filesHash;
-    if (!confirmed && recorded && folderHash(path.join(THEMES_DIR, slug)) !== recorded) {
+    if (!confirmed && recorded && (await folderHash(path.join(THEMES_DIR, slug))) !== recorded) {
       return { ok: false, needsOk: { id: slug, name: slug, kind: 'theme', changed: true } };
     }
     // Re-install overwrites everything at the same path

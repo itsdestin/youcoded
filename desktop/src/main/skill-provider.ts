@@ -179,17 +179,17 @@ export class LocalSkillProvider {
     for (const [id, pkg] of installed) {
       const entry = index.get(id);
       if (!entry || !hasUpdate(entry, pkg)) continue;
-      out.push(this.needsOk(id, entry) ?? { id, name: entry.displayName, kind: 'skill' });
+      out.push((await this.needsOk(id, entry)) ?? { id, name: entry.displayName, kind: 'skill' });
     }
     return out;
   }
 
   /** Why updating this one needs a yes, or undefined when it does not. */
-  private needsOk(id: string, entry: SkillEntry): ItemUpdate | undefined {
+  private async needsOk(id: string, entry: SkillEntry): Promise<ItemUpdate | undefined> {
     const pkg = this.configStore.getPackages()[id];
     if (!pkg) return undefined;
     const dir = pkg.components.find((c) => c.type === 'plugin')?.path;
-    const changed = !!dir && !!pkg.filesHash && folderHash(dir) !== pkg.filesHash;
+    const changed = !!dir && !!pkg.filesHash && (await folderHash(dir)) !== pkg.filesHash;
     // Nothing recorded (installed before this): we cannot tell what is new, so say all of it once.
     const abilities = abilityList(entry.catalog?.capabilities).filter((a) => !pkg.abilities?.includes(a));
     if (!changed && abilities.length === 0) return undefined;
@@ -325,7 +325,7 @@ export class LocalSkillProvider {
         // The commit actually checked out; the marketplace's update comparison is silent without it.
         ...(result.status === 'installed' && result.commit ? { commit: result.commit } : {}),
         ...(marketplaceEntry.catalog?.sourceTree ? { tree: marketplaceEntry.catalog.sourceTree } : {}),
-        filesHash: folderHash(pluginInstallDir(id)) || undefined,
+        filesHash: (await folderHash(pluginInstallDir(id))) || undefined,
         abilities: abilityList(marketplaceEntry.catalog?.capabilities),
         components: [{
           type: 'plugin',
@@ -431,7 +431,7 @@ export class LocalSkillProvider {
       // WHY stamps only when files were rewritten: otherwise a no-op clears the Update badge.
       this.configStore.updatePackageVersion(id, newVersion || '1.0.0', landedCommit,
         result.status === 'installed' || keptCopy !== undefined || gitUpgradeCommit !== undefined || marketplaceEntry.sourceType === 'local'
-          ? { tree: marketplaceEntry.catalog?.sourceTree, filesHash: folderHash(installDir) || undefined, abilities: abilityList(marketplaceEntry.catalog?.capabilities) }
+          ? { tree: marketplaceEntry.catalog?.sourceTree, filesHash: (await folderHash(installDir)) || undefined, abilities: abilityList(marketplaceEntry.catalog?.capabilities) }
           : {});
       this.installedCache = null;
       this.onCacheInvalidated();
@@ -754,7 +754,7 @@ export class LocalSkillProvider {
     }
 
     // Clear what a kill mid-upgrade left behind. After the dev guard, so a dev launch never changes the real ~/.claude.
-    sweepStaleUpgradeDirs();
+    await sweepStaleUpgradeDirs();
 
     let index = await this.fetchIndex();
     // Once per process, and only the index cache: a built-in id can stay missing for good, and clearing everything
@@ -870,7 +870,7 @@ export class LocalSkillProvider {
 
       // The pin's plugin.json may (rarely) carry no version; only record one we actually read.
       const landed = readPluginVersion(installDir) ?? available;
-      if (landed) this.configStore.updatePackageVersion(id, landed, undefined, { filesHash: folderHash(installDir) || undefined });
+      if (landed) this.configStore.updatePackageVersion(id, landed, undefined, { filesHash: (await folderHash(installDir)) || undefined });
       this.installedCache = null;
       this.onCacheInvalidated();
       out.push({ id, action: 'upgraded', from: installed ?? undefined, to: available ?? undefined });
