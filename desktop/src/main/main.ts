@@ -34,8 +34,7 @@ import { bindApp } from './ipc/app';
 import { bindWindow } from './ipc/window';
 import { pickLiveWindow } from './live-window';
 import { bindDetach } from './ipc/detach';
-import { bindBuddy } from './ipc/buddy';
-import { registerIpcHandlers, cachedBuddyHelperStatus, refreshBuddyHelperStatus, setBuddyHelperLostHandler } from './ipc-handlers';
+import { registerIpcHandlers } from './ipc-handlers';
 import { RemoteServer } from './remote-server';
 import { createRuntime, type NativeRuntime } from './create-runtime';
 import { agyAccountLocked } from './agy/account';
@@ -45,15 +44,13 @@ import { LocalSkillProvider } from './skill-provider';
 import { shouldAutoApprove, shouldAutoApproveDocComment } from './permission-auto-approve';
 import { trackOutsideComments, judgeCommentAsk } from './cc-outside-comments';
 import { getPermissionOverrides, setForgetSessionAttention } from './app-signals';
-import { IPC, type AttentionState, type AttentionSummary, type SessionOwnershipAcquired } from '../shared/types';
-import { VITE_DEV_PORT } from '../shared/ports';
-import { wireDevLoadRecovery } from './dev-load-recovery';
+import { IPC, type SessionOwnershipAcquired } from '../shared/types';
 import { log, rotateLog } from './logger';
 import { applyWindowsUserToolsToEnv, userLocalToolsBinDir } from './prerequisite-installer';
 import { isSmokeTest, reportWhenRendered } from './smoke-probe';
 import { watchDrawingStatus } from './drawing-status';
-import { hangDeps, installCrashDiagnostics, reportPreviousCrashes, wireWindowHangDiagnostics } from './crash-diagnostics';
-import { canDeliverToRenderer, sendToRenderer, wireRendererRecovery } from './renderer-recovery';
+import { hangDeps, installCrashDiagnostics, reportPreviousCrashes } from './crash-diagnostics';
+import { canDeliverToRenderer, sendToRenderer } from './renderer-recovery';
 import { cleanupLegacyYoucodedCore } from './legacy-cleanup';
 import { destroySocialHandlers } from './social-handlers';
 import { setSyncService } from './sync-state';
@@ -62,7 +59,7 @@ import {
   createConversationLeases, createChatGptAuth, createLateFirstRun, startBackgroundServices,
 } from './launch-chores';
 import { registerThemeProtocol } from './theme-protocol';
-import { safeOpenExternal, secureAppWindow } from './window-hardening';
+import { safeOpenExternal } from './window-hardening';
 import { officeIpc } from './ipc/office'; // the table's Office channels reach the modules below through this (ipc/office.ts)
 import { startOffice } from './office/office-boot';
 import { getOfficeSessions, quitOfficeSessions } from './office/office-session-registry';
@@ -73,7 +70,6 @@ import { gatedQuit, onWillQuit, quitAfterTeardown, shutdownStep, requestInstallR
 import { relaunchApp } from './linux-relaunch';
 import { createRestartToUpdate } from './update-restart';
 import { bindUpdateRestart } from './ipc/update';
-import { isAppPageUrl } from './app-navigation';
 import { FirstRunManager, healBackupConfig, type FirstRunNativeDeps } from './first-run';
 import { bindFirstRunManager } from './ipc/first-run';
 // Sign in with ChatGPT (backend design 2026-09-05 §1): the account object is
@@ -108,21 +104,18 @@ import { createWelcomeBackStore, type WelcomeBackStore } from './welcome-back-st
 import { createCloseRequestManager, createUpdatePromptTracker, applyCloseAnswer, UPDATE_REQUEST_KEY } from './close-request-manager';
 import { randomUUID } from 'crypto';
 import { startVoice, shutdownVoiceHandlers } from './voice/voice-handlers';
-import { BuddyWindowManager } from './buddy-window-manager';
-import { createBuddyTray } from './buddy-tray';
-import { BAR_SIZE, MASCOT_SIZE, CHAT_SIZE } from './buddy-bar-geometry';
+import type { BuddyWindowManager } from './buddy-window-manager';
+import { startBuddy } from './buddy-boot';
+import { buildAppWindow, type AppWindowOptions } from './app-window';
+import { createWindowAttention } from './window-attention';
 // The KDE script that lets the buddy move itself on a Wayland desktop, and
 // the lookup that asks KDE how much of the screen the taskbar has taken.
-import { syncHelperOnLaunch } from './kwin-helper';
-import { WorkAreaResolver } from './buddy-work-area';
-import { excludeFromCapture } from './window-exclude-capture';
 import { getUpdateService, peekUpdateService } from './update-service';
 import { startDailyHeartbeat } from './analytics-service';
 import { loadConfigSync, setAppliedAtLaunch, setCachedGpu } from './performance-config';
 import { perfMark, getPerfMarks } from './perf-marks';
 import { startHitchRecorder, traceIpc, hitchLogDisabled, type HitchRecorder, type IpcTrace } from './hitch-recorder';
-import { loadDefaultAppIcon } from './app-icon';
-import { createDebouncedJsonWriter, flushDebouncedJsonWrites } from './debounced-json-writer';
+import { flushDebouncedJsonWrites } from './debounced-json-writer';
 
 // Perf lab instrumentation: perfMark() is a no-op unless YOUCODED_PERF_LOG is
 // set, so these calls cost nothing in a normal launch. The names below are a
@@ -326,10 +319,6 @@ remoteServer.onStatusChange((status) => {
 
 setSyncSpacesWindowBroadcaster(sendSyncEventToWindows); // module load: no sync event can precede it
 
-// Dev server URL — env override wins; otherwise compute from YOUCODED_PORT_OFFSET
-// (via shared/ports.ts) so Vite and main stay in sync without a second env var.
-const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || `http://localhost:${VITE_DEV_PORT}`;
-
 // Dev-profile isolation: any non-empty YOUCODED_PROFILE marks this as a dev
 // instance. userData is named after the profile so concurrent dev instances
 // (e.g. YOUCODED_PROFILE=dev2) don't share state with each other or with the
@@ -348,28 +337,6 @@ if (DEV_PROFILE) {
   app.setPath('userData', path.join(app.getPath('appData'), `youcoded-${DEV_PROFILE}`));
   app.setName(DEV_PROFILE === 'dev' ? 'YouCoded Dev' : `YouCoded Dev (${DEV_PROFILE})`);
 }
-
-// Dev-only window title suffix, so several concurrent dev instances are
-// distinguishable in the OS taskbar / Alt-Tab / window switcher (the app's own
-// titlebar is hidden, but the WM still uses this title). `YOUCODED_DEV_LABEL` is
-// the human-readable descriptor run-dev.sh passes (e.g. "UI Consistency"); with
-// no label we fall back to the profile so a dev window is never just "YouCoded".
-// UNDEFINED in production (neither env var set) — the built app keeps the plain
-// "YouCoded" title from index.html untouched.
-const DEV_LABEL = process.env.YOUCODED_DEV_LABEL?.trim();
-const DEV_WINDOW_TITLE =
-  DEV_LABEL ? `YouCoded - ${DEV_LABEL}`
-  : DEV_PROFILE && DEV_PROFILE !== 'dev' ? `YouCoded Dev (${DEV_PROFILE})`
-  : DEV_PROFILE ? 'YouCoded Dev'
-  : undefined;
-
-// The name a buddy window carries when it is NOT being positioned by rename
-// (i.e. everywhere except native-Wayland Linux with the helper running). It is
-// exactly the title src/renderer/index.html supplies, so freezing the name here
-// changes nothing anybody can see: buddy windows are frameless and kept out of
-// the taskbar, and the only reason to freeze it at all is that the page's own
-// title event would otherwise overwrite a rename mid-drag.
-const BUDDY_WINDOW_TITLE = 'YouCoded';
 
 // Windows AUMID alignment: electron-builder's NSIS installer stamps the Start
 // Menu shortcut with an AppUserModelID derived from `appId`; matching it keeps the
@@ -451,334 +418,20 @@ function registerFirstRunIpc(
   });
 }
 
-// Module-scope attention aggregator. Declared here (not inside app.whenReady)
-// so both createAppWindow's 'closed' handler and the ipcMain.on handler inside
-// app.whenReady can close over the same references.
-//
-// Key: webContents.id of the reporting window.
-// Value: Map from sessionId → { attentionState, awaitingApproval }.
-//
-// Each renderer pushes updates via attention:report whenever the chat reducer's
-// ATTENTION_STATE_CHANGED fires. Main aggregates and broadcasts
-// session:attention-summary to all windows so buddy mascot can react.
-type PerSessionAttention = {
-  attentionState: AttentionState;
-  awaitingApproval: boolean;
-  // Derived dot color computed by the reporting renderer's sessionStatuses
-  // useMemo. We just forward it — the main window owns the derivation so
-  // the buddy's dot matches the main switcher's dot exactly.
-  status?: import('../shared/types').SessionStatusDotColor;
-};
-const attentionReports = new Map<number, Map<string, PerSessionAttention>>();
+const attention = createWindowAttention(() => buddyManagerRef);
+setForgetSessionAttention(attention.forgetSession); // ipc-handlers reaches it through app-signals.ts
 
-// WHY (2026-09-07): split out of recomputeAndBroadcastAttention so the same
-// aggregate can also be PULLED. SESSION_ATTENTION_SUMMARY is push-on-change
-// only, so a window that just opened hears nothing until some session's state
-// next flips — leaving a peer session that is already mid-turn reading gray in
-// its switcher. Renderers call attention.getSummary() once on mount for the
-// current snapshot (same pull-vs-race reason as detach.getDirectory).
-function buildAttentionSummary(): AttentionSummary {
-  const perSession: Record<string, PerSessionAttention> = {};
-  let anyNeedsAttention = false;
-  for (const byWin of attentionReports.values()) {
-    for (const [sid, state] of byWin) {
-      perSession[sid] = state;
-      // 'ok' and 'session-died' are passive states — only non-ok, non-died
-      // states (stuck, awaiting-input, shell-idle, error) plus active
-      // awaiting-approval tools count as needing attention.
-      if (state.awaitingApproval || (state.attentionState !== 'ok' && state.attentionState !== 'session-died')) {
-        anyNeedsAttention = true;
-      }
-    }
-  }
-  return { anyNeedsAttention, perSession };
-}
-
-function recomputeAndBroadcastAttention(): void {
-  const summary = buildAttentionSummary();
-  const anyNeedsAttention = summary.anyNeedsAttention;
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send(IPC.SESSION_ATTENTION_SUMMARY, summary);
-  }
-  // Dock/peek activity signal: attention pops a peeking buddy out.
-  buddyManagerRef?.setAttentionNeeded(anyNeedsAttention);
-  tellOwnerSeenInBuddy();
-}
-
-/**
- * The buddy chat is open on a session: tell the window that owns it, so a failure's red dot clears there the way opening the chat
- * clears it (Destin, 2026-10-30: "clicking into a session never clears blue status dots in the buddy"). Blue is not this message's
- * business any more: reply-attention.ts asks which conversation the buddy shows and clears it for every screen (card #232).
- */
-function tellOwnerSeenInBuddy(): void {
-  const sid = buddyManagerRef?.watchedSession();
-  if (!sid) return;
-  for (const [wcId, byWin] of attentionReports) {
-    if (!byWin.has(sid)) continue;
-    const wc = webContents.fromId(wcId);
-    if (wc && !wc.isDestroyed()) wc.send(IPC.SESSION_SEEN_IN_BUDDY, sid);
-  }
-}
-
-// 100ms debounce — coalesces bursts of classifier transitions so buddy
-// doesn't get flooded when multiple sessions update in quick succession.
-const debouncedBroadcastAttention = (() => {
-  let t: NodeJS.Timeout | null = null;
-  return () => {
-    if (t) clearTimeout(t);
-    t = setTimeout(recomputeAndBroadcastAttention, 100);
+// Every window: built by app-window.ts, then wired here to the ownership registry and the close prompts.
+function createAppWindow(opts?: AppWindowOptions): BrowserWindow {
+  // Ends the chats a closing window's person agreed to end.
+  const endSessions = {
+    untrack: (sid: string) => welcomeBackStore?.untrack(sid),
+    destroySession: (sid: string) => sessionManager.destroySession(sid),
+    releaseSession: (sid: string) => windowRegistry.releaseSession(sid),
   };
-})();
-
-/** Called by ipc-handlers.ts on session-exit. WHY (2026-09-16, per-session-maps
- *  investigation): a session's entry in every window's attention report was
- *  only ever removed when THAT renderer volunteered `{ clear: true }`; a
- *  session that died without one (crash, takeover, window reload mid-turn)
- *  kept its last state in the aggregate for the life of the process, and a
- *  "needs you" state there kept the buddy's attention signal lit. */
-function forgetSessionAttention(sessionId: string): void {
-  let mutated = false;
-  for (const byWin of attentionReports.values()) {
-    if (byWin.delete(sessionId)) mutated = true;
-  }
-  if (mutated) debouncedBroadcastAttention();
-}
-setForgetSessionAttention(forgetSessionAttention); // ipc-handlers reaches it through app-signals.ts
-
-// Shared BrowserWindow factory — used for the primary window AND for peer
-// windows spawned by the detach subsystem. Keeps webPreferences, security
-// hardening, and fullscreen relay consistent across every window so renderers
-// don't have to guess which features are available.
-function createAppWindow(opts?: { x?: number; y?: number; width?: number; height?: number; maximize?: boolean; inactive?: boolean; buddy?: 'mascot' | 'chat' | 'bar'; buddyTitle?: string }): BrowserWindow {
-  // WHY app-icon.ts: Windows gets the crisp multi-size .ico the installer uses.
-  const icon = loadDefaultAppIcon(path.join(__dirname, '../../assets'));
-  const isMac = process.platform === 'darwin';
-
-  // Buddy windows use a pure-transparent Electron surface — the "glass"
-  // effect is produced entirely in CSS (see buddy.css). We explored native
-  // OS glass (Win 11 backgroundMaterial:'acrylic', macOS vibrancy) but
-  // every path had deal-breakers:
-  //   - Electron 41 frameless bug #38466/#39959: backgroundMaterial silently
-  //     fails when applied at construction on frameless windows
-  //   - OS-level fallback: Windows "Transparency effects" OFF or Energy
-  //     Saver ON silently drops acrylic to a solid dark fallback, and we
-  //     can't depend on user OS settings
-  //   - Corner-sliver mismatch: OS ~8px radius vs CSS 18px radius leaves
-  //     visible acrylic strips in the 4 corners
-  // Instead, glass is faked in CSS via theme-driven panel tint + gradient
-  // overlay + inner-edge highlight + drop shadow. Modern design systems
-  // (Fluent, Material, Apple HIG) do this too — the "glass" readability
-  // comes from surface tonality, not from crisp real-blur of content behind.
-  // Tradeoff: the ~10% of the user's desktop visible through the bubble is
-  // unblurred. Acceptable; nothing else is OS-independent.
-  //
-  // These flags together kill every OS paint source that could show as a
-  // faint rectangle around transparent web content:
-  //  - transparent:true + backgroundColor:'#00000000' = RGBA (0,0,0,0)
-  //    native surface (Electron on some Win builds paints an opaque default
-  //    behind web content without this)
-  //  - thickFrame:false drops WS_THICKFRAME, which otherwise leaves a DWM
-  //    shadow + window-animation chrome visible as a faint rectangle
-  //  - roundedCorners:false: Windows 11 rounds frameless windows by default;
-  //    on the 80×80 mascot that reads as a visible 8px radius border
-  const buddyExtras: Electron.BrowserWindowConstructorOptions = opts?.buddy
-    ? {
-        transparent: true,
-        frame: false,
-        resizable: false,
-        alwaysOnTop: true,
-        hasShadow: false,
-        skipTaskbar: true,
-        backgroundColor: '#00000000',
-        thickFrame: false,
-        roundedCorners: false,
-        autoHideMenuBar: true,
-        // Exclude buddy windows from macOS Dock + Mission Control
-        ...(isMac ? { type: 'panel' as const } : {}),
-      }
-    : {};
-
-  // Buddy window dimensions. Every size comes from buddy-bar-geometry.ts so
-  // the BrowserWindows and the positioning math can never drift apart — the
-  // mascot and chat used to be hardcoded here and the comment had already gone
-  // stale against the 112px bump.
-  const buddyDimensions: { width?: number; height?: number } = opts?.buddy === 'mascot'
-    ? { width: MASCOT_SIZE.width, height: MASCOT_SIZE.height }
-    : opts?.buddy === 'chat'
-    ? { width: CHAT_SIZE.width, height: CHAT_SIZE.height }
-    : opts?.buddy === 'bar'
-    ? { width: BAR_SIZE.width, height: BAR_SIZE.height }
-    : {};
-
-  const win = new BrowserWindow({
-    width: buddyDimensions.width ?? opts?.width ?? 1200,
-    height: buddyDimensions.height ?? opts?.height ?? 800,
-    // WHY a minimum width (narrow-screens round 6, Destin: "the window should block itself from being made
-    // smaller to prevent overlap"): below ~340px the top bar's ☰, name, terminal switch and window buttons
-    // can no longer sit side by side. Buddy windows size themselves and keep no minimum.
-    minWidth: opts?.buddy ? undefined : 340,
-    x: opts?.x,
-    y: opts?.y,
-    icon,
-    // A buddy window's NAME IS HOW IT GETS POSITIONED on native-Wayland Linux
-    // (see shared/buddy-caption.ts), and it has to be right in the constructor:
-    // the KWin helper decides whether to watch a window the instant the window
-    // appears, so a window born nameless is never watched and the buddy would
-    // appear and then refuse to move. Everywhere else buddyTitle is absent and
-    // the window simply keeps the plain "YouCoded" name it has today.
-    // Non-buddy windows keep the dev-only distinguishing title (DEV_WINDOW_TITLE).
-    title: opts?.buddy ? (opts.buddyTitle ?? BUDDY_WINDOW_TITLE) : DEV_WINDOW_TITLE,
-    titleBarStyle: opts?.buddy ? undefined : (isMac ? 'hiddenInset' as const : 'hidden' as const),
-    // Live tear-off spawns this window mid-drag and needs the source window to
-    // keep keyboard/pointer focus. show: false + showInactive() below prevents
-    // the OS from focusing the new window on creation.
-    // Buddy windows start hidden — BuddyWindowManager will show them explicitly.
-    show: !opts?.inactive && !opts?.buddy,
-    ...buddyExtras,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-    },
-  });
-
-  // Record beachballs. A hung window is otherwise invisible: it keeps servicing
-  // background work, so nothing in the app, the OS, or this log says anything is
-  // wrong — which is exactly why the 2026-09-03 force quit was unexplainable.
-  wireWindowHangDiagnostics(win, opts?.buddy ? `buddy:${opts.buddy}` : 'main');
-
-  // Lift alwaysOnTop to 'screen-saver' level for buddy windows after construction.
-  // 'screen-saver' is the highest reliable always-on-top level; floats over
-  // minimized apps on Win/Mac/Linux. Applied after construction because
-  // BrowserWindowConstructorOptions only supports boolean here.
-  if (opts?.buddy) {
-    win.setAlwaysOnTop(true, 'screen-saver');
-    // Exclude buddy windows from OS-level screen capture. Lets the
-    // capture-icon action screenshot the desktop underneath without a
-    // hide-and-snap flicker, AND keeps the personal floater out of
-    // screen shares / Zoom demos / OBS recordings. No-op on platforms
-    // without native exclusion support (old Win10 builds, Linux) — the
-    // capture handler falls back to opacity dimming in that case.
-    excludeFromCapture(win);
-  }
-
-  // Keep the window's name stuck. index.html ships `<title>YouCoded</title>`,
-  // which fires page-title-updated on load and would clobber the constructor
-  // title; the renderer never sets document.title otherwise, so blocking that
-  // one event is all it takes.
-  //
-  // WHY buddy windows are now included, where before they were explicitly
-  // excluded: on native-Wayland Linux the buddy's name is the channel that
-  // moves him, so the page load would overwrite his coordinates with the word
-  // "YouCoded" a fraction of a second after he appeared — and he would sit
-  // there, unmovable, for the rest of the session. On every other platform the
-  // name it is pinned to is the very same "YouCoded" the page would have set,
-  // so nothing observable changes.
-  //
-  // preventDefault BEFORE setTitle, always: register the block first and the
-  // name we set can never be clobbered. Doing it the other way round is a real
-  // bug this repo has already shipped once — in the since-deleted one-window
-  // buddy overlay, found live on 2026-07-23.
-  if (opts?.buddy) {
-    win.on('page-title-updated', (e) => e.preventDefault());
-    win.setTitle(opts.buddyTitle ?? BUDDY_WINDOW_TITLE);
-  } else if (DEV_WINDOW_TITLE) {
-    win.on('page-title-updated', (e) => e.preventDefault());
-    win.setTitle(DEV_WINDOW_TITLE);
-  }
-
-  if (opts?.inactive) {
-    win.webContents.once('did-finish-load', () => {
-      if (win.isDestroyed()) return;
-      // Re-assert the position right before showing — with show:false, some
-      // Electron versions on Windows lose the constructor x/y by the time
-      // showInactive() fires, leaving the window at default placement.
-      if (opts.x != null && opts.y != null) win.setPosition(opts.x, opts.y);
-      win.showInactive();
-    });
-  }
-
-  // Security: only the app's own page may load here (preload exposure) — isAppPageUrl says why.
-  win.webContents.on('will-navigate', (event, url) => {
-    if (!isAppPageUrl(url, path.join(__dirname, '../renderer/index.html'), DEV_SERVER_URL)) event.preventDefault();
-  });
-  secureAppWindow(win, { devServerUrl: DEV_SERVER_URL, mainDir: __dirname, log }); // WHY: subframes skip will-navigate, and Electron grants every page permission by default (window-hardening.ts)
-  // Security: deny window.open() but route safe http(s)/mailto to the OS browser
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    // Rejects when the OS has no handler for the scheme — must not escape as an unhandled rejection.
-    if (/^(https?:|mailto:)/i.test(url)) void safeOpenExternal(url).catch(() => {});
-    return { action: 'deny' as const };
-  });
-  // Disable Chromium's pinch-to-zoom so our IPC zoom handler is the sole zoom path
-  void win.webContents.setVisualZoomLevelLimits(1, 1).catch(() => {});
-
-  if (opts?.maximize) win.maximize();
-
-  // Append mode query param for buddy windows so React can branch on the mode
-  const modeQuery = opts?.buddy ? `?mode=buddy-${opts.buddy}` : '';
-  if (!app.isPackaged) {
-    // YOUCODED_DEV_URL lets dev launchers in the youcoded-dev workspace boot
-    // the MAIN window straight into a specific path like ?mode=workbench —
-    // avoids the DevTools location.href dance. The env var itself stays; only
-    // the example changed when the tool-sandbox route was retired.
-    // Only applies to the main window: buddy windows keep their own
-    // ?mode=buddy-* routing so the override can't hijack them. Prod (file://)
-    // is untouched because this whole branch runs under `!app.isPackaged`.
-    const devUrlOverride = !opts?.buddy ? process.env.YOUCODED_DEV_URL : undefined;
-    const devUrl = devUrlOverride || `${DEV_SERVER_URL}${modeQuery}`;
-    // Rejections are recovered by wireDevLoadRecovery's did-fail-load handler;
-    // the .catch only keeps them off the unhandled-rejection path.
-    void win.loadURL(devUrl).catch(() => {});
-    wireDevLoadRecovery(win, devUrl);
-  } else {
-    const load = () => win.loadFile(path.join(__dirname, '../renderer/index.html'), {
-      search: modeQuery ? modeQuery.slice(1) : undefined,
-    });
-    // WHY: production used to log renderer death and leave the window blank.
-    // Reuse normal boot/session:open; the backend sessions and approvals survive.
-    if (!opts?.buddy) wireRendererRecovery(win, {
-      load,
-      shuttingDown: () => !!shuttingDown,
-      offerRecovery: async () => {
-        const result = await dialog.showMessageBox(win, {
-          type: 'warning', buttons: ['Try again', 'Close window'], defaultId: 0, cancelId: 1,
-          message: "This window couldn't be restored.",
-          detail: 'Try restoring it again, or close this window. Closing the last window ends the app.',
-          noLink: true,
-        });
-        if (result.response === 0) return true;
-        if (!win.isDestroyed()) {
-          // WHY: destroy bypasses the close gate; stop this window's sessions first.
-          applyCloseAnswer({ close: true, reopen: true }, windowRegistry.sessionsForWindow(win.webContents.id), {
-            untrack: (sid) => welcomeBackStore?.untrack(sid),
-            destroySession: (sid) => sessionManager.destroySession(sid),
-            releaseSession: (sid) => windowRegistry.releaseSession(sid),
-          });
-          win.destroy();
-        }
-        return false;
-      },
-    });
-    void load().catch(() => {}); // did-fail-load drives recovery
-  }
-
-  // Auto-open DevTools in dev — the app's menu is nulled so F12/Ctrl+Shift+I
-  // don't work by default. Opens detached so it doesn't steal window width.
-  // Directory snapshot is pulled by the renderer via WINDOW_GET_DIRECTORY
-  // once it mounts, so no push is needed here.
-  if (!app.isPackaged) {
-    win.webContents.on('did-finish-load', () => {
-      if (!win.isDestroyed()) win.webContents.openDevTools({ mode: 'detach' });
-    });
-  }
-
-  // Fullscreen state relay — per-window so macOS traffic-light padding is correct
-  win.on('enter-full-screen', () => {
-    if (!win.isDestroyed()) win.webContents.send('window:fullscreen-changed', true);
-  });
-  win.on('leave-full-screen', () => {
-    if (!win.isDestroyed()) win.webContents.send('window:fullscreen-changed', false);
+  const win = buildAppWindow(opts, {
+    shuttingDown: () => !!shuttingDown,
+    endWindowSessions: (id) => applyCloseAnswer({ close: true, reopen: true }, windowRegistry.sessionsForWindow(id), endSessions),
   });
 
   // Register with the ownership registry so per-session events can route here
@@ -799,8 +452,7 @@ function createAppWindow(opts?: { x?: number; y?: number; width?: number; height
     cancelWindowHandoffs(wid);
     // Drop attention reports contributed by this window so stale session
     // states from a closed window don't persist in the aggregated summary.
-    attentionReports.delete(wid);
-    debouncedBroadcastAttention();
+    attention.forgetWindow(wid);
     pendingAcquire.forget(wid);
     nativeRuntime?.fills.forget(`w${wid}`); // a closed window is owed nothing (one-core R5-2)
     windowRegistry.unregisterWindow(wid);
@@ -849,8 +501,7 @@ function createAppWindow(opts?: { x?: number; y?: number; width?: number; height
     pendingAcquire.suspend(wid);
     nativeRuntime?.fills.forget(`w${wid}`);
     cancelWindowHandoffs(wid);
-    attentionReports.delete(wid);
-    debouncedBroadcastAttention();
+    attention.forgetWindow(wid);
   };
   win.webContents.on('did-start-navigation', (details: { isMainFrame?: boolean; isSameDocument?: boolean }) => {
     if (details?.isMainFrame && !details.isSameDocument) forgetPage();
@@ -887,11 +538,7 @@ function createAppWindow(opts?: { x?: number; y?: number; width?: number; height
     },
     // The gate passes the sessions owned when the person confirmed AND still owned now: one
     // dragged away meanwhile (review T3) or started later is never ended.
-    apply: (answer, ids) => applyCloseAnswer(answer, ids, {
-      untrack: (sid) => welcomeBackStore?.untrack(sid),
-      destroySession: (sid) => sessionManager.destroySession(sid),
-      releaseSession: (sid) => windowRegistry.releaseSession(sid),
-    }),
+    apply: (answer, ids) => applyCloseAnswer(answer, ids, endSessions),
     isDestroyed: () => win.isDestroyed(),
     close: () => win.close(),
     ...hangDeps(win),
@@ -1345,180 +992,18 @@ void app.whenReady().then(async () => {
   perfMark('main:create-window:done');
   bindWindowPlumbing();
 
-  // Buddy window position persistence — JSON file in userData so restarts
-  // restore the mascot to where the user left it. Keyed by 'mascot' only:
-  // the chat key was dropped (written but never read — chat is always
-  // re-anchored to the mascot on show).
-  const BUDDY_POS_FILE = path.join(app.getPath('userData'), 'buddy-positions.json');
-  // `mascot` = last free position; `dock` = edge the buddy was docked to
-  // (spec §6.1 — a docked buddy is still docked after a restart).
-  interface BuddyPositionsFile {
-    mascot?: { x: number; y: number };
-    dock?: 'left' | 'right' | 'top' | 'bottom';
-    /** The chat's size, from the bar's size button (buddy rebuild, 2026-10-25). */
-    chatSize?: 'small' | 'large';
-    // A `keepAbove` key may still sit in files written before 2026-09-16 (the
-    // deleted overlay's KDE pin preference). It is carried through the
-    // parse/save round trip untouched and read by nothing.
-  }
-  function loadBuddyPositions(): BuddyPositionsFile {
-    try { return JSON.parse(fs.readFileSync(BUDDY_POS_FILE, 'utf8')); } catch { return {}; }
-  }
-  const buddyPositions = loadBuddyPositions();
-  const buddyPositionsWriter = createDebouncedJsonWriter({ file: BUDDY_POS_FILE, getValue: () => buddyPositions }); // WHY: debounced async save (was a sync write per drag move); flushed on quit — see debounced-json-writer.ts
-  const saveBuddyPositions = (_obj: BuddyPositionsFile): void => buddyPositionsWriter.schedule();
-
-  // ─── The Linux/KDE buddy helper: launch housekeeping, before any buddy ────
-  //
-  // On a native-Wayland desktop an app is not allowed to move its own windows,
-  // so the buddy appears and then refuses to be dragged. A small script running
-  // inside KDE's window manager can move it. This runs BEFORE the buddy exists,
-  // and it is awaited rather than fired off, because everything below depends on
-  // the answer.
-  //
-  // On Windows, macOS, Linux/X11 and a Wayland desktop running this app through
-  // XWayland, both calls return immediately without touching anything, and
-  // everything after this point behaves exactly as it did before.
-  //
-  // syncHelperOnLaunch does two chores: it removes helper scripts left behind by
-  // profiles that no longer exist (each one keeps running inside the window
-  // manager and fights over the buddy on every drag frame), and it quietly
-  // replaces our own copy when the app has been updated.
-  // Wrapped, and deliberately so: every buddy IPC handler below is registered
-  // AFTER these two awaits, so a throw here would silently leave the buddy — and
-  // the session-attention indicator — with no handlers at all, and the process
-  // unhandledRejection listener would swallow it. The helper is optional; the
-  // launch is not. (B4 review, F2.)
-  await syncHelperOnLaunch().catch(() => { /* an un-swept orphan is inert; launch matters more */ });
-  const helperAtLaunch = await refreshBuddyHelperStatus().catch(
-    () => ({ needed: false, supported: false, installed: false }) as const,
-  );
-
-  // WHY this lookup exists and is built only where it is needed: on native
-  // Wayland the desktop will not tell an app how much of the screen the taskbar
-  // has reserved — Electron reports the WHOLE screen (measured: 1707x1067 while
-  // KDE had reserved 52 px). Believing it puts the mascot 52 px too low, standing
-  // on the clock and system tray, and nothing ever corrects it because the app is
-  // never told where the compositor really put him. This asks KDE directly.
-  // Everywhere else Electron's own answer is right and stays in use, untouched.
-  const buddyWorkArea = helperAtLaunch.needed ? new WorkAreaResolver() : null;
-  // Start the lookup now instead of at the first show(): the buddy's first
-  // appearance waits for this answer either way (BuddyWindowManager.show
-  // defers until it settles), and starting it here means the wait is normally
-  // already over by the time the user switches him on.
-  void buddyWorkArea?.refresh();
-  // Screens plugged in, unplugged, rearranged or TURNED: re-ask KDE which screen is which (where it must be asked), then
-  // put the buddy back together. WHY the regroup: on a turn to portrait the desktop rescues his three windows one by one
-  // and never says where, so they came apart (Destin, 2026-10-30). Debounced: KDE fires display-metrics-changed THREE
-  // TIMES within 200 ms of any window appearing (measured 2026-07-23). A moved or auto-hidden taskbar fires nothing at
-  // all; BuddyWindowManager re-asks at show and at each drag start.
-  const reresolveWorkArea = (() => {
-    let t: NodeJS.Timeout | null = null;
-    return () => {
-      if (t) clearTimeout(t);
-      t = setTimeout(() => {
-        void (buddyWorkArea?.refresh() ?? Promise.resolve()).then(() => buddyManagerRef?.screenChanged());
-      }, 250);
-    };
-  })();
-  screen.on('display-metrics-changed', reresolveWorkArea);
-  screen.on('display-added', reresolveWorkArea);
-  screen.on('display-removed', reresolveWorkArea);
-
-  // The buddy is three windows (mascot, chat, bar) on every platform. A second
-  // one-window "overlay" strategy for Linux Wayland was built behind a chooser
-  // that returned this one on every path; it was deleted 2026-09-16, and this
-  // construction is byte-for-byte what the chooser's `windows` arm built.
-  const buddyManager = new BuddyWindowManager({
-        // `title` is the caption that positions the window on native-Wayland
-        // Linux; it is undefined on every other platform (see buddy-caption.ts).
-        createBuddyWindow: (variant, { x, y, title }) => createAppWindow({ x, y, buddy: variant, buddyTitle: title }),
-        getPersistedPosition: (key) => buddyPositions[key] ?? null,
-        setPersistedPosition: (key, pos) => {
-          buddyPositions[key] = pos;
-          saveBuddyPositions(buddyPositions);
-        },
-        // The size button's choice (buddy rebuild, 2026-10-25), in the same small file as his position.
-        getPersistedChatSize: () => buddyPositions.chatSize ?? null,
-        setPersistedChatSize: (size) => {
-          buddyPositions.chatSize = size;
-          saveBuddyPositions(buddyPositions);
-        },
-        getPersistedDock: () => buddyPositions.dock ?? null,
-        setPersistedDock: (edge) => {
-          if (edge) buddyPositions.dock = edge;
-          else delete buddyPositions.dock;
-          saveBuddyPositions(buddyPositions);
-        },
-        registry: windowRegistry,
-        mainWindow: () => mainWindow,
-        onWatchedSessionChanged: () => { tellOwnerSeenInBuddy(); nativeRuntime?.replyAttention.buddyChanged(); },
-        // Status pushes go to every window (main app Settings panels + buddy
-        // surfaces) so the "Hidden until restart" row state renders live.
-        onStatusChanged: (status) => {
-          for (const w of BrowserWindow.getAllWindows()) {
-            if (!w.isDestroyed()) w.webContents.send(IPC.BUDDY_STATUS_CHANGED, status);
-          }
-        },
-        // Where the buddy is allowed to sit on each screen. Supplied ONLY on
-        // native-Wayland Linux; `undefined` everywhere else, which is what makes
-        // every other platform keep Electron's own number, byte for byte.
-        //
-        // The RESOLVER is handed over, not a rectangle: the lookup is async and
-        // show() places the mascot synchronously, so pre-resolving here would
-        // still leave the first buddy of a session placed against a number that
-        // had not arrived. The manager waits for it instead.
-        workArea: buddyWorkArea ?? undefined,
-        // "Does moving this window mean renaming it?" — asked on EVERY FRAME of
-        // a drag, which is why it reads a value already in memory and never
-        // makes a call. True only where the app cannot move its own windows AND
-        // the KDE script that can is actually running; false on every other
-        // platform, always, so every position is applied the ordinary way.
-        captionChannelLive: () => {
-          const s = cachedBuddyHelperStatus();
-          return s?.needed === true && s.installed === true;
-        },
-        // The taskbar-icon buddy style (buddy-tray.ts). Same assets dir the
-        // window icon loads from.
-        createTray: (handlers) => createBuddyTray(path.join(__dirname, '../../assets'), handlers),
-      });
-  // Publish to module scope so createAppWindow's 'closed' handler can see it.
-  buddyManagerRef = buddyManager;
+  const buddyManager = await startBuddy({
+    createBuddyWindow: (variant, { x, y, title }) => createAppWindow({ x, y, buddy: variant, buddyTitle: title }),
+    registry: windowRegistry,
+    mainWindow: () => mainWindow,
+    survivingMainWindow: () => survivingMainWindow(mainWindow, windowRegistry, windowFromWcId),
+    onWatchedSessionChanged: () => { attention.tellOwnerSeenInBuddy(); nativeRuntime?.replyAttention.buddyChanged(); },
+  });
+  buddyManagerRef = buddyManager; // for createAppWindow's 'closed' handler
   if (nativeRuntime) nativeRuntime.replyScreens.buddySession = () => buddyManager.watchedSession();
 
-  // If the helper stops being live while the buddy is up — the user switches the
-  // KWin script off in KDE's System Settings, or KWin is briefly unreachable —
-  // put the buddy away rather than leaving one that cannot be dragged and whose
-  // chat and bar open in the screen corner. Design §4 added the re-check to
-  // NOTICE this; without a reaction, noticing changed nothing.
-  setBuddyHelperLostHandler(() => buddyManager.hide());
-
-  // WHY (2026-10-01 one-core R3-8): every buddy:* channel is a table entry (main/ipc/buddy.ts), including the consent gate
-  // (design section 5: a decline means no buddy at all, enforced where the buddy is shown, not in the settings screen) and
-  // the desktop capture. They lean on the window manager and registry built here, handed over once.
-  bindBuddy({ buddyManager, windowRegistry, getMainWindow: () => survivingMainWindow(mainWindow, windowRegistry, windowFromWcId) });
-
-  // Wire the attention:report / attention:get-summary channels. Renderers push per-session states; module-scope
-  // attentionReports + debouncedBroadcastAttention aggregate and fan out the summary. The Map and debouncer are module-scope so
-  // the 'closed' handler in createAppWindow can also clean up on window removal.
-  // WHY (2026-10-01 one-core R3-8): the two channels are table entries (main/ipc/app.ts); this hands them the bookkeeping.
-  bindApp({
-    reportAttention: (windowId, payload) => {
-      let byWin = attentionReports.get(windowId);
-      if (!byWin) { byWin = new Map(); attentionReports.set(windowId, byWin); }
-      if ('clear' in payload) {
-        byWin.delete(payload.sessionId);
-      } else {
-        byWin.set(payload.sessionId, {
-          attentionState: payload.attentionState,
-          awaitingApproval: payload.awaitingApproval,
-          status: payload.status,
-        });
-      }
-      debouncedBroadcastAttention();
-    },
-    attentionSummary: () => buildAttentionSummary(),
-  });
+  // attention:report / attention:get-summary are table entries (ipc/app.ts).
+  bindApp({ reportAttention: attention.report, attentionSummary: attention.summary });
 
   useFetchForNetworkCheck((url, init) => net.fetch(url, init)); // WHY: the online check goes through the system proxy (network-check.ts)
   startBackgroundServices({
