@@ -81,6 +81,14 @@ describe('the model popup for an Antigravity chat', () => {
     expect(onNativeModelChanged).not.toHaveBeenCalled();
   });
 
+  it('a rejected switch is shown without the app\u2019s internal wrapping', async () => {
+    const switchModel = vi.fn().mockRejectedValue(new Error("Error invoking remote method 'native:switch-model': Error: the model service is offline"));
+    mount(switchModel, { currentModelId: 'gemini-4-neon' });
+    fireEvent.click(await screen.findByRole('button', { name: /^Claude Opus 5\.5/ }));
+    expect(await screen.findByText(/the model service is offline/)).toBeInTheDocument();
+    expect(screen.queryByText(/invoking remote method/)).toBeNull();
+  });
+
   it("the chat's current model is the selected row (agy's own default when none was chosen)", async () => {
     mount(vi.fn(), { currentModelId: 'claude-opus-5-5' });
     const trigger = await screen.findAllByText(/Claude Opus 5\.5/);
