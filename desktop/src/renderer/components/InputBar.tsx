@@ -481,6 +481,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         // system setting that can exceed this timer (or be off).
         if (holdingSpace()) return;
         if (lastPointerWasTouch.current) return;
+        // Nor on a "/..." line: its command list counts as a popup, so Enter would be ignored once the box let go.
+        if (el.value.startsWith('/')) return;
         if (document.activeElement === el) el.blur();
       }, 750);
     };
