@@ -1315,7 +1315,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
               onStart={startVoice}
               onStop={() => { void voice.stop(); }}
               onDownload={() => { void voice.download(); }}
-              onRecheck={() => { void voice.recheck(); }}
+              micBlocked={voice.micBlocked}
+              onRecheck={voice.recheck}
               onClearError={voice.clearError}
               onReady={() => onToast?.('Voice is ready — tap the mic to talk.')}
             />

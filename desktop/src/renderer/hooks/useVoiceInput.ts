@@ -232,6 +232,15 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
     return () => { live = false; off(); };
   }, [bridge, handleEvent, probeMicBlock]);
 
+  // A blocked mic comes back by itself when a device is plugged in or removed.
+  useEffect(() => {
+    const devices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    if (!micBlock || !devices?.addEventListener) return;
+    const look = () => { void probeMicBlock().then(setMicBlock).catch(() => { /* benign: keep the current card */ }); };
+    devices.addEventListener('devicechange', look);
+    return () => devices.removeEventListener('devicechange', look);
+  }, [micBlock, probeMicBlock]);
+
   // Nothing outlives the component: close the mic AND cancel the host session, whose silence
   // stop only runs on arriving sound.
   useEffect(() => () => {
@@ -394,14 +403,18 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
     try { await bridge.download(); } catch (err) { setError(describe(err)); }
   }, [bridge]);
 
-  const recheck = useCallback(async () => {
-    if (!bridge) return;
+  /** Answers whether the mic can listen now. */
+  const recheck = useCallback(async (): Promise<boolean> => {
+    if (!bridge) return false;
     setError(null);
     try {
       // Re-probe: the mic or the OS permission may have changed.
-      setMicBlock(await probeMicBlock());
-      setReadiness(await bridge.status());
-    } catch (err) { setError(describe(err)); }
+      const block = await probeMicBlock();
+      setMicBlock(block);
+      const next = await bridge.status();
+      setReadiness(next);
+      return !block && next.state === 'ready';
+    } catch (err) { setError(describe(err)); return false; }
   }, [bridge, probeMicBlock]);
 
   // Clears a stop error or a "nothing was heard" notice.
@@ -411,6 +424,7 @@ export function useVoiceInput({ onPartial, onFinal }: Options) {
     supported: !!bridge,
     // The hardware's verdict beats the model folder's.
     readiness: micBlock ?? readiness,
+    micBlocked: micBlock !== null,
     phase, level, seconds, error, notice, micSilent, refused, startFailed: error !== null && error === startFailure, start, stop, cancel, download, recheck, clearError,
   };
 }

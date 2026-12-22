@@ -117,3 +117,15 @@ describe('an engine error that is not this box’s dictation', () => {
   });
 });
 
+describe('a tap on a mic that was blocked', () => {
+  it('looks again and starts listening when it can now', async () => {
+    voice.start.mockRejectedValueOnce(new Error(MIC_REFUSED_SENTENCE));
+    render(wrap('voice-again'));
+    await talk();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: "Voice isn't available" })); });
+    expect(voice.start).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: 'Stop listening' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Voice' })).toBeNull();
+  });
+});
+

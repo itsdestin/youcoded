@@ -64,7 +64,10 @@ interface Props {
   onStart: () => void;
   onStop: () => void;
   onDownload: () => void;
-  onRecheck: () => void;
+  /** Answers whether the mic can listen now. */
+  onRecheck: () => void | Promise<boolean>;
+  /** The mic itself was refused, missing or busy (not: this computer has no speech engine). */
+  micBlocked?: boolean;
   onClearError: () => void;
   onReady?: () => void;
   /** Given only where this device can record; right-click, long-press or the menu key then opens the two-item menu. */
@@ -138,7 +141,7 @@ function ErrorDetails({ text, className = '' }: { text: string; className?: stri
   );
 }
 
-export function VoiceButton({ phase, readiness, level, seconds, error, notice = null, refused = 0, startFailed = false, disabled, onStart, onStop, onDownload, onRecheck, onClearError, onReady, onAttachRecording }: Props) {
+export function VoiceButton({ phase, readiness, level, seconds, error, notice = null, refused = 0, startFailed = false, disabled, onStart, onStop, onDownload, onRecheck, micBlocked = false, onClearError, onReady, onAttachRecording }: Props) {
   const [open, setOpen] = useState(false);
   // Shares the cards' position, click-away and Escape handling.
   const [menu, setMenu] = useState(false);
@@ -232,6 +235,11 @@ export function VoiceButton({ phase, readiness, level, seconds, error, notice = 
     if (notice && state === 'ready' && !listening) { onClearError(); setOpen(false); onStart(); return; }
     if (state === 'ready') {
       if (listening) onStop(); else onStart();
+      return;
+    }
+    if (micBlocked) {
+      // It may have been plugged in, allowed or freed since: look again, and listen if so.
+      void Promise.resolve(onRecheck()).then((ok) => { if (ok) { setOpen(false); onStart(); } else setOpen((v) => !v); });
       return;
     }
     setOpen((v) => !v);
