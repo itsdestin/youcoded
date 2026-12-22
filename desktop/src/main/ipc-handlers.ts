@@ -17,10 +17,10 @@ import https from 'https';
 import { execFile } from 'child_process';
 import { SessionManager } from './session-manager';
 import { wireDocCommentsSessionLifecycle } from './doc-comments/session-lifecycle';
-import { shouldReconcileNativePage, snapshotResumeBoundary } from './transcript-page-source';
-import { SAFE_ID_RE } from './session-browser';
+import { snapshotResumeBoundary } from './transcript-page-source';
+import { createTranscriptPager } from './transcript-pager';
 import { HookRelay } from './hook-relay';
-import { IPC, type TranscriptEvent, type TranscriptPageRequest, type TranscriptPageResult, type HookEvent, type SpecialistsEvent, type ShellEvent } from '../shared/types';
+import { IPC, type TranscriptEvent, type HookEvent, type SpecialistsEvent, type ShellEvent } from '../shared/types';
 import { conversationModelOf } from '../shared/model-ids';
 import { setPermissionOverrides, forgetSessionAttention } from './app-signals';
 import { LocalSkillProvider } from './skill-provider';
@@ -29,7 +29,6 @@ import { IntegrationInstaller } from './integration-installer';
 import { RemoteConfig } from './remote-config';
 import { RemoteServer } from './remote-server';
 import { TranscriptWatcher } from './transcript-watcher';
-import { readTranscriptPage } from './transcript-page';
 import { createStatusFeed } from './status-feed';
 import { createClaudeTopicWatch } from './claude-topic-watch';
 import { nativeStoreSlug, ccProjectSlug } from './slug-encoding';
@@ -52,7 +51,7 @@ import { bindSyncSpacesDeps } from './ipc/sync-spaces';
 import { createPeerTitleCache, loadPeerTitles } from './peer-sessions';
 import { AgyCreateError, shouldTearDownAfterFailedStart } from './agy/manager';
 import { formatAgyError } from '../shared/agy-errors';
-import { bindSessionOps, sessionProviderFor, findTranscriptSlug } from './ipc/session';
+import { bindSessionOps, sessionProviderFor } from './ipc/session';
 import { subscribeClaudeControlReceipts } from './claude-control-receipts';
 import { wireClaudeQueues } from './claude-queue-wiring';
 import { bindThemeMarketplace } from './ipc/theme-marketplace';
@@ -96,7 +95,6 @@ import { SearchService } from './harness/search/search-service';
 import type { NativePermissionMode } from '../shared/permission-types';
 import { resolveMappingAction, findLiveSessionForConversation } from './session-id-mapping';
 import { readSessionTranscriptMeta } from './session-browser';
-import { TranscriptPageSources, type ResolvedPageSource } from './transcript-page-source';
 import { startThemeWatcher } from './theme-watcher';
 import { isBundledPlugin } from '../shared/bundled-plugins';
 import { ThemeMarketplaceProvider } from './theme-marketplace-provider';
@@ -558,7 +556,7 @@ export function registerIpcHandlers(
       ? snapshotResumeBoundary(opts.cwd, opts.resumeSessionId) : null;
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
-    if (resumeBoundary) resumePageBoundaries.set(info.id, resumeBoundary);
+    if (resumeBoundary) pager.noteResumeBoundary(info.id, resumeBoundary);
     if (resumeBoundary) seedLastMessageTime(info.id, resumeBoundary.jsonlPath);
     // WHY: a holder takeover can arrive during the FIRST native await or before
     // CC emits SessionStart. Register the resumed identity synchronously now.
@@ -888,8 +886,7 @@ export function registerIpcHandlers(
     // has ended stays on screen and must stay scrollable, and exit is what
     // stops the transcript watcher. Closing the conversation is the point where
     // nothing can ask for its history again.
-    pageSources.forget(sessionId);
-    resumePageBoundaries.delete(sessionId);
+    pager.forget(sessionId);
     // WHY: ordinary destroy emits session-exit before requesting a PTY kill.
     // A transferred writer needs the worker's PTY-exit proof before its pin
     // can go; an unknown stop stays fenced, even if the UI closes the tab.
@@ -1183,13 +1180,12 @@ export function registerIpcHandlers(
   // Where each session's transcript lives, for the paged-history handler to
   // fall back on whenever the transcript watcher cannot say — see
   // transcript-page-source.ts for the three ordinary moments when it cannot.
-  const pageSources = new TranscriptPageSources();
   const transcriptWatcher = new TranscriptWatcher();
+  const pager = createTranscriptPager({ nativeHost: runtime.nativeHost, agy: runtime.agy, transcriptWatcher, sessionManager });
   // WHY: expected exit removes the map, but a /clear remap (including a
   // round-trip) must permanently invalidate a captured writer generation.
   const writerGenerations = new Map<string, number>();
   const handoffExpectedExits = new Set<string>();
-  const resumePageBoundaries = new Map<string, { jsonlPath: string; offset: number }>();
 
   // Holder-side takeover: when another device requests this
   // session, cleanly interrupt, flush the final turn to the space, release the
@@ -1495,100 +1491,6 @@ export function registerIpcHandlers(
     publish(event.sessionId, IPC.NATIVE_SHELL_EVENT, event);
   });
 
-  // Perf cycle 2: paged history. A screen asks for the NEWEST page (beforeCursor null) and, as the reader scrolls up, for
-  // each older one. Request/response — unlike the whole-transcript replay this replaced, which streamed every historical
-  // event back over TRANSCRIPT_EVENT and cost ~22s of main + renderer work on a huge conversation.
-  //
-  // WHY ONE BODY (2026-10-01 one-core R5-2): the computer's window and a phone used to be served by two functions
-  // (desktopTranscriptPage and phoneTranscriptPage), and the phone's had none of the resume-boundary
-  // reconcile, so a resumed Claude Code session showed its interrupted tool cards as still running on a phone. A page does
-  // not depend on who asks: it depends on the session. The only thing the old computer body used the asking window for
-  // was the "inherited by transfer" mark (read to EOF for a window that missed the live stream); `toEnd` says that
-  // directly, and `session:open` (session-open.ts) always sets it, so the mark and its registry bookkeeping are gone.
-  const transcriptPage = async (req: TranscriptPageRequest): Promise<TranscriptPageResult> => {
-    const empty: TranscriptPageResult = { events: [], cursor: null, hasMore: false };
-    if (!req || typeof req.sessionId !== 'string') return empty;
-    const { sessionId, beforeCursor } = req;
-    // A screen that opens, or whose renderer was rebuilt, missed the live stream: its first page reads to EOF.
-    const readToEnd = !beforeCursor && req.toEnd === true;
-
-    // Native sessions page over the merged event array; getHistoryPage returns
-    // null for non-native ids, so CC's watcher stays the source for claude
-    // sessions — the same discrimination the replay handler uses.
-    const idleBeforeRead = nativeHost.isLive(sessionId) && nativeHost.isIdle(sessionId);
-    let nativePage: Awaited<ReturnType<typeof nativeHost.getHistoryPageAsync>>;
-    // An existing-but-unreadable native transcript throws: answer `unresolved` (retry), never an empty beginning.
-    try { nativePage = await nativeHost.getHistoryPageAsync(sessionId, beforeCursor ? beforeCursor.offset : null); }
-    catch { return { ...empty, unresolved: true }; }
-    if (nativePage !== null) {
-      return {
-        events: nativePage.events,
-        // `offset` carries an ARRAY INDEX for native sources; opaque to the renderer.
-        cursor: nativePage.hasMore ? { path: `native:${sessionId}`, offset: nativePage.nextIndex!, sizeAtRead: 0 } : null,
-        hasMore: nativePage.hasMore,
-        reconcileInterrupted: shouldReconcileNativePage({ nativeIdle: idleBeforeRead && nativeHost.isIdle(sessionId), olderPage: !!beforeCursor }),
-      };
-    }
-
-    // Antigravity chats page over THEIR OWN lane file (AgyStore: native-format lines), never Claude's projects folder.
-    // WHY the id check comes first: an id with no lane file falls through to the Claude lookup below, which finds nothing for it either.
-    const agyFile = SAFE_ID_RE.test(sessionId) ? await runtime.agy.transcriptPathFor(sessionId) : null;
-    if (agyFile) {
-      const page = await readTranscriptPage({ jsonlPath: agyFile, sessionId, endOffset: beforeCursor ? beforeCursor.offset : null, format: 'native' });
-      // WHY idle-gated like native: reconcileInterrupted tells the screen to close tool cards the file never finished; a tool running right now is real.
-      return { ...page, reconcileInterrupted: shouldReconcileNativePage({ nativeIdle: !runtime.agy.isRunning(sessionId), olderPage: !!beforeCursor }) };
-    }
-
-    let source: ResolvedPageSource | null = transcriptWatcher.pageSourceFor(sessionId);
-    // A7/C3: no watcher means no Claude Code process of ours is attached to this transcript, and no
-    // resume boundary means we did not just spawn one (a pre-hook resume has a boundary and a live
-    // process). Then the conversation is only being viewed, so background work it never reported an
-    // end for cannot still be running — see TranscriptPageResult.reconcileBackground.
-    // Review F3: and no live Claude Code process of ours under this id either — a session whose
-    // watcher is not registered yet (or whose pre-spawn snapshot failed, so it has no boundary)
-    // is still running its work; settling it "stopped" here would be permanent.
-    const ours = sessionManager.getSession(sessionId);
-    const liveProcess = !!ours && ours.provider === 'claude' && ours.status !== 'destroyed';
-    const viewOnly = !source && !resumePageBoundaries.has(sessionId) && !liveProcess;
-    if (!source) {
-      // No watcher yet (pre-hook resume), anymore (exit), or ever (buddy).
-      // Resolve from validated locator ids supplied now or on the first page;
-      // later scroll-up requests carry only the cursor, not those ids.
-      pageSources.rememberLocator(sessionId, req.claudeSessionId, req.projectSlug);
-      source = pageSources.get(sessionId);
-      // The id may itself be the conversation's transcript id (what the old phone body probed the projects folder for).
-      // Checked last, and only for an id that passes the plain-id gate, before it can shape a path.
-      if (!source && SAFE_ID_RE.test(sessionId)) {
-        const found = await findTranscriptSlug(sessionId, req.projectSlug);
-        if (found.slug) {
-          const jsonlPath = path.join(found.projectsDir, found.slug, sessionId + '.jsonl');
-          source = { jsonlPath, subagentsDir: path.join(path.dirname(jsonlPath), sessionId, 'subagents'), startOffset: 0 };
-        }
-      }
-      // NOT `empty`: "I cannot find the file" and "this is the beginning of the
-      // conversation" were the same answer until 2026-09-07, and the renderer
-      // acted on the second — dropping the cursor and the scroll-up sentinel
-      // for good. Say which one this is so the caller can retry.
-      if (!source) return { ...empty, unresolved: true };
-    }
-    // The first page stops at the watcher cutoff; zero, a screen that opened or a rebuilt renderer reads to EOF.
-    // HISTORY_PAGE_LOADED dedups any overlap against the live seenUuids.
-    const saved = resumePageBoundaries.get(sessionId);
-    const resumeOffset = saved?.jsonlPath === source.jsonlPath ? saved.offset : null;
-    const endOffset = beforeCursor ? beforeCursor.offset : (readToEnd ? null : (source.startOffset || null));
-    const page = await readTranscriptPage({
-      jsonlPath: source.jsonlPath, sessionId, endOffset, subagentsDir: source.subagentsDir,
-    });
-    // Preserve the entire page (including new output before SessionStart), but
-    // reap ONLY tools that began before spawn. A watcher cutoff can be too late.
-    const entirelyOld = resumeOffset != null && !!beforeCursor && beforeCursor.offset <= resumeOffset;
-    const reconcile = resumeOffset != null && !entirelyOld;
-    const old = reconcile ? await readTranscriptPage({ jsonlPath: source.jsonlPath,
-      sessionId, endOffset: resumeOffset }) : null;
-    return { ...page, ...(viewOnly ? { reconcileBackground: true } : {}), reconcileInterrupted: entirelyOld, reconcileInterruptedToolIds: old
-      ? [...new Set(old.events.filter(ev => ev.type === 'tool-use').map(ev => ev.data.toolUseId).filter((id): id is string => !!id))]
-      : undefined };
-  };
 
 
   // WHY (2026-09-30 one-core R3-5): the native:* request channels (send, queue, interrupt, compact, models,
@@ -1754,7 +1656,7 @@ export function registerIpcHandlers(
         // cwd can miss through a symlink. Overwrites any earlier guess, and
         // follows a /clear rotation because this runs again on the remap.
         const watched = transcriptWatcher.pageSourceFor(desktopId);
-        if (watched) pageSources.remember(desktopId, watched);
+        if (watched) pager.remember(desktopId, watched);
         // Conversation Store (Phase 2a): tell the store this claude session's cwd
         // so its activity upserts carry projectName/originalPath (local truth).
         noteSessionStarted(claudeId, ccCwd, 'claude');
@@ -2128,7 +2030,7 @@ export function registerIpcHandlers(
     sessionManager, sessionIdMap, nativeHost, stampProviderTypes, windowRegistry, welcomeBackStore,
     createSession: (sender, opts) => createSession(sender ? { sender } : null, opts),
     queueAction: claudeQueues ? (id,action) => claudeQueues!.action(id,action) : undefined,
-    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage, canWriteStoreRecord, publish, liveFacts, screens, handStatusTo: statusFeed.handTo,
+    destroySession, signalTerminalReady, ackTerminalOutput, requestTerminalRepaint, transcriptPage: pager.page, canWriteStoreRecord, publish, liveFacts, screens, handStatusTo: statusFeed.handTo,
     naming: { get: namingGet, set: namingSet, title: namingTitle, rename: namingRename },
   });
   // WHY (2026-09-29 one-core R2, filled by R3): the channel table's desktop half. Every family moved
