@@ -19,10 +19,7 @@ import { holdFirstMessage, claimFirstMessage } from '../state/past-chat-reader';
 
 beforeEach(() => { flushRecoveryDrafts(); sessionStorage.clear(); });
 
-// jsdom (per this repo's vitest.config.ts) has no global setupFiles/polyfills —
-// parts of InputBar (the quick-chip row's skill picker uses useScrollFade) reach
-// for ResizeObserver, which jsdom doesn't implement. A no-op stub is enough since
-// this test never asserts on that behavior itself.
+// jsdom has no ResizeObserver, which the skill picker's useScrollFade needs.
 class NoopResizeObserver {
   observe() {}
   unobserve() {}
@@ -226,10 +223,7 @@ describe('InputBar — context-menu image paste', () => {
 describe('InputBar native send — failure keeps the draft (reviewer Critical fix)', () => {
   beforeEach(() => {
     (global as any).ResizeObserver = NoopResizeObserver;
-    // Minimal window.claude surface: only native.send is exercised by this
-    // test's path (provider='native', plain non-slash text, no attachments).
-    // session.sendInput is stubbed defensively — the CC/PTY branch is never
-    // reached here, but other InputBar effects/handlers reference it.
+    // Only native.send is exercised; session.sendInput is stubbed because other handlers reference it.
     (window as any).claude = {
       native: {
         supported: true,
@@ -341,8 +335,7 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
     expect((window as any).claude.native.send).toHaveBeenCalledOnce();
   });
 
-  // Destin, 2026-12-07: "the transition from resumable to active should feel pretty much seamless". On a past
-  // chat's tab, Send draws the bubble at once and hands the message over; nothing is sent to a session.
+  // On a past chat's tab, Send draws the bubble at once and hands the message over; nothing goes to a session.
   it('on a past chat, Send draws the bubble and hands the message over instead of sending', async () => {
     const onSendInstead = vi.fn(() => true) as any;
     let store!: ReturnType<typeof useChatStore>;
@@ -446,10 +439,7 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
   });
 
   it('restores the draft and shows a toast when the invoke REJECTS (final-review fix)', async () => {
-    // Unlike the two tests above (a resolved 'failed'/undefined ack), this
-    // covers the IPC hop itself throwing — version skew or a dropped remote
-    // WebSocket. Before the fix this was an unhandled rejection: no toast,
-    // draft silently gone.
+    // The IPC call itself throwing (version skew, dropped remote socket) must not lose the draft silently.
     let rejectAck: (err: unknown) => void;
     const ack = new Promise((_resolve, reject) => { rejectAck = reject; });
     (window as any).claude.native.send.mockReturnValue(ack);
@@ -470,9 +460,8 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
 
     rejectAck!(new Error('invoke rejected'));
 
-    // A rejected invoke is an UNANSWERED send, not a refused one: over remote access it
-    // is the timeout, and the request may still have run (error inventory 2026-09-10,
-    // false message 5). Same copy as an empty ack; the draft is still restored below.
+    // A rejected invoke is an unanswered send, not a refused one (over remote access it may be a timeout and
+    // still have run): same copy as an empty ack, and the draft is restored.
     await waitFor(() => {
       expect(getChatNotice('sess-1')?.text).toBe(MESSAGE_UNSURE); // the chat's own strip (waiting-notice T2)
     });
@@ -482,12 +471,8 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
   });
 });
 
-// Task 10 (Destin placement ruling): the stop control moved from beside the
-// ThinkingIndicator in ChatView into the composer row, immediately left of
-// the send button. Same visibility gate (isThinking && attentionState ===
-// 'ok'), same click behavior as StopButton.test.tsx — those cases aren't
-// re-tested here (StopButton itself is unchanged), only that InputBar wires
-// the real predicate off useChatState(sessionId) and renders it in this row.
+// InputBar puts the stop button in the composer row, gated on isThinking && attentionState 'ok'.
+// The button's own behaviour is covered by StopButton.test.tsx.
 describe('InputBar — stop button (Task 10 placement)', () => {
   beforeEach(() => {
     (global as any).ResizeObserver = NoopResizeObserver;
@@ -542,12 +527,7 @@ describe('InputBar — stop button (Task 10 placement)', () => {
     expect(screen.getByRole('button', { name: 'Stop generating' })).toBeInTheDocument();
   });
 
-  // Fix (I2, whole-branch review 2026-08-16): this used to assert that ANY
-  // non-'ok' attention state hid the button, using 'stuck' as the example.
-  // 'stuck' is now the stall WARNING — a turn that is still generating — so
-  // that assertion described the regression rather than the rule. Split into
-  // the two halves that actually matter: a warned/parked turn keeps the
-  // button, an ENDED turn loses it.
+  // 'stuck' is the stall warning on a still-generating turn, so it keeps the button; an ENDED turn loses it.
   it('keeps the stop button through the stall warning and the parked card', () => {
     renderInputBar();
     act(() => { capturedDispatch!({ type: 'SESSION_INIT', sessionId: 'sess-1' }); });
@@ -567,13 +547,8 @@ describe('InputBar — stop button (Task 10 placement)', () => {
     expect(screen.getByRole('button', { name: 'Stop generating' })).toBeInTheDocument();
   });
 
-  // The CLAUDE CODE input path (F2, 2026-08-16). The case above drives 'stuck'
-  // through the native harness heartbeat; a Claude Code session only ever
-  // reaches 'stuck' via a bare ATTENTION_STATE_CHANGED from the PTY buffer
-  // classifier, and that input was pinned by neither test after the I2 rewrite
-  // swapped it out. This pins the NEW intended behaviour — a stuck CC turn
-  // KEEPS the button — and proves it is harmless by clicking it: the CC path
-  // writes one ESC byte, byte-identical to the physical key.
+  // A Claude Code session reaches 'stuck' only through ATTENTION_STATE_CHANGED from the PTY classifier.
+  // The button stays, and clicking it writes one ESC byte, same as the physical key.
   it('keeps the stop button when the PTY classifier flags a Claude Code session stuck', () => {
     renderInputBar('claude');
     act(() => { capturedDispatch!({ type: 'SESSION_INIT', sessionId: 'sess-1' }); });
@@ -591,9 +566,8 @@ describe('InputBar — stop button (Task 10 placement)', () => {
     expect((window as any).claude.session.sendInput).toHaveBeenCalledWith('sess-1', '\x1b');
   });
 
-  // Motion is separate from visibility (stop-button-alive questions deck Q-1/Q-2,
-  // 2026-09-10): the button glows only while the turn is really working, and holds
-  // still — but stays on screen — while stuck or while a permission card waits on you.
+  // Visibility and motion differ: the button glows only while the turn works, and holds still while stuck
+  // or while a permission card waits.
   it('glows the stop button only while the turn is working', () => {
     renderInputBar('claude');
     const glowing = () => screen.getByRole('button', { name: 'Stop generating' }).classList.contains('stop-live');
@@ -697,10 +671,8 @@ describe('InputBar — stop button (Task 10 placement)', () => {
   });
 });
 
-// Task 11 (cancel/edit queued messages): the InputBarHandle ref idiom App uses
-// for the Edit-refill flow — checked BEFORE removeQueued runs (hasDraft) and
-// applied AFTER it succeeds (fillDraft). See InputBarHandle's WHY comment for
-// why this extends the existing ref rather than introducing new App state.
+// InputBarHandle, which App's Edit-refill uses: hasDraft is checked before removeQueued runs,
+// fillDraft applied after it succeeds.
 describe('InputBar — InputBarHandle hasDraft/fillDraft (Task 11)', () => {
   beforeEach(() => {
     (global as any).ResizeObserver = NoopResizeObserver;
@@ -824,21 +796,13 @@ describe('InputBar native send — a queued ack draws nothing itself: the comput
   });
 });
 
-// Voice prompting — the composer's last mile (T9).
-//
-// What these pin, in plain terms:
-//  - Dictated words land in the box beside anything already typed, and the
-//    newest, still-changing words are shown separately from the settled ones.
-//  - Typing while the mic is open ends dictation and what you typed wins.
-//  - Enter with the mic open STOPS the mic and sends nothing — but the Send
-//    button, and the "Send anyway" button after a blocked send, still send.
-//    That difference is the whole reason the guard sits on the two keyboard
-//    handlers rather than inside send() itself.
-//  - Holding the space bar in the box is walkie-talkie: 350 ms starts it,
-//    letting go stops it, and a quick tap inserts one space. Existing text is
-//    preserved. Losing the box — at ANY point in the hold, including the
-//    countdown before it arms — closes the mic,
-//    because that is where a microphone gets left open with nobody watching.
+// Voice prompting in the composer:
+//  - Dictated words join typed text; still-changing words show separately from settled ones.
+//  - Typing while the mic is open ends dictation and the typed text wins.
+//  - Enter with the mic open only stops the mic; the Send and "Send anyway" buttons still send
+//    (so the guard is on the key handlers, not inside send()).
+//  - Holding space is walkie-talkie (350 ms); a tap types one space. Losing the box at any point,
+//    even before it arms, closes the mic.
 describe('InputBar — voice prompting (T9)', () => {
   let emit: (e: VoiceEvent) => void;
   let voiceBridge: Record<string, any>;
@@ -925,11 +889,8 @@ describe('InputBar — voice prompting (T9)', () => {
   });
 
   it('typing while the mic is open ends dictation and keeps every word already in the box', async () => {
-    // Fix (whole-branch review F4): this fired a whole-value REPLACEMENT — a
-    // change event no keystroke can produce — so it passed whether the grey
-    // words were kept or dropped, and it certified a comment that said the
-    // opposite of the code. A real keystroke appends to what is already
-    // rendered, which is the solid text AND the grey tail.
+    // Type by appending to what is rendered (solid text AND grey tail). A whole-value replacement is a change
+    // no keystroke produces, and passes whether the grey words are kept or dropped.
     const textarea = await renderComposer();
     await startListening();
     emit({ type: 'partial', committed: 'book the room.', tail: 'for Tuesday' });
@@ -1000,8 +961,7 @@ describe('InputBar — voice prompting (T9)', () => {
   });
 
   it('with a popup open, Enter on an empty spot belongs to the popup: nothing is sent', async () => {
-    // Destin, approved in chat 2026-10-12. It used to send the draft behind the popup and mark
-    // the key handled, so the popup's own Enter (Close session) never ran.
+    // Enter must not send the draft behind a popup, or the popup's own Enter never runs.
     const textarea = await renderUnderStack(true);
     const ev = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
     document.body.dispatchEvent(ev);
@@ -1018,16 +978,11 @@ describe('InputBar — voice prompting (T9)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
 
     expect((window as any).claude.native.send).toHaveBeenCalledTimes(1);
-    // It sends — but it does NOT leave the microphone open behind it. This used
-    // to assert `stop` was never called, which pinned exactly that bug: the
-    // message went, the mic stayed hot, and the next thing the engine said
-    // re-typed the whole utterance into the empty box.
+    // It sends, and must not leave the mic open: the next words would refill the empty box.
     expect(voiceBridge.cancel).toHaveBeenCalled();
   });
 
-  // WHY: sending mid-sentence used to send the unsettled GREY words along with
-  // the message AND leave them in the box, so the user had to delete a copy of
-  // what they had just sent. Found reviewing T9, 2026-09-05.
+  // Sending mid-sentence must not send the grey words and also leave them in the box.
   it('sending takes the dictation with it — no leftovers, no second copy', async () => {
     const textarea = await renderComposer();
     await startListening();
@@ -1045,10 +1000,8 @@ describe('InputBar — voice prompting (T9)', () => {
     await waitFor(() => expect((textarea as HTMLTextAreaElement).value).toBe(''));
   });
 
-  // WHY: both Enter guards read "am I listening", so during the `finishing` beat —
-  // the last engine pass, seconds long — a second Enter fell through and sent,
-  // and the late words then re-filled the box. A stop-then-send double tap is the
-  // natural gesture, so this is the likely route into the bug above.
+  // A second Enter during `finishing` (the last engine pass takes seconds) must not send and let the
+  // late words refill the box.
   it('a second Enter during the finishing beat does not leave a duplicate draft', async () => {
     const textarea = await renderComposer();
     await startListening();
@@ -1200,17 +1153,9 @@ describe('InputBar — hold the space bar to talk (T9)', () => {
     expect(voiceBridge.stop).not.toHaveBeenCalled();
   });
 
-  // Destin, 2026-09-05, twice. First: "it should work basically any time I press
-  // and hold in the input area, not just when it's empty. Should append to the
-  // end of existing text." Then, on the first attempt at that: "still seems like
-  // a bit of a gamble as to whether the spacebar does voice mode or just enters
-  // a bunch of spaces lmao."
-  //
-  // The gamble was real and these pin it shut. The gesture is now: nothing is
-  // typed while the bar is down; the space appears only if the hold is
-  // abandoned; and the decision NEVER consults the browser's `repeat` flag,
-  // which Electron on Linux does not reliably set. Together those mean at most
-  // ONE space can ever come out of a hold, whatever the keyboard does.
+  // Hold-space works with text already in the box. Nothing is typed while the bar is down, one space appears
+  // only if the hold is abandoned, and the browser's `repeat` flag is never consulted (Electron on Linux
+  // does not reliably set it).
   it('holding the space bar with text in the box starts dictation and keeps the text', async () => {
     const textarea = await renderComposer();
     fireEvent.change(textarea, { target: { value: 'Tell Sam' } });
@@ -1228,9 +1173,7 @@ describe('InputBar — hold the space bar to talk (T9)', () => {
   });
 
   it('a keyboard that repeats produces ONE space, not a run of them', async () => {
-    // THE bug Destin hit. These repeats carry no `repeat: true`, exactly as they
-    // arrive from Electron on Linux — the old code asked the event and believed
-    // it, so every one of them was typed.
+    // These repeats carry no `repeat: true`, as Electron on Linux sends them.
     const textarea = await renderComposer();
     fireEvent.change(textarea, { target: { value: 'hello' } });
 
@@ -1375,10 +1318,8 @@ describe('InputBar — hold the space bar to talk (T9)', () => {
   });
 
   it('focus leaving BEFORE the 350 ms hold is up leaves the mic closed', async () => {
-    // The leak this exists to stop: for the first 350 ms nothing is listening
-    // yet, only a countdown is running. Without cancelling that countdown the
-    // mic opens in a window the user has already left, no key-up ever comes,
-    // and it stays open until the silence stop drops the room into the box.
+    // For the first 350 ms only a countdown runs. Leaving must cancel it, or the mic opens in a window the
+    // user already left and no key-up ever closes it.
     const textarea = await renderComposer();
     fireEvent.keyDown(textarea, { key: ' ' });
     await hold(100);
@@ -1390,12 +1331,8 @@ describe('InputBar — hold the space bar to talk (T9)', () => {
   });
 });
 
-// The idle unfocus frees the Shift shortcuts, but on a touchscreen laptop it
-// also dismisses the on-screen keyboard every pause. A "coarse primary pointer"
-// check cannot see that machine: with a touchpad or any mouse-like device
-// attached the primary pointer is "fine" even while the user types with a
-// finger (measured on the ROG Flow Z13 under KDE Wayland, 2026-09-10). So the
-// decision follows how the box was last reached — finger or pen keeps focus.
+// The idle unfocus must not dismiss an on-screen keyboard. A "coarse primary pointer" check misses touch
+// laptops with a touchpad attached, so it follows how the box was last reached (finger or pen keeps focus).
 describe('InputBar — idle unfocus vs the on-screen keyboard', () => {
   beforeEach(() => {
     (global as any).ResizeObserver = NoopResizeObserver;
@@ -1571,8 +1508,8 @@ describe('InputBar — words restored by Discard', () => {
 });
 
 describe('InputBar — the empty box re-measures when the theme font arrives', () => {
-  // Destin, 2026-10-22: the placeholder sat at the top of a two-line box on his phone. The box measured the placeholder in a
-  // stand-in font (wider, wrapped) before the theme's font loaded, and nothing measured again until the text changed.
+  // The placeholder is measured before the theme's font loads (a wider stand-in wraps it),
+  // so the box must measure again once the font arrives.
   beforeEach(() => {
     (global as any).ResizeObserver = NoopResizeObserver;
     (window as any).claude = {

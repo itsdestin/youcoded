@@ -7,12 +7,11 @@ import { HelpPopup } from '../HelpPopup';
 
 beforeEach(() => window.history.replaceState({}, '', '/?mode=workbench'));
 afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); });
-// Every Contribute render now reads setup status on mount (R6-24: "you can close
-// this and setup keeps going" is only true if the screen can ask where it got to).
+// Every Contribute render reads setup status on mount.
 const idle = () => Promise.resolve({ state: 'idle' as const });
 
 describe('development design safety', () => {
-  // Development's rows live in Help & feedback since 2026-09-28 (help-merge#HM-1..3).
+  // Development's rows live in Help & feedback.
   it('keeps the walkthrough inside Contribute and public navigation usable', () => {
     // openUrl() goes through shell.openExternal (the iPhone shell drops window.open).
     const openExternal = vi.fn().mockResolvedValue(undefined);
@@ -26,7 +25,7 @@ describe('development design safety', () => {
     openExternal.mockRestore();
   });
   it('hides Contribute and the assistant hand-over where programs cannot run (iPhone)', () => {
-    // WHY: both start a git download an iPhone cannot run; they used to end in "The download didn't finish".
+    // Both start a git download an iPhone cannot run.
     Object.assign(window, { claude: { capabilities: { programs: false }, shell: { openExternal: vi.fn() } } });
     render(<HelpPopup open onClose={() => {}} onOpenBug={() => {}} onOpenContribute={() => {}} />);
     expect(screen.queryByText('Contribute to YouCoded')).toBeNull();
@@ -57,14 +56,8 @@ describe('development design safety', () => {
     expect(screen.getByText('Choose whether to propose it')).toBeTruthy();
   });
   it('reviews editable evidence without calling a provider and keeps the draft through review', async () => {
-    // Rewritten after code review C15. Two of its assertions proved nothing:
-    //   - `logTail` was never called by ANY path, so "not called" was true for ever
-    //     rather than "not called until you ask". It now ticks the box and asserts
-    //     the read happens THEN, which is the actual promise.
-    //   - the draft check rerendered with open={false}, which does not unmount, so it
-    //     held for any component keeping state in hooks — including one with no draft
-    //     handling at all. It now goes to review and back, which is the journey a user
-    //     actually makes and the one that could lose their words.
+    // The log tail is read only once the box is ticked, and a draft must survive going to review and back
+    // (rerendering with open={false} does not unmount, so it proves nothing).
     const dev = { summarizeIssue: vi.fn(), diagnostics: vi.fn(), logTail: vi.fn().mockResolvedValue('line one'), installWorkspace: vi.fn() };
     Object.assign(window, { claude: { dev } });
     render(<BugReportPopup open onClose={() => {}} />);
@@ -83,12 +76,8 @@ describe('development design safety', () => {
   });
 
   it('shows the approved ticket screen to a user with no workbench flag', () => {
-    // WHY this exists (code review C15, then the grader): every other test in this
-    // file runs inside `?mode=workbench`, so for a while the whole suite was green on
-    // a screen no user could open — `main.ts` never puts a mode on a packaged window.
-    // Thirteen signed contract rows were unmet for that one reason. This pins which
-    // screen a real user gets, so the answer can never again be "not the one we
-    // tested".
+    // The other tests here run under `?mode=workbench`, but a packaged window has no mode. This pins which
+    // screen a real user gets.
     window.history.replaceState({}, '', '/');
     Object.assign(window, { claude: { dev: { logTail: vi.fn(), diagnostics: vi.fn(), summarizeIssue: vi.fn() } } });
     render(<BugReportPopup open onClose={() => {}} />);
@@ -104,7 +93,7 @@ describe('development design safety', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Include recent logs' }));
     expect(screen.queryByLabelText('Logs to review')).toBeNull();
     fireEvent.click(screen.getByText('Review ticket'));
-    // The logs are a folded row on review (submit-ticket-1#ST-C1 "folded"); open it to edit.
+    // The logs are a folded row on review; open it to edit.
     fireEvent.click(screen.getByRole('button', { name: /^Recent logs/ }));
     fireEvent.change(screen.getByLabelText('Logs to review'), { target: { value: 'Sample log' } });
     fireEvent.click(screen.getByRole('button', { name: 'Optional AI help' }));
@@ -131,11 +120,7 @@ describe('development design safety', () => {
     expect(document.body.textContent).not.toMatch(/bug report|feature request|public issue/i);
   });
 
-  // WHY: Destin, 2026-09-09 — "the workbench shouldn't have code that makes it look different
-  // from the real app, that defeats the whole point." No prototype captions on any design screen.
-  // Widened after code review C5: the live screen carried "Sample text only — no logs
-// collected", a mockup caption these tests were supposed to forbid, and the regex
-// walked straight past it.
+  // No prototype or preview captions on any design screen: the workbench must look like the real app.
 const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailable in this|sample text only|no logs collected/i;
 
   it('never captions the contribution screen as a preview or prototype', () => {
@@ -167,10 +152,8 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     const setupWorkspace = vi.fn().mockResolvedValue({ ok: true, path: '/home/you/YouCoded/Projects/w' });
     Object.assign(window, { claude: { dev: { installWorkspace, setupWorkspace, setupStatus: idle } } });
     render(<ContributePopup open onClose={() => {}} />);
-    // WHY: the guard is that the legacy installer is never reached — not that the button looks
-    // dead. Destin rejected the disabled/greyed treatment: the workbench must look like the app.
-    // It now also asserts the NEW path IS taken: "installWorkspace was not called" alone stays
-    // true if the button does nothing at all, which is how a dead button passes a safety test.
+    // The legacy installer is never reached (the button is not greyed: it must look like the app), and the
+    // new path IS taken, or a dead button would pass.
     fireEvent.click(screen.getByRole('button', { name: 'Download YouCoded’s code' }));
     expect(setupWorkspace).toHaveBeenCalledTimes(1);
     expect(installWorkspace).not.toHaveBeenCalled();
@@ -178,10 +161,8 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
   });
 
   it('finds setup still running when you close and come back', async () => {
-    // WHY: the setting-up screen tells you "you can close this — setup keeps going,
-    // and you'll find it here when you come back" (Destin, R6-24). A sentence like
-    // that is a promise; this is what makes it one. Reopening asks the main process
-    // where setup got to instead of showing the start button over a running setup.
+    // The setting-up screen promises setup keeps going after closing, so reopening asks where it got to
+    // instead of showing the start button over a running setup.
     const setupStatus = vi.fn().mockResolvedValue({ state: 'running' });
     Object.assign(window, { claude: { dev: { setupStatus, setupWorkspace: vi.fn() } } });
     render(<ContributePopup open onClose={() => {}} />);
@@ -190,10 +171,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
   });
 
   it('notices setup finishing while the screen is open', async () => {
-    // WHY (code review C7/C15): the "still running" test never advanced the status,
-    // so it was green with no polling at all — and without polling a reopened dialog
-    // sat on the spinner for ever while setup finished perfectly well behind it.
-    // This one CHANGES the answer and requires the screen to notice.
+    // The status changes here, so a reopened dialog that never polls (stuck on the spinner) fails.
     const setupStatus = vi.fn()
       .mockResolvedValueOnce({ state: 'running' })
       .mockResolvedValue({ state: 'ready', path: '/home/you/YouCoded/Development/w' });
@@ -232,8 +210,6 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
   });
 
   it('says a conversation that would not open in plain words, with the raw reason folded away', async () => {
-    // Destin, submit-ticket-5#ST5-9: "mock failure dev open session in might scare our users.
-    // this error is just confusing and unhelpful".
     const setupStatus = vi.fn().mockResolvedValue({ state: 'ready', path: '/home/you/YouCoded/Development/w' });
     const openSessionIn = vi.fn().mockRejectedValue(new Error('spawn claude ENOENT'));
     Object.assign(window, { claude: { dev: { setupStatus, setupWorkspace: vi.fn(), openSessionIn, clearSetupStatus: vi.fn() } } });
@@ -259,8 +235,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     await screen.findByText(/GitHub rejected the request\./);
     // The notice carries its own Try again (guide: a notice's buttons sit inside it).
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
-    // The review step shows the ticket read-only; the words are still there, and Back
-    // to draft returns them to their boxes untouched.
+    // Review shows the ticket read-only; Back to draft returns the words to their boxes.
     expect(screen.getByText('The menu closes')).toBeTruthy();
     fireEvent.click(screen.getAllByRole('button', { name: 'Back to draft' })[0]);
     // This file does not load jest-dom, so read the values directly.
@@ -270,9 +245,8 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
   });
 
   it('finishes an attachment ticket in the browser without filing it first', async () => {
-    // Design review F4: the old flow mapped attachments onto the no-credential
-    // fallback, so a SIGNED-IN user had the issue created immediately and never
-    // reached GitHub to attach anything. browserOnly says "prefill, create nothing".
+    // Attachments must not take the no-credential fallback for a signed-in user (the issue would be created
+    // with no chance to attach). browserOnly means "prefill, create nothing".
     const submitIssue = vi.fn().mockResolvedValue({
       ok: false, needsBrowser: true, truncated: false, fallbackUrl: 'https://github.com/x/y/issues/new',
     });
@@ -292,8 +266,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
   });
 
   it('says so when the browser link had to drop part of the ticket', async () => {
-    // Audit E-07: the prefill shortens the body to fit a URL cap. It used to do that
-    // silently, so evidence vanished between here and GitHub with nothing said.
+    // The prefill shortens the body to fit a URL cap; that must be said, not silent.
     const submitIssue = vi.fn().mockResolvedValue({
       ok: false, needsBrowser: true, truncated: true, fallbackUrl: 'https://github.com/x/y/issues/new',
     });
@@ -332,15 +305,14 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Permissions will not load' } });
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'It will not load.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
-    // Shown for review BEFORE anything is sent — never attached unseen (R11).
+    // Shown for review BEFORE anything is sent, never attached unseen.
     fireEvent.click(screen.getByRole('button', { name: /^The error you saw/ }));
     expect(screen.getByText(/EACCES: permission denied/)).toBeTruthy();
   });
 
   it('keeps Diagnose an assistant action, not a blank form', async () => {
-    // Design review F11: five general errors across the app route "Diagnose with
-    // the assistant" into this screen. Moving the AI call behind a disclosure would have
-    // quietly turned all five into a button that opens an empty ticket.
+    // General errors route "Diagnose with the assistant" into this screen; hiding the AI call behind a
+    // disclosure would leave that button opening an empty ticket.
     Object.assign(window, { claude: { dev: { submitIssue: vi.fn() } } });
     render(<BugReportPopup open onClose={() => {}} context={{ surface: 'Local model settings', diagnose: true }} />);
     expect(screen.getByRole('heading', { name: 'Sent with it' })).toBeTruthy();
@@ -349,10 +321,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
   });
 
   it('does not claim the browser opened when it did not', async () => {
-    // UX review U1: this was `void openExternal(...)`, so the screen said "your
-    // ticket is open in your browser" without ever learning whether one opened —
-    // word for word the same sentence with every operation failing. The tester ran
-    // it that way and got the success message.
+    // The screen must await openExternal before saying the ticket is open in the browser.
     const submitIssue = vi.fn().mockResolvedValue({
       ok: false, needsBrowser: true, truncated: false, fallbackUrl: 'https://github.com/x/y/issues/new',
     });
@@ -425,7 +394,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
     fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
     fireEvent.click(screen.getByRole('button', { name: 'Optional AI help' }));
     fireEvent.click(screen.getByRole('button', { name: 'Improve wording with the assistant' }));
-    // The review step shows the ticket as it will read, so the new words appear there.
+    // The review step shows the ticket as it will read.
     await screen.findByText('Menu closes the window');
   });
 
@@ -449,10 +418,7 @@ const CAPTION = /in this preview|prototype ·|prototype:|not connected|unavailab
   });
 
   it('says what remote access cannot do, not a channel name', async () => {
-    // Audit E-14: over remote the bridge rejects with `remote-unsupported:
-    // dev:submit-issue`. Showing that raw would be a channel id on screen. The
-    // existing helper turns it into a sentence — E-15 recorded that it existed and
-    // was adopted at four call sites in the whole app.
+    // Over remote the bridge rejects with `remote-unsupported: dev:submit-issue`; that must become a sentence.
     const submitIssue = vi.fn().mockRejectedValue(new Error('remote-unsupported: dev:submit-issue'));
     Object.assign(window, { claude: { dev: { submitIssue } } });
     render(<BugReportPopup open onClose={() => {}} />);

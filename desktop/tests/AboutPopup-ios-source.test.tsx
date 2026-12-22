@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The iPhone About screen links the exact source for the GPL parts (legal review 2026-12-21, item 1).
+// The iPhone About screen links the exact source for the GPL parts (a licence requirement).
 import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';

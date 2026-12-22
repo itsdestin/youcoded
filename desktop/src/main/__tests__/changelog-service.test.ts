@@ -3,11 +3,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 
-// Hoisted shared state so vi.mock('https') and vi.mock('electron') — which are
-// lifted to the top of the file by vitest — can read per-test configuration
-// set below. Using vi.doMock per-test with dynamic imports was flaky because
-// Node's built-in `https` module resolution races with vitest's mock registry;
-// hoisted vi.mock reliably intercepts.
+// Hoisted state for the hoisted vi.mock('https'/'electron') factories: per-test vi.doMock was flaky,
+// because Node's built-in `https` resolution races vitest's mock registry.
 const state = vi.hoisted(() => ({
   appVersion: '0.0.0',
   tmpHome: '',

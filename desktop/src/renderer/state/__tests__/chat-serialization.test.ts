@@ -14,7 +14,7 @@ describe('chat state serialization', () => {
   });
 
   it('round-trips a turn carrying every segment kind, with the plan segment intact', () => {
-    // A lossy serializer would drop the fields `plan` segments carry beyond content/messageId.
+    // A lossy serializer would drop the extra fields of `plan` segments.
     const session = createSessionChatState();
     session.assistantTurns.set('turn-1', {
       id: 'turn-1',

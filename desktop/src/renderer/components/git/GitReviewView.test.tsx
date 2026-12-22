@@ -6,10 +6,7 @@ import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-li
 import { GitReviewView } from './GitReviewView';
 import type { GitFileReviewResult } from '../../../shared/git-types';
 
-// Typed against the real IPC result shape (not inferred from the literal) so
-// `Partial<typeof review>` allows `uncommitted: null` in the "clean file"
-// test below — `uncommitted` is `GitUncommitted | null` on the real type,
-// but a bare object-literal inference would narrow it to non-null only.
+// Typed against the IPC result so `Partial<typeof review>` allows `uncommitted: null` below.
 const review: GitFileReviewResult = {
   ok: true, isRepo: true, branch: 'master',
   uncommitted: {
@@ -17,10 +14,8 @@ const review: GitFileReviewResult = {
     counts: { added: 2, removed: 1 }, staged: false, untracked: false, inHead: true, binary: false, conflicted: false,
   },
   log: [
-    // pathAtCommit deliberately differs from relPath ('src/f.ts') so the
-    // "historical path, not current path" assertion below is meaningful.
-    // counts differ (a real value vs null) so the header-counts test below
-    // can assert both the "shows +/-" and "shows nothing" cases.
+    // pathAtCommit differs from relPath so the "historical path" assertion means something; one count is
+    // real and one null so the header test covers showing +/- and showing nothing.
     { sha: 'a'.repeat(40), shortSha: 'aaaaaaa', subject: 'fix: first', authorDate: '2026-07-22T10:00:00Z', pathAtCommit: 'old-name.ts', counts: { added: 3, removed: 1 } },
     { sha: 'b'.repeat(40), shortSha: 'bbbbbbb', subject: 'feat: second', authorDate: '2026-07-21T10:00:00Z', pathAtCommit: 'src/f.ts', counts: null },
   ],
@@ -164,11 +159,7 @@ describe('GitReviewView', () => {
     await waitFor(() => expect(git.stage).toHaveBeenCalledWith('/proj', 'src/f.ts'));
   });
 
-  // Legible mirror (owner decision 2026-07-23): the checkbox used to hide
-  // behind `!uncommitted.untracked`, so brand-new files had no way to be
-  // included in a commit from this view at all. It must render for
-  // untracked files too, and clicking it must still call git.stage — the
-  // backend already handles staging an untracked file as a plain `git add`.
+  // Untracked files get the Include in commit checkbox too (staging one is a plain `git add`).
   it('shows the Include in commit checkbox for an untracked file and stages it on click', async () => {
     const git = mountWith({
       uncommitted: {
@@ -183,9 +174,7 @@ describe('GitReviewView', () => {
     await waitFor(() => expect(git.stage).toHaveBeenCalledWith('/proj', 'src/f.ts'));
   });
 
-  // Composer empty-cart hint (owner decision 2026-07-23): nothing explains
-  // WHY the commit button is disabled when the message field is empty of
-  // staged files — the hint only needs to appear when nothing is staged.
+  // The empty-cart hint explains a disabled commit button: only when nothing is staged.
   it('shows the empty-cart hint when stagedCount is 0 and hides it once something is staged', async () => {
     mountWith({ stagedCount: 0 });
     await waitFor(() => screen.getByText('Uncommitted changes'));
@@ -197,10 +186,7 @@ describe('GitReviewView', () => {
     expect(screen.queryByText('Tick “Include in commit” on a change above to choose what gets committed.')).not.toBeInTheDocument();
   });
 
-  // Revert-button rename (owner decision 2026-07-23): "Delete file…" read as
-  // deleting the underlying file even though it only moves it to the OS
-  // trash (or restores from HEAD) — same label for both tracked and
-  // untracked files now, behavior (onRequestDiscard(!inHead)) unchanged.
+  // "Revert changes…" for tracked and untracked alike ("Delete file…" read as destroying it).
   it('revert button reads "Revert changes…" for a tracked file and calls onRequestDiscard(false)', async () => {
     const onRequestDiscard = vi.fn();
     mountWith({}, { onRequestDiscard });
@@ -228,8 +214,7 @@ describe('GitReviewView', () => {
     await waitFor(() => screen.getByText('Uncommitted changes'));
     fireEvent.change(screen.getByPlaceholderText('Commit message'), { target: { value: 'x' } });
     fireEvent.click(screen.getByRole('button', { name: 'Commit 1 staged file' }));
-    // Plain sentence + Try again; git's own words one click away under Details
-    // (known deviations fixed by existing rules, 2026-10-13 — the failed install's shape).
+    // A plain sentence and Try again; git's own words are under Details.
     await waitFor(() => expect(screen.getByText('The commit couldn’t be made.')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     expect(screen.getByText('nothing added to commit')).toBeInTheDocument();
@@ -289,9 +274,7 @@ describe('GitReviewView', () => {
     await waitFor(() => expect(git.stage).toHaveBeenCalledTimes(1));
   });
 
-  // 2026-07-22 bug: the parser dropped unmerged files entirely, so a mid-merge
-  // file had no review card at all. Now it renders like a modified file plus
-  // an honest Conflict badge (viewing only — no resolution UI).
+  // A conflicted file gets a review card like a modified one, plus a Conflict badge (no resolution UI).
   it('shows a Conflict badge on the uncommitted card for a conflicted file, and none otherwise', async () => {
     mountWith({ uncommitted: { ...review.uncommitted!, conflicted: true } });
     await waitFor(() => screen.getByText('Uncommitted changes'));
@@ -307,12 +290,8 @@ describe('GitReviewView', () => {
     expect(screen.queryByText('Conflict')).not.toBeInTheDocument();
   });
 
-  // PR #304 review advisory: `git add` on an unmerged file marks the conflict
-  // resolved with the <<<<<<< markers STAGED as content — a non-technical user
-  // could then commit the markers, and unstaging cannot restore the unmerged
-  // state. So the include-in-commit checkbox must be disabled (with a plain-
-  // language hint) while the file is conflicted, and clicking it must not
-  // reach git.stage.
+  // `git add` on an unmerged file stages the <<<<<<< markers as content and unstaging cannot undo it, so
+  // Include in commit is disabled and must not reach git.stage.
   it('disables Include in commit for a conflicted file and never calls stage', async () => {
     const git = mountWith({ uncommitted: { ...review.uncommitted!, conflicted: true } });
     await waitFor(() => screen.getByText('Uncommitted changes'));
@@ -333,12 +312,8 @@ describe('GitReviewView', () => {
     await waitFor(() => expect(git2.stage).toHaveBeenCalledWith('/proj', 'src/f.ts'));
   });
 
-  // 2026-07-22 bug: refresh() (rides every git:changed) refetches only page
-  // one while extraLog keeps the "Show more" pages — an overlapping page one
-  // then rendered the same commit twice (duplicate React key), and the next
-  // Show more's raw-length skip jumped past unseen commits. Dedupe-by-sha was
-  // chosen over clearing extraLog so a refresh (e.g. the user ticking
-  // "Include in commit") never collapses history they already scrolled open.
+  // refresh() refetches page one while extraLog keeps "Show more" pages: dedupe by sha, or commits repeat
+  // and the next skip jumps unseen ones. Clearing extraLog instead would collapse opened history.
   it('a git:changed refresh after Show more neither duplicates commits nor overcounts the next skip', async () => {
     const entry = (ch: string, subject: string) => ({
       sha: ch.repeat(40), shortSha: ch.repeat(7), subject,
@@ -400,8 +375,7 @@ describe('GitReviewView', () => {
 
 describe('GitReviewCard highlight', () => {
   it('lights the whole card when its header is pointed at, never a header band', async () => {
-    // Destin, submit-ticket-5#ST5-Q2 (the ST4-2 sweep): the header tint ran edge to edge and
-    // stopped in a hard line above the opened changes.
+    // The header tint must not run edge to edge and stop in a hard line above the opened changes.
     const { GitReviewCard } = await import('./GitReviewCard');
     render(<GitReviewCard expanded onToggle={() => {}} headerLeft={<span>abc fix</span>}><p>diff</p></GitReviewCard>);
     const header = screen.getByRole('button', { name: /abc fix/ });
@@ -410,7 +384,7 @@ describe('GitReviewCard highlight', () => {
   });
 });
 
-// Card #134 round 4: a failed read says so; a stale review gets the thin strip; nothing false while a read is merely slow.
+// A failed read says so; a stale review gets the thin strip; a slow read claims nothing false.
 describe('GitReviewView failed reads', () => {
   const mountFailing = (fileReview: ReturnType<typeof vi.fn>) => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -457,7 +431,7 @@ describe('GitReviewView failed reads', () => {
     await waitFor(() => expect(screen.queryByText(/Couldn't load more/)).toBeNull());
   });
 
-  // Card #134 round 4 review: the Show more notice clears when it is moot, not only via its own Try again.
+  // The Show more notice clears when moot, not only through its own Try again.
   it('the Show more notice clears when a later refresh succeeds, and when another file is opened', async () => {
     let changed: () => void = () => {};
     vi.spyOn(console, 'warn').mockImplementation(() => {});

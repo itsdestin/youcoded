@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
-//
-// Pins the reachability guarantee the phone layout's places exist to provide. The bug it replaces:
-// the gamepad button was `hidden sm:block` and TOGGLE_PANEL had exactly ONE caller in the entire
-// renderer, so below 640px Games was unreachable — an incoming challenge could never be answered on
-// a phone. Any future change that drops a tile from the phone's tab bar without adding another entry
-// point for it should fail here. (Rewritten 2026-12-06 for the menu's tiles, and 2026-12-10 for the tab bar: four
-// tabs, with Games and the pinned pages in the drawer above them.)
+// Reachability on phone layouts: dropping a tile from the tab bar without another entry point for it
+// should fail here (Games once had none below 640px, so a challenge could not be answered on a phone).
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
