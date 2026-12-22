@@ -375,6 +375,8 @@ export function bridgeMethods(wire: BridgeWire) {
     },
     fs: {
       readHead: (filePath: string, maxBytes?: number) => call('fs:read-head', { filePath, maxBytes }),
+      findFiles: (folder: string, query: string) => call('fs:find-files', { folder, query }),
+      savePastedText: (text: string) => call('fs:save-pasted-text', { text }),
     },
     arcade: {
       status: () => call('arcade:status'),
