@@ -3,7 +3,7 @@ import type { SessionManager } from './session-manager';
 import type { QueueInputBlock } from './session-screens';
 import { ClaudeQueue } from './claude-queue';
 import { ClaudeQueueStore } from './claude-queue-store';
-import { retainQueueAttachments } from './claude-queue-attachments';
+import { retainQueueAttachments, MissingAttachment } from './claude-queue-attachments';
 import { prepareClaudeQueueInput } from './claude-queue-input';
 import { ClaudeQueueTransport } from './claude-queue-transport';
 import type { QueueJournal } from '../shared/conversation-queue-types';
@@ -330,7 +330,7 @@ export class ClaudeQueueRuntime {
     }
    }
    return { status: 'rejected', message: 'Unsupported queue operation.' };
-  } catch (error) { this.note(id, 'Queue action refused', error); return { status: 'rejected', message: error instanceof Error ? error.message : 'Queue action could not be confirmed.' }; }
+  } catch (error) { this.note(id, 'Queue action refused', error); return { status: 'rejected', message: error instanceof Error ? error.message : 'Queue action could not be confirmed.', ...(error instanceof MissingAttachment ? { missingFile: error.missingFile } : {}) }; }
  }
  async forget(id: string): Promise<void> {
   const b = this.bindings.get(id); if (!b) return;

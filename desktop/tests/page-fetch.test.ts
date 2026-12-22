@@ -1,7 +1,7 @@
 // `pages:fetch`, the one door out of a page (its CSP removes the network): it reaches exactly what its
 // approval lists, and the answer never carries the key that fetched it.
 import { describe, it, expect, vi } from 'vitest';
-import { performPageFetch, PageRateGate, MAX_PER_PAGE_PER_MINUTE, MAX_CONCURRENT_PER_PAGE, MAX_WAITING_PER_PAGE, REDACTED, redact } from '../src/main/pages/page-fetch';
+import { performPageFetch, type PageCredential, PageRateGate, MAX_PER_PAGE_PER_MINUTE, MAX_CONCURRENT_PER_PAGE, MAX_WAITING_PER_PAGE, REDACTED, redact } from '../src/main/pages/page-fetch';
 import { fingerprint, parseConnections } from '../src/main/pages/page-connections';
 import type { PageConnection, PageFetchRequest } from '../src/shared/pages-types';
 
@@ -199,5 +199,94 @@ describe('a recorded clip is only for a device', () => {
     const res = await performPageFetch(get('https://hnrss.org/clip.mp4', { as: 'video' }), ctx([feed], fetchMock));
     expect(res).toMatchObject({ ok: false });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('a service recipe', () => {
+  // iCloud's calendar server, signed in with an Apple ID and an app password,
+  // allowed only the calendar methods the approval card listed.
+  const calendar = parseConnections([{
+    id: 'cal', kind: 'key', service: 'iCloud Calendar', address: 'caldav.icloud.com', access: 'full',
+    allow: [
+      { method: 'PROPFIND', path: '/calendars', does: 'See your calendars and events' },
+      { method: 'PUT', path: '/calendars', does: 'Add and change events' },
+    ],
+    parts: [{ id: 'user', label: 'Apple ID', in: 'basic-user' }, { id: 'pass', label: 'App password', in: 'basic-password', secret: true }],
+  }])[0];
+  const USER = 'destin@example.com';
+  const PASS = 'abcd-efgh-ijkl-mnop';
+  const basic = Buffer.from(`${USER}:${PASS}`).toString('base64');
+  const recipeCtx = (fetchImpl: unknown) => ({
+    ...ctx([calendar], fetchImpl),
+    credential: async (): Promise<PageCredential> => ({ in: 'multi', headers: { authorization: `Basic ${basic}` }, query: {}, secrets: [USER, PASS, basic, `Basic ${basic}`] }),
+  });
+
+  it('lets through only the methods and paths the card listed', async () => {
+    const fetchMock = ok();
+    const allowed = await performPageFetch(get('https://caldav.icloud.com/calendars/home/', { method: 'PROPFIND' }), recipeCtx(fetchMock));
+    expect(allowed).toMatchObject({ ok: true });
+    for (const [method, path] of [['DELETE', '/calendars/home/'], ['PROPFIND', '/contacts/'], ['PUT', '/calendarsX'], ['PUT', '/calendars%2f..%2fcontacts']]) {
+      const res = await performPageFetch(get(`https://caldav.icloud.com${path}`, { method }), recipeCtx(fetchMock));
+      expect(res, `${method} ${path}`).toMatchObject({ ok: false, reason: 'method-not-allowed' });
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends the sign-in as Basic and hides every part of it from the answer', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(`echo ${USER} ${PASS} ${basic}`, { status: 200 }));
+    const res = await performPageFetch(get('https://caldav.icloud.com/calendars/', { method: 'PROPFIND' }), recipeCtx(fetchMock));
+    const sent = fetchMock.mock.calls[0][1] as { headers: Record<string, string> };
+    expect(sent.headers.authorization).toBe(`Basic ${basic}`);
+    expect(res).toMatchObject({ ok: true });
+    const body = (res as { body: string }).body;
+    for (const secret of [USER, PASS, basic]) expect(body).not.toContain(secret);
+  });
+});
+
+describe('a sign-in never travels unprotected or off course', () => {
+  const tasks = parseConnections([{
+    id: 'tasks', kind: 'key', service: 'Todoist', address: 'api.todoist.com', access: 'full',
+    allow: [{ method: 'POST', path: '/rest/v2/tasks', does: 'Add tasks' }],
+  }])[0];
+  const keyCtx = (fetchImpl: unknown) => ({
+    ...ctx([tasks], fetchImpl),
+    credential: async (): Promise<PageCredential> => ({ in: 'header', param: 'authorization', value: `Bearer ${KEY_VALUE}`, secret: KEY_VALUE }),
+  });
+  const redirectTo = (location: string, status = 307) => new Response(null, { status, headers: { location } });
+
+  it('refuses plain http for a connection that carries a key', async () => {
+    const fetchMock = ok();
+    const res = await performPageFetch(get('http://api.todoist.com/rest/v2/tasks', { method: 'POST' }), keyCtx(fetchMock));
+    expect(res).toMatchObject({ ok: false, reason: 'bad-url' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('stops a redirect to a path the recipe does not allow', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(redirectTo('https://api.todoist.com/rest/v2/admin/delete')).mockResolvedValue(new Response('done'));
+    const res = await performPageFetch(get('https://api.todoist.com/rest/v2/tasks', { method: 'POST', body: '{}' }), keyCtx(fetchMock));
+    expect(res).toMatchObject({ ok: false, reason: 'not-approved' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops a redirect that drops to plain http on the same host', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(redirectTo('http://api.todoist.com/rest/v2/tasks')).mockResolvedValue(new Response('done'));
+    const res = await performPageFetch(get('https://api.todoist.com/rest/v2/tasks', { method: 'POST' }), keyCtx(fetchMock));
+    expect(res).toMatchObject({ ok: false });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses encoded, parameterised and doubled paths under a recipe', async () => {
+    const fetchMock = ok();
+    for (const path of ['/rest/v2/tasks/%2e%2e/x', '/rest/v2/tasks;admin', '/rest/v2/tasks//x']) {
+      const res = await performPageFetch(get(`https://api.todoist.com${path}`, { method: 'POST' }), keyCtx(fetchMock));
+      expect(res, path).toMatchObject({ ok: false, reason: 'method-not-allowed' });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('hides a key a service echoes back JSON-escaped or as base64', () => {
+    const secret = 'pa"ss\\word-1234';
+    const text = `{"echo":${JSON.stringify(secret)},"auth":"${Buffer.from(secret).toString('base64')}"}`;
+    expect(redact(text, [secret])).not.toMatch(/word-1234|cGEic3Nc/);
   });
 });

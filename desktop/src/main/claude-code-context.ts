@@ -4,14 +4,29 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import type { SessionContext } from '../shared/types';
+import type { SessionContext, SkillEntry } from '../shared/types';
+import { everyProjectInstructionsPath } from './harness/injection/project-instructions';
 import { findProjectInstructions } from './harness/prompt-assembly';
 import { scanSkills, scanProjectSkills } from './skill-scanner';
 
 /** `~/.claude/CLAUDE.md` if it exists. Claude Code reads it for every project. */
 function userInstructionsPath(): string | null {
-  const p = path.join(os.homedir(), '.claude', 'CLAUDE.md');
+  const p = everyProjectInstructionsPath();
   try { return fs.existsSync(p) ? p : null; } catch { return null; }
+}
+
+/** Installed and project skills with one entry per name: the file `/name` runs. Your own
+ *  `~/.claude/skills` runs over the project's; the project's over an installed one listed bare. */
+function reachableSkills(cwd: string | undefined): SkillEntry[] {
+  const installed = scanSkills();
+  const project = cwd ? scanProjectSkills(cwd) : [];
+  const mine = path.join(os.homedir(), '.claude', 'skills');
+  const personal = new Set(installed.filter((s) => s.skillDir && path.dirname(s.skillDir) === mine).map((s) => s.id));
+  const projects = new Set(project.map((s) => s.id));
+  return [
+    ...installed.filter((s) => personal.has(s.id) || !projects.has(s.id)),
+    ...project.filter((s) => !personal.has(s.id)),
+  ];
 }
 
 export function buildClaudeCodeContext(cwd: string, modelLabel: string | null): SessionContext {
@@ -20,7 +35,7 @@ export function buildClaudeCodeContext(cwd: string, modelLabel: string | null): 
   const user = userInstructionsPath();
 
   // Installed skills plus the project's `.claude/skills`: what Claude Code can reach.
-  const skills = [...scanSkills(), ...scanProjectSkills(cwd)].map((s) => ({
+  const skills = reachableSkills(cwd).map((s) => ({
     id: s.id,
     label: s.displayName || s.id,
     description: s.description,
@@ -37,6 +52,7 @@ export function buildClaudeCodeContext(cwd: string, modelLabel: string | null): 
     systemPromptSections: null,
     projectInstructions: project ? { path: project.path, truncated: false, note: null } : null,
     userInstructions: user ? { path: user, truncated: false, note: null } : null,
+    userInstructionsPath: everyProjectInstructionsPath(),
     skills,
     skillsOffered: true,
     tools: null,
@@ -94,7 +110,7 @@ export function locateContextFile(
     file = findProjectInstructions(cwd)?.path ?? null;
   } else if (kind === 'skill') {
     const cwd = sessions.getSession(sessionId)?.cwd;
-    const found = [...scanSkills(), ...(cwd ? scanProjectSkills(cwd) : [])].find((s) => s.id === id);
+    const found = reachableSkills(cwd).find((s) => s.id === id);
     // skillDir is where the scanner found it; SKILL.md is the one on-disk layout
     // (skill-catalog.ts owns that fact — this reads the same shape).
     file = found?.skillDir ? path.join(found.skillDir, 'SKILL.md') : null;

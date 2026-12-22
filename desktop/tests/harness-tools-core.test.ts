@@ -390,6 +390,13 @@ describe('Edit', () => {
     expect(fs.readFileSync(p, 'utf8')).toBe('y\ny\ny\n');
   });
 
+  // One stray Windows ending turned every line of a Unix file into CRLF on a one-line edit.
+  it('a single stray CRLF does not rewrite every line: the majority ending wins', async () => {
+    const { preserveFormat } = await import('../src/main/harness/tools/edit');
+    expect(preserveFormat('#!/bin/sh\r\necho one\necho two\n', '#!/bin/sh\necho 1\necho two\n')).toBe('#!/bin/sh\necho 1\necho two\n');
+    expect(preserveFormat('a\r\nb\r\nc\n', 'a\nB\nc\n')).toBe('a\r\nB\r\nc\r\n');
+  });
+
   it('preserves CRLF line endings after an edit', async () => {
     const p = path.join(dir, 'crlf.txt');
     fs.writeFileSync(p, 'a\r\nb\r\n');
@@ -1339,6 +1346,32 @@ describe('Bash cwd vocabulary', () => {
 });
 
 describe('Glob', () => {
+  // Looked up one at a time, the date checks were 90% of a large search's time.
+  it('looks up file dates together, and keeps walk order for files of the same date', async () => {
+    const same = new Date(2020, 0, 1);
+    for (let i = 0; i < 100; i++) {
+      const p = path.join(dir, `f${String(i).padStart(3, '0')}.ts`);
+      fs.writeFileSync(p, '');
+      fs.utimesSync(p, same, same);
+    }
+    const real = fs.promises.stat.bind(fs.promises);
+    let open = 0;
+    let most = 0;
+    const spy = vi.spyOn(fs.promises, 'stat').mockImplementation((async (p: fs.PathLike) => {
+      most = Math.max(most, ++open);
+      // Earlier files answer last, so order by arrival would be backwards.
+      await new Promise((done) => setTimeout(done, String(p).endsWith('0.ts') ? 5 : 0));
+      try { return await real(p); } finally { open--; }
+    }) as typeof fs.promises.stat);
+    try {
+      const r = await GlobTool.execute({ pattern: '*.ts' }, ctx);
+      const names = (r.text as string).split('\n');
+      expect(names).toEqual(fs.readdirSync(dir).filter((n) => n.endsWith('.ts')));
+      expect(most).toBeGreaterThan(1);
+      expect(most).toBeLessThanOrEqual(64);
+    } finally { spy.mockRestore(); }
+  });
+
   it('matches **/*.ts at top level AND in nested dirs, skipping node_modules', async () => {
     fs.writeFileSync(path.join(dir, 'top.ts'), '');
     fs.mkdirSync(path.join(dir, 'a/b'), { recursive: true });
