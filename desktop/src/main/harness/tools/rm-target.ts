@@ -19,7 +19,7 @@
 // construction. Same posture as guards.ts — honest friction, not a boundary.
 import * as path from 'path';
 import {
-  tokenize, expandHome, homeVariable, commandIndex, splitHeredocs, inlineShellScript, baseName, fromHere, knownFolder, readAs, readingsOf, tooHardToRead,
+  tokenize, expandHome, homeVariable, commandIndex, splitHeredocs, inlineShellScript, windowsScript, baseName, fromHere, knownFolder, readAs, readingsOf, tooHardToRead,
   SHELL_FEEDERS, type Op, type Reading, type Word,
 } from '../../../shared/shell-words';
 import { foldersAfter, onTheWayTo, wildcardPaths } from './wildcard-path';
@@ -36,6 +36,8 @@ export interface RmTargetContext {
 }
 
 const REMOVERS = new Set(['rm', 'remove-item', 'ri', 'del', 'erase', 'rd']);
+/** On Windows `rmdir` removes a full folder too (`rmdir /s`, `rmdir -Recurse`); elsewhere only an empty one. */
+const WINDOWS_REMOVERS = new Set([...REMOVERS, 'rmdir']);
 const CHANGE_DIR = new Set(['cd', 'pushd', 'popd', 'chdir', 'set-location', 'sl']);
 
 const POSIX_SYSTEM_DIRS = [
@@ -57,10 +59,13 @@ const WHOLE_CONTENTS = /^(\*+|\.\*|\*\.\*|\.\[!\.\]\*|\.\?\*)$/;
  *  PowerShell word (`-Force`, `-Recurse`), where only -Recurse means it. */
 const RM_SHORT_FLAGS = /^-[rRfviIdP]+$/;
 
+/** cmd's flags, also typed together (`/s/q`, `/a:h`) or with two slashes (Git Bash). */
+const WINDOWS_FLAGS = /^(?:\/{1,2}[a-z](?::-?[a-z]+)?)+$/i;
+
 function isRecursiveFlag(flag: string): boolean {
   const lower = flag.toLowerCase();
   // GNU accepts any unambiguous prefix of a long option: `--rec` is `--recursive`.
-  if (lower === '/s' || (lower.length >= 3 && '--recursive'.startsWith(lower))) return true;
+  if ((WINDOWS_FLAGS.test(lower) && /\/s(?:\/|$)/.test(lower)) || (lower.length >= 3 && '--recursive'.startsWith(lower))) return true;
   if (RM_SHORT_FLAGS.test(flag)) return /r/i.test(flag);
   return lower.startsWith('-rec');
 }
@@ -88,6 +93,7 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
   // WHY null: a command nobody can read is stopped by the saved-permissions floor instead (shell-words.ts tooHardToRead).
   if (tooHardToRead(command, !win)) return null;
   const P = win ? path.win32 : path.posix;
+  const removers = win ? WINDOWS_REMOVERS : REMOVERS;
   const norm = (p: string) => { const r = P.resolve(p); return win ? r.toLowerCase() : r; };
   const home = norm(ctx.home);
   const workspace = norm(ctx.cwd);
@@ -218,7 +224,7 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
       const typed = words;
       words = [];
       // `/bin/r?` runs rm, and so does `>/dev/null rm`.
-      for (const cmd of readAs(typed, REMOVERS)) { const why = runForm(cmd); if (why) return why; }
+      for (const cmd of readAs(typed, removers)) { const why = runForm(cmd); if (why) return why; }
       return null;
     };
     const runForm = (cmd: Word[]): RmVerdict | null => {
@@ -234,8 +240,10 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
       // command line of its own, run from this folder (review N1).
       const script = inlineShellScript(name, args);
       if (script !== null) return analyse(script, bases, reading);
+      const inner = win ? windowsScript(name, args) : null;
+      if (inner !== null) return analyse(inner, bases, reading);
       if (CHANGE_DIR.has(name)) {
-        const dest = args.find((a) => !a.value.startsWith('-') || a.value === '-');
+        const dest = args.find((a) => (!a.value.startsWith('-') || a.value === '-') && !(win && /^\/d$/i.test(a.value))); // `cd /d C:\x` in cmd
         const tempName = dest?.value.match(/^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/)?.[1];
         if (name === 'popd' || dest?.value === '-') bases = []; // the previous folder is not in the text
         else if (!dest) bases = [ctx.home];
@@ -248,14 +256,14 @@ function judgeRemovals(command: string, ctx: RmTargetContext): RmVerdict | null 
       }
       // `find ~ -type f -delete` removes what it starts in. Once it names or picks what goes (`-name '*.log'`), that is what it removes.
       const search = name === 'find' && args.some((a) => a.value === '-delete') && !args.some((a) => /^-(?!delete$|type$|maxdepth$|mindepth$|depth$|xdev$|mount$|print0?$|[HLPdf]$)[a-z]/i.test(a.value));
-      if (!REMOVERS.has(name) && !search) return null;
+      if (!removers.has(name) && !search) return null;
       let recursive = search;
       let endOfFlags = false;
       const targets: Word[] = [];
       const firstFlag = args.findIndex((a) => /^-[^HLP]/.test(a.value));
       for (const a of search ? args.slice(0, firstFlag) : args) {
         if (!endOfFlags && a.value === '--') { endOfFlags = true; continue; }
-        if (!endOfFlags && (a.value.startsWith('-') || (win && /^\/[a-z]$/i.test(a.value)))) {
+        if (!endOfFlags && (a.value.startsWith('-') || (win && WINDOWS_FLAGS.test(a.value)))) {
           if (isRecursiveFlag(a.value)) recursive = true;
           continue;
         }

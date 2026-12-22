@@ -44,7 +44,7 @@ import { once, spend, withinLimit } from '../../../shared/work-limit';
 import { SENSITIVE_BASENAMES, SENSITIVE_SEGMENTS, SENSITIVE_SUBPATHS } from '../../../shared/artifacts/editable-path-policy';
 import {
   readingsOf, tooHardToRead, wordTail, FIND_EXEC, type Reading,
-  tokenize, expandHome, commandIndex, splitHeredocs, fromHere, INPUT_RUNNERS, inlineShellScript, inlineInterpreterScript, baseName, readAs,
+  tokenize, expandHome, commandIndex, splitHeredocs, fromHere, INPUT_RUNNERS, inlineShellScript, windowsScript, inlineInterpreterScript, baseName, readAs,
   SHELL_FEEDERS, INTERPRETERS, type Op, type Word,
 } from '../../../shared/shell-words';
 
@@ -325,6 +325,9 @@ function judgeSecrets(command: string, ctx: SecretPathContext): SecretHit | null
     if (METADATA_ONLY.has(name)) return null;
     const shellScript = inlineShellScript(name, args);
     if (shellScript !== null) return analyse(shellScript, reading);
+    const inner = win ? windowsScript(name, args) : null;
+    const innerHit = inner === null ? null : analyse(inner, reading);
+    if (innerHit) return innerHit;
     const interpreterScript = inlineInterpreterScript(name, args);
     if (interpreterScript !== null) {
       const hit = scriptNamesSecret(interpreterScript);

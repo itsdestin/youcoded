@@ -1180,6 +1180,26 @@ export function inlineShellScript(name: string, args: Word[]): string | null {
   return script ? script.value : null;
 }
 
+/** What `cmd /c …` and `powershell -Command …` run, or null. WHY (2026-12-21): `cmd /c rmdir /s /q C:\Users\me` removed the home folder with no
+ *  question, because nothing looked behind the first word. WHY apart from inlineShellScript: that one also names the command on cards and in
+ *  saved answers; this is only for the Windows checks, each of which reads it on top of the command as typed. */
+export function windowsScript(name: string, args: Word[]): string | null {
+  let rest: Word[];
+  if (name === 'cmd') {
+    const at = args.findIndex((a) => /^\/{1,2}[ck]$/i.test(a.value)); // `//c` is how it is typed in Git Bash
+    if (at === -1) return null;
+    rest = args.slice(at + 1);
+  } else if (name === 'powershell' || name === 'pwsh') {
+    let at = args.findIndex((a) => /^-c(?:o(?:m(?:m(?:a(?:nd?)?)?)?)?)?$/i.test(a.value));
+    if (at === -1) at = args.findIndex((a) => /\s/.test(a.value)) - 1; // `powershell -NoProfile "Remove-Item …"` needs no -Command
+    if (at < -1 || (at === -1 && !/\s/.test(args[0]?.value ?? ''))) return null;
+    rest = args.slice(at + 1);
+  } else return null;
+  if (rest.length === 0) return null;
+  // Several words are put back into one line, so one with a space in it needs its quotes again.
+  return rest.length === 1 ? rest[0].value : rest.map((a) => (/\s/.test(a.value) && !a.value.includes('"') ? `"${a.value}"` : a.value)).join(' ');
+}
+
 /** The inline script an interpreter runs (`python -c`, `node -e/-p/--eval`,
  *  `ruby -e`, `perl -e/-E`, `deno eval`), or null. */
 export function inlineInterpreterScript(name: string, args: Word[]): string | null {
