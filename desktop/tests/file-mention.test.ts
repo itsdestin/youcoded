@@ -46,7 +46,7 @@ describe('the box after picking', () => {
 
 describe('a saved paste', () => {
   it('is recognised by its name on both routes, and only then', () => {
-    expect(isPastedTextPath('/home/me/.youcoded/pasted-text/youcoded-paste-17000-a1b2c3.txt')).toBe(true);
+    expect(isPastedTextPath('/home/me/.cache/youcoded/pastes/youcoded-paste-17000-a1b2c3.txt')).toBe(true);
     expect(isPastedTextPath('/tmp/claude-desktop-uploads/17000-youcoded-paste.txt')).toBe(true);
     expect(isPastedTextPath('C:\\Temp\\17000-youcoded-paste.txt')).toBe(true);
     expect(isPastedTextPath('/home/me/notes/youcoded-paste-ideas.txt')).toBe(false);

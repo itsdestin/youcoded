@@ -1152,6 +1152,9 @@ social.unblock#2 | invoke social:unblock {"userId":{"sessionId":"s","id":"i","to
 social.unfriend#0 | invoke social:unfriend {"userId":"<undefined>"} | = | = | =
 social.unfriend#1 | invoke social:unfriend {"userId":"s0"} | = | = | =
 social.unfriend#2 | invoke social:unfriend {"userId":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true}} | = | = | =
+specialists.delete#0 | invoke specialists:delete {"id":"<undefined>","cwd":"<undefined>"} | = | = | =
+specialists.delete#1 | invoke specialists:delete {"id":"s0","cwd":"s1"} | = | = | =
+specialists.delete#2 | invoke specialists:delete {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"cwd":{"raw":true}} | = | = | =
 specialists.getDelegatedModels | invoke specialists:delegated-get  | = | = | =
 specialists.interrupt#0 | invoke specialists:interrupt {"sessionId":"<undefined>","childId":"<undefined>"} | = | = | =
 specialists.interrupt#1 | invoke specialists:interrupt {"sessionId":"s0","childId":"s1"} | = | = | =
@@ -1159,6 +1162,12 @@ specialists.interrupt#2 | invoke specialists:interrupt {"sessionId":{"sessionId"
 specialists.list#0 | invoke specialists:list  | = | = | =
 specialists.list#1 | invoke specialists:list "s0" | = | = | =
 specialists.list#2 | invoke specialists:list {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
+specialists.read#0 | invoke specialists:read {"id":"<undefined>","cwd":"<undefined>"} | = | = | =
+specialists.read#1 | invoke specialists:read {"id":"s0","cwd":"s1"} | = | = | =
+specialists.read#2 | invoke specialists:read {"id":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"cwd":{"raw":true}} | = | = | =
+specialists.save#0 | invoke specialists:save  | = | = | =
+specialists.save#1 | invoke specialists:save "s0" | = | = | =
+specialists.save#2 | invoke specialists:save {"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true} | = | = | =
 specialists.setDelegatedModel#0 | invoke specialists:delegated-set {"tier":"<undefined>","binding":"<undefined>"} | = | = | =
 specialists.setDelegatedModel#1 | invoke specialists:delegated-set {"tier":"s0","binding":"s1"} | = | = | =
 specialists.setDelegatedModel#2 | invoke specialists:delegated-set {"tier":{"sessionId":"s","id":"i","toEnd":true,"raw":true,"includeOpen":true,"hidden":true},"binding":{"raw":true}} | = | = | =

@@ -421,6 +421,25 @@ export interface SpecialistsListResult {
   folders: { personal: string; claudeUser: string; project?: string };
 }
 
+/** What the Specialists editor in Settings holds. Two access levels only: main turns them into tool lists. */
+export interface SpecialistDraft {
+  name: string;
+  description: string;
+  instructions: string;
+  access: 'read-only' | 'can-edit';
+  model: 'budget' | 'frontier' | 'parent';
+}
+
+/** `specialists:save`: `id` edits that file of yours; without it a new one is created (`copyOf` a built-in keeps
+ *  its tools while the access level is unchanged). */
+export type SpecialistSaveRequest = SpecialistDraft & { cwd?: string; id?: string; copyOf?: string };
+
+export type SpecialistSaveResult =
+  | { ok: true; id: string }
+  | { ok: false; error: string; field?: 'name' | 'description' | 'instructions' };
+
+export type SpecialistReadResult = { ok: true; draft: SpecialistDraft } | { ok: false; error: string };
+
 /** The specialist model overrides; `null` = the reviewed provider-matched automatic model, never the parent's. */
 export interface DelegatedModelsView {
   budget: { providerId: string; modelId: string; label: string } | null;

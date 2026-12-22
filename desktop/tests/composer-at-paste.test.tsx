@@ -12,7 +12,7 @@ import { flushRecoveryDrafts } from '../src/renderer/state/draft-recovery';
 import { writeComposerDraft } from '../src/renderer/components/composer-draft-recovery';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
 
-const PASTE_PATH = '/home/me/.youcoded/pasted-text/youcoded-paste-1-abc.txt';
+const PASTE_PATH = '/home/me/.cache/youcoded/pastes/youcoded-paste-1-abc.txt';
 const LONG = 'line\n'.repeat(1001); // 5005 characters
 
 let send: ReturnType<typeof vi.fn>;
@@ -168,10 +168,10 @@ describe('a very long paste', () => {
   });
 
   it('with no copy of the words left on this screen, sends the saved file', async () => {
-    writeComposerDraft('composer:p9', { text: '', attachments: ['/home/me/.youcoded/pasted-text/youcoded-paste-9-old.txt'] });
+    writeComposerDraft('composer:p9', { text: '', attachments: ['/home/me/.cache/youcoded/pastes/youcoded-paste-9-old.txt'] });
     render(tree('p9', '/work'));
     enter();
-    const old = '/home/me/.youcoded/pasted-text/youcoded-paste-9-old.txt';
+    const old = '/home/me/.cache/youcoded/pastes/youcoded-paste-9-old.txt';
     await waitFor(() => expect(send).toHaveBeenCalledWith('p9', old, [old], expect.anything()));
   });
 

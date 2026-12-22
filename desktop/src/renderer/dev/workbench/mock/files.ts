@@ -534,7 +534,7 @@ export function createFileMocks(ctx: MockContext) {
       files: rankFiles(['README.md', 'plan.md', 'budget.xlsx', 'venue-photos/front.jpg', 'notes/plan-meeting.md', 'notes/2026/plan-archive.txt', 'invoices/march.pdf'], query),
       truncated: false,
     }),
-    savePastedText: async (text: string) => `/home/me/.youcoded/pasted-text/youcoded-paste-${text.length}-abc123.txt`,
+    savePastedText: async (text: string) => `/home/me/.cache/youcoded/pastes/youcoded-paste-${text.length}-abc123.txt`,
     readHead: async (filePath: string, maxBytes?: number) => {
       const cap = Math.min(READ_HEAD_MAX_BYTES, Math.max(1, maxBytes ?? READ_HEAD_DEFAULT_BYTES));
       const kind = previewKind(filePath);

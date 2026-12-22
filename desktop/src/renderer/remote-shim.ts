@@ -28,7 +28,7 @@ import { markScreensReady } from './state/screens-ready';
 import { setConnectionMode, platformAfterHandshake } from './platform';
 import { markTerminalLayout } from './device';
 markPage('connection-code'); // this module's code has run (remote-timings.ts)
-import { announce } from './utils/announce';
+import { announce, announceFailed } from './utils/announce';
 import { openTab } from './utils/open-tab';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
@@ -1632,6 +1632,8 @@ function fileToBase64(file: Blob): Promise<string> {
   });
 }
 
+const UPLOAD_SLOWEST_BYTES_PER_S = 50_000;
+
 /** Upload one File over 'file:upload'; returns the desktop path or null (a refusal is announced). Shared by
  * Attach and paste so both honour the size cap and remember the preview copy. */
 async function uploadFileToDesktop(file: File): Promise<string | null> {
@@ -1640,16 +1642,17 @@ async function uploadFileToDesktop(file: File): Promise<string | null> {
     if (file.size > MAX_UPLOAD_BYTES) { announce(UPLOAD_TOO_LARGE_SENTENCE, { durationMs: 5000 }); return null; }
     // FileReader encodes off the script thread; the data: prefix is cut off.
     const base64 = await fileToBase64(file);
+    // Longer for a bigger file: an ordinary request's 30 s is not enough to send 25 MB over weak mobile data.
     const result = await invoke('file:upload', {
       name: file.name,
       data: base64,
       size: file.size,
-    });
+    }, { timeoutMs: REQUEST_TIMEOUT_MS + Math.ceil(base64.length / UPLOAD_SLOWEST_BYTES_PER_S) * 1000 });
     // A refusal comes back as a sentence; show it rather than drop the file silently.
     if (result?.path) { rememberAttachmentPreview(result.path, file); /* the browser's own copy, for the card's picture */ return result.path; }
     if (typeof result?.error === 'string') announce(result.error, { durationMs: 5000 });
   } catch (err) {
-    console.error('Failed to upload file:', file.name, err);
+    announceFailed(`attach ${file.name}`, err);
   }
   return null;
 }
@@ -1887,10 +1890,12 @@ export function installShim(): void {
       openFile: () => (targetUrl || !isAndroidAppPage())
         ? pickAndUploadFiles()                   // Remote — pick on device, upload to desktop
         // The phone's backend has no screen (its dialog always cancels); the app owns the system picker.
-        : hasAndroidHost() ? invokeAndroidHost('android:pick-files').then((r: any) => r?.paths ?? []).catch(() => [] as string[])
+        // A failure rejects, so the caller says Attach did not work; cancelling answers with nothing.
+        : hasAndroidHost() ? invokeAndroidHost('android:pick-files').then((r: any) => r?.paths ?? [])
         : invoke('dialog:open-file')             // Local Android — native file picker
-            .then((r: any) => r?.paths ?? r ?? [])
-            .catch(() => [] as string[]),
+            .then((r: any) => r?.paths ?? r ?? []),
+      // A file dropped on the box: a browser File has no path to hand over, so it is uploaded like an attached one.
+      uploadFile: uploadFileToDesktop,
       openFolder: () => invoke('dialog:open-folder').catch(() => null),
       openSound: () => invoke('dialog:open-sound').catch(() => null),
       // Over remote, upload the pasted picture. `
