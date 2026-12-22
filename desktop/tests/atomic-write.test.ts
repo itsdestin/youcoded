@@ -104,3 +104,25 @@ describe.skipIf(process.platform === 'win32')('atomicWrite on a folder that refu
     expect(fs.readdirSync(dir)).toEqual(['file.txt']);
   });
 });
+
+describe('atomicWriteSync when the rename is briefly refused (Windows)', () => {
+  const refusal = () => Object.assign(new Error('in use'), { code: 'EPERM' });
+
+  it('goes through once the file is free again', () => {
+    const target = path.join(dir, 'file.json');
+    atomicWriteSync(target, 'old');
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw refusal(); }).mockImplementationOnce(() => { throw refusal(); });
+    atomicWriteSync(target, 'new');
+    expect(fs.readFileSync(target, 'utf8')).toBe('new');
+    expect(fs.readdirSync(dir)).toEqual(['file.json']);
+  });
+
+  it('a refusal that never clears rethrows, keeps the old file and leaves no temp file', () => {
+    const target = path.join(dir, 'file.json');
+    atomicWriteSync(target, 'old');
+    vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw refusal(); });
+    expect(() => atomicWriteSync(target, 'new')).toThrow('in use');
+    expect(fs.readFileSync(target, 'utf8')).toBe('old');
+    expect(fs.readdirSync(dir)).toEqual(['file.json']);
+  });
+});

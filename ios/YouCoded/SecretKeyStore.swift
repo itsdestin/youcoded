@@ -1,12 +1,7 @@
 import Foundation
 import Security
 
-/// Small values the app keeps in the iPhone's Keychain.
-///
-/// WHY the Keychain: the backend seals saved API keys and sign-in tokens with one 32-byte key
-/// (desktop/src/main/headless/electron-headless.ts, `safeStorage`). On Android that key lives in the Android
-/// Keystore; the Keychain is the iPhone's equivalent — encrypted by the phone, readable only by this app, and (with
-/// the "this device only" class used here) never copied to another device or into an iCloud backup.
+/// Keychain storage for the key that seals saved API keys (headless safeStorage), "this device only".
 enum SecretKeyStore {
     private static let service = "com.youcoded.app.secrets"
     private static let backendKeyAccount = "backend-secret-key"

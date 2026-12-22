@@ -1,5 +1,4 @@
-/** The background commands of every chat on this host: one ShellRegistry each, the saved records that survive
- *  a restart, and the kills still settling after a close. */
+// Every chat's background commands on this host: registries, saved records, kills settling after close.
 import type { ShellEvent, ShellRunView, InjectedMeta } from '../../shared/types';
 import type { NativeHome } from '../native-home';
 import { log } from '../logger';
@@ -13,26 +12,25 @@ export interface HostedShellsDeps {
   wipeUpfront(toolCallId: string): void;
   isLive(sessionId: string): boolean;
   changed(event: ShellEvent): void;
-  /** A finished or long-running command, to be told to the conversation at its next safe gap. */
+  // Told at the next safe gap.
   notice(sessionId: string, text: string, meta: InjectedMeta, whyDropped: string): void;
 }
 
 export class HostedShells {
-  /** Host-owned, not on the session: a takeover or session exit destroys the session but its commands keep running and
-   *  still need an owner. */
+  // Host-owned: destroying a session leaves its commands running and owned.
   private registries = new Map<string, ShellRegistry>();
-  /** Saved-command writers, per root chat; flushed at quit. */
+  // Per root chat; flushed at quit.
   private sidecars = new Map<string, ShellSidecar>();
-  /** Restores in flight; opening a chat waits for them. */
+  // Opening a chat waits for restores.
   private restores = new Map<string, Promise<void>>();
-  /** Closed chats whose kill is still escalating, so quit can still reach a process ignoring SIGTERM. */
+  // Kills still escalating, so quit can reach a process ignoring SIGTERM.
   private draining = new Set<ShellRegistry>();
 
   constructor(private deps: HostedShellsDeps) {}
 
   get(sessionId: string): ShellRegistry | undefined { return this.registries.get(sessionId); }
 
-  /** Created on first use and kept across destroy({ keepShells }). */
+  // Kept across destroy({ keepShells }).
   registryFor(sessionId: string, cwd?: string): ShellRegistry {
     const existing = this.registries.get(sessionId);
     if (existing) return existing;
@@ -40,7 +38,7 @@ export class HostedShells {
     const sidecar = this.deps.nativeHome && cwd ? new ShellSidecar(this.deps.nativeHome, cwd, sessionId) : undefined;
     const registry = new ShellRegistry(sessionId, {
       sidecar,
-      // wipeUpfront is called late, so the password service attached after construction is seen.
+      // wipeUpfront is called late, so a password service attached later is seen.
       runningCalls: this.deps.runningCalls,
       wipeUpfront: (toolCallId) => this.deps.wipeUpfront(toolCallId),
     });
@@ -50,7 +48,7 @@ export class HostedShells {
     this.registries.set(sessionId, registry);
     if (sidecar && this.deps.nativeHome && cwd) {
       this.sidecars.set(sessionId, sidecar);
-      // Restores the last run's commands. restoreReady makes the assistant's lookups wait too.
+      // restoreReady makes the assistant's lookups wait.
       const home = this.deps.nativeHome;
       this.restores.set(sessionId, registry.restoreReady = readPersistedShells(home, cwd, sessionId)
         .then((records) => registry.restoreFrom(records))
@@ -60,8 +58,7 @@ export class HostedShells {
     return registry;
   }
 
-  /** A run still going at the 5 and 15 minute marks is reported once each. 'shell-running', not 'shell', so it is never
-   *  read as finished; dropped at delivery if it has ended. */
+  // 'shell-running', not 'shell', so it is never read as finished; dropped if ended by delivery.
   private onShellLongRunning(sessionId: string, run: ShellRun, elapsedMs: number): void {
     if (run.status !== 'running') return;
     this.deps.notice(
@@ -72,8 +69,7 @@ export class HostedShells {
     );
   }
 
-  /** A finished run is reported once. KillShell's result is its own notice; close and quit have nobody to tell. A user
-   *  Stop is reported. */
+  // Reported once. KillShell, close and quit have nobody to tell; a user Stop does.
   private onShellExit(sessionId: string, registry: ShellRegistry, run: ShellRun): void {
     if (run.reported) return;
     if (run.stopReason && run.stopReason !== 'user') return;
@@ -86,20 +82,19 @@ export class HostedShells {
     );
   }
 
-  // Closing a chat stops its commands. An orphan kept by an earlier takeover is stopped when its chat is finally
-  // closed here.
+  // Also stops an orphan kept by an earlier takeover.
   release(sessionId: string): void {
     const reg = this.registries.get(sessionId);
     if (reg) {
       this.registries.delete(sessionId);
       this.restores.delete(sessionId);
       this.draining.add(reg);
-      // Signals go at once; only the wait is deferred, so closing never stalls.
+      // Signals go at once; only the wait is deferred.
       void reg.killAll('conversation-closed')
         .catch((err) => log('WARN', 'NativeSessionHost', 'killAll on destroy failed', { sessionId, error: String(err) }))
         .finally(() => {
           this.draining.delete(reg);
-          // Writes and releases the closed chat's file; a reopen's new writer is left alone.
+          // Leaves a reopen's new writer alone.
           const sidecar = this.sidecars.get(sessionId);
           if (sidecar) {
             void sidecar.flush()
@@ -110,11 +105,11 @@ export class HostedShells {
     }
   }
 
-  /** The card's Stop button; works between turns. */
+  // The card's Stop button; works between turns.
   async kill(sessionId: string, shellId: string): Promise<{ ok: true } | { ok: false; reason: 'not-live' | 'unknown-shell' | 'not-running' }> {
     const reg = this.registries.get(sessionId);
     if (!reg || !this.deps.isLive(sessionId)) return { ok: false, reason: 'not-live' };
-    // statusOf also knows commands restored after a restart.
+    // statusOf also knows restored commands.
     const status = reg.statusOf(shellId);
     if (!status) return { ok: false, reason: 'unknown-shell' };
     if (status !== 'running') return { ok: false, reason: 'not-running' };
@@ -122,26 +117,26 @@ export class HostedShells {
     return { ok: true };
   }
 
-  /** For replay: the transcript says nothing about a run's current state. */
+  // For replay: the transcript says nothing about current state.
   runsFor(sessionId: string): ShellRunView[] {
     const reg = this.registries.get(sessionId);
     if (!reg || !this.deps.isLive(sessionId)) return [];
     return [...reg.restoredViews(), ...reg.list().map((r) => reg.toView(r))];
   }
 
-  /** After the saved records are in, so a first open is not missing them. */
+  // After saved records load.
   async runsForAsync(sessionId: string): Promise<ShellRunView[]> {
     await this.restores.get(sessionId);
     return this.runsFor(sessionId);
   }
 
-  /** Saved commands of a chat not live here, read-only. */
+  // Read-only.
   async persistedRunsFor(sessionId: string, cwd: string): Promise<ShellRunView[]> {
     if (this.deps.isLive(sessionId) || !this.deps.nativeHome) return this.runsForAsync(sessionId);
     return persistedRunViews(await readPersistedShells(this.deps.nativeHome, cwd, sessionId));
   }
 
-  /** App quit: kill every command without grace, then save what was recorded. Each wait is bounded. */
+  // App quit: kill without grace, then save. Each wait is bounded.
   async closeAll(): Promise<void> {
     // SIGKILL at once: a deferred escalation would never fire.
     const quitKills: Promise<unknown>[] = [];
@@ -153,7 +148,7 @@ export class HostedShells {
       quitKills.push(reg.killAll('app-quit', { graceMs: 0 }).catch(() => { /* benign: already gone */ }));
     }
     this.draining.clear();
-    // Let exits land, then save the records. Bounded so a stuck disk cannot block quitting.
+    // Bounded so a stuck disk cannot block quitting.
     await Promise.race([Promise.allSettled(quitKills), new Promise<void>((res) => setTimeout(res, 3_000).unref())]);
     await Promise.race([
       Promise.allSettled([...this.sidecars.values()].map((sc) => sc.flush())),

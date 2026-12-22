@@ -261,6 +261,14 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
       return { ok: true };
     },
   };
+  // `?lights=notify`: one conversation for each word the assistant or the app can put on a light.
+  const light = (s: Record<string, unknown>) => ({ working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: false, ...s });
+  const PRACTICE_LIGHTS: Record<string, ReturnType<typeof light>> = typeof location === 'undefined' || new URLSearchParams(location.search).get('lights') !== 'notify' ? {} : {
+    'wb-1': light({ working: true, note: 'Draft ready' }),
+    'wb-3': light({ awaitingCount: 1, haltedCount: 1, alerts: 1, note: 'Needs your answer' }),
+    'wb-4': light({ mayNeedYou: true }),
+    'wb-5': light({ ready: true, note: 'Tests passing' }),
+  };
   const summarySubs = new Set<() => void>();
   const on: Ns<'on'> & {
     sessionMetaChanged: (fn: (id: string, meta: any) => void) => () => void;
@@ -275,7 +283,7 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
     sessionCreated: (cb) => { subs.created.add(cb); return () => { subs.created.delete(cb); }; },
     // One finished reply nobody has opened, for the blue "Response Ready" light (main/reply-attention.ts).
     sessionSummary: (cb) => {
-      const say = () => cb({ summaries: { 'wb-6': { working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: !unseen.opened } } });
+      const say = () => cb({ summaries: { 'wb-6': { working: false, awaitingCount: 0, attention: 'ok', hasHistory: true, queuedCount: 0, started: true, ready: !unseen.opened }, ...PRACTICE_LIGHTS } });
       summarySubs.add(say); say();
       return () => { summarySubs.delete(say); };
     },
@@ -292,7 +300,7 @@ export function createLiveMocks(ctx: MockContext, sessions: Pick<ReturnType<type
     // Where the phone's copy of the conversation stands.
     remoteConversationStatus: onRemoteConversationStatus,
 
-    // Synchronous like chatHydrate, so there is no "no usage data" flash. Only 'statusbar-cc' has data.
+    // Synchronous, so there is no "no usage data" flash. Only 'statusbar-cc' has data.
     statusData: (cb) => {
       const backupCopyOn = typeof location !== 'undefined' && new URLSearchParams(location.search).get('backupCopy') === '1';
       // `?autoCompact=standard

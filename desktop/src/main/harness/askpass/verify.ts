@@ -1,19 +1,11 @@
-// verify.ts — design §3's whole verification chain, items 0–5, as one
-// function. Everything AskpassServer does with a newly-accepted connection
-// funnels through here once it has the kernel-verified peer pid (peer-
-// cred.ts); this file never talks to a socket and never sees the helper's
-// own claims about itself.
+// The askpass verification chain for a connection's KERNEL-verified peer pid;
+// never trusts the helper's claims about itself.
 //
-// Threat model (design §3 preamble): the model runs arbitrary code as the
-// user. It may plant a fake `sudo` earlier in PATH, run our helper itself,
-// point SUDO_ASKPASS at its own script, race a second connection claiming to
-// be a waiting helper, or supply its own prompt text. Every check below
-// closes exactly one of those, and ALL must hold or the whole thing refuses.
+// Threat model: the model runs arbitrary code as the user. It may plant a fake
+// `sudo` on PATH, run our helper itself, point SUDO_ASKPASS at its own script,
+// race a second connection, or supply its own prompt. ALL checks must hold.
 //
-// `reason` strings are a closed, fixed set (never interpolated with
-// anything read from the peer — env values, argv text, paths) so a caller
-// can log them freely without ever leaking what it refused (design §3:
-// "reason never contains env values").
+// `reason` is a closed set, never interpolated with peer data, so it is safe to log.
 'use strict';
 
 import * as path from 'path';
@@ -21,9 +13,6 @@ import type { ProcReader, PidHandle } from './proc-info';
 import { MAC_ENABLED } from './proc-info';
 import type { RunningCalls } from './running-calls';
 
-// knip: not exported — nothing outside this file names VerifyReason/VerifyOk/
-// VerifyFail directly; only the VerifyResult union (still exported below) and
-// VerifyDeps cross the module boundary.
 type VerifyReason =
   | 'peer-unresolvable'
   | 'macos-disabled'
@@ -35,17 +24,11 @@ type VerifyReason =
   | 'traced'
   | 'no-parent'
   | 'parent-not-sudo-basename'
-  /** Redesigned 2026-09-26 (Destin, real-machine bug report): the parent's
-   *  effective uid, read from /proc/<ppid>/status (exe/environ/maps are
-   *  unreadable for a real setuid sudo — see the note at item 2 below),
-   *  is not 0. */
+  /** The parent's effective uid is not 0. */
   | 'parent-euid-not-root'
-  /** The parent's REAL uid (same /proc/<ppid>/status read) is not ours —
-   *  this euid-0 process belongs to a different user entirely. */
+  /** The euid-0 parent belongs to a different user. */
   | 'parent-real-uid-mismatch'
-  /** Neither an absolute argv[0] nor any of the fixed, never-PATH-derived
-   *  known sudo install locations named a file that passed the ownership/
-   *  setuid/writability chain below. */
+  /** No candidate sudo path passed the ownership/setuid/writability chain. */
   | 'no-verified-sudo-candidate'
   | 'parent-not-regular-file'
   | 'parent-not-root-owned'
@@ -57,38 +40,28 @@ type VerifyReason =
   | 'no-registered-ancestor'
   | 'call-root-starttime-mismatch'
   | 'starttime-changed-mid-check'
-  /** T3-3: at least one hop between sudo and the call root exists (the
-   *  ancestor walk found a registered root, so the chain itself is real),
-   *  but reading that hop's own argv (to name the outermost script for
-   *  `via`) failed. Distinct from `undefined` `via` — that value means
-   *  "no script was involved at all", which this is NOT: a script chain
-   *  exists, we just couldn't read its name, so this refuses rather than
-   *  silently showing "direct" for an indirect call. */
+  /**
+   * A script sits between the call root and sudo but its argv is unreadable. Refuse
+   * rather than show an indirect call as direct.
+   */
   | 'via-chain-unreadable'
-  /** T3-4: `deps.signal` was aborted (the caller gave up waiting, e.g. a
-   *  timed-out connection) before the chain finished. Never reached by a
-   *  caller that doesn't pass a signal. */
+  /** `deps.signal` was aborted. */
   | 'aborted';
 
 interface VerifyOk {
   ok: true;
   /** The genuine sudo process that is P's parent. */
   sudoPid: number;
-  /** sudo's own argv, read fresh (design §3 item 5) — the caller strips
-   *  `sudo` and its options (shell-words WRAPPERS rules) to build card text.
-   *  Never anything the helper or `-p` supplied. */
+  /** sudo's own argv; card text comes only from this, never the helper or `-p`. */
   sudoArgv: string[];
   /** The RunningCalls root pid this chain resolved to. */
   callRoot: number;
-  /** The EXACT path this chain validated as the genuine setuid sudo
-   *  — never a PATH lookup. Task 5's forget step (design §5) runs `-K`
-   *  against this path, never anything re-derived from PATH. */
+  /** The validated setuid sudo path; `-K` runs against this, never PATH. */
   sudoExePath: string;
-  /** Basename of the script sudo's own parent is running, set only when
-   *  sudo's parent is NOT itself the call root (design §2.2: an
-   *  intermediate script/subshell sits between the approved call and this
-   *  particular sudo). Undefined for a direct `sudo …` from the approved
-   *  shell. */
+  /**
+   * Basename of the script between the approved call and this sudo; undefined for
+   * a direct `sudo`.
+   */
   via?: string;
 }
 
@@ -101,61 +74,36 @@ export type VerifyResult = VerifyOk | VerifyFail;
 
 export interface VerifyDeps {
   reader: ProcReader;
-  /** The running app's own real executable — `process.execPath`. P's real
-   *  exe must equal this EXACTLY (design §3 item 1). */
+  /** P's real exe must equal this exactly. */
   execPath: string;
-  /** Real path of the shipped `askpass.cjs` — P's argv[1] must equal this
-   *  EXACTLY. */
+  /** P's argv[1] must equal this exactly. */
   helperScriptRealpath: string;
   runningCalls: RunningCalls;
-  /** Defaults to `process.platform`; overridable for tests. */
+  /** Test override. */
   platform?: NodeJS.Platform;
-  /** Longest ancestor walk (design §3 item 3). Defaults to 64. */
+  /** Longest ancestor walk. Defaults to 64. */
   maxAncestorSteps?: number;
-  /** T3-4: checked between awaits so a caller that gave up (e.g. its own
-   *  timeout elapsed) can make an in-flight chain stop promptly and release
-   *  its pins, instead of running to completion unobserved. Optional —
-   *  omitting it just means nothing can cancel this call early. */
+  /** Checked between awaits so an abandoned chain stops and releases its pins. */
   signal?: AbortSignal;
-  /** Review fix T5-6: `registerPid` (bash.ts's foreground path) reads the
-   *  new pid's start time ASYNCHRONOUSLY and is never awaited before the
-   *  shell continues — a command whose very FIRST statement is `sudo -A …`
-   *  can reach here before that read resolves, and the ancestor walk above
-   *  would otherwise refuse a legitimate sudo outright (a false-negative
-   *  ask failure, not a security gap either way). How long (ms) to keep
-   *  re-checking the SAME already-walked pids for a registration that
-   *  lands moments later, before finally refusing. Defaults to 1000ms;
-   *  overridable for tests. 0 disables the retry (refuses immediately,
-   *  the pre-fix behavior). */
+  /**
+   * registerPid() reads the start time async, so a leading `sudo -A` can arrive
+   * before registration. Retry the lookup this long (default 1000ms; 0 disables).
+   */
   registrationRetryMs?: number;
-  /** How often (ms) to re-check during `registrationRetryMs`. Defaults to
-   *  50ms; overridable for tests. */
+  /** Retry poll interval (default 50ms). */
   registrationPollMs?: number;
-  /** The invoking user's own real uid — `process.getuid()` (POSIX-only;
-   *  this feature never runs on win32, R19). Compared against the
-   *  parent's OWN real uid (item 2, redesigned) to confirm the euid-0
-   *  process is running as the SAME user who ran the approved command,
-   *  not some other user entirely. Defaults to `process.getuid()`;
-   *  overridable for tests. */
+  /** Our own real uid; the parent's must match. Defaults to process.getuid(). */
   ourUid?: number;
 }
 
-/** T5-6: a plain timer wait — the retry window itself is the point, so
- *  unlike every OTHER wait in this file (which races a real read against
- *  `deps.signal`), this one has nothing to await except time passing. */
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** The ONLY names design §3 item 1 allows in P's environment — anything
- *  else present, or either of these missing, is a refusal. Confirmed against
- *  the wrapper actually on this branch (`scripts/askpass/youcoded-askpass`):
- *  `exec /usr/bin/env -i ELECTRON_RUN_AS_NODE=1 YOUCODED_ASKPASS_SOCKET=… "$RUNTIME" "$SCRIPT"`
- *  — `env -i` sets exactly these two NAME=VALUE pairs and nothing else;
- *  `YOUCODED_ASKPASS_RUNTIME` is consumed positionally as the program to
- *  exec, so it is never itself an environment variable of the resulting
- *  process. The design's two-name allowlist was already exactly right —
- *  no third name to add. */
+/**
+ * The ONLY environment names allowed in P, and both must be present: exactly what
+ * the `youcoded-askpass` wrapper sets through `env -i`.
+ */
 const ALLOWED_ENV_KEYS = new Set(['ELECTRON_RUN_AS_NODE', 'YOUCODED_ASKPASS_SOCKET']);
 
 async function pin(reader: ProcReader, pid: number): Promise<PidHandle | null> {
@@ -171,54 +119,41 @@ function closeAll(handles: Array<PidHandle | null>): void {
     try {
       h?.close();
     } catch {
-      // best-effort pin release — never fails the caller
+      // best-effort pin release
     }
   }
 }
 
-/** T3-4: true when `signal` says to stop. A plain function (not a thrown
- *  exception) so every call site stays a normal early `return` — which
- *  means it still runs every enclosing `finally` (pin release) exactly the
- *  way any other refusal does, with no separate cancellation-cleanup path
- *  to keep in sync. */
+/** Returns a flag rather than throwing, so every exit runs the same `finally` blocks. */
 function aborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true;
 }
 
-/** Walk from `startExePath` up to `/`, requiring every directory component
- *  to be root-owned and not group/other-writable (design §3 item 2). The
- *  exe path itself was already checked by the caller. */
+/** Every directory up to `/` must be root-owned and not group/other-writable. */
 async function walkDirectoryChain(reader: ProcReader, startExePath: string): Promise<VerifyReason | null> {
   let dir = path.dirname(startExePath);
-  // path.dirname('/') === '/', which is how this loop terminates.
+  // dirname('/') === '/' ends the loop.
   for (;;) {
     const st = await reader.statPath(dir);
-    if (!st) return 'ancestor-dir-not-root-owned'; // unreadable directory in a root-owned chain is not the honest case — fail closed
+    if (!st) return 'ancestor-dir-not-root-owned';  // unreadable directory: fail closed
     if (!st.isDirectory) return 'ancestor-dir-not-a-directory';
     if (st.uid !== 0) return 'ancestor-dir-not-root-owned';
     if (st.mode & 0o022) return 'ancestor-dir-writable-by-group-or-other';
     const parent = path.dirname(dir);
-    if (parent === dir) break; // reached '/'
+    if (parent === dir) break;  // reached '/'
     dir = parent;
   }
   return null;
 }
 
-/** Fixed, well-known install locations for `sudo` on Linux — NEVER derived
- *  from $PATH (design §3's threat model: "plant a fake sudo earlier in
- *  PATH"). Used only when the parent's argv[0] is a bare name (the common
- *  case — a shell passes argv[0] exactly as typed, not the path it
- *  resolved via its own PATH lookup) and we therefore have no candidate
- *  path from the kernel-reported argv itself. A distro installing sudo
- *  somewhere else needs an entry added here — a real, accepted limit of
- *  not being able to read the running process's own /proc/<pid>/exe
- *  (design doc §3 item 2 spells out why). */
+/**
+ * Fixed sudo install locations, NEVER derived from $PATH (fake sudo on PATH).
+ * Used when sudo's argv[0] is a bare name, since a setuid process's /proc exe is
+ * unreadable. A distro that installs sudo elsewhere needs an entry here.
+ */
 const KNOWN_SUDO_LOCATIONS = ['/usr/bin/sudo', '/usr/local/bin/sudo', '/bin/sudo'];
 
-/** The first of `KNOWN_SUDO_LOCATIONS` that exists on this machine at all
- *  (its ownership/setuid/writability is checked by the caller, using the
- *  exact same per-file logic used for an absolute argv[0]) — or null if
- *  none of them exist here. */
+/** First known location that exists; the caller checks ownership/setuid/writability. */
 export async function firstExistingKnownSudoPath(reader: ProcReader): Promise<string | null> {
   for (const candidate of KNOWN_SUDO_LOCATIONS) {
     const st = await reader.statPath(candidate);
@@ -227,12 +162,7 @@ export async function firstExistingKnownSudoPath(reader: ProcReader): Promise<st
   return null;
 }
 
-/** basename of "the script that parent is running" (design §2.2's `via`
- *  example: `bash install.sh` → `install.sh`) — the last argument that
- *  doesn't look like a flag, falling back to argv[0] for a bare
- *  `sh`/`bash` with no script argument. This is a display label, not a
- *  security boundary — every check above it already decided whether to
- *  trust this pid; via just names what a human is looking at. */
+/** Display label for `via` (`bash install.sh` -> `install.sh`), not a security check. */
 function scriptBasenameFromArgv(argv: string[]): string | undefined {
   if (argv.length === 0) return undefined;
   for (let i = argv.length - 1; i >= 1; i--) {
@@ -241,27 +171,19 @@ function scriptBasenameFromArgv(argv: string[]): string | undefined {
   return path.basename(argv[0]);
 }
 
-/**
- * The full chain, design §3 items 0–5, for a connection whose KERNEL peer
- * pid is `pid` (already resolved by peer-cred.ts — verify.ts trusts it as
- * given and never re-derives it).
- */
+/** The full chain; `pid` is the kernel peer pid from peer-cred.ts. */
 export async function verifyAskpassPeer(pid: number, deps: VerifyDeps): Promise<VerifyResult> {
   const platform = deps.platform ?? process.platform;
   const maxSteps = deps.maxAncestorSteps ?? 64;
   const { reader } = deps;
 
-  // Design §3 item 1's macOS half ships switched off until KERN_PROCARGS2 is
-  // proven on a real Mac with SIP on (design §3, review 2 E2). Refuse
-  // outright rather than run a chain whose environment/argv reads cannot yet
-  // be trusted on this platform.
+  // macOS stays off until its environ/argv reads are proven on a real Mac with SIP.
   if (platform === 'darwin' && !MAC_ENABLED) {
     return { ok: false, reason: 'macos-disabled' };
   }
   if (aborted(deps.signal)) return { ok: false, reason: 'aborted' };
 
-  // --- item 0 (part 1): pin + record P's own start time before reading
-  // anything else about it. ---
+  // item 0 (part 1): pin P and record its start time before reading anything else.
   const helperPin = await pin(reader, pid);
   const helperStartTime0 = await reader.startTime(pid);
   if (helperStartTime0 === null) {
@@ -270,7 +192,7 @@ export async function verifyAskpassPeer(pid: number, deps: VerifyDeps): Promise<
   }
 
   try {
-    // --- item 1: P is our helper, unmodified. ---
+    // item 1: P is our helper, unmodified.
     const exePath = await reader.exePath(pid);
     if (exePath === null) return { ok: false, reason: 'proc-read-failed' };
     if (exePath !== deps.execPath) return { ok: false, reason: 'wrong-exe' };
@@ -294,7 +216,7 @@ export async function verifyAskpassPeer(pid: number, deps: VerifyDeps): Promise<
     if (tracerPid !== 0) return { ok: false, reason: 'traced' };
     if (aborted(deps.signal)) return { ok: false, reason: 'aborted' };
 
-    // --- item 2: P's parent is a genuine setuid sudo. ---
+    // item 2: P's parent is a genuine setuid sudo.
     const sudoPid = await reader.ppid(pid);
     if (sudoPid === null || sudoPid <= 1) return { ok: false, reason: 'no-parent' };
 
@@ -306,33 +228,18 @@ export async function verifyAskpassPeer(pid: number, deps: VerifyDeps): Promise<
     }
 
     try {
-      // Item 2 (redesigned 2026-09-26 — Destin's real-machine bug report:
-      // every real sudo was refused with 'proc-read-failed' right here).
-      // sudo runs setuid-root, so /proc/<sudoPid>/exe, /environ and /maps
-      // become unreadable (EACCES) to us the instant it execs — the
-      // kernel clears "dumpable" on any privilege-elevating exec, and that
-      // gate applies even though our own real uid matches sudo's (verified
-      // empirically against /proc/1/exe and /proc/1/environ: EACCES for
-      // both, while /proc/1/status, /proc/1/comm, /proc/1/cmdline and
-      // /proc/1/stat of the SAME pid all stayed readable). The old
-      // readlink-then-stat check here could therefore never pass for a
-      // genuine sudo. Rebuilt on only what a user CAN read for a root
-      // setuid process it did not create:
+      // A real sudo is setuid-root, so its exe, environ and maps are unreadable to us
+      // even with a matching real uid. Only status, comm, cmdline and stat can be used.
       const sudoUids = await reader.uids(sudoPid);
       if (sudoUids === null) return { ok: false, reason: 'proc-read-failed' };
-      // The kernel sets effective uid 0 ONLY via execve() of an actual
-      // root-owned setuid regular file — an attacker without root cannot
-      // fake this by naming, moving, or symlinking anything.
+      // Effective uid 0 comes only from exec of a root-owned setuid file, so it cannot
+      // be faked by naming or symlinking.
       if (sudoUids.effective !== 0) return { ok: false, reason: 'parent-euid-not-root' };
-      // Real uid must be OURS — otherwise this euid-0 process belongs to a
-      // different user entirely and has nothing to do with our call.
+      // Real uid must be ours.
       const ourUid = deps.ourUid ?? (typeof process.getuid === 'function' ? process.getuid() : -1);
       if (sudoUids.real !== ourUid) return { ok: false, reason: 'parent-real-uid-mismatch' };
 
-      // comm is set by the KERNEL from the EXECUTED FILE's own basename at
-      // exec time — never from the caller-supplied argv[0] (below), which
-      // is exactly why this remains a meaningful identity signal despite
-      // argv[0] itself being freely chosen by whoever calls execve().
+      // comm is set by the KERNEL from the executed file's name, unlike argv[0].
       const sudoComm = await reader.comm(sudoPid);
       if (sudoComm === null) return { ok: false, reason: 'proc-read-failed' };
       if (sudoComm !== 'sudo') return { ok: false, reason: 'parent-not-sudo-basename' };
@@ -340,16 +247,9 @@ export async function verifyAskpassPeer(pid: number, deps: VerifyDeps): Promise<
       const sudoArgv = await reader.cmdline(sudoPid);
       if (sudoArgv === null || sudoArgv.length === 0) return { ok: false, reason: 'proc-read-failed' };
 
-      // argv[0] IS attacker-choosable at exec time (unlike comm), so it is
-      // never trusted as proof of identity by itself — only, when
-      // absolute, as a candidate PATH to run the SAME ownership/setuid/
-      // writability chain item 2 always required, exactly as it used to
-      // run against the readlink result. A bare name ("sudo") was already
-      // resolved by the CALLER's own PATH lookup before exec, and
-      // repeating that lookup OURSELVES is exactly the "fake sudo earlier
-      // in PATH" attack the design's threat model calls out — so a bare
-      // name instead falls back to the fixed, never-PATH-derived location
-      // list above.
+      // argv[0] is attacker-chosen: never proof of identity, only (if absolute) a path to
+      // run the ownership/setuid/writability chain against. NEVER resolve a bare name
+      // through PATH; use the fixed list.
       let sudoExePath: string;
       if (path.isAbsolute(sudoArgv[0])) {
         sudoExePath = sudoArgv[0];
@@ -370,10 +270,8 @@ export async function verifyAskpassPeer(pid: number, deps: VerifyDeps): Promise<
       if (dirReason) return { ok: false, reason: dirReason };
       if (aborted(deps.signal)) return { ok: false, reason: 'aborted' };
 
-      // --- item 3: P is inside a registered Bash call. `walked` records
-      // EVERY pid checked, in order, ending with callRoot — T3-3 uses this
-      // full chain to name the OUTERMOST script (the one the call root
-      // itself directly ran), not just the one hop nearest sudo. ---
+      // item 3: P is inside a registered Bash call. `walked` records every pid up to the
+      // call root, to name the outermost script.
       let node = sudoPid;
       let callRoot: number | null = null;
       let callRootPin: PidHandle | null = null;
@@ -385,10 +283,7 @@ export async function verifyAskpassPeer(pid: number, deps: VerifyDeps): Promise<
           walked.push(node);
           const entry = deps.runningCalls.lookup(node);
           if (entry) {
-            // "RunningCalls stores the root's start time, so a recycled root
-            // pid never matches" (review 2 E7) — compare the FRESH read
-            // against what was recorded at registration time, not just
-            // self-consistency across this one check.
+            // Compare with the start time recorded at registration: a recycled root pid never matches.
             callRootPin = await pin(reader, node);
             callRootStartTime0 = await reader.startTime(node);
             if (callRootStartTime0 === null || callRootStartTime0 !== entry.startTime) {
@@ -401,11 +296,7 @@ export async function verifyAskpassPeer(pid: number, deps: VerifyDeps): Promise<
           if (next === null || next <= 1) break;
           node = next;
         }
-        // T5-6: no registered root on the first pass — before refusing,
-        // retry the SAME already-walked pids (their own ppid chain cannot
-        // change during this short window; only WHETHER one of them is
-        // registered can) for up to `registrationRetryMs`, covering the
-        // registerPid() race described on VerifyDeps.registrationRetryMs.
+        // Retry the same pids: their parent chain cannot change, only whether one is registered.
         if (callRoot === null) {
           const retryMs = deps.registrationRetryMs ?? 1_000;
           const pollMs = deps.registrationPollMs ?? 50;
@@ -420,7 +311,7 @@ export async function verifyAskpassPeer(pid: number, deps: VerifyDeps): Promise<
               const startTime2 = await reader.startTime(p);
               if (startTime2 === null || startTime2 !== entry.startTime) {
                 closeAll([pin2]);
-                continue; // not a match after all — keep retrying/looking
+                continue;  // not a match after all
               }
               callRootPin = pin2;
               callRootStartTime0 = startTime2;
@@ -430,30 +321,14 @@ export async function verifyAskpassPeer(pid: number, deps: VerifyDeps): Promise<
           }
         }
         if (callRoot === null) return { ok: false, reason: 'no-registered-ancestor' };
-        // Narrows callRootStartTime0 for TS below — logically implied by
-        // callRoot being set (they're assigned together above), but the
-        // compiler tracks the two variables independently.
+        // Narrows the type; set together with callRoot.
         if (callRootStartTime0 === null) return { ok: false, reason: 'proc-read-failed' };
 
-        // --- item 5: card text comes only from sudo's own argv. --- Reuses
-        // the SAME read item 2 already did above — re-reading it a second
-        // time bought nothing (the starttime re-check below is what
-        // actually guards against a mid-check change, not re-reading argv).
+        // item 5: card text comes only from sudo's argv, read in item 2.
 
-        // via names the OUTERMOST script under the call root (T3-3) — e.g.
-        // call root → install.sh → a helper script → sudo reports 'install.sh',
-        // the thing the user actually approved running, even though sudo's
-        // OWN immediate parent is the helper script. `walked` is
-        // [sudoPid, hop1, hop2, ..., callRoot]; length 1 means sudoPid
-        // itself was the registered root (no parent chain to speak of);
-        // length 2 means sudoPid's own parent IS callRoot (the simple,
-        // direct case R20 exists for — no script in between); length >= 3
-        // means at least one script sits between them, and
-        // walked[walked.length - 2] is the outermost one (its OWN parent is
-        // callRoot). A read failure at that pid is NOT the same as "no
-        // script involved" — silently returning `via: undefined` there
-        // would show "direct" for a call that visibly is not, so this
-        // refuses instead (T3-3's second half).
+        // `via` names the OUTERMOST script under the call root. `walked` is
+        // [sudo, hops..., callRoot]; fewer than 3 entries means no script between. An
+        // unreadable argv refuses, because `undefined` would claim the call was direct.
         let via: string | undefined;
         if (walked.length >= 3) {
           const outermostPid = walked[walked.length - 2];
@@ -464,8 +339,7 @@ export async function verifyAskpassPeer(pid: number, deps: VerifyDeps): Promise<
           via = undefined;
         }
 
-        // --- item 0 (part 2): re-read every pinned start time; ANY change
-        // discards the whole verification, however unlikely the race. ---
+        // item 0 (part 2): re-read every pinned start time; any change discards it all.
         const [helperStartTime1, sudoStartTime1, callRootStartTime1] = await Promise.all([
           reader.startTime(pid),
           reader.startTime(sudoPid),

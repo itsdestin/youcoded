@@ -10,41 +10,15 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import org.json.JSONObject
 
-// Voice prompting on Android — the phone's own speech recognition, wrapped so the
-// shared React UI sees exactly the same events the desktop sends.
-//
-// WHY a wrapper at all: the desktop runs its own speech model and streams audio to
-// it; a phone already has a recogniser built in, so on Android we hand the
-// microphone to Android and translate what it tells us into the small set of
-// messages the chat box understands (words-so-far, final text, loudness, error).
-// Nothing here records or uploads audio itself — Android owns the microphone.
-//
-// Design: docs/archive/specs/2026-09-05-voice-prompting-technical-design.md → "Android".
-// The event shapes are the contract in desktop/src/shared/voice-types.ts.
+// Android's speech recognition, sending the desktop's voice events (shared/voice-types.ts). Android
+// owns the microphone; nothing is recorded or uploaded here.
 
 /** The two halves of the words heard so far: solid text, and the grey tail. */
 data class VoiceSplit(val committed: String, val tail: String)
 
 /**
- * THE grey/solid rule, in Kotlin.
- *
- * WHY this exists twice: the desktop has one implementation of this rule in
- * TypeScript (`splitAtLastSentenceEnd` in `shared/voice-types.ts`). A phone's
- * recogniser hands back finished strings and never calls into that file, so the
- * rule is deliberately written a second time here. `VoiceRecognizerTest` pins it
- * against the SAME table of examples as `desktop/tests/voice-split.test.ts`, so
- * the two copies cannot quietly drift apart.
- *
- * The rule: everything up to and including the LAST sentence-ending mark
- * (`.`, `?`, `!`) is solid; whatever comes after it is still being reconsidered
- * and shows grey. No mark anywhere means nothing is settled yet. Whitespace at
- * the cut belongs to neither half — the chat box puts the single space back when
- * it joins them.
- *
- * Abbreviations ("Dr.") and decimals ("$2.30") are deliberately NOT special-cased,
- * for the reason spelled out in the TypeScript copy: a list of exceptions would be
- * a second, quieter model of English disagreeing with the first, and the worst it
- * costs is a word turning solid a moment early.
+ * Grey/solid rule: solid through the LAST . ? or !, the rest grey; abbreviations and decimals are not
+ * special. A second copy of splitAtLastSentenceEnd (shared/voice-types.ts); both tests share a table.
  */
 fun splitAtLastSentenceEnd(text: String): VoiceSplit {
     var cut = -1
@@ -56,13 +30,7 @@ fun splitAtLastSentenceEnd(text: String): VoiceSplit {
     return VoiceSplit(text.substring(0, cut + 1).trim(), text.substring(cut + 1).trim())
 }
 
-/**
- * The name Android gives one of its speech errors.
- *
- * WHY spell the name out: we must never invent a cause for a failure we did not
- * diagnose (docs/error-message-standards.md). The recogniser tells us a number;
- * printing the name it belongs to is the one honest, specific thing we know.
- */
+/** Print Android's error name: never invent a cause. */
 fun speechRecognizerErrorName(code: Int): String = when (code) {
     SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "ERROR_NETWORK_TIMEOUT"
     SpeechRecognizer.ERROR_NETWORK -> "ERROR_NETWORK"
@@ -81,13 +49,7 @@ fun speechRecognizerErrorName(code: Int): String = when (code) {
     else -> "error $code"
 }
 
-/**
- * The sentence the user reads when the phone's recogniser gives up.
- *
- * Each branch is a plain restatement of what Android documents that code to mean —
- * never a guess at a cause we did not observe — and every message carries the raw
- * error name in brackets so a bug report has something exact in it.
- */
+/** Restates what Android documents for each code, with the raw name in brackets. */
 fun voiceErrorMessage(code: Int): String {
     val plain = when (code) {
         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
@@ -108,14 +70,7 @@ fun voiceErrorMessage(code: Int): String {
     return "$plain (${speechRecognizerErrorName(code)})"
 }
 
-/**
- * The part of the phone's speech engine [VoiceRecognizer] actually drives.
- *
- * WHY an interface instead of using `SpeechRecognizer` directly: `SpeechRecognizer`
- * can only exist on a real phone (it has no public constructor and talks to a
- * system service), so tests substitute a fake that records what was asked of it
- * and replays the callbacks a real one would fire.
- */
+/** An interface because SpeechRecognizer exists only on a real phone. */
 interface SpeechEngine {
     fun startListening()
     fun stopListening()
@@ -123,13 +78,7 @@ interface SpeechEngine {
     fun destroy()
 }
 
-/**
- * "Call me back in N milliseconds, unless I say otherwise."
- *
- * WHY this is a seam rather than a plain `Handler`: the thing it guards is a
- * recogniser that never answers, and a test that had to wait twenty real seconds
- * to prove that would never be written. [MainThreadDeadline] is the real one.
- */
+/** A seam so the deadline is testable without waiting. */
 interface Deadline {
     fun arm(delayMs: Long, action: () -> Unit)
     fun clear()
@@ -152,15 +101,9 @@ class MainThreadDeadline : Deadline {
 }
 
 /**
- * Turns Android's speech callbacks into the four events the chat box understands.
- *
- * **Main thread only.** `SpeechRecognizer` throws if it is touched from any other
- * thread, and bridge messages arrive on the web-socket thread — so every caller
- * hops to `Handler(Looper.getMainLooper())` first, the same hop the app's bridge
- * code makes for other main-thread work.
- *
- * @param emit receives one finished event object, ready to be pushed to the UI.
- * @param engineFactory builds the speech engine, given this recognizer to call back into.
+ * Turns Android callbacks into the chat box's events. Main thread only: hop there before calling.
+ * @param emit receives one finished event.
+ * @param engineFactory builds the speech engine.
  */
 class VoiceRecognizer(
     private val emit: (JSONObject) -> Unit,
@@ -190,21 +133,11 @@ class VoiceRecognizer(
         e.startListening()
     }
 
-    /**
-     * Stop listening and deliver the words. Must be called on the main thread.
-     *
-     * The `final` event is NOT sent from here: we ask Android to stop and send it
-     * when Android reports the outcome, so the last words spoken are included.
-     */
+    /** `final` is sent from Android's callback, so the last words are included. Main thread. */
     fun stop() {
         if (!listening) return
         engine?.stopListening()
-        // Fix (whole-branch review F2): a recogniser that never calls back used to
-        // park the chat box on "Finishing…" with no way out but typing, because
-        // the one `final` that ends the turn is only ever sent from a callback and
-        // the composer's own give-up clock is deliberately off on a phone (the
-        // phone, not the app, owns the microphone). The desktop defends this same
-        // case with a stop deadline of its own; this is the phone's copy of it.
+        // A recognizer may never call back, which would leave the box on "Finishing…": keep a deadline.
         deadline.arm(STOP_DEADLINE_MS) {
             if (!finalSent) {
                 deliverFinal()
@@ -213,14 +146,7 @@ class VoiceRecognizer(
         }
     }
 
-    /**
-     * Throw the words away. Must be called on the main thread.
-     *
-     * Emits nothing at all — not even a final — because cancelling means whatever
-     * the user had typed before must be left exactly as it was. Clearing
-     * [listening] here is also what silences the results Android may still deliver
-     * a moment later.
-     */
+    /** Cancel emits nothing and clears [listening], silencing late results. Main thread. */
     fun cancel() {
         if (!listening) return
         deadline.clear()
@@ -258,13 +184,7 @@ class VoiceRecognizer(
         deliverFinal()
     }
 
-    /**
-     * Microphone loudness, for the ring around the mic button.
-     *
-     * Android reports this in decibels over a range of roughly -2 (silence) to 10
-     * (loud); the UI wants 0..1, so that is the conversion, clamped at both ends
-     * because the documented range is approximate and phones do exceed it.
-     */
+    /** Android reports about -2..10 dB; the UI wants 0..1. */
     fun onLevel(rmsDb: Float) {
         if (!listening) return
         val value = ((rmsDb + 2f) / 12f).coerceIn(0f, 1f)
@@ -272,13 +192,8 @@ class VoiceRecognizer(
     }
 
     /**
-     * The recogniser gave up.
-     *
-     * "I heard nothing" is not a failure worth showing — it is what happens when
-     * someone taps the mic and says nothing — so those two codes end the turn with
-     * a normal final instead of an alarming error. Every other code produces an
-     * error the user can read AND a final, because the chat box only returns to
-     * normal when a final arrives; without one it would sit there listening forever.
+     * Hearing nothing ends with a normal final; other errors send an error AND a final, or the box never
+     * returns to idle.
      */
     fun onEngineError(code: Int) {
         if (!listening) return
@@ -286,11 +201,7 @@ class VoiceRecognizer(
             deliverFinal()
             return
         }
-        // FINAL FIRST, then the error. WHY the order is load-bearing: the composer
-        // returns itself to idle the instant it sees an `error`, and then drops any
-        // `final` that arrives afterwards — so emitting the error first threw away
-        // the words the user had already watched appear. Found reviewing T8,
-        // 2026-09-05.
+        // FINAL FIRST: the composer goes idle on error and drops any later final.
         deliverFinal()
         emit(JSONObject().put("type", "error").put("message", voiceErrorMessage(code)))
     }
@@ -304,10 +215,7 @@ class VoiceRecognizer(
     }
 
     companion object {
-        /** How long the phone gets to deliver the last words after we ask it to stop.
-         *  Matches the desktop's own STOP_DEADLINE_MS so the two platforms give up
-         *  at the same moment. Generous on purpose: a slow phone finishing normally
-         *  must never be cut off. */
+        /** Same as desktop's STOP_DEADLINE_MS. */
         const val STOP_DEADLINE_MS = 20_000L
 
         /** Said only when the phone's recogniser genuinely stopped answering — never
@@ -321,12 +229,7 @@ class VoiceRecognizer(
     }
 }
 
-/**
- * The real [SpeechEngine] — Android's `SpeechRecognizer`.
- *
- * `EXTRA_PARTIAL_RESULTS` is what makes words appear while the user is still
- * talking; without it Android stays silent until the very end.
- */
+/** EXTRA_PARTIAL_RESULTS is what makes words appear while speaking. */
 private class AndroidSpeechEngine(
     context: Context,
     recognizer: VoiceRecognizer,

@@ -228,7 +228,7 @@ export class AgyHost {
     this.setState('starting');
     const client = await this.connect().catch((error) => { this.setState('dead'); throw error; });
     try {
-      const setup = await client.newSession(this.options.cwd, seedContext, this.options.tools?.servers);
+      const setup = await client.newSession(this.options.cwd, [this.options.tools?.instructions, seedContext].filter(Boolean).join('\n\n') || undefined, this.options.tools?.servers);
       try {
         this.noteConfig(setup.configOptions);
         await this.applyChoice(client, setup.sessionId);

@@ -22,6 +22,18 @@ async function renameOverTarget(from: string, to: string): Promise<void> {
   }
 }
 
+// The caller cannot await, so this blocks: 90 ms at most.
+function renameOverTargetSync(from: string, to: string): void {
+  for (let attempt = 0; ; attempt++) {
+    try { fs.renameSync(from, to); return; }
+    catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (attempt >= 3 || !code || !RENAME_RETRY_CODES.has(code)) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15 * (attempt + 1));
+    }
+  }
+}
+
 // Renaming over the path itself would turn a symlinked settings file into a plain one, and a new
 // temp file has the default mode, so both are taken from the file being replaced.
 function existing(target: string, mode?: number): { target: string; mode?: number } {
@@ -105,7 +117,7 @@ export function atomicWriteSync(path_: string, content: string, opts?: { mode?: 
     if (mode !== undefined && process.platform !== 'win32') {
       try { fs.chmodSync(tmpPath, mode); } catch (err) { giveUpKeptMode(opts?.mode)(err); }
     }
-    fs.renameSync(tmpPath, target);
+    renameOverTargetSync(tmpPath, target);
   } catch (err) {
     fs.rmSync(tmpPath, { force: true });
     throw err;

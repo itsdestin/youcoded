@@ -1,35 +1,7 @@
 #!/usr/bin/env node
-// End-to-end audit of the attention classifier against real Claude Code.
-//
-// Purpose: drive real CC through several scenarios and tick the classifier
-// against the live PTY buffer, recording per-tick state. Verifies whether
-// the ThinkingIndicator/AttentionBanner pipeline fires at the right times.
-//
-// Mirrors the production logic (classifier + upstream mapping in
-// shared/stuck-tracker.ts) in plain JS, so we can run it in node without
-// xterm/React. The buffer-tail input mimics xterm.buffer.active by
-// stripping ANSI from raw PTY bytes and taking the last 40 lines — close
-// enough for spinner regex matching since the most recent spinner line ends
-// up at the bottom of the stripped stream.
-//
-// Scenarios:
-//   1. idle      — spawn, wait for welcome, sit 25s without sending. Verifies
-//                   no false-positive 'stuck' from idle terminal noise.
-//   2. quick     — send "say hi", watch 35s. Verifies thinking-active fires
-//                   while spinner is visible, then drops back to 'unknown' /
-//                   'ok' after response. Logs every glyph + gerund seen.
-//   3. long      — send a longer prompt, watch 60s. Verifies sustained
-//                   thinking-active, no false 'stuck', spinner counter
-//                   advances steadily. Captures wider glyph/gerund set.
-//   4. post-idle — same as quick, but keep ticking 25s after response. The
-//                   production hook would have stopped (isThinking=false), but
-//                   we tick to see what classifyBuffer says. Should be
-//                   'unknown' → mapped 'ok' the whole time.
-//
-// Cost: 3 short prompts to claude, killed within ~60s each. Tens of input
-// tokens, hundreds of output tokens total. Negligible.
-//
-// Usage: cd youcoded/desktop && node test-conpty/test-attention-states.mjs
+// Runs real Claude Code through idle, quick, long and post-reply cases and records the attention
+// classifier's state each tick, using the tail of the stripped output as the buffer. A few tokens.
+//   node test-conpty/test-attention-states.mjs
 
 import pty from 'node-pty';
 import path from 'node:path';
@@ -73,11 +45,7 @@ function stripAnsi(s) {
     .replace(/\x1b./g, '');
 }
 
-// --- the PRODUCTION classifier, imported (not a copy) ---
-// WHY (2026-12 hygiene): this file used to hand-copy classifyBuffer and its
-// spinner regex, and the copy had drifted from production (no ^ anchor, no
-// multi-word gerunds, no counter signal), so the probe validated an old
-// classifier. load-classifier.mjs compiles the real .ts file in memory.
+// The production classifier, not a copy.
 import { classifier } from './load-classifier.mjs';
 const { classifyBuffer } = classifier;
 
@@ -266,9 +234,7 @@ async function runScenario({ name, prompt, sendDelayMs, totalMs, killOnComplete 
       dispatched: out.dispatchedState,
     });
 
-    // Optional early termination if the response is clearly complete and the
-    // scenario asked for it (e.g. quick scenario doesn't need to keep running
-    // after spinner has been gone for 5s).
+    // Stop early once the response is clearly done.
     if (killOnComplete && out.result.class === 'unknown') {
       const recentTicks = ticks.slice(-5);
       const allUnknown = recentTicks.length === 5 && recentTicks.every((t) => t.class === 'unknown');

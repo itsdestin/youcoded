@@ -351,7 +351,7 @@ export function createSessionChatState(): SessionChatState {
     errorKind: null,
     stallWarning: null,
     stalledSince: null,
-    promptProcessing: null,
+    promptProcessing: null, // deliberately not saved: progress of a request in flight
     lastOutputAt: null,
     lastBufferActivityAt: 0,
     compactionPending: null,

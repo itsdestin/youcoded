@@ -1,48 +1,35 @@
-// The effort ladder: clamp an unsupported level, find the lowest level a model allows, and read
-// the level list out of a provider's error message.
-//
-// Ported from Hermes `https://github.com/NousResearch/hermes-agent/blob/main/agent/reasoning_effort.py` (clamp_effort, rejection_listed_efforts) and pi
-// `https://github.com/badlogic/pi-mono/blob/main/packages/ai/src/models.ts` (getSupportedThinkingLevels). The clamp rule is Hermes's: an unsupported level
-// goes to the nearest WEAKER supported level, never to "off" (it would silently switch thinking
-// off) and never upward (a clamp must never raise cost).
+// The effort ladder. An unsupported level clamps to the nearest WEAKER one, never to "off" (silently
+// stops thinking) and never upward (never raises cost).
 import { REASONING_LEVELS, isReasoningLevel, type EffortLevel, type ReasoningFacts, type ReasoningLevel } from '../../../shared/reasoning-types';
 
 const RANK = new Map<ReasoningLevel, number>(REASONING_LEVELS.map((l, i) => [l, i]));
 
-/** Sort a list of level names onto the ladder, dropping anything that is not a level and duplicates. */
+// Drops non-levels and duplicates.
 export function normalizeLevels(raw: Iterable<unknown>): ReasoningLevel[] {
   const seen = new Set<ReasoningLevel>();
   for (const r of raw) if (isReasoningLevel(r)) seen.add(r);
   return [...seen].sort((a, b) => RANK.get(a)! - RANK.get(b)!);
 }
 
-/**
- * The supported level to send for a requested one. With no known levels the request passes through
- * (the provider will judge it; a rejection retries once at a listed level, see session-policy.ts).
- * Nothing weaker supported: the weakest supported level (the only way to stay legal).
- */
+// With no known levels the request passes through (a rejection retries, see session-policy.ts).
+// Nothing weaker: the weakest supported.
 export function clampLevel(want: ReasoningLevel, supported: readonly ReasoningLevel[]): ReasoningLevel {
   if (supported.length === 0 || supported.includes(want)) return want;
   const rank = RANK.get(want)!;
   let best: ReasoningLevel | undefined;
-  for (const s of supported) if (RANK.get(s)! < rank) best = s; // supported is weakest-first, so the last weaker one wins
+  for (const s of supported) if (RANK.get(s)! < rank) best = s; // weakest-first: last weaker wins
   return best ?? supported[0];
 }
 
-/**
- * The lowest thinking a model allows: "off" when it can be switched off, else its weakest level,
- * else undefined (no level choice and no off switch: nothing can be sent).
- * Used for helpers (chat titles, compaction summaries) so thinking cannot empty their short answers.
- */
+// "off" if possible, else the weakest level, else undefined. Used for helpers so thinking cannot empty
+// short answers.
 export function lowestEffort(facts: ReasoningFacts | undefined): EffortLevel | undefined {
   if (!facts) return undefined;
   if (facts.canTurnOff) return 'off';
   return facts.levels[0];
 }
 
-/** Levels named by a rejection message, in message order. Empty when none are listed.
- *  Hermes `rejection_listed_efforts`: llama-server's "supported levels: low, high" and vLLM's
- *  `"supported": ["none","low"]`; OpenAI's "Supported values are: 'low', 'medium', 'high'". */
+// Levels named by a rejection message (llama-server, vLLM, OpenAI wordings).
 export function levelsListedInError(message: string): ReasoningLevel[] {
   const text = (message || '').toLowerCase();
   const m = /\bsupported levels?\s*:\s*([\w ,'"-]+)/.exec(text)
@@ -52,9 +39,7 @@ export function levelsListedInError(message: string): ReasoningLevel[] {
   return normalizeLevels(m[1].match(/[\w-]+/g) ?? []);
 }
 
-/** Does this failure text read as "the provider refused the thinking level we sent"?
- *  Deliberately narrow: it must name the setting AND say it was refused, so an unrelated 400 is
- *  never retried as if it were. */
+// Narrow: must name the setting AND say it was refused, so an unrelated 400 is not retried.
 export function isReasoningLevelRejection(message: string): boolean {
   const t = (message || '').toLowerCase();
   if (!/(reasoning[_ .-]?effort|reasoning\.effort|thinking[_ .-]?level|effort)/.test(t)) return false;

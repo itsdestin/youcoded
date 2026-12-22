@@ -1,25 +1,7 @@
-// Phase 0 probe for OFFICIAL Sign in with ChatGPT (OpenAI's "SIWC" for
-// open-source, locally run apps, launched 2026-09-29). Written from OpenAI's
-// public docs (developers.openai.com/siwc/token-sharing-open-source/*), NOT from
-// the @siwc/local SDK, whose licence is noncommercial.
-//
-// WHY: the shipped feature borrows the Codex CLI's client id and the private
-// chatgpt.com/backend-api/codex route. Before rebuilding on the official route we
-// must know, against a real account, what it can and cannot do for an agent:
-//   Q1  does dynamic registration work and what does the callback return?
-//   Q2  token lifetime, granted scopes, what the tokens say about the account
-//   Q3  which models are listed
-//   Q4  a plain streamed reply — and which response headers carry usage info
-//   Q5  function tools: a two-step tool turn (the agent can't work without it)
-//   Q6  which of the options the app sends today are refused: reasoning effort,
-//       encrypted reasoning, prompt_cache_key, max_output_tokens, non-streaming
-//   Q7  does a refresh work (and rotate the refresh token)?
-//   Q8  does revocation work? (--keep skips it, leaving the grant in place)
-//
-//   cd desktop && node test-engine/chatgpt-siwc-phase0.mjs [--out <dir>] [--port N] [--keep]
-//
-// Tokens live only in this process's memory: never written, never printed.
-// Throwaway: not imported by the app.
+// Probe of OFFICIAL Sign in with ChatGPT, written from the public docs (the SDK's licence is
+// noncommercial): registration, tokens, models, streaming, tools, refused options, refresh, revoke.
+//   node test-engine/chatgpt-siwc-phase0.mjs [--out <dir>] [--port N] [--keep]
+// Tokens stay in memory, never written or printed. Not imported by the app.
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -129,7 +111,7 @@ async function main() {
   const authH = () => ({ authorization: `Bearer ${accessToken}` });
   const interestingHeaders = (r) => { const h = {}; r.headers.forEach((v, k) => { if (/ratelimit|rate-limit|usage|limit|plan|retry|x-request-id|openai|codex|reset|window/i.test(k)) h[k] = v; }); return h; };
 
-  // --followup: the questions the first run left open (run 1, 2026-10-05).
+  // --followup: the questions the first run left open.
   if (argv.includes('--usage-hunt')) {
     await usageHunt({ authH, interestingHeaders });
     // Leave no "YouCoded" connection behind in the account's ChatGPT settings.
@@ -230,11 +212,7 @@ async function main() {
   say(`done — results in ${path.join(OUT, 'results.json')}`);
 }
 
-// F1  can the plan's usage still be read? (the app's 5h/weekly bars come from /wham/usage today)
-// F2  does prompt caching ever kick in? Run 1 sent the same 2.4k-token prompt twice with no
-//     prompt_cache_key and got cached_tokens 0 both times. Here: a longer prefix, WITH a key,
-//     three times a few seconds apart, and every response header name recorded.
-// F3  after revocation, is the refresh token really dead (what does a dead refresh say)?
+// Follow-ups: can plan usage be read; does prompt caching hit with a key; what a dead refresh says.
 async function followup({ disc, clientId, authH, interestingHeaders, tokenPost, getRefresh, form }) {
   for (const [name, u] of [['F1_wham_usage', 'https://chatgpt.com/backend-api/wham/usage'], ['F1_v1_usage_guess', `${API}/usage`]]) {
     const r = await fetch(u, { headers: { ...authH(), accept: 'application/json' } });
@@ -271,13 +249,7 @@ async function followup({ disc, clientId, authH, interestingHeaders, tokenPost, 
   say(`done — results in ${path.join(OUT, 'results.json')}`);
 }
 
-// --usage-hunt (2026-10-05, Destin: "there's gotta be a way to find/pull this information").
-// The docs say apps cannot read plan usage; /wham/usage refused this token. Three more places:
-// U1  candidate GET addresses on both hosts
-// U2  the same HTTP reply asked for in the Codex client's dress (originator / beta headers) —
-//     the Codex route put x-codex-primary-* on every reply; does any header set unlock them here?
-// U3  the Responses WebSocket (the manifest says prefer_websockets: true). Codex receives a
-//     `codex.rate_limits` event over it; every event type and the upgrade headers are recorded.
+// --usage-hunt: other places plan usage might show (GET addresses, Codex headers, the WebSocket).
 async function usageHunt({ authH, interestingHeaders }) {
   const { default: WebSocket } = await import('ws');
   for (const u of [

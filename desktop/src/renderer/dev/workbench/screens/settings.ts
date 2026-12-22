@@ -195,6 +195,7 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/about#stats-open', 'dialog', 'fold'), open: ['Anonymous usage stats'] },
   { ...settings('settings/about#antigravity-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 4 }, 'Antigravity chats'], newIn: 'after' as const },
   { ...settings('settings/about#licenses-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Open-source libraries'] },
+  // Phone-app-only rows (SettingsBody draws Connect to Desktop where isAndroid()).
   { ...settings('settings/android/connect-desktop', 'dialog'), params: { platform: 'android' } },
   // Page-level marks, so a before side without the card can still be captured.
   { ...settings('settings/assistant/cloud#android-chatgpt', 'dialog', 'sign-in'), params: { platform: 'android', chatgpt: 'signed-out' } },

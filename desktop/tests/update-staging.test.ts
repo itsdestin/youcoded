@@ -248,7 +248,7 @@ describe('the Mac helper arguments', () => {
 });
 
 // The helper script itself, run for real with /bin/sh against temp folders (a Linux runner has no
-// codesign/open/launchctl, so the YC_* seams stand in for them).
+// codesign/open/launchctl/sudo, so the YC_* seams stand in for them).
 describe.skipIf(process.platform === 'win32')('the Mac swap helper script', () => {
   let bin: string; let log: string; let rootTmp: string;
   const me = process.getuid?.() ?? 0; // the root helper insists the private folder belongs to the user who started it
@@ -258,6 +258,7 @@ describe.skipIf(process.platform === 'win32')('the Mac swap helper script', () =
     const stub = (name: string, body: string) => { const f = path.join(bin, name); fs.writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode: 0o755 }); return f; };
     stub('open', `echo "open $*" >> "${log}"`);
     stub('launchctl', `echo "launchctl $*" >> "${log}"; shift; shift; "$@"`);
+    stub('sudo', `echo "sudo $*" >> "${log}"; shift; shift; "$@"`);
     stub('chown', `echo "chown $*" >> "${log}"`);
     stub('codesign-ok', `echo "codesign $*" >> "${log}"`);
     stub('copy', `cp -R "$1" "$2"`);
@@ -267,7 +268,7 @@ describe.skipIf(process.platform === 'win32')('the Mac swap helper script', () =
     // mv that fails when the destination is the installed bundle (the second move of a swap)
     stub('mv-fail-second', `case "$2" in *.bak) /bin/mv "$@";; *) exit 1;; esac`);
   });
-  const env = (extra: Record<string, string> = {}) => ({ ...process.env, YC_SLEEP: '0.05', YC_OPEN: path.join(bin, 'open'), YC_LAUNCHCTL: path.join(bin, 'launchctl'), YC_CHOWN: path.join(bin, 'chown'), YC_CODESIGN: path.join(bin, 'codesign-ok'), YC_COPY: path.join(bin, 'copy'), YC_ROOT_TMP: rootTmp, ...extra });
+  const env = (extra: Record<string, string> = {}) => ({ ...process.env, YC_SLEEP: '0.05', YC_OPEN: path.join(bin, 'open'), YC_LAUNCHCTL: path.join(bin, 'launchctl'), YC_SUDO: path.join(bin, 'sudo'), YC_CHOWN: path.join(bin, 'chown'), YC_CODESIGN: path.join(bin, 'codesign-ok'), YC_COPY: path.join(bin, 'copy'), YC_ROOT_TMP: rootTmp, ...extra });
   function layout(base: string) {
     const parent = path.join(root, base); fs.mkdirSync(parent, { recursive: true });
     const old = path.join(parent, 'YouCoded.app'); fs.mkdirSync(old); fs.writeFileSync(path.join(old, 'v'), 'old');
@@ -343,7 +344,8 @@ describe.skipIf(process.platform === 'win32')('the Mac swap helper script', () =
     expect(calls).not.toContain(`-R=identifier "x" ${staged}`);
     expect(fs.readdirSync(rootTmp)).toEqual([]); // and its working folder is gone afterwards
     expect(calls).toMatch(/chown -R -h \d+:\d+ /); // the original owner restored after the swap
-    expect(calls).toContain(`launchctl asuser ${me} ${path.join(bin, 'open')} ${old}`);
+    expect(calls).toContain(`launchctl asuser ${me} ${path.join(bin, 'sudo')} -u #${me} ${path.join(bin, 'open')} ${old}`);
+    expect(calls).toContain(`sudo -u #${me} ${path.join(bin, 'open')} ${old}`);
     expect(fs.readFileSync(path.join(old, 'v'), 'utf8')).toBe('new');
   });
 
@@ -368,6 +370,16 @@ describe.skipIf(process.platform === 'win32')('the Mac swap helper script', () =
   }
   const runRoot = (l: { old: string; staged: string }, uid = me) =>
     spawnSync('/bin/sh', macHelperArgv({ pid: Number(dead()), oldBundle: l.old, staged: l.staged, mode: 'root', requirement: 'req', uid }), { env: env(), encoding: 'utf8' });
+
+  it('root mode: a leftover backup is put back only when its signature checks out', () => {
+    for (const [name, codesign, restored] of [['r7', 'codesign-ok', true], ['r8', 'codesign-bad', false]] as const) {
+      const l = rootLayout(name); fs.renameSync(l.old, l.old + '.bak'); fs.rmSync(path.join(l.folder, 'go'));
+      spawnSync('/bin/sh', macHelperArgv({ pid: Number(dead()), oldBundle: l.old, staged: l.staged, mode: 'root', requirement: 'req', uid: me }),
+        { env: env({ YC_CODESIGN: path.join(bin, codesign) }), encoding: 'utf8' });
+      expect(fs.existsSync(l.old)).toBe(restored);
+      expect(fs.existsSync(l.old + '.bak')).toBe(!restored);
+    }
+  });
 
   it('root mode: refuses a staged app that is a symlink, before changing any owner', () => {
     const l = rootLayout('r3'); const real = path.join(root, 'elsewhere'); fs.mkdirSync(real); fs.writeFileSync(path.join(real, 'v'), 'evil');

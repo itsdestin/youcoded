@@ -19,7 +19,7 @@ vi.mock('../src/renderer/platform', async (orig) => {
 });
 vi.mock('../src/renderer/remote-shim', () => ({ connectToHost: async () => {}, disconnectFromHost: async () => {} }));
 
-import { ConnectToDesktopButton } from '../src/renderer/components/SettingsPanel';
+import ConnectToDesktopButton from '../src/renderer/components/ConnectToDesktop';
 
 afterEach(() => { cleanup(); delete (window as any).claude; });
 

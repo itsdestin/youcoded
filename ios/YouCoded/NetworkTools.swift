@@ -1,12 +1,8 @@
 import Foundation
 import Network
 
-/// What the assistant's network commands need from the phone itself (ios/runtime/shell/net-commands.ts):
-/// a real ping, a sweep of the home network, and the devices that announce themselves (TVs, speakers, hubs).
-///
-/// WHY here and not in the backend (2026-12-07, card #89): the backend's Node cannot send a ping at all, and iOS
-/// only lets its own browser (NWBrowser) hear device announcements. Everything else those commands do stays in
-/// JavaScript; these three calls are the whole of it.
+/// Ping, network sweep and device discovery for ios/runtime/shell/net-commands.ts: Node cannot ping,
+/// and only NWBrowser hears announcements.
 enum NetworkTools {
     struct Failure: LocalizedError {
         let message: String

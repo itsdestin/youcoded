@@ -23,7 +23,7 @@ master" quietly compares two graders as well as two harnesses, and the result me
 nothing. `paths.ts` exists to make that impossible to mix up: `graderRoot()` ignores its
 argument entirely (hence the `_cell` parameter name) and `harnessRoot(cell)` returns the
 cell's dist.
-<!-- verify: {"path": "youcoded/desktop/src/main/harness/eval/paths.ts", "contains": "graderRoot ignores its argument entirely"} -->
+<!-- verify: {"path": "youcoded/desktop/src/main/harness/eval/paths.ts", "contains": "The argument is deliberately ignored"} -->
 
 Worker config travels over **stdin as one JSON object** — never argv, never environment.
 See "The credential" below for why.

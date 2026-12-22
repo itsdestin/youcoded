@@ -121,7 +121,9 @@ export async function readAttempt(attemptPath: string): Promise<AttemptRecord | 
 export const MAC_HELPER_SCRIPT = `
 pid="$1"; old="$2"; staged="$3"; go="$4"; cleanup="$5"; mode="$6"; req="$7"; uid="$8"
 tick="\${YC_SLEEP:-1}"; limit="\${YC_MAX_WAIT:-86400}"
-if [ ! -e "$old" ] && [ -d "$old.bak" ]; then mv "$old.bak" "$old"; fi
+if [ ! -e "$old" ] && [ -d "$old.bak" ]; then
+  if [ "$mode" != root ] || \${YC_CODESIGN:-codesign} --verify --deep --strict -R="$req" "$old.bak"; then mv "$old.bak" "$old"; fi
+fi
 n=0
 while kill -0 "$pid" 2>/dev/null; do
   n=$((n + 1))
@@ -161,7 +163,7 @@ fi
 rm -rf "$cleanup"
 if [ -n "$work" ]; then rm -rf "$work"; fi
 if [ "$action" = relaunch ]; then
-  if [ "$mode" = root ]; then \${YC_LAUNCHCTL:-launchctl} asuser "$uid" \${YC_OPEN:-open} "$old"; else \${YC_OPEN:-open} "$old"; fi
+  if [ "$mode" = root ]; then \${YC_LAUNCHCTL:-launchctl} asuser "$uid" \${YC_SUDO:-sudo} -u "#$uid" \${YC_OPEN:-open} "$old"; else \${YC_OPEN:-open} "$old"; fi
 fi
 exit 0
 `;

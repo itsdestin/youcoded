@@ -1,13 +1,6 @@
-// Tavily search backend — the key-gated first choice of the chain (used only
-// when the user has added a Tavily key in Settings → Providers).
-// Contract from Tavily's documented API. NO live capture exists — there is no
-// Tavily key on the build machine — so this is pinned to the documented shape
-// via tests/search-backends.test.ts rather than a captured fixture.
-//
-// Documented shape: POST https://api.tavily.com/search
-//   headers: Authorization: Bearer <key>, content-type: application/json
-//   body:    { query, max_results }
-//   200 →    { results: [ { title, url, content }, … ] }
+// Tavily backend, first in the chain when the user has added a key. Pinned to
+// Tavily's documented shape (no live capture): POST https://api.tavily.com/search
+// with a Bearer key, { query, max_results } → { results: [{ title, url, content }] }.
 import { SearchBackend, SearchBackendError, SearchResult } from './types';
 
 const ENDPOINT = 'https://api.tavily.com/search';
@@ -17,8 +10,7 @@ const MAX_RESULTS = 8;
 export const tavilyBackend: SearchBackend = {
   id: 'tavily',
   async search(query, { key, signal, fetchImpl = fetch }) {
-    // Tavily is the ONLY backend that cannot run keyless — fail early and clearly
-    // rather than sending an unauthenticated request that would just 401.
+    // Cannot run keyless: fail early rather than get a 401.
     if (!key) throw new SearchBackendError('Tavily requires an API key.', true);
 
     let res: Response;
@@ -30,13 +22,12 @@ export const tavilyBackend: SearchBackend = {
         signal,
       });
     } catch (err) {
-      // NEVER swallow an abort — rethrow the caller's cancellation untouched.
+      // NEVER swallow an abort.
       if (signal.aborted) throw err;
       throw new SearchBackendError(`Could not reach ${HOST} — check the network connection.`);
     }
 
-    // A rejected key is permanent for this pass — don't retry, tell the user
-    // exactly where to fix it.
+    // A rejected key is permanent: no retry, say where to fix it.
     if (res.status === 401 || res.status === 403) {
       throw new SearchBackendError('The Tavily API key was rejected — check it in Settings → Providers.', true);
     }
@@ -44,8 +35,7 @@ export const tavilyBackend: SearchBackend = {
 
     let body: any;
     try {
-      // res.json() is inside the try too: a timeout/cancel DURING the body read
-      // surfaces here, and must propagate as the abort — not a parse failure.
+      // res.json() is inside the try: a cancel during the body read must stay an abort.
       body = await res.json();
     } catch (err) {
       if (signal.aborted || (err as { name?: string })?.name === 'AbortError') throw err;
@@ -55,11 +45,9 @@ export const tavilyBackend: SearchBackend = {
     const rows = Array.isArray(body?.results) ? body.results : [];
     const results: SearchResult[] = [];
     for (const row of rows) {
-      // Defensive: skip any row without a usable URL rather than emit a broken
-      // result. `content` is the snippet when present.
+      // Skip rows without a usable URL.
       if (!row?.url || typeof row.url !== 'string') continue;
-      // Fall back to the URL when the title is missing OR blank; trim both so a
-      // whitespace-only field never ships as content.
+      // A missing or blank title falls back to the URL.
       const title = (typeof row.title === 'string' ? row.title.trim() : '') || row.url;
       const snippet = typeof row.content === 'string' ? row.content.trim() : '';
       results.push({ title, url: row.url, ...(snippet ? { snippet } : {}) });

@@ -46,7 +46,7 @@ describe('Assistant settings — Android provider pages', () => {
   it('offers Cloud providers on Android when its backend supports native sessions', async () => {
     vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: true, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
     stub({ native: { supported: true } });
-    render(<AssistantSettingsRow defaults={DEFAULTS} onDefaultsChange={() => {}} platform="android" />);
+    render(<AssistantSettingsRow defaults={DEFAULTS} onDefaultsChange={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: /Assistant settings/ }));
     expect(await screen.findByRole('button', { name: /Cloud providers/ })).toBeInTheDocument();
   });

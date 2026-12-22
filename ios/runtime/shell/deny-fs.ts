@@ -1,11 +1,5 @@
-// deny-fs.ts — hides the app's credential files from the built-in shell.
-//
-// WHY (iPhone app, card #89): the shell sees the whole Documents folder (it is "HOME", and what the Files app shows),
-// and a file such as `~/.claude.json` or `~/.git-credentials` can hold a key. The assistant's own Read/Grep tools already
-// refuse those (`isCredentialPath`, one shared list), so the shell must not be a way around that rule. This wraps the
-// shell's file system: a credential file looks absent when listed, and a read, write, copy or move of it is refused.
-// It follows links, so a link pointing at a credential file is refused too. The app's own key store is not in the shell's
-// view at all (it is not mounted), so this layer is only about files inside HOME.
+// The shell's view hides credential files (the same isCredentialPath list as Read/Grep), following
+// links, so the shell is no way around that rule.
 import { isCredentialPath } from '../../../desktop/src/main/harness/tools/credential-paths';
 
 /** Which arguments of each file-system call are paths. */

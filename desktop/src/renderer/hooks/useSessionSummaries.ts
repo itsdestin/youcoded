@@ -36,10 +36,10 @@ export function useSessionSummaries(): Record<string, SessionSummary> | null {
 const minute = (ms: number | undefined) => (ms === undefined ? -1 : Math.floor(ms / 60_000));
 
 /**
- * The same rows with each one's last message time filled in, for the "10m Idle" pill. A row is copied only when its time moved by a
- * minute, and the list itself is handed back unchanged when none did, so a push about another conversation redraws no row.
+ * The same rows with each one's last message time ("10m Idle") and the assistant's own words for its light ("Draft ready") filled in, for
+ * the pill. A row is copied only when its time moved by a minute or its words changed, and the list itself is handed back unchanged when none did, so a push about another conversation redraws no row.
  */
-function withMessageTimes<T extends { id: string; lastMessageAt?: number }>(
+function withMessageTimes<T extends { id: string; lastMessageAt?: number; note?: string }>(
   rows: T[], summaries: Record<string, SessionSummary> | null, memo: Map<string, { from: T; row: T }>,
 ): T[] {
   if (!summaries) return rows;
@@ -47,12 +47,13 @@ function withMessageTimes<T extends { id: string; lastMessageAt?: number }>(
   const live = new Set<string>();
   const next = rows.map((from) => {
     live.add(from.id);
-    const at = summaries[from.id]?.lastMessageAt;
-    if (at === undefined || minute(at) === minute(from.lastMessageAt)) { memo.delete(from.id); return from; }
+    const at = summaries[from.id]?.lastMessageAt ?? from.lastMessageAt;
+    const note = summaries[from.id]?.note;
+    if (minute(at) === minute(from.lastMessageAt) && note === from.note) { memo.delete(from.id); return from; }
     const had = memo.get(from.id);
     changed = true;
-    if (had && had.from === from && minute(had.row.lastMessageAt) === minute(at)) return had.row;
-    const row = { ...from, lastMessageAt: at };
+    if (had && had.from === from && minute(had.row.lastMessageAt) === minute(at) && had.row.note === note) return had.row;
+    const row = { ...from, lastMessageAt: at, note };
     memo.set(from.id, { from, row });
     return row;
   });
@@ -61,7 +62,7 @@ function withMessageTimes<T extends { id: string; lastMessageAt?: number }>(
 }
 
 /** withMessageTimes with its memory, returning the SAME list while every row in it is the same. */
-export function useMessageTimes<T extends { id: string; lastMessageAt?: number }>(rows: T[], summaries: Record<string, SessionSummary> | null): T[] {
+export function useMessageTimes<T extends { id: string; lastMessageAt?: number; note?: string }>(rows: T[], summaries: Record<string, SessionSummary> | null): T[] {
   const memo = useRef(new Map<string, { from: T; row: T }>());
   const last = useRef<T[]>(rows);
   return useMemo(() => {
@@ -73,7 +74,7 @@ export function useMessageTimes<T extends { id: string; lastMessageAt?: number }
   }, [rows, summaries]);
 }
 
-interface DirectoryLike { windows?: Array<{ sessions?: Array<{ id: string; lastMessageAt?: number }> | null }> | null }
+interface DirectoryLike { windows?: Array<{ sessions?: Array<{ id: string; lastMessageAt?: number; note?: string }> | null }> | null }
 
 /** The chats open in OTHER windows with their message times, handed back unchanged while nothing in them moved. */
 export function useDirectoryTimes<D extends DirectoryLike | null | undefined>(directory: D, summaries: Record<string, SessionSummary> | null): D {

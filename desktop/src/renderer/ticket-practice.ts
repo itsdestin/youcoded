@@ -7,7 +7,7 @@
 // worktree, and commits here go by path — a shared file would sweep its edits into ours
 // (project-switcher friction, round 1).
 import { isWorkbenchMode } from './workbench-mode';
-import type { ReportContext } from './components/development/ReportDesign';
+import type { ReportContext } from './components/development/BugReportPopup';
 
 const param = (k: string) => (isWorkbenchMode() ? new URLSearchParams(location.search).get(k) : null);
 

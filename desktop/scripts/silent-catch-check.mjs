@@ -1,17 +1,7 @@
-// Blocks NEW silent failure-swallowing in desktop/src (R-1, code review 2026-11-18; Destin H-2 / H-6).
-//
-// A "silent catch" is a failure caught and ignored with nothing recorded:
-//   try { ... } catch {}            (also a catch holding only a comment)
-//   promise.catch(() => {})         (also () => null / undefined / false / [] / {} / void 0)
-// Destin's rule (H-6): such a catch is allowed only with a one-line written reason beside it,
+// Blocks new silent catches in desktop/src: an empty `catch` or `.catch(() => {})` needs
 //   // benign: <why ignoring this failure is harmless>
-// The ~480 that existed when the check was added are listed ONCE in silent-catch-baseline.json
-// (file -> enclosing function -> count). The list may only SHRINK: a fix that removes a swallow
-// must also lower its count, or this check says the list is stale. Keyed by function, not line
-// number, so edits elsewhere in a file never break it.
-//
-// Usage: node scripts/silent-catch-check.mjs [srcDir]         check (exit 1 on any problem)
-//        node scripts/silent-catch-check.mjs [srcDir] --write  rewrite the baseline from the source
+// Old ones are counted per function in silent-catch-baseline.json, which may only shrink.
+// Usage: node scripts/silent-catch-check.mjs [srcDir] [--write]
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -94,10 +84,7 @@ function walk(dir, out = []) {
   return out;
 }
 
-// Superset test of what scanSource can report: (1) a catch clause whose braces hold only whitespace/comments,
-// or (2) `.catch(` given a function (arrow/function, optional async, at most one param) whose body is empty
-// or one of the empty values. A file that fails this has no finding; a file that passes is parsed in full, so
-// over-matching is harmless and only an under-match could hide a swallow (pinned by the real-tree test).
+// Cheap pre-filter: may over-match, must never under-match (pinned by the real-tree test).
 const C = String.raw`(?:\s|/\*[\s\S]*?\*/|//[^\n]*\n)*`;
 const MAY_HOLD_SWALLOW = new RegExp(
   String.raw`\bcatch\b\s*(?:\([^\n]*?\))?\s*\{${C}\}` +

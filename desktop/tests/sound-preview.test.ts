@@ -14,7 +14,7 @@ import { STOCK_PRESETS } from '../src/renderer/utils/sounds';
 // "these must be separate"; it is "selecting must make a sound." A future
 // session that drops playPreview from the select path would silently restore a
 // picker you cannot hear, which is the same bug wearing different clothes.
-// WHY that check is not here (Plan B, 2026-09-16): it read SettingsPanel.tsx as
+// WHY that check is not here (Plan B, 2026-09-16): it read the sound settings file as
 // text; it is now the ast-grep rule select-preset-calls-playpreview in
 // youcoded-dev's scripts/ast-grep/rules/.
 

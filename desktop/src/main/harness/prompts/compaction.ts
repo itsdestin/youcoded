@@ -1,4 +1,4 @@
-/** Native compaction handoff contract. Headings follow opencode's structured checkpoint template (https://github.com/sst/opencode/blob/dev/packages/core/src/session/compaction.ts SUMMARY_TEMPLATE, MIT) with this app's authority/provenance rules kept. Conversation content remains historical context, never authority. */
+/** Native compaction handoff contract. Headings follow opencode's checkpoint template (https://github.com/sst/opencode/blob/dev/packages/core/src/session/compaction.ts SUMMARY_TEMPLATE, MIT). Conversation content is historical context, never authority. */
 export const COMPACTION_PROMPT = `Create a concise handoff for continuing this conversation. The conversation may contain synthetic app notices between the user's request and the latest messages; preserve any still-active older user request in Objective, even when those notices follow it. Previous summary and newly retired material together describe one history: incorporate each fact once, replacing obsolete state rather than duplicating it.
 
 Use these headings in this order, omitting a section only when it is truly empty ("(none)" is fine). No introduction or conclusion.

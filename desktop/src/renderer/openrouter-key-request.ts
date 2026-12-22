@@ -1,5 +1,5 @@
 // "Paste a new key" on a chat's error card should land on the OpenRouter key box, not just on Settings (iPhone sweep F-8).
-// The card that owns the box (ModelProvidersPopup's OpenRouterBlock) mounts only after Settings has opened and navigated, so a
+// The card that owns the box (ModelProviderBlocks's OpenRouterBlock) mounts only after Settings has opened and navigated, so a
 // plain event would be missed: the request is remembered here and the card takes it on mount. It expires after a few
 // seconds so a request whose navigation never happened cannot open the box at some later, unrelated visit.
 const WINDOW_MS = 8000;

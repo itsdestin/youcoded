@@ -1,32 +1,17 @@
 import Foundation
 import Network
 
-/// Carries the Linux box's internet connections for "the box" (BoxHost.swift; card #89).
-///
-/// WHY this exists (2026-12-08): the box runs inside a web page, and a page cannot open a plain internet connection
-/// (only web requests and WebSockets). So the box hands each connection it wants to the app, and the app opens the
-/// real one. What passes through is still encrypted between the box and the far end (the box does its own TLS), so
-/// the app carries bytes it cannot read, and no outside relay service is involved.
-///
-/// How the page talks to it: one WebSocket per connection, to a port on the phone itself.
-///   page → app   text "open <token> <host> <port>"   then binary = bytes to send, text "end" = done sending,
-///                text "ack" = one received piece was handed to the box
-///   app → page   text "open" once connected, binary = bytes received, text "end", text "error:<why>"
-///
-/// WHY the token: other apps on a phone can reach a loopback port. The page learns the token from the app when it is
-/// loaded; a connection that does not open with it is dropped.
-/// WHY "ack": a WebSocket in a page cannot say "slow down", so without it a fast download piles up in the page's
-/// memory while the box is busy. The app reads on only while fewer than `window` pieces are waiting in the page.
+/// The box's internet: a page cannot open sockets, so each connection goes over a WebSocket to a
+/// loopback port and the app opens the real one. The box does its own TLS.
+///   page → app   "open <token> <host> <port>", binary = send, "end", "ack" = a piece was consumed
+///   app → page   "open", binary = received, "end", "error:<why>"
+/// The token keeps other apps off the port. "ack" is the only back-pressure a WebSocket page has.
 final class BoxRelay {
     private let queue = DispatchQueue(label: "com.youcoded.lab.relay")
     private var listener: NWListener?
     private var pairs: [Int: Pair] = [:]
     private var nextId = 1
     let token = UUID().uuidString.replacingOccurrences(of: "-", with: "")
-    /// What the run reports at its end. Read on the relay's own queue through `stats`.
-    private var opened = 0
-    private var bytesIn = 0
-    private var bytesOut = 0
 
     private static let window = 16
     private static let piece = 65536
@@ -95,10 +80,6 @@ final class BoxRelay {
         }
     }
 
-    func stats(_ answer: @escaping ([String: Any]) -> Void) {
-        queue.async { answer(["relayConnections": self.opened, "relayMBIn": self.bytesIn / 1_048_576, "relayMBOut": self.bytesOut / 1_048_576]) }
-    }
-
     // MARK: The page's side
 
     private func accept(_ web: NWConnection) {
@@ -128,7 +109,6 @@ final class BoxRelay {
                 self.listen(id)
             case .binary:
                 guard let net = pair.net, let data, !data.isEmpty else { self.listen(id); return }
-                self.bytesOut += data.count
                 // The next piece from the page is read only once this one is on its way: the page cannot outrun the far end.
                 net.send(content: data, completion: .contentProcessed { [weak self] failure in
                     if failure != nil { self?.fail(id, "send failed") } else { self?.listen(id) }
@@ -158,7 +138,6 @@ final class BoxRelay {
               let number = UInt16(parts[3]), let port = NWEndpoint.Port(rawValue: number) else {
             close(id); return
         }
-        opened += 1
         let net = NWConnection(host: NWEndpoint.Host(parts[2]), port: port, using: .tcp)
         pair.net = net
         net.stateUpdateHandler = { [weak self] state in
@@ -186,7 +165,6 @@ final class BoxRelay {
         net.receive(minimumIncompleteLength: 1, maximumLength: Self.piece) { [weak self] data, _, complete, error in
             guard let self, let pair = self.pairs[id], !pair.closed else { return }
             if let data, !data.isEmpty {
-                self.bytesIn += data.count
                 pair.waiting += 1
                 self.send(id, data, opcode: .binary) { [weak self] in
                     guard let self else { return }

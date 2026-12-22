@@ -152,7 +152,7 @@ export async function checkSyncPrereqs(backend: 'drive' | 'github' | 'icloud'): 
 
 /**
  * Install rclone via the platform's package manager.
- * Desktop only — on Android, rclone is bundled in Bootstrap.
+ * Desktop only: a phone is refused below.
  */
 export async function installRclone(): Promise<{ success: boolean; error?: string }> {
   // WHY (backup fixes 2026-11-18, item 2): the phone fell into the Linux branch below and ran `curl | sudo bash`,

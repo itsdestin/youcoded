@@ -18,7 +18,7 @@
   "main/session-browser.ts": 1,
   "main/session-manager.ts": 1,
   "main/transcript-page.ts": 4,
-  "renderer/App.tsx": 20,
+  "renderer/App.tsx": 15,
   "renderer/components/AttentionBanner.tsx": 1,
   "renderer/components/BackgroundCommandsChip.tsx": 2,
   "renderer/components/ChatTimelineRow.tsx": 1,
@@ -52,5 +52,7 @@
   "renderer/state/pty-input-gate.ts": 1,
   "renderer/utils/drawer-availability.ts": 2,
   "shared/chatsearch-refs.ts": 1,
-  "shared/session-create-args.ts": 1
+  "shared/session-create-args.ts": 1,
+  "renderer/components/ResumeModelDialog.tsx": 1,
+  "renderer/hooks/useChatFeeds.ts": 1
 }

@@ -122,7 +122,7 @@ describe('per-chat thinking level', () => {
     expect(records.at(-1).effort.chosen).toBe('max');
     // moving to a model whose levels stop at high
     const small = { providerId: 'anthropic', modelId: 'claude-sonnet-4-6' };
-    (host as any).reasoningFacts.set(`${small.providerId}\u0000${small.modelId}`, { levels: ['low', 'medium', 'high'], canTurnOff: false, control: 'effort' });
+    (host as any).settings.reasoningFacts.set(`${small.providerId}\u0000${small.modelId}`, { levels: ['low', 'medium', 'high'], canTurnOff: false, control: 'effort' });
     expect(await host.setBinding('c4', small)).toBe(true);
     expect(records.at(-1).effort).toEqual({ chosen: 'high', levels: ['low', 'medium', 'high'], canTurnOff: false });
   });

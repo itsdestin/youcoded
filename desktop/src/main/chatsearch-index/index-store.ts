@@ -15,6 +15,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite } from '../atomic-write';
 import { transcriptSkipReason } from '../conversations/lane-guards';
 import { extractCcUserTurns, extractNativeUserTurns, type IndexTurn } from './index-core';
 import {
@@ -36,17 +37,6 @@ export function chatsearchDir(homeRoot: string): string {
 export const turnsPath = (dir: string, provider: string) => path.join(dir, `${provider}-turns.jsonl`);
 export const statePath = (dir: string, provider: string) => path.join(dir, `${provider}-turns.state.json`);
 export const metaPath = (dir: string, provider: string) => path.join(dir, `${provider}-meta.json`);
-
-/**
- * Atomic write: temp + rename. A reader (the CLI, or another instance) must
- * never observe a half-written file.
- */
-export function atomicWriteFileSync(target: string, content: string): void {
-  const tmp = `${target}.tmp-${process.pid}`;
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(tmp, content, 'utf8');
-  fs.renameSync(tmp, target);
-}
 
 /**
  * One builder at a time, across processes. Returns a release fn, or null when
@@ -264,7 +254,7 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
         return !(m && rewrite.has(m[1]));
       });
     } catch { kept = []; }
-    atomicWriteFileSync(file, [...kept, ...newLines].join('\n') + '\n');
+    await atomicWrite(file, [...kept, ...newLines].join('\n') + '\n');
   } else {
     fs.mkdirSync(dir, { recursive: true });
     // Empty append just ensures the file exists for the size stat below.
@@ -277,7 +267,7 @@ export async function refreshTurns(opts: RefreshTurnsOpts): Promise<Map<string, 
   // never derived from the in-memory string — so it always reflects what
   // actually landed on disk, not what we intended to write.
   state.turnsBytes = fs.statSync(file).size;
-  atomicWriteFileSync(statePath(dir, provider), JSON.stringify(state, null, 2));
+  await atomicWrite(statePath(dir, provider), JSON.stringify(state, null, 2));
   return stats;
 }
 

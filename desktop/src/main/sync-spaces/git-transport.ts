@@ -1065,6 +1065,7 @@ export class GitTransport implements SyncTransport {
         await fs.promises.copyFile(full, path.join(dir, rel));
         saved = true;
       } catch (e: any) {
+        if (e?.code === 'ENOTDIR' && await this.syncedFileAbove(space, rel, tracked)) continue; // git merges that file
         if (e?.code !== 'ENOENT') throw e; // could not save it: do not let the remote land
         if (!heldBack) continue; // absent — nothing to keep
         // A held-back local DELETION: remember it so the file stays deleted.
@@ -1072,6 +1073,18 @@ export class GitTransport implements SyncTransport {
       files.push({ rel, saved, heldBack });
     }
     return { dir, files };
+  }
+
+  /** True when the file sitting where a folder of `rel` is coming is one git syncs, so it cannot be lost unsaved.
+   *  Untracked, ignored or kept-here, git could replace it and nothing would hold its bytes. */
+  private async syncedFileAbove(space: SyncSpace, rel: string, tracked: Set<string>): Promise<boolean> {
+    const parts = rel.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      const above = parts.slice(0, i).join('/');
+      if ((await fs.promises.lstat(path.join(space.root, above))).isDirectory()) continue;
+      return tracked.has(above) && !isNeverSyncPath(above) && !(space.kind === 'personal' && isPersonalKeptHere(above));
+    }
+    return false;
   }
 
   /** Put held files back after the remote landed. A secret keeps this
@@ -1111,7 +1124,9 @@ export class GitTransport implements SyncTransport {
   private freeCopyName(space: SyncSpace, rel: string): string {
     let candidate = conflictCopyName(rel, this.deviceName, new Date());
     let i = 2;
-    while (fs.existsSync(path.join(space.root, candidate))) {
+    // lstat: a link with nothing behind it is taken, or the copy would be written through it.
+    const taken = (name: string) => { try { return !!fs.lstatSync(path.join(space.root, name)); } catch { return false; } };
+    while (taken(candidate)) {
       candidate = conflictCopyName(rel, `${this.deviceName} ${i++}`, new Date());
     }
     return candidate;
@@ -1309,8 +1324,7 @@ export class GitTransport implements SyncTransport {
     // truth; the hidden repo is just transport machinery. After the re-init,
     // the engine's normal cycle re-provisions the remote (ensureProvisioned →
     // setRemote: provisionGithubRemote treats an existing repo as SUCCESS) and
-    // pull() adopts origin/main via its unborn-branch checkout — real ancestry,
-    // so NO conflict-copy explosion.
+    // pull() adopts origin/main via its unborn-branch checkout, with real ancestry.
     let backupPath: string | undefined;
     if (fs.existsSync(gd)) {
       backupPath = brokenBackupName(gd, new Date());

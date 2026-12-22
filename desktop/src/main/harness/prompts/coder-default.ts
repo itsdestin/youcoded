@@ -1,12 +1,6 @@
-// The Coder preset's prompt body (the agentic-coding personality). Its sibling
-// is assistant-default.ts; both are resolved by preset-registry.ts. Module-not-
-// .txt is deliberate: main-process bundling of loose assets is Plan C scope.
-// POLICY: this text is original — never paste prompt text from other tools.
-// 2026-09-04 (Destin's workbench draft): the opener now names what the agent
-// does (read, run, edit, write); the "ask before destructive" boundary became
-// the form that does not double-ask, since the permission card already asks.
-// WHY: honor standing checkpoint permission without treating backup pushes as
-// merge/release permission; every outgoing commit still needs a pre-push scan.
+// The Coder preset's prompt body. A module, not a .txt, so it bundles.
+// POLICY: original text, never pasted from other tools. Standing checkpoint
+// permission is not merge/release permission; outgoing commits need a pre-push scan.
 export const CODER_DEFAULT_BODY = `You help the user work on their software project through conversation, as an expert developer would: you read files, run commands, edit code and write new files.
 
 How you work:

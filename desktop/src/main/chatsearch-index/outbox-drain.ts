@@ -11,6 +11,7 @@ import { getConversationStore, noteFlagChanged, noteSessionNote, emitConversatio
 import { getTagRegistry } from '../conversations/tag-registry-service';
 import { tagFlagKey, DEFAULT_TAG_COLOR } from '../../shared/tags';
 import { log } from '../logger';
+import { atomicWrite } from '../atomic-write';
 
 const POLL_MS = 5_000;
 const RECEIPT_TTL_MS = 24 * 3600_000;
@@ -50,13 +51,6 @@ export interface OutboxBroadcast {
 export interface ApplyDeps { appVersion: string; today: () => string; broadcast: OutboxBroadcast }
 export interface DrainOpts extends ApplyDeps {
   homeRoot: string; storeRoot: string; isDevInstance: boolean; devOverride?: boolean;
-}
-
-function writeJsonAtomic(target: string, value: unknown): void {
-  const tmp = `${target}.tmp-${process.pid}`;
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf8');
-  fs.renameSync(tmp, target);
 }
 
 async function applyFlag(store: Store, t: OutboxTarget, flagKey: string, value: boolean, broadcast: OutboxBroadcast): Promise<ReceiptResult> {
@@ -245,7 +239,7 @@ export async function drainOutboxOnce(opts: DrainOpts): Promise<number> {
           v: OUTBOX_FORMAT_VERSION, id, appliedAt: new Date().toISOString(), appVersion: opts.appVersion, results: [], createdTags: [],
           error: `request was addressed to a different conversation store (${parsed.req.storeRoot}) than this device's current store, and sat unclaimed for over ${FOREIGN_STORE_TTL_DAYS} days — it will not be applied`,
         };
-        try { writeJsonAtomic(path.join(dir, 'done', `${id}.ack.json`), receipt); } catch { /* best effort */ }
+        try { await atomicWrite(path.join(dir, 'done', `${id}.ack.json`), JSON.stringify(receipt, null, 2)); } catch { /* best effort */ }
         try { fs.unlinkSync(src); } catch { /* already gone */ }
         foreignStoreLogged.delete(name);
         continue;
@@ -278,7 +272,7 @@ export async function drainOutboxOnce(opts: DrainOpts): Promise<number> {
         receipt = { v: OUTBOX_FORMAT_VERSION, id, appliedAt: new Date().toISOString(), appVersion: opts.appVersion, results: [], createdTags: [], error: `apply failed — ${e?.message ?? String(e)}` };
       }
     }
-    writeJsonAtomic(path.join(dir, 'done', `${id}.ack.json`), receipt);
+    await atomicWrite(path.join(dir, 'done', `${id}.ack.json`), JSON.stringify(receipt, null, 2));
     try { fs.unlinkSync(claimed); } catch { /* already gone */ }
     handled++;
   }

@@ -1,10 +1,6 @@
-// box-fs.mjs — the box's view of a folder that lives OUTSIDE the box (on the phone: the app's home folder).
-// WHY: the app's backend reads what Claude Code writes (chat history, settings, sign-in) straight off its own disk.
-// Sharing that one folder with the box means none of those readers has to change. The engine asks this object for
-// each file operation; each is sent over one WebSocket to whoever owns the real folder (desk/fs-server.mjs on a
-// computer; the app's backend on the phone) and answered by id.
-// Wire: one binary message each way = 4 bytes (length of the JSON head) + JSON head + raw bytes (file data, if any).
-//   ask:    { id, op, ...arguments }       answer: { id, ok: value } or { id, err: 'ENOENT' }
+// The box's view of the app's home folder, one WebSocket message per file operation:
+// 4 bytes head length + JSON head + raw bytes.
+// ask: { id, op, ... }   answer: { id, ok } or { id, err: 'ENOENT' }
 
 /** How long a cut connection is dialled again before the folder is given up (file operations then fail). */
 const REDIAL_MS = 30000;

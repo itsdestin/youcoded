@@ -9,11 +9,8 @@ on:
 jobs:
   build:
     strategy:
-      # Don't cancel in-flight builds if one platform fails, so every platform's
-      # result is visible. NOTE: this does NOT ship 2/3 platforms - the `upload` job
-      # below needs every build leg green, so one red leg (including the macOS
-      # signature check) withholds the whole GitHub release. That is deliberate: a
-      # release with a broken Mac dmg is worse than a release that waits a day.
+      # One red leg still withholds the whole release (the `upload` job needs every leg), on purpose:
+      # a release with a broken Mac dmg is worse than one that waits.
       fail-fast: false
       matrix:
         include:
@@ -23,9 +20,6 @@ jobs:
           - os: macos-latest
             artifact: desktop/release/*.dmg
             name: macos
-          # WHY ubuntu-latest again (card #247, 2026-11-11): pinned to 24.04 for one commit while the
-          # 26.04 rpm was unproven. It is now proven to install on Fedora-family systems (see the
-          # note on the `formats` job in desktop-ci.yml), and the package checks run on this same image.
           - os: ubuntu-latest
             artifact: |
               desktop/release/*.AppImage
@@ -35,14 +29,9 @@ jobs:
             name: linux
 
     runs-on: ${{ matrix.os }}
-    # WHY (Windows signing, 2026-10-01): only the Windows leg of a tagged release or a
-    # master run signs. Azure trusts GitHub's sign-in ONLY from jobs in the
-    # windows-signing environment (one federated credential, subject
-    # environment:windows-signing, so no Azure password lives in GitHub), and that
-    # environment only admits master and v* tags. Every other leg/run gets no
-    # environment and builds exactly as before.
-    # WHY: the Mac signing environment has its own master/v* deployment rules and
-    # secrets. Nontrusted branches must never receive either signing identity.
+    # Only the Windows leg of a tag or master run signs: Azure trusts GitHub's sign-in only from the
+    # windows-signing environment, which admits only master and v* tags. The Mac signing environment
+    # has the same rule. Untrusted branches never get either identity.
     environment: ${{ (matrix.name == 'windows' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/master')) && 'windows-signing' || (matrix.name == 'macos' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/master')) && 'macos-signing' || '' }}
     env:
       SIGN_WINDOWS: ${{ matrix.name == 'windows' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/master') }}
@@ -72,31 +61,21 @@ jobs:
           node -e "var p=require('path').resolve('package.json'),pkg=JSON.parse(require('fs').readFileSync(p,'utf8'));pkg.version=process.argv[1];require('fs').writeFileSync(p,JSON.stringify(pkg,null,2)+'\n')" "$TAG_VERSION"
           echo "Set desktop/package.json version to $TAG_VERSION"
 
-      # Only release builds (tags and betas) send analytics check-ins; test builds and
-      # source builds stay silent (src/main/official-build.ts says why). Fails loudly.
+      # Only release builds (tags and betas) send analytics check-ins (src/main/official-build.ts).
       - name: Mark as an official build
         run: node scripts/stamp-official-build.mjs
 
       - name: Install dependencies
         run: npm ci
 
-      # Keep in sync with desktop-test-build.yml's identical step.
-      # macos-latest runners are arm64, so `npm ci` installs only the darwin-arm64
-      # variant of any package that ships its binaries as per-platform
-      # optionalDependencies. electron-builder cuts BOTH the x64 and arm64 dmgs from
-      # this single node_modules tree (npmRebuild is false), so without this step the
-      # x64 dmg ships arm64 binaries: ripgrep throws "Could not find
-      # @vscode/ripgrep-darwin-x64" and kills the main process at launch, and
-      # @napi-rs/canvas (a pdfjs-dist dep) breaks PDF rendering. --force bypasses the
-      # os/cpu guard that would otherwise skip a foreign-arch package. Versions are
-      # read from the installed tree so a dependency bump can't silently desync them.
+      # Keep in step with desktop-test-build.yml. The arm64 runner installs only arm64 native packages,
+      # but both dmgs are cut from this one node_modules (npmRebuild is false): without this the x64 app
+      # dies at launch. --force gets past npm's cpu guard.
       - name: Add darwin-x64 binaries for the x64 dmg
         if: matrix.name == 'macos'
         shell: bash
         run: |
-          # Read package.json off disk rather than require()-ing it: @vscode/ripgrep
-          # declares an "exports" map that only exposes ".", so requiring the
-          # subpath fails with ERR_PACKAGE_PATH_NOT_EXPORTED.
+          # Read off disk: @vscode/ripgrep's "exports" map refuses require() of package.json.
           ver() { node -p "JSON.parse(require('fs').readFileSync('node_modules/$1/package.json','utf8')).version"; }
           RG=$(ver @vscode/ripgrep)
           CANVAS=$(ver @napi-rs/canvas)
@@ -104,10 +83,8 @@ jobs:
             "@vscode/ripgrep-darwin-x64@$RG" \
             "@napi-rs/canvas-darwin-x64@$CANVAS"
 
-      # WHY before the tests (Task 9): the Office tests that run the real converter skip when no
-      # add-on is installed, so without this they ran on Linux developer machines only. Fetching
-      # this runner's own bundle runs them on Windows and macOS too — the only place a Windows or
-      # Mac converter problem shows before a user meets it.
+      # Before the tests, or the converter tests skip on Windows and macOS, the only place their
+      # converter problems show.
       - name: Check Mac signing keychain
         if: env.SIGN_MACOS == 'true'
         shell: bash
@@ -115,42 +92,33 @@ jobs:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
         run: |
-          # WHY: v26.15.3 uses the wrong password for partition access. Apply the
-          # guarded upstream correction, then prove native signing before tests.
+          # v26.15.3 uses the wrong password for partition access: apply the fix, then prove signing works.
           node scripts/patch-mac-signing-keychain.mjs
           node scripts/check-mac-signing-keychain.mjs
 
       - name: Fetch the Office add-on
         run: node scripts/fetch-office.mjs --required
 
-      # WHY (audit item 24): every release must carry the exact commit of each built-in plugin.
-      # Fails when a built-in plugin changed in wecoded-marketplace after the pins were last
-      # refreshed. Fix: run `node scripts/refresh-bundled-plugin-pins.mjs` and commit the file
-      # (docs/build-and-release.md). One leg is enough; the checkout is identical on all three.
+      # Fails when a built-in plugin changed since its pin. Fix: node scripts/refresh-bundled-plugin-pins.mjs.
       - name: Check built-in plugin pins are current
         if: matrix.name == 'linux'
         run: node scripts/refresh-bundled-plugin-pins.mjs --check
 
       - name: Run tests
-        # WHY: this job fetched the Office add-on with --required above; the yc-early tests skip
-        # without it, so this makes a missing bundle a red failure instead of a silent skip.
+        # Makes a missing Office bundle fail rather than skip.
         env:
           YC_OFFICE_ADDON_REQUIRED: "1"
         run: npm test
 
       - name: Install Linux build deps
         if: runner.os == 'Linux'
-        # Must run BEFORE the build — electron-builder's deb/rpm/pacman
-        # packagers run inside `npm run build`:
-        #   libarchive-tools -> provides bsdtar, required by the pacman target
-        #   rpm              -> required by the rpm target
-        #   xvfb             -> headless display for the smoke test below
+        # Before the build: bsdtar (libarchive-tools) is needed by the pacman target, rpm by the rpm target,
+        # xvfb by the smoke test.
         run: sudo apt-get install -y xvfb rpm libarchive-tools
         working-directory: .
 
-      # Keep these three Windows-signing steps and the Build/verify pair in sync with
-      # desktop-test-build.yml. Fails loudly when the environment's variables are
-      # missing: an unsigned installer must never ship as if it were signed.
+      # Keep the Windows signing steps and the Build/verify pair in step with desktop-test-build.yml.
+      # Missing variables fail the run: an unsigned installer must never ship as signed.
       - name: Check Windows signing is configured
         if: env.SIGN_WINDOWS == 'true'
         shell: bash
@@ -172,10 +140,8 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      # WHY fetch the signing token here: GitHub's sign-in token is only good for a few
-      # minutes, and electron-builder asks Azure for a signing token only when it
-      # reaches the first file. Fetching it now caches it in the Azure CLI (about an
-      # hour), which the signing module reuses for every file.
+      # Fetch the signing token now: GitHub's sign-in token expires in minutes, and electron-builder asks
+      # Azure only at the first file. The Azure CLI caches it for the build.
       - name: Fetch the Windows signing token
         if: env.SIGN_WINDOWS == 'true'
         shell: bash
@@ -195,8 +161,7 @@ jobs:
           umask 077
           export APPLE_API_KEY="$RUNNER_TEMP/youcoded-apple-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.p8"
           trap 'rm -f "$APPLE_API_KEY"' EXIT
-          # WHY a file: electron-builder/notarytool expect APPLE_API_KEY to be a
-          # path, not base64. Keep it outside the checkout and artifact globs.
+          # The API key must be a file path; keep it outside the checkout and artifact globs.
           node -e 'for (const k of ["CSC_LINK","CSC_KEY_PASSWORD","APPLE_API_KEY_BASE64","APPLE_API_KEY_ID","APPLE_API_ISSUER","APPLE_TEAM_ID"]) { if (!process.env[k]) throw new Error(k + " is missing from macos-signing"); } require("fs").writeFileSync(process.env.APPLE_API_KEY, Buffer.from(process.env.APPLE_API_KEY_BASE64,"base64"), {mode:0o600,flag:"wx"});'
           npm run build -- --config electron-builder.mac-sign.yml
           node scripts/notarize-mac-installers.mjs release
@@ -211,16 +176,13 @@ jobs:
         shell: bash
         run: |
           if [ "$SIGN_WINDOWS" = "true" ]; then
-            # WHY a second config: see electron-builder.win-sign.yml. `--` hands the flag
-            # to the electron-builder call that ends the build script.
+            # The second config is electron-builder.win-sign.yml.
             npm run build -- --config electron-builder.win-sign.yml
           else
             npm run build
           fi
 
-      # WHY: a build can finish with a file silently left unsigned. Windows' own check
-      # is the verdict: the installer and the app it installs must both carry a
-      # valid signature, or the release is held back.
+      # A build can leave a file silently unsigned; Windows' own check is the verdict.
       - name: Verify the Windows installer is signed
         if: env.SIGN_WINDOWS == 'true'
         shell: pwsh
@@ -234,28 +196,21 @@ jobs:
           }
           if ($failed) { Write-Error 'A Windows file is not validly signed.'; exit 1 }
 
-      # WHY: electron-builder SILENTLY skips macOS signing when it cannot sign, and a
-      # Dependabot bump did exactly that on 2026-07-23 - six weeks of unopenable Mac
-      # builds with every check green. The script (shared with the other mac workflow,
-      # so betas and releases are held to one standard) explains the rest.
+      # electron-builder silently skips Mac signing when it cannot sign, which once shipped unopenable builds.
       - name: Verify the macOS bundle is signed
         if: matrix.name == 'macos'
         shell: bash
         run: bash scripts/verify-mac-signature.sh
 
-      # WHY (final review, 2026-09-30): nothing else ever runs the Office converter INSIDE the
-      # packaged app — the copy electron-builder re-signed, and for the Intel dmg one from a
-      # different bundle than this runner's. This checks each app's x2t and dylibs are for its
-      # dmg's CPU, then opens, saves and exports a docx as PDF with them through the app's own
-      # x2t code (dist/main/office/x2t.js). The Intel copy runs under Rosetta when the runner has it.
+      # The only run of the Office converter inside the packaged app: each dmg's x2t and dylibs match its
+      # CPU and can open, save and export a document. The Intel copy runs under Rosetta when present.
       - name: Run the packaged Office converter
         if: matrix.name == 'macos'
         shell: bash
         run: node scripts/office-packaged-smoke.mjs release
 
       - name: Smoke test
-        # Launch the production build briefly and verify no renderer crash.
-        # Uses xvfb on Linux since there's no display server in CI.
+        # The production build must launch without a renderer crash (xvfb on Linux).
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
@@ -288,22 +243,9 @@ jobs:
         with:
           node-version: 22
 
-      # Signed release manifest (2026-09-10 security review, #7). Computes each
-      # installer's SHA-256 + size, writes youcoded-release.json, and signs it
-      # with the ed25519 release key so the in-app updater can prove a download is
-      # genuine before running it.
-      #
-      # NON-FATAL on purpose: a signing problem must not hold back the installers
-      # the website hands out. The release then ships WITHOUT a manifest, the
-      # in-app Update button refuses it, and the fix is signing it by hand
-      # (docs/build-and-release.md in youcoded-dev → Release flows). The repository
-      # secret UPDATE_SIGNING_KEY (the PKCS8 PEM private key from
-      # ~/system/youcoded-release-signing/) has been set since 2026-09-11, and every
-      # master beta build signs with it first (desktop-test-build.yml `sign`), so a
-      # warning here should never be the first news of a bad key.
-      # --verify-with writes nothing unless the signature verifies against the
-      # public key built into the app: a manifest signed with the wrong key would
-      # be refused exactly like a missing one, just more confusingly.
+      # Writes and signs youcoded-release.json, which the in-app updater needs before it runs an installer.
+      # NON-FATAL: a signing problem must not hold back the website's installers; sign by hand instead
+      # (youcoded-dev docs/build-and-release.md). --verify-with refuses a signature the app would reject.
       - name: Sign release manifest
         if: startsWith(github.ref, 'refs/tags/v')
         working-directory: desktop

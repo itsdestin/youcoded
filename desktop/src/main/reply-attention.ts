@@ -15,6 +15,7 @@
 //
 // Electron-free, clock and timers injected, so tests drive every rule without waiting.
 import { SOUND_BURST_WINDOW_MS } from '../shared/sound-burst-window';
+import { NEEDS_ANSWER_LABEL } from '../shared/notify-user';
 
 /** No input for this long and nobody is counted as reading (Destin: "about three minutes"). */
 export const IDLE_AFTER_MS = 180_000;
@@ -24,6 +25,20 @@ export const READY_GRACE_MS = 2_000;
 const UNSEEN_MAX = 500;
 /** A desktop window (its webContents id) or a phone (its negative audience id). Both only as long as the screen exists. */
 export type ScreenDoor = 'desktop' | 'remote';
+
+/** What waits unseen in a conversation: a finished reply (blue "Response ready"), the assistant's own notification (blue, its words), or a
+ *  reply that failed (amber). One of them at a time: the newest. */
+export interface Unseen { at: number; kind: 'reply' | 'note' | 'failure'; label?: string }
+/** On disk a plain reply is just its time, the form older versions read; they skip the other two. */
+export type SavedUnseen = Record<string, number | Unseen>;
+
+function readUnseen(v: unknown): Unseen | null {
+  if (typeof v === 'number') return Number.isFinite(v) ? { at: v, kind: 'reply' } : null;
+  const o = v as Partial<Unseen> | null;
+  if (!o || typeof o !== 'object' || typeof o.at !== 'number' || !Number.isFinite(o.at)) return null;
+  if (o.kind === 'failure') return { at: o.at, kind: 'failure' };
+  return o.kind === 'note' && typeof o.label === 'string' ? { at: o.at, kind: 'note', label: o.label } : null;
+}
 
 /** What the session record says about one conversation, worked out by session-record.ts (`replyFacts`). */
 export interface ReplyFacts {
@@ -37,6 +52,12 @@ export interface ReplyFacts {
   recheckAt?: number;
   /** The reply ended normally: there is something to read, nothing is wrong and nobody is being asked. */
   readable: boolean;
+  /** The assistant asked for an answer it cannot go on without, and that is not red yet. */
+  asking?: boolean;
+  /** The reply ended in an error the person may not have seen. */
+  failed?: boolean;
+  /** The assistant notified after its last piece of work, so its words already announce this ending. */
+  announced?: boolean;
 }
 
 export interface ReplyAttentionDeps {
@@ -51,8 +72,8 @@ export interface ReplyAttentionDeps {
   buddySession(): string | null;
   /** Play the "response ready" chime: one computer window, and every phone. */
   chime(): void;
-  /** Reads the saved record (conversation id → when the reply landed). */
-  load(): Promise<Record<string, number>>;
+  /** Reads the saved record, by conversation id. */
+  load(): Promise<SavedUnseen>;
   /** Something changed: save soon. */
   save(): void;
   now?: () => number;
@@ -74,7 +95,7 @@ interface Screen { door: ScreenDoor; id: number; sessionId: string | null; front
 
 export class ReplyAttention {
   private readonly now: () => number;
-  private readonly unseen = new Map<string, number>();
+  private readonly unseen = new Map<string, Unseen>();
   private readonly sessions = new Map<string, SessionState>();
   private readonly screens = new Map<string, Screen>();
   /** Last input in ANY window of this computer. WHY one clock (deck row p-oneidle): typing in one window means you are here,
@@ -91,16 +112,17 @@ export class ReplyAttention {
 
   /** Read the saved record. Until it lands nothing extra shows blue; replies that finish meanwhile are kept and merged. */
   async start(): Promise<void> {
-    let saved: Record<string, number> = {};
+    let saved: SavedUnseen = {};
     try { saved = await this.deps.load(); } catch { /* benign: a missing or damaged file means everything was seen */ }
     if (this.loaded) return;
     this.loaded = true;
     const mine = [...this.unseen];
     this.unseen.clear();
-    for (const [id, at] of Object.entries(saved ?? {})) {
-      if (typeof at === 'number' && Number.isFinite(at) && !this.seenBeforeLoad.has(id)) this.unseen.set(id, at);
+    for (const [id, v] of Object.entries(saved ?? {})) {
+      const u = this.seenBeforeLoad.has(id) ? null : readUnseen(v);
+      if (u) this.unseen.set(id, u);
     }
-    for (const [id, at] of mine) this.unseen.set(id, at);
+    for (const [id, u] of mine) this.unseen.set(id, u);
     this.trim();
     const changed = mine.length > 0 || this.seenBeforeLoad.size > 0;
     this.seenBeforeLoad.clear();
@@ -110,11 +132,20 @@ export class ReplyAttention {
   }
 
   /** What to write to disk. null = the saved file has not been read yet, so writing now would lose what is in it. */
-  snapshot(): { v: 1; unseen: Record<string, number> } | null {
-    return this.loaded ? { v: 1, unseen: Object.fromEntries(this.unseen) } : null;
+  snapshot(): { v: 1; unseen: SavedUnseen } | null {
+    return this.loaded ? { v: 1, unseen: Object.fromEntries([...this.unseen].map(([id, u]) => [id, u.kind === 'reply' ? u.at : u])) } : null;
   }
 
-  isReady(sessionId: string): boolean { return this.unseen.size > 0 && this.unseen.has(this.deps.conversationOf(sessionId)); }
+  unseenOf(sessionId: string): Unseen | null { return this.unseen.size > 0 ? this.unseen.get(this.deps.conversationOf(sessionId)) ?? null : null; }
+
+  /** The assistant notified. Nothing for somebody already looking; a newer one replaces an older one, and says so with its own chime. */
+  notified(sessionId: string, label: string, silent = false): void { this.mark(sessionId, { at: this.now(), kind: 'note', label }, silent); }
+  /** The person answered: the saved "Needs your answer" is over, seen or not. */
+  answered(sessionId: string): void {
+    if (this.unseenOf(sessionId)?.label !== NEEDS_ANSWER_LABEL) return;
+    this.unseen.delete(this.deps.conversationOf(sessionId));
+    this.deps.save();
+  }
   /** The turn is over but the conversation is not finished: the light stays green. */
   isHolding(sessionId: string): boolean { return this.sessions.get(sessionId)?.busy === true; }
 
@@ -132,14 +163,25 @@ export class ReplyAttention {
       this.arm(sessionId, st, facts.working ? undefined : facts.recheckAt);
       return;
     }
-    if (!st?.busy) return; // it was not doing anything: a conversation merely appearing is not a reply
-    if (st.held && facts.readable) {
+    if (!st?.busy) {
+      // It was not doing anything: a conversation merely appearing is not a reply. One that broke while idle is news all the same.
+      if (facts.failed) this.mark(sessionId, { at: this.now(), kind: 'failure' });
+      return;
+    }
+    // WHY a question waits too: the assistant usually picks up what the background work brought, and red with its alert would come and go.
+    if (st.held && (facts.readable || facts.asking)) {
       st.graceUntil ??= this.now() + READY_GRACE_MS;
       if (this.now() < st.graceUntil) { this.arm(sessionId, st, st.graceUntil); return; }
     }
     this.arm(sessionId, st, undefined);
     this.sessions.delete(sessionId);
-    if (facts.readable) this.finished(sessionId);
+    if (facts.readable) {
+      const waiting = this.unseenOf(sessionId);
+      // WHY: an unread plain reply stays as it is, no second chime. The assistant's own words stay too when they announced this very ending;
+      // an earlier checkpoint gives way, because the END of the work is always announced (deck e1-S-2).
+      if (waiting?.kind === 'reply' || (waiting?.kind === 'note' && facts.announced)) return;
+      this.mark(sessionId, { at: this.now(), kind: 'reply' });
+    } else if (facts.failed) this.mark(sessionId, { at: this.now(), kind: 'failure' });
   }
 
   /** The session closed. Its unseen reply stays in the record: it is still unread when the chat is reopened. */
@@ -174,13 +216,14 @@ export class ReplyAttention {
 
   // ── internals ──────────────────────────────────────────────────────────────
 
-  private finished(sessionId: string): void {
-    if (this.watchedNow().has(sessionId)) return; // you were reading it as it landed: no light, no sound
+  private mark(sessionId: string, unseen: Unseen, silent = false): void {
+    if (this.watchedNow().has(sessionId)) return; // you were looking as it landed: no light, no sound
     const conversation = this.deps.conversationOf(sessionId);
-    if (this.unseen.has(conversation)) return; // already blue and unread: it stays blue, no second chime
-    this.unseen.set(conversation, this.now());
+    this.unseen.delete(conversation); // so the newest is last, and the trim drops the oldest
+    this.unseen.set(conversation, unseen);
     this.trim();
     this.deps.save();
+    if (silent || unseen.kind === 'failure') return; // amber is silent (deck e2-R-12)
     const now = this.now();
     if (now - this.lastChimeAt < SOUND_BURST_WINDOW_MS) return;
     this.lastChimeAt = now;

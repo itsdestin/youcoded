@@ -2,10 +2,7 @@ import React, { useState } from 'react';
 import { Button, ConsentRow, Dialog, OneJobCard, OneJobText, SettingRow, Toggle, Tooltip } from '../ui';
 import { useScreenOpen } from '../../shoot-mode';
 
-// Claude Code's one permission setting: the Skip permissions switch. It lived
-// in SettingsPanel.tsx's Session Defaults popup; it is now the first block of
-// Assistant settings → Permissions (review round 1, 2026-09-05, P-5 note:
-// "the permissions stuff from claude can move to permissions").
+// Claude Code's one permission setting: the Skip permissions switch, first block of Assistant settings → Permissions.
 //
 // What is NOT here any more: the "Advanced" list of protection overrides
 // (Auto-approve all, config files, protected directories, the two compound-cd

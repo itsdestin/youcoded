@@ -150,7 +150,7 @@ describe('setting row adoption', () => {
   const TOGGLES_OUTSIDE_A_ROW: Record<string, { count: number; why: string }> = {
     'NewSessionForm.tsx': { count: 1, why: "the new-chat forms' Skip permissions row — a form, not a settings list" },
     'SessionStrip.tsx': { count: 1, why: "the session menu's \"Launch in new window\" row, part of the new-chat form" },
-    'SettingsPanel.tsx': {
+    'SoundSettings.tsx': {
       count: 1,
       why: "Sound's category switch — "
         + 'the only row in the family whose label lives OUTSIDE it (in the tab above), '
@@ -165,7 +165,7 @@ describe('setting row adoption', () => {
     // "Groups are flat"). The one remaining exemption is the main sync status
     // card's own enable toggle, which is not — the status card is a K6
     // per-item surface, not a settings row.
-    'SyncPanel.tsx': { count: 1, why: 'K6 sync-space status card toggle — a per-item status surface, not a settings row' },
+    'SyncMainBackup.tsx': { count: 1, why: 'K6 sync-space status card toggle — a per-item status surface, not a settings row' },
     'ProvidersSection.tsx': { count: 1, why: 'K6 provider list row' },
     // SyncSetupWizard.tsx left the list 2026-10-13 (small-fixes-3): its switch is the setting row now.
     'ResumeBrowser.tsx': { count: 1, why: 'L1 drawer — out of the dialog family entirely' },

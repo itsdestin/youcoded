@@ -8,8 +8,7 @@ import type { ExplainerSection } from '../SettingsExplainer';
 //
 // WHY this is data rather than markup: SettingsExplainer owns every bit of the
 // rendering, so the copy can be reviewed (and later translated) without reading
-// a component. It also keeps SettingsPanel.tsx, already 2,600+ lines, from
-// growing another screen of prose.
+// a component.
 //
 // THIS FILE IS WHERE THE EXPLANATION LIVES. The Permissions body is reference
 // and data — three one-line mode definitions, the short list of what the app

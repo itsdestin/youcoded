@@ -5,7 +5,6 @@ import { useSaveNotice } from './useSaveNotice';
  * The Remote access panel's two quick saves (Enabled switch, Keep awake) with "Couldn't save …" notices beside them (card #134).
  * `config` only changes after a save ANSWERS, so each control already shows the last value really saved; useSaveNotice adds the
  * lifecycle (a slow save says nothing, a late or superseded answer is ignored, cleared on success / Try again / closing the panel).
- * Lives here, not in SettingsPanel, to keep that file inside its line budget.
  */
 export function useRemoteSaves<C extends { enabled?: boolean }>(
   open: boolean, config: C | null, setConfig: React.Dispatch<React.SetStateAction<C | null>>, setEnableError: (e: string) => void,

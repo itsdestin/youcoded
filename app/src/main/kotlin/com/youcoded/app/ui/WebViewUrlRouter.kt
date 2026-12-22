@@ -4,19 +4,8 @@ import java.net.URI
 import java.net.URLDecoder
 
 /**
- * What the app's WebView does with a URL it is asked to open (remote access
- * batch 3, technical design 2026-09-10 §10, Android column).
- *
- * WHY this exists: the page is the bundled UI (https://appassets.androidplatform.net), and when it is paired to
- * a desktop the Download button opens
- * http://<paired computer>/download/<43-char token>/<name>. the app's WebView used to
- * send every non-local URL to ACTION_VIEW, so that link opened in Chrome as a
- * page instead of saving into the phone's Downloads (contract R9, R20: always
- * saved, never displayed).
- *
- * Kept free of android.* on purpose so a JVM unit test can drive it
- * (WebViewUrlRouterTest). The unit tests run against a stubbed android.jar that
- * answers null for android.net.Uri, so java.net.URI does the parsing here.
+ * What the WebView does with a URL; downloads from a paired computer must save, never display.
+ * No android.*: tests run against a stub, so java.net.URI parses.
  */
 enum class UrlDecision {
     /** The WebView loads it in place: the bundled page, or a dev server. */
@@ -36,10 +25,7 @@ object WebViewUrlPolicy {
     const val PAGE_ORIGIN = "https://appassets.androidplatform.net"
     private const val ASSET_PREFIX = "$PAGE_ORIGIN/assets/web/"
 
-    /**
-     * Android caps a file name at 255 BYTES. A little under, so the download
-     * manager's own " (1)" for a name that already exists still fits.
-     */
+    /** Android caps names at 255 bytes; leave room for " (1)". */
     const val MAX_NAME_BYTES = 240
 
     /** An extension (dot included) longer than this is treated as part of the name. */
@@ -48,74 +34,42 @@ object WebViewUrlPolicy {
     /** The exact path the desktop mints (remote-download.ts ROUTE): a 43-char base64url token, an optional name. */
     private val MINTED_PATH = Regex("^/download/[A-Za-z0-9_-]{43}(/[^/]*)?$")
 
-    /**
-     * Characters that show as nothing, or as a blank, and are dropped outright:
-     * soft hyphen, the combining grapheme joiner, the Hangul and halfwidth
-     * fillers, the Khmer inherent vowels, the Mongolian selectors, the braille
-     * blank and the variation selectors (T8 re-review, finding 2).
-     */
+    /** Invisible or blank characters, dropped. */
     private val INVISIBLE_FILLERS = Regex("[\\u00AD\\u034F\\u115F\\u1160\\u17B4\\u17B5\\u180B-\\u180F\\u2800\\u3164\\uFE00-\\uFE0F\\uFFA0]")
 
-    /**
-     * Control and formatting characters (a right-to-left override can show an
-     * .apk as a .pdf; T8 review, finding 5), plus the characters Android's shared
-     * storage refuses (the FAT set FileUtils.buildValidFatFilename replaces).
-     */
+    /** Control and format characters (a right-to-left override disguises .apk) and what FAT refuses. */
     private val UNSAFE_NAME_CHARS = Regex("[\\p{Cc}\\p{Cf}\"*:<>?|]")
 
-    /**
-     * Every kind of space, and line and paragraph separators, in runs. Each run
-     * shows as one ordinary space, so "invoice.pdf", a separator and ".apk" can
-     * never push the real extension out of sight (T8 re-review, finding 2).
-     */
+    /** Any run of spaces or separators becomes one space, so the real extension cannot be pushed out of sight. */
     private val SEPARATOR_RUNS = Regex("\\p{Z}+")
 
     private val LOCAL_DEV_HOSTS = setOf("localhost", "10.0.2.2")
     private val PLAIN_HOST = Regex("^[A-Za-z0-9._-]+$")
 
     /**
-     * A link is a download only when it has the exact minted shape AND comes
-     * from a computer this phone paired with. WHY the host check (T8 review,
-     * finding 1): with "any http(s) host", a link in the chat or a previewed
-     * HTML page could save a stranger's file into the shared Downloads folder
-     * under a name of their choosing. The token protects files on the paired
-     * computer; only the host check protects the phone.
-     *
-     * Every file: address is refused (BLOCK). WHY (T8 re-review, finding 1): a tapped
-     * file:///…/Download/x.html used to load AS the app's page, sharing its storage —
-     * which holds the pairing credential — and its file access. The page is no longer
-     * a file:// page, so nothing legitimate is one, and no other app can open a
-     * file:// URL from here.
+     * A download needs the minted shape AND a paired host: otherwise any link could save a stranger's file.
+     * file: is refused: it would load as the app's page and share its storage.
      */
     fun decide(url: String, isPairedHost: (host: String, port: Int) -> Boolean, devServersInApp: Boolean = false): UrlDecision {
         val uri = parse(url)
         if (uri != null && isMintedDownload(uri, isPairedHost)) return UrlDecision.DOWNLOAD
-        // WHY every file: address is refused now (2026-10-30 audit A2): the page is no longer a file:// page, so nothing legitimate
-        // is one, and the WebView has file access switched off. The page's own address on the app's private https name loads in
-        // place; any other address on that private name is refused too (it is not a real website to hand to a browser).
+        // file: is refused. The page's own private https name loads in place; other paths on it are refused.
         if (url.startsWith("file:")) return UrlDecision.BLOCK
         if (isBundledAsset(url)) return UrlDecision.LOAD
         if (uri?.host.equals("appassets.androidplatform.net", ignoreCase = true)) return UrlDecision.BLOCK
-        // WHY only when asked (independent review, 2026-10-15): Claude Code now runs ON the phone, so a link to a dev
-        // server it started (http://localhost:5173) would replace the app's own page — and reach the app's JavaScript
-        // bridge. Only a debug build, whose own page may come from a laptop's dev server, keeps them in place.
+        // A localhost link (a server Claude Code started) would replace the app's page and reach its bridge,
+        // so only debug builds keep it in place.
         if (isDevServer(uri)) return if (devServersInApp) UrlDecision.LOAD else UrlDecision.OPEN_EXTERNALLY
-        // WHY only web and mail links leave the app (2026-10-30 security audit A3): this used to hand EVERY other address to
-        // Android's "open with" (intent:, market:, content:, sms:, tel:, custom app schemes), so a link in rendered chat text
-        // could start another app. The desktop app already limits its links to http, https and mailto; the phone now matches.
-        // Matched on the raw text (no trimming, case-insensitive), so a leading space or odd casing cannot slip a scheme past.
+        // Only web and mail links leave the app; intent:, content: and the like would start other apps.
+        // Matched on raw text, case-insensitive.
         return if (EXTERNAL_LINK.containsMatchIn(url)) UrlDecision.OPEN_EXTERNALLY else UrlDecision.BLOCK
     }
 
     private val EXTERNAL_LINK = Regex("^(https?|mailto):", RegexOption.IGNORE_CASE)
 
     /**
-     * The one plain, visible, openable file name to save as. It lands in the
-     * Downloads folder, so it never carries a directory (`../`), an invisible,
-     * control or formatting character, or a character shared storage refuses;
-     * it never starts with a dot (a hidden file nobody can find); and it is cut
-     * by BYTES on character boundaries, keeping its extension, so the file still
-     * opens (T8 review, finding 4). Anything unusable falls back to "download".
+     * A safe file name for Downloads: no directory, invisible or refused characters or leading dot; cut by
+     * bytes keeping the extension; else "download".
      */
     fun downloadFileName(url: String): String {
         val rawPath = parse(url)?.rawPath ?: return FALLBACK_NAME
@@ -134,7 +88,7 @@ object WebViewUrlPolicy {
         cleaned = UNSAFE_NAME_CHARS.replace(cleaned, "_")
         cleaned = SEPARATOR_RUNS.replace(cleaned, " ").trim()
         if (cleaned.isEmpty() || cleaned.all { it == '.' }) return FALLBACK_NAME
-        // A leading dot would save a hidden file (T8 re-review, finding 7).
+        // A leading dot would save a hidden file.
         cleaned = cleaned.replace(Regex("^\\.+"), "_")
         return fitBytes(cleaned)
     }
@@ -148,18 +102,12 @@ object WebViewUrlPolicy {
         val path = uri.rawPath ?: return false
         if (!MINTED_PATH.matches(path)) return false
         val (host, port) = hostAndPort(uri, scheme) ?: return false
-        // WHY (2026-10-30 audit A1): the download token travels in the address, so a plain http link is trusted only on a
-        // Tailscale address; it is refused as a download (and so never handed to the download manager) anywhere else.
+        // The token is in the address, so plain http is a download only on a Tailscale address.
         if (!CleartextPolicy.isAllowed(scheme, host)) return false
         return isPairedHost(host, port)
     }
 
-    /**
-     * java.net.URI answers a null host for a name it will not treat as a server
-     * name — one with an underscore, common for local machines — so the raw
-     * authority is read directly then, accepting only a plain name and a port
-     * (T8 re-review, finding 6).
-     */
+    /** java.net.URI gives a null host for names with underscores, so read the authority. */
     private fun hostAndPort(uri: URI, scheme: String): Pair<String, Int>? {
         val defaultPort = if (scheme == "https") 443 else 80
         val parsedHost = uri.host
@@ -185,12 +133,7 @@ object WebViewUrlPolicy {
             !lower.contains("%5c") && !path.contains('\\')
     }
 
-    /**
-     * The two dev-server hosts, compared EXACTLY. WHY not a text prefix (the old
-     * rule): "http://localhost.evil.com/" and "http://localhost@evil.com/" both
-     * start with "http://localhost", and loaded an outside site in place of the
-     * app's own page (T8 review, finding 6).
-     */
+    /** Compare hosts exactly: "localhost.evil.com" starts with "localhost". */
     private fun isDevServer(uri: URI?): Boolean {
         if (uri == null || uri.scheme != "http" || uri.rawUserInfo != null) return false
         return uri.host in LOCAL_DEV_HOSTS
@@ -220,14 +163,7 @@ object WebViewUrlPolicy {
     private fun parse(url: String): URI? = try { URI(url) } catch (_: Exception) { null }
 }
 
-/**
- * Both WebView entry points feed this one router, so a download can never go
- * dark on either path: shouldOverrideUrlLoading (the route a cross-origin
- * `<a download>` click from the app's https page takes) and setDownloadListener
- * (the route a same-origin click, or a response that turns out to be an
- * attachment, takes). The Actions are the framework calls and isPairedHost is
- * the paired-device lookup, both injected so the routing is testable.
- */
+/** Both WebView entry points feed this router, so neither download path goes dark. */
 class WebViewUrlRouter(
     private val actions: Actions,
     private val isPairedHost: (host: String, port: Int) -> Boolean,

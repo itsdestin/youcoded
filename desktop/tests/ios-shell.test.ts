@@ -272,9 +272,7 @@ describe('what an iPhone can do', () => {
     expect(IOS_LOCAL_CAPABILITIES.cloudSync).toBe(false);
     expect([DESKTOP_WINDOW_CAPABILITIES.cloudSync, ANDROID_LOCAL_CAPABILITIES.cloudSync, REMOTE_SCREEN_CAPABILITIES.cloudSync]).toEqual([true, true, true]);
     expect(normalizeCapabilities({}).cloudSync).toBe(true);
-    const settings = read('desktop', 'src', 'renderer', 'components', 'SettingsPanel.tsx');
-    const phoneSettings = settings.slice(settings.indexOf('function AndroidSettings'), settings.indexOf('function DesktopSettings'));
-    expect(phoneSettings).toMatch(/getCapabilities\(\)\.cloudSync && <SyncSection/);
+    // The Settings row itself: tests/settings-rows-per-device.test.tsx renders each kind of screen.
     expect(read('desktop', 'src', 'renderer', 'components', 'StatusBar.tsx')).toMatch(/show\('sync-warnings'\) && getCapabilities\(\)\.cloudSync/);
   });
 

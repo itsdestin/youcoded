@@ -1,4 +1,5 @@
 import { useState, useCallback, memo } from 'react';
+import { isNotifyUserToolName } from '../../../shared/notify-user';
 import type { SubagentSegment } from '../../../shared/types';
 import MarkdownContent from '../MarkdownContent';
 import ToolBody from './ToolBody';
@@ -72,6 +73,7 @@ function groupSegments(segments: SubagentSegment[]): RenderGroup[] {
   const groups: RenderGroup[] = [];
   let currentTools: ToolSegment[] | null = null;
   for (const seg of segments) {
+    if (seg.type === 'tool' && isNotifyUserToolName(seg.toolName)) continue; // WHY: a helper's notification reaches nobody, and the chat draws none
     if (seg.type === 'tool') {
       if (!currentTools) {
         currentTools = [];

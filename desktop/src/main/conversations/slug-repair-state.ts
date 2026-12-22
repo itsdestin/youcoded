@@ -7,6 +7,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { atomicWriteSync } from '../atomic-write';
 
 // A held fork's id, plus the exact absolute paths its snapshot/finding named
 // at the moment it was (re)surfaced (review fix, IMPORTANT 2 — auto-release
@@ -81,8 +82,8 @@ export function readState(stateFile?: string): RepairState {
 
 export function writeState(state: RepairState, stateFile?: string): void {
   const file = stateFile ?? defaultStateFile();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(state));
+  // Never in place: a torn file reads as "nothing held", and the mirrors then overwrite a fork.
+  atomicWriteSync(file, JSON.stringify(state));
 }
 
 /** WHY: a surfaced fork (spec §6.0 Case C — two diverged copies of one

@@ -3,7 +3,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup, screen } from '@testing-library/react';
 import React from 'react';
-import { SoundCategorySection } from '../src/renderer/components/SettingsPanel';
+import { SoundCategorySection } from '../src/renderer/components/SoundSettings';
 import { DESKTOP_WINDOW_CAPABILITIES, IOS_LOCAL_CAPABILITIES } from '../src/shared/capabilities';
 
 afterEach(() => { cleanup(); delete (window as any).claude; });

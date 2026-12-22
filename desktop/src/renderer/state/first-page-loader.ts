@@ -73,8 +73,8 @@ export function createFirstPageLoader(deps: FirstPageLoaderDeps): FirstPageLoade
   const failed = new Set<string>();
   const runs = new Map<string, number>();
   const hints = new Map<string, PageHint>();
-  /** The run in flight per session: a caller that orders work after the page (replayLiveState
-   *  reaps 'running' tool cards) must wait for it, not resolve at once. */
+  /** The run in flight per session: a caller that orders work after the page
+   *  must wait for it, not resolve at once. */
   const inflight = new Map<string, Promise<FillOutcome>>();
 
   /** A load lost to the connection (`outcomeUnknown`) does not use up a run. Only then: any other

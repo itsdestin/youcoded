@@ -32,8 +32,8 @@ export interface DeliveryHost {
 export class ParentDeliveries {
   // Chats with a background report waiting; the count is re-read from the ledger.
   private pendingDeliveryParents = new Set<string>();
-  // Reports whose ledger write did not land. Not durable: lost on restart. Retrying the same write would fail the same
-  // way.
+  // Reports whose ledger write did not land. Memory only, lost on restart: retrying
+  // the same write would fail the same way.
   private inMemoryFallback = new Map<string, { parentId: string; rec: DelegationRecord }>();
   // Background-command notices: not helper runs, delivered the same way, in memory only.
   private pendingHostNotices = new Map<string, Array<{ text: string; meta?: InjectedMeta }>>();
@@ -73,8 +73,8 @@ export class ParentDeliveries {
   }
 
   private takeInMemoryFallback(parentId: string): { childId: string; rec: DelegationRecord } | undefined {
-    // A failed write may have committed: never inject the copy until readback rules that out. A failed read throws
-    // before deleting.
+    // A failed write may have committed: never inject the copy until readback rules
+    // that out. A failed read throws before deleting.
     const cwd = this.host.get(parentId)?.cwd;
     const records = this.host.ledger && cwd ? this.host.ledger.listFor(cwd, parentId) : [];
     for (const [childId, entry] of this.inMemoryFallback) {
@@ -160,8 +160,7 @@ export class ParentDeliveries {
     const readSucceeded = typeof spilledBody === 'string';
     const rawBody = readSucceeded ? spilledBody : (rec.rawReport ?? '');
     if (!specialist) return { text: preamble + rawBody };
-    // A path is reused, or `body` rewritten, only when it is known to be the full report: the file was read, or
-    // nothing was ever spilled.
+    // A path is reused, or `body` rewritten, only when known to be the full report.
     const bodyIsFull = readSucceeded || !rec.reportPath;
     const spilled = formatSpecialistReport(this.host, {
       parentId: sessionId, childId: rec.childId, specialist, title: rec.title, body: rawBody, concurrentReporters,
@@ -171,8 +170,8 @@ export class ParentDeliveries {
     return { text: preamble + spilled.text, reportPath: spilled.reportPath };
   }
 
-  /** After a restart: marks dead owners' running records interrupted, releases their delivery leases, and queues
-   *  undelivered reports. Live owners are left alone. */
+  /** After a restart: marks dead owners' running records interrupted, releases their
+  *  leases and queues undelivered reports. Live owners are left alone. */
   async reconcile(parentId: string, cwd: string): Promise<void> {
     if (!this.host.ledger) return;
     let records: DelegationRecord[];
@@ -233,8 +232,7 @@ export class ParentDeliveries {
   }
 
   async drainDeliveries(sessionId: string, entry: LiveEntry, mode: 'turn' | 'splice' | 'boundary'): Promise<void> {
-    // A notice turn has boundaries of its own; items being injected are already marked, so they cannot consume
-    // themselves.
+    // A notice turn has boundaries of its own; items being injected are already marked.
     const outerDrain = this.draining.has(entry);
     if (outerDrain && mode !== 'boundary') return;
     this.draining.add(entry);
@@ -289,11 +287,10 @@ export class ParentDeliveries {
       }
       if (notices.length === 0 && this.pendingHostNotices.get(sessionId) === notices) this.pendingHostNotices.delete(sessionId);
     }
-    // Background reports. A claim is a lease: delivered only after injection, so a crash redelivers. The set check
-    // avoids a ledger read for chats without helpers.
+    // Background reports. A claim is a lease: delivered only after injection, so a
+    // crash redelivers. The set check avoids a ledger read for chats without helpers.
     if (this.host.ledger && this.pendingDeliveryParents.has(sessionId)) {
-      // Counted once, so reports landing together split the headroom. Failures are short and not counted. A read error
-      // degrades to 1.
+      // Counted once, so reports landing together split the headroom. A read error gives 1.
       let concurrentReporters = 1;
       try {
         const fallbackCompletedForParent = [...this.inMemoryFallback.values()]
@@ -303,8 +300,8 @@ export class ParentDeliveries {
       } catch (err) {
         log('WARN', 'NativeSessionHost', 'failed to compute concurrentReporters for this delivery pass — defaulting to 1 (a report may be formatted as if it were the only one landing)', { sessionId, error: String((err as any)?.message ?? err) });
       }
-      // One loop for both lanes, ledger first. Reports only ever append at the history's tail, never inside a stream or
-      // a tool call/result group: role alternation and the local prompt cache depend on it.
+      // One loop, ledger first. Reports only append at the history's tail, never inside a
+      // stream or tool call/result group: role alternation and the local prompt cache need it.
       while (this.pendingDeliveryParents.has(sessionId)) {
         if (this.host.get(sessionId) !== entry || !this.host.entryReady(entry) || entry.quiescing || entry.holdDeliveries) break;
         const claimVersion = entry.deliveryVersion;
@@ -318,8 +315,8 @@ export class ParentDeliveries {
           log('WARN', 'NativeSessionHost', 'claimUndelivered failed — falling back to the in-memory lane for this pass', { sessionId, error: String((err as any)?.message ?? err) });
         }
         if (rec) {
-          // destroy() can land at any await, and a destroyed session accepts a notice nobody sees. Recheck, and
-          // release the claim.
+          // destroy() can land at any await, and a destroyed session accepts a notice nobody
+          // sees: recheck and release the claim.
           if (this.host.get(sessionId) !== entry || !this.host.entryReady(entry) || entry.quiescing || entry.holdDeliveries) {
             await this.releaseClaimSafely(entry.cwd, sessionId, rec.childId, rec.deliveryClaimId);
             break;
@@ -332,8 +329,7 @@ export class ParentDeliveries {
               await this.releaseClaimSafely(entry.cwd, sessionId, rec.childId, rec.deliveryClaimId); break;
             }
           }
-          // Marked before injecting, so a claim that never reached the model is distinguishable. A failed mark does
-          // not stop delivery.
+          // Marked before injecting, so an unreached claim is distinguishable.
           let injectionMarkerStamped = true;
           try {
             await this.host.ledger.markInjectionAttempted(entry.cwd, sessionId, rec.childId, rec.runNumber ?? 1);
@@ -419,9 +415,7 @@ export class ParentDeliveries {
             break;
           }
         } catch (err) {
-          // Delivery genuinely failed (not a destroy race) — put it back so
-          // the next idle boundary retries it, same as the ledger path's
-          // releaseClaim.
+          // A real delivery failure: put it back for the next idle boundary.
           this.restoreFallback(sessionId, fallback.rec);
           log('WARN', 'NativeSessionHost', 'in-memory fallback specialist delivery failed — will retry at the next idle boundary', { childId: fallback.childId, parentId: sessionId, error: String((err as any)?.message ?? err) });
           break;
@@ -430,8 +424,7 @@ export class ParentDeliveries {
     }
   }
 
-  /** Releases a claim lease and logs a failure that would otherwise vanish with the turn. An unreleased lease waits
-   *  for the dead-owner reconcile or this process's next claim. */
+  /** Releases a claim lease and logs a failure that would otherwise vanish. */
   private async releaseClaimSafely(parentCwd: string, parentId: string, childId: string, expectedClaimId?: string): Promise<void> {
     try {
       // WHY: an outgoing generation must not release a replacement's newer lease.

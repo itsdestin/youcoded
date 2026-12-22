@@ -30,7 +30,7 @@ import { CHATGPT_APP_LIMIT_MESSAGE, chatGptLimitMessage, type ChatGptRouteName, 
 
 // ---------------------------------------------------------------------------
 // Constants — verified against pi's source (badlogic/pi-mono) 2026-09-04/05 and
-// confirmed live by the Phase 0 probe (test-engine/chatgpt-phase0.mjs).
+// confirmed against a live account.
 // ---------------------------------------------------------------------------
 
 /** The Codex CLI's public OAuth client id. There is no secret: the flow is

@@ -1,14 +1,6 @@
-// host-worker.mjs — the box itself: a small Linux computer on a background thread of a hidden page (host.html),
-// running the real Claude Code for the app's backend. ../bridge.ts has the design and the wire formats.
-//
-// It starts the box, shares the app's home folder into it, makes sure Claude Code and the few tools it insists on
-// are installed, then dials the backend's door and does what it is asked: run a command, or start a program on a
-// terminal and carry its typing and output.
-//
-// Query: relay, token   the app's internet relay (box-net.mjs)
-//        bridge, btoken the backend's door (../bridge.ts)
-//        home           the app's home folder, shown to the box at the same path
-//        mem, diskMB    the box's memory (MB) and the size of its lasting disk
+// The box: Linux on a background thread of host.html running Claude Code. It shares home, installs
+// Claude Code's tools and dials the backend (../bridge.ts).
+// Query: relay, token (box-net.mjs), bridge, btoken, home, mem, diskMB
 import { createKernel, checkSupport, loadKernelModule, bundledBoot, openDataDisk, webCpuBlocker } from './uk/web.mjs';
 import { remoteFs } from './box-fs.mjs';
 import { relayNet } from './box-net.mjs';
@@ -91,13 +83,8 @@ const TUNNEL_TCP_OFFSET = 50;
 /** The port, inside the box, that carries the app's hook messages (the hooks tunnel is opened on 5100, ../register.ts). */
 const HOOK_TCP_PORT = 5100 + TUNNEL_TCP_OFFSET;
 
-// A stand-in for `node`, first on the box's PATH. Everything is handed straight to the real Node EXCEPT the app's
-// fire-and-forget hook script (desktop/hook-scripts/relay.js), whose whole job it does itself with shell tools.
-// WHY (measured on Destin's iPhone, 2026-12-12): starting Node costs 0.43 s in the box, and Claude Code runs that
-// script at every message, every tool call and every stop; a one-word answer spent 3.7 of its 11 seconds there.
-// The shell does the same in about a hundredth of that. It must stay in step with relay.js: add the app's session
-// id (and Claude Code's process id) to the message, send it with one newline, never fail, never print.
-// relay-blocking.js (permission prompts, where a person is the slow part) still runs in the real Node.
+// A `node` shim that does relay.js's job in shell, because starting Node costs ~0.4s in the box and
+// runs on every event. Keep in step with relay.js; never fail or print. Other scripts use real Node.
 const FAST_NODE = `#!/bin/sh
 case "$1" in
   */relay.js)
@@ -147,8 +134,7 @@ async function lendSharedMemory() {
 async function smpTrial(build) {
   try {
     const dir = await navigator.storage.getDirectory();
-    // WHY the note carries the app's build number: a note left by one build stopped every later build from ever
-    // trying again, also after the engine itself was replaced (Destin's phone, 2026-12-12). One try per build.
+    // The note carries the build number, so a later build tries again.
     const note = 'smp-trying-' + (build || '0');
     let failedBefore = false;
     try { await dir.getFileHandle(note); failedBefore = true; } catch { /* benign: no note means no unfinished try */ }
@@ -161,14 +147,11 @@ let vm;
 try {
   const support = await checkSupport();
   if (!support.ok) throw new Error('this iPhone cannot run the box: ' + support.problems.join('; '));
-  // WHY several processors (2026-12-11, first real task on Destin's iPhone: a 20-second test run took 13 minutes to
-  // start; the box had one processor): the engine can give the box more, each on a thread of the page. `cpus` in
-  // the address says how many; what the box really got is logged below (the engine falls back to one by itself).
+  // One processor makes a test run take minutes to start. `cpus` asks for more; the engine falls back
+  // to one by itself.
   let cpus = Math.max(1, Math.min(8, Number(q.get('cpus') || 1)));
-  // WHY this detour (Destin's iPhone, build 41: "isolated=true sharedMemory=undefined", so one processor): a page
-  // inside an iPhone app is not given the name SharedArrayBuffer even when isolated, but the same thing can still be
-  // made through WebAssembly (measured on his phone the same day). The engine only looks for the name, so it is put
-  // back, after proving a second thread really sees the same memory. Any doubt leaves one processor, as before.
+  // An iPhone page lacks the SharedArrayBuffer name even when isolated; rebuild it via WebAssembly,
+  // prove a thread shares it, else use one processor.
   if (cpus > 1 && typeof SharedArrayBuffer === 'undefined') {
     const why = await lendSharedMemory();
     log(why ? `several processors not tried: ${why}` : 'shared memory reached through WebAssembly');
@@ -183,12 +166,10 @@ try {
   const disk = await openDataDisk({ template: bundledBoot(kernel).datadisk, backend: 'opfs', size: Number(q.get('diskMB') || 4096) * 1048576 });
   vm = await createKernel({ kernel, distro: new URL('distro/alpine', self.location.href).href, net: relayNet(q.get('relay'), q.get('token')), disks: [disk], memoryMiB: Number(q.get('mem') || 1280), ...(cpus > 1 ? { cpus } : {}) });
   const st = (() => { try { return vm.stats(); } catch { return {}; } })();
-  // Why fewer processors than asked, in the engine's own words and with what this thread has (Destin's iPhone gave
-  // "1 of 4 asked, not-isolated" on build 38 although the page itself was isolated).
+  // Log why fewer processors than asked.
   if (st.cpuLimit) log(`processors refused: ${(() => { try { return webCpuBlocker(); } catch (e) { return 'check failed: ' + e; } })() ?? 'no reason given'}; here: isolated=${self.crossOriginIsolated === true} sharedMemory=${typeof SharedArrayBuffer} workers=${typeof Worker} waitAsync=${typeof Atomics.waitAsync}`);
   log(`started (lasting disk: ${disk.persistent === true}; processors: ${st.cpus ?? '?'}${st.cpuLimit ? ' of ' + st.cpuLimit.requested + ' asked, ' + st.cpuLimit.reason : ''})`);
-  // WHY the kernel's own last words are logged when sharing the home folder fails: with four processors the kernel
-  // "exited" at this step on Destin's phone (2026-12-11 and 12, two engine releases) and nothing said why.
+  // Log the kernel's last words if sharing home fails.
   let said = '';
   try { vm.onOutput((bytes) => { said = (said + new TextDecoder().decode(bytes)).slice(-3000); }); } catch { /* benign: diagnostics only */ }
   try { await vm.mount(home, await remoteFs(door('fs'), log)); }
@@ -204,23 +185,14 @@ try {
     const r = await vm.exec('sh', ['-c', script], { env: { HOME: BOX_HOME, PATH }, signal: AbortSignal.timeout(ms) });
     return { code: r.exitCode, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
   };
-  // WHY these tools: Claude Code refuses to run any command without bash, and reaches for git and curl constantly;
-  // the app's hook scripts are Node programs. Installed once, then kept on the lasting disk.
-  // WHY npm and python3 too (2026-12-11, first real task on Destin's iPhone): without the system's own npm, the
-  // engine's stand-in fetched a second Node into the SHARED home (the phone's Documents, backed up and slow); and
-  // Claude Code reaches for Python constantly, which was simply missing. `/usr/bin/npm`, not `command -v npm`: the
-  // stand-in is also called npm. npm is in Alpine's "community" list, which the box does not have turned on.
-  // Progress for setup's card (Destin, 2026-12-13, picked on deck claude-install-progress: one line naming the stage over
-  // setup's gradient bar, with MB while downloading). Only sent on a first start: a box that already has its tools and
-  // Claude Code is ready in under a second and says nothing.
+  // Claude Code needs bash, git, curl, node, npm and python3. /usr/bin/npm, not `command -v npm` (the
+  // engine's stand-in is also npm, and fetches a second Node into the shared home); npm is in Alpine's
+  // community list. Progress is only sent on a first start.
   const progress = (p) => tell({ progress: p });
   const firstStart = (await sh('[ -x "$HOME/.local/bin/claude" ] && [ -x /usr/bin/npm ] && echo had', 20000)).out !== 'had';
   if (firstStart) progress({ stage: 'ready' });
-  // WHY the tools step is counted (Destin, 2026-12-14: "getting ready still takes a very long time and it isn't transparent
-  // what's going on"): it is the longest stage (~50 s on his phone) and printed nothing. apk prints "(n/N) Installing x" as it
-  // goes, so its output is kept in a file and counted. Overlapping it with Claude Code's download was tried and measured
-  // SLOWER (73 s against 43 s on the desk engine: the two downloads slow each other, and installing afterwards is extra),
-  // so they stay one after the other. Bundling the tools in the app was dropped for licence reasons (docs/ios-runtime.md).
+  // apk prints "(n/N)", counted for progress. Downloading in parallel was slower; bundling is ruled out
+  // by licences (docs/ios-runtime.md).
   const TOOL_LIST = 'bash git curl nodejs npm python3 py3-pip';
   const HAVE_TOOLS = 'command -v bash git curl node python3 >/dev/null 2>&1 && [ -x /usr/bin/npm ]';
   const haveTools = (await sh(`${HAVE_TOOLS} && echo had`, 20000)).out === 'had';
@@ -244,19 +216,14 @@ try {
   const tools = haveTools ? { out: 'had', err: '' } : await sh(toolsScript, 1800000).catch((e) => ({ out: 'failed', err: String(e && e.message || e) }));
   if (toolsWatch) clearInterval(toolsWatch);
   log(`tools: ${tools.out || tools.err}`);
-  // WHY this stops the start (pre-merge review, 2026-12-16): Claude Code refuses to work without bash, so a box whose
-  // tools never arrived used to report itself ready and then end every chat with no reason. A box that only lacks an
-  // extra (Python, say) still starts. apk's own last words go to setup's "Show details".
+  // Without bash Claude Code cannot work, so stop here; a missing extra still starts. apk's words go to
+  // "Show details".
   if (tools.out === 'failed' && (await sh('command -v bash git curl node >/dev/null 2>&1 && echo had', 20000)).out !== 'had') {
     const said = (await sh('tail -c 400 /tmp/apk-tools.log', 5000).catch(() => ({ out: '' }))).out;
     throw new Error(`Claude Code's tools could not be installed in the box (${(said + ' ' + tools.err).replace(/\s+/g, ' ').trim() || 'nothing printed'})`);
   }
-  // The engine's `claude` downloads Anthropic's own release on first use and puts it in ~/.local/bin (box-side home).
-  // WHY up to three tries and the box's own words kept (first outside tester, TestFlight build 50, 2026-12-13): his
-  // phone's first download of Claude Code ended without a version and setup said only "could not be installed in the
-  // box"; the reason (a dropped download, no space, a refused address) was thrown away with `tail -n 1`. A dropped
-  // download leaves nothing behind (the engine's installer cleans up), so trying again is safe; what it printed
-  // travels to the backend as `claudeError`, which setup's "Show details" shows.
+  // `claude` downloads itself on first use. Retry, and pass the last output to setup's "Show details";
+  // a failed download leaves nothing behind.
   const VERSION = /^\d+\.\d+\.\d+/;
   let cc = { code: null, out: '', err: '' };
   // WHY the download is measured from the file it is written to: the engine's installer prints nothing while it
@@ -304,11 +271,7 @@ try {
   throw e;
 }
 
-/**
- * Set the box's clock from the phone's when they disagree. WHY (Destin, 2026-12-10: "the date on all of my messages
- * seems to be stuck at december 3"): Claude Code stamps every message with the box's own clock, and nothing else
- * tells the box what time it is. The difference is logged, so the cause shows the next time it happens.
- */
+/** Claude Code stamps messages with the box's clock, which nothing else sets. */
 async function syncClock(why) {
   try {
     const r = await vm.exec('date', ['+%s'], { signal: AbortSignal.timeout(10000) });
@@ -345,10 +308,8 @@ async function runOnce(m) {
   } catch (e) { tell({ id: m.id, err: String(e && e.message || e) }); }
 }
 
-// The forwarder that runs INSIDE the box (a Node program; hook scripts are Node programs, so Node is there). It owns
-// the socket file the hook scripts dial, and carries every such connection over ONE line that this page opens to it
-// (the engine lets the page dial a port inside the box, not the other way round). Frames on that line, both ways:
-//   4 bytes connection number, 1 byte kind (0 opened, 1 data, 2 finished), 4 bytes length, then the data.
+// Runs inside the box: owns the hook socket and carries each connection over one line the page opens.
+// Frames: 4-byte connection, 1-byte kind (0 open, 1 data, 2 end), 4-byte length, data.
 const FORWARDER = `const net=require('net'),fs=require('fs');
 const [sock,port,tcp]=process.argv.slice(2);
 let up=null,next=1;const conns=new Map();
@@ -451,10 +412,10 @@ async function dial(m) {
   if (ws.readyState === 1) ws.close();
 }
 
-/** One program on a terminal, for one session (../node-pty-box.ts is the other end and has the wire format).
- *  WHY the program outlives its connection: iOS cuts the connection when the app leaves the screen; the program is
- *  only paused. Its output waits in `unsent`, the connection is dialled again (`dial(true)`, from the control line
- *  coming back), and the session carries on. It is hung up only when the backend's end is really gone. */
+/**
+ * One program on a terminal (../node-pty-box.ts). It outlives a cut connection: output waits in
+ * `unsent` until redialled; hung up only when the backend's end is gone.
+ */
 function terminal(id) {
   let ws = null; let pty = null; let paused = false; let wake = null; const early = []; const unsent = [];
   let size = null; let over = false;

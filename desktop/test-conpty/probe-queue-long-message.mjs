@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Card #246 probe (copy of test-claude-queue-transport.mjs): one idle queued message over 10,000 characters through the REAL bridge/plugin/queue/worker.
-// Offline actual production bridge/plugin/queue/worker smoke. No app, SDK, auth or paid route.
+// Probe: one idle queued message over 10,000 characters through the real bridge, plugin, queue and
+// worker. Offline.
 import fs from 'node:fs';import path from 'node:path';import {fileURLToPath} from 'node:url';import {fork,spawnSync} from 'node:child_process';import {createRequire} from 'node:module';import assert from 'node:assert/strict';
 import {startFakeApi} from './fake-anthropic.mjs';
 const self=fileURLToPath(import.meta.url),desktop=path.resolve(path.dirname(self),'..'),args=process.argv.slice(2),option=k=>args[args.indexOf(k)+1];

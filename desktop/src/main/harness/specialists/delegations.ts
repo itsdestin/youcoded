@@ -83,8 +83,8 @@ export class Delegations {
     const delivered = entry.session.postSteer(text);
     const parentCwd = this.host.get(parentId)?.cwd;
     if (this.host.ledger && parentCwd) {
-      // Saved notes are capped here for every caller, since the ledger is rewritten whole. The model's note is
-      // shortened with a marker; a person is told instead (steerFromUser).
+      // Saved notes are capped for every caller (the ledger is rewritten whole); the
+      // model's note gets a marker.
       const CLAMP_MARK = ' … (cut short — the note was too long to save in full)';
       const recordedText = text.length > SPECIALIST_NOTE_MAX_CHARS
         ? text.slice(0, SPECIALIST_NOTE_MAX_CHARS - CLAMP_MARK.length) + CLAMP_MARK
@@ -167,8 +167,8 @@ export class Delegations {
     const specialist = this.host.specialistCatalog.roster(parent.cwd).resolve(agentType);
     if (!specialist) throw new Error(`Cannot resume specialist ${opts.childId}: its specialist type "${agentType}" is no longer available (it may have been removed from the roster).`);
 
-    // Security: consent was for the definition as it was at hire, and a resume shows no card, so a changed definition
-    // is refused. Rows with no fingerprint pass.
+    // SECURITY: consent was for the definition at hire and a resume shows no card, so a
+    // changed definition is refused.
     if (record.definitionFingerprint && specialist.fingerprint
         && record.definitionFingerprint !== specialist.fingerprint) {
       return { status: 'definition-changed', agentType };
@@ -181,8 +181,8 @@ export class Delegations {
       parentToolCallId: opts.parentToolCallId, reservation: opts.reservation,
     });
 
-    // Parked steers join the new brief. Taken and marked running under one lock, after wiring; the ledger keeps the
-    // packet for rollback, so never restore a stale snapshot.
+    // Parked steers join the new brief, taken and marked running under one lock. The
+    // ledger keeps the packet for rollback: never restore a stale snapshot.
     this.unwrittenOutcomes.delete(opts.childId);
     let missedSteers: string[];
     if (this.host.ledger && parent.cwd) {
@@ -190,8 +190,8 @@ export class Delegations {
         missedSteers = await this.host.ledger.takeMissedSteers(parent.cwd, parentId, opts.childId, {
           status: 'running', startedAt: Date.now(), endedAt: undefined, failureText: undefined,
           delivered: false, background: !!opts.background,
-          // The row is shared with the last run, so its per-run fields are cleared with explicit `undefined`. A
-          // leftover `injectionAttempted` would block this run's report forever.
+          // The row is shared with the last run, so clear per-run fields with explicit
+          // `undefined`: a leftover `injectionAttempted` would block this report forever.
           injectionAttempted: undefined, reportPath: undefined, rawReport: undefined,
           steps: undefined, stale: undefined, claimedBy: undefined, claimedAt: undefined,
           // parentToolCallId stays (the original card); live activity goes to the resume call's card.
@@ -346,8 +346,8 @@ export class Delegations {
     }
   }
 
-  /** A final status that could not be written is pushed to screens from memory and retried. If every retry fails, the
-   *  next restart marks the row interrupted. */
+  /** An unwritten final status is pushed to screens from memory and retried; else the
+  *  next restart marks the row interrupted. */
   private recoverOutcomeWrite(
     parentCwd: string, parentId: string, childId: string, patch: Partial<DelegationRecord>,
     appendSteers: string[], onlyIfRunning: boolean,

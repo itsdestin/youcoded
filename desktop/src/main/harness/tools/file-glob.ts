@@ -1,7 +1,7 @@
 // The Glob tool's pattern matcher: each path is read once, left to right, whatever the pattern.
 //
 // WHY not a regular expression: the assistant writes the pattern, and one with several `*` (`*a*a*a*b`) made a regular expression try every
-// way to share a name out between them. On one long file name that held the whole app for minutes (2026-12-16).
+// way to share a name out between them. On one long file name that held the whole app for minutes.
 import { spend } from '../../../shared/work-limit';
 import { foldChar } from '../../../shared/wildcard-match';
 

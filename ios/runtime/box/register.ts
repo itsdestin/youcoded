@@ -1,9 +1,5 @@
-// register.ts — plugs "the box" into the backend. Injected into the iPhone backend bundle ONLY (build-backend.mjs),
-// like the built-in shell's register.ts. bridge.ts has the design; desktop/src/main/claude-box.ts is the socket
-// this plugs into.
-//
-// The box is started the first time something needs Claude Code (a session, or the "is it signed in" question),
-// not at launch: it costs memory and a second or two, and many people on an iPhone will never use Claude Code.
+// Plugs the box into the backend (desktop/src/main/claude-box.ts); iPhone bundle only. Started on first
+// need, as it costs memory and many users never use Claude Code.
 import { EventEmitter } from 'events';
 import os from 'os';
 import { Worker } from 'worker_threads';
@@ -27,10 +23,7 @@ declare const __ycPath: (rel: string) => string;
 let starting: Promise<BoxBridge> | null = null;
 let live: BoxBridge | null = null;
 
-/** How long a start may go without any news (a stage, a package, a share of the download) before it is given up.
- *  WHY counted from the last news, not from the beginning (pre-merge review, 2026-12-16): the first start fetches a few
- *  hundred MB, so on a slow connection a fixed 15 minutes closed a download that was going fine, and trying again
- *  began it from nothing. */
+/** Give up after this long without news, not from the start: a slow first download must not be restarted. */
 const QUIET_LIMIT_MS = 15 * 60_000;
 
 /** Start the bridge, ask the app to open the hidden page, and wait until the box says Claude Code is ready. */
@@ -40,9 +33,8 @@ function ensure(): Promise<BoxBridge> {
   // once ("the box is not running"). A box that has stopped is forgotten here and started again.
   if (live && !live.isUp()) { log('INFO', 'box', 'the box had stopped; starting it again'); try { live.close(); } catch { /* benign: already closed */ } live = null; starting = null; }
   if (starting) return starting;
-  // WHY the screen is held on (Destin okayed this for setup; pre-merge review, 2026-12-16): a locked iPhone suspends the
-  // app within seconds, which cuts the box's connections and ends a first start's download. Holding it also buys iOS's
-  // short extra time when the person leaves the app (RootViewController keepAwake). A later start takes a second or two.
+  // Keep the screen on during a first start: a locked iPhone suspends the app and ends the download.
+  // It also buys iOS's extra time after leaving (keepAwake).
   const awake = powerSaveBlocker.start();
   let gaveUp: ((e: Error) => void) | null = null; let quiet: NodeJS.Timeout | undefined; let lastNews = ''; let settled = false;
   const news = () => { if (settled) return; clearTimeout(quiet); quiet = setTimeout(() => gaveUp?.(new Error('the box did not start in time')), QUIET_LIMIT_MS); };
@@ -65,7 +57,7 @@ function ensure(): Promise<BoxBridge> {
       // The first start downloads Claude Code (about 110 MB), so this may take a minute on a slow connection.
       await hostCall('boxStart', { port: bridge.port, token: bridge.token, home: os.homedir() }, 30_000);
       const up = await Promise.race([bridge.ready, new Promise<never>((_, no) => { gaveUp = no; news(); })]);
-      // WHY the box's own words (first outside tester, 2026-12-13): the bare sentence left nothing to act on.
+      // Include the box's own words: the bare sentence leaves nothing to act on.
       if (!up.claude) throw new Error(`Claude Code could not be installed in the box${up.claudeError ? ` (${up.claudeError})` : ''}`);
       // Permission prompts and session start-up reach the app through Claude Code's hook scripts (node-pty-box.ts
       // gives each session this socket's name).
@@ -87,11 +79,10 @@ function ensure(): Promise<BoxBridge> {
   return attempt;
 }
 
-/** Claude Code in the box asked for a web page to be opened (its sign-in page, mostly): open it on the phone.
- *  WHY the port: Claude Code's sign-in ends with the browser coming back to "this computer" on a port Claude Code
- *  listens on. Claude Code is in the box, the browser is on the phone, so for the length of a sign-in the phone
- *  listens on that same port and passes each connection into the box. That is what lets sign-in finish by itself,
- *  as on a computer, with no code to copy. */
+/**
+ * Open the page on the phone. For sign-in the phone also listens on Claude Code's callback port and
+ * passes it into the box.
+ */
 function openFromBox(bridge: BoxBridge, connection: import('stream').Duplex): void {
   let text = '';
   connection.setEncoding('utf8');
@@ -171,11 +162,7 @@ class ThreadWorker extends EventEmitter {
   private bridge: BoxBridge | null = null;
   private before: Promise<unknown> = Promise.resolve();
 
-  /**
-   * Hand one message to the thread, in order. WHY "start" waits: a session's folder may be outside the home folder
-   * (a new chat with no folder lives in the app's private data), and the box only sees folders shared with it.
-   * Build 21 started Claude Code in a folder the box did not have, and the session ended at once.
-   */
+  /** "start" waits: a session folder outside home must be shared with the box first. */
   private post(message: unknown): void {
     const m = message as { type?: string; cwd?: string };
     if (m && m.type === 'spawn') log('INFO', 'box', 'session start asked', { command: (m as { command?: string }).command, args: (m as { args?: string[] }).args, folder: m.cwd });
@@ -228,11 +215,8 @@ setClaudeBox({
 });
 
 /**
- * The box's self-test, run on the phone itself. WHY: nobody can tap an iPhone's screen from a computer, and each
- * "try it and send a screenshot" round cost a day. A file named `Logs/box-selftest` in the app's folder (dropped
- * there over the cable) makes the next launch run the same steps a person would: start the box, ask whether
- * Claude is signed in, get one reply, run one command, open one live session. The result is written beside it as
- * `Logs/box-selftest.json`, with no account details in it. Runs once per request file.
+ * Self-test over the cable: a file Logs/box-selftest runs it on next launch; result in
+ * Logs/box-selftest.json (no account details).
  */
 async function selfTest(): Promise<void> {
   const logs = path.join(os.homedir(), 'Logs');
@@ -321,13 +305,8 @@ async function selfTest(): Promise<void> {
   save(true);
 }
 /**
- * Test tasks for the box, handed over the cable while the app is open. WHY (Destin, 2026-12-11: "give some
- * real/comprehensive test tasks to the iphone claude code session to see what roadblocks/errors/etc claude
- * encounters"): nobody can type into an iPhone from a computer. A file `Logs/box-run.json` in the app's folder,
- *   { "script": "<shell script>", "cwd"?: "<folder>", "minutes"?: 30 }
- * is run in the box as soon as it is seen; everything it prints goes to `Logs/box-run.out` as it happens (readable
- * over the cable while it runs), and `Logs/box-run.done` gets the exit code at the end. One at a time.
- * TEST TOOLING, in our own copy only: `__YC_DEV_TOOLS__` is false in the public copy (ios/runtime/build-backend.mjs).
+ * TEST TOOLING: drop Logs/box-run.json { "script", "cwd"?, "minutes"? } to run it in the box; output in
+ * box-run.out, exit code in box-run.done. Not in the public build (__YC_DEV_TOOLS__).
  */
 let taskRunning = false;
 async function runTask(): Promise<void> {

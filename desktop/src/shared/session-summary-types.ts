@@ -6,8 +6,20 @@
 export interface SessionSummary {
   /** A turn is in flight (what the chat calls "thinking"). Green. */
   working: boolean;
-  /** Questions waiting for an answer, helpers' included. Any means red. */
+  /** Everything this conversation is halted on until the person acts: questions and approvals (helpers' included), passwords, the Browser's
+   *  card, a notice Claude Code shows in its terminal, a failed start, the assistant's "Needs your answer". Any means red. */
   awaitingCount: number;
+  /** The part of `awaitingCount` a computer window cannot see in its own chat state: everything but approvals and passwords. */
+  haltedCount?: number;
+  /** How many of those were ever raised. Goes up by one per card, so the alert sounds once for each, a second card in a red conversation included. */
+  alerts?: number;
+  /** Something holds Claude Code's terminal that the app cannot read. Amber "May need you", no sound. */
+  mayNeedYou?: boolean;
+  /** The last reply failed and nobody has seen that. Amber, no sound; seeing it clears it like blue. */
+  failed?: boolean;
+  /** The words the light shows instead of its usual ones, already cut to fit: the assistant's unseen notification (blue, over green too: a
+   *  checkpoint while it works on), or "Needs your answer" when that is all a red conversation waits for. */
+  note?: string;
   /** Relayed attention when it says something is wrong, else what the events say: ok, stuck, stalled, error, awaiting-input, shell-idle, session-died. */
   attention: string;
   /** The conversation has at least one message (the blue "unseen" dot needs something to have been unseen). */

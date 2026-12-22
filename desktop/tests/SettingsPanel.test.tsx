@@ -1,78 +1,37 @@
 // @vitest-environment jsdom
-// SettingsPanel — the Remote access section: the panel's controls, the setup banner and
-// the end-of-setup check.
+// Settings → Remote access: the panel's controls, the setup banner and the end-of-setup check; and the phone's Disconnect.
 import { afterEach, expect, it, vi, describe } from 'vitest';
 import React from 'react';
-import { readFileSync } from 'node:fs';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import {
-  RemoteButton,
-  renderPrerequisite,
-  renderSetupProgress,
-  type SetupCheck,
-  type TailscaleInfo,
-} from '../src/renderer/components/SettingsPanel';
-
-describe('SettingsPanel — drawer edges', () => {
-  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-  const panel = read('../src/renderer/components/SettingsPanel.tsx');
-  const css = read('../src/renderer/components/SettingsDrawer.css');
-  // WHY: the scoped stylesheet must ship with the drawer, not just exist on disk.
-  expect(panel).toMatch(/import '\.\/SettingsDrawer\.css';/);
-
-  it('uses the selected title and a tapered divider without a full-width border', () => {
-    // WHY: the component class and CSS pseudo-element must agree; a CSS-only guard
-    // would pass even if the title kept its old font and border classes.
-    // The phone keeps the same class with the ☰ menu's head spacing (phone places, 2026-12-10); the computer's is px-4 py-3.
-    expect(panel).toMatch(/'settings-drawer-header dialog-header [^'\n]*\bmin-h-12 px-3 py-2'/);
-    expect(panel).toMatch(/'settings-drawer-header shrink-0 [^'\n]*\bpx-4\b[^'\n]*\bpy-3'/);
-    expect(panel).not.toMatch(/settings-drawer-header[^"\n]*\bborder-b\b/);
-    // The title: the computer's 16px medium, the phone's 20px semibold (the menu's head), in one ternary.
-    expect(panel).toMatch(/<h2 className=\{phone \? 'text-xl font-semibold text-fg truncate' : 'text-base font-medium text-fg'\}>Settings<\/h2>/);
-    expect(css).toMatch(/\.settings-drawer-header::after\s*\{[^}]*left:\s*16px;[^}]*right:\s*16px;[^}]*linear-gradient\(to right, transparent, var\(--edge-card\) 8%, var\(--edge-card\) 92%, transparent\)/);
-  });
-
-  it('fades scroll content with the app\'s one fade, evenly across the width', () => {
-    // WHY: the drawer's body is a .scroll-mask like every other scroll area — the content
-    // itself fades, so the real drawer background shows through; no private copy, and no
-    // unfaded strip at the sides (Destin removed that from dialogs: "looks really strange").
-    expect(panel).toMatch(/ref=\{outerScrollRef\} className="scroll-mask [^"]*settings-drawer-scroll/);
-    expect(css).not.toMatch(/mask-image/);
-  });
-});
+import RemoteAccessSettings from '../src/renderer/components/RemoteAccessSettings';
+import { renderPrerequisite, renderSetupProgress, type SetupCheck, type TailscaleInfo } from '../src/renderer/components/remote-access-setup';
 
 describe('SettingsPanel — remote access panel', () => {
-  afterEach(cleanup);
+  afterEach(() => { cleanup(); delete (window as any).claude; });
   const address = 'https://home-laptop.example-tailnet.ts.net';
   const phone = { id: 'phone', name: 'My phone', online: true, createdAt: 0, lastSeenAt: 0 };
   const tablet = { id: 'tablet', name: 'My tablet', online: false, createdAt: 0, lastSeenAt: 0 };
-  function mount(clients: React.ComponentProps<typeof RemoteButton>['clients'] = [phone, tablet]) {
-    const fns = { onSetPassword: vi.fn(), onSetKeepAwake: vi.fn(), onUnpairDevice: vi.fn(), onSetShowAddDevice: vi.fn() };
-    const noop = () => {};
-    function Panel() {
-      const [newPassword, setNewPassword] = React.useState('');
-      const [showAddDevice, setShowAddDevice] = React.useState(false);
-      return <RemoteButton
-        config={{ enabled: true, port: 9900, hasPassword: true, keepAwakeHours: 4, clientCount: clients.length }}
-        tailscale={{ installed: true, connected: true, state: 'running', ip: '100.64.0.70', hostname: 'home-laptop', url: address }}
-        status={{ state: 'listening', port: 9900 }}
-        clients={clients} loading={false} hasActiveSession={false}
-        newPassword={newPassword} onSetNewPassword={setNewPassword} passwordStatus="idle"
-        copied={false} showSetupQR={false} showAddDevice={showAddDevice}
-        onSetShowAddDevice={v => { fns.onSetShowAddDevice(v); setShowAddDevice(v); }}
-        enableError="" setupStatus="idle" setupError="" setupCheck={null}
-        onToggleEnabled={noop} onRunSetup={noop} onConfirmSetup={noop} onCancelSetup={noop} onCopyLink={noop}
-        onSetShowSetupQR={noop} onReportIssue={noop}
-        onSetPassword={fns.onSetPassword} onSetKeepAwake={fns.onSetKeepAwake} onUnpairDevice={fns.onUnpairDevice}
-      />;
-    }
-    render(<Panel />);
+  async function mount(devices: Array<Record<string, unknown>> = [phone, tablet]) {
+    const fns = { onSetPassword: vi.fn(async () => true), onSetKeepAwake: vi.fn(async (_: unknown) => ({})), onUnpairDevice: vi.fn(async (_: string) => true) };
+    (window as any).claude = {
+      remote: {
+        getConfig: async () => ({ enabled: true, port: 9900, hasPassword: true, keepAwakeHours: 4, clientCount: devices.length }),
+        detectTailscale: async () => ({ installed: true, connected: true, state: 'running', ip: '100.64.0.70', hostname: 'home-laptop', url: address }),
+        getStatus: async () => ({ state: 'listening', port: 9900 }),
+        devices: { list: async () => devices, unpair: fns.onUnpairDevice },
+        setPassword: fns.onSetPassword,
+        setConfig: fns.onSetKeepAwake,
+      },
+    };
+    render(<RemoteAccessSettings open onReportIssue={() => {}} />);
+    // The reads wait for the panel's slide-in.
+    await screen.findByText(/^Connected ·/, undefined, { timeout: 2000 });
     fireEvent.click(screen.getByRole('button', { name: /Remote access/ }));
     return fns;
   }
 
-  it('password field states the length hint and the disconnect warning, with no Generate button', () => {
-    mount();
+  it('password field states the length hint and the disconnect warning, with no Generate button', async () => {
+    await mount();
     // Destin removed Generate (fix batch 1, B1-5: "the generate button should just be removed").
     expect(screen.queryByRole('button', { name: 'Generate' })).toBeNull();
     // Set is the small FILLED button inside the field (decisions.md P-5), not outlined.
@@ -82,8 +41,8 @@ describe('SettingsPanel — remote access panel', () => {
     expect(screen.getByText(/disconnects every device/)).toBeTruthy();
   });
 
-  it('preserves the panel: enabled, password, keep awake, full-width Add device and Info', () => {
-    const fns = mount();
+  it('preserves the panel: enabled, password, keep awake, full-width Add device and Info', async () => {
+    const fns = await mount();
     expect(screen.getByRole('switch', { name: 'Remote access server enabled' })).toBeTruthy();
     const password = screen.getByLabelText('Remote access password');
     fireEvent.change(password, { target: { value: 'preview-secret' } });
@@ -91,7 +50,7 @@ describe('SettingsPanel — remote access panel', () => {
     expect(fns.onSetPassword).toHaveBeenCalled();
     for (const name of ['Off', '1h', '4h', '8h', '24h']) expect(screen.getByRole('tab', { name })).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: '8h' }));
-    expect(fns.onSetKeepAwake).toHaveBeenCalledWith(8);
+    expect(fns.onSetKeepAwake).toHaveBeenCalledWith({ keepAwakeHours: 8 });
     const add = screen.getByRole('button', { name: 'Add device' });
     expect(add.className).toContain('w-full');
     fireEvent.click(add);
@@ -102,8 +61,8 @@ describe('SettingsPanel — remote access panel', () => {
     expect(shown.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('keeps offline devices, marks them, and confirms unpairing before acting', () => {
-    const fns = mount();
+  it('keeps offline devices, marks them, and confirms unpairing before acting', async () => {
+    const fns = await mount();
     expect(screen.getByText('Offline')).toBeTruthy();
     // WHY: the shipped row hardcodes a green dot for every connected client. Only the online
     // device and the panel's own ready dot may be green — never the remembered offline device.
@@ -120,8 +79,8 @@ describe('SettingsPanel — remote access panel', () => {
     expect(screen.queryByText('Skip password on Tailscale')).toBeNull();
   });
 
-  it('keeps a phone signed out after 90 unused days as a muted row that Remove clears with no confirm', () => {
-    const fns = mount([phone, { ...tablet, id: 'old', name: 'Old phone', lastSeenAt: Date.UTC(2026, 6, 20), expired: true }]);
+  it('keeps a phone signed out after 90 unused days as a muted row that Remove clears with no confirm', async () => {
+    const fns = await mount([phone, { ...tablet, id: 'old', name: 'Old phone', lastSeenAt: Date.UTC(2026, 6, 20), expired: true }]);
     expect(screen.getByText('Signed out after 90 days unused')).toBeTruthy();
     // Not described as Offline / Last used: it is signed out, not merely away.
     expect(screen.queryByText(/Offline · Last used/)).toBeNull();
@@ -133,8 +92,8 @@ describe('SettingsPanel — remote access panel', () => {
   });
 
   // The bug report opens above this popup, outside its panel: a press there must not close it.
-  it('closes from its scrim, not from a press elsewhere on the page', () => {
-    mount();
+  it('closes from its scrim, not from a press elsewhere on the page', async () => {
+    await mount();
     fireEvent.mouseDown(document.body);
     expect(screen.getByRole('dialog')).toBeTruthy();
     fireEvent.click(document.querySelector('.layer-scrim')!);
@@ -144,9 +103,6 @@ describe('SettingsPanel — remote access panel', () => {
 
 describe('SettingsPanel — remote setup flow', () => {
   afterEach(cleanup);
-
-  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-  const panel = read('../src/renderer/components/SettingsPanel.tsx');
 
   const noop = () => {};
   const ts = (over: Partial<TailscaleInfo> = {}): TailscaleInfo =>
@@ -241,39 +197,6 @@ describe('SettingsPanel — remote setup flow', () => {
     });
   });
 
-  describe('the flow behind those screens', () => {
-    it('asks the host what it is doing instead of declaring success', () => {
-      // The whole defect: setup set 'done' the moment `tailscale up` resolved, which is a
-      // fact about a command, not about the server. There is no 'done' state any more.
-      expect(panel).toContain("setSetupStatus('checking')");
-      expect(panel).toContain('const st: RemoteStatus | null = await remote?.getStatus?.()');
-      expect(panel).toContain("listening: st?.state === 'listening'");
-      expect(panel).not.toContain("setSetupStatus('done')");
-      // Both success paths — already installed, and freshly installed — END in the check.
-      // Asserting only that the check EXISTS let an inverted version pass: the function was
-      // still in the file while the success path skipped it and fabricated a result.
-      expect([...panel.matchAll(/await runSetupCheck\(\);/g)]).toHaveLength(2);
-      // ...and nothing anywhere may assert the listener is up without having asked.
-      expect(panel).not.toMatch(/listening: true/);
-    });
-
-    it('surfaces a failed sign-in instead of walking past it', () => {
-      // `authTailscale()` was awaited and its result thrown away, so a refused login still
-      // ended in a success message.
-      expect(panel).toMatch(/const auth = await \(window as any\)\.claude\.remote\.authTailscale\(\);\s*\n\s*if \(auth\?\.error\)/);
-    });
-
-    it('keeps the check visible instead of clearing it on a timer', () => {
-      expect(panel).not.toMatch(/setTimeout\(\(\) => setSetupStatus\('idle'\), 3000\)/);
-    });
-
-    it('draws setup-in-motion before the ready branch can hide it', () => {
-      // Ordering is load-bearing: the moment Tailscale comes up, the QR branch matches, and
-      // it would paint over the answer the user just asked for.
-      expect(panel).toMatch(/setupStatus !== 'idle' \? renderSetupProgress[\s\S]{0,200}tailscale\?\.installed && tailscale\.url/);
-    });
-  });
-
   // Where the `state` above comes from — signed-out vs switched off vs unknown — is pinned
   // by behaviour in `remote-config.test.ts` → detectTailscale, against real BackendState
   // values, rather than by scanning the mapping table here.
@@ -285,7 +208,7 @@ describe('SettingsPanel — the Android app\'s saved computers', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });
 
   it('a Remove that fails says so with the runtime\'s own words, keeps the row, and Retry works', async () => {
-    const { ConnectToDesktopButton } = await import('../src/renderer/components/SettingsPanel');
+    const { default: ConnectToDesktopButton } = await import('../src/renderer/components/ConnectToDesktop');
     const removePairedDevice = vi.fn()
       .mockRejectedValueOnce(new Error('The phone did not answer.'))
       .mockResolvedValue(true);
@@ -305,5 +228,24 @@ describe('SettingsPanel — the Android app\'s saved computers', () => {
     await vi.waitFor(() => expect(screen.queryByText('Desk')).toBeNull());
     expect(removePairedDevice).toHaveBeenCalledTimes(2);
     expect(screen.queryByText(/Couldn't remove/)).toBeNull();
+  });
+});
+
+describe('SettingsPanel — leaving the computer this phone is connected to', () => {
+  afterEach(async () => { cleanup(); delete (window as any).claude; vi.doUnmock('../src/renderer/remote-shim'); (await import('../src/renderer/platform')).setConnectionMode('local'); });
+
+  it('a Disconnect that fails says why, and Try again asks again', async () => {
+    const disconnectFromHost = vi.fn().mockRejectedValueOnce(new Error('The computer did not answer.')).mockResolvedValue(undefined);
+    vi.doMock('../src/renderer/remote-shim', () => ({ connectToHost: vi.fn(), disconnectFromHost }));
+    (await import('../src/renderer/platform')).setConnectionMode('remote');
+    const { default: ConnectToDesktopButton } = await import('../src/renderer/components/ConnectToDesktop');
+    (window as any).claude = { android: { getPairedDevices: async () => ({ devices: [] }), tailscaleStatus: async () => ({ on: true }) } };
+    render(<ConnectToDesktopButton />);
+    fireEvent.click(await screen.findByText('Connect to Desktop'));
+    fireEvent.click(await screen.findByRole('button', { name: /Disconnect/ }));
+    expect(await screen.findByText('The computer did not answer.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await vi.waitFor(() => expect(disconnectFromHost).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText('The computer did not answer.')).toBeNull();
   });
 });

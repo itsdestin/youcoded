@@ -48,7 +48,10 @@ describe('plainMessage', () => {
 describe('no bridge failure reaches the screen wearing its wrapper', () => {
   const files = [
     'src/renderer/components/EngineCard.tsx',
+    'src/renderer/components/LocalModelBrowser.tsx',
     'src/renderer/components/LocalModelsSection.tsx',
+    'src/renderer/components/LocalModelRow.tsx',
+    'src/renderer/components/LocalModelSettingsDialog.tsx',
     'src/renderer/components/RuntimeBinding.tsx',
     'src/renderer/components/ProvidersSection.tsx',
   ];

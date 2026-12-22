@@ -123,6 +123,8 @@ export function rulesForMode(mode: NativePermissionMode): PermissionRule[] {
     { tool: 'SendUserFile', action: 'allow' },
     // Only names links; opening goes through shell.openExternal's scheme allowlist at click time.
     { tool: 'SendUserLink', action: 'allow' },
+    // Only words on this conversation's light. Nothing to ask about, in any mode.
+    { tool: 'NotifyUser', action: 'allow' },
     // The Browser asks with its own card (site, final steps, home network), the same for native and Claude Code.
     // Gating it here too would double-ask.
     { tool: 'BrowserNavigate', action: 'allow' },

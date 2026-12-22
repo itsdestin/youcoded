@@ -7,7 +7,7 @@ import { SPECIALIST_SETTINGS_EVENT } from '../components/SpecialistModelUnavaila
 export function useAppPlaces() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [syncAutoOpen, setSyncAutoOpen] = useState(false);
-  // Deep-link flag for the Model Providers popup — set by a provider-error
+  // Deep-link flag for the providers page — set by a provider-error
   // bubble's "Open settings" jump so Settings opens straight to that section.
   const [providersAutoOpen, setProvidersAutoOpen] = useState(false);
   const [specialistsAutoOpen, setSpecialistsAutoOpen] = useState(false);

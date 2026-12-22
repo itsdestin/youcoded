@@ -26,7 +26,7 @@ const LIMIT_SENTENCE_FILES = new Set([
   'main/sync-spaces/git-transport.ts',     // "a file over the 50 MB limit"
   'main/harness/image-support.ts',         // per-image limit
   'main/harness/image-prepare.ts',         // per-image limit
-  'main/harness/harness-session.ts',       // per-image / per-turn limits
+  'main/harness/tool-images.ts',           // per-image / per-turn limits
   'main/image-resize-worker.ts',           // developer smoke-test line, never shown
   'main/hitch-recorder.ts',                // diagnostics numbers, not text
 ]);

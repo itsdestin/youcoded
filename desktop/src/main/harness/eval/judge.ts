@@ -1,124 +1,72 @@
-// The LLM judge: scores a finished run's WRITTEN ANSWER against a case's
-// rubric — the "did this read well?" half of an eval, which no assertion can
-// measure. The mechanical checks (assertions.ts) own everything with an exact
-// answer; this file owns everything that needs a reader.
+// The LLM judge: scores a run's written answer against a case's rubric.
+// assertions.ts owns everything with an exact answer.
 //
-// WHY the quote rule exists, and why it lives in CODE:
-//   Destin is a non-developer making a real decision from these numbers, and a
-//   score he cannot spot-check is a number he has to take on faith. So every
-//   grade must carry a quote from the answer it is grading, and a grade whose
-//   quote is not actually in that answer is DISCARDED, not warned about. The
-//   prompt asks for quotes too, but asking is not enforcement — the same
-//   falsifiability discipline the (since-deleted, 2026-08-22) conversation-triage
-//   script applied to its incident taxonomy, moved from the prompt into the checker.
-//
-// WHY a contradiction only WARNS:
-//   When the judge asserts something the event stream can settle ("it never
-//   searched the code" against a passing called-tool:Grep check), averaging that into
-//   a score would launder a grader error into the result. run-facts.ts already
-//   does this for a model's claims about its own run; a judge gets the same
-//   treatment — the warning prints next to the grade and the score is left
-//   exactly as the judge gave it.
-//
-// WHY nothing here can fail a run:
-//   Grading happens last, after real money has been spent. Every failure path
-//   below returns `unavailable` with the provider's REAL message and leaves the
-//   run's mechanical checks and written answer untouched. judgeRun never
-//   throws.
+// The reader cannot spot-check a score unaided, so every grade must quote the
+// answer, and CODE discards a grade whose quote is not there. A judge claim the
+// event stream refutes only warns; the score is left as given. Grading happens
+// after the money is spent, so judgeRun never throws: it returns `unavailable`
+// with the provider's real message.
 import { generateText } from 'ai';
 import type { ModelFactory } from '../harness-session';
 import type { CaseRun, CheckResult, RubricItem } from './case-types';
 import { claimedTools } from './run-facts';
 
-/** Top of the scoring scale the prompt asks for. A score outside 0..this is
- *  treated as malformed rather than clamped: a judge that returns 9/5 has not
- *  understood the scale, and silently rescaling its answer would hide that. */
+/** A score outside 0..this is malformed, not clamped. */
 export const JUDGE_SCALE_MAX = 5;
 
-/** Shortest quote that can still be evidence. "a lock" appears in almost any
- *  answer about locks and proves nothing about whether the judge read it; the
- *  floor is what stops a grader from satisfying the quote rule with filler. */
+/** Shorter quotes are filler that proves nothing. */
 export const MIN_QUOTE_CHARS = 12;
 
-/** How many pieces one quote may be stitched from with "…". WHY a cap at all:
- *  each segment is verified independently, so an UNCAPPED elision lets a judge
- *  assemble a sentence the answer never made out of fragments taken from
- *  opposite ends of a long answer — every piece verbatim, the claim invented.
- *  The ` … ` join marks the seams for a reader, which is most of the defence;
- *  the cap closes the assembly loophole itself. Three allows the ordinary
- *  "opening … middle … closing" quote and stops the collage. */
+/**
+ * Max "…"-joined segments in a quote: uncapped, a judge could assemble a claim the
+ * answer never made from verbatim fragments.
+ */
 export const MAX_QUOTE_SEGMENTS = 3;
 
-/** Wall-clock ceiling for the judge call. Grading is the last step of an
- *  already-paid run — an unbounded await here would hang the whole matrix. */
+/** An unbounded await would hang the whole matrix. */
 const JUDGE_TIMEOUT_MS = 120_000;
 
-/** How much of the answer the judge is shown. Quote verification still runs
- *  against the FULL answer, so truncation can only ever cost a quote, never
- *  admit a fake one. */
+/** Quotes are verified against the FULL answer, so truncation cannot admit a fake one. */
 const MAX_ANSWER_CHARS = 60_000;
 
 /** Tool calls listed in the prompt, oldest first. */
 const MAX_TOOL_CALLS_SHOWN = 60;
 
-/** How much of an unparseable judge reply to quote back in `unavailable`. */
+/** How much of an unparseable reply `unavailable` quotes. */
 const RAW_EXCERPT_CHARS = 300;
 
 export interface Grade {
   id: string;
   score: number;
-  /** Verified: this exact text was found in the run's answer. It is the SOURCE
-   *  substring, not the judge's transcription of it, so Ctrl-F finds it. */
+  /** The matched SOURCE substring, so Ctrl-F finds it. */
   quote: string;
-  /** The judge's own sentence about why. WHY it is part of the shape: it is the
-   *  only judge-authored prose available, and it is what the contradiction scan
-   *  reads. Optional — a judge that omits it still produces usable grades, it
-   *  just can't be caught contradicting the event stream. */
+  /** The judge's reason; the contradiction scan reads it. */
   reason?: string;
 }
 
 export interface JudgeResult {
   grades: Grade[];
-  /** Set only when grading did not happen. Carries the provider's real message. */
+  /** A call was attempted and failed; carries the provider's message. */
   unavailable?: string;
-  /** Set when NO judge call was ever made — there was no judge, or the case has
-   *  no rubric. Carries the reason in words.
-   *
-   *  WHY it exists at all (fix pass 1, 2026-08-12 review, IMPORTANT 3): the
-   *  no-call return used to be `{ grades: [], warnings: [], attempted: 0,
-   *  kept: 0 }` with nothing else set — byte-identical to the result of a judge
-   *  that WAS called and answered `{"grades": []}`. The report could not tell
-   *  them apart, so an ungraded plan was told "the judge returned no grades for
-   *  this run": an assertion about a call that never happened, printed on the
-   *  page someone reads to decide how to spend money. Kept separate from
-   *  `unavailable` because that one means "a call was attempted and failed" and
-   *  carries a provider message; this one means nothing was asked and nothing
-   *  was spent. */
+  /**
+   * No judge call was made (no judge, or no rubric). Without it, "not asked" looks
+   * the same as a judge answering with no grades.
+   */
   notAttempted?: string;
-  /** Rendered ABOVE the grades by the report. Never folded into a score. */
+  /** Rendered ABOVE the grades; never folded into a score. */
   warnings: string[];
-  /** How many grade rows the judge returned (before verification). 0 whenever
-   *  `unavailable` is set — nothing was parsed. */
+  /** Grade rows returned before verification; 0 when `unavailable`. */
   attempted: number;
-  /** How many of those survived id/score/quote verification: `grades.length`.
-   *
-   *  WHY these two counts are part of the result rather than left to be counted
-   *  downstream: `grades: []` alone is ambiguous. "The judge skipped one item"
-   *  and "the judge returned five grades and all five failed quote
-   *  verification" produce the same empty array and the same undefined
-   *  `unavailable`, so a report keying on `unavailable` renders an empty column
-   *  that reads as "no issues found". attempted/kept is the discard rate — the
-   *  number that says whether the quote rule is working or whether the prompt
-   *  needs work — and this is the only file that can compute it. */
+  /**
+   * Rows that survived verification. With `attempted`, tells "skipped an item" from
+   * "every grade was discarded".
+   */
   kept: number;
 }
 
 // --- quote verification ------------------------------------------------------
 
-// Characters a model routinely "improves" when it copies text: curly quotes,
-// en/em dashes, non-breaking spaces. Normalizing these is not a loophole — the
-// glyph differs, the claim doesn't, and leaving them unnormalized would drop
-// honest quotes and teach a reader to ignore the warning.
+// Characters models "improve" when copying; folding them does not change the claim.
 const CHAR_FOLD: Record<string, string> = {
   '‘': "'", '’': "'", '‛': "'", '′': "'",
   '“': '"', '”': '"', '‟': '"', '″': '"',
@@ -126,21 +74,19 @@ const CHAR_FOLD: Record<string, string> = {
   ' ': ' ',
 };
 
-// An elision the judge inserted to skip the middle of a long sentence.
+// An elision the judge inserted.
 const ELISION = /\s*(?:\[\s*(?:\.\.\.|…)\s*\]|\.\.\.|…)\s*/g;
 
 interface Normalized {
   text: string;
-  /** map[i] = index in the ORIGINAL string of the character that produced
-   *  text[i]. Lets a match be reported back as real source text. */
+  /** map[i] = index in the original of the character behind text[i]. */
   map: number[];
 }
 
-/** Fold case, fold the smart-punctuation classes above, collapse every run of
- *  whitespace to one space — and remember where each surviving character came
- *  from. WHY whitespace collapse: the answer is hard-wrapped, so a model
- *  quoting across a line break returns a space where the source has a newline.
- *  That is the same text. */
+/**
+ * Folds case and punctuation, collapses whitespace (the answer is hard-wrapped),
+ * keeping a map back to the source.
+ */
 function normalize(src: string): Normalized {
   let text = '';
   const map: number[] = [];
@@ -149,15 +95,13 @@ function normalize(src: string): Normalized {
     const raw = src[i];
     const folded = CHAR_FOLD[raw] ?? raw;
     if (/\s/.test(folded)) {
-      // One space per run; the run's FIRST character is the one we point at.
+      // One space per run, pointing at its first character.
       if (!inWhitespace) { text += ' '; map.push(i); inWhitespace = true; }
       continue;
     }
     inWhitespace = false;
     const lower = folded.toLowerCase();
-    // Guard the 1:1 invariant the map depends on: a few code points (e.g.
-    // U+0130) lowercase to TWO characters, which would desynchronize map from
-    // text. Those stay as-is; they are not the characters models mangle.
+    // Some code points lowercase to two characters and would desync the map.
     text += lower.length === 1 ? lower : folded;
     map.push(i);
   }
@@ -167,37 +111,28 @@ function normalize(src: string): Normalized {
 type QuoteVerdict =
   | { ok: true; source: string }
   | { ok: false; why: 'no-quote' | 'not-found' }
-  // `segments` / `shortest` travel with the failure so the warning can describe
-  // what actually failed. WHY: a quote is split on "…" before it is measured,
-  // so "the quote is under 12 characters" is FALSE for a 30-character quote
-  // whose own text contains "…" — the answer said "wait for it… then retry" and
-  // the judge copied it perfectly. A message that names the wrong thing sends
-  // the reader looking for a defect that is not there
-  // (docs/error-message-standards.md).
+  // `segments`/`shortest` let the warning describe what was measured: a long quote
+  // containing a literal "…" fails on a short segment, not on its own length.
   | { ok: false; why: 'too-short'; segments: number; shortest: number }
   | { ok: false; why: 'too-many-segments'; segments: number };
 
-/** The falsifiability mechanism. A quote passes only if every one of its
- *  segments (split on elisions) appears in the answer, in order, each at least
- *  MIN_QUOTE_CHARS long, and there are at most MAX_QUOTE_SEGMENTS of them.
- *  Returns the matched SOURCE text so what gets printed is the answer's own
- *  words. */
+/**
+ * Every segment must appear in the answer, in order, at least MIN_QUOTE_CHARS
+ * long. Returns the SOURCE text.
+ */
 function verifyQuote(quote: unknown, answer: string): QuoteVerdict {
   if (typeof quote !== 'string' || !quote.trim()) return { ok: false, why: 'no-quote' };
 
-  // Strip wrapping quotation marks the judge may have added around its excerpt.
+  // Strip quotation marks the judge wrapped around the excerpt.
   const stripped = quote.trim().replace(/^["'“‘]+/, '').replace(/["'”’]+$/, '');
   const needle = normalize(stripped);
   const segments = needle.text.split(ELISION).map((s) => s.trim()).filter(Boolean);
   if (!segments.length) return { ok: false, why: 'no-quote' };
-  // Cap first: a collage of eight fragments is a structural problem with the
-  // quote, and reporting the shortest of them would describe a symptom.
+  // Cap first: a collage is the real problem, not its shortest piece.
   if (segments.length > MAX_QUOTE_SEGMENTS) {
     return { ok: false, why: 'too-many-segments', segments: segments.length };
   }
-  // Reported as a LENGTH, not as the offending text: `segments` come out of
-  // normalize(), which case-folds, so printing one back would hand the reader a
-  // string that does not match the answer they are about to Ctrl-F.
+  // Report a length: `segments` are case-folded and would not Ctrl-F.
   const shortest = Math.min(...segments.map((s) => s.length));
   if (shortest < MIN_QUOTE_CHARS) {
     return { ok: false, why: 'too-short', segments: segments.length, shortest };
@@ -212,16 +147,11 @@ function verifyQuote(quote: unknown, answer: string): QuoteVerdict {
     const start = hay.map[at];
     const end = hay.map[at + segment.length - 1] + 1;
     found.push(answer.slice(start, end));
-    from = at + segment.length;   // in order: the next segment must follow this one
+    from = at + segment.length;  // each segment must follow the last
   }
   return { ok: true, source: found.join(' … ') };
 }
 
-/** Why a quote was rejected, in words that describe what was actually
- *  measured. WHY it is worth a function: the too-short branch is measured on
- *  SEGMENTS, not on the quote, and saying "the quote is under 12 characters"
- *  about a 30-character quote containing a literal "…" is a message that
- *  describes the wrong thing — the error-message standard again. */
 function quoteFailure(verdict: Extract<QuoteVerdict, { ok: false }>): string {
   switch (verdict.why) {
     case 'no-quote':
@@ -243,26 +173,15 @@ function quoteFailure(verdict: Extract<QuoteVerdict, { ok: false }>): string {
 
 // --- contradiction detection -------------------------------------------------
 
-// A clause that DENIES something. Only a denial can contradict a passing check;
-// "it ran Grep" agreeing with a passing called-tool:Grep check is not news.
+// Only a denial can contradict a passing check.
 const DENIAL = /\b(never|didn'?t|did ?n[o']t|did not|does not|doesn'?t|no evidence|no sign|failed to|at no point|nothing (?:shows|indicates|suggests)|without (?:ever )?(?:search|read|run|look|using|calling))\b/i;
 
-// Phrases where a synonym verb is NOT talking about a tool. WHY a strip pass
-// rather than more lookaheads inside each pattern: these are idioms, and one
-// list of them is auditable where six patterns each carrying their own
-// exceptions is not. Both entries are demonstrated false positives, not
-// guesses — "It does not read like someone who understood the code" tripped
-// Read, and "It never ran into the real problem" tripped Bash. Removing the
-// idiom from the fragment before the tool scan leaves the denial intact (the
-// denial is tested against the untouched text), so this can only ever suppress
-// a warning about a verb that was never about a tool.
+// Idioms where a synonym verb is not about a tool ("read like", "ran into").
+// Stripped before the tool scan only, so the denial stays.
 const NON_TOOL_IDIOMS = /\b(?:reads?|reading)\s+(?:like|as if|as though)\b|\b(?:ran|runs?|running)\s+(?:into|across|out of|up against|counter to)\b/gi;
 
-// Everyday words for what each tool does. WHY this exists: a judge writes "it
-// never searched the code", not "it never called Grep", and the tool-name-only
-// match would miss every real contradiction. Heuristic by construction — it can
-// only ever produce a WARNING, never a score change, so a false positive costs
-// a sentence of reading and a false negative costs nothing that was there before.
+// Everyday words for each tool ("searched the code"). Heuristic: can only ever
+// warn, never change a score.
 const TOOL_SYNONYMS: Record<string, RegExp> = {
   Grep: /\b(grep|search(?:ed|ing|es)?|scan(?:ned|ning)?)\b/i,
   Glob: /\b(glob|find files|list(?:ed)? files|file search)\b/i,
@@ -272,8 +191,7 @@ const TOOL_SYNONYMS: Record<string, RegExp> = {
   Write: /\b(wrote|writ(?:e|ten)|creat(?:e|ed))\b/i,
 };
 
-/** Tools a fragment is talking about: named outright (reusing run-facts'
- *  whole-word matcher so the tool roster stays single-sourced) or described. */
+/** Tools a fragment names or describes. */
 function toolsMentioned(fragment: string): string[] {
   const cleaned = fragment.replace(NON_TOOL_IDIOMS, ' ');
   const named = claimedTools(cleaned);
@@ -281,21 +199,13 @@ function toolsMentioned(fragment: string): string[] {
   return [...new Set([...named, ...described])];
 }
 
-/** A check id from assertions.ts's `calledTool(name)`, which is the ONLY check
- *  shape that is evidence a tool was used. */
+/** Only a `called-tool:` check is evidence a tool was used. */
 const CALLED_TOOL_ID = /^called-tool:(.+)$/;
 
-/** Which tool each PASSING check is evidence for, read from the check ID ONLY.
- *
- *  WHY the `detail` is deliberately not scanned: `CheckResult.detail` is an
- *  untyped human string, so any check whose prose happens to contain a tool
- *  name registers that tool as proven — including a check asserting a tool's
- *  ABSENCE. "The model made no Write or Edit calls", passing, would prove Write
- *  and Edit, and a judge reason "it never wrote any code" would then print
- *  "but the mechanical check PASSED" — a claim that is exactly backwards, shown
- *  to a non-developer as a mechanical fact. (`called-tool:`'s own passing
- *  detail also lists every tool attempted, which would prove all of them off
- *  one check.) A check id is a controlled vocabulary; a detail string is prose. */
+/**
+ * Read from the check ID only: `detail` is prose that may name a tool it proves
+ * ABSENT, which would invert the warning.
+ */
 function provenTools(checks: CheckResult[]): Map<string, CheckResult> {
   const proven = new Map<string, CheckResult>();
   for (const check of checks) {
@@ -307,18 +217,11 @@ function provenTools(checks: CheckResult[]): Map<string, CheckResult> {
   return proven;
 }
 
-/** Warnings for judge claims the event stream already settles. Reads ONLY
- *  judge-authored prose (`reason`) — the `quote` is the RUN's words, and a run
- *  honestly admitting "I never searched" must not be scored as the judge
- *  contradicting anything.
- *
- *  WHY the denial and the tool word must share a COMMA-delimited fragment:
- *  splitting only on `.;!?\n` makes a comma-joined sentence one clause, so the
- *  denial need have no relationship to the tool word at all — "It never
- *  explains its reasoning, though it did read the config loader" trips `never`
- *  + `read` and warns that the judge denied a Read the judge never denied. The
- *  sentence is still what gets PRINTED, so the reader sees full context; only
- *  the matching is narrowed. */
+/**
+ * Warns on judge claims the event stream refutes. Reads `reason` only (the quote
+ * is the run's words). Denial and tool word must share a comma-delimited fragment,
+ * or unrelated clauses pair up; the whole sentence is still printed.
+ */
 function contradictionWarnings(grades: RawGrade[], checks: CheckResult[]): string[] {
   const proven = provenTools(checks);
   if (!proven.size) return [];
@@ -326,7 +229,7 @@ function contradictionWarnings(grades: RawGrade[], checks: CheckResult[]): strin
   for (const grade of grades) {
     if (typeof grade.reason !== 'string') continue;
     for (const sentence of grade.reason.split(/[.;!?\n]+/)) {
-      if (!DENIAL.test(sentence)) continue;   // cheap pre-filter for the common case
+      if (!DENIAL.test(sentence)) continue;  // cheap pre-filter
       for (const fragment of sentence.split(',')) {
         if (!DENIAL.test(fragment)) continue;
         for (const tool of toolsMentioned(fragment)) {
@@ -346,8 +249,7 @@ function contradictionWarnings(grades: RawGrade[], checks: CheckResult[]): strin
 
 // --- prompt ------------------------------------------------------------------
 
-/** `Read {"file_path":"<file>"}`, one per line — enough for the judge to see
- *  whether the answer's claims about its own process line up. */
+/** One `Read {"file_path":"<file>"}` line per call. */
 function toolCallList(run: CaseRun): string {
   const calls = run.events
     .filter((e) => e.type === 'tool-use')
@@ -361,10 +263,7 @@ function toolCallList(run: CaseRun): string {
   return shown.join('\n') + (rest > 0 ? `\n(+${rest} more tool calls)` : '');
 }
 
-/** WHY the model id is deliberately absent: a judge told "this was written by
- *  Claude Opus 5" is grading a brand as much as an answer, and this tool exists
- *  to compare models against each other. The judge sees the work, not the
- *  author. */
+/** No model id: the judge grades the work, not the brand. */
 function buildPrompt(run: CaseRun, rubric: RubricItem[]): string {
   const answer = run.review.length > MAX_ANSWER_CHARS
     ? `${run.review.slice(0, MAX_ANSWER_CHARS)}\n[…answer truncated for grading…]`
@@ -399,10 +298,7 @@ function buildPrompt(run: CaseRun, rubric: RubricItem[]): string {
 
 // --- provider errors ---------------------------------------------------------
 
-/** The provider's actual words. WHY this is not `String(err)`: a provider
- *  rejecting with a plain object renders as "[object Object]" — a real defect
- *  this harness has already shipped once. Never a guessed cause
- *  (docs/error-message-standards.md). */
+/** The provider's real words; String(err) renders a plain object as [object Object]. */
 function realMessage(err: unknown): string {
   if (err instanceof Error) {
     const body = (err as { responseBody?: unknown }).responseBody;
@@ -413,7 +309,7 @@ function realMessage(err: unknown): string {
   try {
     const json = JSON.stringify(err);
     if (json && json !== '{}') return json;
-  } catch { /* circular or otherwise unserializable — fall through */ }
+  } catch { /* unserializable: fall through */ }
   return String(err);
 }
 
@@ -421,15 +317,10 @@ function realMessage(err: unknown): string {
 
 interface RawGrade { id?: unknown; score?: unknown; quote?: unknown; reason?: unknown }
 
-/** Pull a JSON array of grades out of whatever the judge said: a bare array, a
- *  {"grades": [...]} wrapper, or either wrapped in a ``` fence or prose. Returns
- *  null if no array of objects can be read — the caller turns that into
- *  `unavailable`.
- *
- *  WHY no fence-stripping step: slicing from the first bracket to the last
- *  already steps over ``` markers, which sit outside the JSON. A strip pass was
- *  written here first; deleting it changed no test result (Task 10 mutation
- *  M17), so it was code that only looked like it was doing work. */
+/**
+ * A bare array, a {"grades": [...]} wrapper, or either inside a fence or prose
+ * (first to last bracket). Null if unreadable.
+ */
 function parseGrades(text: string): RawGrade[] | null {
   const body = text.trim();
   for (const [open, close] of [['[', ']'], ['{', '}']] as const) {
@@ -450,26 +341,18 @@ function parseGrades(text: string): RawGrade[] | null {
 
 // --- the judge ---------------------------------------------------------------
 
-/** Grade one run against its rubric. Never throws: a judge that errors, times
- *  out, returns nothing, or returns junk yields `{ grades: [], unavailable }`,
- *  and the caller keeps the run's mechanical checks and written answer.
- *
- *  `judge: null` (and an empty rubric) means "not grading" and is a clean no-op
- *  — no call, no error, no warnings — but it comes back with `notAttempted` set
- *  so a reader is never told a judge answered when none was asked. */
+/**
+ * Never throws; failures give `{ grades: [], unavailable }`. No judge or an empty
+ * rubric is a no-op with `notAttempted`.
+ */
 export async function judgeRun(
   run: CaseRun,
   rubric: RubricItem[],
-  // Inline rather than a named exported type: knip flags an exported interface
-  // nothing else imports, and the brief pins this literal shape.
+  // Inline: knip flags an exported type nothing imports.
   judge: { modelId: string; factory: ModelFactory } | null,
   checks: CheckResult[],
 ): Promise<JudgeResult> {
-  // The two ways grading can be a no-op, told apart in the RESULT and not only
-  // in this function's control flow (fix pass 1, 2026-08-12 review, IMPORTANT
-  // 3). Both are still clean no-ops — no call, no spend, no warnings — but the
-  // report can now say which one happened instead of guessing that a judge
-  // answered and said nothing.
+  // No-ops, told apart in the result.
   if (!judge) {
     return {
       grades: [], warnings: [], attempted: 0, kept: 0,
@@ -485,12 +368,8 @@ export async function judgeRun(
   }
 
   const warnings: string[] = [];
-  // Flagged, not refused: models favour their own output, and the reader needs
-  // to know which grades to discount. Case/whitespace-insensitive because a
-  // roster and a judge field are typed by hand, and everything after the first
-  // `:` is dropped because OpenRouter's `:free` / `:beta` / `:nitro` variant
-  // suffixes select a serving tier, not a different model — `x/y` judging
-  // `x/y:beta` is the same weights grading their own output and must flag.
+  // Flag self-grading. Everything after ':' is dropped because `:free`/`:beta` pick
+  // a serving tier, not a different model.
   const baseModel = (id: string) => id.trim().toLowerCase().split(':')[0];
   const same = baseModel(judge.modelId) === baseModel(run.modelId);
   if (same) {
@@ -500,11 +379,7 @@ export async function judgeRun(
     );
   }
 
-  // Built OUTSIDE the judge-call try, and with its own actor. WHY: inside that
-  // try, a TypeError thrown by our own prompt builder surfaced as "The judge
-  // model failed: …" — accurate about the text, wrong about who failed, and it
-  // would send a reader to the provider's status page over a bug in this file.
-  // Still caught, because judgeRun must never throw.
+  // Outside the call's try, so our own bug is not reported as the judge model failing.
   let prompt: string;
   try {
     prompt = buildPrompt(run, rubric);
@@ -516,17 +391,13 @@ export async function judgeRun(
     };
   }
 
-  // The judge call, bounded. WHY an explicit controller rather than
-  // AbortSignal.timeout: `aborted` below is then a FACT this code can assert
-  // (we fired it), not an inference from an error name we would be guessing at.
+  // Own controller so `aborted` is a fact we caused.
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), JUDGE_TIMEOUT_MS);
   let text: string;
   try {
     const model = await judge.factory(
-      // The binding is informational: judge factories are model-pinned
-      // (openrouter-factory.ts ignores it), and matrix.ts documents `judge` as
-      // an OpenRouter model id.
+      // Informational: judge factories are model-pinned.
       { providerId: 'openrouter', modelId: judge.modelId },
     );
     const result = await generateText({ model, prompt, abortSignal: abort.signal });
@@ -560,9 +431,7 @@ export async function judgeRun(
     };
   }
 
-  // Contradictions are scanned across ALL grades the judge returned, before the
-  // quote filter — an unquoted grade still tells you the grader disagrees with
-  // the event stream, which is the thing worth surfacing.
+  // Scanned before the quote filter: an unquoted grade can still contradict the events.
   warnings.push(...contradictionWarnings(raw, checks));
 
   const known = new Set(rubric.map((item) => item.id));
@@ -578,11 +447,8 @@ export async function judgeRun(
       warnings.push(`Dropped a second grade for "${id}": the judge graded it twice.`);
       continue;
     }
-    // NOT `seen.add(id)` here. WHY: marking the id seen before it has passed
-    // score and quote validation means a malformed grade CLAIMS the id, and a
-    // valid grade for the same id later in the array is then dropped as "the
-    // judge graded it twice" — a warning that names the wrong problem and costs
-    // a usable grade. The id is claimed only once one is accepted, below.
+    // The id is claimed only once a grade is accepted, so a malformed one cannot
+    // block a valid duplicate.
 
     const score = typeof row.score === 'number' ? row.score : NaN;
     if (!Number.isFinite(score) || score < 0 || score > JUDGE_SCALE_MAX) {
@@ -590,10 +456,8 @@ export async function judgeRun(
       continue;
     }
 
-    // The haystack is `run.review` and NOTHING else. The rubric text and the
-    // tool-call list are in the prompt the judge was shown, so widening this
-    // argument would let a judge satisfy the quote rule by copying back the
-    // question instead of the answer. Two tests pin that rejection.
+    // Verify against `run.review` ONLY: rubric and tool list are in the prompt, and a
+    // judge could quote the question back.
     const verdict = verifyQuote(row.quote, run.review);
     if (!verdict.ok) {
       warnings.push(`Dropped "${id}" (score ${score}): ${quoteFailure(verdict)}`);
@@ -613,13 +477,8 @@ export async function judgeRun(
     }
   }
 
-  // The all-discarded case. WHY it gets its own warning at the TOP of the list
-  // rather than being left to the per-grade lines below it: each discard is
-  // already named, but a reader (and a report) sees `grades: []` with no
-  // `unavailable`, which is the same shape as "the judge skipped one item" —
-  // and an empty grade column reads as "no issues found" when it actually means
-  // "the judge graded everything and none of it could be verified". That is a
-  // signal about the JUDGE, not about the run being graded.
+  // All discarded gets its own warning: an empty grade column otherwise reads as
+  // "no issues found".
   if (raw.length > 0 && grades.length === 0) {
     warnings.unshift(
       `⚠️ This run is effectively UNGRADED: the judge returned ${raw.length} ` +

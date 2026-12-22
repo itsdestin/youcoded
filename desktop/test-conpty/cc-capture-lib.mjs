@@ -1,21 +1,6 @@
-// cc-capture-lib.mjs — the pieces every "record Claude Code's real screen" probe
-// shares: find the CLI, strip the parent session's identity from the
-// environment, build an isolated HOME, and (only when a probe truly needs to be
-// signed in) copy the minimum credential into it.
-//
-// WHY one module: capture-plan-menu.mjs grew these first; the startup-dialog
-// capture (capture-startup-dialogs.mjs) and its drift check need exactly the
-// same isolation guarantees. Two copies of "never touch the real ~/.claude"
-// is how one of them eventually stops holding.
-//
-// ISOLATION CONTRACT (never Destin's real ~/.claude):
-//   • every run gets a fresh temp HOME and CLAUDE_CONFIG_DIR under os.tmpdir();
-//   • every CLAUDE* variable and ANTHROPIC_API_KEY is stripped, so a probe
-//     launched from inside a Claude Code session can never reach that
-//     session's hook pipe or believe it is nested;
-//   • signing in copies the ACCESS token only — never the refresh token, so a
-//     probe can never rotate it and sign the real install out. The real
-//     credentials file is only ever READ.
+// Shared by the probes that record Claude Code's screen. Isolation contract: fresh temp HOME and
+// CLAUDE_CONFIG_DIR; every CLAUDE* variable and ANTHROPIC_API_KEY stripped; only the ACCESS token is
+// copied, so a probe can never rotate it and sign the real install out.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -75,11 +60,7 @@ export function isolatedEnv({ home, configDir }) {
   return { ...cleanEnv(process.env), HOME: home, CLAUDE_CONFIG_DIR: configDir, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
 }
 
-/**
- * Copy the real sign-in's ACCESS token (only) into `configDir`. Refuses — exits
- * the process with code 3 — when the token has 20 minutes or less left, so a
- * probe never runs into an expiry mid-capture and never needs the refresh flow.
- */
+/** Copies the access token only; exits 3 when it expires within 20 minutes. */
 export function copyAccessTokenOnly(configDir) {
   const realCreds = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', '.credentials.json'), 'utf8'));
   const oauth = realCreds.claudeAiOauth || {};
@@ -102,14 +83,7 @@ export function copyAccessTokenOnly(configDir) {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// WHY: Claude Code starts background work at launch (it clones its plugin
-// marketplace catalogue into <HOME>/.claude/plugins/marketplaces/) that can
-// outlive the killed main process. Removing the isolated HOME while that
-// grandchild is still writing threw ENOTEMPTY and crashed the whole drift
-// check on its first CI run (2026-09-24, run 35975340826) — AFTER the capture
-// itself had succeeded. Retry for a few seconds while the writer finishes; if
-// the folder still won't go, warn and move on: it is a throwaway temp dir, and
-// a leftover one must never turn a clean capture into a red drift report.
+// Claude Code's background work can outlive it and make removal throw: retry, then warn, never fail.
 export async function removeTempTree(dir, { attempts = 10, delayMs = 500 } = {}) {
   for (let i = 1; i <= attempts; i++) {
     try {

@@ -238,6 +238,9 @@ export function makeSession(over: MakeSessionOver = {}): HarnessSession {
   // that needs a tool-less model without hand-building a whole profile.
   const profile: CapabilityProfile = over.profile ?? {
     ...resolveProfile({ providerType: 'openrouter', modelId: 'm', contextLength: over.contextLength ?? null }),
+    // WHY: the tools are exactly the ones the test lists. A resolved cloud profile also adds NotifyUser, whose few hundred tokens tip the tests
+    // that fill a tiny window to the brim (tests/notify-user.test.tsx covers who gets it).
+    runsHere: undefined,
     ...(over.supportsTools !== undefined ? { supportsTools: over.supportsTools } : {}),
   };
   const opts: HarnessSessionOpts = {

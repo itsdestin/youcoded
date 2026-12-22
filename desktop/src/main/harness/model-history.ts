@@ -1,10 +1,10 @@
-// The model's history and the transcript events behind each message. The two lists must stay the same length, or later
-// compaction cuts break silently.
+// The model's history and the events behind each message; the lists must stay the same length or
+// later compaction cuts break silently.
 import type { ModelMessage } from 'ai';
 
 export class ModelHistory {
   messages: ModelMessage[] = [];
-  // Per message: one message can consume several events, so never infer an index from a flat list.
+  // One message can consume several events, so never infer an index from a flat list.
   origins: Array<string[] | null> = [];
 
   append(message: ModelMessage, origins: string[] | null): void {
@@ -52,8 +52,7 @@ export class ModelHistory {
     return first;
   }
 
-  /** The user event opening the kept tail's turn: the chat dims above it, not above the marker, which comes after
-   *  messages the model still sees. Null if unknown. */
+  // First user event of the kept tail's turn (the chat dims above it), or null.
   retainedTurnStart(cut: number): string | null {
     if (this.origins.length !== this.messages.length) return null;
     for (let i = Math.min(cut, this.messages.length - 1); i >= 0; i--) {

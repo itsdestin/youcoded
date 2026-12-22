@@ -1,22 +1,13 @@
 #!/usr/bin/env bash
-# Claude Code status line script
-# Line 1: Session name (bold, if named)
-# Line 2: Model + context remaining
-# Line 3: Rate limit info (from Claude Code's own rate_limits stdin payload)
-# Line 4: Announcement (if active)
-# WHY (2026-12 cleanup): the old "sync status" line and the "Toolkit version"
-# text are gone. Nothing writes ~/.claude/.sync-status or .sync-warnings any
-# more (the sync system keeps its state in .sync-warnings.json), so that line
-# only ever printed "No Sync Status".
+# Claude Code status line: session name, model + context left, rate limits, announcement.
 
-# Source shared infrastructure (trap handlers, error capture, rotation)
-HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[[ -f "$HOOK_DIR/lib/hook-preamble.sh" ]] && source "$HOOK_DIR/lib/hook-preamble.sh"
-
-# Read session JSON from stdin and extract fields
 SESSION=$(cat)
 
 STATUSLINE_LOG="$HOME/.claude/statusline.log"
+# Keep the log short: trim to 200 lines once it passes 400.
+if [[ -f "$STATUSLINE_LOG" ]] && (( $(wc -l < "$STATUSLINE_LOG" 2>/dev/null || echo 0) > 400 )); then
+    tail -n 200 "$STATUSLINE_LOG" > "$STATUSLINE_LOG.tmp.$$" && mv -f "$STATUSLINE_LOG.tmp.$$" "$STATUSLINE_LOG"
+fi
 PARSED=$(echo "$SESSION" | node -e "
 const SEP='\x1f';
 const fs=require('fs');
@@ -28,18 +19,9 @@ let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{
     const m=j.model?.display_name||j.model?.id||'unknown';
     const rem=j.context_window?.remaining_percentage!=null?Math.round(j.context_window.remaining_percentage):100;
     const home=process.env.HOME||process.env.USERPROFILE||'';
-    // --- Rate limits: Line 4 + ~/.claude/.usage-cache.json ---
-    // No token-reading usage fetch here (legal reason: tests/statusline-rate-limits.test.ts).
-    // Claude Code itself hands this script the same figures as rate_limits
-    // (CC >= 2.1.80, docs: code.claude.com/docs/en/statusline#rate-limit-usage):
-    //   rate_limits.<five_hour|seven_day>.used_percentage  0-100
-    //   rate_limits.<five_hour|seven_day>.resets_at        Unix epoch SECONDS
-    // It appears only for Pro/Max logins and only after the first API reply of a
-    // session; each window may be absent on its own, and CC drops a window once
-    // its reset time has passed. The cache keeps the shape every reader already
-    // parses — {five_hour:{utilization, resets_at: ISO string}, seven_day:{...}}
-    // (ipc-handlers buildStatusData, StatusBar chips, UsageCard, Android
-    // SessionService) — so nothing downstream had to change.
+    // Rate limits come from the rate_limits field Claude Code sends (Pro/Max, after the first reply),
+    // never from a token (tests/statusline-rate-limits.test.ts). The cache keeps the shape the app and
+    // Android read: {five_hour:{utilization, resets_at: ISO}, seven_day:{...}}.
     let usage=null;
     const cachePath=home?path.join(home,'.claude','.usage-cache.json'):'';
     try{
@@ -51,17 +33,13 @@ let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{
           if(!src||src.used_percentage==null)continue;
           const win={utilization:Math.round(src.used_percentage)};
           const n=Number(src.resets_at);
-          // Seconds per the docs; a value already in milliseconds is left alone.
+          // Seconds per the docs; milliseconds are left alone.
           if(Number.isFinite(n)&&n>0)win.resets_at=new Date(n>1e11?n:n*1000).toISOString();
           usage[w]=win;
         }
         if(cachePath){try{fs.writeFileSync(cachePath,JSON.stringify(usage))}catch(_){}}
       }else if(cachePath&&fs.existsSync(cachePath)){
-        // No rate_limits yet (before the first reply, or not a Pro/Max login):
-        // keep showing the last known figures, but drop any window whose reset
-        // time has passed so yesterday's exhausted bar never reads as today's.
-        // Nothing refreshes this file between sessions any more, so this is the
-        // only place stale windows get cleared.
+        // No rate_limits yet: show the cached figures, dropping windows already reset.
         const old=JSON.parse(fs.readFileSync(cachePath,'utf8'));
         usage={};let pruned=false;
         for(const w of ['five_hour','seven_day']){
@@ -74,8 +52,7 @@ let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{
         if(pruned){try{fs.writeFileSync(cachePath,JSON.stringify(usage))}catch(_){}}
       }
     }catch(_){usage=null}
-    // Render Line 4 exactly as before: each window coloured by its own
-    // percentage (green <50, yellow <80, red >=80), 12-hour reset times.
+    // Each window coloured by its own percentage (green <50, yellow <80, red).
     let usageLine='';
     if(usage){
       const GREEN='\x1b[92m',YELLOW='\x1b[33m',RED='\x1b[31m',RESET='\x1b[0m';
@@ -97,35 +74,9 @@ let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{
       usageLine=parts.join(RESET+' | '+RESET);
     }
     console.log(name+SEP+m+SEP+rem+SEP+sid+SEP+usageLine);
-    // Write session stats JSON for desktop/Android status bar widgets
-    // Field mapping from Claude Code's actual status line JSON structure:
-    //   cost.total_cost_usd, cost.total_duration_ms, cost.total_api_duration_ms,
-    //   cost.total_lines_added, cost.total_lines_removed,
-    //   context_window.total_input_tokens, context_window.total_output_tokens,
-    //   context_window.current_usage.cache_read_input_tokens,
-    //   context_window.current_usage.cache_creation_input_tokens,
-    //   context_window.context_window_size
-    //   context_window.used_percentage, model.id  (both for main/claude-auto-compact.ts)
-    //
-    // used_percentage / remaining_percentage (CC >= 2.1.336) are measured against the AUTO-COMPACT size, not context_window_size,
-    // and the payload never says what that size is. Never multiply one by the other.
-    //
-    // WHAT THESE ACTUALLY MEAN (read out of the shipped CLI binary, v2.1.259,
-    // 2026-09-03 — the `context_window` object is built by one function):
-    //   total_input_tokens = input + cache_creation + cache_read of the CURRENT
-    //                        request. It is the WHOLE prompt, cached part
-    //                        INCLUDED — NOT Anthropic's raw `input_tokens`,
-    //                        which is only the uncached remainder. Anything
-    //                        that adds the cache reads back on top of this
-    //                        counts them twice; that is exactly how the status
-    //                        bar's Reuse chip got stuck under 50% (fixed in
-    //                        renderer/state/cache-reuse.ts).
-    //   total_output_tokens = the CURRENT request's output_tokens. Not a
-    //                        session total — a 42-hour session read 713 here.
-    //   current_usage      = that same current request's raw usage object, so
-    //                        the cache numbers below share its scope.
-    // Nothing under `context_window` accumulates across a session; only the
-    // `cost.*` fields do.
+    // Session stats for the status bar. used_percentage is measured against the auto-compact size,
+    // not context_window_size. Everything under context_window is the CURRENT request (input already
+    // includes cache reads); only cost.* accumulates.
     if(sid){
       const c=j.cost||{};const cw=j.context_window||{};const cu=cw.current_usage||{};
       const stats={
@@ -182,8 +133,7 @@ GIT_INFO=""
 if command -v git &>/dev/null; then
     _BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) || _BRANCH=""
     if [[ -n "$_BRANCH" ]]; then
-        # WHY the origin's name, not the folder's (Destin, 2026-10-16): a session's worktree folder is named after
-        # the session, so "work-cards-20261014/session/work-cards-20261014" said nothing about which repo it was.
+        # Name the repo from the origin, not the folder: a worktree folder is named after its session.
         _URL=$(git remote get-url origin 2>/dev/null) || _URL=""
         if [[ -n "$_URL" ]]; then
             _REPO=$(basename "${_URL%/}" .git)
@@ -204,8 +154,7 @@ fi
 
 # --- Line 1: Session name (only when named) ---
 if [[ -n "$SESSION_NAME" ]]; then
-    # WHY: only the colour codes need %b; the name goes through %s so backslashes in it
-    # (e.g. C:\new path, \c) print literally instead of being treated as escapes.
+    # Only the colour codes need %b; the name goes through %s so backslashes print literally.
     printf '%b%s%b\n' "${BOLD}${WHITE}" "$SESSION_NAME" "$RESET"
 fi
 
@@ -224,22 +173,13 @@ CYAN='\033[36m'
 MODEL_LINE="${MODEL_LINE}  ${DIM}|${RESET}  ${CTX_COLOR}Context Remaining: ${REMAINING}%${RESET}"
 printf '%b\n' "$MODEL_LINE"
 
-# --- Line 3: Rate limit info (from Claude Code's rate_limits payload) ---
-# Rendered by the parser above straight from the stdin JSON; nothing here reads
-# a token or touches the network (legal reason: tests/statusline-rate-limits.test.ts). Empty until Claude Code sends rate_limits (after the
-# first reply of a session, Pro/Max only) and no earlier figures are cached.
-# USAGE_LINE carries raw ANSI bytes from node — %s, not %b, so they are not
-# reinterpreted (same reason as the announcement fragment below).
+# Line 3: rate limits, from the parser above (no token, no network). %s, not %b: USAGE_LINE
+# already holds raw ANSI bytes.
 if [[ -n "$USAGE_LINE" ]]; then
     printf '%s\n' "$USAGE_LINE"
 fi
 
-# --- Line 4: Announcement ---
-# WHY announcement-only (2026-10-02): this line used to lead with the toolkit's
-# version from toolkit-state/update-status.json. Only the archived youcoded-core
-# toolkit ever wrote that file, so on old installs it froze on "Update Available
-# | Run /update" — a command that no longer exists — and on new installs the
-# announcement never showed at all, because it was printed inside that branch.
+# Line 4: announcement
 CACHE_FILE="$HOME/.claude/.announcement-cache.json"
 ANNOUNCEMENT_FRAGMENT=""
 if [[ -f "$CACHE_FILE" ]] && command -v node &>/dev/null; then
@@ -253,8 +193,7 @@ try {
     const d = new Date();
     const today = d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
     if (cache.expires && cache.expires < today) process.exit(0);
-    // WHY strip (security audit SC-8): the message is remote text and is written raw to the
-    // terminal. Drop escape sequences and control characters (older caches may hold them).
+    // The message is remote text written raw to the terminal: strip escapes and control characters.
     const msg = String(cache.message)
         .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\x5c)?/g, '')
         .replace(/\x1b\[[0-?]*[ -\/]*[@-~]/g, '')
@@ -268,7 +207,6 @@ try {
 fi
 
 if [[ -n "$ANNOUNCEMENT_FRAGMENT" ]]; then
-    # Announcement fragment contains raw ANSI bytes from node — use %s
-    # (literal string) not %b (escape-interpreting) to avoid reinterpretation
+    # Raw ANSI bytes from node: %s, not %b.
     printf '%s\n' "$ANNOUNCEMENT_FRAGMENT"
 fi

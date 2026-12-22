@@ -1,8 +1,7 @@
 // settings-toggle.tsx — Settings' on/off switch, with its original `enabled`/`onToggle`/`color` signature.
 //
-// WHY its own file (2026-10-22 phone speed): it lived in SettingsPanel.tsx, and AboutPopup and BetaChannelToggle (reached
-// from the Help popup and the update panel) imported it from there, which put the whole Settings screen into the code a
-// phone downloads before anything shows. Settings now loads on its own (App.tsx, deferred screens).
+// WHY its own file: popups outside Settings use it too, and importing it from the Settings screen would put that
+// whole screen into what a phone downloads before anything shows.
 import { Toggle as UiToggle } from './ui';
 
 // Was a hand-rolled 32x16 track (green-600 on / red-600 for danger) with its own

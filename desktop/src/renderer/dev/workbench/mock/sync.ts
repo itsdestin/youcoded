@@ -67,6 +67,8 @@ export function createSyncMocks(ctx: MockContext) {
       descriptions[root] = description.trim() || null;
       return { ok: true };
     },
+    // The real one answers with the whole status, never the catch-all's `[]`.
+    enable: async (enabled: boolean) => ({ ...(await syncSpaces.status()), enabled }),
     syncNow: async () => ({ ok: true }),
     stopProject: async () => ({ ok: true }),
     removeProject: async () => ({ ok: true }),
