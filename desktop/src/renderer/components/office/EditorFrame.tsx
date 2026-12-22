@@ -162,6 +162,14 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
   closeFailedCb.current = onCloseFailed;
   const switchToCb = useRef(onSwitchTo);
   switchToCb.current = onSwitchTo;
+  const hiddenRef = useRef(hidden);
+  hiddenRef.current = hidden;
+  const copyingRef = useRef(copying);
+  copyingRef.current = copying;
+  // A background tab is display:none, and an editor loading at zero size comes back blank: its document is let go
+  // at once and opened again when the tab is shown.
+  const [parked, setParked] = useState(false);
+  useEffect(() => { if (parked && !hidden) setParked(false); }, [parked, hidden]);
   const originRef = useRef<string | null>(null);
   originRef.current = origin;
   // A restore replaced this file: until the editor reopens, nothing it sends reaches main — it
@@ -394,6 +402,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     let gone = false;
     let token: string | null = null;
     const failWith = (message: string) => { if (!gone) { setFailure(message); setPhase('failed'); } };
+    if (parked) return;
     if (!b) { failWith("Office couldn't open this file."); return; }
     b.open(file.path).then((r) => {
       if (!r.ok) { failWith(r.message); return; }
@@ -421,7 +430,7 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
       if (retry.current.timer) { clearTimeout(retry.current.timer); retry.current.timer = 0; }
       if (token) { releaseOfficeToken(token, file.path); void b.close(token).catch(() => {}); }
     };
-  }, [file.path, attempt]);
+  }, [file.path, attempt, parked]);
 
   // Registered so Done and the header Office icon can wait for the last save, and so the quit
   // prompt's Discard reaches it.
@@ -429,18 +438,38 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
     discard: () => discardRef.current(), journal: () => journalRef.current(),
   }), [file.path]);
 
-    // Restore: main replaced the file, so reopen on it from the start. Nothing unsaved is lost: the
-    // Versions window flushed before asking and stays over the editor until the restore answers.
-  // Any change the editor still reports now is the old document's, and is let go on purpose.
+  // Open the document again from the start. Anything the old editor still sends is let go on purpose.
+  const reopen = () => {
+    replacedRef.current = true;
+    discardPending();
+    markUnchanged(file.path);
+    setPhase('starting');
+    setOpened(null);
+    if (hiddenRef.current) setParked(true); else setAttempt((n) => n + 1);
+  };
+
+  // Restore: main replaced the file, so reopen on it. Nothing unsaved is lost: the Versions window flushed before
+  // asking and stays over the editor until the restore answers.
+  // `outside`: another program or the assistant wrote the file; only an untouched document follows it.
   useEffect(() => {
     const token = opened?.token;
     if (!token) return;
-    return onDocumentReplaced(token, () => {
-      // If something is unsaved anyway, this editor holds the only copy: keep it, never reload
-      // over it, and show the save-failed actions. Main refuses its saves until it reloads.
+    return onDocumentReplaced(token, (outside) => {
       const s = save.current;
       if (keptRef.current) return;
-      if (s.dirty || s.requested || s.saving || s.timer) {
+      const unsaved = !!(s.dirty || s.requested || s.saving || s.timer);
+      if (outside) {
+        // With unsaved typing nothing changes: the next save keeps their version in Versions, then writes ours
+        // (Destin's Q-6). A Save As or a copy under way needs this editor too.
+        if (unsaved || s.failed || s.saveAsUntil > Date.now() || copyingRef.current || phaseRef.current !== 'open' || replacedRef.current) return;
+        // Nothing here is unsaved, so its journal must not come back as "unsaved changes" over the new file.
+        void officeBridge()?.invoke(token, 'recovery_discard', {}).catch((cause: unknown) => reportFailure({ what: 'clear the recovery copy', cause, where: 'EditorFrame.outsideChange', show: 'log-only' }));
+        reopen();
+        return;
+      }
+      // If something is unsaved anyway, this editor holds the only copy: keep it, never reload
+      // over it, and show the save-failed actions. Main refuses its saves until it reloads.
+      if (unsaved) {
         if (s.timer) { clearTimeout(s.timer); s.timer = 0; }
         if (s.requestTimer) { clearTimeout(s.requestTimer); s.requestTimer = 0; }
         keptRef.current = true;
@@ -450,14 +479,9 @@ export const EditorFrame = forwardRef<EditorFrameHandle, EditorFrameProps>(funct
         wake();
         return;
       }
-      replacedRef.current = true;
-      discardPending();
-      markUnchanged(file.path);
-      setPhase('starting');
-      setOpened(null);
-      setAttempt((n) => n + 1);
+      reopen();
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- discardPending reads refs only
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reopen reads refs only
   }, [opened?.token, file.path]);
 
   // Comments go through this editor while it is open: a write to the file would be erased by its

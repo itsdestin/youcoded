@@ -332,16 +332,17 @@ export function showVersions(file: OfficeFile | null): void {
   set({ ...state, versionsFor: file });
 }
 
-// A restore replaced a file: main pushes office:changed {path, token} and the holder reopens. One
-// subscription fanned out by token — hidden editors hold no listener, and the path may be a link.
-const reloaders = new Map<string, Set<() => void>>();
+// A file was replaced (a restore, or a change outside Office): main pushes office:changed {path, token, outside?} and
+// the holder decides whether to reopen. One subscription fanned out by token — the path may be a link.
+type Reload = (outside: boolean) => void;
+const reloaders = new Map<string, Set<Reload>>();
 let changedSubscribed = false;
 /** Run `reload` when main replaces the file behind `token`. Returns the unsubscribe. */
-export function onDocumentReplaced(token: string, reload: () => void): () => void {
+export function onDocumentReplaced(token: string, reload: Reload): () => void {
   const office = typeof window === 'undefined' ? undefined : window.claude?.office;
   if (!changedSubscribed && office?.onChanged) {
     changedSubscribed = true;
-    office.onChanged((p) => { reloaders.get(p?.token)?.forEach((r) => r()); });
+    office.onChanged((p) => { reloaders.get(p?.token)?.forEach((r) => r(p.outside === true)); });
   }
   const group = reloaders.get(token) ?? new Set();
   group.add(reload);

@@ -958,3 +958,51 @@ describe('one tab per real file', () => {
     expect(officeDocFor(FILE.path)).not.toBeNull();
   });
 });
+
+// Design §4a: a change made outside Office reloads an untouched document. With unsaved typing nothing changes (the
+// save goes ahead and main keeps their version, Destin's Q-6).
+describe('a change made outside Office to the open file', () => {
+  function outsideBridge() {
+    let push: (p: { path: string; token: string; outside?: boolean }) => void = () => {};
+    const bridge = { ...fakeBridge(), onChanged: vi.fn((cb: typeof push) => { push = cb; return () => {}; }) };
+    (window as unknown as { claude: unknown }).claude = { office: bridge };
+    return { bridge, changed: () => act(async () => { push({ path: FILE.path, token: 't1', outside: true }); }) };
+  }
+
+  it('reloads an untouched document, dropping its journal first', async () => {
+    const { bridge, changed } = outsideBridge();
+    const { fromEditor } = await mountFrame();
+    fromEditor({ type: 'yc:office-loaded' });
+    await changed();
+    await waitFor(() => expect(bridge.open).toHaveBeenCalledTimes(2));
+    expect(bridge.close).toHaveBeenCalledWith('t1');
+    expect(bridge.invoke).toHaveBeenCalledWith('t1', 'recovery_discard', {});
+  });
+
+  it('leaves a document with unsaved typing alone, and its save still goes to the file', async () => {
+    const { bridge, changed } = outsideBridge();
+    const { fromEditor, queryByRole } = await mountFrame();
+    fromEditor({ type: 'yc:office-loaded' });
+    fromEditor({ yc: 'rpc', id: 1, cmd: 'set_document_modified', args: { modified: true } });
+    await changed();
+    fromEditor({ yc: 'rpc', id: 2, cmd: 'save_file', args: {} });
+    await settle();
+    expect(bridge.open).toHaveBeenCalledTimes(1);
+    expect(bridge.invoke).not.toHaveBeenCalledWith('t1', 'recovery_discard', {});
+    expect(bridge.invoke).toHaveBeenCalledWith('t1', 'save_file', {});
+    expect(queryByRole('alert')).toBeNull();
+  });
+
+  it('lets a background tab go at once but opens it again only when shown', async () => {
+    const { bridge, changed } = outsideBridge();
+    const { fromEditor, rerender } = await mountFrame();
+    fromEditor({ type: 'yc:office-loaded' });
+    rerender(<EditorFrame file={FILE} hidden />);
+    await changed();
+    await waitFor(() => expect(bridge.close).toHaveBeenCalledWith('t1'));
+    await settle();
+    expect(bridge.open).toHaveBeenCalledTimes(1);
+    rerender(<EditorFrame file={FILE} />);
+    await waitFor(() => expect(bridge.open).toHaveBeenCalledTimes(2));
+  });
+});

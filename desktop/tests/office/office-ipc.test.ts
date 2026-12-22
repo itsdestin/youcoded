@@ -903,6 +903,47 @@ describe('office versions and restore', () => {
     w.removeAllListeners();
   });
 
+  // Design §4a: the window is told, so an unmodified document can reload instead of showing old text.
+  describe('a change made outside Office to an open file', () => {
+    const settle = () => new Promise((r) => setTimeout(r, 1_500));
+    const told = (w: { send: ReturnType<typeof vi.fn> }) => w.send.mock.calls.filter((c) => c[0] === 'office:changed');
+
+    it('is pushed to the window, for a write in place and for a replace by rename', async () => {
+      const w = Object.assign(fakeSender(11), { send: vi.fn() });
+      const { file, token } = await openedIn(w);
+      await writeFile(file, doc('their change'));
+      await vi.waitFor(() => expect(w.send).toHaveBeenCalledWith('office:changed', { path: file, token, outside: true }), { timeout: 5_000 });
+      await call('office:invoke', w, token, 'open_file', {});
+      w.send.mockClear();
+      await writeFile(`${file}.tmp`, doc('their second change, renamed over it'));
+      await fsp.rename(`${file}.tmp`, file);
+      await vi.waitFor(() => expect(w.send).toHaveBeenCalledWith('office:changed', { path: file, token, outside: true }), { timeout: 5_000 });
+      w.removeAllListeners();
+    });
+
+    it('is not pushed for Office\'s own saves', async () => {
+      const w = Object.assign(fakeSender(12), { send: vi.fn() });
+      const { token } = await openedIn(w);
+      await saveAs(w, token, doc('mine'));
+      await saveAs(w, token, doc('mine again, longer'));
+      // settle (negative assertion): longer than the watcher's quiet period.
+      await settle();
+      expect(told(w)).toEqual([]);
+      w.removeAllListeners();
+    });
+
+    it('is not pushed once the document is closed', async () => {
+      const w = Object.assign(fakeSender(13), { send: vi.fn() });
+      const { file, token } = await openedIn(w);
+      await call('office:close', w, token);
+      await writeFile(file, doc('their change'));
+      // settle (negative assertion): longer than the watcher's quiet period.
+      await settle();
+      expect(told(w)).toEqual([]);
+      w.removeAllListeners();
+    });
+  });
+
   it('refuses to restore a file another window is editing, and changes nothing', async () => {
     const { file } = await openedIn(win1);
     const [opened] = (await call('office:versions', win1, file)) as { id: string }[];

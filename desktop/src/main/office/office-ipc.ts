@@ -10,6 +10,7 @@ import { log } from '../logger';
 import { saveEditorSettings } from './editor-settings';
 import { createOfficeCommands, OFFICE_COMMANDS, type EditorBinData } from './office-commands';
 import { grantPicked } from './office-pictures';
+import { watchOfficeFile } from './office-watch';
 import { discardRecoveryFor, keepRecoveryIn, moveRecovery, offerRecovery, pruneRecovery } from './office-recovery';
 import type { createSessions, OfficeSession } from './office-sessions';
 import type { PrintOutcome } from './office-print';
@@ -290,6 +291,12 @@ export function registerOfficeIpc(ipc: OfficeIpcMain, deps: OfficeIpcDeps): void
     const mine = opens.get(sender.id) ?? new Map<string, number>();
     opens.set(sender.id, mine);
     mine.set(session.token, (mine.get(session.token) ?? 0) + 1);
+    const { token: docToken, path: docPath } = session;
+    session.stopWatching ??= watchOfficeFile(docPath, () => {
+      void commandsFor(reg).changedOutside(docToken).then((changed) => {
+        try { if (changed) sender.send?.('office:changed', { path: docPath, token: docToken, outside: true }); } catch { /* benign: the window is going */ }
+      });
+    });
     // Recent = successfully opened, by real path. Not awaited: it must never delay an open.
     const kind = kindFor(realPath);
     if (kind) void recent.add(deps.userData, describeFile(realPath, kind, new Date())).catch((e) => log('WARN', 'Office', 'adding to Recent failed', errorKind(e)));
