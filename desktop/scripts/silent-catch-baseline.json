@@ -1168,11 +1168,17 @@
     "useBetaChannel": 1,
     "subscribeAutoInstall": 1
   },
+  "renderer/components/BuddySettings.tsx": {
+    "BuddyButton": 4
+  },
   "renderer/components/ChatView.tsx": {
     "ChatView": 1
   },
   "renderer/components/ConnectGithubModal.tsx": {
     "ConnectGithubModal": 3
+  },
+  "renderer/components/ConnectToDesktop.tsx": {
+    "ConnectToDesktopButton": 2
   },
   "renderer/components/ContentFindBar.tsx": {
     "ContentFindBar": 2
@@ -1198,7 +1204,7 @@
   "renderer/components/ModelPickerPopup.tsx": {
     "ModelPickerPopup": 3
   },
-  "renderer/components/ModelProvidersPopup.tsx": {
+  "renderer/components/ModelProviderBlocks.tsx": {
     "onBack": 1,
     "OpenRouterBlock": 2,
     "startSignIn": 1,
@@ -1236,13 +1242,6 @@
     "SessionStrip": 4,
     "resolveAndRoute": 1
   },
-  "renderer/components/SettingsPanel.tsx": {
-    "SoundCategorySection": 1,
-    "SoundButton": 2,
-    "BuddyButton": 4,
-    "ConnectToDesktopButton": 2,
-    "DesktopSettings": 4
-  },
   "renderer/components/SettingsRepairNotice.tsx": {
     "SettingsRepairNotice": 1
   },
@@ -1252,13 +1251,23 @@
     "ProviderSignInCard": 1,
     "ClaudeConnectionNotice": 1
   },
+  "renderer/components/SoundSettings.tsx": {
+    "SoundCategorySection": 1,
+    "SoundButton": 2
+  },
   "renderer/components/StatusBar.tsx": {
     "loadVisibility": 1,
     "saveVisibility": 1
   },
+  "renderer/components/SyncAdditionalBackups.tsx": {
+    "useBackupActions": 1
+  },
+  "renderer/components/SyncMainBackup.tsx": {
+    "useMainBackup": 3
+  },
   "renderer/components/SyncPanel.tsx": {
     "SyncSection": 1,
-    "SyncPopup": 6
+    "SyncPopup": 2
   },
   "renderer/components/SyncSetupWizard.tsx": {
     "PrereqCheckStep": 1
@@ -1272,9 +1281,6 @@
   },
   "renderer/components/UpdatePanel.tsx": {
     "UpdatePanel": 1
-  },
-  "renderer/components/android-settings-data.ts": {
-    "useAndroidSettingsData": 1
   },
   "renderer/components/artifact-views/ActiveArtifactView.tsx": {
     "<top-level>": 3
@@ -1321,7 +1327,7 @@
   "renderer/components/deferred-screen.tsx": {
     "preload": 1
   },
-  "renderer/components/development/ContributionDesign.tsx": {
+  "renderer/components/development/ContributePopup.tsx": {
     "read": 1,
     "dismiss": 1,
     "openProject": 1
@@ -1428,6 +1434,12 @@
   "renderer/components/tool-views/ToolBody.tsx": {
     "handle": 1
   },
+  "renderer/components/use-phone-about.ts": {
+    "usePhoneAbout": 1
+  },
+  "renderer/components/use-remote-access.tsx": {
+    "useRemoteAccess": 4
+  },
   "renderer/dev/workbench/CompareView.tsx": {
     "writePicks": 1
   },
@@ -1484,7 +1496,7 @@
     "useRemoteWatch": 2
   },
   "renderer/hooks/useSessionDefaults.ts": {
-    "useSessionDefaults": 1
+    "useEditableSessionDefaults": 1
   },
   "renderer/hooks/useSessionMeta.ts": {
     "useSessionMeta": 6

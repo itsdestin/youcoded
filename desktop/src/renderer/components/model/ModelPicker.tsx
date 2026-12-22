@@ -233,7 +233,7 @@ function StarGlyph({ filled }: { filled: boolean }) {
 }
 
 // The trigger glyph. Deliberately the SAME stacked-layers shape the app uses
-// for Settings → Model Providers (ModelProvidersPopup.tsx:60-63) — which is
+// for Settings → Model Providers (ModelProviderBlocks.tsx:60-63) — which is
 // exactly where this picker's "Manage models…" footer sends you, so the icon
 // and the destination agree. Chosen from five drafts, 2026-07-30.
 // Matches the project picker's folder glyph spec (FolderSwitcher.tsx:186):

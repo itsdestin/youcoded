@@ -504,7 +504,7 @@ describe('Backup & sync — a partial status must not crash the app', () => {
 // Regression test for the Settings → "Backup & sync" row freezing on the
 // warnings it read at APP LAUNCH (reported by Destin 2026-07-26).
 //
-// The row lives in SyncSection, which mounts with the app — DesktopSettings
+// The row lives in SyncSection, which mounts with the app — SettingsBody
 // renders unconditionally inside the always-mounted, translate-hidden settings
 // drawer — and fetches getSyncStatus() exactly once, 350ms in. That fetch lands
 // ~35s BEFORE SyncService.runHealthCheck() finishes rewriting

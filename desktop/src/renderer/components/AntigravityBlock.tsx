@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { ProviderRow, signInNotice } from './ModelProvidersPopup';
+import { ProviderRow, signInNotice } from './ModelProviderBlocks';
 import { AGY_ACCOUNT_EVENT } from './SignInNotices';
 import { Button, Dialog } from './ui';
 import BrailleSpinner from './BrailleSpinner';
@@ -17,7 +17,7 @@ import type { AgyUsage } from '../../shared/agy-usage';
 import { agyUsageEpoch, getAgyUsageHeld, noteAgyReading, subscribeAgyUsageHeld } from '../state/agy-usage-held';
 
 // The Antigravity card on Settings → Cloud providers: the same row, words and shared sign-in flow as the Claude Code and ChatGPT cards.
-// WHY its own file: ModelProvidersPopup.tsx is long already; the row and the notice are imported from it, so the cards cannot drift.
+// WHY its own file: ModelProviderBlocks.tsx is long already; the row and the notice are imported from it, so the cards cannot drift.
 
 const api = (): {
   status: (opts?: { refresh?: boolean }) => Promise<AgyAccountStatus>;

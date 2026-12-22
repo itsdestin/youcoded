@@ -40,7 +40,7 @@ vi.mock('../src/renderer/components/TerminalView', async (importOriginal) => {
 vi.mock('../src/renderer/components/SettingsPanel', async (importOriginal) => (await import('./helpers/busy-app-probes')).countedModule(await importOriginal<any>(), { default: 'SettingsPanel' }));
 vi.mock('../src/renderer/components/CommandDrawer', async (importOriginal) => (await import('./helpers/busy-app-probes')).countedModule(await importOriginal<any>(), { default: 'CommandDrawer' }));
 vi.mock('../src/renderer/components/SkillCard', async (importOriginal) => (await import('./helpers/busy-app-probes')).countedModule(await importOriginal<any>(), { default: 'SkillCard' }));
-vi.mock('../src/renderer/components/development/ReportDesign', async (importOriginal) => (await import('./helpers/busy-app-probes')).countedModule(await importOriginal<any>(), { ReportDesign: 'ReportDesign' }));
+vi.mock('../src/renderer/components/development/BugReportPopup', async (importOriginal) => (await import('./helpers/busy-app-probes')).countedModule(await importOriginal<any>(), { BugReportPopup: 'BugReportPopup' }));
 vi.mock('../src/renderer/components/SessionStrip', async (importOriginal) => (await import('./helpers/busy-app-probes')).countedModule(await importOriginal<any>(), { default: 'SessionStrip' }));
 vi.mock('../src/renderer/components/HeaderBar', async (importOriginal) => (await import('./helpers/busy-app-probes')).countedModule(await importOriginal<any>(), { default: 'HeaderBar' }));
 vi.mock('../src/renderer/components/StatusBar', async (importOriginal) => (await import('./helpers/busy-app-probes')).countedModule(await importOriginal<any>(), { default: 'StatusBar' }));
@@ -83,7 +83,21 @@ const WORDS = 40;
 // loaded machine, and over the 30 s test budget on the Windows runner if the
 // first test paid it. Paid once here instead (test-suite-hygiene.md).
 const WARM_IMPORT_BUDGET_MS = 120_000;
-beforeAll(async () => { await import('../src/renderer/App'); }, WARM_IMPORT_BUDGET_MS);
+// WHY the screens too: App loads these apart from itself. One arriving in real time, partway through opening the tabs or
+// a measurement, adds its listeners and renders to whatever was being counted.
+beforeAll(async () => {
+  await import('../src/renderer/App');
+  await Promise.all([
+    import('../src/renderer/components/SettingsPanel'),
+    import('../src/renderer/components/ResumeBrowser'),
+    import('../src/renderer/components/project-view/ProjectView'),
+    import('../src/renderer/components/pages/PagesView'),
+    import('../src/renderer/components/pages/PageHost'),
+    import('../src/renderer/components/game/GamePanel'),
+    import('../src/renderer/components/marketplace/MarketplaceScreen'),
+    import('../src/renderer/components/library/LibraryScreen'),
+  ]);
+}, WARM_IMPORT_BUDGET_MS);
 
 let app: BusyApp;
 beforeEach(async () => {
@@ -262,7 +276,7 @@ describe('eight tabs open: switching tabs', () => {
 describe('eight tabs open: one plain switch', () => {
   const SWITCH = {
     /** Everything that is closed: nothing of it is rebuilt by a switch. */
-    closed: ['SettingsPanel', 'ReportDesign', 'CommandDrawer', 'SkillCard', 'Dialog(closed)'],
+    closed: ['SettingsPanel', 'BugReportPopup', 'CommandDrawer', 'SkillCard', 'Dialog(closed)'],
     /** What a switch genuinely changes, each at the count it costs today (2026-10-05). These
      *  were already met before the fix: they are a ratchet, so a new re-render has to be argued for. */
     shell: 2,         // the selection, plus the provider-type hook settling on the new session
@@ -285,11 +299,11 @@ describe('eight tabs open: one plain switch', () => {
     reads: { getComputedStyle: 0, getBoundingClientRect: 0 },
   };
 
-  // Met by: memoWhileClosed on SettingsPanel, CommandDrawer, ReportDesign, FirstTimeWarning,
+  // Met by: memoWhileClosed on SettingsPanel, CommandDrawer, BugReportPopup, FirstTimeWarning,
   // ResumeBrowser, CloseSessionPrompt, PreferencesPopup, ModelPickerPopup, OpenTasksPopup and
   // UnsavedBeforeQuit; and SessionStrip's cached room (no getComputedStyle on a switch, no
   // repack per ResizeObserver re-subscription).
-  // Before (master): per switch SettingsPanel 2, ReportDesign 2, CommandDrawer 2, SkillCard 18,
+  // Before (master): per switch SettingsPanel 2, BugReportPopup 2, CommandDrawer 2, SkillCard 18,
   // closed Dialogs 28, and 1 getComputedStyle on the strip. Now: 0 of each.
   it('rebuilds nothing that is closed and reads no layout in the strip', async () => {
     const [first, second] = app.sessionIds;

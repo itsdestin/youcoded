@@ -83,10 +83,7 @@ function canPublish(theme: LoadedTheme): boolean {
   return theme.source === 'user';
 }
 
-// WHY: `onShowInfo` was lifted to the Dialog owner (SettingsPanel ThemeButton)
-// in D1 — the owner renders the (i) button into the header via `headerActions`.
-// ThemeScreen only reads the boolean; it never needs to flip it. Removing the
-// unused prop + `InfoIconButton` import found by the 2026-08-06 sweep.
+// `showInfo` is owned by the Dialog that wraps this screen (AppearanceSettings): it renders the (i) button.
 export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpenMarketplace, onPublishTheme, showInfo }: Props) {
   // Always mounted when open (parent conditionally renders) — so open=true is correct here.
   useEscClose(true, onClose);

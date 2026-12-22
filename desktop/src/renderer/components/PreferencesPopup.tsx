@@ -11,7 +11,7 @@ import { Button, CARD_LEVEL_1, Dialog, Toggle, TextInput, Textarea, LoadingState
 // ~/.claude/settings.json via the settings:* IPC bridge.
 // Opens from:
 //   • Typing /config in chat view (SlashCommandDispatcher)
-//   • "Claude Code preferences" button in SettingsPanel
+//   • "Claude Code preferences" button in Assistant settings
 // In terminal view, /config passes through to the PTY instead (see dispatcher).
 //
 // Scope: the most-used ~5 options. "Advanced" button at the bottom switches

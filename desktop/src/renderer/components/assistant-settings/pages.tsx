@@ -10,7 +10,7 @@ import type { ExplainerSection } from '../SettingsExplainer';
 import {
   ClaudeCodeBlock, ChatGptBlock, OpenRouterBlock, LocalModelsBlock, SearchProvidersBlock,
   LOCAL_MODELS_INFO,
-} from '../ModelProvidersPopup';
+} from '../ModelProviderBlocks';
 import { AntigravityBlock } from '../AntigravityBlock';
 import { useAgySetUp } from '../../hooks/useAgySetUp';
 import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissionsSection';
@@ -385,9 +385,7 @@ export const PAGES: PageDef[] = [
     label: 'Cloud providers',
     needsNative: true,
     icon: <Icon><path d="M7 18a4 4 0 0 1-.6-7.95A6 6 0 0 1 18 8.5a3.5 3.5 0 0 1-.5 7H7z" /></Icon>,
-    // The three cards stacked as the Model Providers popup stacked them (P-5
-    // note: "similar to the current page"), then your own API keys straight
-    // below, with no heading of their own (Destin, 2026-10-21).
+    // The three cards stacked, then your own API keys straight below, with no heading of their own.
     render: (ctx) => (
       // data-guide-anchor: the first-run tour's "models and providers" stop
       // rings the whole page — every way to be answered, not just API keys.

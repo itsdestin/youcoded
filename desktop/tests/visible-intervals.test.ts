@@ -30,7 +30,7 @@ const ALLOWLIST: Record<string, string> = {
   'components/read-aloud/ReadAloudChip.tsx': 'workbench-only photo helper (card #267): polls for at most 10s, and only with ?readAloudDemo=1; the real reading uses no timer',
   'components/guide/GuideRing.tsx': '250ms anchor re-measure while a first-run tour ring is shown',
   'components/guide/GuideTour.tsx': '300ms anchor-presence check while a first-run tour is running',
-  'components/LocalModelsSection.tsx': '2s settings re-read while a local-model dialog is open',
+  'components/LocalModelSettingsDialog.tsx': '2s settings re-read while a local-model dialog is open',
   'components/ThinkingIndicator.tsx': 'word rotation (2.5s), retry countdown (1s) and prefill tick (250ms), each only while a reply is in flight',
   'hooks/usePlanMenu.ts': "500ms plan-menu re-read only while a plan-approval card is on screen; its \"can't read the options\" fallback is time-based and a static terminal sends no updates",
   'hooks/useVoiceInput.ts': '500ms seconds counter only while the microphone is listening',

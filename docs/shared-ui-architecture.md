@@ -61,7 +61,7 @@ All popups, modals, drawers, and floating menus share a single set of theme-driv
 | L0 | Content | — | — | App chrome (chat, header, input, status) |
 | L1 | Drawer | 40 | 50 | SettingsPanel, CommandDrawer, ResumeBrowser |
 | L2 | Popup | 60 | 61 | PreferencesPopup, ModelPickerPopup, ShareSheet, ThemeShareSheet, StatusBar WidgetConfigPopup, ShortcutsPopup |
-| L3 | Critical | 70 | 71 | Destructive confirmations (DiscardConfirmDialog, DonateConfirm, ProjectView delete, ModelProvidersPopup, SyncPanel, ModelPickerPopup) |
+| L3 | Critical | 70 | 71 | Destructive confirmations (DiscardConfirmDialog, DonateConfirm, ProjectView delete, ModelProviderBlocks, SyncPanel, ModelPickerPopup) |
 | L4 | System | 100 | 100 | Toasts, always-visible indicators |
 
 **A popup over a popup** (same layer) is lifted 2 per depth (`useOverlayDepth` / `stackLift` in `Overlay.tsx`, capped at 4 so it never reaches the next layer): its scrim then sits above the popup beneath, so the blur and dim cover it too (final-review#CT-8). `Dialog` does this for its scrim and panel; a bare `<Scrim>` registers its own depth. Pinned by `tests/dialog-shell.test.tsx`.

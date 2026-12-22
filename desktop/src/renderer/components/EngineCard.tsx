@@ -17,8 +17,7 @@
 // the folder.
 import { useEffect, useRef, useState } from 'react';
 import { AnchorTip, Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, ErrorState, FieldError, FoldRow, Pill, SettingRow, TextInput, Toggle } from './ui';
-import { BugReportPopup } from './development/BugReportPopup';
-import type { ReportContext } from './development/ReportDesign';
+import { BugReportPopup, type ReportContext } from './development/BugReportPopup';
 import type { BackendOption, EnginePrereqs, EngineSpeedSettings } from '../../shared/engine-types';
 // WHY imported rather than defined here: this card is no longer the only place a
 // rejected bridge call reaches the user — the model settings dialog and “Add

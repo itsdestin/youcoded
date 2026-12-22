@@ -56,7 +56,7 @@ export default function PerformanceButton() {
           SettingsPanel's outer wrapper has a transform/filter that creates a
           containing block for position:fixed descendants — without the portal,
           the popup would center inside the panel instead of the viewport. Same pattern as
-          ThemeButton, SoundButton, RemoteButton. */}
+          ThemeButton, SoundButton. */}
       {open && createPortal(
         <PerformancePopup
           onClose={() => setOpen(false)}

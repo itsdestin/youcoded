@@ -14,8 +14,7 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import PreviewTimeline from './PreviewTimeline';
 import { ErrorState } from './ui/states';
-import { BugReportPopup } from './development/BugReportPopup';
-import type { ReportContext } from './development/ReportDesign';
+import { BugReportPopup, type ReportContext } from './development/BugReportPopup';
 import { chatReducer } from '../state/chat-reducer';
 import { useEntryFolding } from '../hooks/use-entry-folding';
 import type { ChatAction, ChatState } from '../state/chat-types';

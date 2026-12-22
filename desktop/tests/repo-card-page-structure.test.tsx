@@ -12,7 +12,7 @@
 import React, { useRef } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, screen, waitFor, fireEvent } from '@testing-library/react';
-import { RepoCard } from '../src/renderer/components/LocalModelsSection';
+import { RepoCard } from '../src/renderer/components/LocalModelBrowser';
 import type { FitEstimate } from '../src/shared/model-manager-types';
 
 const FIT: FitEstimate = {

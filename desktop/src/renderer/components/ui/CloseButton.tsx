@@ -4,10 +4,7 @@ import { Button, type ButtonVariant } from './Button';
 /**
  * The popup ✕ (change 41, §1.8).
  *
- * The same `w-7 h-7 rounded-sm hover:bg-inset` + copy-pasted SVG was duplicated
- * across at least 8 files (AccountSection, ModelPickerPopup x2, PreferencesPopup,
- * AboutPopup, ModelProvidersPopup x2, ContextPopup, PerformancePopup). This is
- * that button, once, on the approved Button icon+ghost recipe.
+ * One button for every popup's ✕, on the approved Button icon+ghost recipe.
  *
  * Documented exception: the terminal scroll buttons keep w-10 h-10 via className.
  */

@@ -28,7 +28,7 @@ vi.mock('../src/renderer/hooks/use-provider-type', async (importOriginal) => {
 });
 
 import { useModelProviderType, resolveProviderType, invalidateProviderTypeCache } from '../src/renderer/hooks/use-provider-type';
-import { ChatGptBlock } from '../src/renderer/components/ModelProvidersPopup';
+import { ChatGptBlock } from '../src/renderer/components/ModelProviderBlocks';
 import ProvidersSection from '../src/renderer/components/ProvidersSection';
 
 const invalidateSpy = invalidateProviderTypeCache as unknown as ReturnType<typeof vi.fn>;

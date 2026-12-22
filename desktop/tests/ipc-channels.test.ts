@@ -1814,7 +1814,7 @@ describe('claude-code:status channel parity', () => {
     // come back is a sign-in reader pointed at it.
     for (const f of [
       ['src', 'renderer', 'components', 'model', 'availability.ts'],
-      ['src', 'renderer', 'components', 'ModelProvidersPopup.tsx'],
+      ['src', 'renderer', 'components', 'ModelProviderBlocks.tsx'],
     ]) {
       // The bridge ACCESS, not the word — both files name the old signal in
       // their comments so the next reader knows why it went.

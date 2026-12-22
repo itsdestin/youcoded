@@ -23,7 +23,7 @@ import '@testing-library/jest-dom/vitest';
 import { PlanWindows, windowLengthLabel, windowBarLabel } from '../src/renderer/components/plan-windows';
 import StatusBar from '../src/renderer/components/StatusBar';
 import UsageCard from '../src/renderer/components/UsageCard';
-import { ChatGptBlock } from '../src/renderer/components/ModelProvidersPopup';
+import { ChatGptBlock } from '../src/renderer/components/ModelProviderBlocks';
 import { makeStoreWrapper } from './helpers/chat-store-harness';
 import type { UsageSnapshot } from '../src/renderer/state/chat-types';
 

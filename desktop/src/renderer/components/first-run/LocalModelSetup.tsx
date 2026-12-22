@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CuratedModel, DownloadProgress, FitEstimate, QuantOption } from '../../../shared/model-manager-types';
-import { LocalModelBrowser, RepoCard } from '../LocalModelsSection';
+import { LocalModelBrowser, RepoCard } from '../LocalModelBrowser';
 import { Button, LoadingState, SectionLabel } from '../ui';
 import { LocalAppConnect } from './LocalAppConnect';
 

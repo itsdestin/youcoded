@@ -21,7 +21,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import { BuddyButton } from '../src/renderer/components/SettingsPanel';
+import BuddyButton from '../src/renderer/components/BuddySettings';
 
 // jsdom in this suite ships no localStorage (same gap buddy-boot.test.ts
 // documents), and the buddy switch persists through it.

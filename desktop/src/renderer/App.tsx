@@ -2524,12 +2524,11 @@ function AppInner() {
             notSent: (cmd) => setToast(`${cmd} wasn't sent: this chat's message box isn't on screen. Open the chat and try again.`),
           });
         }}
-        hasActiveSession={!!sessionId}
         // Settings → Specialists needs the chat's folder to list that project's own specialists.
         activeSessionCwd={sessionId ? artifactState.sessionCwd[sessionId] : undefined}
         onOpenThemeMarketplace={() => { setSettingsOpen(false); openMarketplace('themes'); }}
         onPublishTheme={(slug) => { setSettingsOpen(false); setPublishThemeSlug(slug); }}
-        // Model Providers popup → Claude Code section → opens the /config prefs popup.
+        // Assistant settings → Claude Code → opens the /config prefs popup.
         onOpenClaudePreferences={() => { setSettingsOpen(false); setPreferencesOpen(true); }}
         syncAutoOpen={syncAutoOpen}
         onSyncAutoOpenHandled={() => setSyncAutoOpen(false)}

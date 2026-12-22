@@ -30,8 +30,7 @@ import { OfficeRecoverOffer } from './OfficeRecoverOffer';
 import { EditorFrame, stripExt } from './EditorFrame';
 import type { EditorFrameHandle } from './EditorFrame';
 import { ScreenMark } from '../../shoot-mode';
-import { BugReportPopup } from '../development/BugReportPopup';
-import type { ReportContext } from '../development/ReportDesign';
+import { BugReportPopup, type ReportContext } from '../development/BugReportPopup';
 import { Tooltip } from '../ui';
 
 function officeBridge(): OfficeBridge | undefined {

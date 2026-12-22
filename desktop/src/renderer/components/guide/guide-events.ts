@@ -4,7 +4,7 @@
 // the settings drawer's dialogs (Assistant settings, Appearance, Help) that
 // their props cannot express: each keeps its own `open` state and nothing
 // above it can close it. Threading a reset prop through SettingsPanel and
-// DesktopSettings to three rows was the alternative; a window event that each
+// SettingsBody to three rows was the alternative; a window event that each
 // dialog listens for is two lines per dialog and no plumbing.
 //
 // WHY a DOM event and not the tips' external store: nobody reads this state,
