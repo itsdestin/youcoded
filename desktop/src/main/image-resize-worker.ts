@@ -1,6 +1,7 @@
 // Shrinks one picture per worker thread, so a big decode never blocks the main thread. Pure JS: nativeImage is
 // unavailable off the main thread and a native library would need an install script. No project imports.
 import { parentPort, workerData, isMainThread } from 'worker_threads';
+import * as os from 'os';
 import { PNG } from 'pngjs';
 import * as jpeg from 'jpeg-js';
 
@@ -10,6 +11,12 @@ export interface Decoded { data: Uint8Array; width: number; height: number }
  *  never invents a cause. */
 export type ResizeReply = { ok: true; bytes: Uint8Array } | { ok: false; reason: 'undecodable' | 'failed' };
 
+/** jpeg-js needs up to 900 MB to open a 50 MP phone photo. Allowed only on a computer with memory to spare:
+ *  the phone app runs this same code, where that much could get the whole app closed. */
+export function jpegMemoryCapMB(onComputer = !!process.versions.electron, totalBytes = os.totalmem()): number {
+  return onComputer && totalBytes >= 7 * 1024 ** 3 ? 1024 : 512; // an "8 GB" computer reports a little under 8
+}
+
 /** PNG or JPEG to RGBA; anything else is null. A decode failure THROWS. */
 export function decodeImage(bytes: Buffer): Decoded | null {
   if (bytes.length >= 8 && bytes.readUInt32BE(0) === 0x89504e47) {
@@ -17,7 +24,7 @@ export function decodeImage(bytes: Buffer): Decoded | null {
     return { data: new Uint8Array(png.data.buffer, png.data.byteOffset, png.data.byteLength), width: png.width, height: png.height };
   }
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xd8) {
-    const out = jpeg.decode(bytes, { useTArray: true, maxResolutionInMP: 80, maxMemoryUsageInMB: 512 });
+    const out = jpeg.decode(bytes, { useTArray: true, maxResolutionInMP: 80, maxMemoryUsageInMB: jpegMemoryCapMB() });
     return { data: out.data, width: out.width, height: out.height };
   }
   return null;
