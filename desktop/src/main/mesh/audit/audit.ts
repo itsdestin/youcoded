@@ -109,15 +109,9 @@ async function wholeLines(file: string): Promise<number> {
   try { const fh = await fsp.open(file, 'r'); try { for await (const chunk of fh.createReadStream({ autoClose: false })) for (const b of chunk as Buffer) if (b === 10) n++; } finally { await fh.close(); } } catch (e) { if (isGone(e)) return 0; throw e; }
   return n;
 }
-/**
- * The chat's REAL main version, as the running app last noted it (`<mesh>/main-versions.json`: chat -> version id, written by the service). WHY (review round 2): the audit reads only the store and cannot run the control rules, so it
- * used to call the version with the most lines "main", which can be a version the chat moved away from. Absent, unreadable or naming a version this store lacks: the longest version, as before.
- */
-async function readMains(meshDir: string): Promise<Map<string, string>> {
-  try { const j = JSON.parse(await fsp.readFile(nodePath.join(meshDir, 'main-versions.json'), 'utf8')) as { chats?: Record<string, unknown> }; return new Map(Object.entries(j.chats ?? {}).filter((e): e is [string, string] => typeof e[1] === 'string')); }
-  catch { return new Map(); /* benign: no note yet (the app never ran this build, or it is mid-write): the older rule applies */ }
-}
-const mainOf = (c: AuditChat, mains: Map<string, string>): AuditVersion => { const named = c.versions.find((v) => v.version === mains.get(c.chat)); if (named) return named; let m = c.versions[0]; for (const v of c.versions) if (v.lines > m.lines || (v.lines === m.lines && v.version < m.version)) m = v; return m; };
+/** The version the file check and queued count treat as the chat's main: the one with the most lines. WHY a guess: this tool reads only the store and cannot run the
+ *  control rules, so after a move it can name a version the chat moved away from; a difference it reports then needs a second look. */
+const mainOf = (c: AuditChat): AuditVersion => { let m = c.versions[0]; for (const v of c.versions) if (v.lines > m.lines || (v.lines === m.lines && v.version < m.version)) m = v; return m; };
 
 /** Every transcript file of `chat` on this device: `<root>/<project folder>/<id>.jsonl`, plus the file a placement put it under as a fresh id (placed/*.json names it). Read only. */
 async function chatFiles(meshDir: string, roots: string[], chat: string, placed: Array<{ chat: string; dest: string }>): Promise<string[]> {
@@ -136,12 +130,11 @@ async function addDisk(meshDir: string, roots: string[], chats: AuditChat[]): Pr
     try { const j = JSON.parse(await fsp.readFile(nodePath.join(meshDir, 'placed', n), 'utf8')) as { chat?: unknown; dest?: unknown }; if (typeof j.chat === 'string' && typeof j.dest === 'string') placed.push({ chat: j.chat, dest: j.dest }); }
     catch { /* benign: an unreadable placement note only means one file is not looked at; the chat's own file still is */ }
   }
-  const mains = await readMains(meshDir);
   for (const c of chats) {
     const files = await chatFiles(meshDir, roots, c.chat, placed);
     if (files.length === 0) continue;   // this device holds no transcript file for the chat (a device that only watches it): nothing to compare
     let lines = 0; for (const f of files) lines = Math.max(lines, await wholeLines(f));
-    const main = mainOf(c, mains);
+    const main = mainOf(c);
     // WHY messages, not lines (run 14): one trailing bookkeeping line (cost-state, last-prompt) differed between devices and flipped sides after a restart, though no message was missing
     let messages = 0; for (const f of files) messages = Math.max(messages, await messageLinesOf(f));
     // WHY the main line's messages, not the most any version holds (run 18): a stopped prompt's cut-off turn is kept in the store as an older version with more messages and fewer lines; the app's file (the main line, whole) was reported behind it
@@ -184,7 +177,7 @@ async function auditChats(meshDir: string, tmp: string, attempts: number, notes:
     }
     const out = [...byChat.values()].sort((a, b) => (a.chat < b.chat ? -1 : a.chat > b.chat ? 1 : 0));
     // WHY (review of run 14): a message typed while Claude was working is stored as an attachment line the conversation count leaves out; the file side counts it, so the store side must too, or the audit cries wolf the other way
-    if (withQueued) { const mains = await readMains(meshDir); for (const c of out) { const main = mainOf(c, mains); if (main && !main.unstable) c.queued = await queuedPromptsInStore(store, Buffer.from(main.version, 'hex'), main.lines).catch(() => 0 /* benign: unreadable lines claim nothing */); } }
+    if (withQueued) { for (const c of out) { const main = mainOf(c); if (main && !main.unstable) c.queued = await queuedPromptsInStore(store, Buffer.from(main.version, 'hex'), main.lines).catch(() => 0 /* benign: unreadable lines claim nothing */); } }
     for (const c of out) { c.versions.sort((a, b) => (a.version < b.version ? -1 : 1)); c.chain = sha(c.versions.map((v) => `${v.version}:${v.lines}:${v.head}:${v.damaged ?? ''}`).join('\n')); }
     return out;
   } finally { await store.close(); }

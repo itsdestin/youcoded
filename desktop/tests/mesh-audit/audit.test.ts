@@ -115,23 +115,6 @@ describe('mesh audit', () => {
     expect(y.chats[0].disk).toMatchObject({ messages: 5, mainMessages: 5 });
     expect(diffAudits(await audit(a.mesh), y).differences.map((d) => d.kind)).not.toContain('disk-behind');
   });
-  // review round 2: the audit used to call the version with the most lines "main"; the app notes the real one (main-versions.json) and the audit uses it for the file check AND the queued count
-  it('with the app\'s note of the chat\'s real main version, a main line that is itself short is still detected, and the queued count comes from that same version', async () => {
-    const a = await device({}); const b = await device({}, true);
-    const store = b.store!; const longer = Buffer.from('bb01', 'hex'); const real = Buffer.from('bb02', 'hex');
-    const book = (n: number): Buffer[] => Array.from({ length: n }, (_, i) => Buffer.from(`{"type":"cost-state","x":${i}}\n`));
-    await store.registerVersion(longer, { chatId: 'claude-code:c1', runtime: 'claude-code' });
-    expect(await store.append(longer, 0, 0, [...lines('claude-code:c1', 5), ...book(4)])).toBe('ok');       // most lines (9), 5 messages: NOT the chat's main
-    await store.registerVersion(real, { chatId: 'claude-code:c1', runtime: 'claude-code' });
-    expect(await store.append(real, 0, 0, lines('claude-code:c1', 6))).toBe('ok');                          // the chat's real main: 6 lines, 6 messages
-    await store.close();
-    fs.writeFileSync(path.join(b.mesh, 'main-versions.json'), JSON.stringify({ format: 1, chats: { 'claude-code:c1': real.toString('hex') } }));
-    const roots = tmp('audit-roots-'); const proj = path.join(roots, 'proj'); fs.mkdirSync(proj);
-    fs.writeFileSync(path.join(proj, 'c1.jsonl'), Buffer.concat(lines('claude-code:c1', 5)));                  // the app's file holds 5 of the main line's 6 messages
-    const y = await audit(b.mesh, { chatRoots: [roots] });
-    expect(y.chats[0].disk).toMatchObject({ messages: 5, mainMessages: 6, mainLines: 6 });
-    expect(diffAudits(await audit(a.mesh), y).differences.map((d) => d.kind)).toContain('disk-behind');
-  });
   it('two devices holding the same chats give an empty diff, and the audit holds no chat text', async () => {
     const a = await device({ 'claude-code:c1': 3, 'claude-code:c2': 2 }); const b = await device({ 'claude-code:c1': 3, 'claude-code:c2': 2 });
     const [x, y] = [await audit(a.mesh), await audit(b.mesh)];
