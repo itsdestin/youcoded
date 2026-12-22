@@ -9,6 +9,7 @@ export function normalizeSpendPause(value: unknown): number | null {
 
 /** What someone typed ("2", "$0.50", ".5"), or null when it is not a usable amount. */
 export function parseSpendPause(raw: string): number | null {
-  const m = /^\$?\s*(\d+(?:\.\d{0,2})?|\.\d{1,2})$/.exec(raw.trim());
-  return m ? normalizeSpendPause(Number(m[1])) : null;
+  // Thousands commas are accepted: the rejection message itself writes "10,000".
+  const m = /^\$?\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{0,2})?|\.\d{1,2})$/.exec(raw.trim());
+  return m ? normalizeSpendPause(Number(m[1].replace(/,/g, ''))) : null;
 }

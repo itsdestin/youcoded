@@ -38,7 +38,7 @@ export default function SpendPauseRow({ choice, avail }: { choice: ModelChoice; 
     return true;
   };
   const unpriced = saved === null ? null : unpricedDefault(choice, avail);
-  return <FieldRow title="Spending pause" hint="Pause after spending about this much in one reply. The amount is an estimate checked between steps, so a reply can go somewhat over. Local models, ChatGPT-plan models and Claude Code chats never pause.">
+  return <FieldRow title="Spending pause" hint="Pause after spending about this much in one reply, helpers included. It's an estimate checked between steps, so a reply can go over. Only pay-per-use models are counted, never Claude Code chats.">
     <TypeableSelect aria-label="Spending pause" placeholder="Off" options={OPTIONS} value={saved === null ? '' : dollars(saved)} onCommit={commit} disabled={disabled} />
     {loading && <p className="text-3xs text-fg-muted">Loading…</p>}
     {unpriced && <p className="text-3xs text-fg-muted">{unpriced} has no published price, so its spending can't be estimated and it won't pause.</p>}

@@ -92,6 +92,19 @@ describe('spending pause', () => {
     expect(done.usage.spendPausedUsd).toBeCloseTo(2.2, 6);
   });
 
+  it('a free or local chat still pauses on a paid helper: that money is real', async () => {
+    let s!: HarnessSession;
+    const task = fakeTool('Read', { onExecute: () => {
+      s.emitSubagentUsage({ model: 'helper', parentAgentToolUseId: 'c1', agentId: 'h1',
+        usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 2, free: false } });
+      return { text: 'helper done' };
+    } });
+    const made = session({ spendPause: () => 1, tools: [task], pricing: null, free: true });
+    s = made.s;
+    await s.send('go');
+    expect(endings(made.events)[0].usage.spendPausedUsd).toBeCloseTo(2, 6);
+  });
+
   it('a helper that finishes between replies is not charged to the next one', async () => {
     const { s, events } = session({ spendPause: () => 1 });
     s.emitSubagentUsage({ model: 'helper', parentAgentToolUseId: 'c0', agentId: 'h0',
@@ -113,7 +126,8 @@ describe('spending pause', () => {
 
   it('accepts only whole-cent amounts from 0.01 to 10,000', () => {
     expect([parseSpendPause('2'), parseSpendPause('$0.50'), parseSpendPause(' $ .5 ')]).toEqual([2, 0.5, 0.5]);
-    for (const bad of ['0', '-1', '1.005', 'two', '', '$', '10000.01', '1e3']) expect(parseSpendPause(bad)).toBeNull();
+    expect([parseSpendPause('10,000'), parseSpendPause('$1,000.50')]).toEqual([10000, 1000.5]);
+    for (const bad of ['1,00', ',5', '10,001', '0', '-1', '1.005', 'two', '', '$', '10000.01', '1e3']) expect(parseSpendPause(bad)).toBeNull();
     for (const bad of [null, '2', 0, NaN, Infinity, 0.001]) expect(normalizeSpendPause(bad)).toBeNull();
   });
 });
