@@ -71,6 +71,8 @@ export const runsWithoutConnection = (raw: string, hasFigures: () => boolean = (
   return SCREEN_ONLY.has(command) && (!USAGE_CARD.has(command) || hasFigures());
 };
 const USAGE_CARD: ReadonlySet<string> = new Set(['/cost', '/usage']);
+/** The commands the switch below carries out itself. */
+const BUILT_INS: ReadonlySet<string> = new Set([...SCREEN_ONLY, '/compact', '/clear', '/reset', '/new']);
 
 /** Route a slash command. */
 export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
@@ -96,6 +98,11 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
   if (cmd.includes('/', 1)) {
     return { handled: false };
   }
+
+  // A built-in command is one only when a space, or nothing, follows it: "/clear" on its own line above more text is a
+  // message, and running it would throw the rest away. A skill takes the following lines as its arguments (default).
+  const ownLine = spaceIdx !== -1 && trimmed[spaceIdx] !== ' ';
+  if (ownLine && BUILT_INS.has(cmd)) return { handled: false };
 
   switch (cmd) {
     case '/compact': {

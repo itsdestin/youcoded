@@ -9,6 +9,8 @@ import { SkillProvider } from '../src/renderer/state/skill-context';
 import InputBar from '../src/renderer/components/InputBar';
 import { flushRecoveryDrafts } from '../src/renderer/state/draft-recovery';
 import { queueBrowserStorage } from './helpers/queue-browser-storage';
+import { getChatNotice } from '../src/renderer/state/chat-notice-store';
+import { MESSAGE_UNSURE } from '../src/renderer/utils/notice-words';
 
 let invokeSkill: ReturnType<typeof vi.fn>;
 beforeEach(() => {
@@ -47,6 +49,26 @@ describe('a skill typed into a YouCoded-runtime chat', () => {
     expect(invokeSkill).toHaveBeenCalledWith('skill-ok', 'summarize', 'the notes');
     expect(box().value).toBe('');
     expect(screen.getByText('notes.txt')).toBeInTheDocument();
+  });
+
+  it('that starts on Try again takes its words back out of the box, so Enter cannot run it twice', async () => {
+    invokeSkill.mockResolvedValueOnce({ ok: false, reason: 'unreadable' }).mockResolvedValue({ ok: true });
+    render(<>{composer('skill-retry')}</>);
+    await sendText('/summarize the notes');
+    await waitFor(() => expect(box().value).toBe('/summarize the notes'));
+    const retry = getChatNotice('skill-retry')!.actions![0];
+    await act(async () => { retry.onClick(); });
+    expect(box().value).toBe('');
+    expect(screen.getByText('notes.txt')).toBeInTheDocument();
+  });
+
+  it('whose answer is lost says it cannot tell, and offers no Try again', async () => {
+    invokeSkill.mockRejectedValue(Object.assign(new Error('timed out'), { outcomeUnknown: true }));
+    render(composer('skill-lost'));
+    await sendText('/summarize the notes');
+    await waitFor(() => expect(box().value).toBe('/summarize the notes'));
+    expect(getChatNotice('skill-lost')).toMatchObject({ text: MESSAGE_UNSURE });
+    expect(getChatNotice('skill-lost')!.actions ?? []).toHaveLength(0);
   });
 
   it('that fails after you moved on returns the words to its own chat only', async () => {
