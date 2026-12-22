@@ -79,7 +79,6 @@ import { realFs, type Fs } from './store/fsio';
 import { descendsFrom } from './transcript-place';
 import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
 import type { ImportSink, ImportOptions } from './switchover/import';
-import type { RollbackSource } from './switchover/rollback';
 import { readSessionTranscriptMeta } from '../session-browser';
 import { realClock, type Clock } from './replicator/ctx';
 import { MeshKeyStore, type MeshKeys, type SecretSealer } from './keystore';
@@ -622,7 +621,7 @@ export class MeshService {
     await this.#afterChain;
     await this.#sync.idle();
     await this.seen.flush().catch((cause) => reportFailure({ what: 'save when each device was last seen when the mesh stops', cause, where: 'mesh.devices' }));
-    // WHY told: a stopped Mesh owns no folder, or the older sync (put back by a rollback in this same run) would go on leaving these projects out
+    // WHY told: a stopped Mesh owns no folder, or the older sync (put back in this same run) would go on leaving these projects out
     for (const folder of this.#sharedFolders) setMeshRoot(folder, false);
   }
   /** WHY: a background step that fails (a full disk during a save) is reported, never left as an unhandled rejection, which Node can treat as a crash. Nothing is lost: each such step runs again by itself. */
@@ -2481,18 +2480,14 @@ export class MeshService {
   /** Bring a deleted version back. */
   restoreChat(chat: string, stableId: string): Promise<string[]> { return this.hostChange.restoreChat(chat, stableId); }
   /** The real pieces the one-time switch-over (switchover/) works with: the import's way into the store (the same derived version ids as the chat feed, so a feed started later finds one version),
-   *  the Mesh's own list of this device's chats, the write-back source of a rollback, and `onChatImported`, which says "I hold this chat" with a claim carrying its combine head (the same call the chat feed
+   *  the Mesh's own list of this device's chats, and `onChatImported`, which says "I hold this chat" with a claim carrying its combine head (the same call the chat feed
    *  makes). Needs the replicator and a set. Nothing here runs by itself. */
-  switchoverPieces(): { sink: ImportSink; mineByChat: ReturnType<typeof mineByChatFromReplicator>; rollbackSource: RollbackSource; onChatImported: (c: { chatId: string; path: string; head: { lines: number; hash: string } }) => Promise<void>; settleClaims: () => Promise<void>; feedView: NonNullable<ImportOptions['feedView']> } {
+  switchoverPieces(): { sink: ImportSink; mineByChat: ReturnType<typeof mineByChatFromReplicator>; onChatImported: (c: { chatId: string; path: string; head: { lines: number; hash: string } }) => Promise<void>; settleClaims: () => Promise<void>; feedView: NonNullable<ImportOptions['feedView']> } {
     const rep = this.rep; const store = this.#repStore as import('./store').ChatStore; const setId = this.#k.setId as Buffer;
     return {
       sink: importSinkFromReplicator({ rep, store, setId, self: this.id.deviceId }),
       mineByChat: mineByChatFromReplicator({ rep, store, self: this.id.deviceId }),
       feedView: { chatOf: (f) => this.#chatFile.chatOf(f), fileFor: (c) => this.#chatFile.fileFor(c) },
-      rollbackSource: {
-        chats: async () => (await this.chats()).map((r) => ({ chatId: r.chatId, runtime: r.runtime, title: r.title, project: r.project, lastUsedMs: r.lastUsedMs, deleted: r.deleted, versions: r.versions.map((v) => ({ version: v.version, lines: v.lines })) })),
-        lines: (v, a, b) => this.chatLines(v, a, b),
-      },
       onChatImported: (c) => this.recordChat(c),
       // a chat another device already claimed is claimed here only once that device's copy has reached this one (claimOwnCopy waits for it): run the duties for every chat held
       settleClaims: async () => { for (const r of await this.chats()) await this.hostChange.duties(r.chatId); },

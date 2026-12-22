@@ -27,7 +27,7 @@ const githubSyncOn = (): void => { const f = path.join(home, '.claude', 'toolkit
 const savedPhase = async (d: string): Promise<Phase | null> => (await new FileSwitchStorage(phaseDir(d)).load()).state?.phase ?? null;
 /** Put the device in a saved phase by walking the real machine with do-nothing effects. */
 async function seed(d: string, events: SwitchEvent[]): Promise<void> {
-  const drv = new SwitchDriver(new FileSwitchStorage(phaseDir(d)), { run: async (a) => (a === 'run-last-sync' || a === 'run-import' || a === 'export-store-to-old' ? { ok: true as const } : undefined) });
+  const drv = new SwitchDriver(new FileSwitchStorage(phaseDir(d)), { run: async (a) => (a === 'run-last-sync' || a === 'run-import' ? { ok: true as const } : undefined) });
   await drv.load(); for (const e of events) await drv.begin(e);
 }
 const boot = (d: string) => startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: true });
@@ -108,8 +108,6 @@ describe('the switch-over start-up', () => {
     ['old', []], ['finishing-old', [{ type: 'update-arrived' }]], ['old-stopped', [{ type: 'update-arrived' }, { type: 'last-sync-ok' }]],
     ['importing', [{ type: 'update-arrived' }, { type: 'last-sync-ok' }, { type: 'old-off-confirmed' }]],
     ['mesh', [{ type: 'update-arrived' }, { type: 'last-sync-ok' }, { type: 'old-off-confirmed' }, { type: 'import-done' }]],
-    ['rolling-back', [{ type: 'update-arrived' }, { type: 'last-sync-ok' }, { type: 'old-off-confirmed' }, { type: 'import-done' }, { type: 'rollback' }]],
-    ['rolled-back', [{ type: 'update-arrived' }, { type: 'last-sync-ok' }, { type: 'old-off-confirmed' }, { type: 'import-done' }, { type: 'rollback' }, { type: 'export-done' }]],
   ];
   for (const [name, events] of WALK) {
     it(`started from the saved phase ${name}, at most one side runs and it is the side the phase allows`, async () => {

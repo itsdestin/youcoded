@@ -1,5 +1,5 @@
-// Going back to the older GitHub sync after the switch: what changed since arrives there as ordinary edits and deletions, never as a comparison against the
-// Mesh's history (which would bring deleted files and old text back). Real switch-over machine and driver, the real older sync service and engine, real Mesh
+// A developer turns the Mesh off after the switch, and the older GitHub sync runs again: what changed since arrives there as ordinary edits and deletions, never as a comparison against the
+// Mesh's history (which would bring deleted files and old text back). The real older sync service and engine, real Mesh
 // services, real git; a bare repository in a temp folder stands in for GitHub, and HOME is a temp folder.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -8,11 +8,9 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../../src/main/report-failure', () => ({ reportFailure: () => undefined }));
 import { setOldChatSyncOff } from '../../../src/main/conversations/old-sync-flag';
-import { FileSwitchStorage, SwitchDriver } from '../../../src/main/mesh/switchover/driver';
-import { oldSyncEffects } from '../../../src/main/mesh/switchover/old-effects';
 import { GitTransport } from '../../../src/main/sync-spaces/git-transport';
 import { repoNameForSpace } from '../../../src/main/sync-spaces/space-manager';
-import { setOldSyncPullOff, startSyncSpaces, stopSyncSpaces, syncSpacesLastSync } from '../../../src/main/sync-spaces/service';
+import { startSyncSpaces, stopSyncSpaces } from '../../../src/main/sync-spaces/service';
 import type { SyncSpace } from '../../../src/main/sync-spaces/types';
 import { serviceWorld } from '../service-world';
 import { tmp } from '../helpers';
@@ -22,7 +20,7 @@ let home = '';
 let W: ReturnType<typeof serviceWorld> | null = null;
 beforeEach(() => { home = tmp('home-'); process.env.HOME = home; process.env.USERPROFILE = home; expect(os.homedir()).toBe(home); });
 afterEach(async () => {
-  await W?.stopAll(); W = null; await stopSyncSpaces(); await setOldSyncPullOff(false); await stopSyncSpaces(); setOldChatSyncOff(false);
+  await W?.stopAll(); W = null; await stopSyncSpaces(); setOldChatSyncOff(false);
   for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 });
 
@@ -58,21 +56,8 @@ describe.each(['project', 'personal'] as const)('going back to the older sync (%
     await A.svc.sharedProject(space.root)!.pump();
     if (restarted) { await W.stop('A'); A = await boot(); await A.svc.sharedProject(space.root)!.pump(); }
     await W.stopAll(); W = null;
-    // the whole release is rolled back: the real machine, from `mesh`
-    await setOldSyncPullOff(true);
+    // the Mesh is turned off (switchover/boot.ts then reads no saved phase): the next start is the older sync, two-way, as before
     await startSyncSpaces(async () => [], () => {}, null);
-    const dir = tmp('switch-');
-    const port = { githubSyncOn: () => true, lastSync: () => syncSpacesLastSync(), setPullOff: (off: boolean, backup?: boolean) => setOldSyncPullOff(off, backup) };
-    const old = oldSyncEffects(port);
-    const driver = new SwitchDriver(new FileSwitchStorage(dir), { run: async (a) => {
-      if (a === 'enable-old-pull') await old.enableOldPull();
-      return a === 'run-last-sync' || a === 'run-import' || a === 'export-store-to-old' ? { ok: true as const } : undefined;
-    } });
-    await driver.load();
-    // (the walk to `mesh`, with the old sync left alone, then the rollback)
-    const quiet = new SwitchDriver(new FileSwitchStorage(dir), { run: async (a) => (a === 'run-last-sync' || a === 'run-import' ? { ok: true as const } : undefined) });
-    await quiet.load(); await quiet.begin({ type: 'update-arrived' }); await quiet.resume(); expect(quiet.state().phase).toBe('mesh');
-    await driver.load(); await driver.begin({ type: 'rollback' }); await driver.resume(); expect(driver.state().phase).toBe('rolled-back');
     const want = { 'edited.txt': 'v2 after the switch\n', 'kept.txt': 'kept\n', 'new.txt': 'new\n' };
     await vi.waitFor(() => expect(onGitHub(url)).toEqual(want), { timeout: 120_000, interval: 500 });
     expect(read(space.root, 'gone.txt')).toBeNull(); expect(read(space.root, 'edited.txt')).toBe(want['edited.txt']);
