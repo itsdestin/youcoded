@@ -955,7 +955,7 @@ describe('NativeSessionHost durable continuation', () => {
       stamp('turn-complete', {}), '',
     ].join('\n'));
     const second = makeHost({ home, userData, vision: true, fetchImpl: scriptedFetch([], [textStep('two', 'second answer')]) });
-    const secondLog = vi.spyOn(second.host as any, 'logContinuation');
+    const secondLog = vi.spyOn((second.host as any).history, 'logContinuation');
     expect(await second.host.resume('collapsed-reopen', cwd)).toBe(true);
     // WHICH path restored: the appended lines moved the transcript past the first
     // host's checkpoint, so the private restore fails 'transcript-advanced' and the
@@ -970,7 +970,7 @@ describe('NativeSessionHost durable continuation', () => {
     await turn(second.host, 'collapsed-reopen', 'and now');       // publishes a checkpoint describing the collapsed result
     await second.host.destroyAll();
     const third = makeHost({ home, userData, vision: true, fetchImpl: scriptedFetch([], []) });
-    const thirdLog = vi.spyOn(third.host as any, 'logContinuation');
+    const thirdLog = vi.spyOn((third.host as any).history, 'logContinuation');
     expect(await third.host.resume('collapsed-reopen', cwd)).toBe(true);
     // This time the PRIVATE CHECKPOINT (published after the second host's turn,
     // describing the collapsed result as `pruned.oversized`) is what restored:

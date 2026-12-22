@@ -142,7 +142,7 @@ it('Summarize and switch says a compaction began, on the same push every screen 
     contextModeFor: new Map(),
     resolveContextAndProfile: vi.fn(async () => ({ contextLength: 32_768 })),
     setBinding: vi.fn(async () => true),
-    publishAcceptedHistory: vi.fn(),
+    history: { publish: vi.fn() },
     emit: (name: string, payload: any) => emitted.push([name, payload]),
     deliveries: { hasWaiting: () => false, kickIdle: vi.fn() },
   };
