@@ -160,7 +160,7 @@ describe('B2/B3: a resumed specialist says which card shows the live run', () =>
 describe('B7: a failed outcome write is retried and never leaves the run "running" on screen', () => {
   async function runWithFailingWrites(failTimes: number) {
     await boot(scripted([stream(...textChunks('t', 'REPORT: ok'), finishChunk('stop'))]));
-    (host as any).outcomeRetryDelaysMs = [5, 5, 5];
+    (host as any).delegations.outcomeRetryDelaysMs = [5, 5, 5];
     const l = ledger();
     const real = l.update.bind(l);
     let failed = 0; let attempts = 0;

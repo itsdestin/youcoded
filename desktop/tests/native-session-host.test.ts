@@ -4121,7 +4121,7 @@ describe('NativeSessionHost', () => {
       // genuinely a [] from an unrelated source landing after a real steer.
       const reservation = h.reserveSpecialist('root-1', { writer: false });
       if (!reservation.ok) throw new Error('unreachable — no capacity/writer conflict in this test');
-      await (h as any).runDelegation('root-1', childId, title, {
+      await (h as any).delegations.runDelegation('root-1', childId, title, {
         specialist: EXPLORER, prompt: 'find the config loader', workDir: root, parentToolCallId: 'tc-1',
         token: reservation.token, description: EXPLORER.description,
       }, reservation.token);
@@ -4199,7 +4199,7 @@ describe('NativeSessionHost', () => {
 
       const reservation = h.reserveSpecialist('root-1', { writer: false });
       if (!reservation.ok) throw new Error('unreachable — no capacity/writer conflict in this test');
-      await (h as any).runDelegation('root-1', childId, title, {
+      await (h as any).delegations.runDelegation('root-1', childId, title, {
         specialist: EXPLORER, prompt: 'find the config loader', workDir: root, parentToolCallId: 'tc-1',
         token: reservation.token, description: EXPLORER.description,
       }, reservation.token);
@@ -5471,7 +5471,7 @@ describe('NativeSessionHost', () => {
         status: 'completed', startedAt: Date.now(), endedAt: Date.now(), delivered: true, owner: OWNER, missedSteers: [],
       });
 
-      const status: string | null = (h as any).buildSpecialistStatus('root-1', root);
+      const status: string | null = (h as any).delegations.buildSpecialistStatus('root-1', root);
 
       expect(status).toBeTruthy();
       expect(status).toContain('Nadia');
@@ -5492,7 +5492,7 @@ describe('NativeSessionHost', () => {
       );
       await h.create({ sessionId: 'root-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
 
-      expect((h as any).buildSpecialistStatus('root-1', root)).toBeNull();
+      expect((h as any).delegations.buildSpecialistStatus('root-1', root)).toBeNull();
 
       await destroyAllAndSettle(h, root);
     });
@@ -5517,7 +5517,7 @@ describe('NativeSessionHost', () => {
         status: 'running', startedAt: Date.now(), delivered: false, owner: OWNER, missedSteers: [],
       });
 
-      const status: string | null = (h as any).buildSpecialistStatus('root-1', root);
+      const status: string | null = (h as any).delegations.buildSpecialistStatus('root-1', root);
 
       expect(status).toBeTruthy();
       expect(status).not.toContain('step 0');
@@ -5545,7 +5545,7 @@ describe('NativeSessionHost', () => {
         status: 'running', startedAt: Date.now(), delivered: false, owner: OWNER, missedSteers: [], stale: true,
       });
 
-      const status: string | null = (h as any).buildSpecialistStatus('root-1', root);
+      const status: string | null = (h as any).delegations.buildSpecialistStatus('root-1', root);
 
       expect(status).toContain('no activity for at least 2m');
 
@@ -5589,7 +5589,7 @@ describe('NativeSessionHost', () => {
         missedSteers: [],
       });
 
-      const status: string | null = (h as any).buildSpecialistStatus('root-1', root);
+      const status: string | null = (h as any).delegations.buildSpecialistStatus('root-1', root);
       const lines = (status ?? '').split('\n');
 
       const failedLine = lines.find((l) => l.startsWith('Fiona'));

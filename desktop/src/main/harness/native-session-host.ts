@@ -19,14 +19,14 @@ import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import * as path from 'path';
 import { stampSubagent } from '../../shared/types';
-import type { TranscriptEvent, EventOf, StampableEvent, NativeSendResult, NativeSwitchResult, NativeSwitchFailure, NativeContextSizeResult, SpecialistsEvent, HookEvent, DelegatedModelsView, SpecialistRunView, ShellEvent, ShellRunView, InjectedMeta, SessionContext, SessionContextText } from '../../shared/types';
+import type { TranscriptEvent, EventOf, StampableEvent, NativeSendResult, NativeSwitchResult, NativeSwitchFailure, NativeContextSizeResult, SpecialistsEvent, HookEvent, DelegatedModelsView, SpecialistRunView, ShellEvent, ShellRunView, SessionContext, SessionContextText } from '../../shared/types';
 import { HostedShells } from './hosted-shells';
 import { ParentDeliveries, reportKey } from './specialists/parent-deliveries';
-import { formatSpecialistReport, SPECIALIST_REPORT_SPILL_SUBDIR } from './specialists/report';
+import { Delegations } from './specialists/delegations';
+import { SPECIALIST_REPORT_SPILL_SUBDIR } from './specialists/report';
 import { shellListLines } from './shell-registry';
 import type { ModelBinding } from '../../shared/provider-types';
 import { HarnessSession, type ModelFactory, type HarnessSessionOpts, type AcceptedHistorySnapshot } from './harness-session';
-import { helperCutOffNote } from './truncation-recovery';
 import type { AcceptedHistoryStore } from './accepted-history-store';
 import { rebuildHistoryWithOrigins, restorePortableHistory, hasUnpairedToolCalls, rebuildImagePaths } from './history-rebuild';
 import { compactionSourceDigest, withLiveCompactionOperation } from './compaction-record';
@@ -58,8 +58,8 @@ import { SpecialistCatalog } from './specialists/catalog';
 import { buildChildDecide } from './specialists/child-permissions';
 import { childAskRouter } from './specialists/child-ask-router';
 import { assignSpecialistName } from './specialists/names';
-import { HOSTED_MAX_CONCURRENT_SPECIALISTS, SPECIALIST_SPAWN_BUDGET_PER_SESSION, SPECIALIST_IDLE_STALE_MS, SPECIALIST_IN_TOOL_STALE_MS, SPECIALIST_NOTE_MAX_CHARS } from './specialists/limits';
-import { DelegationLedger, OWNER, RAW_REPORT_CAP_CHARS, isOwnerAlive, toRunView, type DelegationRecord } from './specialists/delegation-ledger';
+import { HOSTED_MAX_CONCURRENT_SPECIALISTS, SPECIALIST_SPAWN_BUDGET_PER_SESSION } from './specialists/limits';
+import { DelegationLedger, type DelegationRecord } from './specialists/delegation-ledger';
 import { DelegatedModels, delegatedModelsView, type DelegatedTier } from './specialists/delegated-models';
 import type { NativeHome } from '../native-home';
 import { PermissionModeStore } from './permission-mode-store';
@@ -72,13 +72,10 @@ import type { ChatEffort, EffortChoices, ReasoningFacts } from '../../shared/rea
 import { isChatEffort } from '../../shared/reasoning-types';
 import { CONTEXT_MODE_NOMINAL, type ContextMode } from '../../shared/context-preferences';
 import { hasAdminApproval } from '../../shared/admin-approval';
-import { computeReportBudget } from './specialists/report-budget';
-import { truncateOutput, composeNotice } from './tools/truncate';
-import { APPROX_CHARS_PER_TOKEN } from './message-size';
 import { fitInjection } from './injection/injection-budget';
 import { frameSkillInvocation } from './skills/skill-invocation';
 import { buildTriggerIndex, type TriggerIndex } from './injection/path-triggers';
-import { costForUsage, isFreePricing, type ModelPricing } from './pricing';
+import { isFreePricing, type ModelPricing } from './pricing';
 import { log } from '../logger';
 // Same import PermissionStore uses, for the same reason: the project slug MUST
 // come from ONE function everywhere, or the host and the store would disagree
@@ -238,50 +235,12 @@ export function mergeChildEvents(
   return merged;
 }
 
-// The ONE reminder a silent specialist gets before its run is called a failure
-// (retry budget 1, spec §3). Deliberately a single short sentence: it is sent
-// as an ordinary user turn, so anything longer competes with the brief for the
-// child's attention.
-const EMPTY_REPORT_NUDGE = 'Your final message is your report — reply with your findings now.';
-
 // Task 1 — the placeholder value activeWriterChild holds for a
 // writer reservation between reserveSpecialist() (which must set the lock
 // SYNCHRONOUSLY, before the real child exists) and bindReservation() (which
 // swaps it for the real childId once createChild mints one, a few awaits
 // later in spawnSpecialist). Never a valid session id, so it can't collide.
 const RESERVED_WRITER = '__reserved__';
-
-// Task 7: poll cadence for the staleness check in runSpecialist. Deliberately
-// much finer than either threshold (SPECIALIST_IDLE_STALE_MS/
-// SPECIALIST_IN_TOOL_STALE_MS, 120s/300s) so a crossing is caught within
-// seconds, not up to a whole threshold late. Not exported: nothing outside
-// runSpecialist needs to know how often this checks, only what it checks.
-const STALE_CHECK_INTERVAL_MS = 5_000;
-
-/** What one specialist run produced. `usage` is summed across the run's turns
- *  (the brief turn plus a nudge turn, if one was needed). */
-export interface SpecialistRunResult {
-  report: string;
-  /** Tool calls the child made, plus its final answering step. The transcript
-   *  has no per-step event, so this is counted from `tool-use` events rather
-   *  than read off the driver — good enough for a progress/telemetry number,
-   *  and it over-counts a step that emitted parallel tool calls. */
-  steps: number;
-  usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number };
-}
-
-/** A specialist run's spend so far, carried OUT on the error when the run
- *  throws. `runSpecialist` accumulates it in a closure local and only ever
- *  returned it on the success path, so a helper that was stopped or hit an
- *  error reported nothing at all — the whole bill for a run that may have
- *  worked for several turns (Destin, 2026-09-16). */
-export interface SpecialistRunError extends Error {
-  specialistUsage?: SpecialistRunResult['usage'];
-  /** Audit 2026-10-22 B1: the run ended because the USER pressed Stop (the
-   *  child saw a user-interrupt), not because anything went wrong. The ledger
-   *  records that as 'interrupted' ("Stopped"), never 'failed'. */
-  stoppedByUser?: true;
-}
 
 export interface LiveEntry {
   session: HarnessSession;
@@ -392,13 +351,6 @@ function persistedUuidsAfterLastClear(events: TranscriptEvent[]): string[] {
   events.forEach((event, index) => { if (event.type === 'context-clear') start = index + 1; });
   return events.slice(start).map((event) => event.uuid).filter((uuid): uuid is string => typeof uuid === 'string' && uuid.length > 0);
 }
-
-/** Upper bound on ledger records replayed to a screen (newest kept). */
-const SPECIALIST_REPLAY_MAX_RECORDS = 500;
-
-/** Pauses between retries of a failed run-OUTCOME ledger write (audit B7):
- *  three bounded retries, async, so a busy lock never wedges the Task call. */
-const OUTCOME_RETRY_DELAYS_MS: readonly number[] = [500, 2_000, 8_000];
 
 // The no-op opener kickIdleDeliveryPass dispatches purely to reach runTurns'
 // delivery tail. A named constant so runTurns can tell "a user started this
@@ -552,6 +504,7 @@ export class NativeSessionHost extends EventEmitter {
   // undefined under the identical condition `ledger` is.
   private nativeHome?: NativeHome;
   /** Every conversation's background commands. */
+  private readonly delegations: Delegations;
   private readonly deliveries: ParentDeliveries;
   private readonly shells: HostedShells;
 
@@ -642,161 +595,6 @@ export class NativeSessionHost extends EventEmitter {
     return true;
   }
 
-  /** Task 6 — the own-children-only check the whole task_id management
-   *  surface (steerSpecialist/interruptSpecialist/resumeSpecialist) is built
-   *  on. `childrenOf` only ever holds a parent's CURRENTLY LIVE children
-   *  (destroy() removes an entry the moment it tears one down), so a hit
-   *  there is authoritative for "running". A miss falls back to the ledger —
-   *  the durable record of every delegation this parent ever made, which
-   *  outlives the child's own teardown — so a FINISHED own child is still
-   *  found (and returned `live: false`) rather than read as foreign. `null`
-   *  covers BOTH "no such child anywhere" and "belongs to a different
-   *  parent" identically on purpose: every caller must refuse the same way
-   *  either way, or the refusal itself would leak which case it was (spec §5
-   *  own-children-only). */
-  private locateOwnChild(
-    parentId: string, childId: string,
-  ): { live: true; entry: LiveEntry; record?: DelegationRecord } | { live: false; record: DelegationRecord } | null {
-    const parentCwd = this.live.get(parentId)?.cwd;
-    const record = this.ledger && parentCwd ? this.ledger.listFor(parentCwd, parentId).find((r) => r.childId === childId) : undefined;
-    if (this.childrenOf.get(parentId)?.has(childId)) {
-      return { live: true, entry: this.live.get(childId)!, record };
-    }
-    return record ? { live: false, record } : null;
-  }
-
-  /** Task 6 — the specialist's own name/brief, needed so a steer/interrupt
-   *  result can NAME who was affected rather than reciting a bare task_id
-   *  back at the model. Ledger-first (it carries both `title` AND the
-   *  parent's real delegated `description` — recordStart stamps both at
-   *  spawn time); falls back to the persisted header's `title` alone when no
-   *  ledger record is available (a host built with no NativeHome, or a race
-   *  the ledger lookup lost) — `description` genuinely isn't recoverable
-   *  without the ledger, so this never invents one. */
-  private titleAndDescriptionFor(childId: string, childCwd: string, record?: DelegationRecord): { title: string; description?: string } {
-    if (record) return { title: record.title, description: record.description };
-    return { title: this.store.readHeader(childId, childCwd)?.title ?? childId };
-  }
-
-  /** Task 6 — steer a RUNNING own child (`task_id` management surface).
-   *  'not-yours' refuses identically whether `childId` belongs to a
-   *  different parent or doesn't exist at all (see locateOwnChild). A live
-   *  child that ISN'T currently mid-turn (postSteer returns false — the gap
-   *  between one turn ending and a possible retry/nudge turn starting) still
-   *  returns 'ok': the miss is recorded to the ledger's `missedSteers`
-   *  instead of being silently lost, so a later resumeSpecialist call can
-   *  fold it into the resumed brief (see runDelegation's own drain for the
-   *  child-torn-down case this doesn't cover — that one is genuinely gone,
-   *  by design; this one is a real between-turns miss). Best-effort when no
-   *  ledger is wired: the steer attempt itself (postSteer) still happens
-   *  either way, only the "record the miss so it isn't lost forever" half
-   *  needs the ledger.
-   *
-   *  Fix (external review — the clobber race): this used to read `record`
-   *  (a snapshot `locateOwnChild` took OUTSIDE any lock) and compute
-   *  `[...record.missedSteers, text]` itself, then fire that fixed array off
-   *  as an update() patch. If the child's run completed in the same narrow
-   *  window, runDelegation's own completion write (its `missedSteers` drained
-   *  from a completely different source — the session's live pendingSteers
-   *  queue) could land AFTER this one and silently overwrite it back to
-   *  whatever it drained, erasing the steer this method just recorded.
-   *  appendMissedSteers reads-and-appends from INSIDE the ledger's own lock,
-   *  so two concurrent writers to the same record's `missedSteers` commute
-   *  instead of one clobbering the other — see its own WHY.
-   *
-   *  `from` (plan 1c, default 'assistant' so the Task tool's own task_id
-   *  steer call — which never names a `from` — keeps its existing behavior
-   *  unchanged): the note is recorded when it is ACCEPTED, whichever way it
-   *  travels, so the card learns of it from the run record the ledger emits
-   *  (spec §2) rather than a separate message type. A LIVE delivery is one
-   *  ledger write (appendNote); a PARKED steer's note rides in the SAME write
-   *  as the parked steer itself (appendMissedSteers' own `note` param) — the
-   *  global "one ledger write per related change" rule, so a throw between
-   *  two writes can never park the steer while dropping the note the user
-   *  saw, or the reverse. */
-  steerSpecialist(parentId: string, childId: string, text: string, from: 'user' | 'assistant' = 'assistant'): SpecialistManageOutcome {
-    const loc = this.locateOwnChild(parentId, childId);
-    if (!loc) return { status: 'not-yours' };
-    if (!loc.live) return { status: 'not-running', agentType: loc.record.agentType };
-    const { entry, record } = loc;
-    // `text` (unclamped) is what the helper actually receives — delivery and
-    // ledger-recording are separate concerns, and clamping delivery would
-    // silently cut what the helper was told to do, which nobody asked for.
-    const delivered = entry.session.postSteer(text);
-    const parentCwd = this.live.get(parentId)?.cwd;
-    if (this.ledger && parentCwd) {
-      // Review finding fix: the Global Constraints' flat 2,000-char
-      // note cap was only checked in steerFromUser (the human's send-a-note
-      // box). The model's own task_id steer call reaches this method
-      // directly via `from: 'assistant'` with nothing bounding it, and EVERY
-      // accepted steer is now a permanent ledger entry (read-modify-write
-      // WHOLE on every access, spec Task 5) — so a model that writes a huge
-      // steer grows that file without limit, forever, the same cost class
-      // RAW_REPORT_CAP_CHARS already guards on the report side. The cap is
-      // applied HERE, inside steerSpecialist itself, so it holds no matter
-      // which caller reaches this method.
-      //
-      // Reject vs. clamp differ ON PURPOSE by `from`: a user who typed too
-      // much gets told so (steerFromUser's own error, above this method) and
-      // can shorten it and resend — silently cutting their words would be
-      // confusing. A model can't "retype" a rejected steer without another
-      // round trip that itself risks looping, and the delivered text (what
-      // the helper actually acts on) is never touched anyway — only the
-      // saved copy is shortened, with a visible marker so nobody mistakes a
-      // clamped note for the model's whole message.
-      const CLAMP_MARK = ' … (cut short — the note was too long to save in full)';
-      const recordedText = text.length > SPECIALIST_NOTE_MAX_CHARS
-        ? text.slice(0, SPECIALIST_NOTE_MAX_CHARS - CLAMP_MARK.length) + CLAMP_MARK
-        : text;
-      const note = { text: recordedText, from, at: Date.now() };
-      if (delivered) {
-        void this.ledger.appendNote(parentCwd, parentId, childId, note).catch((err) => {
-          log('ERROR', 'NativeSessionHost', 'failed to record a steer note in the ledger', { childId, parentId, error: String(err) });
-        });
-      } else {
-        void this.ledger.appendMissedSteers(parentCwd, parentId, childId, [text], note).catch((err) => {
-          log('ERROR', 'NativeSessionHost', 'failed to record a missed steer in the ledger', { childId, parentId, error: String(err) });
-        });
-      }
-    }
-    const { title, description } = this.titleAndDescriptionFor(childId, entry.cwd, record);
-    return { status: 'ok', title, description };
-  }
-
-  /** Task 5 — the user-facing "send a note" surface (mid-run steer
-   *  from the card, not the model's own task_id steer). Never throws: every
-   *  refusal is a plain-English string the renderer shows verbatim, so it
-   *  must read as a sentence a non-developer would understand, never a status
-   *  code or a guessed cause (error-message-standards.md). Validation runs
-   *  BEFORE steerSpecialist so an empty/oversized note never reaches the
-   *  ledger at all — trimmed here once, and the trimmed text is what actually
-   *  gets recorded (steerSpecialist sees `t`, not the raw `text`). */
-  steerFromUser(parentId: string, childId: string, text: string): { ok: true } | { ok: false; error: string } {
-    const t = text.trim();
-    if (!t) return { ok: false, error: 'The note is empty.' };
-    if (t.length > SPECIALIST_NOTE_MAX_CHARS) {
-      return {
-        ok: false,
-        error: `Notes are limited to ${SPECIALIST_NOTE_MAX_CHARS.toLocaleString()} characters — this one is ${t.length.toLocaleString()}.`,
-      };
-    }
-    const outcome = this.steerSpecialist(parentId, childId, t, 'user');
-    if (outcome.status === 'not-yours') return { ok: false, error: 'That helper isn’t part of this conversation.' };
-    if (outcome.status === 'not-running') return { ok: false, error: 'This helper has already finished, so a note can’t reach it.' };
-    return { ok: true };
-  }
-
-  /** Task 5 — the user-facing "stop this helper" surface, the same
-   *  outcome-to-plain-English mapping as steerFromUser above (see its own
-   *  comment for why this never throws). No length/emptiness to validate —
-   *  interruptSpecialist itself has no input beyond the child to act on. */
-  interruptFromUser(parentId: string, childId: string): { ok: true } | { ok: false; error: string } {
-    const outcome = this.interruptSpecialist(parentId, childId);
-    if (outcome.status === 'not-yours') return { ok: false, error: 'That helper isn’t part of this conversation.' };
-    if (outcome.status === 'not-running') return { ok: false, error: 'This helper has already finished.' };
-    return { ok: true };
-  }
-
   /** Task 8 — Settings' two model-tier rows. `delegatedModels` is
    *  only wired when this host was built with a real NativeHome (ipc-handlers'
    *  production wiring always does; a bare test construction gets neither
@@ -832,984 +630,11 @@ export class NativeSessionHost extends EventEmitter {
     return { ok: true };
   }
 
-  /** Task 6 — cancel a RUNNING own child outright (`task_id` management
-   *  surface, `interrupt: true`). Writes `status: 'interrupted'` to the
-   *  ledger BEFORE aborting the stream — the same "interrupted wins" ordering
-   *  destroyChildrenOf already relies on for a whole-parent teardown
-   *  (updateIfRunning, in runDelegation's own catch, is a no-op once status
-   *  has left 'running'), applied here to one explicit task_id cancel
-   *  instead. interrupt(childId) then aborts the child's in-flight stream —
-   *  runDelegation's own `finally` tears the child down once that abort
-   *  propagates; this method does not destroy it directly, and does not
-   *  release the reservation either (that ownership stays with whichever
-   *  caller — spawnSpecialist's `finally`, or spawnSpecialistBackground/
-   *  resumeSpecialist's own detached chain — reserved it). */
-  interruptSpecialist(parentId: string, childId: string): SpecialistManageOutcome {
-    const loc = this.locateOwnChild(parentId, childId);
-    if (!loc) return { status: 'not-yours' };
-    if (!loc.live) return { status: 'not-running', agentType: loc.record.agentType };
-    const { entry, record } = loc;
-    const { title, description } = this.titleAndDescriptionFor(childId, entry.cwd, record);
-    const parentCwd = this.live.get(parentId)?.cwd;
-    if (this.ledger && parentCwd) {
-      // Fix (Critical 3, final review): updateUnlessCompleted, not update() —
-      // this write is fire-and-forget (no await below), so it can still be
-      // in flight when runDelegation's OWN completion write lands first (the
-      // child finishes on its own in the gap between this call starting and
-      // its ledger write actually committing). A 'completed' record already
-      // has a real report waiting on claimUndelivered; update() would
-      // silently clobber it to 'interrupted', which claimUndelivered never
-      // looks at, stranding the report forever. See updateUnlessCompleted's
-      // own comment for why 'failed' stays unprotected (interrupted must
-      // still win over a merely-symptomatic failure).
-      void this.ledger.updateUnlessCompleted(parentCwd, parentId, childId, { status: 'interrupted', endedAt: Date.now() })
-        .catch((err) => log('ERROR', 'NativeSessionHost', 'failed to record an explicit specialist interrupt in the ledger', { childId, parentId, error: String(err) }));
-    }
-    this.interrupt(childId);
-    return { status: 'ok', title, description };
-  }
-
-  /** Task 6 — resume a FINISHED or INTERRUPTED own child (`task_id`
-   *  management surface). Cold rebuild, mirroring createChild minus the
-   *  header create: read the persisted header (never rewritten — it's still
-   *  the pre-resume header written at the original spawn), re-resolve
-   *  `agentType` against the CURRENT specialist registry (a specialist
-   *  removed from the roster since this child was spawned throws a typed
-   *  error naming it, same as an unknown id would), rebuild the
-   *  HarnessSession via buildSpecialistSession (the exact construction
-   *  createChild uses), then seedHistory from the child's OWN transcript
-   *  (spec §2.5 — cold state, never live in-memory state carried across).
-   *
-   *  `opts.reservation` MUST already be bound to nothing (tools/task.ts calls
-   *  `reserve()` fresh for a resume, exactly like a new spawn) — bindReservation
-   *  below claims it for this childId. The ledger's EXISTING record for this
-   *  childId is flipped back to 'running' rather than recordStart-ing a
-   *  second row (this.ledger's own lookups assume one row per childId — a
-   *  second row would make every later `.find(r => r.childId === childId)`
-   *  ambiguous); `description`/`agentType`/`workDir`/`title` all stay exactly
-   *  as the ORIGINAL delegation recorded them, because a resume is a
-   *  CONTINUATION of that same delegation, not a new one. */
-  async resumeSpecialist(parentId: string, opts: {
-    childId: string; prompt: string; background?: boolean; parentToolCallId: string; reservation: SpecialistReservation;
-  }): Promise<SpecialistResumeOutcome> {
-    const parent = this.live.get(parentId);
-    // Belt-and-suspenders (mirrors createChild's own "no live parent" throw):
-    // the Task tool can only ever call this against a live parent (it's the
-    // session driving the tool call), so this should be unreachable in
-    // production — but "shouldn't happen" still needs a real answer here
-    // rather than a crash a few lines down on `parent.cwd`.
-    if (!parent) throw new Error(`Cannot resume a specialist: parent session ${parentId} is not live.`);
-    if (!this.entryReady(parent)) throw new Error('The parent conversation has not finished starting.');
-
-    const loc = this.locateOwnChild(parentId, opts.childId);
-    if (!loc) return { status: 'not-yours' };
-    if (loc.live) return { status: 'still-running' };
-    const { record } = loc;
-    const workDir = record.workDir;
-    const header = await this.store.readHeaderAsync(opts.childId, workDir);
-    if (!header) throw new Error(`Cannot resume specialist ${opts.childId}: its transcript could not be read.`);
-    const agentType = header.agentType ?? record.agentType;
-    // Task 4 — resolved against the PARENT's own per-cwd roster
-    // (never the bare built-in lookup): the parent's cwd is where its
-    // specialists folders live, and ensureFresh(parent.cwd) has already run
-    // at least once by the time any session is live (create()/resume() both
-    // await it before wiring).
-    const specialist = this.specialistCatalog.roster(parent.cwd).resolve(agentType);
-    if (!specialist) throw new Error(`Cannot resume specialist ${opts.childId}: its specialist type "${agentType}" is no longer available (it may have been removed from the roster).`);
-
-    // D2 fix (2026-08-26, review Critical) — a resume rebuilds the child from
-    // the specialist as it is RIGHT NOW (buildSpecialistSession below reads
-    // specialist.allowedTools / charter / systemPrompt), while the consent the
-    // user gave was for the file as it was at spawn. A resume call carries no
-    // work_dir, so it has no permission subject, so no card can be shown for
-    // it — under auto-edit the pattern-less Task allow answers first. That made
-    // resume a way to run an edited definition with no consent at all. Compare
-    // fingerprints and refuse instead. Both sides absent (built-ins, and rows
-    // written before this field existed) means "no claim to check" — never a
-    // mismatch, or every pre-existing hire would become unresumable.
-    if (record.definitionFingerprint && specialist.fingerprint
-        && record.definitionFingerprint !== specialist.fingerprint) {
-      return { status: 'definition-changed', agentType };
-    }
-
-    const preset = resolvePreset(this.presetIdFor.get(parentId));
-    const binding = header.binding;
-    // Card #342: a helper runs at its parent chat's size.
-    const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding, this.contextModeFor.get(parentId));
-    const title = header.title ?? record.title;
-
-    const [gitSnapshot, triggers, projectInstructionFiles] = await Promise.all([gitSnapshotAsync(workDir), buildTriggerIndex(workDir), prepareProjectInstructions(workDir, profile.injectionBudgetTokens)]);
-    const session = this.buildSpecialistSession(
-      parentId, opts.childId, workDir, title, specialist, binding, contextLength, profile, pricing, free, opts.parentToolCallId, preset, parent, gitSnapshot, triggers, projectInstructionFiles,
-    );
-    // Cold state rebuilt from the child's OWN transcript — seedHistory resets
-    // readRegistry + todos too (the same reset-on-resume contract root
-    // sessions get in resume() above); readImageFromDisk re-reads any
-    // persisted attachment paths so images survive the resume.
-    await this.seedResumedHistory(opts.childId, workDir, session);
-    this.bindReservation(opts.reservation, opts.childId);
-    this.wireChildLive(parentId, opts.childId, workDir, session, binding, opts.parentToolCallId);
-
-    // A steer posted while this child was still running but missed its
-    // window (steerSpecialist's own between-turns case, or one drained
-    // unapplied at the very end of the ORIGINAL run — see runDelegation's own
-    // drain) folds into the resumed brief as <steer> lines, the same wire
-    // format postSteer itself uses — the child reads a course-correction it
-    // missed identically whether it arrives live or at resume.
-    //
-    // WHY: take the packet and flip status under one lock, after wiring the
-    // child so newly posted steers enter this resumed brief. A rejected take
-    // does NOT prove the clear failed to commit. The ledger must retain its
-    // exact packet for token-checked unstarted rollback; this host has not
-    // called runDelegation yet and must never restore a stale record snapshot.
-    // Without a ledger, only the existing pre-lock snapshot is available.
-    // A new run starts: any earlier unwritten outcome (B7) no longer applies.
-    this.unwrittenOutcomes.delete(opts.childId);
-    let missedSteers: string[];
-    if (this.ledger && parent.cwd) {
-      try {
-        missedSteers = await this.ledger.takeMissedSteers(parent.cwd, parentId, opts.childId, {
-          status: 'running', startedAt: Date.now(), endedAt: undefined, failureText: undefined,
-          delivered: false, background: !!opts.background,
-          // Fix (Critical 2, final review): this patch merges onto the SAME
-          // ledger row RUN 1 left behind (resume never recordStart's a second
-          // row — see this method's own header comment) — every field RUN 1's
-          // completion write stamped that only makes sense for THAT run must
-          // be reset here, or RUN 2 silently inherits it:
-          //  - injectionAttempted is the loss-bearing one. Left true (RUN 1
-          //    delivered successfully, so fix pass 5's marker is stamped),
-          //    claimUndelivered's `!d.injectionAttempted` bar
-          //    (delegation-ledger.ts) can never pass again for this childId —
-          //    RUN 2's real completion is claimed by nobody, ever: not the
-          //    ledger lane, not the in-memory fallback (never stashed, since
-          //    RUN 2's own completion write succeeds), not reconcile, not a
-          //    restart. The status block repeats "report delivery pending"
-          //    forever, falsely.
-          //  - reportPath/rawReport, if RUN 1 spilled an oversized body,
-          //    survive untouched; if RUN 2's shorter report never spills
-          //    again, delivery reads the STALE file and hands the parent RUN
-          //    1's body labeled as RUN 2's report.
-          //  - steps is read straight into the delivery preamble — also RUN
-          //    1's, not RUN 2's, until reset.
-          //  - claimedBy/claimedAt/stale are RUN 1's stale lease/idle
-          //    bookkeeping; a lease held over from a run that already
-          //    confirmDelivered'd has no meaning for a run that hasn't
-          //    started yet, and STALE must not carry over onto a session that
-          //    just went active again.
-          // Explicit `undefined` (not omitted) so the patch merge
-          // (`{...d, ...patch}` in delegation-ledger.ts) actually overwrites
-          // whatever RUN 1 left on disk — same convention releaseClaim() uses
-          // for the identical reason (delegation-ledger.ts's own comment).
-          injectionAttempted: undefined, reportPath: undefined, rawReport: undefined,
-          steps: undefined, stale: undefined, claimedBy: undefined, claimedAt: undefined,
-          // Audit 2026-10-22 B2/B3: say plainly that this is a NEW run of the
-          // same helper and which card carries it. `parentToolCallId` is left
-          // alone (it is the card's identity and where a background report is
-          // folded); the live activity and asks go to the resume call's card,
-          // so that is what `activeToolCallId` names.
-          runNumber: (record.runNumber ?? 1) + 1,
-          activeToolCallId: opts.parentToolCallId,
-          resumedAt: Date.now(),
-        });
-      } catch (err) {
-        // No child turn has started, so tear down only this live construction.
-        // The ledger owns recovery of the rejected take's exact steer packet,
-        // including commit-then-throw; teardown is not proof of storage rollback.
-        try { await this.destroy(opts.childId); } catch (destroyErr) {
-          log('ERROR', 'NativeSessionHost', 'specialist teardown failed after a resume ledger-flip failure', { childId: opts.childId, parentId, error: String(destroyErr) });
-        }
-        throw err;
-      }
-    } else {
-      missedSteers = record.missedSteers ?? [];
-    }
-
-    const steerLines = missedSteers.map((s) => `<steer>\n${s}\n</steer>`);
-    const prompt = steerLines.length > 0 ? `${steerLines.join('\n')}\n\n${opts.prompt}` : opts.prompt;
-
-    const spawnOptsLike: SpecialistSpawnOpts = {
-      specialist, binding, prompt, workDir, parentToolCallId: opts.parentToolCallId,
-      token: opts.reservation, description: record.description,
-    };
-
-    if (opts.background) {
-      this.runBackgroundDelegation(parentId, opts.childId, title, spawnOptsLike, opts.reservation);
-      return { status: 'ok-background', childId: opts.childId, title };
-    }
-
-    const run = await this.runDelegation(parentId, opts.childId, title, spawnOptsLike);
-    // Merge note (Tasks 6 + 10): formatSpecialistReport returns { text, reportPath }
-    // since Task 10 — a truncated report spills its full body to a file. The
-    // resumed-child path records that path the same way the fresh-spawn path
-    // does, so a resumed run's footer points at a file the ledger knows about.
-    const { text: report, reportPath } = this.formatReport({ parentId, childId: opts.childId, specialist, title, body: run.report });
-    if (this.ledger && parent.cwd) {
-      if (reportPath) {
-        try {
-          await this.ledger.update(parent.cwd, parentId, opts.childId, { reportPath });
-        } catch (ledgerErr) {
-          log('ERROR', 'NativeSessionHost', 'failed to record a truncation-time spill path for a resumed specialist — the report is still returned to the caller', { childId: opts.childId, parentId, error: String(ledgerErr) });
-        }
-      }
-      try {
-        await this.ledger.confirmDelivered(parent.cwd, parentId, opts.childId);
-      } catch (ledgerErr) {
-        log('ERROR', 'NativeSessionHost', 'failed to mark a resumed specialist delivered in the ledger — the report is still returned to the caller', { childId: opts.childId, parentId, error: String(ledgerErr) });
-      }
-    }
-    return { status: 'ok', childId: opts.childId, report };
-  }
-
-  /** recordStart + Task 2's leak guard, shared by the foreground and
-   *  background spawn paths below (the only thing that differs between them
-   *  is the `background` flag on the record itself). If recordStart itself
-   *  throws (mutateJson can throw on lock exhaustion), nothing else has taken
-   *  ownership of the just-minted child yet — runDelegation, which owns
-   *  teardown from here on, was never entered — so this tears it down itself
-   *  before rethrowing (Task 2 review round 2, Finding 2's leak guard,
-   *  preserved exactly, just relocated). No-ops (and never throws) when no
-   *  ledger is wired, matching every other ledger call site in this file. */
-  private async recordDelegationStart(
-    parentId: string, childId: string, title: string, opts: SpecialistSpawnOpts, background: boolean,
-  ): Promise<void> {
-    const parentCwd = this.live.get(parentId)?.cwd;
-    if (!this.ledger || !parentCwd) return;
-    try {
-      // Stamp the delegation into the durable ledger the moment the child
-      // exists (childId + title known). A crash right after this line still
-      // leaves a 'running' row a later pass can see — never silently losing
-      // track of a delegation that genuinely started.
-      await this.ledger.recordStart(parentCwd, parentId, {
-        childId,
-        parentToolCallId: opts.parentToolCallId,
-        agentType: opts.specialist.id,
-        // D2 fix: pin WHICH VERSION of the definition file was consented to,
-        // so a later resume can refuse if the file has changed underneath it.
-        definitionFingerprint: opts.specialist.fingerprint,
-        title,
-        workDir: opts.workDir,
-        // Task 4: the Task tool's own per-call `description` argument — the
-        // parent's real brief, not the specialist's static registered blurb
-        // (which is all this could fall back to before SpecialistSpawnOpts
-        // carried it). A background completion's preamble interpolates this
-        // to remind the parent what it delegated; the static blurb would make
-        // that interpolation useless.
-        description: opts.description,
-        background,
-        status: 'running',
-        startedAt: Date.now(),
-        delivered: false,
-        owner: OWNER,
-        missedSteers: [],
-        // Task 5 — whatever task.ts resolved this run's model to
-        // (or undefined, for a bare test/one-off construction that never
-        // wires ctx.binding). Stamped at spawn time so it's on the record
-        // from the child's very first ledger row, not backfilled later.
-        model: opts.model,
-      });
-    } catch (err) {
-      try {
-        await this.destroy(childId);
-      } catch (destroyErr) {
-        log('ERROR', 'NativeSessionHost', 'specialist teardown failed after a recordStart failure', { childId, parentId, error: String(destroyErr) });
-      }
-      throw err;
-    }
-  }
-
-  /** Run one specialist child's delegation to completion: drive the run
-   *  (runSpecialist), record its outcome in the ledger, and tear the child
-   *  down — always, success or failure (Task 2's leak guard, Task 7's run
-   *  loop). Shared by the foreground path (spawnSpecialist awaits this
-   *  directly) and the background path (spawnSpecialistBackground lets this
-   *  run un-awaited). It never releases the caller's reservation:
-   *  release ownership belongs to
-   *  whichever caller reserved it (tools/task.ts for foreground,
-   *  spawnSpecialistBackground's own `.finally` for background).
-   *
-   *  Ledger writes intentionally do NOT set `delivered` — recordStart already
-   *  left it `false`, and it is the CALLER's job to decide when this run's
-   *  result actually reached the parent: spawnSpecialist confirms delivery
-   *  immediately (the tool result IS the delivery), while the background path
-   *  leaves it for the idle-boundary delivery loop's confirmDelivered() to
-   *  flip once the injected turn has actually run. */
-  private async runDelegation(
-    parentId: string, childId: string, title: string, opts: SpecialistSpawnOpts,
-  ): Promise<SpecialistRunResult> {
-    const parentCwd = this.live.get(parentId)?.cwd;
-    try {
-      // PRODUCE THE REPORT FIRST (Task 6 review handoff note 1): once the run
-      // has finished, `run` is a value this method owns, so a bookkeeping
-      // failure below can no longer discard work the child genuinely produced.
-      const run = await this.runSpecialist(childId, opts.prompt);
-      // The child's spend is the parent's spend. runSpecialist has
-      // summed `usage` across the child's turns since plan 1b — until now it
-      // was returned and thrown away, which is why a session that delegated all
-      // its work reported almost nothing.
-      //
-      // Priced with the CHILD's own price card, which can name a different
-      // model from the parent's (specialists/delegated-models.ts): a free local
-      // parent that delegates to a metered specialist really is spending money
-      // and has to say so, and the reverse — a metered parent delegating to a
-      // local specialist — is why `free` rides along too.
-      //
-      // Reported HERE, before the ledger write and before the `finally`
-      // teardown, because the child must still be in `this.live` for its price
-      // card to be readable.
-      this.reportSpecialistSpend(parentId, childId, opts.parentToolCallId, run.usage);
-      // WHY drain HERE, not at turn start (folded Task 3 concern): pendingSteers
-      // is not reset per-turn by design (harness-session.ts), so anything left
-      // in the CHILD's queue at this point is a steer that arrived too late to
-      // ever apply — the child is about to be torn down in this method's own
-      // finally, so this is the LAST moment it's readable. Draining it here
-      // (rather than leaving it silently discarded) is what lets a future
-      // reader of `missedSteers` know a steer was genuinely lost, not just
-      // that none was ever sent.
-      const missedSteers = this.live.get(childId)?.session.drainUnappliedSteers() ?? [];
-      let reportPath: string | undefined;
-      // Completion-time spill for oversized bodies (external review
-      // 2026-08-12): DelegationLedger.update() caps rawReport at
-      // RAW_REPORT_CAP_CHARS on EVERY write — for a background run nothing
-      // else ever sees the uncapped body again (the child is torn down right
-      // below), so the FULL body must be spilled to disk BEFORE that cap
-      // silently discards it, not later when a delivery-time formatter might
-      // want to read it back. Log-only on failure: a spill failure must not
-      // discard the report or fail the run — the ledger still gets the capped
-      // copy either way.
-      if (this.nativeHome && parentCwd && run.report.length > RAW_REPORT_CAP_CHARS) {
-        try {
-          reportPath = this.nativeHome.writeSessionArtifact(nativeStoreSlug(parentCwd), path.join(SPECIALIST_REPORT_SPILL_SUBDIR, `${childId}.report.md`), run.report);
-        } catch (spillErr) {
-          log('ERROR', 'NativeSessionHost', 'failed to spill an oversized specialist report to disk — the ledger copy will be capped', { childId, parentId, error: String(spillErr) });
-        }
-      }
-      if (this.ledger && parentCwd) {
-        // Fix (review round 2, Finding 1), preserved: its own try/catch,
-        // log-only, never fatal — a bookkeeping failure on the way out must
-        // never discard the report or relabel this run a failure.
-        //
-        // Fix (external review — the clobber race): `missedSteers` used to
-        // ride inside this SAME patch as a blind overwrite — but this run's
-        // `missedSteers` is drained from the CHILD's own live pendingSteers
-        // queue (see the WHY above), a source that never saw a steer
-        // steerSpecialist recorded to the ledger directly while this child
-        // was between turns. If that recording landed first and this write
-        // landed after, `missedSteers: []` here would erase it. append (not
-        // overwrite) so this write can only ADD what it genuinely drained,
-        // never discard what another writer already recorded.
-        //
-        // Fix pass 2 (external review — the split-write gap): `update()` and
-        // the append USED to be two separate awaited calls, i.e. two
-        // independent lock acquisitions. If the first (status) landed and
-        // the second (append) then threw, the record was durably 'completed'
-        // while this run's own drained steers were silently dropped —
-        // log-only below, never retried: a NEW steer-loss mode introduced by
-        // the very fix meant to stop steer loss. Passing `missedSteers` as
-        // `update()`'s own `appendSteers` argument folds both into ONE
-        // mutateJson call (see update()'s own WHY) — they now commit
-        // together or, on a lock failure, neither commits, same as before
-        // this field existed.
-        const completion: Partial<DelegationRecord> = {
-          status: 'completed', endedAt: Date.now(), steps: run.steps, rawReport: run.report,
-          ...(reportPath ? { reportPath } : {}),
-        };
-        try {
-          await this.ledger.update(parentCwd, parentId, childId, completion, missedSteers);
-        } catch (ledgerErr) {
-          log('ERROR', 'NativeSessionHost', 'failed to record specialist completion (including any steers missed during this run) in the ledger — the report is still returned to the caller', { childId, parentId, error: String(ledgerErr) });
-          // B7: never leave the card spinning, and keep trying in the background.
-          this.recoverOutcomeWrite(parentCwd, parentId, childId, completion, missedSteers, false);
-        }
-      }
-      return run;
-    } catch (err: any) {
-      // The run failed, but whatever it spent getting there was still billed.
-      // FIRST, while the child is still live for its price card to be read —
-      // the `finally` below tears it down. runSpecialist carries its
-      // accumulator out on the error precisely so this line has something to
-      // report; a run that threw before any step reported tokens carries
-      // nothing, and nothing is what gets reported.
-      const spentBeforeFailing = (err as SpecialistRunError)?.specialistUsage;
-      if (spentBeforeFailing) this.reportSpecialistSpend(parentId, childId, opts.parentToolCallId, spentBeforeFailing);
-      const missedSteers = this.live.get(childId)?.session.drainUnappliedSteers() ?? [];
-      if (this.ledger && parentCwd) {
-        // Fix (review round 2, Finding 4), preserved: updateIfRunning (not
-        // update) — a teardown-driven 'interrupted' write (destroyChildrenOf)
-        // may already have landed on this record by the time this catch runs.
-        // 'interrupted' names the true cause; this catch's 'failed' is only
-        // that cause's symptom, so it must not clobber a record that already
-        // reached a terminal status. Own try/catch: a failure here must not
-        // replace the real error `err` this catch has to rethrow.
-        // Fix pass 2 (external review — the split-write gap), same fix as
-        // the success path above: `missedSteers` used to ride a SEPARATE
-        // awaited `appendMissedSteers()` call after this one — two lock
-        // acquisitions, so a throw on the second silently dropped a steer
-        // this run's own catch had just drained, even though the status
-        // write right before it had already landed. Passed as
-        // `updateIfRunning`'s own `appendSteers` argument, both are now one
-        // mutateJson call: they commit together or, on failure, neither
-        // does (see updateIfRunning's own WHY for why the append half still
-        // isn't gated on `status === 'running'` the way the patch half is).
-        // B1: a run that ended because the user pressed Stop is "interrupted"
-        // (the card says Stopped), not "failed" — failureText stays unset so
-        // nothing reads as an error.
-        const outcome: Partial<DelegationRecord> = (err as SpecialistRunError)?.stoppedByUser
-          ? { status: 'interrupted', endedAt: Date.now() }
-          : {
-            // Specific and accurate (error-message-standards.md): the real
-            // thrown message, never a guessed cause.
-            status: 'failed', endedAt: Date.now(), failureText: err?.message ?? String(err),
-          };
-        try {
-          await this.ledger.updateIfRunning(parentCwd, parentId, childId, outcome, missedSteers);
-        } catch (ledgerErr) {
-          log('ERROR', 'NativeSessionHost', 'failed to record specialist failure (including any steers missed during this run) in the ledger', { childId, parentId, error: String(ledgerErr) });
-          this.recoverOutcomeWrite(parentCwd, parentId, childId, outcome, missedSteers, true);
-        }
-      }
-      throw err;
-    } finally {
-      // Fix 1 (review round 1), preserved: LEAK GUARD. The child is a
-      // one-shot worker — its report is the only thing that outlives it (its
-      // transcript stays on disk) — so it is torn down on EVERY exit path.
-      // SWALLOW-AND-LOG, never rethrow: a throw out of `finally` would either
-      // discard a report the child already produced, or bury the real failure
-      // reason under a teardown error.
-      try {
-        await this.destroy(childId);
-      } catch (err) {
-        log('ERROR', 'NativeSessionHost', 'specialist teardown failed after the run finished', { childId, parentId, error: String(err) });
-      }
-    }
-  }
-
-  /** Pauses between outcome-write retries; an instance field only so a test can
-   *  shorten them. */
-  private outcomeRetryDelaysMs: readonly number[] = OUTCOME_RETRY_DELAYS_MS;
-  /** Final statuses that could not be written (B7), by childId — see runViewFor. */
-  private readonly unwrittenOutcomes = new Map<string, Partial<DelegationRecord>>();
-
-  /** Audit 2026-10-22 B7. A run's final status write (completed / failed /
-   *  interrupted) failed — typically a busy file lock. Before this, it was only
-   *  logged: the ledger kept saying 'running', so the helper's card spun until the
-   *  app restarted. Two things now happen, neither blocking the caller:
-   *   1. the screens are told the TRUE status at once, from memory (the same
-   *      event a successful write would have produced), so nothing spins;
-   *   2. the write is retried a bounded number of times (async, unref'd timers),
-   *      stopping early once the record already shows a finished status.
-   *  If every retry fails the in-memory push above is all that is left, and the
-   *  next restart's reconcile marks the stale 'running' row interrupted. */
-  private recoverOutcomeWrite(
-    parentCwd: string, parentId: string, childId: string, patch: Partial<DelegationRecord>,
-    appendSteers: string[], onlyIfRunning: boolean,
-  ): void {
-    const ledger = this.ledger;
-    if (!ledger) return;
-    this.unwrittenOutcomes.set(childId, patch);
-    try {
-      const base = ledger.listFor(parentCwd, parentId).find((r) => r.childId === childId);
-      if (base) this.emit('specialists-event', { kind: 'run', sessionId: parentId, run: toRunView({ ...base, ...patch }, { held: !!this.live.get(parentId)?.holdDeliveries }) } satisfies SpecialistsEvent);
-    } catch (readErr) {
-      log('WARN', 'NativeSessionHost', 'could not read the ledger to push an in-memory outcome', { childId, parentId, error: String(readErr) });
-    }
-    const delays = this.outcomeRetryDelaysMs;
-    const attempt = (n: number): void => {
-      if (n >= delays.length) {
-        log('ERROR', 'NativeSessionHost', 'gave up recording a specialist outcome in the ledger after retries — the card shows the in-memory outcome', { childId, parentId });
-        return;
-      }
-      const t = setTimeout(() => {
-        void (async () => {
-          try {
-            // A retry must not re-append steers or overwrite a newer status when an
-            // earlier attempt actually committed before it threw.
-            const cur = ledger.listFor(parentCwd, parentId).find((r) => r.childId === childId);
-            if (!cur || cur.status !== 'running') return;
-            if (onlyIfRunning) await ledger.updateIfRunning(parentCwd, parentId, childId, patch, appendSteers);
-            else await ledger.update(parentCwd, parentId, childId, patch, appendSteers);
-          } catch {
-            attempt(n + 1);
-          }
-        })();
-      }, delays[n]);
-      t.unref();
-    };
-    attempt(0);
-  }
-
-  /** Report one delegated run's spend to the parent that paid for it.
-   *
-   *  Called from BOTH of runDelegation's exits. It used to be inlined on the
-   *  success path only, so a specialist that was STOPPED or hit a provider
-   *  error reported nothing — the whole bill for a run that may have worked for
-   *  several turns went uncounted, and the parent's Cost chip was quietly short
-   *  with nothing to trace it to (Destin, 2026-09-16). The codebase already
-   *  treated that loss as unacceptable for the much rarer teardown race below,
-   *  which logs an ERROR about it.
-   *
-   *  Must run while the child is still in `this.live` — its price card is read
-   *  here. Log-only throughout, the same contract every other bookkeeping call
-   *  in runDelegation follows: a failed usage report must never discard the
-   *  report the child actually produced, nor replace the error a failed run has
-   *  to rethrow. */
-  private reportSpecialistSpend(
-    parentId: string,
-    childId: string,
-    parentToolCallId: string,
-    usage: SpecialistRunResult['usage'],
-  ): void {
-    try {
-      const parentSession = this.live.get(parentId)?.session;
-      const childSession = this.live.get(childId)?.session;
-      if (parentSession && childSession) {
-        const { pricing, free } = childSession.priceCard;
-        parentSession.emitSubagentUsage({
-          // `free` WINS over any rate card (Task 23 item 1 — the specialist
-          // twin of the same fix Task 22 made for turn-complete in
-          // harness-session.ts). The two facts come from independent
-          // sources: `free` from the provider TYPE, the number from the
-          // catalog, which keys on the model id and has no idea where the
-          // model runs. A specialist delegated to a local model whose id
-          // happens to carry a published rate would otherwise report
-          // {"costUsd": 0.027, "free": true} — a run billed AND free. Free
-          // means free, and free is reported as null, never as a $0.00 bill.
-          usage: { ...usage, costUsd: free ? null : costForUsage(usage, pricing), free },
-          model: childSession.binding.modelId,
-          parentAgentToolUseId: parentToolCallId,
-          agentId: childId,
-        });
-      } else {
-        // Task 23 item 2. This `if` used to have no `else`, so a teardown
-        // race that removed either session between the run finishing and its
-        // spend being priced dropped a whole delegated run's tokens and cost
-        // with ZERO log output — the parent's totals silently went short and
-        // nothing anywhere said so. A cost figure that is quietly short is
-        // worse than one that is visibly missing: the user has no way to know
-        // not to trust it.
-        //
-        // The message states ONLY what was just looked up and found absent —
-        // never a guessed cause (docs/error-message-standards.md). We know
-        // which half was missing; we do NOT know why, so we don't say.
-        const missing = !parentSession && !childSession ? 'neither session was still live'
-          : !parentSession ? 'the parent session was no longer live'
-          : 'the specialist session was no longer live';
-        log('ERROR', 'NativeSessionHost', `could not report a specialist's spend to its parent (${missing}) — the parent's session totals will be short by this run`, { childId, parentId });
-      }
-    } catch (usageErr) {
-      log('ERROR', 'NativeSessionHost', 'failed to report a specialist\'s spend to its parent — the parent\'s session totals will be short by this run', { childId, parentId, error: String(usageErr) });
-    }
-  }
-
-  /** Mint a specialist child, run it to completion, and return its report
-   *  (Task 6's gate + bookkeeping, Task 7's run loop; Task 4 split the run
-   *  itself out into runDelegation, shared with the background path below).
-   *
-   *  The whole foreground delegation flow lives here: createChild mints the
-   *  cold-started child, runDelegation delivers `opts.prompt` as its
-   *  first user turn and returns its last message, and this method wraps that
-   *  message with a header + transcript pointer after capping it against the
-   *  parent's remaining headroom. The Task tool (tools/task.ts) is what the
-   *  MODEL calls; it has already resolved the specialist and reserved the slot
-   *  (Task 1, plan 1b: via reserveSpecialist — this method BINDS that
-   *  reservation to the real childId once one exists, it does not make one)
-   *  before reaching here, and it renders a throw from this method as an
-   *  `isError` tool result rather than a dangling call. */
-  // Task 14: opts.binding (part of the shared SpecialistSpawnOpts type, see
-  // tools/types.ts) is passed straight through to createChild below.
-  async spawnSpecialist(parentId: string, opts: SpecialistSpawnOpts): Promise<{ childId: string; report: string }> {
-    const { childId, title } = await this.createChild(parentId, opts);
-    // Task 1: the writer lock (if this reservation asked for one)
-    // was already SET synchronously by reserveSpecialist, before tools/task.ts
-    // ever awaited this call — this just swaps the RESERVED_WRITER placeholder
-    // for the real childId now that one exists. Ownership of the RELEASE moved
-    // to tools/task.ts's `finally` (services.release(token)); this method no
-    // longer sets OR clears the lock itself, only binds it (single owner: the
-    // tool reserves, this binds, the tool releases).
-    this.bindReservation(opts.token, childId);
-    await this.recordDelegationStart(parentId, childId, title, opts, false);
-    const run = await this.runDelegation(parentId, childId, title, opts);
-    // Minor (external review 2026-08-13): deliberately NOT plumbing
-    // runDelegation's own reportPath (if it already spilled run.report for
-    // exceeding RAW_REPORT_CAP_CHARS, a few lines up its own call stack) in
-    // here — when that AND the specialist's much smaller report budget both
-    // trip, this writes the identical full body to the identical path a
-    // second time. Harmless (deterministic overwrite, same bytes) and the
-    // rare case, so left as an accepted inefficiency rather than threading an
-    // extra return value through runDelegation for it.
-    const { text: report, reportPath } = this.formatReport({ parentId, childId, specialist: opts.specialist, title, body: run.report });
-    const parentCwd = this.live.get(parentId)?.cwd;
-    if (this.ledger && parentCwd) {
-      // Task 10: the ledger's reportPath should reflect a truncation-time
-      // spill the same way it already reflects runDelegation's own
-      // completion-time one — best-effort, log-only: a bookkeeping failure
-      // here must never discard the report already produced above.
-      if (reportPath) {
-        try {
-          await this.ledger.update(parentCwd, parentId, childId, { reportPath });
-        } catch (ledgerErr) {
-          log('ERROR', 'NativeSessionHost', 'failed to record a truncation-time spill path in the ledger — the report is still returned to the caller', { childId, parentId, error: String(ledgerErr) });
-        }
-      }
-      // Foreground delivery IS the tool result returned right below — confirm
-      // it through the SAME ledger call the background delivery loop uses
-      // (confirmDelivered), rather than leaving a 'completed' row that reads
-      // as still-undelivered forever. Own try/catch, log-only: a bookkeeping
-      // failure here must never discard the report already produced above.
-      try {
-        await this.ledger.confirmDelivered(parentCwd, parentId, childId);
-      } catch (ledgerErr) {
-        log('ERROR', 'NativeSessionHost', 'failed to mark a foreground specialist delivered in the ledger — the report is still returned to the caller', { childId, parentId, error: String(ledgerErr) });
-      }
-    }
-    return { childId, report };
-  }
-
-  /** Task 4 — background execution. Mints the child and records its 'running'
-   *  ledger row SYNCHRONOUSLY with respect to the caller (both awaited here),
-   *  then hands the actual run to runDelegation UN-AWAITED — this method
-   *  returns the instant the child exists, not once it finishes.
-   *
-   *  Ownership of `opts.token` (the reservation) and of driving the run to a
-   *  terminal ledger state BOTH transfer to the detached chain below the
-   *  moment this method returns successfully: tools/task.ts does NOT release
-   *  in its own `finally` on this path (see its own comment) — only a THROWN
-   *  launch (this method itself rejecting, before the chain below ever
-   *  starts) leaves ownership with the caller, which is exactly the case
-   *  recordDelegationStart's own leak guard covers.
-   *
-   *  The chain below must NEVER produce an unhandled rejection: runDelegation
-   *  can reject (a failed run), so both branches of `.then` are mandatory,
-   *  not optional. */
-  async spawnSpecialistBackground(
-    parentId: string, opts: SpecialistSpawnOpts,
-  ): Promise<{ childId: string; title: string }> {
-    const { childId, title } = await this.createChild(parentId, opts);
-    this.bindReservation(opts.token, childId);
-    await this.recordDelegationStart(parentId, childId, title, opts, true);
-    this.runBackgroundDelegation(parentId, childId, title, opts, opts.token);
-    return { childId, title };
-  }
-
-  /** The detached run chain shared by spawnSpecialistBackground (a BRAND NEW
-   *  child, Task 4) and resumeSpecialist's own `background: true` branch (an
-   *  EXISTING child, Task 6) — everything AFTER the child exists and its
-   *  ledger row is 'running' is identical between the two: drive the run
-   *  un-awaited, retain its outcome in memory pending durable readback at
-   *  the idle boundary, then release the reservation and kick delivery. Fire-and-forget by
-   *  design (the caller has already returned its launch ack by the time this
-   *  chain settles) — see spawnSpecialistBackground's own class-level WHY for
-   *  why the chain below must never produce an unhandled rejection. */
-  private runBackgroundDelegation(
-    parentId: string, childId: string, title: string, opts: SpecialistSpawnOpts, reservation: SpecialistReservation,
-  ): void {
-    // Captured HERE, synchronously, while the parent session is known live —
-    // by the time the handlers below run (after the child's whole turn has
-    // played out), the parent may have gone idle, ended its own turn, or even
-    // been torn down, so `this.live.get(parentId)` is no longer a reliable
-    // source for the cwd its ledger record lives under (Task 4 fix-pass,
-    // finding 2).
-    const parentCwd = this.live.get(parentId)?.cwd;
-    // The specialist's own static fields, captured HERE (not read back from
-    // the ledger later) — everything the eventual fallback record needs
-    // besides the run outcome itself is already in scope as plain local
-    // variables, so no extra read is needed to build one.
-    const startedAt = Date.now();
-    void this.runDelegation(parentId, childId, title, opts)
-      .then(
-        (run) => {
-          // WHY: retain the actual outcome BEFORE readback. Both the write
-          // acknowledgement and read can fail after a successful commit;
-          // takeInMemoryFallback reconciles against durable state later.
-          // No detached-handler storage reads means no read rejection can
-          // escape this chain or discard the only copy of the report.
-          if (this.ledger && parentCwd) {
-            this.deliveries.stashFallbackIfParentAlive(parentId, childId, {
-              childId, parentToolCallId: opts.parentToolCallId, agentType: opts.specialist.id, title,
-              workDir: opts.workDir, description: opts.description, background: true,
-              status: 'completed', startedAt, endedAt: Date.now(), steps: run.steps, rawReport: run.report,
-              delivered: false, owner: OWNER, missedSteers: [],
-            });
-          }
-        },
-        (err: any) => {
-          // runDelegation's own catch already attempted a 'failed' write
-          // (updateIfRunning, log-only on failure) before rethrowing this
-          // same error. Retain it without reading storage, exactly like a
-          // successful report; durable-state reconciliation happens at idle.
-          log('ERROR', 'NativeSessionHost', 'background specialist run failed', { childId, parentId, error: String(err?.message ?? err) });
-          if (this.ledger && parentCwd) {
-            this.deliveries.stashFallbackIfParentAlive(parentId, childId, {
-              childId, parentToolCallId: opts.parentToolCallId, agentType: opts.specialist.id, title,
-              workDir: opts.workDir, description: opts.description, background: true,
-              status: 'failed', startedAt, endedAt: Date.now(), failureText: err?.message ?? String(err),
-              delivered: false, owner: OWNER, missedSteers: [],
-            });
-          }
-        },
-      )
-      .finally(() => {
-        // Belt-and-suspenders against an unhandled-rejection risk: a
-        // `.finally` callback that itself throws makes the chain's OWN
-        // resulting promise reject, and nothing downstream awaits or catches
-        // it (this whole chain is `void`-fired). Neither call is expected to
-        // throw (both are synchronous Map/Set bookkeeping), but "not
-        // expected to" is exactly the standard this method exists to raise
-        // past — see the class-level WHY on this same chain. Both branches
-        // above already catch their own ledger-write failures internally, so
-        // this chain's overall promise cannot reject on their account either.
-        try { this.releaseReservation(reservation); } catch (err) {
-          log('ERROR', 'NativeSessionHost', 'failed to release a background specialist reservation', { childId, parentId, error: String(err) });
-        }
-        try { this.deliveries.queueDelivery(parentId); } catch (err) {
-          log('ERROR', 'NativeSessionHost', 'failed to queue a background specialist delivery', { childId, parentId, error: String(err) });
-        }
-      });
-  }
-
   // Background commands live in HostedShells; these are what the app's channels call.
   killShell(sessionId: string, shellId: string): ReturnType<HostedShells['kill']> { return this.shells.kill(sessionId, shellId); }
   shellRunsFor(sessionId: string): ShellRunView[] { return this.shells.runsFor(sessionId); }
   shellRunsForAsync(sessionId: string): Promise<ShellRunView[]> { return this.shells.runsForAsync(sessionId); }
   persistedShellRunsFor(sessionId: string, cwd: string): Promise<ShellRunView[]> { return this.shells.persistedRunsFor(sessionId, cwd); }
-
-  /** Drive ONE specialist child to completion and return its last message.
-   *
-   *  Failure detection is EVENT-based, not promise-based: the child's turn
-   *  drain (`entry.running`) never rejects — runTurns try/catches its send()
-   *  (see send()) — so awaiting it only tells us the turn SETTLED, never
-   *  whether it succeeded. The transcript stream is what says which: a
-   *  `session-error` means the provider/stream failed, while `user-interrupt`
-   *  means the user (or a parent teardown) stopped it.
-   *
-   *  Throws (typed, with the child id) on every no-report outcome; the Task
-   *  tool renders that as an isError result for the parent model to read. */
-  private async runSpecialist(childId: string, prompt: string): Promise<SpecialistRunResult> {
-    const entry = this.live.get(childId);
-    if (!entry) throw new Error(`the specialist session ${childId} was gone before its work could start.`);
-
-    // Fix (review): parentId and parentCwd used to be passed in as two extra
-    // parameters from spawnSpecialist, duplicating data createChild already
-    // stamped onto this child's own live entry — a future second call site
-    // could pass either out of sync with what's actually on `entry`. Both are
-    // derived here instead: parentSessionId is set unconditionally by
-    // createChild for every specialist child, and parentCwd is the one-hop
-    // lookup spawnSpecialist itself does (this.live.get(parentId)?.cwd) — NOT
-    // entry.cwd, which is this CHILD's own workDir, not its parent's.
-    const parentId = entry.parentSessionId;
-    const parentCwd = parentId ? this.live.get(parentId)?.cwd : undefined;
-
-    // ---- Task 7: heartbeat staleness, flags-never-kills --
-    // Liveness is heartbeat-based, not wall-clock: a slow local model doing a
-    // long prefill emits text-less `assistant-thinking` heartbeats that count
-    // as activity below (session-store.ts drops them from disk, but the
-    // emitter still fires), so it is never flagged. `stale` only ever informs
-    // the Task 5 status block and the ledger — nothing here aborts,
-    // interrupts, or fails the child; the user's interrupt and the model's own
-    // `interrupt: true` are the only things that ever end a run.
-    let lastActivityAt = Date.now();
-    const openTools = new Set<string>();      // toolUseIds with no tool-result yet
-    let isStale = false;                      // mirrors the ledger's `stale` field
-    const setStale = (next: boolean) => {
-      if (isStale === next) return;           // write ONLY on transitions — not every poll tick
-      isStale = next;
-      if (this.ledger && parentCwd && parentId) {
-        // Fire-and-forget, same log-only/never-fatal contract every other
-        // ledger write in this method follows: a bookkeeping failure must
-        // never disturb a run that is otherwise healthy. updateIfRunning (not
-        // update) so a flag can't resurrect/overwrite a record that already
-        // reached a terminal status (interrupted/failed/completed) elsewhere.
-        // parentId's `&&` check here is belt-and-suspenders for the type
-        // checker (entry.parentSessionId is optional on LiveEntry) — createChild
-        // always sets it for a specialist child, so this method is only ever
-        // reached with both defined.
-        this.ledger.updateIfRunning(parentCwd, parentId, childId, { stale: next }).catch((err) => {
-          log('ERROR', 'NativeSessionHost', 'failed to record specialist staleness in the ledger', { childId, parentId, error: String(err) });
-        });
-      }
-    };
-    const staleCheck = setInterval(() => {
-      // Waiting on the person is not being stuck: helper asks have no timeout
-      // (2026-09-16), so a helper can sit here for hours. Count the wait as
-      // activity, so the clock restarts from the answer.
-      if (this.broker.isWaitingOnUser(childId)) { lastActivityAt = Date.now(); setStale(false); return; }
-      const threshold = openTools.size > 0 ? SPECIALIST_IN_TOOL_STALE_MS : SPECIALIST_IDLE_STALE_MS;
-      if (Date.now() - lastActivityAt >= threshold) setStale(true);
-    }, STALE_CHECK_INTERVAL_MS);
-
-    // ---- Observation state, written by the listener below ----
-    let errorText: string | null = null;      // a session-error ended a turn
-    let interrupted = false;                  // Stop / parent teardown reached the child
-    // Assistant text since the last tool-use. Text emitted BEFORE a tool call
-    // is narration ("let me check X"), not the report — the report is whatever
-    // the child says after its final tool call, so a tool-use resets this.
-    let sinceLastTool = '';
-    let steps = 0;
-    const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 };
-    /** Fold one event's token counts into this run's total. FOUR event types
-     *  carry them — a completed turn, an interrupted one, a failed one, and the
-     *  child's own summarize call — and this accumulator is the only route any
-     *  of them has into the parent's totals. Absent usage adds nothing; a run
-     *  that measured nothing reports nothing rather than a fabricated zero. */
-    const addSpend = (u: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheCreationTokens: number } | undefined): void => {
-      if (!u) return;
-      usage.inputTokens += u.inputTokens; usage.outputTokens += u.outputTokens;
-      usage.cacheReadTokens += u.cacheReadTokens; usage.cacheCreationTokens += u.cacheCreationTokens;
-    };
-    // Task 12, item 4 — compaction-finalize: counts SPONTANEOUS auto-compactions
-    // (data.autoCompaction, harness-session.ts's maybeCompact) during this run.
-    // A small local context window can force more than one across a long
-    // delegated task (spec §3: a designed path, not an edge case) — on the
-    // SECOND one, tell the child to wrap up rather than let it compact its way
-    // through the whole window and still never report. `steered` caps this at
-    // once per child even if a third compaction fires later in the same run.
-    let autoCompactionCount = 0;
-    let steered = false;
-    let lastStopReason = '';
-
-    const onEvent = (event: TranscriptEvent) => {
-      // Task 7: ANY event is activity — including a text-less
-      // assistant-thinking heartbeat, which is exactly what keeps a slow
-      // local prefill from ever being flagged stale. Also the transition
-      // point that unflags a child that WAS stale: its next event, whatever
-      // type, proves it is alive again.
-      lastActivityAt = Date.now();
-      setStale(false);
-      switch (event.type) {
-        case 'assistant-text':
-          sinceLastTool += String(event.data.text ?? '');
-          break;
-        case 'tool-use':
-          if (event.data.toolUseId) openTools.add(event.data.toolUseId);
-          steps += 1;
-          sinceLastTool = '';
-          break;
-        case 'tool-result':
-          // Task 7: closes the window the in-tool (longer) threshold covers —
-          // once every open call has its result, silence reverts to the
-          // shorter idle threshold. Everything else about this event type
-          // (persisting the result) is handled elsewhere; the listener only
-          // cares about the tool remaining "open" for staleness purposes.
-          if (event.data.toolUseId) openTools.delete(event.data.toolUseId);
-          break;
-        case 'turn-complete':
-          addSpend(event.data.usage);
-          lastStopReason = String(event.data.stopReason ?? '');   // WHY: tells the parent when the helper was cut off
-          break;
-        // An abandoned turn is billed like any other: since 2026-09-16 the
-        // harness carries what the completed steps spent on BOTH of these
-        // events, and this accumulator is the only route a specialist's spend
-        // has into the parent's totals. Stopping a helper mid-run is ordinary,
-        // not an edge case.
-        case 'session-error':
-          addSpend(event.data.usage);
-          errorText = String(event.data.text ?? '').trim() || null;
-          break;
-        case 'user-interrupt':
-          addSpend(event.data.usage);
-          interrupted = true;
-          break;
-        case 'compact-summary':
-          // The child's OWN summarize request. Counted here for the same reason
-          // turn-complete is: this accumulator is the only route a specialist's
-          // spend has into the parent's totals (emitSubagentUsage below), and a
-          // child's compact-summary is not in SUBAGENT_DISPLAY_TYPES, so it never
-          // reaches the parent's stream either — the tokens were billed and
-          // counted absolutely nowhere. Not an edge case: the wrap-up steer just
-          // below exists precisely because a small local window compacts a
-          // specialist run repeatedly (fix 2026-09-16).
-          addSpend(event.data.usage);
-          if (event.data.autoCompaction) {
-            autoCompactionCount += 1;
-            if (autoCompactionCount === 2 && !steered) {
-              steered = true;
-              // Injection is a MESSAGE, never a prompt edit — postSteer
-              // queues this as a <steer> user-role history entry drained at the
-              // next turn-loop iteration boundary, same as any other course
-              // correction. A false return (no turn in flight) is fine to
-              // ignore here: the child's turn just ended on its own, in which
-              // case there is nothing left for a steer to interrupt.
-              entry.session.postSteer(
-                'You are running low on room even after summarizing. Stop new exploration — '
-                + 'write up what you have and finish with your report now.',
-              );
-            }
-          }
-          break;
-        default:
-          break;   // every other type is persistence-only for this purpose
-      }
-    };
-    entry.session.on('transcript-event', onEvent);
-
-    /** Run one turn and wait for its whole drain to settle. */
-    const runTurn = async (text: string): Promise<void> => {
-      sinceLastTool = '';
-      const res = this.send(childId, text);
-      // send() only refuses for reasons that cannot apply to a freshly-minted,
-      // idle child (not live / queue full) — so this is a wiring bug, not a
-      // model outcome, and it says exactly which refusal happened.
-      if (res.status !== 'sent') throw new Error(`the specialist session ${childId} refused its turn (${res.status}${'reason' in res && res.reason ? `: ${res.reason}` : ''}).`);
-      await entry.running;
-    };
-
-    /** The report this turn produced, or null when the child said nothing. */
-    const reportSoFar = (): string | null => sinceLastTool.trim() || null;
-
-    /** Turn the run's terminal conditions into a typed throw. Checked after
-     *  EVERY turn, because the nudge turn can fail the same ways the first one
-     *  can. */
-    const throwIfEnded = (): void => {
-      if (errorText) throw new Error(`${errorText} (specialist session ${childId})`);
-      if (interrupted) throw Object.assign(new Error(`the specialist was stopped before it could report (specialist session ${childId}).`), { stoppedByUser: true as const });
-      // The parent was destroyed / quiesced mid-run, which cascade-destroys its
-      // children — there is no session left to nudge or read from.
-      if (!this.live.has(childId)) throw new Error(`the specialist session ${childId} was torn down before it could report.`);
-    };
-
-    try {
-      await runTurn(prompt);
-      throwIfEnded();
-
-      let report = reportSoFar();
-      if (report === null) {
-        // ONE nudge, then accept or fail (retry budget 1, spec §3).
-        await runTurn(EMPTY_REPORT_NUDGE);
-        throwIfEnded();
-        report = reportSoFar();
-      }
-      if (report === null) {
-        // WHY the cause: silence after a cut-off is not the helper declining to answer.
-        const why = lastStopReason === 'max_tokens' ? ' It was cut off at its reply length limit.' : lastStopReason === 'thinking_exhausted' ? ' It used up its whole reply allowance thinking.' : '';
-        throw new Error(`the specialist finished without producing a report — no final message, even after one reminder.${why} (specialist session ${childId}).`);
-      }
-      // WHY: a helper cut off at its reply limit used to hand back a half report as if it were whole.
-      report += helperCutOffNote(lastStopReason) ?? '';
-      // +1 for the step that produced the final message (see SpecialistRunResult).
-      return { report, steps: steps + 1, usage };
-    } catch (err) {
-      // `usage` is a closure local, so a throw out of this method used to take
-      // the whole run's bill with it — a helper stopped after five real turns
-      // reported zero. Carry it out on the error instead; runDelegation's catch
-      // reports it while the child is still live for its price card to be read.
-      // A copy, not the live object: nothing after this may keep adding to what
-      // has already been reported.
-      if (err instanceof Error) (err as SpecialistRunError).specialistUsage = { ...usage };
-      throw err;
-    } finally {
-      // Detach BEFORE the caller tears the session down, so this listener can
-      // never observe teardown-time events (and so a run that throws does not
-      // leave a listener attached to a session the caller may keep alive).
-      entry.session.off('transcript-event', onEvent);
-      // Task 7: cleared on EVERY exit path (success, throw, or nudge) — a
-      // leaked interval per child would keep the process awake and pile up
-      // across every specialist ever spawned.
-      clearInterval(staleCheck);
-    }
-  }
-
-  private formatReport(input: Parameters<typeof formatSpecialistReport>[1]): { text: string; reportPath?: string } {
-    return formatSpecialistReport({ nativeHome: this.nativeHome, parent: this.live.get(input.parentId) }, input);
-  }
 
   // Per-session resolved preset id (POST legacy-mapping, e.g. a stored 'chat'
   // header resolves to 'assistant' here). Drives the renderer's preset chip and
@@ -2000,7 +825,7 @@ export class NativeSessionHost extends EventEmitter {
     this.ledger = nativeHome
       ? new DelegationLedger(nativeHome, (cwd, parentId, changed) => {
           for (const rec of changed) {
-            this.emit('specialists-event', { kind: 'run', sessionId: parentId, run: this.runViewFor(parentId, rec) } satisfies SpecialistsEvent);
+            this.emit('specialists-event', { kind: 'run', sessionId: parentId, run: this.delegations.runViewFor(parentId, rec) } satisfies SpecialistsEvent);
           }
         })
       : undefined;
@@ -2020,6 +845,26 @@ export class NativeSessionHost extends EventEmitter {
       ledger: this.ledger,
       nativeHome,
       specialistCatalog: this.specialistCatalog,
+    });
+    this.delegations = new Delegations({
+      get: (sessionId) => this.live.get(sessionId),
+      has: (sessionId) => this.live.has(sessionId),
+      send: (sessionId, text) => this.send(sessionId, text),
+      isWaitingOnUser: (sessionId) => this.broker.isWaitingOnUser(sessionId),
+      entryReady: (entry) => this.entryReady(entry),
+      isChildOf: (parentId, childId) => this.childrenOf.get(parentId)?.has(childId) ?? false,
+      createChild: (parentId, childOpts) => this.createChild(parentId, childOpts),
+      reopenChild: (parent, args) => this.reopenChild(parent, args),
+      bindReservation: (token, childId) => this.bindReservation(token, childId),
+      releaseReservation: (token) => this.releaseReservation(token),
+      destroy: (sessionId) => this.destroy(sessionId),
+      interrupt: (sessionId) => this.interrupt(sessionId),
+      emit: (event) => this.emit('specialists-event', event),
+      ledger: this.ledger,
+      store: this.store,
+      nativeHome,
+      specialistCatalog: this.specialistCatalog,
+      deliveries: this.deliveries,
     });
     this.shells = new HostedShells({
       nativeHome,
@@ -2550,7 +1395,7 @@ export class NativeSessionHost extends EventEmitter {
           listStatus: (parentId: string) => {
             const e = this.live.get(parentId);
             if (!e) return null;
-            const specialists = this.buildSpecialistStatus(parentId, e.cwd);
+            const specialists = this.delegations.buildSpecialistStatus(parentId, e.cwd);
             // Background commands too (Destin, 2026-09-09): one list for
             // everything the model may be waiting on, same line shape as
             // BashOutput's own listing so the two never disagree.
@@ -2649,106 +1494,6 @@ export class NativeSessionHost extends EventEmitter {
         if (this.deliveries.hasWaiting(sessionId)) this.deliveries.kickIdle(sessionId);
       },
     });
-  }
-
-  /** Task 5: one line per NON-DELIVERED delegation for `sessionId`
-   *  (its parent), or null when there's nothing to report. "Zero cost" here
-   *  is about the MODEL's context window, not disk I/O: a null return injects
-   *  nothing, so a session that never delegates never pays a status line —
-   *  but reaching that null still costs one `listFor` read of the delegation
-   *  sidecar (native-home.ts readJson's fast ENOENT path) on every turn, same
-   *  as resume()'s reconcileDelegations and getHistory()'s card-replay merge
-   *  (Task 9) each pay one more such read per call for the identical reason:
-   *  correctness requires checking, and checking a missing sidecar is cheap
-   *  but not free. A record with `delivered: true` never appears: its report
-   *  already rode into the parent's history, so restating it here would be
-   *  stale noise, not a status.
-   *
-   *  Fix pass, Finding 1: NO step count on the running line. `steps` is only
-   *  ever written by the ledger's write path AT COMPLETION (see
-   *  spawnSpecialist's `update(...steps: run.steps...)`) — recordStart never
-   *  sets it, so a RUNNING record's `steps` is ALWAYS undefined; there is no
-   *  live, per-child step counter surfaced anywhere a status line could read
-   *  from without reaching into spawnSpecialist/createChild's own bookkeeping
-   *  (out of scope here — a different in-flight lane owns those methods). The
-   *  old `step ${r.steps ?? 0}` therefore rendered a permanently-wrong
-   *  "step 0" for the ENTIRE life of every running child — a known-wrong
-   *  number, not an approximation, and the never-mislead-the-model rule does
-   *  not allow reporting it. Elapsed time (which IS live and real) is
-   *  reported instead; nothing invented fills the gap.
-   *
-   *  `stale` likewise only ever surfaces the ledger's own boolean (Task 7 sets
-   *  it) — this method never re-derives staleness. Fix pass, Finding 2: the
-   *  "no activity for {m}m" minute count is worded as a FLOOR ("at least"),
-   *  not a measurement — the ledger stores no last-activity TIMESTAMP, only
-   *  the boolean, so there is no exact duration to surface, and the actual
-   *  threshold that fired can be the 5m in-tool one, not the 2m idle one this
-   *  reports. What IS true by construction (setStale below) is that `stale`
-   *  never flips true before SPECIALIST_IDLE_STALE_MS has elapsed with no
-   *  activity, so "at least" is always accurate even when it understates.
-   *
-   *  Fix pass, Finding 3 (original): 'interrupted' gets its OWN line, not the
-   *  running-record's "finished — report delivery pending" wording — a parent
-   *  teardown killed the child (see updateIfRunning's WHY comment above), so
-   *  no claim ever gets made against this record and no report ever arrives.
-   *
-   *  Final-review fix (Finding 1): 'failed' used to get the SAME
-   *  "no report will arrive" treatment as 'interrupted', on the reasoning
-   *  that claimUndelivered() (delegation-ledger.ts) "only ever claims
-   *  status === 'completed' records". That eligibility was later widened
-   *  (Important 4, final review) to claim 'completed' OR 'failed' — a
-   *  background run that dies still owes the parent a typed
-   *  "[Background specialist failed] ..." notice, not silence — so telling
-   *  the model no report is coming was, from that point on, actively wrong:
-   *  the model would be told nothing is coming and then have one arrive a
-   *  turn or two later. 'failed' now gets the SAME "delivery pending" framing
-   *  as 'completed', with the real failureText named inline (never a guessed
-   *  cause — error-message-standards.md). Only 'interrupted' still says "no
-   *  report will arrive", because that one claim stayed true.
-   *
-   *  The final branch below is an explicit `switch`, not a trailing
-   *  `if`/`else` — a plain `else` would silently render any FUTURE fifth
-   *  DelegationRecord status as "interrupted" instead of failing to compile;
-   *  the `never` assignment in `default` turns that into a typecheck error
-   *  the day the status union grows. */
-  // 2026-09-09: no longer injected every turn (that block kept helpers
-  // top-of-mind and invited the "report now" steers the transcript audit
-  // measured, and re-inserting it each turn threw away cached prompt prefix).
-  // Now the text behind Task's `list: true` — read on demand, like Codex's
-  // list_agents and Hermes's delegate_task(action='list').
-  private buildSpecialistStatus(sessionId: string, cwd: string): string | null {
-    if (!this.ledger) return null;
-    const lines = this.ledger.listFor(cwd, sessionId)
-      .filter((r) => !r.delivered)
-      .map((r) => {
-        switch (r.status) {
-          case 'running': {
-            const elapsedS = Math.max(0, Math.round((Date.now() - r.startedAt) / 1000));
-            // A helper paused on an approval is reported as exactly that, so the
-            // assistant can point the person at the card instead of treating
-            // the helper as broken or redoing its step.
-            const staleNote = this.broker.isWaitingOnUser(r.childId)
-              ? ', waiting for the user to approve a request'
-              : r.stale ? `, may be stuck — no activity for at least ${Math.round(SPECIALIST_IDLE_STALE_MS / 60_000)}m` : '';
-            return `${r.title} (${r.agentType}): running — ${elapsedS}s${staleNote}`;
-          }
-          case 'completed':
-            return `${r.title} (${r.agentType}): finished — report delivery pending`;
-          case 'failed':
-            return `${r.title} (${r.agentType}): failed${r.failureText ? ` — ${r.failureText}` : ''} — report delivery pending`;
-          case 'interrupted':
-            return `${r.title} (${r.agentType}): interrupted — no report will arrive`;
-          default: {
-            // Exhaustiveness guard: a status literal added to
-            // DelegationRecord['status'] without a case here fails `tsc`
-            // right here (assigning a non-`never` type to `never`), instead
-            // of silently falling through and mislabeling the new status.
-            const _exhaustive: never = r.status;
-            return `${r.title} (${r.agentType}): ${_exhaustive}`;
-          }
-        }
-      });
-    return lines.length > 0 ? lines.join('\n') : null;
   }
 
   /** Record ONE remembered "Always allow" under `sessionId`'s in-memory bucket
@@ -3292,6 +2037,16 @@ export class NativeSessionHost extends EventEmitter {
     if (slotsUnknown) this.live.get(opts.sessionId)!.refreshSlotsAfterTurn = true;
   }
 
+  // Helpers live in Delegations; these are what the Task tool and the app's channels call.
+  steerSpecialist(parentId: string, childId: string, text: string, from: 'user' | 'assistant' = 'assistant'): SpecialistManageOutcome { return this.delegations.steerSpecialist(parentId, childId, text, from); }
+  steerFromUser(parentId: string, childId: string, text: string): ReturnType<Delegations['steerFromUser']> { return this.delegations.steerFromUser(parentId, childId, text); }
+  interruptSpecialist(parentId: string, childId: string): SpecialistManageOutcome { return this.delegations.interruptSpecialist(parentId, childId); }
+  interruptFromUser(parentId: string, childId: string): ReturnType<Delegations['interruptFromUser']> { return this.delegations.interruptFromUser(parentId, childId); }
+  resumeSpecialist(parentId: string, opts: Parameters<Delegations['resumeSpecialist']>[1]): Promise<SpecialistResumeOutcome> { return this.delegations.resumeSpecialist(parentId, opts); }
+  spawnSpecialist(parentId: string, opts: SpecialistSpawnOpts): Promise<{ childId: string; report: string }> { return this.delegations.spawnSpecialist(parentId, opts); }
+  spawnSpecialistBackground(parentId: string, opts: SpecialistSpawnOpts): ReturnType<Delegations['spawnSpecialistBackground']> { return this.delegations.spawnSpecialistBackground(parentId, opts); }
+  specialistRunsFor(sessionId: string): SpecialistRunView[] { return this.delegations.specialistRunsFor(sessionId); }
+
   /** Mint a SPECIALIST CHILD of a live session (plan 1a, spec §1/§5).
    *
    *  A specialist is an ordinary HarnessSession, not a new kind of object: same
@@ -3395,6 +2150,29 @@ export class NativeSessionHost extends EventEmitter {
     // PARENT's id) is Task 7.
     this.wireChildLive(parentId, childId, workDir, session, binding, opts.parentToolCallId);
     return { childId, title };
+  }
+
+  /** A finished helper rebuilt as a live child: same id and transcript, today's definition. Delegations checks consent first. */
+  private async reopenChild(parent: LiveEntry, args: {
+    parentId: string; childId: string; workDir: string; title: string; specialist: SpecialistDefinition;
+    binding: ModelBinding; parentToolCallId: string; reservation: SpecialistReservation;
+  }): Promise<void> {
+    const { parentId, childId, workDir, title, specialist, binding, parentToolCallId, reservation } = args;
+    const preset = resolvePreset(this.presetIdFor.get(parentId));
+    // Card #342: a helper runs at its parent chat's size.
+    const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding, this.contextModeFor.get(parentId));
+
+    const [gitSnapshot, triggers, projectInstructionFiles] = await Promise.all([gitSnapshotAsync(workDir), buildTriggerIndex(workDir), prepareProjectInstructions(workDir, profile.injectionBudgetTokens)]);
+    const session = this.buildSpecialistSession(
+      parentId, childId, workDir, title, specialist, binding, contextLength, profile, pricing, free, parentToolCallId, preset, parent, gitSnapshot, triggers, projectInstructionFiles,
+    );
+    // Cold state rebuilt from the child's OWN transcript — seedHistory resets
+    // readRegistry + todos too (the same reset-on-resume contract root
+    // sessions get in resume() above); readImageFromDisk re-reads any
+    // persisted attachment paths so images survive the resume.
+    await this.seedResumedHistory(childId, workDir, session);
+    this.bindReservation(reservation, childId);
+    this.wireChildLive(parentId, childId, workDir, session, binding, parentToolCallId);
   }
 
   /** Shared cold-start HarnessSession construction for a specialist child —
@@ -3915,7 +2693,7 @@ export class NativeSessionHost extends EventEmitter {
             if (this.live.get(sessionId) !== entry || entry.quiescing) return;
             // Review F7: a report the splice could not hand over is no longer "held until you
             // continue" — re-push those cards (a delivered one was already pushed by its write).
-            if (this.ledger) this.pushUndeliveredReports(sessionId, this.ledger.listFor(entry.cwd, sessionId));
+            if (this.ledger) this.delegations.pushUndeliveredReports(sessionId, this.ledger.listFor(entry.cwd, sessionId));
           }
           try {
             if (typeof next === 'function') await next();
@@ -4137,7 +2915,7 @@ export class NativeSessionHost extends EventEmitter {
       entry.holdFromReopen = false; // a Stop hold is never lifted by a live arrival
       // B8: finished background helpers whose reports are now held back should
       // say so — nothing else would push their cards (no ledger write happens).
-      this.pushUndeliveredReports(sessionId, records);
+      this.delegations.pushUndeliveredReports(sessionId, records);
     }
     return !!entry;
   }
@@ -4509,64 +3287,6 @@ export class NativeSessionHost extends EventEmitter {
       log('WARN', 'NativeSessionHost', 'getHistory: failed to read the delegation ledger — replaying the parent\'s own events without card replay', { sessionId, error: String((err as any)?.message ?? err) });
       return { cwd: entry.cwd, records: [] };
     }
-  }
-
-  /** Task 9 — every run record for `sessionId`'s (as PARENT) live
-   *  specialist delegations, projected through the SAME toRunView the
-   *  ledger's own change listener uses to build the specialists:event push
-   *  (see the 'specialists-event' emit in the constructor above). A renderer
-   *  that just reloaded rebuilds its tool cards from the on-disk transcript
-   *  (TRANSCRIPT_REPLAY), but nothing in that replay re-sends a helper's
-   *  CURRENT status — the card's status IS its run record (R2) — so
-   *  ipc-handlers replays these the same way it replays open permission asks
-   *  just above (pendingAskEventsFor).
-   *
-   *  cwd comes from `this.live`, not a caller-supplied argument: getHistory()
-   *  already returns null for a non-live session for the identical reason
-   *  (see its own comment) — a dead session's specialists have no live turn
-   *  left to act on their status, so this matches that same "only when it IS
-   *  live" contract instead of inventing a second one.
-   *
-   *  Bounded to the newest SPECIALIST_REPLAY_MAX_RECORDS. NOT the spawn budget:
-   *  that budget resets with every app start while the ledger keeps growing, so
-   *  capping at it (as this once did, keeping the OLDEST 30) hid the newest runs
-   *  — see the slice below. */
-  specialistRunsFor(sessionId: string): SpecialistRunView[] {
-    const entry = this.live.get(sessionId);
-    if (!entry || !this.ledger) return [];
-    // WHY newest-N, not the first 30 (audit 2026-10-22 B5): the old
-    // `.slice(0, 30)` kept the OLDEST records. The spawn budget (30) resets with
-    // every app start while the ledger file keeps growing (real ledgers hold
-    // 31-82 records), so the newest runs — including ones still running — got no
-    // status on reopen, on a phone or in a second window. A generous bound on
-    // the NEWEST records keeps replay cheap without hiding current work.
-    return this.ledger.listFor(entry.cwd, sessionId)
-      .slice(-SPECIALIST_REPLAY_MAX_RECORDS)
-      .map((rec) => this.runViewFor(sessionId, rec));
-  }
-
-  /** Re-push the card of every finished background helper whose report the assistant has
-   *  not read yet, so its "held" / "waiting" line follows a hold starting or lifting (B8). */
-  private pushUndeliveredReports(sessionId: string, records: DelegationRecord[]): void {
-    for (const rec of records) {
-      if (rec.background && !rec.delivered && (rec.status === 'completed' || rec.status === 'failed')) {
-        this.emit('specialists-event', { kind: 'run', sessionId, run: this.runViewFor(sessionId, rec) } satisfies SpecialistsEvent);
-      }
-    }
-  }
-
-  /** The card-facing view of one ledger record, with the one fact only the host
-   *  knows: whether this parent's deliveries are held after a Stop (B8). */
-  private runViewFor(parentId: string, rec: DelegationRecord): SpecialistRunView {
-    // B7: an outcome whose disk write failed still wins over the stale 'running'
-    // row, so a later unrelated write (e.g. delivery bookkeeping) cannot flip
-    // the card back to spinning. Dropped as soon as the disk shows a final status.
-    const unwritten = this.unwrittenOutcomes.get(rec.childId);
-    if (unwritten) {
-      if (rec.status === 'running') rec = { ...rec, ...unwritten };
-      else this.unwrittenOutcomes.delete(rec.childId);
-    }
-    return toRunView(rec, { held: !!this.live.get(parentId)?.holdDeliveries });
   }
 
   /** True only when we can AFFIRM this native session has no work in flight —

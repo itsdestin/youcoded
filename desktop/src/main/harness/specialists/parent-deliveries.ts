@@ -2,18 +2,16 @@
  * What waits to be told to a conversation: finished helpers' reports and background-command
  * notices, delivered at its idle boundaries and safe gaps.
  */
-import * as path from 'path';
-import type { InjectedMeta, TranscriptEvent } from '../../../shared/types';
+import type { InjectedMeta } from '../../../shared/types';
 import type { LiveEntry } from '../native-session-host';
 import type { NativeHome } from '../../native-home';
 import { log } from '../../logger';
-import { nativeStoreSlug } from '../../slug-encoding';
 import type { SessionStore } from '../session-store';
 import type { ShellRegistry } from '../shell-registry';
 import { trackWrite } from '../tracked-write';
-import { DelegationLedger, OWNER, RAW_REPORT_CAP_CHARS, isOwnerAlive, type DelegationRecord } from './delegation-ledger';
+import { DelegationLedger, isOwnerAlive, type DelegationRecord } from './delegation-ledger';
 import type { SpecialistCatalog } from './catalog';
-import { formatSpecialistReport, SPECIALIST_REPORT_SPILL_SUBDIR } from './report';
+import { formatSpecialistReport } from './report';
 
 /** Pop (remove) the first in-memory fallback report belonging to `parentId`,
  *  if any — the delivery loop's second-choice lane, tried only after the
