@@ -1,0 +1,46 @@
+// @vitest-environment jsdom
+// A search inside files that timed out, failed or could not run must never read as "No files match".
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, cleanup, screen, fireEvent } from '@testing-library/react';
+import { FilesTab } from '../src/renderer/components/project-view/tabs/FilesTab';
+
+const searchContent = vi.fn();
+beforeEach(() => {
+  (globalThis as any).IntersectionObserver = class { observe() {} disconnect() {} unobserve() {} };
+  (window as any).claude = {
+    capabilities: { contentSearch: true },
+    artifacts: {
+      listAllFiles: vi.fn().mockResolvedValue({ ok: true, files: [] }),
+      listFolder: vi.fn().mockResolvedValue({ ok: true, files: [], dirs: [], hasMore: false }),
+      onChanged: () => () => {},
+      watchProject: () => Promise.reject(new Error('no watcher in tests')),
+      searchContent,
+    },
+  };
+});
+afterEach(() => { cleanup(); vi.clearAllMocks(); delete (globalThis as any).IntersectionObserver; });
+
+const tab = () => render(
+  <FilesTab
+    project={{ id: 'p1', path: '/proj', name: 'Proj' } as any} search="needle" types={new Set()} sortBy="name"
+    view="list" onViewChange={vi.fn()} refreshKey={0} pvActiveId={null} artifactDispatch={vi.fn()}
+  />,
+);
+
+describe('FilesTab content search that did not finish', () => {
+  it.each([
+    ['timed out', () => searchContent.mockResolvedValue({ ok: true, hits: [], truncated: true }), /didn’t finish/],
+    ['could not run', () => searchContent.mockResolvedValue({ ok: false, hits: [], error: 'could not start ripgrep (ENOENT)' }), /Couldn’t search inside files: could not start ripgrep/],
+    ['was rejected', () => searchContent.mockRejectedValue(new Error('gone')), /Couldn’t search inside files/],
+  ])('says so, with Try again, when it %s', async (_name, arrange, words) => {
+    arrange();
+    tab();
+    expect((await screen.findByRole('alert', {}, { timeout: 3000 })).textContent).toMatch(words);
+    expect(screen.queryByText(/No files match/)).toBeNull();
+    searchContent.mockResolvedValue({ ok: true, hits: [], truncated: false });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText(/No files match/, {}, { timeout: 3000 });
+    expect(searchContent).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

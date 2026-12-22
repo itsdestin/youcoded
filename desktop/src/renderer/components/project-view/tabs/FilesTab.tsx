@@ -99,6 +99,7 @@ function folderErrorMessage(error: string, detail: string | undefined, atRoot: b
 import { FolderIcon as FolderCardIcon, DocIcon, ImageIcon, SheetIcon, CodeGlyphIcon, GridViewIcon, ListViewIcon } from '../icons';
 import { ChevronIcon, ChatIcon } from '../../Icons';
 import { EmptyState, ErrorState, SectionLabel } from '../../ui';
+import { plainMessage } from '../../../utils/ipc-error';
 import { TabHeading } from '../TabHeading';
 import { useScrollFade } from '../../../hooks/useScrollFade';
 import { useOfficeHeaderAction } from '../../office/use-office-edit-screen';
@@ -407,6 +408,9 @@ function FilesTabImpl({
   const [contentTruncated, setContentTruncated] = useState(false);
   // Queued or in flight: holds the no-results state.
   const [contentSearching, setContentSearching] = useState(false);
+  // Why the search inside files failed outright; '' when no reason was given.
+  const [contentError, setContentError] = useState<string | null>(null);
+  const [contentAttempt, setContentAttempt] = useState(0);
   // Groups start collapsed, and a new query collapses them again.
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
   useEffect(() => { setExpandedGroups(new Set()); }, [search]);
@@ -427,11 +431,13 @@ function FilesTabImpl({
       setContentHits([]);
       setContentTruncated(false);
       setContentSearching(false);
+      setContentError(null);
       return;
     }
     let cancelled = false;
     // In-flight BEFORE the debounce, so no-results never flashes.
     setContentSearching(true);
+    setContentError(null);
     const t = setTimeout(() => {
       Promise.resolve(window.claude.artifacts.searchContent?.(project.path, q))
         .then((res: any) => {
@@ -439,11 +445,16 @@ function FilesTabImpl({
           setContentHits(res?.ok ? (res.hits ?? []) : []);
           setContentTruncated(!!res?.truncated);
           setContentSearching(false);
+          if (res?.ok === false) setContentError(String(res.error ?? ''));
         })
-        .catch(() => { if (!cancelled) { setContentHits([]); setContentTruncated(false); setContentSearching(false); } });
+        .catch((e) => {
+          if (cancelled) return;
+          setContentHits([]); setContentTruncated(false); setContentSearching(false);
+          setContentError(plainMessage(e, ''));
+        });
     }, 300);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [search, project.path]);
+  }, [search, project.path, contentAttempt]);
 
   const openContentHit = (hit: RankableHit) => {
     const rec = artifacts.find((a) => a.path.replace(/\\/g, '/') === hit.path);
@@ -529,9 +540,12 @@ function FilesTabImpl({
     () => dedupeContentHits(contentHits, new Set(flatResults.map((a) => a.path.replace(/\\/g, '/')))),
     [contentHits, flatResults],
   );
+  // Failed, or stopped at a limit with nothing found: neither may read as "no matches".
+  const contentUnfinished = searching && !contentSearching
+    && (contentError !== null || (contentTruncated && contentRows.length === 0));
   // Nothing matched anywhere and nothing is in flight: one empty state with a way out.
   const noSearchResults = searching && flatResults.length === 0 && contentRows.length === 0
-    && !contentSearching && !allLoading;
+    && !contentSearching && !allLoading && !contentUnfinished;
   const segments = currentDir ? currentDir.split('/') : [];
 
   // One file card.
@@ -829,7 +843,18 @@ function FilesTabImpl({
               {flatHasMore && (isList
                 ? <div key="list" ref={flatSentinelRef} className="h-px shrink-0" aria-hidden />
                 : <div key="grid" ref={flatSentinelRef} className="col-span-full h-px" aria-hidden />)}
-              {searching && !noSearchResults && (() => {
+              {contentUnfinished && (
+                <div className={`${fullW} min-w-0`}>
+                  <ErrorState
+                    mode="recoverable"
+                    message={contentError === null
+                      ? 'The search inside files didn’t finish, so it may have missed matches.'
+                      : contentError ? `Couldn’t search inside files: ${contentError}` : 'Couldn’t search inside files.'}
+                    onRetry={() => setContentAttempt((n) => n + 1)}
+                  />
+                </div>
+              )}
+              {searching && !noSearchResults && !(contentUnfinished && contentRows.length === 0) && (() => {
                 const rows = contentRows;
                 // Group and sort BEFORE capping, so the biggest groups survive.
                 const all = groupContentHits(rows);
