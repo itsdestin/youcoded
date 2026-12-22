@@ -30,6 +30,8 @@ const TERM_GRACE_MS = 2_000;
 const KILL_WAIT_MS = 5_000;
 // ≤4 'change' events per second per run.
 const CHANGE_DEBOUNCE_MS = 250;
+// How often a leftover run (its shell already exited) is checked for life.
+const LEFTOVER_POLL_MS = 500;
 // The model is told once at each mark that a run is STILL going: without it, models poll BashOutput
 // endlessly on a hung command. Two marks, not a timer, so a long real job does not nag.
 export const LONG_RUN_NOTICE_MS: readonly number[] = [5 * 60_000, 15 * 60_000];
@@ -71,6 +73,8 @@ export interface ShellRun {
   admin: boolean;
   // Counts toward the cap.
   explicit: boolean;
+  // See ShellAdoptSpec.leftover.
+  leftover?: boolean;
   // Set by the host, never here.
   reported: boolean;
   exited: Promise<void>;
@@ -114,6 +118,8 @@ export interface ShellAdoptSpec {
   logPath: string | null;
   logStream: fs.WriteStream | null;
   captureEnv: boolean;
+  // The shell has exited (`server &`) but its process group is still running: the run follows the group.
+  leftover?: boolean;
 }
 
 export type ShellStartResult =
@@ -280,6 +286,16 @@ export function formatLongRunningNotice(run: Pick<ShellRun, 'shellId' | 'command
     + 'or stop it with KillShell. You will still be told when it finishes; do not poll for it.';
 }
 
+// A process group, shaped for killTree. exitCode reads the GROUP's state, so the SIGKILL escalation still
+// happens after its first process is gone, and never reaches a group id that has been reused.
+function groupHandle(pid: number): ChildProcess {
+  return {
+    pid, signalCode: null,
+    kill: () => false, // a refused group signal means there is nothing of ours left to signal
+    get exitCode() { return groupAlive(pid) ? null : 0; },
+  } as unknown as ChildProcess;
+}
+
 export class ShellRegistry extends EventEmitter {
   private runs = new Map<string, ShellRun>();
   // In-flight read() chain per run.
@@ -369,7 +385,7 @@ export class ShellRegistry extends EventEmitter {
     const run: ShellRun = {
       shellId, toolUseId: spec.toolUseId, command: spec.command, description: spec.description, cwd: spec.cwd, child: spec.child,
       logPath, logStream, tail: [], partial: '', lastReadBytes: 0, captureEnv: spec.captureEnv,
-      startedAt: spec.startedAt, status: 'running', detached: flags.detached, explicit: flags.explicit,
+      startedAt: spec.startedAt, status: 'running', detached: flags.detached, explicit: flags.explicit, leftover: spec.leftover,
       // From acceptedToolCallIds (acceptance can precede this object), never from bare delivery.
       admin: this.acceptedToolCallIds.has(spec.toolUseId),
       reported: false, exited, resolveExited, lineSeq: 0, capSeq: -1, ringReadSeq: 0, logPending: 0, logWaiters: [], logDone: null, changeTimer: null,
@@ -415,6 +431,11 @@ export class ShellRegistry extends EventEmitter {
       this.ingest(run, `Failed to start shell: ${err.message}\n`, true);
       this.onExit(run, null, null);
     });
+    if (spec.leftover && spec.child.pid) {
+      this.watchLeftover(run, spec.child.pid);
+      this.emitChangeNow(run);
+      return run;
+    }
     spec.child.on('exit', (code, signal) => {
       // See EXIT_DRAIN_GRACE_MS.
       let settled = false;
@@ -434,6 +455,18 @@ export class ShellRegistry extends EventEmitter {
     if (spec.child.exitCode !== null || spec.child.signalCode !== null) this.onExit(run, spec.child.exitCode, spec.child.signalCode);
     else this.emitChangeNow(run);
     return run;
+  }
+
+  private watchLeftover(run: ShellRun, pid: number): void {
+    const settle = () => {
+      if (groupAlive(pid)) return;
+      clearInterval(timer);
+      this.onExit(run, run.child.exitCode, run.child.signalCode);
+    };
+    // 'close' is the prompt end (all output read); the poll covers a group that closed its output earlier.
+    run.child.once('close', settle);
+    const timer = setInterval(settle, LEFTOVER_POLL_MS);
+    timer.unref();
   }
 
   private mintId(): string {
@@ -704,7 +737,7 @@ export class ShellRegistry extends EventEmitter {
     if (!run) return this.killRestored(shellId, reason, opts);
     if (run.status !== 'running') return { ok: false, run };
     run.stopReason = reason;
-    killTree(run.child, opts);
+    killTree(run.leftover && run.child.pid ? groupHandle(run.child.pid) : run.child, opts);
     await Promise.race([run.exited, new Promise<void>((res) => { setTimeout(res, KILL_WAIT_MS).unref(); })]);
     return { ok: true, run };
   }
@@ -720,13 +753,7 @@ export class ShellRegistry extends EventEmitter {
       if (now !== undefined && now !== entry.rec.procStart) { this.finishRestored(entry); return { ok: false }; }
     }
     entry.stopReason = reason;
-    // exitCode reads the group's real state: killTree escalates to SIGKILL while it is null, and a
-    // constant null would signal a reused group id.
-    const stub = {
-      pid, signalCode: null, kill: (sig?: NodeJS.Signals) => process.kill(pid, sig),
-      get exitCode() { return groupAlive(pid) ? null : 0; },
-    } as unknown as ChildProcess;
-    killTree(stub, opts);
+    killTree(groupHandle(pid), opts);
     const deadline = Date.now() + KILL_WAIT_MS;
     while (groupAlive(pid) && Date.now() < deadline) await new Promise<void>((res) => setTimeout(res, 50));
     if (!groupAlive(pid)) this.finishRestored(entry);

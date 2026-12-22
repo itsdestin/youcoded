@@ -14,6 +14,7 @@ import { spillDirFor, sweepOldSpillFilesOnce, writeSpillCapped } from './spill-p
 import { takeHeadLines, takeTailLines } from './truncate';
 import type { ToolResultPayload } from './types';
 import { spawnDetached, killTree, formatElapsed, MAX_EXPLICIT_RUNNING } from '../shell-registry';
+import { groupAlive } from '../shell-sidecar';
 import { CWD_SENTINEL, ENV_SENTINEL, stripAnsi, stripSentinelLines } from './shell-text';
 import { forgetOnCallExit } from '../askpass/admin-forget';
 import { getSettledAdminCapability } from '../admin-capability';
@@ -31,6 +32,9 @@ const ENV_PERSIST_DENYLIST = new Set([
   // Never persisted: an `export` of these must not redirect a LATER call's admin askpass.
   'SUDO_ASKPASS', 'YOUCODED_ASKPASS_SOCKET', 'YOUCODED_ASKPASS_RUNTIME',
 ]);
+
+/** After the shell exits, how long its output may stay open before something is taken to be left running. */
+const LEFTOVER_GRACE_MS = 1_000;
 
 /** A leading `sleep` is never handed to the background: it just times out. */
 const LEADING_SLEEP = /^\s*sleep\b/;
@@ -526,6 +530,7 @@ export const BashTool = defineTool({
       child.stdout!.on('data', onStdout);
       child.stderr!.on('data', onStderr);
       let done = false;
+      let leftoverTimer: NodeJS.Timeout | undefined;
       /** Set once the registry adopts this process on timeout. */
       let handedOffTo: string | null = null;
       // A timeout reports exit 124, a typed flag and prose.
@@ -533,6 +538,7 @@ export const BashTool = defineTool({
         if (done) return;
         done = true;
         clearTimeout(timer);
+        clearTimeout(leftoverTimer);
         ctx.signal.removeEventListener('abort', onAbort);
 
         const totalLines = totalNewlines + 1;
@@ -743,6 +749,8 @@ export const BashTool = defineTool({
         child.stderr!.off('data', onStderr);
         child.off('close', onClose);
         child.off('error', onError);
+        child.off('exit', onExit);
+        clearTimeout(leftoverTimer);
         if (done) {
           // An abort settled during adoption: the registry owns the run, so stop it there.
           void ctx.shells.kill(run.shellId, 'user').catch(() => {});
@@ -790,6 +798,40 @@ export const BashTool = defineTool({
         finish('', code !== 0, code);
       };
       child.on('close', onClose);
+      // `server &`: the shell exits but what it left holds the output open, so 'close' never comes. Waiting for
+      // it looked stuck until the time limit, then called the command finished with the server still running.
+      const onExit = (code: number | null) => {
+        leftoverTimer = setTimeout(() => {
+          if (done) return;
+          // Windows has no process groups to follow: there the call just ends.
+          const stillRunning = process.platform !== 'win32' && !!child.pid && groupAlive(child.pid);
+          // With no registry nothing could stop it later, so keep waiting: the time limit kills the group.
+          if (stillRunning && !ctx.shells) return;
+          let note = '';
+          if (stillRunning) {
+            try {
+              const run = ctx.shells!.adopt({
+                toolUseId: ctx.toolCallId ?? 'unknown', command: args.command, description: args.description, cwd: startCwd, child, startedAt,
+                seedLog: null, recent: tailBuf, logPath: null, logStream: null, captureEnv: false, leftover: true,
+              });
+              note = `Something this command started is still running in the background (shell id ${run.shellId}). KillShell stops it; you'll be told when it ends.\n`;
+            } catch {
+              return; // not registered: our listeners stay, and the time limit ends it
+            }
+          } else {
+            onCallExit();
+          }
+          child.stdout!.off('data', onStdout);
+          child.stderr!.off('data', onStderr);
+          child.off('close', onClose);
+          child.off('error', onError);
+          // Keep draining, or whatever still holds the pipe blocks on a full buffer.
+          child.stdout!.resume();
+          child.stderr!.resume();
+          finish(note, code !== 0, code);
+        }, LEFTOVER_GRACE_MS);
+      };
+      child.once('exit', onExit);
     });
   },
 });
